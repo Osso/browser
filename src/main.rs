@@ -339,10 +339,20 @@ fn create_tab_button(title: &str, tab_id: usize, sender: &ComponentSender<Browse
         button.add_css_class("suggested-action");
     }
 
+    // Left-click to select tab
     let sender_clone = sender.clone();
     button.connect_clicked(move |_| {
         sender_clone.input(Message::SelectTab(tab_id));
     });
+
+    // Middle-click to close tab
+    let gesture = gtk4::GestureClick::new();
+    gesture.set_button(2); // Middle button
+    let sender_clone = sender.clone();
+    gesture.connect_released(move |_, _, _, _| {
+        sender_clone.input(Message::CloseTab(tab_id));
+    });
+    button.add_controller(gesture);
 
     button
 }
