@@ -157,7 +157,7 @@ impl SimpleComponent for Browser {
 
                         // Search toggle button
                         gtk4::Button {
-                            set_label: "Find",
+                            set_icon_name: "edit-find-symbolic",
                             set_tooltip_text: Some("Toggle search bar (Ctrl+F)"),
                             connect_clicked => Message::ToggleSearch,
                         },
