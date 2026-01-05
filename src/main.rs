@@ -73,15 +73,17 @@ struct Container {
     id: usize,
     name: String,
     color: &'static str, // CSS color
+    icon: &'static str,  // Icon name
     session: NetworkSession,
 }
 
 impl Container {
-    fn new(id: usize, name: &str, color: &'static str) -> Self {
+    fn new(id: usize, name: &str, color: &'static str, icon: &'static str) -> Self {
         Self {
             id,
             name: name.to_string(),
             color,
+            icon,
             session: NetworkSession::new_ephemeral(),
         }
     }
@@ -102,12 +104,14 @@ struct Browser {
     active_tab: usize,
     next_tab_id: usize,
     containers: Vec<Container>,
+    selected_container: Option<usize>, // None = show all, Some(id) = filter by container
     settings: Settings,
     search_visible: bool,
     search_query: String,
     settings_visible: bool,
     // Widget references
     sidebar: gtk4::Box,
+    container_bar: gtk4::Box,
     tab_list: gtk4::Box,
     content_stack: gtk4::Stack,
     url_entry: gtk4::Entry,
@@ -126,6 +130,8 @@ enum Message {
     SelectTab(usize),
     TitleChanged(usize, String),
     LoadChanged(usize, String),
+    // Container
+    SelectContainer(Option<usize>), // None = all, Some(id) = specific container
     // Search
     ToggleSearch,
     SearchQueryChanged(String),
@@ -160,8 +166,22 @@ impl SimpleComponent for Browser {
                     gtk4::Box {
                         set_orientation: gtk4::Orientation::Vertical,
                         set_spacing: 0,
-                        set_width_request: 200,
+                        set_width_request: 220,
                         add_css_class: "sidebar",
+
+                        // Container group bar (like Sideberry)
+                        #[name = "container_bar"]
+                        gtk4::Box {
+                            set_orientation: gtk4::Orientation::Horizontal,
+                            set_spacing: 4,
+                            set_margin_all: 6,
+                            set_halign: gtk4::Align::Start,
+                            add_css_class: "container-bar",
+                        },
+
+                        gtk4::Separator {
+                            set_orientation: gtk4::Orientation::Horizontal,
+                        },
 
                         // Tab list (scrollable)
                         gtk4::ScrolledWindow {
@@ -423,22 +443,17 @@ impl SimpleComponent for Browser {
         });
         widgets.window.add_controller(key_controller);
 
-        // Create default containers with colors
+        // Create default containers with colors and icons
         let containers = vec![
-            Container::new(0, "Default", "#4a90d9"),
-            Container::new(1, "Work", "#e9967a"),
-            Container::new(2, "Personal", "#90ee90"),
-            Container::new(3, "Shopping", "#dda0dd"),
+            Container::new(0, "Default", "#4a90d9", "web-browser-symbolic"),
+            Container::new(1, "Work", "#e9967a", "folder-documents-symbolic"),
+            Container::new(2, "Personal", "#90ee90", "avatar-default-symbolic"),
+            Container::new(3, "Shopping", "#dda0dd", "emblem-shopping-cart-symbolic"),
         ];
-
-        // Create initial tab
-        let tab_id = 0;
-        let container = &containers[0];
-        let webview = create_webview(&container.session, tab_id, &sender);
-        let tab_row = create_tab_row("New Tab", tab_id, container.color, &sender, true);
 
         // Store widget references
         let sidebar = widgets.sidebar.clone();
+        let container_bar = widgets.container_bar.clone();
         let tab_list = widgets.tab_list.clone();
         let content_stack = widgets.content_stack.clone();
         let url_entry = widgets.url_entry.clone();
@@ -446,6 +461,27 @@ impl SimpleComponent for Browser {
         let search_entry = widgets.search_entry.clone();
         let search_engine_label = widgets.search_engine_label.clone();
         let settings_revealer = widgets.settings_revealer.clone();
+
+        // Create container bar buttons (All + each container)
+        let all_btn = create_container_button(None, "view-grid-symbolic", "All", &sender, true);
+        container_bar.append(&all_btn);
+
+        for container in &containers {
+            let btn = create_container_button(
+                Some(container.id),
+                container.icon,
+                &container.name,
+                &sender,
+                false,
+            );
+            container_bar.append(&btn);
+        }
+
+        // Create initial tab
+        let tab_id = 0;
+        let container = &containers[0];
+        let webview = create_webview(&container.session, tab_id, &sender);
+        let tab_row = create_tab_row("New Tab", tab_id, container.color, &sender, true);
 
         // Add initial tab row and webview
         tab_list.append(&tab_row);
@@ -480,11 +516,13 @@ impl SimpleComponent for Browser {
             active_tab: 0,
             next_tab_id: 1,
             containers,
+            selected_container: None, // Show all tabs by default
             settings: Settings::default(),
             search_visible: false,
             search_query: String::new(),
             settings_visible: false,
             sidebar,
+            container_bar,
             tab_list,
             content_stack,
             url_entry,
@@ -593,6 +631,16 @@ impl SimpleComponent for Browser {
                             self.url_entry.set_text(&url);
                         }
                     }
+                }
+            }
+            Message::SelectContainer(container_id) => {
+                self.selected_container = container_id;
+                // Update container bar button styles
+                update_container_bar_styles(&self.container_bar, container_id);
+                // Filter visible tabs
+                for tab in &self.tabs {
+                    let visible = container_id.is_none() || Some(tab.container_id) == container_id;
+                    tab.row.set_visible(visible);
                 }
             }
             // Search messages
@@ -800,6 +848,54 @@ fn create_tab_row(title: &str, tab_id: usize, color: &str, sender: &ComponentSen
     row.add_controller(gesture_middle);
 
     row
+}
+
+fn create_container_button(
+    container_id: Option<usize>,
+    icon_name: &str,
+    tooltip: &str,
+    sender: &ComponentSender<Browser>,
+    active: bool,
+) -> gtk4::Button {
+    let button = gtk4::Button::new();
+    button.set_icon_name(icon_name);
+    button.set_tooltip_text(Some(tooltip));
+    button.add_css_class("container-btn");
+    button.add_css_class("flat");
+
+    if active {
+        button.add_css_class("active");
+    }
+
+    // Store container_id as widget name for identification
+    let name = container_id.map_or("all".to_string(), |id| format!("container-{}", id));
+    button.set_widget_name(&name);
+
+    let sender_clone = sender.clone();
+    button.connect_clicked(move |_| {
+        sender_clone.input(Message::SelectContainer(container_id));
+    });
+
+    button
+}
+
+fn update_container_bar_styles(container_bar: &gtk4::Box, selected: Option<usize>) {
+    let mut child = container_bar.first_child();
+    while let Some(widget) = child {
+        if let Ok(button) = widget.clone().downcast::<gtk4::Button>() {
+            let name = button.widget_name();
+            let is_selected = match selected {
+                None => name == "all",
+                Some(id) => name == format!("container-{}", id),
+            };
+            if is_selected {
+                button.add_css_class("active");
+            } else {
+                button.remove_css_class("active");
+            }
+        }
+        child = widget.next_sibling();
+    }
 }
 
 fn update_tab_styles(tabs: &[Tab], active_idx: usize) {
