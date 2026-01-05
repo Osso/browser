@@ -67,13 +67,33 @@ impl Settings {
     }
 }
 
+// Container with color for visual identification
+#[derive(Clone, Debug)]
+struct Container {
+    id: usize,
+    name: String,
+    color: &'static str, // CSS color
+    session: NetworkSession,
+}
+
+impl Container {
+    fn new(id: usize, name: &str, color: &'static str) -> Self {
+        Self {
+            id,
+            name: name.to_string(),
+            color,
+            session: NetworkSession::new_ephemeral(),
+        }
+    }
+}
+
 struct Tab {
     id: usize,
     title: String,
     url: String,
     container_id: usize,
     webview: WebView,
-    button: gtk4::Button,
+    row: gtk4::Box, // Container icon + title
 }
 
 struct Browser {
@@ -81,13 +101,14 @@ struct Browser {
     tabs: Vec<Tab>,
     active_tab: usize,
     next_tab_id: usize,
-    containers: Vec<NetworkSession>,
+    containers: Vec<Container>,
     settings: Settings,
     search_visible: bool,
     search_query: String,
     settings_visible: bool,
     // Widget references
-    tab_box: gtk4::Box,
+    sidebar: gtk4::Box,
+    tab_list: gtk4::Box,
     content_stack: gtk4::Stack,
     url_entry: gtk4::Entry,
     search_bar: gtk4::Revealer,
@@ -129,213 +150,241 @@ impl SimpleComponent for Browser {
             set_default_size: (1200, 800),
 
             gtk4::Overlay {
+                // Main horizontal layout: sidebar + content
                 gtk4::Box {
-                    set_orientation: gtk4::Orientation::Vertical,
-                    set_spacing: 4,
-                    set_margin_all: 8,
+                    set_orientation: gtk4::Orientation::Horizontal,
+                    set_spacing: 0,
 
-                    // Tab bar
+                    // Vertical sidebar
+                    #[name = "sidebar"]
                     gtk4::Box {
-                        set_orientation: gtk4::Orientation::Horizontal,
-                        set_spacing: 2,
+                        set_orientation: gtk4::Orientation::Vertical,
+                        set_spacing: 0,
+                        set_width_request: 200,
+                        add_css_class: "sidebar",
 
-                        #[name = "tab_box"]
-                        gtk4::Box {
-                            set_orientation: gtk4::Orientation::Horizontal,
-                            set_spacing: 2,
-                        },
+                        // Tab list (scrollable)
+                        gtk4::ScrolledWindow {
+                            set_vexpand: true,
+                            set_hscrollbar_policy: gtk4::PolicyType::Never,
 
-                        gtk4::Button {
-                            set_label: "+",
-                            connect_clicked => Message::NewTab,
-                        },
-
-                        // Spacer
-                        gtk4::Box {
-                            set_hexpand: true,
-                        },
-
-                        // Search toggle button
-                        gtk4::Button {
-                            set_icon_name: "edit-find-symbolic",
-                            set_tooltip_text: Some("Toggle search bar (Ctrl+F)"),
-                            connect_clicked => Message::ToggleSearch,
-                        },
-
-                        // Settings button
-                        gtk4::Button {
-                            set_icon_name: "emblem-system-symbolic",
-                            set_tooltip_text: Some("Settings"),
-                            connect_clicked => Message::ToggleSettings,
-                        },
-                    },
-
-                    // URL bar
-                    gtk4::Box {
-                        set_orientation: gtk4::Orientation::Horizontal,
-                        set_spacing: 4,
-
-                        #[name = "url_entry"]
-                        gtk4::Entry {
-                            set_hexpand: true,
-                            set_placeholder_text: Some("Enter URL..."),
-                            connect_activate => Message::Navigate,
-                            connect_changed[sender] => move |entry| {
-                                sender.input(Message::UrlChanged(entry.text().to_string()));
-                            },
-                        },
-
-                        gtk4::Button {
-                            set_label: "Go",
-                            connect_clicked => Message::Navigate,
-                        },
-                    },
-
-                    // Search bar (revealed with Ctrl+F)
-                    #[name = "search_bar"]
-                    gtk4::Revealer {
-                        set_transition_type: gtk4::RevealerTransitionType::SlideDown,
-                        set_reveal_child: false,
-
-                        gtk4::Box {
-                            set_orientation: gtk4::Orientation::Horizontal,
-                            set_spacing: 8,
-                            add_css_class: "search-bar",
-                            set_margin_top: 4,
-                            set_margin_bottom: 4,
-
-                            gtk4::Label {
-                                set_label: "Search:",
-                            },
-
-                            #[name = "search_engine_label"]
-                            gtk4::Label {
-                                set_label: "[Brave]",
-                                set_width_chars: 12,
-                            },
-
-                            #[name = "search_entry"]
-                            gtk4::Entry {
-                                set_hexpand: true,
-                                set_placeholder_text: Some("Type to search (prefix: g=Google, y=YouTube, a=Amazon...)"),
-                                connect_changed[sender] => move |entry| {
-                                    sender.input(Message::SearchQueryChanged(entry.text().to_string()));
-                                },
-                                connect_activate => Message::ExecuteSearch,
-                            },
-
-                            gtk4::Button {
-                                set_label: "Search",
-                                connect_clicked => Message::ExecuteSearch,
-                            },
-
-                            gtk4::Button {
-                                set_label: "×",
-                                connect_clicked => Message::HideSearch,
-                            },
-                        },
-                    },
-
-                    // Settings panel (revealed when toggled)
-                    #[name = "settings_revealer"]
-                    gtk4::Revealer {
-                        set_transition_type: gtk4::RevealerTransitionType::SlideDown,
-                        set_reveal_child: false,
-
-                        gtk4::Frame {
-                            set_label: Some("Settings"),
-                            set_margin_all: 8,
-
+                            #[name = "tab_list"]
                             gtk4::Box {
                                 set_orientation: gtk4::Orientation::Vertical,
-                                set_spacing: 12,
-                                set_margin_all: 12,
+                                set_spacing: 2,
+                                set_margin_all: 4,
+                            },
+                        },
 
-                                // Search Engines section
-                                gtk4::Box {
-                                    set_orientation: gtk4::Orientation::Vertical,
-                                    set_spacing: 4,
+                        gtk4::Separator {
+                            set_orientation: gtk4::Orientation::Horizontal,
+                        },
 
-                                    gtk4::Label {
-                                        set_label: "Search Engines",
-                                        set_halign: gtk4::Align::Start,
-                                        add_css_class: "heading",
-                                    },
+                        // Sidebar buttons
+                        gtk4::Box {
+                            set_orientation: gtk4::Orientation::Horizontal,
+                            set_spacing: 4,
+                            set_margin_all: 4,
+                            set_halign: gtk4::Align::Center,
 
-                                    gtk4::Label {
-                                        set_label: "Default: Brave (b) | Shortcuts: g=Google, y=YouTube, a=Amazon, d=DuckDuckGo, w=Wikipedia",
-                                        set_halign: gtk4::Align::Start,
-                                        set_wrap: true,
-                                    },
+                            gtk4::Button {
+                                set_icon_name: "list-add-symbolic",
+                                set_tooltip_text: Some("New Tab (Ctrl+T)"),
+                                connect_clicked => Message::NewTab,
+                            },
 
-                                    gtk4::Box {
-                                        set_orientation: gtk4::Orientation::Horizontal,
-                                        set_spacing: 8,
+                            gtk4::Button {
+                                set_icon_name: "edit-find-symbolic",
+                                set_tooltip_text: Some("Search (Ctrl+F)"),
+                                connect_clicked => Message::ToggleSearch,
+                            },
 
-                                        gtk4::Label {
-                                            set_label: "Default engine:",
-                                        },
-
-                                        #[name = "default_search_dropdown"]
-                                        gtk4::DropDown {
-                                            set_model: Some(&gtk4::StringList::new(&["Brave (b)", "Google (g)", "YouTube (y)", "Amazon (a)", "DuckDuckGo (d)", "Wikipedia (w)"])),
-                                        },
-                                    },
-                                },
-
-                                gtk4::Separator {
-                                    set_orientation: gtk4::Orientation::Horizontal,
-                                },
-
-                                // Containers section
-                                gtk4::Box {
-                                    set_orientation: gtk4::Orientation::Vertical,
-                                    set_spacing: 4,
-
-                                    gtk4::Label {
-                                        set_label: "Containers",
-                                        set_halign: gtk4::Align::Start,
-                                        add_css_class: "heading",
-                                    },
-
-                                    gtk4::Label {
-                                        set_label: "Container management coming soon...",
-                                        set_halign: gtk4::Align::Start,
-                                    },
-                                },
-
-                                gtk4::Separator {
-                                    set_orientation: gtk4::Orientation::Horizontal,
-                                },
-
-                                // Privacy section
-                                gtk4::Box {
-                                    set_orientation: gtk4::Orientation::Vertical,
-                                    set_spacing: 4,
-
-                                    gtk4::Label {
-                                        set_label: "Privacy",
-                                        set_halign: gtk4::Align::Start,
-                                        add_css_class: "heading",
-                                    },
-
-                                    gtk4::CheckButton {
-                                        set_label: Some("Clear cookies on exit"),
-                                    },
-
-                                    gtk4::CheckButton {
-                                        set_label: Some("Block third-party cookies"),
-                                    },
-                                },
+                            gtk4::Button {
+                                set_icon_name: "emblem-system-symbolic",
+                                set_tooltip_text: Some("Settings"),
+                                connect_clicked => Message::ToggleSettings,
                             },
                         },
                     },
 
-                    // Content area - WebView container
-                    #[name = "content_stack"]
-                    gtk4::Stack {
-                        set_vexpand: true,
+                    gtk4::Separator {
+                        set_orientation: gtk4::Orientation::Vertical,
+                    },
+
+                    // Content area
+                    gtk4::Box {
+                        set_orientation: gtk4::Orientation::Vertical,
+                        set_spacing: 4,
+                        set_margin_all: 8,
                         set_hexpand: true,
+
+                        // URL bar
+                        gtk4::Box {
+                            set_orientation: gtk4::Orientation::Horizontal,
+                            set_spacing: 4,
+
+                            #[name = "url_entry"]
+                            gtk4::Entry {
+                                set_hexpand: true,
+                                set_placeholder_text: Some("Enter URL..."),
+                                connect_activate => Message::Navigate,
+                                connect_changed[sender] => move |entry| {
+                                    sender.input(Message::UrlChanged(entry.text().to_string()));
+                                },
+                            },
+
+                            gtk4::Button {
+                                set_label: "Go",
+                                connect_clicked => Message::Navigate,
+                            },
+                        },
+
+                        // Search bar (revealed with Ctrl+F)
+                        #[name = "search_bar"]
+                        gtk4::Revealer {
+                            set_transition_type: gtk4::RevealerTransitionType::SlideDown,
+                            set_reveal_child: false,
+
+                            gtk4::Box {
+                                set_orientation: gtk4::Orientation::Horizontal,
+                                set_spacing: 8,
+                                add_css_class: "search-bar",
+                                set_margin_top: 4,
+                                set_margin_bottom: 4,
+
+                                gtk4::Label {
+                                    set_label: "Search:",
+                                },
+
+                                #[name = "search_engine_label"]
+                                gtk4::Label {
+                                    set_label: "[Brave]",
+                                    set_width_chars: 12,
+                                },
+
+                                #[name = "search_entry"]
+                                gtk4::Entry {
+                                    set_hexpand: true,
+                                    set_placeholder_text: Some("Type to search (prefix: g=Google, y=YouTube, a=Amazon...)"),
+                                    connect_changed[sender] => move |entry| {
+                                        sender.input(Message::SearchQueryChanged(entry.text().to_string()));
+                                    },
+                                    connect_activate => Message::ExecuteSearch,
+                                },
+
+                                gtk4::Button {
+                                    set_label: "Search",
+                                    connect_clicked => Message::ExecuteSearch,
+                                },
+
+                                gtk4::Button {
+                                    set_label: "×",
+                                    connect_clicked => Message::HideSearch,
+                                },
+                            },
+                        },
+
+                        // Settings panel (revealed when toggled)
+                        #[name = "settings_revealer"]
+                        gtk4::Revealer {
+                            set_transition_type: gtk4::RevealerTransitionType::SlideDown,
+                            set_reveal_child: false,
+
+                            gtk4::Frame {
+                                set_label: Some("Settings"),
+                                set_margin_all: 8,
+
+                                gtk4::Box {
+                                    set_orientation: gtk4::Orientation::Vertical,
+                                    set_spacing: 12,
+                                    set_margin_all: 12,
+
+                                    // Search Engines section
+                                    gtk4::Box {
+                                        set_orientation: gtk4::Orientation::Vertical,
+                                        set_spacing: 4,
+
+                                        gtk4::Label {
+                                            set_label: "Search Engines",
+                                            set_halign: gtk4::Align::Start,
+                                            add_css_class: "heading",
+                                        },
+
+                                        gtk4::Label {
+                                            set_label: "Default: Brave (b) | Shortcuts: g=Google, y=YouTube, a=Amazon, d=DuckDuckGo, w=Wikipedia",
+                                            set_halign: gtk4::Align::Start,
+                                            set_wrap: true,
+                                        },
+
+                                        gtk4::Box {
+                                            set_orientation: gtk4::Orientation::Horizontal,
+                                            set_spacing: 8,
+
+                                            gtk4::Label {
+                                                set_label: "Default engine:",
+                                            },
+
+                                            #[name = "default_search_dropdown"]
+                                            gtk4::DropDown {
+                                                set_model: Some(&gtk4::StringList::new(&["Brave (b)", "Google (g)", "YouTube (y)", "Amazon (a)", "DuckDuckGo (d)", "Wikipedia (w)"])),
+                                            },
+                                        },
+                                    },
+
+                                    gtk4::Separator {
+                                        set_orientation: gtk4::Orientation::Horizontal,
+                                    },
+
+                                    // Containers section
+                                    gtk4::Box {
+                                        set_orientation: gtk4::Orientation::Vertical,
+                                        set_spacing: 4,
+
+                                        gtk4::Label {
+                                            set_label: "Containers",
+                                            set_halign: gtk4::Align::Start,
+                                            add_css_class: "heading",
+                                        },
+
+                                        gtk4::Label {
+                                            set_label: "Container management coming soon...",
+                                            set_halign: gtk4::Align::Start,
+                                        },
+                                    },
+
+                                    gtk4::Separator {
+                                        set_orientation: gtk4::Orientation::Horizontal,
+                                    },
+
+                                    // Privacy section
+                                    gtk4::Box {
+                                        set_orientation: gtk4::Orientation::Vertical,
+                                        set_spacing: 4,
+
+                                        gtk4::Label {
+                                            set_label: "Privacy",
+                                            set_halign: gtk4::Align::Start,
+                                            add_css_class: "heading",
+                                        },
+
+                                        gtk4::CheckButton {
+                                            set_label: Some("Clear cookies on exit"),
+                                        },
+
+                                        gtk4::CheckButton {
+                                            set_label: Some("Block third-party cookies"),
+                                        },
+                                    },
+                                },
+                            },
+                        },
+
+                        // Content area - WebView container
+                        #[name = "content_stack"]
+                        gtk4::Stack {
+                            set_vexpand: true,
+                            set_hexpand: true,
+                        },
                     },
                 },
             },
@@ -374,16 +423,23 @@ impl SimpleComponent for Browser {
         });
         widgets.window.add_controller(key_controller);
 
-        // Create default container (ephemeral session for isolation)
-        let default_session = NetworkSession::new_ephemeral();
+        // Create default containers with colors
+        let containers = vec![
+            Container::new(0, "Default", "#4a90d9"),
+            Container::new(1, "Work", "#e9967a"),
+            Container::new(2, "Personal", "#90ee90"),
+            Container::new(3, "Shopping", "#dda0dd"),
+        ];
 
         // Create initial tab
         let tab_id = 0;
-        let webview = create_webview(&default_session, tab_id, &sender);
-        let tab_button = create_tab_button("New Tab", tab_id, &sender, true);
+        let container = &containers[0];
+        let webview = create_webview(&container.session, tab_id, &sender);
+        let tab_row = create_tab_row("New Tab", tab_id, container.color, &sender, true);
 
         // Store widget references
-        let tab_box = widgets.tab_box.clone();
+        let sidebar = widgets.sidebar.clone();
+        let tab_list = widgets.tab_list.clone();
         let content_stack = widgets.content_stack.clone();
         let url_entry = widgets.url_entry.clone();
         let search_bar = widgets.search_bar.clone();
@@ -391,8 +447,8 @@ impl SimpleComponent for Browser {
         let search_engine_label = widgets.search_engine_label.clone();
         let settings_revealer = widgets.settings_revealer.clone();
 
-        // Add initial tab button and webview
-        tab_box.append(&tab_button);
+        // Add initial tab row and webview
+        tab_list.append(&tab_row);
         content_stack.add_named(&webview, Some("tab-0"));
         content_stack.set_visible_child_name("tab-0");
 
@@ -419,16 +475,17 @@ impl SimpleComponent for Browser {
                 url: String::new(),
                 container_id: 0,
                 webview,
-                button: tab_button,
+                row: tab_row,
             }],
             active_tab: 0,
             next_tab_id: 1,
-            containers: vec![default_session],
+            containers,
             settings: Settings::default(),
             search_visible: false,
             search_query: String::new(),
             settings_visible: false,
-            tab_box,
+            sidebar,
+            tab_list,
             content_stack,
             url_entry,
             search_bar,
@@ -460,12 +517,12 @@ impl SimpleComponent for Browser {
                 let tab_id = self.next_tab_id;
                 self.next_tab_id += 1;
 
-                let session = &self.containers[0];
-                let webview = create_webview(session, tab_id, &sender);
-                let tab_button = create_tab_button("New Tab", tab_id, &sender, false);
+                let container = &self.containers[0];
+                let webview = create_webview(&container.session, tab_id, &sender);
+                let tab_row = create_tab_row("New Tab", tab_id, container.color, &sender, false);
 
                 self.content_stack.add_named(&webview, Some(&format!("tab-{}", tab_id)));
-                self.tab_box.append(&tab_button);
+                self.tab_list.append(&tab_row);
 
                 self.tabs.push(Tab {
                     id: tab_id,
@@ -473,7 +530,7 @@ impl SimpleComponent for Browser {
                     url: String::new(),
                     container_id: 0,
                     webview,
-                    button: tab_button,
+                    row: tab_row,
                 });
 
                 self.active_tab = self.tabs.len() - 1;
@@ -486,7 +543,7 @@ impl SimpleComponent for Browser {
                 if self.tabs.len() > 1 {
                     if let Some(idx) = self.tabs.iter().position(|t| t.id == id) {
                         let tab = self.tabs.remove(idx);
-                        self.tab_box.remove(&tab.button);
+                        self.tab_list.remove(&tab.row);
                         self.content_stack.remove(&tab.webview);
 
                         if self.active_tab >= self.tabs.len() {
@@ -516,12 +573,15 @@ impl SimpleComponent for Browser {
             Message::TitleChanged(tab_id, title) => {
                 if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
                     tab.title = title.clone();
-                    let display_title = if title.len() > 20 {
-                        format!("{}...", &title[..17])
+                    let display_title = if title.len() > 25 {
+                        format!("{}...", &title[..22])
                     } else {
                         title
                     };
-                    tab.button.set_label(&display_title);
+                    // Update the label inside the row (second child after the icon)
+                    if let Some(label) = tab.row.last_child().and_then(|w| w.downcast::<gtk4::Label>().ok()) {
+                        label.set_label(&display_title);
+                    }
                 }
             }
             Message::LoadChanged(tab_id, url) => {
@@ -692,34 +752,62 @@ fn create_webview(session: &NetworkSession, tab_id: usize, sender: &ComponentSen
     webview
 }
 
-fn create_tab_button(title: &str, tab_id: usize, sender: &ComponentSender<Browser>, active: bool) -> gtk4::Button {
-    let button = gtk4::Button::with_label(title);
+fn create_tab_row(title: &str, tab_id: usize, color: &str, sender: &ComponentSender<Browser>, active: bool) -> gtk4::Box {
+    let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    row.set_margin_all(4);
+    row.add_css_class("tab-row");
+
     if active {
-        button.add_css_class("suggested-action");
+        row.add_css_class("active");
     }
 
-    let sender_clone = sender.clone();
-    button.connect_clicked(move |_| {
-        sender_clone.input(Message::SelectTab(tab_id));
+    // Container color indicator (circle)
+    let icon = gtk4::DrawingArea::new();
+    icon.set_size_request(12, 12);
+    let color_str = color.to_string();
+    icon.set_draw_func(move |_, cr, width, height| {
+        let rgba = gdk::RGBA::parse(&color_str).unwrap_or(gdk::RGBA::new(0.5, 0.5, 0.5, 1.0));
+        cr.set_source_rgba(rgba.red().into(), rgba.green().into(), rgba.blue().into(), 1.0);
+        cr.arc(width as f64 / 2.0, height as f64 / 2.0, 5.0, 0.0, 2.0 * std::f64::consts::PI);
+        let _ = cr.fill();
     });
 
+    // Tab title
+    let label = gtk4::Label::new(Some(title));
+    label.set_hexpand(true);
+    label.set_halign(gtk4::Align::Start);
+    label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+
+    row.append(&icon);
+    row.append(&label);
+
+    // Click to select
     let gesture = gtk4::GestureClick::new();
-    gesture.set_button(2);
+    gesture.set_button(1);
     let sender_clone = sender.clone();
     gesture.connect_released(move |_, _, _, _| {
+        sender_clone.input(Message::SelectTab(tab_id));
+    });
+    row.add_controller(gesture);
+
+    // Middle-click to close
+    let gesture_middle = gtk4::GestureClick::new();
+    gesture_middle.set_button(2);
+    let sender_clone = sender.clone();
+    gesture_middle.connect_released(move |_, _, _, _| {
         sender_clone.input(Message::CloseTab(tab_id));
     });
-    button.add_controller(gesture);
+    row.add_controller(gesture_middle);
 
-    button
+    row
 }
 
 fn update_tab_styles(tabs: &[Tab], active_idx: usize) {
     for (idx, tab) in tabs.iter().enumerate() {
         if idx == active_idx {
-            tab.button.add_css_class("suggested-action");
+            tab.row.add_css_class("active");
         } else {
-            tab.button.remove_css_class("suggested-action");
+            tab.row.remove_css_class("active");
         }
     }
 }
