@@ -555,7 +555,9 @@ impl SimpleComponent for Browser {
                 let tab_id = self.next_tab_id;
                 self.next_tab_id += 1;
 
-                let container = &self.containers[0];
+                // Use selected container or default to first one
+                let container_id = self.selected_container.unwrap_or(0);
+                let container = &self.containers[container_id];
                 let webview = create_webview(&container.session, tab_id, &sender);
                 let tab_row = create_tab_row("New Tab", tab_id, container.color, &sender, false);
 
@@ -566,7 +568,7 @@ impl SimpleComponent for Browser {
                     id: tab_id,
                     title: "New Tab".into(),
                     url: String::new(),
-                    container_id: 0,
+                    container_id,
                     webview,
                     row: tab_row,
                 });
