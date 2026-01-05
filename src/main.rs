@@ -1,10 +1,71 @@
 use glib::ControlFlow;
 use gtk4::prelude::*;
+use gtk4::gdk;
 use gtk_layout_inspector::server::{self, Command};
 use gtk_layout_inspector::{dump_widget_tree, find_button_by_label, find_entry_by_placeholder};
 use relm4::prelude::*;
+use std::collections::HashMap;
 use std::time::Duration;
 use webkit6::{prelude::*, NetworkSession, WebView};
+
+// Search engine configuration
+#[derive(Clone, Debug)]
+struct SearchEngine {
+    name: String,
+    shortcut: String,
+    url_template: String, // Use %s for search query
+}
+
+impl SearchEngine {
+    fn new(name: &str, shortcut: &str, url_template: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            shortcut: shortcut.to_string(),
+            url_template: url_template.to_string(),
+        }
+    }
+
+    fn search_url(&self, query: &str) -> String {
+        self.url_template.replace("%s", &urlencoding::encode(query))
+    }
+}
+
+// Application settings
+#[derive(Clone, Debug)]
+struct Settings {
+    default_search: String, // shortcut of default engine
+    search_engines: Vec<SearchEngine>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            default_search: "b".to_string(),
+            search_engines: vec![
+                SearchEngine::new("Brave", "b", "https://search.brave.com/search?q=%s"),
+                SearchEngine::new("Google", "g", "https://www.google.com/search?q=%s"),
+                SearchEngine::new("YouTube", "y", "https://www.youtube.com/results?search_query=%s"),
+                SearchEngine::new("Amazon", "a", "https://www.amazon.com/s?k=%s"),
+                SearchEngine::new("DuckDuckGo", "d", "https://duckduckgo.com/?q=%s"),
+                SearchEngine::new("Wikipedia", "w", "https://en.wikipedia.org/wiki/Special:Search?search=%s"),
+            ],
+        }
+    }
+}
+
+impl Settings {
+    fn get_engine(&self, shortcut: &str) -> Option<&SearchEngine> {
+        self.search_engines.iter().find(|e| e.shortcut == shortcut)
+    }
+
+    fn default_engine(&self) -> Option<&SearchEngine> {
+        self.get_engine(&self.default_search)
+    }
+
+    fn shortcut_map(&self) -> HashMap<String, &SearchEngine> {
+        self.search_engines.iter().map(|e| (e.shortcut.clone(), e)).collect()
+    }
+}
 
 struct Tab {
     id: usize,
@@ -21,10 +82,18 @@ struct Browser {
     active_tab: usize,
     next_tab_id: usize,
     containers: Vec<NetworkSession>,
-    // Widget references for dynamic updates
+    settings: Settings,
+    search_visible: bool,
+    search_query: String,
+    settings_visible: bool,
+    // Widget references
     tab_box: gtk4::Box,
     content_stack: gtk4::Stack,
     url_entry: gtk4::Entry,
+    search_bar: gtk4::Revealer,
+    search_entry: gtk4::Entry,
+    search_engine_label: gtk4::Label,
+    settings_revealer: gtk4::Revealer,
 }
 
 #[derive(Debug)]
@@ -36,6 +105,14 @@ enum Message {
     SelectTab(usize),
     TitleChanged(usize, String),
     LoadChanged(usize, String),
+    // Search
+    ToggleSearch,
+    SearchQueryChanged(String),
+    ExecuteSearch,
+    HideSearch,
+    // Settings
+    ToggleSettings,
+    SetDefaultSearch(String),
 }
 
 #[relm4::component]
@@ -51,54 +128,208 @@ impl SimpleComponent for Browser {
             set_title: Some("Browser"),
             set_default_size: (1200, 800),
 
-            gtk4::Box {
-                set_orientation: gtk4::Orientation::Vertical,
-                set_spacing: 4,
-                set_margin_all: 8,
-
-                // Tab bar
+            gtk4::Overlay {
                 gtk4::Box {
-                    set_orientation: gtk4::Orientation::Horizontal,
-                    set_spacing: 2,
+                    set_orientation: gtk4::Orientation::Vertical,
+                    set_spacing: 4,
+                    set_margin_all: 8,
 
-                    #[name = "tab_box"]
+                    // Tab bar
                     gtk4::Box {
                         set_orientation: gtk4::Orientation::Horizontal,
                         set_spacing: 2,
-                    },
 
-                    gtk4::Button {
-                        set_label: "+",
-                        connect_clicked => Message::NewTab,
-                    },
-                },
+                        #[name = "tab_box"]
+                        gtk4::Box {
+                            set_orientation: gtk4::Orientation::Horizontal,
+                            set_spacing: 2,
+                        },
 
-                // URL bar
-                gtk4::Box {
-                    set_orientation: gtk4::Orientation::Horizontal,
-                    set_spacing: 4,
+                        gtk4::Button {
+                            set_label: "+",
+                            connect_clicked => Message::NewTab,
+                        },
 
-                    #[name = "url_entry"]
-                    gtk4::Entry {
-                        set_hexpand: true,
-                        set_placeholder_text: Some("Enter URL..."),
-                        connect_activate => Message::Navigate,
-                        connect_changed[sender] => move |entry| {
-                            sender.input(Message::UrlChanged(entry.text().to_string()));
+                        // Spacer
+                        gtk4::Box {
+                            set_hexpand: true,
+                        },
+
+                        // Settings button
+                        gtk4::Button {
+                            set_icon_name: "emblem-system-symbolic",
+                            set_tooltip_text: Some("Settings"),
+                            connect_clicked => Message::ToggleSettings,
                         },
                     },
 
-                    gtk4::Button {
-                        set_label: "Go",
-                        connect_clicked => Message::Navigate,
-                    },
-                },
+                    // URL bar
+                    gtk4::Box {
+                        set_orientation: gtk4::Orientation::Horizontal,
+                        set_spacing: 4,
 
-                // Content area - WebView container
-                #[name = "content_stack"]
-                gtk4::Stack {
-                    set_vexpand: true,
-                    set_hexpand: true,
+                        #[name = "url_entry"]
+                        gtk4::Entry {
+                            set_hexpand: true,
+                            set_placeholder_text: Some("Enter URL..."),
+                            connect_activate => Message::Navigate,
+                            connect_changed[sender] => move |entry| {
+                                sender.input(Message::UrlChanged(entry.text().to_string()));
+                            },
+                        },
+
+                        gtk4::Button {
+                            set_label: "Go",
+                            connect_clicked => Message::Navigate,
+                        },
+                    },
+
+                    // Search bar (revealed with Ctrl+F)
+                    #[name = "search_bar"]
+                    gtk4::Revealer {
+                        set_transition_type: gtk4::RevealerTransitionType::SlideDown,
+                        set_reveal_child: false,
+
+                        gtk4::Box {
+                            set_orientation: gtk4::Orientation::Horizontal,
+                            set_spacing: 8,
+                            add_css_class: "search-bar",
+                            set_margin_top: 4,
+                            set_margin_bottom: 4,
+
+                            gtk4::Label {
+                                set_label: "Search:",
+                            },
+
+                            #[name = "search_engine_label"]
+                            gtk4::Label {
+                                set_label: "[Brave]",
+                                set_width_chars: 12,
+                            },
+
+                            #[name = "search_entry"]
+                            gtk4::Entry {
+                                set_hexpand: true,
+                                set_placeholder_text: Some("Type to search (prefix: g=Google, y=YouTube, a=Amazon...)"),
+                                connect_changed[sender] => move |entry| {
+                                    sender.input(Message::SearchQueryChanged(entry.text().to_string()));
+                                },
+                                connect_activate => Message::ExecuteSearch,
+                            },
+
+                            gtk4::Button {
+                                set_label: "Search",
+                                connect_clicked => Message::ExecuteSearch,
+                            },
+
+                            gtk4::Button {
+                                set_label: "×",
+                                connect_clicked => Message::HideSearch,
+                            },
+                        },
+                    },
+
+                    // Settings panel (revealed when toggled)
+                    #[name = "settings_revealer"]
+                    gtk4::Revealer {
+                        set_transition_type: gtk4::RevealerTransitionType::SlideDown,
+                        set_reveal_child: false,
+
+                        gtk4::Frame {
+                            set_label: Some("Settings"),
+                            set_margin_all: 8,
+
+                            gtk4::Box {
+                                set_orientation: gtk4::Orientation::Vertical,
+                                set_spacing: 12,
+                                set_margin_all: 12,
+
+                                // Search Engines section
+                                gtk4::Box {
+                                    set_orientation: gtk4::Orientation::Vertical,
+                                    set_spacing: 4,
+
+                                    gtk4::Label {
+                                        set_label: "Search Engines",
+                                        set_halign: gtk4::Align::Start,
+                                        add_css_class: "heading",
+                                    },
+
+                                    gtk4::Label {
+                                        set_label: "Default: Brave (b) | Shortcuts: g=Google, y=YouTube, a=Amazon, d=DuckDuckGo, w=Wikipedia",
+                                        set_halign: gtk4::Align::Start,
+                                        set_wrap: true,
+                                    },
+
+                                    gtk4::Box {
+                                        set_orientation: gtk4::Orientation::Horizontal,
+                                        set_spacing: 8,
+
+                                        gtk4::Label {
+                                            set_label: "Default engine:",
+                                        },
+
+                                        #[name = "default_search_dropdown"]
+                                        gtk4::DropDown {
+                                            set_model: Some(&gtk4::StringList::new(&["Brave (b)", "Google (g)", "YouTube (y)", "Amazon (a)", "DuckDuckGo (d)", "Wikipedia (w)"])),
+                                        },
+                                    },
+                                },
+
+                                gtk4::Separator {
+                                    set_orientation: gtk4::Orientation::Horizontal,
+                                },
+
+                                // Containers section
+                                gtk4::Box {
+                                    set_orientation: gtk4::Orientation::Vertical,
+                                    set_spacing: 4,
+
+                                    gtk4::Label {
+                                        set_label: "Containers",
+                                        set_halign: gtk4::Align::Start,
+                                        add_css_class: "heading",
+                                    },
+
+                                    gtk4::Label {
+                                        set_label: "Container management coming soon...",
+                                        set_halign: gtk4::Align::Start,
+                                    },
+                                },
+
+                                gtk4::Separator {
+                                    set_orientation: gtk4::Orientation::Horizontal,
+                                },
+
+                                // Privacy section
+                                gtk4::Box {
+                                    set_orientation: gtk4::Orientation::Vertical,
+                                    set_spacing: 4,
+
+                                    gtk4::Label {
+                                        set_label: "Privacy",
+                                        set_halign: gtk4::Align::Start,
+                                        add_css_class: "heading",
+                                    },
+
+                                    gtk4::CheckButton {
+                                        set_label: Some("Clear cookies on exit"),
+                                    },
+
+                                    gtk4::CheckButton {
+                                        set_label: Some("Block third-party cookies"),
+                                    },
+                                },
+                            },
+                        },
+                    },
+
+                    // Content area - WebView container
+                    #[name = "content_stack"]
+                    gtk4::Stack {
+                        set_vexpand: true,
+                        set_hexpand: true,
+                    },
                 },
             },
         }
@@ -110,6 +341,31 @@ impl SimpleComponent for Browser {
         sender: ComponentSender<Self>,
     ) -> ComponentParts<Self> {
         let widgets = view_output!();
+
+        // Set up keyboard shortcuts
+        let key_controller = gtk4::EventControllerKey::new();
+        let sender_clone = sender.clone();
+        key_controller.connect_key_pressed(move |_, key, _, modifier| {
+            if modifier.contains(gdk::ModifierType::CONTROL_MASK) {
+                match key {
+                    gdk::Key::f | gdk::Key::F => {
+                        sender_clone.input(Message::ToggleSearch);
+                        return glib::Propagation::Stop;
+                    }
+                    gdk::Key::t | gdk::Key::T => {
+                        sender_clone.input(Message::NewTab);
+                        return glib::Propagation::Stop;
+                    }
+                    _ => {}
+                }
+            }
+            if key == gdk::Key::Escape {
+                sender_clone.input(Message::HideSearch);
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        widgets.window.add_controller(key_controller);
 
         // Create default container (ephemeral session for isolation)
         let default_session = NetworkSession::new_ephemeral();
@@ -123,6 +379,10 @@ impl SimpleComponent for Browser {
         let tab_box = widgets.tab_box.clone();
         let content_stack = widgets.content_stack.clone();
         let url_entry = widgets.url_entry.clone();
+        let search_bar = widgets.search_bar.clone();
+        let search_entry = widgets.search_entry.clone();
+        let search_engine_label = widgets.search_engine_label.clone();
+        let settings_revealer = widgets.settings_revealer.clone();
 
         // Add initial tab button and webview
         tab_box.append(&tab_button);
@@ -133,9 +393,8 @@ impl SimpleComponent for Browser {
         let (mut cmd_rx, _guard) = server::init();
         let window_weak = widgets.window.downgrade();
 
-        // Keep guard alive by moving it into the closure
         glib::timeout_add_local(Duration::from_millis(50), move || {
-            let _guard = &_guard; // Keep guard alive
+            let _guard = &_guard;
             while let Ok(cmd) = cmd_rx.try_recv() {
                 let Some(window) = window_weak.upgrade() else {
                     continue;
@@ -158,9 +417,17 @@ impl SimpleComponent for Browser {
             active_tab: 0,
             next_tab_id: 1,
             containers: vec![default_session],
+            settings: Settings::default(),
+            search_visible: false,
+            search_query: String::new(),
+            settings_visible: false,
             tab_box,
             content_stack,
             url_entry,
+            search_bar,
+            search_entry,
+            search_engine_label,
+            settings_revealer,
         };
 
         ComponentParts { model, widgets }
@@ -186,12 +453,10 @@ impl SimpleComponent for Browser {
                 let tab_id = self.next_tab_id;
                 self.next_tab_id += 1;
 
-                // Use container 0 for now (default)
                 let session = &self.containers[0];
                 let webview = create_webview(session, tab_id, &sender);
                 let tab_button = create_tab_button("New Tab", tab_id, &sender, false);
 
-                // Add to stack and tab bar
                 self.content_stack.add_named(&webview, Some(&format!("tab-{}", tab_id)));
                 self.tab_box.append(&tab_button);
 
@@ -204,7 +469,6 @@ impl SimpleComponent for Browser {
                     button: tab_button,
                 });
 
-                // Switch to new tab
                 self.active_tab = self.tabs.len() - 1;
                 self.url.clear();
                 self.url_entry.set_text("");
@@ -222,7 +486,6 @@ impl SimpleComponent for Browser {
                             self.active_tab = self.tabs.len() - 1;
                         }
 
-                        // Switch to current active tab
                         if let Some(active) = self.tabs.get(self.active_tab) {
                             self.url = active.url.clone();
                             self.url_entry.set_text(&self.url);
@@ -246,7 +509,6 @@ impl SimpleComponent for Browser {
             Message::TitleChanged(tab_id, title) => {
                 if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
                     tab.title = title.clone();
-                    // Truncate title for button
                     let display_title = if title.len() > 20 {
                         format!("{}...", &title[..17])
                     } else {
@@ -266,7 +528,98 @@ impl SimpleComponent for Browser {
                     }
                 }
             }
+            // Search messages
+            Message::ToggleSearch => {
+                self.search_visible = !self.search_visible;
+                self.search_bar.set_reveal_child(self.search_visible);
+                if self.search_visible {
+                    self.search_entry.grab_focus();
+                    // Hide settings if open
+                    self.settings_visible = false;
+                    self.settings_revealer.set_reveal_child(false);
+                }
+            }
+            Message::SearchQueryChanged(query) => {
+                self.search_query = query.clone();
+                // Update engine label based on prefix
+                let engine_name = self.parse_search_engine(&query).0;
+                self.search_engine_label.set_label(&format!("[{}]", engine_name));
+            }
+            Message::ExecuteSearch => {
+                if !self.search_query.is_empty() {
+                    let (_, search_url) = self.parse_search_query();
+                    if let Some(tab) = self.tabs.get_mut(self.active_tab) {
+                        tab.webview.load_uri(&search_url);
+                        tab.url = search_url.clone();
+                        self.url = search_url;
+                        self.url_entry.set_text(&self.url);
+                    }
+                    // Hide search bar after search
+                    self.search_visible = false;
+                    self.search_bar.set_reveal_child(false);
+                    self.search_query.clear();
+                    self.search_entry.set_text("");
+                }
+            }
+            Message::HideSearch => {
+                self.search_visible = false;
+                self.search_bar.set_reveal_child(false);
+                self.settings_visible = false;
+                self.settings_revealer.set_reveal_child(false);
+            }
+            // Settings messages
+            Message::ToggleSettings => {
+                self.settings_visible = !self.settings_visible;
+                self.settings_revealer.set_reveal_child(self.settings_visible);
+                if self.settings_visible {
+                    // Hide search if open
+                    self.search_visible = false;
+                    self.search_bar.set_reveal_child(false);
+                }
+            }
+            Message::SetDefaultSearch(shortcut) => {
+                self.settings.default_search = shortcut;
+            }
         }
+    }
+}
+
+impl Browser {
+    /// Parse search query to extract engine and actual query
+    /// Returns (engine_name, search_url)
+    fn parse_search_engine(&self, query: &str) -> (&str, &SearchEngine) {
+        let query = query.trim();
+        let shortcuts = self.settings.shortcut_map();
+
+        // Check for shortcut prefix (e.g., "g hello world" or "y music video")
+        if let Some(space_idx) = query.find(' ') {
+            let prefix = &query[..space_idx];
+            if let Some(engine) = shortcuts.get(prefix) {
+                return (&engine.name, engine);
+            }
+        }
+
+        // Use default engine
+        let default = self.settings.default_engine().unwrap();
+        (&default.name, default)
+    }
+
+    fn parse_search_query(&self) -> (String, String) {
+        let query = self.search_query.trim();
+        let shortcuts = self.settings.shortcut_map();
+
+        // Check for shortcut prefix
+        if let Some(space_idx) = query.find(' ') {
+            let prefix = &query[..space_idx];
+            if let Some(engine) = shortcuts.get(prefix) {
+                let actual_query = &query[space_idx + 1..];
+                return (engine.name.clone(), engine.search_url(actual_query));
+            }
+        }
+
+        // Use default engine with full query
+        let default = self.settings.default_engine().unwrap();
+        (default.name.clone(), default.search_url(query))
     }
 }
 
@@ -305,7 +658,6 @@ fn handle_debug_command(cmd: Command, window: &gtk4::Window) {
             }
         }
         Command::KeyPress { key: _, respond } => {
-            // Key press simulation not implemented yet
             let _ = respond.send(Err("KeyPress not implemented".into()));
         }
     }
@@ -339,15 +691,13 @@ fn create_tab_button(title: &str, tab_id: usize, sender: &ComponentSender<Browse
         button.add_css_class("suggested-action");
     }
 
-    // Left-click to select tab
     let sender_clone = sender.clone();
     button.connect_clicked(move |_| {
         sender_clone.input(Message::SelectTab(tab_id));
     });
 
-    // Middle-click to close tab
     let gesture = gtk4::GestureClick::new();
-    gesture.set_button(2); // Middle button
+    gesture.set_button(2);
     let sender_clone = sender.clone();
     gesture.connect_released(move |_, _, _, _| {
         sender_clone.input(Message::CloseTab(tab_id));
