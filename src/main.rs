@@ -514,9 +514,9 @@ impl Browser {
 
     fn update_search_query(&mut self, query: String) {
         self.search_query = query.clone();
-        let engine_name = self.parse_search_engine(&query).0;
+        let (engine, _) = self.resolve_engine(query.trim());
         self.search_engine_label
-            .set_label(&format!("[{}]", engine_name));
+            .set_label(&format!("[{}]", engine.name));
     }
 
     fn execute_search(&mut self) {
@@ -524,7 +524,7 @@ impl Browser {
             return;
         }
 
-        let (_, search_url) = self.parse_search_query();
+        let (_, search_url) = self.build_search_url();
         let Some(tab) = self.tabs.get_mut(self.active_tab) else {
             return;
         };
@@ -579,41 +579,22 @@ impl Browser {
         self.settings_revealer.set_reveal_child(false);
     }
 
-    /// Parse search query to extract engine and actual query
-    /// Returns (engine_name, search_url)
-    fn parse_search_engine(&self, query: &str) -> (&str, &SearchEngine) {
-        let query = query.trim();
+    /// Resolve which search engine to use based on prefix shortcut (e.g. "g query").
+    fn resolve_engine<'a>(&'a self, query: &'a str) -> (&'a SearchEngine, &'a str) {
         let shortcuts = self.settings.shortcut_map();
-
-        // Check for shortcut prefix (e.g., "g hello world" or "y music video")
         if let Some(space_idx) = query.find(' ') {
             let prefix = &query[..space_idx];
             if let Some(engine) = shortcuts.get(prefix) {
-                return (&engine.name, engine);
+                return (engine, &query[space_idx + 1..]);
             }
         }
-
-        // Use default engine
-        let default = self.settings.default_engine().unwrap();
-        (&default.name, default)
+        (self.settings.default_engine().unwrap(), query)
     }
 
-    fn parse_search_query(&self) -> (String, String) {
+    fn build_search_url(&self) -> (String, String) {
         let query = self.search_query.trim();
-        let shortcuts = self.settings.shortcut_map();
-
-        // Check for shortcut prefix
-        if let Some(space_idx) = query.find(' ') {
-            let prefix = &query[..space_idx];
-            if let Some(engine) = shortcuts.get(prefix) {
-                let actual_query = &query[space_idx + 1..];
-                return (engine.name.clone(), engine.search_url(actual_query));
-            }
-        }
-
-        // Use default engine with full query
-        let default = self.settings.default_engine().unwrap();
-        (default.name.clone(), default.search_url(query))
+        let (engine, actual_query) = self.resolve_engine(query);
+        (engine.name.clone(), engine.search_url(actual_query))
     }
 }
 
