@@ -356,6 +356,20 @@ impl EngineState {
             Command::Attach { tab, surface } => self.attach(tab, surface),
             Command::Close(tab) => self.close(tab),
             Command::Reopen { tab, container } => self.reopen(tab, container),
+            Command::Activate(tab) => self.activate(tab),
+            Command::Resize {
+                width,
+                height,
+                scale,
+            } => self.resize(width as i32, height as i32, scale),
+            Command::Recommit(tab) => self.recommit(tab),
+            Command::SetTrackingPrevention(enabled) => self.set_tracking_prevention(enabled),
+            action => self.dispatch_tab_action(action),
+        }
+    }
+
+    fn dispatch_tab_action(&mut self, command: Command) {
+        match command {
             Command::Back(tab) => self.with_tab(tab, |t| t.web_view.go_back()),
             Command::Forward(tab) => self.with_tab(tab, |t| t.web_view.go_forward()),
             Command::Reload(tab) => self.with_tab(tab, |t| t.web_view.reload()),
@@ -363,24 +377,26 @@ impl EngineState {
             Command::SetMuted { tab, muted } => {
                 self.with_tab(tab, |t| t.web_view.set_is_muted(muted))
             }
-            Command::Recommit(tab) => self.recommit(tab),
-            Command::SetTrackingPrevention(enabled) => self.set_tracking_prevention(enabled),
             Command::Load { tab, url } => self.with_tab(tab, |t| t.web_view.load_uri(&url)),
-            Command::Activate(tab) => self.activate(tab),
-            Command::Resize {
-                width,
-                height,
-                scale,
-            } => self.resize(width as i32, height as i32, scale),
-            Command::Input { tab, input } => {
-                let input = self.keycodes.fill(input);
-                self.with_tab(tab, |t| dispatch_input(&t.view, input))
-            }
+            Command::Input { tab, input } => self.send_tab_input(tab, input),
             Command::Focus { tab, focused } => self.with_tab(tab, |t| match focused {
                 true => t.view.focus_in(),
                 false => t.view.focus_out(),
             }),
+            Command::Open { .. }
+            | Command::Attach { .. }
+            | Command::Close(_)
+            | Command::Reopen { .. }
+            | Command::Activate(_)
+            | Command::Resize { .. }
+            | Command::Recommit(_)
+            | Command::SetTrackingPrevention(_) => unreachable!("not a tab-local action"),
         }
+    }
+
+    fn send_tab_input(&mut self, tab: TabId, input: PageInput) {
+        let input = self.keycodes.fill(input);
+        self.with_tab(tab, |t| dispatch_input(&t.view, input));
     }
 
     fn with_tab(&self, tab: TabId, f: impl FnOnce(&EngineTab)) {
