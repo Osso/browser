@@ -157,6 +157,15 @@ impl Presenter {
         Ok(())
     }
 
+    /// Commits `view`'s surface again without a new buffer.
+    pub fn recommit(&mut self, view: &wpe_platform::View) -> Result<(), String> {
+        let Some(target) = self.targets.get(&view_key(view)) else {
+            return Ok(());
+        };
+        target.surface.commit();
+        self.flush()
+    }
+
     /// Registers a page-created view before the UI has made its surface.
     pub fn add_pending(&mut self, view: &wpe_platform::View) -> Result<(), String> {
         let key = view_key(view);

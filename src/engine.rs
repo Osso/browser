@@ -55,6 +55,10 @@ pub enum Command {
         tab: TabId,
         muted: bool,
     },
+    /// Commits the tab's surface again, without a new frame, after the UI
+    /// showed it. The UI sends it after creating the surface's subsurface;
+    /// both share one Wayland connection, so the commit follows it.
+    Recommit(TabId),
     /// WebKit Intelligent Tracking Prevention on every session.
     SetTrackingPrevention(bool),
     Load {
@@ -315,6 +319,15 @@ impl EngineState {
         })
     }
 
+    fn recommit(&self, tab: TabId) {
+        let Some(engine_tab) = self.tabs.get(&tab) else {
+            return;
+        };
+        if let Err(error) = self.presenter.borrow_mut().recommit(&engine_tab.view) {
+            log::error!("tab {tab} recommit: {error}");
+        }
+    }
+
     fn set_tracking_prevention(&self, enabled: bool) {
         for session in &self.sessions {
             session.set_itp_enabled(enabled);
@@ -340,6 +353,7 @@ impl EngineState {
             Command::SetMuted { tab, muted } => {
                 self.with_tab(tab, |t| t.web_view.set_is_muted(muted))
             }
+            Command::Recommit(tab) => self.recommit(tab),
             Command::SetTrackingPrevention(enabled) => self.set_tracking_prevention(enabled),
             Command::Load { tab, url } => self.with_tab(tab, |t| t.web_view.load_uri(&url)),
             Command::Activate(tab) => self.activate(tab),
