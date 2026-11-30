@@ -5,7 +5,7 @@
 <h1>Enpass cancellation test</h1>
 <button id="start">Request passkey</button>
 <button id="abort">Abort request</button>
-<a href="enpass-abort.html" target="_blank" id="popup">Open popup</a>
+<button id="popup">Open popup</button>
 <button id="close" hidden>Close popup</button>
 <p id="result">Ready</p>
 <script>
@@ -20,7 +20,7 @@ if (params.has('popup')) {
   document.querySelector('#close').hidden = false;
   document.querySelector('#close').onclick = () => window.close();
 } else {
-  document.querySelector('#popup').search = location.search + '&popup=1';
+  document.querySelector('#popup').onclick = () => window.open(location.pathname + location.search + '&popup=1');
 }
 document.querySelector('#start').onclick = async () => {
   controller = new AbortController();

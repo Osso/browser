@@ -75,16 +75,16 @@ def focus(seat, app_id):
     raise AssertionError(f'{app_id} window not found: {windows}')
 
 
-def wait_text(seat, name, expected, timeout=10, absent=False):
+def wait_text(seat, name, expected, timeout=10):
     deadline = time.monotonic() + timeout
     while True:
         image = seat.screenshot(name)
         text = seat.text(image)
-        if (expected.lower() in text.lower()) != absent:
+        if expected.lower() in text.lower():
             print(f'PASS {name}: {image}', flush=True)
             return image
         if time.monotonic() >= deadline:
-            raise AssertionError(f'{name}: expected {expected!r}, absent={absent}; {image}\n{text}')
+            raise AssertionError(f'{name}: expected {expected!r}; {image}\n{text}')
         time.sleep(.2)
 
 
@@ -170,7 +170,7 @@ def check_abort(seat, fixture_url):
     click_word(seat, page, 'Abort')
     page = wait_text(seat, 'aborted', 'AbortError')
     focus(seat, 'enpass-gui')
-    wait_text(seat, 'abort-prompt-closed', 'PASSKEY SIGN-IN', absent=True)
+    wait_text(seat, 'abort-prompt-closed', 'No item selected')
     focus(seat, 'browser')
     click_word(seat, page, 'Request')
     wait_prompt(seat, 'navigate-prompt')
@@ -178,7 +178,7 @@ def check_abort(seat, fixture_url):
     navigate(seat, fixture_url + '&next=1')
     page = wait_text(seat, 'navigated', 'Ready')
     focus(seat, 'enpass-gui')
-    wait_text(seat, 'navigate-prompt-closed', 'PASSKEY SIGN-IN', absent=True)
+    wait_text(seat, 'navigate-prompt-closed', 'No item selected')
     focus(seat, 'browser')
     click_word(seat, page, 'Open')
     popup = wait_text(seat, 'popup-ready', 'Popup ready')
@@ -188,7 +188,7 @@ def check_abort(seat, fixture_url):
     click_word(seat, popup, 'Close')
     wait_text(seat, 'popup-closed', 'Enpass cancellation test')
     focus(seat, 'enpass-gui')
-    wait_text(seat, 'close-prompt-closed', 'PASSKEY SIGN-IN', absent=True)
+    wait_text(seat, 'close-prompt-closed', 'No item selected')
 
 
 def main():
