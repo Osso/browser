@@ -176,16 +176,36 @@ def submit_invalid(seat):
 
 
 def invalid_error(image):
-    text = region_text(image, (276, 177, 1050, 330))
-    return (
-        SUGGESTIONS in text and "value 21 is outside" in text and "20" in text
-    ), text
+    # Crop the name/description/error column separately from the bright editor.
+    text = region_text(image, (276, 177, 675, 294))
+    ok = SUGGESTIONS in text and re.search(r"value 21\s*is outside 0\.\.=20", text)
+    return bool(ok), text
 
 
 def select_google(seat):
     seat.click(*ROW_ACTION)
     seat.click(*GOOGLE_CHOICE)
     seat.move(500, 500)
+
+
+def address_shortcut(image, probe):
+    address = address_text(image)
+    return probe in address, address
+
+
+def enter_query(seat):
+    # Test the choice through the clickable address bar independently of Ctrl+L.
+    seat.click(600, 18)
+    seat.key("a", ("ctrl",))
+    seat.type(QUERY)
+
+
+def google_suggestion(image):
+    address = address_text(image)
+    suggestion = region_text(image, (390, 40, 1268, 71), psm=7)
+    return address == QUERY and f"google search: {QUERY}" in suggestion, (
+        f"address: {address}\nsuggestion: {suggestion}"
+    )
 
 
 def google_search(seat, image):
@@ -344,9 +364,22 @@ class Checks:
         )
         self.check(
             seat,
+            "ctrl-l-focuses-address-after-tab-switch",
+            lambda image: address_shortcut(image, probe),
+            lambda: seat.key("l", ("ctrl",)),
+            timeout=5,
+        )
+        self.check(
+            seat,
+            "plain-query-suggests-google",
+            google_suggestion,
+            lambda: enter_query(seat),
+        )
+        self.check(
+            seat,
             "plain-query-navigates-to-google",
             lambda image: google_search(seat, image),
-            lambda: navigate(seat, QUERY),
+            lambda: seat.key("Return"),
             timeout=20,
         )
 
