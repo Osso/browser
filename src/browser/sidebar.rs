@@ -1,0 +1,810 @@
+//! The Sidebery-style sidebar: panel nav bar, pinned tabs, the active
+//! panel's tab tree, the new-tab bar, and tab drag and drop.
+
+use std::time::Duration;
+
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use super::style::{self, PanelColor, icon};
+use super::{Browser, TabState};
+use crate::engine::TabId;
+use crate::tabs::{PanelId, Placement, Row, Zone};
+
+/// One sidebar panel. Each panel has its own cookie session.
+pub struct Panel {
+    pub name: &'static str,
+    pub color: PanelColor,
+    pub icon: &'static [u8],
+    /// The panel's extra new-tab button opens this page.
+    pub home: Option<&'static str>,
+}
+
+/// The user's Sidebery panels, in nav-bar order.
+pub const PANELS: &[Panel] = &[
+    Panel {
+        name: "Tabs",
+        color: PanelColor::Blue,
+        icon: icon::SEARCH,
+        home: None,
+    },
+    Panel {
+        name: "Reddit",
+        color: PanelColor::Purple,
+        icon: icon::TABS,
+        home: Some("https://reddit.com"),
+    },
+    Panel {
+        name: "Youtube",
+        color: PanelColor::Red,
+        icon: icon::PLAY,
+        home: Some("https://youtube.com"),
+    },
+    Panel {
+        name: "Globalcomix",
+        color: PanelColor::Blue,
+        icon: icon::CODE,
+        home: None,
+    },
+];
+
+/// The value carried while a tab is dragged.
+#[derive(Clone, Copy, Debug)]
+pub struct DraggedTab(pub TabId);
+
+/// Where a dragged tab would land, shown as a marker.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DropMarker {
+    /// Relative to a visible row of the active panel.
+    Row {
+        row: usize,
+        zone: Zone,
+        level_offset: i32,
+    },
+    /// Below the last row.
+    End { level_offset: i32 },
+    /// Into the pinned tabs.
+    Pinned,
+}
+
+/// Draws the dragged tab's title next to the pointer.
+pub struct DragPreview {
+    title: SharedString,
+}
+
+impl Render for DragPreview {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(8.))
+            .py(px(4.))
+            .max_w(px(220.))
+            .truncate()
+            .rounded(px(style::RADIUS))
+            .bg(style::toolbar_bg())
+            .text_color(style::active_fg())
+            .text_size(style::tab_font())
+            .child(self.title.clone())
+    }
+}
+
+/// The zone of a row the pointer is in: upper quarter, middle half, lower
+/// quarter (Sidebery's `top`/`bottom` slot bounds).
+fn zone_at(bounds: Bounds<Pixels>, y: Pixels) -> Zone {
+    let fraction = (y - bounds.origin.y) / bounds.size.height;
+    if fraction < 0.25 {
+        Zone::Before
+    } else if fraction < 0.75 {
+        Zone::Inside
+    } else {
+        Zone::After
+    }
+}
+
+fn icon_svg(data: &'static [u8], size: f32) -> Svg {
+    svg().data(data).size(px(size)).flex_none()
+}
+
+impl Browser {
+    pub(super) fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        v_flex_full()
+            .w(px(style::SIDEBAR_WIDTH))
+            .flex_none()
+            .relative()
+            .bg(style::frame_bg())
+            .text_color(style::frame_fg())
+            .text_size(style::tab_font())
+            .child(self.render_nav_bar(cx))
+            .child(self.render_pinned_bar(cx))
+            .child(self.render_tab_list(cx))
+            .when(self.hidden_panels_open, |this| {
+                this.child(self.render_hidden_panels(cx))
+            })
+    }
+
+    /// Panels with tabs, plus the active one (Sidebery `hideEmptyPanels`).
+    fn panel_shown(&self, panel: PanelId) -> bool {
+        panel == self.active_panel || self.tree.count(panel) > 0
+    }
+
+    fn render_nav_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let hidden_exists = (0..PANELS.len()).any(|panel| !self.panel_shown(panel));
+        h_flex()
+            .id("nav-bar")
+            .flex_none()
+            .gap(px(style::MARGIN))
+            .p(px(style::MARGIN))
+            .mb(px(style::MARGIN))
+            .bg(style::toolbar_bg())
+            .text_color(style::toolbar_fg())
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
+                this.switch_panel_by_wheel(event, window, cx)
+            }))
+            .children(
+                (0..PANELS.len())
+                    .filter(|panel| self.panel_shown(*panel))
+                    .map(|panel| self.render_panel_button(panel, cx)),
+            )
+            .when(hidden_exists, |this| {
+                this.child(
+                    nav_button("hidden-panels", icon::EXPAND, self.hidden_panels_open)
+                        .text_color(style::toolbar_fg())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.hidden_panels_open = !this.hidden_panels_open;
+                            cx.notify();
+                        })),
+                )
+            })
+            .child(div().flex_1())
+            .child(
+                nav_button("search", icon::SEARCH, self.search_visible).on_click(cx.listener(
+                    |this, _, window, cx| this.toggle_search(&super::ToggleSearch, window, cx),
+                )),
+            )
+            .child(
+                nav_button("settings", icon::SETTINGS, self.settings_visible)
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx))),
+            )
+    }
+
+    fn render_panel_button(&self, panel: PanelId, cx: &mut Context<Self>) -> Stateful<Div> {
+        let count = self.tree.count(panel);
+        nav_button(
+            ("panel", panel),
+            PANELS[panel].icon,
+            panel == self.active_panel,
+        )
+        .text_color(PANELS[panel].color.rgb())
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .right_0()
+                .px(px(2.))
+                .text_size(style::count_font())
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(style::toolbar_fg())
+                .when(count == 0, |this| this.opacity(0.5))
+                .child(count.to_string()),
+        )
+        .drag_over::<DraggedTab>(|style, _, _, _| style.border_1().border_color(style::accent()))
+        .on_drop(cx.listener(move |this, dragged: &DraggedTab, window, cx| {
+            this.move_tab_to_panel(dragged.0, panel, window, cx)
+        }))
+        .on_click(cx.listener(move |this, _, window, cx| this.select_panel(panel, window, cx)))
+    }
+
+    fn render_hidden_panels(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        v_flex()
+            .id("hidden-panels")
+            .absolute()
+            .top(px(style::NAV_BUTTON + style::MARGIN * 2.0))
+            .left(px(style::MARGIN))
+            .p(px(style::MARGIN))
+            .gap(px(style::MARGIN))
+            .rounded(px(style::RADIUS + style::MARGIN))
+            .bg(style::toolbar_bg())
+            .shadow_lg()
+            .children(
+                (0..PANELS.len())
+                    .filter(|panel| !self.panel_shown(*panel))
+                    .map(|panel| {
+                        h_flex()
+                            .id(("hidden-panel", panel))
+                            .h(px(style::NAV_BUTTON))
+                            .pr(px(12.))
+                            .gap(px(7.))
+                            .rounded(px(style::RADIUS))
+                            .hover(|row| row.bg(style::hover_overlay()))
+                            .text_color(PANELS[panel].color.rgb())
+                            .child(div().w(px(7.)))
+                            .child(icon_svg(PANELS[panel].icon, 16.))
+                            .child(PANELS[panel].name)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.hidden_panels_open = false;
+                                this.select_panel(panel, window, cx)
+                            }))
+                    }),
+            )
+    }
+
+    fn render_pinned_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let pinned = self.tree.pinned();
+        let dragging = cx.has_active_drag();
+        let marked = self.drop_marker == Some(DropMarker::Pinned);
+        h_flex()
+            .id("pinned-bar")
+            .flex_none()
+            .flex_wrap()
+            .gap(px(style::MARGIN))
+            .px(px(style::MARGIN))
+            .when(!pinned.is_empty() || dragging, |this| {
+                this.pb(px(style::MARGIN))
+            })
+            .children(pinned.into_iter().map(|id| self.render_pinned_tab(id, cx)))
+            .when(dragging, |this| {
+                this.child(
+                    div()
+                        .size(px(style::PINNED_SIZE))
+                        .rounded(px(style::RADIUS))
+                        .border_1()
+                        .border_dashed()
+                        .border_color(if marked {
+                            style::accent()
+                        } else {
+                            style::indent_line()
+                        }),
+                )
+            })
+            .on_drag_move(
+                cx.listener(|this, event: &DragMoveEvent<DraggedTab>, _, cx| {
+                    if event.bounds.contains(&event.event.position) {
+                        this.set_drop_marker(Some(DropMarker::Pinned), cx);
+                    }
+                }),
+            )
+            .on_drop(cx.listener(|this, dragged: &DraggedTab, window, cx| {
+                this.drop_tab(dragged.0, window, cx)
+            }))
+    }
+
+    fn render_pinned_tab(&self, id: TabId, cx: &mut Context<Self>) -> Stateful<Div> {
+        let active = id == self.active;
+        let panel = self.tree.panel(id).unwrap_or(0);
+        let tab = self.tabs.get(&id);
+        div()
+            .id(("pinned", id as usize))
+            .relative()
+            .size(px(style::PINNED_SIZE))
+            .flex_none()
+            .rounded(px(style::RADIUS))
+            .when(active, |this| this.bg(style::active_bg()).shadow_sm())
+            .when(!active, |this| this.hover(|s| s.bg(style::hover_overlay())))
+            .child(
+                div()
+                    .absolute()
+                    .top(px((style::PINNED_SIZE - style::FAVICON) / 2.0))
+                    .left(px((style::PINNED_SIZE - style::FAVICON) / 2.0))
+                    .child(favicon_box(tab, active, false)),
+            )
+            .when(panel != 0, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .bottom(px(1.))
+                        .left(px((style::PINNED_SIZE - style::FAVICON) / 2.0))
+                        .w(px(style::FAVICON))
+                        .h(px(2.))
+                        .bg(PANELS[panel].color.rgb()),
+                )
+            })
+            .when_some(tab.filter(|t| t.playing || t.muted), |this, tab| {
+                this.child(pinned_audio_badge(tab))
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _, _| {
+                    this.press_x = event.position.x;
+                }),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| this.select_tab(id, window, cx)))
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(move |this, _, window, cx| this.close_tab(id, window, cx)),
+            )
+            .on_drag(DraggedTab(id), self.drag_preview(id))
+    }
+
+    fn render_tab_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let rows = self.tree.rows(self.active_panel);
+        let end_marked = matches!(self.drop_marker, Some(DropMarker::End { .. }));
+        let end_level = end_marked.then(|| self.marker_level(&rows)).flatten();
+        v_flex()
+            .id("tab-list")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px(px(style::MARGIN))
+            .gap(px(style::MARGIN))
+            .children(
+                rows.iter()
+                    .enumerate()
+                    .map(|(index, row)| self.render_tab_row(&rows, index, *row, cx)),
+            )
+            .child(self.render_new_tab_bar(cx))
+            .child(
+                div()
+                    .id("tab-list-end")
+                    .relative()
+                    .flex_1()
+                    .min_h(px(64.))
+                    .when_some(end_level, |this, level| {
+                        this.child(drop_line(level, px(-style::MARGIN)))
+                    })
+                    .on_drag_move(
+                        cx.listener(|this, event: &DragMoveEvent<DraggedTab>, _, cx| {
+                            if event.bounds.contains(&event.event.position) {
+                                let level_offset = this.level_offset(event.event.position.x);
+                                this.set_drop_marker(Some(DropMarker::End { level_offset }), cx);
+                            }
+                        }),
+                    )
+                    .on_drop(cx.listener(|this, dragged: &DraggedTab, window, cx| {
+                        this.drop_tab(dragged.0, window, cx)
+                    })),
+            )
+    }
+
+    fn render_tab_row(
+        &self,
+        rows: &[Row],
+        index: usize,
+        row: Row,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let id = row.id;
+        let active = id == self.active;
+        let tab = self.tabs.get(&id);
+        let marker = self.row_marker(index);
+        let marker_level = marker.and_then(|_| self.marker_level(rows));
+        div()
+            .id(("tab", id as usize))
+            .group("tab-row")
+            .relative()
+            .flex_none()
+            .h(px(style::TAB_HEIGHT))
+            .pl(px(row.level as f32 * style::INDENT))
+            .children((0..row.level).map(|depth| level_line(row.level, depth)))
+            .child(self.render_tab_body(row, active, tab, marker == Some(Zone::Inside), cx))
+            .when_some(marker.zip(marker_level), |this, (zone, level)| match zone {
+                Zone::Before => this.child(drop_line(level, px(-style::MARGIN))),
+                Zone::After => this.child(drop_line(level, px(style::TAB_HEIGHT))),
+                Zone::Inside => this,
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _, _| {
+                    this.press_x = event.position.x;
+                }),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| this.select_tab(id, window, cx)))
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(move |this, _, window, cx| this.close_tab(id, window, cx)),
+            )
+            .on_drag(DraggedTab(id), self.drag_preview(id))
+            .on_drag_move(cx.listener(
+                move |this, event: &DragMoveEvent<DraggedTab>, window, cx| {
+                    if !event.bounds.contains(&event.event.position) {
+                        return;
+                    }
+                    let zone = zone_at(event.bounds, event.event.position.y);
+                    let level_offset = this.level_offset(event.event.position.x);
+                    let marker = DropMarker::Row {
+                        row: index,
+                        zone,
+                        level_offset,
+                    };
+                    if this.drop_marker != Some(marker) {
+                        this.set_drop_marker(Some(marker), cx);
+                        if zone == Zone::Inside {
+                            this.activate_after_hover(id, window, cx);
+                        }
+                    }
+                },
+            ))
+            .on_drop(cx.listener(|this, dragged: &DraggedTab, window, cx| {
+                this.drop_tab(dragged.0, window, cx)
+            }))
+    }
+
+    fn render_tab_body(
+        &self,
+        row: Row,
+        active: bool,
+        tab: Option<&TabState>,
+        drop_inside: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let id = row.id;
+        let audible = tab.is_some_and(|t| t.playing || t.muted);
+        let title_indent = if audible {
+            style::FAVICON - 1.0 + style::AUDIO_BUTTON
+        } else {
+            style::FAVICON - 1.0 + style::FAV_MARGIN + style::TAB_PADDING
+        };
+        let panel = self.tree.panel(id).unwrap_or(0);
+        div()
+            .relative()
+            .size_full()
+            .rounded(px(style::RADIUS))
+            .when(active, |this| {
+                this.bg(style::active_bg())
+                    .text_color(style::active_fg())
+                    .shadow_sm()
+            })
+            .when(!active, |this| this.hover(|s| s.bg(style::hover_overlay())))
+            .when(drop_inside, |this| {
+                this.border_1().border_color(style::accent())
+            })
+            .child(self.render_tab_favicon(row, active, tab, cx))
+            .when_some(tab.filter(|_| audible), |this, tab| {
+                this.child(self.render_audio_button(id, tab, cx))
+            })
+            .child(
+                div()
+                    .absolute()
+                    .top(px(style::TAB_PADDING + style::TITLE_PADDING))
+                    .left(px(style::TAB_PADDING + style::FAV_MARGIN + title_indent))
+                    .right(px(style::TAB_PADDING * 2.0))
+                    .group_hover("tab-row", |s| s.right(px(style::TAB_HEIGHT)))
+                    .line_height(px(style::TITLE_LINE))
+                    .truncate()
+                    .child(tab.map_or_else(|| SharedString::from(""), |t| t.title.clone())),
+            )
+            .child(self.render_close_button(id, cx))
+            .when(panel != 0, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .right_0()
+                        .top(px(style::RADIUS))
+                        .w(px(2.))
+                        .h(px(style::TAB_HEIGHT - style::RADIUS * 2.0))
+                        .bg(PANELS[panel].color.rgb()),
+                )
+            })
+    }
+
+    /// The favicon; on a parent it also folds and unfolds the branch.
+    fn render_tab_favicon(
+        &self,
+        row: Row,
+        active: bool,
+        tab: Option<&TabState>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let id = row.id;
+        let offset = style::TAB_PADDING + style::FAV_MARGIN;
+        div()
+            .id(("favicon", id as usize))
+            .absolute()
+            .top(px(offset))
+            .left(px(offset))
+            .size(px(style::FAVICON))
+            .group("favicon")
+            .child(favicon_box(tab, active, row.folded))
+            .when(row.is_parent, |this| {
+                this.child(fold_icon(row.folded))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.toggle_fold(id, cx);
+                    }))
+            })
+            .when(row.folded && row.branch_len > 0, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .right(px(-2.))
+                        .bottom(px(-6.))
+                        .text_size(style::count_font())
+                        .line_height(px(10.))
+                        .child(row.branch_len.to_string()),
+                )
+            })
+    }
+
+    fn render_audio_button(
+        &self,
+        id: TabId,
+        tab: &TabState,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let size = style::AUDIO_BUTTON;
+        div()
+            .id(("audio", id as usize))
+            .absolute()
+            .top(px(style::TAB_PADDING
+                + (style::TITLE_LINE + style::TITLE_PADDING * 2.0 - size)
+                    / 2.0))
+            .left(px(style::TAB_PADDING + style::FAVICON + style::FAV_MARGIN))
+            .size(px(size))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(style::RADIUS))
+            .hover(|s| s.bg(style::with_opacity(style::active_fg(), 0.12)))
+            .child(icon_svg(
+                if tab.muted { icon::MUTE } else { icon::LOUD },
+                12.,
+            ))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.toggle_mute(id, cx);
+            }))
+    }
+
+    fn render_close_button(&self, id: TabId, cx: &mut Context<Self>) -> impl IntoElement {
+        let size = style::TAB_HEIGHT - style::CLOSE_MARGIN * 2.0;
+        div()
+            .id(("close", id as usize))
+            .absolute()
+            .top(px(style::CLOSE_MARGIN))
+            .right(px(style::CLOSE_MARGIN))
+            .size(px(size))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(style::RADIUS - style::CLOSE_MARGIN))
+            .invisible()
+            .group_hover("tab-row", |s| s.visible())
+            .hover(|s| s.bg(style::hover_overlay()))
+            .child(icon_svg(icon::CLOSE, 18.).opacity(0.7))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.close_tab(id, window, cx);
+            }))
+    }
+
+    /// Sidebery's new-tab bar after the tabs: a wide "+" and the panel's
+    /// own page button. Middle-click on "+" opens a child of the active tab.
+    fn render_new_tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let panel = self.active_panel;
+        h_flex()
+            .flex_none()
+            .gap(px(style::MARGIN))
+            .child(
+                new_tab_button("new-tab", icon::PLUS)
+                    .flex_1()
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.new_tab(&super::NewTab, window, cx)),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Middle,
+                        cx.listener(|this, _, window, cx| this.new_child_tab(window, cx)),
+                    ),
+            )
+            .when_some(PANELS[panel].home, |this, home| {
+                this.child(
+                    new_tab_button("new-tab-home", PANELS[panel].icon)
+                        .w(px(style::NEW_TAB_BUTTON))
+                        .text_color(PANELS[panel].color.rgb())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.open_tab(
+                                panel,
+                                Placement::PanelStart,
+                                Some(home.into()),
+                                window,
+                                cx,
+                            )
+                        })),
+                )
+            })
+    }
+
+    fn drag_preview(
+        &self,
+        id: TabId,
+    ) -> impl Fn(&DraggedTab, Point<Pixels>, &mut Window, &mut App) -> Entity<DragPreview> + 'static
+    {
+        let title = self
+            .tabs
+            .get(&id)
+            .map_or_else(SharedString::default, |t| t.title.clone());
+        move |_, _, _, cx| {
+            let title = title.clone();
+            cx.new(|_| DragPreview { title })
+        }
+    }
+
+    /// Whole tree levels the pointer moved left of where the drag started.
+    fn level_offset(&self, x: Pixels) -> i32 {
+        ((x - self.press_x) / px(style::DROP_LEVEL_STEP)) as i32
+    }
+
+    /// The marker's zone if it points at row `index`.
+    fn row_marker(&self, index: usize) -> Option<Zone> {
+        match self.drop_marker {
+            Some(DropMarker::Row { row, zone, .. }) if row == index => Some(zone),
+            _ => None,
+        }
+    }
+
+    /// The tree level a drop at the current marker would get.
+    fn marker_level(&self, rows: &[Row]) -> Option<usize> {
+        let drop = self.marker_drop(rows)?;
+        Some(match drop.parent {
+            Some(parent) => rows.iter().find(|r| r.id == parent)?.level + 1,
+            None => 0,
+        })
+    }
+
+    fn switch_panel_by_wheel(
+        &mut self,
+        event: &ScrollEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let dy = event.delta.pixel_delta(px(style::TAB_HEIGHT)).y;
+        if dy == px(0.) || self.wheel_switched.elapsed() < Duration::from_millis(128) {
+            return;
+        }
+        let shown: Vec<PanelId> = (0..PANELS.len()).filter(|p| self.panel_shown(*p)).collect();
+        let Some(position) = shown.iter().position(|p| *p == self.active_panel) else {
+            return;
+        };
+        // Wheel down (negative delta in GPUI) moves to the next panel.
+        let next = if dy < px(0.) {
+            shown.get(position + 1)
+        } else {
+            position.checked_sub(1).and_then(|p| shown.get(p))
+        };
+        if let Some(&panel) = next {
+            self.wheel_switched = std::time::Instant::now();
+            self.select_panel(panel, window, cx);
+        }
+    }
+}
+
+fn v_flex_full() -> Div {
+    div().flex().flex_col().h_full()
+}
+
+fn nav_button(id: impl Into<ElementId>, data: &'static [u8], active: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .relative()
+        .size(px(style::NAV_BUTTON))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(style::RADIUS))
+        .when(active, |this| {
+            this.bg(style::hover_overlay())
+                .border_1()
+                .border_color(rgba(0xffffff12))
+        })
+        .hover(|s| s.bg(style::hover_overlay()))
+        .active(|s| s.bg(style::pressed_overlay()))
+        .child(icon_svg(data, 16.))
+}
+
+fn new_tab_button(id: &'static str, data: &'static [u8]) -> Stateful<Div> {
+    div()
+        .id(id)
+        .h(px(style::NEW_TAB_BUTTON))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(style::RADIUS))
+        .hover(|s| s.bg(style::hover_overlay()))
+        .active(|s| s.bg(style::pressed_overlay()))
+        .child(icon_svg(data, 16.))
+}
+
+/// The page's favicon (or a globe), with the loading spinner over its
+/// lower right corner. Folded parents dim it under the fold arrow.
+fn favicon_box(tab: Option<&TabState>, active: bool, folded: bool) -> Div {
+    let loading = tab.is_some_and(|t| t.loading);
+    let icon: AnyElement = match tab.and_then(|t| t.favicon.clone()) {
+        Some(image) => img(image).size(px(style::FAVICON)).into_any_element(),
+        None => icon_svg(icon::WEB, style::FAVICON)
+            .opacity(0.8)
+            .into_any_element(),
+    };
+    let fg = if active {
+        style::active_fg()
+    } else {
+        style::frame_fg()
+    };
+    div()
+        .relative()
+        .size(px(style::FAVICON))
+        .child(
+            div()
+                .size_full()
+                .when(folded, |this| this.opacity(0.2))
+                .group_hover("favicon", |s| s.opacity(0.2))
+                .child(icon),
+        )
+        .when(loading, |this| this.child(spinner(fg)))
+}
+
+/// Sidebery's progress spinner: a 12 px ring turning twice a second.
+fn spinner(fg: Rgba) -> Div {
+    let place = |svg: Svg| svg.absolute().top_0().left_0();
+    div()
+        .absolute()
+        .right(px(-4.))
+        .bottom(px(-4.))
+        .size(px(12.))
+        .child(place(icon_svg(icon::SPINNER_TRACK, 12.)).text_color(style::progress_track()))
+        .child(
+            place(icon_svg(icon::SPINNER_ARC, 12.))
+                .text_color(fg)
+                .with_timed_transformation(TimedTransformation::rotation(
+                    Duration::from_millis(500),
+                    Transformation::default(),
+                )),
+        )
+}
+
+/// The fold arrow: shown while hovering a parent's favicon, pointing right
+/// while the branch is folded.
+fn fold_icon(folded: bool) -> Svg {
+    let arrow = icon_svg(icon::EXPAND, style::FAVICON)
+        .absolute()
+        .top_0()
+        .left_0();
+    if folded {
+        arrow.with_transformation(Transformation::rotate(radians(
+            -std::f32::consts::FRAC_PI_2,
+        )))
+    } else {
+        arrow.invisible().group_hover("favicon", |s| s.visible())
+    }
+}
+
+fn pinned_audio_badge(tab: &TabState) -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .right_0()
+        .size(px(16.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(style::RADIUS - 1.0))
+        .bg(style::frame_bg())
+        .border_1()
+        .border_color(rgb(0x7a7a7a))
+        .child(icon_svg(
+            if tab.muted { icon::MUTE } else { icon::LOUD },
+            12.,
+        ))
+}
+
+/// One of Sidebery's tree lines: a 1 px line left of the row per level.
+fn level_line(level: usize, depth: usize) -> Div {
+    let x = (level - depth) as f32 * style::INDENT - style::INDENT / 2.0;
+    div()
+        .absolute()
+        .left(px(x))
+        .top(px(-(4.0 + style::MARGIN)))
+        .w(px(1.))
+        .h(px(style::TAB_HEIGHT + style::MARGIN))
+        .bg(style::indent_line())
+}
+
+/// The accent line where a dragged tab would be inserted at `level`.
+fn drop_line(level: usize, top: Pixels) -> Div {
+    div()
+        .absolute()
+        .left(px(level as f32 * style::INDENT))
+        .right_0()
+        .top(top)
+        .h(px(style::MARGIN))
+        .rounded(px(1.))
+        .bg(style::accent())
+}

@@ -1,7 +1,10 @@
-//! The browser window: container bar, tab sidebar, URL bar, search bar,
-//! settings panel and the page.
+//! The browser window: Sidebery-style sidebar (panels, pinned tabs, tab
+//! tree), URL bar, search bar, settings panel and the page.
 
+use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
@@ -14,12 +17,15 @@ use gpui_kit::*;
 
 mod config_page;
 mod history_panel;
+mod sidebar;
 mod style;
 mod toolbar;
 
 use crate::engine::{Command, Engine, Event, TabId};
 use crate::page::Page;
-use crate::settings::{SEARCH_ENGINES, Settings, normalized_url, truncated_title};
+use crate::settings::{SEARCH_ENGINES, Settings};
+use crate::tabs::{self, PanelId, Placement, Row, TabTree, Zone};
+use sidebar::{DropMarker, PANELS};
 
 actions!(browser, [NewTab, ToggleSearch, HideOverlays]);
 
@@ -31,53 +37,43 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
-struct Container {
-    name: &'static str,
-    color: u32,
-    icon: IconName,
-}
-
-const CONTAINERS: &[Container] = &[
-    Container {
-        name: "Default",
-        color: 0x4a90d9,
-        icon: IconName::Globe,
-    },
-    Container {
-        name: "Work",
-        color: 0xe9967a,
-        icon: IconName::Briefcase,
-    },
-    Container {
-        name: "Personal",
-        color: 0x90ee90,
-        icon: IconName::User,
-    },
-    Container {
-        name: "Shopping",
-        color: 0xdda0dd,
-        icon: IconName::ShoppingCart,
-    },
-];
-
+/// One network session per panel.
 pub fn container_count() -> usize {
-    CONTAINERS.len()
+    PANELS.len()
 }
 
-struct Tab {
-    id: TabId,
-    title: String,
+/// How long a dragged tab hovers over another before that one activates
+/// (Sidebery `dndTabActDelay`).
+const DRAG_ACTIVATE_DELAY: Duration = Duration::from_millis(750);
+
+/// What the sidebar shows for each tab, from the engine's events.
+#[derive(Default)]
+struct TabState {
+    title: SharedString,
     url: String,
-    container: usize,
+    loading: bool,
+    playing: bool,
+    muted: bool,
+    favicon: Option<Arc<Image>>,
 }
 
 pub struct Browser {
     engine: Rc<Engine>,
     page: Entity<Page>,
-    tabs: Vec<Tab>,
+    tree: TabTree,
+    tabs: HashMap<TabId, TabState>,
     active: TabId,
-    /// `None` shows the tabs of every container.
-    selected_container: Option<usize>,
+    active_panel: PanelId,
+    /// Each panel's last active tab, restored when switching to the panel.
+    panel_tabs: HashMap<PanelId, TabId>,
+    hidden_panels_open: bool,
+    /// Where the dragged tab would land, while a drag is over the sidebar.
+    drop_marker: Option<DropMarker>,
+    /// The tab a drag hovers inside; it activates after a delay.
+    hover_target: Option<TabId>,
+    /// Pointer x of the last press in the sidebar: a drag starts there.
+    press_x: Pixels,
+    wheel_switched: Instant,
     settings: Settings,
     search_visible: bool,
     settings_visible: bool,
@@ -131,9 +127,16 @@ impl Browser {
         let mut browser = Self {
             engine,
             page,
-            tabs: Vec::new(),
+            tree: TabTree::new(),
+            tabs: HashMap::new(),
             active: 0,
-            selected_container: None,
+            active_panel: 0,
+            panel_tabs: HashMap::new(),
+            hidden_panels_open: false,
+            drop_marker: None,
+            hover_target: None,
+            press_x: px(0.),
+            wheel_switched: Instant::now(),
             settings: Settings::default(),
             search_visible: false,
             settings_visible: false,
@@ -143,58 +146,65 @@ impl Browser {
             engine_error: None,
             _subscriptions: subscriptions,
         };
-        browser.open_tab(0, window, cx);
+        browser.open_tab(0, Placement::PanelStart, None, window, cx);
         browser
     }
 
     fn handle_events(&mut self, events: Vec<Event>, window: &mut Window, cx: &mut Context<Self>) {
         for event in events {
-            match event {
-                Event::Loading { .. } => {
-                    // sidebar: loading indicator
-                }
-                Event::Audio { .. } => {
-                    // sidebar: audio and mute state
-                }
-                Event::Favicon { .. } => {
-                    // sidebar: favicon image
-                }
-                Event::Opened { .. } => {
-                    // sidebar: page-created tabs
-                }
-                Event::CloseRequested(_) => {
-                    // sidebar: close requested by page
-                }
-                Event::Navigation { .. } => {
-                    // sidebar: back and forward availability
-                }
-                Event::Title { tab, title } => {
-                    if let Some(t) = self.tab_mut(tab) {
-                        t.title = title;
-                        cx.notify();
-                    }
-                }
-                Event::Uri { tab, uri } => self.update_uri(tab, uri, window, cx),
-                Event::Cursor { tab, cursor } => {
-                    self.page
-                        .update(cx, |page, cx| page.set_cursor(tab, cursor, cx));
-                }
-                Event::Closed(tab) => {
-                    self.page.update(cx, |page, _| page.forget_tab(tab, window));
-                }
-                Event::Failed(message) => {
-                    self.engine_error = Some(message);
-                    cx.notify();
-                }
+            self.handle_event(event, window, cx);
+        }
+        cx.notify();
+    }
+
+    fn handle_event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            Event::Title { tab, title } => self.update_tab(tab, |t| t.title = title.into()),
+            Event::Uri { tab, uri } => self.update_uri(tab, uri, window, cx),
+            Event::Loading { tab, loading } => self.update_tab(tab, |t| t.loading = loading),
+            Event::Audio {
+                tab,
+                playing,
+                muted,
+            } => self.update_tab(tab, |t| {
+                t.playing = playing;
+                t.muted = muted;
+            }),
+            Event::Favicon { tab, png } => self.update_tab(tab, |t| {
+                t.favicon =
+                    png.map(|png| Arc::new(Image::from_bytes(ImageFormat::Png, png.to_vec())))
+            }),
+            Event::Opened {
+                tab,
+                opener,
+                background,
+            } => self.adopt_tab(tab, opener, background, window, cx),
+            Event::CloseRequested(tab) => self.close_tab(tab, window, cx),
+            Event::Navigation { .. } => {
+                // toolbar: back and forward availability
             }
+            Event::Cursor { tab, cursor } => {
+                self.page
+                    .update(cx, |page, cx| page.set_cursor(tab, cursor, cx));
+            }
+            Event::Closed(tab) => {
+                self.page.update(cx, |page, _| page.forget_tab(tab, window));
+            }
+            Event::Failed(message) => self.engine_error = Some(message),
+        }
+    }
+
+    fn update_tab(&mut self, tab: TabId, update: impl FnOnce(&mut TabState)) {
+        if let Some(state) = self.tabs.get_mut(&tab) {
+            update(state);
         }
     }
 
     fn update_uri(&mut self, tab: TabId, uri: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(t) = self.tab_mut(tab) else {
+        let Some(state) = self.tabs.get_mut(&tab) else {
             return;
         };
-        t.url = uri.clone();
+        state.url = uri.clone();
         if tab == self.active {
             self.url_input
                 .update(cx, |input, cx| input.set_value(uri, window, cx));
@@ -202,69 +212,281 @@ impl Browser {
         cx.notify();
     }
 
-    fn tab_mut(&mut self, id: TabId) -> Option<&mut Tab> {
-        self.tabs.iter_mut().find(|t| t.id == id)
-    }
-
-    fn open_tab(&mut self, container: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let id = self.engine.allocate_tab_id();
+    /// Creates the tab's page surface and records it in the tree.
+    fn add_tab(
+        &mut self,
+        id: TabId,
+        panel: PanelId,
+        placement: Placement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<crate::presenter::WaylandObject> {
         let surface = match self.page.update(cx, |page, _| page.add_tab(id, window)) {
             Ok(surface) => surface,
             Err(error) => {
                 self.engine_error = Some(format!("tab surface: {error:#}"));
                 cx.notify();
-                return;
+                return None;
             }
+        };
+        self.tree.insert(id, panel, placement);
+        self.tabs.insert(
+            id,
+            TabState {
+                title: "New Tab".into(),
+                ..TabState::default()
+            },
+        );
+        Some(surface)
+    }
+
+    fn open_tab(
+        &mut self,
+        panel: PanelId,
+        placement: Placement,
+        url: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = self.engine.allocate_tab_id();
+        let Some(surface) = self.add_tab(id, panel, placement, window, cx) else {
+            return;
         };
         self.engine.send(Command::Open {
             tab: id,
-            container,
+            container: panel,
             surface,
         });
-        self.tabs.push(Tab {
-            id,
-            title: "New Tab".into(),
-            url: String::new(),
-            container,
-        });
         self.select_tab(id, window, cx);
-        self.url_input
-            .update(cx, |input, cx| input.focus(window, cx));
+        match url {
+            Some(url) => self.load(url, window, cx),
+            None => self
+                .url_input
+                .update(cx, |input, cx| input.focus(window, cx)),
+        }
+    }
+
+    /// A tab the page opened (link in a new tab, `window.open`): it goes
+    /// after the opener's branch, at the opener's level (Sidebery
+    /// `moveNewTabParent = sibling`).
+    fn adopt_tab(
+        &mut self,
+        id: TabId,
+        opener: TabId,
+        background: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let panel = self.tree.panel(opener).unwrap_or(self.active_panel);
+        let placement = Placement::AfterOpenerBranch(opener);
+        let Some(surface) = self.add_tab(id, panel, placement, window, cx) else {
+            return;
+        };
+        self.engine.send(Command::Attach { tab: id, surface });
+        if !background {
+            self.select_tab(id, window, cx);
+        }
     }
 
     fn new_tab(&mut self, _: &NewTab, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_tab(self.selected_container.unwrap_or(0), window, cx);
+        self.open_tab(self.active_panel, Placement::PanelStart, None, window, cx);
     }
 
+    /// Middle-click on the new-tab button: a child of the active tab
+    /// (Sidebery `newTabMiddleClickAction = new_child`).
+    fn new_child_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let placement = match self.tree.panel(self.active) {
+            Some(panel) if panel == self.active_panel && !self.tree.is_pinned(self.active) => {
+                Placement::LastChildOf(self.active)
+            }
+            _ => Placement::PanelStart,
+        };
+        self.open_tab(self.active_panel, placement, None, window, cx);
+    }
+
+    /// Closes a tab, and its branch when folded. The last tab stays open.
     fn close_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.tabs.len() <= 1 {
+        let doomed = if self.tree.is_folded(id) {
+            self.tree.branch(id)
+        } else {
+            vec![id]
+        };
+        if doomed.len() >= self.tabs.len() {
             return;
         }
-        let Some(index) = self.tabs.iter().position(|t| t.id == id) else {
-            return;
-        };
-        self.tabs.remove(index);
-        self.engine.send(Command::Close(id));
-        self.page.update(cx, |page, _| page.remove_tab(id));
-        if id == self.active {
-            let next = self.tabs[index.min(self.tabs.len() - 1)].id;
-            self.select_tab(next, window, cx);
+        let next = self.tree.next_active_after_close(id);
+        for tab in self.tree.remove(id) {
+            self.tabs.remove(&tab);
+            self.engine.send(Command::Close(tab));
+            self.page.update(cx, |page, _| page.remove_tab(tab));
+        }
+        if !self.tabs.contains_key(&self.active) {
+            let next = next.or_else(|| self.tabs.keys().copied().min());
+            if let Some(next) = next {
+                self.select_tab(next, window, cx);
+            }
         }
         cx.notify();
     }
 
     fn select_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         self.active = id;
+        if !self.tree.is_pinned(id)
+            && let Some(panel) = self.tree.panel(id)
+        {
+            self.active_panel = panel;
+            self.panel_tabs.insert(panel, id);
+        }
         let url = self
             .tabs
-            .iter()
-            .find(|t| t.id == id)
+            .get(&id)
             .map(|t| t.url.clone())
             .unwrap_or_default();
         self.url_input
             .update(cx, |input, cx| input.set_value(url, window, cx));
         self.page.update(cx, |page, cx| page.set_active(id, cx));
         cx.notify();
+    }
+
+    /// Shows a panel and activates its last active tab (Sidebery
+    /// `activateLastTabOnPanelSwitching`).
+    fn select_panel(&mut self, panel: PanelId, window: &mut Window, cx: &mut Context<Self>) {
+        self.active_panel = panel;
+        let last = self
+            .panel_tabs
+            .get(&panel)
+            .copied()
+            .filter(|tab| self.tree.panel(*tab) == Some(panel) && !self.tree.is_pinned(*tab))
+            .or_else(|| self.tree.rows(panel).first().map(|row| row.id));
+        if let Some(tab) = last {
+            self.select_tab(tab, window, cx);
+        }
+        cx.notify();
+    }
+
+    fn toggle_fold(&mut self, id: TabId, cx: &mut Context<Self>) {
+        self.tree.toggle_fold(id);
+        cx.notify();
+    }
+
+    fn toggle_mute(&mut self, id: TabId, cx: &mut Context<Self>) {
+        let Some(state) = self.tabs.get_mut(&id) else {
+            return;
+        };
+        state.muted = !state.muted;
+        self.engine.send(Command::SetMuted {
+            tab: id,
+            muted: state.muted,
+        });
+        cx.notify();
+    }
+
+    /// Moves a tab's branch to the end of another panel; its pages reload
+    /// in that panel's session.
+    fn move_tab_to_panel(
+        &mut self,
+        id: TabId,
+        panel: PanelId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.drop_marker = None;
+        let from = self.tree.panel(id);
+        self.tree.move_to_panel_end(id, panel);
+        self.reopen_moved(id, from, window, cx);
+    }
+
+    /// Reloads a moved branch in its new panel's session.
+    fn reopen_moved(
+        &mut self,
+        id: TabId,
+        from: Option<PanelId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let to = self.tree.panel(id);
+        if to != from
+            && let Some(panel) = to
+        {
+            for tab in self.tree.branch(id) {
+                self.engine.send(Command::Reopen {
+                    tab,
+                    container: panel,
+                });
+            }
+        }
+        if self.tree.branch(id).contains(&self.active) {
+            self.select_tab(self.active, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Drops a dragged tab at the current marker.
+    fn drop_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        let marker = self.drop_marker.take();
+        self.hover_target = None;
+        let from = self.tree.panel(id);
+        match marker {
+            Some(DropMarker::Pinned) => self.tree.set_pinned(id, true),
+            Some(_) => {
+                let rows = self.tree.rows(self.active_panel);
+                if let Some(drop) = self.marker_drop_for(marker, &rows) {
+                    self.tree.move_branch(id, drop);
+                }
+            }
+            None => {}
+        }
+        self.reopen_moved(id, from, window, cx);
+    }
+
+    fn set_drop_marker(&mut self, marker: Option<DropMarker>, cx: &mut Context<Self>) {
+        if self.drop_marker != marker {
+            self.drop_marker = marker;
+            self.hover_target = None;
+            cx.notify();
+        }
+    }
+
+    /// Activates the tab a drag rests inside, after a delay (Sidebery
+    /// `dndTabAct`).
+    fn activate_after_hover(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        self.hover_target = Some(id);
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(DRAG_ACTIVATE_DELAY).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.hover_target == Some(id) && cx.has_active_drag() {
+                    this.select_tab(id, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Where a drop at the current marker would put a tab.
+    fn marker_drop(&self, rows: &[Row]) -> Option<tabs::Drop> {
+        self.marker_drop_for(self.drop_marker, rows)
+    }
+
+    fn marker_drop_for(&self, marker: Option<DropMarker>, rows: &[Row]) -> Option<tabs::Drop> {
+        match marker? {
+            DropMarker::Row {
+                row,
+                zone,
+                level_offset,
+            } => Some(tabs::drop_target(rows, row, zone, level_offset)),
+            DropMarker::End { level_offset } if !rows.is_empty() => Some(tabs::drop_target(
+                rows,
+                rows.len() - 1,
+                Zone::After,
+                level_offset,
+            )),
+            DropMarker::End { .. } => Some(tabs::Drop {
+                panel: self.active_panel,
+                parent: None,
+                before: None,
+            }),
+            DropMarker::Pinned => None,
+        }
     }
 
     fn load(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -281,7 +503,8 @@ impl Browser {
         if text.trim().is_empty() {
             return;
         }
-        self.load(normalized_url(&text), window, cx);
+        let url = self.settings.address_url(&text);
+        self.load(url, window, cx);
     }
 
     fn execute_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -318,18 +541,14 @@ impl Browser {
     /// Escape closes an open panel and gives the keyboard back to the page;
     /// otherwise it goes on to the page.
     fn hide_overlays(&mut self, _: &HideOverlays, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.search_visible && !self.settings_visible {
+        if !self.search_visible && !self.settings_visible && !self.hidden_panels_open {
             cx.propagate();
             return;
         }
         self.search_visible = false;
         self.settings_visible = false;
+        self.hidden_panels_open = false;
         self.page.update(cx, |page, cx| page.focus(window, cx));
-        cx.notify();
-    }
-
-    fn select_container(&mut self, container: Option<usize>, cx: &mut Context<Self>) {
-        self.selected_container = container;
         cx.notify();
     }
 }
@@ -357,6 +576,11 @@ async fn receive_events(
 
 impl Render for Browser {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A drag that ended outside every drop target leaves no marker.
+        if !cx.has_active_drag() {
+            self.drop_marker = None;
+            self.hover_target = None;
+        }
         h_flex()
             .id("browser")
             .key_context("Browser")
@@ -364,7 +588,7 @@ impl Render for Browser {
             .on_action(cx.listener(Self::toggle_search))
             .on_action(cx.listener(Self::hide_overlays))
             .size_full()
-            .bg(cx.theme().background)
+            .bg(style::frame_bg())
             .text_color(cx.theme().foreground)
             .child(self.render_sidebar(cx))
             .child(
@@ -372,6 +596,7 @@ impl Render for Browser {
                     .flex_1()
                     .h_full()
                     .min_w_0()
+                    .bg(cx.theme().background)
                     .p_2()
                     .gap_1()
                     .child(self.render_url_bar(cx))
@@ -396,135 +621,6 @@ impl Render for Browser {
 }
 
 impl Browser {
-    fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        v_flex()
-            .w(px(220.))
-            .h_full()
-            .flex_none()
-            .bg(theme.sidebar)
-            .border_r_1()
-            .border_color(theme.sidebar_border)
-            .child(self.render_container_bar(cx))
-            .child(
-                v_flex()
-                    .id("tab-list")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .p_1()
-                    .gap_0p5()
-                    .children(
-                        self.tabs
-                            .iter()
-                            .filter(|t| self.selected_container.is_none_or(|c| c == t.container))
-                            .map(|t| self.render_tab_row(t, cx)),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .justify_center()
-                    .gap_1()
-                    .p_1()
-                    .border_t_1()
-                    .border_color(cx.theme().sidebar_border)
-                    .child(
-                        Button::new("new-tab")
-                            .ghost()
-                            .icon(IconName::Plus)
-                            .tooltip("New Tab (Ctrl+T)")
-                            .on_click(
-                                cx.listener(|this, _, window, cx| {
-                                    this.new_tab(&NewTab, window, cx)
-                                }),
-                            ),
-                    )
-                    .child(
-                        Button::new("search")
-                            .ghost()
-                            .icon(IconName::Search)
-                            .tooltip("Search (Ctrl+F)")
-                            .selected(self.search_visible)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.toggle_search(&ToggleSearch, window, cx)
-                            })),
-                    )
-                    .child(
-                        Button::new("settings")
-                            .ghost()
-                            .icon(IconName::Settings)
-                            .tooltip("Settings")
-                            .selected(self.settings_visible)
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.toggle_settings(window, cx)),
-                            ),
-                    ),
-            )
-    }
-
-    fn render_container_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let all = Button::new("container-all")
-            .ghost()
-            .icon(IconName::LayoutGrid)
-            .tooltip("All")
-            .selected(self.selected_container.is_none())
-            .on_click(cx.listener(|this, _, _, cx| this.select_container(None, cx)));
-        h_flex()
-            .gap_1()
-            .p_1p5()
-            .border_b_1()
-            .border_color(cx.theme().sidebar_border)
-            .child(all)
-            .children(CONTAINERS.iter().enumerate().map(|(index, container)| {
-                Button::new(("container", index))
-                    .ghost()
-                    .icon(container.icon)
-                    .tooltip(container.name)
-                    .selected(self.selected_container == Some(index))
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.select_container(Some(index), cx)),
-                    )
-            }))
-    }
-
-    fn render_tab_row(&self, tab: &Tab, cx: &mut Context<Self>) -> Stateful<Div> {
-        let id = tab.id;
-        let active = id == self.active;
-        let theme = cx.theme();
-        h_flex()
-            .id(("tab", id as usize))
-            .gap_2()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .when(active, |row| {
-                row.bg(theme.sidebar_accent)
-                    .text_color(theme.sidebar_accent_foreground)
-            })
-            .hover(|row| row.bg(theme.sidebar_accent))
-            .child(
-                div()
-                    .size(px(10.))
-                    .flex_none()
-                    .rounded_full()
-                    .bg(rgb(CONTAINERS[tab.container].color)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .child(truncated_title(&tab.title)),
-            )
-            .on_click(cx.listener(move |this, _, window, cx| this.select_tab(id, window, cx)))
-            .on_mouse_down(
-                MouseButton::Middle,
-                cx.listener(move |this, _, window, cx| this.close_tab(id, window, cx)),
-            )
-    }
-
     fn render_url_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         h_flex()
             .gap_1()

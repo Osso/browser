@@ -190,6 +190,11 @@ impl TabTree {
         self.index(id).map(|index| self.nodes[index].panel)
     }
 
+    /// Returns whether the tab hides its descendants.
+    pub fn is_folded(&self, id: TabId) -> bool {
+        self.index(id).is_some_and(|index| self.nodes[index].folded)
+    }
+
     /// Returns whether the tab is pinned.
     pub fn is_pinned(&self, id: TabId) -> bool {
         self.index(id).is_some_and(|index| self.nodes[index].pinned)
