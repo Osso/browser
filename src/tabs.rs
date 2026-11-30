@@ -429,6 +429,10 @@ pub fn drop_target(rows: &[Row], row: usize, zone: Zone, level_offset: i32) -> D
             before: None,
         };
     };
+    // Sidebery treats "before row r" as the gap after row r - 1.
+    if zone == Zone::Before && row > 0 {
+        return drop_target(rows, row - 1, Zone::After, level_offset);
+    }
     let panel = current.panel;
     let after = match zone {
         Zone::After => row + 1,
@@ -462,7 +466,7 @@ pub fn drop_target(rows: &[Row], row: usize, zone: Zone, level_offset: i32) -> D
     }
     let previous = rows[after - 1];
     let next = rows[after];
-    if previous.id == next_parent(rows, after).unwrap_or(0) {
+    if next_parent(rows, after) == Some(previous.id) {
         return Drop {
             panel,
             parent: Some(previous.id),
@@ -725,6 +729,52 @@ mod tests {
                 panel: 7,
                 parent: Some(1),
                 before: None
+            }
+        );
+    }
+
+    #[test]
+    fn drop_before_a_row_uses_the_gap_above_it() {
+        // 0 (top) > 1 (child); 2 (top). Tab id 0 is a real tab.
+        let mut tree = TabTree::new();
+        tree.insert(0, 0, Placement::PanelStart);
+        tree.insert(1, 0, Placement::LastChildOf(0));
+        tree.insert(2, 0, Placement::AfterOpenerBranch(0));
+        let rows = tree.rows(0);
+        // Before row 1 (the child): first child of 0.
+        assert_eq!(
+            drop_target(&rows, 1, Zone::Before, 0),
+            Drop {
+                panel: 0,
+                parent: Some(0),
+                before: Some(1)
+            }
+        );
+        // Before row 2 (top level, previous row is a child): stays at the
+        // child's level unless the pointer moved left.
+        assert_eq!(
+            drop_target(&rows, 2, Zone::Before, 0),
+            Drop {
+                panel: 0,
+                parent: Some(0),
+                before: Some(2)
+            }
+        );
+        assert_eq!(
+            drop_target(&rows, 2, Zone::Before, -1),
+            Drop {
+                panel: 0,
+                parent: None,
+                before: Some(2)
+            }
+        );
+        // Row 2's parent is none, so tab 1 (not 0) must not be taken as its parent.
+        assert_eq!(
+            drop_target(&rows, 0, Zone::Before, 0),
+            Drop {
+                panel: 0,
+                parent: None,
+                before: Some(0)
             }
         );
     }
