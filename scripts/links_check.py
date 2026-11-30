@@ -147,7 +147,7 @@ def main():
             assert (
                 len(
                     re.findall(
-                        r"webkit policy: opener=0 type=LinkClicked button=1 modifiers=0x4",
+                        r"webkit policy: opener=0 type=LinkClicked button=1 modifiers=0x1",
                         log,
                     )
                 )

@@ -760,7 +760,7 @@ fn send_event(events: &UnboundedSender<Event>, event: Event) {
     }
 }
 
-const CONTROL_MASK: u32 = 1 << 2;
+const CONTROL_MASK: u32 = wpe_platform::Modifiers::KEYBOARD_CONTROL.bits();
 
 fn encode_favicon(web_view: &WebView) -> Option<Arc<Vec<u8>>> {
     let icons = web_view.page_icons()?;
