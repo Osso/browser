@@ -93,7 +93,7 @@ impl History {
             .last()
             .is_some_and(|last| can_merge_visit(last, url, timestamp_ms))
         {
-            return self.update_title(url, title);
+            return self.update_latest_title(url, title);
         }
         let record = Record {
             timestamp_ms,
@@ -110,10 +110,16 @@ impl History {
         Ok(())
     }
 
-    /// Renames the URL's latest visit. A page reports its title before its
-    /// load finishes, when [`History::record_visit`] has not run yet; that
-    /// title arrives with the visit instead, so there is nothing to update.
-    pub fn update_title(&mut self, url: &str, title: &str) -> Result<(), String> {
+    /// Updates a finished visit only. Titles reported during navigation
+    /// belong to the upcoming visit, not a previous visit to the same URL.
+    pub fn update_title(&mut self, url: &str, title: &str, loading: bool) -> Result<(), String> {
+        if loading {
+            return Ok(());
+        }
+        self.update_latest_title(url, title)
+    }
+
+    fn update_latest_title(&mut self, url: &str, title: &str) -> Result<(), String> {
         let Some(index) = self.visits.iter().rposition(|visit| visit.url == url) else {
             return Ok(());
         };
@@ -522,7 +528,7 @@ mod tests {
         history
             .record_visit("https://a", "Old", at(1_000_000))
             .unwrap();
-        history.update_title("https://a", "New").unwrap();
+        history.update_title("https://a", "New", false).unwrap();
         assert_eq!(temp.open().visits[0].title, "New");
     }
 
@@ -530,7 +536,7 @@ mod tests {
     fn title_before_first_visit_is_not_recorded() {
         let temp = TempHistory::new();
         let mut history = temp.open();
-        history.update_title("https://a", "Early").unwrap();
+        history.update_title("https://a", "Early", true).unwrap();
         assert!(temp.open().visits.is_empty());
         history
             .record_visit("https://a", "Early", at(1_000_000))
@@ -538,6 +544,39 @@ mod tests {
         let reloaded = temp.open();
         assert_eq!(reloaded.visits.len(), 1);
         assert_eq!(reloaded.visits[0].title, "Early");
+    }
+
+    #[test]
+    fn revisiting_a_url_keeps_the_previous_visit_title() {
+        let temp = TempHistory::new();
+        let mut history = temp.open();
+        history
+            .record_visit("https://a", "First", at(1_000))
+            .unwrap();
+        history
+            .record_visit("https://b", "Other", at(2_000))
+            .unwrap();
+
+        history.update_title("https://a", "", true).unwrap();
+        history
+            .update_title("https://a", "Second draft", true)
+            .unwrap();
+        assert_eq!(history.visits[0].title, "First");
+        assert_eq!(temp.open().visits[0].title, "First");
+
+        history
+            .record_visit("https://a", "Second draft", at(3_000))
+            .unwrap();
+        history
+            .update_title("https://a", "Second final", false)
+            .unwrap();
+        let expected = ["First", "Other", "Second final"];
+        for visits in [&history.visits, &temp.open().visits] {
+            assert_eq!(
+                visits.iter().map(|v| v.title.as_str()).collect::<Vec<_>>(),
+                expected
+            );
+        }
     }
 
     #[test]

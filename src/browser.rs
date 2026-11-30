@@ -213,7 +213,7 @@ impl Browser {
 
     fn handle_event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         match event {
-            Event::Title { tab, title } => self.update_title(tab, title),
+            Event::Title { tab, title } => self.update_title(tab, title, cx),
             Event::Uri { tab, uri } => self.update_uri(tab, uri, window, cx),
             Event::Loading { tab, loading } => self.update_loading(tab, loading, window, cx),
             Event::Audio {
@@ -295,10 +295,12 @@ impl Browser {
         cx.notify();
     }
 
-    fn update_title(&mut self, tab: TabId, title: String) {
+    fn update_title(&mut self, tab: TabId, title: String, cx: &mut Context<Self>) {
         self.update_tab(tab, |state| state.title = title.clone().into());
         if let Some(state) = self.tabs.get(&tab) {
-            self.write_history(|history| history.update_title(&state.url, &title));
+            self.write_history(cx, |history| {
+                history.update_title(&state.url, &title, state.loading)
+            });
         }
     }
 
@@ -307,24 +309,23 @@ impl Browser {
         let Some(state) = self.tabs.get(&tab) else {
             return;
         };
-        let recorded = self.write_history(|history| {
+        self.write_history(cx, |history| {
             history.record_visit(&state.url, &state.title, SystemTime::now())
         });
-        if recorded {
-            self.history_panel.update(cx, |panel, cx| panel.refresh(cx));
-        }
     }
 
-    fn write_history(&self, write: impl FnOnce(&mut History) -> Result<(), String>) -> bool {
+    fn write_history(
+        &self,
+        cx: &mut Context<Self>,
+        write: impl FnOnce(&mut History) -> Result<(), String>,
+    ) {
         if !self.prefs.borrow().bool("history.enabled") {
-            return false;
+            return;
         }
-        match write(&mut self.history.borrow_mut()) {
-            Ok(()) => true,
-            Err(error) => {
-                log::error!("history: {error}");
-                false
-            }
+        let result = write(&mut self.history.borrow_mut());
+        match result {
+            Ok(()) => self.history_panel.update(cx, |panel, cx| panel.refresh(cx)),
+            Err(error) => log::error!("history: {error}"),
         }
     }
 

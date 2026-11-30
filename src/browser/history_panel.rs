@@ -145,7 +145,7 @@ impl HistoryPanel {
         }
     }
 
-    /// Re-reads the store (call after visits are recorded); cheap enough to call per visit.
+    /// Re-reads the store after a visit or title update.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let filter = self.filter.read(cx).value();
         self.days = self
