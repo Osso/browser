@@ -85,13 +85,17 @@ fn format_time(timestamp_ms: i64, offset_seconds: i32) -> String {
 }
 
 fn panel_icon(data: &'static [u8]) -> Svg {
-    svg().data(data).size(px(style::FAVICON)).flex_none()
+    svg()
+        .data(data)
+        .size(px(style::FAVICON))
+        .flex_none()
+        .text_color(style::frame_fg())
 }
 
 fn expand_icon(expanded: bool) -> Svg {
     let arrow = panel_icon(icon::EXPAND);
     if expanded {
-        arrow
+        arrow.text_color(style::with_opacity(style::active_fg(), 0.7))
     } else {
         arrow.with_transformation(Transformation::rotate(radians(
             -std::f32::consts::FRAC_PI_2,
@@ -168,17 +172,27 @@ impl HistoryPanel {
         self.refresh(cx);
     }
 
-    fn render_filter(&self) -> Div {
-        div()
+    fn render_filter(&self, window: &Window, cx: &App) -> Input {
+        let focused = self.filter.read(cx).focus_handle(cx).is_focused(window);
+        Input::new(&self.filter)
+            .h(px(30.))
             .flex_none()
             .rounded(px(style::RADIUS))
             .bg(style::toolbar_bg())
-            .child(
-                Input::new(&self.filter)
-                    .appearance(false)
-                    .cleanable(true)
-                    .aria_label("Filter history")
-                    .prefix(panel_icon(icon::SEARCH).text_color(style::dim_fg())),
+            .text_color(style::toolbar_fg())
+            .text_size(px(14.))
+            .border_1()
+            .border_color(style::toolbar_bg())
+            .focus_bordered(false)
+            .when(focused, |input| input.border_color(style::accent()))
+            .p_0()
+            .cleanable(true)
+            .aria_label("Filter history")
+            .prefix(
+                h_flex()
+                    .w(px(28.))
+                    .justify_center()
+                    .child(panel_icon(icon::SEARCH).text_color(rgb(0xb5b5b5))),
             )
     }
 
@@ -213,13 +227,15 @@ impl HistoryPanel {
             .child(
                 div()
                     .flex_1()
+                    .text_size(style::tab_font())
                     .font_weight(FontWeight::BOLD)
+                    .when(expanded, |title| title.text_color(style::active_fg()))
                     .child(day.label.clone()),
             )
             .child(
                 div()
-                    .text_color(style::dim_fg())
-                    .text_size(style::tab_font() * 0.8)
+                    .text_color(style::toolbar_fg())
+                    .text_size(px(11.625))
                     .child(day.visits.len().to_string()),
             )
             .child(expand_icon(expanded))
@@ -234,7 +250,10 @@ impl HistoryPanel {
         let left_url = visit.url.clone();
         let middle_url = visit.url.clone();
         panel_row(("history-visit", index))
-            .child(panel_icon(icon::WEB).text_color(style::dim_fg()))
+            .pl(px(7.))
+            .pr(px(5.))
+            .gap(px(6.))
+            .child(panel_icon(icon::WEB).text_color(rgb(0xaaaaaa)))
             .child(render_visit_label(visit))
             .child(render_visit_time(visit))
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
@@ -257,16 +276,29 @@ impl HistoryPanel {
         };
         v_flex()
             .flex_none()
+            .border_t_1()
+            .border_color(style::indent_line())
             .when_some(self.clear_error.clone(), |panel, error| {
                 panel.child(div().p(px(4.)).text_size(style::tab_font()).child(error))
             })
             .child(
                 panel_row("clear-history")
                     .justify_center()
-                    .child(panel_icon(icon::TRASH))
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(clear_color(self.confirm_clear))
+                    .child(panel_icon(icon::TRASH).text_color(clear_color(self.confirm_clear)))
                     .child(label)
                     .on_click(cx.listener(|this, _, _, cx| this.click_clear(cx))),
             )
+    }
+}
+
+fn clear_color(confirm: bool) -> Rgba {
+    if confirm {
+        rgb(0xdf6464)
+    } else {
+        style::frame_fg()
     }
 }
 
@@ -276,20 +308,26 @@ fn render_visit_label(visit: &Visit) -> Div {
     } else {
         &visit.title
     };
-    div().flex_1().min_w_0().truncate().child(title.clone())
+    div()
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .text_size(px(13.56))
+        .child(title.clone())
 }
 
 fn render_visit_time(visit: &Visit) -> Div {
     let timestamp = visit.timestamp_ms;
     div()
         .flex_none()
-        .text_color(style::dim_fg())
-        .text_size(style::tab_font() * 0.75)
+        .text_color(rgb(0xa3a3a3))
+        .text_size(px(11.))
+        .text_align(TextAlign::Right)
         .child(format_time(timestamp, local_offset_at(timestamp)))
 }
 
 impl Render for HistoryPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let filtering = !self.filter.read(cx).value().is_empty();
         v_flex()
             .w(px(style::SIDEBAR_WIDTH))
@@ -300,7 +338,7 @@ impl Render for HistoryPanel {
             .bg(style::frame_bg())
             .text_color(style::frame_fg())
             .text_size(style::tab_font())
-            .child(self.render_filter())
+            .child(self.render_filter(window, cx))
             .child(
                 v_flex()
                     .id("history-list")

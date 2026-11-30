@@ -4,8 +4,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::base::{Checkbox, CheckboxState};
+use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::{Selectable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -169,27 +169,49 @@ impl ConfigPage {
         cx.notify();
     }
 
-    fn render_controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_controls(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
             .gap_3()
-            .child(Input::new(&self.search).aria_label("Search preference name"))
-            .child(
-                Checkbox::new("modified-only")
-                    .label("Show only modified preferences")
-                    .checked(self.modified_only)
-                    .on_change(cx.listener(|this, checked: &bool, _, cx| {
-                        this.modified_only = *checked;
-                        cx.notify();
-                    })),
-            )
+            .child(config_input(
+                &self.search,
+                "Search preference name",
+                window,
+                cx,
+            ))
+            .child(self.render_modified_checkbox(cx))
     }
 
-    fn render_row(&self, row: PrefRow, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn render_modified_checkbox(&self, cx: &mut Context<Self>) -> Checkbox {
+        let label = "Show only modified preferences";
+        let on_change = cx.listener(|this, state: &CheckboxState, _, cx| {
+            this.modified_only = *state == CheckboxState::Checked;
+            cx.notify();
+        });
+        Checkbox::new("modified-only")
+            .checked(self.modified_only)
+            .accessibility_label(label)
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_size(px(14.))
+            .text_color(style::frame_fg())
+            .border_1()
+            .border_color(rgba(0x00000000))
+            .rounded(px(4.))
+            .focus_visible(|checkbox| checkbox.border_color(style::accent()))
+            .child(checkbox_mark(self.modified_only))
+            .child(label)
+            .on_change(move |state, _, window, cx| on_change(&state, window, cx))
+    }
+
+    fn render_row(&self, row: PrefRow, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let name = row.name;
         let is_bool = row.kind == PrefKind::Bool;
         let error = self.errors.get(name).cloned();
         v_flex()
             .id(name)
+            .flex_none()
+            .min_h(px(48.))
             .border_b_1()
             .border_color(style::indent_line())
             .px_3()
@@ -202,7 +224,7 @@ impl ConfigPage {
                     }
                 }))
             })
-            .child(self.render_row_cells(row, cx))
+            .child(self.render_row_cells(row, window, cx))
             .when_some(error, |row, error| {
                 row.child(
                     div()
@@ -213,24 +235,29 @@ impl ConfigPage {
             })
     }
 
-    fn render_row_cells(&self, row: PrefRow, cx: &mut Context<Self>) -> Div {
+    fn render_row_cells(&self, row: PrefRow, window: &Window, cx: &mut Context<Self>) -> Div {
         h_flex()
             .gap_3()
             .items_center()
             .child(render_name(&row))
-            .child(self.render_value(&row, cx))
+            .child(self.render_value(&row, window, cx))
             .child(type_cell().child(row.kind_label))
             .child(self.render_actions(row, cx))
     }
 
-    fn render_value(&self, row: &PrefRow, cx: &mut Context<Self>) -> impl IntoElement {
-        let cell = div().flex_1().min_w_0();
+    fn render_value(
+        &self,
+        row: &PrefRow,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let cell = value_cell().font_weight(FontWeight::MEDIUM);
         let Some(edit) = self.edit.filter(|edit| edit.name == row.name) else {
             return cell.child(div().truncate().child(row.value_text.clone()));
         };
         match edit.kind {
             PrefKind::Choice(choices) => cell.child(self.render_choices(row, edit, choices, cx)),
-            _ => cell.child(Input::new(&self.editor).aria_label(row.name)),
+            _ => cell.child(config_input(&self.editor, row.name, window, cx)),
         }
     }
 
@@ -263,19 +290,25 @@ impl ConfigPage {
         };
         let editing = self.edit.is_some_and(|edit| edit.name == name);
         match row.kind {
-            PrefKind::Bool => action_button("toggle", "⇄", "Toggle").on_click(cx.listener(
-                move |this, _, window, cx| {
-                    cx.stop_propagation();
-                    this.toggle(name, window, cx);
-                },
-            )),
-            _ if editing => action_button("cancel", "×", "Cancel edit")
-                .on_click(cx.listener(|this, _, window, cx| this.cancel_edit(window, cx))),
-            _ => action_button("edit", "✎", "Edit").on_click(cx.listener(
-                move |this, _, window, cx| {
+            PrefKind::Bool => action_button(
+                "toggle",
+                svg().path("icons/arrow-left-right.svg"),
+                "Toggle",
+                cx,
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.toggle(name, window, cx);
+            })),
+            _ if editing => {
+                action_button("cancel", svg().data(style::icon::CLOSE), "Cancel edit", cx)
+                    .on_click(cx.listener(|this, _, window, cx| this.cancel_edit(window, cx)))
+            }
+            _ => action_button("edit", svg().path("icons/pencil.svg"), "Edit", cx).on_click(
+                cx.listener(move |this, _, window, cx| {
                     this.begin_edit(edit, &row.value_text, window, cx);
-                },
-            )),
+                }),
+            ),
         }
     }
 
@@ -285,17 +318,21 @@ impl ConfigPage {
         let primary = self.render_primary_action(row, cx);
         actions_cell().child(primary).when(modified, |cell| {
             cell.child(
-                action_button("reset", "↺", "Reset to default").on_click(cx.listener(
-                    move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.reset(name, window, cx);
-                    },
-                )),
+                action_button(
+                    "reset",
+                    svg().data(style::icon::RELOAD),
+                    "Reset to default",
+                    cx,
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.reset(name, window, cx);
+                })),
             )
         })
     }
 
-    fn render_rows(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn render_rows(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let filter = self.search.read(cx).value();
         let rows = visible_rows(&self.prefs.borrow(), filter.as_ref(), self.modified_only);
         v_flex()
@@ -311,10 +348,10 @@ impl ConfigPage {
                         .child("No matching preferences."),
                 )
             })
-            .children(rows.into_iter().map(|row| self.render_row(row, cx)))
+            .children(rows.into_iter().map(|row| self.render_row(row, window, cx)))
     }
 
-    fn render_table(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn render_table(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         v_flex()
             .id("config-table")
             .flex_1()
@@ -322,33 +359,92 @@ impl ConfigPage {
             .border_1()
             .border_color(style::indent_line())
             .child(render_header())
-            .child(self.render_rows(cx))
+            .child(self.render_rows(window, cx))
     }
 }
 
-fn action_button(id: &'static str, glyph: &'static str, label: &'static str) -> Button {
+fn config_input(
+    state: &Entity<InputState>,
+    label: &'static str,
+    window: &Window,
+    cx: &App,
+) -> Input {
+    let focused = state.read(cx).focus_handle(cx).is_focused(window);
+    Input::new(state)
+        .aria_label(label)
+        .h(px(32.))
+        .rounded(px(6.))
+        .bg(style::address_bg())
+        .text_size(px(14.))
+        .text_color(style::toolbar_fg())
+        .border_1()
+        .border_color(style::indent_line())
+        .focus_bordered(false)
+        .when(focused, |input| {
+            input.border_2().border_color(style::accent())
+        })
+}
+
+fn checkbox_mark(checked: bool) -> Div {
+    div()
+        .size(px(16.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(3.))
+        .border_1()
+        .border_color(rgb(0x777777))
+        .bg(style::toolbar_bg())
+        .when(checked, |mark| {
+            mark.bg(style::accent())
+                .border_color(style::accent())
+                .child(
+                    svg()
+                        .path("icons/check.svg")
+                        .size(px(12.))
+                        .text_color(style::address_bg()),
+                )
+        })
+}
+
+fn action_button(id: &'static str, glyph: Svg, label: &'static str, cx: &App) -> Button {
+    let appearance = ButtonCustomVariant::new(cx)
+        .foreground(style::frame_fg().into())
+        .hover(style::hover_overlay().into())
+        .active(style::pressed_overlay().into());
     Button::new(id)
-        .small()
-        .ghost()
-        .label(glyph)
+        .custom(appearance)
+        .size(px(28.))
+        .p_0()
+        .rounded(px(style::RADIUS))
+        .child(glyph.size(px(16.)).text_color(style::frame_fg()))
         .accessibility_label(label)
         .tooltip(label)
 }
 
+fn name_cell() -> Div {
+    v_flex().flex_basis(px(0.)).flex_grow(3.).min_w_0()
+}
+
+fn value_cell() -> Div {
+    div().flex_basis(px(0.)).flex_grow(2.).min_w_0()
+}
+
 fn render_name(row: &PrefRow) -> impl IntoElement {
-    v_flex()
-        .flex_1()
-        .min_w_0()
-        .gap_1()
+    name_cell()
+        .gap(px(2.))
         .child(
             div()
-                .when(row.modified, |name| name.font_weight(FontWeight::BOLD))
+                .text_size(px(14.))
+                .when(row.modified, |name| name.font_weight(FontWeight::SEMIBOLD))
                 .child(row.name),
         )
         .child(
             div()
-                .text_sm()
-                .text_color(style::dim_fg())
+                .text_size(px(12.))
+                .line_height(px(17.))
+                .text_color(rgb(0xa3a3a3))
                 .child(row.description),
         )
 }
@@ -367,18 +463,21 @@ fn actions_cell() -> Div {
 fn render_header() -> impl IntoElement {
     h_flex()
         .px_3()
-        .py_2()
+        .h(px(34.))
+        .items_center()
+        .flex_none()
         .gap_3()
         .bg(style::toolbar_bg())
-        .font_weight(FontWeight::MEDIUM)
-        .child(div().flex_1().min_w_0().child("Preference name"))
-        .child(div().flex_1().min_w_0().child("Value"))
+        .text_size(px(13.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(name_cell().child("Preference name"))
+        .child(value_cell().child("Value"))
         .child(type_cell().child("Type"))
         .child(actions_cell().child("Actions"))
 }
 
 impl Render for ConfigPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
             .id("config-page")
             .size_full()
@@ -387,11 +486,12 @@ impl Render for ConfigPage {
             .gap_4()
             .bg(style::frame_bg())
             .text_color(style::toolbar_fg())
+            .text_size(px(14.))
             .key_context("ConfigPage")
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &Escape, window, cx| this.cancel_edit(window, cx)))
-            .child(self.render_controls(cx))
-            .child(self.render_table(cx))
+            .child(self.render_controls(window, cx))
+            .child(self.render_table(window, cx))
     }
 }
 
