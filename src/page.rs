@@ -23,6 +23,7 @@ pub struct Page {
     active: Option<TabId>,
     /// Every open tab's surface, and closed tabs' until the engine lets go.
     surfaces: HashMap<TabId, WindowCompositionSurface>,
+    overlay: Option<CompositionSurfaceId>,
     /// Pointer input the composition delivered to a tab's surface.
     pointer: UnboundedSender<(TabId, PlatformInput)>,
     cursor: CursorStyle,
@@ -67,6 +68,7 @@ impl Page {
             focus,
             active: None,
             surfaces: HashMap::new(),
+            overlay: None,
             pointer,
             cursor: CursorStyle::Arrow,
             hovered: false,
@@ -78,6 +80,37 @@ impl Page {
         }
     }
 
+    pub fn corner_overlay(
+        &self,
+        frame: Rgba,
+        border: Rgba,
+        border_width: Pixels,
+    ) -> Option<impl IntoElement> {
+        let overlay = self.overlay?;
+        Some(
+            canvas(
+                move |bounds, window, _| {
+                    window
+                        .with_composition_surface(overlay, |window| {
+                            block_corner_input(window, bounds.origin, border_width);
+                        })
+                        .expect("page composition overlay exists");
+                },
+                move |bounds, (), window, _| {
+                    window
+                        .with_composition_surface(overlay, |window| {
+                            paint_corner(window, bounds.origin, border_width, frame, border);
+                        })
+                        .expect("page composition overlay exists");
+                },
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size(px(PAGE_RADIUS)),
+        )
+    }
+
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         self.focus.focus(window, cx);
     }
@@ -85,6 +118,7 @@ impl Page {
     /// Creates `tab`'s hidden surface and returns its `wl_surface`.
     pub fn add_tab(&mut self, tab: TabId, window: &mut Window) -> anyhow::Result<WaylandObject> {
         let composition = window.enable_window_composition()?;
+        self.overlay = Some(composition.overlay_surface());
         let surface = composition.create_native_surface()?;
         let pointer = self.pointer.clone();
         composition.on_input(surface.id(), move |event| {
@@ -262,6 +296,81 @@ impl Page {
             modifiers: input::modifier_bits(&keystroke.modifiers, None),
         });
         cx.stop_propagation();
+    }
+}
+
+/// The reference arc spans roughly 17 physical pixels at 13/12 scale.
+const PAGE_RADIUS: f32 = 16.0;
+
+/// Paint only the corner outside the native content's inner arc, then mask
+/// the outer arc with the frame colour. Deferred menus paint after this layer.
+fn paint_corner(
+    window: &mut Window,
+    origin: Point<Pixels>,
+    width: Pixels,
+    frame: Rgba,
+    border: Rgba,
+) {
+    for (inset, color) in [(width, border), (px(0.), frame)] {
+        let mut path = PathBuilder::fill();
+        let radius = px(PAGE_RADIUS);
+        let arc_radius = radius - inset;
+        path.move_to(origin);
+        path.line_to(origin + point(radius, px(0.)));
+        path.line_to(origin + point(radius, inset));
+        path.arc_to(
+            point(arc_radius, arc_radius),
+            px(0.),
+            false,
+            false,
+            origin + point(inset, radius),
+        );
+        path.line_to(origin + point(px(0.), radius));
+        path.close();
+        window.paint_path(path.build().expect("valid page corner arc"), color);
+    }
+}
+
+/// The Wayland input region consists of integer logical rectangles. Classify
+/// each pixel by its centre so the corner blocks only the masked pixels.
+fn corner_input_width(radius: f32, row: u32) -> u32 {
+    let dy = radius - (row as f32 + 0.5);
+    let edge = radius - (radius * radius - dy * dy).sqrt();
+    (edge + 0.5).floor() as u32
+}
+
+fn block_corner_input(window: &mut Window, origin: Point<Pixels>, border_width: Pixels) {
+    let radius = PAGE_RADIUS - f32::from(border_width);
+    let inner = origin + point(border_width, border_width);
+    for row in 0..radius.ceil() as u32 {
+        let width = corner_input_width(radius, row);
+        if width > 0 {
+            window.insert_hitbox(
+                Bounds::new(
+                    inner + point(px(0.), px(row as f32)),
+                    size(px(width as f32), px(1.)),
+                ),
+                HitboxBehavior::BlockMouse,
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn corner_input_blocks_only_pixels_outside_the_inner_arc() {
+        let radius = 15.;
+        for row in 0..15 {
+            let width = corner_input_width(radius, row);
+            for column in 0..15 {
+                let dx = radius - (column as f32 + 0.5);
+                let dy = radius - (row as f32 + 0.5);
+                assert_eq!(column < width, dx.hypot(dy) > radius, "{column},{row}");
+            }
+        }
     }
 }
 

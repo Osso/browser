@@ -899,7 +899,8 @@ impl Browser {
     }
 
     fn render_page_column(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let content = if self.is_config_tab(self.active) {
+        let internal_page = self.is_config_tab(self.active);
+        let content = if internal_page {
             self.config_page.clone().into_any_element()
         } else {
             self.page.clone().into_any_element()
@@ -926,9 +927,21 @@ impl Browser {
                     .flex_1()
                     .min_h_0()
                     .m(px(style::PAGE_GAP))
-                    .border(px(style::PAGE_BORDER))
-                    .border_color(rgb(style::PAGE_BORDER_COLOR))
-                    .child(content),
+                    .relative()
+                    .child(
+                        div()
+                            .size_full()
+                            .border(px(style::PAGE_BORDER))
+                            .border_color(rgb(style::PAGE_BORDER_COLOR))
+                            .child(content),
+                    )
+                    .when(!internal_page, |this| {
+                        this.children(self.page.read(cx).corner_overlay(
+                            style::frame_bg(),
+                            rgb(style::PAGE_BORDER_COLOR),
+                            px(style::PAGE_BORDER),
+                        ))
+                    }),
             )
     }
 
