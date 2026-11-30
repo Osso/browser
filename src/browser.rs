@@ -23,7 +23,7 @@ mod sidebar;
 mod style;
 mod toolbar;
 
-use crate::engine::{Command, Engine, Event, TabId};
+use crate::engine::{Command, Engine, Event, PageCursor, TabId};
 use crate::history::History;
 use crate::page::Page;
 use crate::prefs::Prefs;
@@ -96,6 +96,32 @@ enum SidebarView {
     History,
 }
 
+struct BrowserControls {
+    toolbar: Entity<Toolbar>,
+    history_panel: Entity<HistoryPanel>,
+    config_page: Entity<ConfigPage>,
+    search_input: Entity<InputState>,
+}
+
+impl BrowserControls {
+    fn new(
+        history: &Rc<RefCell<History>>,
+        prefs: &Rc<RefCell<Prefs>>,
+        window: &mut Window,
+        cx: &mut Context<Browser>,
+    ) -> Self {
+        Self {
+            toolbar: cx.new(|cx| Toolbar::new(history.clone(), prefs.clone(), window, cx)),
+            history_panel: cx.new(|cx| HistoryPanel::new(history.clone(), window, cx)),
+            config_page: cx.new(|cx| ConfigPage::new(prefs.clone(), window, cx)),
+            search_input: cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder("Type to search (prefix: g=Google, y=YouTube, a=Amazon...)")
+            }),
+        }
+    }
+}
+
 pub struct Browser {
     engine: Rc<Engine>,
     page: Entity<Page>,
@@ -138,13 +164,12 @@ impl Browser {
         let prefs = Rc::new(RefCell::new(prefs));
         let history = Rc::new(RefCell::new(history));
         let page = cx.new(|cx| Page::new(engine.clone(), window, cx));
-        let toolbar = cx.new(|cx| Toolbar::new(history.clone(), prefs.clone(), window, cx));
-        let history_panel = cx.new(|cx| HistoryPanel::new(history.clone(), window, cx));
-        let config_page = cx.new(|cx| ConfigPage::new(prefs.clone(), window, cx));
-        let search_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Type to search (prefix: g=Google, y=YouTube, a=Amazon...)")
-        });
+        let BrowserControls {
+            toolbar,
+            history_panel,
+            config_page,
+            search_input,
+        } = BrowserControls::new(&history, &prefs, window, cx);
         let mut browser = Self {
             engine,
             page,
@@ -169,11 +194,20 @@ impl Browser {
             engine_error: None,
             _subscriptions: Vec::new(),
         };
-        browser.apply_tracking_prevention();
-        browser.subscribe_controls(window, cx);
-        Self::spawn_event_receiver(events, window, cx);
-        browser.open_tab(0, Placement::PanelStart, None, window, cx);
+        browser.start_initial_tab(events, window, cx);
         browser
+    }
+
+    fn start_initial_tab(
+        &mut self,
+        events: UnboundedReceiver<Event>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.apply_tracking_prevention();
+        self.subscribe_controls(window, cx);
+        Self::spawn_event_receiver(events, window, cx);
+        self.open_tab(0, Placement::PanelStart, None, window, cx);
     }
 
     fn subscribe_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -204,14 +238,19 @@ impl Browser {
         .detach();
     }
 
-    fn handle_events(&mut self, events: Vec<Event>, window: &mut Window, cx: &mut Context<Self>) {
+    fn dispatch_engine_events(
+        &mut self,
+        events: Vec<Event>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         for event in events {
-            self.handle_event(event, window, cx);
+            self.dispatch_engine_event(event, window, cx);
         }
         cx.notify();
     }
 
-    fn handle_event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
+    fn dispatch_engine_event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             Event::Title { tab, title } => self.update_title(tab, title, cx),
             Event::Uri { tab, uri } => self.update_uri(tab, uri, window, cx),
@@ -220,14 +259,8 @@ impl Browser {
                 tab,
                 playing,
                 muted,
-            } => self.update_tab(tab, |t| {
-                t.playing = playing;
-                t.muted = muted;
-            }),
-            Event::Favicon { tab, png } => self.update_tab(tab, |t| {
-                t.favicon =
-                    png.map(|png| Arc::new(Image::from_bytes(ImageFormat::Png, png.to_vec())))
-            }),
+            } => self.update_audio(tab, playing, muted),
+            Event::Favicon { tab, png } => self.update_favicon(tab, png),
             Event::Opened {
                 tab,
                 opener,
@@ -239,15 +272,33 @@ impl Browser {
                 can_back,
                 can_forward,
             } => self.update_navigation(tab, can_back, can_forward, window, cx),
-            Event::Cursor { tab, cursor } => {
-                self.page
-                    .update(cx, |page, cx| page.set_cursor(tab, cursor, cx));
-            }
-            Event::Closed(tab) => {
-                self.page.update(cx, |page, _| page.forget_tab(tab, window));
-            }
+            Event::Cursor { tab, cursor } => self.update_page_cursor(tab, cursor, cx),
+            Event::Closed(tab) => self.forget_closed_tab(tab, window, cx),
             Event::Failed(message) => self.engine_error = Some(message),
         }
+    }
+
+    fn update_audio(&mut self, tab: TabId, playing: bool, muted: bool) {
+        self.update_tab(tab, |state| {
+            state.playing = playing;
+            state.muted = muted;
+        });
+    }
+
+    fn update_favicon(&mut self, tab: TabId, png: Option<Arc<Vec<u8>>>) {
+        self.update_tab(tab, |state| {
+            state.favicon =
+                png.map(|png| Arc::new(Image::from_bytes(ImageFormat::Png, png.to_vec())));
+        });
+    }
+
+    fn update_page_cursor(&mut self, tab: TabId, cursor: PageCursor, cx: &mut Context<Self>) {
+        self.page
+            .update(cx, |page, cx| page.set_cursor(tab, cursor, cx));
+    }
+
+    fn forget_closed_tab(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        self.page.update(cx, |page, _| page.forget_tab(tab, window));
     }
 
     fn update_loading(
@@ -808,7 +859,7 @@ async fn receive_events(
         }
         if this
             .update_in(cx, |browser, window, cx| {
-                browser.handle_events(batch, window, cx)
+                browser.dispatch_engine_events(batch, window, cx)
             })
             .is_err()
         {
