@@ -87,6 +87,42 @@ pub fn normalized_url(input: &str) -> String {
     format!("https://{input}")
 }
 
+/// Whether address bar text names a page rather than a search: it has a
+/// scheme, or is one word that is `localhost`, an IP address or contains a
+/// dot (optionally with a port and path).
+pub fn looks_like_url(input: &str) -> bool {
+    let input = input.trim();
+    if input.contains("://") || input.starts_with("about:") {
+        return true;
+    }
+    if input.is_empty() || input.contains(char::is_whitespace) {
+        return false;
+    }
+    let host = input.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = host.rsplit_once(':').map_or(host, |(name, port)| {
+        if port.chars().all(|c| c.is_ascii_digit()) {
+            name
+        } else {
+            host
+        }
+    });
+    host == "localhost" || (host.contains('.') && !host.starts_with('.') && !host.ends_with('.'))
+}
+
+impl Settings {
+    /// The URL to load for address bar text: a known shortcut prefix
+    /// (`a lamp`) searches that engine, URL-like text loads as a URL,
+    /// anything else searches the default engine.
+    pub fn address_url(&self, input: &str) -> String {
+        let (engine, query) = self.resolve_engine(input);
+        let shortcut = query.len() < input.trim().len();
+        if !shortcut && looks_like_url(input) {
+            return normalized_url(input);
+        }
+        engine.search_url(query)
+    }
+}
+
 /// Shortens a tab title to 25 characters, counting characters not bytes.
 pub fn truncated_title(title: &str) -> String {
     if title.chars().count() > 25 {
@@ -136,6 +172,41 @@ mod tests {
         assert_eq!(normalized_url(" http://a.b/c "), "http://a.b/c");
         assert_eq!(normalized_url("file:///tmp/x.html"), "file:///tmp/x.html");
         assert_eq!(normalized_url("about:blank"), "about:blank");
+    }
+
+    #[test]
+    fn address_bar_searches_with_shortcuts_and_loads_urls() {
+        let settings = Settings::default();
+        assert_eq!(
+            settings.address_url("a desk lamp"),
+            "https://www.amazon.com/s?k=desk%20lamp"
+        );
+        assert_eq!(
+            settings.address_url("g rust.rs"),
+            "https://www.google.com/search?q=rust.rs"
+        );
+        assert_eq!(
+            settings.address_url("rust borrow checker"),
+            "https://search.brave.com/search?q=rust%20borrow%20checker"
+        );
+        assert_eq!(
+            settings.address_url("example.com/a?b=c"),
+            "https://example.com/a?b=c"
+        );
+        assert_eq!(
+            settings.address_url("localhost:8080/x"),
+            "https://localhost:8080/x"
+        );
+        assert_eq!(settings.address_url("192.168.2.1"), "https://192.168.2.1");
+        assert_eq!(settings.address_url("http://a.b/c d"), "http://a.b/c d");
+        assert_eq!(
+            settings.address_url("rust"),
+            "https://search.brave.com/search?q=rust"
+        );
+        assert_eq!(
+            settings.address_url("node.js tutorial"),
+            "https://search.brave.com/search?q=node.js%20tutorial"
+        );
     }
 
     #[test]

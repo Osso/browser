@@ -185,6 +185,16 @@ impl TabTree {
         }
     }
 
+    /// Returns the tab's panel.
+    pub fn panel(&self, id: TabId) -> Option<PanelId> {
+        self.index(id).map(|index| self.nodes[index].panel)
+    }
+
+    /// Returns whether the tab is pinned.
+    pub fn is_pinned(&self, id: TabId) -> bool {
+        self.index(id).is_some_and(|index| self.nodes[index].pinned)
+    }
+
     /// Returns whether the tab has direct children.
     pub fn is_parent(&self, id: TabId) -> bool {
         self.nodes.iter().any(|node| node.parent == Some(id))
