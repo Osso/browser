@@ -32,9 +32,9 @@ def click_open_link(seat: Seat, x: int, y: int, button: str = "left"):
 
 
 def control_click(seat: Seat, x: int, y: int):
-    held_text = " " * 40
+    held_control = ["-k", "Shift_L"] * 40
     keyboard = subprocess.Popen(
-        ["wtype", "-d", "100", "-M", "ctrl", "--", held_text],
+        ["wtype", "-d", "100", "-M", "ctrl", *held_control, "-m", "ctrl"],
         env=seat.env,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
@@ -133,7 +133,8 @@ def main():
 
             seat.click(*FIRST_TAB_ROW)
             click_open_link(seat, 300, 310)
-            wait_for(args.out, r"Uri \{ tab: 0, uri: .*plain\.html")
+            text = wait_for(args.out, r"Uri \{ tab: 0, uri: .*plain\.html")
+            assert len(opened_lines(text)) == 4, opened_lines(text)
             log = app_log(args.out)
             assert len(re.findall(r"webkit create signal: opener=0", log)) == 2, log
             assert (
