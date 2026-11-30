@@ -19,7 +19,9 @@ FIRST_TAB_ROW = (100, 66)
 def navigate(seat: Seat, url: str):
     seat.click(*URL_BAR)
     seat.key("a", ("ctrl",))
-    seat.type(url)
+    seat.type(url[:4])
+    time.sleep(0.2)
+    seat.type(url[4:])
     seat.key("Return")
 
 
