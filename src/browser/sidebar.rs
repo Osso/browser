@@ -118,8 +118,6 @@ impl Browser {
             .flex_none()
             .relative()
             .bg(style::frame_bg())
-            .border_r_1()
-            .border_color(style::indent_line())
             .text_color(style::frame_fg())
             .text_size(style::tab_font())
             .child(self.render_nav_bar(cx))
@@ -146,10 +144,11 @@ impl Browser {
         h_flex()
             .id("nav-bar")
             .flex_none()
-            .h(px(style::TOOLBAR_HEIGHT))
+            .h(px(style::NAV_HEIGHT))
             .items_center()
-            .gap(px(style::MARGIN))
-            .p(px(style::MARGIN))
+            .gap(px(style::GRID_GAP))
+            .pl(px(style::GRID_INSET))
+            .pr(px(style::MARGIN))
             .mb(px(style::MARGIN))
             .bg(style::toolbar_bg())
             .text_color(style::toolbar_fg())
@@ -165,8 +164,8 @@ impl Browser {
                 this.child(self.render_hidden_panels_toggle(cx))
             })
             .child(div().flex_1())
-            .child(self.render_search_button(cx))
             .child(self.render_history_button(cx))
+            .child(div().w(px(style::NAV_CONTROL_SPACER)).flex_none())
             .child(self.render_settings_button(cx))
     }
 
@@ -188,24 +187,17 @@ impl Browser {
         })
     }
 
-    fn render_search_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        nav_button(
-            "search",
-            icon::SEARCH,
-            style::toolbar_fg(),
-            self.search_visible,
-        )
-        .on_click(
-            cx.listener(|this, _, window, cx| this.toggle_search(&super::ToggleSearch, window, cx)),
-        )
-    }
-
     fn render_history_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let active = self.sidebar_view == SidebarView::History;
         nav_button(
             "history",
             icon::CLOCK,
-            style::toolbar_fg(),
-            self.sidebar_view == SidebarView::History,
+            if active {
+                style::toolbar_fg()
+            } else {
+                rgb(0x6c6c6c)
+            },
+            active,
         )
         .on_click(cx.listener(|this, _, _, cx| this.toggle_history(cx)))
     }
@@ -228,13 +220,10 @@ impl Browser {
                 .absolute()
                 .top_0()
                 .right_0()
-                .px(px(style::MARGIN))
-                .rounded(px(style::MARGIN))
-                .bg(style::toolbar_bg())
-                .text_size(style::count_font())
-                .line_height(px(11.))
+                .text_size(px(style::NAV_COUNT_FONT))
+                .line_height(px(style::NAV_COUNT_LINE))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(style::toolbar_fg())
+                .text_color(style::frame_fg())
                 .when(count == 0, |this| this.opacity(0.5))
                 .child(count.to_string()),
         )
@@ -249,7 +238,7 @@ impl Browser {
         v_flex()
             .id("hidden-panels")
             .absolute()
-            .top(px(style::TOOLBAR_HEIGHT))
+            .top(px(style::NAV_HEIGHT))
             .left(px(style::MARGIN))
             .p(px(style::MARGIN))
             .gap(px(style::MARGIN))
@@ -294,10 +283,10 @@ impl Browser {
             .id("pinned-bar")
             .flex_none()
             .flex_wrap()
-            .gap(px(style::MARGIN))
-            .px(px(style::MARGIN))
+            .gap(px(style::GRID_GAP))
+            .px(px(style::GRID_INSET))
             .when(!pinned.is_empty() || dragging, |this| {
-                this.pb(px(style::MARGIN))
+                this.pb(px(style::GRID_GAP))
             })
             .children(pinned.into_iter().map(|id| self.render_pinned_tab(id, cx)))
             .when(dragging, |this| {
@@ -330,7 +319,7 @@ impl Browser {
         let active = id == self.active;
         let panel = self.tree.panel(id).unwrap_or(0);
         let tab = self.tabs.get(&id);
-        let favicon_offset = px((style::PINNED_SIZE - style::FAVICON) / 2.0);
+        let favicon_offset = px((style::PINNED_SIZE - style::PINNED_FAVICON) / 2.0);
         div()
             .id(("pinned", id as usize))
             .relative()
@@ -346,23 +335,21 @@ impl Browser {
                     .absolute()
                     .top(favicon_offset)
                     .left(favicon_offset)
-                    .child(favicon_box(tab, active, false)),
+                    .child(favicon_box(tab, active, false, style::PINNED_FAVICON)),
             )
-            .when(panel != 0, |this| {
-                this.child(self.render_pinned_panel_stripe(panel, favicon_offset))
-            })
+            .child(self.render_pinned_panel_stripe(panel))
             .when_some(tab.filter(|t| t.playing || t.muted), |this, tab| {
                 this.child(pinned_audio_badge(tab))
             })
             .map(|this| self.register_tab_interactions(this, id, cx))
     }
 
-    fn render_pinned_panel_stripe(&self, panel: PanelId, favicon_offset: Pixels) -> Div {
+    fn render_pinned_panel_stripe(&self, panel: PanelId) -> Div {
         div()
             .absolute()
             .bottom(px(1.))
-            .left(favicon_offset)
-            .w(px(style::FAVICON))
+            .left(px((style::PINNED_SIZE - style::PINNED_STRIPE) / 2.0))
+            .w(px(style::PINNED_STRIPE))
             .h(px(2.))
             .bg(PANELS[panel].color.rgb())
     }
@@ -570,7 +557,7 @@ impl Browser {
             .left(px(offset))
             .size(px(style::FAVICON))
             .group("favicon")
-            .child(favicon_box(tab, active, row.folded))
+            .child(favicon_box(tab, active, row.folded, style::FAVICON))
             .when(row.is_parent, |this| {
                 this.child(fold_icon(row.folded, active))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -773,7 +760,7 @@ fn nav_button(
         })
         .hover(|s| s.bg(style::hover_overlay()))
         .active(|s| s.bg(style::pressed_overlay()))
-        .child(icon_svg(data, 16., color))
+        .child(icon_svg(data, style::NAV_ICON, color))
 }
 
 /// Sidebery's dark active-element shadow, shared by rows and pinned tabs.
@@ -803,18 +790,18 @@ fn new_tab_button(id: &'static str, data: &'static [u8], color: Rgba) -> Statefu
 
 /// The page's favicon (or a globe), with the loading spinner over its
 /// lower right corner. Folded parents dim it under the fold arrow.
-fn favicon_box(tab: Option<&TabState>, active: bool, folded: bool) -> Div {
+fn favicon_box(tab: Option<&TabState>, active: bool, folded: bool, size: f32) -> Div {
     let loading = tab.is_some_and(|t| t.loading);
     let fg = tab_fg(active);
     let icon: AnyElement = match tab.and_then(|t| t.favicon.clone()) {
-        Some(image) => img(image).size(px(style::FAVICON)).into_any_element(),
-        None => icon_svg(icon::WEB, style::FAVICON, fg)
+        Some(image) => img(image).size(px(size)).into_any_element(),
+        None => icon_svg(icon::WEB, size, fg)
             .opacity(0.8)
             .into_any_element(),
     };
     div()
         .relative()
-        .size(px(style::FAVICON))
+        .size(px(size))
         .child(
             div()
                 .size_full()

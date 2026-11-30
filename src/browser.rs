@@ -921,7 +921,15 @@ impl Browser {
                         .child(format!("WebKit engine failed: {error}")),
                 )
             })
-            .child(div().flex_1().min_h_0().child(content))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .m(px(style::PAGE_GAP))
+                    .border(px(style::PAGE_BORDER))
+                    .border_color(rgb(style::PAGE_BORDER_COLOR))
+                    .child(content),
+            )
     }
 
     fn render_search_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {

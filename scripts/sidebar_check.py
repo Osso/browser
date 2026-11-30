@@ -13,12 +13,12 @@ import time
 from pathlib import Path
 
 from seat import Seat, serve_fixtures
+from layout import (SIDEBAR_WIDTH as SIDEBAR, TAB_HEIGHT as ROW,
+                    TAB_PITCH as PITCH, NAV_BUTTON, NAV_HEIGHT, GRID_GAP,
+                    GRID_INSET, PINNED_SIZE, TAB_LIST_TOP)
 
 ROOT = Path(__file__).resolve().parent.parent
 TITLES = {"Atlas", "Birch", "Cedar", "Delta", "Ember", "Maple"}
-SIDEBAR = 260
-ROW = 30
-PITCH = 32
 TABS = (55, 173, 255)
 REDDIT = (192, 113, 252)
 PARK = (850, 600)
@@ -84,9 +84,9 @@ def favicon_left(image, row):
 def panel_button(image, color):
     # Panel icons have distinct colors. Locate the icon in the nav strip,
     # independently of the height of the toolbar and the count badge.
-    width = 80
+    width = GRID_INSET + 2 * (NAV_BUTTON + GRID_GAP)
     points = [(i % width, i // width)
-              for i, rgb in enumerate(pixels(image, (0, 0, width, 34)))
+              for i, rgb in enumerate(pixels(image, (0, 0, width, NAV_HEIGHT)))
               if rgb == color]
     require(points, f"panel icon {color} not found in {image.name}")
     xs, ys = zip(*points)
@@ -108,7 +108,7 @@ class Check:
         self.observations.append({"image": image.name, **values})
 
     def rows(self, image):
-        entries = words(image, (0, 34, SIDEBAR, 680))
+        entries = words(image, (0, NAV_HEIGHT, SIDEBAR, 720 - NAV_HEIGHT))
         rows = {word: (x, y) for word, x, y in entries if word in TITLES and x < 120}
         self.observe(image, sidebar_words=entries, rows=rows)
         return rows
@@ -184,7 +184,7 @@ class Check:
 
     def count(self, image, color):
         x, y = panel_button(image, color)
-        box = (x + 2, y - 15, 14, 13)
+        box = (x + NAV_BUTTON // 2 - 12, y - NAV_BUTTON // 2, 13, 13)
         value = digit(image, box)
         self.observe(image, button=(x, y), count_box=box, nav_count=value)
         return value
@@ -211,10 +211,10 @@ class Check:
         self.start()
         # With only Tabs populated, the adjacent button opens hidden panels.
         x, y = panel_button(self.snap("nav"), TABS)
-        self.seat.click(x + PITCH, y)
+        self.seat.click(x + NAV_BUTTON + GRID_GAP, y)
 
         def find_menu(image):
-            entries = words(image, (0, 34, SIDEBAR, 150))
+            entries = words(image, (0, NAV_HEIGHT, SIDEBAR, 180))
             self.observe(image, menu_words=entries)
             return next(((x + 10, y) for word, x, y in entries if word == "Reddit"), None)
 
@@ -317,16 +317,23 @@ def pin(c):
     c.add("Maple")
     before, rows = c.expect_rows("Maple", "Atlas")
     old_y = rows["Atlas"][1]
-    c.drag("Maple", rows, lambda _, r: (17, r["Maple"][1] - PITCH))
+    c.drag("Maple", rows, lambda *_: (GRID_INSET + PINNED_SIZE // 2,
+                                     TAB_LIST_TOP + PINNED_SIZE // 2))
     image, rows = c.expect_rows("Atlas", label="pinned")
-    require(abs(rows["Atlas"][1] - old_y) <= 2,
-            "remaining tab did not move beneath a 30px pinned tile (32px pitch)")
-    tile = (2, rows["Atlas"][1] - PITCH - 15, 30, 30)
+    shift = PINNED_SIZE + GRID_GAP - PITCH
+    require(abs(rows["Atlas"][1] - old_y - shift) <= 2,
+            "remaining tab did not move beneath the pinned grid")
+    tile = (GRID_INSET, TAB_LIST_TOP, PINNED_SIZE, PINNED_SIZE)
     magenta = sum(r > 200 and g < 60 and b > 150 for r, g, b in pixels(image, tile))
     c.observe(image, pinned_tile=tile, magenta_pixels=magenta)
     require(magenta >= 150, f"Maple favicon not visible in pinned tile: {magenta} magenta pixels")
     c.select("Atlas", rows)
-    c.seat.click(tile[0] + 15, tile[1] + 15)
+    image = c.snap("inactive-pinned")
+    stripe_pixels = pixels(image, (tile[0], tile[1] + PINNED_SIZE - 4, PINNED_SIZE, 4))
+    require(stripe_pixels.count(TABS) >= 30, "pinned tab lacks its panel colour underline")
+    require(pixels(image, (tile[0] + 2, tile[1] + 2, 1, 1)) == [(40, 40, 40)],
+            "inactive pinned tab has a visible tile background")
+    c.seat.click(tile[0] + PINNED_SIZE // 2, tile[1] + PINNED_SIZE // 2)
     c.page("Maple")
 
 
@@ -372,7 +379,7 @@ def close_button(c):
     c.seat.move(*PARK)
     image, rows = c.expect_rows("Cedar", "Atlas", label="not-hovered")
     y = rows["Cedar"][1]
-    box = (238, y - 9, 18, 18)
+    box = (SIDEBAR - 22, y - 9, 18, 18)
     def bright(img):
         return sum(min(rgb) >= 140 for rgb in pixels(img, box))
     before = bright(image)
@@ -382,12 +389,12 @@ def close_button(c):
         c.observe(img, close_icon_pixels=count, before_hover=before)
         return count if count >= before + 10 else None
     c.wait("close-icon-visible", visible)
-    c.seat.click(243, y)
+    c.seat.click(SIDEBAR - 17, y)
     c.seat.move(*PARK)
     _, rows = c.expect_rows("Atlas", label="close-button-closed")
     c.seat.move(135, rows["Atlas"][1])
     time.sleep(0.3)
-    c.seat.click(243, rows["Atlas"][1])
+    c.seat.click(SIDEBAR - 17, rows["Atlas"][1])
     c.seat.move(*PARK)
     c.expect_rows("Atlas", label="last-tab-survives-click")
     c.seat.click(135, rows["Atlas"][1], button="middle")

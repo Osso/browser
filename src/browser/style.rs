@@ -19,12 +19,12 @@ pub fn tab_font() -> Pixels {
     rem(15.0)
 }
 
-/// Child counts and nav-bar tab counts.
+/// Folded-branch child counts.
 pub fn count_font() -> Pixels {
     rem(9.0)
 }
 
-pub const SIDEBAR_WIDTH: f32 = 260.0;
+pub const SIDEBAR_WIDTH: f32 = 276.0;
 
 // vars.styl, density "default".
 pub const MARGIN: f32 = 2.0;
@@ -42,10 +42,21 @@ pub const FAVICON: f32 = 16.0;
 pub const FAV_MARGIN: f32 = (TITLE_LINE - FAVICON + TITLE_PADDING * 2.0) / 2.0;
 pub const CLOSE_MARGIN: f32 = 2.0;
 pub const AUDIO_BUTTON: f32 = 22.0;
-pub const PINNED_SIZE: f32 = 30.0;
+// The reference has a 47px grid pitch at 13/12 monitor scale.
+// Keep the ordinary tab rows at Sidebery's default density.
+pub const PINNED_SIZE: f32 = 40.0;
+pub const PINNED_FAVICON: f32 = 22.0;
+pub const PINNED_STRIPE: f32 = 22.0;
+pub const GRID_GAP: f32 = 3.0;
+pub const GRID_INSET: f32 = 5.0;
 
-// bar.navigation.styl
-pub const NAV_BUTTON: f32 = 30.0;
+// bar.navigation.styl, scaled to the user's reference.
+pub const NAV_BUTTON: f32 = PINNED_SIZE;
+pub const NAV_HEIGHT: f32 = 46.0;
+pub const NAV_ICON: f32 = 20.0;
+pub const NAV_COUNT_FONT: f32 = 12.0;
+pub const NAV_COUNT_LINE: f32 = 13.0;
+pub const NAV_CONTROL_SPACER: f32 = 10.0;
 
 // panel.tabs.styl
 pub const NEW_TAB_BUTTON: f32 = 30.0;
@@ -154,6 +165,11 @@ pub mod icon {
 // colour of Sidebery's nav bar holding a darker, rounded address field.
 pub const TOOLBAR_HEIGHT: f32 = 44.0;
 pub const ADDRESS_HEIGHT: f32 = 34.0;
+
+// Firefox's web content is separated from the chrome by an inset and edge.
+pub const PAGE_GAP: f32 = 2.0;
+pub const PAGE_BORDER: f32 = 1.0;
+pub const PAGE_BORDER_COLOR: u32 = 0x14367b;
 
 pub fn address_bg() -> Rgba {
     rgb(0x1c1c1c)
