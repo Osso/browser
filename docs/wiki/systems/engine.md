@@ -37,9 +37,18 @@ Over a native surface gpui-fast skips bubble-phase mouse listeners and its hit t
 
 `Command::Resize` sends the logical page size and the window scale; WebKit renders at device pixels. At fractional scales WebKit floors the device size while niri rounds the destination (945 logical px at 13/12: 1023 px buffer, 1024 px on screen).
 
+## GPU features and video
+
+WebKit's defaults already enable hardware acceleration, accelerated compositing, accelerated 2D canvas and WebGL/WebGL2; `src/engine.rs` sets no `Settings`. `cargo run --example features -- <words>` lists WebKit's runtime features with their state.
+
+WebGPU stays off. Arch's `wpewebkit` 2.54.3 compiles the WebGPU IPC layer but links no WebGPU backend (no Dawn, no Vulkan library), and the feature is marked `Unstable`. With the flag on, `navigator.gpu` appears but `requestAdapter()` never settles, which is worse for sites than an absent API.
+
+Video plays through GStreamer. Hardware decode needs `gst-plugin-va`: its `vah264dec`, `vavp9dec` and `vaav1dec` have rank primary+1 and win over software decoders. Without it, VP9 and AV1 fall back to software and High-profile H.264 does not play at all (`openh264dec` decodes only constrained baseline). GStreamer's Vulkan decoders have rank none and are never picked. VP9 720p30 costs the web process 4.4% of one core with VA, 12.6% in software.
+
 ## Checks
 
 - `scripts/smoke.py`: shell, input, containers' cookie isolation and DMA-BUF import in a private cage seat running a nested niri (cage has no implicit pointer grab, so drags that leave the page need niri).
 - `scripts/scale_check.py`: device-pixel buffers at niri scale 13/12 and a clean exit after the compositor closes the window.
 - `scripts/cursor_check.py`: screenshots with the cursor over a link, a field and the sidebar (checked by eye).
+- `scripts/gpu_check.py`: WebGL/WebGL2 present, `navigator.gpu` absent, H.264/VP9/AV1 clips play through VA decoders (fixtures served with byte ranges, which MP4 playback needs).
 - `scripts/perf.py`: CPU per process and presented frames/s for a 60 fps animation.

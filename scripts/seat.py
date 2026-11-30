@@ -8,6 +8,7 @@ screenshots through wlr-screencopy (grim).
 
 import functools
 import http.server
+import io
 import os
 import shutil
 import signal
@@ -22,9 +23,35 @@ VPOINTER = Path(__file__).resolve().parent.parent / "target/debug/examples/vpoin
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
-def serve_fixtures() -> http.server.ThreadingHTTPServer:
-    """Serves scripts/fixtures on a free localhost port until shutdown()."""
-    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(FIXTURES))
+class RangeHandler(http.server.SimpleHTTPRequestHandler):
+    """Static files with single byte-range requests, as media servers have.
+    GStreamer's qtdemux needs them to find an MP4's index and position."""
+
+    def send_head(self):
+        spec = self.headers.get("Range", "")
+        path = Path(self.translate_path(self.path))
+        if not spec.startswith("bytes=") or not path.is_file():
+            return super().send_head()
+        size = path.stat().st_size
+        first, _, last = spec.removeprefix("bytes=").partition("-")
+        start = int(first or 0)
+        end = min(int(last) if last else size - 1, size - 1)
+        with path.open("rb") as file:
+            file.seek(start)
+            body = file.read(end - start + 1)
+        self.send_response(206)
+        self.send_header("Content-Type", self.guess_type(str(path)))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        return io.BytesIO(body)
+
+
+def serve_fixtures(directory: Path = FIXTURES) -> http.server.ThreadingHTTPServer:
+    """Serves `directory` (default scripts/fixtures) on a free localhost port
+    until shutdown()."""
+    handler = functools.partial(RangeHandler, directory=str(directory))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server

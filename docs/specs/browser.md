@@ -16,6 +16,9 @@ without copying frames. Source: `src/`.
 - [ ] WebKit runs on its own thread; a frame import blocks only that thread
 - [ ] Only the active tab's view is mapped and its surface visible; other tabs do not render
 - [ ] An engine or surface failure is shown in the window, not silently ignored
+- [x] WebGL and WebGL2 are available (`gpu_check.py`)
+- [x] `navigator.gpu` is absent while the WebKit build has no WebGPU backend, so feature detection does not find an adapter request that never settles (`gpu_check.py`)
+- [x] H.264, VP9 and AV1 video decode on the GPU through VA-API when `gst-plugin-va` is installed (`gpu_check.py`: `vah264dec`, `vavp9dec`, `vaav1dec`)
 - [ ] A 60 fps page costs the browser process no more CPU than the GTK build did (`perf.py`: 1.8% vs 3.9% of one core, measured by hand)
 
 ### Input
@@ -64,6 +67,7 @@ without copying frames. Source: `src/`.
 - `src/settings.rs` — search engines, URL normalization, title truncation
 - `src/stats.rs` — presented frame rate and per-commit cost logging
 - `examples/wpe_headless.rs` — headless load-and-dump proof
+- `examples/features.rs` — lists WebKit runtime features and their state
 
 ## Tests asserting this spec
 
@@ -73,6 +77,7 @@ without copying frames. Source: `src/`.
 - `examples/cookie_sessions.rs` — two ephemeral sessions do not share cookies (headless WebKit)
 - `scripts/scale_check.py` — nested niri at scale 13/12
 - `scripts/cursor_check.py` — cursor screenshots (by eye)
+- `scripts/gpu_check.py` — WebGL, WebGPU absence, VA video decode
 - `scripts/perf.py` — CPU and frame rate
 
 ## Known gaps (current cycle)
@@ -80,6 +85,8 @@ without copying frames. Source: `src/`.
 - [ ] At fractional scales WebKit floors the buffer size and niri rounds the destination, so the page is stretched by up to one device pixel (1023 → 1024 px at 13/12)
 
 ## Out of scope
+
+- WebGPU: needs a WebKit build with a WebGPU backend; revisit when Arch's `wpewebkit` links one
 
 - Back/forward/reload buttons, `target=_blank` windows, downloads: the GTK version had none
 - Persistent sessions or settings: the GTK version kept none

@@ -1,0 +1,33 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>GPU Probe</title>
+<style>body { font: 20px sans-serif; margin: 20px; } div { margin: 6px 0; }</style>
+</head>
+<body>
+<div>WEBGL <span id="webgl">?</span></div>
+<div>WEBGL2 <span id="webgl2">?</span></div>
+<div>RENDERER <span id="renderer">?</span></div>
+<div>WEBGPU <span id="webgpu">?</span></div>
+<div>ADAPTER <span id="adapter">?</span></div>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const gl = document.createElement("canvas").getContext("webgl");
+  $("webgl").textContent = gl ? "yes" : "no";
+  $("webgl2").textContent = document.createElement("canvas").getContext("webgl2") ? "yes" : "no";
+  if (gl) {
+    const info = gl.getExtension("WEBGL_debug_renderer_info");
+    $("renderer").textContent = info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+  }
+  $("webgpu").textContent = "gpu" in navigator ? "yes" : "no";
+  if ("gpu" in navigator) {
+    navigator.gpu.requestAdapter()
+      .then((a) => { $("adapter").textContent = a ? (a.info ? `${a.info.vendor} ${a.info.architecture}` : "yes") : "null"; })
+      .catch((e) => { $("adapter").textContent = "error " + e; });
+  } else {
+    $("adapter").textContent = "none";
+  }
+</script>
+</body>
+</html>

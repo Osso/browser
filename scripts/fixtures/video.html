@@ -1,0 +1,23 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Video Probe</title>
+<style>body { font: 20px sans-serif; margin: 20px; } video { width: 640px; }</style>
+</head>
+<body>
+<div>STATE <span id="state">?</span></div>
+<video id="video" autoplay muted loop></video>
+<script>
+  // The media file comes from the URL fragment: video.html#file:///tmp/clip.mp4
+  const video = document.getElementById("video");
+  video.src = decodeURIComponent(location.hash.slice(1));
+  // One OCR-friendly word: PLAYING once frames of the full size advance.
+  const show = () => {
+    const playing = video.videoWidth === 1280 && video.currentTime > 1;
+    document.getElementById("state").textContent = playing ? "PLAYING" : "WAITING";
+  };
+  setInterval(show, 250);
+</script>
+</body>
+</html>
