@@ -21,7 +21,7 @@ ROW = 30
 PITCH = 32
 NAV_Y = 17
 TABS = (17, NAV_Y)
-REDDIT = (49, NAV_Y)
+OTHER_PANEL = (49, NAV_Y)
 PARK = (850, 600)
 
 
@@ -101,6 +101,8 @@ class Check:
             time.sleep(0.35)
 
     def expect_rows(self, *titles, label="rows"):
+        time.sleep(0.25)
+
         def match(image):
             rows = self.rows(image)
             order = tuple(sorted(rows, key=lambda title: rows[title][1]))
@@ -177,13 +179,18 @@ class Check:
     def panel_setup(self):
         self.start()
         # With only Tabs populated, the adjacent button opens hidden panels.
-        self.seat.click(*REDDIT)
+        self.seat.click(*OTHER_PANEL)
+
         def find_menu(image):
             entries = words(image, (0, 34, SIDEBAR, 150))
             self.observe(image, menu_words=entries)
-            return next(((x + 10, y) for word, x, y in entries if word == "Reddit"), None)
+            # Choose Globalcomix, which has no external home-page button.
+            return next(((x + 15, y) for word, x, y in entries if word == "Globalcomix"), None)
+
         _, point = self.wait("hidden-panels", find_menu)
         self.seat.click(*point)
+        image, _ = self.expect_rows(label="empty-panel-selected")
+        require(self.count(image, OTHER_PANEL) == "0", "target panel was not selected empty")
         self.add("Ember")
         self.expect_rows("Ember")
         self.seat.click(*TABS)
@@ -199,11 +206,14 @@ def ctrl_t(c):
 
 def middle_link(c):
     c.start("Birch")
+    c.add("Cedar")
     c.add("Atlas")
-    _, rows = c.expect_rows("Atlas", "Birch")
-    c.child("Atlas", "Cedar", rows)
     _, rows = c.expect_rows("Atlas", "Cedar", "Birch")
-    c.select("Atlas", rows)
+    # Set up a nonempty opener branch while Atlas remains the active page.
+    c.drag("Cedar", rows, lambda _, r: (140, r["Atlas"][1]))
+    _, rows = c.expect_rows("Atlas", "Cedar", "Birch")
+    c.indent(rows, "Cedar", "Atlas", 10)
+    c.page("Atlas")
     image = c.snap("opener-link")
     link = next(((x + 10, y) for word, x, y in words(image, (SIDEBAR, 45, 1020, 300), 1)
                  if word == "OPEN"), None)
@@ -259,14 +269,13 @@ def dragging(c):
 def move_panel(c):
     c.panel_setup()
     c.add("Cedar")
-    _, rows = c.expect_rows("Cedar", "Atlas")
-    c.select("Atlas", rows)
-    before, rows = c.expect_rows("Cedar", "Atlas")
-    require(c.count(before, REDDIT) == "1", "Reddit count before move is not 1")
-    c.drag("Cedar", rows, lambda _, r: REDDIT)
-    after, _ = c.expect_rows("Atlas", label="source-after-move")
-    require(c.count(after, REDDIT) == "2", "Reddit count did not increment to 2")
-    c.seat.click(*REDDIT)
+    c.add("Maple")
+    before, rows = c.expect_rows("Maple", "Cedar", "Atlas")
+    require(c.count(before, OTHER_PANEL) == "1", "target panel count before move is not 1")
+    c.drag("Cedar", rows, lambda _, r: OTHER_PANEL)
+    after, _ = c.expect_rows("Maple", "Atlas", label="source-after-move")
+    require(c.count(after, OTHER_PANEL) == "2", "target panel count did not increment to 2")
+    c.seat.click(*OTHER_PANEL)
     c.expect_rows("Ember", "Cedar", label="destination-after-move")
 
 
@@ -283,8 +292,6 @@ def pin(c):
     magenta = sum(r > 200 and g < 60 and b > 150 for r, g, b in pixels(image, tile))
     c.observe(image, pinned_tile=tile, magenta_pixels=magenta)
     require(magenta >= 150, f"Maple favicon not visible in pinned tile: {magenta} magenta pixels")
-    c.select("Atlas", rows)
-    c.seat.click(tile[0] + 15, tile[1] + 15)
     c.page("Maple")
 
 
@@ -306,26 +313,31 @@ def close_parents(c):
     _, rows = c.expect_rows("Atlas", "Birch")
     c.child("Atlas", "Cedar", rows)
     _, rows = c.expect_rows("Atlas", "Cedar", "Birch")
+    # Keep an unrelated, newly loaded tab active while deleting the branch.
+    c.add("Ember")
+    _, rows = c.expect_rows("Ember", "Atlas", "Cedar", "Birch")
     c.fold("Atlas", rows)
-    _, rows = c.expect_rows("Atlas", "Birch")
+    _, rows = c.expect_rows("Ember", "Atlas", "Birch")
     c.seat.click(135, rows["Atlas"][1], button="middle")
-    image, _ = c.expect_rows("Birch", label="folded-branch-closed")
-    require(c.count(image, TABS) == "1", "folded child remains in panel count")
+    image, _ = c.expect_rows("Ember", "Birch", label="folded-branch-closed")
+    require(c.count(image, TABS) == "2", "folded child remains in panel count")
     c.add("Atlas")
-    _, rows = c.expect_rows("Atlas", "Birch")
+    _, rows = c.expect_rows("Atlas", "Ember", "Birch")
     c.child("Atlas", "Cedar", rows)
-    _, rows = c.expect_rows("Atlas", "Cedar", "Birch")
+    _, rows = c.expect_rows("Atlas", "Cedar", "Ember", "Birch")
     c.indent(rows, "Cedar", "Atlas", 10)
+    c.add("Maple")
+    _, rows = c.expect_rows("Maple", "Atlas", "Cedar", "Ember", "Birch")
     c.seat.click(135, rows["Atlas"][1], button="middle")
-    _, rows = c.expect_rows("Cedar", "Birch", label="unfolded-parent-closed")
+    _, rows = c.expect_rows("Maple", "Cedar", "Ember", "Birch", label="unfolded-parent-closed")
     c.indent(rows, "Cedar", "Birch", 0)
 
 
 def close_button(c):
-    c.start()
-    c.add("Cedar")
+    c.start("Cedar")
+    c.add("Atlas")
     c.seat.move(*PARK)
-    image, rows = c.expect_rows("Cedar", "Atlas", label="not-hovered")
+    image, rows = c.expect_rows("Atlas", "Cedar", label="not-hovered")
     y = rows["Cedar"][1]
     box = (238, y - 9, 18, 18)
     def bright(img):
@@ -344,7 +356,8 @@ def close_button(c):
     c.seat.click(243, rows["Atlas"][1])
     c.expect_rows("Atlas", label="last-tab-survives-click")
     c.seat.click(135, rows["Atlas"][1], button="middle")
-    c.expect_rows("Atlas", label="last-tab-survives-middle")
+    image, _ = c.expect_rows("Atlas", label="last-tab-survives-middle")
+    require(c.count(image, TABS) == "1", "last tab count changed")
     c.page("Atlas")
 
 
