@@ -177,10 +177,15 @@ impl Browser {
             style::toolbar_fg(),
             self.hidden_panels_open,
         )
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.hidden_panels_open = !this.hidden_panels_open;
-            cx.notify();
-        }))
+        .when(!self.hidden_panels_open, |button| {
+            button.on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.hidden_panels_open = true;
+                    cx.notify();
+                }),
+            )
+        })
     }
 
     fn render_search_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -252,6 +257,10 @@ impl Browser {
             .bg(style::toolbar_bg())
             .shadow_lg()
             .occlude()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.hidden_panels_open = false;
+                cx.notify();
+            }))
             .children(
                 (0..PANELS.len())
                     .filter(|panel| !self.panel_shown(*panel))
