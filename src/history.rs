@@ -8,9 +8,10 @@
 //! offset in seconds for each Unix timestamp in milliseconds.
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MERGE_WINDOW_MS: i64 = 30_000;
@@ -38,6 +39,12 @@ struct Record {
     title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     kind: Option<String>,
+}
+
+struct RankedVisit<'a> {
+    count: usize,
+    first_match: usize,
+    latest: &'a Visit,
 }
 
 pub struct History {
@@ -72,70 +79,21 @@ impl History {
             .open(&path)
             .map_err(|error| format!("open history file {}: {error}", path.display()))?;
 
-        let mut visits = Vec::new();
-        for (index, line) in BufReader::new(file).lines().enumerate() {
-            let line_number = index + 1;
-            let line = line.map_err(|error| {
-                format!(
-                    "read history file {} line {line_number}: {error}",
-                    path.display()
-                )
-            })?;
-            match serde_json::from_str::<Record>(&line) {
-                Ok(record) if record.kind.as_deref() == Some("title") => {
-                    if let Some(visit) = visits
-                        .iter_mut()
-                        .rev()
-                        .find(|v: &&mut Visit| v.url == record.url)
-                    {
-                        visit.title = record.title;
-                    } else {
-                        log::warn!(
-                            "history {} line {}: title update has no visit for URL {:?}",
-                            path.display(),
-                            line_number,
-                            record.url
-                        );
-                    }
-                }
-                Ok(record) if record.kind.is_none() || record.kind.as_deref() == Some("visit") => {
-                    visits.push(Visit {
-                        timestamp_ms: record.timestamp_ms,
-                        url: record.url,
-                        title: record.title,
-                    });
-                }
-                Ok(record) => log::warn!(
-                    "history {} line {}: unknown record kind {:?}; skipped",
-                    path.display(),
-                    line_number,
-                    record.kind
-                ),
-                Err(error) => log::warn!(
-                    "history {} line {}: malformed JSON; skipped: {error}",
-                    path.display(),
-                    line_number
-                ),
-            }
-        }
+        let visits = replay_history_records(&path, file)?;
         Ok(Self { path, visits })
     }
 
     pub fn record_visit(&mut self, url: &str, title: &str, at: SystemTime) -> Result<(), String> {
-        if url.is_empty() || !(url.starts_with("http://") || url.starts_with("https://")) {
+        if !is_recordable_url(url) {
             return Ok(());
         }
         let timestamp_ms = timestamp_ms(at)?;
-        if let Some(last) = self.visits.last_mut() {
-            if last.url == url
-                && timestamp_ms >= last.timestamp_ms
-                && timestamp_ms - last.timestamp_ms <= MERGE_WINDOW_MS
-            {
-                if last.title != title {
-                    self.update_title(url, title)?;
-                }
-                return Ok(());
-            }
+        if self
+            .visits
+            .last()
+            .is_some_and(|last| can_merge_visit(last, url, timestamp_ms))
+        {
+            return self.update_title(url, title);
         }
         let record = Record {
             timestamp_ms,
@@ -220,41 +178,32 @@ impl History {
 
     pub fn suggestions(&self, prefix: &str, limit: usize) -> Vec<Visit> {
         let needle = prefix.to_lowercase();
-        let mut ranked: Vec<(String, usize, i64, Visit)> = Vec::new();
-        for visit in &self.visits {
-            let normalized = visit
-                .url
-                .split_once("://")
-                .map_or(visit.url.as_str(), |(_, rest)| rest)
-                .strip_prefix("www.")
-                .unwrap_or_else(|| {
-                    visit
-                        .url
-                        .split_once("://")
-                        .map_or(visit.url.as_str(), |(_, rest)| rest)
-                });
-            if !normalized.to_lowercase().contains(&needle)
-                && !visit.title.to_lowercase().contains(&needle)
-            {
+        let mut by_url: HashMap<&str, RankedVisit<'_>> = HashMap::new();
+        for (index, visit) in self.visits.iter().enumerate() {
+            if !matches_suggestion(visit, &needle) {
                 continue;
             }
-            if let Some((_, count, latest, best)) =
-                ranked.iter_mut().find(|(url, _, _, _)| url == &visit.url)
-            {
-                *count += 1;
-                if visit.timestamp_ms >= *latest {
-                    *latest = visit.timestamp_ms;
-                    *best = visit.clone();
-                }
-            } else {
-                ranked.push((visit.url.clone(), 1, visit.timestamp_ms, visit.clone()));
+            let rank = by_url.entry(&visit.url).or_insert(RankedVisit {
+                count: 0,
+                first_match: index,
+                latest: visit,
+            });
+            rank.count += 1;
+            if visit.timestamp_ms >= rank.latest.timestamp_ms {
+                rank.latest = visit;
             }
         }
-        ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.2.cmp(&a.2)));
+        let mut ranked: Vec<_> = by_url.into_values().collect();
+        ranked.sort_by(|a, b| {
+            b.count
+                .cmp(&a.count)
+                .then_with(|| b.latest.timestamp_ms.cmp(&a.latest.timestamp_ms))
+                .then_with(|| a.first_match.cmp(&b.first_match))
+        });
         ranked
             .into_iter()
             .take(limit)
-            .map(|(_, _, _, visit)| visit)
+            .map(|rank| rank.latest.clone())
             .collect()
     }
 
@@ -276,6 +225,81 @@ impl History {
         file.flush()
             .map_err(|error| format!("flush history file {}: {error}", self.path.display()))
     }
+}
+
+fn replay_history_records(path: &Path, file: File) -> Result<Vec<Visit>, String> {
+    let mut visits = Vec::new();
+    for (index, line) in BufReader::new(file).lines().enumerate() {
+        let line_number = index + 1;
+        let line = line.map_err(|error| {
+            format!(
+                "read history file {} line {line_number}: {error}",
+                path.display()
+            )
+        })?;
+        match serde_json::from_str::<Record>(&line) {
+            Ok(record) => apply_history_record(&mut visits, record, path, line_number),
+            Err(error) => log::warn!(
+                "history {} line {}: malformed JSON; skipped: {error}",
+                path.display(),
+                line_number
+            ),
+        }
+    }
+    Ok(visits)
+}
+
+fn apply_history_record(visits: &mut Vec<Visit>, record: Record, path: &Path, line_number: usize) {
+    match record.kind.as_deref() {
+        Some("title") => {
+            if let Some(visit) = visits
+                .iter_mut()
+                .rev()
+                .find(|visit| visit.url == record.url)
+            {
+                visit.title = record.title;
+            } else {
+                log::warn!(
+                    "history {} line {}: title update has no visit for URL {:?}",
+                    path.display(),
+                    line_number,
+                    record.url
+                );
+            }
+        }
+        None | Some("visit") => visits.push(Visit {
+            timestamp_ms: record.timestamp_ms,
+            url: record.url,
+            title: record.title,
+        }),
+        _ => log::warn!(
+            "history {} line {}: unknown record kind {:?}; skipped",
+            path.display(),
+            line_number,
+            record.kind
+        ),
+    }
+}
+
+fn is_recordable_url(url: &str) -> bool {
+    url.starts_with("http://") || url.starts_with("https://")
+}
+
+fn can_merge_visit(last: &Visit, url: &str, timestamp_ms: i64) -> bool {
+    last.url == url
+        && timestamp_ms >= last.timestamp_ms
+        && timestamp_ms - last.timestamp_ms <= MERGE_WINDOW_MS
+}
+
+fn matches_suggestion(visit: &Visit, needle: &str) -> bool {
+    let scheme_free_url = visit
+        .url
+        .split_once("://")
+        .map_or(visit.url.as_str(), |(_, rest)| rest);
+    let normalized = scheme_free_url
+        .strip_prefix("www.")
+        .unwrap_or(scheme_free_url);
+    normalized.to_lowercase().contains(needle) || visit.title.to_lowercase().contains(needle)
 }
 
 fn timestamp_ms(time: SystemTime) -> Result<i64, String> {
@@ -315,15 +339,30 @@ fn format_day(day: i64) -> String {
 
 // Gregorian civil date from days since 1970-01-01.
 fn civil_from_days(days: i64) -> (i64, i64, i64) {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let year = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let date = doy - (153 * mp + 2) / 5 + 1;
-    let month = mp + if mp < 10 { 3 } else { -9 };
+    const UNIX_EPOCH_FROM_MARCH_ORIGIN: i64 = 719_468;
+    const YEARS_PER_CYCLE: i64 = 400;
+    const DAYS_PER_CYCLE: i64 = 146_097;
+    const DAYS_PER_COMMON_CENTURY: i64 = 36_524;
+    const DAYS_PER_FOUR_COMMON_YEARS: i64 = 1_460;
+    const DAYS_PER_COMMON_YEAR: i64 = 365;
+    const DAYS_PER_FIVE_MONTH_BLOCK: i64 = 153;
+    const MONTH_FORMULA_OFFSET: i64 = 2;
+
+    let days_from_march_origin = days + UNIX_EPOCH_FROM_MARCH_ORIGIN;
+    let cycle = days_from_march_origin.div_euclid(DAYS_PER_CYCLE);
+    let day_in_cycle = days_from_march_origin - cycle * DAYS_PER_CYCLE;
+    let year_in_cycle = (day_in_cycle - day_in_cycle / DAYS_PER_FOUR_COMMON_YEARS
+        + day_in_cycle / DAYS_PER_COMMON_CENTURY
+        - day_in_cycle / (DAYS_PER_CYCLE - 1))
+        / DAYS_PER_COMMON_YEAR;
+    let year = year_in_cycle + cycle * YEARS_PER_CYCLE;
+    let day_in_year = day_in_cycle
+        - (DAYS_PER_COMMON_YEAR * year_in_cycle + year_in_cycle / 4 - year_in_cycle / 100);
+    let march_based_month = (5 * day_in_year + MONTH_FORMULA_OFFSET) / DAYS_PER_FIVE_MONTH_BLOCK;
+    let date = day_in_year
+        - (DAYS_PER_FIVE_MONTH_BLOCK * march_based_month + MONTH_FORMULA_OFFSET) / 5
+        + 1;
+    let month = march_based_month + if march_based_month < 10 { 3 } else { -9 };
     (year + i64::from(month <= 2), month, date)
 }
 
@@ -394,6 +433,44 @@ mod tests {
     }
 
     #[test]
+    fn replay_applies_title_to_latest_visit_and_skips_unknown_records() {
+        let temp = TempHistory::new();
+        fs::write(
+            &temp.path,
+            concat!(
+                "{\"t\":1000,\"url\":\"https://a\",\"title\":\"First\"}\n",
+                "{\"t\":2000,\"url\":\"https://a\",\"title\":\"Second\",\"kind\":\"visit\"}\n",
+                "{\"t\":3000,\"url\":\"https://a\",\"title\":\"Renamed\",\"kind\":\"title\"}\n",
+                "{\"t\":4000,\"url\":\"https://b\",\"title\":\"Orphan\",\"kind\":\"title\"}\n",
+                "{\"t\":5000,\"url\":\"https://c\",\"title\":\"Unknown\",\"kind\":\"other\"}\n",
+            ),
+        )
+        .unwrap();
+        let history = temp.open();
+        assert_eq!(
+            history
+                .visits
+                .iter()
+                .map(|v| v.title.as_str())
+                .collect::<Vec<_>>(),
+            ["First", "Renamed"]
+        );
+    }
+
+    #[test]
+    fn replay_read_error_reports_path_and_line() {
+        let temp = TempHistory::new();
+        fs::write(&temp.path, b"{bad json}\n\xff\n").unwrap();
+        let error = History::open(temp.path.clone())
+            .err()
+            .expect("invalid UTF-8 must fail");
+        assert!(error.starts_with(&format!(
+            "read history file {} line 2:",
+            temp.path.display()
+        )));
+    }
+
+    #[test]
     fn merges_only_consecutive_visits_within_thirty_seconds() {
         let temp = TempHistory::new();
         let mut history = temp.open();
@@ -410,6 +487,32 @@ mod tests {
             .record_visit("https://a", "A", at(1_032_000))
             .unwrap();
         assert_eq!(history.visits.len(), 3);
+    }
+
+    #[test]
+    fn records_only_http_urls_and_merges_title_changes() {
+        let temp = TempHistory::new();
+        let mut history = temp.open();
+        for url in ["", "about:blank", "file:///tmp/index.html", "HTTPS://a"] {
+            history.record_visit(url, "Ignored", at(1_000_000)).unwrap();
+        }
+        history
+            .record_visit("http://a", "Old", at(1_000_000))
+            .unwrap();
+        history
+            .record_visit("http://a", "New", at(1_030_000))
+            .unwrap();
+        history
+            .record_visit("http://a", "Separate", at(1_030_001))
+            .unwrap();
+        assert_eq!(
+            temp.open()
+                .visits
+                .iter()
+                .map(|v| (v.timestamp_ms, v.title.as_str()))
+                .collect::<Vec<_>>(),
+            [(1_000_000, "New"), (1_030_001, "Separate")]
+        );
     }
 
     #[test]
@@ -561,6 +664,40 @@ mod tests {
             ["https://www.alpha.test", "https://beta.test"]
         );
         assert_eq!(history.suggestions("new", 0).len(), 0);
+    }
+
+    #[test]
+    fn suggestions_preserve_match_order_and_latest_title_on_ties() {
+        let temp = TempHistory::new();
+        let mut history = temp.open();
+        let visits = [
+            ("https://a.test", "Unmatched", 0),
+            ("https://b.test", "Match B", 1),
+            ("https://a.test", "Match first A", 1),
+            ("https://b.test", "Match latest B", 2),
+            ("https://a.test", "Match latest A", 2),
+            ("https://b.test", "Match final B", 2),
+            ("https://a.test", "Match final A", 2),
+        ];
+        for (url, title, time) in visits {
+            history.record_visit(url, title, at(time)).unwrap();
+        }
+        let results = history.suggestions("match ", 2);
+        assert_eq!(
+            results.iter().map(|v| v.title.as_str()).collect::<Vec<_>>(),
+            ["Match final B", "Match final A"]
+        );
+        assert!(history.suggestions("https://", 5).is_empty());
+    }
+
+    #[test]
+    fn civil_dates_cross_leap_centuries_and_support_large_years() {
+        assert_eq!(format_day(0), "Thu 01 Jan 1970");
+        assert_eq!(format_day(-1), "Wed 31 Dec 1969");
+        assert_eq!(format_day(11_016), "Tue 29 Feb 2000");
+        assert_eq!(format_day(-25_508), "Thu 01 Mar 1900");
+        assert_eq!(civil_from_days(146_097_000), (401_970, 1, 1));
+        assert_eq!(civil_from_days(-146_097_000), (-398_030, 1, 1));
     }
 
     #[test]

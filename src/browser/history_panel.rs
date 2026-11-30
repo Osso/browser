@@ -21,6 +21,15 @@ pub enum HistoryPanelEvent {
     Open { url: String, new_tab: bool },
 }
 
+impl HistoryPanelEvent {
+    fn open_visit(url: &str, new_tab: bool) -> Self {
+        Self::Open {
+            url: url.to_owned(),
+            new_tab,
+        }
+    }
+}
+
 pub struct HistoryPanel {
     history: Rc<RefCell<History>>,
     filter: Entity<InputState>,
@@ -221,41 +230,21 @@ impl HistoryPanel {
     }
 
     fn render_visit(&self, index: usize, visit: &Visit, cx: &mut Context<Self>) -> Stateful<Div> {
-        let title = if visit.title.is_empty() {
-            &visit.url
-        } else {
-            &visit.title
-        };
         let tooltip = visit.url.clone();
         let left_url = visit.url.clone();
         let middle_url = visit.url.clone();
         panel_row(("history-visit", index))
             .child(panel_icon(icon::WEB).text_color(style::dim_fg()))
-            .child(div().flex_1().min_w_0().truncate().child(title.clone()))
-            .child(
-                div()
-                    .flex_none()
-                    .text_color(style::dim_fg())
-                    .text_size(style::tab_font() * 0.75)
-                    .child(format_time(
-                        visit.timestamp_ms,
-                        local_offset_at(visit.timestamp_ms),
-                    )),
-            )
+            .child(render_visit_label(visit))
+            .child(render_visit_time(visit))
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             .on_click(cx.listener(move |_, _, _, cx| {
-                cx.emit(HistoryPanelEvent::Open {
-                    url: left_url.clone(),
-                    new_tab: false,
-                });
+                cx.emit(HistoryPanelEvent::open_visit(&left_url, false));
             }))
             .on_mouse_down(
                 MouseButton::Middle,
                 cx.listener(move |_, _, _, cx| {
-                    cx.emit(HistoryPanelEvent::Open {
-                        url: middle_url.clone(),
-                        new_tab: true,
-                    });
+                    cx.emit(HistoryPanelEvent::open_visit(&middle_url, true));
                 }),
             )
     }
@@ -279,6 +268,24 @@ impl HistoryPanel {
                     .on_click(cx.listener(|this, _, _, cx| this.click_clear(cx))),
             )
     }
+}
+
+fn render_visit_label(visit: &Visit) -> Div {
+    let title = if visit.title.is_empty() {
+        &visit.url
+    } else {
+        &visit.title
+    };
+    div().flex_1().min_w_0().truncate().child(title.clone())
+}
+
+fn render_visit_time(visit: &Visit) -> Div {
+    let timestamp = visit.timestamp_ms;
+    div()
+        .flex_none()
+        .text_color(style::dim_fg())
+        .text_size(style::tab_font() * 0.75)
+        .child(format_time(timestamp, local_offset_at(timestamp)))
 }
 
 impl Render for HistoryPanel {
