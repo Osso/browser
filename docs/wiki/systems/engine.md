@@ -19,11 +19,15 @@ Channels are `futures` unbounded channels; neither side polls.
 2. `wpe_display.rs` registers `BrowserWPEDisplay` (subclass of `WPEDisplay`) and `BrowserWPEView` (subclass of `WPEView`) with raw GObject calls. The headless types are final, so the display wraps an inner `WPEDisplayHeadless` for `get_egl_display` / `get_drm_device`, and creates `WPEToplevelHeadless` toplevels.
 3. WebKit calls the view's `render_buffer` with a `WPEBufferDMABuf`. `presenter.rs` imports each buffer once (`zwp_linux_buffer_params_v1.create`, waiting for `created`; never `create_immed`, whose failure is a protocol error that would kill GPUI's connection too), then attaches, damages, requests a frame callback and commits.
 4. The frame callback becomes `wpe_view_buffer_rendered`; `wl_buffer.release` becomes `wpe_view_buffer_released`. `buffers_changed` destroys `wl_buffer`s of buffers WebKit dropped.
-5. GPUI positions and shows the surface: `set_bounds` (device pixels) follows the page element's layout, `set_visible` shows only the active tab.
+5. GPUI positions and shows the surface: `set_bounds` (device pixels) follows the page element's layout, `set_visible` shows only the active web tab. On show, `Page::show` sends `Command::Recommit(tab)`.
 
 The `wl_surface` belongs to GPUI's connection. The presenter wraps it with `ObjectId::from_ptr` on a `Backend::from_foreign_display` connection (libwayland, `client_system`), so requests share GPUI's socket while events for objects it creates land on its own queue.
 
 Lifetime: `Command::Close` makes the engine forget the surface, then it answers `Event::Closed`; only then does the page remove the surface from the composition. `Engine::drop` joins the WebKit thread after it closes every tab.
+
+### Subsurface position workaround (gpui-fast / niri)
+
+gpui-fast recreates `wl_subsurface` on show. On niri, a parent commit alone does not apply the recreated subsurface's position; an unchanged page can stay at the window origin and cover the sidebar and toolbar. `Command::Recommit` makes the presenter commit and flush the existing child `wl_surface` without a new buffer. The command must follow the show requests on the shared Wayland connection. Retire it when gpui-fast keeps subsurfaces across hide/show or niri applies the parent-committed position without another child commit.
 
 ## Tab lifecycle and link routing
 
@@ -59,15 +63,18 @@ the existing surface, restores mapping if active and loads the previous URI.
 | `Event::Loading { tab, loading }` | WebKit `is-loading` property |
 | `Event::Audio { tab, playing, muted }` | `is-playing-audio` and `is-muted` properties |
 | `Command::SetMuted { tab, muted }` | Calls `set_is_muted` |
-| `Event::Favicon { tab, png }` | `page-icons` property; select icon nearest 32 px, convert premultiplied native-endian BGRA to straight RGBA PNG; share bytes via `Arc` |
+| `Event::Favicon { tab, png }` | `page-icons` property or cached favicon database; select icon nearest 32 px, convert premultiplied native-endian BGRA to straight RGBA PNG; share bytes via `Arc` |
 | `Command::Back`, `Forward`, `Reload`, `Stop` | Calls corresponding WebKit methods on the tab |
 | `Event::Navigation { tab, can_back, can_forward }` | Reads WebKit history availability on signal hookup, URI changes, load commit and finish |
 | `Command::SetTrackingPrevention(bool)` | Calls `set_itp_enabled` on every panel session and logs all read-back values |
 
 On view creation, the engine sends initial loading, audio, favicon and
 navigation events before receiving further property changes. The session's
-website data manager enables favicons. The browser sends
-`SetTrackingPrevention` from its preference store at startup and on changes;
+website data manager enables favicons. WebKit may not restore `page-icons`
+when navigating back to a cached page. On load finish, the engine queries the
+view's session favicon database asynchronously for its URI. It emits a cached
+icon only if the view still exists at that URI and has no current page icon.
+The browser sends `SetTrackingPrevention` from its preference store at startup and on changes;
 ITP is not hard-coded in session creation.
 
 ## Input

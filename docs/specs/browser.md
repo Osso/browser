@@ -11,15 +11,16 @@ WPE WebKit pages on native Wayland surfaces without copying frames. Source:
 
 - [x] Pages render through WPE WebKit; the binary does not link GTK, GDK or libadwaita (smoke: "binary links no GTK")
 - [x] Frames reach the window as DMA-BUFs attached to the tab's Wayland surface, never read back to the CPU (smoke: "frames reach the surface as imported DMA-BUFs")
-- [x] At a fractional scale, WebKit renders at device pixels (`scale_check.py`: buffers wider than the logical page)
-- [x] Closing the window exits the process with status 0 (`scale_check.py`)
+- [x] At a fractional scale, WebKit renders at device pixels (`scale_check.py`: `buffers are device pixels`)
+- [x] Closing the window exits the process with status 0 (`scale_check.py`: `app exits after close-window`, `exit status 0`)
 - [ ] WebKit runs on its own thread; a frame import blocks only that thread
-- [ ] Only the active web tab's view is mapped and its surface visible; internal pages hide web content
+- [ ] Only the active web tab's view is mapped and its surface visible
+- [x] Internal pages hide web content; returning to a web tab restores the page at its content bounds (`config_check.py`: `config-covers-web-surface`, `switch-to-web-restores-page-at-x260-y40`)
 - [ ] An engine or surface failure is shown in the window, not silently ignored
 - [x] WebGL and WebGL2 are available (`gpu_check.py`)
 - [x] `navigator.gpu` is absent while the WebKit build has no WebGPU backend (`gpu_check.py`)
 - [x] H.264, VP9 and AV1 video decode on the GPU through VA-API when `gst-plugin-va` is installed (`gpu_check.py`: `vah264dec`, `vavp9dec`, `vaav1dec`)
-- [ ] A 60 fps page costs the browser process no more CPU than the GTK build did (`perf.py`: 1.8% vs 3.9% of one core, measured by hand)
+- [ ] A 60 fps page costs the browser process no more CPU than the GTK build did (`perf.py`: latest sample 61.7–61.8 fps, 2.1% vs prior GTK 3.9% of one core; measured, not an automated threshold check)
 
 ### Input
 
@@ -35,12 +36,17 @@ WPE WebKit pages on native Wayland surfaces without copying frames. Source:
 
 ### Sidebar and panels
 
-- [ ] Four panels, in order: Tabs, Reddit, Youtube, Globalcomix. Each has its own ephemeral network session; cookies stay within that panel (`examples/cookie_sessions.rs` proves session isolation, not the new shell)
-- [ ] The compact dark Proton-style sidebar has an icon navigation bar with tab counts, wheel switching and empty-panel hiding by default; hidden panels remain selectable, and switching restores the panel's last active tab
-- [ ] Tab rows show the favicon, title, tree indent and guides, loading indicator, audio/mute control, active highlight and hover close button. Click selects a row; middle-click closes it
+- [ ] Four panels, in order: Tabs, Reddit, Youtube, Globalcomix. Each has its own ephemeral network session
+- [x] A Tabs panel cookie is not visible in Reddit, and remains in Tabs after switching back (`smoke.py`: "a Tabs panel tab stores a cookie", "a Reddit tab does not get the Tabs cookie", "the Tabs panel tab still gets its cookie"; `examples/cookie_sessions.rs`)
+- [ ] The compact dark Proton-style sidebar has an icon navigation bar with tab counts, wheel switching and empty-panel hiding by default; hidden panels remain selectable and their popup occludes the rows below and dismisses on an outside mouse down
+- [x] Switching between Tabs and Reddit restores the Tabs panel's last active tab (`smoke.py`: "switching panels restores the Tabs panel's last tab")
+- [ ] Tab rows show the favicon, title, tree indent and guides, loading indicator, audio/mute control, active highlight and hover close button
+- [x] Click selects a row (`smoke.py`: "clicking a tab row switches page and URL", "switching back shows the probe again")
+- [ ] Middle-click closes a row (passed in an earlier smoke run; failed in a later run)
 - [ ] Pinned tabs appear in a shared favicon grid above the tree; drag between the grid and tree to pin/unpin
 - [ ] Click a parent's favicon to fold or unfold the branch; show the folded descendant count
-- [ ] The last tab cannot be closed, including by branch close
+- [x] A direct close cannot close the last tab (`smoke.py`: "the last tab cannot be closed")
+- [ ] Branch close cannot close the last tab
 - [ ] Moving a branch across panels reloads its pages on the destination session but preserves tab IDs and surfaces
 
 ### Tab tree and drag and drop
@@ -63,32 +69,48 @@ The checked requirements below cover the tree model, not GPUI event wiring.
 - [x] Plain link clicks navigate the opener without opening a tab; `window.close()` emits a close request (`links_check.py`)
 - [ ] Page-opened tabs inherit the opener's session, get IDs from the same allocation sequence as UI-created tabs and display only after the UI attaches their surfaces
 - [ ] The UI activates foreground opens, leaves background opens inactive and handles page-requested closes
-- [x] The WebKit page icon reaches the engine as a present favicon event for the 32 px fixture (`links_check.py`)
-- [ ] The engine supplies loading and audio/muted state, selects the favicon nearest 32 px and sends valid PNG bytes; the UI can mute a tab
+- [x] The WebKit page icon reaches the engine as a present favicon event for the 32 px fixture (`links_check.py`: "WebKit favicon bytes are premultiplied BGRA; PNG conversion handles alpha"; `engine.rs`: `favicon_png_unpremultiplies_and_skips_row_padding`)
+- [ ] The engine selects the favicon nearest 32 px and restores it after back/forward cache navigation
+- [x] The engine supplies audio and mute state; the sidebar shows a badge during playback, toggles mute and removes the badge when playback stops (`audio_check.py`: `fixture-ready`, `playback-loud-badge`, `mute`, `unmute`, `stop-removes-badge`)
+- [ ] The engine supplies loading state and the sidebar shows its loading indicator
 
 ### Address bar and search
 
-- [ ] The Vivaldi-style toolbar has back/forward controls with availability, reload/stop, a rounded dark address field, security icon, highlighted host and no Go button; the field follows the active tab URL
-- [ ] Back, forward, reload and stop control the active WebKit page; Enter in the address field loads the selected or typed target
+- [ ] The Vivaldi-style toolbar has a rounded dark address field, security icon, highlighted host and no Go button
+- [x] Back and forward controls reflect navigation availability; buttons and Alt+Left/Right navigate history, and reload refreshes the active page (`toolbar_check.py`: `fresh-tab-buttons-disabled`, `two-pages-enable-back`, `back-button-enables-forward`, `forward-button`, `alt-left`, `alt-right`, `reload-button`)
+- [ ] Reload becomes Stop while loading; Stop cancels the active load
+- [x] The address follows the active tab URL; Enter loads the typed target (`smoke.py`: "clicking a link navigates and updates the URL bar", "clicking a tab row switches page and URL"; `toolbar_check.py`: `https-default`)
+- [x] Ctrl+L focuses the address after switching from `about:config` to a web tab (`config_check.py`: `ctrl-l-focuses-address-after-tab-switch`)
 - [x] A shortcut followed by a space searches its engine: `b` Brave, `g` Google, `y` YouTube, `a` Amazon, `d` DuckDuckGo, `w` Wikipedia. A standalone shortcut is ordinary text; unprefixed search uses Brave by default and respects the selected default engine (`settings.rs` tests: `shortcut_prefix_selects_engine_and_strips_prefix`, `unknown_prefix_uses_default_engine_with_whole_query`, `single_word_is_never_a_shortcut`, `address_bar_searches_with_shortcuts_and_loads_urls`)
 - [x] URL-like text (explicit scheme, bare dotted host or IPv4 address, localhost, optional port/path) loads as a URL with HTTPS if no scheme is specified; other text searches (`settings.rs`: `urls_get_https_unless_they_have_a_scheme`, `address_bar_searches_with_shortcuts_and_loads_urls`)
-- [ ] The address field offers history suggestions with Up/Down selection, Enter to open and Escape to dismiss; the configured history suggestion limit applies
+- [x] The address field offers history suggestions with Up/Down selection, Enter to open and Escape to revert the address (`toolbar_check.py`: `history-alpha-suggestion`, `history-beta-suggestion`, `history-down-enter`, `history-up-enter`, `escape-reverts-address`)
+- [x] Shortcut and default search navigate to the resolved engine (`toolbar_check.py`: `amazon-shortcut`, `google-shortcut`, `brave-default`)
+- [x] Search suggestions name the resolved engine, including a changed default (`config_check.py`: `plain-query-suggests-google`, `plain-query-navigates-to-google`; `smoke.py`: "address suggestions name the engine for the y prefix", "an unprefixed query uses the default engine (Brave)")
+- [ ] URL suggestions use a Go to label distinct from search; the configured history suggestion limit applies
 - [ ] Ctrl+F opens the search bar, which names the engine for the current query; Escape dismisses the overlay and gives focus back to the page
 
 ### History
 
 - [x] The JSONL store persists visits and title changes, skips malformed lines, merges only consecutive visits to the same URL within 30 seconds, and restores history after restart (`history.rs`: `record_load_round_trip`, `malformed_line_is_skipped_and_logged`, `merges_only_consecutive_visits_within_thirty_seconds`, `title_update_survives_reload`)
 - [x] The store supports day groups with supplied time-zone offsets, case-insensitive title/URL filtering, suggestions ranked by frequency then recency, and clearing both memory and disk (`history.rs`: `groups_days_with_fixed_offset_and_labels`, `filter_matches_title_and_url_case_insensitively`, `suggestions_rank_by_count_then_recency`, `clear_truncates_file_and_memory`)
-- [ ] Page visits are recorded when history is enabled in `$XDG_DATA_HOME/browser/history.jsonl` (default `~/.local/share/browser/history.jsonl`)
-- [ ] The sidebar history panel shows newest-first, collapsible day groups with titles, URLs and visit times; grouping and times use the local offset for each visit, including daylight-saving changes. Search filters visits. Left-click opens in the current tab; middle-click opens a new tab. Clearing history requires confirmation
+- [x] Page visits and final titles persist in `$XDG_DATA_HOME/browser/history.jsonl` (default `~/.local/share/browser/history.jsonl`) when history is enabled; disabled history records no visits (`history_check.py`: `exactly three visits have their final titles in history.jsonl`, `same profile restores history after browser restart`, `history remains empty in disabled profile`)
+- [x] Title changes update visits and repeated visits retain their titles in the open panel (`history_check.py`: `title change after load appends an update`, `both Birch visits retain their titles in the open history panel`)
+- [x] The history panel groups and displays visit titles and local times (`history_check.py`: `clock panel lists three visits under Today with local HH:MM`; `history_panel.rs`: `formats_visit_times_across_spring_dst_transition`)
+- [ ] The integrated history panel shows newest-first, collapsible day groups with URLs, and groups visits across daylight-saving boundaries
+- [x] Search filters panel visits and clearing the filter restores them; left-click opens in the current tab and middle-click opens a new tab (`history_check.py`: `filter retains only matching visit`, `clearing filter restores all visit titles`, `left-click loads the visit in the active tab`, `middle-click loads the visit in a new tab`, `both old and new tabs remain in the tab list`)
+- [x] Clearing history requires confirmation and empties the panel and file (`history_check.py`: `first Clear history click requests confirmation without erasing`, `second Clear history click empties panel and file`)
 
 ### Preferences and tracking prevention
 
 - [x] Preferences have registered typed defaults, validate choice and integer ranges, persist only changed values in TOML across restart and remove changes on reset. Unknown or incorrectly typed stored keys are ignored (`prefs.rs`: `defaults_are_available_without_a_file`, `set_persists_only_modified_values_and_reload_restores_them`, `reset_removes_preference_from_file`, `rejects_invalid_choice_and_integer_range`, `ignores_unknown_keys_and_wrongly_typed_values`)
 - [x] The registry supports case-insensitive preference-name filtering, modified-value reporting and Boolean toggles (`prefs.rs`: `rows_filter_case_insensitively_and_report_modified_values`, `toggle_changes_boolean_preference`)
-- [ ] `about:config` is a browser-rendered preference page, accessible from the address field and settings button. It supports name search, modified-only filtering, typed edits, toggles and reset, and saves to `$XDG_CONFIG_HOME/browser/prefs.toml` (default `~/.config/browser/prefs.toml`)
-- [ ] Preferences control history recording and suggestion limit, default search engine, empty-panel hiding and wheel switching, new-tab and page-opened-tab placement, and folded-branch closing
-- [ ] WebKit Intelligent Tracking Prevention is enabled by default for every panel session; changing `privacy.tracking_prevention` applies to all sessions
+- [x] Settings opens a browser-rendered `about:config` tab; name search filters rows, Boolean and choice changes persist to `$XDG_CONFIG_HOME/browser/prefs.toml` (default `~/.config/browser/prefs.toml`), and reset removes an override (`config_check.py`: `settings-opens-new-config-tab`, `search-filters-rows`, `toggle-writes-only-changed-bool`, `restart-displays-saved-bool`, `choice-saves-google`, `reset-removes-override`)
+- [x] An out-of-range integer edit shows an inline error without writing the file (`config_check.py`: `out-of-range-int-shows-inline-error`, `out-of-range-int-does-not-write`)
+- [ ] Entering `about:config` in the address field opens the editor; the editor supports modified-only filtering and valid integer edits
+- [ ] The browser's internal controls use the dark component theme
+- [x] Preferences control history recording and the default search engine (`history_check.py`: `history remains empty in disabled profile`; `config_check.py`: `plain-query-suggests-google`, `plain-query-navigates-to-google`)
+- [ ] Preferences control the suggestion limit, empty-panel hiding, wheel switching, new-tab and page-opened-tab placement, and folded-branch closing
+- [x] WebKit Intelligent Tracking Prevention is enabled by default for every panel session; changing `privacy.tracking_prevention` applies to all sessions and persists across restart (`config_check.py`: `toggle-disables-itp-in-all-sessions`, `restart-starts-with-itp-disabled`)
 
 ## How it works
 
@@ -117,8 +139,14 @@ The checked requirements below cover the tree model, not GPUI event wiring.
 
 - `src/input.rs`, `src/tabs.rs`, `src/settings.rs`, `src/history.rs`, `src/prefs.rs` — unit tests cited above
 - `src/browser/toolbar.rs`, `src/browser/history_panel.rs`, `src/browser/config_page.rs` — component unit tests; do not prove integrated UI behavior
-- `scripts/smoke.py` — private seat (cage + nested niri); previous shell (37 steps)
+- `src/engine.rs` — favicon PNG conversion unit test
+- `scripts/smoke.py` — private seat (cage + nested niri); integrated shell, page input, basic navigation, settings and panel cookie isolation
 - `scripts/links_check.py` — private seat; engine link routing, open/close events and favicon event
+- `scripts/sidebar_check.py` — private seat; at `c448ff5`, PASS: `ctrl_t`, `middle_plus`, `folding`, `dragging`, `pin`, `wheel`, `close_parents`, `close_button`; FAIL: `middle_link`, `move_panel`. Later shell changes are not covered by this run
+- `scripts/history_check.py` — private seat; visit titles, local time, filtering, navigation, suggestions, persistence, clear and disabled history
+- `scripts/config_check.py` — private seat; editor, preference validation and persistence, ITP, internal-page visibility and focus
+- `scripts/toolbar_check.py` — private seat; navigation, reload, history selection, Escape and address resolution
+- `scripts/audio_check.py` — private seat; playback state, badge and mute/unmute
 - `examples/cookie_sessions.rs` — two ephemeral sessions do not share cookies (headless WebKit)
 - `scripts/scale_check.py` — nested niri at scale 13/12
 - `scripts/cursor_check.py` — cursor screenshots (by eye)
@@ -127,7 +155,11 @@ The checked requirements below cover the tree model, not GPUI event wiring.
 
 ## Known gaps (current cycle)
 
-- [ ] Integrated verification of the new sidebar, toolbar, history panel, preference editor and tracking prevention
+- [ ] Sidebar seat verification after `c448ff5`; the run at that revision passed eight checks but failed `middle_link` (title indent) and `move_panel` (destination count). The later hidden-panels and toolbar changes need a new run
+- [ ] Repeat full smoke after the surface recommit and shell changes; the earlier 41/41 run predates them, and a subsequent pre-recommit run failed tab closing, preferences and panel checks
+- [ ] Reload → Stop icon and Stop action: no slow fixture (`toolbar_check.py`: `reload-icon-becomes-stop` skipped)
+- [ ] Actual audio output in the private seat: only WebKit audio/mute events and sidebar badges are verified
+- [ ] WebGPU remains off; see [GPU features](../wiki/systems/engine.md#gpu-features-and-video)
 - [ ] At fractional scales WebKit floors the buffer size and niri rounds the destination; see [scale](../wiki/systems/engine.md#scale)
 
 ## Out of scope
