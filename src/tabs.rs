@@ -217,29 +217,18 @@ impl TabTree {
 
     /// Returns visible unpinned rows in a panel.
     pub fn rows(&self, panel: PanelId) -> Vec<Row> {
-        let mut hidden = Vec::new();
-        let mut rows = Vec::new();
-        for (index, node) in self.nodes.iter().enumerate() {
-            while hidden.last().is_some_and(|end| index >= *end) {
-                hidden.pop();
-            }
-            let end = self.branch_end_index(node.id);
-            let hidden_by_ancestor = !hidden.is_empty();
-            if !node.pinned && node.panel == panel && !hidden_by_ancestor {
-                rows.push(Row {
-                    panel: node.panel,
-                    id: node.id,
-                    level: self.level(node.id),
-                    is_parent: self.is_parent(node.id),
-                    folded: node.folded,
-                    branch_len: end - index - 1,
-                });
-            }
-            if node.folded {
-                hidden.push(end);
-            }
-        }
-        rows
+        self.visible_unpinned()
+            .into_iter()
+            .filter(|(_, node)| node.panel == panel)
+            .map(|(index, node)| Row {
+                panel: node.panel,
+                id: node.id,
+                level: self.level(node.id),
+                is_parent: self.is_parent(node.id),
+                folded: node.folded,
+                branch_len: self.branch_end_index(node.id) - index - 1,
+            })
+            .collect()
     }
 
     /// Returns pinned tab identifiers in global display order.
@@ -639,6 +628,35 @@ mod tests {
         assert_eq!(
             tree.rows(0).iter().map(|row| row.id).collect::<Vec<_>>(),
             vec![1, 5]
+        );
+    }
+
+    #[test]
+    fn rows_keep_nested_folds_and_other_panels_separate() {
+        let mut tree = tree();
+        tree.toggle_fold(2);
+        tree.toggle_fold(1);
+        tree.set_pinned(5, true);
+        tree.insert(6, 1, Placement::PanelEnd);
+        assert_eq!(
+            tree.rows(0),
+            vec![Row {
+                panel: 0,
+                id: 1,
+                level: 0,
+                is_parent: true,
+                folded: true,
+                branch_len: 3
+            }]
+        );
+        assert_eq!(
+            tree.rows(1).iter().map(|row| row.id).collect::<Vec<_>>(),
+            vec![6]
+        );
+        tree.toggle_fold(1);
+        assert_eq!(
+            tree.rows(0).iter().map(|row| row.id).collect::<Vec<_>>(),
+            vec![1, 2, 4]
         );
     }
 
