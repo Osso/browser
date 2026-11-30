@@ -19,9 +19,8 @@ TITLES = {"Atlas", "Birch", "Cedar", "Delta", "Ember", "Maple"}
 SIDEBAR = 260
 ROW = 30
 PITCH = 32
-NAV_Y = 17
-TABS = (17, NAV_Y)
-OTHER_PANEL = (49, NAV_Y)
+TABS = (55, 173, 255)
+REDDIT = (192, 113, 252)
 PARK = (850, 600)
 
 
@@ -67,6 +66,31 @@ def pixels(image, box):
     data = command("magick", "png:-", "-alpha", "off", "-depth", "8", "rgb:-",
                    input=crop(image, box))
     return list(zip(data[0::3], data[1::3], data[2::3]))
+
+
+def favicon_left(image, row):
+    # The central band excludes the row border; the indent guide is dimmer
+    # than the globe. OCR locates the row, not the horizontal indent.
+    x, y = row
+    width = x - 5
+    data = pixels(image, (0, y - 5, width, 11))
+    columns = [sum(max(data[i * width + j]) >= 110 for i in range(11))
+               for j in range(width)]
+    left = next((j for j, count in enumerate(columns) if count >= 3), None)
+    require(left is not None, f"favicon not found before title at {row}")
+    return left
+
+
+def panel_button(image, color):
+    # Panel icons have distinct colors. Locate the icon in the nav strip,
+    # independently of the height of the toolbar and the count badge.
+    width = 80
+    points = [(i % width, i // width)
+              for i, rgb in enumerate(pixels(image, (0, 0, width, 34)))
+              if rgb == color]
+    require(points, f"panel icon {color} not found in {image.name}")
+    xs, ys = zip(*points)
+    return (min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2
 
 
 class Check:
@@ -149,14 +173,20 @@ class Check:
         self.seat.click(x - 16, y)
         self.seat.move(*PARK)
 
-    def indent(self, rows, child, parent, expected):
-        actual = rows[child][0] - rows[parent][0]
+    def indent(self, image, rows, child, parent, expected):
+        child_x = favicon_left(image, rows[child])
+        parent_x = favicon_left(image, rows[parent])
+        actual = child_x - parent_x
+        self.observe(image, indent={"child": child, "parent": parent,
+                                    "actual": actual, "expected": expected})
         require(abs(actual - expected) <= 2,
-                f"{child} relative to {parent}: title offset {actual}px, expected {expected}px")
+                f"{child} relative to {parent}: favicon offset {actual}px, expected {expected}px")
 
-    def count(self, image, button):
-        value = digit(image, (button[0] + 2, 1, 13, 13))
-        self.observe(image, button=button, nav_count=value)
+    def count(self, image, color):
+        x, y = panel_button(image, color)
+        box = (x + 2, y - 15, 14, 13)
+        value = digit(image, box)
+        self.observe(image, button=(x, y), count_box=box, nav_count=value)
         return value
 
     def drag(self, title, rows, destination):
@@ -169,6 +199,7 @@ class Check:
             time.sleep(0.4)
             image = self.snap("drag-layout")
             x, y = destination(image, self.rows(image))
+            self.observe(image, drag_destination=(x, y))
             self.seat.move(x, y)
             time.sleep(0.25)
             self.snap("drag-target")
@@ -179,7 +210,8 @@ class Check:
     def panel_setup(self):
         self.start()
         # With only Tabs populated, the adjacent button opens hidden panels.
-        self.seat.click(*OTHER_PANEL)
+        x, y = panel_button(self.snap("nav"), TABS)
+        self.seat.click(x + PITCH, y)
 
         def find_menu(image):
             entries = words(image, (0, 34, SIDEBAR, 150))
@@ -189,18 +221,18 @@ class Check:
         _, point = self.wait("hidden-panels", find_menu)
         self.seat.click(*point)
         image, _ = self.expect_rows(label="empty-panel-selected")
-        require(self.count(image, OTHER_PANEL) == "0", "target panel was not selected empty")
+        require(self.count(image, REDDIT) == "0", "target panel was not selected empty")
         self.add("Ember")
-        self.expect_rows("Ember")
-        self.seat.click(*TABS)
+        image, _ = self.expect_rows("Ember")
+        self.seat.click(*panel_button(image, TABS))
         self.expect_rows("Atlas")
 
 
 def ctrl_t(c):
     c.start()
     c.add("Birch")
-    _, rows = c.expect_rows("Birch", "Atlas")
-    c.indent(rows, "Birch", "Atlas", 0)
+    image, rows = c.expect_rows("Birch", "Atlas")
+    c.indent(image, rows, "Birch", "Atlas", 0)
 
 
 def middle_link(c):
@@ -208,16 +240,16 @@ def middle_link(c):
     c.add("Atlas")
     _, rows = c.expect_rows("Atlas", "Birch")
     c.child("Atlas", "Cedar", rows)
-    _, rows = c.expect_rows("Atlas", "Cedar", "Birch")
-    c.indent(rows, "Cedar", "Atlas", 10)
+    image, rows = c.expect_rows("Atlas", "Cedar", "Birch")
+    c.indent(image, rows, "Cedar", "Atlas", 10)
     c.select("Atlas", rows)
     image = c.snap("opener-link")
     link = next(((x + 10, y) for word, x, y in words(image, (SIDEBAR, 45, 1020, 300), 1)
                  if word == "OPEN"), None)
     require(link, "OPEN DELTA link not found")
     c.seat.click(*link, button="middle")
-    _, rows = c.expect_rows("Atlas", "Cedar", "Delta", "Birch")
-    c.indent(rows, "Delta", "Atlas", 0)
+    image, rows = c.expect_rows("Atlas", "Cedar", "Delta", "Birch")
+    c.indent(image, rows, "Delta", "Atlas", 0)
     c.page("Atlas")
 
 
@@ -225,8 +257,8 @@ def middle_plus(c):
     c.start()
     _, rows = c.expect_rows("Atlas")
     c.child("Atlas", "Cedar", rows)
-    _, rows = c.expect_rows("Atlas", "Cedar")
-    c.indent(rows, "Cedar", "Atlas", 10)
+    image, rows = c.expect_rows("Atlas", "Cedar")
+    c.indent(image, rows, "Cedar", "Atlas", 10)
     c.page("Cedar")
 
 
@@ -242,8 +274,8 @@ def folding(c):
     c.observe(image, child_count=value)
     require(value == "1", f"folded child count OCR was {value!r}")
     c.fold("Atlas", rows)
-    _, rows = c.expect_rows("Atlas", "Cedar", label="unfolded")
-    c.indent(rows, "Cedar", "Atlas", 10)
+    image, rows = c.expect_rows("Atlas", "Cedar", label="unfolded")
+    c.indent(image, rows, "Cedar", "Atlas", 10)
 
 
 def dragging(c):
@@ -252,15 +284,15 @@ def dragging(c):
     c.add("Cedar")
     _, rows = c.expect_rows("Cedar", "Atlas", "Birch")
     c.drag("Cedar", rows, lambda _, r: (140, r["Atlas"][1]))
-    _, rows = c.expect_rows("Atlas", "Cedar", "Birch", label="nested")
-    c.indent(rows, "Cedar", "Atlas", 10)
+    image, rows = c.expect_rows("Atlas", "Cedar", "Birch", label="nested")
+    c.indent(image, rows, "Cedar", "Atlas", 10)
     # The lower quarter of Cedar is the drop slot below Atlas's branch.
     c.drag("Cedar", rows, lambda _, r: (100, r["Cedar"][1] + 11))
-    _, rows = c.expect_rows("Atlas", "Cedar", "Birch", label="outdented")
-    c.indent(rows, "Cedar", "Atlas", 0)
+    image, rows = c.expect_rows("Atlas", "Cedar", "Birch", label="outdented")
+    c.indent(image, rows, "Cedar", "Atlas", 0)
     c.drag("Birch", rows, lambda _, r: (140, r["Atlas"][1] - 12))
-    _, rows = c.expect_rows("Birch", "Atlas", "Cedar", label="reordered")
-    c.indent(rows, "Birch", "Atlas", 0)
+    image, rows = c.expect_rows("Birch", "Atlas", "Cedar", label="reordered")
+    c.indent(image, rows, "Birch", "Atlas", 0)
 
 
 def move_panel(c):
@@ -268,11 +300,15 @@ def move_panel(c):
     c.add("Cedar")
     c.add("Maple")
     before, rows = c.expect_rows("Maple", "Cedar", "Atlas")
-    require(c.count(before, OTHER_PANEL) == "1", "target panel count before move is not 1")
-    c.drag("Cedar", rows, lambda _, r: OTHER_PANEL)
+    require(c.count(before, REDDIT) == "1", "target panel count before move is not 1")
+    c.drag("Cedar", rows, lambda image, _: panel_button(image, REDDIT))
     after, _ = c.expect_rows("Maple", "Atlas", label="source-after-move")
-    require(c.count(after, OTHER_PANEL) == "2", "target panel count did not increment to 2")
-    c.seat.click(*OTHER_PANEL)
+    count = c.count(after, REDDIT)
+    c.seat.click(*panel_button(after, REDDIT))
+    if count != "2":
+        time.sleep(0.25)
+        c.rows(c.snap("destination-count-failure"))
+    require(count == "2", f"target panel count did not increment to 2 (got {count!r})")
     c.expect_rows("Ember", "Cedar", label="destination-after-move")
 
 
@@ -296,11 +332,12 @@ def pin(c):
 
 def wheel(c):
     c.panel_setup()
-    c.seat.move(110, NAV_Y)
+    _, nav_y = panel_button(c.snap("nav"), TABS)
+    c.seat.move(110, nav_y)
     c.seat.scroll(1)
     c.expect_rows("Ember", label="wheel-next")
     c.page("Ember")
-    c.seat.move(110, NAV_Y)
+    c.seat.move(110, nav_y)
     c.seat.scroll(-1)
     c.expect_rows("Atlas", label="wheel-previous")
     c.page("Atlas")
@@ -321,12 +358,12 @@ def close_parents(c):
     c.add("Atlas")
     _, rows = c.expect_rows("Atlas", "Birch")
     c.child("Atlas", "Cedar", rows)
-    _, rows = c.expect_rows("Atlas", "Cedar", "Birch")
-    c.indent(rows, "Cedar", "Atlas", 10)
+    image, rows = c.expect_rows("Atlas", "Cedar", "Birch")
+    c.indent(image, rows, "Cedar", "Atlas", 10)
     c.seat.click(135, rows["Atlas"][1], button="middle")
     c.seat.move(*PARK)
-    _, rows = c.expect_rows("Cedar", "Birch", label="unfolded-parent-closed")
-    c.indent(rows, "Cedar", "Birch", 0)
+    image, rows = c.expect_rows("Cedar", "Birch", label="unfolded-parent-closed")
+    c.indent(image, rows, "Cedar", "Birch", 0)
 
 
 def close_button(c):
