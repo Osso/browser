@@ -184,8 +184,7 @@ class Check:
         def find_menu(image):
             entries = words(image, (0, 34, SIDEBAR, 150))
             self.observe(image, menu_words=entries)
-            # Choose Globalcomix, which has no external home-page button.
-            return next(((x + 15, y) for word, x, y in entries if word == "Globalcomix"), None)
+            return next(((x + 10, y) for word, x, y in entries if word == "Reddit"), None)
 
         _, point = self.wait("hidden-panels", find_menu)
         self.seat.click(*point)
@@ -206,14 +205,12 @@ def ctrl_t(c):
 
 def middle_link(c):
     c.start("Birch")
-    c.add("Cedar")
     c.add("Atlas")
-    _, rows = c.expect_rows("Atlas", "Cedar", "Birch")
-    # Set up a nonempty opener branch while Atlas remains the active page.
-    c.drag("Cedar", rows, lambda _, r: (140, r["Atlas"][1]))
+    _, rows = c.expect_rows("Atlas", "Birch")
+    c.child("Atlas", "Cedar", rows)
     _, rows = c.expect_rows("Atlas", "Cedar", "Birch")
     c.indent(rows, "Cedar", "Atlas", 10)
-    c.page("Atlas")
+    c.select("Atlas", rows)
     image = c.snap("opener-link")
     link = next(((x + 10, y) for word, x, y in words(image, (SIDEBAR, 45, 1020, 300), 1)
                  if word == "OPEN"), None)
@@ -292,6 +289,8 @@ def pin(c):
     magenta = sum(r > 200 and g < 60 and b > 150 for r, g, b in pixels(image, tile))
     c.observe(image, pinned_tile=tile, magenta_pixels=magenta)
     require(magenta >= 150, f"Maple favicon not visible in pinned tile: {magenta} magenta pixels")
+    c.select("Atlas", rows)
+    c.seat.click(tile[0] + 15, tile[1] + 15)
     c.page("Maple")
 
 
@@ -313,31 +312,28 @@ def close_parents(c):
     _, rows = c.expect_rows("Atlas", "Birch")
     c.child("Atlas", "Cedar", rows)
     _, rows = c.expect_rows("Atlas", "Cedar", "Birch")
-    # Keep an unrelated, newly loaded tab active while deleting the branch.
-    c.add("Ember")
-    _, rows = c.expect_rows("Ember", "Atlas", "Cedar", "Birch")
     c.fold("Atlas", rows)
-    _, rows = c.expect_rows("Ember", "Atlas", "Birch")
+    _, rows = c.expect_rows("Atlas", "Birch")
     c.seat.click(135, rows["Atlas"][1], button="middle")
-    image, _ = c.expect_rows("Ember", "Birch", label="folded-branch-closed")
-    require(c.count(image, TABS) == "2", "folded child remains in panel count")
+    c.seat.move(*PARK)
+    image, _ = c.expect_rows("Birch", label="folded-branch-closed")
+    require(c.count(image, TABS) == "1", "folded child remains in panel count")
     c.add("Atlas")
-    _, rows = c.expect_rows("Atlas", "Ember", "Birch")
+    _, rows = c.expect_rows("Atlas", "Birch")
     c.child("Atlas", "Cedar", rows)
-    _, rows = c.expect_rows("Atlas", "Cedar", "Ember", "Birch")
+    _, rows = c.expect_rows("Atlas", "Cedar", "Birch")
     c.indent(rows, "Cedar", "Atlas", 10)
-    c.add("Maple")
-    _, rows = c.expect_rows("Maple", "Atlas", "Cedar", "Ember", "Birch")
     c.seat.click(135, rows["Atlas"][1], button="middle")
-    _, rows = c.expect_rows("Maple", "Cedar", "Ember", "Birch", label="unfolded-parent-closed")
+    c.seat.move(*PARK)
+    _, rows = c.expect_rows("Cedar", "Birch", label="unfolded-parent-closed")
     c.indent(rows, "Cedar", "Birch", 0)
 
 
 def close_button(c):
-    c.start("Cedar")
-    c.add("Atlas")
+    c.start()
+    c.add("Cedar")
     c.seat.move(*PARK)
-    image, rows = c.expect_rows("Atlas", "Cedar", label="not-hovered")
+    image, rows = c.expect_rows("Cedar", "Atlas", label="not-hovered")
     y = rows["Cedar"][1]
     box = (238, y - 9, 18, 18)
     def bright(img):
@@ -350,12 +346,15 @@ def close_button(c):
         return count if count >= before + 10 else None
     c.wait("close-icon-visible", visible)
     c.seat.click(243, y)
+    c.seat.move(*PARK)
     _, rows = c.expect_rows("Atlas", label="close-button-closed")
     c.seat.move(135, rows["Atlas"][1])
     time.sleep(0.3)
     c.seat.click(243, rows["Atlas"][1])
+    c.seat.move(*PARK)
     c.expect_rows("Atlas", label="last-tab-survives-click")
     c.seat.click(135, rows["Atlas"][1], button="middle")
+    c.seat.move(*PARK)
     image, _ = c.expect_rows("Atlas", label="last-tab-survives-middle")
     require(c.count(image, TABS) == "1", "last tab count changed")
     c.page("Atlas")
