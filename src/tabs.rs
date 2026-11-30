@@ -85,34 +85,27 @@ impl TabTree {
         let (parent, index) = match placement {
             Placement::PanelStart => (None, self.panel_start(panel)),
             Placement::PanelEnd => (None, self.panel_end(panel)),
-            Placement::AfterOpenerBranch(opener) => {
-                let Some(opener_index) = self.index(opener) else {
-                    let index = self.panel_start(panel);
-                    self.nodes.insert(index, Node::new(id, panel, None));
-                    return;
-                };
-                let opener_node = &self.nodes[opener_index];
-                if opener_node.pinned || opener_node.panel != panel {
-                    (None, self.panel_start(panel))
-                } else {
-                    let parent = opener_node.parent;
-                    (parent, self.branch_end_index(opener))
-                }
-            }
-            Placement::LastChildOf(parent) => {
-                let Some(parent_index) = self.index(parent) else {
-                    let index = self.panel_start(panel);
-                    self.nodes.insert(index, Node::new(id, panel, None));
-                    return;
-                };
-                if self.nodes[parent_index].panel != panel || self.nodes[parent_index].pinned {
-                    (None, self.panel_start(panel))
-                } else {
-                    (Some(parent), self.branch_end_index(parent))
-                }
+            Placement::AfterOpenerBranch(opener) | Placement::LastChildOf(opener) => {
+                self.eligible_opener(opener, panel).map_or_else(
+                    || (None, self.panel_start(panel)),
+                    |node| {
+                        let parent = if matches!(placement, Placement::LastChildOf(_)) {
+                            Some(opener)
+                        } else {
+                            node.parent
+                        };
+                        (parent, self.branch_end_index(opener))
+                    },
+                )
             }
         };
         self.nodes.insert(index, Node::new(id, panel, parent));
+    }
+
+    fn eligible_opener(&self, id: TabId, panel: PanelId) -> Option<&Node> {
+        let index = self.index(id)?;
+        let node = &self.nodes[index];
+        (node.panel == panel && !node.pinned).then_some(node)
     }
 
     /// Removes a tab. A folded parent takes its branch with it when
@@ -580,6 +573,34 @@ mod tests {
         assert_eq!(tree.branch(1), vec![1, 2, 3, 4]);
         assert_eq!(tree.nodes[4].parent, Some(1));
         assert_eq!(tree.nodes[5].parent, None);
+    }
+
+    #[test]
+    fn insert_with_ineligible_opener_starts_panel() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelStart);
+        tree.insert(2, 1, Placement::PanelStart);
+        tree.insert(3, 1, Placement::PanelEnd);
+        tree.set_pinned(3, true);
+        for (id, placement) in [
+            (4, Placement::LastChildOf(99)),
+            (5, Placement::AfterOpenerBranch(99)),
+            (6, Placement::LastChildOf(1)),
+            (7, Placement::AfterOpenerBranch(1)),
+            (8, Placement::LastChildOf(3)),
+            (9, Placement::AfterOpenerBranch(3)),
+        ] {
+            tree.insert(id, 1, placement);
+        }
+        assert_eq!(
+            tree.rows(1)
+                .iter()
+                .map(|row| (row.id, row.level))
+                .collect::<Vec<_>>(),
+            vec![(9, 0), (8, 0), (7, 0), (6, 0), (5, 0), (4, 0), (2, 0)]
+        );
+        tree.insert(10, 1, Placement::PanelEnd);
+        assert_eq!(tree.rows(1).last().unwrap().id, 10);
     }
 
     #[test]
