@@ -126,7 +126,6 @@ impl TabTree {
             self.nodes.remove(index);
             return vec![id];
         }
-        let parent = self.nodes[index].parent;
         let folded = self.nodes[index].folded && close_folded_branch;
         let end = self.branch_end_index(id);
         if folded {
@@ -134,11 +133,7 @@ impl TabTree {
             self.nodes.drain(index..end);
             return removed;
         }
-        for node in &mut self.nodes[index + 1..end] {
-            if node.parent == Some(id) {
-                node.parent = parent;
-            }
-        }
+        self.reparent_direct_children(index, end);
         self.nodes.remove(index);
         vec![id]
     }
@@ -247,14 +242,8 @@ impl TabTree {
             return;
         }
         if pinned {
-            let node = &self.nodes[index];
-            let parent = node.parent;
             let end = self.branch_end_index(id);
-            for child in &mut self.nodes[index + 1..end] {
-                if child.parent == Some(id) {
-                    child.parent = parent;
-                }
-            }
+            self.reparent_direct_children(index, end);
             let mut moved = self.nodes.remove(index);
             moved.parent = None;
             moved.pinned = true;
@@ -267,6 +256,17 @@ impl TabTree {
             let panel = moved.panel;
             let panel_start = self.panel_start(panel);
             self.nodes.insert(panel_start, moved);
+        }
+    }
+
+    fn reparent_direct_children(&mut self, index: usize, end: usize) {
+        let node = &self.nodes[index];
+        let id = node.id;
+        let parent = node.parent;
+        for child in &mut self.nodes[index + 1..end] {
+            if child.parent == Some(id) {
+                child.parent = parent;
+            }
         }
     }
 
@@ -595,6 +595,20 @@ mod tests {
         assert_eq!(
             unfolded
                 .rows(0)
+                .iter()
+                .map(|row| (row.id, row.level))
+                .collect::<Vec<_>>(),
+            vec![(2, 0), (3, 1), (4, 0), (5, 0)]
+        );
+    }
+
+    #[test]
+    fn remove_folded_parent_without_closing_children() {
+        let mut tree = tree();
+        tree.toggle_fold(1);
+        assert_eq!(tree.remove(1, false), vec![1]);
+        assert_eq!(
+            tree.rows(0)
                 .iter()
                 .map(|row| (row.id, row.level))
                 .collect::<Vec<_>>(),
