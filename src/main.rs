@@ -1,5 +1,6 @@
 mod browser;
 mod engine;
+mod enpass;
 mod history;
 mod input;
 mod page;

@@ -1,0 +1,485 @@
+//! Enpass's one-request-per-connection passkey sign-in protocol.
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, ensure};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use gio::prelude::*;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use url::Url;
+
+const MAX_FRAME_SIZE: usize = 1024 * 1024;
+const SOCKET_NAME: &str = "enpass-gui.sock";
+
+/// Use only the WebView's committed URI, not an origin supplied by the page.
+pub fn origin_of(uri: &str) -> Option<String> {
+    let url = Url::parse(uri).ok()?;
+    let host = url.host_str()?;
+    match (url.scheme(), host) {
+        ("https", _) | ("http", "localhost") => Some(url.origin().ascii_serialization()),
+        _ => None,
+    }
+}
+
+#[derive(Serialize)]
+struct ClientData<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    challenge: &'a str,
+    origin: &'a str,
+    #[serde(rename = "crossOrigin")]
+    cross_origin: bool,
+}
+
+pub fn client_data_json(challenge_b64url: &str, origin: &str) -> String {
+    serde_json::to_string(&ClientData {
+        kind: "webauthn.get",
+        challenge: challenge_b64url,
+        origin,
+        cross_origin: false,
+    })
+    .expect("serializing fixed fields and strings cannot fail")
+}
+
+pub fn client_data_hash(client_data_json: &str) -> String {
+    URL_SAFE_NO_PAD.encode(Sha256::digest(client_data_json.as_bytes()))
+}
+
+fn valid_dns_label(label: &str) -> bool {
+    let valid_chars = label
+        .bytes()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-');
+    !label.is_empty() && !label.starts_with('-') && !label.ends_with('-') && valid_chars
+}
+
+/// The Enpass app performs the authoritative public-suffix check.
+pub fn valid_rp_id(rp_id: &str, origin_host: &str) -> bool {
+    if !rp_id.split('.').all(valid_dns_label) {
+        return false;
+    }
+    rp_id == origin_host
+        || origin_host
+            .strip_suffix(rp_id)
+            .is_some_and(|prefix| prefix.ends_with('.'))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UserVerification {
+    Required,
+    #[default]
+    Preferred,
+    Discouraged,
+}
+
+/// Untrusted fields from the top-frame message. The origin and request ID are
+/// supplied separately by the browser.
+#[derive(Debug, Deserialize)]
+pub struct PageRequest {
+    pub challenge: String,
+    #[serde(default)]
+    pub rp_id: Option<String>,
+    #[serde(default)]
+    pub allow_credentials: Vec<String>,
+    #[serde(default)]
+    pub user_verification: UserVerification,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename = "get")]
+pub struct Request {
+    pub request_id: String,
+    pub origin: String,
+    pub rp_id: String,
+    pub client_data_hash: String,
+    pub allow_credentials: Vec<String>,
+    pub user_verification: UserVerification,
+}
+
+impl Request {
+    /// Build the wire request and return the exact clientDataJSON that was
+    /// hashed, so the caller can include those bytes in the assertion reply.
+    pub fn from_page(
+        request_id: String,
+        committed_uri: &str,
+        page: PageRequest,
+    ) -> Result<(Self, String)> {
+        let origin = origin_of(committed_uri).context("unsupported passkey origin")?;
+        let url = Url::parse(&origin)?;
+        let host = url.host_str().context("passkey origin has no host")?;
+        let rp_id = page.rp_id.unwrap_or_else(|| host.to_owned());
+        ensure!(valid_rp_id(&rp_id, host), "invalid passkey RP ID");
+        ensure!(is_base64url(&page.challenge), "invalid passkey challenge");
+        ensure!(
+            page.allow_credentials.iter().all(|id| is_base64url(id)),
+            "invalid passkey credential ID"
+        );
+        let client_data = client_data_json(&page.challenge, &origin);
+        let request = Self {
+            request_id,
+            origin,
+            rp_id,
+            client_data_hash: client_data_hash(&client_data),
+            allow_credentials: page.allow_credentials,
+            user_verification: page.user_verification,
+        };
+        Ok((request, client_data))
+    }
+}
+
+fn is_base64url(text: &str) -> bool {
+    !text.is_empty() && URL_SAFE_NO_PAD.decode(text).is_ok()
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Reply {
+    Assertion {
+        credential_id: String,
+        authenticator_data: String,
+        signature: String,
+        user_handle: Option<String>,
+    },
+    NoCredential,
+    Denied,
+    Error {
+        message: String,
+    },
+}
+
+fn encode_frame(value: &impl Serialize) -> Result<Vec<u8>> {
+    let body = serde_json::to_vec(value).context("encode Enpass JSON")?;
+    ensure!(body.len() <= MAX_FRAME_SIZE, "Enpass frame exceeds 1 MiB");
+    let mut frame = (body.len() as u32).to_le_bytes().to_vec();
+    frame.extend_from_slice(&body);
+    Ok(frame)
+}
+
+fn frame_length(header: [u8; 4]) -> Result<usize> {
+    let length = u32::from_le_bytes(header) as usize;
+    ensure!(length <= MAX_FRAME_SIZE, "Enpass frame exceeds 1 MiB");
+    Ok(length)
+}
+
+async fn read_exact<B>(input: &gio::InputStream, buffer: B) -> Result<B>
+where
+    B: AsMut<[u8]> + Send + 'static,
+{
+    let mut buffer = buffer;
+    let expected = buffer.as_mut().len();
+    let (buffer, received, error) = input
+        .read_all_future(buffer, glib::Priority::DEFAULT)
+        .await
+        .map_err(|(_, error)| error)?;
+    if let Some(error) = error {
+        return Err(error.into());
+    }
+    ensure!(received == expected, "incomplete Enpass reply frame");
+    Ok(buffer)
+}
+
+async fn read_reply(input: &gio::InputStream) -> Result<Reply> {
+    let header = read_exact(input, [0; 4])
+        .await
+        .context("read Enpass reply length")?;
+    let length = frame_length(header)?;
+    let body = read_exact(input, vec![0; length])
+        .await
+        .context("read Enpass reply body")?;
+    serde_json::from_slice(&body).context("decode Enpass reply JSON")
+}
+
+async fn write_frame(output: &gio::OutputStream, frame: Vec<u8>) -> Result<()> {
+    let expected = frame.len();
+    let (_, written, error) = output
+        .write_all_future(frame, glib::Priority::DEFAULT)
+        .await
+        .map_err(|(_, error)| error)
+        .context("write Enpass request frame")?;
+    if let Some(error) = error {
+        return Err(error).context("write Enpass request frame");
+    }
+    ensure!(written == expected, "incomplete Enpass request frame");
+    Ok(())
+}
+
+/// Even if an asynchronous read still holds a reference to the stream when
+/// the operation is cancelled, close the underlying socket to cancel the prompt.
+struct CloseOnDrop(gio::SocketConnection);
+
+impl Drop for CloseOnDrop {
+    fn drop(&mut self) {
+        if let Err(error) = self.0.socket().close() {
+            log::warn!("close Enpass connection: {error}");
+        }
+    }
+}
+
+/// Run on the engine's GLib main context. Dropping this future cancels the
+/// request (including an outstanding approval prompt).
+pub async fn request_assertion(request: &Request) -> Result<Reply> {
+    let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR") else {
+        log::debug!("Enpass socket unavailable: XDG_RUNTIME_DIR is not set");
+        return Ok(Reply::NoCredential);
+    };
+    let path = PathBuf::from(runtime_dir).join(SOCKET_NAME);
+    request_at(&path, request).await
+}
+
+async fn request_at(path: &Path, request: &Request) -> Result<Reply> {
+    let frame = encode_frame(request)?;
+    let client = gio::SocketClient::new();
+    client.set_enable_proxy(false);
+    let address = gio::UnixSocketAddress::new(path);
+    let connection = match client.connect_future(&address).await {
+        Ok(connection) => CloseOnDrop(connection),
+        Err(error) => {
+            log::debug!("Enpass socket unavailable: {error}");
+            return Ok(Reply::NoCredential);
+        }
+    };
+    write_frame(&connection.0.output_stream(), frame).await?;
+    read_reply(&connection.0.input_stream()).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::thread;
+    use std::time::Duration;
+
+    #[test]
+    fn serializes_supported_origins() {
+        for (uri, expected) in [
+            (
+                "https://EXAMPLE.com:443/path?q=1#x",
+                Some("https://example.com"),
+            ),
+            (
+                "https://sub.example.com:8443/",
+                Some("https://sub.example.com:8443"),
+            ),
+            (
+                "https://bücher.example/",
+                Some("https://xn--bcher-kva.example"),
+            ),
+            ("http://localhost:80/path", Some("http://localhost")),
+            ("http://localhost:8080", Some("http://localhost:8080")),
+            ("http://localhost.example.com", None),
+            ("http://127.0.0.1", None),
+            ("http://example.com", None),
+            ("file:///tmp/index.html", None),
+            ("about:blank", None),
+            ("data:text/html,hello", None),
+            ("blob:https://example.com/id", None),
+            ("not a URI", None),
+        ] {
+            assert_eq!(origin_of(uri).as_deref(), expected, "{uri}");
+        }
+    }
+
+    #[test]
+    fn client_data_bytes_and_hash() {
+        let json = client_data_json("AAECAw", "https://example.com");
+        assert_eq!(
+            json,
+            r#"{"type":"webauthn.get","challenge":"AAECAw","origin":"https://example.com","crossOrigin":false}"#
+        );
+        assert_eq!(
+            client_data_hash(&json),
+            "rt8CneIEQoaOTCGmVJmEImbq0nQMvJmfAATw7QoRSCw"
+        );
+    }
+
+    #[test]
+    fn checks_rp_id_label_boundary_and_canonical_dns() {
+        let host = "login.example.com";
+        for rp in [host, "example.com"] {
+            assert!(valid_rp_id(rp, host), "{rp}");
+        }
+        for rp in [
+            "",
+            "ample.com",
+            "EXAMPLE.com",
+            "example.com.",
+            "other.example.com",
+            "example..com",
+            "-example.com",
+            "example.com:443",
+            "éxample.com",
+        ] {
+            assert!(!valid_rp_id(rp, host), "{rp}");
+        }
+        assert!(valid_rp_id("localhost", "localhost"));
+    }
+
+    fn fixture_request() -> Request {
+        let page = serde_json::from_str(
+            r#"{"challenge":"AAECAw","rp_id":"example.com","allow_credentials":["AQID"]}"#,
+        )
+        .unwrap();
+        Request::from_page("test-id".into(), "https://example.com/path", page)
+            .unwrap()
+            .0
+    }
+
+    #[test]
+    fn validates_page_request_and_uses_browser_origin() {
+        let page =
+            serde_json::from_str(r#"{"challenge":"AAECAw","origin":"https://untrusted.example"}"#)
+                .unwrap();
+        let (request, json) =
+            Request::from_page("test-id".into(), "https://example.com/path", page).unwrap();
+        assert_eq!(request.rp_id, "example.com");
+        assert_eq!(request.origin, "https://example.com");
+        assert!(request.allow_credentials.is_empty());
+        assert_eq!(request.user_verification, UserVerification::Preferred);
+        assert_eq!(request.client_data_hash, client_data_hash(&json));
+
+        for page in [
+            r#"{"challenge":"AAECAw","rp_id":"other.com"}"#,
+            r#"{"challenge":"AAECAw","allow_credentials":["AQ=="]}"#,
+            r#"{"challenge":"not+base64"}"#,
+        ] {
+            let page = serde_json::from_str(page).unwrap();
+            assert!(Request::from_page("id".into(), "https://example.com", page).is_err());
+        }
+        assert!(
+            serde_json::from_str::<PageRequest>(
+                r#"{"challenge":"AAECAw","user_verification":"invalid"}"#
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn encodes_and_decodes_protocol_frames() {
+        let request = fixture_request();
+        let frame = encode_frame(&request).unwrap();
+        let length = frame_length(frame[..4].try_into().unwrap()).unwrap();
+        assert_eq!(length, frame.len() - 4);
+        let expected = serde_json::json!({
+            "type": "get", "request_id": "test-id", "origin": "https://example.com",
+            "rp_id": "example.com", "allow_credentials": ["AQID"],
+            "client_data_hash": "rt8CneIEQoaOTCGmVJmEImbq0nQMvJmfAATw7QoRSCw",
+            "user_verification": "preferred"
+        });
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&frame[4..]).unwrap(),
+            expected
+        );
+        assert_eq!(
+            serde_json::from_slice::<Request>(&frame[4..]).unwrap(),
+            request
+        );
+        assert_eq!(
+            serde_json::from_str::<Reply>(r#"{"type":"denied"}"#).unwrap(),
+            Reply::Denied
+        );
+        assert_eq!(
+            serde_json::from_str::<Reply>(r#"{"type":"error","message":"invalid"}"#).unwrap(),
+            Reply::Error {
+                message: "invalid".into()
+            }
+        );
+    }
+
+    #[test]
+    fn rejects_oversize_frames() {
+        assert!(encode_frame(&"x".repeat(MAX_FRAME_SIZE)).is_err());
+        assert_eq!(
+            frame_length((MAX_FRAME_SIZE as u32).to_le_bytes()).unwrap(),
+            MAX_FRAME_SIZE
+        );
+        assert!(frame_length((MAX_FRAME_SIZE as u32 + 1).to_le_bytes()).is_err());
+    }
+
+    fn read_request(stream: &mut UnixStream) -> Request {
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut header = [0; 4];
+        stream.read_exact(&mut header).unwrap();
+        let mut body = vec![0; frame_length(header).unwrap()];
+        stream.read_exact(&mut body).unwrap();
+        serde_json::from_slice(&body).unwrap()
+    }
+
+    fn exchange(reply: Option<&'static [u8]>) -> Result<Reply> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(SOCKET_NAME);
+        let listener = UnixListener::bind(&path).unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            assert_eq!(read_request(&mut stream), fixture_request());
+            if let Some(reply) = reply {
+                stream
+                    .write_all(&(reply.len() as u32).to_le_bytes())
+                    .unwrap();
+                stream.write_all(reply).unwrap();
+            }
+        });
+        let result = glib::MainContext::new().block_on(request_at(&path, &fixture_request()));
+        server.join().unwrap();
+        result
+    }
+
+    #[test]
+    fn round_trip_assertion() {
+        let reply = exchange(Some(br#"{"type":"assertion","credential_id":"AQID","authenticator_data":"BAU","signature":"Bgc","user_handle":null}"#)).unwrap();
+        assert_eq!(
+            reply,
+            Reply::Assertion {
+                credential_id: "AQID".into(),
+                authenticator_data: "BAU".into(),
+                signature: "Bgc".into(),
+                user_handle: None,
+            }
+        );
+    }
+
+    #[test]
+    fn closed_without_reply_is_an_error() {
+        let error = exchange(None).unwrap_err();
+        assert!(format!("{error:#}").contains("incomplete Enpass reply frame"));
+    }
+
+    #[test]
+    fn missing_socket_means_no_credential() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(SOCKET_NAME);
+        let reply = glib::MainContext::new()
+            .block_on(request_at(&path, &fixture_request()))
+            .unwrap();
+        assert_eq!(reply, Reply::NoCredential);
+    }
+
+    #[test]
+    fn dropping_future_closes_pending_connection() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(SOCKET_NAME);
+        let listener = UnixListener::bind(&path).unwrap();
+        let (ready, wait) = futures::channel::oneshot::channel();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            assert_eq!(read_request(&mut stream), fixture_request());
+            ready.send(()).unwrap();
+            assert_eq!(stream.read(&mut [0]).unwrap(), 0);
+        });
+        glib::MainContext::new().block_on(async {
+            let request = fixture_request();
+            let pending = Box::pin(request_at(&path, &request));
+            let ready = Box::pin(wait);
+            match futures::future::select(pending, ready).await {
+                futures::future::Either::Left(_) => panic!("request completed before cancellation"),
+                futures::future::Either::Right((ready, pending)) => {
+                    ready.unwrap();
+                    drop(pending);
+                }
+            }
+        });
+        server.join().unwrap();
+    }
+}

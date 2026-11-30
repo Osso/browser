@@ -730,9 +730,11 @@ name = "browser"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "chrono",
  "env_logger",
  "futures",
+ "gio",
  "glib",
  "gpui-kit",
  "log",
@@ -740,7 +742,10 @@ dependencies = [
  "raw-window-handle",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
  "toml 0.8.23",
+ "url",
  "urlencoding",
  "wayland-backend",
  "wayland-client",
