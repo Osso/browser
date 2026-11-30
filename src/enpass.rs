@@ -9,7 +9,16 @@ use sha2::{Digest, Sha256};
 use url::Url;
 
 const MAX_FRAME_SIZE: usize = 1024 * 1024;
+const MAX_PAGE_MESSAGE_SIZE: usize = 64 * 1024;
+const MIN_CHALLENGE_BYTES: usize = 16;
+const MAX_BUFFER_BYTES: usize = 1024;
+const MAX_ALLOW_CREDENTIALS: usize = 64;
+const MAX_RP_ID_LENGTH: usize = 253;
 const SOCKET_NAME: &str = "enpass-gui.sock";
+
+pub fn page_message_within_bounds(json: &str) -> bool {
+    json.len() <= MAX_PAGE_MESSAGE_SIZE
+}
 
 /// Use only the WebView's committed URI, not an origin supplied by the page.
 pub fn origin_of(uri: &str) -> Option<String> {
@@ -72,10 +81,11 @@ pub enum UserVerification {
     Discouraged,
 }
 
-/// Untrusted fields from the top-frame message. The origin and request ID are
-/// supplied separately by the browser.
+/// Fields from the isolated top-frame relay. The document origin is checked
+/// against the committed URI before constructing the socket request.
 #[derive(Debug, Deserialize)]
 pub struct PageRequest {
+    pub document_origin: String,
     pub challenge: String,
     #[serde(default)]
     pub rp_id: Option<String>,
@@ -105,9 +115,11 @@ impl Request {
         page: PageRequest,
     ) -> Result<(Self, String)> {
         let origin = origin_of(committed_uri).context("unsupported passkey origin")?;
+        ensure!(page.document_origin == origin, "document origin mismatch");
         let url = Url::parse(&origin)?;
         let host = url.host_str().context("passkey origin has no host")?;
         let rp_id = page.rp_id.unwrap_or_else(|| host.to_owned());
+        validate_page_bounds(&rp_id, &page.challenge, &page.allow_credentials)?;
         ensure!(valid_rp_id(&rp_id, host), "invalid passkey RP ID");
         ensure!(is_base64url(&page.challenge), "invalid passkey challenge");
         ensure!(
@@ -125,6 +137,29 @@ impl Request {
         };
         Ok((request, client_data))
     }
+}
+
+fn encoded_length(bytes: usize) -> usize {
+    (bytes * 4).div_ceil(3)
+}
+
+fn validate_page_bounds(rp_id: &str, challenge: &str, credentials: &[String]) -> Result<()> {
+    ensure!(rp_id.len() <= MAX_RP_ID_LENGTH, "RP ID too long");
+    let challenge_range = encoded_length(MIN_CHALLENGE_BYTES)..=encoded_length(MAX_BUFFER_BYTES);
+    ensure!(
+        challenge_range.contains(&challenge.len()),
+        "challenge size out of bounds"
+    );
+    ensure!(
+        credentials.len() <= MAX_ALLOW_CREDENTIALS,
+        "too many credential IDs"
+    );
+    let max_encoded = encoded_length(MAX_BUFFER_BYTES);
+    ensure!(
+        credentials.iter().all(|id| id.len() <= max_encoded),
+        "credential ID too long"
+    );
+    Ok(())
 }
 
 fn is_base64url(text: &str) -> bool {
@@ -317,7 +352,7 @@ mod tests {
 
     fn fixture_request() -> Request {
         let page = serde_json::from_str(
-            r#"{"challenge":"AAECAw","rp_id":"example.com","allow_credentials":["AQID"]}"#,
+            r#"{"document_origin":"https://example.com","challenge":"AAECAwQFBgcICQoLDA0ODw","rp_id":"example.com","allow_credentials":["AQID"]}"#,
         )
         .unwrap();
         Request::from_page("test-id".into(), "https://example.com/path", page)
@@ -327,9 +362,9 @@ mod tests {
 
     #[test]
     fn validates_page_request_and_uses_browser_origin() {
-        let page =
-            serde_json::from_str(r#"{"challenge":"AAECAw","origin":"https://untrusted.example"}"#)
-                .unwrap();
+        let page = serde_json::from_str(
+            r#"{"document_origin":"https://example.com","challenge":"AAECAwQFBgcICQoLDA0ODw","origin":"https://untrusted.example"}"#,
+        ).unwrap();
         let (request, json) =
             Request::from_page("test-id".into(), "https://example.com/path", page).unwrap();
         assert_eq!(request.rp_id, "example.com");
@@ -339,19 +374,91 @@ mod tests {
         assert_eq!(request.client_data_hash, client_data_hash(&json));
 
         for page in [
-            r#"{"challenge":"AAECAw","rp_id":"other.com"}"#,
-            r#"{"challenge":"AAECAw","allow_credentials":["AQ=="]}"#,
-            r#"{"challenge":"not+base64"}"#,
+            r#"{"document_origin":"https://example.com","challenge":"AAECAwQFBgcICQoLDA0ODw","rp_id":"other.com"}"#,
+            r#"{"document_origin":"https://example.com","challenge":"AAECAwQFBgcICQoLDA0ODw","allow_credentials":["AQ=="]}"#,
+            r#"{"document_origin":"https://example.com","challenge":"not+base64+not+base64+not"}"#,
         ] {
             let page = serde_json::from_str(page).unwrap();
             assert!(Request::from_page("id".into(), "https://example.com", page).is_err());
         }
         assert!(
             serde_json::from_str::<PageRequest>(
-                r#"{"challenge":"AAECAw","user_verification":"invalid"}"#
+                r#"{"document_origin":"https://example.com","challenge":"AAECAwQFBgcICQoLDA0ODw","user_verification":"invalid"}"#
             )
             .is_err()
         );
+    }
+
+    fn page_request() -> PageRequest {
+        PageRequest {
+            document_origin: "https://example.com".into(),
+            challenge: URL_SAFE_NO_PAD.encode([0; 16]),
+            rp_id: None,
+            allow_credentials: vec![],
+            user_verification: UserVerification::Preferred,
+        }
+    }
+
+    #[test]
+    fn rejects_opaque_and_mismatched_document_origins() {
+        for origin in ["null", "https://other.example", "https://example.com:8443"] {
+            let mut page = page_request();
+            page.document_origin = origin.into();
+            assert!(Request::from_page("id".into(), "https://example.com/path", page).is_err());
+        }
+    }
+
+    #[test]
+    fn enforces_challenge_and_credential_byte_limits() {
+        for (size, accepted) in [(15, false), (16, true), (1024, true), (1025, false)] {
+            let mut page = page_request();
+            page.challenge = URL_SAFE_NO_PAD.encode(vec![0; size]);
+            assert_eq!(
+                Request::from_page("id".into(), "https://example.com", page).is_ok(),
+                accepted
+            );
+        }
+        for (size, accepted) in [(1024, true), (1025, false)] {
+            let mut page = page_request();
+            page.allow_credentials = vec![URL_SAFE_NO_PAD.encode(vec![0; size])];
+            assert_eq!(
+                Request::from_page("id".into(), "https://example.com", page).is_ok(),
+                accepted
+            );
+        }
+        for (count, accepted) in [(64, true), (65, false)] {
+            let mut page = page_request();
+            page.allow_credentials = vec!["AQID".into(); count];
+            assert_eq!(
+                Request::from_page("id".into(), "https://example.com", page).is_ok(),
+                accepted
+            );
+        }
+    }
+
+    #[test]
+    fn enforces_rp_id_and_serialized_message_limits() {
+        let rp_id = [
+            "a".repeat(63),
+            "b".repeat(63),
+            "c".repeat(63),
+            "d".repeat(61),
+        ]
+        .join(".");
+        for (id, accepted) in [(rp_id.clone(), true), (format!("{rp_id}d"), false)] {
+            let uri = format!("https://{id}");
+            let mut page = page_request();
+            page.document_origin = uri.clone();
+            page.rp_id = Some(id);
+            assert_eq!(
+                Request::from_page("id".into(), &uri, page).is_ok(),
+                accepted
+            );
+        }
+        for (size, accepted) in [(65536, true), (65537, false)] {
+            let json = format!("\"{}\"", "x".repeat(size - 2));
+            assert_eq!(page_message_within_bounds(&json), accepted);
+        }
     }
 
     #[test]
@@ -363,7 +470,7 @@ mod tests {
         let expected = serde_json::json!({
             "type": "get", "request_id": "test-id", "origin": "https://example.com",
             "rp_id": "example.com", "allow_credentials": ["AQID"],
-            "client_data_hash": "rt8CneIEQoaOTCGmVJmEImbq0nQMvJmfAATw7QoRSCw",
+            "client_data_hash": "pDibnIBczykv6QLlT-9H1s7iAjNziKZyJGsWq8Qkxlk",
             "user_verification": "preferred"
         });
         assert_eq!(

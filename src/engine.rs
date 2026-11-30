@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures::StreamExt as _;
@@ -20,8 +20,8 @@ use glib::object::{Cast as _, ObjectExt as _};
 use wpe_platform::{DisplayExt as _, ToplevelExt as _, ViewExt as _};
 use wpe_webkit::{
     NavigationPolicyDecision, NavigationType, NetworkSession, PolicyDecisionExt as _,
-    PolicyDecisionType, ScriptMessageReply, UserContentInjectedFrames, UserContentManager,
-    UserScript, UserScriptInjectionTime, WebView, WebViewExt as _,
+    PolicyDecisionType, UserContentInjectedFrames, UserContentManager, UserScript,
+    UserScriptInjectionTime, WebView, WebViewExt as _,
 };
 
 use crate::enpass;
@@ -341,10 +341,36 @@ enum PasskeyMessage {
     },
 }
 
+const MAX_PENDING_PASSKEYS: usize = 2;
+static PENDING_PASSKEYS: AtomicUsize = AtomicUsize::new(0);
+
+// Stored with each pending reply, including views that share a content manager.
+struct PasskeySlot;
+
+impl PasskeySlot {
+    fn acquire() -> Option<Self> {
+        PENDING_PASSKEYS
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+                (count < MAX_PENDING_PASSKEYS).then_some(count + 1)
+            })
+            .ok()?;
+        Some(Self)
+    }
+}
+
+impl Drop for PasskeySlot {
+    fn drop(&mut self) {
+        PENDING_PASSKEYS.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+type PasskeyResponder = Box<dyn FnOnce(serde_json::Value)>;
+
 struct PendingPasskey {
     id: String,
     task: glib::JoinHandle<()>,
-    reply: ScriptMessageReply,
+    respond: PasskeyResponder,
+    _slot: PasskeySlot,
 }
 
 #[derive(Default)]
@@ -358,9 +384,7 @@ impl ViewPasskeys {
     fn cancel(&mut self) {
         if let Some(pending) = self.pending.take() {
             pending.task.abort();
-            pending
-                .reply
-                .return_error_message("Enpass request cancelled");
+            (pending.respond)(serde_json::json!({"type": "cancelled"}));
         }
     }
 
@@ -376,6 +400,12 @@ impl ViewPasskeys {
         let uri = view.uri()?;
         let origin = enpass::origin_of(&uri)?;
         (self.committed_origin.as_ref() == Some(&origin)).then_some(uri)
+    }
+}
+
+impl Drop for ViewPasskeys {
+    fn drop(&mut self) {
+        self.cancel();
     }
 }
 
@@ -440,35 +470,24 @@ fn connect_passkey_messages(web_view: &WebView, router: &PasskeyRouter) {
     manager.connect_script_message_with_reply_received(
         Some(ENPASS_HANDLER),
         move |_, value, reply| {
-            let message = value
-                .to_json(0)
-                .and_then(|json| serde_json::from_str::<BoundPasskeyMessage>(&json).ok());
-            let Some(message) = message else {
-                reply.return_error_message("Invalid Enpass message");
-                return true;
-            };
-            let binding = documents
-                .borrow()
-                .get(&message.document_id)
-                .and_then(|binding| Some((binding.view.upgrade()?, binding.state.upgrade()?)));
-            let Some((view, state)) = binding else {
-                reply.return_error_message("Enpass document is no longer active");
-                return true;
-            };
             let Some(context) = value.context() else {
                 reply.return_error_message("Missing JavaScript context");
                 return true;
             };
             let original_reply = reply.clone();
-            let respond = move |payload: serde_json::Value| {
+            let respond: PasskeyResponder = Box::new(move |payload| {
                 // Parse a quoted JSON string in the UI-process JSC context.
                 let json_string = serde_json::Value::String(payload.to_string());
                 match context.evaluate(&format!("JSON.parse({json_string})")) {
                     Some(value) => original_reply.return_value(&value),
                     None => original_reply.return_error_message("Could not encode Enpass reply"),
                 }
+            });
+            let Some(json) = value.to_json(0) else {
+                reply.return_error_message("Invalid Enpass message");
+                return true;
             };
-            dispatch_passkey_message(&state, &view, message.message, reply, respond);
+            route_passkey_message(&documents, &json, respond);
             true
         },
     );
@@ -477,16 +496,35 @@ fn connect_passkey_messages(web_view: &WebView, router: &PasskeyRouter) {
     }
 }
 
+fn route_passkey_message(router: &PasskeyRouter, json: &str, respond: PasskeyResponder) {
+    if !enpass::page_message_within_bounds(json) {
+        respond(serde_json::json!({"type": "not_allowed"}));
+        return;
+    }
+    let Ok(message) = serde_json::from_str::<BoundPasskeyMessage>(json) else {
+        respond(serde_json::json!({"type": "not_allowed"}));
+        return;
+    };
+    let binding = router
+        .borrow()
+        .get(&message.document_id)
+        .and_then(|binding| Some((binding.view.upgrade()?, binding.state.upgrade()?)));
+    let Some((view, state)) = binding else {
+        respond(serde_json::json!({"type": "cancelled"}));
+        return;
+    };
+    dispatch_passkey_message(&state, &view, message.message, respond);
+}
+
 fn dispatch_passkey_message(
     state: &ViewPasskeyState,
     view: &WebView,
     message: PasskeyMessage,
-    reply: &ScriptMessageReply,
-    respond: impl FnOnce(serde_json::Value) + 'static,
+    respond: PasskeyResponder,
 ) {
     match message {
         PasskeyMessage::Get { id, page } => {
-            start_passkey_request(state, view, id, page, reply, respond);
+            start_passkey_request(state, view, id, page, respond);
         }
         PasskeyMessage::Cancel { id } => {
             let mut state = state.borrow_mut();
@@ -507,38 +545,44 @@ fn start_passkey_request(
     view: &WebView,
     id: String,
     page: enpass::PageRequest,
-    reply: &ScriptMessageReply,
-    respond: impl FnOnce(serde_json::Value) + 'static,
+    respond: PasskeyResponder,
 ) {
     let mut passkeys = state.borrow_mut();
     if passkeys.pending.is_some() {
-        respond(serde_json::json!({"type": "denied"}));
+        respond(serde_json::json!({"type": "not_allowed"}));
         return;
     }
     let Some(uri) = passkeys.committed_uri(view) else {
-        reply.return_error_message("No supported committed passkey origin");
+        respond(serde_json::json!({"type": "not_allowed"}));
         return;
     };
     let (request, client_data) = match enpass::Request::from_page(id.clone(), &uri, page) {
         Ok(request) => request,
         Err(error) => {
             log::debug!("invalid Enpass request: {error}");
-            reply.return_error_message("Invalid Enpass request");
+            respond(serde_json::json!({"type": "not_allowed"}));
             return;
         }
+    };
+    let Some(slot) = PasskeySlot::acquire() else {
+        respond(serde_json::json!({"type": "not_allowed"}));
+        return;
     };
     let weak_state = Rc::downgrade(state);
     let task = glib::MainContext::default().spawn_local(async move {
         let result = enpass::request_assertion(&request).await;
         if let Some(state) = weak_state.upgrade() {
-            state.borrow_mut().pending.take();
+            let pending = state.borrow_mut().pending.take();
+            if let Some(pending) = pending {
+                (pending.respond)(passkey_reply(result, &client_data));
+            }
         }
-        respond(passkey_reply(result, &client_data));
     });
     passkeys.pending = Some(PendingPasskey {
         id,
         task,
-        reply: reply.clone(),
+        respond,
+        _slot: slot,
     });
 }
 
@@ -1493,6 +1537,19 @@ fn dispatch_input(view: &wpe_platform::View, input: PageInput) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn passkey_slots_limit_and_release() {
+        let first = PasskeySlot::acquire().unwrap();
+        let second = PasskeySlot::acquire().unwrap();
+        assert!(PasskeySlot::acquire().is_none());
+        drop(first);
+        let third = PasskeySlot::acquire().unwrap();
+        assert!(PasskeySlot::acquire().is_none());
+        drop(second);
+        drop(third);
+        assert!(PasskeySlot::acquire().is_some());
+    }
 
     #[test]
     fn favicon_png_unpremultiplies_and_skips_row_padding() {
