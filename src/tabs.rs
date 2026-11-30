@@ -136,16 +136,7 @@ impl TabTree {
         let index = self.index(id)?;
         let node = &self.nodes[index];
         if node.pinned {
-            return self.nodes[index + 1..]
-                .iter()
-                .find(|candidate| candidate.pinned)
-                .or_else(|| {
-                    self.nodes[..index]
-                        .iter()
-                        .rev()
-                        .find(|candidate| candidate.pinned)
-                })
-                .map(|candidate| candidate.id);
+            return self.next_pinned_after_close(index);
         }
         let panel = node.panel;
         let end = if node.folded && close_folded_branch {
@@ -153,20 +144,31 @@ impl TabTree {
         } else {
             index + 1
         };
-        self.visible_unpinned()
-            .into_iter()
+        let visible = self.visible_unpinned();
+        visible
+            .iter()
             .find(|(candidate_index, candidate)| {
                 *candidate_index >= end && candidate.panel == panel
             })
             .or_else(|| {
-                self.visible_unpinned()
-                    .into_iter()
-                    .rev()
-                    .find(|(candidate_index, candidate)| {
-                        *candidate_index < index && candidate.panel == panel
-                    })
+                visible.iter().rev().find(|(candidate_index, candidate)| {
+                    *candidate_index < index && candidate.panel == panel
+                })
             })
             .map(|(_, candidate)| candidate.id)
+    }
+
+    fn next_pinned_after_close(&self, index: usize) -> Option<TabId> {
+        self.nodes[index + 1..]
+            .iter()
+            .find(|candidate| candidate.pinned)
+            .or_else(|| {
+                self.nodes[..index]
+                    .iter()
+                    .rev()
+                    .find(|candidate| candidate.pinned)
+            })
+            .map(|candidate| candidate.id)
     }
 
     /// Toggles folding when the tab has at least one child.
@@ -643,10 +645,24 @@ mod tests {
         tree.toggle_fold(1);
         tree.insert(10, 1, Placement::PanelStart);
         assert_eq!(tree.next_active_after_close(1, true), Some(5));
+        assert_eq!(tree.next_active_after_close(1, false), Some(5));
         assert_eq!(tree.next_active_after_close(5, true), Some(1));
         assert_eq!(tree.next_active_after_close(10, true), None);
         tree.toggle_fold(2);
         assert_eq!(tree.next_active_after_close(2, true), Some(5));
+    }
+
+    #[test]
+    fn next_active_pinned_prefers_right_then_left_across_panels() {
+        let mut tree = tree();
+        tree.insert(6, 1, Placement::PanelEnd);
+        tree.set_pinned(1, true);
+        assert_eq!(tree.next_active_after_close(1, true), None);
+        tree.set_pinned(6, true);
+        tree.set_pinned(5, true);
+        assert_eq!(tree.next_active_after_close(1, true), Some(6));
+        assert_eq!(tree.next_active_after_close(6, true), Some(5));
+        assert_eq!(tree.next_active_after_close(5, true), Some(6));
     }
 
     #[test]
