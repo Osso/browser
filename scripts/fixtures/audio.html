@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Audio Probe</title>
+<style>
+  body { font: 24px sans-serif; margin: 32px; }
+  button { font: inherit; padding: 12px 24px; }
+  #status { font-size: 32px; }
+</style>
+<h1>Audio Probe</h1>
+<button id="start">Start tone</button>
+<button id="stop">Stop tone</button>
+<p id="status">AUDIO READY</p>
+<script>
+const status = document.querySelector('#status');
+let context, oscillator;
+
+document.querySelector('#start').onclick = async () => {
+  if (context) return;
+  try {
+    context = new AudioContext();
+    oscillator = context.createOscillator();
+    oscillator.frequency.value = 440;
+    const gain = context.createGain();
+    gain.gain.value = 0.03;
+    oscillator.connect(gain).connect(context.destination);
+    oscillator.start();
+    await context.resume();
+    status.textContent = 'AUDIO RUNNING';
+  } catch (error) {
+    status.textContent = `AUDIO ERROR: ${error.message}`;
+  }
+};
+
+document.querySelector('#stop').onclick = async () => {
+  if (!context) return;
+  oscillator.stop();
+  await context.close();
+  context = oscillator = null;
+  status.textContent = 'AUDIO STOPPED';
+};
+</script>
+</html>
