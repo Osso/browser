@@ -1,7 +1,11 @@
 """Drive the browser in a private headless seat and capture evidence.
 
-usage: python scripts/smoke.py OUT_DIR [--binary PATH]
+usage: python scripts/smoke.py OUT_DIR [--binary PATH] [--scale S]
 Build first: cargo build --bins --examples
+
+Runs inside a nested niri (scale 1 by default): cage alone has no implicit
+pointer grab, so a drag released outside the page would never report its
+release there.
 
 Writes numbered screenshots, app.log and results.json to OUT_DIR. Each
 check records the OCR text it judged. Coordinates assume the seat's
@@ -15,20 +19,23 @@ import subprocess
 import time
 from pathlib import Path
 
-from seat import Seat
+from seat import Seat, serve_fixtures
 
 ROOT = Path(__file__).resolve().parent.parent
 PROBE = (ROOT / "scripts/fixtures/input.html").as_uri()
 
 URL_BAR = (700, 23)
-PROBE_FIELD = (450, 272)
-PROBE_LINK = (330, 331)
+PROBE_FIELD = (450, 312)
+PROBE_LINK = (330, 371)
 PAGE_MIDDLE = (700, 500)
+SIDEBAR_EMPTY = (100, 500)
 FIRST_TAB_ROW = (100, 66)
 SECOND_TAB_ROW = (100, 102)
 CONTAINER_ALL = (22, 22)
+CONTAINER_DEFAULT = (58, 22)
 CONTAINER_WORK = (94, 22)
 SETTINGS_BUTTON = (145, 700)
+WIKIPEDIA_DEFAULT_BUTTON = (975, 114)
 
 
 class Smoke:
@@ -49,7 +56,8 @@ class Smoke:
 
     @staticmethod
     def line(text: str, label: str) -> str:
-        return next((l for l in text.splitlines() if label.lower() in l), text)
+        """The first OCR line starting with `label`, else all the text."""
+        return next((l for l in text.splitlines() if l.strip().startswith(label.lower())), text)
 
 
 def navigate(seat: Seat, url: str):
@@ -59,14 +67,17 @@ def navigate(seat: Seat, url: str):
     seat.key("Return")
 
 
-def run(seat: Seat) -> list:
+def run(seat: Seat, fixtures: str) -> list:
     s = Smoke(seat)
 
     text = s.look("start", wait=5)
     s.check("window opens with one new tab", "new tab" in text, text)
 
-    seat.type("example.com")
-    seat.key("Return")
+    seat.click(*FIRST_TAB_ROW, button="middle")
+    text = s.look("close-last-tab")
+    s.check("the last tab cannot be closed", "new tab" in text and "webkit engine failed" not in text, text)
+
+    navigate(seat, "example.com")
     text = s.look("example", wait=6)
     s.check("typed URL gets https and renders", "documentation" in text and "https://example.com" in text, text)
     s.check("tab title follows the page", "example domain" in text, text)
@@ -109,6 +120,11 @@ def run(seat: Seat) -> list:
     text = s.look("scroll-up")
     s.check("wheel up scrolls back to the top", "scrolly 0" in text, s.line(text, "SCROLLY"))
 
+    seat.drag(PAGE_MIDDLE, SIDEBAR_EMPTY)
+    text = s.look("drag-out")
+    # Page-local x of the sidebar point is 100 - 228 = -128.
+    s.check("a drag that leaves the page still reports its release", re.search(r"up -?128,", text), s.line(text, "DRAG"))
+
     seat.click(*PROBE_LINK)
     text = s.look("link")
     s.check("clicking a link navigates and updates the URL bar", "linked" in text, s.line(text, "file://"))
@@ -134,33 +150,72 @@ def run(seat: Seat) -> list:
     text = s.look("middle-close")
     s.check("middle-click closes a tab", "example domain" not in text and "input probe" in text, text)
 
+    seat.key("f", ("ctrl",))
+    seat.type("y cats")
+    text = s.look("search-prefix")
+    s.check("search bar names the engine for the y prefix", "[youtube]" in text, s.line(text, "Search"))
+    seat.key("a", ("ctrl",))
+    seat.type("Paris")
+    text = s.look("search-default")
+    s.check("an unprefixed query uses the default engine (Brave)", "[brave]" in text, s.line(text, "Search"))
+    seat.key("Escape")
+
     seat.click(*SETTINGS_BUTTON)
     text = s.look("settings")
     s.check("settings button opens the settings panel", "default engine" in text, text)
+    seat.click(*WIKIPEDIA_DEFAULT_BUTTON)
     seat.key("Escape")
     text = s.look("settings-escape")
     s.check("escape closes the settings panel", "default engine" not in text, text)
 
     seat.key("f", ("ctrl",))
-    seat.type("w Paris")
+    seat.key("a", ("ctrl",))
+    seat.type("Paris")
     text = s.look("search-bar")
-    s.check("search bar names the engine for the w prefix", "[wikipedia]" in text, s.line(text, "Search"))
+    s.check("the settings panel changes the default engine", "[wikipedia]" in text, s.line(text, "Search"))
     seat.key("Return")
     text = s.look("searched", wait=7)
-    s.check("search loads Wikipedia in the active tab", "en.wikipedia.org" in text and "paris" in text, text)
+    s.check("search loads the default engine in the active tab", "en.wikipedia.org" in text and "paris" in text, text)
 
+    check_cookie_isolation(s, fixtures)
     return s.results
+
+
+def check_cookie_isolation(s: Smoke, fixtures: str):
+    """The Default tab sets a cookie; the Work tab must not see it, and the
+    Default tab must still have it (so cookies do work)."""
+    seat = s.seat
+    seat.click(*CONTAINER_DEFAULT)
+    seat.click(*FIRST_TAB_ROW)
+    navigate(seat, f"{fixtures}/cookie.html?set=default")
+    text = s.look("cookie-set", wait=3)
+    s.check("a Default tab stores a cookie", "who=default" in text, s.line(text, "COOKIE"))
+
+    seat.click(*CONTAINER_WORK)
+    seat.click(*FIRST_TAB_ROW)
+    navigate(seat, f"{fixtures}/cookie.html")
+    text = s.look("cookie-work", wait=3)
+    s.check("a Work tab does not get the Default cookie", "cookie none" in text, s.line(text, "COOKIE"))
+
+    seat.click(*CONTAINER_ALL)
+    seat.click(*FIRST_TAB_ROW)
+    navigate(seat, f"{fixtures}/cookie.html")
+    text = s.look("cookie-default", wait=3)
+    s.check("the Default tab still gets its cookie", "who=default" in text, s.line(text, "COOKIE"))
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("out", type=Path)
     parser.add_argument("--binary", default=str(ROOT / "target/debug/browser"))
-    parser.add_argument("--scale", type=float, help="run inside a nested niri at this scale")
+    parser.add_argument("--scale", type=float, default=1.0, help="nested niri output scale")
     args = parser.parse_args()
+    server = serve_fixtures()
+    fixtures = f"http://127.0.0.1:{server.server_address[1]}"
     with Seat([args.binary], args.out, env={"RUST_LOG": "browser=info,warn"}, scale=args.scale) as seat:
-        results = run(seat)
+        results = run(seat, fixtures)
         results.append({"step": "app still running at the end", "ok": seat.alive(), "seen": ""})
+    server.shutdown()
     log = (args.out / "app.log").read_text(errors="replace")
     problems = [l for l in log.splitlines() if "CRITICAL" in l or "panicked" in l or "ERROR browser" in l]
     results.append({"step": "no CRITICAL, panic or error in the log", "ok": not problems, "seen": "\n".join(problems[:5])})

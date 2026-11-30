@@ -6,16 +6,28 @@ Input goes through the virtual pointer/keyboard protocols (wlrctl, wtype);
 screenshots through wlr-screencopy (grim).
 """
 
+import functools
+import http.server
 import os
 import shutil
 import signal
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 
 # Built by `cargo build --example vpointer`.
 VPOINTER = Path(__file__).resolve().parent.parent / "target/debug/examples/vpointer"
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+
+
+def serve_fixtures() -> http.server.ThreadingHTTPServer:
+    """Serves scripts/fixtures on a free localhost port until shutdown()."""
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(FIXTURES))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
 
 
 BUS_CONFIG = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
@@ -86,7 +98,9 @@ class Seat:
         if renderer == "pixman":
             base["VK_DRIVER_FILES"] = "/usr/share/vulkan/icd.d/lvp_icd.json"
         base.update(env or {})
-        self.log = open(out / "app.log", "w")
+        # Append mode: the nested niri's app wrapper appends to the same file.
+        (out / "app.log").write_text("")
+        self.log = open(out / "app.log", "a")
         # A bus with no service directories: nothing gets activated on it, so
         # no portal or gvfs daemon outlives the seat.
         bus_config = self.runtime / "bus.conf"

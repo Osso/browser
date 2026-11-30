@@ -1,0 +1,18 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Cookie Probe</title>
+<style>body { font: 28px sans-serif; margin: 20px; }</style>
+</head>
+<body>
+<div>COOKIE <span id="cookie"></span></div>
+<script>
+  // ?set=NAME stores the cookie "who=NAME"; the page then shows what this
+  // container's network session sends back.
+  const set = new URLSearchParams(location.search).get("set");
+  if (set) document.cookie = `who=${set}; path=/; max-age=3600`;
+  document.getElementById("cookie").textContent = document.cookie || "none";
+</script>
+</body>
+</html>

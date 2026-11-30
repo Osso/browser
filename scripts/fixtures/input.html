@@ -7,7 +7,7 @@
   body { font: 22px sans-serif; margin: 20px; }
   #log { position: fixed; left: 20px; top: 10px; background: #fff; }
   #log div { margin: 4px 0; }
-  #top { height: 190px; }
+  #top { height: 230px; }
   #field { font: 22px sans-serif; width: 400px; }
   #spacer { height: 4000px; background: linear-gradient(#fff, #9cf); }
   #spin { width: 80px; height: 80px; background: #c33; position: fixed; right: 40px; top: 40px; }
@@ -21,6 +21,7 @@
   <div>WHEEL <span id="wheel">none</span></div>
   <div>SCROLLY <span id="scrolly">0</span></div>
   <div>FOCUS <span id="focus">unknown</span></div>
+  <div>DRAG <span id="drag">none</span></div>
 </div>
 <div id="top"></div>
 <input id="field" placeholder="type here">
@@ -31,6 +32,7 @@
   const $ = (id) => document.getElementById(id);
   addEventListener("keydown", (e) => { $("key").textContent = e.key; $("code").textContent = e.code || "empty"; });
   addEventListener("mousedown", (e) => { $("click").textContent = `b${e.button} ${e.clientX},${e.clientY} n${e.detail}`; });
+  addEventListener("mouseup", (e) => { $("drag").textContent = `up ${e.clientX},${e.clientY}`; });
   addEventListener("wheel", (e) => { $("wheel").textContent = `${Math.sign(e.deltaY)} ${Math.round(e.deltaY)}`; });
   addEventListener("scroll", () => { $("scrolly").textContent = Math.round(scrollY); });
   addEventListener("focus", () => { $("focus").textContent = "yes"; });

@@ -39,7 +39,7 @@ Over a native surface gpui-fast skips bubble-phase mouse listeners and its hit t
 
 ## Checks
 
-- `scripts/smoke.py`: shell, input and DMA-BUF import in a private cage seat.
+- `scripts/smoke.py`: shell, input, containers' cookie isolation and DMA-BUF import in a private cage seat running a nested niri (cage has no implicit pointer grab, so drags that leave the page need niri).
 - `scripts/scale_check.py`: device-pixel buffers at niri scale 13/12 and a clean exit after the compositor closes the window.
 - `scripts/cursor_check.py`: screenshots with the cursor over a link, a field and the sidebar (checked by eye).
 - `scripts/perf.py`: CPU per process and presented frames/s for a 60 fps animation.

@@ -21,7 +21,7 @@ without copying frames. Source: `src/`.
 ### Input
 
 - [x] Clicks reach the page in page-local logical pixels (smoke: "click reaches the page at page coordinates")
-- [ ] Moves and leaving reach the page; a drag that starts on the page keeps reporting moves and the release outside it
+- [x] A drag that starts on the page reports its release outside the page (smoke in nested niri: "a drag that leaves the page still reports its release"; `input.rs` pointer test)
 - [x] The right button reaches the page as DOM button 2 (smoke); buttons map to WPE numbers left 1, middle 2, right 3, back 8, forward 9 (`input.rs` tests)
 - [x] A wheel notch is one WebKit scroll step (76 px in WebKit 2.54); touchpad scrolling is sent as precise pixels (smoke wheel steps, `input.rs` tests)
 - [x] Keys reach the page as XKB keysyms with the hardware keycode, so DOM `key` and `code` are set (smoke: "keydown reports the key", "keydown reports the physical code"; `input.rs` tests)
@@ -33,20 +33,20 @@ without copying frames. Source: `src/`.
 ### Tabs and containers
 
 - [x] Four containers (Default, Work, Personal, Shopping); selecting one shows only its tabs, "All" shows every tab (smoke)
-- [ ] Each container has its own ephemeral network session
+- [x] Each container has its own ephemeral network session: a cookie set in a Default tab is not sent to a Work tab, and stays in Default (smoke cookie steps; `examples/cookie_sessions.rs`)
 - [x] New tabs (button or Ctrl+T) open in the selected container (smoke: "new tab opens in the selected container")
 - [x] Clicking a tab row selects it; middle-click closes it (smoke)
-- [ ] The last tab cannot be closed
+- [x] The last tab cannot be closed (smoke: "the last tab cannot be closed")
 - [x] Tab rows show the page title (smoke: "tab title follows the page"), cut to 25 characters with "..." (`settings.rs` tests)
 - [x] The URL bar follows the active tab's URL (smoke: link click, tab switch)
 
 ### Navigation and search
 
 - [x] Enter in the URL bar loads the text; text without a scheme gets `https://` (smoke; `settings.rs` tests)
-- [x] Ctrl+F opens the search bar; Escape closes an open panel (smoke)
+- [x] Ctrl+F opens the search bar; Escape closes an open panel, also after clicking inside it, and gives the keyboard back to the page (smoke)
 - [x] A search query starting with a known shortcut and a space (`b g y a d w`) uses that engine with the rest of the query; otherwise the default engine gets the whole query (`settings.rs` tests; smoke: Wikipedia search)
 - [x] The search bar shows which engine the current query will use (smoke: "search bar names the engine for the w prefix")
-- [ ] The settings panel sets the default engine
+- [x] The settings panel sets the default engine used by unprefixed queries (smoke: "the settings panel changes the default engine")
 
 ## How it works
 
@@ -69,7 +69,8 @@ without copying frames. Source: `src/`.
 
 - `src/settings.rs` (`tests`)
 - `src/input.rs` (`tests`)
-- `scripts/smoke.py` — private cage seat, 30 steps
+- `scripts/smoke.py` — private seat (cage + nested niri), 37 steps
+- `examples/cookie_sessions.rs` — two ephemeral sessions do not share cookies (headless WebKit)
 - `scripts/scale_check.py` — nested niri at scale 13/12
 - `scripts/cursor_check.py` — cursor screenshots (by eye)
 - `scripts/perf.py` — CPU and frame rate

@@ -13,19 +13,15 @@ renders every frame without input, then samples:
 """
 
 import argparse
-import functools
-import http.server
 import json
-import threading
 import os
 import re
 import time
 from pathlib import Path
 
-from seat import Seat
+from seat import Seat, serve_fixtures
 
 ROOT = Path(__file__).resolve().parent.parent
-FIXTURES = ROOT / "scripts/fixtures"
 CLOCK_TICKS = os.sysconf("SC_CLK_TCK")
 
 
@@ -86,12 +82,6 @@ def sample_cpu(app: int, seconds: float) -> dict[str, float]:
 def stage_lines(log: str, since: int) -> list[str]:
     return [l for l in log[since:].splitlines() if "browser::stats" in l]
 
-
-def serve_fixtures() -> http.server.ThreadingHTTPServer:
-    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(FIXTURES))
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    return server
 
 
 def main():

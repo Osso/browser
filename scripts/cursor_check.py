@@ -18,7 +18,7 @@ with Seat([binary], out, env={"RUST_LOG": "browser=info,warn"}) as seat:
     seat.type("file://" + str(ROOT / "scripts/fixtures/input.html"))
     seat.key("Return")
     time.sleep(4)
-    for name, (x, y) in {"link": (330, 331), "field": (450, 272), "sidebar": (100, 300)}.items():
+    for name, (x, y) in {"link": (330, 371), "field": (450, 312), "sidebar": (100, 300)}.items():
         seat.move(x, y)
         time.sleep(1)
         seat.run("grim", "-c", str(out / f"{name}-hover.png"))
