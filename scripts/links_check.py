@@ -21,6 +21,7 @@ LINK_X = PAGE_X + 40
 
 def navigate(seat: Seat, url: str):
     seat.key("l", ("ctrl",))
+    time.sleep(0.3)
     seat.type(url)
     seat.key("Return")
 
@@ -96,6 +97,8 @@ def main():
             args.out,
             env={"RUST_LOG": "browser=debug,warn"},
         ) as seat:
+            wait_for(args.out, r"Loading \{ tab: 0, loading: false \}")
+            time.sleep(1)
             navigate(seat, fixture_url)
             text = wait_for(
                 args.out, r"webkit event: Favicon \{ tab: 0, present: true \}"
@@ -105,6 +108,7 @@ def main():
                 in text
             ), text
             wait_for(args.out, r"webkit event: Uri \{ tab: 0, uri: .*links\.html")
+            seat.screenshot("links")
 
             click_open_link(seat, LINK_X, PAGE_Y + 32)
             text = wait_for_opened_count(args.out, 1, False)
@@ -134,6 +138,7 @@ def main():
             click_open_link(seat, LINK_X, PAGE_Y + 272)
             text = wait_for(args.out, r"Uri \{ tab: 0, uri: .*plain\.html")
             assert len(opened_lines(text)) == 4, opened_lines(text)
+            seat.screenshot("plain")
             log = app_log(args.out)
             assert len(re.findall(r"webkit create signal: opener=0", log)) == 2, log
             assert (

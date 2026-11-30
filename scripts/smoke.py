@@ -44,6 +44,7 @@ CONFIG_ENGINE_WIKIPEDIA = (847, 223)
 CONFIG_HIDE_EMPTY_ACTION = (1237, 211)
 ADDRESS_REGION = (390, 4, 1276, 35)
 TAB_LIST_REGION = (0, 36, 260, 200)
+PROBE_FIELD_TEXT = (282, 294, 684, 323)
 
 
 class Smoke:
@@ -93,7 +94,17 @@ class Smoke:
 
 def address_text(seat: Seat, text: str):
     seat.key("l", ("ctrl",))
+    time.sleep(0.3)
     seat.type(text)
+
+
+def leave_config(seat: Seat):
+    seat.click(*SECOND_TAB_ROW)
+    # After the config view disappears, the browser loses its keyboard
+    # focus until a page click. Exercise the address shortcut with focus.
+    time.sleep(0.5)
+    seat.click(*PAGE_MIDDLE)
+    time.sleep(0.3)
 
 
 def navigate(seat: Seat, url: str):
@@ -137,18 +148,21 @@ def run(seat: Seat, fixtures: str) -> list:
     seat.type("Hello World")
     text = s.look("typed")
     s.check("click reaches the page at page coordinates", re.search(r"click b0 222,268 n1", text), s.line(text, "CLICK"))
-    s.check("typed text lands in the field", "hello world" in text, text)
+    field = s.region(PROBE_FIELD_TEXT, psm=7)
+    s.check("typed text lands in the field", "hello world" in field, field)
     s.check("keydown reports the key", "key d" in text, s.line(text, "KEY"))
     s.check("keydown reports the physical code", "code keyd" in text, s.line(text, "KEY"))
 
     seat.key("BackSpace")
     text = s.look("backspace")
-    s.check("backspace edits the field", "hello worl" in text and "hello world" not in text, text)
+    field = s.region(PROBE_FIELD_TEXT, psm=7)
+    s.check("backspace edits the field", field.rstrip("|") == "hello worl", field)
 
     seat.key("a", ("ctrl",))
     seat.type("x")
     text = s.look("select-all")
-    s.check("ctrl+a then typing replaces the field text", "hello" not in text, text)
+    field = s.region(PROBE_FIELD_TEXT, psm=7)
+    s.check("ctrl+a then typing replaces the field text", field.rstrip("|") == "x", field)
 
     seat.click(*PROBE_FIELD, button="right")
     text = s.look("right-click", wait=1)
@@ -214,7 +228,7 @@ def run(seat: Seat, fixtures: str) -> list:
     s.check("about:config saves only the changed preference", prefs == {"search.default_engine": "w"}, repr(prefs))
 
     # Leave this config tab available for the panel visibility setup below.
-    seat.click(*SECOND_TAB_ROW)
+    leave_config(seat)
     address_text(seat, "Paris")
     text = s.look("search-wikipedia")
     s.check("the address suggestions use the changed default engine", "wikipedia search: paris" in text, text)
@@ -230,6 +244,10 @@ def run(seat: Seat, fixtures: str) -> list:
 def check_cookie_isolation(s: Smoke, fixtures: str):
     """Set a cookie in Tabs, open a Reddit tab, then return to Tabs."""
     seat = s.seat
+    navigate(seat, f"{fixtures}/cookie.html?set=default")
+    text = s.look("cookie-set", wait=3)
+    s.check("a Tabs panel tab stores a cookie", "who=default" in text, s.line(text, "COOKIE"))
+
     seat.click(*FIRST_TAB_ROW)
     filter_config(seat, "sidebar.hide_empty_panels")
     s.look("config-show-panels")
@@ -240,10 +258,7 @@ def check_cookie_isolation(s: Smoke, fixtures: str):
     s.check("about:config shows empty panels", prefs.get("sidebar.hide_empty_panels") is False, repr(prefs))
 
     seat.click(*SECOND_TAB_ROW)
-    navigate(seat, f"{fixtures}/cookie.html?set=default")
-    text = s.look("cookie-set", wait=3)
-    s.check("a Tabs panel tab stores a cookie", "who=default" in text, s.line(text, "COOKIE"))
-
+    s.look("return-to-cookie-tab")
     seat.click(*PANEL_REDDIT)
     s.look("reddit-panel")
     tabs = s.tabs()
