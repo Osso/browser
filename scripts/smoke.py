@@ -13,29 +13,37 @@ check records the OCR text it judged. Coordinates assume the seat's
 """
 
 import argparse
+import io
 import json
 import re
 import subprocess
 import time
+import tomllib
 from pathlib import Path
+
+from PIL import Image, ImageOps
 
 from seat import Seat, serve_fixtures
 
 ROOT = Path(__file__).resolve().parent.parent
 PROBE = (ROOT / "scripts/fixtures/input.html").as_uri()
 
-URL_BAR = (700, 23)
-PROBE_FIELD = (450, 312)
-PROBE_LINK = (330, 371)
+PROBE_FIELD = (482, 308)
+PROBE_LINK = (362, 370)
 PAGE_MIDDLE = (700, 500)
 SIDEBAR_EMPTY = (100, 500)
-FIRST_TAB_ROW = (100, 66)
-SECOND_TAB_ROW = (100, 102)
-CONTAINER_ALL = (22, 22)
-CONTAINER_DEFAULT = (58, 22)
-CONTAINER_WORK = (94, 22)
-SETTINGS_BUTTON = (145, 700)
-WIKIPEDIA_DEFAULT_BUTTON = (975, 114)
+FIRST_TAB_ROW = (100, 51)
+SECOND_TAB_ROW = (100, 83)
+PANEL_TABS = (17, 17)
+PANEL_REDDIT = (49, 17)
+REDDIT_NEW_TAB = (114, 51)
+SETTINGS_BUTTON = (243, 17)
+CONFIG_FILTER = (500, 72)
+CONFIG_ENGINE_EDIT = (1237, 223)
+CONFIG_ENGINE_WIKIPEDIA = (847, 223)
+CONFIG_HIDE_EMPTY_ACTION = (1237, 211)
+ADDRESS_REGION = (390, 4, 1276, 35)
+TAB_LIST_REGION = (0, 36, 260, 200)
 
 
 class Smoke:
@@ -48,7 +56,30 @@ class Smoke:
         time.sleep(wait)
         self.n += 1
         # Lower-cased: OCR mixes up the case of letters like W/w.
-        return self.seat.text(self.seat.screenshot(f"{self.n:02d}-{name}")).lower()
+        self.image = self.seat.screenshot(f"{self.n:02d}-{name}")
+        return self.seat.text(self.image).lower()
+
+    def region(self, bounds, psm=6) -> str:
+        # The full-screen OCR misses small, dim text in the dark chrome.
+        with Image.open(self.image) as image:
+            crop = ImageOps.autocontrast(image.crop(bounds).convert("L"))
+        crop = crop.resize((crop.width * 2, crop.height * 2))
+        data = io.BytesIO()
+        crop.save(data, format="PNG")
+        return subprocess.run(
+            ["tesseract", "stdin", "stdout", "--psm", str(psm)],
+            input=data.getvalue(), capture_output=True, check=True,
+        ).stdout.decode().lower().strip()
+
+    def address(self) -> str:
+        return self.region(ADDRESS_REGION, psm=7)
+
+    def tabs(self) -> str:
+        return self.region(TAB_LIST_REGION)
+
+    def prefs(self) -> dict:
+        path = self.seat.out / "config/browser/prefs.toml"
+        return tomllib.loads(path.read_text()) if path.exists() else {}
 
     def check(self, name: str, ok: bool, seen: str):
         self.results.append({"step": name, "ok": bool(ok), "seen": seen.strip()[:500]})
@@ -60,11 +91,20 @@ class Smoke:
         return next((l for l in text.splitlines() if l.strip().startswith(label.lower())), text)
 
 
+def address_text(seat: Seat, text: str):
+    seat.key("l", ("ctrl",))
+    seat.type(text)
+
+
 def navigate(seat: Seat, url: str):
-    seat.click(*URL_BAR)
-    seat.key("a", ("ctrl",))
-    seat.type(url)
+    address_text(seat, url)
     seat.key("Return")
+
+
+def filter_config(seat: Seat, name: str):
+    seat.click(*CONFIG_FILTER)
+    seat.key("a", ("ctrl",))
+    seat.type(name)
 
 
 def run(seat: Seat, fixtures: str) -> list:
@@ -79,20 +119,24 @@ def run(seat: Seat, fixtures: str) -> list:
 
     navigate(seat, "example.com")
     text = s.look("example", wait=6)
-    s.check("typed URL gets https and renders", "documentation" in text and "https://example.com" in text, text)
-    s.check("tab title follows the page", "example domain" in text, text)
+    address = s.address()
+    log = (seat.out / "app.log").read_text(errors="replace")
+    https = re.search(r'Uri \{ tab: 0, uri: "https://example\.com/?"', log)
+    s.check("typed URL gets https and renders", "documentation" in text and "example.com" in address and https, address + "\n" + text)
+    tabs = s.tabs()
+    s.check("tab title follows the page", "example domain" in tabs, tabs)
 
     seat.key("t", ("ctrl",))
-    seat.type(PROBE)
-    seat.key("Return")
+    navigate(seat, PROBE)
     text = s.look("probe", wait=4)
-    s.check("ctrl+t opens a second tab", "input probe" in text and "example domain" in text, text)
+    tabs = s.tabs()
+    s.check("ctrl+t opens a second tab", "input probe" in tabs and "example domain" in tabs, tabs)
     s.check("page has focus after loading", "focus yes" in text, s.line(text, "FOCUS"))
 
     seat.click(*PROBE_FIELD)
     seat.type("Hello World")
     text = s.look("typed")
-    s.check("click reaches the page at page coordinates", re.search(r"click b0 2\d\d,2\d\d n1", text), s.line(text, "CLICK"))
+    s.check("click reaches the page at page coordinates", re.search(r"click b0 222,268 n1", text), s.line(text, "CLICK"))
     s.check("typed text lands in the field", "hello world" in text, text)
     s.check("keydown reports the key", "key d" in text, s.line(text, "KEY"))
     s.check("keydown reports the physical code", "code keyd" in text, s.line(text, "KEY"))
@@ -122,86 +166,111 @@ def run(seat: Seat, fixtures: str) -> list:
 
     seat.drag(PAGE_MIDDLE, SIDEBAR_EMPTY)
     text = s.look("drag-out")
-    # Page-local x of the sidebar point is 100 - 228 = -128.
-    s.check("a drag that leaves the page still reports its release", re.search(r"up -?128,", text), s.line(text, "DRAG"))
+    # Page-local x of the sidebar point is 100 - 260 = -160.
+    s.check("a drag that leaves the page still reports its release", re.search(r"up -?160,", text), s.line(text, "DRAG"))
 
     seat.click(*PROBE_LINK)
-    text = s.look("link")
-    s.check("clicking a link navigates and updates the URL bar", "linked" in text, s.line(text, "file://"))
+    s.look("link")
+    address = s.address()
+    s.check("clicking a link navigates and updates the URL bar", "input.html#linked" in address, address)
 
-    seat.click(*FIRST_TAB_ROW)
-    text = s.look("select-first-tab")
-    s.check("clicking a tab row switches page and URL", "documentation" in text and "https://example.com" in text, text)
+    # New tabs are inserted at the start, so example.com is now row two.
     seat.click(*SECOND_TAB_ROW)
-    text = s.look("select-second-tab")
+    text = s.look("select-example-tab")
+    address = s.address()
+    s.check("clicking a tab row switches page and URL", "documentation" in text and "example.com" in address, address + "\n" + text)
+    seat.click(*FIRST_TAB_ROW)
+    text = s.look("select-probe-tab")
     s.check("switching back shows the probe again", "scrolly" in text, text)
 
-    seat.click(*CONTAINER_WORK)
-    text = s.look("work-container")
-    s.check("Work container hides Default tabs", "example domain" not in text and "input probe" not in text, text)
-    seat.key("t", ("ctrl",))
-    text = s.look("work-new-tab")
-    s.check("new tab opens in the selected container", "new tab" in text, text)
-    seat.click(*CONTAINER_ALL)
-    text = s.look("all-containers")
-    s.check("All shows every tab", all(t in text for t in ("example domain", "input probe", "new tab")), text)
+    seat.click(*SECOND_TAB_ROW, button="middle")
+    s.look("middle-close")
+    tabs = s.tabs()
+    s.check("middle-click closes a tab", "example domain" not in tabs and "input probe" in tabs, tabs)
 
-    seat.click(*FIRST_TAB_ROW, button="middle")
-    text = s.look("middle-close")
-    s.check("middle-click closes a tab", "example domain" not in text and "input probe" in text, text)
-
-    seat.key("f", ("ctrl",))
-    seat.type("y cats")
+    address_text(seat, "y cats")
     text = s.look("search-prefix")
-    s.check("search bar names the engine for the y prefix", "[youtube]" in text, s.line(text, "Search"))
-    seat.key("a", ("ctrl",))
-    seat.type("Paris")
+    s.check("address suggestions name the engine for the y prefix", "youtube search: cats" in text, text)
+    address_text(seat, "Paris")
     text = s.look("search-default")
-    s.check("an unprefixed query uses the default engine (Brave)", "[brave]" in text, s.line(text, "Search"))
+    s.check("an unprefixed query uses the default engine (Brave)", "brave search: paris" in text, text)
     seat.key("Escape")
+    seat.key("Escape")
+    s.look("address-revert")
+    address = s.address()
+    s.check("escape reverts the address to the current page", "input.html#linked" in address, address)
 
     seat.click(*SETTINGS_BUTTON)
-    text = s.look("settings")
-    s.check("settings button opens the settings panel", "default engine" in text, text)
-    seat.click(*WIKIPEDIA_DEFAULT_BUTTON)
-    seat.key("Escape")
-    text = s.look("settings-escape")
-    s.check("escape closes the settings panel", "default engine" not in text, text)
+    text = s.look("config")
+    s.check("settings opens about:config in a new tab", "about:config" in s.address() and "preference name" in text and "input probe" in s.tabs(), text)
+    filter_config(seat, "search.default_engine")
+    text = s.look("config-filtered")
+    s.check("about:config filters by preference name", "search.default_engine" in text and "history.enabled" not in text, text)
+    seat.click(*CONFIG_ENGINE_EDIT)
+    s.look("config-engine-choices")
+    seat.click(*CONFIG_ENGINE_WIKIPEDIA)
+    text = s.look("config-engine-changed")
+    prefs = s.prefs()
+    s.check("about:config saves only the changed preference", prefs == {"search.default_engine": "w"}, repr(prefs))
 
-    seat.key("f", ("ctrl",))
-    seat.key("a", ("ctrl",))
-    seat.type("Paris")
-    text = s.look("search-bar")
-    s.check("the settings panel changes the default engine", "[wikipedia]" in text, s.line(text, "Search"))
+    # Leave this config tab available for the panel visibility setup below.
+    seat.click(*SECOND_TAB_ROW)
+    address_text(seat, "Paris")
+    text = s.look("search-wikipedia")
+    s.check("the address suggestions use the changed default engine", "wikipedia search: paris" in text, text)
     seat.key("Return")
     text = s.look("searched", wait=7)
-    s.check("search loads the default engine in the active tab", "en.wikipedia.org" in text and "paris" in text, text)
+    address = s.address()
+    s.check("search loads the default engine in the active tab", "en.wikipedia.org" in address and "paris" in text, address + "\n" + text)
 
     check_cookie_isolation(s, fixtures)
     return s.results
 
 
 def check_cookie_isolation(s: Smoke, fixtures: str):
-    """The Default tab sets a cookie; the Work tab must not see it, and the
-    Default tab must still have it (so cookies do work)."""
+    """Set a cookie in Tabs, open a Reddit tab, then return to Tabs."""
     seat = s.seat
-    seat.click(*CONTAINER_DEFAULT)
     seat.click(*FIRST_TAB_ROW)
+    filter_config(seat, "sidebar.hide_empty_panels")
+    s.look("config-show-panels")
+    # Show empty panels so this test can use the panel buttons directly.
+    seat.click(*CONFIG_HIDE_EMPTY_ACTION)
+    s.look("config-panels-visible")
+    prefs = s.prefs()
+    s.check("about:config shows empty panels", prefs.get("sidebar.hide_empty_panels") is False, repr(prefs))
+
+    seat.click(*SECOND_TAB_ROW)
     navigate(seat, f"{fixtures}/cookie.html?set=default")
     text = s.look("cookie-set", wait=3)
-    s.check("a Default tab stores a cookie", "who=default" in text, s.line(text, "COOKIE"))
+    s.check("a Tabs panel tab stores a cookie", "who=default" in text, s.line(text, "COOKIE"))
 
-    seat.click(*CONTAINER_WORK)
-    seat.click(*FIRST_TAB_ROW)
+    seat.click(*PANEL_REDDIT)
+    s.look("reddit-panel")
+    tabs = s.tabs()
+    s.check("Reddit panel hides Tabs panel rows", "about:config" not in tabs and "cookie" not in tabs, tabs)
+    seat.click(*REDDIT_NEW_TAB)
+    s.look("reddit-new-tab")
+    tabs = s.tabs()
+    s.check("the Reddit panel new-tab bar opens a tab", "new tab" in tabs, tabs)
     navigate(seat, f"{fixtures}/cookie.html")
-    text = s.look("cookie-work", wait=3)
-    s.check("a Work tab does not get the Default cookie", "cookie none" in text, s.line(text, "COOKIE"))
+    text = s.look("cookie-reddit", wait=3)
+    s.check("a Reddit tab does not get the Tabs cookie", "cookie none" in text, s.line(text, "COOKIE"))
 
-    seat.click(*CONTAINER_ALL)
-    seat.click(*FIRST_TAB_ROW)
+    seat.click(*PANEL_TABS)
+    text = s.look("restore-tabs-panel")
+    tabs = s.tabs()
+    s.check("switching panels restores the Tabs panel's last tab", "who=default" in text and "about:config" in tabs, tabs + "\n" + text)
     navigate(seat, f"{fixtures}/cookie.html")
-    text = s.look("cookie-default", wait=3)
-    s.check("the Default tab still gets its cookie", "who=default" in text, s.line(text, "COOKIE"))
+    text = s.look("cookie-tabs", wait=3)
+    s.check("the Tabs panel tab still gets its cookie", "who=default" in text, s.line(text, "COOKIE"))
+
+    # Restore panel visibility and prove the only saved change is the engine.
+    seat.click(*FIRST_TAB_ROW)
+    s.look("config-reset-panel-visibility")
+    seat.click(*CONFIG_HIDE_EMPTY_ACTION)
+    s.look("config-panel-visibility-reset")
+    prefs = s.prefs()
+    s.check("reset removes the panel visibility override", prefs == {"search.default_engine": "w"}, repr(prefs))
 
 
 def main():
@@ -212,7 +281,7 @@ def main():
     args = parser.parse_args()
     server = serve_fixtures()
     fixtures = f"http://127.0.0.1:{server.server_address[1]}"
-    with Seat([args.binary], args.out, env={"RUST_LOG": "browser=info,warn"}, scale=args.scale) as seat:
+    with Seat([args.binary], args.out, env={"RUST_LOG": "browser=debug,warn"}, scale=args.scale) as seat:
         results = run(seat, fixtures)
         results.append({"step": "app still running at the end", "ok": seat.alive(), "seen": ""})
     server.shutdown()

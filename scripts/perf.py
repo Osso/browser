@@ -2,9 +2,9 @@
 
 usage: python scripts/perf.py OUT_DIR [--binary PATH] [--seconds N] [--focus X,Y]
 
---focus clicks a point before typing the URL, for builds whose URL bar is
-not focused at start (the GTK version: --focus 600,25). The probe is served
-over local HTTP so every build loads the same URL.
+Ctrl+L focuses the address field before navigating. --focus clicks a point
+instead for comparison with other builds (the GTK version: --focus 600,25).
+The probe is served over local HTTP so every build loads the same URL.
 
 Loads the probe page with a requestAnimationFrame animation, so WebKit
 renders every frame without input, then samples:
@@ -97,6 +97,8 @@ def main():
         time.sleep(4)
         if args.focus:
             seat.click(*args.focus)
+        else:
+            seat.key("l", ("ctrl",))
         seat.type(animated)
         seat.key("Return")
         time.sleep(4)

@@ -13,15 +13,14 @@ from pathlib import Path
 from seat import Seat, serve_fixtures
 
 ROOT = Path(__file__).resolve().parent.parent
-URL_BAR = (700, 23)
-FIRST_TAB_ROW = (100, 66)
+FIRST_TAB_ROW = (100, 51)
+PAGE_X = 260
+PAGE_Y = 40
+LINK_X = PAGE_X + 40
 
 
 def navigate(seat: Seat, url: str):
-    seat.click(*URL_BAR)
-    time.sleep(0.5)
-    seat.key("a", ("ctrl",))
-    time.sleep(0.1)
+    seat.key("l", ("ctrl",))
     seat.type(url)
     seat.key("Return")
 
@@ -107,23 +106,23 @@ def main():
             ), text
             wait_for(args.out, r"webkit event: Uri \{ tab: 0, uri: .*links\.html")
 
-            click_open_link(seat, 300, 92)
+            click_open_link(seat, LINK_X, PAGE_Y + 32)
             text = wait_for_opened_count(args.out, 1, False)
             assert len(opened_lines(text)) == 1, opened_lines(text)
 
             seat.click(*FIRST_TAB_ROW)
-            click_open_link(seat, 300, 196, button="middle")
+            click_open_link(seat, LINK_X, PAGE_Y + 152, button="middle")
             text = wait_for_opened_count(args.out, 2, True)
             assert len(opened_lines(text)) == 2, opened_lines(text)
             assert not re.search(r"Uri \{ tab: 0, uri: .*middle\.html", text), text
 
             seat.click(*FIRST_TAB_ROW)
-            control_click(seat, 300, 250)
+            control_click(seat, LINK_X, PAGE_Y + 212)
             text = wait_for_opened_count(args.out, 3, True)
             assert not re.search(r"Uri \{ tab: 0, uri: .*control\.html", text), text
 
             seat.click(*FIRST_TAB_ROW)
-            click_open_link(seat, 300, 145)
+            click_open_link(seat, LINK_X, PAGE_Y + 100)
             text = wait_for_opened_count(args.out, 4, False)
             window_tabs = re.findall(
                 r"Opened \{ tab: (\d+), opener: 0, background: false \}", text
@@ -132,7 +131,7 @@ def main():
             wait_for(args.out, rf"CloseRequested\({window_tabs[-1]}\)", timeout=15)
 
             seat.click(*FIRST_TAB_ROW)
-            click_open_link(seat, 300, 310)
+            click_open_link(seat, LINK_X, PAGE_Y + 272)
             text = wait_for(args.out, r"Uri \{ tab: 0, uri: .*plain\.html")
             assert len(opened_lines(text)) == 4, opened_lines(text)
             log = app_log(args.out)

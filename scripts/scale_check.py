@@ -30,6 +30,7 @@ out = Path(sys.argv[1])
 binary = sys.argv[2]
 with Seat([binary], out, env={"RUST_LOG": "browser=info,warn"}, scale=SCALE) as seat:
     time.sleep(5)
+    seat.key("l", ("ctrl",))
     seat.type("example.com")
     seat.key("Return")
     time.sleep(6)
@@ -41,8 +42,8 @@ log = (out / "app.log").read_text(errors="replace")
 sizes = [tuple(map(int, m)) for m in re.findall(r"browser::presenter\] imported (\d+)x(\d+)", log)]
 checks = {
     "buffers imported": bool(sizes),
-    # The page is about 945 logical px wide in the 1181 px nested output.
-    "buffers are device pixels": bool(sizes) and all(w > 945 for w, _ in sizes),
+    # The 260 px sidebar leaves about 922 logical px in the nested output.
+    "buffers are device pixels": bool(sizes) and all(w > 922 for w, _ in sizes),
     "app exits after close-window": not still_running,
     "exit status 0": "app exit status 0" in log,
     "no panic": "panicked" not in log,

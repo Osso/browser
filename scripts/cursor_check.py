@@ -15,10 +15,11 @@ out = Path(sys.argv[1])
 binary = sys.argv[2] if len(sys.argv) > 2 else str(ROOT / "target/release/browser")
 with Seat([binary], out, env={"RUST_LOG": "browser=info,warn"}) as seat:
     time.sleep(4)
-    seat.type("file://" + str(ROOT / "scripts/fixtures/input.html"))
+    seat.key("l", ("ctrl",))
+    seat.type((ROOT / "scripts/fixtures/input.html").as_uri())
     seat.key("Return")
     time.sleep(4)
-    for name, (x, y) in {"link": (330, 371), "field": (450, 312), "sidebar": (100, 300)}.items():
+    for name, (x, y) in {"link": (362, 370), "field": (482, 308), "sidebar": (100, 300)}.items():
         seat.move(x, y)
         time.sleep(1)
         seat.run("grim", "-c", str(out / f"{name}-hover.png"))
