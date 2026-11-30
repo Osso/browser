@@ -562,6 +562,7 @@ impl Browser {
     }
 
     fn select_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        let switched = self.active != id;
         self.active = id;
         if !self.tree.is_pinned(id)
             && let Some(panel) = self.tree.panel(id)
@@ -572,6 +573,9 @@ impl Browser {
         let covered = self.is_config_tab(id);
         self.page
             .update(cx, |page, cx| page.activate(id, covered, cx));
+        if switched {
+            self.focus_content(window, cx);
+        }
         self.sync_toolbar(id, window, cx);
         cx.notify();
     }
@@ -744,7 +748,11 @@ impl Browser {
             });
         }
         self.update_uri(tab, url, window, cx);
-        if internal {
+        self.focus_content(window, cx);
+    }
+
+    fn focus_content(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_config_tab(self.active) {
             self.config_page
                 .update(cx, |config, cx| config.focus(window, cx));
         } else {
