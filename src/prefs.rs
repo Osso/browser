@@ -374,16 +374,7 @@ fn write_preferences(path: &Path, values: &BTreeMap<String, PrefValue>) -> Resul
     fs::create_dir_all(parent).map_err(|error| format!("create {}: {error}", parent.display()))?;
     let contents = serialize_preferences(values)?;
     let temp_path = temporary_path(path);
-    let write_result = write_temp_file(&temp_path, contents.as_bytes());
-    if let Err(error) = write_result {
-        let _ = fs::remove_file(&temp_path);
-        return Err(error);
-    }
-    if let Err(error) = fs::rename(&temp_path, path) {
-        let _ = fs::remove_file(&temp_path);
-        return Err(format!("replace {}: {error}", path.display()));
-    }
-    Ok(())
+    write_and_replace(path, &temp_path, contents.as_bytes())
 }
 
 fn serialize_preferences(values: &BTreeMap<String, PrefValue>) -> Result<String, String> {
@@ -410,15 +401,33 @@ fn temporary_path(path: &Path) -> PathBuf {
     ))
 }
 
-fn write_temp_file(path: &Path, contents: &[u8]) -> Result<(), String> {
+fn write_and_replace(path: &Path, temp_path: &Path, contents: &[u8]) -> Result<(), String> {
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(path)
-        .map_err(|error| format!("create {}: {error}", path.display()))?;
-    file.write_all(contents)
-        .and_then(|()| file.sync_all())
-        .map_err(|error| format!("write {}: {error}", path.display()))
+        .open(temp_path)
+        .map_err(|error| format!("create {}: {error}", temp_path.display()))?;
+    let write_result = file.write_all(contents).and_then(|()| file.sync_all());
+    drop(file);
+    let result = write_result
+        .map_err(|error| format!("write {}: {error}", temp_path.display()))
+        .and_then(|()| {
+            fs::rename(temp_path, path)
+                .map_err(|error| format!("replace {}: {error}", path.display()))
+        });
+    if result.is_err() {
+        remove_temp_file(temp_path);
+    }
+    result
+}
+
+fn remove_temp_file(path: &Path) {
+    if let Err(error) = fs::remove_file(path) {
+        log::error!(
+            "remove temporary preference file {}: {error}",
+            path.display()
+        );
+    }
 }
 
 #[cfg(test)]
@@ -478,6 +487,38 @@ mod tests {
         let reloaded = Prefs::load(&path).unwrap();
         assert!(!reloaded.bool("history.enabled"));
         assert_eq!(reloaded.int("history.suggestions"), 12);
+    }
+
+    #[test]
+    fn failed_temp_creation_preserves_existing_file() {
+        let temp = TempDir::new();
+        let path = temp.0.join("prefs.toml");
+        let temp_path = temp.0.join("prefs.tmp");
+        fs::write(&path, "original preferences").unwrap();
+        fs::write(&temp_path, "another writer's data").unwrap();
+
+        let error = write_and_replace(&path, &temp_path, b"new preferences").unwrap_err();
+
+        assert!(error.starts_with(&format!("create {}:", temp_path.display())));
+        assert_eq!(
+            fs::read_to_string(temp_path).unwrap(),
+            "another writer's data"
+        );
+        assert_eq!(fs::read_to_string(path).unwrap(), "original preferences");
+    }
+
+    #[test]
+    fn failed_replace_removes_created_temp_file() {
+        let temp = TempDir::new();
+        let path = temp.0.join("prefs.toml");
+        let temp_path = temp.0.join("prefs.tmp");
+        fs::create_dir(&path).unwrap();
+
+        let error = write_and_replace(&path, &temp_path, b"new preferences").unwrap_err();
+
+        assert!(error.starts_with(&format!("replace {}:", path.display())));
+        assert!(!temp_path.exists());
+        assert!(path.is_dir());
     }
 
     #[test]
