@@ -673,13 +673,7 @@ fn connect_signals(
 fn connect_state_signals(tab: TabId, web_view: &WebView, events: &UnboundedSender<Event>) {
     let tx = events.clone();
     web_view.connect_is_loading_notify(move |web_view| {
-        send_event(
-            &tx,
-            Event::Loading {
-                tab,
-                loading: web_view.is_loading(),
-            },
-        );
+        send_loading(tab, web_view, &tx);
     });
     let tx = events.clone();
     web_view.connect_is_playing_audio_notify(move |web_view| {
@@ -691,24 +685,11 @@ fn connect_state_signals(tab: TabId, web_view: &WebView, events: &UnboundedSende
     });
     let tx = events.clone();
     web_view.connect_page_icons_notify(move |web_view| {
-        let png = encode_favicon(web_view);
-        send_event(&tx, Event::Favicon { tab, png });
+        send_favicon(tab, web_view, &tx);
     });
-    send_event(
-        events,
-        Event::Loading {
-            tab,
-            loading: web_view.is_loading(),
-        },
-    );
+    send_loading(tab, web_view, events);
     send_audio(tab, web_view, events);
-    send_event(
-        events,
-        Event::Favicon {
-            tab,
-            png: encode_favicon(web_view),
-        },
-    );
+    send_favicon(tab, web_view, events);
 }
 
 fn send_navigation(tab: TabId, web_view: &WebView, events: &UnboundedSender<Event>) {
@@ -722,6 +703,16 @@ fn send_navigation(tab: TabId, web_view: &WebView, events: &UnboundedSender<Even
     );
 }
 
+fn send_loading(tab: TabId, web_view: &WebView, events: &UnboundedSender<Event>) {
+    send_event(
+        events,
+        Event::Loading {
+            tab,
+            loading: web_view.is_loading(),
+        },
+    );
+}
+
 fn send_audio(tab: TabId, web_view: &WebView, events: &UnboundedSender<Event>) {
     send_event(
         events,
@@ -731,6 +722,11 @@ fn send_audio(tab: TabId, web_view: &WebView, events: &UnboundedSender<Event>) {
             muted: web_view.is_muted(),
         },
     );
+}
+
+fn send_favicon(tab: TabId, web_view: &WebView, events: &UnboundedSender<Event>) {
+    let png = encode_favicon(web_view);
+    send_event(events, Event::Favicon { tab, png });
 }
 
 fn connect_open_signals(tab: TabId, web_view: &WebView, hooks: OpenHooks) {
