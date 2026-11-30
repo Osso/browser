@@ -3,6 +3,7 @@ mod engine;
 mod input;
 mod page;
 mod settings;
+mod stats;
 
 use gpui_kit::*;
 

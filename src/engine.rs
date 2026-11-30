@@ -6,7 +6,9 @@
 //! offscreen. The GPUI thread talks to it with [`Command`]s and receives
 //! [`Event`]s; neither side polls the other.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::time::Instant;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
@@ -15,6 +17,7 @@ use wpe_platform::{BufferExt as _, ToplevelExt as _, ViewExt as _};
 use wpe_webkit::{NetworkSession, WebView, WebViewExt as _};
 
 use crate::input::PageInput;
+use crate::stats::FrameStats;
 
 pub type TabId = u64;
 
@@ -284,11 +287,16 @@ fn connect_signals(
         let _ = tx.unbounded_send(Event::Cursor { tab, cursor });
     });
     let tx = events.clone();
-    view.connect_buffer_rendered(move |_, buffer| match read_frame(buffer) {
-        Ok(frame) => {
-            let _ = tx.unbounded_send(Event::Frame { tab, frame });
+    let stats = RefCell::new(FrameStats::new("webkit readback"));
+    view.connect_buffer_rendered(move |_, buffer| {
+        let started = Instant::now();
+        match read_frame(buffer) {
+            Ok(frame) => {
+                stats.borrow_mut().record(started.elapsed());
+                let _ = tx.unbounded_send(Event::Frame { tab, frame });
+            }
+            Err(error) => log::error!("webkit engine: tab {tab} frame: {error}"),
         }
-        Err(error) => log::error!("webkit engine: tab {tab} frame: {error}"),
     });
 }
 

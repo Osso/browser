@@ -4,13 +4,14 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui_kit::*;
 use smallvec::smallvec;
 
 use crate::engine::{Command, Engine, Frame, PageCursor, TabId};
 use crate::input::{self, PageInput};
+use crate::stats::FrameStats;
 
 pub struct Page {
     engine: Rc<Engine>,
@@ -43,7 +44,7 @@ impl Page {
             origin: Point::default(),
             sent_size: None,
             dragging: false,
-            stats: FrameStats::default(),
+            stats: FrameStats::new("gpui convert"),
             _focus_subscriptions: [focus_in, focus_out],
         }
     }
@@ -292,29 +293,4 @@ fn register_pointer_listeners(page: &Entity<Page>, hitbox: Hitbox, window: &mut 
             }
         });
     });
-}
-
-/// Logs frame rate and GPUI-side conversion cost every five seconds.
-#[derive(Default)]
-struct FrameStats {
-    since: Option<Instant>,
-    frames: u32,
-    convert: Duration,
-}
-
-impl FrameStats {
-    fn record(&mut self, convert: Duration) {
-        let since = *self.since.get_or_insert_with(Instant::now);
-        self.frames += 1;
-        self.convert += convert;
-        let elapsed = since.elapsed();
-        if elapsed >= Duration::from_secs(5) {
-            log::info!(
-                "frames: {:.1}/s, gpui convert {:.2} ms/frame",
-                f64::from(self.frames) / elapsed.as_secs_f64(),
-                self.convert.as_secs_f64() * 1000.0 / f64::from(self.frames),
-            );
-            *self = Self::default();
-        }
-    }
 }
