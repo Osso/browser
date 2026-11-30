@@ -47,16 +47,16 @@ pub const AUDIO_BUTTON: f32 = 22.0;
 pub const PINNED_SIZE: f32 = 40.0;
 pub const PINNED_FAVICON: f32 = 22.0;
 pub const PINNED_STRIPE: f32 = 22.0;
-pub const GRID_GAP: f32 = 3.0;
+pub const GRID_GAP: f32 = 4.0;
 pub const GRID_INSET: f32 = 5.0;
 
 // bar.navigation.styl, scaled to the user's reference.
 pub const NAV_BUTTON: f32 = PINNED_SIZE;
 pub const NAV_HEIGHT: f32 = 46.0;
-pub const NAV_ICON: f32 = 20.0;
+pub const NAV_ICON: f32 = 22.0;
 pub const NAV_COUNT_FONT: f32 = 12.0;
 pub const NAV_COUNT_LINE: f32 = 13.0;
-pub const NAV_CONTROL_SPACER: f32 = 10.0;
+pub const NAV_CONTROL_SPACER: f32 = 4.0;
 
 // panel.tabs.styl
 pub const NEW_TAB_BUTTON: f32 = 30.0;
