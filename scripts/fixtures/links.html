@@ -3,10 +3,16 @@
 <link rel="icon" href="/favicon.png">
 <title>Link probe</title>
 <style>
-  body { font: 20px sans-serif; line-height: 3; }
-  a, button { display: block; }
+  body { margin: 0; font: 20px sans-serif; }
+  a, button { position: fixed; left: 24px; height: 40px; }
+  #target { top: 20px; }
+  #open { top: 80px; }
+  #middle { top: 140px; }
+  #control { top: 200px; }
+  #plain { top: 260px; }
 </style>
-<a href="/target.html" target="_blank">target blank</a>
-<button onclick="window.open('/window.html')">window open</button>
-<a href="/middle.html">middle click link</a>
-<a href="/plain.html">plain link</a>
+<a id="target" href="/target.html" target="_blank">target blank</a>
+<button id="open" onclick="window.open('/window.html')">window open</button>
+<a id="middle" href="/middle.html">middle click link</a>
+<a id="control" href="/control.html">control click link</a>
+<a id="plain" href="/plain.html">plain link</a>

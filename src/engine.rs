@@ -494,7 +494,6 @@ impl EngineState {
 
     fn open_hooks(&self) -> OpenHooks {
         OpenHooks {
-            display: self.display.clone(),
             events: self.events.clone(),
             tab_ids: self.tab_ids.clone(),
             pending: self.pending.clone(),
@@ -520,7 +519,6 @@ impl EngineState {
 
 #[derive(Clone)]
 struct OpenHooks {
-    display: wpe_platform::Display,
     events: UnboundedSender<Event>,
     tab_ids: Arc<AtomicU64>,
     pending: Rc<RefCell<HashMap<TabId, EngineTab>>>,
@@ -536,10 +534,7 @@ impl OpenHooks {
         url: Option<String>,
     ) -> WebView {
         let tab = self.tab_ids.fetch_add(1, Ordering::Relaxed);
-        let web_view = WebView::builder()
-            .display(&self.display)
-            .related_view(source)
-            .build();
+        let web_view = WebView::builder().related_view(source).build();
         let Some(view) = web_view.wpe_view() else {
             report_failure(&self.events, format!("opened tab {tab} has no WPEView"));
             return web_view;

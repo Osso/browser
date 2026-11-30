@@ -6,6 +6,7 @@ Run: python scripts/links_check.py OUT_DIR [--binary PATH]
 
 import argparse
 import re
+import subprocess
 import time
 from pathlib import Path
 
@@ -28,6 +29,27 @@ def navigate(seat: Seat, url: str):
 def click_open_link(seat: Seat, x: int, y: int, button: str = "left"):
     seat.click(x, y, button=button)
     time.sleep(1)
+
+
+def control_click(seat: Seat, x: int, y: int):
+    held_control = ["-k", "Shift_L"] * 40
+    keyboard = subprocess.Popen(
+        ["wtype", "-d", "100", "-M", "ctrl", *held_control],
+        env=seat.env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        time.sleep(0.3)
+        seat.click(x, y)
+        keyboard.wait(timeout=6)
+        if keyboard.returncode != 0:
+            raise RuntimeError(keyboard.stderr.read())
+    finally:
+        if keyboard.poll() is None:
+            keyboard.terminate()
+            keyboard.wait(timeout=2)
 
 
 def app_log(path: Path) -> str:
@@ -96,8 +118,13 @@ def main():
             assert not re.search(r"Uri \{ tab: 0, uri: .*middle\.html", text), text
 
             seat.click(*FIRST_TAB_ROW)
+            control_click(seat, 300, 250)
+            text = wait_for_opened_count(args.out, 3, True)
+            assert not re.search(r"Uri \{ tab: 0, uri: .*control\.html", text), text
+
+            seat.click(*FIRST_TAB_ROW)
             click_open_link(seat, 300, 145)
-            text = wait_for_opened_count(args.out, 3, False)
+            text = wait_for_opened_count(args.out, 4, False)
             window_tabs = re.findall(
                 r"Opened \{ tab: (\d+), opener: 0, background: false \}", text
             )
@@ -105,7 +132,7 @@ def main():
             wait_for(args.out, rf"CloseRequested\({window_tabs[-1]}\)", timeout=15)
 
             seat.click(*FIRST_TAB_ROW)
-            click_open_link(seat, 300, 250)
+            click_open_link(seat, 300, 310)
             wait_for(args.out, r"Uri \{ tab: 0, uri: .*plain\.html")
             log = app_log(args.out)
             assert len(re.findall(r"webkit create signal: opener=0", log)) == 2, log
@@ -117,11 +144,20 @@ def main():
                 )
                 == 1
             ), log
+            assert (
+                len(
+                    re.findall(
+                        r"webkit policy: opener=0 type=LinkClicked button=1 modifiers=0x4",
+                        log,
+                    )
+                )
+                == 1
+            ), log
             print(
                 "PASS target=_blank and window.open use create: two foreground Opened events"
             )
             print(
-                "PASS middle-click uses decide-policy LinkClicked: one background Opened event; opener URL unchanged"
+                "PASS middle-click and Ctrl-click use decide-policy LinkClicked: one background Opened event each; opener URL unchanged"
             )
             print(
                 "PASS WebKit favicon bytes are premultiplied BGRA; PNG conversion handles alpha"
