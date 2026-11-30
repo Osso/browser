@@ -13,6 +13,7 @@ import socket
 import subprocess
 import tempfile
 import time
+from urllib.parse import urlsplit
 from urllib.request import urlopen
 
 from layout import ROOT
@@ -112,10 +113,12 @@ def click_prompt_button(seat, prompt, label, bounds, center):
     seat.click(*center)
 
 
-def wait_prompt(seat, name):
+def wait_prompt(seat, name, url):
     focus(seat, 'enpass-gui')
     image = wait_text(seat, name, 'PASSKEY SIGN-IN')
-    assert 'localhost' in seat.text(image), image
+    parsed = urlsplit(url)
+    origin = f'{parsed.scheme}://{parsed.netloc}'
+    assert origin in seat.text(image), image
     return image
 
 
@@ -147,25 +150,25 @@ def check_roundtrip(seat, url, log, binary):
     click_word(seat, login, 'password')
     seat.type('audit-fixture')
     seat.key('Return')
-    prompt = wait_prompt(seat, 'approve-prompt')
+    prompt = wait_prompt(seat, 'approve-prompt', url)
     click_prompt_button(seat, prompt, 'Approve', '62x22+768+368', (799, 378))
     focus(seat, 'browser')
     accepted = wait_text(seat, 'approve-verified', 'VERIFIED')
     assert verified_count(log) == 1, log.read_text()
 
     sign_in(seat, accepted)
-    prompt = wait_prompt(seat, 'deny-prompt')
+    prompt = wait_prompt(seat, 'deny-prompt', url)
     click_prompt_button(seat, prompt, 'Deny', '42x22+789+400', (810, 411))
     focus(seat, 'browser')
     wait_text(seat, 'denied', 'NotAllowedError')
     assert verified_count(log) == 1, log.read_text()
 
 
-def check_abort(seat, fixture_url):
+def check_abort(seat, fixture_url, popup_url):
     navigate(seat, fixture_url)
     page = wait_text(seat, 'abort-ready', 'Enpass cancellation test')
     click_word(seat, page, 'Request')
-    wait_prompt(seat, 'abort-prompt')
+    wait_prompt(seat, 'abort-prompt', fixture_url)
     focus(seat, 'browser')
     click_word(seat, page, 'Abort')
     page = wait_text(seat, 'aborted', 'AbortError')
@@ -173,7 +176,7 @@ def check_abort(seat, fixture_url):
     wait_text(seat, 'abort-prompt-closed', 'No item selected')
     focus(seat, 'browser')
     click_word(seat, page, 'Request')
-    wait_prompt(seat, 'navigate-prompt')
+    wait_prompt(seat, 'navigate-prompt', fixture_url)
     focus(seat, 'browser')
     navigate(seat, fixture_url + '&next=1')
     page = wait_text(seat, 'navigated', 'Ready')
@@ -183,7 +186,7 @@ def check_abort(seat, fixture_url):
     click_word(seat, page, 'Open')
     popup = wait_text(seat, 'popup-ready', 'Popup ready')
     click_word(seat, popup, 'Request')
-    wait_prompt(seat, 'popup-prompt')
+    wait_prompt(seat, 'popup-prompt', popup_url)
     focus(seat, 'browser')
     click_word(seat, popup, 'Close')
     wait_text(seat, 'popup-closed', 'Enpass cancellation test')
@@ -203,16 +206,21 @@ def main():
     subprocess.run(['cargo', 'build', '--bin', 'enpass-gui'], cwd=ENPASS,
                    env=env, check=True, timeout=600)
     server = serve_fixtures()
+    popup_server = serve_fixtures()
     credential = json.loads((RP / 'fixture.json').read_text())['credential_id']
-    fixture_url = f'http://localhost:{server.server_address[1]}/enpass-abort.html?credential={credential}'
+    popup_port = popup_server.server_address[1]
+    popup_url = f'http://localhost:{popup_port}'
+    fixture_url = (f'http://localhost:{server.server_address[1]}/enpass-abort.html'
+                   f'?credential={credential}&popup_port={popup_port}')
     try:
         with tempfile.TemporaryDirectory(prefix='browser-enpass-home-') as home, relying_party(out) as (url, log):
             prepare_vault(Path(home))
             with Seat([str(args.binary.resolve())], out, scale=1,
                       env={'HOME': home, 'RUST_LOG': 'browser=debug,warn'}) as seat:
                 check_roundtrip(seat, url, log, args.enpass.resolve())
-                check_abort(seat, fixture_url)
+                check_abort(seat, fixture_url, popup_url)
     finally:
+        popup_server.shutdown()
         server.shutdown()
 
 

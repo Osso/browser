@@ -20,7 +20,12 @@ if (params.has('popup')) {
   document.querySelector('#close').hidden = false;
   document.querySelector('#close').onclick = () => window.close();
 } else {
-  document.querySelector('#popup').onclick = () => window.open(location.pathname + location.search + '&popup=1');
+  document.querySelector('#popup').onclick = () => {
+    const popup = new URL(location.href);
+    popup.port = params.get('popup_port');
+    popup.searchParams.set('popup', '1');
+    window.open(popup);
+  };
 }
 document.querySelector('#start').onclick = async () => {
   controller = new AbortController();
