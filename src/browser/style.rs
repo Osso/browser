@@ -145,10 +145,7 @@ pub mod icon {
     pub const WEB: &[u8] = include_bytes!("../../assets/icons/web.svg");
     pub const SPINNER_TRACK: &[u8] = include_bytes!("../../assets/icons/spinner-track.svg");
     pub const SPINNER_ARC: &[u8] = include_bytes!("../../assets/icons/spinner-arc.svg");
-    pub const BACK: &[u8] = include_bytes!("../../assets/icons/arrow-left.svg");
-    pub const FORWARD: &[u8] = include_bytes!("../../assets/icons/arrow-right.svg");
     pub const RELOAD: &[u8] = include_bytes!("../../assets/icons/reload.svg");
-    pub const STOP: &[u8] = include_bytes!("../../assets/icons/x.svg");
     pub const LOCK: &[u8] = include_bytes!("../../assets/icons/lock.svg");
     pub const SHIELD: &[u8] = include_bytes!("../../assets/icons/shield.svg");
     pub const CLOCK: &[u8] = include_bytes!("../../assets/icons/clock.svg");
@@ -157,8 +154,8 @@ pub mod icon {
 
 // Toolbar, after Vivaldi's dark toolbar (user screenshot): a toolbar the
 // colour of Sidebery's nav bar holding a darker, rounded address field.
-pub const TOOLBAR_HEIGHT: f32 = 40.0;
-pub const ADDRESS_HEIGHT: f32 = 30.0;
+pub const TOOLBAR_HEIGHT: f32 = 44.0;
+pub const ADDRESS_HEIGHT: f32 = 34.0;
 
 pub fn address_bg() -> Rgba {
     rgb(0x1c1c1c)
@@ -168,3 +165,16 @@ pub fn address_bg() -> Rgba {
 pub fn dim_fg() -> Rgba {
     rgb(0x8a8a8a)
 }
+
+// Page toolbar tokens must not change the Sidebery navigation bar.
+pub const ADDRESS_RADIUS: f32 = 9.0;
+pub const ADDRESS_PADDING: f32 = 10.0;
+pub const ADDRESS_FONT: f32 = 16.0;
+pub const SUGGESTION_HEIGHT: f32 = 32.0;
+pub const PAGE_TOOLBAR_BG: u32 = 0x39383c;
+pub const ADDRESS_FIELD_BG: u32 = 0x202020;
+pub const ADDRESS_BORDER: u32 = 0x484848;
+pub const ADDRESS_DETAIL_FG: u32 = 0xa3a3a3;
+pub const SECURITY_ICON_FG: u32 = 0xb8b8b8;
+pub const NAV_ENABLED_FG: u32 = 0xe6e6e6;
+pub const NAV_DISABLED_FG: u32 = 0x969696;

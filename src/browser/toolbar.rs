@@ -14,6 +14,10 @@ use crate::prefs::Prefs;
 use crate::settings::Settings;
 
 const PLACEHOLDER: &str = "Search or enter address";
+const BACK_ICON: &[u8] = include_bytes!("../../assets/icons/toolbar-back.svg");
+const FORWARD_ICON: &[u8] = include_bytes!("../../assets/icons/toolbar-forward.svg");
+const RELOAD_ICON: &[u8] = include_bytes!("../../assets/icons/toolbar-reload.svg");
+const STOP_ICON: &[u8] = include_bytes!("../../assets/icons/toolbar-stop.svg");
 
 pub enum ToolbarEvent {
     Navigate(String),
@@ -255,9 +259,9 @@ impl Toolbar {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let color = if enabled {
-            style::toolbar_fg()
+            rgb(style::NAV_ENABLED_FG)
         } else {
-            style::dim_fg()
+            rgb(style::NAV_DISABLED_FG)
         };
         div()
             .id(id)
@@ -266,7 +270,7 @@ impl Toolbar {
             .justify_center()
             .size(px(style::ADDRESS_HEIGHT))
             .rounded(px(style::RADIUS))
-            .child(toolbar_icon(icon, color))
+            .child(toolbar_icon(icon, 22., color))
             .when(enabled, |button| {
                 button
                     .cursor_pointer()
@@ -292,7 +296,11 @@ impl Toolbar {
             .items_center()
             .overflow_hidden()
             .when(self.page_url.is_empty(), |field| {
-                field.child(div().text_color(style::dim_fg()).child(PLACEHOLDER))
+                field.child(
+                    div()
+                        .text_color(rgb(style::ADDRESS_DETAIL_FG))
+                        .child(PLACEHOLDER),
+                )
             })
             .when(!self.page_url.is_empty(), |field| {
                 field
@@ -312,17 +320,26 @@ impl Toolbar {
             .id(("address-suggestion", index))
             .flex()
             .items_center()
-            .h(px(style::ADDRESS_HEIGHT))
+            .h(px(style::SUGGESTION_HEIGHT))
             .px_2()
             .gap_2()
             .rounded(px(style::RADIUS))
+            .border_1()
+            .border_color(rgba(0x00000000))
+            .text_size(px(14.))
+            .text_color(style::toolbar_fg())
             .cursor_pointer()
-            .hover(|s| s.bg(style::hover_overlay()))
-            .when(index == self.selected, |s| s.bg(style::pressed_overlay()))
-            .child(toolbar_icon(row.icon, style::dim_fg()))
+            .when(index != self.selected, |s| {
+                s.hover(|s| s.bg(style::hover_overlay()))
+            })
+            .when(index == self.selected, |s| {
+                s.bg(style::pressed_overlay())
+                    .border_color(rgba(0xffffff12))
+            })
+            .child(toolbar_icon(row.icon, 18., rgb(style::ADDRESS_DETAIL_FG)))
             .child(div().min_w_0().truncate().child(row.title.clone()))
             .when_some(row.detail.clone(), |s, detail| {
-                s.child(dimmed_truncated_text(detail))
+                s.child(dimmed_truncated_text(detail).text_size(px(12.)))
             })
             .on_click(
                 cx.listener(move |this, _, window, cx| this.navigate(url.clone(), window, cx)),
@@ -339,11 +356,13 @@ impl Toolbar {
         deferred(
             div()
                 .absolute()
-                .top(px(style::ADDRESS_HEIGHT + 2.0))
+                .top(px(style::ADDRESS_HEIGHT + 3.0))
                 .left_0()
                 .right_0()
-                .bg(style::address_bg())
-                .rounded(px(style::RADIUS))
+                .bg(style::frame_bg())
+                .rounded(px(8.))
+                .border_1()
+                .border_color(style::indent_line())
                 .shadow_lg()
                 .p_1()
                 .occlude()
@@ -381,12 +400,24 @@ impl Toolbar {
             .flex()
             .items_center()
             .h(px(style::ADDRESS_HEIGHT))
-            .rounded(px(style::RADIUS))
-            .bg(style::address_bg())
-            .pl_2()
-            .pr_1()
-            .gap_1()
-            .child(toolbar_icon(icon, style::dim_fg()));
+            .rounded(px(style::ADDRESS_RADIUS))
+            .bg(rgb(style::ADDRESS_FIELD_BG))
+            .text_size(px(style::ADDRESS_FONT))
+            .font_weight(FontWeight::NORMAL)
+            // Reserve the same content rectangle in both border states.
+            .border_1()
+            .border_color(rgb(style::ADDRESS_BORDER))
+            .px(px(style::ADDRESS_PADDING - 1.))
+            .py(px(1.))
+            .when(focused, |field| {
+                field
+                    .border_2()
+                    .border_color(style::accent())
+                    .px(px(style::ADDRESS_PADDING - 2.))
+                    .py_0()
+            })
+            .gap_2()
+            .child(toolbar_icon(icon, 20., rgb(style::SECURITY_ICON_FG)));
         if focused {
             return field.child(self.render_address_input());
         }
@@ -400,7 +431,7 @@ impl Toolbar {
         Input::new(&self.input)
             .appearance(false)
             .text_color(style::toolbar_fg())
-            .text_size(px(14.))
+            .text_size(px(style::ADDRESS_FONT))
             .h_full()
             .flex_1()
             .min_w_0()
@@ -418,21 +449,15 @@ impl Toolbar {
 
     fn render_navigation_buttons(&self, cx: &mut Context<Self>) -> [Stateful<Div>; 3] {
         let (reload_icon, reload_event): (_, fn() -> ToolbarEvent) = if self.loading {
-            (style::icon::STOP, || ToolbarEvent::Stop)
+            (STOP_ICON, || ToolbarEvent::Stop)
         } else {
-            (style::icon::RELOAD, || ToolbarEvent::Reload)
+            (RELOAD_ICON, || ToolbarEvent::Reload)
         };
         [
-            Self::navigation_button(
-                "back",
-                style::icon::BACK,
-                self.can_back,
-                || ToolbarEvent::Back,
-                cx,
-            ),
+            Self::navigation_button("back", BACK_ICON, self.can_back, || ToolbarEvent::Back, cx),
             Self::navigation_button(
                 "forward",
-                style::icon::FORWARD,
+                FORWARD_ICON,
                 self.can_forward,
                 || ToolbarEvent::Forward,
                 cx,
@@ -446,14 +471,14 @@ fn dimmed_truncated_text(text: String) -> Div {
     div()
         .min_w_0()
         .truncate()
-        .text_color(style::dim_fg())
+        .text_color(rgb(style::ADDRESS_DETAIL_FG))
         .child(text)
 }
 
-fn toolbar_icon(icon: &'static [u8], color: Rgba) -> impl IntoElement {
+fn toolbar_icon(icon: &'static [u8], size: f32, color: Rgba) -> impl IntoElement {
     svg()
         .data(icon)
-        .size(px(16.))
+        .size(px(size))
         .flex_shrink_0()
         .text_color(color)
 }
@@ -466,9 +491,9 @@ impl Render for Toolbar {
             .w_full()
             .h(px(style::TOOLBAR_HEIGHT))
             .flex_shrink_0()
-            .px_1()
-            .gap_1()
-            .bg(style::toolbar_bg())
+            .px_2()
+            .gap(px(6.))
+            .bg(rgb(style::PAGE_TOOLBAR_BG))
             .text_color(style::toolbar_fg())
             .text_size(px(14.))
             .children(self.render_navigation_buttons(cx))
