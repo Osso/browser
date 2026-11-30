@@ -174,15 +174,17 @@ impl Page {
             }
             platform.set_visible(visible)
         });
-        if let Err(error) = shown {
-            log::error!("tab {tab} surface: {error:#}");
-        }
-        // gpui-fast recreates the wl_subsurface each time a surface is shown,
-        // and niri applies the new subsurface's position only when the page's
-        // own surface commits again, which an unchanged page never does: it
-        // then stays at the window origin, over the sidebar and toolbar.
-        if visible {
-            self.engine.send(Command::Recommit(tab));
+        match shown {
+            // gpui-fast recreates the wl_subsurface each time a surface is
+            // shown, and niri applies the new subsurface's position only when
+            // the page's own surface commits again, which an unchanged page
+            // never does: it then stays at the window origin, over the
+            // sidebar and toolbar. Retire when gpui-fast keeps the subsurface
+            // across hide/show, or the compositor applies a parent-committed
+            // position to a surface that does not commit.
+            Ok(()) if visible => self.engine.send(Command::Recommit(tab)),
+            Ok(()) => {}
+            Err(error) => log::error!("tab {tab} surface: {error:#}"),
         }
     }
 
