@@ -167,11 +167,17 @@ impl Page {
             return;
         };
         let visible = visible && !self.covered;
+        // Bounds go after showing: gpui-fast 0.1.19 remaps a shown surface
+        // with the bounds from its last composition-order snapshot
+        // (`WaylandComposition::apply_order`), which predates any later
+        // `set_bounds` and puts the page at the window origin. Retire when
+        // gpui-fast keeps a surface's current bounds when it remaps it.
         let shown = surface.platform_surface().and_then(|platform| {
+            platform.set_visible(visible)?;
             if visible {
                 platform.set_bounds(self.device_bounds)?;
             }
-            platform.set_visible(visible)
+            Ok(())
         });
         if let Err(error) = shown {
             log::error!("tab {tab} surface: {error:#}");
