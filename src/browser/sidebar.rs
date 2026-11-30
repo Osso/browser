@@ -264,24 +264,26 @@ impl Browser {
             .children(
                 (0..PANELS.len())
                     .filter(|panel| !self.panel_shown(*panel))
-                    .map(|panel| {
-                        h_flex()
-                            .id(("hidden-panel", panel))
-                            .h(px(style::NAV_BUTTON))
-                            .pr(px(12.))
-                            .gap(px(7.))
-                            .rounded(px(style::RADIUS))
-                            .hover(|row| row.bg(style::hover_overlay()))
-                            .text_color(PANELS[panel].color.rgb())
-                            .child(div().w(px(7.)))
-                            .child(icon_svg(PANELS[panel].icon, 16., PANELS[panel].color.rgb()))
-                            .child(PANELS[panel].name)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.hidden_panels_open = false;
-                                this.select_panel(panel, window, cx)
-                            }))
-                    }),
+                    .map(|panel| self.render_hidden_panel_row(panel, cx)),
             )
+    }
+
+    fn render_hidden_panel_row(&self, panel: PanelId, cx: &mut Context<Self>) -> Stateful<Div> {
+        h_flex()
+            .id(("hidden-panel", panel))
+            .h(px(style::NAV_BUTTON))
+            .pr(px(12.))
+            .gap(px(7.))
+            .rounded(px(style::RADIUS))
+            .hover(|row| row.bg(style::hover_overlay()))
+            .text_color(PANELS[panel].color.rgb())
+            .child(div().w(px(7.)))
+            .child(icon_svg(PANELS[panel].icon, 16., PANELS[panel].color.rgb()))
+            .child(PANELS[panel].name)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.hidden_panels_open = false;
+                this.select_panel(panel, window, cx)
+            }))
     }
 
     fn render_pinned_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -328,6 +330,7 @@ impl Browser {
         let active = id == self.active;
         let panel = self.tree.panel(id).unwrap_or(0);
         let tab = self.tabs.get(&id);
+        let favicon_offset = px((style::PINNED_SIZE - style::FAVICON) / 2.0);
         div()
             .id(("pinned", id as usize))
             .relative()
@@ -341,25 +344,27 @@ impl Browser {
             .child(
                 div()
                     .absolute()
-                    .top(px((style::PINNED_SIZE - style::FAVICON) / 2.0))
-                    .left(px((style::PINNED_SIZE - style::FAVICON) / 2.0))
+                    .top(favicon_offset)
+                    .left(favicon_offset)
                     .child(favicon_box(tab, active, false)),
             )
             .when(panel != 0, |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .bottom(px(1.))
-                        .left(px((style::PINNED_SIZE - style::FAVICON) / 2.0))
-                        .w(px(style::FAVICON))
-                        .h(px(2.))
-                        .bg(PANELS[panel].color.rgb()),
-                )
+                this.child(self.render_pinned_panel_stripe(panel, favicon_offset))
             })
             .when_some(tab.filter(|t| t.playing || t.muted), |this, tab| {
                 this.child(pinned_audio_badge(tab))
             })
             .map(|this| self.register_tab_interactions(this, id, cx))
+    }
+
+    fn render_pinned_panel_stripe(&self, panel: PanelId, favicon_offset: Pixels) -> Div {
+        div()
+            .absolute()
+            .bottom(px(1.))
+            .left(favicon_offset)
+            .w(px(style::FAVICON))
+            .h(px(2.))
+            .bg(PANELS[panel].color.rgb())
     }
 
     fn register_tab_interactions(
