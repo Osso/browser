@@ -274,6 +274,28 @@ fn report_failure(events: &UnboundedSender<Event>, message: String) {
 const ENPASS_WORLD: &str = "enpass";
 const ENPASS_HANDLER: &str = "enpass";
 
+// A new-window WebKit configuration can reuse the opener's native content
+// controller, even with a distinct UserContentManager property. The relay
+// therefore needs a document binding established through the specific view's
+// isolated world, rather than trusting which manager emitted the signal.
+fn bound_enpass_bridge() -> String {
+    let bridge = include_str!("../assets/enpass/bridge.js");
+    let prefix = r#""use strict";
+{
+    const handler = globalThis.webkit?.messageHandlers?.enpass;
+    const binding = new Promise(resolve => {
+        globalThis.__enpassBind = resolve;
+        if (globalThis.__enpassDocument) resolve(globalThis.__enpassDocument);
+    });
+    const window = {webkit: {messageHandlers: {enpass: {
+        postMessage: async message => handler.postMessage({
+            ...message, document_id: await binding,
+        }),
+    }}}};
+"#;
+    format!("{prefix}{bridge}\n}}\n")
+}
+
 fn enpass_content_manager() -> UserContentManager {
     let manager = UserContentManager::new();
     let frames = UserContentInjectedFrames::TopFrame;
@@ -286,7 +308,7 @@ fn enpass_content_manager() -> UserContentManager {
         &[],
     ));
     manager.add_script(&UserScript::for_world(
-        include_str!("../assets/enpass/bridge.js"),
+        &bound_enpass_bridge(),
         frames,
         timing,
         ENPASS_WORLD,
@@ -294,6 +316,13 @@ fn enpass_content_manager() -> UserContentManager {
         &[],
     ));
     manager
+}
+
+#[derive(serde::Deserialize)]
+struct BoundPasskeyMessage {
+    document_id: String,
+    #[serde(flatten)]
+    message: PasskeyMessage,
 }
 
 #[derive(serde::Deserialize)]
@@ -318,6 +347,7 @@ struct PendingPasskey {
 #[derive(Default)]
 struct ViewPasskeys {
     committed_origin: Option<String>,
+    document_id: Option<String>,
     pending: Option<PendingPasskey>,
 }
 
@@ -331,7 +361,10 @@ impl ViewPasskeys {
         }
     }
 
-    fn invalidate_document(&mut self) {
+    fn invalidate_document(&mut self, router: &PasskeyRouter) {
+        if let Some(id) = self.document_id.take() {
+            router.borrow_mut().remove(&id);
+        }
         self.committed_origin = None;
         self.cancel();
     }
@@ -344,39 +377,79 @@ impl ViewPasskeys {
 }
 
 type ViewPasskeyState = Rc<RefCell<ViewPasskeys>>;
+type PasskeyRouter = Rc<RefCell<HashMap<String, BoundPasskeyView>>>;
 
-fn connect_enpass(web_view: &WebView) -> ViewPasskeyState {
+struct BoundPasskeyView {
+    view: glib::WeakRef<WebView>,
+    state: std::rc::Weak<RefCell<ViewPasskeys>>,
+}
+
+fn bind_passkey_document(view: &WebView, state: &ViewPasskeyState, router: &PasskeyRouter) {
+    let id = glib::uuid_string_random().to_string();
+    let mut passkeys = state.borrow_mut();
+    passkeys.invalidate_document(router);
+    passkeys.committed_origin = view.uri().as_deref().and_then(enpass::origin_of);
+    passkeys.document_id = Some(id.clone());
+    router.borrow_mut().insert(
+        id.clone(),
+        BoundPasskeyView {
+            view: view.downgrade(),
+            state: Rc::downgrade(state),
+        },
+    );
+    let id = serde_json::Value::String(id);
+    let source =
+        format!("globalThis.__enpassDocument = {id}; globalThis.__enpassBind?.({id}); void 0;");
+    view.evaluate_javascript(
+        &source,
+        Some(ENPASS_WORLD),
+        None,
+        gio::Cancellable::NONE,
+        |result| {
+            if let Err(error) = result {
+                log::debug!("Enpass document binding: {error}");
+            }
+        },
+    );
+}
+
+fn connect_enpass(web_view: &WebView, router: &PasskeyRouter) -> ViewPasskeyState {
     let state = ViewPasskeyState::default();
     let navigation = state.clone();
+    let documents = router.clone();
     web_view.connect_load_changed(move |view, event| {
         use wpe_webkit::LoadEvent;
         match event {
-            LoadEvent::Started => navigation.borrow_mut().invalidate_document(),
-            LoadEvent::Committed => {
-                let mut state = navigation.borrow_mut();
-                state.cancel();
-                state.committed_origin = view.uri().as_deref().and_then(enpass::origin_of);
-            }
+            LoadEvent::Started => navigation.borrow_mut().invalidate_document(&documents),
+            LoadEvent::Committed => bind_passkey_document(view, &navigation, &documents),
             _ => (),
         }
     });
+    connect_passkey_messages(web_view, router);
+    state
+}
+
+fn connect_passkey_messages(web_view: &WebView, router: &PasskeyRouter) {
     let manager = web_view
         .user_content_manager()
         .expect("WebView content manager");
-    let view = web_view.downgrade();
-    let messages = state.clone();
+    let documents = router.clone();
     manager.connect_script_message_with_reply_received(
         Some(ENPASS_HANDLER),
         move |_, value, reply| {
-            let Some(view) = view.upgrade() else {
-                reply.return_error_message("WebView closed");
-                return true;
-            };
             let message = value
                 .to_json(0)
-                .and_then(|json| serde_json::from_str(&json).ok());
+                .and_then(|json| serde_json::from_str::<BoundPasskeyMessage>(&json).ok());
             let Some(message) = message else {
                 reply.return_error_message("Invalid Enpass message");
+                return true;
+            };
+            let binding = documents
+                .borrow()
+                .get(&message.document_id)
+                .and_then(|binding| Some((binding.view.upgrade()?, binding.state.upgrade()?)));
+            let Some((view, state)) = binding else {
+                reply.return_error_message("Enpass document is no longer active");
                 return true;
             };
             let Some(context) = value.context() else {
@@ -392,14 +465,13 @@ fn connect_enpass(web_view: &WebView) -> ViewPasskeyState {
                     None => original_reply.return_error_message("Could not encode Enpass reply"),
                 }
             };
-            dispatch_passkey_message(&messages, &view, message, reply, respond);
+            dispatch_passkey_message(&state, &view, message.message, reply, respond);
             true
         },
     );
     if !manager.register_script_message_handler_with_reply(ENPASS_HANDLER, Some(ENPASS_WORLD)) {
         log::error!("could not register isolated Enpass message handler");
     }
-    state
 }
 
 fn dispatch_passkey_message(
@@ -498,13 +570,16 @@ struct EngineTab {
     surface: Option<WaylandObject>,
     close_handler: glib::SignalHandlerId,
     passkeys: ViewPasskeyState,
+    passkey_router: PasskeyRouter,
 }
 
 impl EngineTab {
     fn close(self) {
         // try_close emits the same signal as window.close(). This view is
         // already retired, so it must not request another tab-level close.
-        self.passkeys.borrow_mut().invalidate_document();
+        self.passkeys
+            .borrow_mut()
+            .invalidate_document(&self.passkey_router);
         self.web_view.disconnect(self.close_handler);
         self.web_view.try_close();
     }
@@ -522,6 +597,7 @@ struct EngineState {
     events: UnboundedSender<Event>,
     tab_ids: Arc<AtomicU64>,
     pending: Rc<RefCell<HashMap<TabId, EngineTab>>>,
+    passkey_router: PasskeyRouter,
 }
 
 impl EngineState {
@@ -552,6 +628,7 @@ impl EngineState {
             events,
             tab_ids,
             pending: Rc::new(RefCell::new(HashMap::new())),
+            passkey_router: PasskeyRouter::default(),
         })
     }
 
@@ -731,13 +808,14 @@ impl EngineState {
 
     fn connect_tab(&self, tab: TabId, web_view: WebView, view: wpe_platform::View) -> EngineTab {
         let close_handler = connect_signals(tab, &web_view, &self.events, self.open_hooks());
-        let passkeys = connect_enpass(&web_view);
+        let passkeys = connect_enpass(&web_view, &self.passkey_router);
         EngineTab {
             web_view,
             view,
             surface: None,
             close_handler,
             passkeys,
+            passkey_router: self.passkey_router.clone(),
         }
     }
 
@@ -810,6 +888,7 @@ impl EngineState {
             tab_ids: self.tab_ids.clone(),
             pending: self.pending.clone(),
             presenter: self.presenter.clone(),
+            passkey_router: self.passkey_router.clone(),
         }
     }
 
@@ -835,6 +914,7 @@ struct OpenHooks {
     tab_ids: Arc<AtomicU64>,
     pending: Rc<RefCell<HashMap<TabId, EngineTab>>>,
     presenter: Rc<RefCell<Presenter>>,
+    passkey_router: PasskeyRouter,
 }
 
 impl OpenHooks {
@@ -877,7 +957,7 @@ impl OpenHooks {
             .add_pending(&view)
             .map_err(|error| format!("opened tab {tab}: {error}"))?;
         let close_handler = connect_signals(tab, web_view, &self.events, self.clone());
-        let passkeys = connect_enpass(web_view);
+        let passkeys = connect_enpass(web_view, &self.passkey_router);
         self.pending.borrow_mut().insert(
             tab,
             EngineTab {
@@ -886,6 +966,7 @@ impl OpenHooks {
                 surface: None,
                 close_handler,
                 passkeys,
+                passkey_router: self.passkey_router.clone(),
             },
         );
         Ok(())
