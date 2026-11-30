@@ -121,6 +121,9 @@ class Seat:
             WLR_RENDERER=renderer,
             WLR_LIBINPUT_NO_DEVICES="1",
             WLR_HEADLESS_OUTPUTS="1",
+            # History and prefs go to the run's directory, never the user's.
+            XDG_DATA_HOME=str(out / "data"),
+            XDG_CONFIG_HOME=str(out / "config"),
         )
         if renderer == "pixman":
             base["VK_DRIVER_FILES"] = "/usr/share/vulkan/icd.d/lvp_icd.json"
