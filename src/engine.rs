@@ -830,11 +830,28 @@ fn encode_favicon(web_view: &WebView) -> Option<Arc<Vec<u8>>> {
 }
 
 fn favicon_to_png(image: &wpe_webkit::Image) -> Result<Vec<u8>, String> {
-    let width = u32::try_from(image.width()).map_err(|error| error.to_string())?;
-    let height = u32::try_from(image.height()).map_err(|error| error.to_string())?;
-    let stride = usize::try_from(image.stride()).map_err(|error| error.to_string())?;
+    let (layout, source) = validate_favicon_layout(image)?;
+    let rgba = bgra_to_rgba(&layout, &source);
+    encode_rgba_png(layout.width, layout.height, &rgba)
+}
+
+struct FaviconLayout {
+    width: u32,
+    height: u32,
+    stride: usize,
+    row_bytes: usize,
+}
+
+fn validate_favicon_layout(
+    image: &wpe_webkit::Image,
+) -> Result<(FaviconLayout, glib::Bytes), String> {
+    let width = u32::try_from(image.width()).map_err(|error| format!("favicon width: {error}"))?;
+    let height =
+        u32::try_from(image.height()).map_err(|error| format!("favicon height: {error}"))?;
+    let stride =
+        usize::try_from(image.stride()).map_err(|error| format!("favicon stride: {error}"))?;
     let row_bytes = usize::try_from(width)
-        .map_err(|error| error.to_string())?
+        .map_err(|error| format!("favicon width: {error}"))?
         .checked_mul(4)
         .ok_or("favicon row is too large")?;
     if stride < row_bytes {
@@ -847,9 +864,22 @@ fn favicon_to_png(image: &wpe_webkit::Image) -> Result<Vec<u8>, String> {
     if source.len() < required {
         return Err("favicon pixel bytes are shorter than its stride and height".into());
     }
-    let mut rgba = Vec::with_capacity(row_bytes * height as usize);
-    for row in source.chunks_exact(stride).take(height as usize) {
-        for pixel in row[..row_bytes].chunks_exact(4) {
+    let layout = FaviconLayout {
+        width,
+        height,
+        stride,
+        row_bytes,
+    };
+    Ok((layout, source))
+}
+
+fn bgra_to_rgba(layout: &FaviconLayout, source: &[u8]) -> Vec<u8> {
+    let mut rgba = Vec::with_capacity(layout.row_bytes * layout.height as usize);
+    for row in source
+        .chunks_exact(layout.stride)
+        .take(layout.height as usize)
+    {
+        for pixel in row[..layout.row_bytes].chunks_exact(4) {
             let [blue, green, red, alpha] = [pixel[0], pixel[1], pixel[2], pixel[3]];
             rgba.extend_from_slice(&[
                 unpremultiply(red, alpha),
@@ -859,6 +889,10 @@ fn favicon_to_png(image: &wpe_webkit::Image) -> Result<Vec<u8>, String> {
             ]);
         }
     }
+    rgba
+}
+
+fn encode_rgba_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
     let mut png = Vec::new();
     let mut encoder = png::Encoder::new(&mut png, width, height);
     encoder.set_color(png::ColorType::Rgba);
@@ -866,7 +900,7 @@ fn favicon_to_png(image: &wpe_webkit::Image) -> Result<Vec<u8>, String> {
     encoder
         .write_header()
         .map_err(|error| format!("PNG header: {error}"))?
-        .write_image_data(&rgba)
+        .write_image_data(rgba)
         .map_err(|error| format!("PNG data: {error}"))?;
     Ok(png)
 }
@@ -1041,4 +1075,36 @@ fn dispatch_input(view: &wpe_platform::View, input: PageInput) {
         ),
     };
     view.event(&event);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn favicon_png_unpremultiplies_and_skips_row_padding() {
+        let layout = FaviconLayout {
+            width: 2,
+            height: 2,
+            stride: 12,
+            row_bytes: 8,
+        };
+        let source = [
+            8, 16, 112, 128, 3, 5, 7, 255, 99, 99, 99, 99, 17, 20, 21, 0, 0, 0, 255, 255, 99, 99,
+            99, 99,
+        ];
+        let rgba = bgra_to_rgba(&layout, &source);
+        let png = encode_rgba_png(layout.width, layout.height, &rgba).unwrap();
+        let mut reader = png::Decoder::new(std::io::Cursor::new(png))
+            .read_info()
+            .unwrap();
+        let mut decoded = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut decoded).unwrap();
+        assert_eq!((info.width, info.height), (2, 2));
+        assert_eq!(info.color_type, png::ColorType::Rgba);
+        assert_eq!(
+            &decoded[..info.buffer_size()],
+            &[223, 32, 16, 128, 7, 5, 3, 255, 0, 0, 0, 0, 255, 0, 0, 255]
+        );
+    }
 }
