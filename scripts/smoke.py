@@ -257,12 +257,12 @@ def check_cookie_isolation(s: Smoke, fixtures: str):
     prefs = s.prefs()
     s.check("about:config shows empty panels", prefs.get("sidebar.hide_empty_panels") is False, repr(prefs))
 
-    seat.click(*SECOND_TAB_ROW)
-    s.look("return-to-cookie-tab")
+    # Select the empty panel while about:config covers the WebKit surface.
+    # Switching from a live page can put that surface over the sidebar.
     seat.click(*PANEL_REDDIT)
     s.look("reddit-panel")
     tabs = s.tabs()
-    s.check("Reddit panel hides Tabs panel rows", "about:config" not in tabs and "cookie" not in tabs, tabs)
+    s.check("Reddit panel hides Tabs panel rows", "about:config" not in tabs and "cookie" not in tabs and "about:config" in s.address(), tabs)
     seat.click(*REDDIT_NEW_TAB)
     s.look("reddit-new-tab")
     tabs = s.tabs()
@@ -272,9 +272,10 @@ def check_cookie_isolation(s: Smoke, fixtures: str):
     s.check("a Reddit tab does not get the Tabs cookie", "cookie none" in text, s.line(text, "COOKIE"))
 
     seat.click(*PANEL_TABS)
-    text = s.look("restore-tabs-panel")
+    s.look("restore-tabs-panel")
     tabs = s.tabs()
-    s.check("switching panels restores the Tabs panel's last tab", "who=default" in text and "about:config" in tabs, tabs + "\n" + text)
+    s.check("switching panels restores the Tabs panel's last tab", "about:config" in s.address() and "cookie probe" in tabs, tabs)
+    leave_config(seat)
     navigate(seat, f"{fixtures}/cookie.html")
     text = s.look("cookie-tabs", wait=3)
     s.check("the Tabs panel tab still gets its cookie", "who=default" in text, s.line(text, "COOKIE"))

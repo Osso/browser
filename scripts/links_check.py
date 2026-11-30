@@ -26,6 +26,14 @@ def navigate(seat: Seat, url: str):
     seat.key("Return")
 
 
+def select_opener(seat: Seat, name: str):
+    seat.click(*FIRST_TAB_ROW)
+    time.sleep(1)
+    image = seat.screenshot(f"opener-{name}")
+    seen = seat.text(image).lower()
+    assert "middle click link" in seen, f"opener page not visible: {image}\n{seen}"
+
+
 def click_open_link(seat: Seat, x: int, y: int, button: str = "left"):
     seat.click(x, y, button=button)
     time.sleep(1)
@@ -114,18 +122,18 @@ def main():
             text = wait_for_opened_count(args.out, 1, False)
             assert len(opened_lines(text)) == 1, opened_lines(text)
 
-            seat.click(*FIRST_TAB_ROW)
+            select_opener(seat, "middle")
             click_open_link(seat, LINK_X, PAGE_Y + 152, button="middle")
             text = wait_for_opened_count(args.out, 2, True)
             assert len(opened_lines(text)) == 2, opened_lines(text)
             assert not re.search(r"Uri \{ tab: 0, uri: .*middle\.html", text), text
 
-            seat.click(*FIRST_TAB_ROW)
+            select_opener(seat, "control")
             control_click(seat, LINK_X, PAGE_Y + 212)
             text = wait_for_opened_count(args.out, 3, True)
             assert not re.search(r"Uri \{ tab: 0, uri: .*control\.html", text), text
 
-            seat.click(*FIRST_TAB_ROW)
+            select_opener(seat, "window")
             click_open_link(seat, LINK_X, PAGE_Y + 100)
             text = wait_for_opened_count(args.out, 4, False)
             window_tabs = re.findall(
@@ -134,7 +142,7 @@ def main():
             assert len(window_tabs) == 2, window_tabs
             wait_for(args.out, rf"CloseRequested\({window_tabs[-1]}\)", timeout=15)
 
-            seat.click(*FIRST_TAB_ROW)
+            select_opener(seat, "plain")
             click_open_link(seat, LINK_X, PAGE_Y + 272)
             text = wait_for(args.out, r"Uri \{ tab: 0, uri: .*plain\.html")
             assert len(opened_lines(text)) == 4, opened_lines(text)
