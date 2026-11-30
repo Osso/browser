@@ -423,21 +423,8 @@ impl EngineState {
             report_failure(&self.events, format!("tab {tab} surface: {error}"));
             return;
         }
-        let close_handler = connect_signals(tab, &web_view, &self.events, self.open_hooks());
-        if let Some(toplevel) = view.toplevel() {
-            toplevel.scale_changed(self.scale);
-            toplevel.resize(self.size.0, self.size.1);
-        }
-        view.unmap();
-        self.tabs.insert(
-            tab,
-            EngineTab {
-                web_view,
-                view,
-                surface: Some(surface),
-                close_handler,
-            },
-        );
+        let engine_tab = self.connect_tab(tab, web_view, view);
+        self.register_attached_tab(tab, engine_tab, surface);
     }
 
     fn reopen(&mut self, tab: TabId, container: usize) {
@@ -508,21 +495,32 @@ impl EngineState {
         view: &wpe_platform::View,
         surface: WaylandObject,
     ) {
-        let close_handler = connect_signals(tab, web_view, &self.events, self.open_hooks());
-        self.resize_view(view);
-        view.unmap();
-        let replaced = self.tabs.insert(
-            tab,
-            EngineTab {
-                web_view: web_view.clone(),
-                view: view.clone(),
-                surface: Some(surface),
-                close_handler,
-            },
-        );
-        if let Some(previous) = replaced {
+        let engine_tab = self.connect_tab(tab, web_view.clone(), view.clone());
+        if let Some(previous) = self.register_attached_tab(tab, engine_tab, surface) {
             previous.close();
         }
+    }
+
+    fn connect_tab(&self, tab: TabId, web_view: WebView, view: wpe_platform::View) -> EngineTab {
+        let close_handler = connect_signals(tab, &web_view, &self.events, self.open_hooks());
+        EngineTab {
+            web_view,
+            view,
+            surface: None,
+            close_handler,
+        }
+    }
+
+    fn register_attached_tab(
+        &mut self,
+        tab: TabId,
+        mut engine_tab: EngineTab,
+        surface: WaylandObject,
+    ) -> Option<EngineTab> {
+        self.resize_view(&engine_tab.view);
+        engine_tab.view.unmap();
+        engine_tab.surface = Some(surface);
+        self.tabs.insert(tab, engine_tab)
     }
 
     fn close(&mut self, tab: TabId) {
@@ -573,15 +571,7 @@ impl EngineState {
             send_event(&self.events, Event::Closed(tab));
             return;
         }
-        self.resize_view(&engine_tab.view);
-        engine_tab.view.unmap();
-        self.tabs.insert(
-            tab,
-            EngineTab {
-                surface: Some(surface),
-                ..engine_tab
-            },
-        );
+        self.register_attached_tab(tab, engine_tab, surface);
     }
 
     fn open_hooks(&self) -> OpenHooks {
