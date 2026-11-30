@@ -24,7 +24,7 @@ CLOCK = (211, 18)
 FILTER = (110, 58)
 SIDEBAR = (0, 36, 260, 300)
 ROWS = (0, 76, 260, 300)
-CLEAR = (0, 640, 260, 720)
+CLEAR = (0, 680, 260, 720)
 SUGGESTIONS = (370, 40, 1280, 220)
 PAGE = (260, 40, 1000, 360)
 PAGES = (
@@ -80,17 +80,19 @@ def navigate(seat, target):
     seat.key("Return")
 
 
-def enlarged_crop(image, bounds):
+def enlarged_crop(image, bounds, channel="L"):
     with Image.open(image) as original:
-        crop = ImageOps.autocontrast(original.crop(bounds).convert("L"))
+        crop = original.crop(bounds)
+        gray = crop.convert("L") if channel == "L" else crop.convert("RGB").getchannel(channel)
+        crop = ImageOps.autocontrast(gray)
     return crop.resize((crop.width * 3, crop.height * 3))
 
 
-def region(image, bounds):
+def region(image, bounds, *, psm=6, channel="L"):
     data = io.BytesIO()
-    enlarged_crop(image, bounds).save(data, format="PNG")
+    enlarged_crop(image, bounds, channel).save(data, format="PNG")
     return subprocess.run(
-        ["tesseract", "stdin", "stdout", "--psm", "6"],
+        ["tesseract", "stdin", "stdout", "--psm", str(psm)],
         input=data.getvalue(), capture_output=True, check=True,
     ).stdout.decode().lower().strip()
 
@@ -301,7 +303,9 @@ def check_restart(checks, seat, before, base):
     check_suggestions(checks, seat, base)
 
     def confirmation(image):
-        text = region(image, CLEAR)
+        # The confirmation label is red on dark grey; its red channel has
+        # more contrast than luminance, and the button contains one text line.
+        text = region(image, CLEAR, psm=7, channel="R")
         data = history_path(seat.out).read_bytes()
         return "click again to clear" in text and data == before and bool(data), text + f"\nfile unchanged: {data == before}"
 
