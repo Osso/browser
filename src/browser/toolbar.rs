@@ -1,2 +1,585 @@
 //! Vivaldi-like toolbar: back, forward, reload/stop and the address field
 //! with history suggestions.
+
+use std::{cell::RefCell, rc::Rc};
+
+use gpui_kit::base::input::{Escape, MoveDown, MoveUp};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use super::style;
+use crate::history::{History, Visit};
+use crate::prefs::Prefs;
+use crate::settings::{SEARCH_ENGINES, Settings};
+
+const PLACEHOLDER: &str = "Search or enter address";
+
+pub enum ToolbarEvent {
+    Navigate(String),
+    Back,
+    Forward,
+    Reload,
+    Stop,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Suggestion {
+    title: String,
+    detail: Option<String>,
+    url: String,
+}
+
+/// Return the scheme (including its separator), authority and remaining URL.
+fn split_display_url(url: &str) -> (&str, &str, &str) {
+    let (scheme, address) = url
+        .split_once("://")
+        .map_or(("", url), |(scheme, rest)| (&url[..scheme.len() + 3], rest));
+    let end = address.find(['/', '?', '#']).unwrap_or(address.len());
+    (scheme, &address[..end], &address[end..])
+}
+
+fn default_engine_index(shortcut: &str) -> usize {
+    SEARCH_ENGINES
+        .iter()
+        .position(|engine| engine.shortcut == shortcut)
+        .expect("preferences validate the search engine shortcut")
+}
+
+fn build_suggestion_rows(settings: &Settings, text: &str, visits: Vec<Visit>) -> Vec<Suggestion> {
+    if text.trim().is_empty() {
+        return Vec::new();
+    }
+    let (engine, query) = settings.resolve_engine(text);
+    let search = Suggestion {
+        title: format!("{} search: {query}", engine.name),
+        detail: None,
+        url: settings.address_url(text),
+    };
+    let history = visits.into_iter().map(|visit| Suggestion {
+        title: visit.title,
+        detail: Some(visit.url.clone()),
+        url: visit.url,
+    });
+    std::iter::once(search).chain(history).collect()
+}
+
+fn move_selection(selected: usize, count: usize, forward: bool) -> usize {
+    if count == 0 {
+        return 0;
+    }
+    let selected = selected.min(count - 1);
+    if forward {
+        (selected + 1) % count
+    } else if selected == 0 {
+        count - 1
+    } else {
+        selected - 1
+    }
+}
+
+pub struct Toolbar {
+    input: Entity<InputState>,
+    history: Rc<RefCell<History>>,
+    prefs: Rc<RefCell<Prefs>>,
+    page_url: String,
+    loading: bool,
+    can_back: bool,
+    can_forward: bool,
+    suggestions: Vec<Suggestion>,
+    selected: usize,
+    _input_subscription: Subscription,
+}
+
+impl EventEmitter<ToolbarEvent> for Toolbar {}
+
+impl Toolbar {
+    pub fn new(
+        history: Rc<RefCell<History>>,
+        prefs: Rc<RefCell<Prefs>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(PLACEHOLDER));
+        let subscription = cx.subscribe_in(&input, window, Self::on_input_event);
+        Self {
+            input,
+            history,
+            prefs,
+            page_url: String::new(),
+            loading: false,
+            can_back: false,
+            can_forward: false,
+            suggestions: Vec::new(),
+            selected: 0,
+            _input_subscription: subscription,
+        }
+    }
+
+    /// Shows the active tab's state without overwriting the focused editor.
+    pub fn set_page(
+        &mut self,
+        url: &str,
+        loading: bool,
+        can_back: bool,
+        can_forward: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.page_url = url.to_owned();
+        self.loading = loading;
+        self.can_back = can_back;
+        self.can_forward = can_forward;
+        if !self.is_address_focused(window, cx) {
+            self.input.update(cx, |input, cx| {
+                input.set_value(url, window, cx);
+            });
+            self.close_suggestions();
+        }
+        cx.notify();
+    }
+
+    /// Focuses the address field and selects its complete contents.
+    pub fn focus_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let already_focused = self.is_address_focused(window, cx);
+        self.input.update(cx, |input, cx| {
+            if !already_focused {
+                input.set_value(self.page_url.as_str(), window, cx);
+            }
+            input.focus(window, cx);
+            input.select_all(window, cx);
+        });
+        self.refresh_suggestions(cx);
+        cx.notify();
+    }
+
+    pub fn is_address_focused(&self, window: &Window, cx: &App) -> bool {
+        self.input.read(cx).focus_handle().is_focused(window)
+    }
+
+    fn settings(&self) -> Settings {
+        Settings {
+            default_engine: default_engine_index(self.prefs.borrow().str("search.default_engine")),
+        }
+    }
+
+    fn refresh_suggestions(&mut self, cx: &mut Context<Self>) {
+        let text = self.input.read(cx).value();
+        if text.trim().is_empty() {
+            self.close_suggestions();
+            return;
+        }
+        let limit = self.prefs.borrow().int("history.suggestions") as usize;
+        let visits = self.history.borrow().suggestions(text.trim(), limit);
+        self.suggestions = build_suggestion_rows(&self.settings(), &text, visits);
+        self.selected = 0;
+    }
+
+    fn close_suggestions(&mut self) {
+        self.suggestions.clear();
+        self.selected = 0;
+    }
+
+    fn on_input_event(
+        &mut self,
+        _: &Entity<InputState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            InputEvent::Change | InputEvent::Focus => {
+                if self.is_address_focused(window, cx) {
+                    self.refresh_suggestions(cx);
+                }
+            }
+            InputEvent::Blur => self.close_suggestions(),
+            InputEvent::PressEnter { .. } => self.submit_selection(window, cx),
+        }
+        cx.notify();
+    }
+
+    fn submit_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let url = match self.suggestions.get(self.selected) {
+            Some(row) => row.url.clone(),
+            None => self.settings().address_url(&self.input.read(cx).value()),
+        };
+        self.navigate(url, window, cx);
+    }
+
+    fn navigate(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_suggestions();
+        cx.emit(ToolbarEvent::Navigate(url));
+        window.blur(cx);
+        cx.notify();
+    }
+
+    fn capture_suggestion_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.suggestions.is_empty() || !self.is_address_focused(window, cx) {
+            return;
+        }
+        let count = self.suggestions.len();
+        match key {
+            "up" => self.selected = move_selection(self.selected, count, false),
+            "down" => self.selected = move_selection(self.selected, count, true),
+            "escape" => self.close_suggestions(),
+            _ => return,
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn navigation_button(
+        id: &'static str,
+        icon: &'static [u8],
+        enabled: bool,
+        event: fn() -> ToolbarEvent,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let color = if enabled {
+            style::toolbar_fg()
+        } else {
+            style::dim_fg()
+        };
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(style::ADDRESS_HEIGHT))
+            .rounded(px(style::RADIUS))
+            .child(toolbar_icon(icon, color))
+            .when(enabled, |button| {
+                button
+                    .cursor_pointer()
+                    .hover(|s| s.bg(style::hover_overlay()))
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(event())))
+            })
+    }
+
+    fn render_display(&self) -> impl IntoElement {
+        let (scheme, host, rest) = split_display_url(&self.page_url);
+        let scheme_hidden =
+            scheme.eq_ignore_ascii_case("https://") || scheme.eq_ignore_ascii_case("http://");
+        let host = if scheme_hidden {
+            host.to_owned()
+        } else {
+            format!("{scheme}{host}")
+        };
+        div()
+            .flex()
+            .flex_1()
+            .h_full()
+            .min_w_0()
+            .items_center()
+            .overflow_hidden()
+            .when(self.page_url.is_empty(), |field| {
+                field.child(div().text_color(style::dim_fg()).child(PLACEHOLDER))
+            })
+            .when(!self.page_url.is_empty(), |field| {
+                field.child(div().flex_shrink_0().child(host)).child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(style::dim_fg())
+                        .child(rest.to_owned()),
+                )
+            })
+    }
+
+    fn render_suggestion(
+        &self,
+        index: usize,
+        row: &Suggestion,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let url = row.url.clone();
+        let icon = if row.detail.is_some() {
+            style::icon::CLOCK
+        } else {
+            style::icon::SEARCH
+        };
+        div()
+            .id(("address-suggestion", index))
+            .flex()
+            .items_center()
+            .h(px(style::ADDRESS_HEIGHT))
+            .px_2()
+            .gap_2()
+            .rounded(px(style::RADIUS))
+            .cursor_pointer()
+            .hover(|s| s.bg(style::hover_overlay()))
+            .when(index == self.selected, |s| s.bg(style::pressed_overlay()))
+            .child(toolbar_icon(icon, style::dim_fg()))
+            .child(div().min_w_0().truncate().child(row.title.clone()))
+            .when_some(row.detail.clone(), |s, detail| {
+                s.child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(style::dim_fg())
+                        .child(detail),
+                )
+            })
+            .on_click(
+                cx.listener(move |this, _, window, cx| this.navigate(url.clone(), window, cx)),
+            )
+    }
+
+    fn render_suggestions(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let rows: Vec<_> = self
+            .suggestions
+            .iter()
+            .enumerate()
+            .map(|(index, row)| self.render_suggestion(index, row, cx))
+            .collect();
+        deferred(
+            div()
+                .absolute()
+                .top(px(style::ADDRESS_HEIGHT + 2.0))
+                .left_0()
+                .right_0()
+                .bg(style::address_bg())
+                .rounded(px(style::RADIUS))
+                .shadow_lg()
+                .p_1()
+                .occlude()
+                .capture_any_mouse_down(|_, window, _| window.prevent_default())
+                .children(rows),
+        )
+    }
+
+    fn render_address(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focused = self.is_address_focused(window, cx);
+        let (scheme, _, _) = split_display_url(&self.page_url);
+        let icon = if scheme.eq_ignore_ascii_case("https://") {
+            style::icon::LOCK
+        } else {
+            style::icon::SHIELD
+        };
+        div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                this.capture_suggestion_key(&event.keystroke.key, window, cx);
+            }))
+            // GPUI dispatches bound input actions before raw key events.
+            .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
+                this.capture_suggestion_key("up", window, cx);
+            }))
+            .capture_action(cx.listener(|this, _: &MoveDown, window, cx| {
+                this.capture_suggestion_key("down", window, cx);
+            }))
+            .capture_action(cx.listener(|this, _: &Escape, window, cx| {
+                this.capture_suggestion_key("escape", window, cx);
+            }))
+            .child(
+                div()
+                    .id("address-field")
+                    .flex()
+                    .items_center()
+                    .h(px(style::ADDRESS_HEIGHT))
+                    .rounded(px(style::RADIUS))
+                    .bg(style::address_bg())
+                    .pl_2()
+                    .pr_1()
+                    .gap_1()
+                    .child(toolbar_icon(icon, style::dim_fg()))
+                    .when(focused, |field| {
+                        field.child(
+                            Input::new(&self.input)
+                                .appearance(false)
+                                .text_color(style::toolbar_fg())
+                                .text_size(px(14.))
+                                .h_full()
+                                .flex_1()
+                                .min_w_0()
+                                .p_0(),
+                        )
+                    })
+                    .when(!focused, |field| {
+                        field
+                            .cursor_text()
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.focus_address(window, cx)),
+                            )
+                            .child(self.render_display())
+                    }),
+            )
+            .when(focused && !self.suggestions.is_empty(), |field| {
+                field.child(self.render_suggestions(cx))
+            })
+    }
+}
+
+fn toolbar_icon(icon: &'static [u8], color: Rgba) -> impl IntoElement {
+    svg()
+        .data(icon)
+        .size(px(16.))
+        .flex_shrink_0()
+        .text_color(color)
+}
+
+impl Render for Toolbar {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (reload_icon, reload_event): (_, fn() -> ToolbarEvent) = if self.loading {
+            (style::icon::STOP, || ToolbarEvent::Stop)
+        } else {
+            (style::icon::RELOAD, || ToolbarEvent::Reload)
+        };
+        div()
+            .flex()
+            .items_center()
+            .w_full()
+            .h(px(style::TOOLBAR_HEIGHT))
+            .flex_shrink_0()
+            .px_1()
+            .gap_1()
+            .bg(style::toolbar_bg())
+            .text_color(style::toolbar_fg())
+            .text_size(px(14.))
+            .child(Self::navigation_button(
+                "back",
+                style::icon::BACK,
+                self.can_back,
+                || ToolbarEvent::Back,
+                cx,
+            ))
+            .child(Self::navigation_button(
+                "forward",
+                style::icon::FORWARD,
+                self.can_forward,
+                || ToolbarEvent::Forward,
+                cx,
+            ))
+            .child(Self::navigation_button(
+                "reload-stop",
+                reload_icon,
+                true,
+                reload_event,
+                cx,
+            ))
+            .child(self.render_address(window, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn display_separates_scheme_host_port_and_tail() {
+        assert_eq!(
+            split_display_url("https://example.com:8443/path?q=x#t"),
+            ("https://", "example.com:8443", "/path?q=x#t")
+        );
+        assert_eq!(
+            split_display_url("http://example.com?q=x"),
+            ("http://", "example.com", "?q=x")
+        );
+        assert_eq!(
+            split_display_url("https://example.com"),
+            ("https://", "example.com", "")
+        );
+        assert_eq!(split_display_url("about:blank"), ("", "about:blank", ""));
+        assert_eq!(
+            split_display_url("file:///tmp/test"),
+            ("file://", "", "/tmp/test")
+        );
+        assert_eq!(split_display_url(""), ("", "", ""));
+    }
+
+    #[test]
+    fn preference_shortcut_resolves_registered_engine() {
+        for (index, shortcut) in ["b", "g", "y", "a", "d", "w"].into_iter().enumerate() {
+            assert_eq!(default_engine_index(shortcut), index);
+        }
+        let settings = Settings {
+            default_engine: default_engine_index("d"),
+        };
+        assert_eq!(
+            settings.address_url("desk lamp"),
+            "https://duckduckgo.com/?q=desk%20lamp"
+        );
+    }
+
+    #[test]
+    fn suggestions_preserve_history_order_and_search_target() {
+        let rows = build_suggestion_rows(
+            &Settings::default(),
+            "a desk lamp",
+            vec![
+                Visit {
+                    title: "Lamp review".into(),
+                    url: "https://example.com/review".into(),
+                    timestamp_ms: 10,
+                },
+                Visit {
+                    title: "Lamp shop".into(),
+                    url: "https://example.com/shop".into(),
+                    timestamp_ms: 20,
+                },
+            ],
+        );
+        assert_eq!(
+            rows,
+            vec![
+                Suggestion {
+                    title: "Amazon search: desk lamp".into(),
+                    detail: None,
+                    url: "https://www.amazon.com/s?k=desk%20lamp".into()
+                },
+                Suggestion {
+                    title: "Lamp review".into(),
+                    detail: Some("https://example.com/review".into()),
+                    url: "https://example.com/review".into()
+                },
+                Suggestion {
+                    title: "Lamp shop".into(),
+                    detail: Some("https://example.com/shop".into()),
+                    url: "https://example.com/shop".into()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn typed_navigation_matches_the_address_resolver() {
+        let settings = Settings::default();
+        for (text, title, target) in [
+            (
+                "g x",
+                "Google search: x",
+                "https://www.google.com/search?q=x",
+            ),
+            (
+                "desk lamp",
+                "Brave search: desk lamp",
+                "https://search.brave.com/search?q=desk%20lamp",
+            ),
+            (
+                "example.com/a",
+                "Brave search: example.com/a",
+                "https://example.com/a",
+            ),
+        ] {
+            let rows = build_suggestion_rows(&settings, text, Vec::new());
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].title, title);
+            assert_eq!(rows[0].url, target);
+        }
+        assert!(build_suggestion_rows(&settings, "  ", Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn arrow_selection_wraps_and_clamps_to_existing_rows() {
+        assert_eq!(move_selection(0, 3, true), 1);
+        assert_eq!(move_selection(2, 3, true), 0);
+        assert_eq!(move_selection(0, 3, false), 2);
+        assert_eq!(move_selection(2, 3, false), 1);
+        assert_eq!(move_selection(9, 3, false), 1);
+        assert_eq!(move_selection(0, 0, true), 0);
+        assert_eq!(move_selection(0, 1, false), 0);
+    }
+}
