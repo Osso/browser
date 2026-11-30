@@ -48,6 +48,21 @@ pub const SEARCH_ENGINES: &[SearchEngine] = &[
     },
 ];
 
+pub enum AddressTarget<'q> {
+    Url(String),
+    Search {
+        engine: &'static SearchEngine,
+        query: &'q str,
+        url: String,
+    },
+}
+
+fn shortcut_search(query: &str) -> Option<(&'static SearchEngine, &str)> {
+    let (prefix, rest) = query.split_once(' ')?;
+    let engine = SEARCH_ENGINES.iter().find(|e| e.shortcut == prefix)?;
+    Some((engine, rest.trim_start()))
+}
+
 #[derive(Clone, Debug)]
 pub struct Settings {
     /// Index into [`SEARCH_ENGINES`].
@@ -74,12 +89,7 @@ impl Settings {
     /// shortcut the whole trimmed query goes to the default engine.
     pub fn resolve_engine<'q>(&self, query: &'q str) -> (&'static SearchEngine, &'q str) {
         let query = query.trim();
-        if let Some((prefix, rest)) = query.split_once(' ')
-            && let Some(engine) = SEARCH_ENGINES.iter().find(|e| e.shortcut == prefix)
-        {
-            return (engine, rest.trim_start());
-        }
-        (&SEARCH_ENGINES[self.default_engine], query)
+        shortcut_search(query).unwrap_or_else(|| (&SEARCH_ENGINES[self.default_engine], query))
     }
 
     pub fn search_url(&self, query: &str) -> String {
@@ -125,23 +135,24 @@ impl Settings {
     /// (`a lamp`) searches that engine, URL-like text loads as a URL,
     /// anything else searches the default engine.
     pub fn address_url(&self, input: &str) -> String {
-        match self.resolve_address_search(input) {
-            Some((engine, query)) => engine.search_url(query),
-            None => normalized_url(input),
+        match self.resolve_address(input) {
+            AddressTarget::Url(url) | AddressTarget::Search { url, .. } => url,
         }
     }
 
-    /// Returns the search engine and query, or None for direct navigation.
-    pub fn resolve_address_search<'q>(
-        &self,
-        input: &'q str,
-    ) -> Option<(&'static SearchEngine, &'q str)> {
-        let (engine, query) = self.resolve_engine(input);
-        let shortcut = query.len() < input.trim().len();
-        if !shortcut && looks_like_url(input) {
-            return None;
+    /// Resolves the action and destination for address bar text together.
+    pub fn resolve_address<'q>(&self, input: &'q str) -> AddressTarget<'q> {
+        let query = input.trim();
+        let (engine, query) = match shortcut_search(query) {
+            Some(search) => search,
+            None if looks_like_url(query) => return AddressTarget::Url(normalized_url(query)),
+            None => (&SEARCH_ENGINES[self.default_engine], query),
+        };
+        AddressTarget::Search {
+            engine,
+            query,
+            url: engine.search_url(query),
         }
-        Some((engine, query))
     }
 }
 
@@ -217,6 +228,23 @@ mod tests {
         assert_eq!(normalized_url(" http://a.b/c "), "http://a.b/c");
         assert_eq!(normalized_url("file:///tmp/x.html"), "file:///tmp/x.html");
         assert_eq!(normalized_url("about:blank"), "about:blank");
+    }
+
+    #[test]
+    fn address_shortcuts_take_precedence_over_explicit_schemes() {
+        let settings = Settings::default();
+        assert_eq!(
+            settings.address_url("  g   http://example.com  "),
+            "https://www.google.com/search?q=http%3A%2F%2Fexample.com"
+        );
+        assert_eq!(
+            settings.address_url("x http://example.com"),
+            "x http://example.com"
+        );
+        assert_eq!(
+            settings.address_url("g\trust"),
+            "https://search.brave.com/search?q=g%09rust"
+        );
     }
 
     #[test]

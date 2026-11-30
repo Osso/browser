@@ -11,7 +11,7 @@ use gpui_kit::*;
 use super::style;
 use crate::history::{History, Visit};
 use crate::prefs::Prefs;
-use crate::settings::Settings;
+use crate::settings::{AddressTarget, Settings};
 
 const PLACEHOLDER: &str = "Search or enter address";
 const BACK_ICON: &[u8] = include_bytes!("../../assets/icons/toolbar-back.svg");
@@ -50,13 +50,13 @@ fn build_suggestion_rows(settings: &Settings, text: &str, visits: Vec<Visit>) ->
     if text.trim().is_empty() {
         return Vec::new();
     }
-    let url = settings.address_url(text);
-    let (title, icon) = match settings.resolve_address_search(text) {
-        Some((engine, query)) => (
+    let (title, icon, url) = match settings.resolve_address(text) {
+        AddressTarget::Search { engine, query, url } => (
             format!("{} search: {query}", engine.name),
             style::icon::SEARCH,
+            url,
         ),
-        None => (format!("Go to {url}"), style::icon::WEB),
+        AddressTarget::Url(url) => (format!("Go to {url}"), style::icon::WEB, url),
     };
     let first = Suggestion {
         icon,
@@ -282,6 +282,20 @@ impl Toolbar {
     }
 
     fn render_display(&self) -> Div {
+        let field = div()
+            .flex()
+            .flex_1()
+            .h_full()
+            .min_w_0()
+            .items_center()
+            .overflow_hidden();
+        if self.page_url.is_empty() {
+            return field.child(
+                div()
+                    .text_color(rgb(style::ADDRESS_DETAIL_FG))
+                    .child(PLACEHOLDER),
+            );
+        }
         let (scheme, host, rest) = split_display_url(&self.page_url);
         let scheme_hidden =
             scheme.eq_ignore_ascii_case("https://") || scheme.eq_ignore_ascii_case("http://");
@@ -290,25 +304,9 @@ impl Toolbar {
         } else {
             format!("{scheme}{host}")
         };
-        div()
-            .flex()
-            .flex_1()
-            .h_full()
-            .min_w_0()
-            .items_center()
-            .overflow_hidden()
-            .when(self.page_url.is_empty(), |field| {
-                field.child(
-                    div()
-                        .text_color(rgb(style::ADDRESS_DETAIL_FG))
-                        .child(PLACEHOLDER),
-                )
-            })
-            .when(!self.page_url.is_empty(), |field| {
-                field
-                    .child(div().flex_shrink_0().child(host))
-                    .child(dimmed_truncated_text(rest.to_owned()))
-            })
+        field
+            .child(div().flex_shrink_0().child(host))
+            .child(dimmed_truncated_text(rest.to_owned()))
     }
 
     fn render_suggestion(
@@ -318,34 +316,10 @@ impl Toolbar {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let url = row.url.clone();
-        div()
-            .id(("address-suggestion", index))
-            .flex()
-            .items_center()
-            .h(px(style::SUGGESTION_HEIGHT))
-            .px_2()
-            .gap_2()
-            .rounded(px(style::RADIUS))
-            .border_1()
-            .border_color(rgba(0x00000000))
-            .text_size(px(14.))
-            .text_color(style::toolbar_fg())
-            .cursor_pointer()
-            .when(index != self.selected, |s| {
-                s.hover(|s| s.bg(style::hover_overlay()))
-            })
-            .when(index == self.selected, |s| {
-                s.bg(style::pressed_overlay())
-                    .border_color(rgba(0xffffff12))
-            })
-            .child(toolbar_icon(row.icon, 18., rgb(style::ADDRESS_DETAIL_FG)))
-            .child(div().min_w_0().truncate().child(row.title.clone()))
-            .when_some(row.detail.clone(), |s, detail| {
-                s.child(dimmed_truncated_text(detail).text_size(px(12.)))
-            })
-            .on_click(
-                cx.listener(move |this, _, window, cx| this.navigate(url.clone(), window, cx)),
-            )
+        let selected = index == self.selected;
+        suggestion_row(index, row, selected).on_click(
+            cx.listener(move |this, _, window, cx| this.navigate(url.clone(), window, cx)),
+        )
     }
 
     fn render_suggestions(&self, cx: &mut Context<Self>) -> Deferred {
@@ -397,29 +371,11 @@ impl Toolbar {
         } else {
             SHIELD_ICON
         };
-        let field = div()
-            .id("address-field")
-            .flex()
-            .items_center()
-            .h(px(style::ADDRESS_HEIGHT))
-            .rounded(px(style::ADDRESS_RADIUS))
-            .bg(rgb(style::ADDRESS_FIELD_BG))
-            .text_size(px(style::ADDRESS_FONT))
-            .font_weight(FontWeight::NORMAL)
-            // Reserve the same content rectangle in both border states.
-            .border_1()
-            .border_color(rgb(style::ADDRESS_BORDER))
-            .px(px(style::ADDRESS_PADDING - 1.))
-            .py(px(1.))
-            .when(focused, |field| {
-                field
-                    .border_2()
-                    .border_color(style::accent())
-                    .px(px(style::ADDRESS_PADDING - 2.))
-                    .py_0()
-            })
-            .gap_2()
-            .child(toolbar_icon(icon, 20., rgb(style::SECURITY_ICON_FG)));
+        let field = address_field_frame(focused).child(toolbar_icon(
+            icon,
+            20.,
+            rgb(style::SECURITY_ICON_FG),
+        ));
         if focused {
             return field.child(self.render_address_input());
         }
@@ -467,6 +423,60 @@ impl Toolbar {
             Self::navigation_button("reload-stop", reload_icon, true, reload_event, cx),
         ]
     }
+}
+
+fn address_field_frame(focused: bool) -> Stateful<Div> {
+    div()
+        .id("address-field")
+        .flex()
+        .items_center()
+        .h(px(style::ADDRESS_HEIGHT))
+        .rounded(px(style::ADDRESS_RADIUS))
+        .bg(rgb(style::ADDRESS_FIELD_BG))
+        .text_size(px(style::ADDRESS_FONT))
+        .font_weight(FontWeight::NORMAL)
+        // Reserve the same content rectangle in both border states.
+        .border_1()
+        .border_color(rgb(style::ADDRESS_BORDER))
+        .px(px(style::ADDRESS_PADDING - 1.))
+        .py(px(1.))
+        .when(focused, |field| {
+            field
+                .border_2()
+                .border_color(style::accent())
+                .px(px(style::ADDRESS_PADDING - 2.))
+                .py_0()
+        })
+        .gap_2()
+}
+
+fn suggestion_row(index: usize, row: &Suggestion, selected: bool) -> Stateful<Div> {
+    let frame = div()
+        .id(("address-suggestion", index))
+        .flex()
+        .items_center()
+        .h(px(style::SUGGESTION_HEIGHT))
+        .px_2()
+        .gap_2()
+        .rounded(px(style::RADIUS))
+        .border_1()
+        .border_color(rgba(0x00000000))
+        .text_size(px(14.))
+        .text_color(style::toolbar_fg())
+        .cursor_pointer();
+    let frame = if selected {
+        frame
+            .bg(style::pressed_overlay())
+            .border_color(rgba(0xffffff12))
+    } else {
+        frame.hover(|s| s.bg(style::hover_overlay()))
+    };
+    frame
+        .child(toolbar_icon(row.icon, 18., rgb(style::ADDRESS_DETAIL_FG)))
+        .child(div().min_w_0().truncate().child(row.title.clone()))
+        .when_some(row.detail.clone(), |s, detail| {
+            s.child(dimmed_truncated_text(detail).text_size(px(12.)))
+        })
 }
 
 fn dimmed_truncated_text(text: String) -> Div {
@@ -583,6 +593,12 @@ mod tests {
                 "g rust.rs",
                 "Google search: rust.rs",
                 "https://www.google.com/search?q=rust.rs",
+                style::icon::SEARCH,
+            ),
+            (
+                "  g   http://example.com  ",
+                "Google search: http://example.com",
+                "https://www.google.com/search?q=http%3A%2F%2Fexample.com",
                 style::icon::SEARCH,
             ),
             (
