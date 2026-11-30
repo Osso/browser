@@ -1,5 +1,7 @@
 //! Search engines, URL entry parsing and other shell logic without UI.
 
+use crate::prefs::Prefs;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct SearchEngine {
     pub name: &'static str,
@@ -59,6 +61,15 @@ impl Default for Settings {
 }
 
 impl Settings {
+    pub fn from_prefs(prefs: &Prefs) -> Self {
+        let shortcut = prefs.str("search.default_engine");
+        let default_engine = SEARCH_ENGINES
+            .iter()
+            .position(|engine| engine.shortcut == shortcut)
+            .expect("preferences validate the search engine shortcut");
+        Self { default_engine }
+    }
+
     /// Splits a `"<shortcut> <query>"` prefix off `query`; without a known
     /// shortcut the whole trimmed query goes to the default engine.
     pub fn resolve_engine<'q>(&self, query: &'q str) -> (&'static SearchEngine, &'q str) {
@@ -126,6 +137,38 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validated_preference_selects_the_default_search_engine() {
+        use crate::prefs::PrefValue;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("browser-settings-{}-{nonce}", std::process::id()));
+        let mut prefs = Prefs::load(dir.join("prefs.toml")).unwrap();
+        for engine in SEARCH_ENGINES {
+            prefs
+                .set(
+                    "search.default_engine",
+                    PrefValue::Str(engine.shortcut.into()),
+                )
+                .unwrap();
+            let settings = Settings::from_prefs(&prefs);
+            assert_eq!(
+                settings.address_url("desk lamp"),
+                engine.search_url("desk lamp")
+            );
+            assert_eq!(
+                settings.search_url("desk lamp"),
+                engine.search_url("desk lamp")
+            );
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn shortcut_prefix_selects_engine_and_strips_prefix() {

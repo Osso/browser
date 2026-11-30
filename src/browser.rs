@@ -27,7 +27,7 @@ use crate::engine::{Command, Engine, Event, TabId};
 use crate::history::History;
 use crate::page::Page;
 use crate::prefs::Prefs;
-use crate::settings::{SEARCH_ENGINES, Settings};
+use crate::settings::Settings;
 use crate::tabs::{self, PanelId, Placement, Row, TabTree, Zone};
 use config_page::{ConfigEvent, ConfigPage};
 use history_panel::{HistoryPanel, HistoryPanelEvent};
@@ -62,6 +62,10 @@ pub fn bind_keys(cx: &mut App) {
 
 /// The browser's own page, drawn by the browser instead of WebKit.
 const CONFIG_URL: &str = "about:config";
+
+fn is_config_url(url: &str) -> bool {
+    url == CONFIG_URL
+}
 
 /// One network session per panel.
 pub fn container_count() -> usize {
@@ -372,13 +376,7 @@ impl Browser {
 
     /// The default engine and shortcuts from the prefs.
     fn settings(&self) -> Settings {
-        let shortcut = self.prefs.borrow().str("search.default_engine").to_owned();
-        Settings {
-            default_engine: SEARCH_ENGINES
-                .iter()
-                .position(|engine| engine.shortcut == shortcut)
-                .unwrap_or(0),
-        }
+        Settings::from_prefs(&self.prefs.borrow())
     }
 
     /// Creates the tab's page surface and records it in the tree.
@@ -540,16 +538,14 @@ impl Browser {
             self.panel_tabs.insert(panel, id);
         }
         let covered = self.is_config_tab(id);
-        self.page.update(cx, |page, cx| {
-            page.set_covered(covered);
-            page.set_active(id, cx)
-        });
+        self.page
+            .update(cx, |page, cx| page.activate(id, covered, cx));
         self.sync_toolbar(id, window, cx);
         cx.notify();
     }
 
     fn is_config_tab(&self, id: TabId) -> bool {
-        self.tabs.get(&id).is_some_and(|t| t.url == CONFIG_URL)
+        self.tabs.get(&id).is_some_and(|t| is_config_url(&t.url))
     }
 
     /// Shows a panel and activates its last active tab (Sidebery
@@ -697,7 +693,7 @@ impl Browser {
     /// Loads `url` in the active tab; about:config is drawn by the browser.
     fn load(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
         let tab = self.active;
-        let internal = url == CONFIG_URL;
+        let internal = is_config_url(&url);
         if internal {
             self.update_tab(tab, |t| {
                 t.title = CONFIG_URL.into();

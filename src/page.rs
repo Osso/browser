@@ -108,10 +108,11 @@ impl Page {
         Ok(WaylandObject(handle.surface.as_ptr() as usize))
     }
 
-    pub fn set_active(&mut self, tab: TabId, cx: &mut Context<Self>) {
+    pub fn activate(&mut self, tab: TabId, covered: bool, cx: &mut Context<Self>) {
         if let Some(previous) = self.active.filter(|previous| *previous != tab) {
             self.show(previous, false);
         }
+        self.covered = covered;
         self.active = Some(tab);
         self.cursor = CursorStyle::Arrow;
         self.engine.send(Command::Activate(tab));
@@ -247,9 +248,9 @@ impl Page {
         }
     }
 
-    fn key(&mut self, keystroke: &Keystroke, pressed: bool) -> bool {
+    fn forward_key(&self, keystroke: &Keystroke, pressed: bool, cx: &mut Context<Self>) {
         let Some(keyval) = input::keyval(keystroke) else {
-            return false;
+            return;
         };
         self.send_input(PageInput::Key {
             pressed,
@@ -257,7 +258,7 @@ impl Page {
             keycode: 0,
             modifiers: input::modifier_bits(&keystroke.modifiers, None),
         });
-        true
+        cx.stop_propagation();
     }
 }
 
@@ -270,14 +271,10 @@ impl Render for Page {
             .bg(gpui_kit::white())
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|page, event: &KeyDownEvent, _, cx| {
-                if page.key(&event.keystroke, true) {
-                    cx.stop_propagation();
-                }
+                page.forward_key(&event.keystroke, true, cx);
             }))
             .on_key_up(cx.listener(|page, event: &KeyUpEvent, _, cx| {
-                if page.key(&event.keystroke, false) {
-                    cx.stop_propagation();
-                }
+                page.forward_key(&event.keystroke, false, cx);
             }))
             .child(
                 canvas(

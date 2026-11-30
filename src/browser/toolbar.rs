@@ -11,7 +11,7 @@ use gpui_kit::*;
 use super::style;
 use crate::history::{History, Visit};
 use crate::prefs::Prefs;
-use crate::settings::{SEARCH_ENGINES, Settings};
+use crate::settings::Settings;
 
 const PLACEHOLDER: &str = "Search or enter address";
 
@@ -37,13 +37,6 @@ fn split_display_url(url: &str) -> (&str, &str, &str) {
         .map_or(("", url), |(scheme, rest)| (&url[..scheme.len() + 3], rest));
     let end = address.find(['/', '?', '#']).unwrap_or(address.len());
     (scheme, &address[..end], &address[end..])
-}
-
-fn default_engine_index(shortcut: &str) -> usize {
-    SEARCH_ENGINES
-        .iter()
-        .position(|engine| engine.shortcut == shortcut)
-        .expect("preferences validate the search engine shortcut")
 }
 
 fn build_suggestion_rows(settings: &Settings, text: &str, visits: Vec<Visit>) -> Vec<Suggestion> {
@@ -158,9 +151,7 @@ impl Toolbar {
     }
 
     fn settings(&self) -> Settings {
-        Settings {
-            default_engine: default_engine_index(self.prefs.borrow().str("search.default_engine")),
-        }
+        Settings::from_prefs(&self.prefs.borrow())
     }
 
     fn refresh_suggestions(&mut self, cx: &mut Context<Self>) {
@@ -483,8 +474,7 @@ impl Render for Toolbar {
 #[cfg(test)]
 mod tests {
     use super::{
-        Settings, Suggestion, Visit, build_suggestion_rows, default_engine_index, move_selection,
-        split_display_url,
+        Settings, Suggestion, Visit, build_suggestion_rows, move_selection, split_display_url,
     };
 
     #[test]
@@ -507,20 +497,6 @@ mod tests {
             ("file://", "", "/tmp/test")
         );
         assert_eq!(split_display_url(""), ("", "", ""));
-    }
-
-    #[test]
-    fn preference_shortcut_resolves_registered_engine() {
-        for (index, shortcut) in ["b", "g", "y", "a", "d", "w"].into_iter().enumerate() {
-            assert_eq!(default_engine_index(shortcut), index);
-        }
-        let settings = Settings {
-            default_engine: default_engine_index("d"),
-        };
-        assert_eq!(
-            settings.address_url("desk lamp"),
-            "https://duckduckgo.com/?q=desk%20lamp"
-        );
     }
 
     #[test]
