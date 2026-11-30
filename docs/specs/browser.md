@@ -15,12 +15,12 @@ WPE WebKit pages on native Wayland surfaces without copying frames. Source:
 - [x] Closing the window exits the process with status 0 (`scale_check.py`: `app exits after close-window`, `exit status 0`)
 - [ ] WebKit runs on its own thread; a frame import blocks only that thread
 - [ ] Only the active web tab's view is mapped and its surface visible
-- [x] Internal pages hide web content; returning to a web tab restores the page at its content bounds (`config_check.py`: `config-covers-web-surface`, `switch-to-web-restores-page-at-x260-y40`)
+- [x] Internal pages hide web content; returning to a web tab restores the page at its content bounds (`config_check.py`: `config-covers-web-surface`, `switch-to-web-restores-page-at-x260-y44`)
 - [ ] An engine or surface failure is shown in the window, not silently ignored
 - [x] WebGL and WebGL2 are available (`gpu_check.py`)
 - [x] `navigator.gpu` is absent while the WebKit build has no WebGPU backend (`gpu_check.py`)
 - [x] H.264, VP9 and AV1 video decode on the GPU through VA-API when `gst-plugin-va` is installed (`gpu_check.py`: `vah264dec`, `vavp9dec`, `vaav1dec`)
-- [ ] A 60 fps page costs the browser process no more CPU than the GTK build did (`perf.py`: latest sample 61.7–61.8 fps, 2.1% vs prior GTK 3.9% of one core; measured, not an automated threshold check)
+- [ ] A 60 fps page costs the browser process no more CPU than the GTK build did (`perf.py`: 2026-11-30 sample 61.7–62.0 fps, 1.8% vs prior GTK 3.9% of one core; measured, not an automated threshold check)
 
 ### Input
 
@@ -38,30 +38,35 @@ WPE WebKit pages on native Wayland surfaces without copying frames. Source:
 
 - [ ] Four panels, in order: Tabs, Reddit, Youtube, Globalcomix. Each has its own ephemeral network session
 - [x] A Tabs panel cookie is not visible in Reddit, and remains in Tabs after switching back (`smoke.py`: "a Tabs panel tab stores a cookie", "a Reddit tab does not get the Tabs cookie", "the Tabs panel tab still gets its cookie"; `examples/cookie_sessions.rs`)
-- [ ] The compact dark Proton-style sidebar has an icon navigation bar with tab counts, wheel switching and empty-panel hiding by default; hidden panels remain selectable and their popup occludes the rows below and dismisses on an outside mouse down
+- [ ] The compact dark Proton-style sidebar has an icon navigation bar
+- [x] The nav bar displays tab counts, hides empty panels by default, lets the user select a hidden panel and switches panels by wheel (`sidebar_check.py`: `move_panel`, `wheel`)
+- [x] The hidden-panels popup occludes the rows below and dismisses on outside mouse-down, including on the native page (one-off popup seat probe, 2026-11-30; no tracked regression test)
 - [x] Switching between Tabs and Reddit restores the Tabs panel's last active tab (`smoke.py`: "switching panels restores the Tabs panel's last tab")
-- [ ] Tab rows show the favicon, title, tree indent and guides, loading indicator, audio/mute control, active highlight and hover close button
+- [ ] Tab rows show the favicon, title, tree indent and guides, loading indicator, audio/mute control and active highlight
 - [x] Click selects a row (`smoke.py`: "clicking a tab row switches page and URL", "switching back shows the probe again")
-- [ ] Middle-click closes a row (passed in an earlier smoke run; failed in a later run)
-- [ ] Pinned tabs appear in a shared favicon grid above the tree; drag between the grid and tree to pin/unpin
-- [ ] Click a parent's favicon to fold or unfold the branch; show the folded descendant count
-- [x] A direct close cannot close the last tab (`smoke.py`: "the last tab cannot be closed")
+- [x] Middle-click closes a row; the close button appears on hover and closes a row (`smoke.py`: "middle-click closes a tab"; `sidebar_check.py`: `close_button`, `close_parents`)
+- [x] Drag a tree tab into the pinned grid above the tree; its favicon tile selects the page (`sidebar_check.py`: `pin`)
+- [ ] The pinned grid is shared across panels; drag a pinned tab back to the tree to unpin it
+- [x] Click a parent's favicon to fold or unfold the branch; show the folded descendant count (`sidebar_check.py`: `folding`)
+- [x] A direct close cannot close the last tab, by button or middle-click (`smoke.py`: "the last tab cannot be closed"; `sidebar_check.py`: `close_button`)
 - [ ] Branch close cannot close the last tab
 - [ ] Moving a branch across panels reloads its pages on the destination session but preserves tab IDs and surfaces
 
 ### Tab tree and drag and drop
 
-The checked requirements below cover the tree model, not GPUI event wiring.
+The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI event wiring.
 
 - [x] Placement supports new top-level tabs at the panel start, page-opened siblings after the opener's whole branch, and insertion as the last child (`tabs.rs`: `insert_placement_rules_keep_branch_order`)
-- [ ] By default the new-tab button and Ctrl+T use panel-start placement; middle-click on the new-tab button creates a child of the active tab; page-opened tabs use sibling placement
-- [x] Closing a folded parent with branch-close enabled removes its whole branch; closing an unfolded parent outdents its children (`tabs.rs`: `remove_folded_branch_and_outdent_unfolded_children`)
+- [x] By default Ctrl+T creates a top-level tab at the panel start, middle-click on the new-tab button creates an active child, and middle-click on a page link opens an inactive sibling after the opener's branch (`sidebar_check.py`: `ctrl_t`, `middle_plus`, `middle_link`)
+- [ ] A left-click on the new-tab button uses panel-start placement; other page-opened tabs use sibling placement
+- [x] Closing a folded parent with branch-close enabled removes its whole branch; closing an unfolded parent outdents its children (`tabs.rs`: `remove_folded_branch_and_outdent_unfolded_children`; `sidebar_check.py`: `close_parents`)
 - [x] After close, selection prefers the next visible tab in the same panel, skipping folded descendants (`tabs.rs`: `next_active_stays_in_panel_and_skips_folded_descendants`)
 - [x] Folding hides descendants; rows report depth and descendant count (`tabs.rs`: `rows_hide_folded_descendants_and_report_branch_lengths`)
 - [x] Pinning outdents children and removes the pinned tab from the tree; unpinning places it at the panel start (`tabs.rs`: `pinning_outdents_children_and_unpinning_starts_panel`)
 - [x] Branch moves support before, inside and after positions, and moving to another panel while preserving descendants (`tabs.rs`: `move_branch_before_inside_after_and_across_panels`)
 - [x] Drop targets resolve tree depth, sibling/child positions and panel end, including the gap before a first child (`tabs.rs`: `drop_target_resolves_first_child_sibling_outdent_end_and_inside`, `drop_before_a_row_uses_the_gap_above_it`)
-- [ ] Dragging uses the middle half of a row for inside drops and horizontal pointer offset in 12 px steps for depth; a marker shows the destination. Dropping on a panel button moves the branch to its end. Hovering inside a row for 750 ms activates it
+- [x] Dragging into a row nests the tab; dragging out or above another row outdents or reorders it. Dropping a single tab on another panel button removes it from the source, appends it to the destination and updates its count (`sidebar_check.py`: `dragging`, `move_panel`)
+- [ ] Dragging uses the middle half of a row for inside drops and horizontal pointer offset in 12 px steps for depth; a marker shows the destination. A cross-panel drop moves the whole branch. Hovering inside a row for 750 ms activates it
 
 ### Page-opened tabs and tab state
 
@@ -76,7 +81,7 @@ The checked requirements below cover the tree model, not GPUI event wiring.
 
 ### Address bar and search
 
-- [ ] The Vivaldi-style toolbar has a rounded dark address field, security icon, highlighted host and no Go button
+- [ ] The 44 px Vivaldi-style toolbar has outline navigation icons, a rounded dark address field with matching shield/lock icons, highlighted host and no Go button
 - [x] Back and forward controls reflect navigation availability; buttons and Alt+Left/Right navigate history, and reload refreshes the active page (`toolbar_check.py`: `fresh-tab-buttons-disabled`, `two-pages-enable-back`, `back-button-enables-forward`, `forward-button`, `alt-left`, `alt-right`, `reload-button`)
 - [ ] Reload becomes Stop while loading; Stop cancels the active load
 - [x] The address follows the active tab URL; Enter loads the typed target (`smoke.py`: "clicking a link navigates and updates the URL bar", "clicking a tab row switches page and URL"; `toolbar_check.py`: `https-default`)
@@ -86,7 +91,8 @@ The checked requirements below cover the tree model, not GPUI event wiring.
 - [x] The address field offers history suggestions with Up/Down selection, Enter to open and Escape to revert the address (`toolbar_check.py`: `history-alpha-suggestion`, `history-beta-suggestion`, `history-down-enter`, `history-up-enter`, `escape-reverts-address`)
 - [x] Shortcut and default search navigate to the resolved engine (`toolbar_check.py`: `amazon-shortcut`, `google-shortcut`, `brave-default`)
 - [x] Search suggestions name the resolved engine, including a changed default (`config_check.py`: `plain-query-suggests-google`, `plain-query-navigates-to-google`; `smoke.py`: "address suggestions name the engine for the y prefix", "an unprefixed query uses the default engine (Brave)")
-- [ ] URL suggestions use a Go to label distinct from search; the configured history suggestion limit applies
+- [x] Typed-target suggestions use `Go to <url>` for navigation or `<Engine> search: <query>` for search, and resolve to the same target as direct entry (`toolbar.rs`: `typed_navigation_matches_the_address_resolver`)
+- [ ] The configured history suggestion limit applies
 - [ ] Ctrl+F opens the search bar, which names the engine for the current query; Escape dismisses the overlay and gives focus back to the page
 
 ### History
@@ -128,6 +134,7 @@ The checked requirements below cover the tree model, not GPUI event wiring.
 - `src/browser/sidebar.rs`, `src/browser/style.rs` — panel and tab rendering, drag and drop, style constants
 - `src/tabs.rs` — tab tree and drop-target rules
 - `src/browser/toolbar.rs` — address field, navigation controls and suggestion dropdown
+- `assets/icons/toolbar-*.svg` — browser-drawn outline icons; see `assets/icons/LICENSE-sidebery` for attribution of the other icons
 - `src/settings.rs` — search engines and address resolution
 - `src/history.rs`, `src/browser/history_panel.rs` — history store and sidebar history view
 - `src/prefs.rs`, `src/browser/config_page.rs` — preference store and internal editor
@@ -140,9 +147,11 @@ The checked requirements below cover the tree model, not GPUI event wiring.
 - `src/input.rs`, `src/tabs.rs`, `src/settings.rs`, `src/history.rs`, `src/prefs.rs` — unit tests cited above
 - `src/browser/toolbar.rs`, `src/browser/history_panel.rs`, `src/browser/config_page.rs` — component unit tests; do not prove integrated UI behavior
 - `src/engine.rs` — favicon PNG conversion unit test
-- `scripts/smoke.py` — private seat (cage + nested niri); integrated shell, page input, basic navigation, settings and panel cookie isolation
+- `scripts/smoke.py` — private seat (cage + nested niri); integrated shell, page input, basic navigation, settings and panel cookie isolation; 41/41 passed on retry after the layout changes (2026-11-30)
 - `scripts/links_check.py` — private seat; engine link routing, open/close events and favicon event
-- `scripts/sidebar_check.py` — private seat; at `c448ff5`, PASS: `ctrl_t`, `middle_plus`, `folding`, `dragging`, `pin`, `wheel`, `close_parents`, `close_button`; FAIL: `middle_link`, `move_panel`. Later shell changes are not covered by this run
+- `scripts/sidebar_check.py` — private seat; 10/10 passed on 2026-11-30, including `middle_link` and `move_panel`. Uses favicon pixels for indentation and panel-icon colors to locate buttons, with OCR for titles and counts
+- `scripts/layout.py` — shared scale-1 seat coordinates and OCR regions derived from `src/browser/style.rs` constants and local control offsets (test support, not a test)
+- One-off popup probe (`/tmp/popup-dismiss-probe-dqp8skks/results.json`, 2026-11-30, untracked) — hidden-panel selection, popup dismissal on sidebar/page mouse-down, toggle mouse-down and Escape
 - `scripts/history_check.py` — private seat; visit titles, local time, filtering, navigation, suggestions, persistence, clear and disabled history
 - `scripts/config_check.py` — private seat; editor, preference validation and persistence, ITP, internal-page visibility and focus
 - `scripts/toolbar_check.py` — private seat; navigation, reload, history selection, Escape and address resolution
@@ -155,8 +164,7 @@ The checked requirements below cover the tree model, not GPUI event wiring.
 
 ## Known gaps (current cycle)
 
-- [ ] Sidebar seat verification after `c448ff5`; the run at that revision passed eight checks but failed `middle_link` (title indent) and `move_panel` (destination count). The later hidden-panels and toolbar changes need a new run
-- [ ] Repeat full smoke after the surface recommit and shell changes; the earlier 41/41 run predates them, and a subsequent pre-recommit run failed tab closing, preferences and panel checks
+- [ ] Add a tracked regression test for hidden-panels popup dismissal; the one-off seat probe passed
 - [ ] Reload → Stop icon and Stop action: no slow fixture (`toolbar_check.py`: `reload-icon-becomes-stop` skipped)
 - [ ] Actual audio output in the private seat: only WebKit audio/mute events and sidebar badges are verified
 - [ ] WebGPU remains off; see [GPU features](../wiki/systems/engine.md#gpu-features-and-video)
