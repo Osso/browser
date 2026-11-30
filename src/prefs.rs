@@ -23,7 +23,7 @@ pub enum PrefKind {
     Str,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct PrefInfo {
     pub name: &'static str,
     pub kind: PrefKind,
@@ -60,55 +60,55 @@ struct PrefEntry {
 }
 
 static PREFS: &[PrefEntry] = &[
-    PrefInfo {
+    PrefEntry {
         name: "history.enabled",
         kind: PrefKind::Bool,
         default: PrefValueRef::Bool(true),
         description: "Record page visits in browsing history.",
     },
-    PrefInfo {
+    PrefEntry {
         name: "history.suggestions",
         kind: PrefKind::Int { min: 0, max: 20 },
         default: PrefValueRef::Int(8),
         description: "Maximum number of history suggestions in the address bar; 0 disables them.",
     },
-    PrefInfo {
+    PrefEntry {
         name: "privacy.tracking_prevention",
         kind: PrefKind::Bool,
         default: PrefValueRef::Bool(true),
         description: "Enable WebKit Intelligent Tracking Prevention for each session.",
     },
-    PrefInfo {
+    PrefEntry {
         name: "search.default_engine",
         kind: PrefKind::Choice(SEARCH_ENGINES),
         default: PrefValueRef::Str("b"),
         description: "Search-engine shortcut used for searches without an explicit shortcut.",
     },
-    PrefInfo {
+    PrefEntry {
         name: "sidebar.hide_empty_panels",
         kind: PrefKind::Bool,
         default: PrefValueRef::Bool(true),
         description: "Hide sidebar panels that have no tabs.",
     },
-    PrefInfo {
+    PrefEntry {
         name: "sidebar.wheel_switches_panels",
         kind: PrefKind::Bool,
         default: PrefValueRef::Bool(true),
         description: "Switch sidebar panels when the pointer wheel is used over the panel bar.",
     },
-    PrefInfo {
+    PrefEntry {
         name: "tabs.close_folded_branch",
         kind: PrefKind::Bool,
         default: PrefValueRef::Bool(true),
         description: "Close a folded tab's branch when its parent tab is closed.",
     },
-    PrefInfo {
+    PrefEntry {
         name: "tabs.new_tab_position",
         kind: PrefKind::Choice(TAB_POSITIONS),
         default: PrefValueRef::Str("start"),
         description: "Position for new tabs that do not have an opener tab.",
     },
-    PrefInfo {
+    PrefEntry {
         name: "tabs.opened_from_page",
         kind: PrefKind::Choice(OPENED_FROM_PAGE),
         default: PrefValueRef::Str("sibling"),
