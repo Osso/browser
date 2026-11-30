@@ -7,6 +7,7 @@ use std::time::SystemTime;
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -155,7 +156,7 @@ impl HistoryPanel {
         self.refresh(cx);
     }
 
-    fn render_filter(&self) -> impl IntoElement {
+    fn render_filter(&self) -> Div {
         div()
             .flex_none()
             .rounded(px(style::RADIUS))
@@ -169,7 +170,7 @@ impl HistoryPanel {
             )
     }
 
-    fn render_day(&self, day: &Day, filtering: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_day(&self, day: &Day, filtering: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let expanded = self.folding.expanded(day, filtering);
         let key = day_key(day);
         v_flex()
@@ -194,7 +195,7 @@ impl HistoryPanel {
         filtering: bool,
         expanded: bool,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> Stateful<Div> {
         panel_row("history-day-header")
             .when(expanded, |row| row.bg(style::active_bg()))
             .child(
@@ -216,12 +217,7 @@ impl HistoryPanel {
             }))
     }
 
-    fn render_visit(
-        &self,
-        index: usize,
-        visit: &Visit,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    fn render_visit(&self, index: usize, visit: &Visit, cx: &mut Context<Self>) -> Stateful<Div> {
         let title = if visit.title.is_empty() {
             &visit.url
         } else {
@@ -258,7 +254,7 @@ impl HistoryPanel {
             )
     }
 
-    fn render_clear(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_clear(&self, cx: &mut Context<Self>) -> Div {
         let label = if self.confirm_clear {
             "Click again to clear"
         } else {
