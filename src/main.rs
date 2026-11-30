@@ -1,7 +1,9 @@
 mod browser;
 mod engine;
+mod history;
 mod input;
 mod page;
+mod prefs;
 mod presenter;
 mod settings;
 mod stats;

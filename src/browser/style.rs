@@ -1,0 +1,170 @@
+//! Sidebar look, copied from Sidebery 5 for the user's settings: theme
+//! "proton", dark colour scheme, density "default", font size "s".
+//! Source files are under `src/styles/` in the Sidebery repository
+//! (`vars.styl`, `sidebar/tab.styl`, `sidebar/bar.navigation.styl`,
+//! `sidebar/bar.pinned-tabs.styl`, `sidebar/panel.tabs.styl`). Colours are
+//! Sidebery's dark fallbacks, used when the Firefox theme gives none.
+
+use gpui_kit::{Hsla, Pixels, Rgba, px, rgb, rgba};
+
+/// Root font size for font size "s" (`services/styles.fg.ts`).
+const ROOT_FONT: f32 = 15.5;
+
+/// Sidebery's `rem(n)`: n/16 of the root font size.
+fn rem(n: f32) -> Pixels {
+    px(n / 16.0 * ROOT_FONT)
+}
+
+pub fn tab_font() -> Pixels {
+    rem(15.0)
+}
+
+/// Child counts and nav-bar tab counts.
+pub fn count_font() -> Pixels {
+    rem(9.0)
+}
+
+pub const SIDEBAR_WIDTH: f32 = 260.0;
+
+// vars.styl, density "default".
+pub const MARGIN: f32 = 2.0;
+pub const RADIUS: f32 = 5.0;
+
+// tab.styl
+pub const TAB_PADDING: f32 = 2.0;
+pub const TITLE_LINE: f32 = 20.0;
+pub const TITLE_PADDING: f32 = 3.0;
+/// Row height: padding, title line and title padding (`--tabs-min-height`).
+pub const TAB_HEIGHT: f32 = TAB_PADDING * 2.0 + TITLE_LINE + TITLE_PADDING * 2.0;
+pub const INDENT: f32 = 10.0;
+pub const FAVICON: f32 = 16.0;
+/// Space around the favicon (`--tabs-fav-margin`).
+pub const FAV_MARGIN: f32 = (TITLE_LINE - FAVICON + TITLE_PADDING * 2.0) / 2.0;
+pub const CLOSE_MARGIN: f32 = 2.0;
+pub const AUDIO_BUTTON: f32 = 22.0;
+pub const PINNED_SIZE: f32 = 30.0;
+
+// bar.navigation.styl
+pub const NAV_BUTTON: f32 = 30.0;
+
+// panel.tabs.styl
+pub const NEW_TAB_BUTTON: f32 = 30.0;
+
+/// Pixels the pointer moves left per tree level when dropping
+/// (`drag-and-drop.fg.ts`: `(clientX - startX) / 12`).
+pub const DROP_LEVEL_STEP: f32 = 12.0;
+
+pub fn frame_bg() -> Rgba {
+    rgb(0x282828)
+}
+
+pub fn frame_fg() -> Rgba {
+    rgb(0xcccccc)
+}
+
+pub fn toolbar_bg() -> Rgba {
+    rgb(0x323232)
+}
+
+pub fn toolbar_fg() -> Rgba {
+    rgb(0xeeeeee)
+}
+
+/// Overlay on hovered rows and buttons (`#ffffff16`).
+pub fn hover_overlay() -> Rgba {
+    rgba(0xffffff16)
+}
+
+/// Overlay on pressed rows and buttons (`#ffffff24`).
+pub fn pressed_overlay() -> Rgba {
+    rgba(0xffffff24)
+}
+
+/// Active tab background (`--active-el-bg`).
+pub fn active_bg() -> Rgba {
+    rgba(0xffffff24)
+}
+
+pub fn active_fg() -> Rgba {
+    rgb(0xffffff)
+}
+
+/// Drop markers and selection (`--s-accent` fallback).
+pub fn accent() -> Rgba {
+    rgb(0x47cfff)
+}
+
+/// Tree level lines: 85% frame background, 15% frame foreground.
+pub fn indent_line() -> Rgba {
+    rgb(0x414141)
+}
+
+/// The spinner's track (`--tabs-progress-bg`).
+pub fn progress_track() -> Rgba {
+    rgba(0xffffff16)
+}
+
+pub fn with_opacity(color: Rgba, opacity: f32) -> Hsla {
+    let mut color: Hsla = color.into();
+    color.a *= opacity;
+    color
+}
+
+/// Sidebery's named panel and container colours (`vars.styl`, dark).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PanelColor {
+    Blue,
+    Purple,
+    Red,
+}
+
+impl PanelColor {
+    pub fn rgb(self) -> Rgba {
+        match self {
+            PanelColor::Blue => rgb(0x37adff),
+            PanelColor::Purple => rgb(0xc071fc),
+            PanelColor::Red => rgb(0xff613d),
+        }
+    }
+}
+
+/// Sidebery's icons (MIT, see `assets/icons/LICENSE-sidebery`), drawn with
+/// the element's text colour.
+pub mod icon {
+    pub const SEARCH: &[u8] = include_bytes!("../../assets/icons/search.svg");
+    pub const TABS: &[u8] = include_bytes!("../../assets/icons/tabs.svg");
+    pub const PLAY: &[u8] = include_bytes!("../../assets/icons/play.svg");
+    pub const CODE: &[u8] = include_bytes!("../../assets/icons/code.svg");
+    pub const EXPAND: &[u8] = include_bytes!("../../assets/icons/expand.svg");
+    pub const LOUD: &[u8] = include_bytes!("../../assets/icons/loud-badge.svg");
+    pub const MUTE: &[u8] = include_bytes!("../../assets/icons/mute-badge.svg");
+    pub const CLOSE: &[u8] = include_bytes!("../../assets/icons/close.svg");
+    pub const PLUS: &[u8] = include_bytes!("../../assets/icons/plus.svg");
+    pub const SETTINGS: &[u8] = include_bytes!("../../assets/icons/settings.svg");
+    /// Shown for pages without a favicon.
+    pub const WEB: &[u8] = include_bytes!("../../assets/icons/web.svg");
+    pub const SPINNER_TRACK: &[u8] = include_bytes!("../../assets/icons/spinner-track.svg");
+    pub const SPINNER_ARC: &[u8] = include_bytes!("../../assets/icons/spinner-arc.svg");
+    pub const BACK: &[u8] = include_bytes!("../../assets/icons/arrow-left.svg");
+    pub const FORWARD: &[u8] = include_bytes!("../../assets/icons/arrow-right.svg");
+    pub const RELOAD: &[u8] = include_bytes!("../../assets/icons/reload.svg");
+    pub const STOP: &[u8] = include_bytes!("../../assets/icons/x.svg");
+    pub const LOCK: &[u8] = include_bytes!("../../assets/icons/lock.svg");
+    pub const SHIELD: &[u8] = include_bytes!("../../assets/icons/shield.svg");
+    pub const CLOCK: &[u8] = include_bytes!("../../assets/icons/clock.svg");
+    pub const TRASH: &[u8] = include_bytes!("../../assets/icons/trash.svg");
+}
+
+// Toolbar, after Vivaldi's dark toolbar (user screenshot): a toolbar the
+// colour of Sidebery's nav bar holding a darker, rounded address field.
+pub const TOOLBAR_HEIGHT: f32 = 40.0;
+pub const ADDRESS_HEIGHT: f32 = 30.0;
+
+pub fn address_bg() -> Rgba {
+    rgb(0x1c1c1c)
+}
+
+/// The path and query after the highlighted host.
+pub fn dim_fg() -> Rgba {
+    rgb(0x8a8a8a)
+}

@@ -12,6 +12,11 @@ use gpui_kit::component::{ActiveTheme as _, Selectable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+mod config_page;
+mod history_panel;
+mod style;
+mod toolbar;
+
 use crate::engine::{Command, Engine, Event, TabId};
 use crate::page::Page;
 use crate::settings::{SEARCH_ENGINES, Settings, normalized_url, truncated_title};
