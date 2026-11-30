@@ -99,17 +99,17 @@ def sign_in(seat, page):
     click_word(seat, page, 'Sign')
 
 
-def approve(seat, prompt):
-    # The small colored button is missed by full-screen OCR. Read just its
-    # observed bounds at the fixed scale-1 seat geometry before clicking.
+def click_prompt_button(seat, prompt, label, bounds, center):
+    # Read the small button's label at the observed scale-1 geometry before
+    # clicking; full-screen OCR misses these labels.
     with tempfile.TemporaryDirectory() as directory:
-        crop = Path(directory) / 'approve.png'
-        subprocess.run(['magick', str(prompt), '-crop', '62x22+768+368',
+        crop = Path(directory) / 'button.png'
+        subprocess.run(['magick', str(prompt), '-crop', bounds,
                         '+repage', '-resize', '400%', '-colorspace', 'gray',
                         '-threshold', '55%', '-negate', str(crop)], check=True)
-        assert 'Approve' in subprocess.check_output(
+        assert label in subprocess.check_output(
             ['tesseract', str(crop), 'stdout', '--psm', '7'], text=True), prompt
-    seat.click(799, 378)
+    seat.click(*center)
 
 
 def wait_prompt(seat, name):
@@ -148,14 +148,14 @@ def check_roundtrip(seat, url, log, binary):
     seat.type('audit-fixture')
     seat.key('Return')
     prompt = wait_prompt(seat, 'approve-prompt')
-    approve(seat, prompt)
+    click_prompt_button(seat, prompt, 'Approve', '62x22+768+368', (799, 378))
     focus(seat, 'browser')
     accepted = wait_text(seat, 'approve-verified', 'VERIFIED')
     assert verified_count(log) == 1, log.read_text()
 
     sign_in(seat, accepted)
     prompt = wait_prompt(seat, 'deny-prompt')
-    click_word(seat, prompt, 'Deny')
+    click_prompt_button(seat, prompt, 'Deny', '42x22+789+400', (810, 411))
     focus(seat, 'browser')
     wait_text(seat, 'denied', 'NotAllowedError')
     assert verified_count(log) == 1, log.read_text()
@@ -176,9 +176,19 @@ def check_abort(seat, fixture_url):
     wait_prompt(seat, 'navigate-prompt')
     focus(seat, 'browser')
     navigate(seat, fixture_url + '&next=1')
-    wait_text(seat, 'navigated', 'Ready')
+    page = wait_text(seat, 'navigated', 'Ready')
     focus(seat, 'enpass-gui')
     wait_text(seat, 'navigate-prompt-closed', 'PASSKEY SIGN-IN', absent=True)
+    focus(seat, 'browser')
+    click_word(seat, page, 'Open')
+    popup = wait_text(seat, 'popup-ready', 'Popup ready')
+    click_word(seat, popup, 'Request')
+    wait_prompt(seat, 'popup-prompt')
+    focus(seat, 'browser')
+    click_word(seat, popup, 'Close')
+    wait_text(seat, 'popup-closed', 'Enpass cancellation test')
+    focus(seat, 'enpass-gui')
+    wait_text(seat, 'close-prompt-closed', 'PASSKEY SIGN-IN', absent=True)
 
 
 def main():

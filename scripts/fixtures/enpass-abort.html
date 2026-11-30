@@ -6,13 +6,22 @@
 <button id="start">Request passkey</button>
 <button id="abort">Abort request</button>
 <a href="enpass-abort.html" target="_blank" id="popup">Open popup</a>
+<button id="close" hidden>Close popup</button>
 <p id="result">Ready</p>
 <script>
 let controller;
 const result = document.getElementById('result');
 const decode = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
-const credentialId = new URL(location.href).searchParams.get('credential');
-document.querySelector('#popup').search = location.search;
+const params = new URL(location.href).searchParams;
+const credentialId = params.get('credential');
+if (params.has('popup')) {
+  document.querySelector('h1').textContent = 'Popup ready';
+  document.querySelector('#popup').hidden = true;
+  document.querySelector('#close').hidden = false;
+  document.querySelector('#close').onclick = () => window.close();
+} else {
+  document.querySelector('#popup').search = location.search + '&popup=1';
+}
 document.querySelector('#start').onclick = async () => {
   controller = new AbortController();
   result.textContent = 'Waiting for approval';
