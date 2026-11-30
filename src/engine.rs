@@ -585,23 +585,10 @@ impl OpenHooks {
     ) -> WebView {
         let tab = self.tab_ids.fetch_add(1, Ordering::Relaxed);
         let web_view = WebView::builder().related_view(source).build();
-        let Some(view) = web_view.wpe_view() else {
-            report_failure(&self.events, format!("opened tab {tab} has no WPEView"));
-            return web_view;
-        };
-        if let Err(error) = self.presenter.borrow_mut().add_pending(&view) {
-            report_failure(&self.events, format!("opened tab {tab}: {error}"));
+        if let Err(error) = self.register_pending_tab(tab, &web_view) {
+            report_failure(&self.events, error);
             return web_view;
         }
-        connect_signals(tab, &web_view, &self.events, self.clone());
-        self.pending.borrow_mut().insert(
-            tab,
-            EngineTab {
-                web_view: web_view.clone(),
-                view,
-                surface: None,
-            },
-        );
         send_event(
             &self.events,
             Event::Opened {
@@ -614,6 +601,26 @@ impl OpenHooks {
             web_view.load_uri(&url);
         }
         web_view
+    }
+
+    fn register_pending_tab(&self, tab: TabId, web_view: &WebView) -> Result<(), String> {
+        let view = web_view
+            .wpe_view()
+            .ok_or_else(|| format!("opened tab {tab} has no WPEView"))?;
+        self.presenter
+            .borrow_mut()
+            .add_pending(&view)
+            .map_err(|error| format!("opened tab {tab}: {error}"))?;
+        connect_signals(tab, web_view, &self.events, self.clone());
+        self.pending.borrow_mut().insert(
+            tab,
+            EngineTab {
+                web_view: web_view.clone(),
+                view,
+                surface: None,
+            },
+        );
+        Ok(())
     }
 }
 
