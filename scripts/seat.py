@@ -1,0 +1,202 @@
+"""Private headless Wayland seat for driving the browser in tests.
+
+Starts `cage` on wlroots' headless backend with its own XDG_RUNTIME_DIR and
+D-Bus session, so nothing reaches the user's compositor, input or bus.
+Input goes through the virtual pointer/keyboard protocols (wlrctl, wtype);
+screenshots through wlr-screencopy (grim).
+"""
+
+import os
+import shutil
+import signal
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+# Built by `cargo build --example vpointer`.
+VPOINTER = Path(__file__).resolve().parent.parent / "target/debug/examples/vpointer"
+
+
+BUS_CONFIG = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <listen>unix:tmpdir=/tmp</listen>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+"""
+
+
+def seat_processes(runtime: Path) -> list[int]:
+    """PIDs of our processes started inside the seat's runtime directory."""
+    marker = f"XDG_RUNTIME_DIR={runtime}".encode()
+    pids = []
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit() or int(entry.name) == os.getpid():
+            continue
+        try:
+            if marker in (entry / "environ").read_bytes().split(b"\0"):
+                pids.append(int(entry.name))
+        except OSError:
+            continue
+    return pids
+
+
+class Seat:
+    def __init__(self, app: list[str], out: Path, width=1280, height=800, renderer="gles2", env=None):
+        self.out = out
+        self.out.mkdir(parents=True, exist_ok=True)
+        self.runtime = Path(tempfile.mkdtemp(prefix="browser-seat-"))
+        os.chmod(self.runtime, 0o700)
+        self.size = (width, height)
+        self.vpointer = None
+        base = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS")}
+        base.update(
+            XDG_RUNTIME_DIR=str(self.runtime),
+            WLR_BACKENDS="headless",
+            WLR_RENDERER=renderer,
+            WLR_LIBINPUT_NO_DEVICES="1",
+            WLR_HEADLESS_OUTPUTS="1",
+        )
+        if renderer == "pixman":
+            base["VK_DRIVER_FILES"] = "/usr/share/vulkan/icd.d/lvp_icd.json"
+        base.update(env or {})
+        self.log = open(out / "app.log", "w")
+        # A bus with no service directories: nothing gets activated on it, so
+        # no portal or gvfs daemon outlives the seat.
+        bus_config = self.runtime / "bus.conf"
+        bus_config.write_text(BUS_CONFIG)
+        cmd = ["dbus-run-session", f"--config-file={bus_config}", "--", "cage", "-d", "--", *app]
+        self.proc = subprocess.Popen(cmd, env=base, stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True)
+        self.env = dict(base)
+        self.env["WAYLAND_DISPLAY"] = self._wait_socket()
+        self._set_mode()
+
+    def _wait_socket(self, timeout=15.0) -> str:
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            for p in self.runtime.iterdir():
+                if p.name.startswith("wayland-") and not p.name.endswith(".lock"):
+                    return p.name
+            if self.proc.poll() is not None:
+                raise RuntimeError(f"cage exited {self.proc.returncode}; see {self.out/'app.log'}")
+            time.sleep(0.1)
+        raise RuntimeError("cage socket did not appear")
+
+    def _set_mode(self):
+        # The headless output starts at 1280x720; wlr-randr is not installed,
+        # so keep the default when the size matches it.
+        self.size = (1280, 720)
+
+    def alive(self) -> bool:
+        return self.proc.poll() is None
+
+    def run(self, *cmd: str):
+        r = subprocess.run(cmd, env=self.env, capture_output=True, text=True, timeout=20)
+        if r.returncode != 0:
+            raise RuntimeError(f"{' '.join(cmd)} failed: {r.stderr.strip()}")
+        return r.stdout
+
+    def screenshot(self, name: str) -> Path:
+        path = self.out / f"{name}.png"
+        self.run("grim", str(path))
+        return path
+
+    def _pointer(self, command: str):
+        """Sends one command to the seat's long-lived virtual pointer."""
+        if self.vpointer is None:
+            self.vpointer = subprocess.Popen(
+                [str(VPOINTER), str(self.size[0]), str(self.size[1])],
+                env=self.env,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                text=True,
+            )
+        self.vpointer.stdin.write(command + "\n")
+        self.vpointer.stdin.flush()
+        reply = self.vpointer.stdout.readline().strip()
+        if reply != "ok":
+            raise RuntimeError(f"vpointer {command!r}: {reply or 'exited'}")
+
+    def move(self, x: int, y: int):
+        self._pointer(f"move {x} {y}")
+
+    def click(self, x: int, y: int, button="left"):
+        self.move(x, y)
+        time.sleep(0.1)
+        self._pointer(f"click {button}")
+
+    def drag(self, start: tuple[int, int], end: tuple[int, int], steps=10):
+        self.move(*start)
+        self._pointer("down left")
+        for i in range(1, steps + 1):
+            x = start[0] + (end[0] - start[0]) * i // steps
+            y = start[1] + (end[1] - start[1]) * i // steps
+            self.move(x, y)
+            time.sleep(0.02)
+        self._pointer("up left")
+
+    def scroll(self, steps: int):
+        self._pointer(f"scroll {steps}")
+
+    def type(self, text: str):
+        # Each wtype run makes a new virtual keyboard; clients that are still
+        # loading its keymap drop the first key, so lead with a harmless one.
+        self.run("wtype", "-d", "15", "-k", "Shift_L", "--", text)
+
+    def key(self, key: str, mods: tuple[str, ...] = ()):
+        args = ["wtype", "-k", "Shift_L"]
+        for m in mods:
+            args += ["-M", m]
+        args += ["-k", key]
+        for m in reversed(mods):
+            args += ["-m", m]
+        self.run(*args)
+
+    def find_text(self, image: Path, word: str):
+        """Centre of the first OCR word equal to `word`, or None."""
+        tsv = subprocess.run(["tesseract", str(image), "-", "tsv"], capture_output=True, text=True).stdout
+        for line in tsv.splitlines()[1:]:
+            cols = line.split("\t")
+            if len(cols) == 12 and cols[11].strip() == word:
+                left, top, w, h = map(int, cols[6:10])
+                return left + w // 2, top + h // 2
+        return None
+
+    def text(self, image: Path) -> str:
+        return subprocess.run(["tesseract", str(image), "-"], capture_output=True, text=True).stdout
+
+    def close(self):
+        if self.vpointer is not None:
+            self.vpointer.stdin.close()
+            self.vpointer.wait(timeout=5)
+        if self.alive():
+            os.killpg(self.proc.pid, signal.SIGTERM)
+            try:
+                self.proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                os.killpg(self.proc.pid, signal.SIGKILL)
+                self.proc.wait()
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            for pid in seat_processes(self.runtime):
+                try:
+                    os.kill(pid, sig)
+                except ProcessLookupError:
+                    pass
+            time.sleep(0.5)
+        left = seat_processes(self.runtime)
+        self.log.close()
+        shutil.rmtree(self.runtime, ignore_errors=True)
+        if left:
+            raise RuntimeError(f"seat processes survived cleanup: {left}")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()

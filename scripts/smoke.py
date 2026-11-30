@@ -1,0 +1,172 @@
+"""Drive the browser in a private headless seat and capture evidence.
+
+usage: python scripts/smoke.py OUT_DIR [--binary PATH]
+Build first: cargo build --bins --examples
+
+Writes numbered screenshots, app.log and results.json to OUT_DIR. Each
+check records the OCR text it judged. Coordinates assume the seat's
+1280x720 output and the layout of scripts/fixtures/input.html.
+"""
+
+import argparse
+import json
+import re
+import time
+from pathlib import Path
+
+from seat import Seat
+
+ROOT = Path(__file__).resolve().parent.parent
+PROBE = (ROOT / "scripts/fixtures/input.html").as_uri()
+
+URL_BAR = (700, 23)
+PROBE_FIELD = (450, 272)
+PROBE_LINK = (330, 331)
+PAGE_MIDDLE = (700, 500)
+FIRST_TAB_ROW = (100, 66)
+SECOND_TAB_ROW = (100, 102)
+CONTAINER_ALL = (22, 22)
+CONTAINER_WORK = (94, 22)
+SETTINGS_BUTTON = (145, 700)
+
+
+class Smoke:
+    def __init__(self, seat: Seat):
+        self.seat = seat
+        self.results = []
+        self.n = 0
+
+    def look(self, name: str, wait=1.5) -> str:
+        time.sleep(wait)
+        self.n += 1
+        # Lower-cased: OCR mixes up the case of letters like W/w.
+        return self.seat.text(self.seat.screenshot(f"{self.n:02d}-{name}")).lower()
+
+    def check(self, name: str, ok: bool, seen: str):
+        self.results.append({"step": name, "ok": bool(ok), "seen": seen.strip()[:500]})
+        print(("PASS " if ok else "FAIL ") + name)
+
+    @staticmethod
+    def line(text: str, label: str) -> str:
+        return next((l for l in text.splitlines() if label.lower() in l), text)
+
+
+def navigate(seat: Seat, url: str):
+    seat.click(*URL_BAR)
+    seat.key("a", ("ctrl",))
+    seat.type(url)
+    seat.key("Return")
+
+
+def run(seat: Seat) -> list:
+    s = Smoke(seat)
+
+    text = s.look("start", wait=5)
+    s.check("window opens with one new tab", "new tab" in text, text)
+
+    seat.type("example.com")
+    seat.key("Return")
+    text = s.look("example", wait=6)
+    s.check("typed URL gets https and renders", "documentation" in text and "https://example.com" in text, text)
+    s.check("tab title follows the page", "example domain" in text, text)
+
+    seat.key("t", ("ctrl",))
+    seat.type(PROBE)
+    seat.key("Return")
+    text = s.look("probe", wait=4)
+    s.check("ctrl+t opens a second tab", "input probe" in text and "example domain" in text, text)
+    s.check("page has focus after loading", "focus yes" in text, s.line(text, "FOCUS"))
+
+    seat.click(*PROBE_FIELD)
+    seat.type("Hello World")
+    text = s.look("typed")
+    s.check("click reaches the page at page coordinates", re.search(r"click b0 2\d\d,2\d\d n1", text), s.line(text, "CLICK"))
+    s.check("typed text lands in the field", "hello world" in text, text)
+    s.check("keydown reports the key", "key d" in text, s.line(text, "KEY"))
+    s.check("keydown reports the physical code", "code keyd" in text, s.line(text, "KEY"))
+
+    seat.key("BackSpace")
+    text = s.look("backspace")
+    s.check("backspace edits the field", "hello worl" in text and "hello world" not in text, text)
+
+    seat.key("a", ("ctrl",))
+    seat.type("x")
+    text = s.look("select-all")
+    s.check("ctrl+a then typing replaces the field text", "hello" not in text, text)
+
+    seat.click(*PROBE_FIELD, button="right")
+    text = s.look("right-click", wait=1)
+    s.check("right button reports button 2", "click b2" in text, s.line(text, "CLICK"))
+
+    seat.move(*PAGE_MIDDLE)
+    seat.scroll(2)
+    text = s.look("scroll-down")
+    s.check("wheel down scrolls down", "wheel 1" in text, s.line(text, "WHEEL"))
+    scrolled = re.search(r"scrolly (\d+)", text)
+    s.check("two notches move the page 100-300 px", scrolled and 100 <= int(scrolled.group(1)) <= 300, s.line(text, "SCROLLY"))
+    seat.scroll(-2)
+    text = s.look("scroll-up")
+    s.check("wheel up scrolls back to the top", "scrolly 0" in text, s.line(text, "SCROLLY"))
+
+    seat.click(*PROBE_LINK)
+    text = s.look("link")
+    s.check("clicking a link navigates and updates the URL bar", "linked" in text, s.line(text, "file://"))
+
+    seat.click(*FIRST_TAB_ROW)
+    text = s.look("select-first-tab")
+    s.check("clicking a tab row switches page and URL", "documentation" in text and "https://example.com" in text, text)
+    seat.click(*SECOND_TAB_ROW)
+    text = s.look("select-second-tab")
+    s.check("switching back shows the probe again", "scrolly" in text, text)
+
+    seat.click(*CONTAINER_WORK)
+    text = s.look("work-container")
+    s.check("Work container hides Default tabs", "example domain" not in text and "input probe" not in text, text)
+    seat.key("t", ("ctrl",))
+    text = s.look("work-new-tab")
+    s.check("new tab opens in the selected container", "new tab" in text, text)
+    seat.click(*CONTAINER_ALL)
+    text = s.look("all-containers")
+    s.check("All shows every tab", all(t in text for t in ("example domain", "input probe", "new tab")), text)
+
+    seat.click(*FIRST_TAB_ROW, button="middle")
+    text = s.look("middle-close")
+    s.check("middle-click closes a tab", "example domain" not in text and "input probe" in text, text)
+
+    seat.click(*SETTINGS_BUTTON)
+    text = s.look("settings")
+    s.check("settings button opens the settings panel", "default engine" in text, text)
+    seat.key("Escape")
+    text = s.look("settings-escape")
+    s.check("escape closes the settings panel", "default engine" not in text, text)
+
+    seat.key("f", ("ctrl",))
+    seat.type("w Paris")
+    text = s.look("search-bar")
+    s.check("search bar names the engine for the w prefix", "[wikipedia]" in text, s.line(text, "Search"))
+    seat.key("Return")
+    text = s.look("searched", wait=7)
+    s.check("search loads Wikipedia in the active tab", "en.wikipedia.org" in text and "paris" in text, text)
+
+    return s.results
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--binary", default=str(ROOT / "target/debug/browser"))
+    args = parser.parse_args()
+    with Seat([args.binary], args.out, env={"RUST_LOG": "browser=info,warn"}) as seat:
+        results = run(seat)
+        results.append({"step": "app still running at the end", "ok": seat.alive(), "seen": ""})
+    log = (args.out / "app.log").read_text(errors="replace")
+    problems = [l for l in log.splitlines() if "CRITICAL" in l or "panicked" in l or "ERROR browser" in l]
+    results.append({"step": "no CRITICAL, panic or error in the log", "ok": not problems, "seen": "\n".join(problems[:5])})
+    (args.out / "results.json").write_text(json.dumps(results, indent=2))
+    failed = [r["step"] for r in results if not r["ok"]]
+    print(f"{len(results) - len(failed)}/{len(results)} passed")
+    raise SystemExit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

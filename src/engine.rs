@@ -12,8 +12,9 @@ use std::time::Instant;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+use glib::prelude::*;
 use glib::translate::from_glib_full;
-use wpe_platform::{BufferExt as _, ToplevelExt as _, ViewExt as _};
+use wpe_platform::{BufferExt as _, DisplayExt as _, ToplevelExt as _, ViewExt as _};
 use wpe_webkit::{NetworkSession, WebView, WebViewExt as _};
 
 use crate::input::PageInput;
@@ -113,11 +114,23 @@ impl Engine {
     }
 }
 
+/// Reports the engine thread's death to the window if it unwinds.
+struct PanicReporter(UnboundedSender<Event>);
+
+impl Drop for PanicReporter {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            report_failure(&self.0, "the WebKit thread panicked; see the log".into());
+        }
+    }
+}
+
 fn run_engine(
     containers: usize,
     mut commands: UnboundedReceiver<Command>,
     events: UnboundedSender<Event>,
 ) {
+    let _reporter = PanicReporter(events.clone());
     let context = glib::MainContext::default();
     let _owner = match context.acquire() {
         Ok(guard) => guard,
@@ -155,6 +168,7 @@ struct EngineTab {
 
 struct EngineState {
     display: wpe_platform::Display,
+    keycodes: Keycodes,
     sessions: Vec<NetworkSession>,
     tabs: HashMap<TabId, EngineTab>,
     active: Option<TabId>,
@@ -170,6 +184,7 @@ impl EngineState {
         wpe_platform::DisplayExt::connect(&display)
             .map_err(|error| format!("headless display: {error}"))?;
         Ok(Self {
+            keycodes: Keycodes::new(&display),
             display,
             sessions: (0..containers)
                 .map(|_| NetworkSession::new_ephemeral())
@@ -193,7 +208,10 @@ impl EngineState {
                 height,
                 scale,
             } => self.resize(width as i32, height as i32, scale),
-            Command::Input { tab, input } => self.with_tab(tab, |t| dispatch_input(&t.view, input)),
+            Command::Input { tab, input } => {
+                let input = self.keycodes.fill(input);
+                self.with_tab(tab, |t| dispatch_input(&t.view, input))
+            }
             Command::Focus { tab, focused } => self.with_tab(tab, |t| match focused {
                 true => t.view.focus_in(),
                 false => t.view.focus_out(),
@@ -300,10 +318,42 @@ fn connect_signals(
     });
 }
 
+/// DRM fourccs of the formats whose bytes are B, G, R, A/X in memory.
+const DRM_FORMAT_XRGB8888: u32 = u32::from_le_bytes(*b"XR24");
+const DRM_FORMAT_ARGB8888: u32 = u32::from_le_bytes(*b"AR24");
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Alpha {
+    /// The fourth byte is real alpha.
+    Present,
+    /// The fourth byte is padding (XRGB); the frame is opaque.
+    Ignored,
+}
+
+/// How to read a buffer's bytes as BGRA. SHM buffers are always ARGB8888.
+fn buffer_alpha(buffer: &wpe_platform::Buffer) -> Result<Alpha, String> {
+    let Some(dmabuf) = buffer.downcast_ref::<wpe_platform::BufferDMABuf>() else {
+        return Ok(Alpha::Present);
+    };
+    match dmabuf.format() {
+        DRM_FORMAT_XRGB8888 => Ok(Alpha::Ignored),
+        DRM_FORMAT_ARGB8888 => Ok(Alpha::Present),
+        other => Err(format!(
+            "unsupported DMA-BUF format {:?}",
+            fourcc_name(other)
+        )),
+    }
+}
+
+fn fourcc_name(fourcc: u32) -> String {
+    String::from_utf8_lossy(&fourcc.to_le_bytes()).into_owned()
+}
+
 fn read_frame(buffer: &wpe_platform::Buffer) -> Result<Frame, String> {
+    let alpha = buffer_alpha(buffer)?;
     let pixels = buffer.import_to_pixels().map_err(|e| e.to_string())?;
     let (width, height) = (buffer.width() as u32, buffer.height() as u32);
-    let bgra = pack_rows(&pixels, width, height)?;
+    let bgra = pack_rows(&pixels, width, height, alpha)?;
     Ok(Frame {
         width,
         height,
@@ -312,8 +362,8 @@ fn read_frame(buffer: &wpe_platform::Buffer) -> Result<Frame, String> {
 }
 
 /// Copies `height` rows of `width * 4` bytes out of `pixels`, whose rows may
-/// be padded to a larger stride.
-fn pack_rows(pixels: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
+/// be padded to a larger stride. Padding alpha bytes become opaque.
+fn pack_rows(pixels: &[u8], width: u32, height: u32, alpha: Alpha) -> Result<Vec<u8>, String> {
     let row = width as usize * 4;
     let rows = height as usize;
     if rows == 0 || row == 0 {
@@ -326,14 +376,91 @@ fn pack_rows(pixels: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> 
             pixels.len()
         ));
     }
-    if stride == row {
-        return Ok(pixels[..row * rows].to_vec());
-    }
     let mut packed = Vec::with_capacity(row * rows);
-    for line in pixels.chunks_exact(stride).take(rows) {
-        packed.extend_from_slice(&line[..row]);
+    if stride == row {
+        packed.extend_from_slice(&pixels[..row * rows]);
+    } else {
+        for line in pixels.chunks_exact(stride).take(rows) {
+            packed.extend_from_slice(&line[..row]);
+        }
+    }
+    if alpha == Alpha::Ignored {
+        for px in packed.chunks_exact_mut(4) {
+            px[3] = 0xff;
+        }
     }
     Ok(packed)
+}
+
+/// Hardware keycodes for keysyms, from the display's keymap. GPUI hands us
+/// the keysym only; WebKit needs the keycode for `KeyboardEvent.code`.
+struct Keycodes {
+    keymap: Option<wpe_platform::Keymap>,
+    cache: HashMap<u32, u32>,
+}
+
+impl Keycodes {
+    fn new(display: &wpe_platform::Display) -> Self {
+        let keymap = display.keymap();
+        if keymap.is_none() {
+            log::warn!("webkit engine: display has no keymap; KeyboardEvent.code stays empty");
+        }
+        Self {
+            keymap,
+            cache: HashMap::new(),
+        }
+    }
+
+    fn fill(&mut self, input: PageInput) -> PageInput {
+        let PageInput::Key {
+            pressed,
+            keyval,
+            modifiers,
+            ..
+        } = input
+        else {
+            return input;
+        };
+        let keycode = match &self.keymap {
+            Some(keymap) => *self
+                .cache
+                .entry(keyval)
+                .or_insert_with(|| keycode_for_keyval(keymap, keyval)),
+            None => 0,
+        };
+        PageInput::Key {
+            pressed,
+            keyval,
+            keycode,
+            modifiers,
+        }
+    }
+}
+
+/// The keycode that types `keyval` at the lowest shift level, or 0.
+fn keycode_for_keyval(keymap: &wpe_platform::Keymap, keyval: u32) -> u32 {
+    use glib::translate::ToGlibPtr as _;
+    let mut entries: *mut wpe_platform::ffi::WPEKeymapEntry = std::ptr::null_mut();
+    let mut count: u32 = 0;
+    // SAFETY: on success the keymap returns a g_malloc'd array of `count`
+    // entries that we own and free.
+    unsafe {
+        let found = wpe_platform::ffi::wpe_keymap_get_entries_for_keyval(
+            keymap.to_glib_none().0,
+            keyval,
+            &mut entries,
+            &mut count,
+        );
+        if found == 0 || entries.is_null() {
+            return 0;
+        }
+        let keycode = std::slice::from_raw_parts(entries, count as usize)
+            .iter()
+            .min_by_key(|entry| (entry.group, entry.level))
+            .map_or(0, |entry| entry.keycode);
+        glib::ffi::g_free(entries.cast());
+        keycode
+    }
 }
 
 fn dispatch_input(view: &wpe_platform::View, input: PageInput) {
@@ -382,7 +509,8 @@ fn dispatch_input(view: &wpe_platform::View, input: PageInput) {
             button,
             x,
             y,
-            count,
+            // WPE only accepts a press count on button-down events.
+            if pressed { count } else { 0 },
         ),
         PageInput::Scroll {
             x,
@@ -410,6 +538,7 @@ fn dispatch_input(view: &wpe_platform::View, input: PageInput) {
         PageInput::Key {
             pressed,
             keyval,
+            keycode,
             modifiers,
         } => WpeEvent::keyboard_new(
             if pressed {
@@ -421,7 +550,7 @@ fn dispatch_input(view: &wpe_platform::View, input: PageInput) {
             InputSource::Keyboard,
             0,
             mods(modifiers),
-            0,
+            keycode,
             keyval,
         ),
     };
@@ -430,24 +559,43 @@ fn dispatch_input(view: &wpe_platform::View, input: PageInput) {
 
 #[cfg(test)]
 mod tests {
-    use super::pack_rows;
+    use super::{Alpha, DRM_FORMAT_XRGB8888, fourcc_name, pack_rows};
 
     #[test]
     fn packed_rows_are_copied_unchanged() {
         let pixels: Vec<u8> = (0..16).collect();
-        assert_eq!(pack_rows(&pixels, 2, 2).unwrap(), pixels);
+        assert_eq!(pack_rows(&pixels, 2, 2, Alpha::Present).unwrap(), pixels);
     }
 
     #[test]
     fn padded_rows_drop_their_padding() {
         // 1 pixel wide, stride 8: each row has 4 bytes of padding.
         let pixels = [1, 2, 3, 4, 0, 0, 0, 0, 5, 6, 7, 8, 0, 0, 0, 0];
-        assert_eq!(pack_rows(&pixels, 1, 2).unwrap(), [1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(
+            pack_rows(&pixels, 1, 2, Alpha::Present).unwrap(),
+            [1, 2, 3, 4, 5, 6, 7, 8]
+        );
+    }
+
+    #[test]
+    fn xrgb_frames_become_opaque() {
+        // What WebKit 2.54 sends: XR24 with the padding byte zero.
+        let pixels = [238, 238, 238, 0, 10, 20, 30, 0];
+        assert_eq!(
+            pack_rows(&pixels, 2, 1, Alpha::Ignored).unwrap(),
+            [238, 238, 238, 255, 10, 20, 30, 255]
+        );
+    }
+
+    #[test]
+    fn xrgb_fourcc_matches_drm() {
+        assert_eq!(DRM_FORMAT_XRGB8888, 0x3432_5258);
+        assert_eq!(fourcc_name(DRM_FORMAT_XRGB8888), "XR24");
     }
 
     #[test]
     fn short_buffers_are_rejected() {
-        assert!(pack_rows(&[0; 7], 1, 2).is_err());
-        assert!(pack_rows(&[], 0, 0).is_err());
+        assert!(pack_rows(&[0; 7], 1, 2, Alpha::Present).is_err());
+        assert!(pack_rows(&[], 0, 0, Alpha::Present).is_err());
     }
 }

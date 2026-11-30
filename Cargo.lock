@@ -737,6 +737,8 @@ dependencies = [
  "log",
  "smallvec",
  "urlencoding",
+ "wayland-client",
+ "wayland-protocols-wlr",
  "wpe-platform",
  "wpe-webkit",
 ]

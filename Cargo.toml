@@ -15,3 +15,8 @@ smallvec = "1"
 urlencoding = "2.1"
 wpe-platform = "2.54"
 wpe-webkit = "2.54"
+
+[dev-dependencies]
+# examples/vpointer.rs, the test seat's virtual pointer (already in GPUI's tree).
+wayland-client = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }

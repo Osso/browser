@@ -189,6 +189,7 @@ impl Page {
         self.send_input(PageInput::Key {
             pressed,
             keyval,
+            keycode: 0,
             modifiers: input::modifier_bits(&keystroke.modifiers, None),
         });
         true

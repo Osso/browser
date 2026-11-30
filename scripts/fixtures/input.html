@@ -1,0 +1,46 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Input Probe</title>
+<style>
+  body { font: 22px sans-serif; margin: 20px; }
+  #log { position: fixed; left: 20px; top: 10px; background: #fff; }
+  #log div { margin: 4px 0; }
+  #top { height: 190px; }
+  #field { font: 22px sans-serif; width: 400px; }
+  #spacer { height: 4000px; background: linear-gradient(#fff, #9cf); }
+  #spin { width: 80px; height: 80px; background: #c33; position: fixed; right: 40px; top: 40px; }
+  a { font-size: 28px; }
+</style>
+</head>
+<body>
+<div id="log">
+  <div>KEY <span id="key">none</span> CODE <span id="code">none</span></div>
+  <div>CLICK <span id="click">none</span></div>
+  <div>WHEEL <span id="wheel">none</span></div>
+  <div>SCROLLY <span id="scrolly">0</span></div>
+  <div>FOCUS <span id="focus">unknown</span></div>
+</div>
+<div id="top"></div>
+<input id="field" placeholder="type here">
+<p><a id="link" href="#linked">LINKTARGET</a></p>
+<div id="spin"></div>
+<div id="spacer"></div>
+<script>
+  const $ = (id) => document.getElementById(id);
+  addEventListener("keydown", (e) => { $("key").textContent = e.key; $("code").textContent = e.code || "empty"; });
+  addEventListener("mousedown", (e) => { $("click").textContent = `b${e.button} ${e.clientX},${e.clientY} n${e.detail}`; });
+  addEventListener("wheel", (e) => { $("wheel").textContent = `${Math.sign(e.deltaY)} ${Math.round(e.deltaY)}`; });
+  addEventListener("scroll", () => { $("scrolly").textContent = Math.round(scrollY); });
+  addEventListener("focus", () => { $("focus").textContent = "yes"; });
+  addEventListener("blur", () => { $("focus").textContent = "no"; });
+  $("focus").textContent = document.hasFocus() ? "yes" : "no";
+  if (location.search.includes("animate")) {
+    let a = 0;
+    const tick = () => { a += 3; $("spin").style.transform = `rotate(${a}deg)`; requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+  }
+</script>
+</body>
+</html>

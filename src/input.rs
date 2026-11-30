@@ -12,8 +12,10 @@ const MOD_BUTTON1: u32 = 1 << 8;
 const MOD_BUTTON2: u32 = 1 << 9;
 const MOD_BUTTON3: u32 = 1 << 10;
 
-/// Pixels scrolled per wheel notch, as WebKit's GTK and WPE ports use.
-const PIXELS_PER_LINE: f64 = 40.0;
+/// GPUI reports each wheel notch as this many lines (`SCROLL_LINES` in its
+/// Linux backend); WPE wants non-precise deltas in notches and applies its
+/// own line step.
+const GPUI_LINES_PER_NOTCH: f64 = 3.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PageInput {
@@ -42,6 +44,8 @@ pub enum PageInput {
     Key {
         pressed: bool,
         keyval: u32,
+        /// Filled in on the engine thread from its keymap.
+        keycode: u32,
         modifiers: u32,
     },
 }
@@ -78,14 +82,14 @@ pub fn button_number(button: MouseButton) -> u32 {
     }
 }
 
-/// GPUI deltas are positive when content should move down or right, which
-/// is also what WebKit expects of scroll events.
+/// GPUI and WPE share a sign convention: negative y scrolls the page down.
+/// Touchpad deltas stay pixels; wheel deltas become notches.
 pub fn scroll_deltas(delta: ScrollDelta) -> (f64, f64, bool) {
     match delta {
         ScrollDelta::Pixels(p) => (f64::from(f32::from(p.x)), f64::from(f32::from(p.y)), true),
         ScrollDelta::Lines(p) => (
-            f64::from(p.x) * PIXELS_PER_LINE,
-            f64::from(p.y) * PIXELS_PER_LINE,
+            f64::from(p.x) / GPUI_LINES_PER_NOTCH,
+            f64::from(p.y) / GPUI_LINES_PER_NOTCH,
             false,
         ),
     }
@@ -226,10 +230,11 @@ mod tests {
     }
 
     #[test]
-    fn wheel_lines_scale_to_pixels_and_touchpad_is_precise() {
+    fn wheel_lines_become_notches_and_touchpad_is_precise() {
+        // One notch down, as GPUI's Wayland backend reports it.
         assert_eq!(
-            scroll_deltas(ScrollDelta::Lines(point(0.0, -1.5))),
-            (0.0, -60.0, false)
+            scroll_deltas(ScrollDelta::Lines(point(0.0, -3.0))),
+            (0.0, -1.0, false)
         );
         assert_eq!(
             scroll_deltas(ScrollDelta::Pixels(point(px(3.0), px(-7.0)))),

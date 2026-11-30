@@ -45,6 +45,12 @@ fn main() {
             Ok(pixels) => {
                 let (w, h) = (buffer.width(), buffer.height());
                 println!("frame {kind} {w}x{h} bytes={}", pixels.len());
+                let alphas: std::collections::BTreeSet<u8> =
+                    pixels.chunks_exact(4).map(|px| px[3]).collect();
+                println!("first pixel {:?}, alpha values {alphas:?}", &pixels[..4]);
+                if let Some(dmabuf) = buffer.downcast_ref::<wpe_platform::BufferDMABuf>() {
+                    println!("dmabuf fourcc {:#x}", dmabuf.format());
+                }
                 write_ppm(&pixels, w as usize, h as usize);
                 done.quit();
             }

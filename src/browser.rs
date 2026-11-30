@@ -572,7 +572,7 @@ impl Browser {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Event, Frame, TabId, latest_frames_only};
 
     fn frame(tab: TabId, marker: u8) -> Event {
         Event::Frame {
