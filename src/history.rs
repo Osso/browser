@@ -4,8 +4,8 @@
 //! Title changes append `{"t": <unix ms>, "url": "...", "title": "...", "kind": "title"}`;
 //! readers fold each title record into the latest visit for its URL. Consecutive
 //! visits to the same URL within 30 seconds merge into one visit to avoid reload
-//! and redirect churn. `days` takes a UTC offset in seconds so its caller can
-//! provide the local offset obtained from its platform's local-time API.
+//! and redirect churn. `days` takes a function that supplies the local UTC
+//! offset in seconds for each Unix timestamp in milliseconds.
 
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
@@ -25,6 +25,7 @@ pub struct Visit {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Day {
+    pub date_key: i64,
     pub label: String,
     pub visits: Vec<Visit>,
 }
@@ -174,8 +175,9 @@ impl History {
         Ok(())
     }
 
-    pub fn days(&self, filter: &str, now: SystemTime, tz_offset_seconds: i32) -> Vec<Day> {
-        let now_day = local_day(signed_timestamp_ms(now), tz_offset_seconds);
+    pub fn days(&self, filter: &str, now: SystemTime, offset_at: impl Fn(i64) -> i32) -> Vec<Day> {
+        let now_ms = signed_timestamp_ms(now);
+        let now_day = local_day(now_ms, offset_at(now_ms));
         let needle = filter.to_lowercase();
         let mut visits: Vec<&Visit> = self
             .visits
@@ -189,14 +191,15 @@ impl History {
         visits.sort_by_key(|visit| std::cmp::Reverse(visit.timestamp_ms));
         let mut days: Vec<Day> = Vec::new();
         for visit in visits {
-            let day = local_day(visit.timestamp_ms, tz_offset_seconds);
+            let day = local_day(visit.timestamp_ms, offset_at(visit.timestamp_ms));
             let label = match now_day - day {
                 0 => "Today".to_owned(),
                 1 => "Yesterday".to_owned(),
                 _ => format_day(day),
             };
-            if days.last().is_none_or(|group| group.label != label) {
+            if days.last().is_none_or(|group| group.date_key != day) {
                 days.push(Day {
+                    date_key: day,
                     label,
                     visits: Vec::new(),
                 });
@@ -443,11 +446,56 @@ mod tests {
                 now - Duration::from_secs(2 * 86_400),
             )
             .unwrap();
-        let days = history.days("", now, 0);
+        let days = history.days("", now, |_| 0);
         assert_eq!(
             days.iter().map(|d| d.label.as_str()).collect::<Vec<_>>(),
             ["Today", "Yesterday", "Sat 28 Nov 2026"]
         );
+    }
+
+    #[test]
+    fn groups_days_across_spring_dst_transition() {
+        use chrono::{TimeZone, Utc};
+
+        let utc = |day, hour, minute| {
+            SystemTime::from(Utc.with_ymd_and_hms(2026, 3, day, hour, minute, 0).unwrap())
+        };
+        // Chicago changes from UTC-6 to UTC-5 at 08:00 UTC on March 8.
+        let transition = signed_timestamp_ms(utc(8, 8, 0));
+        let chicago_offset = |timestamp_ms| {
+            if timestamp_ms < transition {
+                -6 * 3600
+            } else {
+                -5 * 3600
+            }
+        };
+        let temp = TempHistory::new();
+        let mut history = temp.open();
+        history
+            .record_visit("https://before", "Before", utc(8, 5, 30))
+            .unwrap(); // March 7, 23:30 CST
+        history
+            .record_visit("https://after", "After", utc(8, 8, 5))
+            .unwrap(); // March 8, 03:05 CDT
+        history
+            .record_visit("https://next", "Next", utc(9, 5, 30))
+            .unwrap(); // March 9, 00:30 CDT
+
+        let days = history.days("", utc(9, 5, 40), chicago_offset);
+        let labels_and_urls: Vec<_> = days
+            .iter()
+            .map(|day| (day.label.as_str(), day.visits[0].url.as_str()))
+            .collect();
+        assert_eq!(
+            labels_and_urls,
+            [
+                ("Today", "https://next"),
+                ("Yesterday", "https://after"),
+                ("Sat 07 Mar 2026", "https://before"),
+            ]
+        );
+        assert_eq!(days[0].date_key - days[1].date_key, 1);
+        assert_eq!(days[1].date_key - days[2].date_key, 1);
     }
 
     #[test]
@@ -462,7 +510,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             history
-                .days("MANGA", at(1_050_000), 0)
+                .days("MANGA", at(1_050_000), |_| 0)
                 .iter()
                 .map(|d| d.visits.len())
                 .sum::<usize>(),
@@ -470,7 +518,7 @@ mod tests {
         );
         assert_eq!(
             history
-                .days("EXAMPLE", at(1_050_000), 0)
+                .days("EXAMPLE", at(1_050_000), |_| 0)
                 .iter()
                 .map(|d| d.visits.len())
                 .sum::<usize>(),

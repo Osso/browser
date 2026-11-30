@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::SystemTime;
 
+use chrono::{Local, TimeZone};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
@@ -14,8 +15,6 @@ use gpui_kit::*;
 use super::style::{self, icon};
 use crate::history::{Day, History, Visit};
 
-// No local-time dependency is available. Both grouping and display use UTC.
-const UTC_OFFSET_SECONDS: i32 = 0;
 const SECONDS_PER_DAY: i64 = 86_400;
 
 pub enum HistoryPanelEvent {
@@ -43,7 +42,7 @@ struct GroupFolding {
 
 impl GroupFolding {
     fn expanded(&self, day: &Day, filtering: bool) -> bool {
-        let key = (day_key(day), filtering);
+        let key = (day.date_key, filtering);
         self.overrides
             .get(&key)
             .copied()
@@ -59,9 +58,13 @@ impl GroupFolding {
     }
 }
 
-fn day_key(day: &Day) -> i64 {
-    let seconds = day.visits[0].timestamp_ms.div_euclid(1000);
-    (seconds + i64::from(UTC_OFFSET_SECONDS)).div_euclid(SECONDS_PER_DAY)
+fn local_offset_at(timestamp_ms: i64) -> i32 {
+    Local
+        .timestamp_millis_opt(timestamp_ms)
+        .single()
+        .expect("history timestamp out of range")
+        .offset()
+        .local_minus_utc()
 }
 
 fn format_time(timestamp_ms: i64, offset_seconds: i32) -> String {
@@ -113,7 +116,7 @@ impl HistoryPanel {
         });
         let days = history
             .borrow()
-            .days("", SystemTime::now(), UTC_OFFSET_SECONDS);
+            .days("", SystemTime::now(), local_offset_at);
         Self {
             history,
             filter,
@@ -131,7 +134,7 @@ impl HistoryPanel {
         self.days = self
             .history
             .borrow()
-            .days(&filter, SystemTime::now(), UTC_OFFSET_SECONDS);
+            .days(&filter, SystemTime::now(), local_offset_at);
         cx.notify();
     }
 
@@ -172,7 +175,7 @@ impl HistoryPanel {
 
     fn render_day(&self, day: &Day, filtering: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let expanded = self.folding.expanded(day, filtering);
-        let key = day_key(day);
+        let key = day.date_key;
         v_flex()
             .id(("history-day", key as usize))
             .flex_none()
@@ -234,7 +237,10 @@ impl HistoryPanel {
                     .flex_none()
                     .text_color(style::dim_fg())
                     .text_size(style::tab_font() * 0.75)
-                    .child(format_time(visit.timestamp_ms, UTC_OFFSET_SECONDS)),
+                    .child(format_time(
+                        visit.timestamp_ms,
+                        local_offset_at(visit.timestamp_ms),
+                    )),
             )
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             .on_click(cx.listener(move |_, _, _, cx| {
@@ -315,10 +321,11 @@ impl Render for HistoryPanel {
 
 #[cfg(test)]
 mod tests {
-    use super::{Day, GroupFolding, Visit, day_key, format_time};
+    use super::{Day, GroupFolding, Visit, format_time};
 
     fn day(label: &str, timestamp_ms: i64) -> Day {
         Day {
+            date_key: timestamp_ms.div_euclid(86_400_000),
             label: label.into(),
             visits: vec![Visit {
                 timestamp_ms,
@@ -337,13 +344,13 @@ mod tests {
         assert!(!folding.expanded(&yesterday, false));
         assert!(folding.expanded(&yesterday, true));
 
-        folding.toggle(day_key(&today), false, true);
-        folding.toggle(day_key(&yesterday), false, false);
+        folding.toggle(today.date_key, false, true);
+        folding.toggle(yesterday.date_key, false, false);
         assert!(!folding.expanded(&today, false));
         assert!(folding.expanded(&yesterday, false));
         assert!(folding.expanded(&today, true));
 
-        folding.toggle(day_key(&today), true, true);
+        folding.toggle(today.date_key, true, true);
         assert!(!folding.expanded(&today, true));
         folding.reset_filtered();
         assert!(folding.expanded(&today, true));
@@ -355,7 +362,7 @@ mod tests {
         let yesterday = day("Yesterday", 86_400_000);
         let older = day("1970-01-02", 86_400_000);
         let mut folding = GroupFolding::default();
-        folding.toggle(day_key(&yesterday), false, false);
+        folding.toggle(yesterday.date_key, false, false);
         assert!(folding.expanded(&older, false));
     }
 
@@ -368,5 +375,16 @@ mod tests {
         assert_eq!(format_time(0, -60), "23:59");
         assert_eq!(format_time(86_399_999, 60), "00:00");
         assert_eq!(format_time(-1, 0), "23:59");
+    }
+
+    #[test]
+    fn formats_visit_times_across_spring_dst_transition() {
+        use chrono::{TimeZone, Utc};
+
+        let transition = Utc.with_ymd_and_hms(2026, 3, 8, 8, 0, 0).unwrap();
+        let before = transition.timestamp_millis() - 60_000;
+        let after = transition.timestamp_millis();
+        assert_eq!(format_time(before, -6 * 3600), "01:59");
+        assert_eq!(format_time(after, -5 * 3600), "03:00");
     }
 }
