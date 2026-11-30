@@ -101,8 +101,14 @@ fn zone_at(bounds: Bounds<Pixels>, y: Pixels) -> Zone {
     }
 }
 
-fn icon_svg(data: &'static [u8], size: f32) -> Svg {
-    svg().data(data).size(px(size)).flex_none()
+/// An SVG icon. GPUI paints an SVG with its own text colour, not the
+/// parent's.
+fn icon_svg(data: &'static [u8], size: f32, color: impl Into<Hsla>) -> Svg {
+    svg()
+        .data(data)
+        .size(px(size))
+        .flex_none()
+        .text_color(color)
 }
 
 impl Browser {
@@ -147,9 +153,13 @@ impl Browser {
             )
             .when(hidden_exists, |this| {
                 this.child(
-                    nav_button("hidden-panels", icon::EXPAND, self.hidden_panels_open)
-                        .text_color(style::toolbar_fg())
-                        .on_click(cx.listener(|this, _, _, cx| {
+                    nav_button(
+                        "hidden-panels",
+                        icon::EXPAND,
+                        style::toolbar_fg(),
+                        self.hidden_panels_open,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
                             this.hidden_panels_open = !this.hidden_panels_open;
                             cx.notify();
                         })),
@@ -157,12 +167,12 @@ impl Browser {
             })
             .child(div().flex_1())
             .child(
-                nav_button("search", icon::SEARCH, self.search_visible).on_click(cx.listener(
+                nav_button("search", icon::SEARCH, style::toolbar_fg(), self.search_visible).on_click(cx.listener(
                     |this, _, window, cx| this.toggle_search(&super::ToggleSearch, window, cx),
                 )),
             )
             .child(
-                nav_button("settings", icon::SETTINGS, self.settings_visible)
+                nav_button("settings", icon::SETTINGS, style::toolbar_fg(), self.settings_visible)
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx))),
             )
     }
@@ -172,9 +182,9 @@ impl Browser {
         nav_button(
             ("panel", panel),
             PANELS[panel].icon,
+            PANELS[panel].color.rgb(),
             panel == self.active_panel,
         )
-        .text_color(PANELS[panel].color.rgb())
         .child(
             div()
                 .absolute()
@@ -218,7 +228,7 @@ impl Browser {
                             .hover(|row| row.bg(style::hover_overlay()))
                             .text_color(PANELS[panel].color.rgb())
                             .child(div().w(px(7.)))
-                            .child(icon_svg(PANELS[panel].icon, 16.))
+                            .child(icon_svg(PANELS[panel].icon, 16., PANELS[panel].color.rgb()))
                             .child(PANELS[panel].name)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.hidden_panels_open = false;
@@ -495,7 +505,7 @@ impl Browser {
             .group("favicon")
             .child(favicon_box(tab, active, row.folded))
             .when(row.is_parent, |this| {
-                this.child(fold_icon(row.folded))
+                this.child(fold_icon(row.folded, active))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.toggle_fold(id, cx);
@@ -537,6 +547,7 @@ impl Browser {
             .child(icon_svg(
                 if tab.muted { icon::MUTE } else { icon::LOUD },
                 12.,
+                tab_fg(id == self.active),
             ))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
@@ -559,7 +570,7 @@ impl Browser {
             .invisible()
             .group_hover("tab-row", |s| s.visible())
             .hover(|s| s.bg(style::hover_overlay()))
-            .child(icon_svg(icon::CLOSE, 18.).opacity(0.7))
+            .child(icon_svg(icon::CLOSE, 18., style::frame_fg()).opacity(0.7))
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
                 this.close_tab(id, window, cx);
@@ -574,7 +585,7 @@ impl Browser {
             .flex_none()
             .gap(px(style::MARGIN))
             .child(
-                new_tab_button("new-tab", icon::PLUS)
+                new_tab_button("new-tab", icon::PLUS, style::frame_fg())
                     .flex_1()
                     .on_click(
                         cx.listener(|this, _, window, cx| this.new_tab(&super::NewTab, window, cx)),
@@ -586,9 +597,8 @@ impl Browser {
             )
             .when_some(PANELS[panel].home, |this, home| {
                 this.child(
-                    new_tab_button("new-tab-home", PANELS[panel].icon)
+                    new_tab_button("new-tab-home", PANELS[panel].icon, PANELS[panel].color.rgb())
                         .w(px(style::NEW_TAB_BUTTON))
-                        .text_color(PANELS[panel].color.rgb())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.open_tab(
                                 panel,
@@ -670,7 +680,12 @@ fn v_flex_full() -> Div {
     div().flex().flex_col().h_full()
 }
 
-fn nav_button(id: impl Into<ElementId>, data: &'static [u8], active: bool) -> Stateful<Div> {
+fn nav_button(
+    id: impl Into<ElementId>,
+    data: &'static [u8],
+    color: Rgba,
+    active: bool,
+) -> Stateful<Div> {
     div()
         .id(id)
         .relative()
@@ -687,10 +702,10 @@ fn nav_button(id: impl Into<ElementId>, data: &'static [u8], active: bool) -> St
         })
         .hover(|s| s.bg(style::hover_overlay()))
         .active(|s| s.bg(style::pressed_overlay()))
-        .child(icon_svg(data, 16.))
+        .child(icon_svg(data, 16., color))
 }
 
-fn new_tab_button(id: &'static str, data: &'static [u8]) -> Stateful<Div> {
+fn new_tab_button(id: &'static str, data: &'static [u8], color: Rgba) -> Stateful<Div> {
     div()
         .id(id)
         .h(px(style::NEW_TAB_BUTTON))
@@ -700,23 +715,19 @@ fn new_tab_button(id: &'static str, data: &'static [u8]) -> Stateful<Div> {
         .rounded(px(style::RADIUS))
         .hover(|s| s.bg(style::hover_overlay()))
         .active(|s| s.bg(style::pressed_overlay()))
-        .child(icon_svg(data, 16.))
+        .child(icon_svg(data, 16., color))
 }
 
 /// The page's favicon (or a globe), with the loading spinner over its
 /// lower right corner. Folded parents dim it under the fold arrow.
 fn favicon_box(tab: Option<&TabState>, active: bool, folded: bool) -> Div {
     let loading = tab.is_some_and(|t| t.loading);
+    let fg = tab_fg(active);
     let icon: AnyElement = match tab.and_then(|t| t.favicon.clone()) {
         Some(image) => img(image).size(px(style::FAVICON)).into_any_element(),
-        None => icon_svg(icon::WEB, style::FAVICON)
+        None => icon_svg(icon::WEB, style::FAVICON, fg)
             .opacity(0.8)
             .into_any_element(),
-    };
-    let fg = if active {
-        style::active_fg()
-    } else {
-        style::frame_fg()
     };
     div()
         .relative()
@@ -739,10 +750,9 @@ fn spinner(fg: Rgba) -> Div {
         .right(px(-4.))
         .bottom(px(-4.))
         .size(px(12.))
-        .child(place(icon_svg(icon::SPINNER_TRACK, 12.)).text_color(style::progress_track()))
+        .child(place(icon_svg(icon::SPINNER_TRACK, 12., style::progress_track())))
         .child(
-            place(icon_svg(icon::SPINNER_ARC, 12.))
-                .text_color(fg)
+            place(icon_svg(icon::SPINNER_ARC, 12., fg))
                 .with_timed_transformation(TimedTransformation::rotation(
                     Duration::from_millis(500),
                     Transformation::default(),
@@ -752,8 +762,8 @@ fn spinner(fg: Rgba) -> Div {
 
 /// The fold arrow: shown while hovering a parent's favicon, pointing right
 /// while the branch is folded.
-fn fold_icon(folded: bool) -> Svg {
-    let arrow = icon_svg(icon::EXPAND, style::FAVICON)
+fn fold_icon(folded: bool, active: bool) -> Svg {
+    let arrow = icon_svg(icon::EXPAND, style::FAVICON, tab_fg(active))
         .absolute()
         .top_0()
         .left_0();
@@ -782,7 +792,17 @@ fn pinned_audio_badge(tab: &TabState) -> Div {
         .child(icon_svg(
             if tab.muted { icon::MUTE } else { icon::LOUD },
             12.,
+            style::frame_fg(),
         ))
+}
+
+/// Text and icon colour of a tab row.
+fn tab_fg(active: bool) -> Rgba {
+    if active {
+        style::active_fg()
+    } else {
+        style::frame_fg()
+    }
 }
 
 /// One of Sidebery's tree lines: a 1 px line left of the row per level.
