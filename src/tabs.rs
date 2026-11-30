@@ -1,0 +1,721 @@
+use crate::engine::TabId;
+
+/// Identifies a tab panel.
+pub type PanelId = usize;
+
+/// Stores tabs in display order, with each branch in pre-order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TabTree {
+    nodes: Vec<Node>,
+}
+
+/// One tab's tree and display state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Node {
+    id: TabId,
+    panel: PanelId,
+    parent: Option<TabId>,
+    pinned: bool,
+    folded: bool,
+}
+
+/// Selects where a new tab enters the display order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placement {
+    /// Insert at the start of the panel's unpinned tabs.
+    PanelStart,
+    /// Insert after the opener's branch as its sibling.
+    AfterOpenerBranch(TabId),
+    /// Insert as the last child of a tab.
+    LastChildOf(TabId),
+}
+
+/// A visible unpinned tab row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Row {
+    /// Panel identifier.
+    pub panel: PanelId,
+    /// Tab identifier.
+    pub id: TabId,
+    /// Tree depth.
+    pub level: usize,
+    /// Whether the tab has children.
+    pub is_parent: bool,
+    /// Whether the tab hides its descendants.
+    pub folded: bool,
+    /// Number of descendants, including hidden descendants.
+    pub branch_len: usize,
+}
+
+/// A destination position for a branch move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Drop {
+    /// Destination panel.
+    pub panel: PanelId,
+    /// Parent tab, or `None` for a top-level tab.
+    pub parent: Option<TabId>,
+    /// Sibling before which to insert, or `None` to append.
+    pub before: Option<TabId>,
+}
+
+/// A pointer zone relative to a visible row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Zone {
+    /// Insert before the row.
+    Before,
+    /// Insert as the row's last child.
+    Inside,
+    /// Insert after the row.
+    After,
+}
+
+impl TabTree {
+    /// Creates an empty tree.
+    pub fn new() -> Self {
+        Self { nodes: Vec::new() }
+    }
+
+    /// Inserts a tab at the requested placement.
+    pub fn insert(&mut self, id: TabId, panel: PanelId, placement: Placement) {
+        if self.nodes.iter().any(|node| node.id == id) {
+            return;
+        }
+        let (parent, index) = match placement {
+            Placement::PanelStart => (None, self.panel_start(panel)),
+            Placement::AfterOpenerBranch(opener) => {
+                let Some(opener_index) = self.index(opener) else {
+                    let index = self.panel_start(panel);
+                    self.nodes.insert(index, Node::new(id, panel, None));
+                    return;
+                };
+                let opener_node = &self.nodes[opener_index];
+                if opener_node.pinned || opener_node.panel != panel {
+                    (None, self.panel_start(panel))
+                } else {
+                    let parent = opener_node.parent;
+                    (parent, self.branch_end_index(opener))
+                }
+            }
+            Placement::LastChildOf(parent) => {
+                let Some(parent_index) = self.index(parent) else {
+                    let index = self.panel_start(panel);
+                    self.nodes.insert(index, Node::new(id, panel, None));
+                    return;
+                };
+                if self.nodes[parent_index].panel != panel || self.nodes[parent_index].pinned {
+                    (None, self.panel_start(panel))
+                } else {
+                    (Some(parent), self.branch_end_index(parent))
+                }
+            }
+        };
+        self.nodes.insert(index, Node::new(id, panel, parent));
+    }
+
+    /// Removes a tab, deleting its branch only when it is folded.
+    pub fn remove(&mut self, id: TabId) -> Vec<TabId> {
+        let Some(index) = self.index(id) else {
+            return Vec::new();
+        };
+        if self.nodes[index].pinned {
+            self.nodes.remove(index);
+            return vec![id];
+        }
+        let parent = self.nodes[index].parent;
+        let folded = self.nodes[index].folded;
+        let end = self.branch_end_index(id);
+        if folded {
+            let removed = self.nodes[index..end].iter().map(|node| node.id).collect();
+            self.nodes.drain(index..end);
+            return removed;
+        }
+        for node in &mut self.nodes[index + 1..end] {
+            if node.parent == Some(id) {
+                node.parent = parent;
+            }
+        }
+        self.nodes.remove(index);
+        vec![id]
+    }
+
+    /// Returns the next visible tab Sidebery would activate before removal.
+    pub fn next_active_after_close(&self, id: TabId) -> Option<TabId> {
+        let index = self.index(id)?;
+        let node = &self.nodes[index];
+        if node.pinned {
+            return self.nodes[index + 1..]
+                .iter()
+                .find(|candidate| candidate.pinned)
+                .or_else(|| {
+                    self.nodes[..index]
+                        .iter()
+                        .rev()
+                        .find(|candidate| candidate.pinned)
+                })
+                .map(|candidate| candidate.id);
+        }
+        let panel = node.panel;
+        let end = if node.folded {
+            self.branch_end_index(id)
+        } else {
+            index + 1
+        };
+        self.visible_unpinned()
+            .into_iter()
+            .find(|(candidate_index, candidate)| {
+                *candidate_index >= end && candidate.panel == panel
+            })
+            .or_else(|| {
+                self.visible_unpinned()
+                    .into_iter()
+                    .rev()
+                    .find(|(candidate_index, candidate)| {
+                        *candidate_index < index && candidate.panel == panel
+                    })
+            })
+            .map(|(_, candidate)| candidate.id)
+    }
+
+    /// Toggles folding when the tab has at least one child.
+    pub fn toggle_fold(&mut self, id: TabId) {
+        if self.is_parent(id) {
+            if let Some(index) = self.index(id) {
+                self.nodes[index].folded = !self.nodes[index].folded;
+            }
+        }
+    }
+
+    /// Returns whether the tab has direct children.
+    pub fn is_parent(&self, id: TabId) -> bool {
+        self.nodes.iter().any(|node| node.parent == Some(id))
+    }
+
+    /// Returns the number of descendants of a tab.
+    pub fn branch_len(&self, id: TabId) -> usize {
+        self.branch(id).len().saturating_sub(1)
+    }
+
+    /// Returns visible unpinned rows in a panel.
+    pub fn rows(&self, panel: PanelId) -> Vec<Row> {
+        let mut hidden = Vec::new();
+        let mut rows = Vec::new();
+        for (index, node) in self.nodes.iter().enumerate() {
+            while hidden.last().is_some_and(|end| index >= *end) {
+                hidden.pop();
+            }
+            let end = self.branch_end_index(node.id);
+            let hidden_by_ancestor = !hidden.is_empty();
+            if !node.pinned && node.panel == panel && !hidden_by_ancestor {
+                rows.push(Row {
+                    panel: node.panel,
+                    id: node.id,
+                    level: self.level(node.id),
+                    is_parent: self.is_parent(node.id),
+                    folded: node.folded,
+                    branch_len: end - index - 1,
+                });
+            }
+            if node.folded {
+                hidden.push(end);
+            }
+        }
+        rows
+    }
+
+    /// Returns pinned tab identifiers in global display order.
+    pub fn pinned(&self) -> Vec<TabId> {
+        self.nodes
+            .iter()
+            .filter(|node| node.pinned)
+            .map(|node| node.id)
+            .collect()
+    }
+
+    /// Changes pin state and applies the configured placement rules.
+    pub fn set_pinned(&mut self, id: TabId, pinned: bool) {
+        let Some(index) = self.index(id) else { return };
+        if self.nodes[index].pinned == pinned {
+            return;
+        }
+        if pinned {
+            let node = &self.nodes[index];
+            let parent = node.parent;
+            let end = self.branch_end_index(id);
+            for child in &mut self.nodes[index + 1..end] {
+                if child.parent == Some(id) {
+                    child.parent = parent;
+                }
+            }
+            let mut moved = self.nodes.remove(index);
+            moved.parent = None;
+            moved.pinned = true;
+            let pin_end = self.nodes.iter().take_while(|entry| entry.pinned).count();
+            self.nodes.insert(pin_end, moved);
+        } else {
+            let mut moved = self.nodes.remove(index);
+            moved.pinned = false;
+            moved.parent = None;
+            let panel = moved.panel;
+            let panel_start = self.panel_start(panel);
+            self.nodes.insert(panel_start, moved);
+        }
+    }
+
+    /// Counts unpinned tabs in a panel.
+    pub fn count(&self, panel: PanelId) -> usize {
+        self.nodes
+            .iter()
+            .filter(|node| !node.pinned && node.panel == panel)
+            .count()
+    }
+
+    /// Returns the tab and its descendants in display order.
+    pub fn branch(&self, id: TabId) -> Vec<TabId> {
+        let Some(index) = self.index(id) else {
+            return Vec::new();
+        };
+        let end = self.branch_end_index(id);
+        self.nodes[index..end].iter().map(|node| node.id).collect()
+    }
+
+    /// Moves a tab and its branch to the requested sibling position.
+    pub fn move_branch(&mut self, id: TabId, drop: Drop) -> bool {
+        let Some(index) = self.index(id) else {
+            return false;
+        };
+        let end = self.branch_end_index(id);
+        let ids: Vec<_> = self.nodes[index..end].iter().map(|node| node.id).collect();
+        if drop.parent.is_some_and(|parent| ids.contains(&parent))
+            || drop.before.is_some_and(|before| ids.contains(&before))
+        {
+            return false;
+        }
+        if let Some(parent) = drop.parent {
+            let Some(parent_index) = self.index(parent) else {
+                return false;
+            };
+            if self.nodes[parent_index].panel != drop.panel || self.nodes[parent_index].pinned {
+                return false;
+            }
+        }
+        if let Some(before) = drop.before {
+            let Some(before_index) = self.index(before) else {
+                return false;
+            };
+            if self.nodes[before_index].parent != drop.parent
+                || self.nodes[before_index].panel != drop.panel
+            {
+                return false;
+            }
+        }
+        let mut moving: Vec<Node> = self.nodes.drain(index..end).collect();
+        let insert_at = if let Some(before) = drop.before {
+            self.index(before).unwrap()
+        } else if let Some(parent) = drop.parent {
+            self.branch_end_index(parent)
+        } else {
+            self.nodes
+                .iter()
+                .rposition(|node| !node.pinned && node.panel == drop.panel)
+                .map_or_else(
+                    || self.panel_start(drop.panel),
+                    |i| self.branch_end_index(self.nodes[i].id),
+                )
+        };
+        if moving[0].pinned {
+            moving[0].pinned = false;
+        }
+        moving[0].panel = drop.panel;
+        moving[0].parent = drop.parent;
+        for child in moving.iter_mut().skip(1) {
+            child.panel = drop.panel;
+        }
+        self.nodes.splice(insert_at..insert_at, moving);
+        true
+    }
+
+    /// Moves a tab branch to the end of another panel as a top-level tab.
+    pub fn move_to_panel_end(&mut self, id: TabId, panel: PanelId) {
+        let _ = self.move_branch(
+            id,
+            Drop {
+                panel,
+                parent: None,
+                before: None,
+            },
+        );
+    }
+
+    fn index(&self, id: TabId) -> Option<usize> {
+        self.nodes.iter().position(|node| node.id == id)
+    }
+    fn level(&self, id: TabId) -> usize {
+        let mut level = 0;
+        let mut parent = self.nodes[self.index(id).unwrap()].parent;
+        while let Some(id) = parent {
+            level += 1;
+            parent = self.nodes[self.index(id).unwrap()].parent;
+        }
+        level
+    }
+    fn branch_end_index(&self, id: TabId) -> usize {
+        let index = self.index(id).unwrap();
+        let level = self.level(id);
+        self.nodes
+            .iter()
+            .enumerate()
+            .skip(index + 1)
+            .find(|(_, node)| self.level(node.id) <= level)
+            .map_or(self.nodes.len(), |(i, _)| i)
+    }
+    fn panel_start(&self, panel: PanelId) -> usize {
+        self.nodes
+            .iter()
+            .position(|node| !node.pinned && node.panel == panel)
+            .unwrap_or(self.nodes.len())
+    }
+    fn visible_unpinned(&self) -> Vec<(usize, &Node)> {
+        let mut folded_ends = Vec::new();
+        let mut visible = Vec::new();
+        for (index, node) in self.nodes.iter().enumerate() {
+            while folded_ends.last().is_some_and(|end| index >= *end) {
+                folded_ends.pop();
+            }
+            if !node.pinned && folded_ends.is_empty() {
+                visible.push((index, node));
+            }
+            if node.folded {
+                folded_ends.push(self.branch_end_index(node.id));
+            }
+        }
+        visible
+    }
+}
+
+impl Node {
+    fn new(id: TabId, panel: PanelId, parent: Option<TabId>) -> Self {
+        Self {
+            id,
+            panel,
+            parent,
+            pinned: false,
+            folded: false,
+        }
+    }
+}
+
+impl Default for TabTree {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Converts a pointer position to a sibling or child drop destination.
+pub fn drop_target(rows: &[Row], row: usize, zone: Zone, level_offset: i32) -> Drop {
+    let Some(current) = rows.get(row) else {
+        return Drop {
+            panel: 0,
+            parent: None,
+            before: None,
+        };
+    };
+    let panel = current.panel;
+    let after = match zone {
+        Zone::After => row + 1,
+        _ => row,
+    };
+    if zone == Zone::Inside {
+        return Drop {
+            panel,
+            parent: Some(current.id),
+            before: None,
+        };
+    }
+    if zone == Zone::Before || (zone == Zone::After && after == rows.len()) {
+        let level = if zone == Zone::Before {
+            current.level
+        } else {
+            current
+                .level
+                .saturating_sub((-level_offset).max(0) as usize)
+        };
+        let parent = if after == rows.len() {
+            parent_for_level(rows, after.saturating_sub(1), level)
+        } else {
+            parent_for_level(rows, after, level)
+        };
+        return Drop {
+            panel,
+            parent,
+            before: rows.get(after).map(|next| next.id),
+        };
+    }
+    let previous = rows[after - 1];
+    let next = rows[after];
+    if previous.id == next_parent(rows, after).unwrap_or(0) {
+        return Drop {
+            panel,
+            parent: Some(previous.id),
+            before: Some(next.id),
+        };
+    }
+    let level = previous
+        .level
+        .saturating_sub((-level_offset).max(0) as usize)
+        .max(next.level);
+    let parent = parent_for_level(rows, after - 1, level);
+    Drop {
+        panel,
+        parent,
+        before: Some(next.id),
+    }
+}
+
+fn next_parent(rows: &[Row], row: usize) -> Option<TabId> {
+    let level = rows[row].level;
+    rows[..row]
+        .iter()
+        .rev()
+        .find(|candidate| candidate.level + 1 == level)
+        .map(|candidate| candidate.id)
+}
+
+fn parent_for_level(rows: &[Row], from: usize, level: usize) -> Option<TabId> {
+    if level == 0 {
+        return None;
+    }
+    ancestor_at_level(rows, from, level - 1)
+}
+
+fn ancestor_at_level(rows: &[Row], from: usize, level: usize) -> Option<TabId> {
+    if from >= rows.len() {
+        return None;
+    }
+    rows[..=from]
+        .iter()
+        .rev()
+        .find(|candidate| candidate.level == level)
+        .map(|candidate| candidate.id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tree() -> TabTree {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelStart);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::LastChildOf(2));
+        tree.insert(4, 0, Placement::LastChildOf(1));
+        tree.insert(5, 0, Placement::AfterOpenerBranch(1));
+        tree
+    }
+
+    fn ids(tree: &TabTree) -> Vec<TabId> {
+        tree.nodes.iter().map(|node| node.id).collect()
+    }
+
+    fn drop_rows(ids: &[(TabId, usize)]) -> Vec<Row> {
+        ids.iter()
+            .map(|(id, level)| Row {
+                panel: 7,
+                id: *id,
+                level: *level,
+                is_parent: false,
+                folded: false,
+                branch_len: 0,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn insert_placement_rules_keep_branch_order() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelStart);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::LastChildOf(2));
+        tree.insert(4, 0, Placement::AfterOpenerBranch(2));
+        tree.insert(5, 0, Placement::PanelStart);
+        tree.insert(6, 1, Placement::AfterOpenerBranch(2));
+        assert_eq!(ids(&tree), vec![5, 1, 2, 3, 4, 6]);
+        assert_eq!(tree.branch(1), vec![1, 2, 3, 4]);
+        assert_eq!(tree.nodes[4].parent, Some(1));
+        assert_eq!(tree.nodes[5].parent, None);
+    }
+
+    #[test]
+    fn remove_folded_branch_and_outdent_unfolded_children() {
+        let mut folded = tree();
+        folded.toggle_fold(1);
+        assert_eq!(folded.remove(1), vec![1, 2, 3, 4]);
+        assert_eq!(ids(&folded), vec![5]);
+
+        let mut unfolded = tree();
+        assert_eq!(unfolded.remove(1), vec![1]);
+        assert_eq!(ids(&unfolded), vec![2, 3, 4, 5]);
+        assert_eq!(
+            unfolded
+                .rows(0)
+                .iter()
+                .map(|row| (row.id, row.level))
+                .collect::<Vec<_>>(),
+            vec![(2, 0), (3, 1), (4, 0), (5, 0)]
+        );
+    }
+
+    #[test]
+    fn next_active_stays_in_panel_and_skips_folded_descendants() {
+        let mut tree = tree();
+        tree.toggle_fold(1);
+        tree.insert(10, 1, Placement::PanelStart);
+        assert_eq!(tree.next_active_after_close(1), Some(5));
+        assert_eq!(tree.next_active_after_close(5), Some(1));
+        assert_eq!(tree.next_active_after_close(10), None);
+        tree.toggle_fold(2);
+        assert_eq!(tree.next_active_after_close(2), Some(5));
+    }
+
+    #[test]
+    fn rows_hide_folded_descendants_and_report_branch_lengths() {
+        let mut tree = tree();
+        assert_eq!(
+            tree.rows(0)
+                .iter()
+                .map(|row| (row.id, row.level, row.branch_len))
+                .collect::<Vec<_>>(),
+            vec![(1, 0, 3), (2, 1, 1), (3, 2, 0), (4, 1, 0), (5, 0, 0)]
+        );
+        tree.toggle_fold(1);
+        assert_eq!(
+            tree.rows(0).iter().map(|row| row.id).collect::<Vec<_>>(),
+            vec![1, 5]
+        );
+    }
+
+    #[test]
+    fn pinning_outdents_children_and_unpinning_starts_panel() {
+        let mut tree = tree();
+        tree.set_pinned(2, true);
+        assert_eq!(tree.pinned(), vec![2]);
+        assert_eq!(
+            tree.rows(0)
+                .iter()
+                .map(|row| (row.id, row.level))
+                .collect::<Vec<_>>(),
+            vec![(1, 0), (3, 1), (4, 1), (5, 0)]
+        );
+        tree.set_pinned(2, false);
+        assert_eq!(tree.pinned(), Vec::<TabId>::new());
+        assert_eq!(ids(&tree), vec![2, 1, 3, 4, 5]);
+        assert_eq!(tree.count(0), 5);
+    }
+
+    #[test]
+    fn move_branch_before_inside_after_and_across_panels() {
+        let mut before = tree();
+        assert!(before.move_branch(
+            5,
+            Drop {
+                panel: 0,
+                parent: None,
+                before: Some(1)
+            }
+        ));
+        assert_eq!(ids(&before), vec![5, 1, 2, 3, 4]);
+
+        let mut inside = tree();
+        assert!(inside.move_branch(
+            5,
+            Drop {
+                panel: 0,
+                parent: Some(2),
+                before: None
+            }
+        ));
+        assert_eq!(inside.branch(2), vec![2, 3, 5]);
+
+        let mut after = tree();
+        assert!(after.move_branch(
+            4,
+            Drop {
+                panel: 0,
+                parent: Some(1),
+                before: Some(2)
+            }
+        ));
+        assert_eq!(after.branch(1), vec![1, 4, 2, 3]);
+
+        assert!(!after.move_branch(
+            1,
+            Drop {
+                panel: 0,
+                parent: Some(2),
+                before: None
+            }
+        ));
+        assert!(after.move_branch(
+            2,
+            Drop {
+                panel: 1,
+                parent: None,
+                before: None
+            }
+        ));
+        assert_eq!(after.branch(2), vec![2, 3]);
+        assert_eq!(after.nodes[after.index(3).unwrap()].panel, 1);
+    }
+
+    #[test]
+    fn drop_target_resolves_first_child_sibling_outdent_end_and_inside() {
+        let rows = drop_rows(&[(1, 0), (2, 1), (3, 1), (4, 0)]);
+        assert_eq!(
+            drop_target(&rows, 2, Zone::Before, 0),
+            Drop {
+                panel: 7,
+                parent: Some(1),
+                before: Some(3)
+            }
+        );
+        assert_eq!(
+            drop_target(&rows, 0, Zone::After, 0),
+            Drop {
+                panel: 7,
+                parent: Some(1),
+                before: Some(2)
+            }
+        );
+        assert_eq!(
+            drop_target(&rows, 2, Zone::After, 0),
+            Drop {
+                panel: 7,
+                parent: Some(1),
+                before: Some(4)
+            }
+        );
+        assert_eq!(
+            drop_target(&rows, 2, Zone::After, -1),
+            Drop {
+                panel: 7,
+                parent: None,
+                before: Some(4)
+            }
+        );
+        assert_eq!(
+            drop_target(&rows, 3, Zone::After, 0),
+            Drop {
+                panel: 7,
+                parent: None,
+                before: None
+            }
+        );
+        assert_eq!(
+            drop_target(&rows, 0, Zone::Inside, 0),
+            Drop {
+                panel: 7,
+                parent: Some(1),
+                before: None
+            }
+        );
+    }
+}

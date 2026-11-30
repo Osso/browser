@@ -5,6 +5,7 @@ mod page;
 mod presenter;
 mod settings;
 mod stats;
+mod tabs;
 mod wpe_display;
 
 use gpui_kit::*;
