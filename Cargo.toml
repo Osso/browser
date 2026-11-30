@@ -7,7 +7,8 @@ edition = "2024"
 env_logger = "0.11"
 futures = "0.3"
 glib = "0.22"
-gpui-kit = "0.11"
+# gpui-fast: window composition, so pages present DMA-BUFs on a native subsurface.
+gpui-kit = { version = "0.11", features = ["gpui-fast"] }
 # Same major versions GPUI uses, for RenderImage frames.
 image = { version = "0.25", default-features = false }
 log = "0.4"
