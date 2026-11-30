@@ -187,11 +187,11 @@ def check_title_update(checks, seat, base, image):
 
     def observe(image):
         rows = records(seat.out)
-        text = region(image, PAGE)
+        text = region(image, SIDEBAR)
         draft = [r for r in rows if r["url"] == target and r["title"] == "Alpine Draft"]
         updates = [r for r in rows if r.get("kind") == "title" and r["url"] == target and r["title"] == "Alpine Final"]
         updated = bool(draft and updates and draft[0]["t"] == updates[-1]["t"])
-        return updated and latest_titles(seat.out).get(target) == "Alpine Final" and "title updated" in text, repr(rows) + "\n" + text
+        return updated and latest_titles(seat.out).get(target) == "Alpine Final" and "alpine final" in text, repr(rows) + "\n" + text
 
     checks.check(seat, "title change after load appends an update", observe,
                  action=lambda: click_word(seat, image, (260, 40, 1280, 400), "RENAME"))
