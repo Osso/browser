@@ -1,0 +1,350 @@
+"""Check persistent browsing history using a private headless seat.
+
+Usage: python scripts/history_check.py OUT_DIR [--binary PATH]
+Build first: cargo build --release --bins; cargo build --bins --examples
+Use a fresh OUT_DIR; the first and second seats deliberately share its profile.
+"""
+
+import argparse
+from datetime import datetime
+import io
+import json
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import time
+
+from PIL import Image, ImageOps
+
+from seat import Seat, serve_fixtures
+
+ROOT = Path(__file__).resolve().parent.parent
+CLOCK = (211, 18)
+FILTER = (110, 58)
+SIDEBAR = (0, 36, 260, 300)
+ROWS = (0, 76, 260, 300)
+CLEAR = (0, 640, 260, 720)
+SUGGESTIONS = (370, 40, 1280, 220)
+PAGES = (
+    ("alpine", "Alpine Final", "landing one"),
+    ("birch", "Birch Grove", "landing two"),
+    ("cedar", "Cedar Meadow", "landing three"),
+)
+
+
+def history_path(out):
+    return out / "data/browser/history.jsonl"
+
+
+def records(out):
+    path = history_path(out)
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+def visit_records(out):
+    return [r for r in records(out) if r.get("kind", "visit") == "visit"]
+
+
+def latest_titles(out):
+    return {r["url"]: r["title"] for r in records(out)}
+
+
+def url(base, name):
+    return f"{base}/history-{name}.html"
+
+
+def address_text(seat, text):
+    seat.key("l", ("ctrl",))
+    seat.type(text)
+
+
+def navigate(seat, target):
+    address_text(seat, target)
+    seat.key("Return")
+
+
+def enlarged_crop(image, bounds):
+    with Image.open(image) as original:
+        crop = ImageOps.autocontrast(original.crop(bounds).convert("L"))
+    return crop.resize((crop.width * 3, crop.height * 3))
+
+
+def region(image, bounds):
+    data = io.BytesIO()
+    enlarged_crop(image, bounds).save(data, format="PNG")
+    return subprocess.run(
+        ["tesseract", "stdin", "stdout", "--psm", "6"],
+        input=data.getvalue(), capture_output=True, check=True,
+    ).stdout.decode().lower().strip()
+
+
+def click_word(seat, image, bounds, word, button="left"):
+    with tempfile.TemporaryDirectory() as tmp:
+        crop = Path(tmp) / "crop.png"
+        enlarged_crop(image, bounds).save(crop)
+        point = seat.find_text(crop, word)
+    if point is None:
+        raise RuntimeError(f"OCR did not locate {word!r}")
+    seat.click(bounds[0] + point[0] // 3, bounds[1] + point[1] // 3, button=button)
+
+
+class Checks:
+    def __init__(self):
+        self.results = []
+
+    def check(self, seat, name, observe, *, action=None, timeout=12):
+        """Poll observable state, preserving the last screenshot and evidence."""
+        number = len(self.results) + 1
+        slug = f"{number:02d}-{re.sub(r'[^a-z0-9]+', '-', name.lower()).strip('-')}"
+        image = seat.out / f"{slug}.png"
+        ok, seen = False, ""
+        try:
+            if action:
+                action()
+            deadline = time.monotonic() + timeout
+            while True:
+                # File-only checks also capture evidence; UI checks OCR this frame.
+                seat.screenshot(slug)
+                ok, seen = observe(image)
+                if ok or time.monotonic() >= deadline:
+                    break
+                time.sleep(0.25)
+        except Exception as error:
+            seen = f"{type(error).__name__}: {error}"
+            try:
+                seat.screenshot(slug)
+            except Exception as capture_error:
+                seen += f"; screenshot failed: {capture_error}"
+        print(f"{'PASS' if ok else 'FAIL'} {name}", flush=True)
+        if not ok:
+            print(f"     observed: {seen}; screenshot: {image}", flush=True)
+        self.results.append({"step": name, "ok": bool(ok), "seen": str(seen), "screenshot": str(image)})
+        return image
+
+
+def page_visible(seat, marker):
+    def observe(image):
+        text = seat.text(image).lower()
+        return marker in text, text
+    return observe
+
+
+def panel_contains(*titles):
+    def observe(image):
+        text = region(image, SIDEBAR)
+        return all(title.lower() in text for title in titles), text
+    return observe
+
+
+def panel_times(seat, base):
+    def observe(image):
+        text = region(image, SIDEBAR)
+        lines = text.splitlines()
+        visits = {r["url"]: r for r in visit_records(seat.out)}
+        expected = {}
+        for name, title, _ in PAGES:
+            if url(base, name) in visits:
+                local = datetime.fromtimestamp(visits[url(base, name)]["t"] / 1000)
+                expected[title.lower()] = local.strftime("%H:%M")
+        ok = "today" in text and len(expected) == len(PAGES) and all(
+            any(title in line and clock in line for line in lines)
+            for title, clock in expected.items()
+        )
+        return ok, f"expected local times: {expected}\n{text}"
+    return observe
+
+
+def visit_page(seat, base, name, marker):
+    target = url(base, name)
+
+    def observe(image):
+        text = seat.text(image).lower()
+        visits = visit_records(seat.out)
+        return marker in text and any(r["url"] == target for r in visits), repr(visits) + "\n" + text
+
+    return observe
+
+
+def check_title_update(checks, seat, base, image):
+    target = url(base, "alpine")
+
+    def observe(image):
+        rows = records(seat.out)
+        text = seat.text(image).lower()
+        visit = any(r["url"] == target and r["title"] == "Alpine Draft" for r in visit_records(seat.out))
+        updated = any(r.get("kind") == "title" and r["url"] == target and r["title"] == "Alpine Final" for r in rows)
+        return visit and updated and latest_titles(seat.out).get(target) == "Alpine Final" and "title updated" in text, repr(rows) + "\n" + text
+
+    checks.check(seat, "title change after load appends an update", observe,
+                 action=lambda: click_word(seat, image, (260, 40, 1280, 400), "RENAME"))
+
+
+def check_visits(checks, seat, base):
+    checks.check(seat, "browser opens", page_visible(seat, "new tab"))
+    for name, _, marker in PAGES:
+        image = checks.check(seat, f"visit {name} renders and records its URL", visit_page(seat, base, name, marker),
+                             action=lambda: navigate(seat, url(base, name)))
+        if name == "alpine":
+            check_title_update(checks, seat, base, image)
+
+    def observe(_):
+        visits = visit_records(seat.out)
+        expected = {url(base, name): title for name, title, _ in PAGES}
+        return len(visits) == 3 and latest_titles(seat.out) == expected and all(
+            isinstance(r["t"], int) and r["t"] > 0 for r in visits
+        ), repr(records(seat.out))
+
+    checks.check(seat, "exactly three visits have their final titles in history.jsonl", observe)
+
+
+def tab_for_url(seat, target):
+    log = (seat.out / "app.log").read_text(errors="replace")
+    ids = re.findall(r'Uri \{ tab: (\d+), uri: "' + re.escape(target) + r'"', log)
+    return ids[-1] if ids else None
+
+
+def check_panel(checks, seat, base):
+    checks.check(seat, "clock panel lists three visits under Today with local HH:MM", panel_times(seat, base),
+                 action=lambda: seat.click(*CLOCK))
+
+    def filtered(image):
+        text = region(image, ROWS)
+        return "birch grove" in text and "alpine" not in text and "cedar" not in text, text
+
+    def set_filter():
+        seat.click(*FILTER)
+        seat.type("Birch")
+
+    image = checks.check(seat, "filter retains only matching visit", filtered, action=set_filter)
+    existing = tab_for_url(seat, url(base, "cedar"))
+
+    def opened(image):
+        text = seat.text(image).lower()
+        tab = tab_for_url(seat, url(base, "birch"))
+        return "landing two" in text and existing is not None and tab == existing, f"active tab before={existing}, after={tab}\n{text}"
+
+    checks.check(seat, "left-click loads the visit in the active tab", opened,
+                 action=lambda: click_word(seat, image, ROWS, "Birch"))
+
+    def clear_filter():
+        seat.click(*FILTER)
+        seat.key("a", ("ctrl",))
+        seat.key("BackSpace")
+
+    image = checks.check(seat, "clearing filter restores all visit titles", panel_contains(*(title for _, title, _ in PAGES)),
+                         action=clear_filter)
+
+    def middle_opened(image):
+        text = seat.text(image).lower()
+        tab = tab_for_url(seat, url(base, "cedar"))
+        return "landing three" in text and tab is not None and tab != existing, f"old tab={existing}, new tab={tab}\n{text}"
+
+    checks.check(seat, "middle-click loads the visit in a new tab", middle_opened,
+                 action=lambda: click_word(seat, image, ROWS, "Cedar", button="middle"))
+    checks.check(seat, "both old and new tabs remain in the tab list", panel_contains("Birch Grove", "Cedar Meadow"),
+                 action=lambda: seat.click(*CLOCK))
+
+
+def check_suggestions(checks, seat, base):
+    def observe(image):
+        text = region(image, SUGGESTIONS)
+        return all(title.lower() in text for _, title, _ in PAGES), text
+
+    checks.check(seat, "address prefix suggests all three visited pages", observe,
+                 action=lambda: address_text(seat, base.removeprefix("http://") + "/history-"))
+    seat.key("Escape")
+    seat.key("Escape")
+
+
+def check_restart(checks, seat, before, base):
+    def persisted(image):
+        text = region(image, SIDEBAR)
+        data = history_path(seat.out).read_bytes()
+        return data == before and all(title.lower() in text for _, title, _ in PAGES), text + f"\nfile unchanged: {data == before}"
+
+    checks.check(seat, "same profile restores history after browser restart", persisted,
+                 action=lambda: seat.click(*CLOCK))
+    check_suggestions(checks, seat, base)
+
+    def confirmation(image):
+        text = region(image, CLEAR)
+        data = history_path(seat.out).read_bytes()
+        return "click again to clear" in text and data == before and bool(data), text + f"\nfile unchanged: {data == before}"
+
+    checks.check(seat, "first Clear history click requests confirmation without erasing", confirmation,
+                 action=lambda: seat.click(130, 700))
+
+    def cleared(image):
+        text = region(image, SIDEBAR)
+        path = history_path(seat.out)
+        return "no history" in text and path.exists() and path.stat().st_size == 0, text + f"\nfile empty: {path.exists() and path.stat().st_size == 0}"
+
+    checks.check(seat, "second Clear history click empties panel and file", cleared,
+                 action=lambda: seat.click(130, 700))
+
+
+def check_disabled(checks, seat, base):
+    checks.check(seat, "disabled-profile browser opens", page_visible(seat, "new tab"))
+    for name, _, marker in PAGES:
+        target = url(base, name)
+
+        def loaded(image):
+            text = seat.text(image).lower()
+            log = (seat.out / "app.log").read_text(errors="replace")
+            tab = tab_for_url(seat, target)
+            uri = f'Uri {{ tab: {tab}, uri: "{target}" }}'
+            finished = f'Loading {{ tab: {tab}, loading: false }}'
+            return marker in text and uri in log and finished in log.split(uri)[-1] and not records(seat.out), text + f"\nrecords: {records(seat.out)}"
+
+        checks.check(seat, f"history.enabled=false: {name} finishes loading without a visit", loaded,
+                     action=lambda: navigate(seat, target))
+    checks.check(seat, "history remains empty in disabled profile", panel_contains("No history"),
+                 action=lambda: seat.click(*CLOCK))
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--binary", type=Path, default=ROOT / "target/release/browser")
+    args = parser.parse_args()
+    out = args.out.resolve()
+    if (out / "data").exists() or (out / "config").exists() or (out / "disabled").exists():
+        parser.error("OUT_DIR must have no existing browser profile")
+    server = serve_fixtures()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    checks = Checks()
+    app = [str(args.binary.resolve())]
+    env = {"RUST_LOG": "browser=debug,warn"}
+    try:
+        with Seat(app, out, scale=1.0, env=env) as seat:
+            check_visits(checks, seat, base)
+            check_panel(checks, seat, base)
+            check_suggestions(checks, seat, base)
+        before = history_path(out).read_bytes() if history_path(out).exists() else b""
+        (out / "before-restart.jsonl").write_bytes(before)
+        (out / "first-app.log").write_bytes((out / "app.log").read_bytes())
+        # Seat clears app.log, not data/config; restart with the exact same XDG dirs.
+        with Seat(app, out, scale=1.0, env=env) as seat:
+            checks.check(seat, "restarted browser opens", page_visible(seat, "new tab"))
+            check_restart(checks, seat, before, base)
+        disabled = out / "disabled"
+        prefs = disabled / "config/browser/prefs.toml"
+        prefs.parent.mkdir(parents=True)
+        prefs.write_text('"history.enabled" = false\n')
+        with Seat(app, disabled, scale=1.0, env=env) as seat:
+            check_disabled(checks, seat, base)
+    finally:
+        server.shutdown()
+        server.server_close()
+        (out / "results.json").write_text(json.dumps(checks.results, indent=2))
+    passed = sum(r["ok"] for r in checks.results)
+    total = len(checks.results)
+    print(f"{passed}/{total} passed")
+    raise SystemExit(0 if passed == total else 1)
+
+
+if __name__ == "__main__":
+    main()
