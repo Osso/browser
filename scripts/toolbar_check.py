@@ -22,15 +22,16 @@ ROOT = Path(__file__).resolve().parent.parent
 BACK = (279, 20)
 FORWARD = (313, 20)
 RELOAD = (347, 20)
-ADDRESS = (393, 4, 1250, 35)
-SUGGESTIONS = (370, 39, 1220, 112)
-PAGE_HEADING = (275, 45, 1150, 145)
+ADDRESS = (390, 5, 710, 35)
+SEARCH_ROW = (397, 41, 810, 70)
+HISTORY_ROW = (397, 72, 810, 99)
+PAGE_HEADING = (262, 45, 800, 140)
 
 
 def ocr(image: Path, bounds, psm=6):
     with Image.open(image) as source:
         crop = ImageOps.autocontrast(source.crop(bounds).convert("L"))
-    crop = crop.resize((crop.width * 3, crop.height * 3))
+    crop = crop.resize((crop.width * 2, crop.height * 2))
     data = io.BytesIO()
     crop.save(data, format="PNG")
     return subprocess.run(
@@ -42,7 +43,7 @@ def ocr(image: Path, bounds, psm=6):
 def icon_brightness(image: Path, center):
     x, y = center
     with Image.open(image) as source:
-        return max(source.crop((x - 9, y - 9, x + 9, y + 9)).convert("L").getdata())
+        return source.crop((x - 9, y - 9, x + 9, y + 9)).convert("L").getextrema()[1]
 
 
 def fixtures(directory: Path):
@@ -73,6 +74,7 @@ class ToolbarCheck:
 
     def check(self, name, action):
         self.label = f"{len(self.results) + 1:02d}-{name}"
+        self.image = None
         try:
             seen = action()
             self.snapshot()
@@ -168,6 +170,7 @@ class ToolbarCheck:
     def reload(self):
         self.visit("reload")
         before = self.page_heading("load count 1")
+        self.seat.screenshot(f"{self.label}-before-click")
         self.seat.click(*RELOAD)
         after = self.page_heading("load count 2")
         return f"{before}; {after}"
@@ -185,11 +188,11 @@ class ToolbarCheck:
         self.type_address(prefix)
 
         def probe():
-            text = ocr(self.snapshot(), SUGGESTIONS)
-            # The complete path and fixture title distinguish a history row
+            text = ocr(self.snapshot(), HISTORY_ROW, psm=7)
+            # The complete URL and fixture title distinguish a history row
             # from the search row, which also contains the typed prefix.
-            return (f"{name} fixture" in text and f"toolbar-{name}.html" in text,
-                    f"suggestion OCR: {text!r}")
+            return (f"{name} fixture" in text and url in re.sub(r"\s+", "", text),
+                    f"history row OCR: {text!r}")
 
         return self.wait(probe)
 
@@ -211,14 +214,14 @@ class ToolbarCheck:
         def probe():
             image = self.snapshot()
             address = re.sub(r"\s+", "", ocr(image, ADDRESS, psm=7))
-            suggestions = ocr(image, SUGGESTIONS)
+            suggestions = ocr(image, SEARCH_ROW, psm=7)
             return (target in address and "google search" not in suggestions,
                     f"expected {target}; address OCR: {address!r}; dropdown OCR: {suggestions!r}")
 
         return self.wait(probe)
 
     def suggestion_text(self, expected):
-        text = ocr(self.snapshot(), SUGGESTIONS)
+        text = ocr(self.snapshot(), SEARCH_ROW, psm=7)
         return expected in text, f"expected {expected!r}; OCR: {text!r}"
 
     def run(self):
