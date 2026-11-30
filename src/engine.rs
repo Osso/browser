@@ -13,15 +13,18 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use glib::object::{Cast as _, ObjectExt as _};
 use wpe_platform::{DisplayExt as _, ToplevelExt as _, ViewExt as _};
 use wpe_webkit::{
     NavigationPolicyDecision, NavigationType, NetworkSession, PolicyDecisionExt as _,
-    PolicyDecisionType, WebView, WebViewExt as _,
+    PolicyDecisionType, ScriptMessageReply, UserContentInjectedFrames, UserContentManager,
+    UserScript, UserScriptInjectionTime, WebView, WebViewExt as _,
 };
 
+use crate::enpass;
 use crate::input::PageInput;
 use crate::presenter::{self, Presenter, WaylandObject};
 use crate::wpe_display;
@@ -268,17 +271,240 @@ fn report_failure(events: &UnboundedSender<Event>, message: String) {
     let _ = events.unbounded_send(Event::Failed(message));
 }
 
+const ENPASS_WORLD: &str = "enpass";
+const ENPASS_HANDLER: &str = "enpass";
+
+fn enpass_content_manager() -> UserContentManager {
+    let manager = UserContentManager::new();
+    let frames = UserContentInjectedFrames::TopFrame;
+    let timing = UserScriptInjectionTime::Start;
+    manager.add_script(&UserScript::new(
+        include_str!("../assets/enpass/inject.js"),
+        frames,
+        timing,
+        &[],
+        &[],
+    ));
+    manager.add_script(&UserScript::for_world(
+        include_str!("../assets/enpass/bridge.js"),
+        frames,
+        timing,
+        ENPASS_WORLD,
+        &[],
+        &[],
+    ));
+    manager
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum PasskeyMessage {
+    Get {
+        id: String,
+        #[serde(flatten)]
+        page: enpass::PageRequest,
+    },
+    Cancel {
+        id: String,
+    },
+}
+
+struct PendingPasskey {
+    id: String,
+    task: glib::JoinHandle<()>,
+    reply: ScriptMessageReply,
+}
+
+#[derive(Default)]
+struct ViewPasskeys {
+    committed_origin: Option<String>,
+    pending: Option<PendingPasskey>,
+}
+
+impl ViewPasskeys {
+    fn cancel(&mut self) {
+        if let Some(pending) = self.pending.take() {
+            pending.task.abort();
+            pending
+                .reply
+                .return_error_message("Enpass request cancelled");
+        }
+    }
+
+    fn invalidate_document(&mut self) {
+        self.committed_origin = None;
+        self.cancel();
+    }
+
+    fn committed_uri(&self, view: &WebView) -> Option<glib::GString> {
+        let uri = view.uri()?;
+        let origin = enpass::origin_of(&uri)?;
+        (self.committed_origin.as_ref() == Some(&origin)).then_some(uri)
+    }
+}
+
+type ViewPasskeyState = Rc<RefCell<ViewPasskeys>>;
+
+fn connect_enpass(web_view: &WebView) -> ViewPasskeyState {
+    let state = ViewPasskeyState::default();
+    let navigation = state.clone();
+    web_view.connect_load_changed(move |view, event| {
+        use wpe_webkit::LoadEvent;
+        match event {
+            LoadEvent::Started => navigation.borrow_mut().invalidate_document(),
+            LoadEvent::Committed => {
+                let mut state = navigation.borrow_mut();
+                state.cancel();
+                state.committed_origin = view.uri().as_deref().and_then(enpass::origin_of);
+            }
+            _ => (),
+        }
+    });
+    let manager = web_view
+        .user_content_manager()
+        .expect("WebView content manager");
+    let view = web_view.downgrade();
+    let messages = state.clone();
+    manager.connect_script_message_with_reply_received(
+        Some(ENPASS_HANDLER),
+        move |_, value, reply| {
+            let Some(view) = view.upgrade() else {
+                reply.return_error_message("WebView closed");
+                return true;
+            };
+            let message = value
+                .to_json(0)
+                .and_then(|json| serde_json::from_str(&json).ok());
+            let Some(message) = message else {
+                reply.return_error_message("Invalid Enpass message");
+                return true;
+            };
+            let Some(context) = value.context() else {
+                reply.return_error_message("Missing JavaScript context");
+                return true;
+            };
+            let original_reply = reply.clone();
+            let respond = move |payload: serde_json::Value| {
+                // Parse a quoted JSON string in the UI-process JSC context.
+                let json_string = serde_json::Value::String(payload.to_string());
+                match context.evaluate(&format!("JSON.parse({json_string})")) {
+                    Some(value) => original_reply.return_value(&value),
+                    None => original_reply.return_error_message("Could not encode Enpass reply"),
+                }
+            };
+            dispatch_passkey_message(&messages, &view, message, reply, respond);
+            true
+        },
+    );
+    if !manager.register_script_message_handler_with_reply(ENPASS_HANDLER, Some(ENPASS_WORLD)) {
+        log::error!("could not register isolated Enpass message handler");
+    }
+    state
+}
+
+fn dispatch_passkey_message(
+    state: &ViewPasskeyState,
+    view: &WebView,
+    message: PasskeyMessage,
+    reply: &ScriptMessageReply,
+    respond: impl FnOnce(serde_json::Value) + 'static,
+) {
+    match message {
+        PasskeyMessage::Get { id, page } => {
+            start_passkey_request(state, view, id, page, reply, respond);
+        }
+        PasskeyMessage::Cancel { id } => {
+            let mut state = state.borrow_mut();
+            if state
+                .pending
+                .as_ref()
+                .is_some_and(|pending| pending.id == id)
+            {
+                state.cancel();
+            }
+            respond(serde_json::json!({}));
+        }
+    }
+}
+
+fn start_passkey_request(
+    state: &ViewPasskeyState,
+    view: &WebView,
+    id: String,
+    page: enpass::PageRequest,
+    reply: &ScriptMessageReply,
+    respond: impl FnOnce(serde_json::Value) + 'static,
+) {
+    let mut passkeys = state.borrow_mut();
+    if passkeys.pending.is_some() {
+        respond(serde_json::json!({"type": "denied"}));
+        return;
+    }
+    let Some(uri) = passkeys.committed_uri(view) else {
+        reply.return_error_message("No supported committed passkey origin");
+        return;
+    };
+    let (request, client_data) = match enpass::Request::from_page(id.clone(), &uri, page) {
+        Ok(request) => request,
+        Err(error) => {
+            log::debug!("invalid Enpass request: {error}");
+            reply.return_error_message("Invalid Enpass request");
+            return;
+        }
+    };
+    let weak_state = Rc::downgrade(state);
+    let task = glib::MainContext::default().spawn_local(async move {
+        let result = enpass::request_assertion(&request).await;
+        if let Some(state) = weak_state.upgrade() {
+            state.borrow_mut().pending.take();
+        }
+        respond(passkey_reply(result, &client_data));
+    });
+    passkeys.pending = Some(PendingPasskey {
+        id,
+        task,
+        reply: reply.clone(),
+    });
+}
+
+fn passkey_reply(result: anyhow::Result<enpass::Reply>, client_data: &str) -> serde_json::Value {
+    match result {
+        Ok(enpass::Reply::Assertion {
+            credential_id,
+            authenticator_data,
+            signature,
+            user_handle,
+        }) => {
+            serde_json::json!({
+                "type": "assertion",
+                "credential_id": credential_id,
+                "authenticator_data": authenticator_data,
+                "signature": signature,
+                "user_handle": user_handle,
+                "client_data_json": URL_SAFE_NO_PAD.encode(client_data),
+            })
+        }
+        Ok(reply) => serde_json::json!(reply),
+        Err(error) => {
+            log::warn!("Enpass assertion request: {error:#}");
+            serde_json::json!({"type": "error"})
+        }
+    }
+}
+
 struct EngineTab {
     web_view: WebView,
     view: wpe_platform::View,
     surface: Option<WaylandObject>,
     close_handler: glib::SignalHandlerId,
+    passkeys: ViewPasskeyState,
 }
 
 impl EngineTab {
     fn close(self) {
         // try_close emits the same signal as window.close(). This view is
         // already retired, so it must not request another tab-level close.
+        self.passkeys.borrow_mut().invalidate_document();
         self.web_view.disconnect(self.close_handler);
         self.web_view.try_close();
     }
@@ -414,6 +640,7 @@ impl EngineState {
         let web_view = WebView::builder()
             .display(&self.display)
             .network_session(session)
+            .user_content_manager(&enpass_content_manager())
             .build();
         let Some(view) = web_view.wpe_view() else {
             report_failure(&self.events, "WebView has no WPEView".into());
@@ -468,6 +695,7 @@ impl EngineState {
         let web_view = WebView::builder()
             .display(&self.display)
             .network_session(session)
+            .user_content_manager(&enpass_content_manager())
             .build();
         let view = web_view.wpe_view()?;
         Some((web_view, view))
@@ -503,11 +731,13 @@ impl EngineState {
 
     fn connect_tab(&self, tab: TabId, web_view: WebView, view: wpe_platform::View) -> EngineTab {
         let close_handler = connect_signals(tab, &web_view, &self.events, self.open_hooks());
+        let passkeys = connect_enpass(&web_view);
         EngineTab {
             web_view,
             view,
             surface: None,
             close_handler,
+            passkeys,
         }
     }
 
@@ -616,7 +846,10 @@ impl OpenHooks {
         url: Option<String>,
     ) -> WebView {
         let tab = self.tab_ids.fetch_add(1, Ordering::Relaxed);
-        let web_view = WebView::builder().related_view(source).build();
+        let web_view = WebView::builder()
+            .related_view(source)
+            .user_content_manager(&enpass_content_manager())
+            .build();
         if let Err(error) = self.register_pending_tab(tab, &web_view) {
             report_failure(&self.events, error);
             return web_view;
@@ -644,6 +877,7 @@ impl OpenHooks {
             .add_pending(&view)
             .map_err(|error| format!("opened tab {tab}: {error}"))?;
         let close_handler = connect_signals(tab, web_view, &self.events, self.clone());
+        let passkeys = connect_enpass(web_view);
         self.pending.borrow_mut().insert(
             tab,
             EngineTab {
@@ -651,6 +885,7 @@ impl OpenHooks {
                 view,
                 surface: None,
                 close_handler,
+                passkeys,
             },
         );
         Ok(())
