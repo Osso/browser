@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Enpass cancellation test</title>
+<h1>Enpass cancellation test</h1>
+<button id="start">Request passkey</button>
+<button id="abort">Abort request</button>
+<a href="enpass-abort.html" target="_blank" id="popup">Open popup</a>
+<p id="result">Ready</p>
+<script>
+let controller;
+const result = document.getElementById('result');
+const decode = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+const credentialId = new URL(location.href).searchParams.get('credential');
+document.querySelector('#popup').search = location.search;
+document.querySelector('#start').onclick = async () => {
+  controller = new AbortController();
+  result.textContent = 'Waiting for approval';
+  try {
+    await navigator.credentials.get({publicKey: {
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      rpId: 'localhost',
+      allowCredentials: [{type: 'public-key', id: decode(credentialId)}],
+      userVerification: 'preferred', timeout: 120000,
+    }, signal: controller.signal});
+    result.textContent = 'Unexpected assertion';
+  } catch (error) {
+    result.textContent = error.name;
+  }
+};
+document.querySelector('#abort').onclick = () => controller?.abort();
+</script>
+</html>

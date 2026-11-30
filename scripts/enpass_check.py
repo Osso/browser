@@ -1,0 +1,197 @@
+"""Real Enpass passkey round-trip in a private nested Wayland seat.
+
+Run: python scripts/enpass_check.py /tmp/enpass-proof
+The Enpass checkout is read-only; its build goes to /tmp/enpass-target.
+"""
+
+import argparse
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import tempfile
+import time
+from urllib.request import urlopen
+
+from layout import ROOT
+from links_check import navigate
+from seat import Seat, serve_fixtures
+
+ENPASS = ROOT.parent / 'enpass'
+TARGET = Path('/tmp/enpass-target')
+RP = ENPASS / 'browser/test-rp'
+
+
+def prepare_vault(home):
+    vault = home / 'Documents/Enpass/Vaults/test-rp'
+    env = dict(os.environ, CARGO_TARGET_DIR=str(TARGET))
+    subprocess.run(['cargo', 'run', '--example', 'test-rp-vault', '--', str(vault)],
+                   cwd=ENPASS, env=env, check=True, timeout=600)
+    metadata = vault / 'vault.json'
+    metadata.write_text(json.dumps(json.loads(metadata.read_text()), indent=2))
+
+
+@contextmanager
+def relying_party(out):
+    with socket.socket() as listener:
+        listener.bind(('127.0.0.1', 0))
+        port = listener.getsockname()[1]
+    log = out / 'rp.log'
+    with log.open('w') as output:
+        process = subprocess.Popen(['node', str(RP / 'server.js')],
+                                   env=dict(os.environ, PORT=str(port)),
+                                   stdout=output, stderr=subprocess.STDOUT)
+        try:
+            url = f'http://localhost:{port}/'
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                if process.poll() is not None:
+                    raise RuntimeError(f'RP exited: {log.read_text()}')
+                if 'test RP on' in log.read_text():
+                    with urlopen(url, timeout=2) as response:
+                        assert response.status == 200
+                    break
+                time.sleep(.1)
+            else:
+                raise RuntimeError(f'RP not ready: {log.read_text()}')
+            yield url, log
+        finally:
+            process.terminate()
+            process.wait(timeout=5)
+
+
+def focus(seat, app_id):
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        windows = json.loads(seat.run('niri', 'msg', '--json', 'windows'))
+        matches = [window for window in windows if window['app_id'] == app_id]
+        if len(matches) == 1:
+            seat.run('niri', 'msg', 'action', 'focus-window', '--id', str(matches[0]['id']))
+            time.sleep(.4)
+            return
+        time.sleep(.2)
+    raise AssertionError(f'{app_id} window not found: {windows}')
+
+
+def wait_text(seat, name, expected, timeout=10, absent=False):
+    deadline = time.monotonic() + timeout
+    while True:
+        image = seat.screenshot(name)
+        text = seat.text(image)
+        if (expected.lower() in text.lower()) != absent:
+            print(f'PASS {name}: {image}', flush=True)
+            return image
+        if time.monotonic() >= deadline:
+            raise AssertionError(f'{name}: expected {expected!r}, absent={absent}; {image}\n{text}')
+        time.sleep(.2)
+
+
+def click_word(seat, image, word):
+    position = seat.find_text(image, word)
+    if position is None:
+        raise AssertionError(f'{word!r} not found in {image}: {seat.text(image)}')
+    seat.click(*position)
+
+
+def sign_in(seat, page):
+    click_word(seat, page, 'Sign')
+
+
+def wait_prompt(seat, name):
+    focus(seat, 'enpass-gui')
+    image = wait_text(seat, name, 'PASSKEY SIGN-IN')
+    assert 'localhost' in seat.text(image), image
+    return image
+
+
+def verified_count(log):
+    return log.read_text().splitlines().count('VERIFIED')
+
+
+def check_roundtrip(seat, url, log, binary):
+    focus(seat, 'browser')
+    navigate(seat, url)
+    page = wait_text(seat, 'rp-ready', 'test relying party')
+    sign_in(seat, page)
+    page = wait_text(seat, 'no-enpass', 'NotAllowedError', timeout=5)
+    assert verified_count(log) == 0
+
+    seat.run('niri', 'msg', 'action', 'spawn', '--', str(binary))
+    focus(seat, 'enpass-gui')
+    wait_text(seat, 'enpass-login', 'Enpass Vault')
+    deadline = time.monotonic() + 10
+    while not (seat.runtime / 'enpass-gui.sock').exists():
+        if time.monotonic() >= deadline:
+            raise AssertionError('Enpass socket not present in private seat')
+        time.sleep(.1)
+
+    focus(seat, 'browser')
+    sign_in(seat, page)
+    focus(seat, 'enpass-gui')
+    login = wait_text(seat, 'locked-request', 'Unlock to continue')
+    click_word(seat, login, 'password')
+    seat.type('audit-fixture')
+    seat.key('Return')
+    prompt = wait_prompt(seat, 'approve-prompt')
+    click_word(seat, prompt, 'Approve')
+    focus(seat, 'browser')
+    accepted = wait_text(seat, 'approve-verified', 'VERIFIED')
+    assert verified_count(log) == 1, log.read_text()
+
+    sign_in(seat, accepted)
+    prompt = wait_prompt(seat, 'deny-prompt')
+    click_word(seat, prompt, 'Deny')
+    focus(seat, 'browser')
+    wait_text(seat, 'denied', 'NotAllowedError')
+    assert verified_count(log) == 1, log.read_text()
+
+
+def check_abort(seat, fixture_url):
+    navigate(seat, fixture_url)
+    page = wait_text(seat, 'abort-ready', 'Enpass cancellation test')
+    click_word(seat, page, 'Request')
+    wait_prompt(seat, 'abort-prompt')
+    focus(seat, 'browser')
+    click_word(seat, page, 'Abort')
+    page = wait_text(seat, 'aborted', 'AbortError')
+    focus(seat, 'enpass-gui')
+    wait_text(seat, 'abort-prompt-closed', 'PASSKEY SIGN-IN', absent=True)
+    focus(seat, 'browser')
+    click_word(seat, page, 'Request')
+    wait_prompt(seat, 'navigate-prompt')
+    focus(seat, 'browser')
+    navigate(seat, fixture_url + '&next=1')
+    wait_text(seat, 'navigated', 'Ready')
+    focus(seat, 'enpass-gui')
+    wait_text(seat, 'navigate-prompt-closed', 'PASSKEY SIGN-IN', absent=True)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('out', type=Path)
+    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/browser')
+    parser.add_argument('--enpass', type=Path, default=TARGET / 'debug/enpass-gui')
+    args = parser.parse_args()
+    out = args.out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ, CARGO_TARGET_DIR=str(TARGET))
+    subprocess.run(['cargo', 'build', '--bin', 'enpass-gui'], cwd=ENPASS,
+                   env=env, check=True, timeout=600)
+    server = serve_fixtures()
+    credential = json.loads((RP / 'fixture.json').read_text())['credential_id']
+    fixture_url = f'http://localhost:{server.server_address[1]}/enpass-abort.html?credential={credential}'
+    try:
+        with tempfile.TemporaryDirectory(prefix='browser-enpass-home-') as home, relying_party(out) as (url, log):
+            prepare_vault(Path(home))
+            with Seat([str(args.binary.resolve())], out, scale=1,
+                      env={'HOME': home, 'RUST_LOG': 'browser=debug,warn'}) as seat:
+                check_roundtrip(seat, url, log, args.enpass.resolve())
+                check_abort(seat, fixture_url)
+    finally:
+        server.shutdown()
+
+
+if __name__ == '__main__':
+    main()
