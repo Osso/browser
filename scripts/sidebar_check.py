@@ -233,6 +233,9 @@ def ctrl_t(c):
     c.add("Birch")
     image, rows = c.expect_rows("Birch", "Atlas")
     c.indent(image, rows, "Birch", "Atlas", 0)
+    active_fill = (GRID_INSET + 7, (NAV_HEIGHT - NAV_BUTTON) // 2 + 7, 1, 1)
+    require(pixels(image, active_fill) == [(68, 68, 68)],
+            "active panel does not have the reference's lighter fill")
 
 
 def middle_link(c):

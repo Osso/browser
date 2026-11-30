@@ -81,6 +81,11 @@ pub fn toolbar_fg() -> Rgba {
     rgb(0xeeeeee)
 }
 
+/// Composited Sidebery active nav fill in the reference screenshot.
+pub fn nav_active_bg() -> Rgba {
+    rgb(0x444444)
+}
+
 /// Overlay on hovered rows and buttons (`#ffffff16`).
 pub fn hover_overlay() -> Rgba {
     rgba(0xffffff16)

@@ -751,14 +751,14 @@ fn nav_button(
         .justify_center()
         .rounded(px(style::RADIUS))
         .when(active, |this| {
-            this.bg(style::hover_overlay()).shadow(vec![
+            this.bg(style::nav_active_bg()).shadow(vec![
                 BoxShadow::new(px(0.), px(0.), rgba(0xffffff12).into())
                     .spread_radius(px(1.))
                     .inset(),
                 BoxShadow::new(px(0.), px(1.), rgba(0x00000036).into()).blur_radius(px(3.)),
             ])
         })
-        .hover(|s| s.bg(style::hover_overlay()))
+        .when(!active, |this| this.hover(|s| s.bg(style::hover_overlay())))
         .active(|s| s.bg(style::pressed_overlay()))
         .child(icon_svg(data, style::NAV_ICON, color))
 }
