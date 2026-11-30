@@ -77,6 +77,8 @@ pub struct Browser {
     settings: Settings,
     search_visible: bool,
     settings_visible: bool,
+    /// Keyboard focus while the settings panel is open, so Escape closes it.
+    settings_focus: FocusHandle,
     url_input: Entity<InputState>,
     search_input: Entity<InputState>,
     engine_error: Option<String>,
@@ -132,6 +134,7 @@ impl Browser {
             settings: Settings::default(),
             search_visible: false,
             settings_visible: false,
+            settings_focus: cx.focus_handle(),
             url_input,
             search_input,
             engine_error: None,
@@ -283,22 +286,25 @@ impl Browser {
         cx.notify();
     }
 
-    fn toggle_settings(&mut self, cx: &mut Context<Self>) {
+    fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settings_visible = !self.settings_visible;
         if self.settings_visible {
             self.search_visible = false;
+            self.settings_focus.focus(window, cx);
         }
         cx.notify();
     }
 
-    /// Escape closes an open panel; otherwise it goes on to the page.
-    fn hide_overlays(&mut self, _: &HideOverlays, _: &mut Window, cx: &mut Context<Self>) {
+    /// Escape closes an open panel and gives the keyboard back to the page;
+    /// otherwise it goes on to the page.
+    fn hide_overlays(&mut self, _: &HideOverlays, window: &mut Window, cx: &mut Context<Self>) {
         if !self.search_visible && !self.settings_visible {
             cx.propagate();
             return;
         }
         self.search_visible = false;
         self.settings_visible = false;
+        self.page.update(cx, |page, cx| page.focus(window, cx));
         cx.notify();
     }
 
@@ -429,7 +435,9 @@ impl Browser {
                             .icon(IconName::Settings)
                             .tooltip("Settings")
                             .selected(self.settings_visible)
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_settings(cx))),
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.toggle_settings(window, cx)),
+                            ),
                     ),
             )
     }
@@ -534,6 +542,7 @@ impl Browser {
 
     fn render_settings(&self, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
+            .track_focus(&self.settings_focus)
             .gap_2()
             .p_3()
             .m_2()
