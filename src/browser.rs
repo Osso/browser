@@ -503,28 +503,21 @@ impl Browser {
     /// Middle-click on the new-tab button: a child of the active tab
     /// (Sidebery `newTabMiddleClickAction = new_child`).
     fn new_child_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let placement = match self.tree.panel(self.active) {
-            Some(panel) if panel == self.active_panel && !self.tree.is_pinned(self.active) => {
-                Placement::LastChildOf(self.active)
-            }
-            _ => Placement::PanelStart,
-        };
+        let placement = Placement::LastChildOf(self.active);
         self.open_tab(self.active_panel, placement, None, window, cx);
     }
 
     /// Closes a tab, and its branch when folded. The last tab stays open.
     fn close_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         let close_branch = self.prefs.borrow().bool("tabs.close_folded_branch");
-        let doomed = if close_branch && self.tree.is_folded(id) {
-            self.tree.branch(id)
-        } else {
-            vec![id]
+        let Some(plan) = self.tree.plan_close(id, close_branch) else {
+            return;
         };
-        if doomed.len() >= self.tabs.len() {
+        if plan.doomed.len() >= self.tabs.len() {
             return;
         }
-        let next = self.tree.next_active_after_close(id, close_branch);
-        for tab in self.tree.remove(id, close_branch) {
+        let next = plan.successor;
+        for tab in self.tree.remove(plan) {
             self.tabs.remove(&tab);
             self.engine.send(Command::Close(tab));
             self.page.update(cx, |page, _| page.remove_tab(tab));
