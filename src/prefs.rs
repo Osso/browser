@@ -23,14 +23,6 @@ pub enum PrefKind {
     Str,
 }
 
-#[derive(Clone, Debug)]
-pub struct PrefInfo {
-    pub name: &'static str,
-    pub kind: PrefKind,
-    pub default: PrefValue,
-    pub description: &'static str,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PrefValueRef {
     Bool(bool),
@@ -119,6 +111,7 @@ static PREFS: &[PrefEntry] = &[
 #[derive(Clone, Debug)]
 pub struct PrefRow {
     pub name: &'static str,
+    pub kind: PrefKind,
     pub kind_label: &'static str,
     pub value_text: String,
     pub modified: bool,
@@ -130,18 +123,6 @@ pub struct Prefs {
     path: PathBuf,
     modified: BTreeMap<String, PrefValue>,
     defaults: BTreeMap<String, PrefValue>,
-}
-
-pub fn prefs() -> Vec<PrefInfo> {
-    PREFS
-        .iter()
-        .map(|pref| PrefInfo {
-            name: pref.name,
-            kind: pref.kind,
-            default: pref.default.to_value(),
-            description: pref.description,
-        })
-        .collect()
 }
 
 impl Prefs {
@@ -243,6 +224,7 @@ impl Prefs {
             .filter(|pref| pref.name.to_lowercase().contains(&filter))
             .map(|pref| PrefRow {
                 name: pref.name,
+                kind: pref.kind,
                 kind_label: kind_label(pref.kind),
                 value_text: value_text(self.get(pref.name)),
                 modified: self.is_modified(pref.name),
@@ -582,9 +564,13 @@ mod tests {
         let rows = prefs.rows("HISTORY.");
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].name, "history.enabled");
+        assert_eq!(rows[0].kind, PrefKind::Bool);
         assert_eq!(rows[0].value_text, "false");
         assert!(rows[0].modified);
+        assert_eq!(rows[1].kind, PrefKind::Int { min: 0, max: 20 });
         assert!(!rows[1].modified);
+        let choices = prefs.rows("tabs.new_tab_position");
+        assert_eq!(choices[0].kind, PrefKind::Choice(&["start", "end"]));
     }
 
     #[test]

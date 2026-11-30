@@ -12,7 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::style;
-use crate::prefs::{PrefKind, PrefRow, PrefValue, Prefs, prefs};
+use crate::prefs::{PrefKind, PrefRow, PrefValue, Prefs};
 
 pub enum ConfigEvent {
     Changed(String),
@@ -184,9 +184,9 @@ impl ConfigPage {
             )
     }
 
-    fn render_row(&self, row: PrefRow, kind: PrefKind, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn render_row(&self, row: PrefRow, cx: &mut Context<Self>) -> Stateful<Div> {
         let name = row.name;
-        let is_bool = kind == PrefKind::Bool;
+        let is_bool = row.kind == PrefKind::Bool;
         let error = self.errors.get(name).cloned();
         v_flex()
             .id(name)
@@ -202,7 +202,7 @@ impl ConfigPage {
                     }
                 }))
             })
-            .child(self.render_row_cells(row, kind, cx))
+            .child(self.render_row_cells(row, cx))
             .when_some(error, |row, error| {
                 row.child(
                     div()
@@ -213,14 +213,14 @@ impl ConfigPage {
             })
     }
 
-    fn render_row_cells(&self, row: PrefRow, kind: PrefKind, cx: &mut Context<Self>) -> Div {
+    fn render_row_cells(&self, row: PrefRow, cx: &mut Context<Self>) -> Div {
         h_flex()
             .gap_3()
             .items_center()
             .child(render_name(&row))
             .child(self.render_value(&row, cx))
             .child(type_cell().child(row.kind_label))
-            .child(self.render_actions(row, kind, cx))
+            .child(self.render_actions(row, cx))
     }
 
     fn render_value(&self, row: &PrefRow, cx: &mut Context<Self>) -> impl IntoElement {
@@ -255,16 +255,14 @@ impl ConfigPage {
             }))
     }
 
-    fn render_primary_action(
-        &self,
-        row: PrefRow,
-        kind: PrefKind,
-        cx: &mut Context<Self>,
-    ) -> Button {
+    fn render_primary_action(&self, row: PrefRow, cx: &mut Context<Self>) -> Button {
         let name = row.name;
-        let edit = Edit { name, kind };
+        let edit = Edit {
+            name,
+            kind: row.kind,
+        };
         let editing = self.edit.is_some_and(|edit| edit.name == name);
-        match kind {
+        match row.kind {
             PrefKind::Bool => action_button("toggle", "⇄", "Toggle").on_click(cx.listener(
                 move |this, _, window, cx| {
                     cx.stop_propagation();
@@ -281,10 +279,10 @@ impl ConfigPage {
         }
     }
 
-    fn render_actions(&self, row: PrefRow, kind: PrefKind, cx: &mut Context<Self>) -> Div {
+    fn render_actions(&self, row: PrefRow, cx: &mut Context<Self>) -> Div {
         let name = row.name;
         let modified = row.modified;
-        let primary = self.render_primary_action(row, kind, cx);
+        let primary = self.render_primary_action(row, cx);
         actions_cell().child(primary).when(modified, |cell| {
             cell.child(
                 action_button("reset", "↺", "Reset to default").on_click(cx.listener(
@@ -300,7 +298,6 @@ impl ConfigPage {
     fn render_rows(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let filter = self.search.read(cx).value();
         let rows = visible_rows(&self.prefs.borrow(), filter.as_ref(), self.modified_only);
-        let registry = prefs();
         v_flex()
             .id("config-rows")
             .flex_1()
@@ -314,14 +311,7 @@ impl ConfigPage {
                         .child("No matching preferences."),
                 )
             })
-            .children(rows.into_iter().map(|row| {
-                let kind = registry
-                    .iter()
-                    .find(|pref| pref.name == row.name)
-                    .expect("row has a registered preference")
-                    .kind;
-                self.render_row(row, kind, cx)
-            }))
+            .children(rows.into_iter().map(|row| self.render_row(row, cx)))
     }
 
     fn render_table(&self, cx: &mut Context<Self>) -> Stateful<Div> {
