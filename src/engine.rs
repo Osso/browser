@@ -415,28 +415,60 @@ impl EngineState {
         let previous_url = current.web_view.uri().map(String::from);
         let previous_view = current.view.clone();
         let was_active = self.active == Some(tab);
-        let web_view = WebView::builder()
-            .display(&self.display)
-            .network_session(session)
-            .build();
-        let Some(view) = web_view.wpe_view() else {
+        let Some((web_view, view)) = self.prepare_replacement_view(session) else {
             report_failure(&self.events, format!("reopened tab {tab} has no WPEView"));
             return;
         };
-        let finished = self.presenter.borrow_mut().finish_frame(&previous_view);
-        if let Some(notify) = finished {
-            notify.send();
-        }
-        previous_view.unmap();
-        self.presenter.borrow_mut().remove(&previous_view);
-        let added = self.presenter.borrow_mut().add(&view, surface);
-        if let Err(error) = added {
+        if let Err(error) = self.transition_presenter(&previous_view, &view, surface) {
             report_failure(&self.events, format!("reopened tab {tab} surface: {error}"));
             self.close(tab);
             return;
         }
-        connect_signals(tab, &web_view, &self.events, self.open_hooks());
-        self.resize_view(&view);
+        self.install_replacement_tab(tab, &web_view, &view, surface);
+        if was_active {
+            view.map();
+        }
+        if let Some(url) = previous_url {
+            web_view.load_uri(&url);
+        }
+    }
+
+    fn prepare_replacement_view(
+        &self,
+        session: &NetworkSession,
+    ) -> Option<(WebView, wpe_platform::View)> {
+        let web_view = WebView::builder()
+            .display(&self.display)
+            .network_session(session)
+            .build();
+        let view = web_view.wpe_view()?;
+        Some((web_view, view))
+    }
+
+    fn transition_presenter(
+        &self,
+        previous_view: &wpe_platform::View,
+        view: &wpe_platform::View,
+        surface: WaylandObject,
+    ) -> Result<(), String> {
+        let finished = self.presenter.borrow_mut().finish_frame(previous_view);
+        if let Some(notify) = finished {
+            notify.send();
+        }
+        previous_view.unmap();
+        self.presenter.borrow_mut().remove(previous_view);
+        self.presenter.borrow_mut().add(view, surface)
+    }
+
+    fn install_replacement_tab(
+        &mut self,
+        tab: TabId,
+        web_view: &WebView,
+        view: &wpe_platform::View,
+        surface: WaylandObject,
+    ) {
+        connect_signals(tab, web_view, &self.events, self.open_hooks());
+        self.resize_view(view);
         view.unmap();
         let replaced = self.tabs.insert(
             tab,
@@ -448,12 +480,6 @@ impl EngineState {
         );
         if let Some(previous) = replaced {
             previous.web_view.try_close();
-        }
-        if was_active {
-            view.map();
-        }
-        if let Some(url) = previous_url {
-            web_view.load_uri(&url);
         }
     }
 
