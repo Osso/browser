@@ -26,6 +26,9 @@ pub struct Page {
     /// Pointer input the composition delivered to a tab's surface.
     pointer: UnboundedSender<(TabId, PlatformInput)>,
     cursor: CursorStyle,
+    /// Whether the pointer is over the active surface. GPUI's hit test stops
+    /// at native surfaces, so the page sets the window cursor itself.
+    hovered: bool,
     origin: Point<Pixels>,
     sent_size: Option<(u32, u32, f32)>,
     device_bounds: Bounds<DevicePixels>,
@@ -63,6 +66,7 @@ impl Page {
             surfaces: HashMap::new(),
             pointer,
             cursor: CursorStyle::Arrow,
+            hovered: false,
             origin: Point::default(),
             sent_size: None,
             device_bounds: Bounds::default(),
@@ -212,6 +216,11 @@ impl Page {
         if self.active != Some(tab) {
             return;
         }
+        let hovered = !matches!(event, PlatformInput::MouseExited(_));
+        if self.hovered != hovered {
+            self.hovered = hovered;
+            cx.notify();
+        }
         match event {
             PlatformInput::MouseDown(event) => {
                 self.focus.focus(window, cx);
@@ -298,7 +307,6 @@ impl Render for Page {
             .size_full()
             .bg(gpui_kit::white())
             .track_focus(&self.focus)
-            .cursor(self.cursor)
             .on_key_down(cx.listener(|page, event: &KeyDownEvent, _, cx| {
                 if page.key(&event.keystroke, true) {
                     cx.stop_propagation();
@@ -314,8 +322,14 @@ impl Render for Page {
                     move |bounds, window, cx| {
                         let scale = window.scale_factor();
                         page.update(cx, |page, _| page.layout(bounds, scale));
+                        page
                     },
-                    |_, _, _, _| {},
+                    |_, page, window, cx| {
+                        let page = page.read(cx);
+                        if page.hovered {
+                            window.set_window_cursor_style(page.cursor);
+                        }
+                    },
                 )
                 .size_full(),
             )

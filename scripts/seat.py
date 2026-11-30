@@ -95,7 +95,8 @@ class Seat:
             niri_config = self.runtime / "niri-config.kdl"
             niri_config.write_text(NIRI_CONFIG.format(scale=scale))
             # niri drops its children's output; keep the app's in our log.
-            logged = ["sh", "-c", f'exec "$@" >>"{out / "app.log"}" 2>&1', "sh", *app]
+            log = out / "app.log"
+            logged = ["sh", "-c", f'"$@" >>"{log}" 2>&1; echo "app exit status $?" >>"{log}"', "sh", *app]
             app = ["niri", "-c", str(niri_config), "--", *logged]
         cmd = ["dbus-run-session", f"--config-file={bus_config}", "--", "cage", "-d", "--", *app]
         self.proc = subprocess.Popen(cmd, env=base, stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True)
