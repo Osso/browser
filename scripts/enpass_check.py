@@ -6,19 +6,22 @@ The Enpass checkout is read-only; its build goes to /tmp/enpass-target.
 
 import argparse
 from contextlib import contextmanager
+import functools
+import http.server
 import json
 import os
 from pathlib import Path
 import socket
 import subprocess
 import tempfile
+import threading
 import time
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 
-from layout import ROOT
+from layout import ROOT, tab_row
 from links_check import navigate
-from seat import Seat, serve_fixtures
+from seat import FIXTURES, RangeHandler, Seat, serve_fixtures
 
 ENPASS = ROOT.parent / 'enpass'
 TARGET = Path('/tmp/enpass-target')
@@ -61,6 +64,19 @@ def relying_party(out):
         finally:
             process.terminate()
             process.wait(timeout=5)
+
+
+class SandboxHandler(RangeHandler):
+    def end_headers(self):
+        self.send_header('Content-Security-Policy', 'sandbox allow-scripts')
+        super().end_headers()
+
+
+def serve_sandbox():
+    handler = functools.partial(SandboxHandler, directory=str(FIXTURES))
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
 
 
 def focus(seat, app_id):
@@ -194,6 +210,63 @@ def check_abort(seat, fixture_url, popup_url):
     wait_text(seat, 'close-prompt-closed', 'No item selected')
 
 
+def check_opaque_origin(seat, url):
+    with urlopen(url, timeout=2) as response:
+        assert response.headers['Content-Security-Policy'] == 'sandbox allow-scripts'
+    focus(seat, 'browser')
+    navigate(seat, url)
+    page = wait_text(seat, 'sandbox-ready', 'Enpass cancellation test')
+    click_word(seat, page, 'Request')
+    wait_text(seat, 'sandbox-rejected', 'NotAllowedError', timeout=3)
+    focus(seat, 'enpass-gui')
+    # An unexpected socket request would wait for approval in the open vault.
+    time.sleep(.5)
+    wait_text(seat, 'sandbox-no-prompt', 'No item selected', timeout=1)
+
+
+def open_request_tab(seat, url, name):
+    focus(seat, 'browser')
+    seat.key('t', ('ctrl',))
+    navigate(seat, url)
+    page = wait_text(seat, name + '-ready', 'Enpass cancellation test')
+    click_word(seat, page, 'Request')
+
+
+def abort_request_tab(seat, index, name):
+    focus(seat, 'browser')
+    seat.click(*tab_row(index))
+    page = wait_text(seat, name + '-pending', 'Waiting for approval')
+    click_word(seat, page, 'Abort')
+    wait_text(seat, name + '-aborted', 'AbortError')
+
+
+def check_browser_cap(seat, fixture_url, second_url):
+    open_request_tab(seat, fixture_url, 'cap-first')
+    wait_prompt(seat, 'cap-first-prompt', fixture_url)
+    open_request_tab(seat, second_url, 'cap-second')
+    wait_text(seat, 'cap-second-waiting', 'Waiting for approval')
+    open_request_tab(seat, fixture_url + '&third=1', 'cap-third')
+    wait_text(seat, 'cap-third-rejected', 'NotAllowedError', timeout=3)
+
+    # The vault answers one connection at a time. The second prompt must
+    # appear after cancelling the first, proving that both slots were in use.
+    abort_request_tab(seat, 2, 'cap-first')
+    wait_prompt(seat, 'cap-second-prompt', second_url)
+    abort_request_tab(seat, 1, 'cap-second')
+    focus(seat, 'enpass-gui')
+    wait_text(seat, 'cap-no-third-prompt', 'No item selected')
+
+    # Retrying the rejected third tab now succeeds in reaching the app.
+    focus(seat, 'browser')
+    seat.click(*tab_row(0))
+    page = wait_text(seat, 'cap-retry-ready', 'NotAllowedError')
+    click_word(seat, page, 'Request')
+    wait_prompt(seat, 'cap-retry-prompt', fixture_url)
+    abort_request_tab(seat, 0, 'cap-retry')
+    focus(seat, 'enpass-gui')
+    wait_text(seat, 'cap-retry-prompt-closed', 'No item selected')
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('out', type=Path)
@@ -207,6 +280,7 @@ def main():
                    env=env, check=True, timeout=600)
     server = serve_fixtures()
     popup_server = serve_fixtures()
+    sandbox_server = serve_sandbox()
     credential = json.loads((RP / 'fixture.json').read_text())['credential_id']
     popup_port = popup_server.server_address[1]
     popup_url = f'http://localhost:{popup_port}'
@@ -219,7 +293,14 @@ def main():
                       env={'HOME': home, 'RUST_LOG': 'browser=debug,warn'}) as seat:
                 check_roundtrip(seat, url, log, args.enpass.resolve())
                 check_abort(seat, fixture_url, popup_url)
+                sandbox_url = fixture_url.replace(f':{server.server_address[1]}/',
+                                                  f':{sandbox_server.server_address[1]}/')
+                check_opaque_origin(seat, sandbox_url)
+                second_url = fixture_url.replace(f':{server.server_address[1]}/',
+                                                 f':{popup_port}/')
+                check_browser_cap(seat, fixture_url, second_url)
     finally:
+        sandbox_server.shutdown()
         popup_server.shutdown()
         server.shutdown()
 
