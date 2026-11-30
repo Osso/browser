@@ -358,7 +358,7 @@ fn block_corner_input(window: &mut Window, origin: Point<Pixels>, border_width: 
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::corner_input_width;
 
     #[test]
     fn corner_input_blocks_only_pixels_outside_the_inner_arc() {
