@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
-use glib::object::Cast as _;
+use glib::object::{Cast as _, ObjectExt as _};
 use wpe_platform::{DisplayExt as _, ToplevelExt as _, ViewExt as _};
 use wpe_webkit::{
     NavigationPolicyDecision, NavigationType, NetworkSession, PolicyDecisionExt as _,
@@ -661,6 +661,9 @@ fn connect_navigation_signals(tab: TabId, web_view: &WebView, events: &Unbounded
         ) {
             send_navigation(tab, web_view, &tx);
         }
+        if event == wpe_webkit::LoadEvent::Finished {
+            restore_cached_favicon(tab, web_view, &tx);
+        }
     });
 }
 
@@ -733,8 +736,63 @@ fn send_audio(tab: TabId, web_view: &WebView, events: &UnboundedSender<Event>) {
 }
 
 fn send_favicon(tab: TabId, web_view: &WebView, events: &UnboundedSender<Event>) {
-    let png = encode_favicon(web_view);
+    let png = web_view.page_icons().as_ref().and_then(encode_favicon);
     send_event(events, Event::Favicon { tab, png });
+}
+
+fn restore_cached_favicon(tab: TabId, web_view: &WebView, events: &UnboundedSender<Event>) {
+    // WebKit may not restore page-icons when returning to a cached page.
+    let Some(uri) = web_view.uri() else {
+        return;
+    };
+    let Some(database) = web_view
+        .network_session()
+        .and_then(|session| session.website_data_manager())
+        .and_then(|manager| manager.favicon_database())
+    else {
+        return;
+    };
+    let web_view = web_view.downgrade();
+    let events = events.clone();
+    glib::MainContext::default().spawn_local(async move {
+        let icons = query_cached_icons(tab, &database, &uri).await;
+        let Some(view) = web_view.upgrade() else {
+            return;
+        };
+        if view.uri().as_ref() != Some(&uri) {
+            return;
+        }
+        // Prefer the current property if WebKit has supplied an icon meanwhile.
+        if view.page_icons().is_some_and(|icons| icons.length() > 0) {
+            return;
+        }
+        if let Some(png) = icons.as_ref().and_then(encode_favicon) {
+            send_event(
+                &events,
+                Event::Favicon {
+                    tab,
+                    png: Some(png),
+                },
+            );
+        }
+    });
+}
+
+async fn query_cached_icons(
+    tab: TabId,
+    database: &wpe_webkit::FaviconDatabase,
+    uri: &str,
+) -> Option<wpe_webkit::ImageList> {
+    use wpe_webkit::FaviconDatabaseError::{FaviconNotFound, FaviconUnknown};
+    match database.page_icons_future(uri).await {
+        Ok(icons) => Some(icons),
+        Err(error) => {
+            if !error.matches(FaviconNotFound) && !error.matches(FaviconUnknown) {
+                log::warn!("webkit favicon lookup for tab {tab}: {error}");
+            }
+            None
+        }
+    }
 }
 
 fn connect_open_signals(tab: TabId, web_view: &WebView, hooks: OpenHooks) {
@@ -808,8 +866,7 @@ fn send_event(events: &UnboundedSender<Event>, event: Event) {
 
 const CONTROL_MASK: u32 = wpe_platform::Modifiers::KEYBOARD_CONTROL.bits();
 
-fn encode_favicon(web_view: &WebView) -> Option<Arc<Vec<u8>>> {
-    let icons = web_view.page_icons()?;
+fn encode_favicon(icons: &wpe_webkit::ImageList) -> Option<Arc<Vec<u8>>> {
     let image = (0..icons.length())
         .filter_map(|index| icons.get(index))
         .min_by_key(|image| {
