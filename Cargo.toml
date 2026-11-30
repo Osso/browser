@@ -4,12 +4,14 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-relm4 = "0.10"
-gtk4 = "0.10"
-webkit6 = "0.5"
-glib = "0.21"
+env_logger = "0.11"
+futures = "0.3"
+glib = "0.22"
+gpui-kit = "0.11"
+# Same major versions GPUI uses, for RenderImage frames.
+image = { version = "0.25", default-features = false }
+log = "0.4"
+smallvec = "1"
 urlencoding = "2.1"
-
-[dependencies.gtk-layout-inspector]
-path = "../../lib/gtk-layout-inspector"
-features = ["server"]
+wpe-platform = "2.54"
+wpe-webkit = "2.54"

@@ -1,0 +1,239 @@
+//! Translation of GPUI input into the plain data the engine thread turns into
+//! WPE events. Coordinates are logical pixels relative to the page's origin.
+
+use gpui_kit::{Keystroke, Modifiers, MouseButton, NavigationDirection, ScrollDelta};
+
+/// `WPEModifiers` bits.
+const MOD_CONTROL: u32 = 1;
+const MOD_SHIFT: u32 = 2;
+const MOD_ALT: u32 = 4;
+const MOD_META: u32 = 8;
+const MOD_BUTTON1: u32 = 1 << 8;
+const MOD_BUTTON2: u32 = 1 << 9;
+const MOD_BUTTON3: u32 = 1 << 10;
+
+/// Pixels scrolled per wheel notch, as WebKit's GTK and WPE ports use.
+const PIXELS_PER_LINE: f64 = 40.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PageInput {
+    PointerMove {
+        x: f64,
+        y: f64,
+        modifiers: u32,
+    },
+    PointerButton {
+        pressed: bool,
+        button: u32,
+        x: f64,
+        y: f64,
+        count: u32,
+        modifiers: u32,
+    },
+    PointerLeave,
+    Scroll {
+        x: f64,
+        y: f64,
+        dx: f64,
+        dy: f64,
+        precise: bool,
+        modifiers: u32,
+    },
+    Key {
+        pressed: bool,
+        keyval: u32,
+        modifiers: u32,
+    },
+}
+
+pub fn modifier_bits(modifiers: &Modifiers, pressed: Option<MouseButton>) -> u32 {
+    let mut bits = 0;
+    for (on, bit) in [
+        (modifiers.control, MOD_CONTROL),
+        (modifiers.shift, MOD_SHIFT),
+        (modifiers.alt, MOD_ALT),
+        (modifiers.platform, MOD_META),
+    ] {
+        if on {
+            bits |= bit;
+        }
+    }
+    bits | match pressed {
+        Some(MouseButton::Left) => MOD_BUTTON1,
+        Some(MouseButton::Middle) => MOD_BUTTON2,
+        Some(MouseButton::Right) => MOD_BUTTON3,
+        _ => 0,
+    }
+}
+
+/// WPE numbers buttons like X11: primary 1, middle 2, secondary 3, back 8,
+/// forward 9.
+pub fn button_number(button: MouseButton) -> u32 {
+    match button {
+        MouseButton::Left => 1,
+        MouseButton::Middle => 2,
+        MouseButton::Right => 3,
+        MouseButton::Navigate(NavigationDirection::Back) => 8,
+        MouseButton::Navigate(NavigationDirection::Forward) => 9,
+    }
+}
+
+/// GPUI deltas are positive when content should move down or right, which
+/// is also what WebKit expects of scroll events.
+pub fn scroll_deltas(delta: ScrollDelta) -> (f64, f64, bool) {
+    match delta {
+        ScrollDelta::Pixels(p) => (f64::from(f32::from(p.x)), f64::from(f32::from(p.y)), true),
+        ScrollDelta::Lines(p) => (
+            f64::from(p.x) * PIXELS_PER_LINE,
+            f64::from(p.y) * PIXELS_PER_LINE,
+            false,
+        ),
+    }
+}
+
+/// XKB keysym for a GPUI keystroke, or `None` for keys the page can't use.
+pub fn keyval(keystroke: &Keystroke) -> Option<u32> {
+    if let Some(sym) = named_keysym(&keystroke.key) {
+        return Some(sym);
+    }
+    let text = keystroke.key_char.as_deref().unwrap_or(&keystroke.key);
+    let mut chars = text.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) => Some(char_keysym(c)),
+        _ => None,
+    }
+}
+
+/// Keysyms equal Latin-1 code points; other characters use the Unicode
+/// keysym range.
+fn char_keysym(c: char) -> u32 {
+    let code = c as u32;
+    if (0x20..=0x7e).contains(&code) || (0xa0..=0xff).contains(&code) {
+        code
+    } else {
+        0x0100_0000 + code
+    }
+}
+
+fn named_keysym(key: &str) -> Option<u32> {
+    let sym = match key {
+        "enter" => 0xff0d,
+        "backspace" => 0xff08,
+        "tab" => 0xff09,
+        "escape" => 0xff1b,
+        "delete" => 0xffff,
+        "insert" => 0xff63,
+        "home" => 0xff50,
+        "left" => 0xff51,
+        "up" => 0xff52,
+        "right" => 0xff53,
+        "down" => 0xff54,
+        "pageup" => 0xff55,
+        "pagedown" => 0xff56,
+        "end" => 0xff57,
+        "space" => 0x20,
+        _ => return function_keysym(key),
+    };
+    Some(sym)
+}
+
+/// `f1`..`f35` map to the contiguous XK_F1.. range.
+fn function_keysym(key: &str) -> Option<u32> {
+    let n: u32 = key.strip_prefix('f')?.parse().ok()?;
+    (1..=35).contains(&n).then(|| 0xffbe + n - 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::{point, px};
+
+    fn keystroke(key: &str, key_char: Option<&str>, modifiers: Modifiers) -> Keystroke {
+        Keystroke {
+            modifiers,
+            key: key.into(),
+            key_char: key_char.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn printable_keys_use_the_typed_character() {
+        let shift = Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            keyval(&keystroke("a", Some("a"), Modifiers::default())),
+            Some(0x61)
+        );
+        assert_eq!(keyval(&keystroke("a", Some("A"), shift)), Some(0x41));
+        assert_eq!(
+            keyval(&keystroke("1", Some("!"), Modifiers::default())),
+            Some(0x21)
+        );
+        assert_eq!(
+            keyval(&keystroke("e", Some("é"), Modifiers::default())),
+            Some(0xe9)
+        );
+        assert_eq!(
+            keyval(&keystroke("q", Some("ж"), Modifiers::default())),
+            Some(0x0100_0436)
+        );
+    }
+
+    #[test]
+    fn control_combinations_fall_back_to_the_key() {
+        let ctrl = Modifiers {
+            control: true,
+            ..Default::default()
+        };
+        assert_eq!(keyval(&keystroke("c", None, ctrl)), Some(0x63));
+    }
+
+    #[test]
+    fn named_keys_map_to_keysyms() {
+        let none = Modifiers::default();
+        assert_eq!(keyval(&keystroke("enter", None, none)), Some(0xff0d));
+        assert_eq!(keyval(&keystroke("space", Some(" "), none)), Some(0x20));
+        assert_eq!(keyval(&keystroke("pagedown", None, none)), Some(0xff56));
+        assert_eq!(keyval(&keystroke("f1", None, none)), Some(0xffbe));
+        assert_eq!(keyval(&keystroke("f12", None, none)), Some(0xffc9));
+        assert_eq!(keyval(&keystroke("shift_l", None, none)), None);
+    }
+
+    #[test]
+    fn modifiers_and_held_button_become_wpe_bits() {
+        let mods = Modifiers {
+            control: true,
+            shift: true,
+            platform: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            modifier_bits(&mods, Some(MouseButton::Left)),
+            MOD_CONTROL | MOD_SHIFT | MOD_META | MOD_BUTTON1
+        );
+        assert_eq!(modifier_bits(&Modifiers::default(), None), 0);
+    }
+
+    #[test]
+    fn buttons_use_x11_numbers() {
+        assert_eq!(button_number(MouseButton::Right), 3);
+        assert_eq!(
+            button_number(MouseButton::Navigate(NavigationDirection::Forward)),
+            9
+        );
+    }
+
+    #[test]
+    fn wheel_lines_scale_to_pixels_and_touchpad_is_precise() {
+        assert_eq!(
+            scroll_deltas(ScrollDelta::Lines(point(0.0, -1.5))),
+            (0.0, -60.0, false)
+        );
+        assert_eq!(
+            scroll_deltas(ScrollDelta::Pixels(point(px(3.0), px(-7.0)))),
+            (3.0, -7.0, true)
+        );
+    }
+}
