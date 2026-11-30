@@ -1,0 +1,415 @@
+//! Shows WebKit's DMA-BUF frames on GPUI's native Wayland subsurfaces.
+//!
+//! Each tab owns one `wl_surface` that GPUI places over the page area. The
+//! presenter imports every WebKit buffer once as a `wl_buffer`
+//! (`zwp_linux_dmabuf_v1`), attaches it and commits. The compositor's frame
+//! callback tells WebKit the frame was shown (`wpe_view_buffer_rendered`) and
+//! `wl_buffer.release` hands the buffer back (`wpe_view_buffer_released`).
+//!
+//! Requests go out from the WebKit thread on GPUI's `wl_display`. Their
+//! events arrive on a queue of ours, read by a dedicated thread that forwards
+//! them to the WebKit thread. Everything else here runs on the WebKit thread.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::os::fd::BorrowedFd;
+use std::rc::Rc;
+use std::sync::{Mutex, mpsc};
+use std::time::{Duration, Instant};
+
+use futures::channel::mpsc::UnboundedSender;
+use glib::prelude::Cast as _;
+use wayland_client::backend::{Backend, ObjectId};
+use wayland_client::globals::{GlobalListContents, registry_queue_init};
+use wayland_client::protocol::wl_buffer::{self, WlBuffer};
+use wayland_client::protocol::wl_callback::{self, WlCallback};
+use wayland_client::protocol::wl_registry::WlRegistry;
+use wayland_client::protocol::wl_surface::WlSurface;
+use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, event_created_child};
+use wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_buffer_params_v1::{
+    self, ZwpLinuxBufferParamsV1,
+};
+use wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1::{
+    self, ZwpLinuxDmabufV1,
+};
+use wpe_platform::{BufferExt as _, ViewExt as _};
+
+use crate::stats::FrameStats;
+use crate::wpe_display::{buffer_key, view_key};
+
+/// A `wl_display` or `wl_surface` of GPUI's Wayland connection, as a pointer.
+/// GPUI keeps the object alive while the engine presents to it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WaylandObject(pub usize);
+
+/// What the compositor reported, forwarded to the WebKit thread.
+#[derive(Debug)]
+pub enum PresentEvent {
+    /// The frame last committed for the view with this key was shown.
+    FrameDone(usize),
+    /// The compositor no longer reads this `wl_buffer`.
+    Released(ObjectId),
+}
+
+/// How long a buffer import may wait for the compositor.
+const IMPORT_TIMEOUT: Duration = Duration::from_secs(2);
+
+thread_local! {
+    static PRESENTER: RefCell<Option<Rc<RefCell<Presenter>>>> = const { RefCell::new(None) };
+}
+
+/// Makes `presenter` the target of the views' `render_buffer` on this thread.
+pub fn install(presenter: Rc<RefCell<Presenter>>) {
+    PRESENTER.with(|slot| *slot.borrow_mut() = Some(presenter));
+}
+
+fn installed() -> Result<Rc<RefCell<Presenter>>, String> {
+    PRESENTER
+        .with(|slot| slot.borrow().clone())
+        .ok_or_else(|| "no presenter on this thread".into())
+}
+
+/// `WPEView::render_buffer` of our views.
+pub fn render(
+    view: &wpe_platform::View,
+    buffer: &wpe_platform::Buffer,
+    damage: &[wpe_platform::ffi::WPERectangle],
+) -> Result<(), String> {
+    installed()?.borrow_mut().render(view, buffer, damage)
+}
+
+/// `WPEView::buffers_changed` of our views: `current` are the buffer keys
+/// still in use; the others' `wl_buffer`s are destroyed.
+pub fn buffers_changed(view: &wpe_platform::View, current: &[usize]) {
+    match installed() {
+        Ok(presenter) => presenter.borrow_mut().retain_buffers(view, current),
+        Err(error) => log::error!("buffers changed: {error}"),
+    }
+}
+
+struct Imported {
+    buffer: wpe_platform::Buffer,
+    wl_buffer: WlBuffer,
+}
+
+struct Target {
+    view: wpe_platform::View,
+    surface: WlSurface,
+    imported: HashMap<usize, Imported>,
+    /// The committed buffer whose frame callback is outstanding.
+    pending: Option<wpe_platform::Buffer>,
+}
+
+pub struct Presenter {
+    connection: Connection,
+    queue: QueueHandle<Dispatcher>,
+    dmabuf: ZwpLinuxDmabufV1,
+    targets: HashMap<usize, Target>,
+    stats: FrameStats,
+}
+
+impl Presenter {
+    /// Binds `zwp_linux_dmabuf_v1` on GPUI's `display` and starts the thread
+    /// that reads our events into `events`.
+    pub fn new(
+        display: WaylandObject,
+        events: UnboundedSender<PresentEvent>,
+    ) -> Result<Self, String> {
+        // SAFETY: GPUI's wl_display outlives the process's windows and us.
+        let backend = unsafe { Backend::from_foreign_display(display.0 as *mut _) };
+        let connection = Connection::from_backend(backend);
+        let (globals, mut event_queue) = registry_queue_init::<Dispatcher>(&connection)
+            .map_err(|error| format!("registry: {error}"))?;
+        let queue = event_queue.handle();
+        let dmabuf: ZwpLinuxDmabufV1 = globals
+            .bind(&queue, 3..=3, ())
+            .map_err(|error| format!("zwp_linux_dmabuf_v1 v3: {error}"))?;
+        std::thread::Builder::new()
+            .name("wayland-present".into())
+            .spawn(move || {
+                let mut dispatcher = Dispatcher { events };
+                loop {
+                    if let Err(error) = event_queue.blocking_dispatch(&mut dispatcher) {
+                        log::error!("presenter events: {error}");
+                        return;
+                    }
+                }
+            })
+            .map_err(|error| format!("spawn presenter thread: {error}"))?;
+        Ok(Self {
+            connection,
+            queue,
+            dmabuf,
+            targets: HashMap::new(),
+            stats: FrameStats::new("present"),
+        })
+    }
+
+    /// Presents `view`'s frames on `surface`.
+    pub fn add(&mut self, view: &wpe_platform::View, surface: WaylandObject) -> Result<(), String> {
+        // SAFETY: GPUI keeps the surface alive until `remove` has run.
+        let id = unsafe { ObjectId::from_ptr(WlSurface::interface(), surface.0 as *mut _) }
+            .map_err(|error| format!("wl_surface: {error}"))?;
+        let surface = WlSurface::from_id(&self.connection, id)
+            .map_err(|error| format!("wl_surface: {error}"))?;
+        self.targets.insert(
+            view_key(view),
+            Target {
+                view: view.clone(),
+                surface,
+                imported: HashMap::new(),
+                pending: None,
+            },
+        );
+        Ok(())
+    }
+
+    /// Stops presenting `view`; its surface is no longer touched.
+    pub fn remove(&mut self, view: &wpe_platform::View) {
+        if let Some(target) = self.targets.remove(&view_key(view)) {
+            for imported in target.imported.into_values() {
+                imported.wl_buffer.destroy();
+            }
+        }
+    }
+
+    fn render(
+        &mut self,
+        view: &wpe_platform::View,
+        buffer: &wpe_platform::Buffer,
+        damage: &[wpe_platform::ffi::WPERectangle],
+    ) -> Result<(), String> {
+        let started = Instant::now();
+        let key = view_key(view);
+        let target = self.targets.get(&key).ok_or("view has no surface")?;
+        let wl_buffer = match target.imported.get(&buffer_key(buffer)) {
+            Some(imported) => imported.wl_buffer.clone(),
+            None => self.import(key, buffer)?,
+        };
+        let target = &mut self.targets.get_mut(&key).ok_or("view has no surface")?;
+        target.surface.attach(Some(&wl_buffer), 0, 0);
+        if damage.is_empty() {
+            target.surface.damage_buffer(0, 0, i32::MAX, i32::MAX);
+        }
+        for rect in damage {
+            target
+                .surface
+                .damage_buffer(rect.x, rect.y, rect.width, rect.height);
+        }
+        target.surface.frame(&self.queue, key);
+        target.surface.commit();
+        target.pending = Some(buffer.clone());
+        self.connection
+            .flush()
+            .map_err(|error| format!("flush: {error}"))?;
+        self.stats.record(started.elapsed());
+        Ok(())
+    }
+
+    /// Creates the `wl_buffer` for a DMA-BUF and waits for the compositor
+    /// to accept it.
+    fn import(&mut self, key: usize, buffer: &wpe_platform::Buffer) -> Result<WlBuffer, String> {
+        let dmabuf = buffer
+            .downcast_ref::<wpe_platform::BufferDMABuf>()
+            .ok_or("WebKit rendered a buffer that is not a DMA-BUF")?;
+        let (reply, result) = mpsc::channel();
+        let params = self
+            .dmabuf
+            .create_params(&self.queue, Mutex::new(Some(reply)));
+        let modifier = dmabuf.modifier();
+        for plane in 0..dmabuf.n_planes() {
+            // SAFETY: the buffer owns the fd and outlives this call.
+            let fd = unsafe { BorrowedFd::borrow_raw(dmabuf.fd(plane)) };
+            params.add(
+                fd,
+                plane,
+                dmabuf.offset(plane),
+                dmabuf.stride(plane),
+                (modifier >> 32) as u32,
+                modifier as u32,
+            );
+        }
+        params.create(
+            buffer.width(),
+            buffer.height(),
+            dmabuf.format(),
+            zwp_linux_buffer_params_v1::Flags::empty(),
+        );
+        self.connection
+            .flush()
+            .map_err(|error| format!("flush: {error}"))?;
+        let created = result.recv_timeout(IMPORT_TIMEOUT);
+        params.destroy();
+        let wl_buffer = created.map_err(|error| format!("DMA-BUF import: {error}"))??;
+        log::info!(
+            "imported {}x{} {} modifier {modifier:#x} as {}",
+            buffer.width(),
+            buffer.height(),
+            String::from_utf8_lossy(&dmabuf.format().to_le_bytes()),
+            wl_buffer.id(),
+        );
+        let target = self.targets.get_mut(&key).ok_or("view has no surface")?;
+        target.imported.insert(
+            buffer_key(buffer),
+            Imported {
+                buffer: buffer.clone(),
+                wl_buffer: wl_buffer.clone(),
+            },
+        );
+        Ok(wl_buffer)
+    }
+
+    fn retain_buffers(&mut self, view: &wpe_platform::View, current: &[usize]) {
+        let Some(target) = self.targets.get_mut(&view_key(view)) else {
+            return;
+        };
+        target.imported.retain(|key, imported| {
+            let keep = current.contains(key);
+            if !keep {
+                imported.wl_buffer.destroy();
+            }
+            keep
+        });
+    }
+
+    /// Tells WebKit at once that `view`'s outstanding frame was shown, for a
+    /// view whose surface is being hidden and may get no frame callback.
+    pub fn finish_frame(&mut self, view: &wpe_platform::View) -> Option<Notify> {
+        let target = self.targets.get_mut(&view_key(view))?;
+        Some(Notify::Rendered(
+            target.view.clone(),
+            target.pending.take()?,
+        ))
+    }
+
+    /// The WebKit call an event leads to, made by the caller once this
+    /// presenter is no longer borrowed.
+    pub fn handle(&mut self, event: PresentEvent) -> Option<Notify> {
+        match event {
+            PresentEvent::FrameDone(key) => {
+                let target = self.targets.get_mut(&key)?;
+                Some(Notify::Rendered(
+                    target.view.clone(),
+                    target.pending.take()?,
+                ))
+            }
+            PresentEvent::Released(id) => self.targets.values().find_map(|target| {
+                let imported = target.imported.values().find(|i| i.wl_buffer.id() == id)?;
+                Some(Notify::Released(
+                    target.view.clone(),
+                    imported.buffer.clone(),
+                ))
+            }),
+        }
+    }
+}
+
+pub enum Notify {
+    Rendered(wpe_platform::View, wpe_platform::Buffer),
+    Released(wpe_platform::View, wpe_platform::Buffer),
+}
+
+impl Notify {
+    pub fn send(self) {
+        match self {
+            Notify::Rendered(view, buffer) => view.buffer_rendered(&buffer),
+            Notify::Released(view, buffer) => view.buffer_released(&buffer),
+        }
+    }
+}
+
+/// State of the event-reading thread.
+struct Dispatcher {
+    events: UnboundedSender<PresentEvent>,
+}
+
+impl Dispatcher {
+    fn forward(&self, event: PresentEvent) {
+        // The WebKit thread is gone only when the process is exiting.
+        let _ = self.events.unbounded_send(event);
+    }
+}
+
+type ImportReply = Mutex<Option<mpsc::Sender<Result<WlBuffer, String>>>>;
+
+impl Dispatch<WlRegistry, GlobalListContents> for Dispatcher {
+    fn event(
+        _: &mut Self,
+        _: &WlRegistry,
+        _: <WlRegistry as Proxy>::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ZwpLinuxDmabufV1, ()> for Dispatcher {
+    // Format and modifier announcements: WebKit picks formats from EGL.
+    fn event(
+        _: &mut Self,
+        _: &ZwpLinuxDmabufV1,
+        _: zwp_linux_dmabuf_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ZwpLinuxBufferParamsV1, ImportReply> for Dispatcher {
+    fn event(
+        _: &mut Self,
+        _: &ZwpLinuxBufferParamsV1,
+        event: zwp_linux_buffer_params_v1::Event,
+        reply: &ImportReply,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let result = match event {
+            zwp_linux_buffer_params_v1::Event::Created { buffer } => Ok(buffer),
+            zwp_linux_buffer_params_v1::Event::Failed => {
+                Err("the compositor rejected the buffer".to_string())
+            }
+            _ => return,
+        };
+        if let Some(reply) = reply.lock().ok().and_then(|mut reply| reply.take()) {
+            // The importer gave up waiting only after its timeout.
+            let _ = reply.send(result);
+        }
+    }
+
+    event_created_child!(Dispatcher, ZwpLinuxBufferParamsV1, [
+        zwp_linux_buffer_params_v1::EVT_CREATED_OPCODE => (WlBuffer, ()),
+    ]);
+}
+
+impl Dispatch<WlBuffer, ()> for Dispatcher {
+    fn event(
+        state: &mut Self,
+        buffer: &WlBuffer,
+        event: wl_buffer::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_buffer::Event::Release = event {
+            state.forward(PresentEvent::Released(buffer.id()));
+        }
+    }
+}
+
+impl Dispatch<WlCallback, usize> for Dispatcher {
+    fn event(
+        state: &mut Self,
+        _: &WlCallback,
+        event: wl_callback::Event,
+        view: &usize,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_callback::Event::Done { .. } = event {
+            state.forward(PresentEvent::FrameDone(*view));
+        }
+    }
+}

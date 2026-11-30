@@ -8,7 +8,7 @@ over local HTTP so every build loads the same URL.
 
 Loads the probe page with a requestAnimationFrame animation, so WebKit
 renders every frame without input, then samples:
-  - the app's own per-stage logs (webkit readback, gpui convert)
+  - the app's own frame log (present: frames/s and ms per commit)
   - CPU time of the browser process and of WebKit's child processes
 """
 

@@ -2,31 +2,34 @@
 //!
 //! WebKit's UI-process objects live on the thread that first uses them and
 //! run from that thread's GLib main loop. This thread owns the default GLib
-//! context, every `WebView`, and a headless `WPEDisplay` whose views render
-//! offscreen. The GPUI thread talks to it with [`Command`]s and receives
-//! [`Event`]s; neither side polls the other.
+//! context, every `WebView`, our `WPEDisplay` (`wpe_display.rs`) and the
+//! [`Presenter`] that shows each view's frames on its tab's Wayland surface.
+//! The GPUI thread talks to it with [`Command`]s and receives [`Event`]s;
+//! neither side polls the other.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::time::Instant;
+use std::rc::Rc;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
-use glib::prelude::*;
-use glib::translate::from_glib_full;
-use wpe_platform::{BufferExt as _, DisplayExt as _, ToplevelExt as _, ViewExt as _};
+use wpe_platform::{DisplayExt as _, ToplevelExt as _, ViewExt as _};
 use wpe_webkit::{NetworkSession, WebView, WebViewExt as _};
 
 use crate::input::PageInput;
-use crate::stats::FrameStats;
+use crate::presenter::{self, Presenter, WaylandObject};
+use crate::wpe_display;
 
 pub type TabId = u64;
 
 #[derive(Debug)]
 pub enum Command {
+    /// Creates a tab whose frames go to `surface`, a `wl_surface` GPUI keeps
+    /// alive until the engine answers [`Event::Closed`].
     Open {
         tab: TabId,
         container: usize,
+        surface: WaylandObject,
     },
     Close(TabId),
     Load {
@@ -51,14 +54,6 @@ pub enum Command {
     },
 }
 
-/// Pixels in BGRA byte order, premultiplied, rows packed at `width * 4`.
-#[derive(Debug)]
-pub struct Frame {
-    pub width: u32,
-    pub height: u32,
-    pub bgra: Vec<u8>,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PageCursor {
     Default,
@@ -68,10 +63,6 @@ pub enum PageCursor {
 
 #[derive(Debug)]
 pub enum Event {
-    Frame {
-        tab: TabId,
-        frame: Frame,
-    },
     Title {
         tab: TabId,
         title: String,
@@ -84,32 +75,56 @@ pub enum Event {
         tab: TabId,
         cursor: PageCursor,
     },
+    /// The engine no longer touches the tab's surface.
+    Closed(TabId),
     /// The engine could not start or hit an unrecoverable error.
     Failed(String),
 }
 
-/// Handle to the engine thread. Dropping it stops the thread.
+/// Handle to the engine thread. Dropping it stops the thread and waits for
+/// it, so no frame reaches a surface after GPUI drops it.
 pub struct Engine {
-    commands: UnboundedSender<Command>,
+    commands: Option<UnboundedSender<Command>>,
+    thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Engine {
-    /// Starts the engine with one ephemeral network session per container.
-    pub fn start(containers: usize) -> (Self, UnboundedReceiver<Event>) {
+    /// Starts the engine with one ephemeral network session per container,
+    /// presenting on GPUI's Wayland `display`.
+    pub fn start(containers: usize, display: WaylandObject) -> (Self, UnboundedReceiver<Event>) {
         let (commands, command_rx) = unbounded();
         let (events, event_rx) = unbounded();
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("webkit".into())
-            .spawn(move || run_engine(containers, command_rx, events))
+            .spawn(move || run_engine(containers, display, command_rx, events))
             .expect("spawn webkit thread");
-        (Self { commands }, event_rx)
+        let engine = Self {
+            commands: Some(commands),
+            thread: Some(thread),
+        };
+        (engine, event_rx)
     }
 
     pub fn send(&self, command: Command) {
         // The thread only exits once this handle is dropped, or after it has
         // reported `Event::Failed`.
-        if self.commands.unbounded_send(command).is_err() {
+        let sent = self
+            .commands
+            .as_ref()
+            .map(|commands| commands.unbounded_send(command));
+        if !matches!(sent, Some(Ok(()))) {
             log::error!("webkit thread is gone; command dropped");
+        }
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        self.commands.take();
+        if let Some(thread) = self.thread.take()
+            && thread.join().is_err()
+        {
+            log::error!("webkit thread panicked");
         }
     }
 }
@@ -127,6 +142,7 @@ impl Drop for PanicReporter {
 
 fn run_engine(
     containers: usize,
+    display: WaylandObject,
     mut commands: UnboundedReceiver<Command>,
     events: UnboundedSender<Event>,
 ) {
@@ -136,16 +152,31 @@ fn run_engine(
         Ok(guard) => guard,
         Err(error) => return report_failure(&events, format!("GLib context busy: {error}")),
     };
-    let mut state = match EngineState::new(containers, events.clone()) {
+    let (present_tx, mut present_rx) = unbounded();
+    let presenter = match Presenter::new(display, present_tx) {
+        Ok(presenter) => Rc::new(RefCell::new(presenter)),
+        Err(error) => return report_failure(&events, format!("presenter: {error}")),
+    };
+    presenter::install(presenter.clone());
+    let mut state = match EngineState::new(containers, presenter.clone(), events.clone()) {
         Ok(state) => state,
         Err(error) => return report_failure(&events, error),
     };
+    context.spawn_local(async move {
+        while let Some(event) = present_rx.next().await {
+            let notify = presenter.borrow_mut().handle(event);
+            if let Some(notify) = notify {
+                notify.send();
+            }
+        }
+    });
     let main_loop = glib::MainLoop::new(Some(&context), false);
     let quit = main_loop.clone();
     context.spawn_local(async move {
         while let Some(command) = commands.next().await {
             state.handle(command);
         }
+        state.close_all();
         quit.quit();
     });
     main_loop.run();
@@ -156,11 +187,6 @@ fn report_failure(events: &UnboundedSender<Event>, message: String) {
     let _ = events.unbounded_send(Event::Failed(message));
 }
 
-unsafe extern "C" {
-    // Part of libWPEWebKit-2.0; the headless platform has no Rust binding.
-    fn wpe_display_headless_new() -> *mut wpe_platform::ffi::WPEDisplay;
-}
-
 struct EngineTab {
     web_view: WebView,
     view: wpe_platform::View,
@@ -168,6 +194,7 @@ struct EngineTab {
 
 struct EngineState {
     display: wpe_platform::Display,
+    presenter: Rc<RefCell<Presenter>>,
     keycodes: Keycodes,
     sessions: Vec<NetworkSession>,
     tabs: HashMap<TabId, EngineTab>,
@@ -178,14 +205,16 @@ struct EngineState {
 }
 
 impl EngineState {
-    fn new(containers: usize, events: UnboundedSender<Event>) -> Result<Self, String> {
-        // SAFETY: returns a new reference to a WPEDisplay we take ownership of.
-        let display: wpe_platform::Display = unsafe { from_glib_full(wpe_display_headless_new()) };
-        wpe_platform::DisplayExt::connect(&display)
-            .map_err(|error| format!("headless display: {error}"))?;
+    fn new(
+        containers: usize,
+        presenter: Rc<RefCell<Presenter>>,
+        events: UnboundedSender<Event>,
+    ) -> Result<Self, String> {
+        let display = wpe_display::new_display()?;
         Ok(Self {
             keycodes: Keycodes::new(&display),
             display,
+            presenter,
             sessions: (0..containers)
                 .map(|_| NetworkSession::new_ephemeral())
                 .collect(),
@@ -199,7 +228,11 @@ impl EngineState {
 
     fn handle(&mut self, command: Command) {
         match command {
-            Command::Open { tab, container } => self.open(tab, container),
+            Command::Open {
+                tab,
+                container,
+                surface,
+            } => self.open(tab, container, surface),
             Command::Close(tab) => self.close(tab),
             Command::Load { tab, url } => self.with_tab(tab, |t| t.web_view.load_uri(&url)),
             Command::Activate(tab) => self.activate(tab),
@@ -226,7 +259,7 @@ impl EngineState {
         }
     }
 
-    fn open(&mut self, tab: TabId, container: usize) {
+    fn open(&mut self, tab: TabId, container: usize, surface: WaylandObject) {
         let Some(session) = self.sessions.get(container) else {
             log::error!("webkit engine: no container {container}");
             return;
@@ -239,7 +272,11 @@ impl EngineState {
             report_failure(&self.events, "WebView has no WPEView".into());
             return;
         };
-        connect_signals(tab, &web_view, &view, &self.events);
+        if let Err(error) = self.presenter.borrow_mut().add(&view, surface) {
+            report_failure(&self.events, format!("tab {tab} surface: {error}"));
+            return;
+        }
+        connect_signals(tab, &web_view, &self.events);
         if let Some(toplevel) = view.toplevel() {
             toplevel.scale_changed(self.scale);
             toplevel.resize(self.size.0, self.size.1);
@@ -250,15 +287,30 @@ impl EngineState {
 
     fn close(&mut self, tab: TabId) {
         if let Some(engine_tab) = self.tabs.remove(&tab) {
+            self.presenter.borrow_mut().remove(&engine_tab.view);
             engine_tab.web_view.try_close();
         }
         if self.active == Some(tab) {
             self.active = None;
         }
+        let _ = self.events.unbounded_send(Event::Closed(tab));
+    }
+
+    /// Stops presenting every tab before the thread exits.
+    fn close_all(&mut self) {
+        let tabs: Vec<TabId> = self.tabs.keys().copied().collect();
+        for tab in tabs {
+            self.close(tab);
+        }
     }
 
     fn activate(&mut self, tab: TabId) {
         if let Some(previous) = self.active.and_then(|id| self.tabs.get(&id)) {
+            // Its surface is hidden now and may never get the frame callback.
+            let finished = self.presenter.borrow_mut().finish_frame(&previous.view);
+            if let Some(notify) = finished {
+                notify.send();
+            }
             previous.view.unmap();
         }
         self.active = Some(tab);
@@ -277,12 +329,7 @@ impl EngineState {
     }
 }
 
-fn connect_signals(
-    tab: TabId,
-    web_view: &WebView,
-    view: &wpe_platform::View,
-    events: &UnboundedSender<Event>,
-) {
+fn connect_signals(tab: TabId, web_view: &WebView, events: &UnboundedSender<Event>) {
     let tx = events.clone();
     web_view.connect_title_notify(move |web_view| {
         let title = web_view.title().map(String::from).unwrap_or_default();
@@ -304,92 +351,6 @@ fn connect_signals(
         };
         let _ = tx.unbounded_send(Event::Cursor { tab, cursor });
     });
-    let tx = events.clone();
-    let stats = RefCell::new(FrameStats::new("webkit readback"));
-    view.connect_buffer_rendered(move |_, buffer| {
-        let started = Instant::now();
-        match read_frame(buffer) {
-            Ok(frame) => {
-                stats.borrow_mut().record(started.elapsed());
-                let _ = tx.unbounded_send(Event::Frame { tab, frame });
-            }
-            Err(error) => log::error!("webkit engine: tab {tab} frame: {error}"),
-        }
-    });
-}
-
-/// DRM fourccs of the formats whose bytes are B, G, R, A/X in memory.
-const DRM_FORMAT_XRGB8888: u32 = u32::from_le_bytes(*b"XR24");
-const DRM_FORMAT_ARGB8888: u32 = u32::from_le_bytes(*b"AR24");
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Alpha {
-    /// The fourth byte is real alpha.
-    Present,
-    /// The fourth byte is padding (XRGB); the frame is opaque.
-    Ignored,
-}
-
-/// How to read a buffer's bytes as BGRA. SHM buffers are always ARGB8888.
-fn buffer_alpha(buffer: &wpe_platform::Buffer) -> Result<Alpha, String> {
-    let Some(dmabuf) = buffer.downcast_ref::<wpe_platform::BufferDMABuf>() else {
-        return Ok(Alpha::Present);
-    };
-    match dmabuf.format() {
-        DRM_FORMAT_XRGB8888 => Ok(Alpha::Ignored),
-        DRM_FORMAT_ARGB8888 => Ok(Alpha::Present),
-        other => Err(format!(
-            "unsupported DMA-BUF format {:?}",
-            fourcc_name(other)
-        )),
-    }
-}
-
-fn fourcc_name(fourcc: u32) -> String {
-    String::from_utf8_lossy(&fourcc.to_le_bytes()).into_owned()
-}
-
-fn read_frame(buffer: &wpe_platform::Buffer) -> Result<Frame, String> {
-    let alpha = buffer_alpha(buffer)?;
-    let pixels = buffer.import_to_pixels().map_err(|e| e.to_string())?;
-    let (width, height) = (buffer.width() as u32, buffer.height() as u32);
-    let bgra = pack_rows(&pixels, width, height, alpha)?;
-    Ok(Frame {
-        width,
-        height,
-        bgra,
-    })
-}
-
-/// Copies `height` rows of `width * 4` bytes out of `pixels`, whose rows may
-/// be padded to a larger stride. Padding alpha bytes become opaque.
-fn pack_rows(pixels: &[u8], width: u32, height: u32, alpha: Alpha) -> Result<Vec<u8>, String> {
-    let row = width as usize * 4;
-    let rows = height as usize;
-    if rows == 0 || row == 0 {
-        return Err(format!("empty frame {width}x{height}"));
-    }
-    let stride = pixels.len() / rows;
-    if stride < row {
-        return Err(format!(
-            "{} bytes is too small for {width}x{height}",
-            pixels.len()
-        ));
-    }
-    let mut packed = Vec::with_capacity(row * rows);
-    if stride == row {
-        packed.extend_from_slice(&pixels[..row * rows]);
-    } else {
-        for line in pixels.chunks_exact(stride).take(rows) {
-            packed.extend_from_slice(&line[..row]);
-        }
-    }
-    if alpha == Alpha::Ignored {
-        for px in packed.chunks_exact_mut(4) {
-            px[3] = 0xff;
-        }
-    }
-    Ok(packed)
 }
 
 /// Hardware keycodes for keysyms, from the display's keymap. GPUI hands us
@@ -555,47 +516,4 @@ fn dispatch_input(view: &wpe_platform::View, input: PageInput) {
         ),
     };
     view.event(&event);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Alpha, DRM_FORMAT_XRGB8888, fourcc_name, pack_rows};
-
-    #[test]
-    fn packed_rows_are_copied_unchanged() {
-        let pixels: Vec<u8> = (0..16).collect();
-        assert_eq!(pack_rows(&pixels, 2, 2, Alpha::Present).unwrap(), pixels);
-    }
-
-    #[test]
-    fn padded_rows_drop_their_padding() {
-        // 1 pixel wide, stride 8: each row has 4 bytes of padding.
-        let pixels = [1, 2, 3, 4, 0, 0, 0, 0, 5, 6, 7, 8, 0, 0, 0, 0];
-        assert_eq!(
-            pack_rows(&pixels, 1, 2, Alpha::Present).unwrap(),
-            [1, 2, 3, 4, 5, 6, 7, 8]
-        );
-    }
-
-    #[test]
-    fn xrgb_frames_become_opaque() {
-        // What WebKit 2.54 sends: XR24 with the padding byte zero.
-        let pixels = [238, 238, 238, 0, 10, 20, 30, 0];
-        assert_eq!(
-            pack_rows(&pixels, 2, 1, Alpha::Ignored).unwrap(),
-            [238, 238, 238, 255, 10, 20, 30, 255]
-        );
-    }
-
-    #[test]
-    fn xrgb_fourcc_matches_drm() {
-        assert_eq!(DRM_FORMAT_XRGB8888, 0x3432_5258);
-        assert_eq!(fourcc_name(DRM_FORMAT_XRGB8888), "XR24");
-    }
-
-    #[test]
-    fn short_buffers_are_rejected() {
-        assert!(pack_rows(&[0; 7], 1, 2, Alpha::Present).is_err());
-        assert!(pack_rows(&[], 0, 0, Alpha::Present).is_err());
-    }
 }

@@ -1,0 +1,229 @@
+//! The WPE display and view WebKit renders through.
+//!
+//! WPE's headless types are final, and the headless view releases each
+//! buffer on its own 60 Hz timer instead of when the compositor is done with
+//! it. These subclasses of `WPEDisplay` and `WPEView` keep the headless
+//! display's GPU setup (EGL and DRM come from an inner headless display, and
+//! toplevels are headless toplevels) but hand every rendered buffer to the
+//! [`presenter`](crate::presenter), which shows it on a Wayland surface.
+
+use std::ffi::{CStr, c_uint};
+use std::sync::OnceLock;
+
+use glib::gobject_ffi;
+use glib::prelude::*;
+use glib::translate::{
+    FromGlibPtrBorrow, FromGlibPtrFull, FromGlibPtrNone, IntoGlibPtr, ToGlibPtr,
+};
+use wpe_platform::ffi;
+
+use crate::presenter;
+
+unsafe extern "C" {
+    // Part of libWPEWebKit-2.0; the headless platform has no Rust binding.
+    fn wpe_display_headless_new() -> *mut ffi::WPEDisplay;
+    fn wpe_toplevel_headless_get_type() -> glib::ffi::GType;
+}
+
+/// Key of the inner headless display on our display object.
+const INNER_DISPLAY: &CStr = c"browser-headless-display";
+
+/// Creates and connects the display every `WebView` must use.
+pub fn new_display() -> Result<wpe_platform::Display, String> {
+    // SAFETY: returns a new reference we take ownership of.
+    let inner: wpe_platform::Display =
+        unsafe { FromGlibPtrFull::from_glib_full(wpe_display_headless_new()) };
+    wpe_platform::DisplayExt::connect(&inner)
+        .map_err(|error| format!("headless display: {error}"))?;
+    let display = glib::Object::with_type(display_type())
+        .downcast::<wpe_platform::Display>()
+        .map_err(|_| "display subclass is not a WPEDisplay".to_string())?;
+    // SAFETY: the object keeps the reference and drops it with itself.
+    unsafe {
+        gobject_ffi::g_object_set_data_full(
+            display.as_ptr().cast(),
+            INNER_DISPLAY.as_ptr(),
+            IntoGlibPtr::<*mut ffi::WPEDisplay>::into_glib_ptr(inner).cast(),
+            Some(unref_object),
+        );
+    }
+    wpe_platform::DisplayExt::connect(&display).map_err(|error| format!("display: {error}"))?;
+    Ok(display)
+}
+
+unsafe extern "C" fn unref_object(object: glib::ffi::gpointer) {
+    // SAFETY: only used as the destroy notify of an owned GObject reference.
+    unsafe { gobject_ffi::g_object_unref(object.cast()) }
+}
+
+fn display_type() -> glib::Type {
+    static TYPE: OnceLock<glib::Type> = OnceLock::new();
+    *TYPE.get_or_init(|| {
+        // SAFETY: plain GType lookup.
+        let parent = unsafe { ffi::wpe_display_get_type() };
+        register_subclass(parent, c"BrowserWPEDisplay", display_class_init)
+    })
+}
+
+fn view_type() -> glib::Type {
+    static TYPE: OnceLock<glib::Type> = OnceLock::new();
+    *TYPE.get_or_init(|| {
+        // SAFETY: plain GType lookup.
+        let parent = unsafe { ffi::wpe_view_get_type() };
+        register_subclass(parent, c"BrowserWPEView", view_class_init)
+    })
+}
+
+/// Registers a subclass that only overrides class vfuncs, so its class and
+/// instance structs are the parent's.
+fn register_subclass(
+    parent: glib::ffi::GType,
+    name: &CStr,
+    class_init: unsafe extern "C" fn(glib::ffi::gpointer, glib::ffi::gpointer),
+) -> glib::Type {
+    // SAFETY: `query` is filled by GLib; the registration only reads it.
+    unsafe {
+        let mut query = std::mem::zeroed::<gobject_ffi::GTypeQuery>();
+        gobject_ffi::g_type_query(parent, &mut query);
+        assert_ne!(query.type_, 0, "{name:?}: parent type is not registered");
+        let gtype = gobject_ffi::g_type_register_static_simple(
+            parent,
+            name.as_ptr(),
+            query.class_size,
+            Some(class_init),
+            query.instance_size,
+            None,
+            0,
+        );
+        assert_ne!(gtype, 0, "{name:?}: type registration failed");
+        glib::translate::from_glib(gtype)
+    }
+}
+
+unsafe extern "C" fn display_class_init(class: glib::ffi::gpointer, _: glib::ffi::gpointer) {
+    // SAFETY: GLib passes our class struct, which is a WPEDisplayClass.
+    let class = unsafe { &mut *class.cast::<ffi::WPEDisplayClass>() };
+    class.connect = Some(display_connect);
+    class.create_view = Some(display_create_view);
+    class.create_toplevel = Some(display_create_toplevel);
+    class.get_egl_display = Some(display_get_egl_display);
+    class.get_drm_device = Some(display_get_drm_device);
+}
+
+unsafe extern "C" fn view_class_init(class: glib::ffi::gpointer, _: glib::ffi::gpointer) {
+    // SAFETY: GLib passes our class struct, which is a WPEViewClass.
+    let class = unsafe { &mut *class.cast::<ffi::WPEViewClass>() };
+    class.render_buffer = Some(view_render_buffer);
+    class.buffers_changed = Some(view_buffers_changed);
+}
+
+fn inner_display(display: *mut ffi::WPEDisplay) -> *mut ffi::WPEDisplay {
+    // SAFETY: set in `new_display` before `connect`, kept for the object's life.
+    unsafe { gobject_ffi::g_object_get_data(display.cast(), INNER_DISPLAY.as_ptr()).cast() }
+}
+
+unsafe extern "C" fn display_connect(
+    _: *mut ffi::WPEDisplay,
+    _: *mut *mut glib::ffi::GError,
+) -> glib::ffi::gboolean {
+    glib::ffi::GTRUE
+}
+
+unsafe extern "C" fn display_create_view(display: *mut ffi::WPEDisplay) -> *mut ffi::WPEView {
+    new_with_display(view_type(), display).cast()
+}
+
+unsafe extern "C" fn display_create_toplevel(
+    display: *mut ffi::WPEDisplay,
+    _max_views: c_uint,
+) -> *mut ffi::WPEToplevel {
+    // SAFETY: plain GType lookup.
+    let toplevel = unsafe { glib::translate::from_glib(wpe_toplevel_headless_get_type()) };
+    new_with_display(toplevel, display).cast()
+}
+
+/// A new full reference to an object of `gtype` whose `display` is `display`.
+fn new_with_display(gtype: glib::Type, display: *mut ffi::WPEDisplay) -> *mut gobject_ffi::GObject {
+    // SAFETY: GLib passes a live display.
+    let display: wpe_platform::Display = unsafe { FromGlibPtrNone::from_glib_none(display) };
+    glib::Object::builder_with_type(gtype)
+        .property("display", display)
+        .build()
+        .into_glib_ptr()
+}
+
+unsafe extern "C" fn display_get_egl_display(
+    display: *mut ffi::WPEDisplay,
+    error: *mut *mut glib::ffi::GError,
+) -> glib::ffi::gpointer {
+    // SAFETY: the inner display lives as long as ours.
+    unsafe { ffi::wpe_display_get_egl_display(inner_display(display), error) }
+}
+
+unsafe extern "C" fn display_get_drm_device(
+    display: *mut ffi::WPEDisplay,
+) -> *mut ffi::WPEDRMDevice {
+    // SAFETY: the inner display lives as long as ours.
+    unsafe { ffi::wpe_display_get_drm_device(inner_display(display)) }
+}
+
+unsafe extern "C" fn view_render_buffer(
+    view: *mut ffi::WPEView,
+    buffer: *mut ffi::WPEBuffer,
+    damage: *const ffi::WPERectangle,
+    n_damage: c_uint,
+    error: *mut *mut glib::ffi::GError,
+) -> glib::ffi::gboolean {
+    // SAFETY: WebKit passes a live view and buffer, and `n_damage` rects.
+    let (view, buffer, damage) = unsafe {
+        let damage = match damage.is_null() {
+            true => &[][..],
+            false => std::slice::from_raw_parts(damage, n_damage as usize),
+        };
+        (
+            wpe_platform::View::from_glib_borrow(view),
+            wpe_platform::Buffer::from_glib_borrow(buffer),
+            damage,
+        )
+    };
+    match presenter::render(&view, &buffer, damage) {
+        Ok(()) => glib::ffi::GTRUE,
+        Err(message) => {
+            let failure = glib::Error::new(wpe_platform::ViewError::Failed, &message);
+            if !error.is_null() {
+                // SAFETY: WebKit owns the returned error.
+                unsafe { *error = failure.into_glib_ptr() };
+            }
+            glib::ffi::GFALSE
+        }
+    }
+}
+
+unsafe extern "C" fn view_buffers_changed(
+    view: *mut ffi::WPEView,
+    buffers: *mut *mut ffi::WPEBuffer,
+    n_buffers: c_uint,
+) {
+    // SAFETY: WebKit passes a live view and `n_buffers` buffers.
+    let (view, buffers) = unsafe {
+        let buffers = match buffers.is_null() {
+            true => &[][..],
+            false => std::slice::from_raw_parts(buffers, n_buffers as usize),
+        };
+        (wpe_platform::View::from_glib_borrow(view), buffers)
+    };
+    let current: Vec<usize> = buffers.iter().map(|buffer| *buffer as usize).collect();
+    presenter::buffers_changed(&view, &current);
+}
+
+/// The key a buffer has in [`view_buffers_changed`]'s list.
+pub fn buffer_key(buffer: &wpe_platform::Buffer) -> usize {
+    let pointer: *mut ffi::WPEBuffer = buffer.to_glib_none().0;
+    pointer as usize
+}
+
+/// The key a view's presenter target has.
+pub fn view_key(view: &wpe_platform::View) -> usize {
+    let pointer: *mut ffi::WPEView = view.to_glib_none().0;
+    pointer as usize
+}

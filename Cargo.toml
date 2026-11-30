@@ -9,15 +9,18 @@ futures = "0.3"
 glib = "0.22"
 # gpui-fast: window composition, so pages present DMA-BUFs on a native subsurface.
 gpui-kit = { version = "0.11", features = ["gpui-fast"] }
-# Same major versions GPUI uses, for RenderImage frames.
-image = { version = "0.25", default-features = false }
+anyhow = "1"
 log = "0.4"
-smallvec = "1"
+# GPUI's own raw-window-handle, to read the Wayland display and surfaces.
+raw-window-handle = "0.6"
 urlencoding = "2.1"
+# The presenter shares GPUI's libwayland connection (client_system).
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client"] }
 wpe-platform = "2.54"
 wpe-webkit = "2.54"
 
 [dev-dependencies]
 # examples/vpointer.rs, the test seat's virtual pointer (already in GPUI's tree).
-wayland-client = "0.31"
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }

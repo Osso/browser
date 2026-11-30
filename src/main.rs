@@ -2,16 +2,16 @@ mod browser;
 mod engine;
 mod input;
 mod page;
+mod presenter;
 mod settings;
 mod stats;
+mod wpe_display;
 
 use gpui_kit::*;
 
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("browser=info"))
         .init();
-    let (engine, events) = engine::Engine::start(browser::container_count());
-    let mut engine = Some((engine, events));
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
@@ -36,8 +36,12 @@ fn main() {
                 ))),
                 ..Default::default()
             };
-            let (engine, events) = engine.take().expect("application runs once");
             if let Err(error) = gpui_kit::open_window(options, cx, |window, cx| {
+                let display = page::wayland_display(window).unwrap_or_else(|error| {
+                    eprintln!("browser: {error:#}");
+                    std::process::exit(1);
+                });
+                let (engine, events) = engine::Engine::start(browser::container_count(), display);
                 cx.new(|cx| browser::Browser::new(engine, events, window, cx))
             }) {
                 eprintln!("browser: open window: {error:#}");

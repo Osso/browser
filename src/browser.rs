@@ -1,7 +1,6 @@
 //! The browser window: container bar, tab sidebar, URL bar, search bar,
 //! settings panel and the page.
 
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use futures::StreamExt as _;
@@ -13,7 +12,7 @@ use gpui_kit::component::{ActiveTheme as _, Selectable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::engine::{Command, Engine, Event, Frame, TabId};
+use crate::engine::{Command, Engine, Event, TabId};
 use crate::page::Page;
 use crate::settings::{SEARCH_ENGINES, Settings, normalized_url, truncated_title};
 
@@ -143,9 +142,8 @@ impl Browser {
     }
 
     fn handle_events(&mut self, events: Vec<Event>, window: &mut Window, cx: &mut Context<Self>) {
-        for event in latest_frames_only(events) {
+        for event in events {
             match event {
-                Event::Frame { tab, frame } => self.show_frame(tab, frame, cx),
                 Event::Title { tab, title } => {
                     if let Some(t) = self.tab_mut(tab) {
                         t.title = title;
@@ -157,17 +155,15 @@ impl Browser {
                     self.page
                         .update(cx, |page, cx| page.set_cursor(tab, cursor, cx));
                 }
+                Event::Closed(tab) => {
+                    self.page.update(cx, |page, _| page.forget_tab(tab, window));
+                }
                 Event::Failed(message) => {
                     self.engine_error = Some(message);
                     cx.notify();
                 }
             }
         }
-    }
-
-    fn show_frame(&mut self, tab: TabId, frame: Frame, cx: &mut Context<Self>) {
-        self.page
-            .update(cx, |page, cx| page.show_frame(tab, frame, cx));
     }
 
     fn update_uri(&mut self, tab: TabId, uri: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -189,7 +185,19 @@ impl Browser {
     fn open_tab(&mut self, container: usize, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.next_tab_id;
         self.next_tab_id += 1;
-        self.engine.send(Command::Open { tab: id, container });
+        let surface = match self.page.update(cx, |page, _| page.add_tab(id, window)) {
+            Ok(surface) => surface,
+            Err(error) => {
+                self.engine_error = Some(format!("tab surface: {error:#}"));
+                cx.notify();
+                return;
+            }
+        };
+        self.engine.send(Command::Open {
+            tab: id,
+            container,
+            surface,
+        });
         self.tabs.push(Tab {
             id,
             title: "New Tab".into(),
@@ -319,25 +327,6 @@ async fn receive_events(
             return;
         }
     }
-}
-
-/// Drops frames that a later frame of the same tab in the batch replaces.
-fn latest_frames_only(events: Vec<Event>) -> Vec<Event> {
-    let mut last_frame: HashMap<TabId, usize> = HashMap::new();
-    for (index, event) in events.iter().enumerate() {
-        if let Event::Frame { tab, .. } = event {
-            last_frame.insert(*tab, index);
-        }
-    }
-    events
-        .into_iter()
-        .enumerate()
-        .filter(|(index, event)| match event {
-            Event::Frame { tab, .. } => last_frame[tab] == *index,
-            _ => true,
-        })
-        .map(|(_, event)| event)
-        .collect()
 }
 
 impl Render for Browser {
@@ -567,43 +556,5 @@ impl Browser {
                             }))
                     })),
             )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Event, Frame, TabId, latest_frames_only};
-
-    fn frame(tab: TabId, marker: u8) -> Event {
-        Event::Frame {
-            tab,
-            frame: Frame {
-                width: 1,
-                height: 1,
-                bgra: vec![marker; 4],
-            },
-        }
-    }
-
-    #[test]
-    fn only_the_newest_frame_per_tab_survives_and_order_is_kept() {
-        let events = vec![
-            frame(1, 10),
-            Event::Title {
-                tab: 1,
-                title: "a".into(),
-            },
-            frame(2, 20),
-            frame(1, 11),
-        ];
-        let kept: Vec<String> = latest_frames_only(events)
-            .into_iter()
-            .map(|event| match event {
-                Event::Frame { tab, frame } => format!("frame {tab} {}", frame.bgra[0]),
-                Event::Title { title, .. } => format!("title {title}"),
-                other => format!("{other:?}"),
-            })
-            .collect();
-        assert_eq!(kept, ["title a", "frame 2 20", "frame 1 11"]);
     }
 }

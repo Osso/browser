@@ -1,33 +1,43 @@
-//! The page area: paints the active tab's latest WebKit frame and forwards
-//! pointer, scroll, key and focus input to the engine.
+//! The page area. Each tab's frames appear on its own native Wayland surface,
+//! which GPUI's window composition keeps over this element's bounds; only the
+//! active tab's surface is visible. Pointer input over that surface comes
+//! from the composition, key and focus input from this element, and both go
+//! to the engine.
 
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::Arc;
-use std::time::Instant;
 
+use anyhow::Context as _;
+use futures::StreamExt as _;
+use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui_kit::*;
-use smallvec::smallvec;
+use raw_window_handle::{HasDisplayHandle as _, RawDisplayHandle, RawWindowHandle};
 
-use crate::engine::{Command, Engine, Frame, PageCursor, TabId};
+use crate::engine::{Command, Engine, PageCursor, TabId};
 use crate::input::{self, PageInput};
-use crate::stats::FrameStats;
+use crate::presenter::WaylandObject;
 
 pub struct Page {
     engine: Rc<Engine>,
     focus: FocusHandle,
     active: Option<TabId>,
-    images: HashMap<TabId, Arc<RenderImage>>,
-    /// Images replaced since the last paint; their atlas tiles are freed on
-    /// the next paint, once no presented frame uses them.
-    retired: Vec<Arc<RenderImage>>,
+    /// Every open tab's surface, and closed tabs' until the engine lets go.
+    surfaces: HashMap<TabId, WindowCompositionSurface>,
+    /// Pointer input the composition delivered to a tab's surface.
+    pointer: UnboundedSender<(TabId, PlatformInput)>,
     cursor: CursorStyle,
     origin: Point<Pixels>,
     sent_size: Option<(u32, u32, f32)>,
-    dragging: bool,
-    last_frame_size: Option<(u32, u32)>,
-    stats: FrameStats,
+    device_bounds: Bounds<DevicePixels>,
     _focus_subscriptions: [Subscription; 2],
+}
+
+/// GPUI's Wayland `wl_display`, which the engine presents frames on.
+pub fn wayland_display(window: &Window) -> anyhow::Result<WaylandObject> {
+    match window.display_handle()?.as_raw() {
+        RawDisplayHandle::Wayland(handle) => Ok(WaylandObject(handle.display.as_ptr() as usize)),
+        other => anyhow::bail!("the browser needs a Wayland session, not {other:?}"),
+    }
 }
 
 impl Page {
@@ -35,18 +45,27 @@ impl Page {
         let focus = cx.focus_handle();
         let focus_in = cx.on_focus(&focus, window, |page, _, _| page.send_focus(true));
         let focus_out = cx.on_blur(&focus, window, |page, _, _| page.send_focus(false));
+        let (pointer, mut pointer_rx) = unbounded();
+        cx.spawn_in(window, async move |page, cx| {
+            while let Some((tab, event)) = pointer_rx.next().await {
+                let delivered =
+                    page.update_in(cx, |page, window, cx| page.pointer(tab, event, window, cx));
+                if delivered.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
         Self {
             engine,
             focus,
             active: None,
-            images: HashMap::new(),
-            retired: Vec::new(),
+            surfaces: HashMap::new(),
+            pointer,
             cursor: CursorStyle::Arrow,
             origin: Point::default(),
             sent_size: None,
-            dragging: false,
-            last_frame_size: None,
-            stats: FrameStats::new("gpui convert"),
+            device_bounds: Bounds::default(),
             _focus_subscriptions: [focus_in, focus_out],
         }
     }
@@ -55,44 +74,58 @@ impl Page {
         self.focus.focus(window, cx);
     }
 
+    /// Creates `tab`'s hidden surface and returns its `wl_surface`.
+    pub fn add_tab(&mut self, tab: TabId, window: &mut Window) -> anyhow::Result<WaylandObject> {
+        let composition = window.enable_window_composition()?;
+        let surface = composition.create_native_surface()?;
+        let pointer = self.pointer.clone();
+        composition.on_input(surface.id(), move |event| {
+            let _ = pointer.unbounded_send((tab, event.clone()));
+            DispatchEventResult {
+                propagate: false,
+                default_prevented: true,
+            }
+        })?;
+        let platform = surface.platform_surface()?;
+        platform.set_visible(false)?;
+        let handle = platform
+            .platform_handle()?
+            .downcast::<RawWindowHandle>()
+            .ok()
+            .context("native surface handle is not a RawWindowHandle")?;
+        let RawWindowHandle::Wayland(handle) = *handle else {
+            anyhow::bail!("native surface is not a Wayland surface");
+        };
+        self.surfaces.insert(tab, surface);
+        Ok(WaylandObject(handle.surface.as_ptr() as usize))
+    }
+
     pub fn set_active(&mut self, tab: TabId, cx: &mut Context<Self>) {
-        if let Some(previous) = self.active.and_then(|id| self.images.get(&id)) {
-            // Keep the pixels for switching back, free the atlas tile.
-            self.retired.push(previous.clone());
+        if let Some(previous) = self.active.filter(|previous| *previous != tab) {
+            self.show(previous, false);
         }
         self.active = Some(tab);
         self.cursor = CursorStyle::Arrow;
         self.engine.send(Command::Activate(tab));
+        self.show(tab, true);
         cx.notify();
     }
 
+    /// Hides a closing tab's surface; [`Page::forget_tab`] frees it.
     pub fn remove_tab(&mut self, tab: TabId) {
-        if let Some(image) = self.images.remove(&tab) {
-            self.retired.push(image);
-        }
+        self.show(tab, false);
     }
 
-    pub fn show_frame(&mut self, tab: TabId, frame: Frame, cx: &mut Context<Self>) {
-        let started = Instant::now();
-        let (width, height) = (frame.width, frame.height);
-        let Some(buffer) = image::RgbaImage::from_raw(width, height, frame.bgra) else {
-            log::error!("frame {width}x{height} has the wrong size");
+    /// Frees a closed tab's surface once the engine no longer presents to it.
+    pub fn forget_tab(&mut self, tab: TabId, window: &mut Window) {
+        let Some(surface) = self.surfaces.remove(&tab) else {
             return;
         };
-        if self.last_frame_size != Some((width, height)) {
-            self.last_frame_size = Some((width, height));
-            log::info!(
-                "tab {tab} frame {width}x{height} for page {:?}",
-                self.sent_size
-            );
-        }
-        let image = Arc::new(RenderImage::new(smallvec![image::Frame::new(buffer)]));
-        if let Some(old) = self.images.insert(tab, image) {
-            self.retired.push(old);
-        }
-        self.stats.record(started.elapsed());
-        if self.active == Some(tab) {
-            cx.notify();
+        let removed = window
+            .enable_window_composition()
+            .and_then(|composition| composition.remove_surface(surface.id()));
+        if let Err(error) = removed {
+            log::error!("tab {tab} surface: {error:#}");
         }
     }
 
@@ -106,6 +139,22 @@ impl Page {
             PageCursor::Text => CursorStyle::IBeam,
         };
         cx.notify();
+    }
+
+    /// Shows or hides `tab`'s surface; a shown surface covers the page area.
+    fn show(&self, tab: TabId, visible: bool) {
+        let Some(surface) = self.surfaces.get(&tab) else {
+            return;
+        };
+        let shown = surface.platform_surface().and_then(|platform| {
+            if visible {
+                platform.set_bounds(self.device_bounds)?;
+            }
+            platform.set_visible(visible)
+        });
+        if let Err(error) = shown {
+            log::error!("tab {tab} surface: {error:#}");
+        }
     }
 
     fn send_focus(&self, focused: bool) {
@@ -125,7 +174,8 @@ impl Page {
         (f64::from(f32::from(p.x)), f64::from(f32::from(p.y)))
     }
 
-    /// Tells the engine the page area's size when it changes.
+    /// Tells the engine the page area's size, and moves the active surface
+    /// over it, when either changes.
     fn layout(&mut self, bounds: Bounds<Pixels>, scale: f32) {
         self.origin = bounds.origin;
         let size = (
@@ -141,54 +191,88 @@ impl Page {
                 scale: f64::from(scale),
             });
         }
+        let device_bounds = bounds.to_device_pixels(scale);
+        if self.device_bounds != device_bounds {
+            self.device_bounds = device_bounds;
+            if let Some(tab) = self.active {
+                self.show(tab, true);
+            }
+        }
     }
 
-    fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        self.focus.focus(window, cx);
-        self.dragging = true;
-        let (x, y) = self.local(event.position);
+    /// Pointer input from the composition. A press keeps the pointer on the
+    /// surface until release, so drags report outside the page too.
+    fn pointer(
+        &mut self,
+        tab: TabId,
+        event: PlatformInput,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active != Some(tab) {
+            return;
+        }
+        match event {
+            PlatformInput::MouseDown(event) => {
+                self.focus.focus(window, cx);
+                self.send_button(
+                    true,
+                    event.button,
+                    event.position,
+                    event.click_count,
+                    &event.modifiers,
+                );
+            }
+            PlatformInput::MouseUp(event) => {
+                self.send_button(
+                    false,
+                    event.button,
+                    event.position,
+                    event.click_count,
+                    &event.modifiers,
+                );
+            }
+            PlatformInput::MouseMove(event) => {
+                let (x, y) = self.local(event.position);
+                self.send_input(PageInput::PointerMove {
+                    x,
+                    y,
+                    modifiers: input::modifier_bits(&event.modifiers, event.pressed_button),
+                });
+            }
+            PlatformInput::Scroll(event) => {
+                let (x, y) = self.local(event.position);
+                let (dx, dy, precise) = input::scroll_deltas(event.delta);
+                self.send_input(PageInput::Scroll {
+                    x,
+                    y,
+                    dx,
+                    dy,
+                    precise,
+                    modifiers: input::modifier_bits(&event.modifiers, None),
+                });
+            }
+            PlatformInput::MouseExited(_) => self.send_input(PageInput::PointerLeave),
+            _ => {}
+        }
+    }
+
+    fn send_button(
+        &self,
+        pressed: bool,
+        button: MouseButton,
+        position: Point<Pixels>,
+        click_count: usize,
+        modifiers: &Modifiers,
+    ) {
+        let (x, y) = self.local(position);
         self.send_input(PageInput::PointerButton {
-            pressed: true,
-            button: input::button_number(event.button),
+            pressed,
+            button: input::button_number(button),
             x,
             y,
-            count: event.click_count as u32,
-            modifiers: input::modifier_bits(&event.modifiers, None),
-        });
-    }
-
-    fn mouse_up(&mut self, event: &MouseUpEvent) {
-        self.dragging = false;
-        let (x, y) = self.local(event.position);
-        self.send_input(PageInput::PointerButton {
-            pressed: false,
-            button: input::button_number(event.button),
-            x,
-            y,
-            count: event.click_count as u32,
-            modifiers: input::modifier_bits(&event.modifiers, None),
-        });
-    }
-
-    fn mouse_move(&mut self, event: &MouseMoveEvent) {
-        let (x, y) = self.local(event.position);
-        self.send_input(PageInput::PointerMove {
-            x,
-            y,
-            modifiers: input::modifier_bits(&event.modifiers, event.pressed_button),
-        });
-    }
-
-    fn scroll(&mut self, event: &ScrollEvent) {
-        let (x, y) = self.local(event.position);
-        let (dx, dy, precise) = input::scroll_deltas(event.delta);
-        self.send_input(PageInput::Scroll {
-            x,
-            y,
-            dx,
-            dy,
-            precise,
-            modifiers: input::modifier_bits(&event.modifiers, None),
+            count: click_count as u32,
+            modifiers: input::modifier_bits(modifiers, None),
         });
     }
 
@@ -204,36 +288,17 @@ impl Page {
         });
         true
     }
-
-    fn take_paint_state(&mut self) -> (Option<Arc<RenderImage>>, Vec<Arc<RenderImage>>) {
-        let image = self.active.and_then(|tab| self.images.get(&tab).cloned());
-        (image, std::mem::take(&mut self.retired))
-    }
 }
 
 impl Render for Page {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = cx.entity();
-        let prepaint_page = page.clone();
         div()
             .id("page")
             .size_full()
             .bg(gpui_kit::white())
             .track_focus(&self.focus)
             .cursor(self.cursor)
-            .on_any_mouse_down(cx.listener(|page, event, window, cx| {
-                page.mouse_down(event, window, cx);
-                cx.stop_propagation();
-            }))
-            .on_scroll(cx.listener(|page, event, _, cx| {
-                page.scroll(event);
-                cx.stop_propagation();
-            }))
-            .on_hover(cx.listener(|page, hovered: &bool, _, _| {
-                if !*hovered && !page.dragging {
-                    page.send_input(PageInput::PointerLeave);
-                }
-            }))
             .on_key_down(cx.listener(|page, event: &KeyDownEvent, _, cx| {
                 if page.key(&event.keystroke, true) {
                     cx.stop_propagation();
@@ -248,60 +313,11 @@ impl Render for Page {
                 canvas(
                     move |bounds, window, cx| {
                         let scale = window.scale_factor();
-                        prepaint_page.update(cx, |page, _| page.layout(bounds, scale));
-                        window.insert_hitbox(bounds, HitboxBehavior::Normal)
+                        page.update(cx, |page, _| page.layout(bounds, scale));
                     },
-                    move |bounds, hitbox, window, cx| {
-                        let (image, retired) = page.update(cx, |page, _| page.take_paint_state());
-                        for old in retired {
-                            if let Err(error) = window.drop_image(old) {
-                                log::error!("free frame: {error}");
-                            }
-                        }
-                        if let Some(image) = image
-                            && let Err(error) = window.paint_image(
-                                bounds,
-                                bounds,
-                                Corners::default(),
-                                image,
-                                0,
-                                false,
-                            )
-                        {
-                            log::error!("paint frame: {error}");
-                        }
-                        register_pointer_listeners(&page, hitbox, window);
-                    },
+                    |_, _, _, _| {},
                 )
                 .size_full(),
             )
     }
-}
-
-/// Moves and releases go to the page while hovered, and anywhere during a
-/// drag that started on it.
-fn register_pointer_listeners(page: &Entity<Page>, hitbox: Hitbox, window: &mut Window) {
-    let move_page = page.clone();
-    let move_hitbox = hitbox.clone();
-    window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-        if phase != DispatchPhase::Bubble {
-            return;
-        }
-        move_page.update(cx, |page, _| {
-            if page.dragging || move_hitbox.is_hovered(window) {
-                page.mouse_move(event);
-            }
-        });
-    });
-    let up_page = page.clone();
-    window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-        if phase != DispatchPhase::Bubble {
-            return;
-        }
-        up_page.update(cx, |page, _| {
-            if page.dragging || hitbox.is_hovered(window) {
-                page.mouse_up(event);
-            }
-        });
-    });
 }

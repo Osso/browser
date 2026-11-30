@@ -163,6 +163,8 @@ def main():
     log = (args.out / "app.log").read_text(errors="replace")
     problems = [l for l in log.splitlines() if "CRITICAL" in l or "panicked" in l or "ERROR browser" in l]
     results.append({"step": "no CRITICAL, panic or error in the log", "ok": not problems, "seen": "\n".join(problems[:5])})
+    imports = [l for l in log.splitlines() if "browser::presenter] imported" in l]
+    results.append({"step": "frames reach the surface as imported DMA-BUFs", "ok": bool(imports), "seen": "\n".join(imports[:2])})
     (args.out / "results.json").write_text(json.dumps(results, indent=2))
     failed = [r["step"] for r in results if not r["ok"]]
     print(f"{len(results) - len(failed)}/{len(results)} passed")

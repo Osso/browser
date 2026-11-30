@@ -729,15 +729,17 @@ dependencies = [
 name = "browser"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "env_logger",
  "futures",
  "glib",
  "gpui-kit",
- "image",
  "log",
- "smallvec",
+ "raw-window-handle",
  "urlencoding",
+ "wayland-backend",
  "wayland-client",
+ "wayland-protocols",
  "wayland-protocols-wlr",
  "wpe-platform",
  "wpe-webkit",
