@@ -635,6 +635,18 @@ fn connect_signals(
         let title = web_view.title().map(String::from).unwrap_or_default();
         send_event(&tx, Event::Title { tab, title });
     });
+    connect_navigation_signals(tab, web_view, events);
+    connect_cursor_signal(tab, web_view, events);
+    connect_state_signals(tab, web_view, events);
+    send_navigation(tab, web_view, events);
+    connect_open_signals(tab, web_view, hooks);
+    let tx = events.clone();
+    web_view.connect_close(move |_| {
+        send_event(&tx, Event::CloseRequested(tab));
+    });
+}
+
+fn connect_navigation_signals(tab: TabId, web_view: &WebView, events: &UnboundedSender<Event>) {
     let tx = events.clone();
     web_view.connect_uri_notify(move |web_view| {
         let uri = web_view.uri().map(String::from).unwrap_or_default();
@@ -650,6 +662,9 @@ fn connect_signals(
             send_navigation(tab, web_view, &tx);
         }
     });
+}
+
+fn connect_cursor_signal(tab: TabId, web_view: &WebView, events: &UnboundedSender<Event>) {
     let tx = events.clone();
     web_view.connect_mouse_target_changed(move |_, hit, _| {
         let cursor = if hit.context_is_link() {
@@ -660,13 +675,6 @@ fn connect_signals(
             PageCursor::Default
         };
         send_event(&tx, Event::Cursor { tab, cursor });
-    });
-    connect_state_signals(tab, web_view, events);
-    send_navigation(tab, web_view, events);
-    connect_open_signals(tab, web_view, hooks);
-    let tx = events.clone();
-    web_view.connect_close(move |_| {
-        send_event(&tx, Event::CloseRequested(tab));
     });
 }
 
