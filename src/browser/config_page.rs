@@ -202,15 +202,7 @@ impl ConfigPage {
                     }
                 }))
             })
-            .child(
-                h_flex()
-                    .gap_3()
-                    .items_center()
-                    .child(render_name(&row))
-                    .child(self.render_value(&row, cx))
-                    .child(type_cell().child(row.kind_label))
-                    .child(self.render_actions(row, kind, cx)),
-            )
+            .child(self.render_row_cells(row, kind, cx))
             .when_some(error, |row, error| {
                 row.child(
                     div()
@@ -219,6 +211,16 @@ impl ConfigPage {
                         .child(error),
                 )
             })
+    }
+
+    fn render_row_cells(&self, row: PrefRow, kind: PrefKind, cx: &mut Context<Self>) -> Div {
+        h_flex()
+            .gap_3()
+            .items_center()
+            .child(render_name(&row))
+            .child(self.render_value(&row, cx))
+            .child(type_cell().child(row.kind_label))
+            .child(self.render_actions(row, kind, cx))
     }
 
     fn render_value(&self, row: &PrefRow, cx: &mut Context<Self>) -> impl IntoElement {
@@ -253,16 +255,16 @@ impl ConfigPage {
             }))
     }
 
-    fn render_actions(
+    fn render_primary_action(
         &self,
         row: PrefRow,
         kind: PrefKind,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> Button {
         let name = row.name;
         let edit = Edit { name, kind };
         let editing = self.edit.is_some_and(|edit| edit.name == name);
-        let primary = match kind {
+        match kind {
             PrefKind::Bool => action_button("toggle", "⇄", "Toggle").on_click(cx.listener(
                 move |this, _, window, cx| {
                     cx.stop_propagation();
@@ -276,8 +278,14 @@ impl ConfigPage {
                     this.begin_edit(edit, &row.value_text, window, cx);
                 },
             )),
-        };
-        actions_cell().child(primary).when(row.modified, |cell| {
+        }
+    }
+
+    fn render_actions(&self, row: PrefRow, kind: PrefKind, cx: &mut Context<Self>) -> Div {
+        let name = row.name;
+        let modified = row.modified;
+        let primary = self.render_primary_action(row, kind, cx);
+        actions_cell().child(primary).when(modified, |cell| {
             cell.child(
                 action_button("reset", "↺", "Reset to default").on_click(cx.listener(
                     move |this, _, window, cx| {
@@ -287,6 +295,44 @@ impl ConfigPage {
                 )),
             )
         })
+    }
+
+    fn render_rows(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let filter = self.search.read(cx).value();
+        let rows = visible_rows(&self.prefs.borrow(), filter.as_ref(), self.modified_only);
+        let registry = prefs();
+        v_flex()
+            .id("config-rows")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .when(rows.is_empty(), |list| {
+                list.child(
+                    div()
+                        .p_4()
+                        .text_color(style::dim_fg())
+                        .child("No matching preferences."),
+                )
+            })
+            .children(rows.into_iter().map(|row| {
+                let kind = registry
+                    .iter()
+                    .find(|pref| pref.name == row.name)
+                    .expect("row has a registered preference")
+                    .kind;
+                self.render_row(row, kind, cx)
+            }))
+    }
+
+    fn render_table(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        v_flex()
+            .id("config-table")
+            .flex_1()
+            .min_h_0()
+            .border_1()
+            .border_color(style::indent_line())
+            .child(render_header())
+            .child(self.render_rows(cx))
     }
 }
 
@@ -343,10 +389,6 @@ fn render_header() -> impl IntoElement {
 
 impl Render for ConfigPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let filter = self.search.read(cx).value();
-        let rows = visible_rows(&self.prefs.borrow(), filter.as_ref(), self.modified_only);
-        let registry = prefs();
-        let is_empty = rows.is_empty();
         v_flex()
             .id("config-page")
             .size_full()
@@ -359,38 +401,7 @@ impl Render for ConfigPage {
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &Escape, window, cx| this.cancel_edit(window, cx)))
             .child(self.render_controls(cx))
-            .child(
-                v_flex()
-                    .id("config-table")
-                    .flex_1()
-                    .min_h_0()
-                    .border_1()
-                    .border_color(style::indent_line())
-                    .child(render_header())
-                    .child(
-                        v_flex()
-                            .id("config-rows")
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .when(is_empty, |list| {
-                                list.child(
-                                    div()
-                                        .p_4()
-                                        .text_color(style::dim_fg())
-                                        .child("No matching preferences."),
-                                )
-                            })
-                            .children(rows.into_iter().map(|row| {
-                                let kind = registry
-                                    .iter()
-                                    .find(|pref| pref.name == row.name)
-                                    .expect("row has a registered preference")
-                                    .kind;
-                                self.render_row(row, kind, cx)
-                            })),
-                    ),
-            )
+            .child(self.render_table(cx))
     }
 }
 
