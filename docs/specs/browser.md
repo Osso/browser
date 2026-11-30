@@ -3,7 +3,8 @@
 A desktop web browser with isolated tab panels, tree tabs, browsing history and
 an address bar. The GPUI window (`gpui-kit` with the `gpui-fast` backend) hosts
 WPE WebKit pages on native Wayland surfaces without copying frames. Source:
-`src/`. See the [engine wiki](../wiki/systems/engine.md) for the architecture.
+`src/`. See the [engine wiki](../wiki/systems/engine.md) for the architecture
+and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 
 ## What it must do
 
@@ -15,7 +16,9 @@ WPE WebKit pages on native Wayland surfaces without copying frames. Source:
 - [x] Closing the window exits the process with status 0 (`scale_check.py`: `app exits after close-window`, `exit status 0`)
 - [ ] WebKit runs on its own thread; a frame import blocks only that thread
 - [ ] Only the active web tab's view is mapped and its surface visible
-- [x] Internal pages hide web content; returning to a web tab restores the page at its content bounds (`config_check.py`: `config-covers-web-surface`, `switch-to-web-restores-page-at-x260-y44`)
+- [x] Internal pages hide web content; returning to a web tab restores the page at its content bounds (`config_check.py`: `config-covers-web-surface`, `switch-to-web-restores-page-at-x260-y44`, before the Firefox inset)
+- [ ] The page frame has a 2 logical px inset and a 1 px blue border (`#14367b`). The native web page's upper-left corner has a 16 px radius, with no square page pixels outside the arc
+- [x] The corner input mask blocks only pixels outside the inner arc (`page.rs`: `corner_input_blocks_only_pixels_outside_the_inner_arc`; geometry unit test, not a seat test)
 - [ ] An engine or surface failure is shown in the window, not silently ignored
 - [x] WebGL and WebGL2 are available (`gpu_check.py`)
 - [x] `navigator.gpu` is absent while the WebKit build has no WebGPU backend (`gpu_check.py`)
@@ -38,7 +41,9 @@ WPE WebKit pages on native Wayland surfaces without copying frames. Source:
 
 - [ ] Four panels, in order: Tabs, Reddit, Youtube, Globalcomix. Each has its own ephemeral network session
 - [x] A Tabs panel cookie is not visible in Reddit, and remains in Tabs after switching back (`smoke.py`: "a Tabs panel tab stores a cookie", "a Reddit tab does not get the Tabs cookie", "the Tabs panel tab still gets its cookie"; `examples/cookie_sessions.rs`)
-- [ ] The compact dark Proton-style sidebar has an icon navigation bar
+- [ ] The dark sidebar matches the Firefox/Sidebery reference: 276 logical px wide, with a 46 px high navigation bar and no sidebar separator border
+- [ ] Navigation buttons and pinned tiles share a grid: 40 px squares, 22 px icons, 4 px gaps and a 5 px left inset. Ordinary tree rows keep the default Sidebery density. The history and settings controls are on the right; search remains available via Ctrl+F
+- [x] The active panel has the lighter `#444444` background; an inactive pinned tab has no tile background and shows its panel-colour underline (`sidebar_check.py`: `ctrl_t`, `pin`)
 - [x] The nav bar displays tab counts, hides empty panels by default, lets the user select a hidden panel and switches panels by wheel (`sidebar_check.py`: `move_panel`, `wheel`)
 - [x] The hidden-panels popup occludes the rows below and dismisses on outside mouse-down, including on the native page (one-off popup seat probe, 2026-11-30; no tracked regression test)
 - [x] Switching between Tabs and Reddit restores the Tabs panel's last active tab (`smoke.py`: "switching panels restores the Tabs panel's last tab")
@@ -128,7 +133,7 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - `src/engine.rs` — WebKit thread: web views, network sessions, input dispatch, tab lifecycle
 - `src/wpe_display.rs` — `WPEDisplay` / `WPEView` subclasses that route `render_buffer` to the presenter
 - `src/presenter.rs` — DMA-BUF import, attach/commit, frame callbacks and buffer release
-- `src/page.rs` — native surface per tab, bounds, visibility, input, focus and cursor
+- `src/page.rs` — native surface per tab, bounds, visibility, input, focus, cursor and rounded-corner composition overlay
 - `src/input.rs` — GPUI input to WPE keysyms, buttons, modifiers and scroll deltas
 - `src/browser.rs` — window shell, tab lifecycle, navigation and UI coordination
 - `src/browser/sidebar.rs`, `src/browser/style.rs` — panel and tab rendering, drag and drop, style constants
@@ -147,9 +152,10 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - `src/input.rs`, `src/tabs.rs`, `src/settings.rs`, `src/history.rs`, `src/prefs.rs` — unit tests cited above
 - `src/browser/toolbar.rs`, `src/browser/history_panel.rs`, `src/browser/config_page.rs` — component unit tests; do not prove integrated UI behavior
 - `src/engine.rs` — favicon PNG conversion unit test
+- `src/page.rs` — corner input mask geometry unit test (passed 2026-11-30; `/tmp/enpass-browser-tests.log`)
 - `scripts/smoke.py` — private seat (cage + nested niri); integrated shell, page input, basic navigation, settings and panel cookie isolation; 41/41 passed on retry after the layout changes (2026-11-30)
 - `scripts/links_check.py` — private seat; engine link routing, open/close events and favicon event
-- `scripts/sidebar_check.py` — private seat; 10/10 passed on 2026-11-30, including `middle_link` and `move_panel`. Uses favicon pixels for indentation and panel-icon colors to locate buttons, with OCR for titles and counts
+- `scripts/sidebar_check.py` — private seat; 10/10 passed on 2026-11-30 after the Firefox sidebar and rounded-corner changes (`/tmp/rounded-sidebar/results.json`). Uses favicon pixels for indentation, pinned appearance and panel-icon colours to locate buttons, with OCR for titles and counts. `ctrl_t` checks the active panel fill; `pin` checks pinned tile appearance
 - `scripts/layout.py` — shared scale-1 seat coordinates and OCR regions derived from `src/browser/style.rs` constants and local control offsets (test support, not a test)
 - One-off popup probe (`/tmp/popup-dismiss-probe-dqp8skks/results.json`, 2026-11-30, untracked) — hidden-panel selection, popup dismissal on sidebar/page mouse-down, toggle mouse-down and Escape
 - `scripts/history_check.py` — private seat; visit titles, local time, filtering, navigation, suggestions, persistence, clear and disabled history
@@ -165,6 +171,7 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 ## Known gaps (current cycle)
 
 - [ ] Add a tracked regression test for hidden-panels popup dismissal; the one-off seat probe passed
+- [ ] Add automated visual coverage for the complete Firefox sidebar and rounded page frame, including native-page input at the corner
 - [ ] Reload → Stop icon and Stop action: no slow fixture (`toolbar_check.py`: `reload-icon-becomes-stop` skipped)
 - [ ] Actual audio output in the private seat: only WebKit audio/mute events and sidebar badges are verified
 - [ ] WebGPU remains off; see [GPU features](../wiki/systems/engine.md#gpu-features-and-video)

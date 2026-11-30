@@ -25,6 +25,16 @@ The `wl_surface` belongs to GPUI's connection. The presenter wraps it with `Obje
 
 Lifetime: `Command::Close` makes the engine forget the surface, then it answers `Event::Closed`; only then does the page remove the surface from the composition. `Engine::drop` joins the WebKit thread after it closes every tab.
 
+### Rounded page corner (gpui-fast)
+
+The shell places the page inside an inset blue border. A rectangular native
+surface cannot be clipped by an ordinary GPUI element. `Page::corner_overlay`
+paints the upper-left border arc and frame mask on the gpui-fast composition
+overlay, above the native surface and below deferred menus. It also inserts
+mouse-blocking hitboxes for the masked part of the inner arc; the visible
+part of the page keeps its normal input region. The page's native surface and
+DMA-BUF frame path stay unchanged.
+
 ### Subsurface position workaround (gpui-fast / niri)
 
 gpui-fast recreates `wl_subsurface` on show. On niri, a parent commit alone does not apply the recreated subsurface's position; an unchanged page can stay at the window origin and cover the sidebar and toolbar. `Command::Recommit` makes the presenter commit and flush the existing child `wl_surface` without a new buffer. The command must follow the show requests on the shared Wayland connection. Retire it when gpui-fast keeps subsurfaces across hide/show or niri applies the parent-committed position without another child commit.
@@ -60,6 +70,33 @@ before calling `try_close()`. Otherwise WebKit emits the same `close` signal
 as `window.close()`, which would request closure of the replacement tab with
 the same ID. The same retirement path serves explicit closes and failed
 pending-view attachment.
+
+## Enpass view and message routing
+
+The browser connects directly to the running Enpass app. See the
+[passkey sign-in spec](../../specs/enpass.md) for the requirements and the
+app protocol link.
+
+`src/engine.rs` supplies a `UserContentManager` for each newly opened or
+reopened `WebView`, including related views opened by the page. It installs
+`assets/enpass/inject.js` in the page world and `assets/enpass/bridge.js` in
+an isolated world named `enpass`, both at document start and in the top
+frame only. The native message handler belongs to the isolated world.
+
+WebKit can reuse the opener's native content controller for a related view,
+even when the view has a distinct `UserContentManager` property. The signal's
+manager is therefore not a reliable identifier of the requesting tab. The
+engine routes messages by the originating committed document instead. A
+binding belongs to the specific view, and its origin comes from that view's
+committed URI, not the opener or page data. A new commit refreshes the
+binding, including for restored documents. Navigation start or retirement of
+the view invalidates the binding and cancels the pending request. `src/enpass.rs`
+owns the cancellable socket exchange; closing the connection cancels the
+app-side approval.
+
+The private-seat test `scripts/enpass_check.py` verifies that a related popup
+on a different origin opens the approval prompt for its own origin and that
+closing it dismisses the prompt.
 
 ## Tab state and navigation
 
