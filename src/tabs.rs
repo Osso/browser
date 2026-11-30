@@ -24,6 +24,8 @@ struct Node {
 pub enum Placement {
     /// Insert at the start of the panel's unpinned tabs.
     PanelStart,
+    /// Insert at the end of the panel, top level.
+    PanelEnd,
     /// Insert after the opener's branch as its sibling.
     AfterOpenerBranch(TabId),
     /// Insert as the last child of a tab.
@@ -82,6 +84,7 @@ impl TabTree {
         }
         let (parent, index) = match placement {
             Placement::PanelStart => (None, self.panel_start(panel)),
+            Placement::PanelEnd => (None, self.panel_end(panel)),
             Placement::AfterOpenerBranch(opener) => {
                 let Some(opener_index) = self.index(opener) else {
                     let index = self.panel_start(panel);
@@ -112,8 +115,10 @@ impl TabTree {
         self.nodes.insert(index, Node::new(id, panel, parent));
     }
 
-    /// Removes a tab, deleting its branch only when it is folded.
-    pub fn remove(&mut self, id: TabId) -> Vec<TabId> {
+    /// Removes a tab. A folded parent takes its branch with it when
+    /// `close_folded_branch` is set (Sidebery `rmChildTabs = folded`);
+    /// otherwise its children move up one level.
+    pub fn remove(&mut self, id: TabId, close_folded_branch: bool) -> Vec<TabId> {
         let Some(index) = self.index(id) else {
             return Vec::new();
         };
@@ -122,7 +127,7 @@ impl TabTree {
             return vec![id];
         }
         let parent = self.nodes[index].parent;
-        let folded = self.nodes[index].folded;
+        let folded = self.nodes[index].folded && close_folded_branch;
         let end = self.branch_end_index(id);
         if folded {
             let removed = self.nodes[index..end].iter().map(|node| node.id).collect();
@@ -139,7 +144,7 @@ impl TabTree {
     }
 
     /// Returns the next visible tab Sidebery would activate before removal.
-    pub fn next_active_after_close(&self, id: TabId) -> Option<TabId> {
+    pub fn next_active_after_close(&self, id: TabId, close_folded_branch: bool) -> Option<TabId> {
         let index = self.index(id)?;
         let node = &self.nodes[index];
         if node.pinned {
@@ -155,7 +160,7 @@ impl TabTree {
                 .map(|candidate| candidate.id);
         }
         let panel = node.panel;
-        let end = if node.folded {
+        let end = if node.folded && close_folded_branch {
             self.branch_end_index(id)
         } else {
             index + 1
@@ -389,6 +394,12 @@ impl TabTree {
             .position(|node| !node.pinned && node.panel == panel)
             .unwrap_or(self.nodes.len())
     }
+    fn panel_end(&self, panel: PanelId) -> usize {
+        self.nodes
+            .iter()
+            .rposition(|node| !node.pinned && node.panel == panel)
+            .map_or(self.nodes.len(), |index| index + 1)
+    }
     fn visible_unpinned(&self) -> Vec<(usize, &Node)> {
         let mut folded_ends = Vec::new();
         let mut visible = Vec::new();
@@ -567,11 +578,11 @@ mod tests {
     fn remove_folded_branch_and_outdent_unfolded_children() {
         let mut folded = tree();
         folded.toggle_fold(1);
-        assert_eq!(folded.remove(1), vec![1, 2, 3, 4]);
+        assert_eq!(folded.remove(1, true), vec![1, 2, 3, 4]);
         assert_eq!(ids(&folded), vec![5]);
 
         let mut unfolded = tree();
-        assert_eq!(unfolded.remove(1), vec![1]);
+        assert_eq!(unfolded.remove(1, true), vec![1]);
         assert_eq!(ids(&unfolded), vec![2, 3, 4, 5]);
         assert_eq!(
             unfolded
@@ -588,11 +599,11 @@ mod tests {
         let mut tree = tree();
         tree.toggle_fold(1);
         tree.insert(10, 1, Placement::PanelStart);
-        assert_eq!(tree.next_active_after_close(1), Some(5));
-        assert_eq!(tree.next_active_after_close(5), Some(1));
-        assert_eq!(tree.next_active_after_close(10), None);
+        assert_eq!(tree.next_active_after_close(1, true), Some(5));
+        assert_eq!(tree.next_active_after_close(5, true), Some(1));
+        assert_eq!(tree.next_active_after_close(10, true), None);
         tree.toggle_fold(2);
-        assert_eq!(tree.next_active_after_close(2), Some(5));
+        assert_eq!(tree.next_active_after_close(2, true), Some(5));
     }
 
     #[test]

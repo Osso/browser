@@ -306,7 +306,8 @@ impl Browser {
 
     /// Closes a tab, and its branch when folded. The last tab stays open.
     fn close_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
-        let doomed = if self.tree.is_folded(id) {
+        let close_branch = true;
+        let doomed = if close_branch && self.tree.is_folded(id) {
             self.tree.branch(id)
         } else {
             vec![id]
@@ -314,8 +315,8 @@ impl Browser {
         if doomed.len() >= self.tabs.len() {
             return;
         }
-        let next = self.tree.next_active_after_close(id);
-        for tab in self.tree.remove(id) {
+        let next = self.tree.next_active_after_close(id, close_branch);
+        for tab in self.tree.remove(id, close_branch) {
             self.tabs.remove(&tab);
             self.engine.send(Command::Close(tab));
             self.page.update(cx, |page, _| page.remove_tab(tab));

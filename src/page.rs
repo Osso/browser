@@ -32,6 +32,9 @@ pub struct Page {
     origin: Point<Pixels>,
     sent_size: Option<(u32, u32, f32)>,
     device_bounds: Bounds<DevicePixels>,
+    /// The browser draws an internal page (about:config) over the page area,
+    /// so the active tab's surface stays hidden.
+    covered: bool,
     _focus_subscriptions: [Subscription; 2],
 }
 
@@ -70,6 +73,7 @@ impl Page {
             origin: Point::default(),
             sent_size: None,
             device_bounds: Bounds::default(),
+            covered: false,
             _focus_subscriptions: [focus_in, focus_out],
         }
     }
@@ -115,6 +119,18 @@ impl Page {
         cx.notify();
     }
 
+    /// Hides (or shows again) the active tab's surface while the browser
+    /// draws an internal page in its place.
+    pub fn set_covered(&mut self, covered: bool) {
+        if self.covered == covered {
+            return;
+        }
+        self.covered = covered;
+        if let Some(tab) = self.active {
+            self.show(tab, !covered);
+        }
+    }
+
     /// Hides a closing tab's surface; [`Page::forget_tab`] frees it.
     pub fn remove_tab(&mut self, tab: TabId) {
         self.show(tab, false);
@@ -150,6 +166,7 @@ impl Page {
         let Some(surface) = self.surfaces.get(&tab) else {
             return;
         };
+        let visible = visible && !self.covered;
         let shown = surface.platform_surface().and_then(|platform| {
             if visible {
                 platform.set_bounds(self.device_bounds)?;

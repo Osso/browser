@@ -55,6 +55,8 @@ pub enum Command {
         tab: TabId,
         muted: bool,
     },
+    /// WebKit Intelligent Tracking Prevention on every session.
+    SetTrackingPrevention(bool),
     Load {
         tab: TabId,
         url: String,
@@ -294,8 +296,6 @@ impl EngineState {
             .map(|_| NetworkSession::new_ephemeral())
             .collect();
         for session in &sessions {
-            session.set_itp_enabled(true);
-            log::info!("webkit ITP enabled: {}", session.is_itp_enabled());
             if let Some(manager) = session.website_data_manager() {
                 manager.set_favicons_enabled(true);
             }
@@ -315,6 +315,14 @@ impl EngineState {
         })
     }
 
+    fn set_tracking_prevention(&self, enabled: bool) {
+        for session in &self.sessions {
+            session.set_itp_enabled(enabled);
+        }
+        let read_back: Vec<bool> = self.sessions.iter().map(|s| s.is_itp_enabled()).collect();
+        log::info!("webkit ITP enabled: {read_back:?}");
+    }
+
     fn handle(&mut self, command: Command) {
         match command {
             Command::Open {
@@ -332,6 +340,7 @@ impl EngineState {
             Command::SetMuted { tab, muted } => {
                 self.with_tab(tab, |t| t.web_view.set_is_muted(muted))
             }
+            Command::SetTrackingPrevention(enabled) => self.set_tracking_prevention(enabled),
             Command::Load { tab, url } => self.with_tab(tab, |t| t.web_view.load_uri(&url)),
             Command::Activate(tab) => self.activate(tab),
             Command::Resize {
