@@ -3,9 +3,14 @@
 
 {
   const credentials = navigator.credentials;
-  const enpass = window.webkit?.messageHandlers?.enpass;
   const originalGet = credentials?.get?.bind(credentials);
-  const postMessage = enpass?.postMessage?.bind(enpass);
+  const REQUEST = "enpass-gui-webauthn-request";
+  const CANCEL = "enpass-gui-webauthn-cancel";
+  const REPLY = "enpass-gui-webauthn-reply";
+  const dispatchEvent = document.dispatchEvent.bind(document);
+  const addEventListener = document.addEventListener.bind(document);
+  const removeEventListener = document.removeEventListener.bind(document);
+  const Event = CustomEvent;
   let pendingId = null;
   let nextId = 0;
 
@@ -39,43 +44,51 @@
       : signal.reason;
   }
 
-  // A synchronous transport exception must reject the promise like an async one.
-  async function sendMessage(message) {
-    return postMessage(message);
+  function sendEvent(type, message) {
+    dispatchEvent(new Event(type, { detail: JSON.stringify(message) }));
   }
 
-  function sendCancellation(id) {
-    sendMessage({ type: "cancel", id }).catch((error) => {
-      console.warn("Could not cancel the Enpass passkey request:", error);
-    });
+  function readReply(event, id) {
+    if (event.target !== document || typeof event.detail !== "string") return null;
+    try {
+      const message = JSON.parse(event.detail);
+      return message?.id === id ? message : null;
+    } catch {
+      return null;
+    }
   }
 
   function requestReply(id, request, signal) {
     return new Promise((resolve, reject) => {
       let timer;
-      function finish(settle, value) {
-        if (pendingId !== id) return false;
+      function cleanup() {
         pendingId = null;
+        removeEventListener(REPLY, receive);
         signal?.removeEventListener("abort", abort);
         clearTimeout(timer);
-        settle(value);
-        return true;
+      }
+      function receive(event) {
+        const message = readReply(event, id);
+        if (message === null || pendingId !== id) return;
+        cleanup();
+        resolve(message.reply);
       }
       function cancel(reason) {
-        if (finish(reject, reason)) sendCancellation(id);
+        if (pendingId !== id) return;
+        cleanup();
+        reject(reason);
+        sendEvent(CANCEL, { type: "cancel", id });
       }
       function abort() {
         cancel(abortReason(signal));
       }
       pendingId = id;
+      addEventListener(REPLY, receive);
       signal?.addEventListener("abort", abort, { once: true });
       if (request.timeout !== undefined) {
         timer = setTimeout(() => cancel(new DOMException("The passkey request timed out.", "AbortError")), request.timeout);
       }
-      sendMessage({ type: "get", id, ...request }).then(
-        (reply) => finish(resolve, reply),
-        (error) => finish(reject, error),
-      );
+      sendEvent(REQUEST, { type: "get", id, ...request });
     });
   }
 
@@ -90,7 +103,8 @@
 
   function buildResponse(response) {
     const userHandle = response.userHandle === null ? null : bufferOf(response.userHandle);
-    return Object.create(AuthenticatorAssertionResponse.prototype, {
+    const prototype = window.AuthenticatorAssertionResponse?.prototype ?? Object.prototype;
+    return Object.create(prototype, {
       clientDataJSON: { value: bufferOf(response.clientDataJSON), enumerable: true },
       authenticatorData: { value: bufferOf(response.authenticatorData), enumerable: true },
       signature: { value: bufferOf(response.signature), enumerable: true },
@@ -117,7 +131,7 @@
   function buildCredential(reply) {
     const json = normalizeReply(reply);
     const toJSON = () => ({ ...json, response: { ...json.response }, clientExtensionResults: {} });
-    return Object.create(PublicKeyCredential.prototype, {
+    return Object.create(window.PublicKeyCredential.prototype, {
       id: { value: json.id, enumerable: true },
       rawId: { value: bufferOf(json.rawId), enumerable: true },
       type: { value: json.type, enumerable: true },
@@ -128,6 +142,11 @@
     });
   }
 
+  function fallback(options) {
+    if (originalGet) return originalGet(options);
+    throw new DOMException("No passkey is available for this request.", "NotAllowedError");
+  }
+
   function resolveReply(reply, options) {
     switch (reply?.type) {
       case "assertion":
@@ -135,7 +154,7 @@
       case "no_credential":
       case "unavailable":
       case "error":
-        return originalGet(options);
+        return fallback(options);
       case "denied":
         throw new DOMException("The passkey request was denied in Enpass.", "NotAllowedError");
       default:
@@ -145,7 +164,7 @@
 
   async function get(options) {
     const handled = options?.publicKey && options.mediation !== "conditional";
-    if (!handled) return originalGet(options);
+    if (!handled) return fallback(options);
 
     if (options.signal?.aborted) throw abortReason(options.signal);
     const reply = await askEnpass(describeRequest(options.publicKey), options.signal);
@@ -153,5 +172,23 @@
     return resolveReply(reply, options);
   }
 
-  if (originalGet && postMessage) credentials.get = get;
+  async function create() {
+    throw new DOMException("Passkey creation is not supported.", "NotSupportedError");
+  }
+
+  function installCredentialAPI() {
+    if (!window.PublicKeyCredential) {
+      window.PublicKeyCredential = class PublicKeyCredential {
+        static async isUserVerifyingPlatformAuthenticatorAvailable() { return false; }
+        static async isConditionalMediationAvailable() { return false; }
+      };
+    }
+    if (credentials) {
+      credentials.get = get;
+    } else {
+      Object.defineProperty(navigator, "credentials", { value: { get, create }, configurable: true });
+    }
+  }
+
+  installCredentialAPI();
 }

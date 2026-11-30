@@ -7,46 +7,35 @@ const { runInNewContext } = require("node:vm");
 
 const inject = readFileSync(require.resolve("./inject.js"), "utf8");
 
-function page({ nativeGet = () => { throw new Error("Unexpected native get"); }, hasHandler = true } = {}) {
+const REQUEST = "enpass-gui-webauthn-request";
+const CANCEL = "enpass-gui-webauthn-cancel";
+const REPLY = "enpass-gui-webauthn-reply";
+
+function page({ nativeGet = () => { throw new Error("Unexpected native get"); }, hasNativeAPI = true } = {}) {
   const sent = [];
-  const pending = new Map();
-  const enpass = {
-    postMessage(message) {
-      assert.equal(this, enpass);
-      sent.push(message);
-      if (message.type === "cancel") return Promise.resolve({});
-      return new Promise((resolve, reject) => pending.set(message.id, { resolve, reject }));
-    },
-  };
-  const window = hasHandler ? { webkit: { messageHandlers: { enpass } } } : {};
-  const credentials = { get: nativeGet };
-  const PublicKeyCredential = class {};
-  const AuthenticatorAssertionResponse = class {};
+  const document = new EventTarget();
+  for (const type of [REQUEST, CANCEL]) {
+    document.addEventListener(type, (event) => sent.push(JSON.parse(event.detail)));
+  }
+  const window = hasNativeAPI ? { PublicKeyCredential: class {}, AuthenticatorAssertionResponse: class {} } : {};
+  const navigator = hasNativeAPI ? { credentials: { get: nativeGet } } : {};
   runInNewContext(inject, {
-    window,
-    navigator: { credentials },
+    window, navigator, document, CustomEvent,
     location: { hostname: "example.com" },
-    PublicKeyCredential,
-    AuthenticatorAssertionResponse,
-    ArrayBuffer,
-    Uint8Array,
-    btoa,
-    atob,
-    DOMException,
-    setTimeout,
-    clearTimeout,
-    console,
+    ArrayBuffer, Uint8Array, btoa, atob,
+    DOMException, setTimeout, clearTimeout, console,
   });
   return {
-    get: (options = {}) => credentials.get({ publicKey: { challenge: new Uint8Array([1]) }, ...options }),
-    credentials,
+    get: (options = {}) => navigator.credentials.get({ publicKey: { challenge: new Uint8Array([1]) }, ...options }),
+    credentials: navigator.credentials,
     window,
-    enpass,
+    document,
     sent,
-    PublicKeyCredential,
-    AuthenticatorAssertionResponse,
-    reply: (request, reply) => pending.get(request.id).resolve(reply),
-    reject: (request, error) => pending.get(request.id).reject(error),
+    PublicKeyCredential: window.PublicKeyCredential,
+    AuthenticatorAssertionResponse: window.AuthenticatorAssertionResponse,
+    reply: (request, reply) => document.dispatchEvent(new CustomEvent(REPLY, {
+      detail: JSON.stringify({ id: request.id, reply }),
+    })),
   };
 }
 
@@ -108,19 +97,33 @@ test("publicKey options preserve the bytes of BufferSources and the requested ve
   await pending;
 });
 
-test("without the WebKit handler the native method is not replaced", () => {
-  const nativeGet = () => {};
-  const browser = page({ nativeGet, hasHandler: false });
-  assert.equal(browser.credentials.get, nativeGet);
-});
-
-test("overwriting the WebKit handler after injection does not change the transport", async () => {
-  const browser = page();
-  browser.window.webkit = {};
-  browser.enpass.postMessage = () => { throw new Error("Unexpected replacement handler"); };
+test("without native WebAuthn the script provides credential feature checks and sign-in", async () => {
+  const browser = page({ hasNativeAPI: false });
+  const { PublicKeyCredential } = browser.window;
+  assert.equal(await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable(), false);
+  assert.equal(await PublicKeyCredential.isConditionalMediationAvailable(), false);
+  await assert.rejects(browser.credentials.create({ publicKey: {} }), { name: "NotSupportedError" });
   const pending = browser.get();
   browser.reply(browser.sent[0], assertion);
-  assert.equal((await pending).id, assertion.credential_id);
+  const credential = await pending;
+  assert.ok(credential instanceof PublicKeyCredential);
+  assert.deepEqual([...new Uint8Array(credential.response.signature)], [4]);
+});
+
+for (const type of ["no_credential", "unavailable", "error"]) {
+  test(`without native WebAuthn, ${type} rejects with NotAllowedError`, async () => {
+    const browser = page({ hasNativeAPI: false });
+    const pending = browser.get();
+    browser.reply(browser.sent[0], { type });
+    await assert.rejects(pending, { name: "NotAllowedError" });
+  });
+}
+
+test("without native WebAuthn, password and conditional requests reject without sending events", async () => {
+  const browser = page({ hasNativeAPI: false });
+  await assert.rejects(browser.credentials.get({ password: true }), { name: "NotAllowedError" });
+  await assert.rejects(browser.get({ mediation: "conditional" }), { name: "NotAllowedError" });
+  assert.equal(browser.sent.length, 0);
 });
 
 for (const options of [undefined, { password: true }, { mediation: "conditional", publicKey: { challenge: new Uint8Array([1]) } }]) {
@@ -317,13 +320,13 @@ test("abort after a completed request sends no cancel", async () => {
   assert.equal(browser.sent.length, 1);
 });
 
-test("a rejected transport promise releases the pending request slot", async () => {
+test("unrelated and malformed replies are ignored and the first valid reply wins", async () => {
   const browser = page();
   const pending = browser.get();
-  const error = new Error("Disconnected transport");
-  browser.reject(browser.sent[0], error);
-  await assert.rejects(pending, (reason) => reason === error);
-  const next = browser.get();
-  browser.reply(browser.sent[1], assertion);
-  assert.equal((await next).id, "AQ");
+  browser.document.dispatchEvent(new CustomEvent(REPLY, { detail: "not json" }));
+  browser.document.dispatchEvent(new CustomEvent(REPLY, { detail: { id: browser.sent[0].id } }));
+  browser.reply({ id: "unrelated" }, { type: "denied" });
+  browser.reply(browser.sent[0], assertion);
+  browser.reply(browser.sent[0], { type: "denied" });
+  assert.equal((await pending).id, "AQ");
 });
