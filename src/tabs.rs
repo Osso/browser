@@ -305,8 +305,20 @@ impl TabTree {
         };
         let end = self.branch_end_index(id);
         let ids: Vec<_> = self.nodes[index..end].iter().map(|node| node.id).collect();
-        if drop.parent.is_some_and(|parent| ids.contains(&parent))
-            || drop.before.is_some_and(|before| ids.contains(&before))
+        if !self.validate_drop(drop, &ids) {
+            return false;
+        }
+        self.relocate_branch(index..end, drop);
+        true
+    }
+
+    fn validate_drop(&self, drop: Drop, branch_ids: &[TabId]) -> bool {
+        if drop
+            .parent
+            .is_some_and(|parent| branch_ids.contains(&parent))
+            || drop
+                .before
+                .is_some_and(|before| branch_ids.contains(&before))
         {
             return false;
         }
@@ -328,30 +340,34 @@ impl TabTree {
                 return false;
             }
         }
-        let mut moving: Vec<Node> = self.nodes.drain(index..end).collect();
-        let insert_at = if let Some(before) = drop.before {
-            self.index(before).unwrap()
-        } else if let Some(parent) = drop.parent {
-            self.branch_end_index(parent)
-        } else {
-            self.nodes
-                .iter()
-                .rposition(|node| !node.pinned && node.panel == drop.panel)
-                .map_or_else(
-                    || self.panel_start(drop.panel),
-                    |i| self.branch_end_index(self.nodes[i].id),
-                )
-        };
-        if moving[0].pinned {
-            moving[0].pinned = false;
+        true
+    }
+
+    fn insertion_index(&self, drop: Drop) -> usize {
+        if let Some(before) = drop.before {
+            return self.index(before).unwrap();
         }
-        moving[0].panel = drop.panel;
+        if let Some(parent) = drop.parent {
+            return self.branch_end_index(parent);
+        }
+        self.nodes
+            .iter()
+            .rposition(|node| !node.pinned && node.panel == drop.panel)
+            .map_or_else(
+                || self.panel_start(drop.panel),
+                |i| self.branch_end_index(self.nodes[i].id),
+            )
+    }
+
+    fn relocate_branch(&mut self, range: std::ops::Range<usize>, drop: Drop) {
+        let mut moving: Vec<Node> = self.nodes.drain(range).collect();
+        let insert_at = self.insertion_index(drop);
+        moving[0].pinned = false;
         moving[0].parent = drop.parent;
-        for child in moving.iter_mut().skip(1) {
-            child.panel = drop.panel;
+        for node in &mut moving {
+            node.panel = drop.panel;
         }
         self.nodes.splice(insert_at..insert_at, moving);
-        true
     }
 
     /// Moves a tab branch to the end of another panel as a top-level tab.
@@ -694,6 +710,30 @@ mod tests {
         ));
         assert_eq!(after.branch(2), vec![2, 3]);
         assert_eq!(after.nodes[after.index(3).unwrap()].panel, 1);
+    }
+
+    #[test]
+    fn invalid_drop_leaves_branch_unchanged() {
+        let mut tree = tree();
+        tree.insert(6, 1, Placement::PanelEnd);
+        let original = tree.clone();
+        for (parent, before) in [
+            (Some(3), None),
+            (None, Some(3)),
+            (Some(6), None),
+            (None, Some(4)),
+            (None, Some(99)),
+        ] {
+            assert!(!tree.move_branch(
+                2,
+                Drop {
+                    panel: 0,
+                    parent,
+                    before
+                }
+            ));
+            assert_eq!(tree, original);
+        }
     }
 
     #[test]
