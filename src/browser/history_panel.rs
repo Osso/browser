@@ -1,1 +1,376 @@
 //! Sidebery-style history panel: visits grouped by day, with a filter.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::SystemTime;
+
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use super::style::{self, icon};
+use crate::history::{Day, History, Visit};
+
+// No local-time dependency is available. Both grouping and display use UTC.
+const UTC_OFFSET_SECONDS: i32 = 0;
+const SECONDS_PER_DAY: i64 = 86_400;
+
+pub enum HistoryPanelEvent {
+    Open { url: String, new_tab: bool },
+}
+
+pub struct HistoryPanel {
+    history: Rc<RefCell<History>>,
+    filter: Entity<InputState>,
+    days: Vec<Day>,
+    folding: GroupFolding,
+    confirm_clear: bool,
+    clear_error: Option<String>,
+    _filter_subscription: Subscription,
+}
+
+impl EventEmitter<HistoryPanelEvent> for HistoryPanel {}
+
+#[derive(Default)]
+struct GroupFolding {
+    // Keep filtered and unfiltered choices independent, and identify days by
+    // date rather than a relative label that changes at midnight.
+    overrides: HashMap<(i64, bool), bool>,
+}
+
+impl GroupFolding {
+    fn expanded(&self, day: &Day, filtering: bool) -> bool {
+        let key = (day_key(day), filtering);
+        self.overrides
+            .get(&key)
+            .copied()
+            .unwrap_or(filtering || day.label == "Today")
+    }
+
+    fn toggle(&mut self, key: i64, filtering: bool, expanded: bool) {
+        self.overrides.insert((key, filtering), !expanded);
+    }
+
+    fn reset_filtered(&mut self) {
+        self.overrides.retain(|(_, filtering), _| !filtering);
+    }
+}
+
+fn day_key(day: &Day) -> i64 {
+    let seconds = day.visits[0].timestamp_ms.div_euclid(1000);
+    (seconds + i64::from(UTC_OFFSET_SECONDS)).div_euclid(SECONDS_PER_DAY)
+}
+
+fn format_time(timestamp_ms: i64, offset_seconds: i32) -> String {
+    let seconds = timestamp_ms.div_euclid(1000) + i64::from(offset_seconds);
+    let seconds_in_day = seconds.rem_euclid(SECONDS_PER_DAY);
+    let hours = seconds_in_day / 3600;
+    let minutes = seconds_in_day / 60 % 60;
+    format!("{hours:02}:{minutes:02}")
+}
+
+fn panel_icon(data: &'static [u8]) -> Svg {
+    svg().data(data).size(px(style::FAVICON)).flex_none()
+}
+
+fn expand_icon(expanded: bool) -> Svg {
+    let arrow = panel_icon(icon::EXPAND);
+    if expanded {
+        arrow
+    } else {
+        arrow.with_transformation(Transformation::rotate(radians(
+            -std::f32::consts::FRAC_PI_2,
+        )))
+    }
+}
+
+fn panel_row(id: impl Into<ElementId>) -> Stateful<Div> {
+    h_flex()
+        .id(id)
+        .w_full()
+        .h(px(style::TAB_HEIGHT))
+        .flex_none()
+        .px(px(6.))
+        .gap(px(5.))
+        .rounded(px(style::RADIUS))
+        .cursor_pointer()
+        .hover(|row| row.bg(style::hover_overlay()))
+        .active(|row| row.bg(style::pressed_overlay()))
+}
+
+impl HistoryPanel {
+    pub fn new(history: Rc<RefCell<History>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter history"));
+        let filter_subscription = cx.subscribe_in(&filter, window, |this, _, event, _, cx| {
+            if let InputEvent::Change = event {
+                this.folding.reset_filtered();
+                this.confirm_clear = false;
+                this.refresh(cx);
+            }
+        });
+        let days = history
+            .borrow()
+            .days("", SystemTime::now(), UTC_OFFSET_SECONDS);
+        Self {
+            history,
+            filter,
+            days,
+            folding: GroupFolding::default(),
+            confirm_clear: false,
+            clear_error: None,
+            _filter_subscription: filter_subscription,
+        }
+    }
+
+    /// Re-reads the store (call after visits are recorded); cheap enough to call per visit.
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        let filter = self.filter.read(cx).value();
+        self.days = self
+            .history
+            .borrow()
+            .days(&filter, SystemTime::now(), UTC_OFFSET_SECONDS);
+        cx.notify();
+    }
+
+    fn click_clear(&mut self, cx: &mut Context<Self>) {
+        if !self.confirm_clear {
+            self.confirm_clear = true;
+            cx.notify();
+            return;
+        }
+        self.confirm_clear = false;
+        let result = self.history.borrow_mut().clear();
+        self.clear_error = match result {
+            Ok(()) => {
+                self.folding = GroupFolding::default();
+                None
+            }
+            Err(error) => {
+                log::error!("{error}");
+                Some(error)
+            }
+        };
+        self.refresh(cx);
+    }
+
+    fn render_filter(&self) -> impl IntoElement {
+        div()
+            .flex_none()
+            .rounded(px(style::RADIUS))
+            .bg(style::toolbar_bg())
+            .child(
+                Input::new(&self.filter)
+                    .appearance(false)
+                    .cleanable(true)
+                    .aria_label("Filter history")
+                    .prefix(panel_icon(icon::SEARCH).text_color(style::dim_fg())),
+            )
+    }
+
+    fn render_day(&self, day: &Day, filtering: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let expanded = self.folding.expanded(day, filtering);
+        let key = day_key(day);
+        v_flex()
+            .id(("history-day", key as usize))
+            .flex_none()
+            .gap(px(style::MARGIN))
+            .child(self.render_day_header(day, key, filtering, expanded, cx))
+            .when(expanded, |group| {
+                group.children(
+                    day.visits
+                        .iter()
+                        .enumerate()
+                        .map(|(index, visit)| self.render_visit(index, visit, cx)),
+                )
+            })
+    }
+
+    fn render_day_header(
+        &self,
+        day: &Day,
+        key: i64,
+        filtering: bool,
+        expanded: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        panel_row("history-day-header")
+            .when(expanded, |row| row.bg(style::active_bg()))
+            .child(
+                div()
+                    .flex_1()
+                    .font_weight(FontWeight::BOLD)
+                    .child(day.label.clone()),
+            )
+            .child(
+                div()
+                    .text_color(style::dim_fg())
+                    .text_size(style::tab_font() * 0.8)
+                    .child(day.visits.len().to_string()),
+            )
+            .child(expand_icon(expanded))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.folding.toggle(key, filtering, expanded);
+                cx.notify();
+            }))
+    }
+
+    fn render_visit(
+        &self,
+        index: usize,
+        visit: &Visit,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let title = if visit.title.is_empty() {
+            &visit.url
+        } else {
+            &visit.title
+        };
+        let tooltip = visit.url.clone();
+        let left_url = visit.url.clone();
+        let middle_url = visit.url.clone();
+        panel_row(("history-visit", index))
+            .child(panel_icon(icon::WEB).text_color(style::dim_fg()))
+            .child(div().flex_1().min_w_0().truncate().child(title.clone()))
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(style::dim_fg())
+                    .text_size(style::tab_font() * 0.75)
+                    .child(format_time(visit.timestamp_ms, UTC_OFFSET_SECONDS)),
+            )
+            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.emit(HistoryPanelEvent::Open {
+                    url: left_url.clone(),
+                    new_tab: false,
+                });
+            }))
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(move |_, _, _, cx| {
+                    cx.emit(HistoryPanelEvent::Open {
+                        url: middle_url.clone(),
+                        new_tab: true,
+                    });
+                }),
+            )
+    }
+
+    fn render_clear(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let label = if self.confirm_clear {
+            "Click again to clear"
+        } else {
+            "Clear history"
+        };
+        v_flex()
+            .flex_none()
+            .when_some(self.clear_error.clone(), |panel, error| {
+                panel.child(div().p(px(4.)).text_size(style::tab_font()).child(error))
+            })
+            .child(
+                panel_row("clear-history")
+                    .justify_center()
+                    .child(panel_icon(icon::TRASH))
+                    .child(label)
+                    .on_click(cx.listener(|this, _, _, cx| this.click_clear(cx))),
+            )
+    }
+}
+
+impl Render for HistoryPanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let filtering = !self.filter.read(cx).value().is_empty();
+        v_flex()
+            .w(px(style::SIDEBAR_WIDTH))
+            .flex_1()
+            .min_h_0()
+            .p(px(style::MARGIN))
+            .gap(px(style::MARGIN))
+            .bg(style::frame_bg())
+            .text_color(style::frame_fg())
+            .text_size(style::tab_font())
+            .child(self.render_filter())
+            .child(
+                v_flex()
+                    .id("history-list")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .gap(px(style::MARGIN))
+                    .when(self.days.is_empty(), |list| {
+                        list.child(
+                            div()
+                                .p(px(8.))
+                                .text_color(style::dim_fg())
+                                .child("No history"),
+                        )
+                    })
+                    .children(
+                        self.days
+                            .iter()
+                            .map(|day| self.render_day(day, filtering, cx)),
+                    ),
+            )
+            .child(self.render_clear(cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn day(label: &str, timestamp_ms: i64) -> Day {
+        Day {
+            label: label.into(),
+            visits: vec![Visit {
+                timestamp_ms,
+                url: "https://example.org".into(),
+                title: "Example".into(),
+            }],
+        }
+    }
+
+    #[test]
+    fn folding_defaults_and_toggles() {
+        let today = day("Today", 86_400_000);
+        let yesterday = day("Yesterday", 1);
+        let mut folding = GroupFolding::default();
+        assert!(folding.expanded(&today, false));
+        assert!(!folding.expanded(&yesterday, false));
+        assert!(folding.expanded(&yesterday, true));
+
+        folding.toggle(day_key(&today), false, true);
+        folding.toggle(day_key(&yesterday), false, false);
+        assert!(!folding.expanded(&today, false));
+        assert!(folding.expanded(&yesterday, false));
+        assert!(folding.expanded(&today, true));
+
+        folding.toggle(day_key(&today), true, true);
+        assert!(!folding.expanded(&today, true));
+        folding.reset_filtered();
+        assert!(folding.expanded(&today, true));
+        assert!(!folding.expanded(&today, false));
+    }
+
+    #[test]
+    fn folding_tracks_date_not_relative_label() {
+        let yesterday = day("Yesterday", 86_400_000);
+        let older = day("1970-01-02", 86_400_000);
+        let mut folding = GroupFolding::default();
+        folding.toggle(day_key(&yesterday), false, false);
+        assert!(folding.expanded(&older, false));
+    }
+
+    #[test]
+    fn time_is_zero_padded_and_wraps_at_midnight() {
+        assert_eq!(format_time(0, 0), "00:00");
+        assert_eq!(format_time(9 * 3_600_000 + 5 * 60_000, 0), "09:05");
+        assert_eq!(format_time(86_399_999, 0), "23:59");
+        assert_eq!(format_time(86_400_000, 0), "00:00");
+        assert_eq!(format_time(0, -60), "23:59");
+        assert_eq!(format_time(86_399_999, 60), "00:00");
+        assert_eq!(format_time(-1, 0), "23:59");
+    }
+}
