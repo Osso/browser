@@ -465,56 +465,59 @@ pub fn drop_target(rows: &[Row], row: usize, zone: Zone, level_offset: i32) -> D
     if zone == Zone::Before && row > 0 {
         return drop_target(rows, row - 1, Zone::After, level_offset);
     }
-    let panel = current.panel;
-    let after = match zone {
-        Zone::After => row + 1,
-        _ => row,
-    };
-    if zone == Zone::Inside {
-        return Drop {
-            panel,
+    match zone {
+        Zone::Inside => Drop {
+            panel: current.panel,
             parent: Some(current.id),
             before: None,
-        };
+        },
+        Zone::Before => boundary_drop(rows, current, row, level_offset),
+        Zone::After if row + 1 == rows.len() => boundary_drop(rows, current, row + 1, level_offset),
+        Zone::After => between_rows_drop(rows, row + 1, level_offset),
     }
-    if zone == Zone::Before || (zone == Zone::After && after == rows.len()) {
-        let level = if zone == Zone::Before {
-            current.level
-        } else {
-            current
-                .level
-                .saturating_sub((-level_offset).max(0) as usize)
-        };
-        let parent = if after == rows.len() {
-            parent_for_level(rows, after.saturating_sub(1), level)
-        } else {
-            parent_for_level(rows, after, level)
-        };
-        return Drop {
-            panel,
-            parent,
-            before: rows.get(after).map(|next| next.id),
-        };
+}
+
+fn boundary_drop(rows: &[Row], current: &Row, after: usize, level_offset: i32) -> Drop {
+    let at_end = after == rows.len();
+    let (from, level) = if at_end {
+        (
+            after - 1,
+            current.level.saturating_sub(outdent_distance(level_offset)),
+        )
+    } else {
+        (after, current.level)
+    };
+    Drop {
+        panel: current.panel,
+        parent: parent_for_level(rows, from, level),
+        before: rows.get(after).map(|next| next.id),
     }
+}
+
+fn between_rows_drop(rows: &[Row], after: usize, level_offset: i32) -> Drop {
     let previous = rows[after - 1];
     let next = rows[after];
     if next_parent(rows, after) == Some(previous.id) {
         return Drop {
-            panel,
+            panel: previous.panel,
             parent: Some(previous.id),
             before: Some(next.id),
         };
     }
     let level = previous
         .level
-        .saturating_sub((-level_offset).max(0) as usize)
+        .saturating_sub(outdent_distance(level_offset))
         .max(next.level);
     let parent = parent_for_level(rows, after - 1, level);
     Drop {
-        panel,
+        panel: previous.panel,
         parent,
         before: Some(next.id),
     }
+}
+
+fn outdent_distance(level_offset: i32) -> usize {
+    (-level_offset).max(0) as usize
 }
 
 fn next_parent(rows: &[Row], row: usize) -> Option<TabId> {
@@ -784,6 +787,27 @@ mod tests {
             Drop {
                 panel: 7,
                 parent: Some(1),
+                before: None
+            }
+        );
+    }
+
+    #[test]
+    fn drop_after_last_child_can_outdent() {
+        let rows = drop_rows(&[(1, 0), (2, 1)]);
+        assert_eq!(
+            drop_target(&rows, 1, Zone::After, 1),
+            Drop {
+                panel: 7,
+                parent: Some(1),
+                before: None
+            }
+        );
+        assert_eq!(
+            drop_target(&rows, 1, Zone::After, -1),
+            Drop {
+                panel: 7,
+                parent: None,
                 before: None
             }
         );
