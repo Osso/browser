@@ -466,7 +466,10 @@ impl Render for Toolbar {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        Settings, Suggestion, Visit, build_suggestion_rows, default_engine_index, move_selection,
+        split_display_url,
+    };
 
     #[test]
     fn display_separates_scheme_host_port_and_tail() {
