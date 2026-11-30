@@ -244,6 +244,7 @@ impl Browser {
             .rounded(px(style::RADIUS + style::MARGIN))
             .bg(style::toolbar_bg())
             .shadow_lg()
+            .occlude()
             .children(
                 (0..PANELS.len())
                     .filter(|panel| !self.panel_shown(*panel))
