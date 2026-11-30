@@ -99,6 +99,18 @@ def sign_in(seat, page):
     click_word(seat, page, 'Sign')
 
 
+def approve(seat, prompt):
+    # The small colored button is missed by full-screen OCR. Read just its
+    # observed bounds at the fixed scale-1 seat geometry before clicking.
+    with tempfile.TemporaryDirectory() as directory:
+        crop = Path(directory) / 'approve.png'
+        subprocess.run(['magick', str(prompt), '-crop', '78x34+760+361',
+                        '+repage', '-resize', '400%', str(crop)], check=True)
+        assert 'Approve' in subprocess.check_output(
+            ['tesseract', str(crop), 'stdout', '--psm', '7'], text=True), prompt
+    seat.click(799, 378)
+
+
 def wait_prompt(seat, name):
     focus(seat, 'enpass-gui')
     image = wait_text(seat, name, 'PASSKEY SIGN-IN')
@@ -135,7 +147,7 @@ def check_roundtrip(seat, url, log, binary):
     seat.type('audit-fixture')
     seat.key('Return')
     prompt = wait_prompt(seat, 'approve-prompt')
-    click_word(seat, prompt, 'Approve')
+    approve(seat, prompt)
     focus(seat, 'browser')
     accepted = wait_text(seat, 'approve-verified', 'VERIFIED')
     assert verified_count(log) == 1, log.read_text()
