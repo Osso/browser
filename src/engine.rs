@@ -283,14 +283,17 @@ fn bound_enpass_bridge() -> String {
     let prefix = r#""use strict";
 {
     const handler = globalThis.webkit?.messageHandlers?.enpass;
-    const binding = new Promise(resolve => {
+    const binding = globalThis.__enpassReady ??= new Promise(resolve => {
         globalThis.__enpassBind = resolve;
-        if (globalThis.__enpassDocument) resolve(globalThis.__enpassDocument);
+        if (globalThis.__enpassDocument) resolve();
     });
     const window = {webkit: {messageHandlers: {enpass: {
-        postMessage: async message => handler.postMessage({
-            ...message, document_id: await binding,
-        }),
+        postMessage: async message => {
+            await binding;
+            return handler.postMessage({
+                ...message, document_id: globalThis.__enpassDocument,
+            });
+        },
     }}}};
 "#;
     format!("{prefix}{bridge}\n}}\n")
@@ -399,7 +402,7 @@ fn bind_passkey_document(view: &WebView, state: &ViewPasskeyState, router: &Pass
     );
     let id = serde_json::Value::String(id);
     let source =
-        format!("globalThis.__enpassDocument = {id}; globalThis.__enpassBind?.({id}); void 0;");
+        format!("globalThis.__enpassDocument = {id}; globalThis.__enpassBind?.(); void 0;");
     view.evaluate_javascript(
         &source,
         Some(ENPASS_WORLD),
