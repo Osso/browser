@@ -125,12 +125,23 @@ impl Settings {
     /// (`a lamp`) searches that engine, URL-like text loads as a URL,
     /// anything else searches the default engine.
     pub fn address_url(&self, input: &str) -> String {
+        match self.resolve_address_search(input) {
+            Some((engine, query)) => engine.search_url(query),
+            None => normalized_url(input),
+        }
+    }
+
+    /// Returns the search engine and query, or None for direct navigation.
+    pub fn resolve_address_search<'q>(
+        &self,
+        input: &'q str,
+    ) -> Option<(&'static SearchEngine, &'q str)> {
         let (engine, query) = self.resolve_engine(input);
         let shortcut = query.len() < input.trim().len();
         if !shortcut && looks_like_url(input) {
-            return normalized_url(input);
+            return None;
         }
-        engine.search_url(query)
+        Some((engine, query))
     }
 }
 

@@ -25,6 +25,7 @@ pub enum ToolbarEvent {
 
 #[derive(Debug, PartialEq, Eq)]
 struct Suggestion {
+    icon: &'static [u8],
     title: String,
     detail: Option<String>,
     url: String,
@@ -43,18 +44,27 @@ fn build_suggestion_rows(settings: &Settings, text: &str, visits: Vec<Visit>) ->
     if text.trim().is_empty() {
         return Vec::new();
     }
-    let (engine, query) = settings.resolve_engine(text);
-    let search = Suggestion {
-        title: format!("{} search: {query}", engine.name),
+    let url = settings.address_url(text);
+    let (title, icon) = match settings.resolve_address_search(text) {
+        Some((engine, query)) => (
+            format!("{} search: {query}", engine.name),
+            style::icon::SEARCH,
+        ),
+        None => (format!("Go to {url}"), style::icon::WEB),
+    };
+    let first = Suggestion {
+        icon,
+        title,
         detail: None,
-        url: settings.address_url(text),
+        url,
     };
     let history = visits.into_iter().map(|visit| Suggestion {
+        icon: style::icon::CLOCK,
         title: visit.title,
         detail: Some(visit.url.clone()),
         url: visit.url,
     });
-    std::iter::once(search).chain(history).collect()
+    std::iter::once(first).chain(history).collect()
 }
 
 fn move_selection(selected: usize, count: usize, forward: bool) -> usize {
@@ -298,11 +308,6 @@ impl Toolbar {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let url = row.url.clone();
-        let icon = if row.detail.is_some() {
-            style::icon::CLOCK
-        } else {
-            style::icon::SEARCH
-        };
         div()
             .id(("address-suggestion", index))
             .flex()
@@ -314,7 +319,7 @@ impl Toolbar {
             .cursor_pointer()
             .hover(|s| s.bg(style::hover_overlay()))
             .when(index == self.selected, |s| s.bg(style::pressed_overlay()))
-            .child(toolbar_icon(icon, style::dim_fg()))
+            .child(toolbar_icon(row.icon, style::dim_fg()))
             .child(div().min_w_0().truncate().child(row.title.clone()))
             .when_some(row.detail.clone(), |s, detail| {
                 s.child(dimmed_truncated_text(detail))
@@ -475,6 +480,7 @@ impl Render for Toolbar {
 mod tests {
     use super::{
         Settings, Suggestion, Visit, build_suggestion_rows, move_selection, split_display_url,
+        style,
     };
 
     #[test]
@@ -521,16 +527,19 @@ mod tests {
             rows,
             vec![
                 Suggestion {
+                    icon: style::icon::SEARCH,
                     title: "Amazon search: desk lamp".into(),
                     detail: None,
                     url: "https://www.amazon.com/s?k=desk%20lamp".into()
                 },
                 Suggestion {
+                    icon: style::icon::CLOCK,
                     title: "Lamp review".into(),
                     detail: Some("https://example.com/review".into()),
                     url: "https://example.com/review".into()
                 },
                 Suggestion {
+                    icon: style::icon::CLOCK,
                     title: "Lamp shop".into(),
                     detail: Some("https://example.com/shop".into()),
                     url: "https://example.com/shop".into()
@@ -542,27 +551,44 @@ mod tests {
     #[test]
     fn typed_navigation_matches_the_address_resolver() {
         let settings = Settings::default();
-        for (text, title, target) in [
+        for (text, title, target, icon) in [
             (
-                "g x",
-                "Google search: x",
-                "https://www.google.com/search?q=x",
+                "g rust.rs",
+                "Google search: rust.rs",
+                "https://www.google.com/search?q=rust.rs",
+                style::icon::SEARCH,
             ),
             (
                 "desk lamp",
                 "Brave search: desk lamp",
                 "https://search.brave.com/search?q=desk%20lamp",
+                style::icon::SEARCH,
             ),
             (
                 "example.com/a",
-                "Brave search: example.com/a",
+                "Go to https://example.com/a",
                 "https://example.com/a",
+                style::icon::WEB,
+            ),
+            (
+                "127.0.0.1:4",
+                "Go to https://127.0.0.1:4",
+                "https://127.0.0.1:4",
+                style::icon::WEB,
+            ),
+            (
+                "about:config",
+                "Go to about:config",
+                "about:config",
+                style::icon::WEB,
             ),
         ] {
             let rows = build_suggestion_rows(&settings, text, Vec::new());
-            assert_eq!(rows.len(), 1);
-            assert_eq!(rows[0].title, title);
-            assert_eq!(rows[0].url, target);
+            assert_eq!(rows.len(), 1, "{text}");
+            assert_eq!(rows[0].title, title, "{text}");
+            assert_eq!(rows[0].url, target, "{text}");
+            assert_eq!(rows[0].icon, icon, "{text}");
+            assert_eq!(rows[0].url, settings.address_url(text));
         }
         assert!(build_suggestion_rows(&settings, "  ", Vec::new()).is_empty());
     }
