@@ -25,11 +25,50 @@ The `wl_surface` belongs to GPUI's connection. The presenter wraps it with `Obje
 
 Lifetime: `Command::Close` makes the engine forget the surface, then it answers `Event::Closed`; only then does the page remove the surface from the composition. `Engine::drop` joins the WebKit thread after it closes every tab.
 
-Page-created tabs first enter a pending state. The engine returns related views from WebKit's `create` signal and intercepts middle/Ctrl link clicks in navigation policy, then sends `Event::Opened`. Until the UI creates a composition surface and sends `Command::Attach`, the presenter acknowledges and releases any pending-view buffers without importing or displaying them. `Event::CloseRequested` reports `window.close()`; the UI then decides when to send `Command::Close`.
+## Tab lifecycle and link routing
 
-## Tab state events
+`Engine::allocate_tab_id()` and the engine's page-open hooks use the same
+atomic `TabId` counter. `Command::Open` creates a view on the session indexed
+by the selected panel (`container` in the engine API).
 
-Each view reports loading, audio/mute, and favicon updates. Favicons are selected near 32 px, converted from WebKit's premultiplied native-endian BGRA bytes to straight RGBA PNG, and sent as shared bytes. The network session's favicon database is enabled for every ephemeral container session. `Command::SetMuted` changes WebKit's muted state. `Command::Reopen` replaces a tab's view with one on the requested container session, while preserving its tab id and Wayland surface and loading its current URI. Back, forward, reload, and stop commands call the matching WebKit operation; navigation events report whether history can move in either direction. Every ephemeral container session enables Intelligent Tracking Prevention and logs its read-back state at startup.
+| Link action (fixture in `links_check.py`) | WebKit signal / decision | Engine result |
+|---|---|---|
+| Plain left-click | Normal `NavigationAction` policy | No interception; opener navigates |
+| `target=_blank` | `create` | Return related view; `Opened { background: false, ... }` |
+| `window.open()` | `create` | Return related view; `Opened { background: false, ... }` |
+| Middle-click on a plain link | `decide-policy`, `NavigationAction`, `LinkClicked`, button 2 | Ignore opener decision; load URI in related view; `Opened { background: true, ... }` |
+| Ctrl+left-click on a plain link | Same decision, WPE `KEYBOARD_CONTROL` modifier (0x1) | Same background-open path |
+
+The `create` path lets WebKit perform the navigation; the policy path loads
+the intercepted URI explicitly. Both create views with `related_view(source)`
+to use the opener's network session. The engine keeps those views in
+`pending` and sends `Event::Opened { tab, opener, background }`. Until the UI
+creates a composition surface and sends `Command::Attach { tab, surface }`,
+the presenter acknowledges and releases their buffers without importing or
+displaying them. The WebKit `close` signal sends `Event::CloseRequested(tab)`;
+the UI decides whether to send `Command::Close(tab)`.
+
+`Command::Reopen { tab, container }` replaces a view on the destination panel's
+session. It removes the old view from the presenter, registers the new view on
+the existing surface, restores mapping if active and loads the previous URI.
+
+## Tab state and navigation
+
+| Command / event | Implementation |
+|---|---|
+| `Event::Loading { tab, loading }` | WebKit `is-loading` property |
+| `Event::Audio { tab, playing, muted }` | `is-playing-audio` and `is-muted` properties |
+| `Command::SetMuted { tab, muted }` | Calls `set_is_muted` |
+| `Event::Favicon { tab, png }` | `page-icons` property; select icon nearest 32 px, convert premultiplied native-endian BGRA to straight RGBA PNG; share bytes via `Arc` |
+| `Command::Back`, `Forward`, `Reload`, `Stop` | Calls corresponding WebKit methods on the tab |
+| `Event::Navigation { tab, can_back, can_forward }` | Reads WebKit history availability on signal hookup, URI changes, load commit and finish |
+| `Command::SetTrackingPrevention(bool)` | Calls `set_itp_enabled` on every panel session and logs all read-back values |
+
+On view creation, the engine sends initial loading, audio, favicon and
+navigation events before receiving further property changes. The session's
+website data manager enables favicons. The browser sends
+`SetTrackingPrevention` from its preference store at startup and on changes;
+ITP is not hard-coded in session creation.
 
 ## Input
 
@@ -53,8 +92,7 @@ Video plays through GStreamer. Hardware decode needs `gst-plugin-va`: its `vah26
 
 ## Checks
 
-- `scripts/smoke.py`: shell, input, containers' cookie isolation and DMA-BUF import in a private cage seat running a nested niri (cage has no implicit pointer grab, so drags that leave the page need niri).
-- `scripts/scale_check.py`: device-pixel buffers at niri scale 13/12 and a clean exit after the compositor closes the window.
-- `scripts/cursor_check.py`: screenshots with the cursor over a link, a field and the sidebar (checked by eye).
-- `scripts/gpu_check.py`: WebGL/WebGL2 present, `navigator.gpu` absent, H.264/VP9/AV1 clips play through VA decoders (fixtures served with byte ranges, which MP4 playback needs).
-- `scripts/perf.py`: CPU per process and presented frames/s for a 60 fps animation.
+See [tests asserting the browser spec](../../specs/browser.md#tests-asserting-this-spec)
+for coverage. The smoke seat uses nested niri because cage has no implicit
+pointer grab for drags outside the page. GPU video fixtures are served with
+byte ranges, which MP4 playback needs.
