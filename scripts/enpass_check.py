@@ -104,8 +104,9 @@ def approve(seat, prompt):
     # observed bounds at the fixed scale-1 seat geometry before clicking.
     with tempfile.TemporaryDirectory() as directory:
         crop = Path(directory) / 'approve.png'
-        subprocess.run(['magick', str(prompt), '-crop', '78x34+760+361',
-                        '+repage', '-resize', '400%', str(crop)], check=True)
+        subprocess.run(['magick', str(prompt), '-crop', '62x22+768+368',
+                        '+repage', '-resize', '400%', '-colorspace', 'gray',
+                        '-threshold', '55%', '-negate', str(crop)], check=True)
         assert 'Approve' in subprocess.check_output(
             ['tesseract', str(crop), 'stdout', '--psm', '7'], text=True), prompt
     seat.click(799, 378)
