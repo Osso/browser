@@ -319,7 +319,7 @@ impl Render for HistoryPanel {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Day, GroupFolding, Visit, day_key, format_time};
 
     fn day(label: &str, timestamp_ms: i64) -> Day {
         Day {
