@@ -25,6 +25,12 @@ The `wl_surface` belongs to GPUI's connection. The presenter wraps it with `Obje
 
 Lifetime: `Command::Close` makes the engine forget the surface, then it answers `Event::Closed`; only then does the page remove the surface from the composition. `Engine::drop` joins the WebKit thread after it closes every tab.
 
+Page-created tabs first enter a pending state. The engine returns related views from WebKit's `create` signal and intercepts middle/Ctrl link clicks in navigation policy, then sends `Event::Opened`. Until the UI creates a composition surface and sends `Command::Attach`, the presenter acknowledges and releases any pending-view buffers without importing or displaying them. `Event::CloseRequested` reports `window.close()`; the UI then decides when to send `Command::Close`.
+
+## Tab state events
+
+Each view reports loading, audio/mute, and favicon updates. Favicons are selected near 32 px, converted from WebKit's premultiplied native-endian BGRA bytes to straight RGBA PNG, and sent as shared bytes. The network session's favicon database is enabled for every ephemeral container session. `Command::SetMuted` changes WebKit's muted state. `Command::Reopen` replaces a tab's view with one on the requested container session, while preserving its tab id and Wayland surface and loading its current URI.
+
 ## Input
 
 Over a native surface gpui-fast skips bubble-phase mouse listeners and its hit test stops at the surface. So:

@@ -39,9 +39,17 @@ without copying frames. Source: `src/`.
 - [x] Each container has its own ephemeral network session: a cookie set in a Default tab is not sent to a Work tab, and stays in Default (smoke cookie steps; `examples/cookie_sessions.rs`)
 - [x] New tabs (button or Ctrl+T) open in the selected container (smoke: "new tab opens in the selected container")
 - [x] Clicking a tab row selects it; middle-click closes it (smoke)
+- [ ] Moving a tab to another container reopens its view on that session while keeping the TabId, surface, and current URI
+- [ ] Page-created tabs from `target=_blank` and `window.open()` get shared unique ids, use their opener's network session, and attach only after the UI creates their surface (`scripts/links_check.py`)
+- [ ] Middle-clicking or Ctrl-clicking a link opens one background tab and leaves the opener URL unchanged (`scripts/links_check.py`)
+- [ ] `window.close()` sends a close request to the UI (`scripts/links_check.py`)
 - [x] The last tab cannot be closed (smoke: "the last tab cannot be closed")
 - [x] Tab rows show the page title (smoke: "tab title follows the page"), cut to 25 characters with "..." (`settings.rs` tests)
 - [x] The URL bar follows the active tab's URL (smoke: link click, tab switch)
+
+### Tab state
+
+- [ ] The engine reports loading, audio/muted state, and a 32 px-nearest favicon as PNG bytes; the UI can mute a tab (`scripts/links_check.py`)
 
 ### Navigation and search
 
@@ -74,6 +82,7 @@ without copying frames. Source: `src/`.
 - `src/settings.rs` (`tests`)
 - `src/input.rs` (`tests`)
 - `scripts/smoke.py` — private seat (cage + nested niri), 37 steps
+- `scripts/links_check.py` — private seat, page-created tabs and link-click routing
 - `examples/cookie_sessions.rs` — two ephemeral sessions do not share cookies (headless WebKit)
 - `scripts/scale_check.py` — nested niri at scale 13/12
 - `scripts/cursor_check.py` — cursor screenshots (by eye)
@@ -88,6 +97,6 @@ without copying frames. Source: `src/`.
 
 - WebGPU: needs a WebKit build with a WebGPU backend; revisit when Arch's `wpewebkit` links one
 
-- Back/forward/reload buttons, `target=_blank` windows, downloads: the GTK version had none
+- Back/forward/reload buttons, downloads: the GTK version had none
 - Persistent sessions or settings: the GTK version kept none
 - X11 sessions: pages are presented on Wayland subsurfaces

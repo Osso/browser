@@ -71,7 +71,6 @@ pub struct Browser {
     page: Entity<Page>,
     tabs: Vec<Tab>,
     active: TabId,
-    next_tab_id: TabId,
     /// `None` shows the tabs of every container.
     selected_container: Option<usize>,
     settings: Settings,
@@ -129,7 +128,6 @@ impl Browser {
             page,
             tabs: Vec::new(),
             active: 0,
-            next_tab_id: 0,
             selected_container: None,
             settings: Settings::default(),
             search_visible: false,
@@ -147,6 +145,21 @@ impl Browser {
     fn handle_events(&mut self, events: Vec<Event>, window: &mut Window, cx: &mut Context<Self>) {
         for event in events {
             match event {
+                Event::Loading { .. } => {
+                    // sidebar: loading indicator
+                }
+                Event::Audio { .. } => {
+                    // sidebar: audio and mute state
+                }
+                Event::Favicon { .. } => {
+                    // sidebar: favicon image
+                }
+                Event::Opened { .. } => {
+                    // sidebar: page-created tabs
+                }
+                Event::CloseRequested(_) => {
+                    // sidebar: close requested by page
+                }
                 Event::Title { tab, title } => {
                     if let Some(t) = self.tab_mut(tab) {
                         t.title = title;
@@ -186,8 +199,7 @@ impl Browser {
     }
 
     fn open_tab(&mut self, container: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let id = self.next_tab_id;
-        self.next_tab_id += 1;
+        let id = self.engine.allocate_tab_id();
         let surface = match self.page.update(cx, |page, _| page.add_tab(id, window)) {
             Ok(surface) => surface,
             Err(error) => {

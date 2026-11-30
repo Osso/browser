@@ -11,7 +11,7 @@
 //! them to the WebKit thread. Everything else here runs on the WebKit thread.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::os::fd::BorrowedFd;
 use std::rc::Rc;
 use std::sync::{Mutex, mpsc};
@@ -105,6 +105,7 @@ pub struct Presenter {
     queue: QueueHandle<Dispatcher>,
     dmabuf: ZwpLinuxDmabufV1,
     targets: HashMap<usize, Target>,
+    pending: HashSet<usize>,
     stats: FrameStats,
 }
 
@@ -130,6 +131,7 @@ impl Presenter {
             queue,
             dmabuf,
             targets: HashMap::new(),
+            pending: HashSet::new(),
             stats: FrameStats::new("present"),
         })
     }
@@ -141,8 +143,10 @@ impl Presenter {
             .map_err(|error| format!("wl_surface: {error}"))?;
         let surface = WlSurface::from_id(&self.connection, id)
             .map_err(|error| format!("wl_surface: {error}"))?;
+        let key = view_key(view);
+        self.pending.remove(&key);
         self.targets.insert(
-            view_key(view),
+            key,
             Target {
                 view: view.clone(),
                 surface,
@@ -153,9 +157,25 @@ impl Presenter {
         Ok(())
     }
 
+    /// Registers a page-created view before the UI has made its surface.
+    pub fn add_pending(&mut self, view: &wpe_platform::View) -> Result<(), String> {
+        let key = view_key(view);
+        if self.targets.contains_key(&key) || !self.pending.insert(key) {
+            return Err("view is already registered".into());
+        }
+        Ok(())
+    }
+
+    /// Stops tracking a page-created view that never got a surface.
+    pub fn remove_pending(&mut self, view: &wpe_platform::View) {
+        self.pending.remove(&view_key(view));
+    }
+
     /// Stops presenting `view`; its surface is no longer touched.
     pub fn remove(&mut self, view: &wpe_platform::View) {
-        if let Some(target) = self.targets.remove(&view_key(view)) {
+        let key = view_key(view);
+        self.pending.remove(&key);
+        if let Some(target) = self.targets.remove(&key) {
             for imported in target.imported.into_values() {
                 imported.wl_buffer.destroy();
             }
@@ -170,6 +190,14 @@ impl Presenter {
     ) -> Result<(), String> {
         let started = Instant::now();
         let key = view_key(view);
+        if !self.targets.contains_key(&key) {
+            if self.pending.contains(&key) {
+                view.buffer_rendered(buffer);
+                view.buffer_released(buffer);
+                return Ok(());
+            }
+            return Err("view has no surface".into());
+        }
         let target = self.targets.get(&key).ok_or("view has no surface")?;
         let wl_buffer = match target.imported.get(&buffer_key(buffer)) {
             Some(imported) => imported.wl_buffer.clone(),

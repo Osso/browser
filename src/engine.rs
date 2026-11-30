@@ -10,11 +10,17 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+use glib::prelude::ObjectExt as _;
 use wpe_platform::{DisplayExt as _, ToplevelExt as _, ViewExt as _};
-use wpe_webkit::{NetworkSession, WebView, WebViewExt as _};
+use wpe_webkit::{
+    NavigationPolicyDecision, NavigationType, NetworkSession, PolicyDecisionType, WebView,
+    WebViewExt as _,
+};
 
 use crate::input::PageInput;
 use crate::presenter::{self, Presenter, WaylandObject};
@@ -31,7 +37,20 @@ pub enum Command {
         container: usize,
         surface: WaylandObject,
     },
+    /// Attaches a page-created tab after the UI creates its Wayland surface.
+    Attach {
+        tab: TabId,
+        surface: WaylandObject,
+    },
     Close(TabId),
+    Reopen {
+        tab: TabId,
+        container: usize,
+    },
+    SetMuted {
+        tab: TabId,
+        muted: bool,
+    },
     Load {
         tab: TabId,
         url: String,
@@ -63,6 +82,25 @@ pub enum PageCursor {
 
 #[derive(Debug)]
 pub enum Event {
+    Loading {
+        tab: TabId,
+        loading: bool,
+    },
+    Audio {
+        tab: TabId,
+        playing: bool,
+        muted: bool,
+    },
+    Favicon {
+        tab: TabId,
+        png: Option<Arc<Vec<u8>>>,
+    },
+    Opened {
+        tab: TabId,
+        opener: TabId,
+        background: bool,
+    },
+    CloseRequested(TabId),
     Title {
         tab: TabId,
         title: String,
@@ -86,6 +124,7 @@ pub enum Event {
 pub struct Engine {
     commands: Option<UnboundedSender<Command>>,
     thread: Option<std::thread::JoinHandle<()>>,
+    tab_ids: Arc<AtomicU64>,
 }
 
 impl Engine {
@@ -94,15 +133,23 @@ impl Engine {
     pub fn start(containers: usize, display: WaylandObject) -> (Self, UnboundedReceiver<Event>) {
         let (commands, command_rx) = unbounded();
         let (events, event_rx) = unbounded();
+        let tab_ids = Arc::new(AtomicU64::new(0));
+        let engine_tab_ids = tab_ids.clone();
         let thread = std::thread::Builder::new()
             .name("webkit".into())
-            .spawn(move || run_engine(containers, display, command_rx, events))
+            .spawn(move || run_engine(containers, display, command_rx, events, engine_tab_ids))
             .expect("spawn webkit thread");
         let engine = Self {
             commands: Some(commands),
             thread: Some(thread),
+            tab_ids,
         };
         (engine, event_rx)
+    }
+
+    /// Allocates a tab id shared by UI-created and page-created tabs.
+    pub fn allocate_tab_id(&self) -> TabId {
+        self.tab_ids.fetch_add(1, Ordering::Relaxed)
     }
 
     pub fn send(&self, command: Command) {
@@ -145,6 +192,7 @@ fn run_engine(
     display: WaylandObject,
     commands: UnboundedReceiver<Command>,
     events: UnboundedSender<Event>,
+    tab_ids: Arc<AtomicU64>,
 ) {
     let _reporter = PanicReporter(events.clone());
     let context = glib::MainContext::default();
@@ -156,7 +204,7 @@ fn run_engine(
         Ok(presenter) => presenter,
         Err(error) => return report_failure(&events, format!("presenter: {error}")),
     };
-    let state = match EngineState::new(containers, presenter, events.clone()) {
+    let state = match EngineState::new(containers, presenter, events.clone(), tab_ids) {
         Ok(state) => state,
         Err(error) => return report_failure(&events, error),
     };
@@ -208,6 +256,7 @@ fn report_failure(events: &UnboundedSender<Event>, message: String) {
 struct EngineTab {
     web_view: WebView,
     view: wpe_platform::View,
+    surface: Option<WaylandObject>,
 }
 
 struct EngineState {
@@ -220,6 +269,8 @@ struct EngineState {
     size: (i32, i32),
     scale: f64,
     events: UnboundedSender<Event>,
+    tab_ids: Arc<AtomicU64>,
+    pending: Rc<RefCell<HashMap<TabId, EngineTab>>>,
 }
 
 impl EngineState {
@@ -227,20 +278,29 @@ impl EngineState {
         containers: usize,
         presenter: Rc<RefCell<Presenter>>,
         events: UnboundedSender<Event>,
+        tab_ids: Arc<AtomicU64>,
     ) -> Result<Self, String> {
         let display = wpe_display::new_display()?;
+        let sessions: Vec<NetworkSession> = (0..containers)
+            .map(|_| NetworkSession::new_ephemeral())
+            .collect();
+        for session in &sessions {
+            if let Some(manager) = session.website_data_manager() {
+                manager.set_favicons_enabled(true);
+            }
+        }
         Ok(Self {
             keycodes: Keycodes::new(&display),
             display,
             presenter,
-            sessions: (0..containers)
-                .map(|_| NetworkSession::new_ephemeral())
-                .collect(),
+            sessions,
             tabs: HashMap::new(),
             active: None,
             size: (800, 600),
             scale: 1.0,
             events,
+            tab_ids,
+            pending: Rc::new(RefCell::new(HashMap::new())),
         })
     }
 
@@ -251,7 +311,12 @@ impl EngineState {
                 container,
                 surface,
             } => self.open(tab, container, surface),
+            Command::Attach { tab, surface } => self.attach(tab, surface),
             Command::Close(tab) => self.close(tab),
+            Command::Reopen { tab, container } => self.reopen(tab, container),
+            Command::SetMuted { tab, muted } => {
+                self.with_tab(tab, |t| t.web_view.set_is_muted(muted))
+            }
             Command::Load { tab, url } => self.with_tab(tab, |t| t.web_view.load_uri(&url)),
             Command::Activate(tab) => self.activate(tab),
             Command::Resize {
@@ -294,29 +359,97 @@ impl EngineState {
             report_failure(&self.events, format!("tab {tab} surface: {error}"));
             return;
         }
-        connect_signals(tab, &web_view, &self.events);
+        connect_signals(tab, &web_view, &self.events, self.open_hooks());
         if let Some(toplevel) = view.toplevel() {
             toplevel.scale_changed(self.scale);
             toplevel.resize(self.size.0, self.size.1);
         }
         view.unmap();
-        self.tabs.insert(tab, EngineTab { web_view, view });
+        self.tabs.insert(
+            tab,
+            EngineTab {
+                web_view,
+                view,
+                surface: Some(surface),
+            },
+        );
+    }
+
+    fn reopen(&mut self, tab: TabId, container: usize) {
+        let Some(session) = self.sessions.get(container) else {
+            report_failure(&self.events, format!("no container {container}"));
+            return;
+        };
+        let Some(current) = self.tabs.get(&tab) else {
+            log::warn!("webkit engine: cannot reopen missing tab {tab}");
+            return;
+        };
+        let Some(surface) = current.surface else {
+            log::warn!("webkit engine: cannot reopen unattached tab {tab}");
+            return;
+        };
+        let previous_url = current.web_view.uri().map(String::from);
+        let previous_view = current.view.clone();
+        let was_active = self.active == Some(tab);
+        let web_view = WebView::builder()
+            .display(&self.display)
+            .network_session(session)
+            .build();
+        let Some(view) = web_view.wpe_view() else {
+            report_failure(&self.events, format!("reopened tab {tab} has no WPEView"));
+            return;
+        };
+        let finished = self.presenter.borrow_mut().finish_frame(&previous_view);
+        if let Some(notify) = finished {
+            notify.send();
+        }
+        previous_view.unmap();
+        self.presenter.borrow_mut().remove(&previous_view);
+        if let Err(error) = self.presenter.borrow_mut().add(&view, surface) {
+            report_failure(&self.events, format!("reopened tab {tab} surface: {error}"));
+            self.close(tab);
+            return;
+        }
+        connect_signals(tab, &web_view, &self.events, self.open_hooks());
+        self.resize_view(&view);
+        view.unmap();
+        let replaced = self.tabs.insert(
+            tab,
+            EngineTab {
+                web_view: web_view.clone(),
+                view: view.clone(),
+                surface: Some(surface),
+            },
+        );
+        if let Some(previous) = replaced {
+            previous.web_view.try_close();
+        }
+        if was_active {
+            view.map();
+        }
+        if let Some(url) = previous_url {
+            web_view.load_uri(&url);
+        }
     }
 
     fn close(&mut self, tab: TabId) {
         if let Some(engine_tab) = self.tabs.remove(&tab) {
             self.presenter.borrow_mut().remove(&engine_tab.view);
             engine_tab.web_view.try_close();
+        } else if let Some(engine_tab) = self.pending.borrow_mut().remove(&tab) {
+            self.presenter.borrow_mut().remove_pending(&engine_tab.view);
+            engine_tab.web_view.try_close();
         }
         if self.active == Some(tab) {
             self.active = None;
         }
-        let _ = self.events.unbounded_send(Event::Closed(tab));
+        send_event(&self.events, Event::Closed(tab));
     }
 
     /// Stops presenting every tab before the thread exits.
     fn close_all(&mut self) {
-        let tabs: Vec<TabId> = self.tabs.keys().copied().collect();
+        let mut tabs: Vec<TabId> = self.tabs.keys().copied().collect();
+        tabs.extend(self.pending.borrow().keys().copied());
         for tab in tabs {
             self.close(tab);
         }
@@ -335,28 +468,124 @@ impl EngineState {
         self.with_tab(tab, |t| t.view.map());
     }
 
+    fn attach(&mut self, tab: TabId, surface: WaylandObject) {
+        let Some(engine_tab) = self.pending.borrow_mut().remove(&tab) else {
+            log::warn!("webkit engine: no pending tab {tab} to attach");
+            return;
+        };
+        self.presenter.borrow_mut().remove_pending(&engine_tab.view);
+        if let Err(error) = self.presenter.borrow_mut().add(&engine_tab.view, surface) {
+            report_failure(&self.events, format!("tab {tab} surface: {error}"));
+            engine_tab.web_view.try_close();
+            send_event(&self.events, Event::Closed(tab));
+            return;
+        }
+        self.resize_view(&engine_tab.view);
+        engine_tab.view.unmap();
+        self.tabs.insert(
+            tab,
+            EngineTab {
+                surface: Some(surface),
+                ..engine_tab
+            },
+        );
+    }
+
+    fn open_hooks(&self) -> OpenHooks {
+        OpenHooks {
+            display: self.display.clone(),
+            events: self.events.clone(),
+            tab_ids: self.tab_ids.clone(),
+            pending: self.pending.clone(),
+            presenter: self.presenter.clone(),
+        }
+    }
+
+    fn resize_view(&self, view: &wpe_platform::View) {
+        if let Some(toplevel) = view.toplevel() {
+            toplevel.scale_changed(self.scale);
+            toplevel.resize(self.size.0, self.size.1);
+        }
+    }
+
     fn resize(&mut self, width: i32, height: i32, scale: f64) {
         self.size = (width.max(1), height.max(1));
         self.scale = scale;
         for engine_tab in self.tabs.values() {
-            if let Some(toplevel) = engine_tab.view.toplevel() {
-                toplevel.scale_changed(scale);
-                toplevel.resize(self.size.0, self.size.1);
-            }
+            self.resize_view(&engine_tab.view);
         }
     }
 }
 
-fn connect_signals(tab: TabId, web_view: &WebView, events: &UnboundedSender<Event>) {
+#[derive(Clone)]
+struct OpenHooks {
+    display: wpe_platform::Display,
+    events: UnboundedSender<Event>,
+    tab_ids: Arc<AtomicU64>,
+    pending: Rc<RefCell<HashMap<TabId, EngineTab>>>,
+    presenter: Rc<RefCell<Presenter>>,
+}
+
+impl OpenHooks {
+    fn open_related(
+        &self,
+        source: &WebView,
+        opener: TabId,
+        background: bool,
+        url: Option<String>,
+    ) -> WebView {
+        let tab = self.tab_ids.fetch_add(1, Ordering::Relaxed);
+        let web_view = WebView::builder()
+            .display(&self.display)
+            .related_view(source)
+            .build();
+        let Some(view) = web_view.wpe_view() else {
+            report_failure(&self.events, format!("opened tab {tab} has no WPEView"));
+            return web_view;
+        };
+        if let Err(error) = self.presenter.borrow_mut().add_pending(&view) {
+            report_failure(&self.events, format!("opened tab {tab}: {error}"));
+            return web_view;
+        }
+        connect_signals(tab, &web_view, &self.events, self.clone());
+        self.pending.borrow_mut().insert(
+            tab,
+            EngineTab {
+                web_view: web_view.clone(),
+                view,
+                surface: None,
+            },
+        );
+        send_event(
+            &self.events,
+            Event::Opened {
+                tab,
+                opener,
+                background,
+            },
+        );
+        if let Some(url) = url {
+            web_view.load_uri(&url);
+        }
+        web_view
+    }
+}
+
+fn connect_signals(
+    tab: TabId,
+    web_view: &WebView,
+    events: &UnboundedSender<Event>,
+    hooks: OpenHooks,
+) {
     let tx = events.clone();
     web_view.connect_title_notify(move |web_view| {
         let title = web_view.title().map(String::from).unwrap_or_default();
-        let _ = tx.unbounded_send(Event::Title { tab, title });
+        send_event(&tx, Event::Title { tab, title });
     });
     let tx = events.clone();
     web_view.connect_uri_notify(move |web_view| {
         let uri = web_view.uri().map(String::from).unwrap_or_default();
-        let _ = tx.unbounded_send(Event::Uri { tab, uri });
+        send_event(&tx, Event::Uri { tab, uri });
     });
     let tx = events.clone();
     web_view.connect_mouse_target_changed(move |_, hit, _| {
@@ -367,8 +596,211 @@ fn connect_signals(tab: TabId, web_view: &WebView, events: &UnboundedSender<Even
         } else {
             PageCursor::Default
         };
-        let _ = tx.unbounded_send(Event::Cursor { tab, cursor });
+        send_event(&tx, Event::Cursor { tab, cursor });
     });
+    connect_state_signals(tab, web_view, events);
+    connect_open_signals(tab, web_view, hooks);
+    let tx = events.clone();
+    web_view.connect_close(move |_| {
+        send_event(&tx, Event::CloseRequested(tab));
+    });
+}
+
+fn connect_state_signals(tab: TabId, web_view: &WebView, events: &UnboundedSender<Event>) {
+    let tx = events.clone();
+    web_view.connect_is_loading_notify(move |web_view| {
+        send_event(
+            &tx,
+            Event::Loading {
+                tab,
+                loading: web_view.is_loading(),
+            },
+        );
+    });
+    let tx = events.clone();
+    web_view.connect_is_playing_audio_notify(move |web_view| {
+        send_audio(tab, web_view, &tx);
+    });
+    let tx = events.clone();
+    web_view.connect_is_muted_notify(move |web_view| {
+        send_audio(tab, web_view, &tx);
+    });
+    let tx = events.clone();
+    web_view.connect_page_icons_notify(move |web_view| {
+        let png = encode_favicon(web_view);
+        send_event(&tx, Event::Favicon { tab, png });
+    });
+    send_event(
+        events,
+        Event::Loading {
+            tab,
+            loading: web_view.is_loading(),
+        },
+    );
+    send_audio(tab, web_view, events);
+    send_event(
+        events,
+        Event::Favicon {
+            tab,
+            png: encode_favicon(web_view),
+        },
+    );
+}
+
+fn send_audio(tab: TabId, web_view: &WebView, events: &UnboundedSender<Event>) {
+    send_event(
+        events,
+        Event::Audio {
+            tab,
+            playing: web_view.is_playing_audio(),
+            muted: web_view.is_muted(),
+        },
+    );
+}
+
+fn connect_open_signals(tab: TabId, web_view: &WebView, hooks: OpenHooks) {
+    let create_hooks = hooks.clone();
+    web_view.connect_create(move |source, action| {
+        let mut action = action.clone();
+        log::debug!(
+            "webkit create signal: opener={tab} navigation={:?} button={} modifiers={:#x}",
+            action.navigation_type(),
+            action.mouse_button(),
+            action.modifiers()
+        );
+        create_hooks.open_related(source, tab, false, None)
+    });
+    web_view.connect_decide_policy(move |source, decision, decision_type| {
+        intercept_background_link(source, tab, decision, decision_type, &hooks)
+    });
+}
+
+fn intercept_background_link(
+    source: &WebView,
+    opener: TabId,
+    decision: &wpe_webkit::PolicyDecision,
+    decision_type: PolicyDecisionType,
+    hooks: &OpenHooks,
+) -> bool {
+    if decision_type != PolicyDecisionType::NavigationAction {
+        return false;
+    }
+    let Some(navigation) = decision.downcast_ref::<NavigationPolicyDecision>() else {
+        return false;
+    };
+    let Some(mut action) = navigation.navigation_action() else {
+        return false;
+    };
+    let navigation_type = action.navigation_type();
+    let mouse_button = action.mouse_button();
+    let modifiers = action.modifiers();
+    log::debug!(
+        "webkit policy: opener={opener} type={navigation_type:?} button={mouse_button} modifiers={modifiers:#x}"
+    );
+    if navigation_type != NavigationType::LinkClicked {
+        return false;
+    }
+    let is_background = mouse_button == 2 || modifiers & CONTROL_MASK != 0;
+    if !is_background {
+        return false;
+    }
+    let Some(url) = action.request().and_then(|request| request.uri()) else {
+        return false;
+    };
+    decision.ignore();
+    hooks.open_related(source, opener, true, Some(url.into()));
+    true
+}
+
+fn send_event(events: &UnboundedSender<Event>, event: Event) {
+    match &event {
+        Event::Favicon { tab, png } => {
+            log::debug!(
+                "webkit event: Favicon {{ tab: {tab}, present: {} }}",
+                png.is_some()
+            );
+        }
+        _ => log::debug!("webkit event: {event:?}"),
+    }
+    if events.unbounded_send(event).is_err() {
+        log::debug!("webkit event receiver is gone");
+    }
+}
+
+const CONTROL_MASK: u32 = 1 << 2;
+
+fn encode_favicon(web_view: &WebView) -> Option<Arc<Vec<u8>>> {
+    let icons = web_view.page_icons()?;
+    let image = (0..icons.length())
+        .filter_map(|index| icons.get(index))
+        .min_by_key(|image| {
+            u64::from(image.width().abs_diff(32)) + u64::from(image.height().abs_diff(32))
+        })?;
+    if let Some(bytes) = image.as_bytes() {
+        log::debug!(
+            "webkit favicon raw: {}x{} stride={} first={:?}",
+            image.width(),
+            image.height(),
+            image.stride(),
+            bytes.get(0..4)
+        );
+    }
+    match favicon_to_png(&image) {
+        Ok(png) => Some(Arc::new(png)),
+        Err(error) => {
+            log::warn!("webkit favicon for tab: {error}");
+            None
+        }
+    }
+}
+
+fn favicon_to_png(image: &wpe_webkit::Image) -> Result<Vec<u8>, String> {
+    let width = u32::try_from(image.width()).map_err(|error| error.to_string())?;
+    let height = u32::try_from(image.height()).map_err(|error| error.to_string())?;
+    let stride = usize::try_from(image.stride()).map_err(|error| error.to_string())?;
+    let row_bytes = usize::try_from(width)
+        .map_err(|error| error.to_string())?
+        .checked_mul(4)
+        .ok_or("favicon row is too large")?;
+    if stride < row_bytes {
+        return Err("favicon stride is shorter than its pixel row".into());
+    }
+    let source = image.as_bytes().ok_or("favicon has no pixel bytes")?;
+    let required = stride
+        .checked_mul(height as usize)
+        .ok_or("favicon image is too large")?;
+    if source.len() < required {
+        return Err("favicon pixel bytes are shorter than its stride and height".into());
+    }
+    let mut rgba = Vec::with_capacity(row_bytes * height as usize);
+    for row in source.chunks_exact(stride).take(height as usize) {
+        for pixel in row[..row_bytes].chunks_exact(4) {
+            let [blue, green, red, alpha] = [pixel[0], pixel[1], pixel[2], pixel[3]];
+            rgba.extend_from_slice(&[
+                unpremultiply(red, alpha),
+                unpremultiply(green, alpha),
+                unpremultiply(blue, alpha),
+                alpha,
+            ]);
+        }
+    }
+    let mut png = Vec::new();
+    let mut encoder = png::Encoder::new(&mut png, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .write_header()
+        .map_err(|error| format!("PNG header: {error}"))?
+        .write_image_data(&rgba)
+        .map_err(|error| format!("PNG data: {error}"))?;
+    Ok(png)
+}
+
+fn unpremultiply(channel: u8, alpha: u8) -> u8 {
+    if alpha == 0 {
+        return 0;
+    }
+    ((u16::from(channel) * 255 + u16::from(alpha) / 2) / u16::from(alpha)).min(255) as u8
 }
 
 /// Hardware keycodes for keysyms, from the display's keymap. GPUI hands us

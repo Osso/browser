@@ -1,0 +1,135 @@
+"""Check page-created tabs and link-click routing in a private Wayland seat.
+
+Build first: cargo build --release --bins
+Run: python scripts/links_check.py OUT_DIR [--binary PATH]
+"""
+
+import argparse
+import re
+import time
+from pathlib import Path
+
+from seat import Seat, serve_fixtures
+
+ROOT = Path(__file__).resolve().parent.parent
+URL_BAR = (700, 23)
+FIRST_TAB_ROW = (100, 66)
+
+
+def navigate(seat: Seat, url: str):
+    seat.click(*URL_BAR)
+    seat.key("a", ("ctrl",))
+    seat.type(url)
+    seat.key("Return")
+
+
+def click_open_link(seat: Seat, x: int, y: int, button: str = "left"):
+    seat.click(x, y, button=button)
+    time.sleep(1)
+
+
+def app_log(path: Path) -> str:
+    return (path / "app.log").read_text(errors="replace")
+
+
+def wait_for(path: Path, pattern: str, timeout: float = 10.0) -> str:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        text = app_log(path)
+        if re.search(pattern, text):
+            return text
+        time.sleep(0.1)
+    raise AssertionError(f"timed out waiting for {pattern!r}; log:\n{app_log(path)}")
+
+
+def opened_lines(text: str) -> list[str]:
+    return [line for line in text.splitlines() if "webkit event: Opened {" in line]
+
+
+def wait_for_opened_count(path: Path, count: int, background: bool) -> str:
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        text = app_log(path)
+        opened = opened_lines(text)
+        if (
+            len(opened) == count
+            and f"background: {str(background).lower()}" in opened[-1]
+        ):
+            return text
+        time.sleep(0.1)
+    raise AssertionError(f"expected {count} Opened events; log:\n{app_log(path)}")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--binary", default=str(ROOT / "target/release/browser"))
+    args = parser.parse_args()
+    server = serve_fixtures()
+    fixture_url = f"http://127.0.0.1:{server.server_address[1]}/links.html"
+    try:
+        with Seat(
+            [args.binary],
+            args.out,
+            env={"RUST_LOG": "browser=debug,warn"},
+        ) as seat:
+            navigate(seat, fixture_url)
+            text = wait_for(
+                args.out, r"webkit event: Favicon \{ tab: 0, present: true \}"
+            )
+            assert (
+                "webkit favicon raw: 32x32 stride=128 first=Some([8, 16, 112, 128])"
+                in text
+            ), text
+            wait_for(args.out, r"webkit event: Uri \{ tab: 0, uri: .*links\.html")
+
+            click_open_link(seat, 300, 92)
+            text = wait_for_opened_count(args.out, 1, False)
+            assert len(opened_lines(text)) == 1, opened_lines(text)
+
+            seat.click(*FIRST_TAB_ROW)
+            click_open_link(seat, 300, 196, button="middle")
+            text = wait_for_opened_count(args.out, 2, True)
+            assert len(opened_lines(text)) == 2, opened_lines(text)
+            assert not re.search(r"Uri \{ tab: 0, uri: .*middle\.html", text), text
+
+            seat.click(*FIRST_TAB_ROW)
+            click_open_link(seat, 300, 145)
+            text = wait_for_opened_count(args.out, 3, False)
+            window_tabs = re.findall(
+                r"Opened \{ tab: (\d+), opener: 0, background: false \}", text
+            )
+            assert len(window_tabs) == 2, window_tabs
+            wait_for(args.out, rf"CloseRequested\({window_tabs[-1]}\)", timeout=15)
+
+            seat.click(*FIRST_TAB_ROW)
+            click_open_link(seat, 300, 250)
+            wait_for(args.out, r"Uri \{ tab: 0, uri: .*plain\.html")
+            log = app_log(args.out)
+            assert len(re.findall(r"webkit create signal: opener=0", log)) == 2, log
+            assert (
+                len(
+                    re.findall(
+                        r"webkit policy: opener=0 type=LinkClicked button=2", log
+                    )
+                )
+                == 1
+            ), log
+            print(
+                "PASS target=_blank and window.open use create: two foreground Opened events"
+            )
+            print(
+                "PASS middle-click uses decide-policy LinkClicked: one background Opened event; opener URL unchanged"
+            )
+            print(
+                "PASS WebKit favicon bytes are premultiplied BGRA; PNG conversion handles alpha"
+            )
+            print("PASS window.open: one foreground Opened event")
+            print("PASS window.close: one CloseRequested event")
+            print("PASS plain click: opener navigated")
+    finally:
+        server.shutdown()
+
+
+if __name__ == "__main__":
+    main()
