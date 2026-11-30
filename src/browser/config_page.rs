@@ -14,6 +14,10 @@ use gpui_kit::*;
 use super::style;
 use crate::prefs::{PrefKind, PrefRow, PrefValue, Prefs};
 
+const CHECKBOX_BORDER: u32 = 0x777777;
+const DESCRIPTION_COLOR: u32 = 0xa3a3a3;
+const TRANSPARENT: u32 = 0x00000000;
+
 pub enum ConfigEvent {
     Changed(String),
 }
@@ -196,7 +200,7 @@ impl ConfigPage {
             .text_size(px(14.))
             .text_color(style::frame_fg())
             .border_1()
-            .border_color(rgba(0x00000000))
+            .border_color(rgba(TRANSPARENT))
             .rounded(px(4.))
             .focus_visible(|checkbox| checkbox.border_color(style::accent()))
             .child(checkbox_mark(self.modified_only))
@@ -394,7 +398,7 @@ fn checkbox_mark(checked: bool) -> Div {
         .justify_center()
         .rounded(px(3.))
         .border_1()
-        .border_color(rgb(0x777777))
+        .border_color(rgb(CHECKBOX_BORDER))
         .bg(style::toolbar_bg())
         .when(checked, |mark| {
             mark.bg(style::accent())
@@ -444,7 +448,7 @@ fn render_name(row: &PrefRow) -> impl IntoElement {
             div()
                 .text_size(px(12.))
                 .line_height(px(17.))
-                .text_color(rgb(0xa3a3a3))
+                .text_color(rgb(DESCRIPTION_COLOR))
                 .child(row.description),
         )
 }

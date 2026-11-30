@@ -16,6 +16,10 @@ use super::style::{self, icon};
 use crate::history::{Day, History, Visit};
 
 const SECONDS_PER_DAY: i64 = 86_400;
+const FILTER_ICON_COLOR: u32 = 0xb5b5b5;
+const VISIT_ICON_COLOR: u32 = 0xaaaaaa;
+const CLEAR_CONFIRM_COLOR: u32 = 0xdf6464;
+const VISIT_TIME_COLOR: u32 = 0xa3a3a3;
 
 pub enum HistoryPanelEvent {
     Open { url: String, new_tab: bool },
@@ -192,7 +196,7 @@ impl HistoryPanel {
                 h_flex()
                     .w(px(28.))
                     .justify_center()
-                    .child(panel_icon(icon::SEARCH).text_color(rgb(0xb5b5b5))),
+                    .child(panel_icon(icon::SEARCH).text_color(rgb(FILTER_ICON_COLOR))),
             )
     }
 
@@ -253,7 +257,7 @@ impl HistoryPanel {
             .pl(px(7.))
             .pr(px(5.))
             .gap(px(6.))
-            .child(panel_icon(icon::WEB).text_color(rgb(0xaaaaaa)))
+            .child(panel_icon(icon::WEB).text_color(rgb(VISIT_ICON_COLOR)))
             .child(render_visit_label(visit))
             .child(render_visit_time(visit))
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
@@ -265,6 +269,28 @@ impl HistoryPanel {
                 cx.listener(move |_, _, _, cx| {
                     cx.emit(HistoryPanelEvent::open_visit(&middle_url, true));
                 }),
+            )
+    }
+
+    fn render_days(&self, filtering: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        v_flex()
+            .id("history-list")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .gap(px(style::MARGIN))
+            .when(self.days.is_empty(), |list| {
+                list.child(
+                    div()
+                        .p(px(8.))
+                        .text_color(style::dim_fg())
+                        .child("No history"),
+                )
+            })
+            .children(
+                self.days
+                    .iter()
+                    .map(|day| self.render_day(day, filtering, cx)),
             )
     }
 
@@ -296,7 +322,7 @@ impl HistoryPanel {
 
 fn clear_color(confirm: bool) -> Rgba {
     if confirm {
-        rgb(0xdf6464)
+        rgb(CLEAR_CONFIRM_COLOR)
     } else {
         style::frame_fg()
     }
@@ -320,7 +346,7 @@ fn render_visit_time(visit: &Visit) -> Div {
     let timestamp = visit.timestamp_ms;
     div()
         .flex_none()
-        .text_color(rgb(0xa3a3a3))
+        .text_color(rgb(VISIT_TIME_COLOR))
         .text_size(px(11.))
         .text_align(TextAlign::Right)
         .child(format_time(timestamp, local_offset_at(timestamp)))
@@ -339,27 +365,7 @@ impl Render for HistoryPanel {
             .text_color(style::frame_fg())
             .text_size(style::tab_font())
             .child(self.render_filter(window, cx))
-            .child(
-                v_flex()
-                    .id("history-list")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .gap(px(style::MARGIN))
-                    .when(self.days.is_empty(), |list| {
-                        list.child(
-                            div()
-                                .p(px(8.))
-                                .text_color(style::dim_fg())
-                                .child("No history"),
-                        )
-                    })
-                    .children(
-                        self.days
-                            .iter()
-                            .map(|day| self.render_day(day, filtering, cx)),
-                    ),
-            )
+            .child(self.render_days(filtering, cx))
             .child(self.render_clear(cx))
     }
 }
