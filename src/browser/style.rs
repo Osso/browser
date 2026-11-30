@@ -146,8 +146,6 @@ pub mod icon {
     pub const SPINNER_TRACK: &[u8] = include_bytes!("../../assets/icons/spinner-track.svg");
     pub const SPINNER_ARC: &[u8] = include_bytes!("../../assets/icons/spinner-arc.svg");
     pub const RELOAD: &[u8] = include_bytes!("../../assets/icons/reload.svg");
-    pub const LOCK: &[u8] = include_bytes!("../../assets/icons/lock.svg");
-    pub const SHIELD: &[u8] = include_bytes!("../../assets/icons/shield.svg");
     pub const CLOCK: &[u8] = include_bytes!("../../assets/icons/clock.svg");
     pub const TRASH: &[u8] = include_bytes!("../../assets/icons/trash.svg");
 }

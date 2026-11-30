@@ -18,6 +18,8 @@ const BACK_ICON: &[u8] = include_bytes!("../../assets/icons/toolbar-back.svg");
 const FORWARD_ICON: &[u8] = include_bytes!("../../assets/icons/toolbar-forward.svg");
 const RELOAD_ICON: &[u8] = include_bytes!("../../assets/icons/toolbar-reload.svg");
 const STOP_ICON: &[u8] = include_bytes!("../../assets/icons/toolbar-stop.svg");
+const LOCK_ICON: &[u8] = include_bytes!("../../assets/icons/toolbar-lock.svg");
+const SHIELD_ICON: &[u8] = include_bytes!("../../assets/icons/toolbar-shield.svg");
 
 pub enum ToolbarEvent {
     Navigate(String),
@@ -391,9 +393,9 @@ impl Toolbar {
     fn render_address_field(&self, focused: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let (scheme, _, _) = split_display_url(&self.page_url);
         let icon = if scheme.eq_ignore_ascii_case("https://") {
-            style::icon::LOCK
+            LOCK_ICON
         } else {
-            style::icon::SHIELD
+            SHIELD_ICON
         };
         let field = div()
             .id("address-field")
