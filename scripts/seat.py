@@ -47,8 +47,28 @@ def seat_processes(runtime: Path) -> list[int]:
     return pids
 
 
+NIRI_CONFIG = """output "winit" {{
+    scale {scale}
+}}
+hotkey-overlay {{
+    skip-at-startup
+}}
+prefer-no-csd
+layout {{
+    gaps 0
+    default-column-width {{ proportion 1.0; }}
+}}
+animations {{
+    off
+}}
+"""
+
+
 class Seat:
-    def __init__(self, app: list[str], out: Path, width=1280, height=800, renderer="gles2", env=None):
+    """`scale` runs the app inside a nested niri with that output scale,
+    since cage's headless output is always scale 1."""
+
+    def __init__(self, app: list[str], out: Path, width=1280, height=800, renderer="gles2", env=None, scale=None):
         self.out = out
         self.out.mkdir(parents=True, exist_ok=True)
         self.runtime = Path(tempfile.mkdtemp(prefix="browser-seat-"))
@@ -71,11 +91,23 @@ class Seat:
         # no portal or gvfs daemon outlives the seat.
         bus_config = self.runtime / "bus.conf"
         bus_config.write_text(BUS_CONFIG)
+        if scale is not None:
+            niri_config = self.runtime / "niri-config.kdl"
+            niri_config.write_text(NIRI_CONFIG.format(scale=scale))
+            # niri drops its children's output; keep the app's in our log.
+            logged = ["sh", "-c", f'exec "$@" >>"{out / "app.log"}" 2>&1', "sh", *app]
+            app = ["niri", "-c", str(niri_config), "--", *logged]
         cmd = ["dbus-run-session", f"--config-file={bus_config}", "--", "cage", "-d", "--", *app]
         self.proc = subprocess.Popen(cmd, env=base, stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True)
         self.env = dict(base)
-        self.env["WAYLAND_DISPLAY"] = self._wait_socket()
-        self._set_mode()
+        try:
+            self.env["WAYLAND_DISPLAY"] = self._wait_socket()
+            self._set_mode()
+            if scale is not None:
+                self._enter_niri()
+        except BaseException:
+            self.close()
+            raise
 
     def _wait_socket(self, timeout=15.0) -> str:
         deadline = time.time() + timeout
@@ -87,6 +119,18 @@ class Seat:
                 raise RuntimeError(f"cage exited {self.proc.returncode}; see {self.out/'app.log'}")
             time.sleep(0.1)
         raise RuntimeError("cage socket did not appear")
+
+    def _enter_niri(self, timeout=15.0):
+        """Points input and screenshots at the nested niri instead of cage."""
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            sockets = [p.name for p in self.runtime.iterdir() if p.name.startswith("niri.wayland-")]
+            if sockets:
+                self.env["NIRI_SOCKET"] = str(self.runtime / sockets[0])
+                self.env["WAYLAND_DISPLAY"] = sockets[0].split(".")[1]
+                return
+            time.sleep(0.1)
+        raise RuntimeError("nested niri socket did not appear")
 
     def _set_mode(self):
         # The headless output starts at 1280x720; wlr-randr is not installed,

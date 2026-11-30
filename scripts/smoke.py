@@ -155,8 +155,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("out", type=Path)
     parser.add_argument("--binary", default=str(ROOT / "target/debug/browser"))
+    parser.add_argument("--scale", type=float, help="run inside a nested niri at this scale")
     args = parser.parse_args()
-    with Seat([args.binary], args.out, env={"RUST_LOG": "browser=info,warn"}) as seat:
+    with Seat([args.binary], args.out, env={"RUST_LOG": "browser=info,warn"}, scale=args.scale) as seat:
         results = run(seat)
         results.append({"step": "app still running at the end", "ok": seat.alive(), "seen": ""})
     log = (args.out / "app.log").read_text(errors="replace")

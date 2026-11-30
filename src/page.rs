@@ -25,6 +25,7 @@ pub struct Page {
     origin: Point<Pixels>,
     sent_size: Option<(u32, u32, f32)>,
     dragging: bool,
+    last_frame_size: Option<(u32, u32)>,
     stats: FrameStats,
     _focus_subscriptions: [Subscription; 2],
 }
@@ -44,6 +45,7 @@ impl Page {
             origin: Point::default(),
             sent_size: None,
             dragging: false,
+            last_frame_size: None,
             stats: FrameStats::new("gpui convert"),
             _focus_subscriptions: [focus_in, focus_out],
         }
@@ -72,10 +74,18 @@ impl Page {
 
     pub fn show_frame(&mut self, tab: TabId, frame: Frame, cx: &mut Context<Self>) {
         let started = Instant::now();
-        let Some(buffer) = image::RgbaImage::from_raw(frame.width, frame.height, frame.bgra) else {
-            log::error!("frame {}x{} has the wrong size", frame.width, frame.height);
+        let (width, height) = (frame.width, frame.height);
+        let Some(buffer) = image::RgbaImage::from_raw(width, height, frame.bgra) else {
+            log::error!("frame {width}x{height} has the wrong size");
             return;
         };
+        if self.last_frame_size != Some((width, height)) {
+            self.last_frame_size = Some((width, height));
+            log::info!(
+                "tab {tab} frame {width}x{height} for page {:?}",
+                self.sent_size
+            );
+        }
         let image = Arc::new(RenderImage::new(smallvec![image::Frame::new(buffer)]));
         if let Some(old) = self.images.insert(tab, image) {
             self.retired.push(old);
