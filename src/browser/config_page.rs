@@ -184,7 +184,7 @@ impl ConfigPage {
             )
     }
 
-    fn render_row(&self, row: PrefRow, kind: PrefKind, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_row(&self, row: PrefRow, kind: PrefKind, cx: &mut Context<Self>) -> Stateful<Div> {
         let name = row.name;
         let is_bool = kind == PrefKind::Bool;
         let error = self.errors.get(name).cloned();
