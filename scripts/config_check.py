@@ -24,8 +24,8 @@ ROOT = Path(__file__).resolve().parent.parent
 SETTINGS = (243, 17)
 WEB_TAB = (100, 83)
 FILTER = (500, 72)
-ROW_ACTION = (1237, 223)
-GOOGLE_CHOICE = (724, 223)
+ROW_ACTION = (1237, 205)
+GOOGLE_CHOICE = (799, 205)
 TRACKING = "privacy.tracking_prevention"
 ENGINE = "search.default_engine"
 SUGGESTIONS = "history.suggestions"
@@ -65,7 +65,7 @@ def region_text(image, box, psm=6):
 
 
 def row_text(image):
-    return region_text(image, (276, 177, 1264, 700))
+    return region_text(image, (276, 177, 740, 700))
 
 
 def address_text(image):
@@ -146,29 +146,37 @@ def config_covers_web(seat, image):
 
 def filtered(image, name, value=None):
     text = row_text(image)
+    actual_value = region_text(image, (745, 177, 1060, 234), psm=7)
     other_names = (
         TRACKING,
         ENGINE,
         SUGGESTIONS,
         "history.enabled",
         "sidebar.hide_empty_panels",
+        "sidebar.wheel_switches_panels",
+        "tabs.close_folded_branch",
+        "tabs.new_tab_position",
+        "tabs.opened_from_page",
     )
     ok = (
         name in text
         and all(other not in text for other in other_names if other != name)
-        and (value is None or re.search(rf"\b{re.escape(value)}\b", text))
+        and (value is None or actual_value == value)
     )
-    return bool(ok), text
+    return ok, f"{text}\nvalue: {actual_value}"
 
 
 def saved(seat, expected):
     actual = prefs(seat)
-    return actual == expected, repr(actual)
+    ok = actual == expected and all(
+        type(actual[k]) is type(v) for k, v in expected.items()
+    )
+    return ok, repr(actual)
 
 
 def submit_invalid(seat):
     seat.click(*ROW_ACTION)
-    seat.click(800, 223)
+    seat.click(800, 205)
     seat.key("a", ("ctrl",))
     seat.type("21")
     seat.key("Return")
@@ -177,7 +185,7 @@ def submit_invalid(seat):
 
 def invalid_error(image):
     # Crop the name/description/error column separately from the bright editor.
-    text = region_text(image, (276, 177, 675, 294))
+    text = region_text(image, (276, 177, 740, 270))
     ok = SUGGESTIONS in text and re.search(r"value 21\s*is outside 0\.\.=20", text)
     return bool(ok), text
 
@@ -317,10 +325,18 @@ class Checks:
             lambda image: filtered(image, TRACKING, "false"),
             lambda: filter_rows(seat, TRACKING),
         )
+        before_reset = prefs(seat)
+
+        def removed_override(_):
+            ok, after = saved(seat, {})
+            return before_reset == {
+                TRACKING: False
+            } and ok, f"before: {before_reset!r}; after: {after}"
+
         self.check(
             seat,
             "reset-removes-override",
-            lambda image: saved(seat, {}),
+            removed_override,
             lambda: seat.click(*ROW_ACTION),
         )
         self.check(
