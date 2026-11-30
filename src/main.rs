@@ -15,6 +15,12 @@ use gpui_kit::*;
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("browser=info"))
         .init();
+    let prefs =
+        prefs::Prefs::load(prefs::Prefs::default_path()).unwrap_or_else(|error| exit(&error));
+    let history = history::History::default_path()
+        .and_then(history::History::open)
+        .unwrap_or_else(|error| exit(&error));
+    let mut profile = Some((prefs, history));
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
@@ -45,10 +51,16 @@ fn main() {
                     std::process::exit(1);
                 });
                 let (engine, events) = engine::Engine::start(browser::container_count(), display);
-                cx.new(|cx| browser::Browser::new(engine, events, window, cx))
+                let (prefs, history) = profile.take().expect("one window");
+                cx.new(|cx| browser::Browser::new(engine, events, prefs, history, window, cx))
             }) {
                 eprintln!("browser: open window: {error:#}");
                 std::process::exit(1);
             }
         });
+}
+
+fn exit(error: &str) -> ! {
+    eprintln!("browser: {error}");
+    std::process::exit(1);
 }

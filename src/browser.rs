@@ -1,9 +1,11 @@
 //! The browser window: Sidebery-style sidebar (panels, pinned tabs, tab
 //! tree), URL bar, search bar, settings panel and the page.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::SystemTime;
 use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
@@ -11,7 +13,7 @@ use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme as _, Selectable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -22,20 +24,44 @@ mod style;
 mod toolbar;
 
 use crate::engine::{Command, Engine, Event, TabId};
+use crate::history::History;
 use crate::page::Page;
+use crate::prefs::Prefs;
 use crate::settings::{SEARCH_ENGINES, Settings};
 use crate::tabs::{self, PanelId, Placement, Row, TabTree, Zone};
+use config_page::{ConfigEvent, ConfigPage};
+use history_panel::{HistoryPanel, HistoryPanelEvent};
 use sidebar::{DropMarker, PANELS};
+use toolbar::{Toolbar, ToolbarEvent};
 
-actions!(browser, [NewTab, ToggleSearch, HideOverlays]);
+actions!(
+    browser,
+    [
+        NewTab,
+        ToggleSearch,
+        HideOverlays,
+        FocusAddress,
+        GoBack,
+        GoForward,
+        Reload
+    ]
+);
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("ctrl-t", NewTab, None),
         KeyBinding::new("ctrl-f", ToggleSearch, None),
         KeyBinding::new("escape", HideOverlays, None),
+        KeyBinding::new("ctrl-l", FocusAddress, None),
+        KeyBinding::new("alt-left", GoBack, None),
+        KeyBinding::new("alt-right", GoForward, None),
+        KeyBinding::new("f5", Reload, None),
+        KeyBinding::new("ctrl-r", Reload, None),
     ]);
 }
+
+/// The browser's own page, drawn by the browser instead of WebKit.
+const CONFIG_URL: &str = "about:config";
 
 /// One network session per panel.
 pub fn container_count() -> usize {
@@ -55,6 +81,15 @@ struct TabState {
     playing: bool,
     muted: bool,
     favicon: Option<Arc<Image>>,
+    can_back: bool,
+    can_forward: bool,
+}
+
+/// What the sidebar shows below the nav bar.
+#[derive(Clone, Copy, PartialEq)]
+enum SidebarView {
+    Tabs,
+    History,
 }
 
 pub struct Browser {
@@ -74,12 +109,13 @@ pub struct Browser {
     /// Pointer x of the last press in the sidebar: a drag starts there.
     press_x: Pixels,
     wheel_switched: Instant,
-    settings: Settings,
+    sidebar_view: SidebarView,
+    prefs: Rc<RefCell<Prefs>>,
+    history: Rc<RefCell<History>>,
+    toolbar: Entity<Toolbar>,
+    history_panel: Entity<HistoryPanel>,
+    config_page: Entity<ConfigPage>,
     search_visible: bool,
-    settings_visible: bool,
-    /// Keyboard focus while the settings panel is open, so Escape closes it.
-    settings_focus: FocusHandle,
-    url_input: Entity<InputState>,
     search_input: Entity<InputState>,
     engine_error: Option<String>,
     _subscriptions: Vec<Subscription>,
@@ -89,26 +125,29 @@ impl Browser {
     pub fn new(
         engine: Engine,
         events: UnboundedReceiver<Event>,
+        prefs: Prefs,
+        history: History,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let engine = Rc::new(engine);
+        engine.send(Command::SetTrackingPrevention(
+            prefs.bool("privacy.tracking_prevention"),
+        ));
+        let prefs = Rc::new(RefCell::new(prefs));
+        let history = Rc::new(RefCell::new(history));
         let page = cx.new(|cx| Page::new(engine.clone(), window, cx));
-        let url_input = cx.new(|cx| InputState::new(window, cx).placeholder("Enter URL..."));
+        let toolbar = cx.new(|cx| Toolbar::new(history.clone(), prefs.clone(), window, cx));
+        let history_panel = cx.new(|cx| HistoryPanel::new(history.clone(), window, cx));
+        let config_page = cx.new(|cx| ConfigPage::new(prefs.clone(), window, cx));
         let search_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("Type to search (prefix: g=Google, y=YouTube, a=Amazon...)")
         });
         let subscriptions = vec![
-            cx.subscribe_in(
-                &url_input,
-                window,
-                |this, _, event: &InputEvent, window, cx| {
-                    if let InputEvent::PressEnter { .. } = event {
-                        this.navigate(window, cx);
-                    }
-                },
-            ),
+            cx.subscribe_in(&toolbar, window, Self::on_toolbar_event),
+            cx.subscribe_in(&history_panel, window, Self::on_history_event),
+            cx.subscribe_in(&config_page, window, Self::on_config_event),
             cx.subscribe_in(
                 &search_input,
                 window,
@@ -137,11 +176,13 @@ impl Browser {
             hover_target: None,
             press_x: px(0.),
             wheel_switched: Instant::now(),
-            settings: Settings::default(),
+            sidebar_view: SidebarView::Tabs,
+            prefs,
+            history,
+            toolbar,
+            history_panel,
+            config_page,
             search_visible: false,
-            settings_visible: false,
-            settings_focus: cx.focus_handle(),
-            url_input,
             search_input,
             engine_error: None,
             _subscriptions: subscriptions,
@@ -159,9 +200,15 @@ impl Browser {
 
     fn handle_event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         match event {
-            Event::Title { tab, title } => self.update_tab(tab, |t| t.title = title.into()),
+            Event::Title { tab, title } => self.update_title(tab, title),
             Event::Uri { tab, uri } => self.update_uri(tab, uri, window, cx),
-            Event::Loading { tab, loading } => self.update_tab(tab, |t| t.loading = loading),
+            Event::Loading { tab, loading } => {
+                self.update_tab(tab, |t| t.loading = loading);
+                if !loading {
+                    self.record_visit(tab, cx);
+                }
+                self.sync_toolbar(tab, window, cx);
+            }
             Event::Audio {
                 tab,
                 playing,
@@ -180,8 +227,16 @@ impl Browser {
                 background,
             } => self.adopt_tab(tab, opener, background, window, cx),
             Event::CloseRequested(tab) => self.close_tab(tab, window, cx),
-            Event::Navigation { .. } => {
-                // toolbar: back and forward availability
+            Event::Navigation {
+                tab,
+                can_back,
+                can_forward,
+            } => {
+                self.update_tab(tab, |t| {
+                    t.can_back = can_back;
+                    t.can_forward = can_forward;
+                });
+                self.sync_toolbar(tab, window, cx);
             }
             Event::Cursor { tab, cursor } => {
                 self.page
@@ -201,15 +256,125 @@ impl Browser {
     }
 
     fn update_uri(&mut self, tab: TabId, uri: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.update_tab(tab, |t| t.url = uri);
+        self.sync_toolbar(tab, window, cx);
+        cx.notify();
+    }
+
+    fn update_title(&mut self, tab: TabId, title: String) {
         let Some(state) = self.tabs.get_mut(&tab) else {
             return;
         };
-        state.url = uri.clone();
-        if tab == self.active {
-            self.url_input
-                .update(cx, |input, cx| input.set_value(uri, window, cx));
+        state.title = title.clone().into();
+        if self.prefs.borrow().bool("history.enabled")
+            && let Err(error) = self.history.borrow_mut().update_title(&state.url, &title)
+        {
+            log::error!("history: {error}");
+        }
+    }
+
+    /// Records a finished page load in the history.
+    fn record_visit(&mut self, tab: TabId, cx: &mut Context<Self>) {
+        let Some(state) = self.tabs.get(&tab) else {
+            return;
+        };
+        if !self.prefs.borrow().bool("history.enabled") {
+            return;
+        }
+        let recorded =
+            self.history
+                .borrow_mut()
+                .record_visit(&state.url, &state.title, SystemTime::now());
+        match recorded {
+            Ok(()) => self.history_panel.update(cx, |panel, cx| panel.refresh(cx)),
+            Err(error) => log::error!("history: {error}"),
+        }
+    }
+
+    /// Shows the active tab's URL and navigation state in the toolbar.
+    fn sync_toolbar(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        if tab != self.active {
+            return;
+        }
+        let Some(state) = self.tabs.get(&tab) else {
+            return;
+        };
+        let (url, loading, back, forward) = (
+            state.url.clone(),
+            state.loading,
+            state.can_back,
+            state.can_forward,
+        );
+        self.toolbar.update(cx, |toolbar, cx| {
+            toolbar.set_page(&url, loading, back, forward, window, cx)
+        });
+    }
+
+    fn on_toolbar_event(
+        &mut self,
+        _: &Entity<Toolbar>,
+        event: &ToolbarEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tab = self.active;
+        match event {
+            ToolbarEvent::Navigate(url) => self.load(url.clone(), window, cx),
+            ToolbarEvent::Back => self.engine.send(Command::Back(tab)),
+            ToolbarEvent::Forward => self.engine.send(Command::Forward(tab)),
+            ToolbarEvent::Reload => self.engine.send(Command::Reload(tab)),
+            ToolbarEvent::Stop => self.engine.send(Command::Stop(tab)),
+        }
+    }
+
+    fn on_history_event(
+        &mut self,
+        _: &Entity<HistoryPanel>,
+        event: &HistoryPanelEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let HistoryPanelEvent::Open { url, new_tab } = event;
+        if *new_tab {
+            let placement = self.new_tab_placement();
+            self.open_tab(self.active_panel, placement, Some(url.clone()), window, cx);
+        } else {
+            self.load(url.clone(), window, cx);
+        }
+    }
+
+    fn on_config_event(
+        &mut self,
+        _: &Entity<ConfigPage>,
+        event: &ConfigEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ConfigEvent::Changed(name) = event;
+        if name == "privacy.tracking_prevention" {
+            let enabled = self.prefs.borrow().bool(name);
+            self.engine.send(Command::SetTrackingPrevention(enabled));
         }
         cx.notify();
+    }
+
+    /// Where new tabs from the button and Ctrl+T go (`tabs.new_tab_position`).
+    fn new_tab_placement(&self) -> Placement {
+        match self.prefs.borrow().str("tabs.new_tab_position") {
+            "end" => Placement::PanelEnd,
+            _ => Placement::PanelStart,
+        }
+    }
+
+    /// The default engine and shortcuts from the prefs.
+    fn settings(&self) -> Settings {
+        let shortcut = self.prefs.borrow().str("search.default_engine").to_owned();
+        Settings {
+            default_engine: SEARCH_ENGINES
+                .iter()
+                .position(|engine| engine.shortcut == shortcut)
+                .unwrap_or(0),
+        }
     }
 
     /// Creates the tab's page surface and records it in the tree.
@@ -261,8 +426,8 @@ impl Browser {
         match url {
             Some(url) => self.load(url, window, cx),
             None => self
-                .url_input
-                .update(cx, |input, cx| input.focus(window, cx)),
+                .toolbar
+                .update(cx, |toolbar, cx| toolbar.focus_address(window, cx)),
         }
     }
 
@@ -278,7 +443,10 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         let panel = self.tree.panel(opener).unwrap_or(self.active_panel);
-        let placement = Placement::AfterOpenerBranch(opener);
+        let placement = match self.prefs.borrow().str("tabs.opened_from_page") {
+            "child" => Placement::LastChildOf(opener),
+            _ => Placement::AfterOpenerBranch(opener),
+        };
         let Some(surface) = self.add_tab(id, panel, placement, window, cx) else {
             return;
         };
@@ -289,7 +457,43 @@ impl Browser {
     }
 
     fn new_tab(&mut self, _: &NewTab, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_tab(self.active_panel, Placement::PanelStart, None, window, cx);
+        let placement = self.new_tab_placement();
+        self.open_tab(self.active_panel, placement, None, window, cx);
+    }
+
+    fn focus_address(&mut self, _: &FocusAddress, window: &mut Window, cx: &mut Context<Self>) {
+        self.toolbar
+            .update(cx, |toolbar, cx| toolbar.focus_address(window, cx));
+    }
+
+    fn go_back(&mut self, _: &GoBack, _: &mut Window, _: &mut Context<Self>) {
+        self.engine.send(Command::Back(self.active));
+    }
+
+    fn go_forward(&mut self, _: &GoForward, _: &mut Window, _: &mut Context<Self>) {
+        self.engine.send(Command::Forward(self.active));
+    }
+
+    fn reload(&mut self, _: &Reload, _: &mut Window, _: &mut Context<Self>) {
+        self.engine.send(Command::Reload(self.active));
+    }
+
+    /// Settings button: opens about:config in a new tab.
+    fn open_config(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let placement = self.new_tab_placement();
+        let url = Some(CONFIG_URL.to_owned());
+        self.open_tab(self.active_panel, placement, url, window, cx);
+    }
+
+    fn toggle_history(&mut self, cx: &mut Context<Self>) {
+        self.sidebar_view = match self.sidebar_view {
+            SidebarView::Tabs => SidebarView::History,
+            SidebarView::History => SidebarView::Tabs,
+        };
+        if self.sidebar_view == SidebarView::History {
+            self.history_panel.update(cx, |panel, cx| panel.refresh(cx));
+        }
+        cx.notify();
     }
 
     /// Middle-click on the new-tab button: a child of the active tab
@@ -306,7 +510,7 @@ impl Browser {
 
     /// Closes a tab, and its branch when folded. The last tab stays open.
     fn close_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
-        let close_branch = true;
+        let close_branch = self.prefs.borrow().bool("tabs.close_folded_branch");
         let doomed = if close_branch && self.tree.is_folded(id) {
             self.tree.branch(id)
         } else {
@@ -338,21 +542,24 @@ impl Browser {
             self.active_panel = panel;
             self.panel_tabs.insert(panel, id);
         }
-        let url = self
-            .tabs
-            .get(&id)
-            .map(|t| t.url.clone())
-            .unwrap_or_default();
-        self.url_input
-            .update(cx, |input, cx| input.set_value(url, window, cx));
-        self.page.update(cx, |page, cx| page.set_active(id, cx));
+        let covered = self.is_config_tab(id);
+        self.page.update(cx, |page, cx| {
+            page.set_covered(covered);
+            page.set_active(id, cx)
+        });
+        self.sync_toolbar(id, window, cx);
         cx.notify();
+    }
+
+    fn is_config_tab(&self, id: TabId) -> bool {
+        self.tabs.get(&id).is_some_and(|t| t.url == CONFIG_URL)
     }
 
     /// Shows a panel and activates its last active tab (Sidebery
     /// `activateLastTabOnPanelSwitching`).
     fn select_panel(&mut self, panel: PanelId, window: &mut Window, cx: &mut Context<Self>) {
         self.active_panel = panel;
+        self.sidebar_view = SidebarView::Tabs;
         let last = self
             .panel_tabs
             .get(&panel)
@@ -490,22 +697,26 @@ impl Browser {
         }
     }
 
+    /// Loads `url` in the active tab; about:config is drawn by the browser.
     fn load(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.engine.send(Command::Load {
-            tab: self.active,
-            url: url.clone(),
-        });
-        self.update_uri(self.active, url, window, cx);
-        self.page.update(cx, |page, cx| page.focus(window, cx));
-    }
-
-    fn navigate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.url_input.read(cx).value();
-        if text.trim().is_empty() {
-            return;
+        let tab = self.active;
+        let internal = url == CONFIG_URL;
+        if internal {
+            self.update_tab(tab, |t| t.title = CONFIG_URL.into());
+        } else {
+            self.engine.send(Command::Load {
+                tab,
+                url: url.clone(),
+            });
         }
-        let url = self.settings.address_url(&text);
-        self.load(url, window, cx);
+        self.update_uri(tab, url, window, cx);
+        self.page.update(cx, |page, _| page.set_covered(internal));
+        if internal {
+            self.config_page
+                .update(cx, |config, cx| config.focus(window, cx));
+        } else {
+            self.page.update(cx, |page, cx| page.focus(window, cx));
+        }
     }
 
     fn execute_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -513,7 +724,7 @@ impl Browser {
         if query.trim().is_empty() {
             return;
         }
-        let url = self.settings.search_url(&query);
+        let url = self.settings().search_url(&query);
         self.search_input
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.search_visible = false;
@@ -523,18 +734,8 @@ impl Browser {
     fn toggle_search(&mut self, _: &ToggleSearch, window: &mut Window, cx: &mut Context<Self>) {
         self.search_visible = !self.search_visible;
         if self.search_visible {
-            self.settings_visible = false;
             self.search_input
                 .update(cx, |input, cx| input.focus(window, cx));
-        }
-        cx.notify();
-    }
-
-    fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.settings_visible = !self.settings_visible;
-        if self.settings_visible {
-            self.search_visible = false;
-            self.settings_focus.focus(window, cx);
         }
         cx.notify();
     }
@@ -542,12 +743,11 @@ impl Browser {
     /// Escape closes an open panel and gives the keyboard back to the page;
     /// otherwise it goes on to the page.
     fn hide_overlays(&mut self, _: &HideOverlays, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.search_visible && !self.settings_visible && !self.hidden_panels_open {
+        if !self.search_visible && !self.hidden_panels_open {
             cx.propagate();
             return;
         }
         self.search_visible = false;
-        self.settings_visible = false;
         self.hidden_panels_open = false;
         self.page.update(cx, |page, cx| page.focus(window, cx));
         cx.notify();
@@ -582,12 +782,21 @@ impl Render for Browser {
             self.drop_marker = None;
             self.hover_target = None;
         }
+        let content: AnyElement = if self.is_config_tab(self.active) {
+            self.config_page.clone().into_any_element()
+        } else {
+            self.page.clone().into_any_element()
+        };
         h_flex()
             .id("browser")
             .key_context("Browser")
             .on_action(cx.listener(Self::new_tab))
             .on_action(cx.listener(Self::toggle_search))
             .on_action(cx.listener(Self::hide_overlays))
+            .on_action(cx.listener(Self::focus_address))
+            .on_action(cx.listener(Self::go_back))
+            .on_action(cx.listener(Self::go_forward))
+            .on_action(cx.listener(Self::reload))
             .size_full()
             .bg(style::frame_bg())
             .text_color(cx.theme().foreground)
@@ -597,15 +806,9 @@ impl Render for Browser {
                     .flex_1()
                     .h_full()
                     .min_w_0()
-                    .bg(cx.theme().background)
-                    .p_2()
-                    .gap_1()
-                    .child(self.render_url_bar(cx))
+                    .child(self.toolbar.clone())
                     .when(self.search_visible, |this| {
                         this.child(self.render_search_bar(cx))
-                    })
-                    .when(self.settings_visible, |this| {
-                        this.child(self.render_settings(cx))
                     })
                     .when_some(self.engine_error.clone(), |this, error| {
                         this.child(
@@ -616,29 +819,22 @@ impl Render for Browser {
                                 .child(format!("WebKit engine failed: {error}")),
                         )
                     })
-                    .child(div().flex_1().min_h_0().child(self.page.clone())),
+                    .child(div().flex_1().min_h_0().child(content)),
             )
     }
 }
 
 impl Browser {
-    fn render_url_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        h_flex()
-            .gap_1()
-            .child(div().flex_1().child(Input::new(&self.url_input)))
-            .child(
-                Button::new("go")
-                    .label("Go")
-                    .on_click(cx.listener(|this, _, window, cx| this.navigate(window, cx))),
-            )
-    }
-
     fn render_search_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let query = self.search_input.read(cx).value();
-        let (engine, _) = self.settings.resolve_engine(&query);
+        let settings = self.settings();
+        let (engine, _) = settings.resolve_engine(&query);
         h_flex()
             .gap_2()
+            .px_2()
             .py_1()
+            .bg(style::toolbar_bg())
+            .text_color(style::toolbar_fg())
             .child("Search:")
             .child(div().w(px(110.)).child(format!("[{}]", engine.name)))
             .child(div().flex_1().child(Input::new(&self.search_input)))
@@ -653,33 +849,6 @@ impl Browser {
                     .icon(IconName::X)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.hide_overlays(&HideOverlays, window, cx)
-                    })),
-            )
-    }
-
-    fn render_settings(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex()
-            .track_focus(&self.settings_focus)
-            .gap_2()
-            .p_3()
-            .m_2()
-            .border_1()
-            .rounded_md()
-            .border_color(cx.theme().border)
-            .child(div().font_weight(FontWeight::BOLD).child("Search Engines"))
-            .child(
-                h_flex()
-                    .gap_2()
-                    .flex_wrap()
-                    .child("Default engine:")
-                    .children(SEARCH_ENGINES.iter().enumerate().map(|(index, engine)| {
-                        Button::new(("default-engine", index))
-                            .label(format!("{} ({})", engine.name, engine.shortcut))
-                            .selected(self.settings.default_engine == index)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.settings.default_engine = index;
-                                cx.notify();
-                            }))
                     })),
             )
     }

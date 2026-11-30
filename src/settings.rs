@@ -123,15 +123,6 @@ impl Settings {
     }
 }
 
-/// Shortens a tab title to 25 characters, counting characters not bytes.
-pub fn truncated_title(title: &str) -> String {
-    if title.chars().count() > 25 {
-        let head: String = title.chars().take(22).collect();
-        return format!("{head}...");
-    }
-    title.to_string()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -207,12 +198,5 @@ mod tests {
             settings.address_url("node.js tutorial"),
             "https://search.brave.com/search?q=node.js%20tutorial"
         );
-    }
-
-    #[test]
-    fn titles_truncate_on_characters() {
-        assert_eq!(truncated_title("short"), "short");
-        let long = "ééééééééééééééééééééééééééé"; // 27 two-byte chars
-        assert_eq!(truncated_title(long), format!("{}...", "é".repeat(22)));
     }
 }

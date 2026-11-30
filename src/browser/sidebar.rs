@@ -8,7 +8,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::style::{self, PanelColor, icon};
-use super::{Browser, TabState};
+use super::{Browser, SidebarView, TabState};
 use crate::engine::TabId;
 use crate::tabs::{PanelId, Placement, Row, Zone};
 
@@ -121,8 +121,12 @@ impl Browser {
             .text_color(style::frame_fg())
             .text_size(style::tab_font())
             .child(self.render_nav_bar(cx))
-            .child(self.render_pinned_bar(cx))
-            .child(self.render_tab_list(cx))
+            .map(|this| match self.sidebar_view {
+                SidebarView::Tabs => this
+                    .child(self.render_pinned_bar(cx))
+                    .child(self.render_tab_list(cx)),
+                SidebarView::History => this.child(self.history_panel.clone()),
+            })
             .when(self.hidden_panels_open, |this| {
                 this.child(self.render_hidden_panels(cx))
             })
@@ -130,7 +134,9 @@ impl Browser {
 
     /// Panels with tabs, plus the active one (Sidebery `hideEmptyPanels`).
     fn panel_shown(&self, panel: PanelId) -> bool {
-        panel == self.active_panel || self.tree.count(panel) > 0
+        panel == self.active_panel
+            || self.tree.count(panel) > 0
+            || !self.prefs.borrow().bool("sidebar.hide_empty_panels")
     }
 
     fn render_nav_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -160,20 +166,35 @@ impl Browser {
                         self.hidden_panels_open,
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
-                            this.hidden_panels_open = !this.hidden_panels_open;
-                            cx.notify();
-                        })),
+                        this.hidden_panels_open = !this.hidden_panels_open;
+                        cx.notify();
+                    })),
                 )
             })
             .child(div().flex_1())
             .child(
-                nav_button("search", icon::SEARCH, style::toolbar_fg(), self.search_visible).on_click(cx.listener(
-                    |this, _, window, cx| this.toggle_search(&super::ToggleSearch, window, cx),
-                )),
+                nav_button(
+                    "search",
+                    icon::SEARCH,
+                    style::toolbar_fg(),
+                    self.search_visible,
+                )
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.toggle_search(&super::ToggleSearch, window, cx)
+                })),
             )
             .child(
-                nav_button("settings", icon::SETTINGS, style::toolbar_fg(), self.settings_visible)
-                    .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx))),
+                nav_button(
+                    "history",
+                    icon::CLOCK,
+                    style::toolbar_fg(),
+                    self.sidebar_view == SidebarView::History,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_history(cx))),
+            )
+            .child(
+                nav_button("settings", icon::SETTINGS, style::toolbar_fg(), false)
+                    .on_click(cx.listener(|this, _, window, cx| this.open_config(window, cx))),
             )
     }
 
@@ -183,7 +204,7 @@ impl Browser {
             ("panel", panel),
             PANELS[panel].icon,
             PANELS[panel].color.rgb(),
-            panel == self.active_panel,
+            panel == self.active_panel && self.sidebar_view == SidebarView::Tabs,
         )
         .child(
             div()
@@ -597,17 +618,15 @@ impl Browser {
             )
             .when_some(PANELS[panel].home, |this, home| {
                 this.child(
-                    new_tab_button("new-tab-home", PANELS[panel].icon, PANELS[panel].color.rgb())
-                        .w(px(style::NEW_TAB_BUTTON))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.open_tab(
-                                panel,
-                                Placement::PanelStart,
-                                Some(home.into()),
-                                window,
-                                cx,
-                            )
-                        })),
+                    new_tab_button(
+                        "new-tab-home",
+                        PANELS[panel].icon,
+                        PANELS[panel].color.rgb(),
+                    )
+                    .w(px(style::NEW_TAB_BUTTON))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_tab(panel, Placement::PanelStart, Some(home.into()), window, cx)
+                    })),
                 )
             })
     }
@@ -655,6 +674,9 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.prefs.borrow().bool("sidebar.wheel_switches_panels") {
+            return;
+        }
         let dy = event.delta.pixel_delta(px(style::TAB_HEIGHT)).y;
         if dy == px(0.) || self.wheel_switched.elapsed() < Duration::from_millis(128) {
             return;
@@ -750,13 +772,18 @@ fn spinner(fg: Rgba) -> Div {
         .right(px(-4.))
         .bottom(px(-4.))
         .size(px(12.))
-        .child(place(icon_svg(icon::SPINNER_TRACK, 12., style::progress_track())))
+        .child(place(icon_svg(
+            icon::SPINNER_TRACK,
+            12.,
+            style::progress_track(),
+        )))
         .child(
-            place(icon_svg(icon::SPINNER_ARC, 12., fg))
-                .with_timed_transformation(TimedTransformation::rotation(
+            place(icon_svg(icon::SPINNER_ARC, 12., fg)).with_timed_transformation(
+                TimedTransformation::rotation(
                     Duration::from_millis(500),
                     Transformation::default(),
-                )),
+                ),
+            ),
         )
 }
 
