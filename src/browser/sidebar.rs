@@ -158,44 +158,52 @@ impl Browser {
                     .map(|panel| self.render_panel_button(panel, cx)),
             )
             .when(hidden_exists, |this| {
-                this.child(
-                    nav_button(
-                        "hidden-panels",
-                        icon::EXPAND,
-                        style::toolbar_fg(),
-                        self.hidden_panels_open,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.hidden_panels_open = !this.hidden_panels_open;
-                        cx.notify();
-                    })),
-                )
+                this.child(self.render_hidden_panels_toggle(cx))
             })
             .child(div().flex_1())
-            .child(
-                nav_button(
-                    "search",
-                    icon::SEARCH,
-                    style::toolbar_fg(),
-                    self.search_visible,
-                )
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.toggle_search(&super::ToggleSearch, window, cx)
-                })),
-            )
-            .child(
-                nav_button(
-                    "history",
-                    icon::CLOCK,
-                    style::toolbar_fg(),
-                    self.sidebar_view == SidebarView::History,
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_history(cx))),
-            )
-            .child(
-                nav_button("settings", icon::SETTINGS, style::toolbar_fg(), false)
-                    .on_click(cx.listener(|this, _, window, cx| this.open_config(window, cx))),
-            )
+            .child(self.render_search_button(cx))
+            .child(self.render_history_button(cx))
+            .child(self.render_settings_button(cx))
+    }
+
+    fn render_hidden_panels_toggle(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        nav_button(
+            "hidden-panels",
+            icon::EXPAND,
+            style::toolbar_fg(),
+            self.hidden_panels_open,
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.hidden_panels_open = !this.hidden_panels_open;
+            cx.notify();
+        }))
+    }
+
+    fn render_search_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        nav_button(
+            "search",
+            icon::SEARCH,
+            style::toolbar_fg(),
+            self.search_visible,
+        )
+        .on_click(
+            cx.listener(|this, _, window, cx| this.toggle_search(&super::ToggleSearch, window, cx)),
+        )
+    }
+
+    fn render_history_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        nav_button(
+            "history",
+            icon::CLOCK,
+            style::toolbar_fg(),
+            self.sidebar_view == SidebarView::History,
+        )
+        .on_click(cx.listener(|this, _, _, cx| this.toggle_history(cx)))
+    }
+
+    fn render_settings_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        nav_button("settings", icon::SETTINGS, style::toolbar_fg(), false)
+            .on_click(cx.listener(|this, _, window, cx| this.open_config(window, cx)))
     }
 
     fn render_panel_button(&self, panel: PanelId, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -332,18 +340,27 @@ impl Browser {
             .when_some(tab.filter(|t| t.playing || t.muted), |this, tab| {
                 this.child(pinned_audio_badge(tab))
             })
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, event: &MouseDownEvent, _, _| {
-                    this.press_x = event.position.x;
-                }),
-            )
-            .on_click(cx.listener(move |this, _, window, cx| this.select_tab(id, window, cx)))
-            .on_mouse_down(
-                MouseButton::Middle,
-                cx.listener(move |this, _, window, cx| this.close_tab(id, window, cx)),
-            )
-            .on_drag(DraggedTab(id), self.drag_preview(id))
+            .map(|this| self.register_tab_interactions(this, id, cx))
+    }
+
+    fn register_tab_interactions(
+        &self,
+        tab: Stateful<Div>,
+        id: TabId,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        tab.on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, event: &MouseDownEvent, _, _| {
+                this.press_x = event.position.x;
+            }),
+        )
+        .on_click(cx.listener(move |this, _, window, cx| this.select_tab(id, window, cx)))
+        .on_mouse_down(
+            MouseButton::Middle,
+            cx.listener(move |this, _, window, cx| this.close_tab(id, window, cx)),
+        )
+        .on_drag(DraggedTab(id), self.drag_preview(id))
     }
 
     fn render_tab_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -412,41 +429,43 @@ impl Browser {
                 Zone::After => this.child(drop_line(level, px(style::TAB_HEIGHT))),
                 Zone::Inside => this,
             })
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, event: &MouseDownEvent, _, _| {
-                    this.press_x = event.position.x;
-                }),
-            )
-            .on_click(cx.listener(move |this, _, window, cx| this.select_tab(id, window, cx)))
-            .on_mouse_down(
-                MouseButton::Middle,
-                cx.listener(move |this, _, window, cx| this.close_tab(id, window, cx)),
-            )
-            .on_drag(DraggedTab(id), self.drag_preview(id))
+            .map(|this| self.register_tab_interactions(this, id, cx))
             .on_drag_move(cx.listener(
                 move |this, event: &DragMoveEvent<DraggedTab>, window, cx| {
-                    if !event.bounds.contains(&event.event.position) {
-                        return;
-                    }
-                    let zone = zone_at(event.bounds, event.event.position.y);
-                    let level_offset = this.level_offset(event.event.position.x);
-                    let marker = DropMarker::Row {
-                        row: index,
-                        zone,
-                        level_offset,
-                    };
-                    if this.drop_marker != Some(marker) {
-                        this.set_drop_marker(Some(marker), cx);
-                        if zone == Zone::Inside {
-                            this.activate_after_hover(id, window, cx);
-                        }
-                    }
+                    this.update_row_drag_marker(index, id, event, window, cx);
                 },
             ))
             .on_drop(cx.listener(|this, dragged: &DraggedTab, window, cx| {
                 this.drop_tab(dragged.0, window, cx)
             }))
+    }
+
+    fn update_row_drag_marker(
+        &mut self,
+        index: usize,
+        id: TabId,
+        event: &DragMoveEvent<DraggedTab>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let position = event.event.position;
+        if !event.bounds.contains(&position) {
+            return;
+        }
+        let zone = zone_at(event.bounds, position.y);
+        let level_offset = self.level_offset(position.x);
+        let marker = DropMarker::Row {
+            row: index,
+            zone,
+            level_offset,
+        };
+        if self.drop_marker == Some(marker) {
+            return;
+        }
+        self.set_drop_marker(Some(marker), cx);
+        if zone == Zone::Inside {
+            self.activate_after_hover(id, window, cx);
+        }
     }
 
     fn render_tab_body(
@@ -459,12 +478,6 @@ impl Browser {
     ) -> impl IntoElement {
         let id = row.id;
         let audible = tab.is_some_and(|t| t.playing || t.muted);
-        let title_indent = if audible {
-            style::FAVICON - 1.0 + style::AUDIO_BUTTON
-        } else {
-            style::FAVICON - 1.0 + style::FAV_MARGIN + style::TAB_PADDING
-        };
-        let panel = self.tree.panel(id).unwrap_or(0);
         div()
             .relative()
             .size_full()
@@ -482,29 +495,38 @@ impl Browser {
             .when_some(tab.filter(|_| audible), |this, tab| {
                 this.child(self.render_audio_button(id, tab, cx))
             })
-            .child(
-                div()
-                    .absolute()
-                    .top(px(style::TAB_PADDING + style::TITLE_PADDING))
-                    .left(px(style::TAB_PADDING + style::FAV_MARGIN + title_indent))
-                    .right(px(style::TAB_PADDING * 2.0))
-                    .group_hover("tab-row", |s| s.right(px(style::TAB_HEIGHT)))
-                    .line_height(px(style::TITLE_LINE))
-                    .truncate()
-                    .child(tab.map_or_else(|| SharedString::from(""), |t| t.title.clone())),
-            )
+            .child(self.render_tab_title(tab, audible))
             .child(self.render_close_button(id, cx))
-            .when(panel != 0, |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .right_0()
-                        .top(px(style::RADIUS))
-                        .w(px(2.))
-                        .h(px(style::TAB_HEIGHT - style::RADIUS * 2.0))
-                        .bg(PANELS[panel].color.rgb()),
-                )
+            .when(row.panel != 0, |this| {
+                this.child(self.render_panel_indicator(row.panel))
             })
+    }
+
+    fn render_tab_title(&self, tab: Option<&TabState>, audible: bool) -> Div {
+        let title_indent = if audible {
+            style::FAVICON - 1.0 + style::AUDIO_BUTTON
+        } else {
+            style::FAVICON - 1.0 + style::FAV_MARGIN + style::TAB_PADDING
+        };
+        div()
+            .absolute()
+            .top(px(style::TAB_PADDING + style::TITLE_PADDING))
+            .left(px(style::TAB_PADDING + style::FAV_MARGIN + title_indent))
+            .right(px(style::TAB_PADDING * 2.0))
+            .group_hover("tab-row", |s| s.right(px(style::TAB_HEIGHT)))
+            .line_height(px(style::TITLE_LINE))
+            .truncate()
+            .child(tab.map_or_else(|| SharedString::from(""), |t| t.title.clone()))
+    }
+
+    fn render_panel_indicator(&self, panel: PanelId) -> Div {
+        div()
+            .absolute()
+            .right_0()
+            .top(px(style::RADIUS))
+            .w(px(2.))
+            .h(px(style::TAB_HEIGHT - style::RADIUS * 2.0))
+            .bg(PANELS[panel].color.rgb())
     }
 
     /// The favicon; on a parent it also folds and unfolds the branch.
