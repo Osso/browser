@@ -300,6 +300,7 @@ impl HistoryPanel {
         } else {
             "Clear history"
         };
+        let color = clear_color(self.confirm_clear);
         v_flex()
             .flex_none()
             .border_t_1()
@@ -312,8 +313,8 @@ impl HistoryPanel {
                     .justify_center()
                     .text_size(px(13.))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(clear_color(self.confirm_clear))
-                    .child(panel_icon(icon::TRASH).text_color(clear_color(self.confirm_clear)))
+                    .text_color(color)
+                    .child(panel_icon(icon::TRASH).text_color(color))
                     .child(label)
                     .on_click(cx.listener(|this, _, _, cx| this.click_clear(cx))),
             )
@@ -344,12 +345,14 @@ fn render_visit_label(visit: &Visit) -> Div {
 
 fn render_visit_time(visit: &Visit) -> Div {
     let timestamp = visit.timestamp_ms;
+    let offset_seconds = local_offset_at(timestamp);
+    let time = format_time(timestamp, offset_seconds);
     div()
         .flex_none()
         .text_color(rgb(VISIT_TIME_COLOR))
         .text_size(px(11.))
         .text_align(TextAlign::Right)
-        .child(format_time(timestamp, local_offset_at(timestamp)))
+        .child(time)
 }
 
 impl Render for HistoryPanel {
