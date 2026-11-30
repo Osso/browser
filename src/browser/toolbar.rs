@@ -154,7 +154,7 @@ impl Toolbar {
     }
 
     pub fn is_address_focused(&self, window: &Window, cx: &App) -> bool {
-        self.input.read(cx).focus_handle().is_focused(window)
+        self.input.read(cx).focus_handle(cx).is_focused(window)
     }
 
     fn settings(&self) -> Settings {
@@ -235,7 +235,7 @@ impl Toolbar {
         enabled: bool,
         event: fn() -> ToolbarEvent,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> Stateful<Div> {
         let color = if enabled {
             style::toolbar_fg()
         } else {
@@ -257,7 +257,7 @@ impl Toolbar {
             })
     }
 
-    fn render_display(&self) -> impl IntoElement {
+    fn render_display(&self) -> Div {
         let (scheme, host, rest) = split_display_url(&self.page_url);
         let scheme_hidden =
             scheme.eq_ignore_ascii_case("https://") || scheme.eq_ignore_ascii_case("http://");
@@ -292,7 +292,7 @@ impl Toolbar {
         index: usize,
         row: &Suggestion,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> Stateful<Div> {
         let url = row.url.clone();
         let icon = if row.detail.is_some() {
             style::icon::CLOCK
@@ -326,7 +326,7 @@ impl Toolbar {
             )
     }
 
-    fn render_suggestions(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_suggestions(&self, cx: &mut Context<Self>) -> Deferred {
         let rows: Vec<_> = self
             .suggestions
             .iter()
@@ -349,7 +349,7 @@ impl Toolbar {
         )
     }
 
-    fn render_address(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_address(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let focused = self.is_address_focused(window, cx);
         let (scheme, _, _) = split_display_url(&self.page_url);
         let icon = if scheme.eq_ignore_ascii_case("https://") {
