@@ -17,7 +17,6 @@ import tomllib
 from pathlib import Path
 
 from PIL import Image, ImageOps
-
 from seat import Seat, serve_fixtures
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -245,12 +244,12 @@ class Checks:
                 if ok or time.monotonic() >= deadline:
                     break
                 time.sleep(0.25)
-        except Exception as error:
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
             ok, seen = False, f"{type(error).__name__}: {error}"
         if not ok:
             try:
                 seat.screenshot(image_name)
-            except Exception as error:
+            except (OSError, RuntimeError, subprocess.SubprocessError) as error:
                 seen += f"\nScreenshot failed: {error}"
         result = {
             "step": name,
