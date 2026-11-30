@@ -200,11 +200,6 @@ impl TabTree {
         self.nodes.iter().any(|node| node.parent == Some(id))
     }
 
-    /// Returns the number of descendants of a tab.
-    pub fn branch_len(&self, id: TabId) -> usize {
-        self.branch(id).len().saturating_sub(1)
-    }
-
     /// Returns visible unpinned rows in a panel.
     pub fn rows(&self, panel: PanelId) -> Vec<Row> {
         self.visible_unpinned()
