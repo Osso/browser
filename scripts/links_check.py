@@ -32,9 +32,9 @@ def click_open_link(seat: Seat, x: int, y: int, button: str = "left"):
 
 
 def control_click(seat: Seat, x: int, y: int):
-    held_control = ["-k", "Shift_L"] * 40
+    held_text = " " * 40
     keyboard = subprocess.Popen(
-        ["wtype", "-d", "100", "-M", "ctrl", *held_control],
+        ["wtype", "-d", "100", "-M", "ctrl", "--", held_text],
         env=seat.env,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
