@@ -1,0 +1,556 @@
+//! Browser preferences stored as flat, quoted dotted TOML keys in `prefs.toml`.
+//! Only values that differ from their registry defaults are written.
+
+use std::collections::BTreeMap;
+use std::env;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PrefValue {
+    Bool(bool),
+    Int(i64),
+    Str(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PrefKind {
+    Bool,
+    Int { min: i64, max: i64 },
+    Choice(&'static [&'static str]),
+    Str,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct PrefInfo {
+    pub name: &'static str,
+    pub kind: PrefKind,
+    pub default: PrefValue,
+    pub description: &'static str,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PrefValueRef {
+    Bool(bool),
+    Int(i64),
+    Str(&'static str),
+}
+
+impl PrefValueRef {
+    fn to_value(self) -> PrefValue {
+        match self {
+            Self::Bool(value) => PrefValue::Bool(value),
+            Self::Int(value) => PrefValue::Int(value),
+            Self::Str(value) => PrefValue::Str(value.to_owned()),
+        }
+    }
+}
+
+const SEARCH_ENGINES: &[&str] = &["b", "g", "y", "a", "d", "w"];
+const TAB_POSITIONS: &[&str] = &["start", "end"];
+const OPENED_FROM_PAGE: &[&str] = &["sibling", "child"];
+
+struct PrefEntry {
+    name: &'static str,
+    kind: PrefKind,
+    default: PrefValueRef,
+    description: &'static str,
+}
+
+static PREFS: &[PrefEntry] = &[
+    PrefInfo {
+        name: "history.enabled",
+        kind: PrefKind::Bool,
+        default: PrefValueRef::Bool(true),
+        description: "Record page visits in browsing history.",
+    },
+    PrefInfo {
+        name: "history.suggestions",
+        kind: PrefKind::Int { min: 0, max: 20 },
+        default: PrefValueRef::Int(8),
+        description: "Maximum number of history suggestions in the address bar; 0 disables them.",
+    },
+    PrefInfo {
+        name: "privacy.tracking_prevention",
+        kind: PrefKind::Bool,
+        default: PrefValueRef::Bool(true),
+        description: "Enable WebKit Intelligent Tracking Prevention for each session.",
+    },
+    PrefInfo {
+        name: "search.default_engine",
+        kind: PrefKind::Choice(SEARCH_ENGINES),
+        default: PrefValueRef::Str("b"),
+        description: "Search-engine shortcut used for searches without an explicit shortcut.",
+    },
+    PrefInfo {
+        name: "sidebar.hide_empty_panels",
+        kind: PrefKind::Bool,
+        default: PrefValueRef::Bool(true),
+        description: "Hide sidebar panels that have no tabs.",
+    },
+    PrefInfo {
+        name: "sidebar.wheel_switches_panels",
+        kind: PrefKind::Bool,
+        default: PrefValueRef::Bool(true),
+        description: "Switch sidebar panels when the pointer wheel is used over the panel bar.",
+    },
+    PrefInfo {
+        name: "tabs.close_folded_branch",
+        kind: PrefKind::Bool,
+        default: PrefValueRef::Bool(true),
+        description: "Close a folded tab's branch when its parent tab is closed.",
+    },
+    PrefInfo {
+        name: "tabs.new_tab_position",
+        kind: PrefKind::Choice(TAB_POSITIONS),
+        default: PrefValueRef::Str("start"),
+        description: "Position for new tabs that do not have an opener tab.",
+    },
+    PrefInfo {
+        name: "tabs.opened_from_page",
+        kind: PrefKind::Choice(OPENED_FROM_PAGE),
+        default: PrefValueRef::Str("sibling"),
+        description: "Place tabs opened from a page after its branch or as its last child.",
+    },
+];
+
+#[derive(Clone, Debug)]
+pub struct PrefRow {
+    pub name: &'static str,
+    pub kind_label: &'static str,
+    pub value_text: String,
+    pub modified: bool,
+    pub description: &'static str,
+}
+
+#[derive(Debug)]
+pub struct Prefs {
+    path: PathBuf,
+    modified: BTreeMap<String, PrefValue>,
+    defaults: BTreeMap<String, PrefValue>,
+}
+
+pub fn prefs() -> Vec<PrefInfo> {
+    PREFS
+        .iter()
+        .map(|pref| PrefInfo {
+            name: pref.name,
+            kind: pref.kind,
+            default: pref.default.to_value(),
+            description: pref.description,
+        })
+        .collect()
+}
+
+impl Prefs {
+    pub fn load(path: impl AsRef<Path>) -> Result<Self, String> {
+        let path = path.as_ref().to_path_buf();
+        let contents = match fs::read_to_string(&path) {
+            Ok(contents) => contents,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(error) => return Err(format!("read {}: {error}", path.display())),
+        };
+        let values = parse_preferences(&contents, &path)?;
+        Ok(Self {
+            path,
+            modified: values,
+            defaults: default_values(),
+        })
+    }
+
+    pub fn default_path() -> PathBuf {
+        if let Some(config_home) = env::var_os("XDG_CONFIG_HOME") {
+            return PathBuf::from(config_home).join("browser/prefs.toml");
+        }
+        env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join(".config/browser/prefs.toml")
+    }
+
+    pub fn get(&self, name: &str) -> &PrefValue {
+        self.modified
+            .get(name)
+            .or_else(|| find_pref(name).map(|_| self.default_value(name)))
+            .unwrap_or_else(|| panic!("unregistered preference: {name}"))
+    }
+
+    pub fn bool(&self, name: &str) -> bool {
+        match self.get(name) {
+            PrefValue::Bool(value) => *value,
+            _ => panic!("preference {name} is not boolean"),
+        }
+    }
+
+    pub fn int(&self, name: &str) -> i64 {
+        match self.get(name) {
+            PrefValue::Int(value) => *value,
+            _ => panic!("preference {name} is not an integer"),
+        }
+    }
+
+    pub fn str(&self, name: &str) -> &str {
+        match self.get(name) {
+            PrefValue::Str(value) => value,
+            _ => panic!("preference {name} is not a string"),
+        }
+    }
+
+    pub fn is_modified(&self, name: &str) -> bool {
+        if find_pref(name).is_none() {
+            panic!("unregistered preference: {name}");
+        }
+        self.modified.contains_key(name)
+    }
+
+    pub fn set(&mut self, name: &str, value: PrefValue) -> Result<(), String> {
+        let pref = find_pref(name).ok_or_else(|| format!("unregistered preference: {name}"))?;
+        validate_value(pref, &value)?;
+        let mut modified = self.modified.clone();
+        if value == pref.default.to_value() {
+            modified.remove(name);
+        } else {
+            modified.insert(name.to_owned(), value);
+        }
+        write_preferences(&self.path, &modified)?;
+        self.modified = modified;
+        Ok(())
+    }
+
+    pub fn reset(&mut self, name: &str) -> Result<(), String> {
+        find_pref(name).ok_or_else(|| format!("unregistered preference: {name}"))?;
+        let mut modified = self.modified.clone();
+        modified.remove(name);
+        write_preferences(&self.path, &modified)?;
+        self.modified = modified;
+        Ok(())
+    }
+
+    pub fn toggle(&mut self, name: &str) -> Result<(), String> {
+        let next = match self.get(name) {
+            PrefValue::Bool(value) => PrefValue::Bool(!value),
+            _ => return Err(format!("preference {name} is not boolean")),
+        };
+        self.set(name, next)
+    }
+
+    pub fn rows(&self, filter: &str) -> Vec<PrefRow> {
+        let filter = filter.to_lowercase();
+        let mut rows: Vec<_> = PREFS
+            .iter()
+            .filter(|pref| pref.name.to_lowercase().contains(&filter))
+            .map(|pref| PrefRow {
+                name: pref.name,
+                kind_label: kind_label(pref.kind),
+                value_text: value_text(self.get(pref.name)),
+                modified: self.is_modified(pref.name),
+                description: pref.description,
+            })
+            .collect();
+        rows.sort_by(|left, right| left.name.cmp(right.name));
+        rows
+    }
+
+    fn default_value(&self, name: &str) -> &PrefValue {
+        self.defaults
+            .get(name)
+            .expect("every registered preference has a default")
+    }
+}
+
+fn find_pref(name: &str) -> Option<&'static PrefEntry> {
+    PREFS.iter().find(|pref| pref.name == name)
+}
+
+fn default_values() -> BTreeMap<String, PrefValue> {
+    PREFS
+        .iter()
+        .map(|pref| (pref.name.to_owned(), pref.default.to_value()))
+        .collect()
+}
+
+fn parse_preferences(contents: &str, path: &Path) -> Result<BTreeMap<String, PrefValue>, String> {
+    if contents.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let document: toml::Value = contents
+        .parse()
+        .map_err(|error| format!("parse {}: {error}", path.display()))?;
+    let Some(table) = document.as_table() else {
+        return Err(format!("parse {}: expected a TOML table", path.display()));
+    };
+    let mut flattened = BTreeMap::new();
+    flatten_table(table, "", &mut flattened);
+    Ok(flattened
+        .into_iter()
+        .filter_map(|(name, raw)| load_value(&name, &raw))
+        .collect())
+}
+
+fn flatten_table(table: &toml::Table, prefix: &str, flattened: &mut BTreeMap<String, toml::Value>) {
+    for (key, value) in table {
+        let name = if prefix.is_empty() {
+            key.clone()
+        } else {
+            format!("{prefix}.{key}")
+        };
+        if let Some(nested) = value.as_table() {
+            flatten_table(nested, &name, flattened);
+        } else {
+            flattened.insert(name, value.clone());
+        }
+    }
+}
+
+fn load_value(name: &str, raw: &toml::Value) -> Option<(String, PrefValue)> {
+    let Some(pref) = find_pref(name) else {
+        log::warn!("ignoring unknown preference key {name:?}");
+        return None;
+    };
+    let value = match raw {
+        toml::Value::Boolean(value) => PrefValue::Bool(*value),
+        toml::Value::Integer(value) => PrefValue::Int(*value),
+        toml::Value::String(value) => PrefValue::Str(value.clone()),
+        _ => {
+            log::warn!("invalid value type for preference {name:?}; using default");
+            return None;
+        }
+    };
+    if let Err(error) = validate_value(pref, &value) {
+        log::warn!("invalid preference {name:?}: {error}; using default");
+        return None;
+    }
+    if value == pref.default.to_value() {
+        return None;
+    }
+    Some((name.to_owned(), value))
+}
+
+fn validate_value(pref: &PrefEntry, value: &PrefValue) -> Result<(), String> {
+    match (pref.kind, value) {
+        (PrefKind::Bool, PrefValue::Bool(_)) | (PrefKind::Str, PrefValue::Str(_)) => Ok(()),
+        (PrefKind::Int { min, max }, PrefValue::Int(value)) if (min..=max).contains(value) => {
+            Ok(())
+        }
+        (PrefKind::Int { min, max }, PrefValue::Int(value)) => {
+            Err(format!("value {value} is outside {min}..={max}"))
+        }
+        (PrefKind::Choice(choices), PrefValue::Str(value)) if choices.contains(&value.as_str()) => {
+            Ok(())
+        }
+        (PrefKind::Choice(choices), PrefValue::Str(value)) => Err(format!(
+            "value {value:?} is not one of {}",
+            choices.join(", ")
+        )),
+        _ => Err(format!("wrong value type for {}", pref.name)),
+    }
+}
+
+fn kind_label(kind: PrefKind) -> &'static str {
+    match kind {
+        PrefKind::Bool => "boolean",
+        PrefKind::Int { .. } => "integer",
+        PrefKind::Choice(_) | PrefKind::Str => "string",
+    }
+}
+
+fn value_text(value: &PrefValue) -> String {
+    match value {
+        PrefValue::Bool(value) => value.to_string(),
+        PrefValue::Int(value) => value.to_string(),
+        PrefValue::Str(value) => value.clone(),
+    }
+}
+
+static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+fn write_preferences(path: &Path, values: &BTreeMap<String, PrefValue>) -> Result<(), String> {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent).map_err(|error| format!("create {}: {error}", parent.display()))?;
+    let contents = serialize_preferences(values)?;
+    let temp_path = temporary_path(path);
+    let write_result = write_temp_file(&temp_path, contents.as_bytes());
+    if let Err(error) = write_result {
+        let _ = fs::remove_file(&temp_path);
+        return Err(error);
+    }
+    if let Err(error) = fs::rename(&temp_path, path) {
+        let _ = fs::remove_file(&temp_path);
+        return Err(format!("replace {}: {error}", path.display()));
+    }
+    Ok(())
+}
+
+fn serialize_preferences(values: &BTreeMap<String, PrefValue>) -> Result<String, String> {
+    let mut table = toml::Table::new();
+    for (name, value) in values {
+        let raw = match value {
+            PrefValue::Bool(value) => toml::Value::Boolean(*value),
+            PrefValue::Int(value) => toml::Value::Integer(*value),
+            PrefValue::Str(value) => toml::Value::String(value.clone()),
+        };
+        table.insert(name.clone(), raw);
+    }
+    toml::to_string_pretty(&toml::Value::Table(table))
+        .map_err(|error| format!("serialize preferences: {error}"))
+}
+
+fn temporary_path(path: &Path) -> PathBuf {
+    let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let file_name = path.file_name().unwrap_or_default().to_string_lossy();
+    path.with_file_name(format!(
+        ".{file_name}.{}.{}.tmp",
+        std::process::id(),
+        sequence
+    ))
+}
+
+fn write_temp_file(path: &Path, contents: &[u8]) -> Result<(), String> {
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|error| format!("create {}: {error}", path.display()))?;
+    file.write_all(contents)
+        .and_then(|()| file.sync_all())
+        .map_err(|error| format!("write {}: {error}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new() -> Self {
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("system clock before Unix epoch")
+                .as_nanos();
+            let path = env::temp_dir().join(format!("browser-prefs-{}-{now}", std::process::id()));
+            fs::create_dir_all(&path).expect("create test directory");
+            Self(path)
+        }
+
+        fn prefs_path(&self) -> PathBuf {
+            self.0.join("browser/prefs.toml")
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            fs::remove_dir_all(&self.0).expect("remove test directory");
+        }
+    }
+
+    #[test]
+    fn defaults_are_available_without_a_file() {
+        let temp = TempDir::new();
+        let prefs = Prefs::load(temp.prefs_path()).unwrap();
+        assert_eq!(prefs.str("search.default_engine"), "b");
+        assert_eq!(prefs.int("history.suggestions"), 8);
+        assert!(prefs.bool("history.enabled"));
+        assert!(!prefs.is_modified("history.enabled"));
+    }
+
+    #[test]
+    fn set_persists_only_modified_values_and_reload_restores_them() {
+        let temp = TempDir::new();
+        let path = temp.prefs_path();
+        let mut prefs = Prefs::load(&path).unwrap();
+        prefs
+            .set("history.enabled", PrefValue::Bool(false))
+            .unwrap();
+        prefs
+            .set("history.suggestions", PrefValue::Int(12))
+            .unwrap();
+        let contents = fs::read_to_string(&path).unwrap();
+        assert!(contents.contains("\"history.enabled\" = false"));
+        assert!(contents.contains("\"history.suggestions\" = 12"));
+        assert!(!contents.contains("search.default_engine"));
+        let reloaded = Prefs::load(&path).unwrap();
+        assert!(!reloaded.bool("history.enabled"));
+        assert_eq!(reloaded.int("history.suggestions"), 12);
+    }
+
+    #[test]
+    fn reset_removes_preference_from_file() {
+        let temp = TempDir::new();
+        let path = temp.prefs_path();
+        let mut prefs = Prefs::load(&path).unwrap();
+        prefs
+            .set("history.enabled", PrefValue::Bool(false))
+            .unwrap();
+        prefs.reset("history.enabled").unwrap();
+        assert!(
+            !fs::read_to_string(path)
+                .unwrap()
+                .contains("history.enabled")
+        );
+        assert!(prefs.bool("history.enabled"));
+        assert!(!prefs.is_modified("history.enabled"));
+    }
+
+    #[test]
+    fn rejects_invalid_choice_and_integer_range() {
+        let temp = TempDir::new();
+        let mut prefs = Prefs::load(temp.prefs_path()).unwrap();
+        assert!(
+            prefs
+                .set("search.default_engine", PrefValue::Str("unknown".into()))
+                .is_err()
+        );
+        assert!(
+            prefs
+                .set("history.suggestions", PrefValue::Int(21))
+                .is_err()
+        );
+        assert_eq!(prefs.str("search.default_engine"), "b");
+        assert_eq!(prefs.int("history.suggestions"), 8);
+    }
+
+    #[test]
+    fn ignores_unknown_keys_and_wrongly_typed_values() {
+        let temp = TempDir::new();
+        let path = temp.prefs_path();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            &path,
+            "\"history.enabled\" = 17\n\"unknown.option\" = true\n",
+        )
+        .unwrap();
+        let prefs = Prefs::load(path).unwrap();
+        assert!(prefs.bool("history.enabled"));
+        assert!(!prefs.is_modified("history.enabled"));
+    }
+
+    #[test]
+    fn rows_filter_case_insensitively_and_report_modified_values() {
+        let temp = TempDir::new();
+        let mut prefs = Prefs::load(temp.prefs_path()).unwrap();
+        prefs
+            .set("history.enabled", PrefValue::Bool(false))
+            .unwrap();
+        let rows = prefs.rows("HISTORY.");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].name, "history.enabled");
+        assert_eq!(rows[0].value_text, "false");
+        assert!(rows[0].modified);
+        assert!(!rows[1].modified);
+    }
+
+    #[test]
+    fn toggle_changes_boolean_preference() {
+        let temp = TempDir::new();
+        let mut prefs = Prefs::load(temp.prefs_path()).unwrap();
+        prefs.toggle("history.enabled").unwrap();
+        assert!(!prefs.bool("history.enabled"));
+        prefs.toggle("history.enabled").unwrap();
+        assert!(prefs.bool("history.enabled"));
+        assert!(!prefs.is_modified("history.enabled"));
+    }
+}
