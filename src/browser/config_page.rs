@@ -240,23 +240,25 @@ impl ConfigPage {
     }
 
     fn render_row_cells(&self, row: PrefRow, window: &Window, cx: &mut Context<Self>) -> Div {
+        let active_edit = self.edit.filter(|edit| edit.name == row.name);
         h_flex()
             .gap_3()
             .items_center()
             .child(render_name(&row))
-            .child(self.render_value(&row, window, cx))
+            .child(self.render_value(&row, active_edit, window, cx))
             .child(type_cell().child(row.kind_label))
-            .child(self.render_actions(row, cx))
+            .child(self.render_actions(row, active_edit, cx))
     }
 
     fn render_value(
         &self,
         row: &PrefRow,
+        active_edit: Option<Edit>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let cell = value_cell().font_weight(FontWeight::MEDIUM);
-        let Some(edit) = self.edit.filter(|edit| edit.name == row.name) else {
+        let Some(edit) = active_edit else {
             return cell.child(div().truncate().child(row.value_text.clone()));
         };
         match edit.kind {
@@ -286,13 +288,17 @@ impl ConfigPage {
             }))
     }
 
-    fn render_primary_action(&self, row: PrefRow, cx: &mut Context<Self>) -> Button {
+    fn render_primary_action(
+        &self,
+        row: PrefRow,
+        active_edit: Option<Edit>,
+        cx: &mut Context<Self>,
+    ) -> Button {
         let name = row.name;
         let edit = Edit {
             name,
             kind: row.kind,
         };
-        let editing = self.edit.is_some_and(|edit| edit.name == name);
         match row.kind {
             PrefKind::Bool => action_button(
                 "toggle",
@@ -304,7 +310,7 @@ impl ConfigPage {
                 cx.stop_propagation();
                 this.toggle(name, window, cx);
             })),
-            _ if editing => {
+            _ if active_edit.is_some() => {
                 action_button("cancel", svg().data(style::icon::CLOSE), "Cancel edit", cx)
                     .on_click(cx.listener(|this, _, window, cx| this.cancel_edit(window, cx)))
             }
@@ -316,10 +322,15 @@ impl ConfigPage {
         }
     }
 
-    fn render_actions(&self, row: PrefRow, cx: &mut Context<Self>) -> Div {
+    fn render_actions(
+        &self,
+        row: PrefRow,
+        active_edit: Option<Edit>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let name = row.name;
         let modified = row.modified;
-        let primary = self.render_primary_action(row, cx);
+        let primary = self.render_primary_action(row, active_edit, cx);
         actions_cell().child(primary).when(modified, |cell| {
             cell.child(
                 action_button(
