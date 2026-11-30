@@ -15,20 +15,20 @@ from pathlib import Path
 
 from PIL import Image
 
+from layout import (
+    ROOT, AUDIO_BADGE, AUDIO_BADGE_CLICK, AUDIO_BACKGROUND, AUDIO_ICON_SIZE,
+    PAGE_X, PAGE_MIDDLE,
+)
 from seat import Seat, serve_fixtures
 
-ROOT = Path(__file__).resolve().parent.parent
 AUDIO_EVENT = re.compile(r"Audio \{ tab: 0, playing: (true|false), muted: (true|false) \}")
-BADGE = (30, 45, 42, 57)
-BADGE_CLICK = (36, 51)
-PAGE = (700, 500)
 
 
 def icon_mask(name: str) -> list[float]:
     """Rasterize the actual 12px icon; compare its alpha mask to the screenshot."""
     svg = ROOT / "assets/icons" / f"{name}-badge.svg"
     png = subprocess.run(
-        ["rsvg-convert", "-w", "12", "-h", "12", str(svg)],
+        ["rsvg-convert", "-w", str(AUDIO_ICON_SIZE), "-h", str(AUDIO_ICON_SIZE), str(svg)],
         capture_output=True, check=True,
     ).stdout
     with Image.open(io.BytesIO(png)) as image:
@@ -53,8 +53,8 @@ class AudioCheck:
     def badge(self) -> tuple[str, dict[str, float]]:
         with Image.open(self.image) as image:
             gray = image.convert("L")
-            background = gray.getpixel((28, 43))
-            samples = gray.crop(BADGE).tobytes()
+            background = gray.getpixel(AUDIO_BACKGROUND)
+            samples = gray.crop(AUDIO_BADGE).tobytes()
             actual = [max(0, (value - background) / (255 - background)) for value in samples]
         errors = {
             name: round(sum(abs(a - b) for a, b in zip(actual, mask)) / len(mask), 3)
@@ -90,18 +90,18 @@ class AudioCheck:
 
     def click_word(self, word: str):
         position = self.seat.find_text(self.image, word)
-        if position and position[0] >= 260:
+        if position and position[0] >= PAGE_X:
             self.seat.click(*position)
         else:
             print(f"Page control {word!r} not found in {self.image}", flush=True)
-        self.seat.move(*PAGE)
+        self.seat.move(*PAGE_MIDDLE)
 
     def toggle(self, muted: bool, enabled: bool):
         name = "mute" if muted else "unmute"
         offset = self.offset()
         if enabled:
-            self.seat.click(*BADGE_CLICK)
-            self.seat.move(*PAGE)
+            self.seat.click(*AUDIO_BADGE_CLICK)
+            self.seat.move(*PAGE_MIDDLE)
         return self.check(
             name,
             lambda seen: enabled and seen["audio_event"] is not None

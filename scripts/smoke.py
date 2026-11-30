@@ -23,28 +23,15 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
+from layout import (
+    ROOT, PAGE_X, PAGE_Y, PROBE_FIELD, PROBE_LINK, PAGE_MIDDLE, SIDEBAR_EMPTY,
+    FIRST_TAB_ROW, SECOND_TAB_ROW, PANEL_TABS, PANEL_REDDIT, REDDIT_NEW_TAB,
+    SETTINGS_BUTTON, CONFIG_FILTER, CONFIG_ROW_ACTION, CONFIG_WIKIPEDIA_CHOICE,
+    ADDRESS_REGION, TAB_LIST_REGION, PROBE_FIELD_TEXT,
+)
 from seat import Seat, serve_fixtures
 
-ROOT = Path(__file__).resolve().parent.parent
 PROBE = (ROOT / "scripts/fixtures/input.html").as_uri()
-
-PROBE_FIELD = (482, 308)
-PROBE_LINK = (362, 370)
-PAGE_MIDDLE = (700, 500)
-SIDEBAR_EMPTY = (100, 500)
-FIRST_TAB_ROW = (100, 51)
-SECOND_TAB_ROW = (100, 83)
-PANEL_TABS = (17, 17)
-PANEL_REDDIT = (49, 17)
-REDDIT_NEW_TAB = (114, 51)
-SETTINGS_BUTTON = (243, 17)
-CONFIG_FILTER = (500, 72)
-CONFIG_ENGINE_EDIT = (1237, 205)
-CONFIG_ENGINE_WIKIPEDIA = (923, 205)
-CONFIG_HIDE_EMPTY_ACTION = (1237, 205)
-ADDRESS_REGION = (390, 4, 1276, 35)
-TAB_LIST_REGION = (0, 36, 260, 200)
-PROBE_FIELD_TEXT = (282, 294, 684, 323)
 
 
 class Smoke:
@@ -147,7 +134,8 @@ def run(seat: Seat, fixtures: str) -> list:
     seat.click(*PROBE_FIELD)
     seat.type("Hello World")
     text = s.look("typed")
-    s.check("click reaches the page at page coordinates", re.search(r"click b0 222,268 n1", text), s.line(text, "CLICK"))
+    local_x, local_y = PROBE_FIELD[0] - PAGE_X, PROBE_FIELD[1] - PAGE_Y
+    s.check("click reaches the page at page coordinates", re.search(fr"click b0 {local_x},{local_y} n1", text), s.line(text, "CLICK"))
     field = s.region(PROBE_FIELD_TEXT, psm=7)
     s.check("typed text lands in the field", "hello world" in field, field)
     s.check("keydown reports the key", "key d" in text, s.line(text, "KEY"))
@@ -180,8 +168,9 @@ def run(seat: Seat, fixtures: str) -> list:
 
     seat.drag(PAGE_MIDDLE, SIDEBAR_EMPTY)
     text = s.look("drag-out")
-    # Page-local x of the sidebar point is 100 - 260 = -160.
-    s.check("a drag that leaves the page still reports its release", re.search(r"up -?160,", text), s.line(text, "DRAG"))
+    # OCR can miss the minus sign on the negative page-local x.
+    drag_x = PAGE_X - SIDEBAR_EMPTY[0]
+    s.check("a drag that leaves the page still reports its release", re.search(fr"up -?{drag_x},", text), s.line(text, "DRAG"))
 
     seat.click(*PROBE_LINK)
     s.look("link")
@@ -220,9 +209,9 @@ def run(seat: Seat, fixtures: str) -> list:
     filter_config(seat, "search.default_engine")
     text = s.look("config-filtered")
     s.check("about:config filters by preference name", "search.default_engine" in text and "history.enabled" not in text, text)
-    seat.click(*CONFIG_ENGINE_EDIT)
+    seat.click(*CONFIG_ROW_ACTION)
     s.look("config-engine-choices")
-    seat.click(*CONFIG_ENGINE_WIKIPEDIA)
+    seat.click(*CONFIG_WIKIPEDIA_CHOICE)
     text = s.look("config-engine-changed")
     prefs = s.prefs()
     s.check("about:config saves only the changed preference", prefs == {"search.default_engine": "w"}, repr(prefs))
@@ -252,7 +241,7 @@ def check_cookie_isolation(s: Smoke, fixtures: str):
     filter_config(seat, "sidebar.hide_empty_panels")
     s.look("config-show-panels")
     # Show empty panels so this test can use the panel buttons directly.
-    seat.click(*CONFIG_HIDE_EMPTY_ACTION)
+    seat.click(*CONFIG_ROW_ACTION)
     s.look("config-panels-visible")
     prefs = s.prefs()
     s.check("about:config shows empty panels", prefs.get("sidebar.hide_empty_panels") is False, repr(prefs))
@@ -283,7 +272,7 @@ def check_cookie_isolation(s: Smoke, fixtures: str):
     # Restore panel visibility and prove the only saved change is the engine.
     seat.click(*FIRST_TAB_ROW)
     s.look("config-reset-panel-visibility")
-    seat.click(*CONFIG_HIDE_EMPTY_ACTION)
+    seat.click(*CONFIG_ROW_ACTION)
     s.look("config-panel-visibility-reset")
     prefs = s.prefs()
     s.check("reset removes the panel visibility override", prefs == {"search.default_engine": "w"}, repr(prefs))

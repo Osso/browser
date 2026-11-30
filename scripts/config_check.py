@@ -17,14 +17,14 @@ import tomllib
 from pathlib import Path
 
 from PIL import Image, ImageOps
+from layout import (
+    ROOT, SETTINGS_BUTTON, SECOND_TAB_ROW, CONFIG_FILTER, CONFIG_ROW_ACTION,
+    CONFIG_GOOGLE_CHOICE, CONFIG_VALUE_EDIT, PAGE_MIDDLE, ADDRESS_REGION,
+    ADDRESS_CLICK, SEARCH_ROW, TWO_TAB_REGION, PAGE_X, PAGE_Y, PAGE_ORIGIN,
+    CONFIG_NAME_ROWS, CONFIG_VALUE_REGION, CONFIG_ERROR_REGION,
+    PROBE_MARKER_START, PROBE_MARKER_END,
+)
 from seat import Seat, serve_fixtures
-
-ROOT = Path(__file__).resolve().parent.parent
-SETTINGS = (243, 17)
-WEB_TAB = (100, 83)
-FILTER = (500, 72)
-ROW_ACTION = (1237, 205)
-GOOGLE_CHOICE = (799, 205)
 TRACKING = "privacy.tracking_prevention"
 ENGINE = "search.default_engine"
 SUGGESTIONS = "history.suggestions"
@@ -41,10 +41,10 @@ def navigate(seat, text):
 
 
 def filter_rows(seat, name):
-    seat.click(*FILTER)
+    seat.click(*CONFIG_FILTER)
     seat.key("a", ("ctrl",))
     seat.type(name)
-    seat.move(500, 500)
+    seat.move(*PAGE_MIDDLE)
 
 
 def region_text(image, box, psm=6):
@@ -64,11 +64,11 @@ def region_text(image, box, psm=6):
 
 
 def row_text(image):
-    return region_text(image, (276, 177, 740, 700))
+    return region_text(image, CONFIG_NAME_ROWS)
 
 
 def address_text(image):
-    return region_text(image, (390, 4, 1276, 35), psm=7)
+    return region_text(image, ADDRESS_REGION, psm=7)
 
 
 def prefs_path(seat):
@@ -105,7 +105,8 @@ def web_position(seat, image):
     # Check the two page edges, not only the presence of the fixture's text.
     with Image.open(image) as screen:
         screen = screen.convert("RGB")
-        points = [(260, 40), (259, 40), (260, 39), (1160, 80), (1239, 159)]
+        points = [PAGE_ORIGIN, (PAGE_X - 1, PAGE_Y), (PAGE_X, PAGE_Y - 1),
+                  PROBE_MARKER_START, PROBE_MARKER_END]
         colors = [screen.getpixel(point) for point in points]
     text = seat.text(image).lower()
     white, left, top, red_start, red_end = colors
@@ -121,7 +122,7 @@ def web_position(seat, image):
 
 def config_tab(seat, image):
     address = address_text(image)
-    tabs = region_text(image, (0, 36, 260, 110))
+    tabs = region_text(image, TWO_TAB_REGION)
     return (
         "about:config" in address and "about:config" in tabs and "input probe" in tabs,
         f"address: {address}\ntabs: {tabs}",
@@ -145,7 +146,7 @@ def config_covers_web(seat, image):
 
 def filtered(image, name, value=None):
     text = row_text(image)
-    actual_value = region_text(image, (745, 177, 1060, 234), psm=7)
+    actual_value = region_text(image, CONFIG_VALUE_REGION, psm=7)
     other_names = (
         TRACKING,
         ENGINE,
@@ -174,25 +175,25 @@ def saved(seat, expected):
 
 
 def submit_invalid(seat):
-    seat.click(*ROW_ACTION)
-    seat.click(800, 205)
+    seat.click(*CONFIG_ROW_ACTION)
+    seat.click(*CONFIG_VALUE_EDIT)
     seat.key("a", ("ctrl",))
     seat.type("21")
     seat.key("Return")
-    seat.move(500, 500)
+    seat.move(*PAGE_MIDDLE)
 
 
 def invalid_error(image):
     # Crop the name/description/error column separately from the bright editor.
-    text = region_text(image, (276, 177, 740, 270))
+    text = region_text(image, CONFIG_ERROR_REGION)
     ok = SUGGESTIONS in text and re.search(r"value 21\s*is outside 0\.\.=20", text)
     return bool(ok), text
 
 
 def select_google(seat):
-    seat.click(*ROW_ACTION)
-    seat.click(*GOOGLE_CHOICE)
-    seat.move(500, 500)
+    seat.click(*CONFIG_ROW_ACTION)
+    seat.click(*CONFIG_GOOGLE_CHOICE)
+    seat.move(*PAGE_MIDDLE)
 
 
 def address_shortcut(image, probe):
@@ -202,14 +203,14 @@ def address_shortcut(image, probe):
 
 def enter_query(seat):
     # Test the choice through the clickable address bar independently of Ctrl+L.
-    seat.click(600, 18)
+    seat.click(*ADDRESS_CLICK)
     seat.key("a", ("ctrl",))
     seat.type(QUERY)
 
 
 def google_suggestion(image):
     address = address_text(image)
-    suggestion = region_text(image, (390, 40, 1268, 71), psm=7)
+    suggestion = region_text(image, SEARCH_ROW, psm=7)
     return address == QUERY and f"google search: {QUERY}" in suggestion, (
         f"address: {address}\nsuggestion: {suggestion}"
     )
@@ -273,7 +274,7 @@ class Checks:
             seat,
             prefix + "settings-opens-new-config-tab",
             lambda image: config_tab(seat, image),
-            lambda: seat.click(*SETTINGS),
+            lambda: seat.click(*SETTINGS_BUTTON),
         )
         self.check(
             seat,
@@ -294,7 +295,7 @@ class Checks:
             seat,
             "toggle-writes-only-changed-bool",
             lambda image: saved(seat, {TRACKING: False}),
-            lambda: seat.click(*ROW_ACTION),
+            lambda: seat.click(*CONFIG_ROW_ACTION),
         )
 
         def live_itp(_):
@@ -336,7 +337,7 @@ class Checks:
             seat,
             "reset-removes-override",
             removed_override,
-            lambda: seat.click(*ROW_ACTION),
+            lambda: seat.click(*CONFIG_ROW_ACTION),
         )
         self.check(
             seat,
@@ -373,9 +374,9 @@ class Checks:
         )
         self.check(
             seat,
-            "switch-to-web-restores-page-at-x260-y40",
+            f"switch-to-web-restores-page-at-x{PAGE_X}-y{PAGE_Y}",
             lambda image: web_position(seat, image),
-            lambda: seat.click(*WEB_TAB),
+            lambda: seat.click(*SECOND_TAB_ROW),
         )
         self.check(
             seat,

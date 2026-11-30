@@ -10,12 +10,8 @@ import subprocess
 import time
 from pathlib import Path
 
+from layout import ROOT, FIRST_TAB_ROW, PAGE_X, PAGE_Y
 from seat import Seat, serve_fixtures
-
-ROOT = Path(__file__).resolve().parent.parent
-FIRST_TAB_ROW = (100, 51)
-PAGE_X = 260
-PAGE_Y = 40
 LINK_X = PAGE_X + 40
 
 

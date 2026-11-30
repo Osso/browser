@@ -17,9 +17,8 @@ import sys
 import time
 from pathlib import Path
 
+from layout import ROOT
 from seat import Seat, serve_fixtures
-
-ROOT = Path(__file__).resolve().parent.parent
 CLIPS = {
     "h264.mp4": ["-c:v", "libx264"],
     "vp9.webm": ["-c:v", "libvpx-vp9", "-b:v", "1M", "-deadline", "realtime"],

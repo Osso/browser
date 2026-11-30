@@ -19,9 +19,8 @@ import re
 import time
 from pathlib import Path
 
+from layout import ROOT
 from seat import Seat, serve_fixtures
-
-ROOT = Path(__file__).resolve().parent.parent
 CLOCK_TICKS = os.sysconf("SC_CLK_TCK")
 
 

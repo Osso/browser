@@ -17,16 +17,14 @@ import time
 
 from PIL import Image, ImageOps
 
+from layout import (
+    ROOT, CLOCK, HISTORY_FILTER as FILTER, HISTORY_SIDEBAR as SIDEBAR,
+    HISTORY_ROWS as ROWS, HISTORY_CLEAR as CLEAR, HISTORY_CLEAR_CLICK,
+    SUGGESTIONS, PAGE_X, SCREEN_WIDTH, page_crop,
+)
 from seat import Seat, serve_fixtures
 
-ROOT = Path(__file__).resolve().parent.parent
-CLOCK = (211, 18)
-FILTER = (110, 58)
-SIDEBAR = (0, 36, 260, 300)
-ROWS = (0, 76, 260, 300)
-CLEAR = (0, 680, 260, 720)
-SUGGESTIONS = (370, 40, 1280, 220)
-PAGE = (260, 40, 1000, 360)
+PAGE = page_crop(0, 0, 740, 320)
 PAGES = (
     ("alpine", "Alpine Final", "landing one"),
     ("birch", "Birch Grove", "landing two"),
@@ -196,7 +194,7 @@ def check_title_update(checks, seat, base, image):
         return updated and latest_titles(seat.out).get(target) == "Alpine Final" and "alpine final" in text, repr(rows) + "\n" + text
 
     checks.check(seat, "title change after load appends an update", observe,
-                 action=lambda: click_word(seat, image, (260, 40, 1280, 400), "RENAME"))
+                 action=lambda: click_word(seat, image, page_crop(0, 0, SCREEN_WIDTH - PAGE_X, 360), "RENAME"))
 
 
 def check_visits(checks, seat, base):
@@ -310,7 +308,7 @@ def check_restart(checks, seat, before, base):
         return "click again to clear" in text and data == before and bool(data), text + f"\nfile unchanged: {data == before}"
 
     checks.check(seat, "first Clear history click requests confirmation without erasing", confirmation,
-                 action=lambda: seat.click(130, 700))
+                 action=lambda: seat.click(*HISTORY_CLEAR_CLICK))
 
     def cleared(image):
         text = region(image, SIDEBAR)
@@ -318,7 +316,7 @@ def check_restart(checks, seat, before, base):
         return "no history" in text and path.exists() and path.stat().st_size == 0, text + f"\nfile empty: {path.exists() and path.stat().st_size == 0}"
 
     checks.check(seat, "second Clear history click empties panel and file", cleared,
-                 action=lambda: seat.click(130, 700))
+                 action=lambda: seat.click(*HISTORY_CLEAR_CLICK))
 
 
 def check_disabled(checks, seat, base):

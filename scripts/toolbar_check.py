@@ -16,16 +16,11 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
+from layout import (ROOT, BACK, FORWARD, RELOAD, ADDRESS_REGION, SEARCH_ROW,
+                    HISTORY_ROW, SIDEBAR_EMPTY, page_crop)
 from seat import Seat, serve_fixtures
 
-ROOT = Path(__file__).resolve().parent.parent
-BACK = (279, 20)
-FORWARD = (313, 20)
-RELOAD = (347, 20)
-ADDRESS = (390, 5, 710, 35)
-SEARCH_ROW = (397, 41, 810, 70)
-HISTORY_ROW = (397, 72, 810, 99)
-PAGE_HEADING = (262, 45, 800, 140)
+PAGE_HEADING = page_crop(2, 5, 540, 100)
 
 
 def ocr(image: Path, bounds, psm=6):
@@ -164,7 +159,7 @@ class ToolbarCheck:
     def travel(self, name, action, back, forward):
         event = self.location(self.fixture_url(name), action)
         self.page_heading(f"{name} fixture")
-        self.seat.move(100, 500)
+        self.seat.move(*SIDEBAR_EMPTY)
         return f"{event}; {self.nav_buttons(back, forward)}"
 
     def reload(self):
@@ -213,7 +208,7 @@ class ToolbarCheck:
 
         def probe():
             image = self.snapshot()
-            address = re.sub(r"\s+", "", ocr(image, ADDRESS, psm=7))
+            address = re.sub(r"\s+", "", ocr(image, ADDRESS_REGION, psm=7))
             suggestions = ocr(image, SEARCH_ROW, psm=7)
             return (target in address and "google search" not in suggestions,
                     f"expected {target}; address OCR: {address!r}; dropdown OCR: {suggestions!r}")

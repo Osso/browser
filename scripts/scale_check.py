@@ -11,6 +11,7 @@ import sys
 import time
 from pathlib import Path
 
+from layout import SCREEN_WIDTH, SIDEBAR_WIDTH
 from seat import Seat, seat_processes
 
 SCALE = 13 / 12
@@ -42,8 +43,9 @@ log = (out / "app.log").read_text(errors="replace")
 sizes = [tuple(map(int, m)) for m in re.findall(r"browser::presenter\] imported (\d+)x(\d+)", log)]
 checks = {
     "buffers imported": bool(sizes),
-    # The 260 px sidebar leaves about 922 logical px in the nested output.
-    "buffers are device pixels": bool(sizes) and all(w > 922 for w, _ in sizes),
+    # The sidebar occupies logical pixels within the scaled nested output.
+    "buffers are device pixels": bool(sizes) and all(
+        w > round(SCREEN_WIDTH / SCALE) - SIDEBAR_WIDTH for w, _ in sizes),
     "app exits after close-window": not still_running,
     "exit status 0": "app exit status 0" in log,
     "no panic": "panicked" not in log,
