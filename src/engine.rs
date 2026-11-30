@@ -350,7 +350,7 @@ struct PasskeySlot;
 impl PasskeySlot {
     fn acquire() -> Option<Self> {
         PENDING_PASSKEYS
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
                 (count < MAX_PENDING_PASSKEYS).then_some(count + 1)
             })
             .ok()?;
