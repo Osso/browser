@@ -277,13 +277,9 @@ impl Toolbar {
                 field.child(div().text_color(style::dim_fg()).child(PLACEHOLDER))
             })
             .when(!self.page_url.is_empty(), |field| {
-                field.child(div().flex_shrink_0().child(host)).child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(style::dim_fg())
-                        .child(rest.to_owned()),
-                )
+                field
+                    .child(div().flex_shrink_0().child(host))
+                    .child(dimmed_truncated_text(rest.to_owned()))
             })
     }
 
@@ -313,13 +309,7 @@ impl Toolbar {
             .child(toolbar_icon(icon, style::dim_fg()))
             .child(div().min_w_0().truncate().child(row.title.clone()))
             .when_some(row.detail.clone(), |s, detail| {
-                s.child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(style::dim_fg())
-                        .child(detail),
-                )
+                s.child(dimmed_truncated_text(detail))
             })
             .on_click(
                 cx.listener(move |this, _, window, cx| this.navigate(url.clone(), window, cx)),
@@ -349,18 +339,8 @@ impl Toolbar {
         )
     }
 
-    fn render_address(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let focused = self.is_address_focused(window, cx);
-        let (scheme, _, _) = split_display_url(&self.page_url);
-        let icon = if scheme.eq_ignore_ascii_case("https://") {
-            style::icon::LOCK
-        } else {
-            style::icon::SHIELD
-        };
-        div()
-            .relative()
-            .flex_1()
-            .min_w_0()
+    fn bind_suggestion_keys(address: Div, cx: &mut Context<Self>) -> Div {
+        address
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 this.capture_suggestion_key(&event.keystroke.key, window, cx);
             }))
@@ -374,43 +354,87 @@ impl Toolbar {
             .capture_action(cx.listener(|this, _: &Escape, window, cx| {
                 this.capture_suggestion_key("escape", window, cx);
             }))
-            .child(
-                div()
-                    .id("address-field")
-                    .flex()
-                    .items_center()
-                    .h(px(style::ADDRESS_HEIGHT))
-                    .rounded(px(style::RADIUS))
-                    .bg(style::address_bg())
-                    .pl_2()
-                    .pr_1()
-                    .gap_1()
-                    .child(toolbar_icon(icon, style::dim_fg()))
-                    .when(focused, |field| {
-                        field.child(
-                            Input::new(&self.input)
-                                .appearance(false)
-                                .text_color(style::toolbar_fg())
-                                .text_size(px(14.))
-                                .h_full()
-                                .flex_1()
-                                .min_w_0()
-                                .p_0(),
-                        )
-                    })
-                    .when(!focused, |field| {
-                        field
-                            .cursor_text()
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.focus_address(window, cx)),
-                            )
-                            .child(self.render_display())
-                    }),
-            )
+    }
+
+    fn render_address_field(&self, focused: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (scheme, _, _) = split_display_url(&self.page_url);
+        let icon = if scheme.eq_ignore_ascii_case("https://") {
+            style::icon::LOCK
+        } else {
+            style::icon::SHIELD
+        };
+        let field = div()
+            .id("address-field")
+            .flex()
+            .items_center()
+            .h(px(style::ADDRESS_HEIGHT))
+            .rounded(px(style::RADIUS))
+            .bg(style::address_bg())
+            .pl_2()
+            .pr_1()
+            .gap_1()
+            .child(toolbar_icon(icon, style::dim_fg()));
+        if focused {
+            return field.child(self.render_address_input());
+        }
+        field
+            .cursor_text()
+            .on_click(cx.listener(|this, _, window, cx| this.focus_address(window, cx)))
+            .child(self.render_display())
+    }
+
+    fn render_address_input(&self) -> impl IntoElement {
+        Input::new(&self.input)
+            .appearance(false)
+            .text_color(style::toolbar_fg())
+            .text_size(px(14.))
+            .h_full()
+            .flex_1()
+            .min_w_0()
+            .p_0()
+    }
+
+    fn render_address(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let focused = self.is_address_focused(window, cx);
+        Self::bind_suggestion_keys(div().relative().flex_1().min_w_0(), cx)
+            .child(self.render_address_field(focused, cx))
             .when(focused && !self.suggestions.is_empty(), |field| {
                 field.child(self.render_suggestions(cx))
             })
     }
+
+    fn render_navigation_buttons(&self, cx: &mut Context<Self>) -> [Stateful<Div>; 3] {
+        let (reload_icon, reload_event): (_, fn() -> ToolbarEvent) = if self.loading {
+            (style::icon::STOP, || ToolbarEvent::Stop)
+        } else {
+            (style::icon::RELOAD, || ToolbarEvent::Reload)
+        };
+        [
+            Self::navigation_button(
+                "back",
+                style::icon::BACK,
+                self.can_back,
+                || ToolbarEvent::Back,
+                cx,
+            ),
+            Self::navigation_button(
+                "forward",
+                style::icon::FORWARD,
+                self.can_forward,
+                || ToolbarEvent::Forward,
+                cx,
+            ),
+            Self::navigation_button("reload-stop", reload_icon, true, reload_event, cx),
+        ]
+    }
+}
+
+fn dimmed_truncated_text(text: String) -> Div {
+    div()
+        .min_w_0()
+        .truncate()
+        .text_color(style::dim_fg())
+        .child(text)
 }
 
 fn toolbar_icon(icon: &'static [u8], color: Rgba) -> impl IntoElement {
@@ -423,11 +447,6 @@ fn toolbar_icon(icon: &'static [u8], color: Rgba) -> impl IntoElement {
 
 impl Render for Toolbar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (reload_icon, reload_event): (_, fn() -> ToolbarEvent) = if self.loading {
-            (style::icon::STOP, || ToolbarEvent::Stop)
-        } else {
-            (style::icon::RELOAD, || ToolbarEvent::Reload)
-        };
         div()
             .flex()
             .items_center()
@@ -439,27 +458,7 @@ impl Render for Toolbar {
             .bg(style::toolbar_bg())
             .text_color(style::toolbar_fg())
             .text_size(px(14.))
-            .child(Self::navigation_button(
-                "back",
-                style::icon::BACK,
-                self.can_back,
-                || ToolbarEvent::Back,
-                cx,
-            ))
-            .child(Self::navigation_button(
-                "forward",
-                style::icon::FORWARD,
-                self.can_forward,
-                || ToolbarEvent::Forward,
-                cx,
-            ))
-            .child(Self::navigation_button(
-                "reload-stop",
-                reload_icon,
-                true,
-                reload_event,
-                cx,
-            ))
+            .children(self.render_navigation_buttons(cx))
             .child(self.render_address(window, cx))
     }
 }
