@@ -272,6 +272,16 @@ struct EngineTab {
     web_view: WebView,
     view: wpe_platform::View,
     surface: Option<WaylandObject>,
+    close_handler: glib::SignalHandlerId,
+}
+
+impl EngineTab {
+    fn close(self) {
+        // try_close emits the same signal as window.close(). This view is
+        // already retired, so it must not request another tab-level close.
+        self.web_view.disconnect(self.close_handler);
+        self.web_view.try_close();
+    }
 }
 
 struct EngineState {
@@ -397,7 +407,7 @@ impl EngineState {
             report_failure(&self.events, format!("tab {tab} surface: {error}"));
             return;
         }
-        connect_signals(tab, &web_view, &self.events, self.open_hooks());
+        let close_handler = connect_signals(tab, &web_view, &self.events, self.open_hooks());
         if let Some(toplevel) = view.toplevel() {
             toplevel.scale_changed(self.scale);
             toplevel.resize(self.size.0, self.size.1);
@@ -409,6 +419,7 @@ impl EngineState {
                 web_view,
                 view,
                 surface: Some(surface),
+                close_handler,
             },
         );
     }
@@ -481,7 +492,7 @@ impl EngineState {
         view: &wpe_platform::View,
         surface: WaylandObject,
     ) {
-        connect_signals(tab, web_view, &self.events, self.open_hooks());
+        let close_handler = connect_signals(tab, web_view, &self.events, self.open_hooks());
         self.resize_view(view);
         view.unmap();
         let replaced = self.tabs.insert(
@@ -490,20 +501,21 @@ impl EngineState {
                 web_view: web_view.clone(),
                 view: view.clone(),
                 surface: Some(surface),
+                close_handler,
             },
         );
         if let Some(previous) = replaced {
-            previous.web_view.try_close();
+            previous.close();
         }
     }
 
     fn close(&mut self, tab: TabId) {
         if let Some(engine_tab) = self.tabs.remove(&tab) {
             self.presenter.borrow_mut().remove(&engine_tab.view);
-            engine_tab.web_view.try_close();
+            engine_tab.close();
         } else if let Some(engine_tab) = self.pending.borrow_mut().remove(&tab) {
             self.presenter.borrow_mut().remove_pending(&engine_tab.view);
-            engine_tab.web_view.try_close();
+            engine_tab.close();
         }
         if self.active == Some(tab) {
             self.active = None;
@@ -541,7 +553,7 @@ impl EngineState {
         self.presenter.borrow_mut().remove_pending(&engine_tab.view);
         if let Err(error) = self.presenter.borrow_mut().add(&engine_tab.view, surface) {
             report_failure(&self.events, format!("tab {tab} surface: {error}"));
-            engine_tab.web_view.try_close();
+            engine_tab.close();
             send_event(&self.events, Event::Closed(tab));
             return;
         }
@@ -625,13 +637,14 @@ impl OpenHooks {
             .borrow_mut()
             .add_pending(&view)
             .map_err(|error| format!("opened tab {tab}: {error}"))?;
-        connect_signals(tab, web_view, &self.events, self.clone());
+        let close_handler = connect_signals(tab, web_view, &self.events, self.clone());
         self.pending.borrow_mut().insert(
             tab,
             EngineTab {
                 web_view: web_view.clone(),
                 view,
                 surface: None,
+                close_handler,
             },
         );
         Ok(())
@@ -643,7 +656,7 @@ fn connect_signals(
     web_view: &WebView,
     events: &UnboundedSender<Event>,
     hooks: OpenHooks,
-) {
+) -> glib::SignalHandlerId {
     let tx = events.clone();
     web_view.connect_title_notify(move |web_view| {
         let title = web_view.title().map(String::from).unwrap_or_default();
@@ -657,7 +670,7 @@ fn connect_signals(
     let tx = events.clone();
     web_view.connect_close(move |_| {
         send_event(&tx, Event::CloseRequested(tab));
-    });
+    })
 }
 
 fn connect_navigation_signals(tab: TabId, web_view: &WebView, events: &UnboundedSender<Event>) {
