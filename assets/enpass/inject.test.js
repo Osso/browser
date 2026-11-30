@@ -97,6 +97,25 @@ test("publicKey options preserve the bytes of BufferSources and the requested ve
   await pending;
 });
 
+test("BufferSources from a separate realm preserve their bytes and view ranges", async () => {
+  const browser = page();
+  const foreign = runInNewContext(`({
+    challenge: new Uint8Array([0, 251, 255, 1]).buffer,
+    allowCredentials: [
+      { id: new Uint8Array([0, 17, 18, 0]).subarray(1, 3) },
+      { id: new DataView(new Uint8Array([0, 33, 0]).buffer, 1, 1) },
+      { id: new Uint8Array([49, 50]).buffer },
+    ],
+  })`);
+  assert.equal(foreign.challenge instanceof ArrayBuffer, false);
+  assert.equal(ArrayBuffer.isView(foreign.allowCredentials[0].id), true);
+  const pending = browser.get({ publicKey: foreign });
+  assert.equal(browser.sent[0].challenge, "APv_AQ");
+  assert.deepEqual(browser.sent[0].allow_credentials, ["ERI", "IQ", "MTI"]);
+  browser.reply(browser.sent[0], assertion);
+  await pending;
+});
+
 test("without native WebAuthn the script provides credential feature checks and sign-in", async () => {
   const browser = page({ hasNativeAPI: false });
   const { PublicKeyCredential } = browser.window;
@@ -244,11 +263,23 @@ test("a concurrent get rejects without affecting the first request", async () =>
   assert.equal((await next).id, "AQ");
 });
 
-test("denied rejects with NotAllowedError without falling back", async () => {
+for (const type of ["denied", "not_allowed", "cancelled"]) {
+  test(`${type} rejects with NotAllowedError without falling back`, async () => {
+    const browser = page();
+    const pending = browser.get();
+    browser.reply(browser.sent[0], { type });
+    await assert.rejects(pending, { name: "NotAllowedError" });
+  });
+}
+
+test("a page abort before handling native cancellation takes precedence", async () => {
   const browser = page();
-  const pending = browser.get();
-  browser.reply(browser.sent[0], { type: "denied" });
-  await assert.rejects(pending, { name: "NotAllowedError" });
+  const controller = new AbortController();
+  const pending = browser.get({ signal: controller.signal });
+  browser.reply(browser.sent[0], { type: "cancelled" });
+  const reason = new Error("page stopped the request");
+  controller.abort(reason);
+  await assert.rejects(pending, (error) => error === reason);
 });
 
 for (const reply of [{ type: "unexpected" }, {}, null, undefined]) {

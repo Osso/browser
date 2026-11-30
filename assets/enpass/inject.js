@@ -14,10 +14,16 @@
   let pendingId = null;
   let nextId = 0;
 
+  function bufferSourceBytes(source) {
+    if (ArrayBuffer.isView(source)) {
+      return new Uint8Array(source.buffer, source.byteOffset, source.byteLength);
+    }
+    if (typeof source?.byteLength !== "number") throw new TypeError("Expected a BufferSource.");
+    return new Uint8Array(source);
+  }
+
   function base64urlEncode(source) {
-    const bytes = source instanceof ArrayBuffer
-      ? new Uint8Array(source)
-      : new Uint8Array(source.buffer, source.byteOffset, source.byteLength);
+    const bytes = bufferSourceBytes(source);
     let binary = "";
     for (const byte of bytes) binary += String.fromCharCode(byte);
     return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -157,6 +163,10 @@
         return fallback(options);
       case "denied":
         throw new DOMException("The passkey request was denied in Enpass.", "NotAllowedError");
+      case "not_allowed":
+        throw new DOMException("The passkey request is not allowed.", "NotAllowedError");
+      case "cancelled":
+        throw new DOMException("The passkey request was cancelled.", "NotAllowedError");
       default:
         throw new Error(`Unexpected Enpass passkey reply type: ${String(reply?.type)}`);
     }

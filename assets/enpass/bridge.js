@@ -7,6 +7,12 @@
   const REPLY = "enpass-gui-webauthn-reply";
   const enpass = window.webkit?.messageHandlers?.enpass;
   const postMessage = enpass?.postMessage?.bind(enpass);
+  const MIN_CHALLENGE_BYTES = 16;
+  const MAX_BUFFER_BYTES = 1024;
+  const MAX_CREDENTIALS = 64;
+  const MAX_RP_ID_LENGTH = 253;
+  const MAX_MESSAGE_BYTES = 64 * 1024;
+  const MAX_SEEN_IDS = 64;
   const seenIds = new Set();
   let activeId = null;
 
@@ -31,10 +37,31 @@
     return validIds && validTimeout;
   }
 
+  function boundedBase64url(text, minBytes = 0) {
+    const byteLength = Math.floor(text.length * 3 / 4);
+    if (byteLength < minBytes || byteLength > MAX_BUFFER_BYTES) return false;
+    return text.length % 4 !== 1 && !/[^A-Za-z0-9_-]/.test(text);
+  }
+
+  function withinBounds(request) {
+    if (!boundedBase64url(request.challenge, MIN_CHALLENGE_BYTES)) return false;
+    if (request.allow_credentials.length > MAX_CREDENTIALS) return false;
+    if (!request.allow_credentials.every((id) => boundedBase64url(id))) return false;
+    if (request.rp_id.length > MAX_RP_ID_LENGTH) return false;
+    const serialized = JSON.stringify(request);
+    return new TextEncoder().encode(serialized).byteLength <= MAX_MESSAGE_BYTES;
+  }
+
+  function rememberId(id) {
+    seenIds.add(id);
+    if (seenIds.size > MAX_SEEN_IDS) seenIds.delete(seenIds.values().next().value);
+  }
+
   function nativeRequest(message) {
     return {
       type: "get",
       id: message.id,
+      document_origin: self.origin,
       challenge: message.challenge,
       rp_id: message.rp_id,
       allow_credentials: message.allow_credentials,
@@ -63,14 +90,20 @@
 
   function onRequest(event) {
     const message = readMessage(event);
-    if (!message || seenIds.has(message.id)) return;
+    if (!message) return;
+    if (message.id === activeId || seenIds.has(message.id)) return;
     if (!validRequest(message)) return;
-    seenIds.add(message.id);
+    const request = nativeRequest(message);
+    if (!withinBounds(request)) {
+      postReply(message.id, { type: "not_allowed" });
+      return;
+    }
+    rememberId(message.id);
     if (activeId !== null) {
       postReply(message.id, { type: "denied", message: "A passkey request is already pending." });
       return;
     }
-    forwardRequest(nativeRequest(message));
+    forwardRequest(request);
   }
 
   async function onCancel(event) {
