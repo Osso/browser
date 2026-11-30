@@ -59,7 +59,7 @@ fn parse_value(kind: PrefKind, text: &str) -> Result<PrefValue, String> {
         PrefKind::Choice(choices) if !choices.contains(&text) => {
             Err(format!("Choose one of: {}.", choices.join(", ")))
         }
-        PrefKind::Choice(_) | PrefKind::Str => Ok(PrefValue::Str(text.to_owned())),
+        PrefKind::Choice(_) => Ok(PrefValue::Str(text.to_owned())),
     }
 }
 
@@ -455,7 +455,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_values_by_kind_without_coercing_strings() {
+    fn parses_values_by_kind() {
         let integer = PrefKind::Int { min: 0, max: 20 };
         assert_eq!(parse_value(integer, " 12 "), Ok(PrefValue::Int(12)));
         assert!(parse_value(integer, "1.5").is_err());
@@ -465,13 +465,10 @@ mod tests {
             Ok(PrefValue::Bool(false))
         );
         assert!(parse_value(PrefKind::Bool, "yes").is_err());
-        assert_eq!(
-            parse_value(PrefKind::Str, " false "),
-            Ok(PrefValue::Str(" false ".into()))
-        );
         let choice = PrefKind::Choice(&["start", "end"]);
         assert_eq!(parse_value(choice, "end"), Ok(PrefValue::Str("end".into())));
         assert!(parse_value(choice, "END").is_err());
+        assert!(parse_value(choice, " end ").is_err());
     }
 
     #[test]

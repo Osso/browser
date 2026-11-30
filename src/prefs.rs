@@ -20,7 +20,6 @@ pub enum PrefKind {
     Bool,
     Int { min: i64, max: i64 },
     Choice(&'static [&'static str]),
-    Str,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -312,7 +311,7 @@ fn load_value(name: &str, raw: &toml::Value) -> Option<(String, PrefValue)> {
 
 fn validate_value(pref: &PrefEntry, value: &PrefValue) -> Result<(), String> {
     match (pref.kind, value) {
-        (PrefKind::Bool, PrefValue::Bool(_)) | (PrefKind::Str, PrefValue::Str(_)) => Ok(()),
+        (PrefKind::Bool, PrefValue::Bool(_)) => Ok(()),
         (PrefKind::Int { min, max }, PrefValue::Int(value)) if (min..=max).contains(value) => {
             Ok(())
         }
@@ -334,7 +333,7 @@ fn kind_label(kind: PrefKind) -> &'static str {
     match kind {
         PrefKind::Bool => "boolean",
         PrefKind::Int { .. } => "integer",
-        PrefKind::Choice(_) | PrefKind::Str => "string",
+        PrefKind::Choice(_) => "string",
     }
 }
 
