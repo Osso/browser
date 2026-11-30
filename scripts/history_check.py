@@ -26,6 +26,7 @@ SIDEBAR = (0, 36, 260, 300)
 ROWS = (0, 76, 260, 300)
 CLEAR = (0, 640, 260, 720)
 SUGGESTIONS = (370, 40, 1280, 220)
+PAGE = (260, 40, 1000, 360)
 PAGES = (
     ("alpine", "Alpine Final", "landing one"),
     ("birch", "Birch Grove", "landing two"),
@@ -48,8 +49,21 @@ def visit_records(out):
     return [r for r in records(out) if r.get("kind", "visit") == "visit"]
 
 
+def folded_visits(out):
+    visits = []
+    for record in records(out):
+        if record.get("kind") == "title":
+            for visit in reversed(visits):
+                if visit["url"] == record["url"]:
+                    visit["title"] = record["title"]
+                    break
+        else:
+            visits.append(record.copy())
+    return visits
+
+
 def latest_titles(out):
-    return {r["url"]: r["title"] for r in records(out)}
+    return {r["url"]: r["title"] for r in folded_visits(out)}
 
 
 def url(base, name):
@@ -157,13 +171,13 @@ def panel_times(seat, base):
     return observe
 
 
-def visit_page(seat, base, name, marker):
+def visit_page(seat, base, name, marker, title):
     target = url(base, name)
 
     def observe(image):
-        text = seat.text(image).lower()
-        visits = visit_records(seat.out)
-        return marker in text and any(r["url"] == target for r in visits), repr(visits) + "\n" + text
+        text = region(image, PAGE)
+        visits = folded_visits(seat.out)
+        return marker in text and any(r["url"] == target and r["title"] == title for r in visits), repr(visits) + "\n" + text
 
     return observe
 
@@ -173,10 +187,11 @@ def check_title_update(checks, seat, base, image):
 
     def observe(image):
         rows = records(seat.out)
-        text = seat.text(image).lower()
-        visit = any(r["url"] == target and r["title"] == "Alpine Draft" for r in visit_records(seat.out))
-        updated = any(r.get("kind") == "title" and r["url"] == target and r["title"] == "Alpine Final" for r in rows)
-        return visit and updated and latest_titles(seat.out).get(target) == "Alpine Final" and "title updated" in text, repr(rows) + "\n" + text
+        text = region(image, PAGE)
+        draft = [r for r in rows if r["url"] == target and r["title"] == "Alpine Draft"]
+        updates = [r for r in rows if r.get("kind") == "title" and r["url"] == target and r["title"] == "Alpine Final"]
+        updated = bool(draft and updates and draft[0]["t"] == updates[-1]["t"])
+        return updated and latest_titles(seat.out).get(target) == "Alpine Final" and "title updated" in text, repr(rows) + "\n" + text
 
     checks.check(seat, "title change after load appends an update", observe,
                  action=lambda: click_word(seat, image, (260, 40, 1280, 400), "RENAME"))
@@ -184,8 +199,10 @@ def check_title_update(checks, seat, base, image):
 
 def check_visits(checks, seat, base):
     checks.check(seat, "browser opens", page_visible(seat, "new tab"))
-    for name, _, marker in PAGES:
-        image = checks.check(seat, f"visit {name} renders and records its URL", visit_page(seat, base, name, marker),
+    for name, title, marker in PAGES:
+        initial_title = "Alpine Draft" if name == "alpine" else title
+        image = checks.check(seat, f"visit {name} renders and records its URL and title",
+                             visit_page(seat, base, name, marker, initial_title),
                              action=lambda: navigate(seat, url(base, name)))
         if name == "alpine":
             check_title_update(checks, seat, base, image)
@@ -200,9 +217,12 @@ def check_visits(checks, seat, base):
     checks.check(seat, "exactly three visits have their final titles in history.jsonl", observe)
 
 
-def tab_for_url(seat, target):
-    log = (seat.out / "app.log").read_text(errors="replace")
-    ids = re.findall(r'Uri \{ tab: (\d+), uri: "' + re.escape(target) + r'"', log)
+def read_log(seat):
+    return (seat.out / "app.log").read_text(errors="replace")
+
+
+def tab_for_url(seat, target, offset=0):
+    ids = re.findall(r'Uri \{ tab: (\d+), uri: "' + re.escape(target) + r'"', read_log(seat)[offset:])
     return ids[-1] if ids else None
 
 
@@ -220,14 +240,23 @@ def check_panel(checks, seat, base):
 
     image = checks.check(seat, "filter retains only matching visit", filtered, action=set_filter)
     existing = tab_for_url(seat, url(base, "cedar"))
+    left_offset = len(read_log(seat))
 
     def opened(image):
-        text = seat.text(image).lower()
-        tab = tab_for_url(seat, url(base, "birch"))
+        text = region(image, PAGE)
+        tab = tab_for_url(seat, url(base, "birch"), left_offset)
         return "landing two" in text and existing is not None and tab == existing, f"active tab before={existing}, after={tab}\n{text}"
 
     checks.check(seat, "left-click loads the visit in the active tab", opened,
                  action=lambda: click_word(seat, image, ROWS, "Birch"))
+
+    def revisit_titles(image):
+        text = region(image, ROWS)
+        revisits = [r for r in folded_visits(seat.out) if r["url"] == url(base, "birch")]
+        ok = len(revisits) == 2 and all(r["title"] == "Birch Grove" for r in revisits) and text.count("birch grove") == 2
+        return ok, f"replayed Birch visits: {revisits}\n{text}"
+
+    checks.check(seat, "both Birch visits retain their titles in the open history panel", revisit_titles)
 
     def clear_filter():
         seat.click(*FILTER)
@@ -237,9 +266,11 @@ def check_panel(checks, seat, base):
     image = checks.check(seat, "clearing filter restores all visit titles", panel_contains(*(title for _, title, _ in PAGES)),
                          action=clear_filter)
 
+    middle_offset = len(read_log(seat))
+
     def middle_opened(image):
-        text = seat.text(image).lower()
-        tab = tab_for_url(seat, url(base, "cedar"))
+        text = region(image, PAGE)
+        tab = tab_for_url(seat, url(base, "cedar"), middle_offset)
         return "landing three" in text and tab is not None and tab != existing, f"old tab={existing}, new tab={tab}\n{text}"
 
     checks.check(seat, "middle-click loads the visit in a new tab", middle_opened,
@@ -292,8 +323,8 @@ def check_disabled(checks, seat, base):
         target = url(base, name)
 
         def loaded(image):
-            text = seat.text(image).lower()
-            log = (seat.out / "app.log").read_text(errors="replace")
+            text = region(image, PAGE)
+            log = read_log(seat)
             tab = tab_for_url(seat, target)
             uri = f'Uri {{ tab: {tab}, uri: "{target}" }}'
             finished = f'Loading {{ tab: {tab}, loading: false }}'
@@ -301,7 +332,12 @@ def check_disabled(checks, seat, base):
 
         checks.check(seat, f"history.enabled=false: {name} finishes loading without a visit", loaded,
                      action=lambda: navigate(seat, target))
-    checks.check(seat, "history remains empty in disabled profile", panel_contains("No history"),
+    def empty(image):
+        text = region(image, SIDEBAR)
+        rows = records(seat.out)
+        return "no history" in text and not rows, text + f"\nrecords: {rows}"
+
+    checks.check(seat, "history remains empty in disabled profile", empty,
                  action=lambda: seat.click(*CLOCK))
 
 
