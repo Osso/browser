@@ -47,6 +47,10 @@ pub enum Command {
         tab: TabId,
         container: usize,
     },
+    Back(TabId),
+    Forward(TabId),
+    Reload(TabId),
+    Stop(TabId),
     SetMuted {
         tab: TabId,
         muted: bool,
@@ -101,6 +105,11 @@ pub enum Event {
         background: bool,
     },
     CloseRequested(TabId),
+    Navigation {
+        tab: TabId,
+        can_back: bool,
+        can_forward: bool,
+    },
     Title {
         tab: TabId,
         title: String,
@@ -285,6 +294,8 @@ impl EngineState {
             .map(|_| NetworkSession::new_ephemeral())
             .collect();
         for session in &sessions {
+            session.set_itp_enabled(true);
+            log::info!("webkit ITP enabled: {}", session.is_itp_enabled());
             if let Some(manager) = session.website_data_manager() {
                 manager.set_favicons_enabled(true);
             }
@@ -314,6 +325,10 @@ impl EngineState {
             Command::Attach { tab, surface } => self.attach(tab, surface),
             Command::Close(tab) => self.close(tab),
             Command::Reopen { tab, container } => self.reopen(tab, container),
+            Command::Back(tab) => self.with_tab(tab, |t| t.web_view.go_back()),
+            Command::Forward(tab) => self.with_tab(tab, |t| t.web_view.go_forward()),
+            Command::Reload(tab) => self.with_tab(tab, |t| t.web_view.reload()),
+            Command::Stop(tab) => self.with_tab(tab, |t| t.web_view.stop_loading()),
             Command::SetMuted { tab, muted } => {
                 self.with_tab(tab, |t| t.web_view.set_is_muted(muted))
             }
@@ -582,6 +597,16 @@ fn connect_signals(
     web_view.connect_uri_notify(move |web_view| {
         let uri = web_view.uri().map(String::from).unwrap_or_default();
         send_event(&tx, Event::Uri { tab, uri });
+        send_navigation(tab, web_view, &tx);
+    });
+    let tx = events.clone();
+    web_view.connect_load_changed(move |web_view, event| {
+        if matches!(
+            event,
+            wpe_webkit::LoadEvent::Committed | wpe_webkit::LoadEvent::Finished
+        ) {
+            send_navigation(tab, web_view, &tx);
+        }
     });
     let tx = events.clone();
     web_view.connect_mouse_target_changed(move |_, hit, _| {
@@ -595,6 +620,7 @@ fn connect_signals(
         send_event(&tx, Event::Cursor { tab, cursor });
     });
     connect_state_signals(tab, web_view, events);
+    send_navigation(tab, web_view, events);
     connect_open_signals(tab, web_view, hooks);
     let tx = events.clone();
     web_view.connect_close(move |_| {
@@ -639,6 +665,17 @@ fn connect_state_signals(tab: TabId, web_view: &WebView, events: &UnboundedSende
         Event::Favicon {
             tab,
             png: encode_favicon(web_view),
+        },
+    );
+}
+
+fn send_navigation(tab: TabId, web_view: &WebView, events: &UnboundedSender<Event>) {
+    send_event(
+        events,
+        Event::Navigation {
+            tab,
+            can_back: web_view.can_go_back(),
+            can_forward: web_view.can_go_forward(),
         },
     );
 }

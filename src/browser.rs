@@ -160,6 +160,9 @@ impl Browser {
                 Event::CloseRequested(_) => {
                     // sidebar: close requested by page
                 }
+                Event::Navigation { .. } => {
+                    // sidebar: back and forward availability
+                }
                 Event::Title { tab, title } => {
                     if let Some(t) = self.tab_mut(tab) {
                         t.title = title;

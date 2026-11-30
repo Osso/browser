@@ -49,10 +49,12 @@ without copying frames. Source: `src/`.
 
 ### Tab state
 
+- [ ] Every container session enables WebKit Intelligent Tracking Prevention
 - [ ] The engine reports loading, audio/muted state, and a 32 px-nearest favicon as PNG bytes; the UI can mute a tab (`scripts/links_check.py`)
 
 ### Navigation and search
 
+- [ ] Back, forward, reload, and stop commands control WebKit; the engine reports back/forward availability when history can change
 - [x] Enter in the URL bar loads the text; text without a scheme gets `https://` (smoke; `settings.rs` tests)
 - [x] Ctrl+F opens the search bar; Escape closes an open panel, also after clicking inside it, and gives the keyboard back to the page (smoke)
 - [x] A search query starting with a known shortcut and a space (`b g y a d w`) uses that engine with the rest of the query; otherwise the default engine gets the whole query (`settings.rs` tests; smoke: Wikipedia search)

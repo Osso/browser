@@ -735,7 +735,7 @@ dependencies = [
  "glib",
  "gpui-kit",
  "log",
- "png",
+ "png 0.18.1",
  "raw-window-handle",
  "urlencoding",
  "wayland-backend",

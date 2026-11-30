@@ -29,7 +29,7 @@ Page-created tabs first enter a pending state. The engine returns related views 
 
 ## Tab state events
 
-Each view reports loading, audio/mute, and favicon updates. Favicons are selected near 32 px, converted from WebKit's premultiplied native-endian BGRA bytes to straight RGBA PNG, and sent as shared bytes. The network session's favicon database is enabled for every ephemeral container session. `Command::SetMuted` changes WebKit's muted state. `Command::Reopen` replaces a tab's view with one on the requested container session, while preserving its tab id and Wayland surface and loading its current URI.
+Each view reports loading, audio/mute, and favicon updates. Favicons are selected near 32 px, converted from WebKit's premultiplied native-endian BGRA bytes to straight RGBA PNG, and sent as shared bytes. The network session's favicon database is enabled for every ephemeral container session. `Command::SetMuted` changes WebKit's muted state. `Command::Reopen` replaces a tab's view with one on the requested container session, while preserving its tab id and Wayland surface and loading its current URI. Back, forward, reload, and stop commands call the matching WebKit operation; navigation events report whether history can move in either direction. Every ephemeral container session enables Intelligent Tracking Prevention and logs its read-back state at startup.
 
 ## Input
 
