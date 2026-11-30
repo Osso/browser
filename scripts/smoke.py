@@ -11,6 +11,7 @@ check records the OCR text it judged. Coordinates assume the seat's
 import argparse
 import json
 import re
+import subprocess
 import time
 from pathlib import Path
 
@@ -163,6 +164,9 @@ def main():
     log = (args.out / "app.log").read_text(errors="replace")
     problems = [l for l in log.splitlines() if "CRITICAL" in l or "panicked" in l or "ERROR browser" in l]
     results.append({"step": "no CRITICAL, panic or error in the log", "ok": not problems, "seen": "\n".join(problems[:5])})
+    linked = subprocess.run(["ldd", args.binary], capture_output=True, text=True).stdout
+    gtk = [l.strip() for l in linked.splitlines() if re.search(r"gtk|gdk|adwaita", l, re.I)]
+    results.append({"step": "binary links no GTK", "ok": not gtk, "seen": "\n".join(gtk)})
     imports = [l for l in log.splitlines() if "browser::presenter] imported" in l]
     results.append({"step": "frames reach the surface as imported DMA-BUFs", "ok": bool(imports), "seen": "\n".join(imports[:2])})
     (args.out / "results.json").write_text(json.dumps(results, indent=2))

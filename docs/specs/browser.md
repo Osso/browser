@@ -1,76 +1,85 @@
 # Browser
 
 A desktop web browser with container-separated tabs. The window is GPUI
-(`gpui-kit`); pages are rendered by WPE WebKit, without GTK, on a dedicated
-thread. Source: `src/`.
+(`gpui-kit` with the `gpui-fast` backend); pages are rendered by WPE WebKit,
+without GTK, on a dedicated thread, and shown on native Wayland subsurfaces
+without copying frames. Source: `src/`.
 
 ## What it must do
 
 ### Engine
 
-- [ ] Pages render through WPE WebKit; the binary does not link GTK
-- [ ] WebKit runs on its own thread; the GPUI thread never blocks on it
-- [ ] Only the active tab's view is mapped; other tabs do not render
-- [ ] Each frame reaches GPUI as packed BGRA rows, whatever the source stride (`pack_rows`)
-- [ ] When several frames of a tab arrive before GPUI handles them, only the newest is converted (`latest_frames_only`)
-- [ ] An engine start failure is shown in the window, not silently ignored
+- [x] Pages render through WPE WebKit; the binary does not link GTK, GDK or libadwaita (smoke: "binary links no GTK")
+- [x] Frames reach the window as DMA-BUFs attached to the tab's Wayland surface, never read back to the CPU (smoke: "frames reach the surface as imported DMA-BUFs")
+- [x] At a fractional scale, WebKit renders at device pixels (`scale_check.py`: buffers wider than the logical page)
+- [x] Closing the window exits the process with status 0 (`scale_check.py`)
+- [ ] WebKit runs on its own thread; a frame import blocks only that thread
+- [ ] Only the active tab's view is mapped and its surface visible; other tabs do not render
+- [ ] An engine or surface failure is shown in the window, not silently ignored
+- [ ] A 60 fps page costs the browser process no more CPU than the GTK build did (`perf.py`: 1.8% vs 3.9% of one core, measured by hand)
 
 ### Input
 
-- [ ] Pointer moves, button presses/releases, scrolling and leaving reach the page in page-local logical pixels
-- [ ] A drag that starts on the page keeps reporting moves and the release outside it
-- [ ] Buttons map to WPE numbers: left 1, middle 2, right 3, back 8, forward 9
-- [ ] Wheel notches scroll 40 px each; touchpad scrolling is sent as precise pixels
-- [ ] Keys reach the page as XKB keysyms: the typed character for printable keys, named keysyms for editing and navigation keys, F1–F35
-- [ ] Control, Shift, Alt and Super map to WPE modifier bits; a held button adds its button bit to moves
-- [ ] The page has keyboard focus after a click on it or after loading a URL
-- [ ] The cursor is a pointing hand over links and an I-beam over editable content
+- [x] Clicks reach the page in page-local logical pixels (smoke: "click reaches the page at page coordinates")
+- [ ] Moves and leaving reach the page; a drag that starts on the page keeps reporting moves and the release outside it
+- [x] The right button reaches the page as DOM button 2 (smoke); buttons map to WPE numbers left 1, middle 2, right 3, back 8, forward 9 (`input.rs` tests)
+- [x] A wheel notch is one WebKit scroll step (76 px in WebKit 2.54); touchpad scrolling is sent as precise pixels (smoke wheel steps, `input.rs` tests)
+- [x] Keys reach the page as XKB keysyms with the hardware keycode, so DOM `key` and `code` are set (smoke: "keydown reports the key", "keydown reports the physical code"; `input.rs` tests)
+- [x] Control, Shift, Alt and Super map to WPE modifier bits; a held button adds its button bit to moves (`input.rs` tests; smoke: Ctrl+A)
+- [x] The page has keyboard focus after loading a URL (smoke: "page has focus after loading")
+- [ ] The page gets keyboard focus after a click on it
+- [ ] The cursor is a pointing hand over links and an I-beam over editable content (`cursor_check.py` screenshots, checked by eye)
 
 ### Tabs and containers
 
-- [ ] Four containers (Default, Work, Personal, Shopping), each with its own ephemeral network session
-- [ ] New tabs (button or Ctrl+T) open in the selected container, or Default when "All" is selected
-- [ ] Clicking a tab row selects it; middle-click closes it; the last tab cannot be closed
-- [ ] Selecting a container shows only its tabs; "All" shows every tab
-- [ ] Tab rows show the container color and the page title, cut to 25 characters with "..."
-- [ ] The URL bar follows the active tab's URL
+- [x] Four containers (Default, Work, Personal, Shopping); selecting one shows only its tabs, "All" shows every tab (smoke)
+- [ ] Each container has its own ephemeral network session
+- [x] New tabs (button or Ctrl+T) open in the selected container (smoke: "new tab opens in the selected container")
+- [x] Clicking a tab row selects it; middle-click closes it (smoke)
+- [ ] The last tab cannot be closed
+- [x] Tab rows show the page title (smoke: "tab title follows the page"), cut to 25 characters with "..." (`settings.rs` tests)
+- [x] The URL bar follows the active tab's URL (smoke: link click, tab switch)
 
 ### Navigation and search
 
-- [ ] Enter or "Go" in the URL bar loads the text; text without a scheme gets `https://`
-- [ ] Ctrl+F or the search button toggles the search bar; Escape closes an open panel and otherwise goes to the page
-- [ ] A search query starting with a known shortcut and a space (`b g y a d w`) uses that engine with the rest of the query; otherwise the default engine gets the whole query
-- [ ] The search bar shows which engine the current query will use
+- [x] Enter in the URL bar loads the text; text without a scheme gets `https://` (smoke; `settings.rs` tests)
+- [x] Ctrl+F opens the search bar; Escape closes an open panel (smoke)
+- [x] A search query starting with a known shortcut and a space (`b g y a d w`) uses that engine with the rest of the query; otherwise the default engine gets the whole query (`settings.rs` tests; smoke: Wikipedia search)
+- [x] The search bar shows which engine the current query will use (smoke: "search bar names the engine for the w prefix")
 - [ ] The settings panel sets the default engine
 
 ## How it works
 
-- [docs/wiki/systems/engine.md](../wiki/systems/engine.md) (stub)
+- [docs/wiki/systems/engine.md](../wiki/systems/engine.md)
 
 ## Implementation inventory
 
-- `src/main.rs` — starts the engine and opens the window
-- `src/engine.rs` — WebKit thread: headless WPE display, web views, frame readback, input dispatch
-- `src/page.rs` — page element: paints frames, forwards input and focus
+- `src/main.rs` — opens the window, starts the engine on GPUI's Wayland display
+- `src/engine.rs` — WebKit thread: web views, network sessions, input dispatch, tab lifecycle
+- `src/wpe_display.rs` — `WPEDisplay` / `WPEView` subclasses that route `render_buffer` to the presenter
+- `src/presenter.rs` — DMA-BUF import, attach/commit, frame callbacks and buffer release
+- `src/page.rs` — page element: one native surface per tab, bounds, visibility, pointer/key/focus input, cursor
 - `src/input.rs` — GPUI input → WPE keysyms, buttons, modifiers, scroll deltas
 - `src/browser.rs` — window shell: containers, tabs, URL bar, search, settings
 - `src/settings.rs` — search engines, URL normalization, title truncation
-- `src/stats.rs` — frame rate and per-frame cost logging
+- `src/stats.rs` — presented frame rate and per-commit cost logging
 - `examples/wpe_headless.rs` — headless load-and-dump proof
 
 ## Tests asserting this spec
 
 - `src/settings.rs` (`tests`)
 - `src/input.rs` (`tests`)
-- `src/engine.rs` (`tests`)
-- `src/browser.rs` (`tests`)
+- `scripts/smoke.py` — private cage seat, 30 steps
+- `scripts/scale_check.py` — nested niri at scale 13/12
+- `scripts/cursor_check.py` — cursor screenshots (by eye)
+- `scripts/perf.py` — CPU and frame rate
 
 ## Known gaps (current cycle)
 
-- [ ] Key events carry keycode 0, so DOM `KeyboardEvent.code` is empty
-- [ ] Frames are copied GPU → CPU → GPU each frame (see PLAN.md Phase 3)
+- [ ] At fractional scales WebKit floors the buffer size and niri rounds the destination, so the page is stretched by up to one device pixel (1023 → 1024 px at 13/12)
 
 ## Out of scope
 
 - Back/forward/reload buttons, `target=_blank` windows, downloads: the GTK version had none
 - Persistent sessions or settings: the GTK version kept none
+- X11 sessions: pages are presented on Wayland subsurfaces
