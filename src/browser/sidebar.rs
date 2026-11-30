@@ -118,6 +118,8 @@ impl Browser {
             .flex_none()
             .relative()
             .bg(style::frame_bg())
+            .border_r_1()
+            .border_color(style::indent_line())
             .text_color(style::frame_fg())
             .text_size(style::tab_font())
             .child(self.render_nav_bar(cx))
@@ -144,6 +146,8 @@ impl Browser {
         h_flex()
             .id("nav-bar")
             .flex_none()
+            .h(px(style::TOOLBAR_HEIGHT))
+            .items_center()
             .gap(px(style::MARGIN))
             .p(px(style::MARGIN))
             .mb(px(style::MARGIN))
@@ -219,8 +223,11 @@ impl Browser {
                 .absolute()
                 .top_0()
                 .right_0()
-                .px(px(2.))
+                .px(px(style::MARGIN))
+                .rounded(px(style::MARGIN))
+                .bg(style::toolbar_bg())
                 .text_size(style::count_font())
+                .line_height(px(11.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(style::toolbar_fg())
                 .when(count == 0, |this| this.opacity(0.5))
@@ -237,7 +244,7 @@ impl Browser {
         v_flex()
             .id("hidden-panels")
             .absolute()
-            .top(px(style::NAV_BUTTON + style::MARGIN * 2.0))
+            .top(px(style::TOOLBAR_HEIGHT))
             .left(px(style::MARGIN))
             .p(px(style::MARGIN))
             .gap(px(style::MARGIN))
@@ -318,7 +325,9 @@ impl Browser {
             .size(px(style::PINNED_SIZE))
             .flex_none()
             .rounded(px(style::RADIUS))
-            .when(active, |this| this.bg(style::active_bg()).shadow_sm())
+            .when(active, |this| {
+                this.bg(style::active_bg()).shadow(active_tab_shadow())
+            })
             .when(!active, |this| this.hover(|s| s.bg(style::hover_overlay())))
             .child(
                 div()
@@ -486,7 +495,7 @@ impl Browser {
             .when(active, |this| {
                 this.bg(style::active_bg())
                     .text_color(style::active_fg())
-                    .shadow_sm()
+                    .shadow(active_tab_shadow())
             })
             .when(!active, |this| this.hover(|s| s.bg(style::hover_overlay())))
             .when(drop_inside, |this| {
@@ -614,7 +623,7 @@ impl Browser {
             .invisible()
             .group_hover("tab-row", |s| s.visible())
             .hover(|s| s.bg(style::hover_overlay()))
-            .child(icon_svg(icon::CLOSE, 18., style::frame_fg()).opacity(0.7))
+            .child(icon_svg(icon::CLOSE, 18., tab_fg(id == self.active)).opacity(0.7))
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
                 this.close_tab(id, window, cx);
@@ -741,13 +750,28 @@ fn nav_button(
         .justify_center()
         .rounded(px(style::RADIUS))
         .when(active, |this| {
-            this.bg(style::hover_overlay())
-                .border_1()
-                .border_color(rgba(0xffffff12))
+            this.bg(style::hover_overlay()).shadow(vec![
+                BoxShadow::new(px(0.), px(0.), rgba(0xffffff12).into())
+                    .spread_radius(px(1.))
+                    .inset(),
+                BoxShadow::new(px(0.), px(1.), rgba(0x00000036).into()).blur_radius(px(3.)),
+            ])
         })
         .hover(|s| s.bg(style::hover_overlay()))
         .active(|s| s.bg(style::pressed_overlay()))
         .child(icon_svg(data, 16., color))
+}
+
+/// Sidebery's dark active-element shadow, shared by rows and pinned tabs.
+fn active_tab_shadow() -> Vec<BoxShadow> {
+    vec![
+        BoxShadow::new(px(0.), px(1.), rgba(0x00000048).into())
+            .blur_radius(px(4.))
+            .spread_radius(px(-1.)),
+        BoxShadow::new(px(0.), px(0.), rgba(0xffffff08).into())
+            .spread_radius(px(1.))
+            .inset(),
+    ]
 }
 
 fn new_tab_button(id: &'static str, data: &'static [u8], color: Rgba) -> Stateful<Div> {
