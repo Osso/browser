@@ -257,6 +257,10 @@ impl Browser {
 
     fn update_uri(&mut self, tab: TabId, uri: String, window: &mut Window, cx: &mut Context<Self>) {
         self.update_tab(tab, |t| t.url = uri);
+        if tab == self.active {
+            let covered = self.is_config_tab(tab);
+            self.page.update(cx, |page, _| page.set_covered(covered));
+        }
         self.sync_toolbar(tab, window, cx);
         cx.notify();
     }
@@ -714,7 +718,6 @@ impl Browser {
             });
         }
         self.update_uri(tab, url, window, cx);
-        self.page.update(cx, |page, _| page.set_covered(internal));
         if internal {
             self.config_page
                 .update(cx, |config, cx| config.focus(window, cx));
