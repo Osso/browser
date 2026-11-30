@@ -15,11 +15,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
-use glib::prelude::ObjectExt as _;
+use glib::object::Cast as _;
 use wpe_platform::{DisplayExt as _, ToplevelExt as _, ViewExt as _};
 use wpe_webkit::{
-    NavigationPolicyDecision, NavigationType, NetworkSession, PolicyDecisionType, WebView,
-    WebViewExt as _,
+    NavigationPolicyDecision, NavigationType, NetworkSession, PolicyDecisionExt as _,
+    PolicyDecisionType, WebView, WebViewExt as _,
 };
 
 use crate::input::PageInput;
@@ -405,7 +405,8 @@ impl EngineState {
         }
         previous_view.unmap();
         self.presenter.borrow_mut().remove(&previous_view);
-        if let Err(error) = self.presenter.borrow_mut().add(&view, surface) {
+        let added = self.presenter.borrow_mut().add(&view, surface);
+        if let Err(error) = added {
             report_failure(&self.events, format!("reopened tab {tab} surface: {error}"));
             self.close(tab);
             return;
