@@ -367,7 +367,10 @@ fn value_text(value: &PrefValue) -> String {
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 fn write_preferences(path: &Path, values: &BTreeMap<String, PrefValue>) -> Result<(), String> {
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent).map_err(|error| format!("create {}: {error}", parent.display()))?;
     let contents = serialize_preferences(values)?;
     let temp_path = temporary_path(path);
