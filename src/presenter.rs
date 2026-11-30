@@ -25,7 +25,7 @@ use wayland_client::protocol::wl_buffer::{self, WlBuffer};
 use wayland_client::protocol::wl_callback::{self, WlCallback};
 use wayland_client::protocol::wl_registry::WlRegistry;
 use wayland_client::protocol::wl_surface::WlSurface;
-use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, event_created_child};
+use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, event_created_child};
 use wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_buffer_params_v1::{
     self, ZwpLinuxBufferParamsV1,
 };
@@ -118,24 +118,13 @@ impl Presenter {
         // SAFETY: GPUI's wl_display outlives the process's windows and us.
         let backend = unsafe { Backend::from_foreign_display(display.0 as *mut _) };
         let connection = Connection::from_backend(backend);
-        let (globals, mut event_queue) = registry_queue_init::<Dispatcher>(&connection)
+        let (globals, event_queue) = registry_queue_init::<Dispatcher>(&connection)
             .map_err(|error| format!("registry: {error}"))?;
         let queue = event_queue.handle();
         let dmabuf: ZwpLinuxDmabufV1 = globals
             .bind(&queue, 3..=3, ())
             .map_err(|error| format!("zwp_linux_dmabuf_v1 v3: {error}"))?;
-        std::thread::Builder::new()
-            .name("wayland-present".into())
-            .spawn(move || {
-                let mut dispatcher = Dispatcher { events };
-                loop {
-                    if let Err(error) = event_queue.blocking_dispatch(&mut dispatcher) {
-                        log::error!("presenter events: {error}");
-                        return;
-                    }
-                }
-            })
-            .map_err(|error| format!("spawn presenter thread: {error}"))?;
+        spawn_event_reader(event_queue, events)?;
         Ok(Self {
             connection,
             queue,
@@ -189,7 +178,9 @@ impl Presenter {
         let target = &mut self.targets.get_mut(&key).ok_or("view has no surface")?;
         target.surface.attach(Some(&wl_buffer), 0, 0);
         if damage.is_empty() {
-            target.surface.damage_buffer(0, 0, i32::MAX, i32::MAX);
+            target
+                .surface
+                .damage_buffer(0, 0, buffer.width(), buffer.height());
         }
         for rect in damage {
             target
@@ -199,53 +190,29 @@ impl Presenter {
         target.surface.frame(&self.queue, key);
         target.surface.commit();
         target.pending = Some(buffer.clone());
-        self.connection
-            .flush()
-            .map_err(|error| format!("flush: {error}"))?;
+        self.flush()?;
         self.stats.record(started.elapsed());
         Ok(())
     }
 
-    /// Creates the `wl_buffer` for a DMA-BUF and waits for the compositor
-    /// to accept it.
+    fn flush(&self) -> Result<(), String> {
+        self.connection
+            .flush()
+            .map_err(|error| format!("flush: {error}"))
+    }
+
+    /// Imports a WebKit buffer as a `wl_buffer` of `key`'s view.
     fn import(&mut self, key: usize, buffer: &wpe_platform::Buffer) -> Result<WlBuffer, String> {
         let dmabuf = buffer
             .downcast_ref::<wpe_platform::BufferDMABuf>()
             .ok_or("WebKit rendered a buffer that is not a DMA-BUF")?;
-        let (reply, result) = mpsc::channel();
-        let params = self
-            .dmabuf
-            .create_params(&self.queue, Mutex::new(Some(reply)));
-        let modifier = dmabuf.modifier();
-        for plane in 0..dmabuf.n_planes() {
-            // SAFETY: the buffer owns the fd and outlives this call.
-            let fd = unsafe { BorrowedFd::borrow_raw(dmabuf.fd(plane)) };
-            params.add(
-                fd,
-                plane,
-                dmabuf.offset(plane),
-                dmabuf.stride(plane),
-                (modifier >> 32) as u32,
-                modifier as u32,
-            );
-        }
-        params.create(
-            buffer.width(),
-            buffer.height(),
-            dmabuf.format(),
-            zwp_linux_buffer_params_v1::Flags::empty(),
-        );
-        self.connection
-            .flush()
-            .map_err(|error| format!("flush: {error}"))?;
-        let created = result.recv_timeout(IMPORT_TIMEOUT);
-        params.destroy();
-        let wl_buffer = created.map_err(|error| format!("DMA-BUF import: {error}"))??;
+        let wl_buffer = self.create_wl_buffer(buffer, dmabuf)?;
         log::info!(
-            "imported {}x{} {} modifier {modifier:#x} as {}",
+            "imported {}x{} {} modifier {:#x} as {}",
             buffer.width(),
             buffer.height(),
             String::from_utf8_lossy(&dmabuf.format().to_le_bytes()),
+            dmabuf.modifier(),
             wl_buffer.id(),
         );
         let target = self.targets.get_mut(&key).ok_or("view has no surface")?;
@@ -257,6 +224,30 @@ impl Presenter {
             },
         );
         Ok(wl_buffer)
+    }
+
+    /// Asks the compositor for a `wl_buffer` of the DMA-BUF and waits for
+    /// its answer.
+    fn create_wl_buffer(
+        &self,
+        buffer: &wpe_platform::Buffer,
+        dmabuf: &wpe_platform::BufferDMABuf,
+    ) -> Result<WlBuffer, String> {
+        let (reply, answer) = mpsc::channel();
+        let params = self
+            .dmabuf
+            .create_params(&self.queue, Mutex::new(Some(reply)));
+        add_planes(&params, dmabuf);
+        params.create(
+            buffer.width(),
+            buffer.height(),
+            dmabuf.format(),
+            zwp_linux_buffer_params_v1::Flags::empty(),
+        );
+        self.flush()?;
+        let created = answer.recv_timeout(IMPORT_TIMEOUT);
+        params.destroy();
+        created.map_err(|error| format!("DMA-BUF import: {error}"))?
     }
 
     fn retain_buffers(&mut self, view: &wpe_platform::View, current: &[usize]) {
@@ -302,6 +293,38 @@ impl Presenter {
             }),
         }
     }
+}
+
+fn add_planes(params: &ZwpLinuxBufferParamsV1, dmabuf: &wpe_platform::BufferDMABuf) {
+    let modifier = dmabuf.modifier();
+    let (modifier_hi, modifier_lo) = ((modifier >> 32) as u32, modifier as u32);
+    for plane in 0..dmabuf.n_planes() {
+        // SAFETY: the buffer owns the fd and outlives the request.
+        let fd = unsafe { BorrowedFd::borrow_raw(dmabuf.fd(plane)) };
+        let (offset, stride) = (dmabuf.offset(plane), dmabuf.stride(plane));
+        params.add(fd, plane, offset, stride, modifier_hi, modifier_lo);
+    }
+}
+
+/// Reads the presenter queue's events on their own thread, forever.
+fn spawn_event_reader(
+    mut event_queue: EventQueue<Dispatcher>,
+    events: UnboundedSender<PresentEvent>,
+) -> Result<(), String> {
+    let mut dispatcher = Dispatcher { events };
+    let read_events = move || {
+        loop {
+            if let Err(error) = event_queue.blocking_dispatch(&mut dispatcher) {
+                log::error!("presenter events: {error}");
+                return;
+            }
+        }
+    };
+    std::thread::Builder::new()
+        .name("wayland-present".into())
+        .spawn(read_events)
+        .map(drop)
+        .map_err(|error| format!("spawn presenter thread: {error}"))
 }
 
 pub enum Notify {

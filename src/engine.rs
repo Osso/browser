@@ -143,7 +143,7 @@ impl Drop for PanicReporter {
 fn run_engine(
     containers: usize,
     display: WaylandObject,
-    mut commands: UnboundedReceiver<Command>,
+    commands: UnboundedReceiver<Command>,
     events: UnboundedSender<Event>,
 ) {
     let _reporter = PanicReporter(events.clone());
@@ -152,34 +152,52 @@ fn run_engine(
         Ok(guard) => guard,
         Err(error) => return report_failure(&events, format!("GLib context busy: {error}")),
     };
-    let (present_tx, mut present_rx) = unbounded();
-    let presenter = match Presenter::new(display, present_tx) {
-        Ok(presenter) => Rc::new(RefCell::new(presenter)),
+    let presenter = match start_presenter(&context, display) {
+        Ok(presenter) => presenter,
         Err(error) => return report_failure(&events, format!("presenter: {error}")),
     };
-    presenter::install(presenter.clone());
-    let mut state = match EngineState::new(containers, presenter.clone(), events.clone()) {
+    let state = match EngineState::new(containers, presenter, events.clone()) {
         Ok(state) => state,
         Err(error) => return report_failure(&events, error),
     };
+    let main_loop = glib::MainLoop::new(Some(&context), false);
+    context.spawn_local(run_commands(state, commands, main_loop.clone()));
+    main_loop.run();
+}
+
+/// Creates the presenter for this thread's views and feeds it the
+/// compositor's events.
+fn start_presenter(
+    context: &glib::MainContext,
+    display: WaylandObject,
+) -> Result<Rc<RefCell<Presenter>>, String> {
+    let (present_tx, mut present_rx) = unbounded();
+    let presenter = Rc::new(RefCell::new(Presenter::new(display, present_tx)?));
+    presenter::install(presenter.clone());
+    let receiver = presenter.clone();
     context.spawn_local(async move {
         while let Some(event) = present_rx.next().await {
-            let notify = presenter.borrow_mut().handle(event);
+            // Tell WebKit only once the presenter is no longer borrowed.
+            let notify = receiver.borrow_mut().handle(event);
             if let Some(notify) = notify {
                 notify.send();
             }
         }
     });
-    let main_loop = glib::MainLoop::new(Some(&context), false);
-    let quit = main_loop.clone();
-    context.spawn_local(async move {
-        while let Some(command) = commands.next().await {
-            state.handle(command);
-        }
-        state.close_all();
-        quit.quit();
-    });
-    main_loop.run();
+    Ok(presenter)
+}
+
+/// Runs commands until the `Engine` handle is dropped, then stops the loop.
+async fn run_commands(
+    mut state: EngineState,
+    mut commands: UnboundedReceiver<Command>,
+    main_loop: glib::MainLoop,
+) {
+    while let Some(command) = commands.next().await {
+        state.handle(command);
+    }
+    state.close_all();
+    main_loop.quit();
 }
 
 fn report_failure(events: &UnboundedSender<Event>, message: String) {

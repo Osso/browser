@@ -1,7 +1,10 @@
 //! Translation of GPUI input into the plain data the engine thread turns into
 //! WPE events. Coordinates are logical pixels relative to the page's origin.
 
-use gpui_kit::{Keystroke, Modifiers, MouseButton, NavigationDirection, ScrollDelta};
+use gpui_kit::{
+    Keystroke, Modifiers, MouseButton, NavigationDirection, Pixels, PlatformInput, Point,
+    ScrollDelta,
+};
 
 /// `WPEModifiers` bits.
 const MOD_CONTROL: u32 = 1;
@@ -48,6 +51,63 @@ pub enum PageInput {
         keycode: u32,
         modifiers: u32,
     },
+}
+
+/// The page input for a pointer event in window coordinates, for a page
+/// whose top-left corner is at `origin`. Key and other events give `None`.
+pub fn pointer_input(event: &PlatformInput, origin: Point<Pixels>) -> Option<PageInput> {
+    let local = |position: Point<Pixels>| {
+        let offset = position - origin;
+        (
+            f64::from(f32::from(offset.x)),
+            f64::from(f32::from(offset.y)),
+        )
+    };
+    let input = match event {
+        PlatformInput::MouseDown(event) => {
+            let (x, y) = local(event.position);
+            PageInput::PointerButton {
+                pressed: true,
+                button: button_number(event.button),
+                x,
+                y,
+                count: event.click_count as u32,
+                modifiers: modifier_bits(&event.modifiers, None),
+            }
+        }
+        PlatformInput::MouseUp(event) => {
+            let (x, y) = local(event.position);
+            PageInput::PointerButton {
+                pressed: false,
+                button: button_number(event.button),
+                x,
+                y,
+                count: event.click_count as u32,
+                modifiers: modifier_bits(&event.modifiers, None),
+            }
+        }
+        PlatformInput::MouseMove(event) => {
+            let (x, y) = local(event.position);
+            let modifiers = modifier_bits(&event.modifiers, event.pressed_button);
+            PageInput::PointerMove { x, y, modifiers }
+        }
+        PlatformInput::Scroll(event) => {
+            let (x, y) = local(event.position);
+            let (dx, dy, precise) = scroll_deltas(event.delta);
+            let modifiers = modifier_bits(&event.modifiers, None);
+            PageInput::Scroll {
+                x,
+                y,
+                dx,
+                dy,
+                precise,
+                modifiers,
+            }
+        }
+        PlatformInput::MouseExited(_) => PageInput::PointerLeave,
+        _ => return None,
+    };
+    Some(input)
 }
 
 pub fn modifier_bits(modifiers: &Modifiers, pressed: Option<MouseButton>) -> u32 {
@@ -158,6 +218,48 @@ mod tests {
             key: key.into(),
             key_char: key_char.map(Into::into),
         }
+    }
+
+    #[test]
+    fn pointer_events_become_page_local_input() {
+        let origin = point(px(228.), px(44.));
+        let down = PlatformInput::MouseDown(gpui_kit::MouseDownEvent {
+            button: MouseButton::Right,
+            position: point(px(450.), px(272.)),
+            click_count: 2,
+            ..Default::default()
+        });
+        assert_eq!(
+            pointer_input(&down, origin),
+            Some(PageInput::PointerButton {
+                pressed: true,
+                button: 3,
+                x: 222.,
+                y: 228.,
+                count: 2,
+                modifiers: 0,
+            })
+        );
+        let drag = PlatformInput::MouseMove(gpui_kit::MouseMoveEvent {
+            position: point(px(100.), px(20.)),
+            pressed_button: Some(MouseButton::Left),
+            ..Default::default()
+        });
+        assert_eq!(
+            pointer_input(&drag, origin),
+            Some(PageInput::PointerMove {
+                x: -128.,
+                y: -24.,
+                modifiers: MOD_BUTTON1,
+            })
+        );
+        let exited = PlatformInput::MouseExited(Default::default());
+        assert_eq!(
+            pointer_input(&exited, origin),
+            Some(PageInput::PointerLeave)
+        );
+        let key = PlatformInput::ModifiersChanged(Default::default());
+        assert_eq!(pointer_input(&key, origin), None);
     }
 
     #[test]

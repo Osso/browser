@@ -173,11 +173,6 @@ impl Page {
         }
     }
 
-    fn local(&self, position: Point<Pixels>) -> (f64, f64) {
-        let p = position - self.origin;
-        (f64::from(f32::from(p.x)), f64::from(f32::from(p.y)))
-    }
-
     /// Tells the engine the page area's size, and moves the active surface
     /// over it, when either changes.
     fn layout(&mut self, bounds: Bounds<Pixels>, scale: f32) {
@@ -221,68 +216,12 @@ impl Page {
             self.hovered = hovered;
             cx.notify();
         }
-        match event {
-            PlatformInput::MouseDown(event) => {
-                self.focus.focus(window, cx);
-                self.send_button(
-                    true,
-                    event.button,
-                    event.position,
-                    event.click_count,
-                    &event.modifiers,
-                );
-            }
-            PlatformInput::MouseUp(event) => {
-                self.send_button(
-                    false,
-                    event.button,
-                    event.position,
-                    event.click_count,
-                    &event.modifiers,
-                );
-            }
-            PlatformInput::MouseMove(event) => {
-                let (x, y) = self.local(event.position);
-                self.send_input(PageInput::PointerMove {
-                    x,
-                    y,
-                    modifiers: input::modifier_bits(&event.modifiers, event.pressed_button),
-                });
-            }
-            PlatformInput::Scroll(event) => {
-                let (x, y) = self.local(event.position);
-                let (dx, dy, precise) = input::scroll_deltas(event.delta);
-                self.send_input(PageInput::Scroll {
-                    x,
-                    y,
-                    dx,
-                    dy,
-                    precise,
-                    modifiers: input::modifier_bits(&event.modifiers, None),
-                });
-            }
-            PlatformInput::MouseExited(_) => self.send_input(PageInput::PointerLeave),
-            _ => {}
+        if matches!(event, PlatformInput::MouseDown(_)) {
+            self.focus.focus(window, cx);
         }
-    }
-
-    fn send_button(
-        &self,
-        pressed: bool,
-        button: MouseButton,
-        position: Point<Pixels>,
-        click_count: usize,
-        modifiers: &Modifiers,
-    ) {
-        let (x, y) = self.local(position);
-        self.send_input(PageInput::PointerButton {
-            pressed,
-            button: input::button_number(button),
-            x,
-            y,
-            count: click_count as u32,
-            modifiers: input::modifier_bits(modifiers, None),
-        });
+        if let Some(input) = input::pointer_input(&event, self.origin) {
+            self.send_input(input);
+        }
     }
 
     fn key(&mut self, keystroke: &Keystroke, pressed: bool) -> bool {
