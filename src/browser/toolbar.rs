@@ -175,6 +175,17 @@ impl Toolbar {
         self.selected = 0;
     }
 
+    /// Escape with no suggestions open: back to the page's URL, selected.
+    fn revert_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |input, cx| {
+            input.set_value(self.page_url.as_str(), window, cx);
+            input.select_all(window, cx);
+        });
+        self.close_suggestions();
+        cx.stop_propagation();
+        cx.notify();
+    }
+
     fn close_suggestions(&mut self) {
         self.suggestions.clear();
         self.selected = 0;
@@ -215,7 +226,13 @@ impl Toolbar {
     }
 
     fn capture_suggestion_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.suggestions.is_empty() || !self.is_address_focused(window, cx) {
+        if !self.is_address_focused(window, cx) {
+            return;
+        }
+        if self.suggestions.is_empty() {
+            if key == "escape" {
+                self.revert_address(window, cx);
+            }
             return;
         }
         let count = self.suggestions.len();

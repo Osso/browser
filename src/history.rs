@@ -152,17 +152,16 @@ impl History {
         Ok(())
     }
 
+    /// Renames the URL's latest visit. A page reports its title before its
+    /// load finishes, when [`History::record_visit`] has not run yet; that
+    /// title arrives with the visit instead, so there is nothing to update.
     pub fn update_title(&mut self, url: &str, title: &str) -> Result<(), String> {
-        let index = self
-            .visits
-            .iter()
-            .rposition(|visit| visit.url == url)
-            .ok_or_else(|| {
-                format!(
-                    "update title in {}: no visit for URL {url:?}",
-                    self.path.display()
-                )
-            })?;
+        let Some(index) = self.visits.iter().rposition(|visit| visit.url == url) else {
+            return Ok(());
+        };
+        if self.visits[index].title == title {
+            return Ok(());
+        }
         let timestamp_ms = self.visits[index].timestamp_ms;
         let record = Record {
             timestamp_ms,
@@ -422,6 +421,20 @@ mod tests {
             .unwrap();
         history.update_title("https://a", "New").unwrap();
         assert_eq!(temp.open().visits[0].title, "New");
+    }
+
+    #[test]
+    fn title_before_first_visit_is_not_recorded() {
+        let temp = TempHistory::new();
+        let mut history = temp.open();
+        history.update_title("https://a", "Early").unwrap();
+        assert!(temp.open().visits.is_empty());
+        history
+            .record_visit("https://a", "Early", at(1_000_000))
+            .unwrap();
+        let reloaded = temp.open();
+        assert_eq!(reloaded.visits.len(), 1);
+        assert_eq!(reloaded.visits[0].title, "Early");
     }
 
     #[test]

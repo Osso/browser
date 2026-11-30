@@ -702,7 +702,11 @@ impl Browser {
         let tab = self.active;
         let internal = url == CONFIG_URL;
         if internal {
-            self.update_tab(tab, |t| t.title = CONFIG_URL.into());
+            self.update_tab(tab, |t| {
+                t.title = CONFIG_URL.into();
+                t.favicon = None;
+                t.loading = false;
+            });
         } else {
             self.engine.send(Command::Load {
                 tab,
