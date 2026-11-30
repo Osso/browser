@@ -27,7 +27,7 @@ from layout import (
     ROOT, PAGE_X, PAGE_Y, PROBE_FIELD, PROBE_LINK, PAGE_MIDDLE, SIDEBAR_EMPTY,
     FIRST_TAB_ROW, SECOND_TAB_ROW, PANEL_TABS, PANEL_REDDIT, REDDIT_NEW_TAB,
     SETTINGS_BUTTON, CONFIG_FILTER, CONFIG_ROW_ACTION, CONFIG_WIKIPEDIA_CHOICE,
-    ADDRESS_REGION, TAB_LIST_REGION, PROBE_FIELD_TEXT,
+    ADDRESS_REGION, SEARCH_ROW, TAB_LIST_REGION, PROBE_FIELD_TEXT,
 )
 from seat import Seat, serve_fixtures
 
@@ -192,11 +192,13 @@ def run(seat: Seat, fixtures: str) -> list:
     s.check("middle-click closes a tab", "example domain" not in tabs and "input probe" in tabs, tabs)
 
     address_text(seat, "y cats")
-    text = s.look("search-prefix")
-    s.check("address suggestions name the engine for the y prefix", "youtube search: cats" in text, text)
+    s.look("search-prefix")
+    suggestion = s.region(SEARCH_ROW, psm=7)
+    s.check("address suggestions name the engine for the y prefix", "youtube search: cats" in suggestion, suggestion)
     address_text(seat, "Paris")
-    text = s.look("search-default")
-    s.check("an unprefixed query uses the default engine (Brave)", "brave search: paris" in text, text)
+    s.look("search-default")
+    suggestion = s.region(SEARCH_ROW, psm=7)
+    s.check("an unprefixed query uses the default engine (Brave)", "brave search: paris" in suggestion, suggestion)
     seat.key("Escape")
     seat.key("Escape")
     s.look("address-revert")
@@ -219,8 +221,9 @@ def run(seat: Seat, fixtures: str) -> list:
     # Leave this config tab available for the panel visibility setup below.
     leave_config(seat)
     address_text(seat, "Paris")
-    text = s.look("search-wikipedia")
-    s.check("the address suggestions use the changed default engine", "wikipedia search: paris" in text, text)
+    s.look("search-wikipedia")
+    suggestion = s.region(SEARCH_ROW, psm=7)
+    s.check("the address suggestions use the changed default engine", "wikipedia search: paris" in suggestion, suggestion)
     seat.key("Return")
     text = s.look("searched", wait=7)
     address = s.address()

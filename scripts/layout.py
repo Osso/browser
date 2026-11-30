@@ -19,11 +19,13 @@ def style_constants():
         expression = re.sub(r"\b[A-Z][A-Z_0-9]*\b", lambda m: str(values[m[0]]), expression)
         if not re.fullmatch(r"[\d.\s()+*/-]+", expression):
             raise ValueError(f"Unsupported style expression for {name}: {expression}")
-        values[name] = int(eval(expression))
+        values[name] = eval(expression, {"__builtins__": {}})
     return values
 
 
-STYLE = style_constants()
+# Seat clicks and screenshot crops use integer pixels at scale 1. Keep the
+# precision of the Rust arithmetic until all expressions have been evaluated.
+STYLE = {name: round(value) for name, value in style_constants().items()}
 SIDEBAR_WIDTH = STYLE["SIDEBAR_WIDTH"]
 TOOLBAR_HEIGHT = STYLE["TOOLBAR_HEIGHT"]
 ADDRESS_HEIGHT = STYLE["ADDRESS_HEIGHT"]

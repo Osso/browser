@@ -211,7 +211,8 @@ def enter_query(seat):
 def google_suggestion(image):
     address = address_text(image)
     suggestion = region_text(image, SEARCH_ROW, psm=7)
-    return address == QUERY and f"google search: {QUERY}" in suggestion, (
+    # Tesseract sometimes reads the focused field's caret as a trailing bar.
+    return address.rstrip("|").strip() == QUERY and f"google search: {QUERY}" in suggestion, (
         f"address: {address}\nsuggestion: {suggestion}"
     )
 

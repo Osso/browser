@@ -5,12 +5,15 @@ Run: python scripts/links_check.py OUT_DIR [--binary PATH]
 """
 
 import argparse
+import io
 import re
 import subprocess
 import time
 from pathlib import Path
 
-from layout import ROOT, FIRST_TAB_ROW, PAGE_X, PAGE_Y
+from PIL import Image, ImageOps
+
+from layout import ROOT, FIRST_TAB_ROW, PAGE_X, PAGE_Y, page_crop
 from seat import Seat, serve_fixtures
 LINK_X = PAGE_X + 40
 
@@ -26,7 +29,15 @@ def select_opener(seat: Seat, name: str):
     seat.click(*FIRST_TAB_ROW)
     time.sleep(1)
     image = seat.screenshot(f"opener-{name}")
-    seen = seat.text(image).lower()
+    # Crop to the fixture's links; full-screen OCR can miss underlined lines.
+    with Image.open(image) as screenshot:
+        crop = ImageOps.autocontrast(screenshot.crop(page_crop(0, 0, 400, 320)).convert("L"))
+    data = io.BytesIO()
+    crop.save(data, format="PNG")
+    seen = subprocess.run(
+        ["tesseract", "stdin", "stdout", "--psm", "6"],
+        input=data.getvalue(), capture_output=True, check=True,
+    ).stdout.decode().lower()
     assert "middle click link" in seen, f"opener page not visible: {image}\n{seen}"
 
 
