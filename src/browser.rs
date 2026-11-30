@@ -135,9 +135,6 @@ impl Browser {
         cx: &mut Context<Self>,
     ) -> Self {
         let engine = Rc::new(engine);
-        engine.send(Command::SetTrackingPrevention(
-            prefs.bool("privacy.tracking_prevention"),
-        ));
         let prefs = Rc::new(RefCell::new(prefs));
         let history = Rc::new(RefCell::new(history));
         let page = cx.new(|cx| Page::new(engine.clone(), window, cx));
@@ -148,25 +145,6 @@ impl Browser {
             InputState::new(window, cx)
                 .placeholder("Type to search (prefix: g=Google, y=YouTube, a=Amazon...)")
         });
-        let subscriptions = vec![
-            cx.subscribe_in(&toolbar, window, Self::on_toolbar_event),
-            cx.subscribe_in(&history_panel, window, Self::on_history_event),
-            cx.subscribe_in(&config_page, window, Self::on_config_event),
-            cx.subscribe_in(
-                &search_input,
-                window,
-                |this, _, event: &InputEvent, window, cx| match event {
-                    InputEvent::PressEnter { .. } => this.execute_search(window, cx),
-                    InputEvent::Change => cx.notify(),
-                    _ => {}
-                },
-            ),
-        ];
-        cx.spawn_in(window, async move |this, cx| {
-            receive_events(this, events, cx).await
-        })
-        .detach();
-
         let mut browser = Self {
             engine,
             page,
@@ -189,10 +167,41 @@ impl Browser {
             search_visible: false,
             search_input,
             engine_error: None,
-            _subscriptions: subscriptions,
+            _subscriptions: Vec::new(),
         };
+        browser.apply_tracking_prevention();
+        browser.subscribe_controls(window, cx);
+        Self::spawn_event_receiver(events, window, cx);
         browser.open_tab(0, Placement::PanelStart, None, window, cx);
         browser
+    }
+
+    fn subscribe_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self._subscriptions = vec![
+            cx.subscribe_in(&self.toolbar, window, Self::on_toolbar_event),
+            cx.subscribe_in(&self.history_panel, window, Self::on_history_event),
+            cx.subscribe_in(&self.config_page, window, Self::on_config_event),
+            cx.subscribe_in(
+                &self.search_input,
+                window,
+                |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter { .. } => this.execute_search(window, cx),
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
+                },
+            ),
+        ];
+    }
+
+    fn spawn_event_receiver(
+        events: UnboundedReceiver<Event>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |this, cx| {
+            receive_events(this, events, cx).await
+        })
+        .detach();
     }
 
     fn handle_events(&mut self, events: Vec<Event>, window: &mut Window, cx: &mut Context<Self>) {
@@ -206,13 +215,7 @@ impl Browser {
         match event {
             Event::Title { tab, title } => self.update_title(tab, title),
             Event::Uri { tab, uri } => self.update_uri(tab, uri, window, cx),
-            Event::Loading { tab, loading } => {
-                self.update_tab(tab, |t| t.loading = loading);
-                if !loading {
-                    self.record_visit(tab, cx);
-                }
-                self.sync_toolbar(tab, window, cx);
-            }
+            Event::Loading { tab, loading } => self.update_loading(tab, loading, window, cx),
             Event::Audio {
                 tab,
                 playing,
@@ -235,13 +238,7 @@ impl Browser {
                 tab,
                 can_back,
                 can_forward,
-            } => {
-                self.update_tab(tab, |t| {
-                    t.can_back = can_back;
-                    t.can_forward = can_forward;
-                });
-                self.sync_toolbar(tab, window, cx);
-            }
+            } => self.update_navigation(tab, can_back, can_forward, window, cx),
             Event::Cursor { tab, cursor } => {
                 self.page
                     .update(cx, |page, cx| page.set_cursor(tab, cursor, cx));
@@ -251,6 +248,35 @@ impl Browser {
             }
             Event::Failed(message) => self.engine_error = Some(message),
         }
+    }
+
+    fn update_loading(
+        &mut self,
+        tab: TabId,
+        loading: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.update_tab(tab, |state| state.loading = loading);
+        if !loading {
+            self.record_visit(tab, cx);
+        }
+        self.sync_toolbar(tab, window, cx);
+    }
+
+    fn update_navigation(
+        &mut self,
+        tab: TabId,
+        can_back: bool,
+        can_forward: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.update_tab(tab, |state| {
+            state.can_back = can_back;
+            state.can_forward = can_forward;
+        });
+        self.sync_toolbar(tab, window, cx);
     }
 
     fn update_tab(&mut self, tab: TabId, update: impl FnOnce(&mut TabState)) {
@@ -270,14 +296,9 @@ impl Browser {
     }
 
     fn update_title(&mut self, tab: TabId, title: String) {
-        let Some(state) = self.tabs.get_mut(&tab) else {
-            return;
-        };
-        state.title = title.clone().into();
-        if self.prefs.borrow().bool("history.enabled")
-            && let Err(error) = self.history.borrow_mut().update_title(&state.url, &title)
-        {
-            log::error!("history: {error}");
+        self.update_tab(tab, |state| state.title = title.clone().into());
+        if let Some(state) = self.tabs.get(&tab) {
+            self.write_history(|history| history.update_title(&state.url, &title));
         }
     }
 
@@ -286,16 +307,24 @@ impl Browser {
         let Some(state) = self.tabs.get(&tab) else {
             return;
         };
-        if !self.prefs.borrow().bool("history.enabled") {
-            return;
+        let recorded = self.write_history(|history| {
+            history.record_visit(&state.url, &state.title, SystemTime::now())
+        });
+        if recorded {
+            self.history_panel.update(cx, |panel, cx| panel.refresh(cx));
         }
-        let recorded =
-            self.history
-                .borrow_mut()
-                .record_visit(&state.url, &state.title, SystemTime::now());
-        match recorded {
-            Ok(()) => self.history_panel.update(cx, |panel, cx| panel.refresh(cx)),
-            Err(error) => log::error!("history: {error}"),
+    }
+
+    fn write_history(&self, write: impl FnOnce(&mut History) -> Result<(), String>) -> bool {
+        if !self.prefs.borrow().bool("history.enabled") {
+            return false;
+        }
+        match write(&mut self.history.borrow_mut()) {
+            Ok(()) => true,
+            Err(error) => {
+                log::error!("history: {error}");
+                false
+            }
         }
     }
 
@@ -325,13 +354,12 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let tab = self.active;
         match event {
             ToolbarEvent::Navigate(url) => self.load(url.clone(), window, cx),
-            ToolbarEvent::Back => self.engine.send(Command::Back(tab)),
-            ToolbarEvent::Forward => self.engine.send(Command::Forward(tab)),
-            ToolbarEvent::Reload => self.engine.send(Command::Reload(tab)),
-            ToolbarEvent::Stop => self.engine.send(Command::Stop(tab)),
+            ToolbarEvent::Back => self.go_back(),
+            ToolbarEvent::Forward => self.go_forward(),
+            ToolbarEvent::Reload => self.reload(),
+            ToolbarEvent::Stop => self.engine.send(Command::Stop(self.active)),
         }
     }
 
@@ -360,10 +388,14 @@ impl Browser {
     ) {
         let ConfigEvent::Changed(name) = event;
         if name == "privacy.tracking_prevention" {
-            let enabled = self.prefs.borrow().bool(name);
-            self.engine.send(Command::SetTrackingPrevention(enabled));
+            self.apply_tracking_prevention();
         }
         cx.notify();
+    }
+
+    fn apply_tracking_prevention(&self) {
+        let enabled = self.prefs.borrow().bool("privacy.tracking_prevention");
+        self.engine.send(Command::SetTrackingPrevention(enabled));
     }
 
     /// Where new tabs from the button and Ctrl+T go (`tabs.new_tab_position`).
@@ -468,15 +500,15 @@ impl Browser {
             .update(cx, |toolbar, cx| toolbar.focus_address(window, cx));
     }
 
-    fn go_back(&mut self, _: &GoBack, _: &mut Window, _: &mut Context<Self>) {
+    fn go_back(&self) {
         self.engine.send(Command::Back(self.active));
     }
 
-    fn go_forward(&mut self, _: &GoForward, _: &mut Window, _: &mut Context<Self>) {
+    fn go_forward(&self) {
         self.engine.send(Command::Forward(self.active));
     }
 
-    fn reload(&mut self, _: &Reload, _: &mut Window, _: &mut Context<Self>) {
+    fn reload(&self) {
         self.engine.send(Command::Reload(self.active));
     }
 
@@ -594,32 +626,37 @@ impl Browser {
         self.drop_marker = None;
         let from = self.tree.panel(id);
         self.tree.move_to_panel_end(id, panel);
-        self.reopen_moved(id, from, window, cx);
+        self.finish_tab_move(id, from, window, cx);
     }
 
-    /// Reloads a moved branch in its new panel's session.
-    fn reopen_moved(
+    /// Updates the sessions and selection after changing a branch's position.
+    fn finish_tab_move(
         &mut self,
         id: TabId,
         from: Option<PanelId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let branch = self.tree.branch(id);
         let to = self.tree.panel(id);
         if to != from
             && let Some(panel) = to
         {
-            for tab in self.tree.branch(id) {
-                self.engine.send(Command::Reopen {
-                    tab,
-                    container: panel,
-                });
-            }
+            self.reopen_branch_in_panel(&branch, panel);
         }
-        if self.tree.branch(id).contains(&self.active) {
+        if branch.contains(&self.active) {
             self.select_tab(self.active, window, cx);
         }
         cx.notify();
+    }
+
+    fn reopen_branch_in_panel(&self, branch: &[TabId], panel: PanelId) {
+        for &tab in branch {
+            self.engine.send(Command::Reopen {
+                tab,
+                container: panel,
+            });
+        }
     }
 
     /// Drops a dragged tab at the current marker.
@@ -637,7 +674,7 @@ impl Browser {
             }
             None => {}
         }
-        self.reopen_moved(id, from, window, cx);
+        self.finish_tab_move(id, from, window, cx);
     }
 
     fn set_drop_marker(&mut self, marker: Option<DropMarker>, cx: &mut Context<Self>) {
@@ -773,16 +810,7 @@ async fn receive_events(
 
 impl Render for Browser {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // A drag that ended outside every drop target leaves no marker.
-        if !cx.has_active_drag() {
-            self.drop_marker = None;
-            self.hover_target = None;
-        }
-        let content: AnyElement = if self.is_config_tab(self.active) {
-            self.config_page.clone().into_any_element()
-        } else {
-            self.page.clone().into_any_element()
-        };
+        self.clear_finished_drag(cx);
         h_flex()
             .id("browser")
             .key_context("Browser")
@@ -790,37 +818,52 @@ impl Render for Browser {
             .on_action(cx.listener(Self::toggle_search))
             .on_action(cx.listener(Self::hide_overlays))
             .on_action(cx.listener(Self::focus_address))
-            .on_action(cx.listener(Self::go_back))
-            .on_action(cx.listener(Self::go_forward))
-            .on_action(cx.listener(Self::reload))
+            .on_action(cx.listener(|this, _: &GoBack, _, _| this.go_back()))
+            .on_action(cx.listener(|this, _: &GoForward, _, _| this.go_forward()))
+            .on_action(cx.listener(|this, _: &Reload, _, _| this.reload()))
             .size_full()
             .bg(style::frame_bg())
             .text_color(cx.theme().foreground)
             .child(self.render_sidebar(cx))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .h_full()
-                    .min_w_0()
-                    .child(self.toolbar.clone())
-                    .when(self.search_visible, |this| {
-                        this.child(self.render_search_bar(cx))
-                    })
-                    .when_some(self.engine_error.clone(), |this, error| {
-                        this.child(
-                            div()
-                                .p_2()
-                                .bg(cx.theme().danger)
-                                .text_color(cx.theme().danger_foreground)
-                                .child(format!("WebKit engine failed: {error}")),
-                        )
-                    })
-                    .child(div().flex_1().min_h_0().child(content)),
-            )
+            .child(self.render_page_column(cx))
     }
 }
 
 impl Browser {
+    /// A drag that ended outside every drop target leaves no marker.
+    fn clear_finished_drag(&mut self, cx: &Context<Self>) {
+        if !cx.has_active_drag() {
+            self.drop_marker = None;
+            self.hover_target = None;
+        }
+    }
+
+    fn render_page_column(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let content = if self.is_config_tab(self.active) {
+            self.config_page.clone().into_any_element()
+        } else {
+            self.page.clone().into_any_element()
+        };
+        v_flex()
+            .flex_1()
+            .h_full()
+            .min_w_0()
+            .child(self.toolbar.clone())
+            .when(self.search_visible, |this| {
+                this.child(self.render_search_bar(cx))
+            })
+            .when_some(self.engine_error.clone(), |this, error| {
+                this.child(
+                    div()
+                        .p_2()
+                        .bg(cx.theme().danger)
+                        .text_color(cx.theme().danger_foreground)
+                        .child(format!("WebKit engine failed: {error}")),
+                )
+            })
+            .child(div().flex_1().min_h_0().child(content))
+    }
+
     fn render_search_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let query = self.search_input.read(cx).value();
         let settings = self.settings();
