@@ -105,12 +105,10 @@ fn parse_locale(value: &str) -> Option<Locale> {
     base.replace('_', "-").parse().ok()
 }
 
-fn locale_collator(
-    locale: Option<Locale>,
-) -> Result<CollatorBorrowed<'static>, impl std::fmt::Display> {
+fn locale_collator(locale: Option<Locale>) -> anyhow::Result<CollatorBorrowed<'static>> {
     let mut preferences = locale.map(CollatorPreferences::from).unwrap_or_default();
     preferences.numeric_ordering = Some(CollationNumericOrdering::True);
-    Collator::try_new(preferences, Default::default())
+    Ok(Collator::try_new(preferences, Default::default())?)
 }
 
 fn sortable_url(input: &str) -> String {
