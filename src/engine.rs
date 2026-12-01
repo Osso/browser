@@ -15,6 +15,7 @@ use std::sync::{Arc, mpsc};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+use futures::channel::oneshot;
 use futures::{FutureExt as _, StreamExt as _};
 use glib::object::{Cast as _, ObjectExt as _};
 use gpui_kit::WindowId;
@@ -25,6 +26,7 @@ use wpe_webkit::{
     WebView, WebViewExt as _,
 };
 
+mod media;
 mod session_history;
 mod sessions;
 mod tab_containers;
@@ -111,6 +113,11 @@ pub enum Command {
     SetMuted {
         tab: TabId,
         muted: bool,
+    },
+    SetMediaPaused {
+        tab: TabId,
+        paused: bool,
+        reply: oneshot::Sender<Result<bool, String>>,
     },
     /// Commits the tab's surface again, without a new frame, after the UI
     /// showed it. The UI sends it after creating the surface's subsurface;
@@ -1084,6 +1091,9 @@ impl EngineState {
             }
             Command::SetMuted { tab, muted } => {
                 self.with_tab(tab, |t| t.web_view.set_is_muted(muted))
+            }
+            Command::SetMediaPaused { tab, paused, reply } => {
+                self.with_tab(tab, |t| media::request_pause(&t.web_view, paused, reply))
             }
             Command::Load { tab, url } => self.with_tab(tab, |t| t.web_view.load_uri(&url)),
             Command::SetMediaPaused(tab, paused) => {

@@ -1,25 +1,35 @@
 //! Tab badge rules and appearance derived from the current tab state.
 
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
-use gpui_kit::{Div, Hsla, Rgba, Styled, hsla, rgb, rgba};
+use gpui_kit::{Div, Hsla, Rgba, Styled, hsla, rgb};
 use gpui_kit::{ParentElement, div};
-use regex::Regex;
+use regex::{Captures, Regex};
 
+use super::appearance::variables::parse_color;
 use super::style::{self, scaled_px};
 use super::{Browser, TabState, ViewLifecycle, is_internal_url};
 use crate::engine::TabId;
 use crate::prefs::Prefs;
 use crate::tabs::PanelId;
 
+#[path = "tab_media.rs"]
+mod media;
+
 const URGENT_BADGE_BG: u32 = 0xd9534f;
 const BADGE_BG: u32 = 0x0080ff;
 const BADGE_FG: u32 = 0xffffff;
+const VALUE_CAPTURE_PREFIX: &str = "native_sidebery_value_";
+static CAPTURE_TOKENS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\\[\s\S]|\[(?:\\[\s\S]|[^\]\\])*\]|\(\?P?<v>").expect("badge capture tokenizer")
+});
 
 #[derive(Default)]
 pub(super) struct Adornments {
     pub unread: bool,
     title_idle: Option<Duration>,
+    pub media: media::MediaControls,
 }
 
 impl Adornments {
@@ -111,11 +121,10 @@ impl BadgeRule {
             Some(("bg", color)) => self.bg = Some(parse_color(color)?),
             Some(("fg", color)) => self.fg = Some(parse_color(color)?),
             Some(("minIdleTime", millis)) => {
-                self.idle = Some(Duration::from_millis(
-                    millis
-                        .parse()
-                        .map_err(|_| format!("invalid idle time {millis:?}"))?,
-                ))
+                let millis = millis
+                    .parse()
+                    .map_err(|_| format!("invalid idle time {millis:?}"))?;
+                self.idle = (millis > 0).then(|| Duration::from_millis(millis));
             }
             _ => self.parse_flag(option)?,
         }
@@ -162,7 +171,16 @@ impl BadgeRule {
 }
 
 fn compile_pattern(pattern: &str) -> Result<Regex, String> {
-    Regex::new(pattern).map_err(|error| format!("invalid pattern {pattern:?}: {error}"))
+    let mut value_index = 0;
+    let adapted = CAPTURE_TOKENS.replace_all(pattern, |groups: &Captures| {
+        let token = &groups[0];
+        if token == "(?<v>" || token == "(?P<v>" {
+            value_index += 1;
+            return format!("(?<{VALUE_CAPTURE_PREFIX}{value_index}>");
+        }
+        token.to_owned()
+    });
+    Regex::new(&adapted).map_err(|error| format!("invalid pattern {pattern:?}: {error}"))
 }
 
 fn match_value<'a>(pattern: Option<&Regex>, text: &'a str) -> Option<Option<&'a str>> {
@@ -170,35 +188,23 @@ fn match_value<'a>(pattern: Option<&Regex>, text: &'a str) -> Option<Option<&'a 
         return Some(None);
     };
     let matched = pattern.captures(text)?;
-    Some(
-        matched
-            .name("v")
-            .map(|value| value.as_str())
-            .filter(|value| !value.is_empty()),
-    )
-}
-
-fn parse_color(text: &str) -> Result<Rgba, String> {
-    let hex = text.strip_prefix('#').unwrap_or(text);
-    let expanded;
-    let hex = if hex.len() == 3 {
-        expanded = hex
-            .chars()
-            .flat_map(|digit| [digit, digit])
-            .collect::<String>();
-        expanded.as_str()
-    } else {
-        hex
-    };
-    let parsed = u32::from_str_radix(hex, 16).map_err(|_| format!("invalid color {text:?}"))?;
-    match hex.len() {
-        6 => Ok(rgb(parsed)),
-        8 => Ok(rgba(parsed)),
-        _ => Err(format!("expected a hex color, got {text:?}")),
-    }
+    let value = pattern
+        .capture_names()
+        .flatten()
+        .filter(|name| name.starts_with(VALUE_CAPTURE_PREFIX))
+        .find_map(|name| matched.name(name).filter(|value| !value.is_empty()));
+    Some(value.map(|value| value.as_str()))
 }
 
 impl Browser {
+    pub(super) fn mark_background_tab_opened(&mut self, id: TabId) {
+        let unread = self.prefs.borrow().bool("tabs.unread_mark");
+        self.update_tab(id, |tab| {
+            tab.adornments.unread = unread;
+            tab.accessed = Some(Instant::now());
+        });
+    }
+
     pub(super) fn record_badge_title_update(
         &mut self,
         id: TabId,
@@ -405,6 +411,24 @@ mod tests {
         assert!(
             rule.badge(&BadgeInput {
                 pinned: false,
+                ..tab()
+            })
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn a_badge_captures_the_value_from_either_alternative() {
+        let rule = read_rule(r"title:\((?<v>\d+)\)|\[(?<v>\d+)\]; urgent").unwrap();
+        assert_eq!(rule.badge(&tab()).unwrap().value, Some("42"));
+        let other = BadgeInput {
+            title: "[19] Inbox",
+            ..tab()
+        };
+        assert_eq!(rule.badge(&other).unwrap().value, Some("19"));
+        assert!(
+            rule.badge(&BadgeInput {
+                title: "Inbox",
                 ..tab()
             })
             .is_none()

@@ -219,6 +219,7 @@ pub mod icon {
     pub const EXPAND: &[u8] = include_bytes!("../../assets/icons/expand.svg");
     pub const LOUD: &[u8] = include_bytes!("../../assets/icons/loud-badge.svg");
     pub const MUTE: &[u8] = include_bytes!("../../assets/icons/mute-badge.svg");
+    pub const AUDIO_PAUSED: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor"><path d="M5 2h2v12H5zm4 0h2v12H9z"/></svg>"#;
     pub const CLOSE: &[u8] = include_bytes!("../../assets/icons/close.svg");
     pub const PLUS: &[u8] = include_bytes!("../../assets/icons/plus.svg");
     pub const SETTINGS: &[u8] = include_bytes!("../../assets/icons/settings.svg");

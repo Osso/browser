@@ -374,7 +374,10 @@ impl Browser {
                 outcome,
             } => self.finish_login_fill(tab, query, outcome, window, cx),
             Event::Closed(tab) => self.forget_closed_tab(tab, window, cx),
-            Event::Unloaded(tab) => self.finish_unload(tab),
+            Event::Unloaded(tab) => {
+                self.finish_unload(tab);
+                self.update_tab(tab, |state| state.adornments.media = Default::default());
+            }
             Event::Failed(message) => self.engine_error = Some(message),
         }
     }
@@ -418,7 +421,12 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.update_tab(tab, |state| state.loading = loading);
+        self.update_tab(tab, |state| {
+            if loading && !state.loading {
+                state.adornments.media = Default::default();
+            }
+            state.loading = loading;
+        });
         if !loading {
             self.record_visit(tab, cx);
         }
@@ -726,6 +734,7 @@ impl Browser {
         let surface = self.add_tab(id, panel, placement, window, cx)?;
         self.update_tab(id, |state| state.container = container.clone());
         self.queue_view_open(id, container, surface);
+        self.mark_background_tab_opened(id);
         Some(id)
     }
 
@@ -752,12 +761,9 @@ impl Browser {
             tab: id,
             surface,
         });
-        let unread = background && self.prefs.borrow().bool("tabs.unread_mark");
-        self.update_tab(id, |tab| {
-            tab.adornments.unread = unread;
-            tab.accessed = Some(Instant::now());
-        });
-        if !background {
+        if background {
+            self.mark_background_tab_opened(id);
+        } else {
             self.select_tab(id, window, cx);
         }
         self.scroll_to_new_tab(id);

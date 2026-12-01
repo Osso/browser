@@ -456,7 +456,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let id = row.id;
-        let audible = tab.is_some_and(|t| t.playing || t.muted);
+        let audible = tab.is_some_and(|t| t.playing || t.muted || t.adornments.media.paused);
         let body = self
             .tab_plate(id, tab, active)
             .id(("tab-result", id as usize))
@@ -634,14 +634,33 @@ impl Browser {
             .rounded(scaled_px(style::RADIUS))
             .hover(|s| s.bg(style::with_opacity(style::active_fg(), 0.12)))
             .child(icon_svg(
-                if tab.muted { icon::MUTE } else { icon::LOUD },
+                tab_audio_icon(tab),
                 style::AUDIO_ICON_SIZE,
                 self.sidebar_appearance.tab_fg(id == self.active),
             ))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
-                this.toggle_mute(id, cx);
+                if this
+                    .tabs
+                    .get(&id)
+                    .is_some_and(|tab| tab.adornments.media.paused)
+                {
+                    this.toggle_tab_playback(id, cx);
+                } else {
+                    this.toggle_mute(id, cx);
+                }
             }))
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(|_, _, _, cx| cx.stop_propagation()),
+            )
+            .on_mouse_up(
+                MouseButton::Middle,
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.toggle_tab_playback(id, cx);
+                }),
+            )
     }
 
     fn render_close_button(&self, id: TabId, cx: &mut Context<Self>) -> impl IntoElement {
@@ -716,6 +735,13 @@ fn render_folded_count(branch_len: usize) -> Div {
         .text_size(style::count_font())
         .line_height(scaled_px(10.))
         .child(branch_len.to_string())
+}
+
+fn tab_audio_icon(tab: &TabState) -> &'static [u8] {
+    if tab.adornments.media.paused {
+        return icon::AUDIO_PAUSED;
+    }
+    if tab.muted { icon::MUTE } else { icon::LOUD }
 }
 
 fn tab_stripe(color: Rgba, width: f32) -> Div {
