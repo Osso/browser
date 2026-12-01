@@ -99,6 +99,7 @@ def group_on_close(c):
     _, rows = c.expect_rows("Atlas", "Cedar")
     c.select("Atlas", rows)
     c.seat.click(135, rows["Atlas"][1], button="middle")
+    c.seat.move(*PARK)
 
     def group(image):
         entries = words(image, (SIDEBAR, 45, 900, 300))
