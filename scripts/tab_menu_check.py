@@ -806,14 +806,15 @@ def drag_selected_before(probe, source, target):
     probe.seat.move(x, y)
     probe.seat._pointer("down left")
     try:
-        probe.seat.move(x + seat_px(30), y)
+        probe.seat.move(x + seat_px(80), y)
         # The drag-only pin strip shifts the first tab below the placeholder.
-        target_row = (seat_px(27), TAB_LIST_TOP + TAB_PITCH, seat_px(65), STYLE["TAB_HEIGHT"])
-        [(_, target_y)] = probe.wait("target-after-pin-placeholder", lambda image:
-                                     text_positions(image, target, target_row, psm=7))
-        probe.seat.move(x, target_y - STYLE["TAB_HEIGHT"] // 3)
-        preview = (0, target_y, seat_px(58), seat_px(121))
-        probe.wait("selected-drag-preview", lambda image: text_positions(image, "3 tabs", preview))
+        target_row = (seat_px(27), TAB_LIST_TOP + TAB_PITCH, seat_px(55), STYLE["TAB_HEIGHT"])
+        _, target_y = probe.wait("target-after-pin-placeholder", lambda image:
+                                 next(iter(text_positions(image, target, target_row, psm=7)), None))
+        drop_y = target_y - STYLE["TAB_HEIGHT"] // 3
+        probe.seat.move(x, drop_y)
+        preview = (0, drop_y, seat_px(58), seat_px(121))
+        probe.wait("selected-drag-preview", lambda image: text_positions(image, "3 tabs", preview) or None)
     finally:
         probe.seat._pointer("up left")
     probe.seat.move(*PAGE_MIDDLE)
@@ -840,11 +841,13 @@ def folded_unload_case(probe):
     x = STYLE["MARGIN"] + STYLE["TAB_PADDING"] + STYLE["FAVICON"] // 2
     y = TAB_LIST_TOP + STYLE["TAB_HEIGHT"] // 2
     child = (seat_px(30), TAB_LIST_TOP + TAB_PITCH, seat_px(90), STYLE["TAB_HEIGHT"])
-    find_child = lambda image: text_positions(image, "Birch", child, psm=7)
+    def find_child(image):
+        return text_positions(image, "Birch", child, psm=7) or None
+
     probe.wait("before-fold-birch-visible", find_child)
     probe.seat.click(x, y)
     probe.seat.move(*PAGE_MIDDLE)
-    probe.wait("after-fold-birch-hidden", lambda image: not find_child(image))
+    probe.wait("after-fold-birch-hidden", lambda image: True if not find_child(image) else None)
     probe.retired(offset, [1])
     probe.seat.click(x, y)
     probe.seat.move(*PAGE_MIDDLE)
