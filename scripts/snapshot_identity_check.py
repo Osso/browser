@@ -110,8 +110,9 @@ def remove_current(check, profile, count):
 def open_and_check(check, requests, values, viewer, case):
     before = len(requests.entries)
     click_label(check, "Open all windows")
+    restored = {title: window_id(check, title) for title in values}
     for title, value in values.items():
-        identifier = window_id(check, title)
+        identifier = restored[title]
         focus(check.seat, identifier)
         check.storage(value)
         loaded = [entry for entry in requests.entries[before:] if entry["tag"] == title]
