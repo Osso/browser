@@ -310,15 +310,10 @@ impl Browser {
             self.open_tab(panel, Placement::PanelStart, None, window, cx);
             return;
         }
-        for root in self.tree.branch_roots(tabs) {
-            if self.tree.is_pinned(root)
-                && self.prefs.borrow().str("tabs.pinned_position") == "panel"
-            {
-                self.tree.move_panel_pin(root, panel);
-            } else {
-                self.tree.move_to_panel(root, panel, false);
-            }
-        }
+        let items = self.tree.command_move_ids(tabs);
+        let local_pins = self.prefs.borrow().str("tabs.pinned_position") == "panel";
+        self.tree
+            .move_numbered_command_tabs(&items, panel, local_pins);
         self.select_panel(panel, window, cx);
     }
 

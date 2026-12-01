@@ -16,13 +16,6 @@ impl TabTree {
             .collect()
     }
 
-    /// Changes the owner panel without changing the pin's native position.
-    pub fn move_panel_pin(&mut self, id: TabId, panel: PanelId) {
-        if let Some(index) = self.index(id).filter(|&index| self.nodes[index].pinned) {
-            self.nodes[index].panel = panel;
-        }
-    }
-
     /// Pins the tabs without taking their descendants and inserts them at a grid slot.
     pub fn pin_at(&mut self, ids: &[TabId], slot: PinSlot) {
         let adjacent = match slot {
@@ -63,19 +56,6 @@ mod tests {
         assert_eq!(tree.pins_in_scope(Some(0)), [4, 6]);
         assert_eq!(tree.pins_in_scope(Some(1)), [5]);
         assert_eq!(tree.pins_in_scope(None), [4, 5, 6]);
-    }
-
-    #[test]
-    fn moving_a_panel_pin_keeps_it_pinned_and_keeps_native_order() {
-        let mut tree = TabTree::new();
-        for (id, panel) in [(4, 0), (5, 1), (6, 0)] {
-            tree.insert(id, panel, Placement::PanelEnd);
-            tree.set_pinned(id, true);
-        }
-        tree.move_panel_pin(4, 1);
-        assert_eq!(tree.pins_in_scope(Some(0)), [6]);
-        assert_eq!(tree.pins_in_scope(Some(1)), [4, 5]);
-        assert_eq!(tree.pinned(), [4, 5, 6]);
     }
 
     #[test]

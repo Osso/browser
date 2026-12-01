@@ -49,7 +49,7 @@ impl Browser {
         editor.focus(window, cx);
         self.hidden_panels_open = false;
         self.panel_popup = Some(PanelPopup::Edit(editor));
-        cx.notify();
+        window.refresh();
     }
 
     fn save_panel_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {

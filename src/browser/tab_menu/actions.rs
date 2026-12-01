@@ -176,21 +176,23 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let items = self.tree.command_move_ids(ids);
         let local_pins = self.prefs.borrow().str("tabs.pinned_position") == "panel";
-        for id in self.tree.branch_roots(ids) {
-            if local_pins && self.tree.is_pinned(id) {
-                self.tree.move_panel_pin(id, panel);
-            } else {
-                self.move_tab_to_panel(id, panel, window, cx);
-            }
-        }
-        if local_pins && ids.contains(&self.active) && self.tree.is_pinned(self.active) {
-            let follow = self.prefs.borrow().bool("tabs.follow_active_after_move");
-            if follow {
-                self.select_panel(panel, window, cx);
-            }
-        }
+        let moved = self
+            .tree
+            .move_numbered_command_tabs(&items, panel, local_pins);
         self.selection.clear();
+        if !moved.contains(&self.active) {
+            self.fill_empty_panels(window, cx);
+            return;
+        }
+        let follow = self.prefs.borrow().bool("tabs.follow_active_after_move");
+        if follow && self.tree.is_pinned(self.active) {
+            let from = self.sidebar_destination();
+            self.show_activated_tab_panel(panel);
+            self.sidebar_panel_changed(from, window, cx);
+        }
+        self.finish_tab_move(self.active, window, cx);
     }
 
     pub(in crate::browser) fn reopen_menu_tabs(
