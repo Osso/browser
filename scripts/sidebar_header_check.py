@@ -150,8 +150,7 @@ def check(mode, result):
             pitch = expected["pitch"]
             first, second = result["panel_rows"]
             assert second - first == pitch, result
-            top, bottom = result["header"]
-            assert top == 0 and abs(bottom - toolbar - pitch) <= 1, result
+            assert result["header"] == (0, toolbar + pitch), result
             assert abs(result["gear"][1] - result["back"][1] - pitch) <= 1, result
         case _:
             assert result["header"] == (0, toolbar), result

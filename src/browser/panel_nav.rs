@@ -90,8 +90,8 @@ impl Browser {
         nav_bar_frame(&self.sidebar_appearance)
             .when(inline, |bar| bar.h(header_height))
             .when(mode == NavMode::Wrap, |bar| {
-                let padding = (style::TOOLBAR_HEIGHT - style::NAV_BUTTON) / 2.;
-                bar.flex_wrap().min_h(header_height).py(scaled_px(padding))
+                let (top, bottom) = wrapped_header_padding(header_height, window.scale_factor());
+                bar.flex_wrap().min_h(header_height).pt(top).pb(bottom)
             })
             .when(matches!(mode, NavMode::Left | NavMode::Right), |bar| {
                 bar.flex_col()
@@ -643,6 +643,15 @@ fn panel_update_badge(count: usize) -> Div {
         .text_size(scaled_px(style::NAV_COUNT_FONT))
         .text_color(style::accent())
         .child(count.to_string())
+}
+
+fn wrapped_header_padding(header_height: Pixels, output_scale: f32) -> (Pixels, Pixels) {
+    // GPUI rounds absolute layout lengths to device pixels, with ties toward zero.
+    let layout_height = |height: Pixels| (height.scale(output_scale).as_f32() - 0.5).ceil();
+    let spare = layout_height(header_height) - layout_height(scaled_px(style::NAV_BUTTON));
+    // Put the odd pixel above the row to keep the toolbar's icon axis.
+    let top = (spare / 2.).ceil();
+    (px(top / output_scale), px((spare - top) / output_scale))
 }
 
 fn position_in_nav(mode: NavMode, position: Point<Pixels>) -> bool {
