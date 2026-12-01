@@ -246,7 +246,7 @@ def main():
     parser.add_argument("out", type=Path)
     parser.add_argument("--case", action="append", choices=CASES)
     args = parser.parse_args()
-    target = Path(os.environ["CARGO_TARGET_DIR"]).resolve() / "debug"
+    target = seat.TARGET.resolve() / "debug"
     binary = target / "browser"
     require(binary.is_file() and seat.VPOINTER.is_file(), f"build browser and vpointer in {target}")
     out = args.out.resolve()
