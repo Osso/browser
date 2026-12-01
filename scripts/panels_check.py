@@ -340,7 +340,7 @@ def check_copy_to_normal_window(probe):
     expect_windows(probe.seat, "Atlas", "New Tab")
     probe.navigate("Birch")
     target = expect_windows(probe.seat, "Atlas", "Birch")[expected_title("Birch")]
-    probe.seat.key("n", ("ctrl", "shift"))
+    probe.seat.key("p", ("ctrl", "shift"))
     wait_for("private destination fixture did not open", lambda: len(browser_windows(probe.seat)) == 3 or None)
     probe.navigate("Cedar")
     focus(probe.seat, source)
@@ -358,6 +358,43 @@ def check_copy_to_normal_window(probe):
     probe.page("Document clicked")
     probe.seat.key("q", ("ctrl", "shift"))
     expect_exit(probe)
+
+
+def check_drag_nav_separators(probe, prefs):
+    red = (255, 92, 89)
+    y = SIDEBAR_TOP + NAV_HEIGHT // 2
+    delimiter_x = STYLE["GRID_INSET"] + STYLE["NAV_BUTTON"] + STYLE["GRID_GAP"] + STYLE["NAV_CONTROL_SPACER"] // 2
+    first_x = STYLE["GRID_INSET"] + STYLE["NAV_BUTTON"] // 2
+    probe.seat.drag((delimiter_x, y), (first_x, y))
+
+    def order(*tokens):
+        actual = tomllib.loads(prefs.read_text())["sidebar.nav_layout"].split()
+        return actual if actual[:len(tokens)] == list(tokens) else None
+
+    probe.wait("dragged-delimiter-before-first-panel", lambda _: order("sd-0", "panel-0", "panel-1"))
+    first_x += STYLE["NAV_CONTROL_SPACER"] + STYLE["GRID_GAP"]
+    spacer_x = SIDEBAR_WIDTH // 2 + STYLE["NAV_BUTTON"] // 2
+    probe.seat.drag((spacer_x, y), (first_x, y))
+    probe.wait("dragged-spacer-before-first-panel", lambda _: order("sd-0", "sp-0", "panel-0", "panel-1"))
+    probe.seat.move(*PARK)
+    x, _ = probe.nav_color(red)
+    require(x > SIDEBAR_WIDTH // 3, "the moved spacer did not shift the panel right")
+
+
+def separator_preferences():
+    return PREFS + '''"sidebar.nav_inline" = false
+"sidebar.nav_layout" = "panel-0 sd-0 panel-1 sp-0 settings panels"
+[panel_layout]
+next_id = 2
+[[panel_layout.panels]]
+id = 0
+name = "First Panel"
+color = "red"
+[[panel_layout.panels]]
+id = 1
+name = "Second Panel"
+color = "green"
+'''
 
 
 def check_row_drop_container(probe, profile):
@@ -462,11 +499,16 @@ def main():
         row = out / "row-drop"
         prepare_profile(row, PREFS + '[panel_layout]\nnext_id = 1\n[[panel_layout.panels]]\nid = 0\nname = "Tabs"\ndrop_container = "work"\n')
         run_seat(binary, server, out / "row-drop-seat", row, lambda probe: check_row_drop_container(probe, row))
+        separators = out / "nav-separators"
+        prefs = prepare_profile(separators, separator_preferences())
+        run_seat(binary, server, out / "nav-separators-seat", separators,
+                 lambda probe: check_drag_nav_separators(probe, prefs))
         server.shutdown()
     results = ["create/configure/rename/reorder", "restart", "new-panel menu/move-to-new/remove",
                "hidden picker/search/collapse/expand/remute/recently closed", "site route and address group move",
                "vertical picker overflow", "live address move to a group in another window",
-               "copy picker excludes private destinations and keeps the source", "row drop uses target container"]
+               "copy picker excludes private destinations and keeps the source", "row drop uses target container",
+               "drag navigation spacers and delimiters"]
     out.joinpath("results.json").write_text(json.dumps({"passed": results}, indent=2) + "\n")
     print(f"PASS: {', '.join(results)}. Evidence: {out}")
 
