@@ -10,6 +10,17 @@ enum Edge {
 // Sidebery caps the “none” choice at 16 rows.
 const MAX_STICKY_ANCESTORS: usize = 16;
 
+fn sticky_edge(
+    row: Bounds<Pixels>,
+    viewport: Bounds<Pixels>,
+    scroll_offset: Pixels,
+) -> Option<Edge> {
+    if row.top() + scroll_offset < viewport.top() {
+        return Some(Edge::Top);
+    }
+    (row.bottom() + scroll_offset > viewport.bottom()).then_some(Edge::Bottom)
+}
+
 impl Browser {
     pub(super) fn scroll_to_new_tab(&self, id: TabId) {
         let list_shown =
@@ -70,34 +81,18 @@ impl Browser {
     ) -> (Vec<TabId>, Vec<TabId>) {
         let viewport = self.commands.scroll.bounds();
         let offset = self.commands.scroll.offset().y;
-        let above = |index| {
-            self.commands
-                .scroll
-                .bounds_for_item(index)
-                .is_some_and(|row| row.top() + offset < viewport.top())
-        };
-        let below = |index| {
-            self.commands
-                .scroll
-                .bounds_for_item(index)
-                .is_some_and(|row| row.bottom() + offset > viewport.bottom())
-        };
-        let indexed = tabs.into_iter().filter_map(|id| {
-            rows.iter().position(|row| row.id == id).map(|index| {
-                let added = usize::from(preview.is_some_and(|preview| preview < index));
-                (id, index + added)
-            })
+        let outside_view = tabs.into_iter().filter_map(|id| {
+            let row = rows.iter().position(|row| row.id == id)?;
+            let preceding_preview = preview.is_some_and(|preview| preview < row);
+            let index = row + usize::from(preceding_preview);
+            let bounds = self.commands.scroll.bounds_for_item(index)?;
+            let edge = sticky_edge(bounds, viewport, offset)?;
+            Some((id, edge))
         });
-        let top = indexed
-            .clone()
-            .filter(|(_, index)| above(*index))
-            .map(|(id, _)| id)
-            .collect();
-        let bottom = indexed
-            .filter(|(_, index)| below(*index))
-            .map(|(id, _)| id)
-            .collect();
-        (top, bottom)
+        let (top, bottom): (Vec<_>, Vec<_>) =
+            outside_view.partition(|(_, edge)| matches!(edge, Edge::Top));
+        let ids = |edge: Vec<(TabId, Edge)>| edge.into_iter().map(|(id, _)| id).collect();
+        (ids(top), ids(bottom))
     }
 
     fn render_sticky_edge(
