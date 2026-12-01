@@ -345,6 +345,7 @@ impl Browser {
         if empty {
             self.focus_content(window, cx);
         }
+        self.fill_empty_panels(window, cx);
         self.session_changed(cx);
         cx.notify();
     }
@@ -368,6 +369,7 @@ impl Browser {
         if let Some(successor) = successor {
             self.select_tab(successor, window, cx);
         }
+        self.fill_empty_panels(window, cx);
         self.session_changed(cx);
         cx.notify();
     }

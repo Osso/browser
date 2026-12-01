@@ -193,6 +193,21 @@ pub(crate) fn refresh_preferences(cx: &mut App) {
     });
 }
 
+pub(crate) fn update_other_windows(
+    source: WindowId,
+    cx: &mut App,
+    mut update: impl FnMut(&mut Browser, &mut Window, &mut Context<Browser>) + 'static,
+) {
+    cx.defer(move |cx| {
+        for window in windows(cx)
+            .into_iter()
+            .filter(|window| window.id() != source)
+        {
+            let _ = window.update(cx, &mut update);
+        }
+    });
+}
+
 pub(crate) fn refresh_history(cx: &mut App) {
     cx.defer(|cx| {
         for window in windows(cx) {

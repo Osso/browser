@@ -15,7 +15,8 @@ import seat
 from config_check import filter_rows, filtered
 from layout import (BOOKMARKS_BUTTON, BOOKMARK_ROWS, CLOCK, CONFIG_ROW_ACTION,
                     DOCUMENT_CROP, HISTORY_ROWS, MENU_WIDTH, PAGE_MIDDLE,
-                    WINDOW_PICKER_REGION, WINDOW_PREVIEW_HEIGHT)
+                    WINDOW_PICKER_REGION, WINDOW_PREVIEW_HEIGHT, panel_nav_slot, seat_px)
+from panels_check import MAIN_COLOR, PREFS as PANEL_PREFS, prepare_profile, run_seat as run_panel_seat
 from sidebar_check import pixels, require, words
 from tab_menu_check import CONTAINER_PROFILE, CTRL, DocumentServer, Probe, menu_crop, text_positions
 
@@ -247,6 +248,35 @@ def move_unopened_tab(probe, source, destination):
     require("moved live tab" not in probe.engine_log(), "unopened rows must not need a live view")
 
 
+def check_shared_panel_removal(probe):
+    private = probe.seat
+    birch_loads = probe.server.count("Birch")
+    tabs = probe.nav_color(MAIN_COLOR, seat_px(31))
+    probe.open_panel_menu(tabs, "New panel")
+    probe.edit_name("New panel", "Research")
+    probe.submit_editor()
+    probe.navigate("Atlas")
+    atlas = expect_titles(private, [expected_title("Atlas", "Research")])
+    original = atlas[expected_title("Atlas", "Research")]
+    private.key("n", CTRL)
+    expect_titles(private, [expected_title("Atlas", "Research"), expected_title("New Tab")])
+    research = panel_nav_slot(4, 7)
+    private.click(*research)
+    probe.navigate("Birch", new=True)
+    titles = expect_titles(private, [expected_title("Atlas", "Research"), expected_title("Birch", "Research")])
+    sibling = titles[expected_title("Birch", "Research")]
+    focus(private, original)
+    probe.open_panel_menu(research, "Remove panel")
+    probe.press_text("Close its tabs")
+    expect_windows(private, "New Tab", "Birch")
+    focus(private, sibling)
+    probe.page("Birch document")
+    probe.row("Birch")
+    require(probe.server.count("Birch") == birch_loads + 1, "removing a shared panel reloaded a sibling tab")
+    private.key("q", ("ctrl", "shift"))
+    expect_exit(probe)
+
+
 def run_seat(binary, out, server, profile, checks):
     env = {f"XDG_{name.upper()}_HOME": str(profile / name) for name in ("data", "config", "cache")}
     with seat.Seat([str(binary)], out, scale=1, env={**env, "RUST_LOG": "browser=debug"}) as private:
@@ -279,9 +309,12 @@ def main():
             last = saved[0]
             active = next(tab for tab in last["tabs"] if tab["id"] == last["active_tab"])
             require(active["title"] == "Delta", "last-window close did not save its active tab")
+            panels = out / "shared-panels"
+            prepare_profile(panels, PREFS + PANEL_PREFS)
+            run_panel_seat(binary, server, panels, panels, check_shared_panel_removal)
         finally:
             server.shutdown()
-    print("PASS: Ctrl+N, shared profile, title picker, live moves, restore and last-window exit")
+    print("PASS: Ctrl+N, shared profile and panels, title picker, live moves, restore and last-window exit")
 
 
 if __name__ == "__main__":

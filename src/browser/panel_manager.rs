@@ -8,6 +8,7 @@ use gpui_kit::*;
 
 use super::Browser;
 use super::sidebar_search::Destination;
+use crate::browser_app;
 use crate::containers::ContainerId;
 use crate::engine::TabId;
 use crate::panel_layout::{Panel, PanelLayout};
@@ -163,7 +164,7 @@ impl Browser {
             return;
         }
         self.session_changed(cx);
-        cx.notify();
+        cx.refresh_windows();
     }
 
     fn panel_layout(&self) -> PanelLayout {
@@ -187,6 +188,10 @@ impl Browser {
             EditTarget::Existing => self.prefs.borrow_mut().save_panel_definition(panel)?,
         }
         self.fill_empty_panels(window, cx);
+        browser_app::update_other_windows(self.window_controls.id, cx, |browser, window, cx| {
+            browser.fill_empty_panels(window, cx);
+            cx.notify();
+        });
         Ok(())
     }
 
@@ -233,6 +238,13 @@ impl Browser {
             self.clear_sidebar_search(window, cx);
         }
         self.finish_panel_removal(panel, move_to, next, &tabs, window, cx);
+        browser_app::update_other_windows(
+            self.window_controls.id,
+            cx,
+            move |browser, window, cx| {
+                browser.relocate_removed_panel(panel, next, window, cx);
+            },
+        );
         self.session_changed(cx);
         Ok(())
     }
@@ -250,9 +262,7 @@ impl Browser {
         if select_next {
             self.active_panel = next;
         }
-        self.panel_tabs.remove(&panel);
-        self.manually_hidden_panels.remove(&panel);
-        self.forget_panel_commands(panel);
+        self.forget_removed_panel(panel);
         match move_to {
             Some(to) => self.tree.transfer_panel_tabs(panel, to),
             None => self.close_tab_targets(tabs, false, window, cx),
@@ -260,5 +270,34 @@ impl Browser {
         if select_next {
             self.select_panel(next, window, cx);
         }
+    }
+
+    fn relocate_removed_panel(
+        &mut self,
+        panel: PanelId,
+        next: PanelId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let from = self.sidebar_destination();
+        self.tree.transfer_panel_tabs(panel, next);
+        if self.active_panel == panel {
+            self.remember_panel(next);
+            self.selection.clear();
+            self.active_panel = next;
+        }
+        self.forget_removed_panel(panel);
+        self.close_tab_menu(cx);
+        if matches!(self.panel_popup, Some(PanelPopup::Remove { panel: id, .. }) if id == panel) {
+            self.close_panel_popup(window, cx);
+        }
+        self.sidebar_panel_changed(from, window, cx);
+        cx.notify();
+    }
+
+    fn forget_removed_panel(&mut self, panel: PanelId) {
+        self.panel_tabs.remove(&panel);
+        self.manually_hidden_panels.remove(&panel);
+        self.forget_panel_commands(panel);
     }
 }
