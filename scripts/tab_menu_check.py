@@ -797,24 +797,21 @@ def selected_drag_case(probe):
     probe.modified_click("Atlas", "ctrl")
     probe.selected("Cedar", True)
     probe.selected("Atlas", True)
-    drag_selected_before(probe, "Cedar", "Delta")
+    drag_selected_before_first_row(probe, "Cedar")
     probe.rows("Cedar", "Atlas", "Delta")
 
 
-def drag_selected_before(probe, source, target):
+def drag_selected_before_first_row(probe, source):
     x, y = probe.row(source)
     probe.seat.move(x, y)
     probe.seat._pointer("down left")
     try:
         probe.seat.move(x + seat_px(80), y)
-        # The drag-only pin strip shifts the first tab below the placeholder.
-        target_row = (seat_px(27), TAB_LIST_TOP + TAB_PITCH, seat_px(55), STYLE["TAB_HEIGHT"])
-        _, target_y = probe.wait("target-after-pin-placeholder", lambda image:
-                                 next(iter(text_positions(image, target, target_row, psm=7)), None))
-        drop_y = target_y - STYLE["TAB_HEIGHT"] // 3
-        probe.seat.move(x, drop_y)
-        preview = (0, drop_y, seat_px(58), seat_px(121))
-        probe.wait("selected-drag-preview", lambda image: text_positions(image, "3 tabs", preview) or None)
+        preview = (seat_px(3), y - seat_px(9), seat_px(52), seat_px(22))
+        probe.wait("selected-drag-preview", lambda image:
+                   next(iter(text_positions(image, "3 tabs", preview, psm=7)), None))
+        # The preview covers the name. The first row starts below the drag-only pin strip.
+        probe.seat.move(x, TAB_LIST_TOP + TAB_PITCH + seat_px(4))
     finally:
         probe.seat._pointer("up left")
     probe.seat.move(*PAGE_MIDDLE)
