@@ -52,8 +52,8 @@ pub fn count_font() -> Pixels {
     rem(9.0)
 }
 
-// The Firefox sidebar is 14 em at an 11 pt system font size.
-pub const SIDEBAR_WIDTH: f32 = 205.5;
+// The live Firefox sidebar spans 297 physical pixels, excluding the window border.
+pub const SIDEBAR_WIDTH: f32 = 203.0;
 pub const SIDEBAR_TOP: f32 = 2.0;
 
 // vars.styl, density "default".

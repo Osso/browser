@@ -184,9 +184,10 @@ class ToolbarCheck:
 
         def probe():
             text = ocr(self.snapshot(), HISTORY_ROW, psm=7)
-            # The complete URL and fixture title distinguish a history row
-            # from the search row, which also contains the typed prefix.
-            return (f"{name} fixture" in text and url in re.sub(r"\s+", "", text),
+            # The host, full path (including .html), and title distinguish
+            # the history row from the typed-target suggestion.
+            target = url.removeprefix("http://")
+            return (f"{name} fixture" in text and target in re.sub(r"\s+", "", text),
                     f"history row OCR: {text!r}")
 
         return self.wait(probe)
