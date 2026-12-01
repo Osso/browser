@@ -7,8 +7,8 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::sidebar::{DraggedTab, container_color, nav_bar_frame, nav_button};
-use super::style::{self, icon, scaled_px};
+use super::sidebar::{DraggedTab, nav_bar_frame, nav_button};
+use super::style::{self, container_color, icon, scaled_px};
 use super::tab_menu::Target;
 use super::{Browser, SidebarView};
 use crate::panel_layout::{NavControl, NavItem, nav_items};

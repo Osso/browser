@@ -10,14 +10,13 @@ use gpui_kit::*;
 use super::appearance::SidebarAppearance;
 use super::mouse::{self, WheelZone};
 use super::sidebar_search::{Destination, ResultKey, result_style};
-use super::style::{self, icon, scaled_px};
+use super::style::{self, container_color, icon, scaled_px};
 use super::tab_adornments::{badge_mark, color_layer, unread_mark, urgent_dot};
 use super::tab_menu::Target;
 use super::{Browser, SidebarView, TabState};
-use crate::containers::ContainerColor;
 use crate::engine::TabId;
 use crate::panel_layout::NewTabButton;
-use crate::tabs::{PanelId, Placement, Row, Zone};
+use crate::tabs::{PanelId, Row, Zone};
 
 /// The value carried while a tab is dragged.
 #[derive(Clone, Copy, Debug)]
@@ -722,29 +721,6 @@ fn render_folded_count(branch_len: usize) -> Div {
         .text_size(style::count_font())
         .line_height(scaled_px(10.))
         .child(branch_len.to_string())
-}
-
-pub(super) fn container_color(color: ContainerColor) -> Rgba {
-    // Sidebery's palette for a dark toolbar.
-    const BLUE: u32 = 0x37adff;
-    const TURQUOISE: u32 = 0x00c79a;
-    const GREEN: u32 = 0x51cd00;
-    const YELLOW: u32 = 0xffcb00;
-    const ORANGE: u32 = 0xff9f00;
-    const RED: u32 = 0xff613d;
-    const PINK: u32 = 0xff4bda;
-    const PURPLE: u32 = 0xc071fc;
-    match color {
-        ContainerColor::Blue => rgb(BLUE),
-        ContainerColor::Turquoise => rgb(TURQUOISE),
-        ContainerColor::Green => rgb(GREEN),
-        ContainerColor::Yellow => rgb(YELLOW),
-        ContainerColor::Orange => rgb(ORANGE),
-        ContainerColor::Red => rgb(RED),
-        ContainerColor::Pink => rgb(PINK),
-        ContainerColor::Purple => rgb(PURPLE),
-        ContainerColor::Toolbar => style::toolbar_fg(),
-    }
 }
 
 fn tab_stripe(color: Rgba, width: f32) -> Div {

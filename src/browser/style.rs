@@ -9,6 +9,8 @@ use std::sync::OnceLock;
 
 use gpui_kit::{Hsla, Pixels, Rgba, px, rgb, rgba};
 
+use crate::containers::ContainerColor;
+
 const DEFAULT_TEXT_SCALE: f64 = 1.0;
 static DESKTOP_TEXT_SCALE: OnceLock<f64> = OnceLock::new();
 
@@ -164,6 +166,29 @@ pub fn with_opacity(color: Rgba, opacity: f32) -> Hsla {
     let mut color: Hsla = color.into();
     color.a *= opacity;
     color
+}
+
+pub fn container_color(color: ContainerColor) -> Rgba {
+    // Sidebery's palette for a dark toolbar.
+    const BLUE: u32 = 0x37adff;
+    const TURQUOISE: u32 = 0x00c79a;
+    const GREEN: u32 = 0x51cd00;
+    const YELLOW: u32 = 0xffcb00;
+    const ORANGE: u32 = 0xff9f00;
+    const RED: u32 = 0xff613d;
+    const PINK: u32 = 0xff4bda;
+    const PURPLE: u32 = 0xc071fc;
+    match color {
+        ContainerColor::Blue => rgb(BLUE),
+        ContainerColor::Turquoise => rgb(TURQUOISE),
+        ContainerColor::Green => rgb(GREEN),
+        ContainerColor::Yellow => rgb(YELLOW),
+        ContainerColor::Orange => rgb(ORANGE),
+        ContainerColor::Red => rgb(RED),
+        ContainerColor::Pink => rgb(PINK),
+        ContainerColor::Purple => rgb(PURPLE),
+        ContainerColor::Toolbar => toolbar_fg(),
+    }
 }
 
 /// Sidebery's icons (MIT, see `assets/icons/LICENSE-sidebery`), drawn with

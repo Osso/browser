@@ -5,8 +5,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{Browser, EditTarget, PanelPopup};
-use crate::browser::sidebar::{container_color, icon_svg};
-use crate::browser::style::{self, scaled_px};
+use crate::browser::sidebar::icon_svg;
+use crate::browser::style::{self, container_color, scaled_px};
 use crate::containers::{ContainerColor, Containers};
 use crate::panel_layout::{NewTabButton, Panel, PanelIcon};
 use crate::tabs::PanelId;

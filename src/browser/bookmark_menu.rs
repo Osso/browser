@@ -546,7 +546,7 @@ fn menu_button(index: usize, label: impl Into<SharedString>) -> Button {
         .h(scaled_px(MENU_ROW_HEIGHT))
         .px_2()
         .text_sm()
-        .child(div().w_full().text_left().child(label))
+        .child(div().w_full().text_left().child(label.into()))
 }
 
 fn render_editor(editor: &Editor, cx: &mut Context<Browser>) -> Div {
