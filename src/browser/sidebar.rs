@@ -950,7 +950,7 @@ fn active_tab_shadow() -> Vec<BoxShadow> {
     ]
 }
 
-fn new_tab_button(id: impl Into<ElementId>, data: &'static [u8], color: Rgba) -> Stateful<Div> {
+fn new_tab_button(id: impl Into<ElementId>, graphic: impl IntoElement) -> Stateful<Div> {
     div()
         .id(id)
         .h(scaled_px(style::NEW_TAB_BUTTON))
@@ -960,7 +960,7 @@ fn new_tab_button(id: impl Into<ElementId>, data: &'static [u8], color: Rgba) ->
         .rounded(scaled_px(style::RADIUS))
         .hover(|s| s.bg(style::hover_overlay()))
         .active(|s| s.bg(style::pressed_overlay()))
-        .child(icon_svg(data, 16., color))
+        .child(graphic)
 }
 
 /// The page's favicon (or a globe), with the loading spinner over its

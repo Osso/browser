@@ -56,7 +56,7 @@ impl HistoryPanel {
             .when(selected, |row| row.bg(style::active_bg()))
             .child(self.render_favicon(visit, cx))
             .child(visit_label(visit, self.configured_text_size(13.56)))
-            .child(render_time(visit.timestamp_ms).text_size(self.configured_text_size(11.)))
+            .child(render_time(visit.timestamp_ms, &self.prefs.borrow()))
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             .map(|row| self.register_visit_interactions(row, visit, cx))
     }

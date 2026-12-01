@@ -179,6 +179,7 @@ pub enum Event {
     },
     Favicon {
         tab: TabId,
+        uri: Option<String>,
         png: Option<Arc<Vec<u8>>>,
     },
     BookmarkIcon {
@@ -1527,7 +1528,8 @@ fn send_audio(tab: TabId, web_view: &WebView, events: &UnboundedSender<Event>) {
 
 fn send_favicon(tab: TabId, web_view: &WebView, events: &UnboundedSender<Event>) {
     let png = web_view.page_icons().as_ref().and_then(encode_favicon);
-    send_event(events, Event::Favicon { tab, png });
+    let uri = png.as_ref().and_then(|_| web_view.uri()).map(String::from);
+    send_event(events, Event::Favicon { tab, uri, png });
 }
 
 fn restore_cached_favicon(tab: TabId, web_view: &WebView, events: &UnboundedSender<Event>) {
@@ -1562,6 +1564,7 @@ fn restore_cached_favicon(tab: TabId, web_view: &WebView, events: &UnboundedSend
                 &events,
                 Event::Favicon {
                     tab,
+                    uri: Some(uri.into()),
                     png: Some(png),
                 },
             );
@@ -1663,7 +1666,7 @@ fn send_page_identity(events: &UnboundedSender<Event>, event: Event, private: bo
 
 fn send_event(events: &UnboundedSender<Event>, event: Event) {
     match &event {
-        Event::Favicon { tab, png } => {
+        Event::Favicon { tab, png, .. } => {
             log::debug!(
                 "webkit event: Favicon {{ tab: {tab}, present: {} }}",
                 png.is_some()

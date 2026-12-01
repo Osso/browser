@@ -1,12 +1,17 @@
-//! Drag and alternate actions for the sidebar new-tab buttons.
+//! Sidebar new-tab buttons, their icons, and shortcut actions.
+
+use std::sync::Arc;
 
 use gpui_kit::*;
 
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 
-use super::{Browser, DraggedTab, PanelId, TabId, icon, new_tab_button, scaled_px, style};
+use super::{
+    Browser, DraggedTab, PanelId, TabId, icon, icon_svg, new_tab_button, scaled_px, style,
+};
 use crate::engine::Command;
+use crate::history::visit_host;
 use crate::panel_layout::NewTabButton;
 
 #[derive(Clone, Copy)]
@@ -65,7 +70,12 @@ impl Browser {
     }
 
     fn render_plus_button(&self, panel: PanelId, cx: &mut Context<Self>) -> Stateful<Div> {
-        new_tab_button("new-tab", icon::PLUS, self.sidebar_appearance.frame_fg())
+        let graphic = icon_svg(
+            icon::PLUS,
+            style::FAVICON,
+            self.sidebar_appearance.frame_fg(),
+        );
+        new_tab_button("new-tab", graphic)
             .flex_1()
             .map(|button| self.bind_shortcut_drop(button, panel, None, cx))
             .map(|button| self.bind_new_tab_menu(button, panel, cx))
@@ -141,18 +151,39 @@ impl Browser {
         );
         let title = SharedString::from(title.to_owned());
         let id = panel.id;
-        new_tab_button(
-            ("new-tab-shortcut", index),
-            icon,
-            self.sidebar_appearance.marker_color(color),
-        )
-        .w(scaled_px(style::NEW_TAB_BUTTON))
-        .map(|button| self.bind_shortcut_drag(button, id, index, title.clone(), cx))
-        .tooltip(move |window, cx| {
-            gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(window, cx)
-        })
-        .map(|button| self.bind_new_tab_menu(button, id, cx))
-        .map(|button| self.bind_shortcut_clicks(button, id, shortcut, cx))
+        let color = self.sidebar_appearance.marker_color(color);
+        let graphic = self.shortcut_graphic(&shortcut, icon, color);
+        new_tab_button(("new-tab-shortcut", index), graphic)
+            .w(scaled_px(style::NEW_TAB_BUTTON))
+            .map(|button| self.bind_shortcut_drag(button, id, index, title.clone(), cx))
+            .tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(window, cx)
+            })
+            .map(|button| self.bind_new_tab_menu(button, id, cx))
+            .map(|button| self.bind_shortcut_clicks(button, id, shortcut, cx))
+    }
+
+    pub(in crate::browser) fn remember_shortcut_icon(&mut self, uri: &str, image: Arc<Image>) {
+        if let Some(host) = visit_host(uri) {
+            self.shortcut_icons.insert(host, image);
+        }
+    }
+
+    fn shortcut_graphic(
+        &self,
+        shortcut: &NewTabButton,
+        glyph: &'static [u8],
+        color: Rgba,
+    ) -> AnyElement {
+        if shortcut.container.is_none()
+            && let Some(host) = shortcut.url.as_deref().and_then(visit_host)
+            && let Some(image) = self.shortcut_icons.get(&host)
+        {
+            return img(image.clone())
+                .size(scaled_px(style::FAVICON))
+                .into_any_element();
+        }
+        icon_svg(glyph, style::FAVICON, color).into_any_element()
     }
 
     fn bind_shortcut_clicks(

@@ -348,7 +348,10 @@ impl Browser {
             .child(closed_icon(tab))
             .child(div().flex_1().truncate().child(tab.title.clone()))
             .when(branch, |row| row.child(branch_button(id, cx)))
-            .child(super::history_panel::render_time(entry.closed_at))
+            .child(super::history_panel::render_time(
+                entry.closed_at,
+                &self.prefs.borrow(),
+            ))
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             .map(|row| self.register_closed_row(row, id, title, cx))
     }

@@ -199,6 +199,7 @@ See the [Wave 3 coverage matrix](../wiki/systems/sidebar-input-wave-3.md) for pr
 - [x] A panel can request a container override for a branch dropped on its button or among its rows. No override is the default. Reordering global pins keeps their original containers (`panels_check.py`: `check_row_drop_container`).
 - [ ] The new-tab bar is visible after the tabs by default. Preferences can hide it or fix it at the bottom of the sidebar. Drag shortcuts to reorder them or drop a web tab on the bar to save its URL and container. Alternate click applies a shortcut to the selected tabs instead of opening a new tab.
 - [x] A separator starts a row of wider shortcuts. The editor accepts native space-separated entries or a Sidebery JSON list of URL and container-name parts (`panel_manager/shortcuts.rs`: parser tests; `panels_check.py`: `check_shortcut_rows`).
+- [ ] A URL-only shortcut shows the site icon already seen on the same host in this window. It keeps its panel glyph until an icon is available. Drawing shortcuts does not request icons, share icons with other windows, or save new icon data. Shortcuts with a container retain their existing glyph, color, and action (`sidebar_icon_type_check.py`: `icons`).
 - [ ] When `tabs.reopen_new_tab_in_container` is on, ordinary blank tabs start without a container, then use the panel container for their first HTTP(S) navigation. Middle-click and Ctrl-click links from a no-container opener also use the destination panel container for their initial GET. The setting is off by default. Explicitly chosen containers are not deferred. Related script-opened windows retain the opener's WebKit session.
 - [ ] Navigation panel badges show unread changes and media state. Audio controls can mute, pause or resume top-document media, or select a tab. The global media control can also pause or resume playback.
 
@@ -368,6 +369,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 ### Recently closed
 
 - [x] The hidden-panels menu opens Recently closed by default. The list displays titles, close times and available favicons (`recent_check.py`).
+- [ ] Recently closed timestamps use the sidebar font size, with the same proportional scale as History timestamps (`sidebar_icon_type_check.py`: `timestamps`).
 - [x] Click restores a tab. The Branch button restores a closed subtree with its original panel, sibling order, container and fold state (`closed_tabs.rs`, `recent_check.py`).
 - [x] Drag a closed branch onto another tab panel. The restore retains nesting, folds and containers (`recent_check.py`).
 - [x] The tab menu, Ctrl+Shift+T, Recently closed, and multi-close notifications consume records from the same per-window store. Menu Undo restores one tab from the newest remaining operation. Ctrl+Shift+T restores the remaining operation as a group. A notification restores only its own still-closed tabs (`recent_check.py`, `appearance_check.py`: `notices`).
@@ -551,6 +553,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - `src/browser/sidebar_search/tests.rs` — unit tests for query parsing, preferences, tree filtering and result order
 - `src/browser/panel_commands.rs` — unit tests for omnibox command matching and preferences
 - `scripts/recent_check.py` — private seat; closed-tab and branch restores, history grouping, selection, filtering, pagination, drag and context actions
+- `scripts/sidebar_icon_type_check.py` — private seat; cached shortcut icon pixels, window isolation, unchanged container shortcuts, and Recently closed timestamp sizes.
 - `scripts/config_check.py` — private seat; editor, preference validation and persistence, ITP, internal-page visibility and focus
 - `scripts/containers_check.py` — private seat; cookie and localStorage isolation and restart persistence, top-frame routing, tab identity, color marks, ITP and panel defaults
 - `scripts/toolbar_check.py` — private seat; navigation, reload, history selection, Escape and address resolution
