@@ -474,13 +474,13 @@ impl Browser {
                 self.close_tab_from_pointer(tab, window, cx)
             }
             "discard" | "discard_or_close" => self.unload_tabs(&[tab], window, cx),
-            "duplicate" if !self.tree.is_pinned(tab) => self.duplicate_tab(tab, false, window, cx),
-            "duplicate" => self.apply_tab_action(Action::Duplicate, &[tab], window, cx),
+            "duplicate" => self.duplicate_tab(tab, false, window, cx),
             "edit_title" => self.apply_tab_action(Action::EditTitle, &[tab], window, cx),
             "unpin" => self.apply_tab_action(Action::Pin(false), &[tab], window, cx),
             "dup_child" => self.duplicate_tab(tab, true, window, cx),
             "pin" => self.toggle_pin(tab, cx),
             "mute" => self.toggle_mute(tab, cx),
+            "clear_cookies" => self.engine.send(Command::ClearSiteCookies(tab)),
             "exp" => self.toggle_fold(tab, cx),
             "new_child" if !self.tree.is_pinned(tab) => {
                 self.open_related_tab(tab, Placement::LastChildOf(tab), None, window, cx)

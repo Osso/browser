@@ -7,6 +7,7 @@ use gpui_kit::*;
 use super::duration;
 use crate::browser::{
     Browser,
+    sidebar_search::Destination,
     style::{self, scaled_px},
 };
 use crate::engine::TabId;
@@ -187,7 +188,7 @@ impl Browser {
             self.scroll_horizontal(input, now, window, cx);
         } else if zone == WheelZone::Navigation {
             self.scroll_navigation(input, now, window, cx);
-        } else if zone != WheelZone::OtherPanel && !self.sidebar_is_previewing_or_filtering() {
+        } else if zone != WheelZone::OtherPanel {
             self.scroll_tabs(input, event, now, window, cx);
         }
     }
@@ -275,7 +276,7 @@ impl Browser {
     }
 
     fn scroll_area_contains(&self, prefs: &Prefs, x: Pixels) -> bool {
-        let scroll = &self.commands.scroll;
+        let scroll = self.shown_tab_list();
         if prefs.bool("mouse.scrollThroughTabsExceptOverflow") {
             return scroll.max_offset_for_scrollbar().y > px(0.);
         }
@@ -296,14 +297,22 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let panel = (!policy.global).then_some(self.active_panel);
+        let Destination::Tabs(shown) = self.sidebar_destination() else {
+            return;
+        };
+        let panel = (!policy.global).then_some(shown);
         let mut ids = if policy.pinned == Some(false) {
             Vec::new()
         } else {
             self.tree.pinned()
         };
         if policy.pinned != Some(true) {
-            ids.extend(self.tree.ordered_unpinned(panel, policy.visible));
+            let unpinned = if self.sidebar_search.needle().is_some() {
+                self.search_tab_ids()
+            } else {
+                self.tree.ordered_unpinned(panel, policy.visible)
+            };
+            ids.extend(unpinned);
         }
         if policy.skip_unloaded {
             ids.retain(|&id| !self.is_unloaded(id));
@@ -311,6 +320,14 @@ impl Browser {
         if policy.preselect {
             self.preselect_tab(&ids, &policy, direction, now, cx);
         } else if let Some(id) = next_tab(&ids, self.active, direction, policy.cyclic) {
+            self.activate_wheel_tab(id, window, cx);
+        }
+    }
+
+    fn activate_wheel_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sidebar_search.needle().is_some() && !self.tree.is_pinned(id) {
+            self.activate_tab_search_result(id, window, cx);
+        } else {
             self.reveal_and_activate(id, window, cx);
         }
     }

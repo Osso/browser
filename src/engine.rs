@@ -29,6 +29,7 @@ mod session_history;
 mod sessions;
 mod tab_containers;
 mod tab_media;
+mod tab_site_data;
 mod tab_unload;
 pub use tab_unload::RestoredView;
 use tab_unload::UnloadedTab;
@@ -87,6 +88,12 @@ pub enum Command {
     Back(TabId),
     Forward(TabId),
     Reload(TabId),
+    ClearSiteCookies(TabId),
+    CopyNavigation {
+        from: TabId,
+        to: TabId,
+        url: String,
+    },
     Stop(TabId),
     QueryLogins {
         tab: TabId,
@@ -1056,6 +1063,8 @@ impl EngineState {
             Command::Back(tab) => self.with_tab(tab, |t| t.web_view.go_back()),
             Command::Forward(tab) => self.with_tab(tab, |t| t.web_view.go_forward()),
             Command::Reload(tab) => self.with_tab(tab, |t| t.web_view.reload()),
+            Command::ClearSiteCookies(tab) => self.clear_site_cookies(tab),
+            Command::CopyNavigation { from, to, url } => self.copy_navigation(from, to, &url),
             Command::Stop(tab) => self.with_tab(tab, |t| t.web_view.stop_loading()),
             Command::TabSnapshot { tab, request, crop } => self.with_tab(tab, |t| {
                 request_tab_snapshot(&t.web_view, tab, request, crop, self.events.clone());

@@ -26,6 +26,10 @@ pub(super) struct UnloadedTab {
 }
 
 impl UnloadedTab {
+    pub(super) fn site(&self) -> Option<(&str, Option<&ContainerId>)> {
+        Some((self.url.as_deref()?, self.container.as_ref()))
+    }
+
     pub(super) fn change_container(
         &mut self,
         containers: &Containers,
@@ -41,6 +45,17 @@ impl UnloadedTab {
 }
 
 impl EngineState {
+    pub(super) fn copy_navigation(&self, from: TabId, to: TabId, url: &str) {
+        let state = self
+            .tabs
+            .get(&from)
+            .and_then(|tab| tab.web_view.session_state())
+            .or_else(|| self.unloaded.get(&from)?.session.clone());
+        if let Some(target) = self.tabs.get(&to) {
+            restore_document(&target.web_view, state, url);
+        }
+    }
+
     pub(super) fn unload(&mut self, tab: TabId) {
         if self.is_active_tab(tab) {
             report_failure(&self.events, format!("cannot unload active tab {tab}"));

@@ -357,7 +357,7 @@ impl Browser {
         }
     }
 
-    fn activate_bookmark_row(
+    pub(in crate::browser) fn activate_bookmark_row(
         &mut self,
         id: BookmarkId,
         kind: Kind,

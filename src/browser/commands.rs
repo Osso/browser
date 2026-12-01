@@ -9,10 +9,12 @@ use super::sidebar_search::Destination;
 use super::tab_menu::{Action, SortKey, Target};
 use super::{Browser, SidebarView};
 use crate::containers::ContainerId;
-use crate::engine::TabId;
+use crate::engine::{Command, TabId};
 use crate::prefs::shortcut_for_event;
 use crate::tabs::{Direction, PanelId, Placement, TreeMove};
 
+mod bookmarks;
+mod duplicate;
 mod selection;
 
 #[derive(Default)]
@@ -63,6 +65,7 @@ pub(super) struct CommandState {
     selected_auxiliary: Option<Destination>,
     pub(super) selection_locked: bool,
     selection_cursor: Option<TabId>,
+    bookmark_cursor: Option<crate::bookmarks::BookmarkId>,
     pub(super) selection_anchor: Option<TabId>,
 }
 
@@ -82,6 +85,7 @@ impl Default for CommandState {
             selected_auxiliary: None,
             selection_locked: false,
             selection_cursor: None,
+            bookmark_cursor: None,
             selection_anchor: None,
         }
     }
@@ -386,24 +390,6 @@ impl Browser {
         }
     }
 
-    pub(super) fn duplicate_tab(
-        &mut self,
-        id: TabId,
-        as_child: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(tab) = self.tabs.get(&id) else {
-            return;
-        };
-        let placement = if as_child {
-            Placement::LastChildOf(id)
-        } else {
-            Placement::AfterOpenerBranch(id)
-        };
-        self.open_related_tab(id, placement, Some(tab.url.clone()), window, cx);
-    }
-
     fn change_branch_folds(&mut self, command: &str, cx: &mut Context<Self>) {
         for tab in self.command_targets() {
             match command {
@@ -528,12 +514,16 @@ impl Browser {
         cx.notify();
     }
 
-    fn scroll_tab_list(&self, direction: Direction) {
-        let list = if self.sidebar_search.needle().is_some() {
+    pub(super) fn shown_tab_list(&self) -> &ListState {
+        if self.sidebar_search.needle().is_some() {
             &self.sidebar_search.tab_list
         } else {
             &self.commands.scroll
-        };
+        }
+    }
+
+    fn scroll_tab_list(&self, direction: Direction) {
+        let list = self.shown_tab_list();
         match direction {
             Direction::Previous => list.scroll_to(ListOffset::default()),
             Direction::Next => list.scroll_to_end(),
@@ -541,7 +531,7 @@ impl Browser {
     }
 
     fn scroll_bookmarks(&self, direction: Direction) {
-        let scroll = &self.sidebar_search.scroll;
+        let scroll = self.bookmark_scroll_handle();
         let y = match direction {
             Direction::Previous => px(0.),
             Direction::Next => -scroll.max_offset().y,
@@ -574,7 +564,16 @@ impl Browser {
         let action = match command {
             "copy_title" => return self.copy_sidebar_selection(TITLES, cx),
             "copy_url" => return self.copy_sidebar_selection(URLS, cx),
-            "duplicate_tabs" => Action::Duplicate,
+            "duplicate_tabs" => {
+                let targets = self.command_targets();
+                if targets
+                    .first()
+                    .is_some_and(|&tab| !self.tree.is_pinned(tab))
+                {
+                    self.apply_tab_action(Action::Duplicate, &targets, window, cx);
+                }
+                return;
+            }
             "pin_tabs" => {
                 let Some(tab) = self.command_targets().first().copied() else {
                     return;
@@ -583,6 +582,9 @@ impl Browser {
             }
             "edit_title" => Action::EditTitle,
             "flatten_tabs" => Action::Flatten,
+            "rm_tab_on_panel" if self.sidebar_destination() == Destination::Bookmarks => {
+                return self.delete_bookmark_selection(window, cx);
+            }
             "rm_tab_on_panel" => Action::Close,
             "unload_tabs" => Action::Unload,
             _ => return self.run_extra_command(command, window, cx),
@@ -661,8 +663,13 @@ impl Browser {
     }
 
     fn copy_sidebar_selection(&mut self, template: &str, cx: &mut Context<Self>) {
-        let ids = self.command_targets();
-        let text = self.format_copy(&ids, template);
+        let text = match self.sidebar_destination() {
+            Destination::Bookmarks => {
+                self.format_bookmark_copy(&self.selected_bookmark_ids(), template)
+            }
+            Destination::Tabs(_) => self.format_copy(&self.command_targets(), template),
+            Destination::History => return,
+        };
         if !text.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
             self.reset_sidebar_selection(cx);

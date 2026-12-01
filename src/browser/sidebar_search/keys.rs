@@ -27,7 +27,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         if selects_all_results(key) {
-            self.select_tab_search_results(cx);
+            self.toggle_search_result_selection(cx);
             return;
         }
         if key.key == "menu" || (key.key == "f10" && key.modifiers.shift) {
@@ -86,17 +86,18 @@ impl Browser {
         }
     }
 
-    fn select_tab_search_results(&mut self, cx: &mut Context<Self>) {
+    fn toggle_search_result_selection(&mut self, cx: &mut Context<Self>) {
         self.sidebar_search.pending = None;
         self.apply_sidebar_query(cx);
-        let matched: Vec<_> = self
-            .search_results()
-            .into_iter()
-            .filter_map(|(_, key)| match key {
-                ResultKey::Tab(id) => Some(id),
-                _ => None,
-            })
-            .collect();
+        if self.sidebar_search.needle().is_none() {
+            return;
+        }
+        if self.sidebar_destination() == Destination::Bookmarks {
+            cx.stop_propagation();
+            self.toggle_bookmark_search_results(cx);
+            return;
+        }
+        let matched = self.search_tab_ids();
         if matched.is_empty() {
             return;
         }

@@ -100,7 +100,7 @@ impl Browser {
         self.session_changed(cx);
     }
 
-    fn open_menu_tab(
+    pub(in crate::browser) fn open_menu_tab(
         &mut self,
         position: TabPosition,
         container: Option<ContainerId>,
@@ -113,25 +113,6 @@ impl Browser {
         self.update_tab(id, |state| state.container = container.clone());
         self.queue_view_open(id, container, surface);
         Some(id)
-    }
-
-    fn duplicate_tabs(&mut self, ids: &[TabId], window: &mut Window, cx: &mut Context<Self>) {
-        for &id in ids {
-            let Some(position) = self.tree.position(id) else {
-                continue;
-            };
-            let Some(state) = self.tabs.get(&id) else {
-                continue;
-            };
-            let url = state.url.clone();
-            let container = state.container.clone();
-            let Some(new_id) = self.open_menu_tab(position.after(), container, window, cx) else {
-                continue;
-            };
-            if !url.is_empty() {
-                self.load_tab_url(new_id, &url, window, cx);
-            }
-        }
     }
 
     fn pin_tabs(&mut self, ids: &[TabId], pinned: bool) {

@@ -418,6 +418,7 @@ impl Browser {
     fn refresh_search_results(&mut self, cx: &mut Context<Self>) {
         self.sidebar_search.selected = None;
         self.selection.clear();
+        self.replace_bookmark_selection(&[], None, cx);
         self.bookmarks.reset_search_folders();
         self.sidebar_search.scroll.set_offset(point(px(0.), px(0.)));
         self.sidebar_search.tab_list.scroll_to(ListOffset {
@@ -472,15 +473,16 @@ impl Browser {
             return;
         }
         cx.stop_propagation();
-        self.step_search_cursor(direction, cx);
+        self.step_search_cursor(direction, false, cx);
     }
 
     pub(super) fn step_search_result(
         &mut self,
         direction: crate::tabs::Direction,
+        extend: bool,
         cx: &mut Context<Self>,
     ) {
-        self.step_search_cursor(result_direction(direction), cx);
+        self.step_search_cursor(result_direction(direction), extend, cx);
     }
 
     pub(super) fn step_history_result(
@@ -496,7 +498,7 @@ impl Browser {
             .update(cx, |history, cx| history.select_relative(direction, cx));
     }
 
-    fn step_search_cursor(&mut self, direction: Direction, cx: &mut Context<Self>) {
+    fn step_search_cursor(&mut self, direction: Direction, extend: bool, cx: &mut Context<Self>) {
         self.sidebar_search.pending = None;
         self.apply_sidebar_query(cx);
         if self.sidebar_destination() == Destination::History {
@@ -507,8 +509,24 @@ impl Browser {
         let current = results
             .iter()
             .position(|(_, key)| self.sidebar_search.selected(key));
-        if let Some(index) = next_result(current, results.len(), direction) {
-            self.scroll_to_selected_result(&results[index], cx);
+        let Some(next) = next_result(current, results.len(), direction) else {
+            return;
+        };
+        let result = &results[next];
+        if let (true, ResultKey::Tab(id)) = (extend, &result.1) {
+            let anchor =
+                self.commands
+                    .selection_anchor
+                    .or_else(|| match current.map(|ix| &results[ix].1) {
+                        Some(ResultKey::Tab(id)) => Some(*id),
+                        _ => None,
+                    });
+            self.scroll_to_selected_result(result, cx);
+            let scope = self.tab_selection_scope(*id);
+            self.select_tab_range(&scope, anchor.unwrap_or(*id), *id);
+        } else {
+            self.commands.selection_anchor = None;
+            self.scroll_to_selected_result(result, cx);
         }
     }
 
@@ -518,6 +536,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         self.selection.clear();
+        self.replace_bookmark_selection(&[], None, cx);
         self.sidebar_search.selected = Some(key.clone());
         match key {
             ResultKey::Tab(_) => {
@@ -558,7 +577,7 @@ impl Browser {
     fn result_is_selected(&self, key: &ResultKey) -> bool {
         match key {
             ResultKey::Tab(id) => self.selection.contains(*id),
-            ResultKey::Bookmark(_) => false,
+            ResultKey::Bookmark(id) => self.selected_bookmark_ids().contains(id),
         }
     }
 

@@ -83,10 +83,10 @@ impl Browser {
     }
 }
 
-struct CopyValues<'a> {
-    url: &'a str,
-    title: &'a str,
-    custom_title: Option<&'a str>,
+pub(in crate::browser) struct CopyValues<'a> {
+    pub url: &'a str,
+    pub title: &'a str,
+    pub custom_title: Option<&'a str>,
 }
 
 fn format_selection<'a>(
@@ -126,7 +126,11 @@ fn copy_depth(tree: &TabTree, depths: &HashMap<TabId, usize>, id: TabId) -> usiz
     0
 }
 
-fn substitute(mut template: &str, bullet: &str, values: CopyValues<'_>) -> String {
+pub(in crate::browser) fn substitute(
+    mut template: &str,
+    bullet: &str,
+    values: CopyValues<'_>,
+) -> String {
     let tokens = [
         ("CT", values.custom_title.unwrap_or(values.title)),
         ("T", values.title),
