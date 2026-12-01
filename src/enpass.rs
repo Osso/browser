@@ -1,4 +1,5 @@
 //! Enpass's one-request-per-connection browser sign-in protocol.
+use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -15,7 +16,8 @@ const MIN_CHALLENGE_BYTES: usize = 16;
 const MAX_BUFFER_BYTES: usize = 1024;
 const MAX_ALLOW_CREDENTIALS: usize = 64;
 const MAX_RP_ID_LENGTH: usize = 253;
-const SOCKET_NAME: &str = "enpass-gui.sock";
+/// enpass-gui listens on `$XDG_STATE_HOME/enpass-gui/socket`.
+const SOCKET_PATH: &str = "enpass-gui/socket";
 
 pub fn page_message_within_bounds(json: &str) -> bool {
     json.len() <= MAX_PAGE_MESSAGE_SIZE
@@ -381,12 +383,21 @@ pub async fn request_assertion(assertion: &Request) -> Result<Reply> {
 }
 
 async fn request<T: serde::de::DeserializeOwned>(value: &impl Serialize) -> Result<Option<T>> {
-    let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR") else {
-        log::debug!("Enpass socket unavailable: XDG_RUNTIME_DIR is not set");
+    let Some(path) = socket_path(std::env::var_os("XDG_STATE_HOME"), std::env::var_os("HOME"))
+    else {
+        log::debug!("Enpass socket unavailable: neither XDG_STATE_HOME nor HOME is set");
         return Ok(None);
     };
-    let path = PathBuf::from(runtime_dir).join(SOCKET_NAME);
     request_at(&path, value).await
+}
+
+/// `$XDG_STATE_HOME/enpass-gui/socket`, defaulting to `~/.local/state`.
+fn socket_path(state_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
+    let state = state_home
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| home.map(|home| PathBuf::from(home).join(".local/state")))?;
+    Some(state.join(SOCKET_PATH))
 }
 
 async fn request_at<T: serde::de::DeserializeOwned>(
@@ -400,7 +411,7 @@ async fn request_at<T: serde::de::DeserializeOwned>(
     let connection = match client.connect_future(&address).await {
         Ok(connection) => CloseOnDrop(connection),
         Err(error) => {
-            log::debug!("Enpass socket unavailable: {error}");
+            log::debug!("Enpass socket {} unavailable: {error}", path.display());
             return Ok(None);
         }
     };
@@ -647,7 +658,7 @@ mod tests {
 
     fn exchange(reply: Option<&'static [u8]>) -> Result<Reply> {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(SOCKET_NAME);
+        let path = dir.path().join("socket");
         let listener = UnixListener::bind(&path).unwrap();
         let server = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
@@ -768,7 +779,7 @@ mod tests {
     #[test]
     fn missing_socket_means_no_credential() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(SOCKET_NAME);
+        let path = dir.path().join("socket");
         let reply = glib::MainContext::new()
             .block_on(request_at::<Reply>(&path, &fixture_request()))
             .unwrap();
@@ -778,7 +789,7 @@ mod tests {
     #[test]
     fn dropping_future_closes_pending_connection() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(SOCKET_NAME);
+        let path = dir.path().join("socket");
         let listener = UnixListener::bind(&path).unwrap();
         let (ready, wait) = futures::channel::oneshot::channel();
         let server = thread::spawn(move || {
@@ -800,5 +811,18 @@ mod tests {
             }
         });
         server.join().unwrap();
+    }
+
+    #[test]
+    fn socket_lives_in_the_state_directory() {
+        assert_eq!(
+            socket_path(Some("/s".into()), Some("/h".into())),
+            Some(PathBuf::from("/s/enpass-gui/socket"))
+        );
+        assert_eq!(
+            socket_path(Some("".into()), Some("/h".into())),
+            Some(PathBuf::from("/h/.local/state/enpass-gui/socket"))
+        );
+        assert_eq!(socket_path(None, None), None);
     }
 }

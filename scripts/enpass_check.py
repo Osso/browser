@@ -139,7 +139,7 @@ def wait_prompt(seat, name, url):
 
 
 def verified_count(log):
-    return log.read_text().splitlines().count('VERIFIED')
+    return sum(line.split()[:1] == ['VERIFIED'] for line in log.read_text().splitlines())
 
 
 def check_roundtrip(seat, url, log, binary):
@@ -154,7 +154,7 @@ def check_roundtrip(seat, url, log, binary):
     focus(seat, 'enpass-gui')
     wait_text(seat, 'enpass-login', 'Enpass Vault')
     deadline = time.monotonic() + 10
-    while not (seat.runtime / 'enpass-gui.sock').exists():
+    while not seat.enpass_socket.exists():
         if time.monotonic() >= deadline:
             raise AssertionError('Enpass socket not present in private seat')
         time.sleep(.1)
@@ -249,24 +249,25 @@ def check_browser_cap(seat, fixture_url, second_url):
 
     # The vault answers one connection at a time. The second prompt must
     # appear after cancelling the first, proving that both slots were in use.
-    abort_request_tab(seat, 2, 'cap-first')
+    abort_request_tab(seat, 1, 'cap-first')
     wait_prompt(seat, 'cap-second-prompt', second_url)
     # The second prompt takes focus immediately after the first aborts.
     focus(seat, 'browser')
     wait_text(seat, 'cap-first-aborted', 'AbortError')
-    abort_request_tab(seat, 1, 'cap-second')
+    abort_request_tab(seat, 2, 'cap-second')
     focus(seat, 'enpass-gui')
     wait_text(seat, 'cap-no-third-prompt', 'No item selected')
     focus(seat, 'browser')
     wait_text(seat, 'cap-second-aborted', 'AbortError')
 
+    # New tabs open at the end of the list, so the third tab is row 3.
     # Retrying the rejected third tab now succeeds in reaching the app.
     focus(seat, 'browser')
-    seat.click(*tab_row(0))
+    seat.click(*tab_row(3))
     page = wait_text(seat, 'cap-retry-ready', 'NotAllowedError')
     click_word(seat, page, 'Request')
     wait_prompt(seat, 'cap-retry-prompt', fixture_url)
-    abort_request_tab(seat, 0, 'cap-retry')
+    abort_request_tab(seat, 3, 'cap-retry')
     focus(seat, 'enpass-gui')
     wait_text(seat, 'cap-retry-prompt-closed', 'No item selected')
     focus(seat, 'browser')

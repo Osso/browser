@@ -19,13 +19,14 @@ from queue import Queue
 
 from enpass_check import (ENPASS, TARGET, click_prompt_button, click_word, focus,
                           prepare_vault, wait_text)
-from layout import ADDRESS_RIGHT, STYLE, TOOLBAR_CENTER_Y, TOOLBAR_HEIGHT, PAGE_MIDDLE, ROOT
+from layout import (ADDRESS_RIGHT, STAR_SIZE, STAR_X, TOOLBAR_CENTER_Y, TOOLBAR_HEIGHT,
+                    PAGE_MIDDLE, ROOT)
 from links_check import navigate
 from seat import Seat, serve_fixtures
 from toolbar_check import icon_brightness, ocr
 
-KEY = (ADDRESS_RIGHT - STYLE['ADDRESS_PADDING'] - (STYLE['ADDRESS_HEIGHT'] - 2) // 2,
-       TOOLBAR_CENTER_Y)
+# The key sits just left of the bookmark star; both are one address height - 2 wide.
+KEY = (STAR_X - STAR_SIZE, TOOLBAR_CENTER_Y)
 POPUP = (ADDRESS_RIGHT - 308, TOOLBAR_HEIGHT, ADDRESS_RIGHT, TOOLBAR_HEIGHT + 133)
 POPUP_MESSAGE = (POPUP[0] + 9, POPUP[1] + 8, POPUP[2] - 9, POPUP[1] + 71)
 FIRST_ACCOUNT = (POPUP[0] + 95, TOOLBAR_HEIGHT + 48)
@@ -149,7 +150,8 @@ def check_cancellation(seat, origin, fake, name, dismiss):
 
 
 def check_fake(seat, origin):
-    with FakeEnpass(seat.runtime / 'enpass-gui.sock') as fake:
+    seat.enpass_socket.parent.mkdir(parents=True, exist_ok=True)
+    with FakeEnpass(seat.enpass_socket) as fake:
         check_fill(seat, origin, fake)
         check_cancellation(seat, origin, fake, 'escape', lambda: seat.key('Escape'))
         check_cancellation(seat, origin, fake, 'outside', lambda: seat.click(*PAGE_MIDDLE))
@@ -170,7 +172,7 @@ def unlock_real_enpass(seat, binary):
     focus(seat, 'enpass-gui')
     wait_text(seat, 'enpass-login', 'Enpass Vault')
     deadline = time.monotonic() + 10
-    while not (seat.runtime / 'enpass-gui.sock').exists():
+    while not seat.enpass_socket.exists():
         assert time.monotonic() < deadline, 'Enpass socket did not appear'
         time.sleep(.1)
     focus(seat, 'browser')

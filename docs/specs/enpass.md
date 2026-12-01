@@ -1,7 +1,7 @@
 # Enpass sign-in and autofill
 
 Sign in with a passkey or fill a saved username and password through the
-running `enpass-gui` app. The browser connects to the app's socket directly.
+running `enpass-gui` app. The browser connects directly to the app's socket at `$XDG_STATE_HOME/enpass-gui/socket` (default `~/.local/state/enpass-gui/socket`).
 Browser source: `src/enpass.rs`, `src/engine.rs`, `src/browser/logins.rs` and
 `assets/enpass/`. See the
 [engine wiki](../wiki/systems/engine.md#enpass-view-and-message-routing) for
@@ -56,7 +56,7 @@ browser integration and the Enpass app specs below for the socket contracts.
 ## Tests asserting this spec
 
 - `scripts/enpass_check.py` — VERIFIED on 2026-12-01: 39 named checks passed in a private Wayland seat with the real Enpass app, a temporary vault and a local relying party (`/tmp/browser-logins-passkeys-g1myolwh/check.log`). The relying party recorded one verification, after approval, and no additional verification after denial.
-- `scripts/logins_check.py` — VERIFIED on 2026-12-01: real Enpass mode recorded 10 passing checkpoints (`/tmp/browser-logins-real-final-aprgy2o7/check.log`); `--fake` recorded 16 (`/tmp/browser-logins-fake-final-8q7fs8mx/check.log`). The fake socket checks request contents and disconnects; it does not test the real Enpass prompt.
+- `scripts/logins_check.py` — VERIFIED on 2026-12-01: after the socket moved to the state directory, real Enpass mode recorded 10 passing checkpoints and `--fake` recorded 16 (`/tmp/enpass-sock4-real`, `/tmp/enpass-sock4-fake`); `enpass_check.py` recorded 39 (`/tmp/enpass-sock7-passkey`). The fake socket checks request contents and disconnects; it does not test the real Enpass prompt.
 - `scripts/fixtures/enpass-abort.html`, `scripts/fixtures/logins-form.html` — seat fixtures for passkey cancellation and related popups, and for credential fill and isolation.
 - `src/enpass.rs`, `src/engine.rs` — request validation, socket exchange, redaction, cancellation and slot accounting. VERIFIED on 2026-12-01 in the passing Rust unit run (`/tmp/browser-logins-build-2z3ry44a/test-aligned.log`).
 - `assets/enpass/inject.test.js`, `assets/enpass/bridge.test.js`, `assets/enpass/fill.test.js` — page API, bridge limits and replies, and form-fill boundaries. VERIFIED on 2026-12-01: 53 JavaScript tests passed.

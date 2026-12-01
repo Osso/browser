@@ -122,6 +122,8 @@ class Seat:
         self.out.mkdir(parents=True, exist_ok=True)
         write_text_scale(out / "config")
         self.runtime = Path(tempfile.mkdtemp(prefix="browser-seat-"))
+        # enpass-gui's socket, under the seat's XDG_STATE_HOME.
+        self.enpass_socket = out / "state/enpass-gui/socket"
         os.chmod(self.runtime, 0o700)
         self.size = (width, height)
         self.vpointer = None
@@ -136,6 +138,7 @@ class Seat:
             XDG_DATA_HOME=str(out / "data"),
             XDG_CONFIG_HOME=str(out / "config"),
             XDG_CACHE_HOME=str(out / "cache"),
+            XDG_STATE_HOME=str(out / "state"),
             GSETTINGS_BACKEND="keyfile",
         )
         if renderer == "pixman":
