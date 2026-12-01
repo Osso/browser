@@ -11,7 +11,11 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
+import tempfile
 import time
+
+from PIL import Image
 
 from history_check import (
     Checks, PAGE, click_word, history_path, navigate, read_log, records, region,
@@ -20,10 +24,11 @@ from history_check import (
 from layout import (
     CLOCK, FIRST_TAB_ROW, HIDDEN_PANELS_BUTTON, HISTORY_DAYS,
     HISTORY_FAVICON_X, HISTORY_FILTER, HIDDEN_PANELS_ROWS, PANEL_TABS, RECENT_ROWS,
-    ROOT, SIDEBAR_WIDTH, STYLE, TAB_LIST_REGION, tab_row,
+    ROOT, SIDEBAR_WIDTH, STYLE, TAB_LIST_REGION, seat_px, sidebar_button, tab_row,
 )
-from seat import Seat, serve_fixtures
+from seat import FIXTURES, Seat, serve_fixtures
 
+FAVICON_COLOR = (24, 229, 183)
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
 
 
@@ -43,10 +48,23 @@ def modifier_click(seat, point, modifier):
         hold.result()
 
 
+def open_subpanel(seat, label, button=HIDDEN_PANELS_BUTTON):
+    seat.click(*button)
+    deadline = time.monotonic() + 6
+    while time.monotonic() < deadline:
+        menu = seat.screenshot(f"hidden-menu-{label.lower()}")
+        try:
+            point = word_point(menu, HIDDEN_PANELS_ROWS, label)
+        except RuntimeError:
+            time.sleep(0.2)
+            continue
+        seat.click(*point)
+        return
+    raise RuntimeError(f"hidden-panels menu did not show {label!r}")
+
+
 def open_recent(seat):
-    seat.click(*HIDDEN_PANELS_BUTTON)
-    menu = seat.screenshot("recent-hidden-menu")
-    click_word(seat, menu, HIDDEN_PANELS_ROWS, "Recently")
+    open_subpanel(seat, "Recently")
 
 
 def new_page(seat, target, child=False):
@@ -62,14 +80,22 @@ def check_single(checks, seat, base):
     checks.check(seat, "open Birch above initial tab", contains(PAGE, "landing two"),
                  action=lambda: new_page(seat, birch))
     first = tab_for_url(seat, birch)
+    checks.check(seat, "Birch receives its site favicon", favicon_loaded(seat, first))
     checks.check(seat, "close Birch", contains(TAB_LIST_REGION, "new tab", absent=("birch",)),
                  action=lambda: seat.click(*FIRST_TAB_ROW, button="middle"))
 
     def listed(image):
         text = region(image, RECENT_ROWS)
-        return "recently closed" in text and "birch grove" in text and bool(re.search(r"\d\d:\d\d", text)), text
+        matched = "recently closed" in text and "birch grove" in text and bool(re.search(r"\d\d:\d\d", text))
+        if not matched:
+            return False, text
+        x = STYLE["MARGIN"] + seat_px(6) + STYLE["FAVICON"] // 2
+        _, y = word_point(image, RECENT_ROWS, "Birch")
+        with Image.open(image) as screen:
+            pixel = screen.convert("RGB").getpixel((x, y))
+        return pixel == FAVICON_COLOR, f"favicon={pixel}\n{text}"
 
-    image = checks.check(seat, "Recently closed shows Birch with close time", listed,
+    image = checks.check(seat, "Recently closed shows Birch with its favicon and close time", listed,
                          action=lambda: open_recent(seat))
     offset = len(read_log(seat))
 
@@ -80,14 +106,40 @@ def check_single(checks, seat, base):
 
     checks.check(seat, "click restores Birch to its tab position and activates it", restored,
                  action=lambda: click_word(seat, image, RECENT_ROWS, "Birch"))
-    checks.check(seat, "restored Birch is above the original New Tab", contains(TAB_LIST_REGION, "Birch", "New Tab"))
+    checks.check(seat, "restored Birch is above the original New Tab", titles_in_order("Birch Grove", "New Tab"))
     checks.check(seat, "restore removes Birch from Recently closed", contains(RECENT_ROWS, "no closed tabs"),
                  action=lambda: open_recent(seat))
     seat.key("Escape")
+    checks.check(seat, "close the restored tab again", titles_in_order("New Tab"),
+                 action=lambda: seat.click(*FIRST_TAB_ROW, button="middle"))
+    offset = len(read_log(seat))
+    checks.check(seat, "Ctrl+Shift+T restores the same newest entry", restored,
+                 action=lambda: seat.key("t", ("ctrl", "shift")))
+    checks.check(seat, "shortcut consumes the Recently closed entry", contains(RECENT_ROWS, "no closed tabs"),
+                 action=lambda: open_recent(seat))
+
+
+def titles_in_order(*titles):
+    def observe(image):
+        text = region(image, TAB_LIST_REGION)
+        positions = [text.find(title.lower()) for title in titles]
+        return -1 not in positions and positions == sorted(positions), text
+    return observe
+
+
+def favicon_loaded(seat, tab):
+    def observe(_):
+        marker = f"Favicon {{ tab: {tab}, present: true }}"
+        return marker in read_log(seat), marker
+    return observe
 
 
 def check_branch(checks, seat, base):
     cedar, birch = (url(base, name) for name in ("cedar", "birch"))
+    open_subpanel(seat, "Reddit")
+    checks.check(seat, "Reddit panel keeps a sibling open", contains(PAGE, "landing one"),
+                 action=lambda: new_page(seat, url(base, "alpine")))
+    open_reddit_recent = lambda: open_subpanel(seat, "Recently", sidebar_button(2))
     checks.check(seat, "branch parent loads Cedar", contains(PAGE, "landing three"),
                  action=lambda: new_page(seat, cedar))
     checks.check(seat, "branch child loads Birch", contains(PAGE, "landing two"),
@@ -95,23 +147,35 @@ def check_branch(checks, seat, base):
     fold = (STYLE["MARGIN"] + STYLE["TAB_PADDING"] + STYLE["FAVICON"] // 2, FIRST_TAB_ROW[1])
     checks.check(seat, "folding hides the child", contains(TAB_LIST_REGION, "cedar", absent=("birch",)),
                  action=lambda: seat.click(*fold))
-    checks.check(seat, "closing folded parent removes its branch", contains(TAB_LIST_REGION, "new tab", absent=("cedar", "birch")),
+    checks.check(seat, "closing folded parent removes its branch", contains(TAB_LIST_REGION, "alpine", absent=("cedar", "birch")),
                  action=lambda: seat.click(*FIRST_TAB_ROW, button="middle"))
     image = checks.check(seat, "closed branch exposes parent child and branch action", contains(RECENT_ROWS, "cedar", "birch", "branch"),
-                         action=lambda: open_recent(seat))
+                         action=open_reddit_recent)
     offset = len(read_log(seat))
-    checks.check(seat, "drag restores the whole closed branch", branch_in_log(seat, cedar, birch, offset),
+    checks.check(seat, "Branch button restores both tabs with their work container", opened_tabs(seat, [cedar, birch], offset, "work"),
+                 action=lambda: click_word(seat, image, RECENT_ROWS, "Branch"))
+    seat.key("Escape")
+    checks.check(seat, "branch restores at its original Reddit position and stays folded", titles_in_order("Cedar Meadow", "Alpine Final"))
+    checks.check(seat, "close the restored branch again", contains(TAB_LIST_REGION, "alpine", absent=("cedar", "birch")),
+                 action=lambda: seat.click(*FIRST_TAB_ROW, button="middle"))
+    image = checks.check(seat, "Recently closed lists the branch again", contains(RECENT_ROWS, "cedar", "birch"),
+                         action=open_reddit_recent)
+    offset = len(read_log(seat))
+    checks.check(seat, "drag restores the whole branch with its work container", opened_tabs(seat, [cedar, birch], offset, "work"),
                  action=lambda: seat.drag(word_point(image, RECENT_ROWS, "Cedar"), PANEL_TABS))
-    image = checks.check(seat, "restored branch is still folded", contains(TAB_LIST_REGION, "cedar", absent=("birch",)))
-    row_y = word_point(image, TAB_LIST_REGION, "Cedar")[1]
+    image = checks.check(seat, "dragged branch appears after New Tab in Tabs and stays folded", titles_in_order("New Tab", "Cedar Meadow"),
+                         action=lambda: seat.click(*PANEL_TABS))
     checks.check(seat, "unfold restored branch reveals its child", contains(TAB_LIST_REGION, "cedar", "birch"),
-                 action=lambda: seat.click(fold[0], row_y))
+                 action=lambda: seat.click(fold[0], word_point(image, TAB_LIST_REGION, "Cedar")[1]))
 
 
-def branch_in_log(seat, parent, child, offset):
+def opened_tabs(seat, targets, offset, container=None):
     def observe(_):
-        ids = [tab_for_url(seat, target, offset) for target in (parent, child)]
-        return all(ids) and len(set(ids)) == 2, repr(ids)
+        ids = [tab_for_url(seat, target, offset) for target in targets]
+        log = read_log(seat)[offset:]
+        sessions = [f'ContainerChanged {{ tab: {tab}, container: Some("{container}") }}' in log for tab in ids]
+        distinct = all(ids) and len(set(ids)) == len(targets)
+        return distinct and (container is None or all(sessions)), f"ids={ids}, expected container={container}, match={sessions}"
     return observe
 
 
@@ -182,8 +246,8 @@ def check_paging_and_drag(checks, seat, base):
                          action=lambda: scroll_down(seat))
     point = word_point(image, HISTORY_DAYS, "Birch")
     offset = len(read_log(seat))
-    checks.check(seat, "selected history visits drop as tabs on the Tabs panel", branch_in_log(
-        seat, url(base, "birch"), url(base, "cedar"), offset),
+    checks.check(seat, "selected history visits drop as tabs on the Tabs panel", opened_tabs(
+        seat, [url(base, "birch"), url(base, "cedar")], offset),
         action=lambda: drag_selected(seat, image, point))
 
 
@@ -202,10 +266,12 @@ def drag_selected(seat, image, birch):
 
 def run_case(app, profile, case):
     checks = Checks()
-    with Seat(app, profile, scale=1.0, env={"RUST_LOG": "browser=debug,warn"}) as seat:
-        seat.wait_for_window("browser")
-        case(checks, seat)
-    (profile / "results.json").write_text(json.dumps(checks.results, indent=2))
+    try:
+        with Seat(app, profile, scale=1.0, env={"RUST_LOG": "browser=debug,warn"}) as seat:
+            seat.wait_for_window("browser")
+            case(checks, seat)
+    finally:
+        (profile / "results.json").write_text(json.dumps(checks.results, indent=2))
     return sum(check["ok"] for check in checks.results), len(checks.results)
 
 
@@ -229,20 +295,25 @@ def paging_fixture(profile, base):
     seed_history(profile, visits)
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("out", type=Path)
-    parser.add_argument("--binary", type=Path, default=TARGET / "debug/browser")
-    args = parser.parse_args()
-    out = args.out.resolve()
-    out.mkdir(parents=True)
-    server = serve_fixtures()
+def branch_container(profile):
+    config = profile / "config/browser"
+    config.mkdir(parents=True)
+    (config / "containers.toml").write_text('[[container]]\nid="work"\nname="Work"\ncolor="orange"\nicon="briefcase"\n')
+    (config / "prefs.toml").write_text('"panels.reddit.default_container" = "work"\n')
+
+
+def run_suite(out, app, fixtures):
+    for name in ("alpine", "birch", "cedar"):
+        file = f"history-{name}.html"
+        shutil.copyfile(FIXTURES / file, fixtures / file)
+    Image.new("RGB", (32, 32), FAVICON_COLOR).save(fixtures / "favicon.ico")
+    server = serve_fixtures(fixtures)
     base = f"http://127.0.0.1:{server.server_port}"
-    app = [str(args.binary.resolve())]
     try:
+        branch_container(out / "branch")
         history_fixture(out / "history", base)
         paging_fixture(out / "paging", base)
-        runs = (
+        return (
             run_case(app, out / "closed", lambda c, s: check_single(c, s, base)),
             run_case(app, out / "branch", lambda c, s: check_branch(c, s, base)),
             run_case(app, out / "history", lambda c, s: (check_domain_and_folding(c, s), check_menu(c, s, base))),
@@ -251,6 +322,18 @@ def main():
     finally:
         server.shutdown()
         server.server_close()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--binary", type=Path, default=TARGET / "debug/browser")
+    args = parser.parse_args()
+    out = args.out.resolve()
+    out.mkdir(parents=True)
+    app = [str(args.binary.resolve())]
+    with tempfile.TemporaryDirectory(dir=out) as fixtures:
+        runs = run_suite(out, app, Path(fixtures))
     passed, total = map(sum, zip(*runs))
     print(f"{passed}/{total} passed; evidence: {out}")
     return 0 if passed == total else 1

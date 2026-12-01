@@ -980,13 +980,20 @@ mod tests {
             .set("history.enabled", PrefValue::Bool(false))
             .unwrap();
         let rows = prefs.rows("HISTORY.");
-        assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0].name, "history.enabled");
-        assert_eq!(rows[0].kind, PrefKind::Bool);
-        assert_eq!(rows[0].value_text, "false");
-        assert!(rows[0].modified);
-        assert_eq!(rows[1].kind, PrefKind::Int { min: 0, max: 20 });
-        assert!(!rows[1].modified);
+        assert!(rows.iter().all(|row| row.name.starts_with("history.")));
+        let enabled = rows
+            .iter()
+            .find(|row| row.name == "history.enabled")
+            .unwrap();
+        assert_eq!(enabled.kind, PrefKind::Bool);
+        assert_eq!(enabled.value_text, "false");
+        assert!(enabled.modified);
+        let suggestions = rows
+            .iter()
+            .find(|row| row.name == "history.suggestions")
+            .unwrap();
+        assert_eq!(suggestions.kind, PrefKind::Int { min: 0, max: 20 });
+        assert!(!suggestions.modified);
         let choices = prefs.rows("tabs.move_new_tab_pin");
         assert_eq!(choices[0].kind, PrefKind::Choice(&["start", "end"]));
     }
