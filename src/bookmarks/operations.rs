@@ -524,6 +524,44 @@ mod tests {
     }
 
     #[test]
+    fn rooted_recent_and_counts_ignore_other_branches_and_separators() {
+        let mut tree = Bookmarks::default();
+        let folder = tree
+            .insert(OTHER, Kind::Folder, "Rooted".into(), None, 1)
+            .unwrap();
+        let nested = tree
+            .insert(folder, Kind::Folder, "Child".into(), None, 1)
+            .unwrap();
+        let root_entries =
+            SavedBookmark::from_tabs(&[page(10, None, "first"), page(11, None, "third")], false);
+        tree.insert_saved(nested, &root_entries, 2).unwrap();
+        let third = tree.children(nested)[1].id;
+        let second = SavedBookmark::from_tabs(&[page(12, None, "second")], false);
+        tree.insert_saved_at(Drop::Before(third), &second, 3)
+            .unwrap();
+        let outside = SavedBookmark::from_tabs(&[page(13, None, "outside")], false);
+        tree.insert_saved(OTHER, &outside, 5).unwrap();
+        tree.insert(nested, Kind::Separator, String::new(), None, 6)
+            .unwrap();
+        let names: Vec<_> = tree
+            .children(nested)
+            .iter()
+            .map(|node| node.title.as_str())
+            .collect();
+        assert_eq!(names, ["first", "second", "third", ""]);
+        let recent: Vec<_> = tree
+            .recent(Some(folder))
+            .iter()
+            .map(|node| node.title.as_str())
+            .collect();
+        assert_eq!(recent, ["second", "third", "first"]);
+        assert_eq!(tree.folder_counts()[&folder], 3);
+        assert_eq!(tree.folder_counts()[&OTHER], 4);
+        let open = tree.open_rows(&HashSet::from(["https://example.test/third"]));
+        assert_eq!(open, HashSet::from([third, nested, folder, OTHER]));
+    }
+
+    #[test]
     fn refreshing_keeps_matched_ids_and_reports_only_unused_rows() {
         let mut tree = Bookmarks::default();
         let entries =

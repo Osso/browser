@@ -146,6 +146,7 @@ impl Browser {
             .unwrap_or_default();
         let mut path: Vec<_> = linked_path.into_iter().map(Some).collect();
         path.push(None);
+        self.active_auxiliary = None;
         self.show_sidebar_view(SidebarView::Bookmarks, window, cx);
         self.bookmarks.subpanel = Some(BookmarkSubpanel {
             host,

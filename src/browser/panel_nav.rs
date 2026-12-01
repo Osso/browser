@@ -481,8 +481,7 @@ impl Browser {
             self.bookmarks_reclick(cx);
             return;
         }
-        self.active_auxiliary = None;
-        self.show_sidebar_view(SidebarView::Bookmarks, window, cx);
+        self.open_bookmarks_subpanel(window, cx);
     }
 
     fn render_auxiliary_nav(
@@ -510,7 +509,11 @@ impl Browser {
         .on_mouse_up(
             MouseButton::Right,
             cx.listener(move |this, event: &MouseUpEvent, window, cx| {
-                this.open_tab_menu(Target::Auxiliary(id), event.position, window, cx);
+                if panel.kind == AuxiliaryPanelKind::Bookmarks {
+                    this.open_auxiliary_panel_menu(id, event.position, window, cx);
+                } else {
+                    this.open_tab_menu(Target::Auxiliary(id), event.position, window, cx);
+                }
             }),
         )
         .on_click(cx.listener(move |this, _, window, cx| {
