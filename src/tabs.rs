@@ -1225,7 +1225,7 @@ mod tests {
         tree.insert(2, 0, Placement::LastChildOf(1));
         tree.insert(3, 0, Placement::LastChildOf(2));
         tree.insert(4, 1, Placement::PanelStart);
-        tree.toggle_fold(1);
+        tree.fold(1);
         assert!(tree.move_single_tab_to_panel_end(1, 1));
         let placement = |tree: &TabTree, panel| {
             tree.rows(panel)

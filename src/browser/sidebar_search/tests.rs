@@ -16,7 +16,7 @@ fn filters_folded_tab_trees_without_changing_the_fold() {
     tree.insert(3, 0, Placement::LastChildOf(1));
     tree.insert(4, 0, Placement::PanelEnd);
     tree.insert(5, 1, Placement::PanelStart);
-    tree.toggle_fold(1);
+    tree.fold(1);
     let rows = retain_matches_and_ancestors(
         tree.unfolded_rows(0),
         |row| row.level,

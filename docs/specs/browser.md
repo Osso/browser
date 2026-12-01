@@ -149,7 +149,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] Dragging into a row nests the tab; dragging out or above another row outdents or reorders it. Dropping a single tab on another panel button removes it from the source, appends it to the destination and updates its count (`sidebar_check.py`: `dragging`, `move_panel`)
 - [x] Drag hover activates the tab from its body and toggles its branch from the indent-side drop region by default. Both delays are 750 ms, and a configured modifier skips its own delay (`tree_check.py`: `drag_hover`; `tab_drag.rs`: modifier delay test).
 - [x] Dropping on a panel button moves the whole branch to the destination's end by default, or to its start by preference (`tabs.rs`: `dropping_on_a_panel_uses_its_requested_edge_and_preserves_the_branch`; `tree_check.py`: `panel_drop_start`).
-- [ ] Hover can reveal hidden tab panels or switch to a destination tab panel before dropping.
+- [x] Hover over a hidden-panels button to reveal its drop targets. Hover over a visible panel button to switch panels. It does not move the branch until the pointer releases over a drop target (`tree_check.py`: `hover_switches_panel`, `hidden_panel_drop`).
 
 ### Tab menu and selection
 

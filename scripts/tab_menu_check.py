@@ -671,13 +671,17 @@ def run_case(out, binary, server, case):
     config.mkdir(parents=True, exist_ok=True)
     # These cases use reverse creation order as their fixed input for selection,
     # sorting, shortcuts and undo. tree_check.py checks the default placement.
-    (config / "prefs.toml").write_text('"tabs.move_new_tab" = "start"\n')
+    (config / "prefs.toml").write_text(
+        '"tabs.move_new_tab" = "start"\n'
+        '"tabs.activate_last_on_panel_switch_loaded_only" = false\n'
+    )
     if case == "containers":
         (config / "containers.toml").write_text(CONTAINER_PROFILE)
     env = {"RUST_LOG": "browser=debug", "XDG_CACHE_HOME": str(case_out / "cache")}
     with seat.Seat([str(binary)], case_out, scale=1, env=env) as private:
         probe = Probe(private, server)
         try:
+            private.wait_for_window("browser")
             probe.wait("startup", lambda image: next(iter(text_positions(image, "New Tab", (0, TAB_LIST_TOP, SIDEBAR_WIDTH, 45))), None))
             CASES[case](probe)
         finally:

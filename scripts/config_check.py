@@ -18,7 +18,7 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 from layout import (
-    ROOT, SETTINGS_BUTTON, SECOND_TAB_ROW, CONFIG_FILTER, CONFIG_ROW_ACTION,
+    ROOT, SETTINGS_BUTTON, FIRST_TAB_ROW, CONFIG_FILTER, CONFIG_ROW_ACTION,
     CONFIG_GOOGLE_CHOICE, CONFIG_VALUE_EDIT, PAGE_MIDDLE, ADDRESS_REGION,
     ADDRESS_CLICK, SEARCH_ROW, TWO_TAB_REGION, PAGE_X, PAGE_Y, PAGE_BORDER,
     CONFIG_NAME_ROWS, CONFIG_VALUE_REGION, CONFIG_ERROR_REGION,
@@ -382,7 +382,7 @@ class Checks:
             seat,
             f"switch-to-web-restores-page-at-x{PAGE_X}-y{PAGE_Y}",
             lambda image: web_position(seat, image),
-            lambda: seat.click(*SECOND_TAB_ROW),
+            lambda: seat.click(*FIRST_TAB_ROW),
         )
         self.check(
             seat,
