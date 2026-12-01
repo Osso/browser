@@ -1,5 +1,7 @@
 //! Commands offered after `=` in the address field.
 
+use std::collections::HashSet;
+
 use gpui_kit::{Context, Window};
 
 use super::{Browser, GROUP_URL, SidebarView};
@@ -131,10 +133,19 @@ fn match_rank(name: &str, needle: &str) -> Option<u8> {
 
 impl Browser {
     pub(super) fn additional_address_targets(&self) -> Vec<CommandTarget> {
+        let excluded = self.excluded_address_groups();
         let groups = self
             .tree
             .ids()
+            .filter(|id| !excluded.contains(id))
             .filter_map(|id| self.address_group_target(id));
+        if self.is_internal_tab(self.active) {
+            return groups.collect();
+        }
+        groups.chain(self.address_container_targets()).collect()
+    }
+
+    fn address_container_targets(&self) -> Vec<CommandTarget> {
         let current = self
             .tabs
             .get(&self.active)
@@ -153,14 +164,20 @@ impl Browser {
             name: "No container".into(),
             icon: PanelIcon::Fingerprint.asset(),
         });
-        groups.chain(containers).chain(temporary).collect()
+        containers.chain(temporary).collect()
+    }
+
+    fn excluded_address_groups(&self) -> HashSet<TabId> {
+        self.tree
+            .branch(self.active)
+            .into_iter()
+            .chain(self.tree.parent_tab(self.active))
+            .collect()
     }
 
     fn address_group_target(&self, id: TabId) -> Option<CommandTarget> {
         let state = self.tabs.get(&id)?;
-        let in_own_branch = self.tree.branch(self.active).contains(&id);
-        if state.url != GROUP_URL || in_own_branch || self.tree.parent_tab(self.active) == Some(id)
-        {
+        if state.url != GROUP_URL || self.tree.is_pinned(id) {
             return None;
         }
         Some(CommandTarget {
@@ -183,13 +200,20 @@ impl Browser {
             PanelCommand::Move(panel) if self.panel_exists(*panel) => {
                 self.move_active_tab_by_address(*panel, window, cx)
             }
-            PanelCommand::Reopen(container) => {
+            PanelCommand::Reopen(container)
+                if self.can_reopen_from_address(container.as_deref()) =>
+            {
                 self.reopen_menu_tabs(&[self.active], container.clone(), window, cx)
             }
             PanelCommand::MoveToGroup(group) => self.move_active_to_group(*group, window, cx),
             _ => return,
         }
         self.focus_content(window, cx);
+    }
+
+    fn can_reopen_from_address(&self, container: Option<&str>) -> bool {
+        !self.is_internal_tab(self.active)
+            && container.is_none_or(|id| self.containers.find(id).is_some())
     }
 
     fn move_active_tab_by_address(
@@ -204,7 +228,9 @@ impl Browser {
     }
 
     fn move_active_to_group(&mut self, group: TabId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.address_group_target(group).is_none() {
+        if self.address_group_target(group).is_none()
+            || self.excluded_address_groups().contains(&group)
+        {
             return;
         }
         let Some(panel) = self.tree.panel(group) else {
