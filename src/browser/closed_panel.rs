@@ -295,7 +295,7 @@ fn branch_button(id: TabId, cx: &mut Context<Browser>) -> Stateful<Div> {
     div()
         .id("restore-branch")
         .flex_none()
-        .scaled_px(scaled_px(3.))
+        .px(scaled_px(3.))
         .text_color(style::dim_fg())
         .hover(|row| row.bg(style::pressed_overlay()))
         .child("Branch")
