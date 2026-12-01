@@ -4,18 +4,31 @@ From scripts/: python snapshots_check.py OUT (build debug binaries and examples 
 """
 
 import json
-from pathlib import Path
 import sys
-from threading import Thread
 import tomllib
+from pathlib import Path
+from threading import Thread
 
 import seat
-from layout import (FIRST_PINNED_TILE, MARGIN, NOTICE_REGION, SCREEN_HEIGHT,
-                    SCREEN_WIDTH, SIDEBAR_WIDTH, STYLE)
+from layout import (
+    FIRST_PINNED_TILE,
+    MARGIN,
+    NOTICE_REGION,
+    SCREEN_HEIGHT,
+    SCREEN_WIDTH,
+    SIDEBAR_WIDTH,
+    STYLE,
+)
 from private_windows_check import CTRL_SHIFT, window_id
 from session_check import SessionProbe, create_tree, profile_env, session_path
 from sidebar_check import require
-from tab_menu_check import CONTAINER_PROFILE, CTRL, DocumentServer, TITLES, text_positions
+from tab_menu_check import (
+    CONTAINER_PROFILE,
+    CTRL,
+    TITLES,
+    DocumentServer,
+    text_positions,
+)
 from windows_check import browser_windows, expect_exit, focus, wait_for
 
 SHORTCUT = ("ctrl", "alt")
@@ -187,10 +200,12 @@ def restore_after_restart(profile, out, server, saved):
 def check_selected_private_restore(probe):
     open_viewer(probe)
     _, y = ui_point(probe, "Grove", (SIDEBAR_WIDTH, 0, SCREEN_WIDTH - SIDEBAR_WIDTH, SCREEN_HEIGHT))
-    click_label(probe, "Select", (SIDEBAR_WIDTH, y - 10, 140, 28))
-    ui_point(probe, "1 selected")
+    selector = (SIDEBAR_WIDTH, y - 10, 160, 28)
+    click_label(probe, "Select", selector)
+    ui_point(probe, "Selected", selector)
     load_count = probe.server.count("Delta")
-    click_label(probe, "Open in private window")
+    footer = (SIDEBAR_WIDTH, SCREEN_HEIGHT - 60, SCREEN_WIDTH - SIDEBAR_WIDTH, 60)
+    click_label(probe, "Open in private window", footer)
     probe.expect_load("Delta", load_count)
     probe.page("Delta document")
     focused = json.loads(probe.seat.run("niri", "msg", "--json", "focused-window"))
