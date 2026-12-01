@@ -78,7 +78,7 @@ fn cookie_domain(url: &str) -> Option<String> {
         return None;
     }
     let host = url.host_str()?.trim_end_matches('.');
-    let base = soup3::tld_get_base_domain(host);
+    let base = soup::tld_get_base_domain(host);
     Some(base.as_deref().unwrap_or(host).to_owned())
 }
 
