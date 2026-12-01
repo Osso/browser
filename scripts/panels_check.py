@@ -12,8 +12,9 @@ from threading import Thread
 import time
 import tomllib
 
-from layout import (DOCUMENT_CROP, NAV_HEIGHT, SCREEN_HEIGHT, SCREEN_WIDTH, SIDEBAR_TOP, SIDEBAR_WIDTH,
-                    STYLE, TAB_LIST_TOP, TAB_PITCH, WINDOW_PICKER_REGION, panel_nav_slot, seat_px)
+from layout import (BOTTOM_RECENT, DOCUMENT_CROP, NAV_HEIGHT, RECENT_ROWS, SCREEN_HEIGHT, SCREEN_WIDTH,
+                    SIDEBAR_TOP, SIDEBAR_WIDTH, STYLE, TAB_LIST_TOP, TAB_PITCH, WINDOW_PICKER_REGION,
+                    panel_nav_slot, seat_px)
 from seat import Seat, write_text_scale
 from sidebar_check import PARK, pixels, require
 from tab_menu_check import CTRL, CONTAINER_PROFILE, DocumentServer, Probe, text_positions
@@ -270,9 +271,9 @@ def check_nav_controls(probe):
     probe.audio(offset, (True, False))
     probe.seat.click(*probe.text_at("Audio Probe", ROWS), button="middle")
     probe.rows("Atlas", "Birch")
-    probe.seat.click(*picker)
-    probe.press_text("Recently closed", ROWS)
-    _, header_y = probe.text_at("Recently closed", (0, TAB_LIST_TOP, SIDEBAR_WIDTH, TAB_PITCH))
+    probe.seat.click(*BOTTOM_RECENT)
+    left, top, right, bottom = RECENT_ROWS
+    _, header_y = probe.text_at("Recently closed", (left, top, right - left, bottom - top))
     probe.seat.click(SIDEBAR_WIDTH // 2, header_y + seat_px(27))
     probe.page("Audio ready")
     check_framed_media(probe, badge, remute)

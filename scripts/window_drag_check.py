@@ -138,7 +138,7 @@ def run_case(binary, profile, case, server):
     if case == "linked-hover":
         keyed_bookmarks_profile(profile, server.url("Atlas"))
         prefs = config / "prefs.toml"
-        nav = ('"sidebar.nav_layout" = "panels"\n'
+        nav = ('"sidebar.nav_layout" = "panels bookmarks"\n'
                '"sidebar.subpanel_history" = false\n'
                '"sidebar.subpanel_recently_closed" = false\n')
         prefs.write_text(nav + prefs.read_text())

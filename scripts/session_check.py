@@ -36,8 +36,8 @@ START_WRAPPER = (
     "os.execv(sys.argv[1], sys.argv[1:])"
 )
 PREFS = '[sidebar]\nhide_empty_panels = false\n'
-# Four panels, the picker, Add Panel, and Settings.
-NAV_SLOTS = 7
+# Four visible panels, Add Panel, and Settings; no hidden panels.
+NAV_SLOTS = 6
 
 
 class SessionProbe(Probe):

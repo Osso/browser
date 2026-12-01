@@ -16,7 +16,8 @@ from pathlib import Path
 from seat import Seat, serve_fixtures
 from layout import (SIDEBAR_WIDTH as SIDEBAR, TAB_HEIGHT as ROW,
                     TAB_PITCH as PITCH, NAV_BUTTON, NAV_HEIGHT, GRID_GAP,
-                    GRID_INSET, PINNED_SIZE, SIDEBAR_TOP, TAB_LIST_TOP, panel_nav_count_box)
+                    GRID_INSET, HIDDEN_PANELS_BUTTON, PINNED_SIZE, SIDEBAR_TOP, TAB_LIST_TOP,
+                    panel_nav_count_box)
 
 ROOT = Path(__file__).resolve().parent.parent
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
@@ -186,7 +187,7 @@ class Check:
 
     def count(self, image, color):
         nav = (0, SIDEBAR_TOP, SIDEBAR, NAV_HEIGHT)
-        slots = 7 if REDDIT in pixels(image, nav) else 6
+        slots = 5 if REDDIT in pixels(image, nav) else 4
         box = panel_nav_count_box(int(color == REDDIT), slots)
         value = digit(image, box)
         self.observe(image, count_box=box, nav_count=value)
@@ -238,8 +239,7 @@ class Check:
     def select_empty_reddit(self):
         self.start()
         # With only Tabs populated, the adjacent button opens hidden panels.
-        x, y = panel_button(self.snap("nav"), TABS)
-        self.seat.click(x + NAV_BUTTON + GRID_GAP, y)
+        self.seat.click(*HIDDEN_PANELS_BUTTON)
 
         def find_menu(image):
             entries = words(image, (0, NAV_HEIGHT, SIDEBAR, 180))

@@ -17,9 +17,9 @@ import time
 from PIL import Image, ImageOps
 
 from layout import (
-    CLOCK, HISTORY_SIDEBAR as SIDEBAR, SIDEBAR_SEARCH_CLICK,
+    HISTORY_SIDEBAR as SIDEBAR, SIDEBAR_SEARCH_CLICK,
     HISTORY_ROWS as ROWS, HISTORY_SEARCH_ROWS, HISTORY_CLEAR as CLEAR, HISTORY_CLEAR_CLICK,
-    ALPINE_RENAME, SUGGESTIONS, page_crop,
+    ALPINE_RENAME, SUGGESTIONS, TOP_HISTORY_BUTTON, TOP_HISTORY_PREF, page_crop,
 )
 from seat import TARGET, Seat, serve_fixtures
 
@@ -235,7 +235,7 @@ def tab_for_url(seat, target, offset=0):
 
 def check_panel(checks, seat, base):
     checks.check(seat, "clock panel lists three visits under Today with local HH:MM", panel_times(seat, base),
-                 action=lambda: seat.click(*CLOCK))
+                 action=lambda: seat.click(*TOP_HISTORY_BUTTON))
 
     def filtered(image):
         text = region(image, HISTORY_SEARCH_ROWS)
@@ -283,7 +283,7 @@ def check_panel(checks, seat, base):
     checks.check(seat, "middle-click loads the visit in a background tab", middle_opened,
                  action=lambda: click_word(seat, image, ROWS, "Cedar", button="middle"))
     checks.check(seat, "both old and new tabs remain in the tab list", panel_contains("Birch Grove", "Cedar Meadow"),
-                 action=lambda: seat.click(*CLOCK))
+                 action=lambda: seat.click(*TOP_HISTORY_BUTTON))
 
 
 def check_suggestions(checks, seat, base):
@@ -304,7 +304,7 @@ def check_restart(checks, seat, before, base):
         return data == before and all(title.lower() in text for _, title, _ in PAGES), text + f"\nfile unchanged: {data == before}"
 
     checks.check(seat, "same profile restores history after browser restart", persisted,
-                 action=lambda: seat.click(*CLOCK))
+                 action=lambda: seat.click(*TOP_HISTORY_BUTTON))
     check_suggestions(checks, seat, base)
 
     def confirmation(image):
@@ -347,7 +347,7 @@ def check_disabled(checks, seat, base):
         return "no history" in text and not rows, text + f"\nrecords: {rows}"
 
     checks.check(seat, "history remains empty in disabled profile", empty,
-                 action=lambda: seat.click(*CLOCK))
+                 action=lambda: seat.click(*TOP_HISTORY_BUTTON))
 
 
 def main():
@@ -365,7 +365,7 @@ def main():
     env = {"RUST_LOG": "browser=debug,warn"}
     preferences = out / "config/browser/prefs.toml"
     preferences.parent.mkdir(parents=True)
-    preferences.write_text('"session.restore" = false\n')
+    preferences.write_text(TOP_HISTORY_PREF + '"session.restore" = false\n')
     try:
         with Seat(app, out, scale=1.0, env=env) as seat:
             seat.wait_for_window("browser", timeout=45)
@@ -383,7 +383,7 @@ def main():
         disabled = out / "disabled"
         prefs = disabled / "config/browser/prefs.toml"
         prefs.parent.mkdir(parents=True)
-        prefs.write_text('"history.enabled" = false\n')
+        prefs.write_text(TOP_HISTORY_PREF + '"history.enabled" = false\n')
         with Seat(app, disabled, scale=1.0, env=env) as seat:
             seat.wait_for_window("browser", timeout=45)
             check_disabled(checks, seat, base)

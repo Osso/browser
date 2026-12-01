@@ -14,10 +14,9 @@ from PIL import Image
 
 from history_check import Checks, click_word, navigate, region
 from layout import (
-    BOOKMARKS_BUTTON, CLOCK, HISTORY_SEARCH_HEADER, MARGIN, PANEL_REDDIT, ROOT, SEARCH_BOTTOM, SIDEBAR_SEARCH_CLICK, SIDEBAR_SEARCH_REGION,
-    SUGGESTIONS,
-    SIDEBAR_SEARCH_RESULTS, SIDEBAR_WIDTH, STYLE, TAB_HEIGHT, TAB_PITCH,
-    TAB_LIST_REGION, page_crop, tab_row,
+    BOOKMARKS_WITH_TOP_HISTORY, HISTORY_SEARCH_HEADER, MARGIN, ROOT, SEARCH_BOTTOM, SIDEBAR_SEARCH_CLICK,
+    SIDEBAR_SEARCH_REGION, SIDEBAR_SEARCH_RESULTS, SIDEBAR_WIDTH, STYLE, SUGGESTIONS, TAB_HEIGHT,
+    TAB_LIST_REGION, TAB_PITCH, TOP_HISTORY_BUTTON, TOP_HISTORY_PREF, page_crop, sidebar_button, tab_row,
 )
 from seat import Seat, serve_fixtures
 
@@ -155,7 +154,7 @@ def check_bookmarks_and_history(checks, seat, base):
     checks.check(seat, "unmatched fixture is visible before bookmarking", page_text("QUARTZ LANDING"))
     seat.key("d", CTRL)
     checks.check(seat, "Bookmarks shows both fixture links", panel_text(("cobalt branch", "quartz noise"), bounds=TAB_LIST_REGION),
-                 action=lambda: seat.click(*BOOKMARKS_BUTTON))
+                 action=lambda: seat.click(*BOOKMARKS_WITH_TOP_HISTORY))
     checks.check(seat, "Bookmarks filters by URL in the shared bar", panel_text(("cobalt branch", "other bookmarks"), ("quartz noise",)),
                  action=lambda: press_search(seat, "orchard-route"))
     seat.key("Escape")
@@ -174,7 +173,7 @@ def check_bookmarks_and_history(checks, seat, base):
     press_search(seat, "orchard-route")
     seat.key("Down")
     checks.check(seat, "Enter opens the bookmark result", page_text("COBALT LANDING"), action=lambda: seat.key("Return"))
-    seat.click(*CLOCK)
+    seat.click(*TOP_HISTORY_BUTTON)
     checks.check(seat, "History filters visits in the shared bar", panel_text(("quartz noise",), ("cobalt branch", "orchard amber")),
                  action=lambda: press_search(seat, "Quartz"))
     seat.key("Down")
@@ -195,7 +194,7 @@ def check_bookmarks_and_history(checks, seat, base):
                  action=lambda: press_search(seat, "Quartz"))
     seat.key("Down")
     checks.check(seat, "Enter opens the chosen history visit", page_text("QUARTZ LANDING"), action=lambda: seat.key("Return"))
-    seat.click(*CLOCK)
+    seat.click(*TOP_HISTORY_BUTTON)
 
 
 def check_panel_query(checks, seat):
@@ -219,7 +218,7 @@ def type_address(seat, text):
 
 
 def check_address_commands(checks, seat):
-    seat.click(*CLOCK)
+    seat.click(*TOP_HISTORY_BUTTON)
     checks.check(seat, "equals prefix shows both default Reddit actions",
                  panel_text(("move tab to panel: reddit", "switch to panel: reddit"), bounds=SUGGESTIONS),
                  action=lambda: type_address(seat, "= ReD"))
@@ -253,9 +252,9 @@ def check_address_commands(checks, seat):
         return "pine" in query and "0" in query and hidden, f"{query}\n{text}"
 
     checks.check(seat, "same-type switch preserves the query in the Reddit tab panel", kept,
-                 action=lambda: seat.click(*PANEL_REDDIT))
+                 action=lambda: seat.click(*sidebar_button(2)))
     checks.check(seat, "default policy clears the query when switching to History",
-                 panel_text(("today", "quartz noise"), ("pine 0",), TAB_LIST_REGION), action=lambda: seat.click(*CLOCK))
+                 panel_text(("today", "quartz noise"), ("pine 0",), TAB_LIST_REGION), action=lambda: seat.click(*TOP_HISTORY_BUTTON))
 
 
 def configured_profile(out):
@@ -273,7 +272,7 @@ def configured_profile(out):
 "search.history_shortcut" = "Ctrl+H"
 "omnibox.switch_to_panel_prefix" = "sw"
 "omnibox.move_to_panel_prefix" = "mv"
-''' + BOOKMARK_FIXTURE_PREF)
+''' + BOOKMARK_FIXTURE_PREF + TOP_HISTORY_PREF)
 
 
 def check_configured_search(checks, seat, base):
@@ -310,8 +309,8 @@ def check_configured_search(checks, seat, base):
         return kept and "today" in header, f"{header}\n{text}"
 
     checks.check(seat, "any panel policy retains the query when switching to History", kept_in_history,
-                 action=lambda: seat.click(*CLOCK))
-    seat.click(*CLOCK)
+                 action=lambda: seat.click(*TOP_HISTORY_BUTTON))
+    seat.click(*TOP_HISTORY_BUTTON)
     seat.click(*SIDEBAR_SEARCH_CLICK)
     checks.check(seat, "configured Bookmarks shortcut searches the alternate panel",
                  panel_text(("other bookmarks", "orchard amber")), action=lambda: seat.key("b", CTRL))
@@ -435,7 +434,7 @@ def run_checks(checks, binary, out, base):
     preferences.write_text('''"tabs.move_new_tab" = "start"
 "shortcuts.copy_tmplt_1" = "alt-shift-j"
 "menu.tab_layout" = '["copy_titles"]'
-''' + BOOKMARK_FIXTURE_PREF)
+''' + BOOKMARK_FIXTURE_PREF + TOP_HISTORY_PREF)
     with start_browser(binary, out) as seat:
         seat.wait_for_window("browser")
         seed_tabs(checks, seat, base)

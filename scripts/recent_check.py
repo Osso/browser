@@ -22,19 +22,16 @@ from history_check import (
     tab_for_url, url, word_point,
 )
 from layout import (
-    CLOCK, FIRST_TAB_ROW, HIDDEN_PANELS_BUTTON, HISTORY_DAYS,
-    HISTORY_FAVICON_X, HISTORY_SEARCH_ROWS, SIDEBAR_SEARCH_CLICK, SIDEBAR_SEARCH_REGION, HIDDEN_PANELS_ROWS, PANEL_TABS, RECENT_ROWS,
-    ROOT, SCREEN_HEIGHT, SIDEBAR_WIDTH, STYLE, TAB_LIST_REGION, TAB_LIST_TOP, TAB_PITCH,
-    panel_nav_slot, seat_px, tab_row,
+    BOTTOM_HISTORY, BOTTOM_RECENT, FIRST_TAB_ROW, FOOTER_TOP, HIDDEN_PANELS_BUTTON, HIDDEN_PANELS_ROWS,
+    HISTORY_DAYS, HISTORY_FAVICON_X, HISTORY_SEARCH_ROWS, PANEL_TABS, RECENT_ROWS, ROOT, SCREEN_HEIGHT,
+    SIDEBAR_SEARCH_CLICK, SIDEBAR_SEARCH_REGION, SIDEBAR_WIDTH, STYLE, TAB_LIST_REGION, TAB_LIST_TOP,
+    TAB_PITCH, TOP_HISTORY_BUTTON, TOP_HISTORY_PREF, seat_px, sidebar_button, tab_row,
 )
 from seat import FIXTURES, Seat, serve_fixtures
 from tab_menu_check import text_positions
 
 FAVICON_COLOR = (24, 229, 183)
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
-BOTTOM_BUTTON_Y = SCREEN_HEIGHT - STYLE["NAV_HEIGHT"] // 2
-BOTTOM_RECENT = (4 + STYLE["NAV_HEIGHT"] // 2, BOTTOM_BUTTON_Y)
-BOTTOM_HISTORY = (BOTTOM_RECENT[0] + 4 + STYLE["NAV_HEIGHT"], BOTTOM_BUTTON_Y)
 
 
 def contains(bounds, *present, absent=()):
@@ -53,8 +50,8 @@ def modifier_click(seat, point, modifier):
         hold.result()
 
 
-def open_subpanel(seat, label, button=HIDDEN_PANELS_BUTTON):
-    seat.click(*button)
+def open_hidden_panel(seat, label):
+    seat.click(*HIDDEN_PANELS_BUTTON)
     deadline = time.monotonic() + 6
     while time.monotonic() < deadline:
         menu = seat.screenshot(f"hidden-menu-{label.lower()}")
@@ -69,7 +66,7 @@ def open_subpanel(seat, label, button=HIDDEN_PANELS_BUTTON):
 
 
 def open_recent(seat):
-    open_subpanel(seat, "Recently")
+    seat.click(*BOTTOM_RECENT)
 
 
 def new_page(seat, target, child=False):
@@ -91,17 +88,16 @@ def check_single(checks, seat, base):
 
     def listed(image):
         text = region(image, RECENT_ROWS)
-        time_bounds = (SIDEBAR_WIDTH - 45, RECENT_ROWS[1] + seat_px(43),
-                       SIDEBAR_WIDTH - 4, RECENT_ROWS[1] + seat_px(65))
-        clock = region(image, time_bounds, psm=7)
-        matched = "recently closed" in text and "birch grove" in text and bool(re.search(r"\d\d:\d\d", clock))
-        if not matched:
+        if "recently closed" not in text or "birch grove" not in text:
             return False, text
-        x = 2 * STYLE["MARGIN"] + seat_px(6) + STYLE["FAVICON"] // 2
         _, y = word_point(image, RECENT_ROWS, "Birch")
+        time_bounds = (SIDEBAR_WIDTH - 45, y - seat_px(11), SIDEBAR_WIDTH - 4, y + seat_px(11))
+        clock = region(image, time_bounds, psm=7)
+        x = 2 * STYLE["MARGIN"] + seat_px(6) + STYLE["FAVICON"] // 2
         with Image.open(image) as screen:
             pixel = screen.convert("RGB").getpixel((x, y))
-        return pixel == FAVICON_COLOR, f"favicon={pixel}\n{text}"
+        matched = pixel == FAVICON_COLOR and bool(re.search(r"\d\d:\d\d", clock))
+        return matched, f"favicon={pixel}; time={clock!r}\n{text}"
 
     image = checks.check(seat, "Recently closed shows Birch with its favicon and close time", listed,
                          action=lambda: open_recent(seat))
@@ -126,7 +122,7 @@ def check_single(checks, seat, base):
     checks.check(seat, "shortcut consumes the Recently closed entry", contains(RECENT_ROWS, "no closed tabs"),
                  action=lambda: open_recent(seat))
     checks.check(seat, "History paints Birch's live favicon", visit_favicon_visible(),
-                 action=lambda: seat.click(*CLOCK))
+                 action=lambda: seat.click(*TOP_HISTORY_BUTTON))
 
 
 def titles_in_order(*titles, absent=()):
@@ -172,10 +168,9 @@ def close_folded(checks, seat):
 
 def check_branch(checks, seat, base):
     cedar, birch = (url(base, name) for name in ("cedar", "birch"))
-    open_subpanel(seat, "Reddit")
+    open_hidden_panel(seat, "Reddit")
     checks.check(seat, "Reddit panel keeps a sibling open", contains(PAGE, "landing one"),
                  action=lambda: new_page(seat, url(base, "alpine")))
-    open_reddit_recent = lambda: open_subpanel(seat, "Recently", panel_nav_slot(2, 7))
     checks.check(seat, "branch parent loads Cedar", contains(PAGE, "landing three"),
                  action=lambda: new_page(seat, cedar))
     checks.check(seat, "branch child loads Birch", contains(PAGE, "landing two"),
@@ -186,7 +181,7 @@ def check_branch(checks, seat, base):
     close_folded(checks, seat)
     checks.check(seat, "closing folded parent removes its branch", contains(TAB_LIST_REGION, "alpine", absent=("cedar", "birch")))
     image = checks.check(seat, "closed branch exposes parent child and branch action", contains(RECENT_ROWS, "cedar", "birch", "branch"),
-                         action=open_reddit_recent)
+                         action=lambda: open_recent(seat))
     offset = len(read_log(seat))
     checks.check(seat, "Branch button restores both tabs with their work container", opened_tabs(seat, [cedar, birch], offset, "work"),
                  action=lambda: click_word(seat, image, RECENT_ROWS, "Branch"))
@@ -195,7 +190,7 @@ def check_branch(checks, seat, base):
     close_folded(checks, seat)
     checks.check(seat, "close the restored branch again", contains(TAB_LIST_REGION, "alpine", absent=("cedar", "birch")))
     image = checks.check(seat, "Recently closed lists the branch again", contains(RECENT_ROWS, "cedar", "birch"),
-                         action=open_reddit_recent)
+                         action=lambda: open_recent(seat))
     offset = len(read_log(seat))
     checks.check(seat, "drag restores the whole branch with its work container", opened_tabs(seat, [cedar, birch], offset, "work"),
                  action=lambda: seat.drag(word_point(image, RECENT_ROWS, "Cedar"), PANEL_TABS))
@@ -225,7 +220,7 @@ def seed_history(profile, visits):
 def check_domain_and_folding(checks, seat):
     image = checks.check(seat, "history shows a collapsed repeat and yesterday group", contains(
         HISTORY_DAYS, "Birch Grove", "Show 1 more", "Yesterday", absent=("Alpine Final",)),
-        action=lambda: seat.click(*CLOCK))
+        action=lambda: seat.click(*TOP_HISTORY_BUTTON))
     image = checks.check(seat, "Alt-click opens all history days", contains(HISTORY_DAYS, "Alpine Final", "Birch Grove"),
                          action=lambda: modifier_click(seat, word_point(image, HISTORY_DAYS, "Yesterday"), "alt"))
     image = checks.check(seat, "repeat control reveals the second recorded visit", contains(HISTORY_DAYS, "Birch Grove", absent=("Show 1 more",)),
@@ -256,11 +251,17 @@ def check_menu(checks, seat, base):
     checks.check(seat, "delete site leaves the other scheme in the history file", count_title(seat, "Other Scheme", 1))
     checks.check(seat, "delete site leaves staged local history intact", count_title(seat, "Cedar Meadow", 1))
     history_menu_action(checks, seat, "Cedar", "Open", "Open", contains(PAGE, "landing three"))
-    seat.click(*CLOCK)
-    image = checks.check(seat, "hidden menu opens the History panel", contains(HISTORY_DAYS, "Today", "Cedar Meadow"),
-                         action=lambda: open_subpanel(seat, "History"))
+    seat.click(*TOP_HISTORY_BUTTON)
+    image = checks.check(seat, "explicit header control reopens the History panel",
+                         contains(HISTORY_DAYS, "Today", "Cedar Meadow"),
+                         action=lambda: seat.click(*TOP_HISTORY_BUTTON))
     check_history_row_drop(checks, seat, base, image)
-    overlay = (0, SCREEN_HEIGHT // 4, SIDEBAR_WIDTH, SCREEN_HEIGHT - STYLE["NAV_HEIGHT"])
+
+
+def check_footer(checks, seat, base):
+    checks.check(seat, "the Tabs tree contains Cedar before opening footer controls",
+                 contains(TAB_LIST_REGION, "Cedar Meadow"), action=lambda: navigate(seat, url(base, "cedar")))
+    overlay = (0, SCREEN_HEIGHT // 4, SIDEBAR_WIDTH, FOOTER_TOP)
     checks.check(seat, "bottom History opens an overlay over the surviving Tabs tree", contains(overlay, "History", "Today", "Cedar Meadow"),
                  action=lambda: seat.click(*BOTTOM_HISTORY))
     checks.check(seat, "closing the bottom History overlay leaves the tab tree", contains(TAB_LIST_REGION, "Cedar Meadow", absent=("Today",)),
@@ -349,7 +350,7 @@ def clipboard_is(seat, expected):
 
 def check_paging_and_drag(checks, seat, base):
     image = checks.check(seat, "history shows the total and the first visits", contains(HISTORY_DAYS, "Today", "56", "Entry 55", absent=("Bottom Birch",)),
-                         action=lambda: seat.click(*CLOCK))
+                         action=lambda: seat.click(*TOP_HISTORY_BUTTON))
     seat.move(*word_point(image, HISTORY_DAYS, "Today"))
     image = checks.check(seat, "scrolling at bottom loads the next history page", contains(HISTORY_DAYS, "Bottom Birch"),
                          action=lambda: scroll_down(seat))
@@ -370,7 +371,7 @@ def drag_selected(seat, image, birch):
     cedar = word_point(image, HISTORY_DAYS, "Cedar")
     modifier_click(seat, birch, "ctrl")
     modifier_click(seat, cedar, "ctrl")
-    seat.drag(birch, PANEL_TABS)
+    seat.drag(birch, sidebar_button(1))
 
 
 def run_case(app, profile, case):
@@ -417,10 +418,10 @@ def branch_container(profile):
 PLACEMENT_PREF = '"tabs.move_new_tab" = "start"\n'
 
 
-def close_fixture(profile):
+def history_preferences(profile, extra=""):
     config = profile / "config/browser"
     config.mkdir(parents=True)
-    (config / "prefs.toml").write_text(PLACEMENT_PREF)
+    (config / "prefs.toml").write_text(TOP_HISTORY_PREF + extra)
 
 
 def run_suite(out, app, fixtures):
@@ -431,15 +432,18 @@ def run_suite(out, app, fixtures):
     server = serve_fixtures(fixtures)
     base = f"http://127.0.0.1:{server.server_port}"
     try:
-        close_fixture(out / "closed")
+        history_preferences(out / "closed", PLACEMENT_PREF)
         branch_container(out / "branch")
         history_fixture(out / "history", base)
+        history_preferences(out / "history")
         paging_fixture(out / "paging", base)
+        history_preferences(out / "paging")
         return (
             run_case(app, out / "closed", lambda c, s: check_single(c, s, base)),
             run_case(app, out / "branch", lambda c, s: check_branch(c, s, base)),
             run_case(app, out / "history", lambda c, s: (check_domain_and_folding(c, s), check_menu(c, s, base))),
             run_case(app, out / "paging", lambda c, s: check_paging_and_drag(c, s, base)),
+            run_case(app, out / "footer", lambda c, s: check_footer(c, s, base)),
         )
     finally:
         server.shutdown()

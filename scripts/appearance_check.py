@@ -12,11 +12,10 @@ import time
 from pathlib import Path
 
 import seat
-from layout import (APPEARANCE_FIXTURE_LINK, BOOKMARKS_BUTTON, CLOCK, FIRST_PINNED_TILE, MARGIN, NOTICE_REGION, PAGE_MIDDLE,
-                    PAGE_X, PAGE_Y, PANEL_TABS,
-                    PREVIEW_PROBE_X, SCREEN_HEIGHT, SIDEBAR_WIDTH, STYLE,
-                    TAB_HEIGHT, TAB_LIST_TOP, TAB_PITCH, seat_px, tab_row,
-                    tooltip_caption_region, unread_marker_region)
+from layout import (APPEARANCE_FIXTURE_LINK, BOOKMARKS_BUTTON, FIRST_PINNED_TILE, MARGIN, NOTICE_REGION,
+                    PAGE_MIDDLE, PAGE_X, PAGE_Y, PANEL_TABS, PREVIEW_PROBE_X, SCREEN_HEIGHT, SIDEBAR_WIDTH,
+                    STYLE, TAB_HEIGHT, TAB_LIST_TOP, TAB_PITCH, TOP_HISTORY_BUTTON, TOP_HISTORY_NAV_LAYOUT,
+                    seat_px, sidebar_button, tab_row, tooltip_caption_region, unread_marker_region)
 from sidebar_check import pixels, require, words
 from tab_menu_check import Probe as MenuProbe, text_positions
 
@@ -291,11 +290,11 @@ def bookmark_unread_case(probe):
 def history_unread_case(probe):
     probe.open("Cedar")
     probe.open("Atlas")
-    probe.seat.click(*CLOCK)
+    probe.seat.click(*TOP_HISTORY_BUTTON)
     area = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, seat_px(180))
     visit = probe.wait("cedar-history-visit", lambda image: next(iter(text_positions(image, "Cedar", area)), None))
     probe.seat.click(*visit, button="middle")
-    probe.seat.click(*PANEL_TABS)
+    probe.seat.click(*sidebar_button(1))
     # The same title is still visible in History until the tab view repaints.
     cedar = probe.locate("Cedar", unread_color=FRAME_TEXT)
     probe.page_color(ATLAS)
@@ -443,7 +442,8 @@ CASES = {
     "framed-media": (framed_media_case, {}),
     "pinned-media": (pinned_media_case, {}),
     "bookmark-unread": (bookmark_unread_case, {"tabs.unread_mark": True}),
-    "history-unread": (history_unread_case, {"tabs.unread_mark": True}),
+    "history-unread": (history_unread_case, {"tabs.unread_mark": True,
+                                            "sidebar.nav_layout": TOP_HISTORY_NAV_LAYOUT}),
     "adornments": (adornment_case, {
         "tabs.unread_mark": True, "tabs.colorize": True,
         "tabs.badge_rules": "title:^Cedar$; value:42; urgent; bg:#ff00ff",

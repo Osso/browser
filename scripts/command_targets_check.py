@@ -7,7 +7,7 @@ import tomllib
 from pathlib import Path
 
 from keys_check import CHORD, PANEL_OPTIONS, clipboard_becomes, sidebar_has
-from layout import CONFIG_FILTER, CONFIG_ROW_ACTION, SETTINGS_BUTTON, STYLE
+from layout import CONFIG_FILTER, CONFIG_ROW_ACTION, STYLE, sidebar_button
 from mouse_check import PANEL_FIXTURE, TREE_CHORDS, run_case
 from seat import TARGET, serve_fixtures
 
@@ -300,7 +300,8 @@ def parent_disabled_in_flat_mode(check, _):
     check.navigate("Birch")
     seat.key("a", CHORD)
     check.page("Atlas")
-    seat.click(*SETTINGS_BUTTON)
+    # Tabs, two named auxiliary panels, the picker, Add Panel, and Settings.
+    seat.click(*sidebar_button(5))
     seat.click(*CONFIG_FILTER)
     seat.type("tabs.tree")
     seat.click(*CONFIG_ROW_ACTION)

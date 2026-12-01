@@ -142,11 +142,8 @@ def tab_row(index):
     return SIDEBAR_WIDTH * 5 // 13, TAB_LIST_TOP + index * TAB_PITCH + TAB_HEIGHT // 2
 
 
-def sidebar_button(index, *, right=False):
+def sidebar_button(index):
     x = GRID_INSET + NAV_BUTTON // 2 + index * (NAV_BUTTON + GRID_GAP)
-    if right:
-        x = SIDEBAR_WIDTH - MARGIN - NAV_BUTTON // 2 - index * (
-            NAV_BUTTON + 2 * GRID_GAP + STYLE["NAV_CONTROL_SPACER"])
     return x, SIDEBAR_TOP + NAV_HEIGHT // 2
 
 
@@ -205,19 +202,38 @@ GROUP_CROP = (PAGE_X + seat_px(14), PAGE_Y + seat_px(14), seat_px(140), seat_px(
 def menu_tool(anchor, index, count):
     x = anchor[0] + MENU_INSET + (2 * index + 1) * (MENU_WIDTH - 2 * MENU_INSET) // (2 * count)
     return x, anchor[1] + MENU_INSET + MENU_TOOL_HEIGHT // 2
+
+
+DEFAULT_FOOTER = ("recently_closed", "history", "bookmarks")
+
+
+def footer_button(control, enabled=DEFAULT_FOOTER):
+    # The footer uses px_1 and gap_1; only the button width scales with text.
+    index = enabled.index(control)
+    return 4 + NAV_HEIGHT // 2 + index * (4 + NAV_HEIGHT), SCREEN_HEIGHT - NAV_HEIGHT // 2
+
+
 PANEL_TABS = sidebar_button(0)
 PANEL_REDDIT = sidebar_button(1)
-# Default empty profile: Tabs, hidden-panel picker, Add Panel, then Bookmarks.
-BOOKMARKS_BUTTON = panel_nav_slot(3, 6)
-HIDDEN_PANELS_BUTTON = panel_nav_slot(1, 6)
+# One visible tab panel: Tabs, hidden-panel picker, Add Panel, Settings.
+HIDDEN_PANELS_BUTTON = sidebar_button(1)
+SETTINGS_BUTTON = sidebar_button(3)
+BOOKMARKS_BUTTON = footer_button("bookmarks")
+BOTTOM_RECENT = footer_button("recently_closed")
+BOTTOM_HISTORY = footer_button("history")
 BOOKMARK_ROWS = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, TAB_LIST_TOP + 10 * TAB_PITCH)
-SETTINGS_BUTTON = sidebar_button(0, right=True)
-CLOCK = sidebar_button(1, right=True)
+
+# Use an explicit header control for checks that need the full History panel.
+TOP_HISTORY_NAV_LAYOUT = "history panels add_tp sp-0 settings"
+TOP_HISTORY_PREF = f'"sidebar.nav_layout" = "{TOP_HISTORY_NAV_LAYOUT}"\n'
+TOP_HISTORY_BUTTON = sidebar_button(0)
+BOOKMARKS_WITH_TOP_HISTORY = footer_button("bookmarks", ("recently_closed", "bookmarks"))
 REDDIT_NEW_TAB = (SIDEBAR_WIDTH // 2, TAB_LIST_TOP + STYLE["NEW_TAB_BUTTON"] // 2)
 TAB_LIST_REGION = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, TAB_LIST_TOP + 5 * TAB_PITCH)
 TWO_TAB_REGION = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, TAB_LIST_TOP + 2 * TAB_PITCH)
 
-# Shared search bar and History's bottom clear-history row.
+# Shared search bar and History's clear row above the persistent footer.
+FOOTER_TOP = SCREEN_HEIGHT - NAV_HEIGHT
 SEARCH_HEIGHT = STYLE["SIDEBAR_SEARCH_HEIGHT"]
 SEARCH_TOP = SIDEBAR_TOP + NAV_HEIGHT
 SEARCH_BOTTOM = SEARCH_TOP + SEARCH_HEIGHT
@@ -228,14 +244,12 @@ HISTORY_SIDEBAR = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, TAB_LIST_TOP + seat_px(264))
 HISTORY_ROWS = HISTORY_SIDEBAR
 HISTORY_SEARCH_ROWS = (0, SEARCH_BOTTOM + MARGIN, SIDEBAR_WIDTH, HISTORY_SIDEBAR[3])
 HISTORY_SEARCH_HEADER = (0, SEARCH_BOTTOM, SIDEBAR_WIDTH // 2, SEARCH_BOTTOM + TAB_PITCH)
-HISTORY_CLEAR = (0, SCREEN_HEIGHT - TAB_HEIGHT - seat_px(10), SIDEBAR_WIDTH, SCREEN_HEIGHT)
-HISTORY_CLEAR_CLICK = (SIDEBAR_WIDTH // 2, SCREEN_HEIGHT - TAB_HEIGHT // 2 - MARGIN)
+HISTORY_CLEAR = (0, FOOTER_TOP - TAB_HEIGHT - seat_px(10), SIDEBAR_WIDTH, FOOTER_TOP)
+HISTORY_CLEAR_CLICK = (SIDEBAR_WIDTH // 2, FOOTER_TOP - TAB_HEIGHT // 2 - MARGIN)
 HISTORY_FAVICON_X = MARGIN + seat_px(7) + STYLE["FAVICON"] // 2
-HISTORY_DAYS = (0, HISTORY_ROWS[1], SIDEBAR_WIDTH, SCREEN_HEIGHT - TAB_PITCH)
+HISTORY_DAYS = (0, HISTORY_ROWS[1], SIDEBAR_WIDTH, FOOTER_TOP - TAB_PITCH)
 HIDDEN_PANELS_ROWS = (0, TAB_LIST_TOP - MARGIN, SIDEBAR_WIDTH, TAB_LIST_TOP + 8 * TAB_PITCH)
-NAV_POPUP_TOP = SIDEBAR_TOP + NAV_HEIGHT
-RECENT_ROWS = (MARGIN, NAV_POPUP_TOP, SIDEBAR_WIDTH - MARGIN,
-               NAV_POPUP_TOP + STYLE["NAV_PICKER_MAX_HEIGHT"])
+RECENT_ROWS = (MARGIN, FOOTER_TOP - STYLE["NAV_PICKER_MAX_HEIGHT"], SIDEBAR_WIDTH - MARGIN, FOOTER_TOP)
 
 # The audio icon is centered within the styled button on row one.
 AUDIO_ICON_SIZE = STYLE["AUDIO_ICON_SIZE"]

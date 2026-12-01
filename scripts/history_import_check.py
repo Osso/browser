@@ -12,7 +12,7 @@ import subprocess
 from pathlib import Path
 
 from history_check import Checks, click_word, history_path, region
-from layout import CLOCK, HISTORY_ROWS
+from layout import HISTORY_ROWS, TOP_HISTORY_BUTTON, TOP_HISTORY_PREF
 from seat import TARGET, Seat
 
 APRIL = "sun 21 apr 2024"
@@ -65,7 +65,7 @@ def check_locked(out, importer, source, env):
 
 def check_panel(checks, seat):
     image = checks.check(seat, "imported visits show two day headers in order",
-                         ordered_text(APRIL, MARCH), action=lambda: seat.click(*CLOCK))
+                         ordered_text(APRIL, MARCH), action=lambda: seat.click(*TOP_HISTORY_BUTTON))
     image = checks.check(seat, "April lists its two imported titles newest first",
                          ordered_text(APRIL, "atlas notes", "birch grove", MARCH),
                          action=lambda: click_word(seat, image, HISTORY_ROWS, "Apr"))
@@ -89,6 +89,9 @@ def main():
     importer = args.importer.resolve()
     env = dict(os.environ, XDG_DATA_HOME=str(out / "data"), TZ="UTC")
     run_import(importer, source, env, out / "import.log").check_returncode()
+    prefs = out / "config/browser/prefs.toml"
+    prefs.parent.mkdir(parents=True)
+    prefs.write_text(TOP_HISTORY_PREF)
     checks = Checks()
     try:
         with Seat([str(args.binary.resolve())], out, scale=1.0, env={"TZ": "UTC"}) as seat:

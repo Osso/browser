@@ -8,8 +8,8 @@ from threading import Thread
 
 import seat
 from bookmarks_check import bookmark_popup, popup_text
-from layout import (BOOKMARK_ROWS, BOOKMARKS_BUTTON, CLOCK, DOCUMENT_SESSION_CROP,
-                    HISTORY_ROWS, RECENT_ROWS, bookmark_menu_item)
+from layout import (BOOKMARK_ROWS, BOOKMARKS_WITH_TOP_HISTORY, DOCUMENT_SESSION_CROP, HISTORY_ROWS,
+                    RECENT_ROWS, TOP_HISTORY_BUTTON, TOP_HISTORY_PREF, bookmark_menu_item)
 from recent_check import open_recent
 from sidebar_check import require
 from tab_menu_check import CTRL, CONTAINER_PROFILE, DocumentServer
@@ -58,7 +58,7 @@ def check_isolation(probe, profile):
     focus(probe.seat, normal)
     probe.navigate("Birch")
     probe.session("empty")
-    probe.seat.click(*CLOCK)
+    probe.seat.click(*TOP_HISTORY_BUTTON)
     visible_text(probe, "Birch", dimensions(HISTORY_ROWS))
     history = profile / "data/browser/history.jsonl"
     contents = history.read_text()
@@ -82,7 +82,7 @@ def check_isolation(probe, profile):
     close(probe.seat, fresh)
     wait_closed(probe, fresh)
     focus(probe.seat, normal)
-    probe.seat.click(*CLOCK)
+    probe.seat.click(*TOP_HISTORY_BUTTON)
     return normal
 
 
@@ -120,7 +120,7 @@ def check_bookmark(probe, normal):
     focus(probe.seat, normal)
     probe.navigate("Birch")
     probe.seat.key("d", CTRL)
-    probe.seat.click(*BOOKMARKS_BUTTON)
+    probe.seat.click(*BOOKMARKS_WITH_TOP_HISTORY)
     visible_text(probe, "Other Bookmarks", dimensions(BOOKMARK_ROWS))
     anchor = visible_text(probe, "Birch", dimensions(BOOKMARK_ROWS))
     probe.seat.click(*anchor, button="right")
@@ -143,7 +143,7 @@ def main():
     seat.VPOINTER = target / "examples/vpointer"
     config = out / "config/browser"
     config.mkdir(parents=True, exist_ok=True)
-    (config / "prefs.toml").write_text(PREFS)
+    (config / "prefs.toml").write_text(PREFS + TOP_HISTORY_PREF)
     (config / "containers.toml").write_text(CONTAINER_PROFILE + 'sites = ["127.0.0.1"]\n')
 
     def checks(probe):

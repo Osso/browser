@@ -20,7 +20,8 @@ from sidebar_check import require, words
 from tab_menu_check import CTRL, DocumentServer, menu_crop, text_positions
 from windows_check import browser_windows, close, focus, wait_for
 
-BOOKMARK_PANEL = panel_nav_slot(2, 5)
+# These are the named auxiliary panel and explicit History control in PANEL_PREFS.
+RESEARCH_SHELF = panel_nav_slot(2, 5)
 HISTORY_PANEL = panel_nav_slot(4, 5)
 HISTORY_DAY_HEADER = (0, HISTORY_ROWS[1], SIDEBAR_WIDTH // 3, TAB_PITCH)
 REFERENCE_PANEL = panel_nav_slot(1, 5)
@@ -282,7 +283,7 @@ def click_bookmark_item(probe, anchor, label, *, alt=False, skip_icon=False):
 
 
 def check_bookmark_open_in(probe, *, custom):
-    probe.seat.click(*BOOKMARK_PANEL)
+    probe.seat.click(*RESEARCH_SHELF)
     anchor = probe.text_at("Research Leaf", SIDEBAR)
     probe.seat.click(*anchor, button="right")
     click_bookmark_item(probe, anchor, "Open in")

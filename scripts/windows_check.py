@@ -13,9 +13,9 @@ from threading import Thread
 
 import seat
 from config_check import filter_rows, filtered
-from layout import (BOOKMARKS_BUTTON, BOOKMARK_ROWS, CLOCK, CONFIG_ROW_ACTION,
-                    DOCUMENT_CROP, HISTORY_ROWS, MENU_WIDTH, PAGE_MIDDLE,
-                    WINDOW_PICKER_REGION, WINDOW_PREVIEW_HEIGHT, panel_nav_slot, seat_px)
+from layout import (BOOKMARK_ROWS, BOOKMARKS_WITH_TOP_HISTORY, CONFIG_ROW_ACTION, DOCUMENT_CROP, HISTORY_ROWS,
+                    MENU_WIDTH, PAGE_MIDDLE, TOP_HISTORY_BUTTON, TOP_HISTORY_PREF, WINDOW_PICKER_REGION,
+                    WINDOW_PREVIEW_HEIGHT, panel_nav_slot, seat_px)
 from panels_check import MAIN_COLOR, PREFS as PANEL_PREFS, prepare_profile, run_seat as run_panel_seat
 from sidebar_check import pixels, require, words
 from tab_menu_check import CONTAINER_PROFILE, CTRL, DocumentServer, Probe, menu_crop, text_positions
@@ -136,15 +136,15 @@ def move_to_existing(probe):
 
 def check_shared_profile(probe):
     probe.session("present")
-    probe.seat.click(*BOOKMARKS_BUTTON)
+    probe.seat.click(*BOOKMARKS_WITH_TOP_HISTORY)
     probe.wait("shared-bookmarks", lambda image: find_text(image, "Atlas", dimensions(BOOKMARK_ROWS)))
     wait_for("bookmarks panel title did not update", lambda: next((w for w in browser_windows(probe.seat)
                 if w["title"] == expected_title("Birch", "Bookmarks")), None))
-    probe.seat.click(*BOOKMARKS_BUTTON)
-    probe.seat.click(*CLOCK)
+    probe.seat.click(*BOOKMARKS_WITH_TOP_HISTORY)
+    probe.seat.click(*TOP_HISTORY_BUTTON)
     probe.seat.move(*PAGE_MIDDLE)
     probe.wait("shared-history", lambda image: find_text(image, "Atlas", dimensions(HISTORY_ROWS)))
-    probe.seat.click(*CLOCK)
+    probe.seat.click(*TOP_HISTORY_BUTTON)
 
 
 def dimensions(bounds):
@@ -299,7 +299,7 @@ def main():
     first = out / "initial"
     config = first / "config/browser"
     config.mkdir(parents=True, exist_ok=True)
-    (config / "prefs.toml").write_text(PREFS)
+    (config / "prefs.toml").write_text(PREFS + TOP_HISTORY_PREF)
     (config / "containers.toml").write_text(CONTAINER_PROFILE)
     with DocumentServer() as server:
         Thread(target=server.serve_forever, daemon=True).start()

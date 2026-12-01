@@ -25,13 +25,13 @@ from layout import (
     PINNED_SIZE,
     RELOAD,
     SCREEN_HEIGHT,
-    SETTINGS_BUTTON,
     SIDEBAR_EMPTY,
     SIDEBAR_TOP,
     SIDEBAR_WIDTH,
     STYLE,
     TAB_LIST_REGION,
     page_crop,
+    sidebar_button,
     tab_row,
 )
 from PIL import Image
@@ -101,7 +101,8 @@ def defaults(check, checks):
     double_click(seat, SIDEBAR_EMPTY)
     check.navigate("Delta")
     check.wait("blank-double-opens-tab", lambda image: matching_rows(check, image, "Delta", "Cedar", "Atlas"))
-    seat.click(*SETTINGS_BUTTON)
+    # The Reddit tab opened by Alt+Period remains visible in the header.
+    seat.click(*sidebar_button(4))
     edit_shortcut(seat, checks)
     seat.key("k", ("alt", "shift"))
     check.page("Delta")

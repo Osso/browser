@@ -13,8 +13,8 @@ from pathlib import Path
 
 from history_check import Checks, region
 from layout import (
-    CLOCK, HISTORY_CLEAR, MARGIN, ROOT, SIDEBAR_SEARCH_REGION,
-    SIDEBAR_SEARCH_RESULTS, TAB_LIST_REGION, TAB_PITCH,
+    HISTORY_CLEAR, MARGIN, ROOT, SIDEBAR_SEARCH_REGION, SIDEBAR_SEARCH_RESULTS,
+    TAB_LIST_REGION, TAB_PITCH, TOP_HISTORY_BUTTON, TOP_HISTORY_PREF,
 )
 from search_check import accent_pixels, page_text, press_search, start_browser
 from seat import serve_fixtures
@@ -65,7 +65,7 @@ def check_history_search(checks, seat):
         return str(VISITS) in sidebar and "archive" not in sidebar, sidebar
 
     timed_check(checks, seat, "History shows the imported day's count without expanding it",
-                collapsed, lambda: seat.click(*CLOCK))
+                collapsed, lambda: seat.click(*TOP_HISTORY_BUTTON))
 
     def all_matched(image):
         if accent_pixels(image, SIDEBAR_SEARCH_RESULTS) < 20:
@@ -106,6 +106,9 @@ def main():
         parser.error("OUT must be empty")
     checks = Checks()
     history = out / "data/browser/history.jsonl"
+    prefs = out / "config/browser/prefs.toml"
+    prefs.parent.mkdir(parents=True)
+    prefs.write_text(TOP_HISTORY_PREF)
     with tempfile.TemporaryDirectory(prefix="browser-history-search-fixtures-") as directory:
         root = Path(directory)
         (root / "oldest.html").write_text("<title>Earliest</title><h1>EARLIEST HISTORY VISIT</h1>")

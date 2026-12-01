@@ -9,13 +9,14 @@ from threading import Thread
 
 from config_check import region_text
 from layout import (
-    BOOKMARKS_BUTTON,
-    CLOCK,
+    BOOKMARKS_WITH_TOP_HISTORY,
     PAGE_MIDDLE,
     SCREEN_HEIGHT,
     SIDEBAR_EMPTY,
     SIDEBAR_TOP,
     SIDEBAR_WIDTH,
+    TOP_HISTORY_BUTTON,
+    TOP_HISTORY_NAV_LAYOUT,
     bookmark_popup,
 )
 from mouse_check import PANEL_FIXTURE, double_click, run_case
@@ -167,7 +168,7 @@ def panel_local_pins(check, _):
 
 def history_bottom(check, _):
     seat = check.seat
-    seat.click(*CLOCK)
+    seat.click(*TOP_HISTORY_BUTTON)
     sidebar_has(check, "history-first-page-is-visible", "entry 55")
     seat.key("h", CHORD)
     sidebar_has(check, "history-bottom-shortcut-loads-beyond-the-first-page", "bottom birch")
@@ -194,7 +195,7 @@ def shortcut_menus(check, _):
     seat = check.seat
     check.start("Atlas")
     seat.key("d", ("ctrl",))
-    seat.click(*BOOKMARKS_BUTTON)
+    seat.click(*BOOKMARKS_WITH_TOP_HISTORY)
     sidebar_has(check, "bookmark-saved-before-menu", "other bookmarks", "atlas")
     seat.move(*PAGE_MIDDLE)
     seat.key("Down", ALT)
@@ -209,7 +210,7 @@ def shortcut_menus(check, _):
     choose_menu_row(seat, 1)
     sidebar_has(check, "keyboard-action-collapses-bookmark-folders", "other bookmarks", absent=("atlas",))
 
-    seat.click(*CLOCK)
+    seat.click(*TOP_HISTORY_BUTTON)
     sidebar_has(check, "history-visit-visible", "atlas")
     seat.move(*PAGE_MIDDLE)
     seat.key("Down", ALT)
@@ -302,11 +303,13 @@ def main():
             run_panel_histories(binary, out, base)
             return
         run_case(binary, out / "shortcut-menus", base, shortcut_menus, {
+            "sidebar.nav_layout": TOP_HISTORY_NAV_LAYOUT,
             "shortcuts.menu": "alt-shift-m",
             "tabs.askNewBookmarkPlace": False,
         })
         paging_fixture(out / "history-bottom", base)
         run_case(binary, out / "history-bottom", base, history_bottom, {
+            "sidebar.nav_layout": TOP_HISTORY_NAV_LAYOUT,
             "shortcuts.scroll_to_active_panel_bottom": "alt-shift-h",
         })
         run_case(binary, out / "button-placement", base, button_placement, {
