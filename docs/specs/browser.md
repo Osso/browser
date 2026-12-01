@@ -365,7 +365,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - `src/browser/panel_manager.rs`, `src/browser/panel_manager/editor.rs` — panel editor, removal prompt, and panel behavior
 - `src/browser/panel_nav.rs`, `src/browser/panel_nav/popups.rs` — nav layout, picker, search and recently closed launchers
 - `src/browser/appearance.rs`, `src/browser/tab_preview.rs`, `src/browser/tab_adornments.rs` — sidebar styles, hover previews and tab markers
-- `src/browser/tab_media.rs`, `src/engine/media.rs`, `src/browser/sidebar_notices.rs` — row audio controls and transient or cancellable sidebar feedback
+- `src/browser/tab_media.rs`, `src/engine/tab_media.rs`, `src/browser/sidebar_notices.rs` — row audio controls and transient or cancellable sidebar feedback
 - `src/browser/copy_tabs.rs`, `src/browser/sidebar_notices.rs` — tab copy formatting and actionable notices
 - `src/tabs.rs`, `src/tabs/menu.rs`, `src/tabs/restore.rs` — tab tree, selection, saved tab positions, sorting and drop-target rules
 - `src/browser/tab_menu.rs`, `src/browser/tab_menu/` — menu overlay, tab commands and panel commands

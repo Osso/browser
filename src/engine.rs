@@ -15,7 +15,6 @@ use std::sync::{Arc, mpsc};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
-use futures::channel::oneshot;
 use futures::{FutureExt as _, StreamExt as _};
 use glib::object::{Cast as _, ObjectExt as _};
 use gpui_kit::WindowId;
@@ -26,7 +25,6 @@ use wpe_webkit::{
     WebView, WebViewExt as _,
 };
 
-mod media;
 mod session_history;
 mod sessions;
 mod tab_containers;
@@ -114,11 +112,6 @@ pub enum Command {
         tab: TabId,
         muted: bool,
     },
-    SetMediaPaused {
-        tab: TabId,
-        paused: bool,
-        reply: oneshot::Sender<Result<bool, String>>,
-    },
     /// Commits the tab's surface again, without a new frame, after the UI
     /// showed it. The UI sends it after creating the surface's subsurface;
     /// both share one Wayland connection, so the commit follows it.
@@ -176,6 +169,11 @@ pub enum Event {
         tab: TabId,
         playing: bool,
         muted: bool,
+    },
+    MediaPlayback {
+        tab: TabId,
+        requested: bool,
+        result: Result<bool, String>,
     },
     Favicon {
         tab: TabId,
@@ -1092,13 +1090,8 @@ impl EngineState {
             Command::SetMuted { tab, muted } => {
                 self.with_tab(tab, |t| t.web_view.set_is_muted(muted))
             }
-            Command::SetMediaPaused { tab, paused, reply } => {
-                self.with_tab(tab, |t| media::request_pause(&t.web_view, paused, reply))
-            }
             Command::Load { tab, url } => self.with_tab(tab, |t| t.web_view.load_uri(&url)),
-            Command::SetMediaPaused(tab, paused) => {
-                self.with_tab(tab, |t| tab_media::set_media_paused(&t.web_view, paused))
-            }
+            Command::SetMediaPaused(tab, paused) => self.set_tab_playback(tab, paused),
             Command::Input { tab, input } => self.send_tab_input(tab, input),
             Command::Focus { tab, focused } => self.with_tab(tab, |t| match focused {
                 true => t.view.focus_in(),
@@ -1122,6 +1115,22 @@ impl EngineState {
             | Command::ClearFavicons
             | Command::WindowPreviews { .. } => unreachable!("not a tab-local action"),
         }
+    }
+
+    fn set_tab_playback(&self, id: TabId, requested: bool) {
+        let events = self.events.clone();
+        self.with_tab(id, move |tab| {
+            tab_media::set_media_paused(&tab.web_view, requested, move |result| {
+                send_event(
+                    &events,
+                    Event::MediaPlayback {
+                        tab: id,
+                        requested,
+                        result,
+                    },
+                );
+            });
+        });
     }
 
     fn favicon_databases(&self) -> impl Iterator<Item = wpe_webkit::FaviconDatabase> {

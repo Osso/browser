@@ -456,7 +456,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let id = row.id;
-        let audible = tab.is_some_and(|t| t.playing || t.muted || t.adornments.media.paused);
+        let audible = tab.is_some_and(|t| t.playing || t.muted || t.media_paused);
         let body = self
             .tab_plate(id, tab, active)
             .id(("tab-result", id as usize))
@@ -638,7 +638,7 @@ impl Browser {
                 style::AUDIO_ICON_SIZE,
                 self.sidebar_appearance.tab_fg(id == self.active),
             ));
-        Self::bind_audio_button(button, id, cx)
+        Self::bind_tab_audio_button(button, id, cx)
     }
 
     fn render_close_button(&self, id: TabId, cx: &mut Context<Self>) -> impl IntoElement {
@@ -716,7 +716,7 @@ fn render_folded_count(branch_len: usize) -> Div {
 }
 
 fn tab_audio_icon(tab: &TabState) -> &'static [u8] {
-    if tab.adornments.media.paused {
+    if tab.media_paused {
         return icon::AUDIO_PAUSED;
     }
     if tab.muted { icon::MUTE } else { icon::LOUD }

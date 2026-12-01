@@ -168,6 +168,7 @@ impl Browser {
             | Event::Uri { tab, .. }
             | Event::Loading { tab, .. }
             | Event::Audio { tab, .. }
+            | Event::MediaPlayback { tab, .. }
             | Event::Favicon { tab, .. }
             | Event::ContainerChanged { tab, .. }
             | Event::SessionHistory { tab, .. }

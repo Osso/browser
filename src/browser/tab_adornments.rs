@@ -14,9 +14,6 @@ use crate::engine::TabId;
 use crate::prefs::Prefs;
 use crate::tabs::PanelId;
 
-#[path = "tab_media.rs"]
-mod media;
-
 const URGENT_BADGE_BG: u32 = 0xd9534f;
 const BADGE_BG: u32 = 0x0080ff;
 const BADGE_FG: u32 = 0xffffff;
@@ -29,7 +26,6 @@ static CAPTURE_TOKENS: LazyLock<Regex> = LazyLock::new(|| {
 pub(super) struct Adornments {
     pub unread: bool,
     title_idle: Option<Duration>,
-    pub media: media::MediaControls,
 }
 
 impl Adornments {

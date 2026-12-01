@@ -188,6 +188,12 @@ def media_case(probe):
     media_status(probe, "paused", "middle-second")
     probe.seat.click(*badge, button="middle")
     media_status(probe, "playing", "middle-resume")
+    offset = (STYLE["NAV_BUTTON"] - STYLE["AUDIO_ICON_SIZE"]) // 2
+    panel_badge = (PANEL_TABS[0] - offset, PANEL_TABS[1] + offset)
+    probe.seat.click(*panel_badge, button="middle")
+    media_status(probe, "paused", "panel-pause")
+    probe.seat.click(*badge)
+    media_status(probe, "playing", "row-resumes-panel-pause")
 
 
 def media_status(probe, state, step="initial"):

@@ -38,6 +38,7 @@ mod tab_adornments;
 mod tab_close;
 mod tab_drag;
 mod tab_lifecycle;
+mod tab_media;
 mod tab_menu;
 mod tab_preview;
 mod tab_shortcuts;
@@ -133,6 +134,7 @@ struct TabState {
     playing: bool,
     muted: bool,
     media_paused: bool,
+    requested_media_pause: Option<bool>,
     favicon: Option<Arc<Image>>,
     cached_favicon: Option<PathBuf>,
     session_history: Option<String>,
@@ -336,6 +338,11 @@ impl Browser {
                 playing,
                 muted,
             } => self.update_audio(tab, playing, muted),
+            Event::MediaPlayback {
+                tab,
+                requested,
+                result,
+            } => self.finish_tab_playback(tab, requested, result),
             Event::Favicon { tab, png } => self.update_favicon(tab, png, cx),
             Event::SessionHistory { tab, url, history } => {
                 self.update_session_history(tab, &url, history, cx);
@@ -376,7 +383,7 @@ impl Browser {
             Event::Closed(tab) => self.forget_closed_tab(tab, window, cx),
             Event::Unloaded(tab) => {
                 self.finish_unload(tab);
-                self.update_tab(tab, |state| state.adornments.media = Default::default());
+                self.update_tab(tab, TabState::clear_media_playback);
             }
             Event::Failed(message) => self.engine_error = Some(message),
         }
@@ -423,7 +430,7 @@ impl Browser {
     ) {
         self.update_tab(tab, |state| {
             if loading && !state.loading {
-                state.adornments.media = Default::default();
+                state.clear_media_playback();
             }
             state.loading = loading;
         });
@@ -467,7 +474,7 @@ impl Browser {
             }
             if changed {
                 state.adornments.clear_title_idle();
-                state.media_paused = false;
+                state.clear_media_playback();
                 state.cached_favicon = None;
                 state.session_history = None;
             }

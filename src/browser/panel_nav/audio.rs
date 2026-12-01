@@ -5,7 +5,7 @@ use gpui_kit::*;
 use super::{Browser, MUTED, REMUTE};
 use crate::browser::sidebar::icon_svg;
 use crate::browser::style;
-use crate::engine::{Command, TabId};
+use crate::engine::TabId;
 use crate::tabs::PanelId;
 
 impl Browser {
@@ -93,8 +93,7 @@ impl Browser {
                 tab.media_paused
             };
             if change {
-                self.update_tab(id, |tab| tab.media_paused = pause);
-                self.engine.send(Command::SetMediaPaused(id, pause));
+                self.request_tab_playback(id, pause);
             }
         }
         cx.notify();

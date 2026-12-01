@@ -1,23 +1,21 @@
-//! Sidebar state for a tab media action in flight.
+//! Shared pause and resume actions for the tab row and sidebar navigation.
 
-use std::sync::Arc;
-
-use futures::channel::oneshot;
 use gpui_kit::{
     Context, Div, InteractiveElement, MouseButton, Stateful, StatefulInteractiveElement,
 };
 
-use crate::browser::{Browser, ViewLifecycle};
+use super::{Browser, TabState, ViewLifecycle};
 use crate::engine::{Command, TabId};
 
-#[derive(Default)]
-pub(in crate::browser) struct MediaControls {
-    pub paused: bool,
-    request: Option<Arc<()>>,
+impl TabState {
+    pub(super) fn clear_media_playback(&mut self) {
+        self.media_paused = false;
+        self.requested_media_pause = None;
+    }
 }
 
 impl Browser {
-    pub(in crate::browser) fn bind_audio_button(
+    pub(super) fn bind_tab_audio_button(
         button: Stateful<Div>,
         id: TabId,
         cx: &mut Context<Self>,
@@ -35,73 +33,48 @@ impl Browser {
                 MouseButton::Middle,
                 cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    this.toggle_tab_playback(id, cx);
+                    if let Some(tab) = this.tabs.get(&id) {
+                        this.request_tab_playback(id, !tab.media_paused);
+                    }
                 }),
             )
     }
 
     fn click_audio_badge(&mut self, id: TabId, cx: &mut Context<Self>) {
-        if self
-            .tabs
-            .get(&id)
-            .is_some_and(|tab| tab.adornments.media.paused)
-        {
-            self.toggle_tab_playback(id, cx);
+        if self.tabs.get(&id).is_some_and(|tab| tab.media_paused) {
+            self.request_tab_playback(id, false);
         } else {
             self.toggle_mute(id, cx);
         }
     }
 
-    fn toggle_tab_playback(&mut self, id: TabId, cx: &mut Context<Self>) {
+    pub(super) fn request_tab_playback(&mut self, id: TabId, paused: bool) {
         let Some(tab) = self.tabs.get_mut(&id) else {
             return;
         };
-        if tab.view == ViewLifecycle::Unloaded || tab.adornments.media.request.is_some() {
+        if tab.view == ViewLifecycle::Unloaded || tab.requested_media_pause.is_some() {
             return;
         }
-        let media = &mut tab.adornments.media;
-        let request = Arc::new(());
-        media.request = Some(request.clone());
-        let (reply, result) = oneshot::channel();
-        self.engine.send(Command::SetMediaPaused {
-            tab: id,
-            paused: !media.paused,
-            reply,
-        });
-        cx.spawn(async move |browser, cx| {
-            let result = result
-                .await
-                .unwrap_or_else(|error| Err(format!("Media request interrupted: {error}")));
-            let _ = browser.update(cx, |browser, cx| {
-                browser.finish_tab_playback(id, request, result, cx)
-            });
-        })
-        .detach();
+        tab.requested_media_pause = Some(paused);
+        self.engine.send(Command::SetMediaPaused(id, paused));
     }
 
-    fn finish_tab_playback(
+    pub(super) fn finish_tab_playback(
         &mut self,
         id: TabId,
-        request: Arc<()>,
+        requested: bool,
         result: Result<bool, String>,
-        cx: &mut Context<Self>,
     ) {
         let Some(tab) = self.tabs.get_mut(&id) else {
             return;
         };
-        let media = &mut tab.adornments.media;
-        if !media
-            .request
-            .as_ref()
-            .is_some_and(|pending| Arc::ptr_eq(pending, &request))
-        {
+        if tab.view == ViewLifecycle::Unloaded || tab.requested_media_pause != Some(requested) {
             return;
         }
-        media.request = None;
+        tab.requested_media_pause = None;
         match result {
-            Ok(paused) => media.paused = paused,
+            Ok(paused) => tab.media_paused = paused,
             Err(error) => log::warn!("tab {id}: {error}"),
         }
-        cx.notify();
     }
 }
