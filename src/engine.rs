@@ -1261,6 +1261,10 @@ fn session_content_manager(session: &Session) -> UserContentManager {
     manager
 }
 
+// WPE 2.54 exposes this through load-failed as WebKitPolicyError 104,
+// but omits the content-blocker case from the public enum.
+const BLOCKED_BY_CONTENT_FILTER: wpe_webkit::PolicyError = wpe_webkit::PolicyError::__Unknown(104);
+
 struct SiteRoute {
     tab: TabId,
     source: glib::WeakRef<WebView>,
@@ -1353,7 +1357,7 @@ impl OpenHooks {
         url: &str,
         error: &glib::Error,
     ) -> bool {
-        if error.domain() != glib::Quark::from_str("WebKitContentBlockerDomain") {
+        if !error.matches(BLOCKED_BY_CONTENT_FILTER) {
             return false;
         }
         let Some(container) = self
