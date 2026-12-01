@@ -8,6 +8,7 @@ import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
+from http.cookies import SimpleCookie
 from http.server import ThreadingHTTPServer
 import json
 import os
@@ -43,11 +44,12 @@ class DocumentServer(ThreadingHTTPServer):
         with self.lock:
             return self.loads[title]
 
-    def load_document(self, title):
+    def load_document(self, title, session):
         with self.lock:
             self.loads[title] += 1
             count = self.loads[title]
-        return self.template.replace("{{title}}", title).replace("{{load}}", str(count)).encode()
+        return (self.template.replace("{{title}}", title).replace("{{load}}", str(count))
+                .replace("{{session}}", session).encode())
 
 
 class DocumentHandler(seat.RangeHandler):
@@ -55,8 +57,12 @@ class DocumentHandler(seat.RangeHandler):
         title = self.path.removeprefix("/document/")
         if title not in TITLES or title == self.path:
             return super().do_GET()
-        body = self.server.load_document(title)
+        cookies = SimpleCookie(self.headers.get("Cookie", ""))
+        session = "present" if "menu_probe" in cookies else "empty"
+        body = self.server.load_document(title, session)
         self.send_response(200)
+        if title == "Atlas":
+            self.send_header("Set-Cookie", "menu_probe=present; Path=/; SameSite=Lax")
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
@@ -231,7 +237,12 @@ def text_positions(image, label, box, *, psm=11):
 def check_dismissal(probe):
     _, row_y = probe.row("Atlas")
     at = (48, row_y)
-    probe.context(at)
+    probe.anchor = at
+    probe.seat.move(*at)
+    probe.seat._pointer("down right")
+    probe.no_menu("right-button-held")
+    probe.seat._pointer("up right")
+    probe.menu_item("Duplicate")
     probe.page("Birch document")
     x, y = probe.anchor
     opened = probe.seat.screenshot("menu-at-pointer")
@@ -302,6 +313,14 @@ def check_rename_color_duplicate(probe):
     probe.choose("Duplicate")
     probe.rows("Birch", "Amber", "Cedar")
     probe.expect_load("Cedar", count)
+    probe.activate("Cedar")
+    probe.page("Session present")
+    probe.context(probe.row("Amber"))
+    probe.choose("Edit title")
+    probe.seat.key("a", CTRL)
+    probe.seat.key("BackSpace")
+    probe.seat.key("Return")
+    probe.rows("Birch", "Cedar", "Cedar")
 
 
 def rows_case(probe):
@@ -330,10 +349,7 @@ def tree_case(probe):
     probe.choose("Flatten")
     flat = probe.rows("Cedar", "Atlas", "Birch")
     require(abs(flat[2][1] - flat[1][1]) < 3, "Flatten did not lift the child")
-    probe.context(probe.row("Atlas"))
-    probe.submenu("Sort")
-    probe.choose("Title", depth=1)
-    probe.rows("Atlas", "Birch", "Cedar")
+    check_sort_orders(probe)
     probe.modified_click("Atlas", "ctrl")
     probe.modified_click("Birch", "ctrl")
     probe.context(probe.row("Atlas"))
@@ -349,6 +365,22 @@ def tree_case(probe):
     probe.seat.click(*sidebar_button(1))
     probe.rows("Cedar")
     probe.page("Cedar document")
+    probe.page("Session empty")
+
+
+def check_sort_orders(probe):
+    ascending = ("Atlas", "Birch", "Cedar")
+    descending = ascending[::-1]
+    for key, occurrence, order in [
+        ("Title", 0, ascending), ("Access time", 1, descending),
+        ("URL", 0, ascending), ("URL", 1, descending),
+        ("Access time", 0, ascending), ("Title", 1, descending),
+        ("Title", 0, ascending),
+    ]:
+        probe.context(probe.row("Atlas"))
+        probe.submenu("Sort")
+        probe.choose(key, depth=1, occurrence=occurrence)
+        probe.rows(*order)
 
 
 def unload_case(probe):
@@ -424,6 +456,7 @@ def check_multi_unload_close(probe):
     probe.tool(0)
     probe.rows("Birch", "Cedar")
     probe.page("Birch document")
+    probe.page("Session present")
 
 
 def shortcut_case(probe):
