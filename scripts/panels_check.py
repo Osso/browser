@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 from threading import Thread
+import time
 import tomllib
 
 from layout import (DOCUMENT_CROP, NAV_HEIGHT, SCREEN_HEIGHT, SCREEN_WIDTH, SIDEBAR_TOP, SIDEBAR_WIDTH,
@@ -400,9 +401,19 @@ def check_row_drop_container(probe, profile):
     probe.navigate("Birch")
     probe.navigate("Atlas", new=True)
     source_y = probe.row("Atlas")[1]
-    parent_y = probe.row("Birch")[1]
     offset = len(probe.engine_log())
-    probe.seat.drag((80, source_y), (140, parent_y))
+    probe.seat.move(140, source_y)
+    probe.seat._pointer("down left")
+    try:
+        probe.seat.move(190, source_y)
+        time.sleep(0.4)
+        probe.seat.move(*PARK)
+        # The pinned drop placeholder shifts rows after a drag starts.
+        parent_y = probe.row("Birch")[1]
+        probe.seat.move(140, parent_y)
+        time.sleep(0.25)
+    finally:
+        probe.seat._pointer("up left")
     probe.wait("row-drop-used-container", lambda _:
                'container: Some("work")' in probe.engine_log()[offset:] or None)
     probe.page("Atlas document")
