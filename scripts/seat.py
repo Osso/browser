@@ -108,7 +108,7 @@ animations {{
 
 
 def write_text_scale(config_home: Path):
-    settings = config_home / "glib-2.0/settings"
+    settings = config_home / "glib-2.0/settings/keyfile"
     settings.parent.mkdir(parents=True, exist_ok=True)
     settings.write_text(f"[org/gnome/desktop/interface]\ntext-scaling-factor={TEXT_SCALE}\n")
 
