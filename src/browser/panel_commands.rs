@@ -127,6 +127,7 @@ impl Browser {
             return;
         }
         self.sidebar_view = SidebarView::Tabs;
+        self.selection.clear();
         self.select_tab(self.active, window, cx);
         self.sidebar_panel_changed(from, window, cx);
     }

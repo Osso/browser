@@ -12,7 +12,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from history_check import Checks, navigate, region
+from history_check import Checks, click_word, navigate, region
 from layout import (
     BOOKMARKS_BUTTON, CLOCK, MARGIN, PANEL_REDDIT, ROOT, SEARCH_BOTTOM, SIDEBAR_SEARCH_REGION,
     SUGGESTIONS,
@@ -28,6 +28,7 @@ PAGES = {
     "quartz": ("Quartz Noise", "QUARTZ LANDING"),
 }
 TITLE_BOX = page_crop(2, 4, 540, 90)
+RESULT_MENU = (0, SEARCH_BOTTOM, SIDEBAR_WIDTH + 160, 560)
 CTRL = ("ctrl",)
 
 
@@ -124,6 +125,29 @@ def check_tree(checks, seat):
     checks.check(seat, "Enter activates the URL-only match", page_text("COBALT LANDING"), action=lambda: seat.key("Return"))
 
 
+def check_result_menu(checks, seat):
+    press_search(seat, "Orchard")
+
+    def selected_matches(image):
+        first = selected_row(0)(image)
+        ancestor = selected_row(1)(image)
+        second = selected_row(2)(image)
+        return first[0] and not ancestor[0] and second[0], (first[1], ancestor[1], second[1])
+
+    checks.check(seat, "Ctrl+Shift+A selects both matches but not their ancestor", selected_matches,
+                 action=lambda: seat.key("a", ("ctrl", "shift")))
+    menu = checks.check(seat, "Shift+F10 opens the tab result menu", panel_text(("copy titles",), bounds=RESULT_MENU),
+                        action=lambda: seat.key("F10", ("shift",)))
+
+    def copied(image):
+        baseline, text = panel_text(("quartz noise",), ("search sidebar", "copy titles"), TAB_LIST_REGION)(image)
+        clipboard = seat.run("wl-paste", "--no-newline")
+        return baseline and clipboard == "Orchard Amber\nCobalt Branch", f"{text}\nclipboard: {clipboard!r}"
+
+    checks.check(seat, "Copy titles acts on the two matches and clears search by default", copied,
+                 action=lambda: click_word(seat, menu, RESULT_MENU, "titles"))
+
+
 def check_bookmarks_and_history(checks, seat, base):
     seat.key("d", CTRL)
     navigate(seat, f"{base}/quartz.html")
@@ -168,8 +192,17 @@ def check_address_commands(checks, seat):
     checks.check(seat, "equals prefix shows both default Reddit actions",
                  panel_text(("move tab to panel: reddit", "switch to panel: reddit"), bounds=SUGGESTIONS),
                  action=lambda: type_address(seat, "= ReD"))
-    checks.check(seat, "Move puts the active tab in Reddit without reloading",
-                 panel_text(("quartz noise",), ("pine parent", "orchard amber"), TAB_LIST_REGION),
+    log_path = seat.out / "app.log"
+    log_offset = log_path.stat().st_size
+
+    def moved(image):
+        listed, sidebar = panel_text(("quartz noise",), ("pine parent", "orchard amber"), TAB_LIST_REGION)(image)
+        same_page, heading = page_text("QUARTZ LANDING")(image)
+        events = log_path.read_bytes()[log_offset:].decode(errors="replace")
+        starts = [line for line in events.splitlines() if "Loading {" in line and "loading: true" in line]
+        return listed and same_page and not starts, f"{sidebar}\n{heading}\nload starts: {starts}"
+
+    checks.check(seat, "Move puts the active tab in Reddit without reloading", moved,
                  action=lambda: seat.key("Return"))
 
     def switch_back():
@@ -201,6 +234,7 @@ def configured_profile(out):
 "search.tab_switch" = true
 "search.panel_switch" = "any"
 "search.input_timeout" = 0
+"search.bookmarks_shortcut" = "Ctrl+B"
 "search.history_shortcut" = "Ctrl+H"
 "omnibox.switch_to_panel_prefix" = "sw"
 "omnibox.move_to_panel_prefix" = "mv"
@@ -212,6 +246,7 @@ def check_configured_search(checks, seat, base):
     checks.check(seat, "static preference shows the search bar before any shortcut", bar)
     navigate(seat, f"{base}/amber.html")
     checks.check(seat, "configured profile loads the local page", page_text("AMBER LANDING"))
+    seat.key("d", CTRL)
 
     def filter_tab():
         press_search(seat, "Orchard")
@@ -219,6 +254,8 @@ def check_configured_search(checks, seat, base):
 
     checks.check(seat, "searchTabSwitch true keeps the result after Enter",
                  panel_text(("orchard amber",)), action=filter_tab)
+    checks.check(seat, "configured Bookmarks shortcut searches the alternate panel",
+                 panel_text(("other bookmarks", "orchard amber")), action=lambda: seat.key("b", CTRL))
     checks.check(seat, "configured History shortcut searches the alternate panel",
                  panel_text(("today", "orchard amber")), action=lambda: seat.key("h", CTRL))
     checks.check(seat, "Escape restores Tabs but leaves the static bar visible", bar,
@@ -233,6 +270,7 @@ def run_checks(checks, binary, out, base):
         seat.wait_for_window("browser")
         seed_tabs(checks, seat, base)
         check_tree(checks, seat)
+        check_result_menu(checks, seat)
         check_bookmarks_and_history(checks, seat, base)
         check_panel_query(checks, seat)
         check_address_commands(checks, seat)

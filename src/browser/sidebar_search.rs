@@ -1,5 +1,7 @@
 //! Shared sidebar query, panel preview, and keyboard result navigation.
 
+mod keys;
+
 use gpui_kit::base::input::{Escape, MoveDown, MoveUp};
 use gpui_kit::component::h_flex;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -12,7 +14,7 @@ use super::style::scaled_px;
 use super::{Browser, SidebarView, ToggleSearch, style};
 use crate::bookmarks::{BookmarkId, Kind};
 use crate::engine::TabId;
-use crate::settings::{SearchBarMode, SearchPanelSwitch, SearchShortcut, SidebarSearchSettings};
+use crate::settings::{SearchBarMode, SearchPanelSwitch, SidebarSearchSettings};
 use crate::tabs::{PanelId, Row};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -210,9 +212,13 @@ impl Browser {
     }
 
     pub(super) fn tab_matches_search(&self, tab: TabId, needle: &str) -> bool {
-        self.tabs
-            .get(&tab)
-            .is_some_and(|tab| matches_text(needle, &tab.title, &tab.url))
+        self.tabs.get(&tab).is_some_and(|tab| {
+            matches_text(needle, &tab.title, &tab.url)
+                || tab
+                    .custom_title
+                    .as_ref()
+                    .is_some_and(|title| matches_text(needle, title, ""))
+        })
     }
 
     pub(super) fn searched_tab_rows(&self, panel: PanelId, needle: &str) -> Vec<Row> {
@@ -235,10 +241,19 @@ impl Browser {
                 self.clear_sidebar_search(window, cx);
                 return;
             }
-            _ => self.sidebar_search.dynamic_open = true,
+            SearchBarMode::Dynamic => self.sidebar_search.dynamic_open = true,
+            SearchBarMode::Static => {}
         }
         self.focus_sidebar_search(window, cx);
         cx.notify();
+    }
+
+    fn sidebar_search_focused(&self, window: &Window, cx: &App) -> bool {
+        self.sidebar_search
+            .input
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window)
     }
 
     fn focus_sidebar_search(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -269,12 +284,13 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if name == "search.bar_mode"
-            && self.sidebar_search_settings().bar_mode == SearchBarMode::None
-        {
-            self.reset_sidebar_query(window, cx);
-            self.sidebar_search.dynamic_open = false;
+        if name != "search.bar_mode" {
+            return;
         }
+        if self.sidebar_search_settings().bar_mode != SearchBarMode::Static {
+            self.reset_sidebar_query(window, cx);
+        }
+        self.sidebar_search.dynamic_open = false;
     }
 
     pub(super) fn sidebar_panel_changed(
@@ -344,6 +360,7 @@ impl Browser {
 
     fn refresh_search_results(&mut self, cx: &mut Context<Self>) {
         self.sidebar_search.selected = None;
+        self.selection.clear();
         self.bookmarks.reset_search_folders();
         self.sidebar_search.scroll.set_offset(point(px(0.), px(0.)));
         let needle = (self.sidebar_destination() == Destination::History)
@@ -381,13 +398,7 @@ impl Browser {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        if !self
-            .sidebar_search
-            .input
-            .read(cx)
-            .focus_handle(cx)
-            .is_focused(window)
-        {
+        if !self.sidebar_search_focused(window, cx) {
             return;
         }
         cx.stop_propagation();
@@ -407,6 +418,7 @@ impl Browser {
         (index, key): &(usize, ResultKey),
         cx: &mut Context<Self>,
     ) {
+        self.selection.clear();
         self.sidebar_search.selected = Some(key.clone());
         if self.sidebar_destination() == Destination::History {
             self.history_panel.update(cx, |history, cx| {
@@ -532,78 +544,22 @@ impl Browser {
         }
     }
 
-    fn search_shortcut(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) {
-        if !self
-            .sidebar_search
-            .input
-            .read(cx)
-            .focus_handle(cx)
-            .is_focused(window)
-        {
-            return;
-        }
-        if key.key == "menu" || (key.key == "f10" && key.modifiers.shift) {
-            self.open_bookmark_result_menu(window, cx);
-            return;
-        }
-        let destination = {
-            let prefs = self.prefs.borrow();
-            [
-                ("search.bookmarks_shortcut", Destination::Bookmarks),
-                ("search.history_shortcut", Destination::History),
-            ]
-            .into_iter()
-            .find_map(|(name, destination)| {
-                shortcut_matches(prefs.str(name), key).then_some(destination)
-            })
-        };
-        let Some(destination) = destination else {
-            return;
-        };
-        cx.stop_propagation();
-        self.sidebar_search.pending = None;
-        self.apply_sidebar_query(cx);
-        self.sidebar_search.preview =
-            (self.sidebar_destination() != destination).then_some(destination);
-        self.refresh_search_results(cx);
-    }
-
-    fn open_bookmark_result_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let results = self.search_results(cx);
-        let chosen = results
-            .iter()
-            .find(|(_, key)| self.sidebar_search.selected(key));
-        let Some((index, ResultKey::Bookmark(id))) = chosen.or_else(|| results.first()) else {
-            return;
-        };
-        let Some(bounds) = self.sidebar_search.scroll.bounds_for_item(*index) else {
-            return;
-        };
-        cx.stop_propagation();
-        let origin = point(bounds.left(), bounds.bottom());
-        self.open_bookmark_menu(*id, origin, window, cx);
-    }
-
     pub(super) fn finish_search_menu_action(
         &mut self,
+        view: SidebarView,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let searching_bookmarks = self.sidebar_destination() == Destination::Bookmarks
-            && self.sidebar_search.needle().is_some();
-        if searching_bookmarks && !self.prefs.borrow().bool("search.menu_trigger") {
-            self.clear_sidebar_search(window, cx);
+        let searching_menu_panel =
+            self.sidebar_destination().view() == view && self.sidebar_search.needle().is_some();
+        if searching_menu_panel && !self.prefs.borrow().bool("search.menu_trigger") {
+            self.reset_sidebar_query(window, cx);
+            self.sidebar_search.dynamic_open = false;
         }
     }
 
     fn escape_sidebar_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self
-            .sidebar_search
-            .input
-            .read(cx)
-            .focus_handle(cx)
-            .is_focused(window)
-        {
+        if self.sidebar_search_focused(window, cx) {
             cx.stop_propagation();
             self.clear_sidebar_search(window, cx);
         }
@@ -623,25 +579,12 @@ impl Browser {
             .sidebar_search
             .needle()
             .map(|_| self.search_results(cx).len());
-        h_flex()
-            .id("sidebar-search")
+        Self::bind_search_bar_keys(h_flex().id("sidebar-search"), cx)
             .flex_none()
             .px(scaled_px(style::MARGIN))
             .h(scaled_px(style::SIDEBAR_SEARCH_HEIGHT))
             .gap_1()
             .text_color(style::toolbar_fg())
-            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                this.search_shortcut(&event.keystroke, window, cx);
-            }))
-            .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
-                this.move_search_selection(Direction::Previous, window, cx)
-            }))
-            .capture_action(cx.listener(|this, _: &MoveDown, window, cx| {
-                this.move_search_selection(Direction::Next, window, cx)
-            }))
-            .capture_action(
-                cx.listener(|this, _: &Escape, window, cx| this.escape_sidebar_search(window, cx)),
-            )
             .child(self.render_sidebar_search_input())
             .when_some(count, |bar, count| {
                 bar.child(
@@ -651,6 +594,18 @@ impl Browser {
                 )
             })
             .child(self.render_search_clear(cx))
+    }
+
+    fn bind_search_bar_keys(bar: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
+        bar.capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
+            this.move_search_selection(Direction::Previous, window, cx)
+        }))
+        .capture_action(cx.listener(|this, _: &MoveDown, window, cx| {
+            this.move_search_selection(Direction::Next, window, cx)
+        }))
+        .capture_action(
+            cx.listener(|this, _: &Escape, window, cx| this.escape_sidebar_search(window, cx)),
+        )
     }
 
     fn render_sidebar_search_input(&self) -> Input {
@@ -677,17 +632,6 @@ impl Browser {
             )
             .on_click(cx.listener(|this, _, window, cx| this.clear_search_button(window, cx)))
     }
-}
-
-fn shortcut_matches(preference: &str, key: &Keystroke) -> bool {
-    let Some(shortcut) = SearchShortcut::parse(preference) else {
-        return false;
-    };
-    let actual = &key.modifiers;
-    let modifiers_match = shortcut.ctrl == actual.control
-        && shortcut.alt == actual.alt
-        && shortcut.meta == actual.platform;
-    modifiers_match && !actual.shift && shortcut.key.eq_ignore_ascii_case(&key.key)
 }
 
 #[cfg(test)]

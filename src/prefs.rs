@@ -160,7 +160,7 @@ static PREFS: &[PrefEntry] = &[
         name: "search.menu_trigger",
         kind: PrefKind::Bool,
         default: PrefValueRef::Bool(false),
-        description: "Keep searching after a bookmark result menu action.",
+        description: "Keep searching after a tab or bookmark result menu action.",
     },
     PrefEntry {
         name: "sidebar.hide_empty_panels",

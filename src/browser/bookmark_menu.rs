@@ -173,7 +173,7 @@ impl Browser {
             }
             Action::Open(target) => {
                 self.close_bookmark_popup(window, cx);
-                self.finish_search_menu_action(window, cx);
+                self.finish_search_menu_action(super::SidebarView::Bookmarks, window, cx);
                 self.open_bookmark(id, target, window, cx);
             }
             Action::Sort(by, descending) => {
@@ -281,7 +281,7 @@ impl Browser {
         match result {
             Ok(()) => {
                 self.close_bookmark_popup(window, cx);
-                self.finish_search_menu_action(window, cx);
+                self.finish_search_menu_action(super::SidebarView::Bookmarks, window, cx);
             }
             Err(error) => self.show_editor_error(error, cx),
         }
@@ -343,7 +343,7 @@ impl Browser {
     ) {
         self.close_bookmark_popup(window, cx);
         match self.save_bookmark_change(change, cx) {
-            Ok(()) => self.finish_search_menu_action(window, cx),
+            Ok(()) => self.finish_search_menu_action(super::SidebarView::Bookmarks, window, cx),
             Err(error) => self.show_bookmark_error(error, window, cx),
         }
     }

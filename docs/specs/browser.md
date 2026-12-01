@@ -143,7 +143,7 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - [ ] Down and Up select results in display order without wrapping; Enter activates the selection or first result. Tab activation ends search unless `search.tab_switch` is enabled. When no tab in the current panel matches, Enter can switch to another tab panel with matches.
 - [ ] A `. name` query previews the first panel whose name contains the text, without filtering that panel or activating its page. Escape restores the original sidebar view; Enter confirms the preview. `search.panel_switch` controls query retention on manual switches and defaults to `same_type`.
 - [ ] In Bookmarks and History, the same bar filters by title or URL. Enter opens the selected link or visit in a new tab. Configurable alternate-panel shortcuts start unset and temporarily show Bookmarks or History without ending the search.
-- [ ] `search.menu_trigger` defaults to false: actions in a bookmark result menu clear the query unless the setting is enabled.
+- [ ] Ctrl+Shift+A selects the matching tab rows, not the ancestors kept for context. The context-menu key or Shift+F10 opens the menu for a tab or bookmark result. `search.menu_trigger` defaults to false: actions in these menus clear the query unless the setting is enabled.
 
 ### History
 

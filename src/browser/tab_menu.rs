@@ -283,6 +283,7 @@ impl Browser {
         match menu.target {
             Target::Tab(tab) => {
                 let ids = self.selection.menu_targets(&self.tree, tab);
+                self.finish_search_menu_action(super::SidebarView::Tabs, window, cx);
                 self.apply_tab_action(action, &ids, window, cx);
             }
             Target::Panel(panel) => self.run_panel_action(panel, action, window, cx),

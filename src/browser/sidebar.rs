@@ -478,8 +478,6 @@ impl Browser {
             Some(needle) => self.searched_tab_rows(panel, needle),
             None => self.tree.rows(panel),
         };
-        let end_marked = matches!(self.drop_marker, Some(DropMarker::End { .. }));
-        let end_level = end_marked.then(|| self.marker_level(&rows)).flatten();
         v_flex()
             .id(("tab-list", usize::from(needle.is_some())))
             .when(needle.is_some(), |list| {
@@ -497,28 +495,32 @@ impl Browser {
             )
             .when(!self.sidebar_is_previewing_or_filtering(), |list| {
                 list.child(self.render_new_tab_bar(cx))
+                    .child(self.render_tab_list_end(&rows, cx))
             })
-            .child(
-                div()
-                    .id("tab-list-end")
-                    .relative()
-                    .flex_1()
-                    .min_h(scaled_px(64.))
-                    .when_some(end_level, |this, level| {
-                        this.child(drop_line(level, scaled_px(-style::MARGIN)))
-                    })
-                    .on_drag_move(
-                        cx.listener(|this, event: &DragMoveEvent<DraggedTab>, _, cx| {
-                            if event.bounds.contains(&event.event.position) {
-                                let level_offset = this.level_offset(event.event.position.x);
-                                this.set_drop_marker(Some(DropMarker::End { level_offset }), cx);
-                            }
-                        }),
-                    )
-                    .on_drop(cx.listener(|this, dragged: &DraggedTab, window, cx| {
-                        this.drop_tab(dragged.0, window, cx)
-                    })),
+    }
+
+    fn render_tab_list_end(&self, rows: &[Row], cx: &mut Context<Self>) -> Stateful<Div> {
+        let end_marked = matches!(self.drop_marker, Some(DropMarker::End { .. }));
+        let end_level = end_marked.then(|| self.marker_level(rows)).flatten();
+        div()
+            .id("tab-list-end")
+            .relative()
+            .flex_1()
+            .min_h(scaled_px(64.))
+            .when_some(end_level, |this, level| {
+                this.child(drop_line(level, scaled_px(-style::MARGIN)))
+            })
+            .on_drag_move(
+                cx.listener(|this, event: &DragMoveEvent<DraggedTab>, _, cx| {
+                    if event.bounds.contains(&event.event.position) {
+                        let level_offset = this.level_offset(event.event.position.x);
+                        this.set_drop_marker(Some(DropMarker::End { level_offset }), cx);
+                    }
+                }),
             )
+            .on_drop(cx.listener(|this, dragged: &DraggedTab, window, cx| {
+                this.drop_tab(dragged.0, window, cx)
+            }))
     }
 
     fn render_tab_row(
@@ -677,6 +679,7 @@ impl Browser {
         let id = row.id;
         let offset = style::TAB_PADDING + style::FAV_MARGIN;
         let filtering = self.sidebar_search.needle().is_some();
+        let folded = row.folded && !filtering;
         div()
             .id(("favicon", id as usize))
             .absolute()
@@ -684,12 +687,7 @@ impl Browser {
             .left(scaled_px(offset))
             .size(scaled_px(style::FAVICON))
             .group("favicon")
-            .child(favicon_box(
-                tab,
-                active,
-                row.folded && !filtering,
-                style::FAVICON,
-            ))
+            .child(favicon_box(tab, active, folded, style::FAVICON))
             .when(row.is_parent && !filtering, |this| {
                 this.child(fold_icon(row.folded, active))
                     .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
@@ -700,16 +698,8 @@ impl Browser {
                         }
                     }))
             })
-            .when(row.folded && row.branch_len > 0 && !filtering, |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .right(scaled_px(-2.))
-                        .bottom(scaled_px(-6.))
-                        .text_size(style::count_font())
-                        .line_height(scaled_px(10.))
-                        .child(row.branch_len.to_string()),
-                )
+            .when(folded && row.branch_len > 0, |this| {
+                this.child(render_folded_count(row.branch_len))
             })
     }
 
@@ -866,6 +856,16 @@ impl Browser {
             self.select_panel(panel, window, cx);
         }
     }
+}
+
+fn render_folded_count(branch_len: usize) -> Div {
+    div()
+        .absolute()
+        .right(scaled_px(-2.))
+        .bottom(scaled_px(-6.))
+        .text_size(style::count_font())
+        .line_height(scaled_px(10.))
+        .child(branch_len.to_string())
 }
 
 fn container_color(color: ContainerColor) -> Rgba {

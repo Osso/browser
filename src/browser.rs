@@ -241,6 +241,7 @@ impl Browser {
 
     fn subscribe_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self._subscriptions = vec![
+            self.intercept_sidebar_search_keys(cx),
             cx.subscribe_in(&self.toolbar, window, Self::on_toolbar_event),
             cx.subscribe_in(&self.history_panel, window, Self::on_history_event),
             cx.subscribe_in(&self.config_page, window, Self::on_config_event),

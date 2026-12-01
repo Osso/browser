@@ -425,10 +425,20 @@ impl Browser {
             }));
         let selected = self.sidebar_search.selected(&ResultKey::Bookmark(id));
         let row = result_style(row, matched, selected);
+        self.register_bookmark_row_actions(row, node, cx)
+    }
+
+    fn register_bookmark_row_actions(
+        &self,
+        row: Stateful<Div>,
+        node: &Node,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let id = node.id;
         let row = row.when(!self.sidebar_is_previewing_or_filtering(), |row| {
             self.register_bookmark_drag(row, node, cx)
         });
-        row.when(kind == Kind::Bookmark, |row| {
+        row.when(node.kind == Kind::Bookmark, |row| {
             row.cursor_pointer().on_mouse_down(
                 MouseButton::Middle,
                 cx.listener(move |this, _, window, cx| {

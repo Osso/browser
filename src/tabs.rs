@@ -962,19 +962,19 @@ mod tests {
         tree.insert(4, 1, Placement::PanelStart);
         tree.toggle_fold(1);
         assert!(tree.move_single_tab_to_panel_end(1, 1));
-        let placement = |panel| {
+        let placement = |tree: &TabTree, panel| {
             tree.rows(panel)
                 .iter()
                 .map(|row| (row.id, row.level))
                 .collect::<Vec<_>>()
         };
-        assert_eq!(placement(0), [(2, 0), (3, 1)]);
-        assert_eq!(placement(1), [(4, 0), (1, 0)]);
+        assert_eq!(placement(&tree, 0), [(2, 0), (3, 1)]);
+        assert_eq!(placement(&tree, 1), [(4, 0), (1, 0)]);
         assert!(!tree.move_single_tab_to_panel_end(1, 1));
         tree.set_pinned(1, true);
         assert!(tree.move_single_tab_to_panel_end(1, 0));
         assert!(!tree.is_pinned(1));
-        assert_eq!(placement(0), [(2, 0), (3, 1), (1, 0)]);
+        assert_eq!(placement(&tree, 0), [(2, 0), (3, 1), (1, 0)]);
     }
 
     #[test]

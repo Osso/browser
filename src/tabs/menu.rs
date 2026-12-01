@@ -59,7 +59,10 @@ impl TabSelection {
     }
 
     pub fn select_panel(&mut self, tree: &TabTree, panel: PanelId) {
-        let ids = tree.panel_tab_ids(panel, false);
+        self.select_ids(tree.panel_tab_ids(panel, false));
+    }
+
+    pub fn select_ids(&mut self, ids: Vec<TabId>) {
         self.anchor = ids.first().copied();
         self.selected = ids.into_iter().collect();
     }
