@@ -99,7 +99,11 @@ class Panels(Probe):
 
     def open_panel_menu(self, button, action):
         self.context(button, "Panel settings")
-        self.choose(action)
+        if action == "Panel settings":
+            self.modified_click_at(self.menu_item(action), "alt")
+            self.no_menu(action)
+        else:
+            self.choose(action)
 
     def create_group_for(self, title, name):
         self.context(self.row(title), "Group")
@@ -345,9 +349,8 @@ def check_copy_to_normal_window(probe):
     wait_for("private destination fixture did not open", lambda: len(browser_windows(probe.seat)) == 3 or None)
     probe.navigate("Cedar")
     focus(probe.seat, source)
-    probe.context(probe.row("Atlas"))
-    probe.submenu("Reopen in")
-    probe.choose("Open copy in window", depth=1)
+    probe.context(probe.row("Atlas"), "Open copy in window")
+    probe.choose("Open copy in window")
     probe.text_at("Open copy in window", WINDOW_PICKER_REGION)
     picker = probe.seat.screenshot("copy-picker-normal-window-only")
     require(not text_positions(picker, "Cedar", WINDOW_PICKER_REGION), "private window shown as a copy destination")
@@ -562,7 +565,8 @@ def main():
         run_seat(binary, server, out / "remote-group-seat", remote,
                  lambda probe: check_remote_group_move(probe, remote))
         copy = out / "window-copy"
-        prepare_profile(copy, window_preferences)
+        copy_layout = '"menu.tab_layout" = \'["copy_in_window","close"]\'\n'
+        prepare_profile(copy, window_preferences + copy_layout)
         run_seat(binary, server, out / "window-copy-seat", copy, check_copy_to_normal_window)
         row = out / "row-drop"
         prepare_profile(row, PREFS + '[panel_layout]\nnext_id = 1\n[[panel_layout.panels]]\nid = 0\nname = "Tabs"\ndrop_container = "work"\n')

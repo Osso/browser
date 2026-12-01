@@ -11,6 +11,7 @@ import tomllib
 import os
 from pathlib import Path
 import tempfile
+import time
 
 from PIL import Image
 
@@ -179,11 +180,18 @@ def check_folder(checks, seat, panel):
                         action=lambda: click_word(seat, folded, BOOKMARK_ROWS, "Research"))
 
 
+def open_menu_bottom(seat, anchor):
+    seat.click(*anchor, button="right")
+    seat.move(*bookmark_menu_item(bookmark_popup(anchor), 2))
+    time.sleep(0.25)
+    seat.scroll(8)
+
+
 def check_edit(checks, seat, panel, cedar):
     anchor = point_for(seat, panel, BOOKMARK_ROWS, "Birch")
     menu_bounds = bookmark_popup(anchor)
     menu = checks.check(seat, "bookmark menu offers Edit and Delete", popup_text(menu_bounds, "edit", "delete"),
-                        action=lambda: seat.click(*anchor, button="right"))
+                        action=lambda: open_menu_bottom(seat, anchor))
     checks.check(seat, "edit bookmark shows title and URL", popup_text(bookmark_popup(anchor, editor=True), "edit bookmark", "title", "url"),
                  action=lambda: click_word(seat, menu, menu_bounds, "Edit"))
 
@@ -210,7 +218,7 @@ def check_container_order(checks, seat, panel, title, expected):
     checks.check(seat, f"{title} offers Open in", popup_text(bounds, "open in"),
                  action=lambda: seat.click(*anchor, button="right"))
     destinations = checks.check(seat, f"{title} offers named containers",
-                                popup_text(bounds, "new tab", "container"),
+                                popup_text(bounds, "new window", "container"),
                                 action=lambda: seat.click(*bookmark_menu_item(bounds, 0)))
 
     def in_order(image):
@@ -266,7 +274,7 @@ def check_restart(checks, seat, before, cedar):
     anchor = point_for(seat, panel, BOOKMARK_ROWS, "Revised")
     menu_bounds = bookmark_popup(anchor)
     menu = checks.check(seat, "restored bookmark can be deleted", popup_text(menu_bounds, "delete"),
-                        action=lambda: seat.click(*anchor, button="right"))
+                        action=lambda: open_menu_bottom(seat, anchor))
 
     def deleted(image):
         text = region(image, BOOKMARK_ROWS)
@@ -281,7 +289,7 @@ def check_restart(checks, seat, before, cedar):
     checks.check(seat, "Undo restores the same bookmark and folder position",
                  lambda _: (node(seat, "Revised") == before, str(node(seat, "Revised"))),
                  action=lambda: click_word(seat, removal, notice, "Undo"))
-    seat.click(*anchor, button="right")
+    open_menu_bottom(seat, anchor)
     menu = checks.check(seat, "restored row is available for normal deletion", popup_text(menu_bounds, "delete"))
     checks.check(seat, "Delete again clears the restored bookmark", deleted,
                  action=lambda: click_word(seat, menu, menu_bounds, "Delete"))
@@ -369,11 +377,11 @@ def check_open_in_panel(checks, seat, panel, cedar):
     bounds = bookmark_popup(anchor)
     seat.click(*anchor, button="right")
     checks.check(seat, "bookmark offers Open in", popup_text(bounds, "open in"))
-    checks.check(seat, "Open in offers tabs, panels, windows, and named containers",
-                 popup_text(bounds, "new tab", "panel", "new window", "container"),
-                 action=lambda: seat.click(*bookmark_menu_item(bounds, 0)))
+    destinations = checks.check(seat, "Open in offers panels, windows, and named containers",
+                                popup_text(bounds, "panel", "new window", "container"),
+                                action=lambda: seat.click(*bookmark_menu_item(bounds, 0)))
     panels = checks.check(seat, "Panel submenu lists actual tab panels", popup_text(bounds, "tabs", "reddit", "youtube", "globalcomix"),
-                          action=lambda: seat.click(*bookmark_menu_item(bounds, 2)))
+                          action=lambda: click_word(seat, destinations, bounds, "Panel"))
     offset = len(read_log(seat))
     checks.check(seat, "Open in Reddit loads the URL without replacing the active page", opens_tab(seat, cedar, "landing two", None, offset),
                  action=lambda: click_word(seat, panels, bounds, "Reddit"))

@@ -13,7 +13,7 @@ from tab_menu_check import text_positions
 
 
 BOOKMARK_ACTIONS = [
-    "edit_layout", "edit", "delete", "new_tab", "open_panel", "open_window", "open_private", "new_panel", "open_container",
+    "edit_layout", "edit", "delete", "open_panel", "open_window", "open_private", "new_panel", "open_container",
     "name_asc", "name_desc", "url_asc", "url_desc", "time_asc", "time_desc", "create_bookmark", "create_folder",
     "create_separator", "as_bookmarks", "as_tabs", "collapse", "copy_urls", "copy_titles", "move",
 ]
@@ -86,7 +86,8 @@ def install_bookmark_actions(checks, seat, prefs):
     open_editor(checks, seat, anchor)
     click_page_text(checks, seat, "Restore copy templates", RESTORE_AREA)
     click_page_text(checks, seat, "Restore paste", RESTORE_AREA)
-    save_layout(checks, seat, prefs, "menu.bookmark_layout", BOOKMARK_ACTIONS, ["copy_templates", "paste"])
+    click_page_text(checks, seat, "Restore new tab", RESTORE_AREA)
+    save_layout(checks, seat, prefs, "menu.bookmark_layout", BOOKMARK_ACTIONS, ["copy_templates", "paste", "new_tab"])
 
 
 def install_bookmark_panel_actions(checks, seat, prefs):

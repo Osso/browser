@@ -1,0 +1,288 @@
+"""Check default menu order, separators, preferences, and settings in the private seat."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+from threading import Thread
+import tomllib
+
+from bookmarks_check import bookmark_popup
+from layout import (BOOKMARK_MENU_ROW_HEIGHT, MENU_ROW_HEIGHT, MENU_WIDTH, PAGE_X, PAGE_Y,
+                    PANEL_TABS, SIDEBAR_WIDTH, STYLE, panel_nav_slot)
+from panels_check import PREFS, Panels, prepare_profile
+from seat import Seat
+from sidebar_check import require, words
+from tab_menu_check import CTRL, DocumentServer, menu_crop, text_positions
+from windows_check import browser_windows, focus, wait_for
+
+BOOKMARK_PANEL = panel_nav_slot(2, 4)
+BOOKMARK_ANCHOR = (SIDEBAR_WIDTH // 2, 280)
+PAGE = (PAGE_X + 16, PAGE_Y + 16, 950, 400)
+SIDEBAR = (0, 34, SIDEBAR_WIDTH, 430)
+PANEL_PREFS = PREFS + '''"sidebar.nav_layout" = "panels settings"
+[panel_layout]
+next_id = 3
+[[panel_layout.panels]]
+id = 0
+name = "Project Tabs"
+[[panel_layout.panels]]
+id = 1
+name = "Reference"
+[[panel_layout.auxiliary]]
+id = 2
+kind = "bookmarks"
+name = "Research Shelf"
+icon = "bookmarks"
+color = "toolbar"
+recent = false
+'''
+OLD_OPEN_IN = ["new_tab", "open_panel", "open_window", "open_private", "new_panel", "open_container"]
+CUSTOM = {
+    "menu.tab_layout": ["close", "copy_in_window", "reopen"],
+    "menu.bookmark_layout": [{"name": "Open in", "items": OLD_OPEN_IN},
+                             {"name": "Sort", "items": ["time_asc", "time_desc"]}, "edit"],
+    "menu.bookmark_panel_layout": ["sidebar_settings", "settings", "convert_tabs", "hide"],
+}
+
+
+def seed(profile, server, *, custom=False, icons=True):
+    overrides = f'"menu.show_disabled" = {str(not custom).lower()}\n'
+    overrides += f'"menu.show_icons" = {str(icons).lower()}\n'
+    if custom:
+        overrides += "".join(f"{json.dumps(key)} = '{json.dumps(layout)}'\n" for key, layout in CUSTOM.items())
+    prefs = prepare_profile(profile, overrides + PANEL_PREFS)
+    folder = profile / "data/browser"
+    folder.mkdir(parents=True)
+    roots = ["Bookmarks Toolbar", "Bookmarks Menu", "Other Bookmarks"]
+    nodes = [{"id": i, "kind": "folder", "title": title, "index": i - 1,
+              "added": 0, "parent": None, "url": None} for i, title in enumerate(roots, 1)]
+    nodes.append({"id": 4, "kind": "bookmark", "title": "Research Leaf", "parent": 3,
+                  "url": server.url("Birch"), "added": 1, "index": 0})
+    (folder / "bookmarks.json").write_text(json.dumps({"next_id": 5, "nodes": nodes}))
+    return prefs
+
+
+def normalize(text):
+    return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
+
+
+def ocr_lines(image, box):
+    left, _, _, _ = box
+    found = sorted(words(image, box, factor=3, psm=6), key=lambda row: (row[2], row[1]))
+    lines = []
+    for word, x, y in found:
+        if not lines or abs(lines[-1][0][2] - y) > 6:
+            lines.append([])
+        lines[-1].append((word, x, y))
+    return [(normalize(" ".join(word for word, _, _ in sorted(line, key=lambda part: part[1]))),
+             min(x for _, x, _ in line) - left, sum(y for _, _, y in line) // len(line)) for line in lines]
+
+
+def find_labels(observed, labels):
+    result = []
+    for label in labels:
+        match = next(((x, y) for line, x, y in observed if line == normalize(label)), None)
+        if match is None:
+            return None
+        result.append(match)
+    return result
+
+
+def check_order(probe, title, rectangle, labels, pitch, dividers=(), absent=()):
+    def observe(image):
+        box = rectangle(image)
+        if box is None:
+            return None
+        lines = ocr_lines(image, box)
+        probe.observations[title] = {"ocr_rows": lines}
+        positions = find_labels(lines, labels)
+        if not positions or any(normalize(label) in {line for line, _, _ in lines} for label in absent):
+            return None
+        gaps = [second[1] - first[1] for first, second in zip(positions, positions[1:])]
+        if not all(abs(gap - pitch - (dividers[index] if dividers else 0)) <= 3
+                   for index, gap in enumerate(gaps)):
+            return None
+        return {"labels": labels, "ocr_y_gaps": gaps, "ocr_rows": lines}
+    return probe.wait(title, observe)
+
+
+def tab_layout(probe, *, depth=0):
+    return lambda image: menu_crop(image, probe.anchor[0] + depth * MENU_WIDTH)
+
+
+def check_tab_defaults(probe, prefs):
+    probe.navigate("Atlas")
+    anchor = probe.row("Atlas")
+    divider = STYLE["SEPARATOR"]
+    probe.context(anchor)
+    probe.submenu("Move to")
+    check_order(probe, "default-move-to", tab_layout(probe, depth=1),
+                ["New window", "Window", "Reference", "New panel"], MENU_ROW_HEIGHT,
+                (0, divider, 0), absent=("Panel",))
+    probe.seat.key("Escape")
+    probe.context(anchor)
+    probe.submenu("Reopen in")
+    check_order(probe, "default-reopen-in", tab_layout(probe, depth=1),
+                ["New private window", "Reopen in private window", "No container", "Work", "New container"],
+                MENU_ROW_HEIGHT, (0, divider, 0, 0), absent=("Open copy in window",))
+    probe.seat.key("Escape")
+    probe.context(anchor)
+    check_order(probe, "default-site-settings", tab_layout(probe),
+                ["Group", "Flatten", "Site settings", "Close"], MENU_ROW_HEIGHT, (0, divider, 0))
+    probe.seat.key("Escape")
+    probe.context(PANEL_TABS, "Panel settings")
+    check_order(probe, "default-tabs-panel-settings", tab_layout(probe),
+                ["Panel settings", "Hide panel", "Remove panel"], MENU_ROW_HEIGHT)
+    probe.choose("Panel settings")
+    probe.text_at("Panel settings", PAGE)
+    probe.text_at("Project Tabs", PAGE)
+    probe.seat.type("Updated Tabs")
+    probe.seat.key("Return")
+    probe.wait("saved-tabs-settings", lambda _: next(
+        (panel for panel in tomllib.loads(prefs.read_text())["panel_layout"]["panels"]
+         if panel["id"] == 0 and panel["name"] == "Updated Tabs"), None))
+
+
+def bookmark_rect(anchor, *, skip_icon=False):
+    x, y, right, bottom = bookmark_popup(anchor)
+    if skip_icon:
+        x += STYLE["ICON"] + 8
+    return x, y, right - x, bottom - y
+
+
+def bookmark_point(probe, anchor, label, *, skip_icon=False):
+    box = bookmark_rect(anchor, skip_icon=skip_icon)
+    labels = [label, "Openin"] if label == "Open in" else [label]
+    def locate(image):
+        return next((point for item in labels for point in text_positions(image, item, box)), None)
+    return probe.wait(f"bookmark-choice-{label}", locate)
+
+
+def click_bookmark_item(probe, anchor, label, *, alt=False, skip_icon=False):
+    position = bookmark_point(probe, anchor, label, skip_icon=skip_icon)
+    if alt:
+        probe.modified_click_at(position, "alt")
+    else:
+        probe.seat.click(*position)
+
+
+def check_bookmark_open_in(probe, *, custom):
+    probe.seat.click(*BOOKMARK_PANEL)
+    anchor = probe.text_at("Research Leaf", SIDEBAR)
+    probe.seat.click(*anchor, button="right")
+    click_bookmark_item(probe, anchor, "Open in")
+    labels = ["New window", "Open in private window", "Panel", "New panel", "Container"]
+    pitch = BOOKMARK_MENU_ROW_HEIGHT
+    if custom:
+        old_labels = ["New tab", "Panel", *labels[:2], *labels[3:]]
+        check_order(probe, "stored-bookmark-open-in", lambda _: bookmark_rect(anchor), old_labels, pitch)
+    else:
+        divider = 9  # bookmark menu uses a 1px rule with a 4px margin above and below
+        check_order(probe, "default-bookmark-open-in", lambda _: bookmark_rect(anchor, skip_icon=True), labels, pitch,
+                    (0, divider, 0, divider), absent=("New tab",))
+    x, _ = probe.text_at("New window", bookmark_rect(anchor))
+    probe.observations["bookmark-open-label-x"] = x
+    probe.seat.key("Escape")
+    probe.seat.click(*anchor, button="right")
+    if custom:
+        bookmark_point(probe, anchor, "Open in")
+        probe.wait("inactive-sort-hidden", lambda image: not text_positions(image, "Sort", bookmark_rect(anchor)) or None)
+    else:
+        click_bookmark_item(probe, anchor, "Sort")
+        click_bookmark_item(probe, anchor, "Oldest first", skip_icon=True)
+        probe.text_at("Newest first", bookmark_rect(anchor, skip_icon=True))
+    probe.seat.key("Escape")
+    return x
+
+
+def click_inactive_conversion(probe):
+    rect = bookmark_rect(BOOKMARK_ANCHOR, skip_icon=True)
+    _, y = probe.text_at("Switch to recent view", rect)
+    row = (rect[0], y + BOOKMARK_MENU_ROW_HEIGHT - 12, rect[2], 25)
+    probe.seat.click(*probe.text_at("Convert to tabs panel", row, psm=7))
+    probe.text_at("Choose root", rect)
+
+
+def check_bookmark_panel(probe, prefs, *, custom):
+    probe.seat.click(*BOOKMARK_ANCHOR, button="right")
+    rect = bookmark_rect(BOOKMARK_ANCHOR)
+    x, _ = probe.text_at("Panel settings", rect)
+    probe.observations["panel-settings-label-x"] = x
+    if custom:
+        probe.wait("inactive-convert-hidden", lambda image: not text_positions(image, "Convert to tabs panel", rect) or None)
+        click_bookmark_item(probe, BOOKMARK_ANCHOR, "Settings in sidebar")
+        probe.text_at("Panel name", SIDEBAR)
+        probe.text_at("Research Shelf", SIDEBAR)
+        probe.seat.key("Escape")
+        probe.seat.click(*BOOKMARK_ANCHOR, button="right")
+        click_bookmark_item(probe, BOOKMARK_ANCHOR, "Settings in sidebar", alt=True)
+    else:
+        click_inactive_conversion(probe)
+        click_bookmark_item(probe, BOOKMARK_ANCHOR, "Panel settings")
+    probe.text_at("Panel name", PAGE)
+    probe.text_at("Research Shelf", PAGE)
+    if custom:
+        probe.press_text("Cancel", PAGE)
+        store = tomllib.loads(prefs.read_text())
+        for key, value in CUSTOM.items():
+            require(json.loads(store[key]) == value, f"{key} changed: {store[key]}")
+    else:
+        probe.seat.type("Updated Shelf")
+        probe.press_text("Save", PAGE)
+        probe.wait("saved-bookmarks-settings", lambda _: next(
+            (panel for panel in tomllib.loads(prefs.read_text())["panel_layout"]["auxiliary"]
+             if panel["id"] == 2 and panel["name"] == "Updated Shelf"), None))
+        probe.seat.click(*BOOKMARK_ANCHOR, button="right")
+        click_bookmark_item(probe, BOOKMARK_ANCHOR, "Panel settings", alt=True)
+        probe.text_at("Updated Shelf", SIDEBAR)
+    return x
+
+
+def run_case(binary, server, profile, *, custom=False, icons=True):
+    prefs = seed(profile, server, custom=custom, icons=icons)
+    with Seat([str(binary)], profile, scale=1.0) as seat:
+        seat.wait_for_window("browser")
+        probe = Panels(seat, server)
+        try:
+            if not custom:
+                check_tab_defaults(probe, prefs)
+            else:
+                probe.navigate("Atlas")
+                probe.navigate("Birch", new=True)
+                source = browser_windows(seat)[0]["id"]
+                seat.key("n", CTRL)
+                wait_for("copy destination window did not open", lambda: len(browser_windows(seat)) == 2 or None)
+                focus(seat, source)
+                probe.context(probe.row("Atlas"), "Open copy in window")
+                check_order(probe, "stored-tab-layout", tab_layout(probe),
+                            ["Close", "Open copy in window", "Reopen in"], MENU_ROW_HEIGHT)
+                probe.seat.key("Escape")
+            bookmark_x = check_bookmark_open_in(probe, custom=custom)
+            panel_x = check_bookmark_panel(probe, prefs, custom=custom)
+            return bookmark_x, panel_x
+        finally:
+            (profile / "observations.json").write_text(json.dumps(probe.observations, indent=2) + "\n")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("out", type=Path)
+    args = parser.parse_args()
+    binary = Path(os.environ["CARGO_TARGET_DIR"]) / "debug/browser"
+    with DocumentServer() as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            shown = run_case(binary, server, args.out.resolve() / "default")
+            hidden = run_case(binary, server, args.out.resolve() / "custom", custom=True, icons=False)
+            for menu, with_icon, without_icon in zip(("bookmark", "bookmark panel"), shown, hidden):
+                require(with_icon - without_icon >= STYLE["ICON"],
+                        f"{menu} menu icon did not clear: {with_icon=} {without_icon=}")
+        finally:
+            server.shutdown()
+    print(f"PASS: default orders, separator gaps, persisted custom layouts, preferences, and settings. {args.out}")
+
+
+if __name__ == "__main__":
+    main()
