@@ -304,7 +304,7 @@ impl Browser {
         let mut ids = if policy.pinned == Some(false) {
             Vec::new()
         } else {
-            self.tree.pinned()
+            self.pinned_ids_in_sidebar(self.active_panel)
         };
         if policy.pinned != Some(true) {
             let unpinned = if self.sidebar_search.needle().is_some() {

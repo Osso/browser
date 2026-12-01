@@ -59,6 +59,22 @@ const fn milliseconds(name: &'static str, description: &'static str) -> PrefEntr
 }
 
 pub(super) static TAB_PREFS: &[PrefEntry] = &[
+    choice(
+        "tabs.pinned_position",
+        &["top", "panel", "left", "right"],
+        "top",
+        "Place pins above all panels, inside their own panel, or in a side column.",
+    ),
+    toggle(
+        "tabs.pinned_list",
+        false,
+        "Show pinned titles in a list for top and per-panel pins.",
+    ),
+    toggle(
+        "tabs.pinned_auto_group",
+        false,
+        "Group new page-opened tabs under a linked group when their opener is pinned.",
+    ),
     PrefEntry {
         name: "tabs.reload_limit",
         kind: PrefKind::Int { min: 1, max: 256 },

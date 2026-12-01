@@ -188,6 +188,7 @@ pub struct Browser {
     title_edit: Option<TitleEdit>,
     group_focus: FocusHandle,
     group_draft: Option<GroupDraft>,
+    pinned_groups: HashMap<(TabId, PanelId), TabId>,
     fold_unloads: HashMap<TabId, Task<()>>,
     tab_reload: tab_reload::ReloadQueue,
     closed_tabs: ClosedTabs,
@@ -261,6 +262,7 @@ impl Browser {
             title_edit: None,
             group_focus: cx.focus_handle(),
             group_draft: None,
+            pinned_groups: HashMap::new(),
             fold_unloads: HashMap::new(),
             tab_reload: tab_reload::ReloadQueue::default(),
             closed_tabs: ClosedTabs::default(),
@@ -772,6 +774,7 @@ impl Browser {
             self.active,
             opener,
         );
+        let placement = self.group_pinned_opener(opener, panel, placement, window, cx);
         let Some(surface) = self.add_tab(id, panel, placement, window, cx) else {
             return;
         };

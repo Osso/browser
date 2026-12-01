@@ -281,6 +281,8 @@ impl Browser {
 
     fn remove_tab_surface(&mut self, id: TabId, cx: &mut Context<Self>) {
         self.selection.forget(id);
+        self.pinned_groups
+            .retain(|&(opener, _), group| opener != id && *group != id);
         self.tabs.remove(&id);
         self.panel_tabs.retain(|_, tab| *tab != id);
         self.engine.send(Command::Close(id));

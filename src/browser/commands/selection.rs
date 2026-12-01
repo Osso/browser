@@ -6,7 +6,7 @@ impl Browser {
         let Destination::Tabs(panel) = self.sidebar_destination() else {
             return Vec::new();
         };
-        let mut ids = self.pinned_scope(include_pinned);
+        let mut ids = self.pinned_scope(panel, include_pinned);
         let visible = if self.sidebar_search.needle().is_some() {
             self.search_tab_ids()
         } else {
@@ -16,9 +16,9 @@ impl Browser {
         ids
     }
 
-    fn pinned_scope(&self, include_pinned: bool) -> Vec<TabId> {
+    fn pinned_scope(&self, panel: PanelId, include_pinned: bool) -> Vec<TabId> {
         if include_pinned {
-            self.tree.pinned()
+            self.pinned_ids_in_sidebar(panel)
         } else {
             Vec::new()
         }
@@ -35,10 +35,10 @@ impl Browser {
         if self.sidebar_search.needle().is_some() {
             return self.visible_tab_ids(true);
         }
-        if !matches!(self.sidebar_destination(), Destination::Tabs(_)) {
+        let Destination::Tabs(panel) = self.sidebar_destination() else {
             return Vec::new();
-        }
-        let mut ids = self.tree.pinned();
+        };
+        let mut ids = self.pinned_ids_in_sidebar(panel);
         ids.extend(self.numbered_tab_ids());
         ids
     }

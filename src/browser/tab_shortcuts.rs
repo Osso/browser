@@ -50,9 +50,10 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let pins = self.pinned_ids_in_sidebar(self.active_panel);
         if let Some(id) = self
             .tree
-            .navigate(self.active_panel, self.active, navigation)
+            .navigate(self.active_panel, self.active, navigation, pins)
         {
             self.selection.clear();
             self.select_tab(id, window, cx);

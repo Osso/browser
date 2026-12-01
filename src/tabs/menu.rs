@@ -142,8 +142,8 @@ impl TabTree {
         panel: PanelId,
         active: TabId,
         navigation: TabNavigation,
+        mut visible: Vec<TabId>,
     ) -> Option<TabId> {
-        let mut visible = self.pinned();
         visible.extend(self.rows(panel).into_iter().map(|row| row.id));
         let last = visible.len().checked_sub(1)?;
         let current = visible.iter().position(|&id| id == active);

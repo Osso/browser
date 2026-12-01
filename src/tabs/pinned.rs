@@ -1,4 +1,4 @@
-use super::{TabId, TabTree};
+use super::{PanelId, TabId, TabTree};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PinSlot {
@@ -8,6 +8,14 @@ pub enum PinSlot {
 }
 
 impl TabTree {
+    pub fn pins_in_scope(&self, panel: Option<PanelId>) -> Vec<TabId> {
+        self.nodes
+            .iter()
+            .filter(|node| node.pinned && panel.is_none_or(|panel| node.panel == panel))
+            .map(|node| node.id)
+            .collect()
+    }
+
     /// Pins the tabs without taking their descendants and inserts them at a grid slot.
     pub fn pin_at(&mut self, ids: &[TabId], slot: PinSlot) {
         let adjacent = match slot {
@@ -37,6 +45,18 @@ impl TabTree {
 mod tests {
     use super::{PinSlot, TabTree};
     use crate::tabs::Placement;
+
+    #[test]
+    fn panel_pins_keep_global_order_but_omit_other_panels() {
+        let mut tree = TabTree::new();
+        for (id, panel) in [(4, 0), (5, 1), (6, 0)] {
+            tree.insert(id, panel, Placement::PanelEnd);
+            tree.set_pinned(id, true);
+        }
+        assert_eq!(tree.pins_in_scope(Some(0)), [4, 6]);
+        assert_eq!(tree.pins_in_scope(Some(1)), [5]);
+        assert_eq!(tree.pins_in_scope(None), [4, 5, 6]);
+    }
 
     #[test]
     fn positional_pin_drop_moves_tiles_and_keeps_unpinned_children() {

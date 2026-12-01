@@ -291,11 +291,7 @@ impl TabTree {
 
     /// Returns pinned tab identifiers in global display order.
     pub fn pinned(&self) -> Vec<TabId> {
-        self.nodes
-            .iter()
-            .filter(|node| node.pinned)
-            .map(|node| node.id)
-            .collect()
+        self.pins_in_scope(None)
     }
 
     /// Changes pin state and applies the configured placement rules.
@@ -745,12 +741,13 @@ mod tests {
         tree.insert(7, 1, Placement::PanelStart);
         tree.set_pinned(6, true);
         tree.fold(2);
-        assert_eq!(tree.navigate(0, 6, Number(3)), Some(2));
-        assert_eq!(tree.navigate(0, 6, Number(8)), None);
-        assert_eq!(tree.navigate(0, 6, Last), Some(5));
-        assert_eq!(tree.navigate(0, 5, Next), Some(6));
-        assert_eq!(tree.navigate(0, 6, Previous), Some(5));
-        assert_eq!(tree.navigate(1, 6, Next), Some(7));
+        let pins = tree.pinned();
+        assert_eq!(tree.navigate(0, 6, Number(3), pins.clone()), Some(2));
+        assert_eq!(tree.navigate(0, 6, Number(8), pins.clone()), None);
+        assert_eq!(tree.navigate(0, 6, Last, pins.clone()), Some(5));
+        assert_eq!(tree.navigate(0, 5, Next, pins.clone()), Some(6));
+        assert_eq!(tree.navigate(0, 6, Previous, pins.clone()), Some(5));
+        assert_eq!(tree.navigate(1, 6, Next, pins), Some(7));
     }
 
     #[test]

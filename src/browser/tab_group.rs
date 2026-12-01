@@ -8,6 +8,7 @@ use super::appearance::variables::StyleVariables;
 use super::{Browser, GROUP_URL, style};
 use crate::engine::TabId;
 use crate::prefs::PrefValue;
+use crate::tabs::{PanelId, Placement};
 
 const SHOW_CONFIG: &str = "tabs.show_new_group_config";
 const GROUP_TILE_WIDTH: f32 = 140.;
@@ -248,6 +249,54 @@ impl Browser {
                 .hover(move |row| row.bg(hover_bg).when_some(hover_fg, |row, fg| row.text_color(fg)))
                 .on_click(cx.listener(move |this, _, window, cx| this.select_tab(id, window, cx))),
         )
+    }
+
+    pub(super) fn group_pinned_opener(
+        &mut self,
+        opener: TabId,
+        panel: PanelId,
+        placement: Placement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Placement {
+        let prefs = self.prefs.borrow();
+        let enabled = prefs.bool("tabs.pinned_auto_group") && prefs.bool("tabs.tree");
+        drop(prefs);
+        if !enabled || !self.tree.is_pinned(opener) {
+            return placement;
+        }
+        let key = (opener, panel);
+        if let Some(group) = self
+            .pinned_groups
+            .get(&key)
+            .copied()
+            .filter(|&group| self.tree.panel(group) == Some(panel) && self.is_tab_group(group))
+        {
+            return Placement::LastChildOf(group);
+        }
+        let Some(group) = self.create_pinned_opener_group(opener, panel, placement, window, cx)
+        else {
+            return placement;
+        };
+        self.pinned_groups.insert(key, group);
+        Placement::LastChildOf(group)
+    }
+
+    fn create_pinned_opener_group(
+        &mut self,
+        opener: TabId,
+        panel: PanelId,
+        placement: Placement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<TabId> {
+        let tab = self.tabs.get(&opener)?;
+        let container = tab.container.clone();
+        let name = tab.display_title().clone();
+        let group = self.create_web_tab_in(panel, placement, container, window, cx)?;
+        self.load_tab_url(group, GROUP_URL, window, cx);
+        self.update_tab(group, |tab| tab.custom_title = Some(name));
+        Some(group)
     }
 
     pub(super) fn is_tab_group(&self, id: TabId) -> bool {

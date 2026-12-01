@@ -76,19 +76,26 @@ pub(super) fn zone_at(bounds: Bounds<Pixels>, y: Pixels) -> Zone {
     }
 }
 
-fn pin_slot_marker(marker: Option<DropMarker>, id: TabId) -> Option<Div> {
+fn pin_slot_marker(marker: Option<DropMarker>, id: TabId, column: bool) -> Option<Div> {
     let edge = match marker {
         Some(DropMarker::Pinned(PinSlot::Before(tab))) if tab == id => false,
         Some(DropMarker::Pinned(PinSlot::After(tab))) if tab == id => true,
         _ => return None,
     };
+    let mark = div().absolute().bg(style::accent());
+    if column {
+        return Some(
+            mark.left_0()
+                .right_0()
+                .h(scaled_px(2.))
+                .when(edge, |mark| mark.bottom_0())
+                .when(!edge, |mark| mark.top_0()),
+        );
+    }
     Some(
-        div()
-            .absolute()
-            .top_0()
+        mark.top_0()
             .bottom_0()
             .w(scaled_px(2.))
-            .bg(style::accent())
             .when(edge, |mark| mark.right_0())
             .when(!edge, |mark| mark.left_0()),
     )
@@ -126,6 +133,7 @@ pub(super) fn icon_svg(data: &'static [u8], size: f32, color: impl Into<Hsla>) -
 }
 
 mod new_tab;
+mod pinned;
 mod tab_rows;
 pub(super) use tab_rows::{TAB_LIST_OVERDRAW, reveal_tab_list_item};
 
@@ -193,14 +201,7 @@ impl Browser {
                 this.child(self.render_sidebar_search(cx))
             })
             .map(|this| match self.sidebar_destination() {
-                Destination::Tabs(panel) => this
-                    .child(self.render_pinned_bar(cx))
-                    .children(
-                        inline
-                            .filter(|id| self.tree.is_pinned(*id))
-                            .and_then(|id| self.render_inline_hover(id)),
-                    )
-                    .child(self.render_tab_list(panel, inline, cx)),
+                Destination::Tabs(panel) => this.child(self.render_tab_sidebar(panel, inline, cx)),
                 Destination::History => this.child(self.history_panel.clone()),
                 Destination::Bookmarks => this.child(self.render_bookmarks_panel(cx)),
             })
@@ -219,8 +220,12 @@ impl Browser {
         }
     }
 
-    fn render_pinned_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let pinned = self.tree.pinned();
+    fn render_pinned_bar(
+        &self,
+        pinned: Vec<TabId>,
+        layout: pinned::PinLayout,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let dragging = cx.has_active_drag() && !self.sidebar_transfer_drag;
         let marked = self.drop_marker == Some(DropMarker::Pinned(PinSlot::End));
         h_flex()
@@ -229,13 +234,26 @@ impl Browser {
                 this.sidebar_scroll(WheelZone::Pinned, event, window, cx);
             }))
             .flex_none()
-            .flex_wrap()
+            .when(!layout.is_side(), |bar| bar.flex_wrap())
             .gap(scaled_px(style::GRID_GAP))
             .px(scaled_px(style::GRID_INSET))
+            .when(
+                layout.is_side() && (!pinned.is_empty() || dragging),
+                |bar| {
+                    bar.flex_col()
+                        .max_h_full()
+                        .overflow_y_scroll()
+                        .w(scaled_px(style::PINNED_SIZE + style::GRID_INSET * 2.))
+                },
+            )
             .when(!pinned.is_empty() || dragging, |this| {
                 this.pb(scaled_px(style::GRID_GAP))
             })
-            .children(pinned.into_iter().map(|id| self.render_pinned_tab(id, cx)))
+            .children(
+                pinned
+                    .into_iter()
+                    .map(|id| self.render_pinned_tab(id, layout, cx)),
+            )
             .when(dragging, |this| {
                 this.child(
                     div()
@@ -262,7 +280,12 @@ impl Browser {
             }))
     }
 
-    fn render_pinned_tab(&self, id: TabId, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn render_pinned_tab(
+        &self,
+        id: TabId,
+        layout: pinned::PinLayout,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let active = id == self.active;
         let panel = self.tree.panel(id).unwrap_or(0);
         let tab = self.tabs.get(&id);
@@ -270,11 +293,15 @@ impl Browser {
         self.tab_plate(id, tab, active)
             .id(("pinned", id as usize))
             .size(scaled_px(style::PINNED_SIZE))
+            .when(layout.list, |row| row.w_full())
             .flex_none()
             .when(self.mouse.preselected == Some(id), |this| {
                 this.border_1().border_color(style::accent())
             })
             .child(pinned_favicon(appearance, tab, active))
+            .when_some(tab.filter(|_| layout.list), |row, tab| {
+                row.child(pinned::pin_title(tab))
+            })
             .child(pinned_stripe(self.tab_container_color(tab).unwrap_or_else(
                 || {
                     self.sidebar_appearance
@@ -291,11 +318,15 @@ impl Browser {
                 tile.child(selection_outline(active))
             })
             .children(self.render_tab_adornments(id, tab, true))
-            .children(pin_slot_marker(self.drop_marker, id))
+            .children(pin_slot_marker(
+                self.drop_marker,
+                id,
+                layout.vertical_slots(),
+            ))
             .map(|this| self.register_tab_interactions(this, id, cx))
             .on_drag_move(cx.listener(
                 move |this, event: &DragMoveEvent<DraggedTab>, window, cx| {
-                    this.update_pinned_drag_hover(id, event, window, cx);
+                    this.update_pinned_drag_hover(id, layout.vertical_slots(), event, window, cx);
                 },
             ))
     }
@@ -303,6 +334,7 @@ impl Browser {
     fn update_pinned_drag_hover(
         &mut self,
         id: TabId,
+        column: bool,
         event: &DragMoveEvent<DraggedTab>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -311,8 +343,12 @@ impl Browser {
         if !event.bounds.contains(&position) {
             return;
         }
-        let middle = event.bounds.origin.x + event.bounds.size.width / 2.;
-        let slot = if position.x < middle {
+        let before = if column {
+            position.y < event.bounds.origin.y + event.bounds.size.height / 2.
+        } else {
+            position.x < event.bounds.origin.x + event.bounds.size.width / 2.
+        };
+        let slot = if before {
             PinSlot::Before(id)
         } else {
             PinSlot::After(id)
