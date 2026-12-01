@@ -13,9 +13,8 @@ from containers_check import ContainersCheck, fixture_server
 from private_windows_check import CTRL_SHIFT, wait_closed, window_id
 from session_check import session_path
 from sidebar_check import require
-from snapshots_check import (
-    SHORTCUT, VIEW_HEADER, click_label, expect_count, open_viewer, read, snapshot_seat, ui_point,
-)
+from snapshots_check import SHORTCUT, VIEW_HEADER, FULL_SCREEN, expect_count, read, snapshot_seat
+from tab_menu_check import text_positions
 from windows_check import browser_windows, close, focus, wait_for
 
 PREFS = '''"session.restore" = {}
@@ -36,6 +35,20 @@ color = "orange"
 icon = "fingerprint"
 '''
 TABS = (("Atlas", "alpha", "ALPHA"), ("Cedar", "beta", "BETA"), ("Amber", None, "SHARED"))
+
+
+def ui_point(check, label, box=FULL_SCREEN):
+    _, point = check.wait(label, lambda image: next(iter(text_positions(image, label, box)), None))
+    return point
+
+
+def click_label(check, label, box=FULL_SCREEN):
+    check.seat.click(*ui_point(check, label, box))
+
+
+def open_viewer(check):
+    check.seat.key("k", SHORTCUT)
+    ui_point(check, "Create snapshot", VIEW_HEADER)
 
 
 def seed_profile(profile, requests):
@@ -139,6 +152,34 @@ def check_fresh(check, requests, config, viewer, case):
     print(f"PASS {case}: distinct fresh IDs {sorted(fresh)}", flush=True)
 
 
+def expect_rejected_restore(check, profile, config, status):
+    before_windows = browser_windows(check.seat)
+    before_config = config.read_bytes()
+    prefs = config.with_name("prefs.toml")
+    before_prefs = prefs.read_bytes()
+    before_jars = [set(root.iterdir()) for root in storage_roots(profile)]
+    click_label(check, "Open all windows")
+    ui_point(check, status)
+    require(browser_windows(check.seat) == before_windows, "Rejected restore created a window or tab")
+    require(config.read_bytes() == before_config, "Rejected restore changed containers configuration")
+    require(prefs.read_bytes() == before_prefs, "Rejected restore changed preferences")
+    require([set(root.iterdir()) for root in storage_roots(profile)] == before_jars,
+            "Rejected restore created a storage or cache directory")
+    return before_config
+
+
+def check_invalid_panel(check, profile, config, captured):
+    snapshot = read(captured)
+    snapshot["panels"][0]["id"] = (1 << 64) - 1
+    fixture = check.seat.out / "invalid-panel.json"
+    fixture.write_text(json.dumps(snapshot))
+    import_from(check, fixture)
+    expect_count(profile, 2)
+    expect_rejected_restore(check, profile, config, "Invalid saved panel ID")
+    remove_current(check, profile, 1)
+    print("PASS invalid panel: no windows, configuration changes, or new jars", flush=True)
+
+
 def check_conflict(check, profile, config, source, captured, requests):
     capture = read(captured)
     capture["windows"] = [next(win for win in capture["windows"] if win["tabs"][0]["container"] == "beta")]
@@ -150,15 +191,8 @@ def check_conflict(check, profile, config, source, captured, requests):
     open_viewer(check)
     import_from(check, fixture)
     expect_count(profile, 2)
-    before_windows = browser_windows(check.seat)
-    before_config = config.read_bytes()
-    before_jars = [set(root.iterdir()) for root in storage_roots(profile)]
-    click_label(check, "Open all windows")
-    ui_point(check, "Snapshot restore conflicts with a container site rule")
-    require(browser_windows(check.seat) == before_windows, "Conflict created a window or tab")
-    require(config.read_bytes() == before_config, "Conflict changed the containers configuration")
-    require([set(root.iterdir()) for root in storage_roots(profile)] == before_jars,
-            "Conflict created a storage or cache directory")
+    before_config = expect_rejected_restore(
+        check, profile, config, "Snapshot restore conflicts with a container site rule")
     require(not any(entry["tag"] == "conflict" for entry in requests.entries),
             "Conflict sent a request in a normal window")
     click_label(check, "Open as private")
@@ -189,7 +223,9 @@ def restore(profile, out, requests, config, captured):
         check_fresh(check, requests, config, viewer, "foreign provenance")
         remove_current(check, profile, 1)
         check_fresh(check, requests, config, viewer, "legacy snapshot without provenance")
+        check_invalid_panel(check, profile, config, captured)
         check_conflict(check, profile, config, source, captured, requests)
+        focus(private, source)
         stop(check)
 
 
