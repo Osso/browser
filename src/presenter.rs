@@ -37,6 +37,8 @@ use wpe_platform::{BufferExt as _, ViewExt as _};
 use crate::stats::FrameStats;
 use crate::wpe_display::{buffer_key, view_key};
 
+mod transfer;
+
 /// A `wl_display` or `wl_surface` of GPUI's Wayland connection, as a pointer.
 /// GPUI keeps the object alive while the engine presents to it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -75,7 +77,12 @@ pub fn render(
     buffer: &wpe_platform::Buffer,
     damage: &[wpe_platform::ffi::WPERectangle],
 ) -> Result<(), String> {
-    installed()?.borrow_mut().render(view, buffer, damage)
+    let presenter = installed()?;
+    let notify = presenter.borrow_mut().render(view, buffer, damage)?;
+    if let Some(notify) = notify {
+        notify.send();
+    }
+    Ok(())
 }
 
 /// `WPEView::buffers_changed` of our views: `current` are the buffer keys
@@ -90,12 +97,17 @@ pub fn buffers_changed(view: &wpe_platform::View, current: &[usize]) {
 struct Imported {
     buffer: wpe_platform::Buffer,
     wl_buffer: WlBuffer,
+    reading: bool,
+    previous_readers: Vec<WlBuffer>,
+    obsolete: bool,
 }
 
 struct Target {
     view: wpe_platform::View,
     surface: WlSurface,
     imported: HashMap<usize, Imported>,
+    front: Option<usize>,
+    needs_seed: bool,
     /// The committed buffer whose frame callback is outstanding.
     pending: Option<(u64, wpe_platform::Buffer)>,
 }
@@ -149,6 +161,8 @@ impl Presenter {
                 view: view.clone(),
                 surface,
                 imported: HashMap::new(),
+                front: None,
+                needs_seed: false,
                 pending: None,
             },
         );
@@ -180,14 +194,17 @@ impl Presenter {
             .get_mut(&view_key(view))
             .expect("move validated the target");
         target.surface = surface;
+        target.needs_seed = true;
     }
 
-    /// Commits `view`'s surface again without a new buffer.
+    /// Commits the newly shown surface, seeding it if the view was moved.
     pub fn recommit(&mut self, view: &wpe_platform::View) -> Result<(), String> {
-        let Some(target) = self.targets.get(&view_key(view)) else {
+        let key = view_key(view);
+        if !self.targets.contains_key(&key) {
             return Ok(());
-        };
-        target.surface.commit();
+        }
+        self.seed_moved_surface(key)?;
+        self.targets[&key].surface.commit();
         self.flush()
     }
 
@@ -211,7 +228,7 @@ impl Presenter {
         self.pending.remove(&key);
         if let Some(target) = self.targets.remove(&key) {
             for imported in target.imported.into_values() {
-                imported.wl_buffer.destroy();
+                imported.destroy();
             }
         }
     }
@@ -221,19 +238,18 @@ impl Presenter {
         view: &wpe_platform::View,
         buffer: &wpe_platform::Buffer,
         damage: &[wpe_platform::ffi::WPERectangle],
-    ) -> Result<(), String> {
+    ) -> Result<Option<Notify>, String> {
         let started = Instant::now();
         let key = view_key(view);
         if !self.targets.contains_key(&key) {
             if self.pending.contains(&key) {
-                view.buffer_rendered(buffer);
-                view.buffer_released(buffer);
-                return Ok(());
+                return Ok(Some(Notify::Unpresented(view.clone(), buffer.clone())));
             }
             return Err("view has no surface".into());
         }
         let target = self.targets.get(&key).ok_or("view has no surface")?;
-        let wl_buffer = match target.imported.get(&buffer_key(buffer)) {
+        let buffer_key = buffer_key(buffer);
+        let wl_buffer = match target.imported.get(&buffer_key) {
             Some(imported) => imported.wl_buffer.clone(),
             None => self.import(key, buffer)?,
         };
@@ -254,9 +270,10 @@ impl Presenter {
         target.surface.frame(&self.queue, (key, serial));
         target.surface.commit();
         target.pending = Some((serial, buffer.clone()));
+        let released = target.present_front(buffer_key);
         self.flush()?;
         self.stats.record(started.elapsed());
-        Ok(())
+        Ok(released)
     }
 
     fn flush(&self) -> Result<(), String> {
@@ -267,6 +284,22 @@ impl Presenter {
 
     /// Imports a WebKit buffer as a `wl_buffer` of `key`'s view.
     fn import(&mut self, key: usize, buffer: &wpe_platform::Buffer) -> Result<WlBuffer, String> {
+        let wl_buffer = self.import_buffer(buffer)?;
+        let target = self.targets.get_mut(&key).ok_or("view has no surface")?;
+        target.imported.insert(
+            buffer_key(buffer),
+            Imported {
+                buffer: buffer.clone(),
+                wl_buffer: wl_buffer.clone(),
+                reading: false,
+                previous_readers: Vec::new(),
+                obsolete: false,
+            },
+        );
+        Ok(wl_buffer)
+    }
+
+    fn import_buffer(&self, buffer: &wpe_platform::Buffer) -> Result<WlBuffer, String> {
         let dmabuf = buffer
             .downcast_ref::<wpe_platform::BufferDMABuf>()
             .ok_or("WebKit rendered a buffer that is not a DMA-BUF")?;
@@ -278,14 +311,6 @@ impl Presenter {
             String::from_utf8_lossy(&dmabuf.format().to_le_bytes()),
             dmabuf.modifier(),
             wl_buffer.id(),
-        );
-        let target = self.targets.get_mut(&key).ok_or("view has no surface")?;
-        target.imported.insert(
-            buffer_key(buffer),
-            Imported {
-                buffer: buffer.clone(),
-                wl_buffer: wl_buffer.clone(),
-            },
         );
         Ok(wl_buffer)
     }
@@ -318,13 +343,7 @@ impl Presenter {
         let Some(target) = self.targets.get_mut(&view_key(view)) else {
             return;
         };
-        target.imported.retain(|key, imported| {
-            let keep = current.contains(key);
-            if !keep {
-                imported.wl_buffer.destroy();
-            }
-            keep
-        });
+        target.retain_webkit_buffers(current);
     }
 
     /// Tells WebKit at once that `view`'s outstanding frame was shown, for a
@@ -351,13 +370,10 @@ impl Presenter {
                     target.pending.take()?.1,
                 ))
             }
-            PresentEvent::Released(id) => self.targets.values().find_map(|target| {
-                let imported = target.imported.values().find(|i| i.wl_buffer.id() == id)?;
-                Some(Notify::Released(
-                    target.view.clone(),
-                    imported.buffer.clone(),
-                ))
-            }),
+            PresentEvent::Released(id) => self
+                .targets
+                .values_mut()
+                .find_map(|target| target.release_reader(&id)),
         }
     }
 }
@@ -397,6 +413,7 @@ fn spawn_event_reader(
 pub enum Notify {
     Rendered(wpe_platform::View, wpe_platform::Buffer),
     Released(wpe_platform::View, wpe_platform::Buffer),
+    Unpresented(wpe_platform::View, wpe_platform::Buffer),
 }
 
 impl Notify {
@@ -404,6 +421,10 @@ impl Notify {
         match self {
             Notify::Rendered(view, buffer) => view.buffer_rendered(&buffer),
             Notify::Released(view, buffer) => view.buffer_released(&buffer),
+            Notify::Unpresented(view, buffer) => {
+                view.buffer_rendered(&buffer);
+                view.buffer_released(&buffer);
+            }
         }
     }
 }

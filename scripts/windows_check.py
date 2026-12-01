@@ -158,6 +158,7 @@ def check_moves(probe):
     probe.rows("Cedar")
     focus(private, destination)
     probe.page("Document clicked")
+    private.screenshot("live-document-existing-window")
     probe.rows("Birch", "Atlas")
     require(probe.server.count("Atlas") == 1, "moving to an existing window reloaded Atlas")
     probe.context(probe.row("Atlas"))
@@ -166,6 +167,7 @@ def check_moves(probe):
     new_window = expect_windows(private, "Cedar", "Birch", "Atlas")[expected_title("Atlas")]
     focus(private, new_window)
     probe.page("Document clicked")
+    private.screenshot("live-document-new-window")
     probe.rows("Atlas")
     require(probe.server.count("Atlas") == 1, "moving to a new window reloaded Atlas")
     require(probe.engine_log().count("moved live tab") == 2, "expected two live engine transfers")
