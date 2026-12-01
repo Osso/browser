@@ -66,13 +66,13 @@ impl ClosePlan {
 impl TabTree {
     pub fn plan_close(&self, id: TabId, policy: ClosePolicy) -> Option<ClosePlan> {
         let start = self.index(id)?;
-        let node = &self.nodes[start];
         let branch_end = self.branch_end_index(id);
-        let remove_children = match policy.children {
-            CloseChildren::All => true,
-            CloseChildren::Folded => node.folded,
-            CloseChildren::None => false,
-        };
+        let remove_children = !self.flat
+            && match policy.children {
+                CloseChildren::All => true,
+                CloseChildren::Folded => self.is_folded(id),
+                CloseChildren::None => false,
+            };
         let end = if remove_children {
             branch_end
         } else {

@@ -660,8 +660,9 @@ impl Browser {
     }
 
     fn apply_tree_limit(&mut self) -> bool {
-        let limit = TabSettings(&self.prefs.borrow()).depth_limit();
-        self.tree.set_depth_limit(limit)
+        let prefs = self.prefs.borrow();
+        self.tree.set_flat(!prefs.bool("tabs.tree"));
+        self.tree.set_depth_limit(TabSettings(&prefs).depth_limit())
     }
 
     fn apply_tracking_prevention(&self) {

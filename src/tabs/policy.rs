@@ -7,6 +7,10 @@ pub struct Expansion {
 }
 
 impl TabTree {
+    pub fn set_flat(&mut self, flat: bool) {
+        self.flat = flat;
+    }
+
     pub fn set_depth_limit(&mut self, limit: Option<usize>) -> bool {
         if self.depth_limit == limit {
             return false;
@@ -57,13 +61,13 @@ impl TabTree {
     }
 
     pub fn is_folded(&self, id: TabId) -> bool {
-        self.index(id).is_some_and(|index| self.nodes[index].folded)
+        !self.flat && self.index(id).is_some_and(|index| self.nodes[index].folded)
     }
 
     pub fn folded_parents(&self) -> impl Iterator<Item = TabId> + '_ {
         self.nodes
             .iter()
-            .filter(|node| node.folded)
+            .filter(|node| !self.flat && node.folded)
             .map(|node| node.id)
     }
 
@@ -99,6 +103,9 @@ impl TabTree {
     }
 
     pub fn fold(&mut self, id: TabId) {
+        if self.flat {
+            return;
+        }
         let Some(index) = self.index(id) else { return };
         self.nodes[index].folded = self.is_parent(id);
     }

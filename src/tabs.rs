@@ -31,6 +31,7 @@ pub struct TabTree {
     recent_tabs: Vec<TabId>,
     activity: u64,
     depth_limit: Option<usize>,
+    flat: bool,
 }
 
 /// One tab's tree and display state.
@@ -184,6 +185,7 @@ impl TabTree {
             recent_tabs: Vec::new(),
             activity: 0,
             depth_limit: None,
+            flat: false,
         }
     }
 
@@ -273,7 +275,8 @@ impl TabTree {
         let mut rows: Vec<Row> = Vec::new();
         let mut ancestors: Vec<usize> = Vec::new();
         for node in nodes {
-            close_row_branches(&mut rows, &mut ancestors, node.parent);
+            let parent = if self.flat { None } else { node.parent };
+            close_row_branches(&mut rows, &mut ancestors, parent);
             let level = ancestors.len();
             ancestors.push(rows.len());
             rows.push(Row {
@@ -281,7 +284,7 @@ impl TabTree {
                 id: node.id,
                 level,
                 is_parent: false,
-                folded: node.folded,
+                folded: !self.flat && node.folded,
                 branch_len: 0,
             });
         }
@@ -865,6 +868,42 @@ mod tests {
         assert!(tree.is_folded(1));
         tree.activate(1, 5, Expansion::default(), true);
         assert!(!tree.is_folded(1));
+    }
+
+    #[test]
+    fn flat_mode_shows_folded_descendants_and_restores_their_branch() {
+        let mut tree = tree();
+        tree.fold(2);
+        assert_eq!(
+            tree.rows(0).iter().map(|row| row.id).collect::<Vec<_>>(),
+            [1, 2, 4, 5]
+        );
+        tree.set_flat(true);
+        let rows = tree
+            .rows(0)
+            .into_iter()
+            .map(|row| (row.id, row.level, row.is_parent, row.folded));
+        assert_eq!(
+            rows.collect::<Vec<_>>(),
+            [1, 2, 3, 4, 5].map(|id| (id, 0, false, false))
+        );
+        assert_eq!(
+            tree.plan_close(2, ClosePolicy::default()).unwrap().doomed,
+            [2]
+        );
+        assert_eq!(
+            tree.session_nodes()
+                .find(|node| node.id == 3)
+                .unwrap()
+                .parent,
+            Some(2)
+        );
+        tree.set_flat(false);
+        assert_eq!(
+            tree.rows(0).iter().map(|row| row.id).collect::<Vec<_>>(),
+            [1, 2, 4, 5]
+        );
+        assert_eq!(tree.branch(2), [2, 3]);
     }
 
     #[test]

@@ -52,9 +52,6 @@ impl TabSettings<'_> {
     }
 
     pub fn depth_limit(&self) -> Option<usize> {
-        if !self.0.bool("tabs.tree") {
-            return Some(0);
-        }
         self.0.str("tabs.tree_limit").parse().ok()
     }
 

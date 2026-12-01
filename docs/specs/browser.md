@@ -183,7 +183,8 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] Expanding a branch can fold peer branches and keep a configured number of recent branches open. Selecting a tab reveals its ancestors; optional settings expand a selected folded parent or reveal a new background child (`tabs.rs`: expansion tests; `tree_check.py`: `auto_fold_and_expand`, `background_expands_parent`).
 - [x] The model defaults to unlimited depth. A configured limit applies to new tabs, branch moves, and tabs moved into a window (`tabs.rs`: `depth_limit_flattens_deep_children_on_insert_and_branch_move`; `window_state.rs`: `window_move_respects_destination_tree_depth`).
 - [ ] Restoring a session and changing the tree depth in another window use the configured limit.
-- [ ] Preferences can flatten the list or hide the level marks without changing indentation. Returning from flat mode does not restore the former branch links.
+- [x] Flat mode shows every tab at depth zero without removing stored parent links or folds. Turning tree mode back on restores those branches (`tabs.rs`: `flat_mode_shows_folded_descendants_and_restores_their_branch`).
+- [ ] A preference hides level marks without changing indentation.
 - [ ] Switching panels restores the last active loaded tab by default. The user can include unloaded tabs or switch the visible panel without changing the current page.
 - [x] A sticky ancestor remains visible when the active descendant and its ancestors scroll out of view. Selecting the sticky row activates the ancestor (`tree_check.py`: `sticky_ancestor`).
 - [x] The list reveals new tabs by default (`tree_check.py`: `sticky_ancestor` adds enough tabs to overflow the list).
