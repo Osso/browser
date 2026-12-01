@@ -276,7 +276,7 @@ impl TabTree {
     }
 
     fn branch_successor<'a>(
-        &'a self,
+        &self,
         mut candidates: impl Iterator<Item = &'a Node>,
         closing: &Node,
         policy: ClosePolicy,
