@@ -29,11 +29,17 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let copied_ancestor = self
+            .tree
+            .ancestors(source)
+            .find_map(|id| duplicates.get(&id).copied());
         let duplicate = if self.tree.is_pinned(source) {
             let placement = self.duplicate_pinned_placement();
             self.duplicate_at_placement(source, self.active_panel, placement, window, cx)
+        } else if let Some(parent) = copied_ancestor {
+            self.duplicate_under(source, parent, window, cx)
         } else {
-            self.duplicate_at_sibling(source, duplicates, window, cx)
+            self.duplicate_at_sibling(source, window, cx)
         };
         if let Some(id) = duplicate {
             duplicates.insert(source, id);
@@ -51,13 +57,11 @@ impl Browser {
     fn duplicate_at_sibling(
         &mut self,
         source: TabId,
-        duplicates: &HashMap<TabId, TabId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<TabId> {
         let container = self.tabs.get(&source)?.container.clone();
-        let mut position = self.tree.position(source)?.after();
-        position.remap_parent(duplicates);
+        let position = self.tree.position(source)?.after();
         let id = self.open_menu_tab(position, container, window, cx)?;
         self.copy_tab_document(source, id, window, cx);
         Some(id)
@@ -99,14 +103,21 @@ impl Browser {
             self.duplicate_tabs(&[source], window, cx);
             return;
         }
-        let Some(panel) = self.tree.panel(source) else {
-            return;
-        };
-        let position = Placement::LastChildOf(source);
-        let duplicate = self.duplicate_at_placement(source, panel, position, window, cx);
+        let duplicate = self.duplicate_under(source, source, window, cx);
         if let Some(id) = duplicate.filter(|_| !self.is_unloaded(source)) {
             self.reveal_and_activate(id, window, cx);
         }
+    }
+
+    fn duplicate_under(
+        &mut self,
+        source: TabId,
+        parent: TabId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<TabId> {
+        let panel = self.tree.panel(parent)?;
+        self.duplicate_at_placement(source, panel, Placement::LastChildOf(parent), window, cx)
     }
 
     fn duplicate_at_placement(
