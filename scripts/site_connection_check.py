@@ -197,7 +197,7 @@ def main():
         # Expose the generated CA only to the child seat, not to the host.
         bundle = Path("/etc/ssl/certs/ca-certificates.crt").resolve()
         command = ["bwrap", "--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev", "--bind", "/tmp", "/tmp",
-                   "--unshare-net", "--die-with-parent",
+                   "--proc", "/proc", "--unshare-net", "--die-with-parent",
                    "--ro-bind", anchors, "/etc/ca-certificates/trust-source/anchors",
                    "--ro-bind", anchors / "root.pem", bundle,
                    "--setenv", "no_proxy", "localhost,127.0.0.1",

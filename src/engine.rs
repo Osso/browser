@@ -27,7 +27,7 @@ use wpe_webkit::{
 
 mod session_history;
 mod sessions;
-pub(crate) mod site_connection;
+pub mod site_connection;
 mod tab_containers;
 mod tab_media;
 mod tab_site_data;

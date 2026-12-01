@@ -8,7 +8,7 @@ use wpe_webkit::{LoadEvent, TLSErrorsPolicy, WebView, WebViewExt as _};
 use super::{Event, TabId, emit_event};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) enum SiteConnection {
+pub enum SiteConnection {
     #[default]
     Unavailable,
     Internal,
@@ -16,7 +16,7 @@ pub(crate) enum SiteConnection {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Transport {
+pub enum Transport {
     Unavailable,
     Http,
     Verified(Certificate),
@@ -24,7 +24,7 @@ pub(crate) enum Transport {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Certificate {
+pub struct Certificate {
     pub subject: Option<String>,
     pub issuer: Option<String>,
     pub valid_from: Option<String>,
