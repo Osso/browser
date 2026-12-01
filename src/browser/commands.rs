@@ -11,7 +11,7 @@ use super::{Browser, SidebarView};
 use crate::containers::ContainerId;
 use crate::engine::{Command, TabId};
 use crate::prefs::shortcut_for_event;
-use crate::tabs::{Direction, PanelId, Placement, TreeMove};
+use crate::tabs::{Direction, PanelId, Placement, TabTree, TreeMove};
 
 mod bookmarks;
 mod duplicate;
@@ -210,10 +210,10 @@ impl Browser {
             }
         } else if let Some(panel) = self.numbered_panel(command, "move_tabs_to_panel_") {
             self.apply_selected_tab_action(Action::Move(panel), window, cx);
-        } else if let Some(index) = index_suffix(command, "switch_to_unpinned_tab_")
-            .or_else(|| index_suffix(command, "switch_to_tab_"))
-        {
-            self.activate_numbered_tab(index, window, cx);
+        } else if let Some(index) = index_suffix(command, "switch_to_unpinned_tab_") {
+            self.activate_numbered_tab(index, false, window, cx);
+        } else if let Some(index) = index_suffix(command, "switch_to_tab_") {
+            self.activate_numbered_tab(index, true, window, cx);
         } else {
             self.run_selected_tab_command(command, window, cx);
         }
@@ -434,8 +434,14 @@ impl Browser {
         self.scroll_to_tab(id, cx);
     }
 
-    fn activate_numbered_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let ids = self.numbered_tab_ids();
+    fn activate_numbered_tab(
+        &mut self,
+        index: usize,
+        include_local_pins: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ids = self.numbered_tab_ids(include_local_pins);
         if let Some(&id) = ids.get(index) {
             self.reveal_and_activate(id, window, cx);
         }
@@ -607,21 +613,20 @@ impl Browser {
     }
 
     fn activate_last_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(&id) = self.numbered_tab_ids().last() {
+        if let Some(&id) = self.numbered_tab_ids(true).last() {
             self.reveal_and_activate(id, window, cx);
         }
     }
 
     fn run_close_or_unload(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let panel = self.active_panel;
-        let ids = self.tree.panel_tab_ids(panel, false);
-        let targets = match command {
-            "rm_tabs_above_in_panel" => tabs_on_side(ids, self.active, Direction::Previous),
-            "rm_tabs_below_in_panel" => tabs_on_side(ids, self.active, Direction::Next),
-            "rm_tabs_other_in_panel" => ids.into_iter().filter(|&id| id != self.active).collect(),
-            _ => return self.run_unload_command(command, window, cx),
+        let Some(scope) = PanelCloseScope::from_command(command) else {
+            return self.run_unload_command(command, window, cx);
         };
-        self.close_tabs_without_children(&targets, window, cx);
+        let targets =
+            panel_close_targets(&self.tree, self.sidebar_destination(), self.active, scope);
+        if !targets.is_empty() {
+            self.close_tabs_without_children(&targets, window, cx);
+        }
     }
 
     fn run_unload_command(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -657,13 +662,41 @@ fn index_suffix(command: &str, prefix: &str) -> Option<usize> {
     command.strip_prefix(prefix)?.parse().ok()
 }
 
-fn tabs_on_side(ids: Vec<TabId>, active: TabId, direction: Direction) -> Vec<TabId> {
+#[derive(Clone, Copy)]
+enum PanelCloseScope {
+    Above,
+    Below,
+    Others,
+}
+
+impl PanelCloseScope {
+    fn from_command(command: &str) -> Option<Self> {
+        match command {
+            "rm_tabs_above_in_panel" => Some(Self::Above),
+            "rm_tabs_below_in_panel" => Some(Self::Below),
+            "rm_tabs_other_in_panel" => Some(Self::Others),
+            _ => None,
+        }
+    }
+}
+
+fn panel_close_targets(
+    tree: &TabTree,
+    shown: Destination,
+    active: TabId,
+    scope: PanelCloseScope,
+) -> Vec<TabId> {
+    let Destination::Tabs(panel) = shown else {
+        return Vec::new();
+    };
+    let ids = tree.panel_tab_ids(panel, false);
     let Some(index) = ids.iter().position(|&tab| tab == active) else {
         return Vec::new();
     };
-    match direction {
-        Direction::Previous => ids[..index].to_vec(),
-        Direction::Next => ids[index + 1..].to_vec(),
+    match scope {
+        PanelCloseScope::Above => ids[..index].to_vec(),
+        PanelCloseScope::Below => ids[index + 1..].to_vec(),
+        PanelCloseScope::Others => ids.into_iter().filter(|&id| id != active).collect(),
     }
 }
 
@@ -682,7 +715,32 @@ fn adjacent_destination<T: Copy + Eq>(
 
 #[cfg(test)]
 mod tests {
-    use super::{Direction, Timeline};
+    use super::{
+        Destination, Direction, PanelCloseScope, Placement, TabTree, Timeline, panel_close_targets,
+    };
+
+    #[test]
+    fn panel_close_scopes_require_a_shown_tab_panel_with_the_active_regular_tab() {
+        let mut tree = TabTree::default();
+        for (id, panel) in [(10, 0), (20, 0), (30, 0), (40, 1), (50, 0)] {
+            tree.insert(id, panel, Placement::PanelEnd);
+        }
+        tree.set_pinned(50, true);
+        for (scope, expected) in [
+            (PanelCloseScope::Above, vec![10]),
+            (PanelCloseScope::Below, vec![30]),
+            (PanelCloseScope::Others, vec![10, 30]),
+        ] {
+            assert_eq!(
+                panel_close_targets(&tree, Destination::Tabs(0), 20, scope),
+                expected
+            );
+            assert!(panel_close_targets(&tree, Destination::Bookmarks, 20, scope).is_empty());
+            assert!(panel_close_targets(&tree, Destination::History, 20, scope).is_empty());
+            assert!(panel_close_targets(&tree, Destination::Tabs(1), 20, scope).is_empty());
+            assert!(panel_close_targets(&tree, Destination::Tabs(0), 50, scope).is_empty());
+        }
+    }
 
     #[test]
     fn activation_history_supports_back_and_forward_and_skips_closed_tabs() {

@@ -24,11 +24,12 @@ impl Browser {
         }
     }
 
-    pub(super) fn numbered_tab_ids(&self) -> Vec<TabId> {
+    pub(super) fn numbered_tab_ids(&self, include_local_pins: bool) -> Vec<TabId> {
         let Destination::Tabs(panel) = self.sidebar_destination() else {
             return Vec::new();
         };
-        self.tree.ordered_unpinned(Some(panel), false)
+        let panel_pins = self.prefs.borrow().str("tabs.pinned_position") == "panel";
+        numbered_tabs(&self.tree, panel, include_local_pins && panel_pins)
     }
 
     fn all_panel_selection_ids(&self) -> Vec<TabId> {
@@ -39,7 +40,7 @@ impl Browser {
             return Vec::new();
         };
         let mut ids = self.pinned_ids_in_sidebar(panel);
-        ids.extend(self.numbered_tab_ids());
+        ids.extend(self.numbered_tab_ids(false));
         ids
     }
 
@@ -80,7 +81,7 @@ impl Browser {
         let tabs = if self.sidebar_search.needle().is_some() {
             self.search_tab_ids()
         } else {
-            self.numbered_tab_ids()
+            self.numbered_tab_ids(false)
         };
         self.commands.selection_anchor = tabs.first().copied();
         self.selection.select_ids(tabs);
@@ -321,6 +322,15 @@ pub(super) fn sidebar_menu_origin() -> Point<Pixels> {
     )
 }
 
+fn numbered_tabs(tree: &TabTree, panel: PanelId, include_local_pins: bool) -> Vec<TabId> {
+    let pins = include_local_pins
+        .then(|| tree.pins_in_scope(Some(panel)))
+        .unwrap_or_default();
+    pins.into_iter()
+        .chain(tree.ordered_unpinned(Some(panel), false))
+        .collect()
+}
+
 fn tab_range(scope: &[TabId], anchor: TabId, end: TabId) -> Option<&[TabId]> {
     let end = scope.iter().position(|&id| id == end)?;
     let start = scope.iter().position(|&id| id == anchor).unwrap_or(end);
@@ -347,7 +357,24 @@ fn next_selection(
 
 #[cfg(test)]
 mod tests {
-    use super::{Direction, next_selection};
+    use super::{Direction, Placement, TabTree, next_selection, numbered_tabs};
+
+    #[test]
+    fn numbered_tabs_count_only_local_pins_before_even_folded_rows() {
+        let mut tree = TabTree::default();
+        tree.insert(30, 1, Placement::PanelEnd);
+        tree.insert(10, 0, Placement::PanelEnd);
+        tree.insert(11, 0, Placement::FirstChildOf(10));
+        tree.insert(12, 0, Placement::PanelEnd);
+        tree.set_pinned(12, true);
+        tree.set_pinned(30, true);
+        tree.set_folded(10, true);
+
+        assert_eq!(numbered_tabs(&tree, 0, true), [12, 10, 11]);
+        assert_eq!(numbered_tabs(&tree, 0, false), [10, 11]);
+        assert_eq!(numbered_tabs(&tree, 1, true).last(), Some(&30));
+        assert!(numbered_tabs(&tree, 1, false).is_empty());
+    }
 
     #[test]
     fn keyboard_selection_starts_on_active_and_can_wrap() {
