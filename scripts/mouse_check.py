@@ -20,7 +20,7 @@ from layout import (
     GRID_INSET, MARGIN, PINNED_SIZE, RELOAD, SCREEN_HEIGHT, SETTINGS_BUTTON, SIDEBAR_EMPTY, SIDEBAR_TOP, SIDEBAR_WIDTH, STYLE, TAB_LIST_REGION, page_crop, tab_row,
 )
 from seat import Seat, TARGET, serve_fixtures
-from sidebar_check import Check, TABS, panel_button, require
+from sidebar_check import Check, TABS, digit, panel_button, require
 
 
 SHORTCUT = "shortcuts.activate_prev_active_tab"
@@ -221,9 +221,9 @@ def modifier_selection_and_sweep(check):
 
     def selected_count(expected):
         def find(image):
-            text = region_text(image, count_box)
+            text = digit(image, count_box)
             check.observe(image, selection_count=text)
-            return text if text.strip() == str(expected) else None
+            return text if text == str(expected) else None
         return find
 
     x = SIDEBAR_WIDTH * 2 // 3

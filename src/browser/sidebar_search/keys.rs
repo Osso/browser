@@ -243,7 +243,7 @@ fn next_auxiliary_preview(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Destination, PanelShortcutTarget, next_auxiliary_preview};
     use crate::panel_layout::AuxiliaryPanelKind::Bookmarks;
 
     #[test]
