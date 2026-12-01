@@ -52,7 +52,7 @@ pub enum TabNavigation {
     Last,
 }
 
-type Siblings = (Option<PanelId>, Option<TabId>);
+type Siblings = (bool, Option<PanelId>, Option<TabId>);
 
 #[cfg(test)]
 mod panel_transfer_tests {
@@ -314,6 +314,46 @@ impl TabTree {
         ids.iter().any(|&id| self.level(id) != self.level(first))
     }
 
+    pub fn flatten_command_tabs(&mut self, ids: &[TabId]) {
+        if self.flat {
+            return;
+        }
+        let Some(&first) = ids.first() else { return };
+        let roots = if ids.len() == 1 && !self.is_parent(first) {
+            vec![self.parent(first).unwrap_or(first)]
+        } else {
+            self.branch_roots(ids)
+        };
+        let Some(shallowest) = roots
+            .iter()
+            .copied()
+            .filter(|&id| !self.is_pinned(id))
+            .min_by_key(|&id| self.level(id))
+        else {
+            return;
+        };
+        let parent = self.parent(shallowest);
+        let panel = self.panel(shallowest);
+        let flattened: HashSet<_> = roots
+            .into_iter()
+            .filter(|&id| !self.is_pinned(id) && self.panel(id) == panel)
+            .flat_map(|id| self.branch(id))
+            .collect();
+        for node in self
+            .nodes
+            .iter_mut()
+            .filter(|node| flattened.contains(&node.id))
+        {
+            node.parent = parent;
+            node.folded = false;
+        }
+        self.apply_branch_sort(&[], None, false, |_, _| Ordering::Equal);
+        let emptied: Vec<_> = self.folded_parents().collect();
+        for id in emptied {
+            self.clear_empty_fold(Some(id));
+        }
+    }
+
     pub fn flatten(&mut self, ids: &[TabId]) {
         let mut roots = self.branch_roots(ids);
         if let [id] = roots.as_mut_slice()
@@ -438,5 +478,5 @@ impl TabTree {
 
 fn sibling_key(node: &Node, panel_pins: bool) -> Siblings {
     let scoped = !node.pinned || panel_pins;
-    (scoped.then_some(node.panel), node.parent)
+    (node.pinned, scoped.then_some(node.panel), node.parent)
 }

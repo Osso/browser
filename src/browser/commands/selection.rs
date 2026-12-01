@@ -71,7 +71,7 @@ impl Browser {
 
     pub(super) fn edit_command_titles(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let targets = self.command_targets();
-        let tab = targets[0];
+        let Some(&tab) = targets.first() else { return };
         if !self.visible_tab_ids(true).contains(&tab) {
             let Some(panel) = self.tree.panel(tab) else {
                 return;
@@ -82,7 +82,8 @@ impl Browser {
             self.scroll_to_tab(tab, cx);
         }
         self.commands.sidebar_open = true;
-        self.apply_tab_action(Action::EditTitle, &targets, window, cx);
+        self.selection.clear();
+        self.apply_tab_action(Action::EditTitle, &[tab], window, cx);
         cx.notify();
     }
 
@@ -426,6 +427,13 @@ pub(super) fn sidebar_menu_origin() -> Point<Pixels> {
 }
 
 fn descendant_selection(tree: &TabTree, targets: &[TabId], include_parent: bool) -> Vec<TabId> {
+    if tree.is_flat() {
+        return if include_parent {
+            targets.to_vec()
+        } else {
+            Vec::new()
+        };
+    }
     if !include_parent {
         return targets
             .first()
@@ -477,6 +485,17 @@ mod tests {
     use super::{
         Direction, Placement, TabTree, descendant_selection, next_selection, numbered_tabs,
     };
+
+    #[test]
+    fn flat_branch_selection_does_not_follow_stored_ancestry() {
+        let mut tree = TabTree::default();
+        tree.insert(10, 0, Placement::PanelEnd);
+        tree.insert(11, 0, Placement::FirstChildOf(10));
+        tree.set_flat(true);
+        assert_eq!(descendant_selection(&tree, &[10, 11], true), [10, 11]);
+        assert_eq!(descendant_selection(&tree, &[10], true), [10]);
+        assert!(descendant_selection(&tree, &[10], false).is_empty());
+    }
 
     #[test]
     fn branch_selection_includes_disjoint_branches_without_duplicate_descendants() {

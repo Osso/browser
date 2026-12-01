@@ -46,6 +46,10 @@ impl TabSelection {
 }
 
 impl TabTree {
+    pub fn is_flat(&self) -> bool {
+        self.flat
+    }
+
     pub fn is_hidden_by_fold(&self, id: TabId) -> bool {
         let mut ancestor = self.parent(id);
         while let Some(index) = ancestor.and_then(|id| self.index(id)) {
@@ -187,8 +191,38 @@ fn same_siblings(left: &super::Node, right: &super::Node) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{TabTree, TreeMove};
     use crate::tabs::Placement;
+
+    #[test]
+    fn flatten_selected_branches_to_the_shallowest_targets_parent() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::LastChildOf(2));
+        tree.insert(4, 0, Placement::LastChildOf(3));
+        tree.insert(5, 0, Placement::LastChildOf(1));
+        tree.insert(6, 0, Placement::LastChildOf(5));
+        tree.fold(5);
+        tree.flatten_command_tabs(&[3, 5]);
+        assert_eq!(tree.branch(1), [1, 2, 3, 4, 5, 6]);
+        assert_eq!(tree.children(1).collect::<Vec<_>>(), [2, 3, 4, 5, 6]);
+        assert!(!tree.is_folded(5));
+    }
+
+    #[test]
+    fn sorting_a_local_pin_uses_only_pins_from_its_panel() {
+        let mut tree = TabTree::new();
+        for (id, panel) in [(50, 1), (40, 1), (30, 1), (10, 1), (2, 2), (1, 2)] {
+            tree.insert(id, panel, Placement::PanelEnd);
+        }
+        for pin in [50, 40, 2, 1] {
+            tree.set_pinned(pin, true);
+        }
+        tree.sort_branches(&[50], true, |left, right| left.cmp(&right));
+        assert_eq!(tree.pinned(), [40, 50, 2, 1]);
+        assert_eq!(tree.panel_tab_ids(1, false), [30, 10]);
+    }
 
     #[test]
     fn command_moves_keep_descendants_attached() {

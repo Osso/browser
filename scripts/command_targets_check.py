@@ -141,6 +141,25 @@ def move_keeps_selected_panel(check, _):
     check.page("Atlas")
 
 
+def fold_active_descendant_and_edit_first_target(check, _):
+    seat = check.seat
+    check.start("Atlas")
+    seat.key("j", CHORD)
+    check.navigate("Birch")
+    check.expect_rows("Atlas", "Birch", label="two-tabs-in-branch")
+    seat.key("q", CHORD)
+    seat.key("f", CHORD)
+    check.expect_rows("Atlas", label="fold-hides-selected-active-child")
+    check.page("Atlas")
+    seat.key("g", CHORD)
+    check.expect_rows("Atlas", "Birch", label="expand-shows-child")
+    seat.key("q", CHORD)
+    seat.key("e", CHORD)
+    seat.type("Edited Atlas")
+    seat.key("Return")
+    check.expect_rows("Edited Atlas", "Birch", label="enter-edits-only-first-target")
+
+
 def parent_disabled_in_flat_mode(check, _):
     seat = check.seat
     check.start("Atlas")
@@ -173,6 +192,9 @@ CASES = (
     (move_and_parent_in_tree, {**TREE_CHORDS, **MOVE_KEY, "tabs.move_new_tab": "end"}),
     (move_keeps_selected_panel, {**PANEL_OPTIONS, **MOVE_KEY,
                                  "tabs.activate_last_on_panel_switch": False, "tabs.move_new_tab": "end"}),
+    (fold_active_descendant_and_edit_first_target, {
+        **TREE_CHORDS, "shortcuts.select_all": "alt-shift-q", "shortcuts.edit_title": "alt-shift-e",
+    }),
     (parent_disabled_in_flat_mode, {**TREE_CHORDS, "shortcuts.copy_title": "alt-shift-y"}),
 )
 

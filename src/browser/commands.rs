@@ -14,6 +14,7 @@ use crate::tabs::{Direction, PanelId, PinSlot, Placement, TabTree, TreeMove};
 
 mod bookmarks;
 mod duplicate;
+mod folds;
 mod group;
 mod panels;
 mod scopes;
@@ -175,7 +176,7 @@ impl Browser {
     fn run_tab_command(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
         match command {
             "fold_branch" | "expand_branch" | "toggle_branch" => {
-                self.change_branch_folds(command, cx)
+                self.change_branch_folds(command, window, cx)
             }
             "fold_inact_branches" => self.fold_inactive_branches(cx),
             "activate_prev_active_tab" => {
@@ -189,7 +190,14 @@ impl Browser {
                 self.step_activation(Direction::Next, true, window, cx)
             }
             "activate_prev_active_tab_c" => self.flip_tab(window, cx),
-            "switch_to_parent_tab" => self.activate_parent(window, cx),
+            "switch_to_parent_tab" => {
+                let auxiliary_selection =
+                    !matches!(self.sidebar_destination(), Destination::Tabs(_))
+                        && self.selection_count(cx) != 0;
+                if !auxiliary_selection {
+                    self.activate_parent(window, cx);
+                }
+            }
             "scroll_to_active_panel_top" => self.scroll_panel(Direction::Previous, cx),
             "scroll_to_active_panel_bottom" => self.scroll_panel(Direction::Next, cx),
             "hide_act_panel" => self.hide_selected_panel(window, cx),
@@ -389,27 +397,6 @@ impl Browser {
         }
     }
 
-    fn change_branch_folds(&mut self, command: &str, cx: &mut Context<Self>) {
-        match self.sidebar_destination() {
-            Destination::Bookmarks if !self.selected_bookmark_ids().is_empty() => {
-                return self.change_bookmark_branch_folds(command, cx);
-            }
-            Destination::History if self.selection_count(cx) != 0 => return,
-            _ => {}
-        }
-        let previous = self.folded_before_policy_change();
-        for tab in self.command_targets() {
-            match command {
-                "fold_branch" => self.tree.set_folded(tab, true),
-                "expand_branch" => self.tree.set_folded(tab, false),
-                _ => self.toggle_fold(tab, cx),
-            }
-        }
-        self.schedule_changed_folds(previous, cx);
-        self.session_changed(cx);
-        cx.notify();
-    }
-
     pub(super) fn fold_inactive_branches(&mut self, cx: &mut Context<Self>) {
         let previous = self.folded_before_policy_change();
         self.tree.fold_inactive(self.active_panel, self.active);
@@ -541,7 +528,7 @@ impl Browser {
                     .first()
                     .is_some_and(|&tab| !self.tree.is_pinned(tab))
                 {
-                    self.apply_tab_action(Action::Duplicate, &targets, window, cx);
+                    self.duplicate_exact_tabs(&targets, window, cx);
                 }
                 return;
             }
@@ -552,7 +539,12 @@ impl Browser {
                 Action::Pin(!self.tree.is_pinned(tab))
             }
             "edit_title" => return self.edit_command_titles(window, cx),
-            "flatten_tabs" => Action::Flatten,
+            "flatten_tabs" => {
+                self.tree.flatten_command_tabs(&self.command_targets());
+                self.session_changed(cx);
+                cx.notify();
+                return;
+            }
             "rm_tab_on_panel" => return self.remove_sidebar_selection(window, cx),
             "unload_tabs" => Action::Unload,
             _ => return self.run_extra_command(command, window, cx),

@@ -14,9 +14,11 @@ pub(super) const TITLES: &str = "%B%CT";
 
 pub(super) fn named_templates(settings: &str) -> impl Iterator<Item = (&str, &str)> {
     settings.lines().filter_map(|line| {
-        let (name, template) = line.split_once(':')?;
-        let name = name.trim();
-        (!name.is_empty() && !template.is_empty()).then_some((name, template))
+        let line = line.trim();
+        let (index, _) = line
+            .rmatch_indices(':')
+            .find(|&(index, _)| index > 0 && index + 1 < line.len())?;
+        Some((&line[..index], &line[index + 1..]))
     })
 }
 
@@ -158,8 +160,21 @@ fn append_token<'a>(result: &mut String, suffix: &'a str, tokens: &[(&str, &str)
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::tabs::Placement;
+    use super::{CopyValues, TITLES, format_selection, named_templates, substitute};
+    use crate::tabs::{Placement, TabTree};
+
+    #[test]
+    fn named_template_uses_the_last_colon_with_content_on_both_sides() {
+        let settings = "  Site:https://%U  \nTrailing:value:\n:invalid\nNo template:";
+        let templates: Vec<_> = named_templates(settings).collect();
+        assert_eq!(templates, [("Site:https", "//%U"), ("Trailing", "value:")]);
+        let values = CopyValues {
+            url: "about:blank",
+            title: "Empty",
+            custom_title: None,
+        };
+        assert_eq!(substitute(templates[0].1, "", values), "//about:blank");
+    }
 
     #[test]
     fn copies_selected_ancestors_in_tree_order_with_literal_values() {

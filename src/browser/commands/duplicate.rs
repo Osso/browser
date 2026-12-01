@@ -7,12 +7,26 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut duplicates = HashMap::new();
         let sources = if self.sidebar_search.needle().is_some() {
             ids.to_vec()
         } else {
             self.tree.window_move_ids(ids)
         };
+        self.duplicate_exact_tabs(&sources, window, cx);
+    }
+
+    pub(super) fn duplicate_exact_tabs(
+        &mut self,
+        ids: &[TabId],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let sources: Vec<_> = self
+            .tree
+            .ordered_ids()
+            .filter(|id| ids.contains(id))
+            .collect();
+        let mut duplicates = HashMap::new();
         let activate = matches!(sources.as_slice(), [source] if !self.is_unloaded(*source));
         for source in sources {
             self.duplicate_branch_row(source, &mut duplicates, window, cx);
