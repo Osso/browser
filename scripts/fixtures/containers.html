@@ -1,0 +1,32 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Storage Probe</title>
+<style>
+  body { margin: 36px; font: bold 34px sans-serif; }
+  iframe { display: none; }
+  a { display: block; }
+</style>
+<div id="cookie"></div>
+<div id="storage"></div>
+<a id="destination" target="_blank">Open destination</a>
+<script>
+  const query = new URLSearchParams(location.search);
+  document.title = query.get('title') || 'Storage Probe';
+  if (query.has('set')) {
+    const value = query.get('set');
+    document.cookie = `identity=${value}; Path=/; Max-Age=3600; SameSite=Lax`;
+    localStorage.setItem('identity', value);
+  }
+  const cookie = document.cookie.match(/(?:^|; )identity=(\w+)/)?.[1] || 'EMPTY';
+  const storage = localStorage.getItem('identity') || 'EMPTY';
+  document.querySelector('#cookie').textContent = `COOKIE ${cookie}`;
+  document.querySelector('#storage').textContent = `STORAGE ${storage}`;
+  const link = document.querySelector('#destination');
+  if (query.has('open')) link.href = query.get('open');
+  else link.remove();
+  if (query.has('frame')) {
+    const frame = document.createElement('iframe');
+    frame.src = query.get('frame');
+    document.body.append(frame);
+  }
+</script>

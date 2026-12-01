@@ -232,11 +232,11 @@ def run(seat: Seat, fixtures: str) -> list:
     address = s.address()
     s.check("search loads the default engine in the active tab", "en.wikipedia.org" in address and "paris" in text, address + "\n" + text)
 
-    check_cookie_isolation(s, fixtures)
+    check_shared_session(s, fixtures)
     return s.results
 
 
-def check_cookie_isolation(s: Smoke, fixtures: str):
+def check_shared_session(s: Smoke, fixtures: str):
     """Set a cookie in Tabs, open a Reddit tab, then return to Tabs."""
     seat = s.seat
     navigate(seat, f"{fixtures}/cookie.html?set=default")
@@ -264,7 +264,7 @@ def check_cookie_isolation(s: Smoke, fixtures: str):
     s.check("the Reddit panel new-tab bar opens a tab", "new tab" in tabs, tabs)
     navigate(seat, f"{fixtures}/cookie.html")
     text = s.look("cookie-reddit", wait=3)
-    s.check("a Reddit tab does not get the Tabs cookie", "cookie none" in text, s.line(text, "COOKIE"))
+    s.check("a no-container Reddit tab shares the Tabs cookie", "who=default" in text, s.line(text, "COOKIE"))
 
     seat.click(*PANEL_TABS)
     s.look("restore-tabs-panel")

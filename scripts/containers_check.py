@@ -1,0 +1,268 @@
+"""Check container storage, site routing and sidebar marks in a private seat.
+
+Run from scripts/: python containers_check.py OUT [--binary PATH]
+The first and second seats share only the isolated profile. Keep the screenshots,
+OCR observations, HTTP requests and app logs in OUT.
+"""
+
+import argparse
+import json
+import os
+import time
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+from layout import GRID_INSET, MARGIN, PAGE_X, PAGE_Y, PANEL_REDDIT, PINNED_SIZE, ROOT
+from layout import SCREEN_WIDTH, SIDEBAR_WIDTH, TAB_LIST_TOP, TAB_PITCH
+from seat import FIXTURES, Seat
+from sidebar_check import Check, pixels, require, words
+
+ORANGE = (255, 159, 0)
+GREEN = (81, 205, 0)
+PAGE_TEXT = (PAGE_X + 20, PAGE_Y + 22, 540, 150)
+PROBE = (FIXTURES / "containers.html").read_bytes()
+CONFIG = """[[container]]
+id = "alpha"
+name = "Alpha"
+color = "orange"
+icon = "fingerprint"
+sites = ["localhost"]
+
+[[container]]
+id = "beta"
+name = "Beta"
+color = "green"
+icon = "briefcase"
+"""
+PREFS = '''"sidebar.hide_empty_panels" = false
+"panels.reddit.default_container" = "beta"
+'''
+
+
+class Requests:
+    def __init__(self, port, out):
+        self.port = port
+        self.entries = []
+        self.path = out / "requests.json"
+
+    def probe(self, title, *, assigned=False, **query):
+        host = "localhost" if assigned else "127.0.0.1"
+        return f"http://{host}:{self.port}/probe?{urlencode(dict(title=title, **query))}"
+
+    def record(self, path, headers):
+        query = parse_qs(urlsplit(path).query)
+        self.entries.append({
+            "tag": query.get("tag", [None])[0],
+            "host": headers["Host"],
+            "cookie": headers.get("Cookie"),
+            "path": path,
+        })
+
+    def expect_one(self, tag, *, cookie=None):
+        matches = [entry for entry in self.entries if entry["tag"] == tag]
+        require(len(matches) == 1, f"{tag}: expected one request, got {matches!r}")
+        require(matches[0]["cookie"] == cookie, f"{tag}: unexpected cookie: {matches[0]!r}")
+
+
+@contextmanager
+def fixture_server(out):
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if urlsplit(self.path).path != "/probe":
+                self.send_error(404)
+                return
+            requests.record(self.path, self.headers)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(PROBE)
+
+        def log_message(self, *_):
+            return
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        requests = Requests(server.server_port, out)
+        worker = Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            yield requests
+        finally:
+            server.shutdown()
+            worker.join()
+            requests.path.write_text(json.dumps(requests.entries, indent=2))
+
+
+class ContainersCheck(Check):
+    def __init__(self, seat, requests):
+        super().__init__(seat, None)
+        self.requests = requests
+
+    def go(self, title, value, *, assigned=False, **query):
+        url = self.requests.probe(title, assigned=assigned, **query)
+        self.seat.key("l", ("ctrl",))
+        time.sleep(0.2)
+        self.seat.type(url)
+        self.seat.key("Return")
+        return self.storage(value)
+
+    def storage(self, value):
+        expected = f"COOKIE {value} STORAGE {value}"
+
+        def match(image):
+            text = " ".join(word for word, *_ in words(image, PAGE_TEXT, factor=1, psm=6))
+            self.observe(image, storage=text)
+            return text if expected in text else None
+
+        return self.wait(f"storage-{value.lower()}", match)[0]
+
+    def mark(self, image, point, color, width):
+        edge = SIDEBAR_WIDTH - MARGIN
+        band = (edge - 4, point[1] - 4, 4, 9)
+        actual = pixels(image, band)
+        columns = [column for column in range(4)
+                   if all(actual[row * 4 + column] == color for row in range(9))]
+        self.observe(image, mark_color=color, columns=columns, band=band)
+        require(len(columns) == width, f"expected {width}px of {color} at {band}, got {columns}")
+
+    def open_reddit(self):
+        self.seat.click(*PANEL_REDDIT)
+        self.seat.key("t", ("ctrl",))
+
+
+def route_from_shared(check):
+    frame = check.requests.probe("Frame", assigned=True, tag="iframe")
+    check.go("Atlas", "TEMPVAL", set="TEMPVAL", frame=frame)
+    image, rows = check.expect_rows("Atlas", label="iframe-keeps-parent")
+    check.requests.expect_one("iframe")
+    check.mark(image, rows["Atlas"], ORANGE, 0)
+
+    # Open a child with the new-tab bar; its row and indent must survive routing.
+    check.seat.click(125, rows["Atlas"][1] + TAB_PITCH, button="middle")
+    check.go("Birch", "TEMPVAL")
+    _, before = check.expect_rows("Atlas", "Birch")
+    check.go("Cedar", "ALPHA", assigned=True, set="ALPHA", tag="route")
+    image, after = check.expect_rows("Atlas", "Cedar", label="routed-same-child-row")
+    require(after["Atlas"] == before["Atlas"], f"parent row moved: {before} -> {after}")
+    require(after["Cedar"] == before["Birch"], f"child row moved: {before} -> {after}")
+    check.mark(image, after["Cedar"], ORANGE, 3)
+    check.requests.expect_one("route")
+    check.go("Cedar", "EMPTY")
+
+
+def check_open_and_pin(check):
+    child = check.requests.probe("Maple", tag="inherited")
+    check.go("Cedar", "ALPHA", set="ALPHA", open=child)
+    click_open(check)
+    _, rows = check.expect_rows("Atlas", "Cedar", "Maple", label="inherited-popup")
+    check.storage("ALPHA")
+    check.requests.expect_one("inherited", cookie="identity=ALPHA")
+    check.drag("Maple", rows, lambda *_: (GRID_INSET + PINNED_SIZE // 2,
+                                           TAB_LIST_TOP + PINNED_SIZE // 2))
+    image, _ = check.expect_rows("Atlas", "Cedar", label="pinned-container")
+    tile = (GRID_INSET, TAB_LIST_TOP + PINNED_SIZE - 4, PINNED_SIZE, 4)
+    color_count = pixels(image, tile).count(ORANGE)
+    check.observe(image, pinned_orange_pixels=color_count)
+    require(color_count >= 30, f"missing pinned container line in {image.name}")
+
+
+def click_open(check):
+    check.seat.click(PAGE_X + 155, PAGE_Y + 133)
+    check.seat.move(SCREEN_WIDTH - 100, 500)
+
+
+def check_isolation(check):
+    check.open_reddit()
+    check.go("Ember", "EMPTY")
+    image, rows = check.expect_rows("Ember", label="panel-default-beta-isolated")
+    check.mark(image, rows["Ember"], GREEN, 3)
+    popup = check.requests.probe("Delta", assigned=True, tag="assigned-popup")
+    check.go("Ember", "BETA", set="BETA", open=popup)
+    click_open(check)
+    check.storage("ALPHA")
+    image, rows = check.expect_rows("Ember", "Delta", label="popup-site-overrides-opener")
+    check.mark(image, rows["Delta"], ORANGE, 3)
+    check.requests.expect_one("assigned-popup", cookie="identity=ALPHA")
+
+
+def restart_and_read(check):
+    check.go("Atlas", "EMPTY", tag="temporary-cleared")
+    check.requests.expect_one("temporary-cleared")
+    check.go("Cedar", "ALPHA", assigned=True, tag="alpha-restart")
+    check.requests.expect_one("alpha-restart", cookie="identity=ALPHA")
+    check.go("Cedar", "ALPHA", tag="alpha-unassigned-restart")
+    check.requests.expect_one("alpha-unassigned-restart", cookie="identity=ALPHA")
+    check.open_reddit()
+    check.go("Ember", "BETA", tag="beta-restart")
+    check.requests.expect_one("beta-restart", cookie="identity=BETA")
+
+
+def write_first_profile(profile):
+    config = profile / "config/browser"
+    config.mkdir(parents=True)
+    (config / "containers.toml").write_text(CONFIG)
+    (config / "prefs.toml").write_text(PREFS)
+
+
+def run_seat(binary, out, profile, requests, actions, *, itp):
+    env = {f"XDG_{key.upper()}_HOME": str(profile / key) for key in ("cache", "config", "data")}
+    env["RUST_LOG"] = "browser=debug,warn"
+    with Seat([str(binary)], out, env=env, scale=1.0) as seat:
+        check = ContainersCheck(seat, requests)
+        try:
+            time.sleep(2)
+            for action in actions:
+                action(check)
+                print(f"PASS {action.__name__}", flush=True)
+            seat.run("niri", "msg", "action", "close-window")
+            wait_for_exit(out)
+        finally:
+            (out / "observations.json").write_text(json.dumps(check.observations, indent=2))
+    log = logcheck(out)
+    require(f"webkit ITP enabled: [{', '.join([itp] * 3)}]" in log,
+            f"ITP did not apply to all three sessions; see {out / 'app.log'}")
+    require(not any(problem in log for problem in ("CRITICAL", "panicked", "ERROR browser")),
+            f"browser reported an error in {out / 'app.log'}")
+
+
+def logcheck(out):
+    return (out / "app.log").read_text(errors="replace")
+
+
+def wait_for_exit(out):
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if "app exit status 0" in logcheck(out):
+            return
+        time.sleep(0.15)
+    raise AssertionError(f"no clean browser exit; see {out / 'app.log'}")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("out", type=Path)
+    target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
+    parser.add_argument("--binary", type=Path, default=target / "debug/browser")
+    args = parser.parse_args()
+    out = args.out.resolve()
+    profile = out / "profile"
+    write_first_profile(profile)
+    with fixture_server(out) as requests:
+        actions = (route_from_shared, check_open_and_pin, check_isolation)
+        run_seat(args.binary, out / "01-write", profile, requests, actions, itp="true")
+        prefs = profile / "config/browser/prefs.toml"
+        prefs.write_text(PREFS + '"privacy.tracking_prevention" = false\n')
+        run_seat(args.binary, out / "02-read", profile, requests, (restart_and_read,), itp="false")
+    for name in ("alpha", "beta"):
+        root = profile / "data/browser/containers" / name / "data"
+        require((root / "cookies.sqlite").is_file(), f"no cookie database in {root}")
+        cache = profile / "cache/browser/containers" / name
+        require(cache.is_dir(), f"no cache directory at {cache}")
+    print(f"PASS session data and cache paths; evidence: {out}")
+
+
+if __name__ == "__main__":
+    main()

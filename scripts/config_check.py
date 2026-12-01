@@ -28,8 +28,8 @@ from seat import Seat, serve_fixtures
 TRACKING = "privacy.tracking_prevention"
 ENGINE = "search.default_engine"
 SUGGESTIONS = "history.suggestions"
-ITP_TRUE = "[true, true, true, true]"
-ITP_FALSE = "[false, false, false, false]"
+ITP_TRUE = "[true]"
+ITP_FALSE = "[false]"
 QUERY = "configcheck"
 SEARCH_URL = f"https://www.google.com/search?q={QUERY}"
 
