@@ -179,8 +179,9 @@ impl Browser {
                 &pending.doomed,
                 policy,
                 |id| !prefer_loaded || !self.is_unloaded(id),
-                self.previous_panel_tab(self.active)
-                    .filter(|&id| !self.is_unloaded(id)),
+                self.previous_panel_tab(self.active, |id| {
+                    !pending.doomed.contains(&id) && !self.is_unloaded(id)
+                }),
             )
         })
     }

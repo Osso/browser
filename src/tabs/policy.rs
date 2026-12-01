@@ -7,6 +7,14 @@ pub struct Expansion {
 }
 
 impl TabTree {
+    pub fn recent_in_panel(&self, panel: PanelId) -> impl Iterator<Item = TabId> + '_ {
+        self.recent_tabs
+            .iter()
+            .rev()
+            .copied()
+            .filter(move |&id| self.panel(id) == Some(panel))
+    }
+
     pub fn set_flat(&mut self, flat: bool) {
         self.flat = flat;
     }

@@ -240,15 +240,20 @@ impl Browser {
         }
     }
 
-    pub(super) fn previous_panel_tab(&self, closing: TabId) -> Option<TabId> {
+    pub(super) fn previous_panel_tab(
+        &self,
+        closing: TabId,
+        eligible: impl Fn(TabId) -> bool,
+    ) -> Option<TabId> {
         let panel = self.commands.previous_panel?;
         if self.tree.panel(closing) == Some(panel) {
             return None;
         }
-        self.panel_tabs
-            .get(&panel)
-            .copied()
-            .filter(|&id| self.tree.panel(id) == Some(panel))
+        let remembered = self.panel_tabs.get(&panel).copied();
+        remembered
+            .into_iter()
+            .chain(self.tree.recent_in_panel(panel))
+            .find(|&id| self.tree.panel(id) == Some(panel) && eligible(id))
     }
 
     pub(super) fn forget_panel_commands(&mut self, panel: PanelId) {
