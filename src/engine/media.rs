@@ -9,14 +9,19 @@ const playing = [...document.querySelectorAll('audio, video')]
     .filter(media => !media.paused && !media.ended);
 for (const media of playing) media.pause();
 globalThis.browserPausedMedia = playing;
-return playing.length > 0;
+return { paused: playing.length > 0, candidates: playing.length };
 "#;
 const RESUME: &str = r#"
-const paused = (globalThis.browserPausedMedia ?? [])
-    .filter(media => media.isConnected && media.paused);
+const recorded = globalThis.browserPausedMedia ?? [];
+const paused = recorded.filter(media => media.isConnected && media.paused);
 const outcomes = await Promise.allSettled(paused.map(media => media.play()));
 globalThis.browserPausedMedia = paused.filter((_, index) => outcomes[index].status === 'rejected');
-return globalThis.browserPausedMedia.length > 0;
+return {
+    paused: globalThis.browserPausedMedia.length > 0,
+    recorded: recorded.length,
+    candidates: paused.length,
+    failures: outcomes.filter(result => result.status === 'rejected').map(result => String(result.reason)),
+};
 "#;
 
 pub(super) fn request_pause(
@@ -29,8 +34,14 @@ pub(super) fn request_pause(
     glib::MainContext::default().spawn_local(async move {
         let result = pending
             .await
-            .map(|value| value.to_boolean())
-            .map_err(|error| format!("Change page media playback: {error}"));
+            .map_err(|error| format!("Change page media playback: {error}"))
+            .and_then(|value| {
+                log::debug!("tab media pause={pause}: {:?}", value.to_json(0));
+                value
+                    .object_get_property("paused")
+                    .map(|paused| paused.to_boolean())
+                    .ok_or_else(|| "WebKit returned no media playback state.".to_owned())
+            });
         let _ = reply.send(result);
     });
 }

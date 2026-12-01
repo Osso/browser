@@ -21,7 +21,7 @@ const INDETERMINATE_MARKER_WIDTH: f32 = 0.28;
 pub(super) struct SidebarNotices {
     next_id: usize,
     items: Vec<Notice>,
-    hovered: bool,
+    hovered: Option<usize>,
     timer_generation: usize,
 }
 
@@ -159,7 +159,7 @@ impl Browser {
             detail,
             action,
         });
-        if timed && !self.sidebar_notices.hovered {
+        if timed && self.sidebar_notices.hovered.is_none() {
             self.schedule_sidebar_notice_expiry(id, cx);
         }
         cx.notify();
@@ -180,16 +180,17 @@ impl Browser {
         .detach();
     }
 
-    fn set_sidebar_notices_hover(&mut self, hovered: bool, cx: &mut Context<Self>) {
+    fn set_sidebar_notice_hover(&mut self, id: usize, hovered: bool, cx: &mut Context<Self>) {
         let notices = &mut self.sidebar_notices;
-        if notices.hovered == hovered {
-            return;
-        }
-        notices.hovered = hovered;
         if hovered {
+            notices.hovered = Some(id);
             notices.timer_generation = notices.timer_generation.wrapping_add(1);
             return;
         }
+        if notices.hovered != Some(id) {
+            return;
+        }
+        notices.hovered = None;
         for notice in self
             .sidebar_notices
             .items
@@ -202,6 +203,7 @@ impl Browser {
 
     fn dismiss_sidebar_notice(&mut self, id: usize, cx: &mut Context<Self>) {
         if self.take_sidebar_notice(id).is_some() {
+            self.set_sidebar_notice_hover(id, false, cx);
             cx.notify();
         }
     }
@@ -209,17 +211,14 @@ impl Browser {
     fn take_sidebar_notice(&mut self, id: usize) -> Option<Notice> {
         let items = &mut self.sidebar_notices.items;
         let index = items.iter().position(|notice| notice.id == id)?;
-        let notice = items.remove(index);
-        if items.is_empty() {
-            self.sidebar_notices.hovered = false;
-        }
-        Some(notice)
+        Some(items.remove(index))
     }
 
     fn run_sidebar_notice(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(notice) = self.take_sidebar_notice(id) else {
             return;
         };
+        self.set_sidebar_notice_hover(id, false, cx);
         match notice.action {
             NoticeAction::Restore(ids) => self.restore_closed_notice(&ids, window, cx),
             NoticeAction::RestoreBookmarks(deleted) => {
@@ -248,10 +247,6 @@ impl Browser {
         }
         Some(
             v_flex()
-                .id("sidebar-notices")
-                .on_hover(cx.listener(|browser, hovered: &bool, _, cx| {
-                    browser.set_sidebar_notices_hover(*hovered, cx)
-                }))
                 .absolute()
                 .bottom(scaled_px(6.))
                 .left(scaled_px(5.))
@@ -284,6 +279,9 @@ impl Browser {
         v_flex()
             .id(("sidebar-notice", id))
             .occlude()
+            .on_hover(cx.listener(move |browser, hovered: &bool, _, cx| {
+                browser.set_sidebar_notice_hover(id, *hovered, cx)
+            }))
             .p(scaled_px(6.))
             .gap(scaled_px(3.))
             .rounded(scaled_px(appearance.radius))
