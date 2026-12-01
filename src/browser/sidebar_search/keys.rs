@@ -43,7 +43,7 @@ impl Browser {
         self.sidebar_search.pending = None;
         self.apply_sidebar_query(cx);
         match self.sidebar_destination() {
-            Destination::History => self.step_history_result(direction, cx),
+            Destination::History => self.step_history_result(direction, extend, cx),
             Destination::Bookmarks => self.step_bookmark_selection(direction, extend, cx),
             Destination::Tabs(_) => self.step_filtered_tab(direction, extend, cx),
         }
@@ -52,10 +52,11 @@ impl Browser {
     pub(in crate::browser) fn step_history_result(
         &self,
         direction: Direction,
+        extend: bool,
         cx: &mut Context<Self>,
     ) {
         self.history_panel
-            .update(cx, |history, cx| history.select_relative(direction, cx));
+            .update(cx, |history, cx| history.step_visit(direction, extend, cx));
     }
 
     fn step_filtered_tab(&mut self, direction: Direction, extend: bool, cx: &mut Context<Self>) {
@@ -163,6 +164,10 @@ impl Browser {
     ) {
         self.sidebar_search.pending = None;
         self.apply_sidebar_query(cx);
+        if self.sidebar_destination() == Destination::History {
+            self.open_history_keyboard_menu(cx);
+            return;
+        }
         let results = self.search_results();
         let chosen = results
             .iter()
@@ -183,6 +188,15 @@ impl Browser {
         match key {
             ResultKey::Tab(id) => self.open_tab_menu(Target::Tab(*id), origin, window, cx),
             ResultKey::Bookmark(id) => self.open_bookmark_menu(*id, origin, window, cx),
+        }
+    }
+
+    pub(in crate::browser) fn open_history_keyboard_menu(&self, cx: &mut Context<Self>) {
+        let opened = self
+            .history_panel
+            .update(cx, |history, cx| history.open_selected_visit_menu(cx));
+        if opened {
+            cx.stop_propagation();
         }
     }
 

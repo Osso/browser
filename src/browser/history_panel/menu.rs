@@ -78,12 +78,11 @@ impl HistoryPanel {
 
     fn apply_menu_action(&mut self, action: Action, cx: &mut Context<Self>) {
         let visits: Vec<_> = self.selected_visits().cloned().collect();
-        self.dismiss_menu(cx);
-        self.selection.clear();
-        cx.notify();
+        self.clear_selection(cx);
         if visits.is_empty() {
             return;
         }
+        cx.emit(HistoryPanelEvent::MenuAction);
         match action {
             Action::Open => cx.emit(HistoryPanelEvent::Open {
                 urls: visits.into_iter().map(|visit| visit.url).collect(),

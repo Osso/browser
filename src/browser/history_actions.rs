@@ -23,6 +23,9 @@ impl Browser {
             }
             HistoryPanelEvent::BeginDrag(x) => self.start_sidebar_transfer(*x, window, cx),
             HistoryPanelEvent::FilterHost(host) => self.show_host_query(host, window, cx),
+            HistoryPanelEvent::MenuAction => {
+                self.finish_search_menu_action(super::SidebarView::History, window, cx);
+            }
             HistoryPanelEvent::Changed => super::browser_app::refresh_history(cx),
             // Both history and bookmarks read the same WebKit favicon databases.
             HistoryPanelEvent::QueryIcons(urls) => {

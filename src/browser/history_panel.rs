@@ -16,6 +16,7 @@ use super::style::{self, icon, scaled_px};
 use crate::history::{Day, History, visit_host};
 use crate::prefs::Prefs;
 
+mod keyboard;
 mod menu;
 mod visit_rows;
 
@@ -29,6 +30,7 @@ pub enum HistoryPanelEvent {
     BeginDrag(Pixels),
     QueryIcons(Vec<String>),
     FilterHost(String),
+    MenuAction,
     Changed,
 }
 
@@ -47,6 +49,7 @@ pub struct HistoryPanel {
     has_more: bool,
     scroll: UniformListScrollHandle,
     selected: Option<usize>,
+    keyboard_anchor: Option<usize>,
     selection: HashSet<usize>,
     revealed: HashSet<usize>,
     icons: HashMap<String, Arc<Image>>,
@@ -162,6 +165,7 @@ impl HistoryPanel {
             title_refresh_pending: false,
             scroll: UniformListScrollHandle::new(),
             selected: None,
+            keyboard_anchor: None,
             days: Vec::new(),
             rows: Vec::new(),
             visit_rows: Vec::new(),
@@ -204,31 +208,6 @@ impl HistoryPanel {
         };
         self.scroll.scroll_to_item_strict(index, strategy);
         cx.notify();
-    }
-
-    pub(super) fn clear_selection(&mut self, cx: &mut Context<Self>) {
-        if self.selected.take().is_some() {
-            cx.notify();
-        }
-    }
-
-    pub(super) fn select_relative(&mut self, direction: Direction, cx: &mut Context<Self>) {
-        let Some(index) = next_result(self.selected, self.result_count(), direction) else {
-            return;
-        };
-        self.selected = Some(index);
-        self.scroll
-            .scroll_to_item(self.visit_rows[index], ScrollStrategy::Nearest);
-        cx.notify();
-    }
-
-    pub(super) fn selected_url(&self) -> Option<String> {
-        let selected = self.selected.or_else(|| self.filtering().then_some(0))?;
-        let row = *self.visit_rows.get(selected)?;
-        let HistoryRow::Visit { day, visit } = self.rows[row] else {
-            return None;
-        };
-        Some(self.days[day].visits[visit].url.clone())
     }
 
     /// Re-reads the store after a visit or title update, only while visible.
@@ -381,6 +360,7 @@ impl HistoryPanel {
             .filter_map(|(index, row)| matches!(row, HistoryRow::Visit { .. }).then_some(index))
             .collect();
         self.selected = None;
+        self.keyboard_anchor = None;
     }
 
     fn render_day_header(

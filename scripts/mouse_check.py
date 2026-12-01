@@ -17,7 +17,7 @@ from config_check import Checks, filter_rows, prefs, region_text
 from history_check import click_word
 from layout import (
     BACK, FORWARD, CONFIG_SHORTCUT_ACTION, CONFIG_SHORTCUT_EDIT, CONFIG_SHORTCUT_REGION, PAGE_MIDDLE,
-    MARGIN, RELOAD, SCREEN_HEIGHT, SETTINGS_BUTTON, SIDEBAR_EMPTY, SIDEBAR_WIDTH, STYLE, TAB_LIST_REGION, page_crop, tab_row,
+    GRID_INSET, MARGIN, PINNED_SIZE, RELOAD, SCREEN_HEIGHT, SETTINGS_BUTTON, SIDEBAR_EMPTY, SIDEBAR_TOP, SIDEBAR_WIDTH, STYLE, TAB_LIST_REGION, page_crop, tab_row,
 )
 from seat import Seat, TARGET, serve_fixtures
 from sidebar_check import Check, TABS, panel_button, require
@@ -199,7 +199,8 @@ def modifier_selection_and_sweep(check):
     check.add("Birch")
     check.add("Cedar")
     _, rows = check.wait("selection-fixture", lambda image: matching_rows(check, image, "Atlas", "Birch", "Cedar"))
-    count_box = (SIDEBAR_WIDTH - 32, SCREEN_HEIGHT - 25, SIDEBAR_WIDTH, SCREEN_HEIGHT)
+    count_box = (SIDEBAR_WIDTH - STYLE["TAB_HEIGHT"] - MARGIN,
+                 SCREEN_HEIGHT - STYLE["TAB_HEIGHT"], SIDEBAR_WIDTH, SCREEN_HEIGHT)
 
     def two_selected(image):
         text = region_text(image, count_box)
@@ -262,7 +263,7 @@ color = "toolbar"
 def panel_shortcut_targets(check):
     seat = check.seat
     check.start("Atlas")
-    editor_box = (0, 35, SIDEBAR_WIDTH, 400)
+    editor_box = (0, SIDEBAR_TOP + STYLE["NAV_HEIGHT"], SIDEBAR_WIDTH, SCREEN_HEIGHT // 2)
 
     def editor(name):
         def find(image):
@@ -296,6 +297,23 @@ def duplicate_history(check):
     seat.click(*BACK)
     check.page("Atlas")
     check.expect_rows("Birch", "Atlas", label="original-history-remains-on-separate-tab")
+
+
+def pinned_duplicate_and_numbered_target(check):
+    seat = check.seat
+    check.start("Atlas")
+    check.navigate("Birch")
+    seat.key("p", ("alt", "shift"))
+    check.expect_rows(label="source-is-pinned-not-an-unpinned-row")
+    pin = (GRID_INSET + PINNED_SIZE // 2, SIDEBAR_TOP + STYLE["NAV_HEIGHT"] + PINNED_SIZE // 2)
+    seat.click(*pin, button="middle")
+    check.expect_rows("Birch", label="pinned-source-duplicates-into-the-tab-panel")
+    seat.click(*BACK)
+    check.page("Atlas")
+    seat.click(*pin)
+    check.page("Birch")
+    seat.key("j", ("alt", "shift"))
+    check.page("Atlas")
 
 
 def clear_site_cookie(check):
@@ -396,6 +414,11 @@ def main():
         }, PANEL_FIXTURE)
         run_case(args.binary.resolve(), out / "duplicate-history", base, lambda check, _: duplicate_history(check), {
             "shortcuts.duplicate_tabs": "alt-shift-d",
+        })
+        run_case(args.binary.resolve(), out / "pinned-duplicate", base, lambda check, _: pinned_duplicate_and_numbered_target(check), {
+            "mouse.tabPinnedMiddleClick": "duplicate",
+            "shortcuts.pin_tabs": "alt-shift-p",
+            "shortcuts.switch_to_tab_0": "alt-shift-j",
         })
         run_case(args.binary.resolve(), out / "clear-site-cookie", base, lambda check, _: clear_site_cookie(check), {
             "mouse.tabDoubleClick": "clear_cookies",

@@ -178,6 +178,20 @@ def check_bookmarks_and_history(checks, seat, base):
     checks.check(seat, "History filters visits in the shared bar", panel_text(("quartz noise",), ("cobalt branch", "orchard amber")),
                  action=lambda: press_search(seat, "Quartz"))
     seat.key("Down")
+    menu = checks.check(seat, "Shift+F10 opens the selected History search result menu",
+                        panel_text(("copy urls",), bounds=RESULT_MENU),
+                        action=lambda: seat.key("F10", ("shift",)))
+    if menu is not None:
+        def history_copy_clears_search(image):
+            clipboard = seat.run("wl-paste", "--no-newline")
+            closed, text = panel_text(("today",), ("search sidebar",), TAB_LIST_REGION)(image)
+            return closed and clipboard == f"{base}/quartz.html", f"{text}\nclipboard: {clipboard}"
+
+        checks.check(seat, "History menu copies the selected visit and clears search by default",
+                     history_copy_clears_search,
+                     action=lambda: click_word(seat, menu, RESULT_MENU, "URLs"))
+    press_search(seat, "Quartz")
+    seat.key("Down")
     checks.check(seat, "Enter opens the chosen history visit", page_text("QUARTZ LANDING"), action=lambda: seat.key("Return"))
     seat.click(*CLOCK)
 
@@ -327,6 +341,84 @@ def check_filtered_wheel(checks, seat, base):
                  action=lambda: seat.scroll(1))
 
 
+KEYED_BOOKMARKS_PROFILE = '''
+"search.bookmarks_shortcut" = "Ctrl+B"
+"shortcuts.switch_to_panel_0" = "alt-shift-p"
+"shortcuts.switch_to_panel_1" = "alt-shift-u"
+"shortcuts.switch_to_panel_2" = "alt-shift-y"
+"shortcuts.open_bookmarks_sub_panel" = "alt-shift-b"
+[panel_layout]
+next_id = 83
+
+[[panel_layout.panels]]
+id = 0
+name = "Tabs"
+linked_bookmark_folder = 4
+
+[[panel_layout.auxiliary]]
+id = 81
+kind = "bookmarks"
+name = "Northern Archive"
+icon = "books"
+color = "toolbar"
+root = 4
+
+[[panel_layout.auxiliary]]
+id = 82
+kind = "bookmarks"
+name = "Southern Archive"
+icon = "books"
+color = "toolbar"
+root = 5
+'''
+
+
+def keyed_bookmarks_profile(out, base):
+    prefs = out / "config/browser/prefs.toml"
+    prefs.parent.mkdir(parents=True)
+    prefs.write_text(KEYED_BOOKMARKS_PROFILE)
+    store = out / "data/browser/bookmarks.json"
+    store.parent.mkdir(parents=True)
+    nodes = [
+        (1, "folder", "Bookmarks Toolbar", None, 0, None),
+        (2, "folder", "Bookmarks Menu", None, 1, None),
+        (3, "folder", "Other Bookmarks", None, 2, None),
+        (4, "folder", "Cold Folder", 3, 0, None),
+        (5, "folder", "Warm Folder", 3, 1, None),
+        (6, "bookmark", "Arctic Orchid", 4, 0, f"{base}/pine.html"),
+        (7, "bookmark", "Pacific Orchid", 5, 0, f"{base}/amber.html"),
+    ]
+    payload = [dict(id=id, kind=kind, title=title, parent=parent, index=index, url=url, added=0)
+               for id, kind, title, parent, index, url in nodes]
+    store.write_text(json.dumps(dict(next_id=8, nodes=payload)))
+
+
+def check_keyed_bookmark_search(checks, seat):
+    cold = panel_text(("arctic orchid",), ("pacific orchid",))
+    warm = panel_text(("pacific orchid",), ("arctic orchid",))
+    alt_shift = ("alt", "shift")
+    seat.key("u", alt_shift)
+    checks.check(seat, "search stays inside the first named bookmark root", cold,
+                 action=lambda: press_search(seat, "Orchid"))
+    checks.check(seat, "switching bookmark panels retains the query and uses the next root", warm,
+                 action=lambda: seat.key("y", alt_shift))
+    checks.check(seat, "switching back restores the first bookmark root", cold,
+                 action=lambda: seat.key("u", alt_shift))
+    seat.click(*SIDEBAR_SEARCH_CLICK)
+    checks.check(seat, "alternate bookmark shortcut previews the second named root", warm,
+                 action=lambda: seat.key("b", CTRL))
+    checks.check(seat, "Escape restores the original named bookmark root",
+                 panel_text(("arctic orchid",), ("pacific orchid",), TAB_LIST_REGION),
+                 action=lambda: seat.key("Escape"))
+    seat.key("p", alt_shift)
+    checks.check(seat, "bookmark subpanel shortcut opens the tab panel's linked folder",
+                 panel_text(("cold folder", "arctic orchid"), ("pacific orchid",), TAB_LIST_REGION),
+                 action=lambda: seat.key("b", alt_shift))
+    checks.check(seat, "a second subpanel shortcut walks toward the root without closing",
+                 panel_text(("arctic orchid", "pacific orchid"), bounds=TAB_LIST_REGION),
+                 action=lambda: seat.key("b", alt_shift))
+
+
 def check_search_disabled(checks, seat, base):
     navigate(seat, f"{base}/pine.html")
     checks.check(seat, "disabled-search profile loads the fixture", page_text("PINE LANDING"))
@@ -358,6 +450,11 @@ def run_checks(checks, binary, out, base):
         seat.wait_for_window("browser")
         check_configured_search(checks, seat, base)
         check_filtered_wheel(checks, seat, base)
+    keyed = out / "keyed-bookmarks"
+    keyed_bookmarks_profile(keyed, base)
+    with start_browser(binary, keyed) as seat:
+        seat.wait_for_window("browser")
+        check_keyed_bookmark_search(checks, seat)
     disabled = out / "disabled"
     prefs = disabled / "config/browser/prefs.toml"
     prefs.parent.mkdir(parents=True)

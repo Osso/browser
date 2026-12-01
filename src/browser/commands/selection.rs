@@ -106,7 +106,7 @@ impl Browser {
             return;
         }
         if self.sidebar_destination() == Destination::History {
-            self.step_history_result(direction, cx);
+            self.step_history_result(direction, extend, cx);
             return;
         }
         let ids = self.visible_tab_ids(true);
@@ -218,9 +218,10 @@ impl Browser {
                 self.open_search_result_menu(window, cx);
                 return;
             }
-            if self.sidebar_destination() == Destination::Bookmarks {
-                self.open_selected_bookmark_menu(window, cx);
-                return;
+            match self.sidebar_destination() {
+                Destination::Bookmarks => return self.open_selected_bookmark_menu(window, cx),
+                Destination::History => return self.open_history_keyboard_menu(cx),
+                Destination::Tabs(_) => {}
             }
         }
         let (target, anchor) =
@@ -267,10 +268,11 @@ impl Browser {
         }
     }
 
-    pub(in crate::browser) fn render_selection_count(&self) -> Option<Div> {
+    pub(in crate::browser) fn render_selection_count(&self, cx: &App) -> Option<Div> {
         let count = match self.sidebar_destination() {
             Destination::Bookmarks => self.selected_bookmark_ids().len(),
-            _ => self.selected_tabs().len().max(self.ranged_tabs().len()),
+            Destination::History => self.history_panel.read(cx).selected_visit_count(),
+            Destination::Tabs(_) => self.selected_tabs().len().max(self.ranged_tabs().len()),
         };
         let show = self.prefs.borrow().bool("sidebar.selection_count");
         (show && count > 1).then(|| {
