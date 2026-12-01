@@ -1,8 +1,9 @@
 //! The Sidebery-style sidebar: panel nav bar, pinned tabs, the active
 //! panel's tab tree, the new-tab bar, and tab drag and drop.
 
+use std::cell::Cell;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -21,11 +22,19 @@ use crate::tabs::{PanelId, PinSlot, Row, Zone};
 
 /// The value carried while a tab is dragged.
 #[derive(Clone, Debug)]
-pub struct DraggedTab(pub TabId, Arc<[TabId]>);
+pub struct DraggedTab(pub TabId, Arc<[TabId]>, Cell<Option<Instant>>);
 
 impl DraggedTab {
     pub(super) fn roots(&self) -> &[TabId] {
         &self.1
+    }
+
+    fn record_start(&self) {
+        self.2.set(Some(Instant::now()));
+    }
+
+    pub(super) fn elapsed(&self) -> Option<Duration> {
+        Some(self.2.get()?.elapsed())
     }
 }
 
@@ -767,7 +776,7 @@ impl Browser {
     fn tab_drag_payload(&self, id: TabId) -> DraggedTab {
         let selection = self.selection.menu_targets(&self.tree, id);
         let roots = self.tree.branch_roots(&selection);
-        DraggedTab(id, roots.into())
+        DraggedTab(id, roots.into(), Cell::new(None))
     }
 
     /// Whole tree levels the pointer moved left of where the drag started.

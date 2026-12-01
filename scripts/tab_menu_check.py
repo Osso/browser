@@ -754,6 +754,24 @@ def branch_close_case(probe):
     probe.no_menu("right-close-control")
 
 
+def tear_off_case(probe):
+    probe.navigate("Atlas")
+    probe.navigate("Cedar", new=True)
+    start = probe.row("Atlas")
+    probe.seat.drag(start, PAGE_MIDDLE, steps=4)
+    probe.rows("Cedar", "Atlas")
+    probe.seat.drag(start, PAGE_MIDDLE, steps=40)
+
+    def two_windows(_):
+        windows = json.loads(probe.seat.run("niri", "msg", "--json", "windows"))
+        names = [item["title"] for item in windows if item["app_id"] == "browser"]
+        if len(names) == 2 and all(any(title in label for label in names) for title in ("Atlas", "Cedar")):
+            return names
+        return None
+
+    probe.wait("tear-off-moved-tab-to-new-window", two_windows)
+
+
 def reload_limit_case(probe):
     titles = ("Atlas", "Birch", "Cedar")
     for index, title in enumerate(titles):
@@ -782,7 +800,8 @@ CASES = {"rows": rows_case, "tree": tree_case, "unload": unload_case,
          "shortcuts": shortcut_case, "panel": panel_case, "audio": audio_case,
          "containers": containers_case, "undo_history": undo_history_case,
          "custom_layout": custom_layout_case, "pinned_slots": pinned_slots_case,
-         "branch_close": branch_close_case, "reload_limit": reload_limit_case, "scale": scale_case}
+         "branch_close": branch_close_case, "reload_limit": reload_limit_case,
+         "tear_off": tear_off_case, "scale": scale_case}
 
 
 def run_case(out, binary, server, case):

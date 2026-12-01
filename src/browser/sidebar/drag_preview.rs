@@ -24,6 +24,7 @@ pub(super) fn render_drag_preview(
 {
     let browser = cx.weak_entity();
     move |dragged, _, _, cx| {
+        dragged.record_start();
         let view = browser
             .upgrade()
             .map(|browser| browser.read(cx).drag_preview(dragged));

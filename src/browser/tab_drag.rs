@@ -42,6 +42,33 @@ impl HoverEffect {
 }
 
 impl Browser {
+    pub(super) fn tear_off_tab_drag(
+        &mut self,
+        drag: &DraggedTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if window.mouse_position().x < style::scaled_px(style::SIDEBAR_WIDTH) {
+            return;
+        }
+        let prefs = self.prefs.borrow();
+        let timeout = Duration::from_millis(prefs.int("tabs.dnd_outside_delay") as u64);
+        let allowed = prefs.str("tabs.dnd_outside") == "win"
+            && drag.elapsed().is_some_and(|elapsed| elapsed > timeout);
+        drop(prefs);
+        if !allowed {
+            return;
+        }
+        self.clear_drag_hover();
+        self.drop_marker = None;
+        let ids: Vec<_> = drag
+            .roots()
+            .iter()
+            .flat_map(|&id| self.tree.branch(id))
+            .collect();
+        self.move_tabs_to_new_window(&ids, window, cx);
+    }
+
     pub(super) fn track_tab_drag(
         &mut self,
         event: &DragMoveEvent<DraggedTab>,

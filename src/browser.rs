@@ -1177,6 +1177,7 @@ impl Render for Browser {
             .capture_key_down(cx.listener(Self::dispatch_shortcut))
             .map(|root| mouse::register_window(root, cx))
             .on_drag_move(cx.listener(|this, event, _, cx| this.track_tab_drag(event, cx)))
+            .on_drop(cx.listener(Self::tear_off_tab_drag))
             .on_modifiers_changed(
                 cx.listener(|this, _, window, cx| this.update_drag_modifiers(window, cx)),
             )

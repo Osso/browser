@@ -59,6 +59,18 @@ const fn milliseconds(name: &'static str, description: &'static str) -> PrefEntr
 }
 
 pub(super) static TAB_PREFS: &[PrefEntry] = &[
+    choice(
+        "tabs.dnd_outside",
+        &["win", "data"],
+        "win",
+        "Move tabs dropped over the browser page into a new window. Data mode leaves the source window unchanged.",
+    ),
+    PrefEntry {
+        name: "tabs.dnd_outside_delay",
+        kind: PrefKind::Int { min: 0, max: 5000 },
+        default: PrefValueRef::Int(350),
+        description: "Minimum milliseconds before a drag can create a new window.",
+    },
     PrefEntry {
         name: "tabs.update_delay",
         kind: PrefKind::Int { min: 0, max: 5000 },
