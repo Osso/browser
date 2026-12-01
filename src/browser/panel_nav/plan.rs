@@ -65,8 +65,7 @@ impl NavPlan {
         hide: impl Fn(PanelId) -> bool,
     ) -> Self {
         let layout = prefs.panel_layout();
-        let panels = layout.panels().iter().map(|panel| panel.id);
-        let auxiliary = layout.auxiliary_panels().iter().map(|panel| panel.id);
+        let ordered_ids = layout.expanded_nav_ids();
         let explicit: HashSet<_> = items
             .iter()
             .filter_map(|item| match item {
@@ -74,7 +73,7 @@ impl NavPlan {
                 _ => None,
             })
             .collect();
-        let mut implicit = panels.chain(auxiliary).filter(|id| !explicit.contains(id));
+        let mut implicit = ordered_ids.into_iter().filter(|id| !explicit.contains(id));
         let mut plan = Self::default();
         for item in items {
             match item {

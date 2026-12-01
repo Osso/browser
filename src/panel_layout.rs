@@ -496,11 +496,7 @@ impl PanelLayout {
         if self.panels.len() <= 1 {
             return Err("The last tab panel cannot be converted.".into());
         }
-        let index = self
-            .panels
-            .iter()
-            .position(|panel| panel.id == id)
-            .ok_or("Tab panel does not exist.")?;
+        let index = self.index(id).ok_or("Tab panel does not exist.")?;
         self.retain_nav_order();
         bookmarks.id = id;
         bookmarks.source_tabs = Some(self.panels.remove(index));
@@ -599,7 +595,6 @@ impl PanelLayout {
         }
     }
 
-    #[cfg(test)]
     fn index(&self, id: PanelId) -> Option<usize> {
         self.panels.iter().position(|panel| panel.id == id)
     }

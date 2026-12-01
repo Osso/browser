@@ -146,6 +146,25 @@ mod tests {
     }
 
     #[test]
+    fn converted_panel_keeps_its_number_in_implicit_layout_after_reload() {
+        use Entry::{Auxiliary, Panel};
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("prefs.toml");
+        let mut prefs = Prefs::load(&path).unwrap();
+        let mut layout = prefs.panel_layout().clone();
+        let archive = AuxiliaryPanel::new(AuxiliaryPanelKind::Bookmarks);
+        layout.replace_tabs_with_bookmarks(1, archive).unwrap();
+        prefs.save_panel_layout(layout).unwrap();
+
+        let saved = Prefs::load(path).unwrap();
+        let parsed = nav_items(saved.str("sidebar.nav_layout")).unwrap();
+        let plan = NavPlan::build(&saved, parsed, NavMode::Wrap, |_| false);
+        assert_eq!(plan.numbered_panel(0), Some(Panel(0)));
+        assert_eq!(plan.numbered_panel(1), Some(Auxiliary(1)));
+        assert_eq!(plan.numbered_panel(2), Some(Panel(2)));
+    }
+
+    #[test]
     fn navigation_visits_picker_rows_at_the_picker_or_after_inline_buttons() {
         use Entry::{Auxiliary, Panel, Picker};
         let plan = NavPlan {
