@@ -150,9 +150,13 @@ impl Bookmarks {
     }
 
     pub fn contains_url(&self, url: &str) -> bool {
+        self.find_url(url).is_some()
+    }
+
+    pub fn find_url(&self, url: &str) -> Option<&Node> {
         self.nodes
             .iter()
-            .any(|node| node.url.as_deref() == Some(url))
+            .find(|node| node.url.as_deref() == Some(url))
     }
 
     pub fn insert(

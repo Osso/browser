@@ -10,6 +10,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::bookmarks_panel::{bookmark_star_svg, bookmarkable_url};
 use super::style;
 use crate::history::{History, Visit};
 use crate::prefs::Prefs;
@@ -30,6 +31,7 @@ pub enum ToolbarEvent {
     Reload,
     Stop,
     ToggleLogins,
+    BookmarkPage,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -95,6 +97,7 @@ pub struct Toolbar {
     history: Rc<RefCell<History>>,
     prefs: Rc<RefCell<Prefs>>,
     page_url: String,
+    bookmarked: bool,
     loading: bool,
     can_back: bool,
     can_forward: bool,
@@ -121,6 +124,7 @@ impl Toolbar {
             history,
             prefs,
             page_url: String::new(),
+            bookmarked: false,
             loading: false,
             can_back: false,
             can_forward: false,
@@ -152,6 +156,11 @@ impl Toolbar {
             });
             self.close_suggestions();
         }
+        cx.notify();
+    }
+
+    pub(super) fn set_bookmarked(&mut self, bookmarked: bool, cx: &mut Context<Self>) {
+        self.bookmarked = bookmarked;
         cx.notify();
     }
 
@@ -419,6 +428,9 @@ impl Toolbar {
             .when(self.login_eligible, |field| {
                 field.child(self.render_login_key(cx))
             })
+            .when(bookmarkable_url(&self.page_url), |field| {
+                field.child(self.render_bookmark_star(cx))
+            })
     }
 
     fn render_login_key(&self, cx: &mut Context<Self>) -> Button {
@@ -432,6 +444,25 @@ impl Toolbar {
             .w(px(style::ADDRESS_HEIGHT - 2.))
             .text_color(rgb(style::SECURITY_ICON_FG))
             .on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::ToggleLogins)))
+    }
+
+    fn render_bookmark_star(&self, cx: &mut Context<Self>) -> Button {
+        let (color, label) = if self.bookmarked {
+            (style::accent(), "Edit bookmark")
+        } else {
+            (rgb(style::SECURITY_ICON_FG), "Bookmark this page")
+        };
+        let icon = svg()
+            .data(&bookmark_star_svg(self.bookmarked))
+            .size(px(style::NAV_ICON))
+            .text_color(color);
+        Button::new("bookmark-page")
+            .ghost()
+            .size(px(style::ADDRESS_HEIGHT - 2.))
+            .accessibility_label(label)
+            .tooltip(label)
+            .child(icon)
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::BookmarkPage)))
     }
 
     fn render_address_input(&self) -> impl IntoElement {

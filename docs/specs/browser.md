@@ -113,8 +113,8 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 
 ### Bookmarks
 
-- [ ] The browser stores folders, bookmarks and separators with stable IDs, parent IDs, sibling order and time added. The store starts with Bookmarks Toolbar, Bookmarks Menu and Other Bookmarks, and commits whole snapshots atomically to `$XDG_DATA_HOME/browser/bookmarks.json` (default `~/.local/share/browser/bookmarks.json`).
-- [ ] An opt-in example imports a supplied copy of Firefox `places.sqlite`, retaining its hierarchy, order, titles, URLs and times. It never discovers a Firefox profile and refuses to overwrite an existing browser bookmark file. The example requires `sqlite3`.
+- [x] The browser stores folders, bookmarks and separators with stable IDs, parent IDs, sibling order and time added. The store starts with Bookmarks Toolbar, Bookmarks Menu and Other Bookmarks, and commits whole snapshots atomically to `$XDG_DATA_HOME/browser/bookmarks.json` (default `~/.local/share/browser/bookmarks.json`).
+- [x] An opt-in example imports a supplied copy of Firefox `places.sqlite`, retaining its hierarchy, order, titles, URLs and times. It never discovers a Firefox profile and refuses to overwrite an existing browser bookmark file. The example requires `sqlite3`.
 - [ ] The Bookmarks nav button opens a tree panel. Folder clicks fold or unfold the tree, and bookmark rows show a WebKit favicon when available or a globe otherwise.
 - [ ] A bookmark click opens a foreground tab in the active tab panel; a middle-click opens a background tab there. Open in lets the user select another tab panel.
 - [ ] The bookmark menu creates bookmarks, folders and separators; edits titles and URLs; sorts by title, URL or time added; and deletes items. A drag reorders siblings or moves items into folders without permitting a folder to enter its own branch.
@@ -153,6 +153,7 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - `src/settings.rs` — search engines and address resolution
 - `src/history.rs`, `src/browser/history_panel.rs` — history store and sidebar history view
 - `src/bookmarks.rs` — bookmark tree and atomic JSON store
+- `src/browser/bookmarks_panel.rs`, `src/browser/bookmark_menu.rs` — bookmark panel, tab-menu save hook, context menus and editors
 - `examples/import_bookmarks.rs` — copy-only Firefox Places importer
 - `src/prefs.rs`, `src/browser/config_page.rs` — preference store and internal editor
 - `src/stats.rs` — presented frame rate and per-commit cost logging

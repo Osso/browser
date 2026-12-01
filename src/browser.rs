@@ -17,6 +17,8 @@ use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+mod bookmark_menu;
+mod bookmarks_panel;
 mod config_page;
 mod history_panel;
 mod logins;
@@ -30,6 +32,7 @@ use crate::page::Page;
 use crate::prefs::Prefs;
 use crate::settings::Settings;
 use crate::tabs::{self, PanelId, Placement, Row, TabTree, Zone};
+use bookmarks_panel::BookmarksPanel;
 use config_page::{ConfigEvent, ConfigPage};
 use history_panel::{HistoryPanel, HistoryPanelEvent};
 use logins::Logins;
@@ -43,6 +46,7 @@ actions!(
         ToggleSearch,
         HideOverlays,
         FocusAddress,
+        BookmarkCurrent,
         GoBack,
         GoForward,
         Reload
@@ -55,6 +59,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-f", ToggleSearch, None),
         KeyBinding::new("escape", HideOverlays, None),
         KeyBinding::new("ctrl-l", FocusAddress, None),
+        KeyBinding::new("ctrl-d", BookmarkCurrent, None),
         KeyBinding::new("alt-left", GoBack, None),
         KeyBinding::new("alt-right", GoForward, None),
         KeyBinding::new("f5", Reload, None),
@@ -96,6 +101,7 @@ struct TabState {
 #[derive(Clone, Copy, PartialEq)]
 enum SidebarView {
     Tabs,
+    Bookmarks,
     History,
 }
 
@@ -147,6 +153,7 @@ pub struct Browser {
     history: Rc<RefCell<History>>,
     toolbar: Entity<Toolbar>,
     logins: Logins,
+    bookmarks: BookmarksPanel,
     history_panel: Entity<HistoryPanel>,
     config_page: Entity<ConfigPage>,
     search_visible: bool,
@@ -192,6 +199,7 @@ impl Browser {
             history,
             toolbar,
             logins: Logins::new(cx),
+            bookmarks: BookmarksPanel::load(cx),
             history_panel,
             config_page,
             search_visible: false,
@@ -266,6 +274,7 @@ impl Browser {
                 muted,
             } => self.update_audio(tab, playing, muted),
             Event::Favicon { tab, png } => self.update_favicon(tab, png),
+            Event::BookmarkIcon { url, png } => self.receive_bookmark_icon(url, png),
             Event::Opened {
                 tab,
                 opener,
@@ -306,6 +315,7 @@ impl Browser {
             state.favicon =
                 png.map(|png| Arc::new(Image::from_bytes(ImageFormat::Png, png.to_vec())));
         });
+        self.remember_tab_bookmark_icon(tab);
     }
 
     fn update_page_cursor(&mut self, tab: TabId, cursor: PageCursor, cx: &mut Context<Self>) {
@@ -415,6 +425,7 @@ impl Browser {
             toolbar.set_login_eligible(login_eligible);
             toolbar.set_page(&url, loading, back, forward, window, cx)
         });
+        self.refresh_bookmark_star(cx);
     }
 
     fn on_toolbar_event(
@@ -431,6 +442,7 @@ impl Browser {
             ToolbarEvent::Reload => self.reload(),
             ToolbarEvent::Stop => self.engine.send(Command::Stop(self.active)),
             ToolbarEvent::ToggleLogins => self.toggle_logins(window, cx),
+            ToolbarEvent::BookmarkPage => self.bookmark_from_toolbar(window, cx),
         }
     }
 
@@ -518,15 +530,9 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let id = self.engine.allocate_tab_id();
-        let Some(surface) = self.add_tab(id, panel, placement, window, cx) else {
+        let Some(id) = self.create_web_tab(panel, placement, window, cx) else {
             return;
         };
-        self.engine.send(Command::Open {
-            tab: id,
-            container: panel,
-            surface,
-        });
         self.select_tab(id, window, cx);
         match url {
             Some(url) => self.load(url, window, cx),
@@ -534,6 +540,23 @@ impl Browser {
                 .toolbar
                 .update(cx, |toolbar, cx| toolbar.focus_address(window, cx)),
         }
+    }
+
+    fn create_web_tab(
+        &mut self,
+        panel: PanelId,
+        placement: Placement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<TabId> {
+        let id = self.engine.allocate_tab_id();
+        let surface = self.add_tab(id, panel, placement, window, cx)?;
+        self.engine.send(Command::Open {
+            tab: id,
+            container: panel,
+            surface,
+        });
+        Some(id)
     }
 
     /// A tab the page opened (link in a new tab, `window.open`): it goes
@@ -592,7 +615,7 @@ impl Browser {
 
     fn toggle_history(&mut self, cx: &mut Context<Self>) {
         self.sidebar_view = match self.sidebar_view {
-            SidebarView::Tabs => SidebarView::History,
+            SidebarView::Tabs | SidebarView::Bookmarks => SidebarView::History,
             SidebarView::History => SidebarView::Tabs,
         };
         if self.sidebar_view == SidebarView::History {
@@ -859,6 +882,9 @@ impl Browser {
     /// Escape closes an open panel and gives the keyboard back to the page;
     /// otherwise it goes on to the page.
     fn hide_overlays(&mut self, _: &HideOverlays, window: &mut Window, cx: &mut Context<Self>) {
+        if self.close_bookmark_popup(window, cx) {
+            return;
+        }
         if self.close_logins(cx) {
             self.toolbar
                 .update(cx, |toolbar, cx| toolbar.focus_login_key(window, cx));
@@ -897,7 +923,7 @@ async fn receive_events(
 }
 
 impl Render for Browser {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.clear_finished_drag(cx);
         h_flex()
             .id("browser")
@@ -906,6 +932,7 @@ impl Render for Browser {
             .on_action(cx.listener(Self::toggle_search))
             .on_action(cx.listener(Self::hide_overlays))
             .on_action(cx.listener(Self::focus_address))
+            .on_action(cx.listener(Self::bookmark_current_action))
             .on_action(cx.listener(|this, _: &GoBack, _, _| this.go_back()))
             .on_action(cx.listener(|this, _: &GoForward, _, _| this.go_forward()))
             .on_action(cx.listener(|this, _: &Reload, _, _| this.reload()))
@@ -915,6 +942,7 @@ impl Render for Browser {
             .child(self.render_sidebar(cx))
             .child(self.render_page_column(cx))
             .children(self.render_logins(cx))
+            .children(self.render_bookmark_popup(window, cx))
     }
 }
 
@@ -924,6 +952,7 @@ impl Browser {
         if !cx.has_active_drag() {
             self.drop_marker = None;
             self.hover_target = None;
+            self.bookmarks.clear_marker();
         }
     }
 

@@ -7,6 +7,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::bookmarks_panel::BOOKMARKS_NAV;
 use super::style::{self, PanelColor, icon};
 use super::{Browser, SidebarView, TabState};
 use crate::engine::TabId;
@@ -127,6 +128,7 @@ impl Browser {
                     .child(self.render_pinned_bar(cx))
                     .child(self.render_tab_list(cx)),
                 SidebarView::History => this.child(self.history_panel.clone()),
+                SidebarView::Bookmarks => this.child(self.render_bookmarks_panel(cx)),
             })
             .when(self.hidden_panels_open, |this| {
                 this.child(self.render_hidden_panels(cx))
@@ -141,7 +143,12 @@ impl Browser {
     }
 
     fn render_nav_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let hidden_exists = (0..PANELS.len()).any(|panel| !self.panel_shown(panel));
+        let shown: Vec<_> = (0..PANELS.len())
+            .filter(|&panel| self.panel_shown(panel))
+            .collect();
+        let hidden_exists = shown.len() < PANELS.len();
+        let width = nav_button_width(shown.len() + usize::from(hidden_exists) + 3);
+        let fit = |button: Stateful<Div>| button.w(px(width));
         h_flex()
             .id("nav-bar")
             .flex_none()
@@ -157,17 +164,18 @@ impl Browser {
                 this.switch_panel_by_wheel(event, window, cx)
             }))
             .children(
-                (0..PANELS.len())
-                    .filter(|panel| self.panel_shown(*panel))
-                    .map(|panel| self.render_panel_button(panel, cx)),
+                shown
+                    .into_iter()
+                    .map(|panel| fit(self.render_panel_button(panel, cx))),
             )
             .when(hidden_exists, |this| {
-                this.child(self.render_hidden_panels_toggle(cx))
+                this.child(fit(self.render_hidden_panels_toggle(cx)))
             })
+            .child(fit(self.render_bookmarks_button(cx)))
             .child(div().flex_1())
-            .child(self.render_history_button(cx))
+            .child(fit(self.render_history_button(cx)))
             .child(div().w(px(style::NAV_CONTROL_SPACER)).flex_none())
-            .child(self.render_settings_button(cx))
+            .child(fit(self.render_settings_button(cx)))
     }
 
     fn render_hidden_panels_toggle(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -186,6 +194,19 @@ impl Browser {
                 }),
             )
         })
+    }
+
+    fn render_bookmarks_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        nav_button(
+            "bookmarks",
+            BOOKMARKS_NAV,
+            style::toolbar_fg(),
+            self.sidebar_view == SidebarView::Bookmarks,
+        )
+        .tooltip(|window, cx| {
+            gpui_kit::component::tooltip::Tooltip::new("Bookmarks").build(window, cx)
+        })
+        .on_click(cx.listener(|this, _, _, cx| this.toggle_bookmarks(cx)))
     }
 
     fn render_history_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -734,6 +755,14 @@ impl Browser {
 
 fn v_flex_full() -> Div {
     div().flex().flex_col().h_full()
+}
+
+fn nav_button_width(buttons: usize) -> f32 {
+    // The stretch and separator use two extra flex slots in the nav bar.
+    let gaps = (buttons + 1) as f32 * style::GRID_GAP;
+    let spacing = style::GRID_INSET + style::MARGIN + style::NAV_CONTROL_SPACER + gaps;
+    let available = style::SIDEBAR_WIDTH - spacing;
+    style::NAV_BUTTON.min((available / buttons as f32).floor())
 }
 
 fn nav_button(

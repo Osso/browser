@@ -77,6 +77,7 @@ pub enum Command {
     Recommit(TabId),
     /// WebKit Intelligent Tracking Prevention on every session.
     SetTrackingPrevention(bool),
+    BookmarkIcons(Vec<String>),
     Load {
         tab: TabId,
         url: String,
@@ -120,6 +121,10 @@ pub enum Event {
     Favicon {
         tab: TabId,
         png: Option<Arc<Vec<u8>>>,
+    },
+    BookmarkIcon {
+        url: String,
+        png: Arc<Vec<u8>>,
     },
     Opened {
         tab: TabId,
@@ -894,6 +899,7 @@ impl EngineState {
             } => self.resize(width as i32, height as i32, scale),
             Command::Recommit(tab) => self.recommit(tab),
             Command::SetTrackingPrevention(enabled) => self.set_tracking_prevention(enabled),
+            Command::BookmarkIcons(urls) => self.query_bookmark_icons(urls),
             action => self.dispatch_tab_action(action),
         }
     }
@@ -931,8 +937,26 @@ impl EngineState {
             | Command::Activate(_)
             | Command::Resize { .. }
             | Command::Recommit(_)
-            | Command::SetTrackingPrevention(_) => unreachable!("not a tab-local action"),
+            | Command::SetTrackingPrevention(_)
+            | Command::BookmarkIcons(_) => unreachable!("not a tab-local action"),
         }
+    }
+
+    fn query_bookmark_icons(&self, urls: Vec<String>) {
+        let databases: Vec<_> = self
+            .sessions
+            .iter()
+            .filter_map(|session| session.website_data_manager())
+            .filter_map(|manager| manager.favicon_database())
+            .collect();
+        let events = self.events.clone();
+        glib::MainContext::default().spawn_local(async move {
+            for url in urls {
+                if let Some(png) = find_bookmark_icon(&databases, &url).await {
+                    send_event(&events, Event::BookmarkIcon { url, png });
+                }
+            }
+        });
     }
 
     fn send_tab_input(&mut self, tab: TabId, input: PageInput) {
@@ -1342,7 +1366,8 @@ fn restore_cached_favicon(tab: TabId, web_view: &WebView, events: &UnboundedSend
     let web_view = web_view.downgrade();
     let events = events.clone();
     glib::MainContext::default().spawn_local(async move {
-        let icons = query_cached_icons(tab, &database, &uri).await;
+        let subject = format!("tab {tab}");
+        let icons = query_cached_icons(subject, &database, &uri).await;
         let Some(view) = web_view.upgrade() else {
             return;
         };
@@ -1365,8 +1390,21 @@ fn restore_cached_favicon(tab: TabId, web_view: &WebView, events: &UnboundedSend
     });
 }
 
+async fn find_bookmark_icon(
+    databases: &[wpe_webkit::FaviconDatabase],
+    url: &str,
+) -> Option<Arc<Vec<u8>>> {
+    for database in databases {
+        let icons = query_cached_icons("bookmark", database, url).await;
+        if let Some(png) = icons.as_ref().and_then(encode_favicon) {
+            return Some(png);
+        }
+    }
+    None
+}
+
 async fn query_cached_icons(
-    tab: TabId,
+    subject: impl std::fmt::Display,
     database: &wpe_webkit::FaviconDatabase,
     uri: &str,
 ) -> Option<wpe_webkit::ImageList> {
@@ -1375,7 +1413,7 @@ async fn query_cached_icons(
         Ok(icons) => Some(icons),
         Err(error) => {
             if !error.matches(FaviconNotFound) && !error.matches(FaviconUnknown) {
-                log::warn!("webkit favicon lookup for tab {tab}: {error}");
+                log::warn!("webkit favicon lookup for {subject}: {error}");
             }
             None
         }
