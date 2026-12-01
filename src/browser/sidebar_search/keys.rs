@@ -26,7 +26,7 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if selects_all_results(key) && self.sidebar_search.needle().is_some() {
+        if selects_all_results(key) {
             self.select_tab_search_results(cx);
             return;
         }

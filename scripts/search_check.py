@@ -271,6 +271,8 @@ def run_checks(checks, binary, out, base):
         seed_tabs(checks, seat, base)
         check_tree(checks, seat)
         check_result_menu(checks, seat)
+        seat.key("Escape")
+        seat.key("Escape")
         check_bookmarks_and_history(checks, seat, base)
         check_panel_query(checks, seat)
         check_address_commands(checks, seat)
