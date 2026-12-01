@@ -217,17 +217,21 @@ def check_container_order(checks, seat, panel, title, expected):
     bounds = bookmark_popup(anchor)
     checks.check(seat, f"{title} offers Open in", popup_text(bounds, "open in"),
                  action=lambda: seat.click(*anchor, button="right"))
-    destinations = checks.check(seat, f"{title} offers named containers",
-                                popup_text(bounds, "new window", "container"),
-                                action=lambda: seat.click(*bookmark_menu_item(bounds, 0)))
+    checks.check(seat, f"{title} shows Open in destinations",
+                 popup_text(bounds, "new window", "reddit"),
+                 action=lambda: seat.click(*bookmark_menu_item(bounds, 0)))
 
     def in_order(image):
         text = region(image, bounds)
         first, second = (text.find(name) for name in expected)
         return 0 <= first < second, text
 
+    def show_containers():
+        seat.move(*bookmark_menu_item(bounds, 5))
+        seat.scroll(8)
+
     checks.check(seat, f"bookmark container order is {' then '.join(expected)}", in_order,
-                 action=lambda: click_word(seat, destinations, bounds, "Container"))
+                 action=show_containers)
     seat.key("Escape")
 
 
