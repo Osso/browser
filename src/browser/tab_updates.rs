@@ -35,6 +35,13 @@ pub(super) struct TabUpdates {
     timer: Option<Task<()>>,
 }
 
+impl TabUpdates {
+    fn buffer(&mut self, kind: RowUpdate, event: Event) {
+        self.pending.retain(|(update, _)| *update != kind);
+        self.pending.push((kind, event));
+    }
+}
+
 impl Browser {
     pub(super) fn queue_tab_metadata(
         &mut self,
@@ -50,10 +57,12 @@ impl Browser {
             cx.notify();
             return;
         }
-        self.tab_updates
-            .pending
-            .retain(|(update, _)| *update != kind);
-        self.tab_updates.pending.push((kind, event));
+        if self.tab_updates.timer.is_some() {
+            self.tab_updates.buffer(kind, event);
+            return;
+        }
+        self.dispatch_engine_event(event, window, cx);
+        cx.notify();
         self.tab_updates.timer = Some(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(millis))
@@ -75,7 +84,7 @@ impl Browser {
             .into_iter()
             .partition(|(kind, _)| tab.is_none_or(|tab| kind.tab() == tab));
         self.tab_updates.pending = keep;
-        if self.tab_updates.pending.is_empty() {
+        if tab.is_none() {
             self.tab_updates.timer = None;
         }
         if !apply.is_empty() {
