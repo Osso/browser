@@ -220,6 +220,18 @@ class ToolbarCheck:
         text = ocr(self.snapshot(), SEARCH_ROW, psm=7)
         return expected in text, f"expected {expected!r}; OCR: {text!r}"
 
+    def reopen_in_container(self):
+        self.visit("alpha")
+        last = re.findall(r'Title \{ tab: (\d+), title: "Alpha Fixture" \}', self.log())[-1]
+        self.type_address("= qa seat work")
+        self.wait(lambda: self.suggestion_text("reopen tab in container: seat work"))
+        offset = len(self.log())
+        self.seat.key("Return")
+        expected = f'ContainerChanged {{ tab: {last}, container: Some("seat-work") }}'
+        self.wait(lambda: (expected in self.log()[offset:], expected))
+        self.page_heading("alpha fixture")
+        return expected
+
     def run(self):
         self.check("fresh-tab-buttons-disabled", lambda: self.nav_buttons(False, False))
         self.check("two-pages-enable-back", self.two_pages)
@@ -238,6 +250,7 @@ class ToolbarCheck:
         self.check("history-beta-suggestion", lambda: self.history_suggestions("beta"))
         self.check("history-up-enter", lambda: self.history_selection("beta", "Up"))
         self.check("escape-reverts-address", self.revert)
+        self.check("reopen-container-keeps-tab-id", self.reopen_in_container)
         for name, text, url in [
             ("amazon-shortcut", "a lamp", "https://www.amazon.com/s?k=lamp"),
             ("google-shortcut", "g rust", "https://www.google.com/search?q=rust"),
@@ -256,6 +269,10 @@ def main():
     out = args.out.resolve()
     if out.exists() and any(out.iterdir()):
         parser.error("OUT_DIR must be empty to isolate history and preferences")
+    config = out / "config/browser"
+    config.mkdir(parents=True)
+    (config / "prefs.toml").write_text('"omnibox.reopen_in_container_prefix" = "qa"\n')
+    (config / "containers.toml").write_text('[[container]]\nid="seat-work"\nname="Seat Work"\ncolor="blue"\nicon="fingerprint"\n')
     with tempfile.TemporaryDirectory(prefix="toolbar-fixtures-") as directory:
         fixtures(Path(directory))
         server = serve_fixtures(Path(directory))

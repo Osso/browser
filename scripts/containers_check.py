@@ -17,9 +17,10 @@ from threading import Thread
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from layout import GRID_INSET, MARGIN, PAGE_X, PAGE_Y, PANEL_REDDIT, PINNED_SIZE, ROOT
-from layout import SCREEN_WIDTH, SIDEBAR_WIDTH, TAB_LIST_TOP, TAB_PITCH
+from layout import SCREEN_HEIGHT, SCREEN_WIDTH, SIDEBAR_WIDTH, TAB_LIST_TOP, TAB_PITCH
 from seat import FIXTURES, Seat
 from sidebar_check import Check, pixels, require, words
+from tab_menu_check import Probe, text_positions
 
 ORANGE = (255, 159, 0)
 GREEN = (81, 205, 0)
@@ -61,6 +62,7 @@ class Requests:
             "tag": query.get("tag", [None])[0],
             "host": headers["Host"],
             "cookie": headers.get("Cookie"),
+            "user_agent": headers.get("User-Agent"),
             "path": path,
         })
 
@@ -233,6 +235,30 @@ def restart_and_read(check):
     check.requests.expect_one("beta-restart", cookie="identity=BETA")
 
 
+def check_live_container_edit(check):
+    seat = check.seat
+    menu = Probe(seat, None)
+    seat.key("t", ("ctrl",))
+    plus_y = TAB_LIST_TOP + 2 * TAB_PITCH + TAB_PITCH // 2
+    menu.context((8, plus_y), "New container")
+    menu.choose("New container")
+    sidebar = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, SCREEN_HEIGHT - TAB_LIST_TOP)
+
+    def label(text):
+        return menu.wait(text.replace(" ", "-"), lambda image: next(iter(text_positions(image, text, sidebar)), None))
+
+    label("Container name")
+    seat.type("Desk Test")
+    _, agent_y = label("User agent (optional)")
+    seat.click(SIDEBAR_WIDTH // 2, agent_y + 24)
+    seat.type("BrowserSeatIdentity/1.0")
+    seat.click(*label("Create"))
+    check.go("Atlas", "EMPTY", tag="edited-user-agent")
+    matches = [entry for entry in check.requests.entries if entry["tag"] == "edited-user-agent"]
+    require(len(matches) == 1 and matches[0]["user_agent"] == "BrowserSeatIdentity/1.0", matches)
+    require('container: Some("identity-1")' in logcheck(seat.out), "new tab did not use the created identity")
+
+
 def write_first_profile(profile):
     config = profile / "config/browser"
     config.mkdir(parents=True)
@@ -289,6 +315,9 @@ def main():
         prefs = profile / "config/browser/prefs.toml"
         prefs.write_text(PREFS + '"privacy.tracking_prevention" = false\n')
         run_seat(args.binary, out / "02-read", profile, requests, (restart_and_read,), itp="false")
+        edited = out / "edited-profile"
+        write_first_profile(edited)
+        run_seat(args.binary, out / "03-edit", edited, requests, (check_live_container_edit,), itp="true")
     for name in ("alpha", "beta"):
         root = profile / "data/browser/containers" / name / "data"
         require((root / "cookies.sqlite").is_file(), f"no cookie database in {root}")
