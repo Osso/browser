@@ -107,24 +107,8 @@ impl ConfigPage {
                     cx.notify();
                 }
             }),
-            cx.subscribe_in(
-                &editor,
-                window,
-                |this, _, event: &InputEvent, window, cx| {
-                    if matches!(event, InputEvent::PressEnter { .. }) {
-                        this.save_text(window, cx);
-                    }
-                },
-            ),
-            cx.subscribe_in(
-                &multiline_editor,
-                window,
-                |this, _, event: &InputEvent, window, cx| {
-                    if matches!(event, InputEvent::PressEnter { shift: false, .. }) {
-                        this.save_text(window, cx);
-                    }
-                },
-            ),
+            observe_editor_submit(&editor, true, window, cx),
+            observe_editor_submit(&multiline_editor, false, window, cx),
         ];
         Self {
             prefs,
@@ -471,6 +455,20 @@ impl ConfigPage {
             .child(render_header())
             .child(self.render_rows(window, cx))
     }
+}
+
+fn observe_editor_submit<T: EventEmitter<InputEvent>>(
+    editor: &Entity<T>,
+    submit_on_shift_enter: bool,
+    window: &Window,
+    cx: &mut Context<ConfigPage>,
+) -> Subscription {
+    cx.subscribe_in(editor, window, move |page, _, event, window, cx| {
+        let submit = matches!(event, InputEvent::PressEnter { shift, .. } if !shift || submit_on_shift_enter);
+        if submit {
+            page.save_text(window, cx);
+        }
+    })
 }
 
 fn shortcut_heading() -> Div {

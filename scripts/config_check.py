@@ -18,7 +18,7 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 from layout import (
-    ROOT, SETTINGS_BUTTON, FIRST_TAB_ROW, CONFIG_FILTER, CONFIG_ROW_ACTION,
+    SETTINGS_BUTTON, FIRST_TAB_ROW, CONFIG_FILTER, CONFIG_ROW_ACTION,
     CONFIG_GOOGLE_CHOICE, CONFIG_VALUE_EDIT, PAGE_MIDDLE, ADDRESS_REGION,
     ADDRESS_CLICK, SEARCH_ROW, TWO_TAB_REGION, PAGE_X, PAGE_Y, PAGE_BORDER,
     CONFIG_NAME_ROWS, CONFIG_VALUE_REGION, CONFIG_ERROR_REGION,
@@ -146,7 +146,7 @@ def config_covers_web(seat, image):
     marker_pixels = sum(count for count, color in colors if color == (204, 51, 51))
     ok = (
         "preference name" in text
-        and "history.enabled" in text
+        and "history.enabled" in row_text(image)
         and "linktarget" not in text
         and "scrolly" not in text
         and marker_pixels == 0
@@ -294,7 +294,7 @@ class Checks:
                 if ok or time.monotonic() >= deadline:
                     break
                 time.sleep(0.25)
-        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        except (AssertionError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
             ok, seen = False, f"{type(error).__name__}: {error}"
         if not ok:
             try:

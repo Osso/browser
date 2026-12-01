@@ -8,7 +8,7 @@ use super::storage::{self, StorageEntry};
 use super::*;
 use crate::browser::appearance::{SidebarAppearance, variables::StyleVariables};
 
-const STYLE_EXAMPLE: &str = "--frame-bg: #282828;\n--frame-fg: #ccc;\n--toolbar-bg: #323232;\n--toolbar-fg: #eee;\n--active-el-bg: #ffffff24;\n--active-el-fg: #fff;";
+const STYLE_EXAMPLE: &str = "--frame-bg: #282828; --frame-fg: #ccc; --toolbar-bg: #323232; --toolbar-fg: #eee; --active-el-bg: #ffffff24; --active-el-fg: #fff;";
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum Utility {
@@ -244,13 +244,18 @@ impl ConfigPage {
         v_flex().gap_3()
             .child(utility_heading("Style variables"))
             .child(self.render_style_targets(cx))
+            .child(self.render_style_actions(cx))
             .child("Enter hex colors as CSS declarations. Native chrome supports the variables below, not CSS selectors.")
             .child(div().font_family("monospace").text_color(style::dim_fg()).child(STYLE_EXAMPLE))
             .child(utility_editor(&self.utilities.text, "Color declarations"))
             .child(self.render_style_preview(window, cx))
-            .child(h_flex().gap_2()
-                .child(utility_button("Apply styles").on_click(cx.listener(Self::apply_style_draft)))
-                .child(utility_button("Reset styles").on_click(cx.listener(Self::reset_style_draft))))
+    }
+
+    fn render_style_actions(&self, cx: &mut Context<Self>) -> Div {
+        h_flex()
+            .gap_2()
+            .child(utility_button("Apply styles").on_click(cx.listener(Self::apply_style_draft)))
+            .child(utility_button("Reset styles").on_click(cx.listener(Self::reset_style_draft)))
     }
 
     fn render_style_targets(&self, cx: &mut Context<Self>) -> Div {

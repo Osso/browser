@@ -618,7 +618,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let size = style::AUDIO_BUTTON;
-        div()
+        let button = div()
             .id(("audio", id as usize))
             .absolute()
             .top(scaled_px(
@@ -637,30 +637,8 @@ impl Browser {
                 tab_audio_icon(tab),
                 style::AUDIO_ICON_SIZE,
                 self.sidebar_appearance.tab_fg(id == self.active),
-            ))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                if this
-                    .tabs
-                    .get(&id)
-                    .is_some_and(|tab| tab.adornments.media.paused)
-                {
-                    this.toggle_tab_playback(id, cx);
-                } else {
-                    this.toggle_mute(id, cx);
-                }
-            }))
-            .on_mouse_down(
-                MouseButton::Middle,
-                cx.listener(|_, _, _, cx| cx.stop_propagation()),
-            )
-            .on_mouse_up(
-                MouseButton::Middle,
-                cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.toggle_tab_playback(id, cx);
-                }),
-            )
+            ));
+        Self::bind_audio_button(button, id, cx)
     }
 
     fn render_close_button(&self, id: TabId, cx: &mut Context<Self>) -> impl IntoElement {

@@ -81,8 +81,10 @@ mod tests {
     #[test]
     fn declarations_apply_to_independent_surfaces_and_reset_to_defaults() {
         let style = StyleVariables::parse("--frame-bg: #2a4; --active-el-bg: #fa03;").unwrap();
-        assert_eq!(style.frame_bg, Some(rgb(0x22aa44)));
-        assert_eq!(style.active_bg, Some(rgba(0xffaa0033)));
+        const FRAME: u32 = 0x22aa44;
+        const ACTIVE: u32 = 0xffaa0033;
+        assert_eq!(style.frame_bg, Some(rgb(FRAME)));
+        assert_eq!(style.active_bg, Some(rgba(ACTIVE)));
         assert_eq!(style.toolbar_bg, None);
         assert_eq!(StyleVariables::parse("").unwrap().frame_bg, None);
         assert!(StyleVariables::parse(".tab { color: blue }").is_err());

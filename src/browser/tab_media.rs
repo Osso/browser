@@ -3,7 +3,9 @@
 use std::sync::Arc;
 
 use futures::channel::oneshot;
-use gpui_kit::Context;
+use gpui_kit::{
+    Context, Div, InteractiveElement, MouseButton, Stateful, StatefulInteractiveElement,
+};
 
 use crate::browser::{Browser, ViewLifecycle};
 use crate::engine::{Command, TabId};
@@ -15,7 +17,42 @@ pub(in crate::browser) struct MediaControls {
 }
 
 impl Browser {
-    pub(in crate::browser) fn toggle_tab_playback(&mut self, id: TabId, cx: &mut Context<Self>) {
+    pub(in crate::browser) fn bind_audio_button(
+        button: Stateful<Div>,
+        id: TabId,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        button
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.click_audio_badge(id, cx);
+            }))
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(|_, _, _, cx| cx.stop_propagation()),
+            )
+            .on_mouse_up(
+                MouseButton::Middle,
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.toggle_tab_playback(id, cx);
+                }),
+            )
+    }
+
+    fn click_audio_badge(&mut self, id: TabId, cx: &mut Context<Self>) {
+        if self
+            .tabs
+            .get(&id)
+            .is_some_and(|tab| tab.adornments.media.paused)
+        {
+            self.toggle_tab_playback(id, cx);
+        } else {
+            self.toggle_mute(id, cx);
+        }
+    }
+
+    fn toggle_tab_playback(&mut self, id: TabId, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get_mut(&id) else {
             return;
         };

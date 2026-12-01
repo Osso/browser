@@ -138,22 +138,32 @@ def typography_case(probe):
 def media_case(probe):
     url = f"http://127.0.0.1:{probe.server.server_port}/appearance-media.html"
     probe.navigate_url(url)
-    probe.page("Media ready")
+    media_status(probe, "ready")
     start = probe.wait("start-media", lambda image: next(iter(text_positions(image, "Start tone", (PAGE_X, PAGE_Y, 450, 180))), None))
     offset = len(probe.engine_log())
     probe.seat.click(*start)
-    probe.page("Media playing")
+    media_status(probe, "playing")
     probe.audio(offset, (True, False))
     audio_x = MARGIN + STYLE["TAB_PADDING"] + STYLE["FAVICON"] + STYLE["FAV_MARGIN"] + STYLE["AUDIO_BUTTON"] // 2
     badge = (audio_x, tab_row(0)[1])
     probe.seat.click(*badge, button="middle")
-    probe.page("Media paused")
+    media_status(probe, "paused", "middle-first")
     probe.seat.click(*badge)
-    probe.page("Media playing")
+    media_status(probe, "playing", "left-resume")
     probe.seat.click(*badge, button="middle")
-    probe.page("Media paused")
+    media_status(probe, "paused", "middle-second")
     probe.seat.click(*badge, button="middle")
-    probe.page("Media playing")
+    media_status(probe, "playing", "middle-resume")
+
+
+def media_status(probe, state, step="initial"):
+    area = (PAGE_X, PAGE_Y, seat_px(560), seat_px(105))
+
+    def observe(image):
+        seen = " ".join(word.lower() for word, _, _ in words(image, area, psm=7))
+        return seen if seen == f"media {state}" else None
+
+    probe.wait(f"media-{state}-{step}", observe)
 
 
 def adornment_case(probe):
