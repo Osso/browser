@@ -574,11 +574,9 @@ impl ContainerEditor {
             .child(Input::new(&self.proxy).small())
             .child(field_label("User agent (optional)"))
             .child(Input::new(&self.agent).small())
-            .when(self.confirm_remove, |editor| {
-                editor.child(
-                    "This closes its tabs and clears panel references. Site data stays on disk.",
-                )
-            })
+            .children(self.confirm_remove.then_some(
+                "This closes its tabs and clears panel references. Site data stays on disk.",
+            ))
             .children(self.error.as_deref().map(error_text))
             .child(self.buttons(new, cx))
     }
