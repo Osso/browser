@@ -22,9 +22,15 @@ pub(super) fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-pageup", NavigateTab(Previous), None),
         KeyBinding::new("ctrl-9", NavigateTab(Last), None),
     ]);
-    cx.bind_keys((1..=8).map(|number| {
-        KeyBinding::new(&format!("ctrl-{number}"), NavigateTab(Number(number)), None)
-    }));
+    let numbered = [
+        "ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5", "ctrl-6", "ctrl-7", "ctrl-8",
+    ];
+    cx.bind_keys(
+        numbered
+            .into_iter()
+            .enumerate()
+            .map(|(index, key)| KeyBinding::new(key, NavigateTab(Number(index + 1)), None)),
+    );
 }
 
 pub(super) fn register(root: Stateful<Div>, cx: &mut Context<Browser>) -> Stateful<Div> {

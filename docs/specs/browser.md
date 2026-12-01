@@ -186,7 +186,9 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - `src/input.rs` — GPUI input to WPE keysyms, buttons, modifiers and scroll deltas
 - `src/browser.rs` — window shell, tab lifecycle, navigation and UI coordination
 - `src/browser/sidebar.rs`, `src/browser/style.rs` — panel and tab rendering, drag and drop, style constants
-- `src/tabs.rs` — tab tree and drop-target rules
+- `src/tabs.rs`, `src/tabs/menu.rs` — tab tree, selection, saved tab positions, sorting and drop-target rules
+- `src/browser/tab_menu.rs`, `src/browser/tab_menu/` — menu overlay, tab commands and panel commands
+- `src/browser/tab_lifecycle.rs`, `src/browser/tab_shortcuts.rs` — discarded tab transitions and keyboard navigation
 - `src/browser/toolbar.rs` — address field, navigation controls and suggestion dropdown
 - `assets/icons/toolbar-*.svg` — browser-drawn outline icons; see `assets/icons/LICENSE-sidebery` for attribution of the other icons
 - `src/settings.rs` — search engines and address resolution
@@ -238,6 +240,6 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 
 - WebGPU: needs a WebKit build with a WebGPU backend
 - Downloads: not in the current scope
-- Sidebar multi-select, tab context menus, panel search and tab snapshots: excluded from the sidebar scope
+- Sidebar panel search and tab snapshots: outside the tab and panel menu scope
 - Automatic Firefox bookmark profile discovery or import: the example accepts an explicit copy of the database only
 - X11 sessions: pages are presented on Wayland subsurfaces
