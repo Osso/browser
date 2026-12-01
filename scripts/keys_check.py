@@ -8,7 +8,10 @@ from pathlib import Path
 from threading import Thread
 
 from config_check import region_text
-from layout import BOOKMARKS_BUTTON, CLOCK, PAGE_MIDDLE, SCREEN_HEIGHT, SIDEBAR_EMPTY, SIDEBAR_TOP, SIDEBAR_WIDTH
+from layout import (
+    BOOKMARKS_BUTTON, CLOCK, PAGE_MIDDLE, SCREEN_HEIGHT, SIDEBAR_EMPTY, SIDEBAR_TOP,
+    SIDEBAR_WIDTH, bookmark_popup,
+)
 from mouse_check import PANEL_FIXTURE, double_click, run_case
 from recent_check import paging_fixture
 from seat import TARGET, serve_fixtures
@@ -32,9 +35,9 @@ PANEL_OPTIONS = {
 }
 
 
-def sidebar_has(check, label, *terms, absent=()):
+def sidebar_has(check, label, *terms, absent=(), bounds=SIDEBAR):
     def observe(image):
-        text = region_text(image, SIDEBAR)
+        text = region_text(image, bounds)
         check.observe(image, sidebar=text)
         present = all(term in text for term in terms)
         return text if present and not any(term in text for term in absent) else None
@@ -148,7 +151,8 @@ def shortcut_menus(check, _):
     choose_menu_row(seat, 6)
     clipboard_becomes(check, "bookmark-menu-copies-title", "Atlas")
     seat.click(*SIDEBAR_EMPTY, button="right")
-    sidebar_has(check, "bookmark-panel-context-menu-open", "collapse all folders")
+    sidebar_has(check, "bookmark-panel-context-menu-open", "collapse all folders",
+                bounds=bookmark_popup(SIDEBAR_EMPTY))
     seat.move(*PAGE_MIDDLE)
     choose_menu_row(seat, 1)
     sidebar_has(check, "keyboard-action-collapses-bookmark-folders", "other bookmarks", absent=("atlas",))
