@@ -52,8 +52,9 @@ impl Browser {
             }),
         )
         .on_drag_move(cx.listener(
-            move |this, event: &DragMoveEvent<DraggedBookmark>, window, cx| {
-                if event.bounds.contains(&event.event.position) {
+            move |this, event: &DragMoveEvent<SidebarTransfer>, window, cx| {
+                let bookmarks = matches!(event.drag(cx), SidebarTransfer::Bookmarks(_));
+                if bookmarks && event.bounds.contains(&event.event.position) {
                     this.update_drag_hover(hover, event.bounds, window, cx);
                 }
             },
