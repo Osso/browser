@@ -116,15 +116,31 @@ impl TabSettings<'_> {
         }
         let placement = match self.0.str("tabs.move_new_tab_parent") {
             "none" => return None,
-            "default" if self.0.bool("tabs.move_new_tab_parent_indent") => {
-                Placement::LastChildOf(opener)
-            }
-            "default" => Placement::AfterOpenerBranch(opener),
+            "default" => self.unmanaged_page_placement(tree, panel, opener),
             "start" => Placement::PanelStart,
             "end" => Placement::PanelEnd,
             rule => relative_tab(rule, opener),
         };
         Some(placement)
+    }
+
+    fn unmanaged_page_placement(&self, tree: &TabTree, panel: PanelId, opener: TabId) -> Placement {
+        // WebKit supplies the opener but no insertion index. An unmanaged open starts at the panel tail.
+        let Some(previous) = tree.panel_tab_ids(panel, false).last().copied() else {
+            return Placement::PanelEnd;
+        };
+        let after_opener = previous == opener || tree.ancestors(previous).any(|id| id == opener);
+        let indent = self.0.bool("tabs.tree") && self.0.bool("tabs.move_new_tab_parent_indent");
+        if after_opener && indent {
+            return Placement::LastChildOf(opener);
+        }
+        if after_opener {
+            return Placement::AfterOpenerBranch(opener);
+        }
+        if tree.parent(previous) == tree.parent(opener) {
+            return Placement::AfterOpenerBranch(previous);
+        }
+        Placement::PanelEnd
     }
 }
 
@@ -178,6 +194,35 @@ mod tests {
                 Placement::PanelEnd
             );
         }
+    }
+
+    #[test]
+    fn unmanaged_page_open_keeps_its_index_and_only_indents_after_the_opener_branch() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut prefs = Prefs::load(dir.path().join("prefs.toml")).unwrap();
+        prefs
+            .set("tabs.move_new_tab_parent", PrefValue::Str("default".into()))
+            .unwrap();
+        let mut tree = TabTree::new();
+        tree.insert(10, 0, Placement::PanelEnd);
+        tree.insert(11, 0, Placement::LastChildOf(10));
+        assert_eq!(
+            TabSettings(&prefs).page_opened(&tree, 0, 10, 10),
+            (0, Placement::AfterOpenerBranch(10))
+        );
+        prefs
+            .set("tabs.move_new_tab_parent_indent", PrefValue::Bool(true))
+            .unwrap();
+        let settings = TabSettings(&prefs);
+        assert_eq!(
+            settings.page_opened(&tree, 0, 10, 10),
+            (0, Placement::LastChildOf(10))
+        );
+        tree.insert(20, 0, Placement::PanelEnd);
+        let (_, placement) = settings.page_opened(&tree, 0, 10, 10);
+        tree.insert(30, 0, placement);
+        assert_eq!(tree.panel_tab_ids(0, false), [10, 11, 20, 30]);
+        assert_eq!(tree.parent(30), None);
     }
 
     #[test]
