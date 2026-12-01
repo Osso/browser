@@ -1,6 +1,6 @@
 # Browser
 
-A desktop web browser with isolated tab panels, tree tabs, browsing history and
+A desktop web browser with tab panels, tree tabs, isolated containers, browsing history and
 an address bar. The GPUI window (`gpui-kit` with the `gpui-fast` backend) hosts
 WPE WebKit pages on native Wayland surfaces without copying frames. Source:
 `src/`. See the [engine wiki](../wiki/systems/engine.md) for the architecture
@@ -39,8 +39,7 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 
 ### Sidebar and panels
 
-- [ ] Four panels, in order: Tabs, Reddit, Youtube, Globalcomix. Each has its own ephemeral network session
-- [x] A Tabs panel cookie is not visible in Reddit, and remains in Tabs after switching back (`smoke.py`: "a Tabs panel tab stores a cookie", "a Reddit tab does not get the Tabs cookie", "the Tabs panel tab still gets its cookie"; `examples/cookie_sessions.rs`)
+- [ ] Four panels, in order: Tabs, Reddit, Youtube, Globalcomix. Panels organize tabs independently of containers
 - [ ] The dark sidebar matches the Firefox/Sidebery reference: 276 logical px wide, with a 46 px high navigation bar and no sidebar separator border
 - [ ] Navigation buttons and pinned tiles share a grid: 40 px squares, 22 px icons, 4 px gaps and a 5 px left inset. Ordinary tree rows keep the default Sidebery density. The history and settings controls are on the right; search remains available via Ctrl+F
 - [x] The active panel has the lighter `#444444` background; an inactive pinned tab has no tile background and shows its panel-colour underline (`sidebar_check.py`: `ctrl_t`, `pin`)
@@ -55,7 +54,18 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [x] Click a parent's favicon to fold or unfold the branch; show the folded descendant count (`sidebar_check.py`: `folding`)
 - [x] A direct close cannot close the last tab, by button or middle-click (`smoke.py`: "the last tab cannot be closed"; `sidebar_check.py`: `close_button`)
 - [ ] Branch close cannot close the last tab
-- [ ] Moving a branch across panels reloads its pages on the destination session but preserves tab IDs and surfaces
+- [ ] Moving a branch across panels preserves its pages, containers, tab IDs and surfaces
+
+### Containers
+
+- [ ] Each named container has its own persistent cookies and site storage. Data goes to `$XDG_DATA_HOME/browser/containers/<id>/data`; cache goes to `$XDG_CACHE_HOME/browser/containers/<id>`
+- [ ] Tabs with no container share one ephemeral session across panels. Its cookies and site storage do not survive a restart
+- [ ] Edit `$XDG_CONFIG_HOME/browser/containers.toml` and restart to change definitions. An entry is `[[container]]` with `id`, `name`, `color`, `icon` and optional `sites`. Colors are `blue`, `turquoise`, `green`, `yellow`, `orange`, `red`, `pink`, `purple` and `toolbar`
+- [ ] Site rules match the host and its subdomains. The longest match wins. Unassigned hosts stay in the current container
+- [ ] A top-level navigation to an assigned site switches the tab before sending a request to that site in the wrong session. It preserves the tab ID, row and branch position. Subframe navigations cannot switch the tab
+- [ ] Page-opened tabs inherit the opener's container unless a site rule overrides it. Blank tabs use `panels.<panel>.default_container` in `prefs.toml`; all panels default to no container
+- [ ] A container tab shows a 3 px container-color bar at the right of its row, or a short underline when pinned
+- [ ] `Command::SetContainer(tab, container)` reopens the current URL without moving the tab. A site assignment takes precedence over a manual change
 
 ### Tab tree and drag and drop
 
@@ -137,7 +147,7 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - [ ] The browser's internal controls use the dark component theme
 - [x] Preferences control history recording and the default search engine (`history_check.py`: `history remains empty in disabled profile`; `config_check.py`: `plain-query-suggests-google`, `plain-query-navigates-to-google`)
 - [ ] Preferences control the suggestion limit, empty-panel hiding, wheel switching, new-tab and page-opened-tab placement, and folded-branch closing
-- [x] WebKit Intelligent Tracking Prevention is enabled by default for every panel session; changing `privacy.tracking_prevention` applies to all sessions and persists across restart (`config_check.py`: `toggle-disables-itp-in-all-sessions`, `restart-starts-with-itp-disabled`)
+- [ ] WebKit Intelligent Tracking Prevention is enabled by default for all sessions. Changing `privacy.tracking_prevention` applies to all sessions and persists across restart
 
 ## How it works
 
@@ -147,7 +157,9 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 ## Implementation inventory
 
 - `src/main.rs` — opens the window, starts the engine on GPUI's Wayland display
-- `src/engine.rs` — WebKit thread: web views, network sessions, input dispatch, tab lifecycle
+- `src/engine.rs` — WebKit thread: web views, input dispatch, tab lifecycle and container changes
+- `src/engine/sessions.rs` — shared ephemeral session, named session storage and site filters
+- `src/containers.rs` — container file, validation and most-specific host rules
 - `src/wpe_display.rs` — `WPEDisplay` / `WPEView` subclasses that route `render_buffer` to the presenter
 - `src/presenter.rs` — DMA-BUF import, attach/commit, frame callbacks and buffer release
 - `src/page.rs` — native surface per tab, bounds, visibility, input, focus, cursor and rounded-corner composition overlay
@@ -176,7 +188,7 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - `examples/import_bookmarks.rs` — import from a synthetic Places database
 - `scripts/bookmarks_check.py` — private seat; bookmark shortcut, star, panel, navigation, folder drag, edit, delete and restart
 - `src/page.rs` — corner input mask geometry unit test (passed 2026-11-30; `/tmp/enpass-browser-tests.log`)
-- `scripts/smoke.py` — private seat (cage + nested niri); integrated shell, page input, basic navigation, settings and panel cookie isolation; 41/41 passed on retry after the layout changes (2026-11-30)
+- `scripts/smoke.py` — private seat (cage + nested niri); integrated shell, page input, basic navigation, settings and ephemeral session sharing across panels
 - `scripts/links_check.py` — private seat; engine link routing, open/close events and favicon event
 - `scripts/sidebar_check.py` — private seat; 10/10 passed on 2026-11-30 after the Firefox sidebar and rounded-corner changes (`/tmp/rounded-sidebar/results.json`). Uses favicon pixels for indentation, pinned appearance and panel-icon colours to locate buttons, with OCR for titles and counts. `ctrl_t` checks the active panel fill; `pin` checks pinned tile appearance
 - `scripts/layout.py` — shared scale-1 seat coordinates and OCR regions derived from `src/browser/style.rs` constants and local control offsets (test support, not a test)
@@ -203,7 +215,7 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 ## Out of scope
 
 - WebGPU: needs a WebKit build with a WebGPU backend
-- Persistent network sessions and downloads: not in the current scope
+- Downloads: not in the current scope
 - Sidebar multi-select, tab context menus, panel search and tab snapshots: excluded from the sidebar scope
-- Automatic Firefox profile discovery or import: the example accepts an explicit copy of the database only
+- Automatic Firefox bookmark profile discovery or import: the example accepts an explicit copy of the database only
 - X11 sessions: pages are presented on Wayland subsurfaces

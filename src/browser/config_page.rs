@@ -63,7 +63,7 @@ fn parse_value(kind: PrefKind, text: &str) -> Result<PrefValue, String> {
         PrefKind::Choice(choices) if !choices.contains(&text) => {
             Err(format!("Choose one of: {}.", choices.join(", ")))
         }
-        PrefKind::Choice(_) => Ok(PrefValue::Str(text.to_owned())),
+        PrefKind::Choice(_) | PrefKind::String => Ok(PrefValue::Str(text.to_owned())),
     }
 }
 

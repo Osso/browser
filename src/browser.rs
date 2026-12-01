@@ -26,6 +26,8 @@ mod sidebar;
 mod style;
 mod toolbar;
 
+use crate::Profile;
+use crate::containers::{ContainerId, Containers};
 use crate::engine::{Command, Engine, Event, PageCursor, TabId};
 use crate::history::History;
 use crate::page::Page;
@@ -74,10 +76,13 @@ fn is_config_url(url: &str) -> bool {
     url == CONFIG_URL
 }
 
-/// One network session per panel.
-pub fn container_count() -> usize {
-    PANELS.len()
-}
+// Same order as the sidebar panels. A default only applies when opening a tab.
+const PANEL_CONTAINER_PREFS: [&str; 4] = [
+    "panels.tabs.default_container",
+    "panels.reddit.default_container",
+    "panels.youtube.default_container",
+    "panels.globalcomix.default_container",
+];
 
 /// How long a dragged tab hovers over another before that one activates
 /// (Sidebery `dndTabActDelay`).
@@ -88,6 +93,7 @@ const DRAG_ACTIVATE_DELAY: Duration = Duration::from_millis(750);
 struct TabState {
     title: SharedString,
     url: String,
+    container: Option<ContainerId>,
     loading: bool,
     playing: bool,
     muted: bool,
@@ -151,6 +157,7 @@ pub struct Browser {
     sidebar_view: SidebarView,
     prefs: Rc<RefCell<Prefs>>,
     history: Rc<RefCell<History>>,
+    containers: Arc<Containers>,
     toolbar: Entity<Toolbar>,
     logins: Logins,
     bookmarks: BookmarksPanel,
@@ -166,14 +173,13 @@ impl Browser {
     pub fn new(
         engine: Engine,
         events: UnboundedReceiver<Event>,
-        prefs: Prefs,
-        history: History,
+        profile: Profile,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let engine = Rc::new(engine);
-        let prefs = Rc::new(RefCell::new(prefs));
-        let history = Rc::new(RefCell::new(history));
+        let prefs = Rc::new(RefCell::new(profile.prefs));
+        let history = Rc::new(RefCell::new(profile.history));
         let page = cx.new(|cx| Page::new(engine.clone(), window, cx));
         let BrowserControls {
             toolbar,
@@ -197,6 +203,7 @@ impl Browser {
             sidebar_view: SidebarView::Tabs,
             prefs,
             history,
+            containers: profile.containers,
             toolbar,
             logins: Logins::new(cx),
             bookmarks: BookmarksPanel::load(cx),
@@ -280,6 +287,9 @@ impl Browser {
                 opener,
                 background,
             } => self.adopt_tab(tab, opener, background, window, cx),
+            Event::ContainerChanged { tab, container } => {
+                self.update_tab(tab, |state| state.container = container);
+            }
             Event::CloseRequested(tab) => self.close_tab(tab, window, cx),
             Event::Navigation {
                 tab,
@@ -553,10 +563,26 @@ impl Browser {
         let surface = self.add_tab(id, panel, placement, window, cx)?;
         self.engine.send(Command::Open {
             tab: id,
-            container: panel,
+            container: self.panel_default_container(panel),
             surface,
         });
         Some(id)
+    }
+
+    fn panel_default_container(&self, panel: PanelId) -> Option<ContainerId> {
+        let prefs = self.prefs.borrow();
+        let id = prefs.str(PANEL_CONTAINER_PREFS[panel]);
+        if id.is_empty() {
+            return None;
+        }
+        if self.containers.find(id).is_none() {
+            log::warn!(
+                "panel {} names unknown default container {id:?}",
+                PANELS[panel].name
+            );
+            return None;
+        }
+        Some(id.to_owned())
     }
 
     /// A tab the page opened (link in a new tab, `window.open`): it goes
@@ -715,8 +741,7 @@ impl Browser {
         cx.notify();
     }
 
-    /// Moves a tab's branch to the end of another panel; its pages reload
-    /// in that panel's session.
+    /// Moves a tab's branch to the end of another panel without changing its containers.
     fn move_tab_to_panel(
         &mut self,
         id: TabId,
@@ -725,46 +750,21 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         self.drop_marker = None;
-        let from = self.tree.panel(id);
         self.tree.move_to_panel_end(id, panel);
-        self.finish_tab_move(id, from, window, cx);
+        self.finish_tab_move(id, window, cx);
     }
 
-    /// Updates the sessions and selection after changing a branch's position.
-    fn finish_tab_move(
-        &mut self,
-        id: TabId,
-        from: Option<PanelId>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let branch = self.tree.branch(id);
-        let to = self.tree.panel(id);
-        if to != from
-            && let Some(panel) = to
-        {
-            self.reopen_branch_in_panel(&branch, panel);
-        }
-        if branch.contains(&self.active) {
+    fn finish_tab_move(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tree.branch(id).contains(&self.active) {
             self.select_tab(self.active, window, cx);
         }
         cx.notify();
-    }
-
-    fn reopen_branch_in_panel(&self, branch: &[TabId], panel: PanelId) {
-        for &tab in branch {
-            self.engine.send(Command::Reopen {
-                tab,
-                container: panel,
-            });
-        }
     }
 
     /// Drops a dragged tab at the current marker.
     fn drop_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         let marker = self.drop_marker.take();
         self.hover_target = None;
-        let from = self.tree.panel(id);
         match marker {
             Some(DropMarker::Pinned) => self.tree.set_pinned(id, true),
             Some(_) => {
@@ -775,7 +775,7 @@ impl Browser {
             }
             None => {}
         }
-        self.finish_tab_move(id, from, window, cx);
+        self.finish_tab_move(id, window, cx);
     }
 
     fn set_drop_marker(&mut self, marker: Option<DropMarker>, cx: &mut Context<Self>) {

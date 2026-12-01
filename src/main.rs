@@ -1,6 +1,7 @@
 pub mod bookmarks;
 mod browser;
-mod engine;
+pub mod containers;
+pub mod engine;
 mod enpass;
 mod history;
 mod input;
@@ -11,6 +12,8 @@ mod settings;
 mod stats;
 mod tabs;
 mod wpe_display;
+
+use std::sync::Arc;
 
 use gpui_kit::*;
 
@@ -26,13 +29,27 @@ fn main() {
         });
 }
 
-fn load_profile() -> (prefs::Prefs, history::History) {
-    let prefs =
-        prefs::Prefs::load(prefs::Prefs::default_path()).unwrap_or_else(|error| exit(&error));
+struct Profile {
+    prefs: prefs::Prefs,
+    history: history::History,
+    containers: Arc<containers::Containers>,
+}
+
+fn load_profile() -> Profile {
+    let prefs_path = prefs::Prefs::default_path();
+    let containers_path = prefs_path.with_file_name("containers.toml");
+    let prefs = prefs::Prefs::load(prefs_path).unwrap_or_else(|error| exit(&error));
+    let containers = containers::Containers::load_or_create(&containers_path)
+        .map(Arc::new)
+        .unwrap_or_else(|error| exit(&error));
     let history = history::History::default_path()
         .and_then(history::History::open)
         .unwrap_or_else(|error| exit(&error));
-    (prefs, history)
+    Profile {
+        prefs,
+        history,
+        containers,
+    }
 }
 
 fn initialize_app(cx: &mut App) {
@@ -63,14 +80,13 @@ fn browser_window_options(cx: &App) -> WindowOptions {
     }
 }
 
-fn open_browser_window(profile: (prefs::Prefs, history::History), cx: &mut App) {
+fn open_browser_window(profile: Profile, cx: &mut App) {
     let options = browser_window_options(cx);
     if let Err(error) = gpui_kit::open_window(options, cx, |window, cx| {
         let display =
             page::wayland_display(window).unwrap_or_else(|error| exit(&format!("{error:#}")));
-        let (engine, events) = engine::Engine::start(browser::container_count(), display);
-        let (prefs, history) = profile;
-        cx.new(|cx| browser::Browser::new(engine, events, prefs, history, window, cx))
+        let (engine, events) = engine::Engine::start(profile.containers.clone(), display);
+        cx.new(|cx| browser::Browser::new(engine, events, profile, window, cx))
     }) {
         exit(&format!("open window: {error:#}"));
     }

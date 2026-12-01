@@ -10,10 +10,11 @@ use gpui_kit::*;
 use super::bookmarks_panel::BOOKMARKS_NAV;
 use super::style::{self, PanelColor, icon};
 use super::{Browser, SidebarView, TabState};
+use crate::containers::ContainerColor;
 use crate::engine::TabId;
 use crate::tabs::{PanelId, Placement, Row, Zone};
 
-/// One sidebar panel. Each panel has its own cookie session.
+/// One sidebar panel.
 pub struct Panel {
     pub name: &'static str,
     pub color: PanelColor,
@@ -349,21 +350,20 @@ impl Browser {
                     .left(favicon_offset)
                     .child(favicon_box(tab, active, false, style::PINNED_FAVICON)),
             )
-            .child(self.render_pinned_panel_stripe(panel))
+            .child(pinned_stripe(
+                self.container_color(tab)
+                    .unwrap_or_else(|| PANELS[panel].color.rgb()),
+            ))
             .when_some(tab.filter(|t| t.playing || t.muted), |this, tab| {
                 this.child(pinned_audio_badge(tab))
             })
             .map(|this| self.register_tab_interactions(this, id, cx))
     }
 
-    fn render_pinned_panel_stripe(&self, panel: PanelId) -> Div {
-        div()
-            .absolute()
-            .bottom(px(1.))
-            .left(px((style::PINNED_SIZE - style::PINNED_STRIPE) / 2.0))
-            .w(px(style::PINNED_STRIPE))
-            .h(px(2.))
-            .bg(PANELS[panel].color.rgb())
+    fn container_color(&self, tab: Option<&TabState>) -> Option<Rgba> {
+        let id = tab?.container.as_ref()?;
+        let container = self.containers.find(id)?;
+        Some(container_color(container.color))
     }
 
     fn register_tab_interactions(
@@ -520,9 +520,13 @@ impl Browser {
             })
             .child(self.render_tab_title(tab, audible))
             .child(self.render_close_button(id, cx))
-            .when(row.panel != 0, |this| {
-                this.child(self.render_panel_indicator(row.panel))
+            .when_some(self.container_color(tab), |this, color| {
+                this.child(tab_stripe(color, 3.))
             })
+            .when(
+                row.panel != 0 && self.container_color(tab).is_none(),
+                |this| this.child(tab_stripe(PANELS[row.panel].color.rgb(), 2.)),
+            )
     }
 
     fn render_tab_title(&self, tab: Option<&TabState>, audible: bool) -> Div {
@@ -540,16 +544,6 @@ impl Browser {
             .line_height(px(style::TITLE_LINE))
             .truncate()
             .child(tab.map_or_else(|| SharedString::from(""), |t| t.title.clone()))
-    }
-
-    fn render_panel_indicator(&self, panel: PanelId) -> Div {
-        div()
-            .absolute()
-            .right_0()
-            .top(px(style::RADIUS))
-            .w(px(2.))
-            .h(px(style::TAB_HEIGHT - style::RADIUS * 2.0))
-            .bg(PANELS[panel].color.rgb())
     }
 
     /// The favicon; on a parent it also folds and unfolds the branch.
@@ -741,6 +735,40 @@ impl Browser {
             self.select_panel(panel, window, cx);
         }
     }
+}
+
+fn container_color(color: ContainerColor) -> Rgba {
+    match color {
+        ContainerColor::Blue => rgb(0x37adff),
+        ContainerColor::Turquoise => rgb(0x00c79a),
+        ContainerColor::Green => rgb(0x51cd00),
+        ContainerColor::Yellow => rgb(0xffcb00),
+        ContainerColor::Orange => rgb(0xff9f00),
+        ContainerColor::Red => rgb(0xff613d),
+        ContainerColor::Pink => rgb(0xff4bda),
+        ContainerColor::Purple => rgb(0xc071fc),
+        ContainerColor::Toolbar => style::toolbar_fg(),
+    }
+}
+
+fn tab_stripe(color: Rgba, width: f32) -> Div {
+    div()
+        .absolute()
+        .right_0()
+        .top(px(style::RADIUS))
+        .w(px(width))
+        .h(px(style::TAB_HEIGHT - style::RADIUS * 2.0))
+        .bg(color)
+}
+
+fn pinned_stripe(color: Rgba) -> Div {
+    div()
+        .absolute()
+        .bottom(px(1.))
+        .left(px((style::PINNED_SIZE - style::PINNED_STRIPE) / 2.0))
+        .w(px(style::PINNED_STRIPE))
+        .h(px(2.))
+        .bg(color)
 }
 
 fn v_flex_full() -> Div {

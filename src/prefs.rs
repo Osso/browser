@@ -20,6 +20,7 @@ pub enum PrefKind {
     Bool,
     Int { min: i64, max: i64 },
     Choice(&'static [&'static str]),
+    String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,7 +51,20 @@ struct PrefEntry {
     description: &'static str,
 }
 
+const fn panel_container_pref(name: &'static str) -> PrefEntry {
+    PrefEntry {
+        name,
+        kind: PrefKind::String,
+        default: PrefValueRef::Str(""),
+        description: "Container ID from containers.toml for new tabs in this panel. Empty means no container.",
+    }
+}
+
 static PREFS: &[PrefEntry] = &[
+    panel_container_pref("panels.tabs.default_container"),
+    panel_container_pref("panels.reddit.default_container"),
+    panel_container_pref("panels.youtube.default_container"),
+    panel_container_pref("panels.globalcomix.default_container"),
     PrefEntry {
         name: "history.enabled",
         kind: PrefKind::Bool,
@@ -311,7 +325,7 @@ fn load_value(name: &str, raw: &toml::Value) -> Option<(String, PrefValue)> {
 
 fn validate_value(pref: &PrefEntry, value: &PrefValue) -> Result<(), String> {
     match (pref.kind, value) {
-        (PrefKind::Bool, PrefValue::Bool(_)) => Ok(()),
+        (PrefKind::Bool, PrefValue::Bool(_)) | (PrefKind::String, PrefValue::Str(_)) => Ok(()),
         (PrefKind::Int { min, max }, PrefValue::Int(value)) if (min..=max).contains(value) => {
             Ok(())
         }
@@ -333,7 +347,7 @@ fn kind_label(kind: PrefKind) -> &'static str {
     match kind {
         PrefKind::Bool => "boolean",
         PrefKind::Int { .. } => "integer",
-        PrefKind::Choice(_) => "string",
+        PrefKind::Choice(_) | PrefKind::String => "string",
     }
 }
 
