@@ -276,12 +276,13 @@ def check_dismissal(probe):
 
 
 def check_selection_clipboard(probe):
+    urls = "\n".join(probe.server.url(title) for title in ("Birch", "Atlas"))
     probe.modified_click("Atlas", "ctrl")
     probe.selected("Atlas", True)
     probe.modified_click("Birch", "ctrl")
     probe.context(probe.row("Atlas"))
     probe.choose("Copy URLs")
-    probe.paste("\n".join(probe.server.url(title) for title in ("Birch", "Atlas")))
+    probe.paste(urls)
     bookmark_selection(probe)
     probe.modified_click("Atlas", "ctrl")
     probe.selected("Atlas", False)
@@ -289,8 +290,8 @@ def check_selection_clipboard(probe):
     probe.selected("Birch", False)
     probe.modified_click("Atlas", "shift")
     probe.context(probe.row("Birch"))
-    probe.choose("Copy titles")
-    probe.paste("Birch\nAtlas")
+    probe.choose("Copy URLs")
+    probe.paste(urls)
     probe.activate("Birch")
     probe.selected("Atlas", False)
     before = probe.server.count("Birch")
@@ -318,7 +319,7 @@ def bookmark_selection(probe):
     probe.wait("bookmark-selection", bookmarks)
 
 
-def check_rename_color_duplicate(probe):
+def check_rename_duplicate(probe):
     probe.context(probe.row("Atlas"))
     probe.choose("Edit title")
     probe.seat.type("Amber")
@@ -327,11 +328,6 @@ def check_rename_color_duplicate(probe):
     probe.seat.click(*probe.row("Amber"))
     probe.navigate("Cedar")
     probe.rows("Birch", "Amber")
-    probe.context(probe.row("Amber"))
-    probe.submenu("Set color")
-    probe.choose("Blue", depth=1)
-    _, y = probe.row("Amber")
-    probe.wait("color-mark", lambda image: True if BLUE in pixels(image, (0, y - 8, 7, 20)) else None)
     count = probe.server.count("Cedar")
     probe.context(probe.row("Amber"))
     probe.choose("Duplicate")
@@ -357,8 +353,22 @@ def rows_case(probe):
     probe.navigate("Birch", new=True)
     check_dismissal(probe)
     check_selection_clipboard(probe)
-    check_rename_color_duplicate(probe)
+    check_rename_duplicate(probe)
     check_pinned_selection(probe)
+
+
+def optional_rows_case(probe):
+    probe.navigate("Atlas")
+    probe.navigate("Birch", new=True)
+    probe.context(probe.row("Atlas"))
+    probe.submenu("Set color")
+    probe.choose("Blue", depth=1)
+    _, y = probe.row("Atlas")
+    probe.wait("color-mark", lambda image: True if BLUE in pixels(image, (0, y - 8, 7, 20)) else None)
+    probe.modified_click("Atlas", "shift")
+    probe.context(probe.row("Birch"))
+    probe.choose("Copy titles")
+    probe.paste("Birch\nAtlas")
 
 
 def check_pinned_selection(probe):
@@ -516,12 +526,22 @@ def check_dimmed(probe):
     probe.wait("discarded-title-dimmed", measure)
 
 
+def check_default_tab_menu_omissions(probe, name, copy_label):
+    probe.menu_item(copy_label)
+    image = probe.seat.screenshot(name)
+    bounds = menu_crop(image, probe.anchor[0])
+    require(bounds is not None, f"{name}: no menu found in {image}")
+    for label in ("Set color", "Group", "Flatten", "Copy title", "Copy titles"):
+        require(not text_positions(image, label, bounds, psm=6), f"{name}: found {label} in {image}")
+
+
 def check_pinned(probe):
     probe.context(probe.row("Atlas"))
     probe.choose("Pin")
     probe.rows("Cedar")
     offset = len(probe.engine_log())
     probe.context(FIRST_PINNED_TILE)
+    check_default_tab_menu_omissions(probe, "pinned-default-tab-menu", "Copy URL")
     probe.choose("Unload")
     probe.retired(offset, [0])
     probe.page("Cedar document")
@@ -545,6 +565,7 @@ def check_multi_unload_close(probe):
     probe.modified_click("Birch", "ctrl")
     offset = len(probe.engine_log())
     probe.context(probe.row("Birch"))
+    check_default_tab_menu_omissions(probe, "selected-default-tab-menu", "Copy URLs")
     probe.choose("Unload")
     probe.retired(offset, [3, 2])
     probe.page("Cedar document")
@@ -629,8 +650,8 @@ def panel_case(probe):
     panel_context(probe)
     probe.choose("Select all tabs")
     probe.context(probe.row("Cedar"))
-    probe.choose("Copy titles")
-    probe.paste("Cedar\nAtlas\nBirch")
+    probe.choose("Copy URLs")
+    probe.paste("\n".join(probe.server.url(title) for title in ("Cedar", "Atlas", "Birch")))
     probe.seat.key("Escape")
     panel_context(probe)
     probe.submenu("Sort all")
@@ -1063,7 +1084,7 @@ def reload_limit_case(probe):
             "stopped progress still started a queued reload")
 
 
-CASES = {"rows": rows_case, "tree": tree_case, "unload": unload_case,
+CASES = {"rows": rows_case, "optional_rows": optional_rows_case, "tree": tree_case, "unload": unload_case,
          "shortcuts": shortcut_case, "panel": panel_case, "audio": audio_case,
          "containers": containers_case, "undo_history": undo_history_case,
          "custom_layout": custom_layout_case, "visual_editor": visual_editor_case,
@@ -1077,6 +1098,18 @@ CASES = {"rows": rows_case, "tree": tree_case, "unload": unload_case,
          "deferred_page_link": deferred_page_link_case}
 
 
+# Only cases that exercise a custom layout or an optional action set this pref.
+TAB_MENU_LAYOUTS = {
+    "optional_rows": ["duplicate", "color", "copy_titles"],
+    "tree": ["move", "sort_all", "duplicate", "flatten", "group"],
+    "scale": ["tools", "duplicate", "copy_urls", "copy_titles"],
+    "custom_layout": ["duplicate", {"name": "Actions", "items": ["copy_templates", "close_descendants"]},
+                      "-", "paste", "clear_site_data", "pin", "unload", "close", "edit_layout"],
+    "visual_editor": ["edit_layout", "duplicate", "pin", "close"],
+    "copy_in_container": ["open_copy", "close"],
+}
+
+
 def run_case(out, binary, server, case):
     case_out = out / case
     case_out.mkdir(parents=True, exist_ok=True)
@@ -1087,19 +1120,14 @@ def run_case(out, binary, server, case):
     prefs = ('"tabs.move_new_tab" = "start"\n'
              '"tabs.activate_last_on_panel_switch_loaded_only" = false\n'
              '"mouse.ctrlSelAct" = false\n')
+    if case in TAB_MENU_LAYOUTS:
+        prefs += f'"menu.tab_layout" = \'{json.dumps(TAB_MENU_LAYOUTS[case])}\'\n'
     if case == "custom_layout":
-        layout = ["duplicate", {"name": "Actions", "items": ["copy_templates", "close_descendants"]},
-                  "-", "paste", "clear_site_data", "pin", "unload", "close", "edit_layout"]
-        prefs += f'"menu.tab_layout" = \'{json.dumps(layout)}\'\n"menu.show_disabled" = false\n'
-    if case == "visual_editor":
-        layout = ["edit_layout", "duplicate", "pin", "close"]
-        prefs += f'"menu.tab_layout" = \'{json.dumps(layout)}\'\n'
+        prefs += '"menu.show_disabled" = false\n'
     if case == "deferred_page_link":
         prefs += ('"tabs.reopen_new_tab_in_container" = true\n'
                   '"panels.reddit.default_container" = "work"\n'
                   '"shortcuts.switch_to_panel_1" = "alt-shift-b"\n')
-    if case == "copy_in_container":
-        prefs += '"menu.tab_layout" = \'["open_copy","close"]\'\n'
     if case == "close_unloaded_successor":
         prefs += '"tabs.activate_after_closing_stay_in_panel" = true\n'
     if case == "metadata_batch":
