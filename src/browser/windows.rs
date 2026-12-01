@@ -249,7 +249,7 @@ impl Browser {
             successor,
         } = transfer;
         let surface_ids = self.window_surface_ids(&ids, cx);
-        destination.update(cx, |target, window, cx| {
+        destination.update(cx, |target, window, cx| -> Result<()> {
             self.move_window_surfaces(target, &surface_ids, window, cx)?;
             let states = self.take_tab_states(&ids, cx);
             target.receive_moved_tabs(incoming, states, active, window, cx);

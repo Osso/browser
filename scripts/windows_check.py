@@ -110,17 +110,18 @@ def verify_preview(probe, title):
     return probe.wait(f"picker-preview-{title}", preview)
 
 
-def move_to_existing(probe):
-    probe.context(probe.row("Atlas"))
+def open_destination_picker(probe, tab, destination):
+    probe.context(probe.row(tab))
     probe.submenu("Move to")
     probe.seat.click(*window_menu_entry(probe))
-    verify_preview(probe, "Birch")
+    return verify_preview(probe, destination)
+
+
+def move_to_existing(probe):
+    open_destination_picker(probe, "Atlas", "Birch")
     probe.seat.key("Escape")
     probe.wait("picker-dismissed", lambda image: True if not find_text(image, "Move to window", WINDOW_PICKER_REGION) else None)
-    probe.context(probe.row("Atlas"))
-    probe.submenu("Move to")
-    probe.seat.click(*window_menu_entry(probe))
-    verify_preview(probe, "Birch")
+    open_destination_picker(probe, "Atlas", "Birch")
     probe.seat.key("Down")
     probe.seat.key("Return")
 
@@ -174,6 +175,9 @@ def check_moves(probe):
     require(probe.engine_log().count("moved live tab") == 2, "expected two live engine transfers")
     close(private, destination)
     expect_windows(private, "Cedar", "Atlas")
+    focus(private, original)
+    probe.navigate("Delta", new=True)
+    probe.activate("Cedar")
     private.key("q", ("ctrl", "shift"))
     expect_exit(probe)
 
@@ -181,19 +185,34 @@ def check_moves(probe):
 def check_restored(probe):
     private = probe.seat
     ids = expect_windows(private, "Cedar", "Atlas")
-    focus(private, ids[expected_title("Cedar")])
-    probe.page("Cedar document")
-    probe.rows("Cedar")
-    close(private, ids[expected_title("Cedar")])
-    expect_windows(private, "Atlas")
-    focus(private, ids[expected_title("Atlas")])
+    cedar, atlas = (ids[expected_title(page)] for page in ("Cedar", "Atlas"))
+    focus(private, atlas)
     probe.page("Atlas document")
     probe.rows("Atlas")
+    focus(private, cedar)
+    probe.page("Cedar document")
+    probe.rows("Delta", "Cedar")
     restored_containers = [line for line in probe.engine_log().splitlines()
                            if 'ContainerChanged' in line and 'container: Some("work")' in line]
     require(len(restored_containers) == 2, "the restored windows lost their named container")
-    close(private, ids[expected_title("Atlas")])
+    move_unopened_tab(probe, cedar, atlas)
+    close(private, atlas)
     expect_exit(probe)
+
+
+def move_unopened_tab(probe, source, destination):
+    private = probe.seat
+    require(probe.server.count("Delta") == 1, "the inactive tab loaded during restore")
+    private.click(*open_destination_picker(probe, "Delta", "Atlas"))
+    probe.rows("Cedar")
+    close(private, source)
+    expect_windows(private, "Atlas")
+    focus(private, destination)
+    probe.rows("Atlas", "Delta")
+    require(probe.server.count("Delta") == 1, "the inactive tab loaded during transfer")
+    probe.activate("Delta")
+    require(probe.server.count("Delta") == 2, "activating the moved tab did not load it once")
+    require("moved live tab" not in probe.engine_log(), "unopened rows must not need a live view")
 
 
 def run_seat(binary, out, server, profile, checks):
