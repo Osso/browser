@@ -1,8 +1,14 @@
 //! Sidebar context menus, positioned in the browser's composition overlay.
 
 mod actions;
+mod layout;
+mod operations;
 mod panel;
+mod paste;
 mod sorting;
+
+use layout::{NamedRow, NamedTool};
+use operations::RelatedTabs;
 
 pub(super) use sorting::SortKey;
 use sorting::sort_submenu;
@@ -20,6 +26,7 @@ use super::bookmarks_panel::bookmark_star_svg;
 use super::style::{self, menu as theme, scaled_px};
 use crate::containers::ContainerId;
 use crate::engine::TabId;
+use crate::prefs::menu::{IGNORE_CONTAINERS, TAB_LAYOUT, parse_container_rules};
 use crate::tabs::PanelId;
 
 pub(super) use actions::{GROUP_URL, TitleEdit};
@@ -110,6 +117,10 @@ pub(super) enum Action {
     Collapse(PanelId),
     CloseDuplicates,
     HidePanel(PanelId),
+    EditMenu(&'static str),
+    CopyTemplate(String),
+    Paste(Option<PanelId>),
+    Related(RelatedTabs),
 }
 
 #[derive(Clone, Copy)]
@@ -133,14 +144,18 @@ impl Row {
     }
 
     fn conditional(label: impl Into<SharedString>, enabled: bool, action: Action) -> Self {
+        Self::run(label, enabled.then_some(action))
+    }
+
+    fn run(label: impl Into<SharedString>, action: Option<Action>) -> Self {
         Self::Item(Item {
             label: label.into(),
             color: None,
-            entry: Entry::Run(enabled.then_some(action)),
+            entry: Entry::Run(action),
         })
     }
 
-    fn submenu(label: &'static str, rows: Vec<Self>) -> Self {
+    fn submenu(label: impl Into<SharedString>, rows: Vec<Self>) -> Self {
         let menu = Menu {
             tools: Vec::new(),
             rows,
@@ -245,7 +260,7 @@ impl Browser {
         let tools = tab_tools(!self.closed_tabs.is_empty(), state.muted);
         let panel = self.tree.panel(first)?;
         let rows = self.tab_menu_rows(ids, pinned, state.color, panel, cx);
-        Some(Menu { tools, rows })
+        Some(self.build_tab_context_menu(TAB_LAYOUT, tools, rows))
     }
 
     fn tab_menu_rows(
@@ -255,44 +270,40 @@ impl Browser {
         color: Option<u32>,
         panel: PanelId,
         cx: &App,
-    ) -> Vec<Row> {
+    ) -> Vec<NamedRow> {
         let panel_move = (!pinned).then_some(panel);
-        let mut rows = vec![self.move_submenu(panel_move, self.other_windows_available(cx))];
-        rows.extend(self.container_submenu(ids));
-        if self.prefs.borrow().bool("menu.open_copy_in_container") {
-            rows.push(self.open_copy_submenu());
-        }
-        let site = ids.len() == 1
-            && self.tabs.get(&ids[0]).is_some_and(|tab| {
-                tab.url.starts_with("https://") || tab.url.starts_with("http://")
-            });
-        rows.push(Row::conditional(
-            "Site settings",
-            site,
-            Action::ConfigureSite,
-        ));
-        rows.extend([
-            color_submenu((ids.len() == 1).then_some(color)),
-            sort_submenu("Sort", true, false),
-            sort_submenu(
-                "Sort tree",
-                ids.len() > 1 || ids.iter().any(|&id| self.tree.is_parent(id)),
-                true,
+        let can_sort_tree = ids.len() > 1 || ids.iter().any(|&id| self.tree.is_parent(id));
+        let mut rows = vec![
+            (
+                "move",
+                self.move_submenu(panel_move, self.other_windows_available(cx)),
             ),
-            Row::Separator,
-        ]);
+            ("color", color_submenu((ids.len() == 1).then_some(color))),
+            ("sort", sort_submenu("Sort", true, false)),
+            ("sort_tree", sort_submenu("Sort tree", can_sort_tree, true)),
+            (
+                "close",
+                Row::conditional("Close", self.tabs.len() > 1, Action::Close),
+            ),
+        ];
+        rows.extend(self.container_submenu(ids).map(|row| ("reopen", row)));
+        rows.extend(self.site_menu_rows(ids));
         rows.extend(tab_operations(pinned, ids.len(), self.can_unload(ids)));
-        if !pinned {
-            rows.extend([
-                Row::Separator,
-                Row::action("Group", Action::Group),
-                Row::conditional("Flatten", self.tree.can_flatten(ids), Action::Flatten),
-            ]);
+        rows.extend(self.optional_tab_rows(ids, pinned));
+        rows
+    }
+
+    fn site_menu_rows(&self, ids: &[TabId]) -> Vec<NamedRow> {
+        let site = matches!(ids, [id] if self.tabs.get(id).is_some_and(|tab| {
+            tab.url.starts_with("https://") || tab.url.starts_with("http://")
+        }));
+        let mut rows = vec![(
+            "site_settings",
+            Row::conditional("Site settings", site, Action::ConfigureSite),
+        )];
+        if self.prefs.borrow().bool("menu.open_copy_in_container") {
+            rows.push(("open_copy", self.open_copy_submenu()));
         }
-        rows.extend([
-            Row::Separator,
-            Row::conditional("Close", self.tabs.len() > 1, Action::Close),
-        ]);
         rows
     }
 
@@ -301,8 +312,13 @@ impl Browser {
         if containers.is_empty() || ids.iter().all(|&id| self.is_internal_tab(id)) {
             return None;
         }
+        let ignore = parse_container_rules(self.prefs.borrow().str(IGNORE_CONTAINERS))
+            .expect("container ignore preference is validated");
+        let containers = containers
+            .iter()
+            .filter(|container| !ignore.iter().any(|rule| rule.matches(&container.name)));
         let mut rows = vec![self.container_destination(ids, "No container".into(), None)];
-        rows.extend(containers.iter().map(|container| {
+        rows.extend(containers.map(|container| {
             self.container_destination(
                 ids,
                 container.name.clone().into(),
@@ -483,7 +499,7 @@ fn render_menu_chain(
     overlay
 }
 
-fn tab_tools(can_undo: bool, muted: bool) -> Vec<Tool> {
+fn tab_tools(can_undo: bool, muted: bool) -> Vec<NamedTool> {
     let mute_label = if muted { "Unmute" } else { "Mute" };
     let mute_icon = if muted {
         style::icon::LOUD
@@ -491,26 +507,35 @@ fn tab_tools(can_undo: bool, muted: bool) -> Vec<Tool> {
         style::icon::MUTE
     };
     vec![
-        Tool::undo(can_undo),
-        Tool {
-            label: mute_label,
-            icon: Cow::Borrowed(mute_icon),
-            action: Some(Action::Mute(!muted)),
-        },
-        Tool {
-            label: "Reload",
-            icon: Cow::Borrowed(style::icon::RELOAD),
-            action: Some(Action::Reload),
-        },
-        Tool {
-            label: "Add to bookmarks",
-            icon: Cow::Owned(bookmark_star_svg(false)),
-            action: Some(Action::Bookmark),
-        },
+        ("undo", Tool::undo(can_undo)),
+        (
+            "mute",
+            Tool {
+                label: mute_label,
+                icon: Cow::Borrowed(mute_icon),
+                action: Some(Action::Mute(!muted)),
+            },
+        ),
+        (
+            "reload",
+            Tool {
+                label: "Reload",
+                icon: Cow::Borrowed(style::icon::RELOAD),
+                action: Some(Action::Reload),
+            },
+        ),
+        (
+            "bookmark",
+            Tool {
+                label: "Add to bookmarks",
+                icon: Cow::Owned(bookmark_star_svg(false)),
+                action: Some(Action::Bookmark),
+            },
+        ),
     ]
 }
 
-fn tab_operations(pinned: bool, count: usize, can_unload: bool) -> Vec<Row> {
+fn tab_operations(pinned: bool, count: usize, can_unload: bool) -> Vec<NamedRow> {
     let pin_label = if pinned { "Unpin" } else { "Pin" };
     let urls = if count == 1 { "Copy URL" } else { "Copy URLs" };
     let titles = if count == 1 {
@@ -519,14 +544,20 @@ fn tab_operations(pinned: bool, count: usize, can_unload: bool) -> Vec<Row> {
         "Copy titles"
     };
     let mut rows = vec![
-        Row::action(pin_label, Action::Pin(!pinned)),
-        Row::action("Duplicate", Action::Duplicate),
-        Row::conditional("Unload", can_unload, Action::Unload),
-        Row::action(urls, Action::Copy(CopyField::Url)),
-        Row::action(titles, Action::Copy(CopyField::Title)),
+        ("pin", Row::action(pin_label, Action::Pin(!pinned))),
+        ("duplicate", Row::action("Duplicate", Action::Duplicate)),
+        (
+            "unload",
+            Row::conditional("Unload", can_unload, Action::Unload),
+        ),
+        ("copy_urls", Row::action(urls, Action::Copy(CopyField::Url))),
+        (
+            "copy_titles",
+            Row::action(titles, Action::Copy(CopyField::Title)),
+        ),
     ];
     if !pinned {
-        rows.push(Row::action("Edit title", Action::EditTitle));
+        rows.push(("edit_title", Row::action("Edit title", Action::EditTitle)));
     }
     rows
 }
@@ -707,7 +738,10 @@ mod tests {
     #[test]
     fn tab_menu_stays_inside_the_window_at_bottom_right() {
         let menu = Menu {
-            tools: tab_tools(true, false),
+            tools: tab_tools(true, false)
+                .into_iter()
+                .map(|(_, tool)| tool)
+                .collect(),
             rows: vec![Row::action("Unload", Action::Unload), Row::Separator],
         };
         let viewport = size(px(320.), px(150.));

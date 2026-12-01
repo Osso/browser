@@ -203,6 +203,8 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [ ] Undo close restores both directions of WebKit navigation history, including the position in that history at the time of close (`tab_menu_check.py`: `undo_history`).
 - [ ] Dropping a tab on either side of a pinned tile inserts it there. A pinned tab can change slots. Pinning a parent leaves its unpinned descendants in the regular list.
 - [ ] The right button on a tab's close control closes the full branch, with the configured warning policy.
+- [ ] **Edit menu layout** opens the tab or tab-panel layout preference. It must accept reordered action IDs, dividers, and named menus with their own ordered items. Removing an ID hides it; adding it again restores it. Reset restores the default layout. Hide unavailable entries and icons by preference; container names and patterns can hide destinations without deleting their containers.
+- [ ] Both tab menus offer optional Paste tabs. The tab menu can also add named copy templates, unload other tabs, close duplicates, and close descendants, a branch, tabs above, tabs below, or other tabs.
 - [x] Set color marks a tab row (`tab_menu_check.py`: `rows`).
 - [ ] Set color marks a pinned tile; the seat probe checks the regular row mark only.
 - [x] Unload dims the title and favicon but keeps the row or tile. If the active tab is targeted, a visible successor activates first; the last available tab stays active. Selecting a discarded tab creates a new view in its session, requests the page again, and restores back/forward history (`tab_menu_check.py`: `unload`, `audio`).

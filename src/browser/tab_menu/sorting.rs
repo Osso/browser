@@ -18,6 +18,9 @@ pub(in crate::browser) enum SortKey {
 }
 
 pub(super) fn sort_submenu(label: &'static str, enabled: bool, tree: bool) -> Row {
+    if !enabled {
+        return Row::run(label, None);
+    }
     let directions = [
         ("Title (A–Z)", SortKey::Title, false),
         ("Title (Z–A)", SortKey::Title, true),
@@ -32,7 +35,7 @@ pub(super) fn sort_submenu(label: &'static str, enabled: bool, tree: bool) -> Ro
         } else {
             Action::Sort(key, reverse)
         };
-        Row::conditional(label, enabled, action)
+        Row::action(label, action)
     });
     Row::submenu(label, rows.into())
 }

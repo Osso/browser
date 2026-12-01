@@ -1,0 +1,230 @@
+use std::collections::HashSet;
+
+use regex::Regex;
+use serde::Deserialize;
+
+use super::{PrefEntry, PrefKind, PrefValueRef, sidebar_bool};
+
+pub(crate) const TAB_LAYOUT: &str = "menu.tab_layout";
+pub(crate) const PANEL_LAYOUT: &str = "menu.tab_panel_layout";
+pub(crate) const IGNORE_CONTAINERS: &str = "menu.ignore_containers";
+
+const TAB_DEFAULT: &str = r#"["tools","move","reopen","open_copy","site_settings","color","sort","sort_tree","-","pin","duplicate","unload","copy_urls","copy_titles","edit_title","-","group","flatten","-","close","edit_layout"]"#;
+const PANEL_DEFAULT: &str = r#"["tools","sort","-","select_all","collapse","dedupe","close","-","save_bookmarks","restore_bookmarks","convert_bookmarks","-","hide","-","settings","link_bookmarks","unlink_bookmarks","new_panel","remove_panel","edit_layout"]"#;
+const TOOL_ACTIONS: &[&str] = &[
+    "tools",
+    "undo",
+    "mute",
+    "reload",
+    "unload",
+    "edit_layout",
+    "paste",
+];
+const TAB_ACTIONS: &[&str] = &[
+    "move",
+    "reopen",
+    "open_copy",
+    "site_settings",
+    "color",
+    "sort",
+    "sort_tree",
+    "pin",
+    "duplicate",
+    "copy_urls",
+    "copy_titles",
+    "copy_templates",
+    "edit_title",
+    "group",
+    "flatten",
+    "bookmark",
+    "close",
+    "unload_others",
+    "dedupe",
+    "close_descendants",
+    "close_branch",
+    "close_above",
+    "close_below",
+    "close_others",
+];
+const PANEL_ACTIONS: &[&str] = &[
+    "sort",
+    "select_all",
+    "collapse",
+    "dedupe",
+    "close",
+    "hide",
+    "settings",
+    "save_bookmarks",
+    "restore_bookmarks",
+    "convert_bookmarks",
+    "link_bookmarks",
+    "unlink_bookmarks",
+    "new_panel",
+    "remove_panel",
+];
+const MAX_SUBMENU_DEPTH: usize = 4;
+
+pub(super) static ENTRIES: &[PrefEntry] = &[
+    sidebar_bool(
+        "menu.show_disabled",
+        true,
+        "Show unavailable tab and tab-panel menu actions.",
+    ),
+    sidebar_bool(
+        "menu.show_icons",
+        true,
+        "Show icons and color swatches in tab and tab-panel menus.",
+    ),
+    string(
+        IGNORE_CONTAINERS,
+        "",
+        "Hide named containers in tab menus: comma-separated names or /regex/ patterns.",
+    ),
+    string(
+        TAB_LAYOUT,
+        TAB_DEFAULT,
+        "Tab menu: reorder IDs, use '-' for a divider, or add {\"name\":\"More\",\"items\":[\"paste\"]}. Optional IDs: copy_templates, paste, unload_others, dedupe, close_descendants, close_branch, close_above, close_below, close_others. Reset restores defaults.",
+    ),
+    string(
+        PANEL_LAYOUT,
+        PANEL_DEFAULT,
+        "Tab-panel menu: reorder IDs, use '-' for a divider, or add {\"name\":\"More\",\"items\":[\"paste\"]}. Optional ID: paste. Reset restores defaults.",
+    ),
+];
+
+const fn string(name: &'static str, default: &'static str, description: &'static str) -> PrefEntry {
+    PrefEntry {
+        name,
+        kind: PrefKind::String,
+        default: PrefValueRef::Str(default),
+        description,
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub(crate) enum LayoutEntry {
+    Action(String),
+    Submenu {
+        name: String,
+        items: Vec<LayoutEntry>,
+    },
+}
+
+pub(crate) fn read_layout(pref: &str, input: &str) -> Result<Vec<LayoutEntry>, String> {
+    let actions = if pref == TAB_LAYOUT {
+        TAB_ACTIONS
+    } else {
+        PANEL_ACTIONS
+    };
+    let entries = serde_json::from_str::<Vec<LayoutEntry>>(input)
+        .map_err(|error| format!("Invalid menu layout: {error}"))?;
+    validate_entries(&entries, actions, &mut HashSet::new(), 0)?;
+    Ok(entries)
+}
+
+fn validate_entries<'a>(
+    entries: &'a [LayoutEntry],
+    actions: &[&str],
+    seen: &mut HashSet<&'a str>,
+    depth: usize,
+) -> Result<(), String> {
+    if depth > MAX_SUBMENU_DEPTH {
+        return Err(format!("Use at most {MAX_SUBMENU_DEPTH} nested menus."));
+    }
+    for entry in entries {
+        match entry {
+            LayoutEntry::Action(key) => validate_action(key, actions, seen, depth)?,
+            LayoutEntry::Submenu { name, items } => {
+                if name.trim().is_empty() {
+                    return Err("Enter a submenu name.".into());
+                }
+                validate_entries(items, actions, seen, depth + 1)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_action<'a>(
+    key: &'a str,
+    actions: &[&str],
+    seen: &mut HashSet<&'a str>,
+    depth: usize,
+) -> Result<(), String> {
+    if key == "-" {
+        return Ok(());
+    }
+    if !actions.contains(&key) && !TOOL_ACTIONS.contains(&key) {
+        return Err(format!("Unknown menu action: {key}"));
+    }
+    if key == "tools" && depth > 0 {
+        return Err("Keep 'tools' at the top menu level, or use individual tool IDs.".into());
+    }
+    if !seen.insert(key) {
+        return Err(format!("Menu action appears twice: {key}"));
+    }
+    Ok(())
+}
+
+pub(crate) enum ContainerRule {
+    Name(String),
+    Pattern(Regex),
+}
+
+impl ContainerRule {
+    pub(crate) fn matches(&self, name: &str) -> bool {
+        match self {
+            Self::Name(text) => text == name,
+            Self::Pattern(pattern) => pattern.is_match(name),
+        }
+    }
+}
+
+pub(crate) fn parse_container_rules(input: &str) -> Result<Vec<ContainerRule>, regex::Error> {
+    input
+        .split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            match part
+                .strip_prefix('/')
+                .and_then(|part| part.strip_suffix('/'))
+            {
+                Some(pattern) => Regex::new(pattern).map(ContainerRule::Pattern),
+                None => Ok(ContainerRule::Name(part.to_owned())),
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        PANEL_DEFAULT, PANEL_LAYOUT, TAB_DEFAULT, TAB_LAYOUT, parse_container_rules, read_layout,
+    };
+
+    #[test]
+    fn invalid_menu_layout_does_not_replace_the_defaults() {
+        assert!(read_layout(TAB_LAYOUT, TAB_DEFAULT).is_ok());
+        assert!(read_layout(PANEL_LAYOUT, PANEL_DEFAULT).is_ok());
+        assert!(
+            read_layout(
+                TAB_LAYOUT,
+                r#"["pin",{"name":"Work","items":["copy_templates","-"]}]"#
+            )
+            .is_ok()
+        );
+        assert!(read_layout(TAB_LAYOUT, r#"["pin",{"name":"Work","items":["pin"]}]"#).is_err());
+        assert!(read_layout(PANEL_LAYOUT, r#"["pin"]"#).is_err());
+    }
+
+    #[test]
+    fn container_names_match_exactly_unless_the_rule_is_a_pattern() {
+        let rules = parse_container_rules("Work, /^Test [0-9]+$/").unwrap();
+        assert!(rules.iter().any(|rule| rule.matches("Work")));
+        assert!(rules.iter().any(|rule| rule.matches("Test 2")));
+        assert!(!rules.iter().any(|rule| rule.matches("Not Work")));
+        assert!(parse_container_rules("/[bad/").is_err());
+    }
+}

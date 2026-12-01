@@ -96,6 +96,10 @@ impl Browser {
             Action::Collapse(panel) => self.tree.collapse_inactive(panel, self.active),
             Action::CloseDuplicates => self.close_panel_duplicates(ids, window, cx),
             Action::HidePanel(panel) => self.hide_nav_panel(panel, window, cx),
+            Action::EditMenu(pref) => self.edit_menu_layout(pref, window, cx),
+            Action::CopyTemplate(template) => self.copy_tab_text(ids, &template, cx),
+            Action::Paste(panel) => self.paste_tabs(ids, panel, cx),
+            Action::Related(target) => self.run_related_tab_action(ids, target, window, cx),
         }
         self.session_changed(cx);
     }
@@ -226,6 +230,10 @@ impl Browser {
             CopyField::Url => URLS,
             CopyField::Title => TITLES,
         };
+        self.copy_tab_text(ids, template, cx);
+    }
+
+    fn copy_tab_text(&self, ids: &[TabId], template: &str, cx: &mut Context<Self>) {
         let text = self.format_copy(ids, template);
         if !text.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(text));

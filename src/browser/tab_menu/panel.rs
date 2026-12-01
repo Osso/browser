@@ -3,9 +3,10 @@ use std::collections::HashSet;
 
 use gpui_kit::{Context, Window};
 
-use super::{Action, Menu, Row, Tool, sort_submenu};
+use super::{Action, Menu, NamedTool, Row, Tool, sort_submenu};
 use crate::browser::{Browser, style};
 use crate::engine::TabId;
+use crate::prefs::menu::PANEL_LAYOUT;
 use crate::tabs::PanelId;
 
 impl Browser {
@@ -15,78 +16,123 @@ impl Browser {
         let tools = self.panel_menu_tools(&regular, &all);
         let has_tabs = !regular.is_empty();
         let rows = vec![
-            sort_submenu("Sort all", regular.len() > 1, true),
-            Row::Separator,
-            Row::conditional("Select all tabs", has_tabs, Action::SelectAll(panel)),
-            Row::conditional(
-                "Collapse inactive branches",
-                regular.len() >= 3,
-                Action::Collapse(panel),
+            ("sort", sort_submenu("Sort all", regular.len() > 1, true)),
+            (
+                "select_all",
+                Row::conditional("Select all tabs", has_tabs, Action::SelectAll(panel)),
             ),
-            Row::conditional(
-                "Close duplicates",
-                !self.find_panel_duplicates(&regular).is_empty(),
-                Action::CloseDuplicates,
+            (
+                "collapse",
+                Row::conditional(
+                    "Collapse inactive branches",
+                    regular.len() >= 3,
+                    Action::Collapse(panel),
+                ),
             ),
-            Row::conditional("Close tabs", has_tabs && self.tabs.len() > 1, Action::Close),
-            Row::Separator,
-            Row::conditional(
-                "Save panel in bookmarks",
-                !all.is_empty(),
-                Action::SavePanelBookmarks(panel, false),
+            (
+                "dedupe",
+                Row::conditional(
+                    "Close duplicates",
+                    !self.find_panel_duplicates(&regular).is_empty(),
+                    Action::CloseDuplicates,
+                ),
             ),
-            Row::action(
-                "Restore from bookmarks",
-                Action::RestorePanelBookmarks(panel),
+            (
+                "close",
+                Row::conditional("Close tabs", has_tabs && self.tabs.len() > 1, Action::Close),
             ),
-            Row::conditional(
-                "Convert to bookmarks",
-                self.panel_ids().len() > 1,
-                Action::SavePanelBookmarks(panel, true),
+            (
+                "save_bookmarks",
+                Row::conditional(
+                    "Save panel in bookmarks",
+                    !all.is_empty(),
+                    Action::SavePanelBookmarks(panel, false),
+                ),
             ),
-            Row::Separator,
-            Row::conditional(
-                "Hide panel",
-                self.nearest_unhidden_panel(panel).is_some(),
-                Action::HidePanel(panel),
+            (
+                "restore_bookmarks",
+                Row::action(
+                    "Restore from bookmarks",
+                    Action::RestorePanelBookmarks(panel),
+                ),
             ),
-            Row::Separator,
-            Row::action("Panel settings", Action::EditPanel(panel)),
-            Row::action("Link bookmark folder", Action::LinkPanelBookmarks(panel)),
-            Row::conditional(
-                "Unlink bookmarks",
-                self.panel(panel).linked_bookmark_folder.is_some(),
-                Action::UnlinkPanelBookmarks(panel),
+            (
+                "convert_bookmarks",
+                Row::conditional(
+                    "Convert to bookmarks",
+                    self.panel_ids().len() > 1,
+                    Action::SavePanelBookmarks(panel, true),
+                ),
             ),
-            Row::action("New panel", Action::NewPanel),
-            Row::conditional(
-                "Remove panel",
-                self.panel_ids().len() > 1,
-                Action::RemovePanel(panel),
+            (
+                "hide",
+                Row::conditional(
+                    "Hide panel",
+                    self.nearest_unhidden_panel(panel).is_some(),
+                    Action::HidePanel(panel),
+                ),
+            ),
+            (
+                "settings",
+                Row::action("Panel settings", Action::EditPanel(panel)),
+            ),
+            (
+                "link_bookmarks",
+                Row::action("Link bookmark folder", Action::LinkPanelBookmarks(panel)),
+            ),
+            (
+                "unlink_bookmarks",
+                Row::conditional(
+                    "Unlink bookmarks",
+                    self.panel(panel).linked_bookmark_folder.is_some(),
+                    Action::UnlinkPanelBookmarks(panel),
+                ),
+            ),
+            ("new_panel", Row::action("New panel", Action::NewPanel)),
+            (
+                "remove_panel",
+                Row::conditional(
+                    "Remove panel",
+                    self.panel_ids().len() > 1,
+                    Action::RemovePanel(panel),
+                ),
+            ),
+            (
+                "paste",
+                Row::action("Paste tabs", Action::Paste(Some(panel))),
             ),
         ];
-        Menu { tools, rows }
+        self.build_tab_context_menu(PANEL_LAYOUT, tools, rows)
     }
 
-    fn panel_menu_tools(&self, regular: &[TabId], all: &[TabId]) -> Vec<Tool> {
+    fn panel_menu_tools(&self, regular: &[TabId], all: &[TabId]) -> Vec<NamedTool> {
         let audible = all.iter().any(|id| self.is_audible(*id));
         vec![
-            Tool::undo(!self.closed_tabs.is_empty()),
-            Tool {
-                label: "Mute all audible",
-                icon: Cow::Borrowed(style::icon::MUTE),
-                action: audible.then_some(Action::Mute(true)),
-            },
-            Tool {
-                label: "Reload tabs",
-                icon: Cow::Borrowed(style::icon::RELOAD),
-                action: (!regular.is_empty()).then_some(Action::Reload),
-            },
-            Tool {
-                label: "Unload tabs",
-                icon: Cow::Borrowed(style::icon::UNLOAD),
-                action: self.can_unload(all).then_some(Action::Unload),
-            },
+            ("undo", Tool::undo(!self.closed_tabs.is_empty())),
+            (
+                "mute",
+                Tool {
+                    label: "Mute all audible",
+                    icon: Cow::Borrowed(style::icon::MUTE),
+                    action: audible.then_some(Action::Mute(true)),
+                },
+            ),
+            (
+                "reload",
+                Tool {
+                    label: "Reload tabs",
+                    icon: Cow::Borrowed(style::icon::RELOAD),
+                    action: (!regular.is_empty()).then_some(Action::Reload),
+                },
+            ),
+            (
+                "unload",
+                Tool {
+                    label: "Unload tabs",
+                    icon: Cow::Borrowed(style::icon::UNLOAD),
+                    action: self.can_unload(all).then_some(Action::Unload),
+                },
+            ),
         ]
     }
 
@@ -135,7 +181,7 @@ impl Browser {
         self.close_tabs_without_children(&duplicates, window, cx);
     }
 
-    fn find_panel_duplicates(&self, ids: &[TabId]) -> Vec<TabId> {
+    pub(super) fn find_panel_duplicates(&self, ids: &[TabId]) -> Vec<TabId> {
         let mut seen = HashSet::new();
         ids.iter()
             .copied()

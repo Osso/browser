@@ -8,6 +8,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+pub(crate) mod menu;
 mod mouse;
 mod shortcuts;
 pub(crate) use shortcuts::shortcut_for_event;
@@ -581,6 +582,7 @@ fn entries() -> impl Iterator<Item = &'static PrefEntry> {
         .chain(appearance::ENTRIES)
         .chain(tab_prefs::TAB_PREFS)
         .chain(bookmarks::ENTRIES)
+        .chain(menu::ENTRIES)
 }
 
 fn find_pref(name: &str) -> Option<&'static PrefEntry> {
@@ -676,6 +678,16 @@ fn validate_value(pref: &PrefEntry, value: &PrefValue) -> Result<(), String> {
     match (pref.kind, value) {
         (PrefKind::String, PrefValue::Str(value)) if pref.name == "sidebar.nav_layout" => {
             nav_items(value).map(|_| ())
+        }
+        (PrefKind::String, PrefValue::Str(value))
+            if matches!(pref.name, menu::TAB_LAYOUT | menu::PANEL_LAYOUT) =>
+        {
+            menu::read_layout(pref.name, value).map(|_| ())
+        }
+        (PrefKind::String, PrefValue::Str(value)) if pref.name == menu::IGNORE_CONTAINERS => {
+            menu::parse_container_rules(value)
+                .map(|_| ())
+                .map_err(|error| error.to_string())
         }
         (PrefKind::Bool, PrefValue::Bool(_)) | (PrefKind::String, PrefValue::Str(_)) => Ok(()),
         (PrefKind::Int { min, max }, PrefValue::Int(value)) if (min..=max).contains(value) => {

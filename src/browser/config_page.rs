@@ -38,7 +38,13 @@ struct Edit {
 
 impl Edit {
     fn multiline(self) -> bool {
-        matches!(self.name, "sidebar.copy_templates" | "tabs.badge_rules") || self.style_variables()
+        matches!(
+            self.name,
+            "sidebar.copy_templates"
+                | "tabs.badge_rules"
+                | crate::prefs::menu::TAB_LAYOUT
+                | crate::prefs::menu::PANEL_LAYOUT
+        ) || self.style_variables()
     }
 
     fn style_variables(self) -> bool {
