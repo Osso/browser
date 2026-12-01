@@ -28,6 +28,10 @@ impl Format {
 impl Snapshot {
     pub(crate) fn export(&self, path: &Path, format: Format, full_tree: bool) -> Result<()> {
         ensure!(path.is_absolute(), "Use an absolute file path");
+        ensure!(
+            path.file_name().is_some_and(|name| name != "session.json"),
+            "Use a file name other than session.json"
+        );
         let bytes = match format {
             Format::Json => serde_json::to_vec_pretty(self)?,
             Format::Markdown => self.markdown(full_tree).into_bytes(),
@@ -123,17 +127,7 @@ pub(super) fn export_base(snapshot: &Snapshot, template: &str) -> Result<String>
         let (specifier, remaining) = token
             .split_at_checked(1)
             .context("Invalid snapshot export date token")?;
-        let native = match specifier {
-            "Y" => "%Y",
-            "M" => "%m",
-            "D" => "%d",
-            "h" => "%H",
-            "m" => "%M",
-            "s" => "%S",
-            "%" => "%%",
-            _ => anyhow::bail!("Invalid snapshot export date token %{specifier}"),
-        };
-        items.extend(StrftimeItems::new(native));
+        items.extend(StrftimeItems::new(translate_date_token(specifier)?));
         rest = remaining;
     }
     items.push(Item::Literal(rest));
@@ -151,4 +145,17 @@ pub(super) fn export_base(snapshot: &Snapshot, template: &str) -> Result<String>
         "Export path must stay under Downloads"
     );
     Ok(rendered)
+}
+
+fn translate_date_token(token: &str) -> Result<&'static str> {
+    Ok(match token {
+        "Y" => "%Y",
+        "M" => "%m",
+        "D" => "%d",
+        "h" => "%H",
+        "m" => "%M",
+        "s" => "%S",
+        "%" => "%%",
+        _ => anyhow::bail!("Invalid snapshot export date token %{token}"),
+    })
 }

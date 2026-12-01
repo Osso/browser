@@ -66,6 +66,7 @@ def start_profile(profile):
     config.mkdir(parents=True)
     (config / "prefs.toml").write_text(PREFS)
     (config / "containers.toml").write_text(CONTAINER_PROFILE)
+    (profile / "config/user-dirs.dirs").write_text(f'XDG_DOWNLOAD_DIR="{profile / "downloads"}"\n')
     session = session_path(profile)
     session.parent.mkdir(parents=True)
     session.write_bytes(SESSION_SENTINEL)
@@ -104,8 +105,13 @@ def export_import_remove(probe, profile, export, expected):
     require(export.exists(), "Removing an imported snapshot deleted its export")
 
 
+def snapshot_seat(profile, out):
+    env = {**profile_env(profile), "HOME": str(profile)}
+    return seat.Seat([str(seat.TARGET / "debug/browser")], out, env=env, scale=1)
+
+
 def capture_before_restart(profile, out, server):
-    with seat.Seat([str(seat.TARGET / "debug/browser")], out, env=profile_env(profile), scale=1) as private:
+    with snapshot_seat(profile, out) as private:
         private.wait_for_window("browser")
         probe = SessionProbe(private, server)
         create_tree(probe)
@@ -126,6 +132,7 @@ def capture_before_restart(profile, out, server):
         click_label(probe, "Create snapshot", VIEW_HEADER)
         _, current = expect_count(profile, 2)
         expected = inspect_saved(current, server)
+        require(not (profile / "downloads").exists(), "Default settings exported a capture")
         export_import_remove(probe, profile, out / "export.json", expected)
         focus(private, normal)
         private.key("q", CTRL_SHIFT)
@@ -149,7 +156,7 @@ def restored_tree(probe):
 
 
 def restore_after_restart(profile, out, server, saved):
-    with seat.Seat([str(seat.TARGET / "debug/browser")], out, env=profile_env(profile), scale=1) as private:
+    with snapshot_seat(profile, out) as private:
         private.wait_for_window("browser")
         probe = SessionProbe(private, server)
         window_id(probe, "New Tab")
@@ -171,8 +178,23 @@ def restore_after_restart(profile, out, server, saved):
         probe.navigate("Amber")
         automatic_snapshot_and_prune(profile, server)
         focus(private, restored)
+        check_selected_private_restore(probe)
+        focus(private, restored)
         private.key("q", CTRL_SHIFT)
         expect_exit(probe)
+
+
+def check_selected_private_restore(probe):
+    open_viewer(probe)
+    _, y = ui_point(probe, "Grove", (SIDEBAR_WIDTH, 0, SCREEN_WIDTH - SIDEBAR_WIDTH, SCREEN_HEIGHT))
+    click_label(probe, "Select", (SIDEBAR_WIDTH, y - 10, 140, 28))
+    ui_point(probe, "1 selected")
+    load_count = probe.server.count("Delta")
+    click_label(probe, "Open in private window")
+    probe.expect_load("Delta", load_count)
+    probe.page("Delta document")
+    focused = json.loads(probe.seat.run("niri", "msg", "--json", "focused-window"))
+    require(focused["title"].startswith("Private window — "), "Selected tab did not open in a private window")
 
 
 def automatic_snapshot_and_prune(profile, server):
@@ -184,6 +206,9 @@ def automatic_snapshot_and_prune(profile, server):
     urls = [tab["url"] for window in saved["windows"] for tab in window["tabs"]]
     require(server.url("Delta") in urls and server.url("Spruce") in urls, "Automatic capture lost normal tabs")
     require(server.url("Amber") not in urls, "Automatic capture included a private tab")
+    downloads = profile / "downloads/Sidebery"
+    exports = wait_for("Automatic export did not appear", lambda: list(downloads.glob("snapshot-*.json")) or None)
+    require(len(exports) == 1 and read(exports[0]) == saved, "Automatic export did not preserve the retained snapshot")
 
 
 def main():
@@ -197,13 +222,13 @@ def main():
         try:
             saved = capture_before_restart(profile, out / "capture", server)
             (config / "containers.toml").unlink()
-            (config / "prefs.toml").write_text(PREFS + '"snapshots.interval" = 1\n"snapshots.limit" = 1\n')
+            (config / "prefs.toml").write_text(PREFS + '"snapshots.interval" = 1\n"snapshots.limit" = 1\n"snapshots.auto_export" = true\n')
             restore_after_restart(profile, out / "restart", server, saved)
         finally:
             server.shutdown()
     require(session_path(profile).read_bytes() == SESSION_SENTINEL, "Snapshots overwrote the startup session")
     require(session_path(profile).stat().st_mtime_ns == original_mtime, "Snapshots touched the startup session")
-    print("PASS: manual and shortcut capture, private exclusion, export/import/removal, restart restore and automatic retention")
+    print("PASS: manual and shortcut capture, private exclusion, export/import/removal, restart and selected private restore, automatic retention and export")
 
 
 if __name__ == "__main__":

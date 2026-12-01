@@ -47,6 +47,7 @@ impl Viewer {
                 button("Create snapshot")
                     .on_click(cx.listener(|viewer, _, _, cx| viewer.create(cx))),
             )
+            .child(div().text_sm().child("File path"))
             .child(
                 div()
                     .flex_1()
@@ -102,7 +103,9 @@ impl Viewer {
             } else {
                 "This snapshot could not be opened."
             };
-            return view.child(message);
+            return view.child(message).when(self.active.is_some(), |view| {
+                view.child(h_flex().child(self.render_remove(cx)))
+            });
         };
         view.child(self.render_snapshot_actions(snapshot, cx))
             .child(self.render_tree(snapshot, cx))
@@ -112,27 +115,9 @@ impl Viewer {
     }
 
     fn render_snapshot_actions(&self, snapshot: &Snapshot, cx: &mut Context<Self>) -> Div {
-        let tabs: usize = snapshot
-            .windows
-            .iter()
-            .map(|window| window.tabs.len())
-            .sum();
-        let capture = if snapshot.automatic {
-            "Automatic"
-        } else {
-            "Manual"
-        };
-        let size = self
-            .entries
-            .iter()
-            .find(|entry| Some(&entry.path) == self.active.as_ref())
-            .map_or(0, |entry| entry.size);
         v_flex()
             .gap_2()
-            .child(div().text_sm().child(format!(
-                "{capture} · {} windows · {tabs} tabs · {size} bytes",
-                snapshot.windows.len()
-            )))
+            .child(div().text_sm().child(self.snapshot_summary(snapshot)))
             .child(
                 h_flex()
                     .gap_2()
@@ -154,6 +139,28 @@ impl Viewer {
                     )
                     .child(self.render_remove(cx)),
             )
+    }
+
+    fn snapshot_summary(&self, snapshot: &Snapshot) -> String {
+        let windows = snapshot.windows.len();
+        let tabs: usize = snapshot
+            .windows
+            .iter()
+            .map(|window| window.tabs.len())
+            .sum();
+        let capture = if snapshot.automatic {
+            "Automatic"
+        } else {
+            "Manual"
+        };
+        let size = self
+            .entries
+            .iter()
+            .find(|entry| Some(&entry.path) == self.active.as_ref())
+            .map_or(0, |entry| entry.size);
+        let windows = count_label(windows, "window", "windows");
+        let tabs = count_label(tabs, "tab", "tabs");
+        format!("{capture} · {windows} · {tabs} · {size} bytes")
     }
 
     fn render_remove(&self, cx: &mut Context<Self>) -> Button {
@@ -249,29 +256,13 @@ impl Viewer {
         depths: &HashMap<u64, usize>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let key = panel.id.clone();
-        let name = format!("{name} · {} tabs", tabs.len());
+        let key = SharedString::from(panel.id.clone());
         v_flex()
-            .id(SharedString::from(panel.id.clone()))
+            .id(key.clone())
             .pl_3()
             .gap_1()
             .min_w_0()
-            .child(
-                h_flex()
-                    .gap_2()
-                    .items_center()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(name),
-                    )
-                    .when(!tabs.is_empty(), |row| {
-                        row.child(button("Open panel").on_click(
-                            cx.listener(move |viewer, _, _, cx| viewer.open_panel(index, &key, cx)),
-                        ))
-                    }),
-            )
+            .child(render_panel_heading(index, key, name, tabs.len(), cx))
             .children(
                 tabs.iter()
                     .map(|tab| self.render_tab(TabKey(index, tab.id), tab, depths[&tab.id], cx)),
@@ -285,15 +276,8 @@ impl Viewer {
         depth: usize,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let title = tab.custom_title.as_deref().unwrap_or(&tab.title);
-        let title = if title.is_empty() {
-            tab.url.clone()
-        } else {
-            title.to_owned()
-        };
         let selected = self.tabs.contains(&key);
         let label = if selected { "Selected" } else { "Select" };
-        let pin = if tab.pinned { "Pinned · " } else { "" };
         let space = px(12.) * depth.min(12) as f32;
         h_flex()
             .id(("saved-tab", key.1 as usize))
@@ -306,19 +290,7 @@ impl Viewer {
                     .selected(selected)
                     .on_click(cx.listener(move |viewer, _, _, cx| viewer.toggle_tab(key, cx))),
             )
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().text_sm().truncate().child(format!("{pin}{title}")))
-                    .child(
-                        div()
-                            .text_xs()
-                            .truncate()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(tab.url.clone()),
-                    ),
-            )
+            .child(render_tab_label(tab, cx))
     }
 }
 
@@ -334,6 +306,60 @@ fn render_window_header(index: usize, cx: &mut Context<Viewer>) -> Div {
         .child(button("Open as private").on_click(
             cx.listener(move |viewer, _, _, cx| viewer.open_windows(Some(index), true, cx)),
         ))
+}
+
+fn render_panel_heading(
+    index: usize,
+    key: SharedString,
+    name: &str,
+    tabs: usize,
+    cx: &mut Context<Viewer>,
+) -> Div {
+    let count = count_label(tabs, "tab", "tabs");
+    h_flex()
+        .gap_2()
+        .items_center()
+        .child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(format!("{name} · {count}")),
+        )
+        .when(tabs > 0, |row| {
+            row.child(
+                button("Open panel").on_click(
+                    cx.listener(move |viewer, _, _, cx| viewer.open_panel(index, &key, cx)),
+                ),
+            )
+        })
+}
+
+fn render_tab_label(tab: &TabSession, cx: &App) -> Div {
+    let title = tab.custom_title.as_deref().unwrap_or(&tab.title);
+    let title = if title.is_empty() { &tab.url } else { title };
+    let marker = if tab.pinned {
+        "Pinned · "
+    } else if tab.folded {
+        "Folded · "
+    } else {
+        ""
+    };
+    v_flex()
+        .flex_1()
+        .min_w_0()
+        .child(div().text_sm().truncate().child(format!("{marker}{title}")))
+        .child(
+            div()
+                .text_xs()
+                .truncate()
+                .text_color(cx.theme().muted_foreground)
+                .child(tab.url.clone()),
+        )
+}
+
+fn count_label(count: usize, singular: &str, plural: &str) -> String {
+    let noun = if count == 1 { singular } else { plural };
+    format!("{count} {noun}")
 }
 
 fn button(label: &'static str) -> Button {

@@ -56,9 +56,11 @@ fn snapshot(created: DateTime<Utc>) -> Snapshot {
 fn snapshot_store_export_and_remove_never_replace_session() {
     let directory = tempfile::tempdir().unwrap();
     let session = directory.path().join("session.json");
+    let saved = snapshot(fixture_time());
+    assert!(saved.export(&session, Format::Json, false).is_err());
+    assert!(!session.exists());
     fs::write(&session, b"keep this unrelated session").unwrap();
     let store = Store::beside_session(&session);
-    let saved = snapshot(fixture_time());
     let path = store.write(&saved).unwrap();
     let entry = store.list().unwrap().pop().unwrap();
     assert_eq!(path, entry.path);
