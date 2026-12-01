@@ -14,7 +14,7 @@ use gpui_kit::*;
 use super::Browser;
 use super::bookmarks_panel::bookmark_star_svg;
 use super::sidebar::PANELS;
-use super::style::{self, menu as theme};
+use super::style::{self, menu as theme, scaled_px};
 use crate::containers::ContainerId;
 use crate::engine::TabId;
 use crate::tabs::PanelId;
@@ -125,8 +125,8 @@ impl Row {
 
     fn height(&self) -> Pixels {
         match self {
-            Self::Item(_) => px(theme::ROW),
-            Self::Separator => px(theme::SEPARATOR),
+            Self::Item(_) => scaled_px(theme::ROW),
+            Self::Separator => scaled_px(theme::SEPARATOR),
         }
     }
 }
@@ -412,7 +412,7 @@ fn sort_submenu(label: &'static str, enabled: bool) -> Row {
 }
 
 fn submenu_position(parent: Point<Pixels>, offset: Pixels, width: Pixels) -> Point<Pixels> {
-    let menu_width = px(theme::WIDTH);
+    let menu_width = scaled_px(theme::WIDTH);
     let right = parent.x + menu_width;
     let x = if right + menu_width <= width {
         right
@@ -429,15 +429,15 @@ impl Menu {
         } else {
             theme::TOOLS + theme::SEPARATOR
         };
-        px(theme::OUTER + 1. + header)
+        scaled_px(theme::OUTER + 1. + header)
     }
 
     fn clamp(&self, position: Point<Pixels>, viewport: Size<Pixels>) -> Point<Pixels> {
         let rows: Pixels = self.rows.iter().map(Row::height).sum();
-        let height = self.inset() + rows + px(theme::OUTER + 1.);
+        let height = self.inset() + rows + scaled_px(theme::OUTER + 1.);
         let x = position
             .x
-            .min(viewport.width - px(theme::WIDTH))
+            .min(viewport.width - scaled_px(theme::WIDTH))
             .max(px(0.));
         let y = position.y.min(viewport.height - height).max(px(0.));
         point(x, y)
@@ -468,18 +468,18 @@ impl Menu {
             .absolute()
             .top(position.y)
             .left(position.x)
-            .w(px(theme::WIDTH))
+            .w(scaled_px(theme::WIDTH))
             .max_w_full()
             .max_h(viewport.height)
             .overflow_y_scroll()
             .bg(style::frame_bg())
             .text_color(style::frame_fg())
             .text_size(theme::font())
-            .rounded(px(theme::POPUP_RADIUS))
-            .border_1()
+            .rounded(scaled_px(theme::POPUP_RADIUS))
+            .border(scaled_px(1.))
             .border_color(style::hover_overlay())
             .shadow(theme::shadow())
-            .p(px(theme::OUTER))
+            .p(scaled_px(theme::OUTER))
             .occlude()
             .when(!self.tools.is_empty(), |menu| {
                 menu.child(self.render_tools(cx)).child(separator())
@@ -493,7 +493,7 @@ impl Menu {
     }
 
     fn render_tools(&self, cx: &mut Context<Browser>) -> impl IntoElement {
-        h_flex().h(px(theme::TOOLS)).children(
+        h_flex().h(scaled_px(theme::TOOLS)).children(
             self.tools
                 .iter()
                 .enumerate()
@@ -524,7 +524,7 @@ impl Tool {
             .child(
                 svg()
                     .data(self.icon.as_ref())
-                    .size(px(theme::ICON))
+                    .size(scaled_px(theme::ICON))
                     .text_color(style::frame_fg()),
             )
             .when_some(action, |button, action| {
@@ -557,9 +557,9 @@ mod tests {
 fn separator() -> Div {
     div()
         .flex_none()
-        .mx(px(theme::INNER))
-        .my(px(theme::OUTER))
-        .h(px(1.))
+        .mx(scaled_px(theme::INNER))
+        .my(scaled_px(theme::OUTER))
+        .h(scaled_px(1.))
         .bg(style::hover_overlay())
 }
 
@@ -577,15 +577,15 @@ fn render_row(
     h_flex()
         .id(("tab-menu-item", index))
         .flex_none()
-        .h(px(theme::ROW))
-        .px(px(theme::INNER * 2.))
-        .rounded(px(theme::ROW_RADIUS))
-        .gap(px(theme::INNER * 2.))
+        .h(scaled_px(theme::ROW))
+        .px(scaled_px(theme::INNER * 2.))
+        .rounded(scaled_px(theme::ROW_RADIUS))
+        .gap(scaled_px(theme::INNER * 2.))
         .child(item.label.clone())
         .hover(|row| row.bg(theme::hover()))
         .when(selected, |row| row.bg(theme::hover()))
         .when_some(item.color, |row, color| {
-            row.child(div().size(px(8.)).rounded_full().bg(rgb(color)))
+            row.child(div().size(scaled_px(8.)).rounded_full().bg(rgb(color)))
         })
         .on_mouse_move(cx.listener(move |this, _, _, cx| {
             this.highlight_menu_row(depth, submenu.then_some(index), cx)

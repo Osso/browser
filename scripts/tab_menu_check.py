@@ -19,8 +19,9 @@ import time
 
 import seat
 from layout import (DOCUMENT_CROP, DOCUMENT_SESSION_CROP, FIRST_PINNED_TILE, GROUP_CROP, MENU_BG, MENU_RIM,
-                    MENU_WIDTH, PAGE_X, PAGE_Y, PANEL_TABS, SCREEN_HEIGHT, SECOND_PINNED_TILE, SIDEBAR_WIDTH,
-                    TAB_LIST_TOP, TAB_PITCH, TAB_TITLE_STRIP, menu_tool, sidebar_button)
+                    MENU_ROW_HEIGHT, MENU_WIDTH, PAGE_X, PAGE_Y, PANEL_TABS, SCREEN_HEIGHT,
+                    SECOND_PINNED_TILE, SIDEBAR_WIDTH, TAB_LIST_TOP, TAB_PITCH,
+                    TAB_TITLE_STRIP, TEXT_SCALE, menu_tool, seat_px, sidebar_button)
 from sidebar_check import pixels, require, words
 
 TITLES = {"Atlas", "Birch", "Cedar", "Delta", "Amber"}
@@ -636,9 +637,26 @@ def containers_case(probe):
     require(probe.server.count("Birch") == before + 1, "reopening an unloaded tab requested Birch more than once")
 
 
+def scale_case(probe):
+    probe.navigate("Atlas")
+    _, y = probe.row("Atlas")
+    x = seat_px(100)
+    probe.context((x, y))
+    _, duplicate_y = probe.menu_item("Duplicate")
+    _, unload_y = probe.menu_item("Unload")
+    pitch = unload_y - duplicate_y
+    require(abs(pitch - MENU_ROW_HEIGHT) <= 1, f"text scale {TEXT_SCALE}: menu pitch {pitch}, expected {MENU_ROW_HEIGHT}")
+    image = probe.seat.screenshot("scaled-menu")
+    inner, _, shadow = pixels(image, (x + MENU_WIDTH - 2, duplicate_y, 3, 1))
+    require(inner == MENU_BG and shadow != MENU_BG, f"menu right edge not at {x + MENU_WIDTH}")
+    probe.observations["scaled-menu"] = {"text_scale": TEXT_SCALE, "row_pitch": pitch, "width": MENU_WIDTH}
+    probe.seat.key("Escape")
+    probe.no_menu("scaled-menu")
+
+
 CASES = {"rows": rows_case, "tree": tree_case, "unload": unload_case,
          "shortcuts": shortcut_case, "panel": panel_case, "audio": audio_case,
-         "containers": containers_case}
+         "containers": containers_case, "scale": scale_case}
 
 
 def run_case(out, binary, server, case):
@@ -673,7 +691,7 @@ def main():
         Thread(target=server.serve_forever, daemon=True).start()
         try:
             results = {}
-            for case in args.case or CASES:
+            for case in args.case or (case for case in CASES if case != "scale"):
                 try:
                     run_case(out, binary, server, case)
                     results[case] = "PASS"

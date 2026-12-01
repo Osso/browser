@@ -202,7 +202,8 @@ pub mod icon {
 }
 
 pub mod menu {
-    use gpui_kit::{BoxShadow, Pixels, Rgba, px, rgba};
+    use super::scaled_px;
+    use gpui_kit::{BoxShadow, Pixels, Rgba, rgba};
 
     pub const WIDTH: f32 = 192.;
     pub const ROW: f32 = 26.;
@@ -235,7 +236,10 @@ pub mod menu {
     }
 
     pub fn shadow() -> Vec<BoxShadow> {
-        vec![BoxShadow::new(px(0.), px(1.), rgba(0x00000048).into()).blur_radius(px(16.))]
+        vec![
+            BoxShadow::new(scaled_px(0.), scaled_px(1.), rgba(0x00000048).into())
+                .blur_radius(scaled_px(16.)),
+        ]
     }
 }
 

@@ -108,9 +108,9 @@ fn selection_outline(active: bool) -> Div {
     div()
         .absolute()
         .inset_0()
-        .rounded(px(style::RADIUS))
+        .rounded(scaled_px(style::RADIUS))
         .bg(style::active_bg())
-        .border(px(if active { 2. } else { 1. }))
+        .border(scaled_px(if active { 2. } else { 1. }))
         .border_color(style::accent())
 }
 
@@ -118,9 +118,9 @@ fn tab_color_mark(color: u32) -> Div {
     div()
         .absolute()
         .left_0()
-        .top(px(style::RADIUS))
-        .bottom(px(style::RADIUS))
-        .w(px(2.))
+        .top(scaled_px(style::RADIUS))
+        .bottom(scaled_px(style::RADIUS))
+        .w(scaled_px(2.))
         .rounded_full()
         .bg(rgb(color))
 }
