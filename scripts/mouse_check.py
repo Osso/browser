@@ -10,10 +10,12 @@ import json
 import time
 from pathlib import Path
 
+from PIL import Image
+
 from config_check import Checks, filter_rows, prefs, region_text
 from layout import (
     CONFIG_SHORTCUT_ACTION, CONFIG_SHORTCUT_EDIT, CONFIG_SHORTCUT_REGION, PAGE_MIDDLE,
-    SETTINGS_BUTTON, SIDEBAR_EMPTY, SIDEBAR_WIDTH, STYLE, TAB_LIST_REGION,
+    MARGIN, SETTINGS_BUTTON, SIDEBAR_EMPTY, SIDEBAR_WIDTH, STYLE, TAB_LIST_REGION,
 )
 from seat import Seat, TARGET, serve_fixtures
 from sidebar_check import Check, TABS, panel_button, require
@@ -21,6 +23,7 @@ from sidebar_check import Check, TABS, panel_button, require
 
 SHORTCUT = "shortcuts.activate_prev_active_tab"
 NEW_CHORD = "alt-shift-k"
+SWEEP_ACCENT = (71, 207, 255)
 TREE_CHORDS = {
     "shortcuts.new_tab_as_first_child": "alt-shift-j",
     "shortcuts.new_tab_as_last_child": "alt-shift-l",
@@ -120,10 +123,21 @@ def wheel_and_hold(check):
     press(seat, "middle", (x, rows[second][1]))
     try:
         seat.move(x, rows[third][1])
-        check.wait("sweep-does-not-close-before-release", lambda image: matching_rows(check, image, first, second, third))
+        check.wait("sweep-does-not-close-before-release", lambda image: sweep_outlines(check, image, rows, first, second, third))
     finally:
         seat._pointer("up middle")
     check.wait("sweep-closes-only-range", lambda image: matching_rows(check, image, first))
+
+
+def sweep_outlines(check, image, rows, untouched, start, end):
+    with Image.open(image) as screenshot:
+        screenshot = screenshot.convert("RGB")
+        colors = {title: screenshot.getpixel((MARGIN, rows[title][1]))
+                  for title in (untouched, start, end)}
+    check.observe(image, sweep_colors=colors)
+    if colors[start] == colors[end] == SWEEP_ACCENT and colors[untouched] != SWEEP_ACCENT:
+        return colors
+    return None
 
 
 def duplicate_visible(image, title):
