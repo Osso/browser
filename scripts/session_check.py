@@ -313,7 +313,6 @@ def perf_case(binary, out):
     app = ["python", "-c", START_WRAPPER, str(binary)]
     with seat.Seat(app, out, scale=1, env={"RUST_LOG": "browser=debug"}) as private:
         startup = first_frame(private)
-        require(startup < STARTUP_LIMIT, f"the first populated frame took {startup:.3f}s")
         samples = scroll_samples(private)
         p95 = quantiles(samples, n=100)[94]
         result = {"tabs": TABS, "first_frame_seconds": round(startup, 3),
@@ -321,12 +320,13 @@ def perf_case(binary, out):
                       "median": round(median(samples), 2), "p95": round(p95, 2),
                       "max": round(max(samples), 2)}}
         (out / "timings.json").write_text(json.dumps(result, indent=2) + "\n")
-        require(p95 < P95_SCROLL_FRAME_MS and max(samples) < MAX_SCROLL_FRAME_MS,
-                f"scroll blocked; see {out / 'timings.json'}")
         close_window(private, out)
         log = (out / "app.log").read_text(errors="replace")
         views = re.findall(r"ContainerChanged \{ tab: (\d+),", log)
         require(views == ["0"], f"startup created views for tabs {views}")
+    require(startup < STARTUP_LIMIT, f"the first populated frame took {startup:.3f}s")
+    require(p95 < P95_SCROLL_FRAME_MS and max(samples) < MAX_SCROLL_FRAME_MS,
+            f"scroll blocked; see {out / 'timings.json'}")
     return result
 
 
