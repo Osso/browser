@@ -556,15 +556,11 @@ fn bookmarks_panel_definition(
     auto_convert: bool,
 ) -> AuxiliaryPanel {
     AuxiliaryPanel {
-        id: PanelId::MAX,
-        kind: AuxiliaryPanelKind::Bookmarks,
         name,
         icon,
         color,
         root: Some(root),
-        recent: false,
         auto_convert,
-        hidden: false,
-        source_tabs: None,
+        ..AuxiliaryPanel::new(AuxiliaryPanelKind::Bookmarks)
     }
 }

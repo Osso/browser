@@ -93,10 +93,15 @@ impl Browser {
     }
 
     fn skip_panel_on_switch(&self, target: PanelShortcutTarget, skip_empty: bool) -> bool {
-        let PanelShortcutTarget::View(Destination::Tabs(panel)) = target else {
-            return false;
-        };
-        self.panel(panel).skip_on_switching || (skip_empty && self.tree.count(panel) == 0)
+        match target {
+            PanelShortcutTarget::View(Destination::Tabs(panel)) => {
+                self.panel(panel).skip_on_switching || (skip_empty && self.tree.count(panel) == 0)
+            }
+            PanelShortcutTarget::Auxiliary(id, _) => self
+                .auxiliary_panel(id)
+                .is_some_and(|panel| panel.skip_on_switching),
+            _ => false,
+        }
     }
 
     pub(super) fn loop_panels(

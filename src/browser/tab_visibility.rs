@@ -56,14 +56,18 @@ impl Browser {
     }
 
     fn activation_timing(&self, panel: PanelId, pinned: bool) -> (Timing, Timing) {
-        if self.sidebar_view != SidebarView::Tabs {
+        let auxiliary = self.active_auxiliary_panel();
+        if self.sidebar_view != SidebarView::Tabs && auxiliary.is_none() {
             return (Timing::Off, Timing::Off);
         }
+        let locked = auxiliary.as_ref().map_or_else(
+            || self.panel(self.active_panel).locked_panel,
+            |panel| panel.locked_panel,
+        );
         let prefs = self.prefs.borrow();
         let panel_scoped_pins = prefs.str("tabs.pinned_position") == "panel";
-        let can_switch = panel != self.active_panel
-            && (!pinned || panel_scoped_pins)
-            && !self.panel(self.active_panel).locked_panel;
+        let other_panel = panel != self.active_panel || auxiliary.is_some();
+        let can_switch = other_panel && (!pinned || panel_scoped_pins) && !locked;
         let switch = if can_switch {
             Timing::from_pref(
                 prefs.str("tabs.switch_panel_after_activation"),
@@ -84,6 +88,8 @@ impl Browser {
     }
 
     pub(super) fn show_activated_tab_panel(&mut self, panel: PanelId) {
+        self.sidebar_view = SidebarView::Tabs;
+        self.active_auxiliary = None;
         self.remember_panel(panel);
         self.active_panel = panel;
     }
@@ -92,7 +98,7 @@ impl Browser {
         let Some(pending) = self.deferred_tab_visibility.take() else {
             return;
         };
-        if pending.tab != self.active || self.sidebar_view != SidebarView::Tabs {
+        if pending.tab != self.active {
             return;
         }
         let Some(panel) = self.tree.panel(pending.tab) else {

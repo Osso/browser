@@ -2,8 +2,7 @@ use super::{
     Destination, Direction, PanelShortcutTarget, Query, keep_query, matches_text, named_panel,
     next_result, retain_matches_and_ancestors,
 };
-use crate::containers::ContainerColor;
-use crate::panel_layout::{AuxiliaryPanel, AuxiliaryPanelKind, Panel, PanelIcon, PanelLayout};
+use crate::panel_layout::{AuxiliaryPanel, AuxiliaryPanelKind, Panel, PanelLayout};
 use crate::prefs::{PrefValue, Prefs};
 use crate::settings::{SearchBarMode, SearchPanelSwitch, SearchShortcut, SidebarSearchSettings};
 use crate::tabs::{Placement, TabTree};
@@ -50,16 +49,8 @@ fn parses_panel_queries_without_filtering_panel_contents() {
     });
     layout.reorder(id, 0);
     let archive = layout.save_auxiliary(AuxiliaryPanel {
-        id: usize::MAX,
         name: "Archive".into(),
-        kind: AuxiliaryPanelKind::Bookmarks,
-        icon: PanelIcon::Books,
-        color: ContainerColor::Toolbar,
-        root: None,
-        recent: false,
-        auto_convert: false,
-        hidden: false,
-        source_tabs: None,
+        ..AuxiliaryPanel::new(AuxiliaryPanelKind::Bookmarks)
     });
     let view = |destination| Some(PanelShortcutTarget::View(destination));
     assert_eq!(named_panel("refer", &layout), view(Destination::Tabs(id)));

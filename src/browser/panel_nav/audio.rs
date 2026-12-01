@@ -18,8 +18,7 @@ impl Browser {
         if tabs.is_empty() {
             return None;
         }
-        let audible = tabs.iter().any(|id| self.tab_is_audible(*id));
-        let icon = if audible { REMUTE } else { MUTED };
+        let icon = self.panel_playback_icon(&tabs);
         let button = div()
             .id(("panel-audio", panel))
             .absolute()
@@ -34,6 +33,16 @@ impl Browser {
                 self.sidebar_appearance.frame_fg(),
             ));
         Some(self.bind_audio_button(button, panel, cx))
+    }
+
+    fn panel_playback_icon(&self, tabs: &[TabId]) -> &'static [u8] {
+        if tabs.iter().any(|&id| self.tab_is_audible(id)) {
+            return REMUTE;
+        }
+        if tabs.iter().any(|id| self.tabs[id].media_paused) {
+            return style::icon::AUDIO_PAUSED;
+        }
+        MUTED
     }
 
     fn bind_audio_button(

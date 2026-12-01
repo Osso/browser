@@ -177,6 +177,7 @@ impl Browser {
             .id("sidebar")
             .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
                 this.sidebar_pointer_inside = *hovered;
+                this.schedule_temporary_panel_close(*hovered, window, cx);
                 if !hovered {
                     this.apply_preselection(window, cx);
                     this.finish_deferred_tab_visibility(cx);

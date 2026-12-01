@@ -24,7 +24,7 @@ use super::style::{self, icon, scaled_px};
 use super::tab_adornments::urgent_dot;
 use super::tab_menu::Target;
 use super::{Browser, ToggleSearch};
-use crate::panel_layout::{AuxiliaryPanelKind, CustomPanelIcon, NavControl, Panel};
+use crate::panel_layout::{AuxiliaryPanelKind, CustomPanelIcon, NavControl, PanelIcon};
 use crate::tabs::PanelId;
 
 const BOOKMARKS: &[u8] = super::bookmarks_panel::BOOKMARKS_NAV;
@@ -179,7 +179,7 @@ impl Browser {
         let button = nav_item_button(
             appearance,
             ("panel", id),
-            render_panel_glyph(&panel, color),
+            render_panel_glyph(panel.icon, panel.custom_icon.as_ref(), color),
             color,
             label.clone(),
             active,
@@ -218,9 +218,11 @@ impl Browser {
                 button.child(panel_update_badge(updates))
             })
             .children(self.render_panel_audio(id, cx))
-            .when(self.panel_has_urgent_badge(id), |button| {
-                button.child(urgent_dot())
-            })
+            .when(
+                self.sidebar_destination() != Destination::Tabs(id)
+                    && self.panel_has_urgent_badge(id),
+                |button| button.child(urgent_dot()),
+            )
     }
 
     fn bind_panel_button(
@@ -496,7 +498,7 @@ impl Browser {
         let button = nav_item_button(
             &self.sidebar_appearance,
             ("aux-nav", id),
-            icon_svg(panel.icon.asset(), style::NAV_ICON, color).into_any_element(),
+            render_panel_glyph(panel.icon, panel.custom_icon.as_ref(), color),
             color,
             label.clone(),
             active,
@@ -597,9 +599,13 @@ impl Browser {
     }
 }
 
-fn render_panel_glyph(panel: &Panel, color: Rgba) -> AnyElement {
+fn render_panel_glyph(
+    preset: PanelIcon,
+    custom_icon: Option<&CustomPanelIcon>,
+    color: Rgba,
+) -> AnyElement {
     let size = scaled_px(style::NAV_ICON);
-    match &panel.custom_icon {
+    match custom_icon {
         Some(CustomPanelIcon::Text(value)) => div()
             .text_size(size)
             .text_color(color)
@@ -617,7 +623,7 @@ fn render_panel_glyph(panel: &Panel, color: Rgba) -> AnyElement {
                 .into_any_element()
         }
         Some(CustomPanelIcon::File(path)) => img(path.clone()).size(size).into_any_element(),
-        None => icon_svg(panel.icon.asset(), style::NAV_ICON, color).into_any_element(),
+        None => icon_svg(preset.asset(), style::NAV_ICON, color).into_any_element(),
     }
 }
 

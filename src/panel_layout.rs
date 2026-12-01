@@ -52,6 +52,7 @@ panel_icons! {
     Book => "book",
     Coffee => "coffee",
     Search => "search",
+    Clock => "clock",
     Lock => "lock",
     Education => "edu",
     Flask => "flask",
@@ -333,6 +334,39 @@ pub struct AuxiliaryPanel {
     pub hidden: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_tabs: Option<Panel>,
+    #[serde(default)]
+    pub locked_panel: bool,
+    #[serde(default)]
+    pub temporary: bool,
+    #[serde(default)]
+    pub skip_on_switching: bool,
+    #[serde(default)]
+    pub custom_icon: Option<CustomPanelIcon>,
+}
+
+impl AuxiliaryPanel {
+    pub(crate) fn new(kind: AuxiliaryPanelKind) -> Self {
+        let (name, icon) = match kind {
+            AuxiliaryPanelKind::Bookmarks => ("Bookmarks", PanelIcon::Books),
+            AuxiliaryPanelKind::History => ("History", PanelIcon::Clock),
+        };
+        Self {
+            id: PanelId::MAX,
+            kind,
+            name: name.into(),
+            icon,
+            color: ContainerColor::Toolbar,
+            root: None,
+            recent: false,
+            auto_convert: false,
+            hidden: false,
+            locked_panel: false,
+            temporary: false,
+            skip_on_switching: false,
+            custom_icon: None,
+            source_tabs: None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -660,7 +694,7 @@ mod tests {
             recent: false,
             auto_convert: true,
             hidden: true,
-            source_tabs: None,
+            ..AuxiliaryPanel::new(AuxiliaryPanelKind::Bookmarks)
         };
         let archive = layout.save_auxiliary(AuxiliaryPanel {
             name: "Archive".into(),

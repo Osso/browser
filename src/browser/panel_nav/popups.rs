@@ -12,6 +12,7 @@ pub(in crate::browser) struct NavPopups {
     pub(in crate::browser) recent_bottom: bool,
     pub(in crate::browser) history_open: bool,
     pub(super) vertical_height: Cell<Pixels>,
+    pub(in crate::browser) temporary_panel: Option<Task<()>>,
 }
 
 impl Browser {

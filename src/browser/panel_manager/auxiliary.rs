@@ -1,5 +1,7 @@
 //! Configurable bookmark and history panel identities.
 
+use std::time::Duration;
+
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
@@ -7,17 +9,54 @@ use gpui_kit::*;
 use super::editor::{cancel_button, error_text, field_label, heading, popup_button};
 use super::{Browser, PanelPopup};
 use crate::browser::SidebarView;
-use crate::containers::ContainerColor;
-use crate::panel_layout::{AuxiliaryPanel, AuxiliaryPanelKind, PanelIcon};
+use crate::panel_layout::{AuxiliaryPanel, AuxiliaryPanelKind, CustomPanelIcon, PanelIcon};
 use crate::tabs::PanelId;
 
 pub(in crate::browser) struct AuxiliaryEditor {
     panel: AuxiliaryPanel,
     name: Entity<InputState>,
+    custom_icon: Entity<InputState>,
     error: Option<String>,
 }
 
+const TEMPORARY_PANEL_DELAY: Duration = Duration::from_millis(300);
+
 impl Browser {
+    pub(in crate::browser) fn schedule_temporary_panel_close(
+        &mut self,
+        hovered: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.nav_popups.temporary_panel = None;
+        if hovered || self.sidebar_search_has_query(cx) {
+            return;
+        }
+        let Some(panel) = self
+            .active_auxiliary_panel()
+            .filter(|panel| panel.temporary)
+        else {
+            return;
+        };
+        self.nav_popups.temporary_panel = Some(cx.spawn_in(window, async move |browser, cx| {
+            cx.background_executor().timer(TEMPORARY_PANEL_DELAY).await;
+            let _ = browser.update_in(cx, |this, window, cx| {
+                this.close_temporary_panel(panel.id, window, cx);
+            });
+        }));
+    }
+
+    fn close_temporary_panel(&mut self, id: PanelId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(panel) = self.active_auxiliary_panel() else {
+            return;
+        };
+        if panel.id != id || !panel.temporary || self.sidebar_search_has_query(cx) {
+            return;
+        }
+        self.active_auxiliary = None;
+        self.show_sidebar_view(SidebarView::Tabs, window, cx);
+    }
+
     pub(in crate::browser) fn active_auxiliary_panel(&self) -> Option<AuxiliaryPanel> {
         let panel = self.auxiliary_panel(self.active_auxiliary?)?;
         (view(panel.kind) == self.sidebar_view).then_some(panel)
@@ -65,23 +104,7 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (name, icon) = match kind {
-            AuxiliaryPanelKind::Bookmarks => ("Bookmarks", PanelIcon::Books),
-            AuxiliaryPanelKind::History => ("History", PanelIcon::Search),
-        };
-        let panel = AuxiliaryPanel {
-            id: usize::MAX,
-            kind,
-            name: name.into(),
-            icon,
-            color: ContainerColor::Toolbar,
-            root: None,
-            recent: false,
-            auto_convert: false,
-            hidden: false,
-            source_tabs: None,
-        };
-        self.show_auxiliary_editor(panel, window, cx);
+        self.show_auxiliary_editor(AuxiliaryPanel::new(kind), window, cx);
     }
 
     pub(in crate::browser) fn edit_auxiliary_panel_popup(
@@ -107,9 +130,19 @@ impl Browser {
             input.focus(window, cx);
             input.select_all(window, cx);
         });
+        let custom = panel
+            .custom_icon
+            .as_ref()
+            .map(CustomPanelIcon::editor_value);
+        let custom_icon =
+            cx.new(|cx| InputState::new(window, cx).placeholder("text:ABC or file:/path/to/icon"));
+        custom_icon.update(cx, |state, cx| {
+            state.set_value(custom.unwrap_or_default(), window, cx)
+        });
         self.panel_popup = Some(PanelPopup::Auxiliary(AuxiliaryEditor {
             panel,
             name,
+            custom_icon,
             error: None,
         }));
         cx.notify();
@@ -119,11 +152,14 @@ impl Browser {
         let Some(PanelPopup::Auxiliary(mut editor)) = self.panel_popup.take() else {
             return;
         };
-        editor.panel.name = editor.name.read(cx).value().trim().into();
-        match self.save_auxiliary_panel(editor.panel.clone(), cx) {
+        let result = editor.read_inputs(cx).and_then(|()| {
+            self.save_auxiliary_panel(editor.panel.clone(), cx)
+                .map_err(|error| error.to_string())
+        });
+        match result {
             Ok(id) => self.select_auxiliary_panel(id, window, cx),
             Err(error) => {
-                editor.error = Some(error.to_string());
+                editor.error = Some(error);
                 self.panel_popup = Some(PanelPopup::Auxiliary(editor));
             }
         }
@@ -180,6 +216,9 @@ impl Browser {
             .child(field_label("Panel name"))
             .child(Input::new(&editor.name).small())
             .child(editor.choices(cx))
+            .child(field_label("Custom icon (optional)"))
+            .child(Input::new(&editor.custom_icon).small())
+            .child(editor.behavior_flags(cx))
             .children(editor.error.as_deref().map(error_text))
             .child(h_flex().gap_1().child(cancel_button(cx)).child(
                 popup_button("save-aux-panel", if creating { "Create" } else { "Save" }).on_click(
@@ -190,6 +229,43 @@ impl Browser {
 }
 
 impl AuxiliaryEditor {
+    fn read_inputs(&mut self, cx: &App) -> Result<(), String> {
+        self.panel.name = self.name.read(cx).value().trim().into();
+        self.panel.custom_icon = CustomPanelIcon::parse(&self.custom_icon.read(cx).value())?;
+        Ok(())
+    }
+
+    fn behavior_flags(&self, cx: &mut Context<Browser>) -> Div {
+        v_flex()
+            .gap_1()
+            .child(self.flag("Lock panel", |panel| &mut panel.locked_panel, cx))
+            .child(self.flag("Temporary panel", |panel| &mut panel.temporary, cx))
+            .child(self.flag(
+                "Skip when cycling",
+                |panel| &mut panel.skip_on_switching,
+                cx,
+            ))
+    }
+
+    fn flag(
+        &self,
+        label: &'static str,
+        access: fn(&mut AuxiliaryPanel) -> &mut bool,
+        cx: &mut Context<Browser>,
+    ) -> Stateful<Div> {
+        let on = *access(&mut self.panel.clone());
+        let state = if on { "On" } else { "Off" };
+        popup_button(label, format!("{label}: {state}")).on_click(cx.listener(
+            move |browser, _, _, cx| {
+                if let Some(PanelPopup::Auxiliary(editor)) = &mut browser.panel_popup {
+                    let choice = access(&mut editor.panel);
+                    *choice = !*choice;
+                    cx.notify();
+                }
+            },
+        ))
+    }
+
     fn choices(&self, cx: &mut Context<Browser>) -> Div {
         v_flex()
             .gap_1()
