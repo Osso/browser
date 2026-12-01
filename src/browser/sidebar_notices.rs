@@ -7,6 +7,7 @@ use gpui_kit::*;
 
 use super::Browser;
 use super::style::{self, scaled_px};
+use crate::bookmarks::DeletedBookmarks;
 use crate::engine::TabId;
 
 const NOTICE_TIMEOUT: Duration = Duration::from_millis(5555);
@@ -26,6 +27,7 @@ struct Notice {
 
 enum NoticeAction {
     Restore(Vec<TabId>),
+    RestoreBookmarks(DeletedBookmarks),
     Select(TabId),
 }
 
@@ -76,6 +78,20 @@ impl Browser {
         }
     }
 
+    pub(super) fn show_bookmark_undo(&mut self, deleted: DeletedBookmarks, cx: &mut Context<Self>) {
+        let title = if deleted.len() == 1 {
+            "1 bookmark deleted".into()
+        } else {
+            format!("{} bookmarks deleted", deleted.len())
+        };
+        self.enqueue_sidebar_notice(
+            title,
+            String::new(),
+            NoticeAction::RestoreBookmarks(deleted),
+            cx,
+        );
+    }
+
     fn enqueue_sidebar_notice(
         &mut self,
         title: String,
@@ -118,6 +134,13 @@ impl Browser {
         };
         match notice.action {
             NoticeAction::Restore(ids) => self.restore_closed_notice(&ids, window, cx),
+            NoticeAction::RestoreBookmarks(deleted) => {
+                if let Err(error) =
+                    self.save_bookmark_change(|tree| tree.restore_deleted(&deleted), cx)
+                {
+                    self.show_bookmark_error(error, window, cx);
+                }
+            }
             NoticeAction::Select(tab) if self.tabs.contains_key(&tab) => {
                 self.select_tab(tab, window, cx)
             }
@@ -181,7 +204,7 @@ impl Browser {
     fn render_notice_actions(&self, notice: &Notice, cx: &mut Context<Self>) -> Div {
         let id = notice.id;
         let verb = match notice.action {
-            NoticeAction::Restore(_) => "Undo",
+            NoticeAction::Restore(_) | NoticeAction::RestoreBookmarks(_) => "Undo",
             NoticeAction::Select(_) => "Switch to tab",
         };
         h_flex()

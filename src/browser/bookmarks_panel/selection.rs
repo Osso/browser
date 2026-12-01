@@ -1,0 +1,185 @@
+use std::collections::HashSet;
+
+use gpui_kit::Context;
+
+use super::Browser;
+use crate::bookmarks::{BookmarkId, Kind, Node};
+
+#[derive(Default)]
+pub(super) struct BookmarkSelection {
+    pub(super) ids: HashSet<BookmarkId>,
+    anchor: Option<BookmarkId>,
+}
+
+impl BookmarkSelection {
+    fn toggle(&mut self, id: BookmarkId) {
+        if !self.ids.remove(&id) {
+            self.ids.insert(id);
+        }
+        self.anchor = Some(id);
+    }
+
+    fn extend(&mut self, id: BookmarkId, rows: &[(usize, BookmarkId)]) -> Option<usize> {
+        let end = rows.iter().position(|(_, row)| *row == id)?;
+        let start = rows
+            .iter()
+            .position(|(_, row)| Some(*row) == self.anchor)
+            .unwrap_or(end);
+        self.anchor = Some(rows[start].1);
+        self.ids = rows[start.min(end)..=start.max(end)]
+            .iter()
+            .map(|(_, row)| *row)
+            .collect();
+        Some(rows[end].0)
+    }
+}
+
+impl Browser {
+    pub(in crate::browser) fn selected_bookmark_ids(&self) -> Vec<BookmarkId> {
+        self.visible_bookmark_rows()
+            .into_iter()
+            .map(|(_, id)| id)
+            .filter(|id| self.bookmarks.selection.ids.contains(id))
+            .collect()
+    }
+
+    pub(in crate::browser) fn visible_bookmark_rows(&self) -> Vec<(usize, BookmarkId)> {
+        self.bookmark_rows_for_display()
+            .into_iter()
+            .enumerate()
+            .filter(|(_, (node, _, _))| node.parent.is_some())
+            .map(|(index, (node, _, _))| (index, node.id))
+            .collect()
+    }
+
+    pub(in crate::browser) fn format_bookmark_copy(
+        &self,
+        ids: &[BookmarkId],
+        template: &str,
+    ) -> String {
+        let prefs = self.prefs.borrow();
+        let nodes = self.bookmarks.tree.ordered_selection(ids, true);
+        let links: Vec<_> = nodes
+            .into_iter()
+            .filter(|node| node.kind == Kind::Bookmark)
+            .collect();
+        let bullet = if links.len() > 1 {
+            prefs.str("sidebar.copy_multi_bullet")
+        } else {
+            ""
+        };
+        links
+            .into_iter()
+            .map(|node| substitute(template, node, bullet))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    pub(in crate::browser) fn replace_bookmark_selection(
+        &mut self,
+        ids: &[BookmarkId],
+        anchor: Option<BookmarkId>,
+        cx: &mut Context<Self>,
+    ) {
+        self.bookmarks.selection = BookmarkSelection {
+            ids: ids.iter().copied().collect(),
+            anchor,
+        };
+        cx.notify();
+    }
+
+    pub(in crate::browser) fn scroll_to_bookmark_row(&self, index: usize) {
+        if self.sidebar_search.needle().is_some() {
+            self.sidebar_search.scroll.scroll_to_item(index);
+        } else {
+            self.bookmarks.scroll.scroll_to_item(index);
+        }
+    }
+
+    pub(in crate::browser) fn select_bookmark_rows(
+        &mut self,
+        id: BookmarkId,
+        range: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if range {
+            let rows = self.visible_bookmark_rows();
+            if let Some(index) = self.bookmarks.selection.extend(id, &rows) {
+                self.scroll_to_bookmark_row(index);
+            }
+        } else if self
+            .bookmarks
+            .tree
+            .node(id)
+            .is_some_and(|node| node.parent.is_some())
+        {
+            self.bookmarks.selection.toggle(id);
+        }
+        cx.notify();
+    }
+
+    pub(in crate::browser) fn bookmark_menu_selection(&self, id: BookmarkId) -> Vec<BookmarkId> {
+        if self.bookmarks.selection.ids.contains(&id) {
+            return self.selected_bookmark_ids();
+        }
+        vec![id]
+    }
+}
+
+fn substitute(mut template: &str, node: &Node, bullet: &str) -> String {
+    let mut output = String::new();
+    while let Some((prefix, suffix)) = template.split_once('%') {
+        output.push_str(prefix);
+        let (rest, value) = token(suffix, node, bullet);
+        output.push_str(value);
+        template = rest;
+    }
+    output + template
+}
+
+fn token<'a, 'b>(suffix: &'a str, node: &'b Node, bullet: &'b str) -> (&'a str, &'b str) {
+    let tokens = [
+        ("CT", node.title.as_str()),
+        ("T", node.title.as_str()),
+        ("U", node.url.as_deref().unwrap_or_default()),
+        ("B", bullet),
+    ];
+    for (token, value) in tokens {
+        if let Some(rest) = suffix.strip_prefix(token) {
+            return (rest, value);
+        }
+    }
+    (suffix, "%")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn range_spans_visible_selectable_rows_but_not_hidden_or_header_rows() {
+        let mut selection = BookmarkSelection::default();
+        selection.toggle(12);
+        assert_eq!(selection.extend(18, &[(1, 12), (4, 16), (7, 18)]), Some(7));
+        assert_eq!(selection.ids, HashSet::from([12, 16, 18]));
+        assert_eq!(selection.extend(16, &[(1, 12), (4, 16), (7, 18)]), Some(4));
+        assert_eq!(selection.ids, HashSet::from([12, 16]));
+    }
+
+    #[test]
+    fn formats_values_literally_without_expanding_tokens_in_the_title() {
+        let node = Node {
+            id: 4,
+            kind: Kind::Bookmark,
+            parent: Some(3),
+            title: "Two %U".into(),
+            url: Some("https://example.test/%20".into()),
+            index: 0,
+            added: 10,
+        };
+        assert_eq!(
+            substitute("%B[%CT](%U) %X", &node, "- "),
+            "- [Two %U](https://example.test/%20) %X"
+        );
+    }
+}

@@ -277,6 +277,8 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] The Open in menu lets the user select another tab panel (`bookmarks_check.py`: `the opened tab is in Reddit`).
 - [x] The context menu creates folders, edits bookmark titles and URLs, and deletes items.
 - [x] The context menu creates bookmarks and separators, sorts by title and offers URL and time sorting. The store tests assert URL and time sort order.
+- [ ] Ctrl-click toggles bookmark selection and Shift-click extends it through visible rows. The context menu can copy URLs or titles in tree order, move selected branches to a folder, and delete the selection as one operation. The warning and undo controls use the Sidebery defaults. Named template copy and URL paste entries are off by default.
+- [ ] Undo restores deleted bookmark IDs, branch structure and sibling positions without discarding later bookmark changes.
 - [x] A drag moves an item into a folder. The store supports sibling reordering and rejects moving a folder into its own branch.
 - [x] Ctrl+D saves the current tab in Other Bookmarks. The address-field star fills when a URL is bookmarked and opens the editor when clicked.
 - [x] Clicking the outline star saves the current tab. The bulk operation behind `Browser::bookmark_tabs(&[TabId], window, cx)` saves distinct URLs in input order (`bookmarks_panel.rs`: `bulk_bookmark_tabs_preserves_order_and_skips_existing_urls`).

@@ -9,7 +9,10 @@ use gpui_kit::*;
 use super::Browser;
 use super::bookmarks_panel::BookmarkOpen;
 use super::style::{self, scaled_px};
-use crate::bookmarks::{BookmarkId, Bookmarks, Drop, Kind, Node, Sort};
+use crate::bookmarks::{BookmarkId, Bookmarks, Drop, Kind, Node, SavedBookmark, Sort};
+
+use super::bookmarks_panel::bookmarkable_url;
+use super::copy_tabs::named_templates;
 
 const MENU_WIDTH: f32 = 218.;
 const EDITOR_WIDTH: f32 = 320.;
@@ -24,7 +27,7 @@ pub(super) struct BookmarkPopup {
 enum View {
     Menu { id: BookmarkId, page: MenuPage },
     Editor(Editor),
-    ConfirmDelete(BookmarkId),
+    ConfirmDelete(Vec<BookmarkId>),
     Error(String),
 }
 
@@ -33,6 +36,8 @@ enum MenuPage {
     Main,
     Open,
     Panels,
+    Move,
+    Templates,
     Sort,
 }
 
@@ -43,6 +48,10 @@ enum Action {
     Sort(Sort, bool),
     Create(Kind),
     Edit,
+    Copy(&'static str),
+    CopyTemplate(usize),
+    Move(BookmarkId),
+    Paste,
     Delete,
 }
 
@@ -102,6 +111,9 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.selected_bookmark_ids().contains(&id) {
+            self.replace_bookmark_selection(&[], None, cx);
+        }
         self.show_bookmark_popup(
             origin,
             View::Menu {
@@ -183,7 +195,20 @@ impl Browser {
             Action::Edit => {
                 self.open_bookmark_editor(EditTarget::Edit(id), &node, origin, window, cx)
             }
-            Action::Delete => self.request_bookmark_delete(id, origin, window, cx),
+            Action::Copy(template) => self.copy_bookmark_menu(id, template, window, cx),
+            Action::CopyTemplate(index) => self.copy_bookmark_template(id, index, window, cx),
+            Action::Move(folder) => {
+                let ids = self.bookmark_menu_selection(id);
+                self.apply_bookmark_operation(
+                    |tree| tree.move_selected(&ids, Drop::Inside(folder)),
+                    window,
+                    cx,
+                );
+            }
+            Action::Paste => self.paste_bookmarks(destination_folder(&node), window, cx),
+            Action::Delete => {
+                self.request_delete_bookmarks(self.bookmark_menu_selection(id), origin, window, cx)
+            }
         }
     }
 
@@ -317,22 +342,102 @@ impl Browser {
         );
     }
 
-    fn request_bookmark_delete(
+    pub(in crate::browser) fn request_delete_bookmarks(
         &mut self,
-        id: BookmarkId,
+        ids: Vec<BookmarkId>,
         origin: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.bookmarks.tree.children(id).is_empty() {
-            self.show_bookmark_popup(origin, View::ConfirmDelete(id), window, cx);
-            return;
+        let rows = self.bookmarks.tree.ordered_selection(&ids, true);
+        let policy = self.prefs.borrow();
+        let warn = match policy.str("bookmarks.warnOnMultiBookmarkDelete") {
+            "any" => true,
+            "collapsed" => rows.iter().any(|node| {
+                self.bookmark_folder_folded(node.id)
+                    && !self.bookmarks.tree.children(node.id).is_empty()
+            }),
+            _ => false,
+        };
+        let confirm = warn && rows.len() > 1;
+        drop(policy);
+        if confirm {
+            self.show_bookmark_popup(origin, View::ConfirmDelete(ids), window, cx);
+        } else {
+            self.delete_bookmarks(&ids, !warn, window, cx);
         }
-        self.delete_bookmark(id, window, cx);
     }
 
-    fn delete_bookmark(&mut self, id: BookmarkId, window: &mut Window, cx: &mut Context<Self>) {
-        self.apply_bookmark_operation(|tree| tree.delete(id), window, cx);
+    pub(super) fn delete_bookmarks(
+        &mut self,
+        ids: &[BookmarkId],
+        offer_undo: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_bookmark_popup(window, cx);
+        match self.save_bookmark_change(|tree| tree.delete_selected(ids), cx) {
+            Ok(deleted) => {
+                if offer_undo
+                    && !deleted.is_empty()
+                    && self.prefs.borrow().bool("bookmarks.bookmarksRmUndoNote")
+                {
+                    self.show_bookmark_undo(deleted, cx);
+                }
+                self.finish_search_menu_action(super::SidebarView::Bookmarks, window, cx);
+            }
+            Err(error) => self.show_bookmark_error(error, window, cx),
+        }
+    }
+
+    fn copy_bookmark_menu(
+        &mut self,
+        id: BookmarkId,
+        template: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = self.format_bookmark_copy(&self.bookmark_menu_selection(id), template);
+        if !text.is_empty() {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+        self.close_bookmark_popup(window, cx);
+    }
+
+    fn copy_bookmark_template(
+        &mut self,
+        id: BookmarkId,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let template = named_templates(self.prefs.borrow().str("sidebar.copy_templates"))
+            .nth(index)
+            .map(|(_, template)| template.to_owned());
+        if let Some(template) = template {
+            self.copy_bookmark_menu(id, &template, window, cx);
+        }
+    }
+
+    fn paste_bookmarks(&mut self, folder: BookmarkId, window: &mut Window, cx: &mut Context<Self>) {
+        let text = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap_or_default();
+        let entries = parse_bookmark_clipboard(&text);
+        if entries.is_empty() {
+            self.show_bookmark_error(
+                anyhow::anyhow!("Clipboard has no bookmark URLs"),
+                window,
+                cx,
+            );
+            return;
+        }
+        self.apply_bookmark_operation(
+            |tree| tree.insert_saved(folder, &entries, now()),
+            window,
+            cx,
+        );
     }
 
     fn apply_bookmark_operation(
@@ -394,7 +499,7 @@ impl Browser {
         match view {
             View::Menu { id, page } => self.render_bookmark_menu(*id, *page, cx),
             View::Editor(editor) => render_editor(editor, cx).into_any_element(),
-            View::ConfirmDelete(id) => render_delete_prompt(*id, cx).into_any_element(),
+            View::ConfirmDelete(ids) => render_delete_prompt(ids.clone(), cx).into_any_element(),
             View::Error(message) => render_bookmark_error(message, cx).into_any_element(),
         }
     }
@@ -408,31 +513,61 @@ impl Browser {
         let Some(node) = self.bookmarks.tree.node(id) else {
             return div().into_any_element();
         };
-        if matches!(page, MenuPage::Panels) {
-            return self.render_panel_destinations(id, cx);
+        match page {
+            MenuPage::Panels => self.render_panel_destinations(id, cx),
+            MenuPage::Move => self.render_move_destinations(id, cx),
+            MenuPage::Templates => self.render_copy_templates(id, cx),
+            _ => self.render_main_bookmark_menu(node, page, cx),
         }
+    }
+
+    fn render_main_bookmark_menu(
+        &self,
+        node: &Node,
+        page: MenuPage,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let prefs = self.prefs.borrow();
         let items = match page {
-            MenuPage::Main => main_items(node),
+            MenuPage::Main => main_items(
+                node,
+                self.bookmark_menu_selection(node.id).len(),
+                prefs.bool("bookmarks.menuCopyTemplates"),
+                prefs.bool("bookmarks.menuPaste"),
+            ),
             MenuPage::Open => open_items(self.active_panel),
-            MenuPage::Panels => unreachable!("panel destinations are rendered above"),
             MenuPage::Sort => back_to("‹ Sort", MenuPage::Main)
                 .chain(SORT_ITEMS)
                 .collect(),
+            _ => unreachable!("submenu rendered separately"),
         };
-        v_flex()
-            .children(
-                items
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, (label, action))| {
-                        menu_button(index, label).on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                this.apply_bookmark_menu_action(id, action, window, cx);
-                            },
-                        ))
-                    }),
+        render_menu_items(node.id, items, cx)
+    }
+
+    fn render_move_destinations(&self, id: BookmarkId, cx: &mut Context<Self>) -> AnyElement {
+        let ids = self.bookmark_menu_selection(id);
+        let folders = self.bookmarks.tree.folders(&ids);
+        let back = ("‹ Move to".to_owned(), Action::Menu(MenuPage::Main));
+        let items = folders.into_iter().map(|(node, depth)| {
+            (
+                format!("{}{}", "  ".repeat(depth), node.title),
+                Action::Move(node.id),
             )
-            .into_any_element()
+        });
+        render_menu_items(id, std::iter::once(back).chain(items), cx)
+    }
+
+    fn render_copy_templates(&self, id: BookmarkId, cx: &mut Context<Self>) -> AnyElement {
+        let prefs = self.prefs.borrow();
+        let back = ("‹ Copy with template", Action::Menu(MenuPage::Main));
+        let items = named_templates(prefs.str("sidebar.copy_templates"))
+            .enumerate()
+            .map(|(index, (name, _))| (name.to_owned(), Action::CopyTemplate(index)));
+        render_menu_items(
+            id,
+            std::iter::once((back.0.to_owned(), back.1)).chain(items),
+            cx,
+        )
     }
 
     fn render_panel_destinations(
@@ -499,20 +634,61 @@ fn save_entry(
     }
 }
 
-fn main_items(node: &Node) -> Vec<MenuItem> {
+fn main_items(node: &Node, count: usize, templates: bool, paste: bool) -> Vec<MenuItem> {
     let mut items = Vec::new();
-    if node.kind == Kind::Bookmark {
-        items.push(("Open in  ›", Action::Menu(MenuPage::Open)));
-    }
-    items.push(("Sort  ›", Action::Menu(MenuPage::Sort)));
-    items.extend(CREATE_ITEMS);
-    if node.parent.is_some() && node.kind != Kind::Separator {
+    if node.parent.is_some() && node.kind != Kind::Separator && count == 1 {
         items.push(("Edit", Action::Edit));
     }
     if node.parent.is_some() {
         items.push(("Delete", Action::Delete));
+        items.push(("Move to  ›", Action::Menu(MenuPage::Move)));
+    }
+    if node.kind != Kind::Separator || count > 1 {
+        items.push(("Open in  ›", Action::Menu(MenuPage::Open)));
+        items.push(("Copy URLs", Action::Copy("%U")));
+        items.push(("Copy titles", Action::Copy("%T")));
+        if templates {
+            items.push(("Copy with template  ›", Action::Menu(MenuPage::Templates)));
+        }
+    }
+    if count == 1 {
+        items.push(("Sort  ›", Action::Menu(MenuPage::Sort)));
+        items.extend(CREATE_ITEMS);
+    }
+    if paste {
+        items.push(("Paste bookmarks", Action::Paste));
     }
     items
+}
+
+fn render_menu_items<L: Into<SharedString>>(
+    id: BookmarkId,
+    items: impl IntoIterator<Item = (L, Action)>,
+    cx: &mut Context<Browser>,
+) -> AnyElement {
+    v_flex()
+        .id("bookmark-menu-rows")
+        .max_h(scaled_px(POPUP_MAX_HEIGHT - 10.))
+        .overflow_y_scroll()
+        .children(
+            items
+                .into_iter()
+                .enumerate()
+                .map(|(index, (label, action))| {
+                    menu_button(index, label).on_click(cx.listener(move |this, _, window, cx| {
+                        this.apply_bookmark_menu_action(id, action, window, cx);
+                    }))
+                }),
+        )
+        .into_any_element()
+}
+
+fn parse_bookmark_clipboard(text: &str) -> Vec<SavedBookmark> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| bookmarkable_url(line))
+        .map(|url| SavedBookmark::link(url.into(), url.into()))
+        .collect()
 }
 
 fn back_to(label: &'static str, page: MenuPage) -> impl Iterator<Item = MenuItem> {
@@ -595,18 +771,18 @@ fn popup_heading(title: &'static str) -> Div {
     div().text_sm().font_weight(FontWeight::MEDIUM).child(title)
 }
 
-fn render_delete_prompt(id: BookmarkId, cx: &mut Context<Browser>) -> Div {
+fn render_delete_prompt(ids: Vec<BookmarkId>, cx: &mut Context<Browser>) -> Div {
     v_flex()
         .p_2()
         .gap_2()
-        .child(popup_heading("Delete folder?"))
+        .child(popup_heading("Delete bookmarks?"))
         .child(
             div()
                 .text_sm()
-                .child("This also deletes the bookmarks in this folder."),
+                .child("This also deletes the contents of selected folders."),
         )
         .child(popup_actions("Delete", cx, move |this, window, cx| {
-            this.delete_bookmark(id, window, cx)
+            this.delete_bookmarks(&ids, false, window, cx)
         }))
 }
 

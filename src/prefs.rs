@@ -79,6 +79,7 @@ const fn panel_container_pref(name: &'static str) -> PrefEntry {
 
 #[path = "browser/appearance_prefs.rs"]
 mod appearance;
+mod bookmarks;
 
 const fn string_pref(name: &'static str, description: &'static str) -> PrefEntry {
     PrefEntry {
@@ -579,6 +580,7 @@ fn entries() -> impl Iterator<Item = &'static PrefEntry> {
         .chain(shortcuts::ENTRIES)
         .chain(appearance::ENTRIES)
         .chain(tab_prefs::TAB_PREFS)
+        .chain(bookmarks::ENTRIES)
 }
 
 fn find_pref(name: &str) -> Option<&'static PrefEntry> {

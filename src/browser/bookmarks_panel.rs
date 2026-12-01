@@ -21,6 +21,9 @@ use crate::bookmarks::{BookmarkId, Bookmarks, Drop, Kind, Node, OTHER, ROOTS};
 use crate::engine::{Command, TabId};
 use crate::tabs::PanelId;
 
+mod selection;
+use selection::BookmarkSelection;
+
 pub(super) const BOOKMARKS_NAV: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-5-7 5V4a1 1 0 0 1 1-1Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>"#;
 const STAR_PATH: &str =
     "M12 2.5 15 8.6 21.7 9.5 16.9 14.3 18 21 12 17.8 6 21 7.1 14.3 2.3 9.5 9 8.6Z";
@@ -54,16 +57,19 @@ impl BookmarkStore {
         }
     }
 
-    fn update_and_save(&mut self, change: impl FnOnce(&mut Bookmarks) -> Result<()>) -> Result<()> {
+    fn update_and_save<T>(
+        &mut self,
+        change: impl FnOnce(&mut Bookmarks) -> Result<T>,
+    ) -> Result<T> {
         let path = self
             .path
             .as_ref()
             .map_err(|error| anyhow::anyhow!("{error}"))?;
         let mut tree = (*self.tree).clone();
-        change(&mut tree)?;
+        let result = change(&mut tree)?;
         tree.save(path)?;
         self.tree = Rc::new(tree);
-        Ok(())
+        Ok(result)
     }
 }
 
@@ -76,6 +82,8 @@ pub(super) struct BookmarksPanel {
     icons: HashMap<String, Arc<Image>>,
     queried: HashSet<String>,
     marker: Option<Drop>,
+    selection: BookmarkSelection,
+    scroll: ScrollHandle,
     pub(super) popup: Option<BookmarkPopup>,
     pub(super) focus: FocusHandle,
 }
@@ -91,6 +99,8 @@ impl BookmarksPanel {
             icons: HashMap::new(),
             queried: HashSet::new(),
             marker: None,
+            selection: BookmarkSelection::default(),
+            scroll: ScrollHandle::new(),
             popup: None,
             focus: cx.focus_handle(),
         }
@@ -105,6 +115,9 @@ impl BookmarksPanel {
         self.icons.retain(|url, _| self.tree.contains_url(url));
         self.queried.retain(|url| self.tree.contains_url(url));
         self.folded.retain(|id| self.tree.node(*id).is_some());
+        self.selection
+            .ids
+            .retain(|id| self.tree.node(*id).is_some());
     }
 
     fn rows(&self) -> Vec<(&Node, usize)> {
@@ -242,18 +255,22 @@ impl Browser {
         }
     }
 
-    pub(super) fn save_bookmark_change(
+    pub(super) fn save_bookmark_change<T>(
         &mut self,
-        change: impl FnOnce(&mut Bookmarks) -> Result<()>,
+        change: impl FnOnce(&mut Bookmarks) -> Result<T>,
         cx: &mut Context<Self>,
-    ) -> Result<()> {
-        self.bookmarks.store.update(cx, |store, cx| {
-            store.update_and_save(change)?;
+    ) -> Result<T> {
+        let result = self.bookmarks.store.update(cx, |store, cx| {
+            let result = store.update_and_save(change)?;
             cx.notify();
-            Ok::<_, anyhow::Error>(())
+            Ok::<_, anyhow::Error>(result)
         })?;
         self.sync_shared_bookmarks(cx);
-        Ok(())
+        Ok(result)
+    }
+
+    pub(super) fn bookmark_folder_folded(&self, id: BookmarkId) -> bool {
+        self.bookmarks.folded.contains(&id)
     }
 
     pub(super) fn sync_shared_bookmarks(&mut self, cx: &mut Context<Self>) {
@@ -386,6 +403,23 @@ impl Browser {
         }
     }
 
+    fn click_bookmark_row(
+        &mut self,
+        id: BookmarkId,
+        kind: Kind,
+        modifiers: Modifiers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if modifiers.shift || modifiers.control {
+            self.select_bookmark_rows(id, modifiers.shift, cx);
+        } else if self.bookmarks.selection.ids.is_empty() {
+            self.activate_bookmark_row(id, kind, window, cx);
+        } else {
+            self.replace_bookmark_selection(&[], None, cx);
+        }
+    }
+
     fn bookmark_rows_for_display(&self) -> Vec<(&Node, usize, bool)> {
         if let Some(needle) = self.sidebar_search.needle() {
             return self.bookmarks.filtered_rows(needle);
@@ -469,10 +503,11 @@ impl Browser {
                     this.open_bookmark_menu(id, event.position, window, cx);
                 }),
             )
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.activate_bookmark_row(id, kind, window, cx)
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                this.click_bookmark_row(id, kind, event.modifiers(), window, cx);
             }));
-        let selected = self.sidebar_search.selected(&ResultKey::Bookmark(id));
+        let selected = self.sidebar_search.selected(&ResultKey::Bookmark(id))
+            || self.bookmarks.selection.ids.contains(&id);
         let row = result_style(row, matched, selected);
         self.register_bookmark_row_actions(row, node, cx)
     }
