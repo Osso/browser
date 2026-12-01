@@ -103,6 +103,16 @@ fn zone_at(bounds: Bounds<Pixels>, y: Pixels) -> Zone {
     }
 }
 
+fn selection_outline(active: bool) -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .rounded(px(style::RADIUS))
+        .bg(style::active_bg())
+        .border(px(if active { 2. } else { 1. }))
+        .border_color(style::accent())
+}
+
 /// An SVG icon. GPUI paints an SVG with its own text colour, not the
 /// parent's.
 fn icon_svg(data: &'static [u8], size: f32, color: impl Into<Hsla>) -> Svg {
@@ -359,6 +369,9 @@ impl Browser {
             .when_some(tab.filter(|t| t.playing || t.muted), |this, tab| {
                 this.child(pinned_audio_badge(tab))
             })
+            .when(self.selection.contains(id), |tile| {
+                tile.child(selection_outline(active))
+            })
             .map(|this| self.register_tab_interactions(this, id, cx))
     }
 
@@ -380,12 +393,32 @@ impl Browser {
                 this.press_x = event.position.x;
             }),
         )
-        .on_click(cx.listener(move |this, _, window, cx| this.select_tab(id, window, cx)))
+        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+            this.click_tab(id, event.modifiers(), window, cx);
+        }))
         .on_mouse_down(
             MouseButton::Middle,
             cx.listener(move |this, _, window, cx| this.close_tab(id, window, cx)),
         )
         .on_drag(DraggedTab(id), self.drag_preview(id))
+    }
+
+    fn click_tab(
+        &mut self,
+        id: TabId,
+        modifiers: Modifiers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if modifiers.control {
+            self.selection.toggle(&self.tree, id);
+        } else if modifiers.shift {
+            self.selection.select_range(&self.tree, self.active, id);
+        } else {
+            self.selection.clear();
+            self.select_tab(id, window, cx);
+        }
+        cx.notify();
     }
 
     fn render_tab_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -513,6 +546,9 @@ impl Browser {
                     .shadow(active_tab_shadow())
             })
             .when(!active, |this| this.hover(|s| s.bg(style::hover_overlay())))
+            .when(self.selection.contains(id), |body| {
+                body.child(selection_outline(active))
+            })
             .when(drop_inside, |this| {
                 this.border_1().border_color(style::accent())
             })
@@ -573,9 +609,12 @@ impl Browser {
             .child(favicon_box(tab, active, row.folded, style::FAVICON))
             .when(row.is_parent, |this| {
                 this.child(fold_icon(row.folded, active))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.toggle_fold(id, cx);
+                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                        let modifiers = event.modifiers();
+                        if !modifiers.control && !modifiers.shift {
+                            cx.stop_propagation();
+                            this.toggle_fold(id, cx);
+                        }
                     }))
             })
             .when(row.folded && row.branch_len > 0, |this| {

@@ -33,7 +33,7 @@ use crate::history::History;
 use crate::page::Page;
 use crate::prefs::{PANEL_CONTAINER_PREFS, Prefs};
 use crate::settings::Settings;
-use crate::tabs::{self, PanelId, Placement, Row, TabTree, Zone};
+use crate::tabs::{self, PanelId, Placement, Row, TabSelection, TabTree, Zone};
 use bookmarks_panel::BookmarksPanel;
 use config_page::{ConfigEvent, ConfigPage};
 use history_panel::{HistoryPanel, HistoryPanelEvent};
@@ -133,6 +133,7 @@ pub struct Browser {
     engine: Rc<Engine>,
     page: Entity<Page>,
     tree: TabTree,
+    selection: TabSelection,
     tabs: HashMap<TabId, TabState>,
     active: TabId,
     active_panel: PanelId,
@@ -183,6 +184,7 @@ impl Browser {
             engine,
             page,
             tree: TabTree::new(),
+            selection: TabSelection::default(),
             tabs: HashMap::new(),
             active: 0,
             active_panel: 0,
@@ -660,6 +662,7 @@ impl Browser {
         }
         let next = plan.successor;
         for tab in self.tree.remove(plan) {
+            self.selection.forget(tab);
             self.tabs.remove(&tab);
             self.engine.send(Command::Close(tab));
             self.page.update(cx, |page, _| page.remove_tab(tab));
@@ -702,6 +705,7 @@ impl Browser {
     /// Shows a panel and activates its last active tab (Sidebery
     /// `activateLastTabOnPanelSwitching`).
     fn select_panel(&mut self, panel: PanelId, window: &mut Window, cx: &mut Context<Self>) {
+        self.selection.clear();
         self.active_panel = panel;
         self.sidebar_view = SidebarView::Tabs;
         let last = self
@@ -880,6 +884,10 @@ impl Browser {
         if self.close_logins(cx) {
             self.toolbar
                 .update(cx, |toolbar, cx| toolbar.focus_login_key(window, cx));
+            return;
+        }
+        if self.selection.clear() {
+            cx.notify();
             return;
         }
         if !self.search_visible && !self.hidden_panels_open {

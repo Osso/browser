@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::ops::Range;
 
 use crate::engine::TabId;
@@ -82,7 +83,66 @@ pub enum Zone {
     After,
 }
 
+/// Explicit sidebar selection, independent of the page with keyboard focus.
+#[derive(Default)]
+pub struct TabSelection {
+    selected: HashSet<TabId>,
+    anchor: Option<TabId>,
+}
+
+impl TabSelection {
+    pub fn contains(&self, id: TabId) -> bool {
+        self.selected.contains(&id)
+    }
+
+    pub fn clear(&mut self) -> bool {
+        let changed = !self.selected.is_empty();
+        self.selected.clear();
+        self.anchor = None;
+        changed
+    }
+
+    pub fn forget(&mut self, id: TabId) {
+        self.selected.remove(&id);
+        if self.anchor == Some(id) {
+            self.anchor = None;
+        }
+    }
+
+    pub fn toggle(&mut self, tree: &TabTree, id: TabId) {
+        let scope = tree.selection_scope(id);
+        self.selected.retain(|tab| scope.contains(tab));
+        if !self.selected.remove(&id) {
+            self.selected.insert(id);
+        }
+        self.anchor = Some(id);
+    }
+
+    pub fn select_range(&mut self, tree: &TabTree, active: TabId, id: TabId) {
+        let scope = tree.selection_scope(id);
+        let Some(end) = scope.iter().position(|tab| *tab == id) else {
+            return;
+        };
+        let anchor = self.anchor.unwrap_or(active);
+        let start = scope.iter().position(|tab| *tab == anchor).unwrap_or(end);
+        self.selected = scope[start.min(end)..=start.max(end)]
+            .iter()
+            .copied()
+            .collect();
+        self.anchor = Some(scope[start]);
+    }
+}
+
 impl TabTree {
+    fn selection_scope(&self, id: TabId) -> Vec<TabId> {
+        if self.is_pinned(id) {
+            return self.pinned();
+        }
+        self.panel(id).map_or_else(Vec::new, |panel| {
+            self.rows(panel).into_iter().map(|row| row.id).collect()
+        })
+    }
+
     /// Creates an empty tree.
     pub fn new() -> Self {
         Self { nodes: Vec::new() }
@@ -565,6 +625,31 @@ mod tests {
                 branch_len: 0,
             })
             .collect()
+    }
+
+    #[test]
+    fn selection_toggles_and_ranges_only_over_visible_rows_in_scope() {
+        let mut tree = tree();
+        tree.insert(6, 1, Placement::PanelStart);
+        tree.toggle_fold(2);
+        let mut selection = TabSelection::default();
+        selection.select_range(&tree, 1, 5);
+        for id in [1, 2, 4, 5] {
+            assert!(selection.contains(id));
+        }
+        assert!(!selection.contains(3));
+        selection.toggle(&tree, 2);
+        assert!(!selection.contains(2));
+        selection.toggle(&tree, 6);
+        assert!(selection.contains(6));
+        assert!(!selection.contains(1));
+        assert!(selection.clear());
+        assert!(!selection.clear());
+        selection.select_range(&tree, 5, 4);
+        assert!(selection.contains(5));
+        assert!(selection.contains(4));
+        selection.forget(4);
+        assert!(!selection.contains(4));
     }
 
     #[test]

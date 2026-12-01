@@ -90,6 +90,10 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - [x] Dragging into a row nests the tab; dragging out or above another row outdents or reorders it. Dropping a single tab on another panel button removes it from the source, appends it to the destination and updates its count (`sidebar_check.py`: `dragging`, `move_panel`)
 - [ ] Dragging uses the middle half of a row for inside drops and horizontal pointer offset in 12 px steps for depth; a marker shows the destination. A cross-panel drop moves the whole branch. Hovering inside a row for 750 ms activates it
 
+### Tab menu and selection
+
+- [ ] Ctrl+click toggles a row or pinned tile without activating it. Shift+click selects the visible range in the same panel or pinned grid. A plain tab click or Escape clears the selection.
+
 ### Page-opened tabs and tab state
 
 - [x] `target=_blank` and `window.open()` emit one foreground open event each; middle-click and Ctrl-click on plain links emit one background open event each without navigating the opener (`links_check.py`)
