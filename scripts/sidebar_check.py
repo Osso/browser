@@ -8,6 +8,7 @@ OCR observations and app.log. No external pages or host input are needed.
 
 import argparse
 import json
+import os
 import subprocess
 import time
 from pathlib import Path
@@ -18,6 +19,7 @@ from layout import (SIDEBAR_WIDTH as SIDEBAR, TAB_HEIGHT as ROW,
                     GRID_INSET, PINNED_SIZE, SIDEBAR_TOP, TAB_LIST_TOP, panel_nav_count_box)
 
 ROOT = Path(__file__).resolve().parent.parent
+TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
 TITLES = {"Atlas", "Birch", "Cedar", "Delta", "Ember", "Maple"}
 TABS = (55, 173, 255)
 REDDIT = (192, 113, 252)
@@ -208,6 +210,21 @@ class Check:
             self.seat._pointer("up left")
         self.seat.move(*PARK)
 
+    def close_warning(self, first, second=None):
+        def match(image):
+            entries = words(image, (0, NAV_HEIGHT, SIDEBAR, 100))
+            self.observe(image, warning_words=entries)
+            for word, x, y in entries:
+                if word != first:
+                    continue
+                if second is None or any(other == second and abs(oy - y) <= 4
+                                         for other, _, oy in entries):
+                    return x + 6, y
+            return None
+        _, point = self.wait(f"warning-{first.lower()}", match)
+        self.seat.click(*point)
+        self.seat.move(*PARK)
+
     def panel_setup(self):
         self.select_empty_reddit()
         self.add("Ember")
@@ -236,8 +253,8 @@ class Check:
 def ctrl_t(c):
     c.start()
     c.add("Birch")
-    image, rows = c.expect_rows("Birch", "Atlas")
-    c.indent(image, rows, "Birch", "Atlas", 0)
+    image, rows = c.expect_rows("Atlas", "Birch")
+    c.indent(image, rows, "Atlas", "Birch", 0)
     active_fill = (GRID_INSET + 7, SIDEBAR_TOP + (NAV_HEIGHT - NAV_BUTTON) // 2 + 7, 1, 1)
     require(pixels(image, active_fill) == [(68, 68, 68)],
             "active panel does not have the reference's lighter fill")
@@ -246,9 +263,9 @@ def ctrl_t(c):
 def middle_link(c):
     c.start("Birch")
     c.add("Atlas")
-    _, rows = c.expect_rows("Atlas", "Birch")
+    _, rows = c.expect_rows("Birch", "Atlas")
     c.child("Atlas", "Cedar", rows)
-    image, rows = c.expect_rows("Atlas", "Cedar", "Birch")
+    image, rows = c.expect_rows("Birch", "Atlas", "Cedar")
     c.indent(image, rows, "Cedar", "Atlas", 10)
     c.select("Atlas", rows)
     image = c.snap("opener-link")
@@ -256,8 +273,8 @@ def middle_link(c):
                  if word == "OPEN"), None)
     require(link, "OPEN DELTA link not found")
     c.seat.click(*link, button="middle")
-    image, rows = c.expect_rows("Atlas", "Cedar", "Delta", "Birch")
-    c.indent(image, rows, "Delta", "Atlas", 0)
+    image, rows = c.expect_rows("Birch", "Atlas", "Cedar", "Delta")
+    c.indent(image, rows, "Delta", "Atlas", 10)
     c.page("Atlas")
 
 
@@ -290,16 +307,16 @@ def dragging(c):
     c.start("Birch")
     c.add("Atlas")
     c.add("Cedar")
-    _, rows = c.expect_rows("Cedar", "Atlas", "Birch")
+    _, rows = c.expect_rows("Birch", "Atlas", "Cedar")
     c.drag("Cedar", rows, lambda _, r: (140, r["Atlas"][1]))
-    image, rows = c.expect_rows("Atlas", "Cedar", "Birch", label="nested")
+    image, rows = c.expect_rows("Birch", "Atlas", "Cedar", label="nested")
     c.indent(image, rows, "Cedar", "Atlas", 10)
     # The lower quarter of Cedar is the drop slot below Atlas's branch.
     c.drag("Cedar", rows, lambda _, r: (100, r["Cedar"][1] + 11))
-    image, rows = c.expect_rows("Atlas", "Cedar", "Birch", label="outdented")
+    image, rows = c.expect_rows("Birch", "Atlas", "Cedar", label="outdented")
     c.indent(image, rows, "Cedar", "Atlas", 0)
-    c.drag("Birch", rows, lambda _, r: (140, r["Atlas"][1] - 12))
-    image, rows = c.expect_rows("Birch", "Atlas", "Cedar", label="reordered")
+    c.drag("Birch", rows, lambda _, r: (140, r["Cedar"][1] + 11))
+    image, rows = c.expect_rows("Atlas", "Cedar", "Birch", label="reordered")
     c.indent(image, rows, "Birch", "Atlas", 0)
 
 
@@ -307,10 +324,10 @@ def move_panel(c):
     c.panel_setup()
     c.add("Cedar")
     c.add("Maple")
-    before, rows = c.expect_rows("Maple", "Cedar", "Atlas")
+    before, rows = c.expect_rows("Atlas", "Cedar", "Maple")
     require(c.count(before, REDDIT) == "1", "target panel count before move is not 1")
     c.drag("Cedar", rows, lambda image, _: panel_button(image, REDDIT))
-    after, _ = c.expect_rows("Maple", "Atlas", label="source-after-move")
+    after, _ = c.expect_rows("Atlas", "Maple", label="source-after-move")
     count = c.count(after, REDDIT)
     c.seat.click(*panel_button(after, REDDIT))
     if count != "2":
@@ -334,12 +351,12 @@ def address_in_empty_panel(c):
 def pin(c):
     c.start()
     c.add("Maple")
-    before, rows = c.expect_rows("Maple", "Atlas")
+    before, rows = c.expect_rows("Atlas", "Maple")
     old_y = rows["Atlas"][1]
     c.drag("Maple", rows, lambda *_: (GRID_INSET + PINNED_SIZE // 2,
                                      TAB_LIST_TOP + PINNED_SIZE // 2))
     image, rows = c.expect_rows("Atlas", label="pinned")
-    shift = PINNED_SIZE + GRID_GAP - PITCH
+    shift = PINNED_SIZE + GRID_GAP
     require(abs(rows["Atlas"][1] - old_y - shift) <= 2,
             "remaining tab did not move beneath the pinned grid")
     tile = (GRID_INSET, TAB_LIST_TOP, PINNED_SIZE, PINNED_SIZE)
@@ -372,31 +389,32 @@ def wheel(c):
 def close_parents(c):
     c.start("Birch")
     c.add("Atlas")
-    _, rows = c.expect_rows("Atlas", "Birch")
+    _, rows = c.expect_rows("Birch", "Atlas")
     c.child("Atlas", "Cedar", rows)
-    _, rows = c.expect_rows("Atlas", "Cedar", "Birch")
+    _, rows = c.expect_rows("Birch", "Atlas", "Cedar")
     c.fold("Atlas", rows)
-    _, rows = c.expect_rows("Atlas", "Birch")
+    _, rows = c.expect_rows("Birch", "Atlas")
     c.seat.click(135, rows["Atlas"][1], button="middle")
     c.seat.move(*PARK)
+    c.close_warning("Close", "tabs")
     image, _ = c.expect_rows("Birch", label="folded-branch-closed")
     require(c.count(image, TABS) == "1", "folded child remains in panel count")
     c.add("Atlas")
-    _, rows = c.expect_rows("Atlas", "Birch")
+    _, rows = c.expect_rows("Birch", "Atlas")
     c.child("Atlas", "Cedar", rows)
-    image, rows = c.expect_rows("Atlas", "Cedar", "Birch")
+    image, rows = c.expect_rows("Birch", "Atlas", "Cedar")
     c.indent(image, rows, "Cedar", "Atlas", 10)
     c.seat.click(135, rows["Atlas"][1], button="middle")
     c.seat.move(*PARK)
-    image, rows = c.expect_rows("Cedar", "Birch", label="unfolded-parent-closed")
-    c.indent(image, rows, "Cedar", "Birch", 0)
+    image, rows = c.expect_rows("Birch", "Cedar", label="unfolded-parent-closed")
+    c.indent(image, rows, "Birch", "Cedar", 0)
 
 
 def close_button(c):
     c.start()
     c.add("Cedar")
     c.seat.move(*PARK)
-    image, rows = c.expect_rows("Cedar", "Atlas", label="not-hovered")
+    image, rows = c.expect_rows("Atlas", "Cedar", label="not-hovered")
     y = rows["Cedar"][1]
     box = (SIDEBAR - 22, y - 9, 18, 18)
     def bright(img):
@@ -428,12 +446,14 @@ CASES = [ctrl_t, middle_link, middle_plus, folding, dragging, move_panel,
          wheel, close_parents, close_button]
 
 
-def run_case(case, binary, base, out):
+def run_case(case, binary, base, out, prefs=""):
     out.mkdir(parents=True)
     if case is wheel:
-        path = out / "config/browser/prefs.toml"
-        path.parent.mkdir(parents=True)
-        path.write_text('"sidebar.wheel_switches_panels" = true\n')
+        prefs += '"sidebar.wheel_switches_panels" = true\n'
+    if prefs:
+        profile = out / "config" / "browser"
+        profile.mkdir(parents=True)
+        (profile / "prefs.toml").write_text(prefs)
     result = {"step": case.__name__, "ok": False, "evidence": str(out)}
     try:
         with Seat([binary], out, env={"RUST_LOG": "browser=debug,warn"}, scale=1.0) as seat:
@@ -458,18 +478,24 @@ def run_case(case, binary, base, out):
     return result
 
 
-def main():
+def main(cases=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("out", type=Path)
-    parser.add_argument("--binary", default=str(ROOT / "target/release/browser"))
+    parser.add_argument("--binary", default=str(TARGET / "debug/browser"))
+    parser.add_argument("--case", action="append", help="Run only the named case (repeatable)")
     args = parser.parse_args()
+    cases = cases or [(case, "") for case in CASES]
+    if args.case:
+        cases = [(case, prefs) for case, prefs in cases if case.__name__ in args.case]
+        if len(cases) != len(set(args.case)):
+            parser.error("unknown case")
     args.out.mkdir(parents=True, exist_ok=False)
     out = args.out.resolve()
     server = serve_fixtures()
     try:
         base = f"http://127.0.0.1:{server.server_address[1]}"
-        results = [run_case(case, args.binary, base, out / f"{i:02d}-{case.__name__}")
-                   for i, case in enumerate(CASES, 1)]
+        results = [run_case(case, args.binary, base, out / f"{i:02d}-{case.__name__}", prefs)
+                   for i, (case, prefs) in enumerate(cases, 1)]
     finally:
         server.shutdown()
         server.server_close()
