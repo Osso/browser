@@ -206,7 +206,10 @@ def check_first_seat(checks, seat, birch, cedar):
                          action=lambda: seat.click(*BOOKMARKS_BUTTON))
     check_open(checks, seat, panel, birch, cedar)
     moved = check_folder(checks, seat, panel)
-    check_edit(checks, seat, moved, cedar)
+    revised = check_edit(checks, seat, moved, cedar)
+    checks.check(seat, "closing the Research folder hides its child before restart",
+                 panel_text("research", absent=("revised",)),
+                 action=lambda: click_word(seat, revised, BOOKMARK_ROWS, "Research"))
 
 
 def check_restart(checks, seat, before, cedar):
@@ -214,10 +217,12 @@ def check_restart(checks, seat, before, cedar):
         text = region(image, BOOKMARK_ROWS)
         entry, folder = node(seat, "Revised"), node(seat, "Research")
         intact = snapshot_path(seat).read_bytes() == before and entry.get("parent") == folder.get("id")
-        return intact and entry.get("url") == cedar and "revised" in text and "research" in text, f"{entry}; {folder}; {text}"
+        return intact and entry.get("url") == cedar and "revised" not in text and "research" in text, f"{entry}; {folder}; {text}"
 
-    panel = checks.check(seat, "restart restores the exact snapshot and nested row", restored,
-                         action=lambda: seat.click(*BOOKMARKS_BUTTON))
+    folded = checks.check(seat, "restart restores the snapshot and keeps the Research folder folded", restored,
+                          action=lambda: seat.click(*BOOKMARKS_BUTTON))
+    panel = checks.check(seat, "reopened folder shows its saved child", panel_text("research", "revised"),
+                         action=lambda: click_word(seat, folded, BOOKMARK_ROWS, "Research"))
     checks.check(seat, "the edited bookmark opens the new URL and fills the star", lambda image: (
         page_text("landing three")(image)[0] and star_color(image) >= 16,
         f"star pixels={star_color(image)}"), action=lambda: click_word(seat, panel, BOOKMARK_ROWS, "Revised"))
@@ -300,9 +305,9 @@ def check_creation_and_sort(checks, seat, panel, cedar):
 
     def sorted_by_title(image):
         text = region(image, BOOKMARK_ROWS)
-        titles = ["aardvark", "link probe", "research"]
+        titles = ["research", "aardvark", "link probe"]
         positions = [text.find(title) for title in titles]
-        indices = [node(seat, title)["index"] for title in ["Aardvark", "Link probe", "Research"]]
+        indices = [node(seat, title)["index"] for title in ["Research", "Aardvark", "Link probe"]]
         return positions == sorted(positions) and all(p >= 0 for p in positions) and indices == [0, 1, 2], f"{indices}; {text}"
 
     first_sort_row = point_for(seat, sort, bounds, "Title")
@@ -326,12 +331,12 @@ def check_open_in_panel(checks, seat, panel, cedar):
     anchor = point_for(seat, panel, BOOKMARK_ROWS, "Aardvark")
     bounds = bookmark_popup(anchor)
     seat.click(*anchor, button="right")
-    checks.check(seat, "bookmark offers Open in", popup_text(bounds, "open in"))
-    checks.check(seat, "Open in offers tabs, panels, windows, and named containers",
-                 popup_text(bounds, "new tab", "panel", "new window", "container"),
-                 action=lambda: seat.click(*bookmark_menu_item(bounds, 3)))
+    menu = checks.check(seat, "bookmark offers Open in", popup_text(bounds, "open in"))
+    destinations = checks.check(seat, "Open in offers tabs, panels, windows, and named containers",
+                                popup_text(bounds, "new tab", "panel", "new window", "container"),
+                                action=lambda: click_word(seat, menu, bounds, "Open"))
     panels = checks.check(seat, "Panel submenu lists actual tab panels", popup_text(bounds, "tabs", "reddit", "youtube", "globalcomix"),
-                          action=lambda: seat.click(*bookmark_menu_item(bounds, 2)))
+                          action=lambda: click_word(seat, destinations, bounds, "Panel"))
     offset = len(read_log(seat))
     checks.check(seat, "Open in Reddit loads the chosen URL", opens_tab(seat, cedar, "landing three", None, offset),
                  action=lambda: click_word(seat, panels, bounds, "Reddit"))
@@ -423,7 +428,7 @@ def check_panel_round_trip(checks, seat, birch, cedar):
     checks.check(seat, "private fixture restores a parent and child tab", panel_text("birch grove", "cedar meadow"))
     bounds = save_tab_panel_branch(checks, seat, birch, cedar)
     checks.check(seat, "the bookmark subpanel opens the active tab panel's linked folder",
-                 panel_text("tabs", "birch grove", absent=("other bookmarks", "cedar meadow")),
+                 panel_text("tabs", "birch grove", "cedar meadow", absent=("other bookmarks",)),
                  action=lambda: seat.click(*BOOKMARKS_BUTTON))
     menu = checks.check(seat, "linked tab panel continues to offer conversion",
                          popup_text(bounds, "convert to bookmarks"),
@@ -433,7 +438,7 @@ def check_panel_round_trip(checks, seat, birch, cedar):
         panel = node(seat, "Tabs")
         aux = saved_layout(seat).get("auxiliary", [])
         model_ok = any(p.get("root") == panel["id"] and p.get("auto_convert") for p in aux)
-        visible, text = panel_text("birch grove", absent=("other bookmarks", "cedar meadow"))(image)
+        visible, text = panel_text("birch grove", "cedar meadow", absent=("other bookmarks",))(image)
         return model_ok and visible, f"auxiliary={aux}; {text}"
 
     checks.check(seat, "tab panel converts to a rooted bookmark instance", converted,

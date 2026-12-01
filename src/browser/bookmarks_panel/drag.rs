@@ -3,14 +3,11 @@ use gpui_kit::*;
 
 use super::Browser;
 use crate::bookmarks::{BookmarkId, Drop, Kind, Node, OTHER};
-use crate::browser::sidebar::DraggedTab;
+use crate::browser::sidebar::{DraggedTab, SidebarTransfer};
 use crate::browser::style::{self, scaled_px};
 use crate::browser::tab_drag::HoverTarget;
 use crate::engine::TabId;
-use crate::tabs::PanelId;
-
-#[derive(Clone, Copy)]
-struct DraggedBookmark(BookmarkId);
+use crate::tabs::{Drop as TabDrop, PanelId, Placement};
 
 struct BookmarkDragPreview(SharedString);
 
@@ -73,25 +70,32 @@ impl Browser {
         let folder = node.kind == Kind::Folder;
         let root = node.parent.is_none();
         let title: SharedString = node.title.clone().into();
+        let selection = self.bookmark_menu_selection(id);
         row.when(!root, |row| {
-            row.on_drag(DraggedBookmark(id), move |_, _, _, cx| {
+            row.on_drag(SidebarTransfer::Bookmarks(selection), move |_, _, _, cx| {
                 cx.new(|_| BookmarkDragPreview(title.clone()))
             })
         })
         .map(|row| paint_drop_marker(row, id, self.bookmarks.marker))
         .on_drag_move(
-            cx.listener(move |this, event: &DragMoveEvent<DraggedBookmark>, _, cx| {
+            cx.listener(move |this, event: &DragMoveEvent<SidebarTransfer>, _, cx| {
+                let SidebarTransfer::Bookmarks(ids) = event.drag(cx) else {
+                    return;
+                };
                 let Some(target) =
                     bookmark_drop_target(event.event.position, event.bounds, id, folder, root)
                 else {
                     return;
                 };
-                this.mark_bookmark_drop(event.drag(cx).0, target, cx);
+                let ids = ids.clone();
+                this.mark_bookmark_drop(&ids, target, cx);
             }),
         )
         .on_drop(
-            cx.listener(move |this, drag: &DraggedBookmark, window, cx| {
-                this.drop_bookmark(drag.0, id, window, cx);
+            cx.listener(move |this, drag: &SidebarTransfer, window, cx| {
+                if let SidebarTransfer::Bookmarks(ids) = drag {
+                    this.drop_bookmark(ids, id, window, cx);
+                }
             }),
         )
         .on_drag_move(
@@ -108,9 +112,8 @@ impl Browser {
         }))
     }
 
-    fn mark_bookmark_drop(&mut self, id: BookmarkId, target: Drop, cx: &mut Context<Self>) {
-        let selected = self.bookmark_menu_selection(id);
-        let marker = selected
+    fn mark_bookmark_drop(&mut self, ids: &[BookmarkId], target: Drop, cx: &mut Context<Self>) {
+        let marker = ids
             .iter()
             .all(|&id| self.bookmarks.tree.can_drop(id, target))
             .then_some(target);
@@ -126,7 +129,7 @@ impl Browser {
 
     fn drop_bookmark(
         &mut self,
-        id: BookmarkId,
+        ids: &[BookmarkId],
         anchor: BookmarkId,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -137,10 +140,31 @@ impl Browser {
         if drop_anchor(target) != anchor {
             return;
         }
-        let ids = self.bookmark_menu_selection(id);
-        if let Err(error) = self.save_bookmark_change(|tree| tree.move_selected(&ids, target), cx) {
+        if let Err(error) = self.save_bookmark_change(|tree| tree.move_selected(ids, target), cx) {
             self.show_bookmark_error(error, window, cx);
         }
+    }
+
+    pub(in crate::browser) fn drop_bookmarks_on_tabs(
+        &mut self,
+        ids: &[BookmarkId],
+        target: TabDrop,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let placement = match (target.before, target.parent) {
+            (Some(id), _) => Placement::BeforeOpener(id),
+            (None, Some(id)) => Placement::LastChildOf(id),
+            (None, None) => Placement::PanelEnd,
+        };
+        let tabs = self.bookmark_tab_plan(ids);
+        let destination = super::opening::OpenTabs {
+            panel: target.panel,
+            placement,
+            activate: false,
+            container: self.panel_default_container(target.panel),
+        };
+        self.open_bookmark_tabs(&tabs, destination, window, cx);
     }
 
     fn drop_tab_on_bookmarks(

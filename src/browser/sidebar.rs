@@ -33,6 +33,7 @@ impl DraggedTab {
 pub(super) enum SidebarTransfer {
     Closed(TabId),
     History(Vec<String>),
+    Bookmarks(Vec<crate::bookmarks::BookmarkId>),
 }
 
 /// Where a dragged tab would land, shown as a marker.

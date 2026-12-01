@@ -82,6 +82,7 @@ pub(super) enum Action {
     Reload,
     Bookmark,
     SavePanelBookmarks(PanelId, bool),
+    SavePanelBookmarksAt(PanelId),
     RestorePanelBookmarks(PanelId),
     LinkPanelBookmarks(PanelId),
     UnlinkPanelBookmarks(PanelId),
@@ -139,6 +140,9 @@ impl Action {
     fn for_menu_click(&self, modifiers: Modifiers) -> Self {
         match self {
             Self::Sort(key, reverse) if modifiers.alt => Self::SortTree(*key, *reverse),
+            Self::SavePanelBookmarks(panel, false) if modifiers.alt => {
+                Self::SavePanelBookmarksAt(*panel)
+            }
             action => action.clone(),
         }
     }

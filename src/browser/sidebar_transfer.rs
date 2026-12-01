@@ -4,6 +4,7 @@ use gpui_kit::*;
 
 use super::closed_panel::RestoreOptions;
 use super::sidebar::{DropMarker, SidebarTransfer, zone_at};
+use super::sidebar_search::Destination;
 use super::{Browser, SidebarView};
 use crate::closed_tabs::RestoreScope;
 use crate::engine::{Command, TabId};
@@ -35,6 +36,17 @@ impl Browser {
             .drag_over::<SidebarTransfer>(|style, _, _, _| {
                 style.border_1().border_color(super::style::accent())
             })
+            .on_drag_move(cx.listener(
+                move |this, event: &DragMoveEvent<SidebarTransfer>, window, cx| {
+                    let bookmarks = matches!(event.drag(cx), SidebarTransfer::Bookmarks(_));
+                    let different_panel = this.sidebar_destination() != Destination::Tabs(panel);
+                    if bookmarks && different_panel && event.bounds.contains(&event.event.position)
+                    {
+                        this.start_sidebar_transfer(event.event.position.x, window, cx);
+                        this.select_panel(panel, window, cx);
+                    }
+                },
+            ))
             .on_drop(
                 cx.listener(move |this, transfer: &SidebarTransfer, window, cx| {
                     let target = Drop {
@@ -114,6 +126,7 @@ impl Browser {
                     self.open_dropped_visit(url, target, window, cx);
                 }
             }
+            SidebarTransfer::Bookmarks(ids) => self.drop_bookmarks_on_tabs(ids, target, window, cx),
         }
         self.session_changed(cx);
         cx.notify();

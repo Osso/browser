@@ -245,8 +245,10 @@ def check_menu(checks, seat, base):
     history_menu_action(checks, seat, "Birch", "Copy titles", "titles", clipboard_is(seat, "Birch Grove"))
     history_menu_action(checks, seat, "Cedar", "Copy URLs", "URLs", clipboard_is(seat, url(base.replace("127.0.0.1", "localhost"), "cedar")))
     history_menu_action(checks, seat, "Birch", "Delete visits", "visits", deletion_visible(seat, "Birch Grove", 1))
-    history_menu_action(checks, seat, "Birch", "Delete sites", "sites", deletion_visible(seat, "Birch Grove", 0))
-    checks.check(seat, "delete site leaves the other host in the history file", count_title(seat, "Cedar Meadow", 1))
+    history_menu_action(checks, seat, "Reference", "Delete sites", "sites", deletion_visible(seat, "Reference", 0))
+    checks.check(seat, "delete site removes a suffix-host URL with the same prefix", count_title(seat, "Suffix Page", 0))
+    checks.check(seat, "delete site leaves the other scheme in the history file", count_title(seat, "Other Scheme", 1))
+    checks.check(seat, "delete site leaves staged local history intact", count_title(seat, "Cedar Meadow", 1))
     history_menu_action(checks, seat, "Cedar", "Open", "Open", contains(PAGE, "landing three"))
     seat.click(*CLOCK)
     image = checks.check(seat, "hidden menu opens the History panel", contains(HISTORY_DAYS, "Today", "Cedar Meadow"),
@@ -354,6 +356,9 @@ def history_fixture(profile, base):
     local = base.replace("127.0.0.1", "localhost")
     seed_history(profile, [
         (today - timedelta(days=1), url(base, "alpine"), "Alpine Final"),
+        (today - timedelta(days=1, minutes=3), "http://notes.test/other", "Other Scheme"),
+        (today - timedelta(days=1, minutes=2), "https://notes.test.more/page", "Suffix Page"),
+        (today - timedelta(days=1, minutes=1), "https://notes.test/reference", "Reference"),
         (today, url(base, "birch"), "Birch Grove"),
         (today + timedelta(minutes=1), url(base, "birch"), "Birch Grove"),
         (today + timedelta(minutes=2), url(local, "cedar"), "Cedar Meadow"),

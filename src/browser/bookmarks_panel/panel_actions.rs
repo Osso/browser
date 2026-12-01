@@ -14,6 +14,7 @@ pub(in crate::browser) struct SaveBookmarkPanel {
     pub panel: PanelId,
     pub convert: bool,
     pub hide: bool,
+    pub choose_location: bool,
 }
 
 impl Browser {
@@ -33,6 +34,7 @@ impl Browser {
                 panel,
                 convert: true,
                 hide,
+                choose_location: false,
             },
             window,
             cx,
@@ -92,19 +94,13 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if request.convert && self.panel_ids().len() <= 1 {
-            self.show_bookmark_error(
-                anyhow!("The last tab panel cannot be converted."),
-                window,
-                cx,
-            );
-            return;
-        }
         self.ensure_bookmarks_loaded(cx);
-        if self.linked_bookmark_folder(request.panel).is_some() {
-            self.save_bookmark_panel(request, OTHER, window, cx);
+        let linked = self.linked_bookmark_folder(request.panel);
+        let target = linked.unwrap_or(OTHER);
+        if linked.is_some() && !request.choose_location {
+            self.save_bookmark_panel(request, target, None, window, cx);
         } else {
-            self.show_bookmark_folder_picker(FolderAction::SavePanel(request), OTHER, window, cx);
+            self.show_bookmark_folder_picker(FolderAction::SavePanel(request), target, window, cx);
         }
     }
 
@@ -112,10 +108,11 @@ impl Browser {
         &mut self,
         request: SaveBookmarkPanel,
         parent: BookmarkId,
+        name: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match self.persist_panel_bookmarks(request.panel, parent, cx) {
+        match self.persist_panel_bookmarks(request, parent, name, cx) {
             Ok((folder, unused)) => {
                 self.handle_unused_bookmarks(request, folder, unused, window, cx)
             }
@@ -125,15 +122,21 @@ impl Browser {
 
     fn persist_panel_bookmarks(
         &mut self,
-        panel: PanelId,
+        request: SaveBookmarkPanel,
         parent: BookmarkId,
+        name: Option<String>,
         cx: &mut Context<Self>,
     ) -> Result<(BookmarkId, Vec<BookmarkId>)> {
+        let panel = request.panel;
         ensure!(self.panel_exists(panel), "tab panel no longer exists");
         let ids = self.tree.panel_tab_ids(panel, true);
         let entries = self.bookmark_entries(&ids);
-        let title = self.panel(panel).name.clone();
-        let linked = self.linked_bookmark_folder(panel);
+        let title = name
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| self.panel(panel).name.clone());
+        let linked = self
+            .linked_bookmark_folder(panel)
+            .filter(|&linked| !request.choose_location || parent == linked);
         let added = chrono::Utc::now().timestamp_micros();
         let (folder, unused) = self.save_bookmark_change(
             |tree| {
@@ -274,6 +277,9 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
+        if self.panel_ids().len() == 1 {
+            self.insert_bookmark_tabs_panel(Panel::default(), cx)?;
+        }
         let panel = self.panel(source).clone();
         let icon = if panel.icon == PanelIcon::Tabs {
             PanelIcon::Books

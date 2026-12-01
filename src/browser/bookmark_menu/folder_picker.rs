@@ -1,4 +1,5 @@
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
@@ -14,6 +15,7 @@ pub(super) struct FolderPicker {
     button: &'static str,
     folder: BookmarkId,
     action: FolderAction,
+    title: Option<Entity<InputState>>,
 }
 
 pub(in crate::browser) enum FolderAction {
@@ -48,11 +50,23 @@ impl Browser {
             FolderAction::LinkTabPanel(_) => ("Link a bookmark folder", "Link"),
             FolderAction::SetPanelRoot(_) => ("Choose bookmark root folder", "Save"),
         };
+        let title = match &action {
+            FolderAction::SavePanel(request) => {
+                let value = self.panel(request.panel).name.clone();
+                Some(cx.new(|cx| {
+                    let mut input = InputState::new(window, cx);
+                    input.set_value(value, window, cx);
+                    input
+                }))
+            }
+            _ => None,
+        };
         let picker = FolderPicker {
             heading,
             button,
             action,
             folder,
+            title,
         };
         self.show_bookmark_popup(
             window.mouse_position(),
@@ -86,7 +100,10 @@ impl Browser {
                 self.save_tabs_in_bookmark_folder(picker.folder, &entries, window, cx)
             }
             FolderAction::SavePanel(request) => {
-                self.save_bookmark_panel(request, picker.folder, window, cx)
+                let title = picker
+                    .title
+                    .map(|input| input.read(cx).value().trim().to_owned());
+                self.save_bookmark_panel(request, picker.folder, title, window, cx)
             }
             FolderAction::RestorePanel(panel) => {
                 self.restore_bookmark_panel(panel, picker.folder, window, cx)
@@ -186,6 +203,12 @@ impl Browser {
             .p_2()
             .gap_2()
             .child(popup_heading(picker.heading))
+            .children(
+                picker
+                    .title
+                    .as_ref()
+                    .map(|title| v_flex().child("Folder name").child(Input::new(title))),
+            )
             .child(
                 v_flex()
                     .id("bookmark-folders")

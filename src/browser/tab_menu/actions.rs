@@ -42,6 +42,17 @@ impl Browser {
                     panel,
                     convert,
                     hide: false,
+                    choose_location: false,
+                },
+                window,
+                cx,
+            ),
+            Action::SavePanelBookmarksAt(panel) => self.start_save_bookmark_panel(
+                super::super::bookmarks_panel::SaveBookmarkPanel {
+                    panel,
+                    convert: false,
+                    hide: false,
+                    choose_location: true,
                 },
                 window,
                 cx,
