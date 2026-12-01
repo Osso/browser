@@ -1,5 +1,7 @@
 use std::collections::HashSet;
 
+use gpui_kit::component::button::Button;
+
 use super::*;
 use crate::tabs::{CloseChildren, ClosePlan, ClosePolicy, CloseWarning};
 

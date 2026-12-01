@@ -49,7 +49,7 @@ use crate::engine::{Command, Engine, Event, PageCursor, TabId};
 use crate::history::History;
 use crate::page::Page;
 use crate::prefs::Prefs;
-use crate::settings::{Settings, TabSettings};
+use crate::settings::TabSettings;
 use crate::tabs::{self, ClosedTabs, PanelId, Placement, Row, TabSelection, TabTree, Zone};
 pub(crate) use bookmarks_panel::BookmarkStore;
 use bookmarks_panel::BookmarksPanel;
