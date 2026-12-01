@@ -9,6 +9,7 @@ use crate::enpass::{LoginAccount, LoginList};
 
 const POPUP_WIDTH: f32 = 308.;
 const ACCOUNT_ROW_HEIGHT: f32 = 48.;
+const ACCOUNT_ROW_PADDING: f32 = 7.;
 const ACCOUNT_LIST_HEIGHT: f32 = ACCOUNT_ROW_HEIGHT * 5.5;
 
 pub(super) struct Logins {
@@ -248,35 +249,35 @@ fn render_account(
         .accessibility_label(format!("{}, {}", account.title, account.username))
         .w_full()
         .h(px(ACCOUNT_ROW_HEIGHT))
-        .justify_start()
+        .px(px(ACCOUNT_ROW_PADDING))
         .cursor_pointer()
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .min_w_0()
-                .items_start()
-                .text_left()
-                .child(
-                    div()
-                        .max_w_full()
-                        .truncate()
-                        .text_sm()
-                        .text_color(style::toolbar_fg())
-                        .child(account.title.clone()),
-                )
-                .child(
-                    div()
-                        .max_w_full()
-                        .truncate()
-                        .text_xs()
-                        .text_color(rgb(style::ADDRESS_DETAIL_FG))
-                        .child(account.username.clone()),
-                ),
-        )
+        .child(render_account_text(account))
         .on_click(
             cx.listener(move |this, _, window, cx| {
                 this.select_login(query, id.clone(), window, cx)
             }),
+        )
+}
+
+fn render_account_text(account: &LoginAccount) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .min_w_0()
+        .text_left()
+        .child(
+            div()
+                .truncate()
+                .text_sm()
+                .text_color(style::toolbar_fg())
+                .child(account.title.clone()),
+        )
+        .child(
+            div()
+                .truncate()
+                .text_xs()
+                .text_color(rgb(style::ADDRESS_DETAIL_FG))
+                .child(account.username.clone()),
         )
 }
