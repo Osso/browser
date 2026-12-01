@@ -146,6 +146,10 @@ def media_case(probe):
     probe.audio(offset, (True, False))
     audio_x = MARGIN + STYLE["TAB_PADDING"] + STYLE["FAVICON"] + STYLE["FAV_MARGIN"] + STYLE["AUDIO_BUTTON"] // 2
     badge = (audio_x, tab_row(0)[1])
+    for muted in (True, False):
+        offset = len(probe.engine_log())
+        probe.seat.click(*badge)
+        probe.audio(offset, (True, muted))
     probe.seat.click(*badge, button="middle")
     media_status(probe, "paused", "middle-first")
     probe.seat.click(*badge)

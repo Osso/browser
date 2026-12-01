@@ -58,7 +58,8 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 
 - [x] The tab sidebar supports Compact density and a light Plain theme (`appearance_check.py`: `chrome`).
 - [ ] Set the sidebar font size independently of the browser toolbar. Use Sidebery’s seven sizes and default to medium. Default to one title line with word wrapping when more lines are enabled. Set tab close buttons to Always, Hover (default), or None.
-- [ ] When an enabled popup preview cannot appear on the page, use inline mode by default. Inline mode can show the title and URL without a snapshot. With fallback disabled, show the normal tooltip instead.
+- [x] When an enabled popup preview cannot appear on the page, use inline mode by default. Inline mode can show the title without a snapshot (`appearance_check.py`: `preview-without-image`).
+- [ ] Include the URL in inline captions when enabled. With popup fallback disabled, show the normal tooltip instead.
 - [ ] Offer sidebar font family, density, Proton/Plain theme, dark/light/system/browser color scheme, and animation controls in `about:config`. Keep Proton, default density and browser colors by default.
 - [x] The plain scrollbar can move to the left and use the wider thumb. Dragging that thumb can reveal a tab below the viewport (`appearance_check.py`: `chrome`).
 - [ ] Keep a thin, right plain scrollbar by default; provide a fading overlay alternative.
@@ -67,7 +68,7 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [x] The hovered tab's WebKit snapshot appears in popup or inline mode without activating that tab. Honor the hover delay and popup pointer following. Ignore snapshots from previous hovers (`appearance_check.py`: `popup`, `inline`; `tab_preview.rs`: `an_old_snapshot_cannot_replace_the_current_hover_even_for_the_same_tab`).
 - [ ] Provide preview captions, size, side, position offsets, right crop and inline fallback controls. Keep previews off by default, with popup mode selected.
 - [x] Format selected tab URLs, titles or named templates in display order. Apply the configured bullet for multiple tabs and indent only under copied ancestors. Use the same formatter for the tab menu's Copy URLs and Copy titles actions (`copy_tabs.rs`: `copies_selected_ancestors_in_tree_order_with_literal_values`; `appearance_check.py`: `copy`).
-- [x] When unread marks are enabled, mark background-created tabs until selected (`appearance_check.py`: `adornments`).
+- [x] When unread marks are enabled, mark background-created tabs until selected (`appearance_check.py`: `adornments`, `bookmark-unread`).
 - [x] Badge rules can match URL, title and pinned state, and show a captured or fixed value. Downgrade urgent valued badges on selection and remove valueless badges when the tab is selected or unloaded. The default rule applies to an inactive title change after five seconds of inactivity (`tab_adornments.rs`: badge rule tests; `appearance_check.py`: `adornments`).
 - [x] When domain coloring is enabled, tint rows on the same domain consistently across paths (`tab_adornments.rs`: `paths_of_one_domain_share_a_color`; `appearance_check.py`: `adornments`).
 - [ ] Offer optional branch tints by domain or root URL and individual tinting by container. Keep both automatic coloring modes off by default; inherit the closest custom ancestor color by default.
@@ -75,7 +76,7 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [ ] Keep notices visible while the pointer is over the stack. Do not show a switch action on a badge notice for the active tab.
 - [ ] Show a progress notice while clearing local favicons. Its Cancel action stops the remaining work; it does not restore icons already deleted.
 - [ ] Show a distinct badge after pausing top-document audio/video. Middle-click the audio badge to pause or play. Left-click to mute or, if paused, resume. Only media paused by the browser badge resumes.
-- [ ] Badge rules can capture a value named `v` in alternative title or URL patterns. The native rule engine uses Rust regex syntax and does not support all JavaScript regex features.
+- [x] Badge rules can capture a value named `v` in alternative patterns (`tab_adornments.rs`: `a_badge_captures_the_value_from_either_alternative`). The native rule engine uses Rust regex syntax and does not support all JavaScript regex features.
 - [ ] A matching badge notification can switch to its tab.
 
 ### Sidebar and panels
@@ -316,8 +317,9 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] An out-of-range integer edit shows an inline error without writing the file (`config_check.py`: `out-of-range-int-shows-inline-error`, `out-of-range-int-does-not-write`)
 - [ ] Entering `about:config` in the address field opens the editor; the editor supports modified-only filtering and valid integer edits
 - [ ] The browser's internal controls use the dark component theme
-- [ ] Export selected Settings, Sidebar layout, Styles, and Shortcuts categories as local JSON. Start with all categories unchecked. Open or inspect JSON before restoring selected categories. If selected data fails validation, do not change preferences. The backup does not contain saved sessions, browsing history, or site data.
-- [ ] Inspect local profile storage paths and sizes. Confirm before clearing browser-session and WebKit favicon caches. Do not remove history, session state, bookmarks, cookies, or other site data.
+- [x] Export and restore selected categories as local JSON. Start with all categories unchecked. Restore only selected categories and reject malformed typed values without changing preferences (`config_check.py`: backup checks; `config_backup.rs`: round-trip and rollback tests).
+- [ ] Back up Settings, Sidebar layout, Styles, and Shortcuts, without saved sessions, browsing history, or site data.
+- [x] Inspect local profile storage. Confirm before deleting browser-session favicon files and requesting WebKit favicon clearing (`config_check.py`: storage and favicon checks; `config_storage.rs`: clearing tests). Do not remove history, session state, bookmarks, cookies, or other site data.
 - [ ] Edit and preview native sidebar and group-page color variables separately. Apply valid CSS color declarations to the selected surface, or reset that surface to its default colors. Arbitrary CSS selectors do not apply to native chrome.
 - [x] Preferences control history recording and the default search engine (`history_check.py`: `history remains empty in disabled profile`; `config_check.py`: `plain-query-suggests-google`, `plain-query-navigates-to-google`)
 - [ ] Preferences control the suggestion limit, empty-panel hiding, wheel switching, new-tab and page-opened-tab placement, and folded-branch closing
@@ -358,6 +360,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - `src/browser/panel_manager.rs`, `src/browser/panel_manager/editor.rs` — panel editor, removal prompt, and panel behavior
 - `src/browser/panel_nav.rs`, `src/browser/panel_nav/popups.rs` — nav layout, picker, search and recently closed launchers
 - `src/browser/appearance.rs`, `src/browser/tab_preview.rs`, `src/browser/tab_adornments.rs` — sidebar styles, hover previews and tab markers
+- `src/browser/tab_media.rs`, `src/engine/media.rs`, `src/browser/sidebar_notices.rs` — row audio controls and transient or cancellable sidebar feedback
 - `src/browser/copy_tabs.rs`, `src/browser/sidebar_notices.rs` — tab copy formatting and actionable notices
 - `src/tabs.rs`, `src/tabs/menu.rs`, `src/tabs/restore.rs` — tab tree, selection, saved tab positions, sorting and drop-target rules
 - `src/browser/tab_menu.rs`, `src/browser/tab_menu/` — menu overlay, tab commands and panel commands
@@ -401,7 +404,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - `src/session.rs` — session file round trip and atomic replacement failure
 - `scripts/session_check.py` — private seat; process restart, lazy navigation, Back, and 4,000-tab startup and scrolling
 - `scripts/tab_menu_check.py` — private seat; tab and panel actions, selection, clipboard, keyboard shortcuts, and unloaded view restoration with a per-request document fixture
-- `scripts/appearance_check.py` — private seat; popup and inline snapshots from an inactive WebKit tab, unread markers, badge rules, tab-menu clipboard formatting, and the multi-close notification stack
+- `scripts/appearance_check.py` — private seat; hover previews, title wrapping and close controls, audio pause/play, unread marks, badges, copy formatting, and the notification stack
 - `src/browser/appearance.rs`, `src/browser/tab_preview.rs`, `src/browser/tab_adornments.rs`, `src/browser/copy_tabs.rs` — appearance and tab-state unit tests
 - `scripts/panels_check.py` — private seat for panel creation, editor, order, restart, move, removal, keep-nonempty, and optional nav controls.
 - `scripts/tree_check.py` — private seat; opening defaults, fold and close rules, groups, drag hover, panel drops, and sticky ancestor selection
