@@ -333,16 +333,21 @@ def check_rename_color_duplicate(probe):
     count = probe.server.count("Cedar")
     probe.context(probe.row("Amber"))
     probe.choose("Duplicate")
-    probe.rows("Birch", "Amber", "Cedar")
+    probe.rows("Birch", "Amber", "Amber")
     probe.expect_load("Cedar", count)
-    probe.activate("Cedar")
     probe.session("present")
-    probe.context(probe.row("Amber"))
+    clear_custom_title(probe, "Amber", occurrence=1)
+    probe.rows("Birch", "Amber", "Cedar")
+    clear_custom_title(probe, "Amber")
+    probe.rows("Birch", "Cedar", "Cedar")
+
+
+def clear_custom_title(probe, title, occurrence=0):
+    probe.context(probe.row(title, occurrence))
     probe.choose("Edit title")
     probe.seat.key("a", CTRL)
     probe.seat.key("BackSpace")
     probe.seat.key("Return")
-    probe.rows("Birch", "Cedar", "Cedar")
 
 
 def rows_case(probe):
@@ -712,8 +717,8 @@ def create_reopen_container(probe):
     create = probe.wait("new-container-create", lambda image: next(iter(text_positions(image, "Create", editor)), None))
     probe.seat.click(*create)
     probe.seat.move(*PAGE_MIDDLE)
-    probe.wait("reopened-in-created-container", lambda _: "reading" if
-               'ContainerChanged { tab: 1, container: Some("reading") }' in probe.engine_log()[offset:] else None)
+    probe.wait("reopened-in-created-container", lambda _: "identity-1" if
+               'ContainerChanged { tab: 1, container: Some("identity-1") }' in probe.engine_log()[offset:] else None)
     probe.rows("Birch", "Atlas")
     probe.session("empty")
 
@@ -792,14 +797,18 @@ def branch_close_case(probe):
 def folded_unload_case(probe):
     probe.navigate("Atlas")
     new_child(probe, "Atlas", "Birch")
-    probe.activate("Atlas")
+    probe.seat.click(*probe.row("Atlas"))
+    probe.page("Atlas document")
+    probe.seat.move(*PAGE_MIDDLE)
     offset = len(probe.engine_log())
     x = STYLE["MARGIN"] + STYLE["TAB_PADDING"] + STYLE["FAVICON"] // 2
-    probe.seat.click(x, probe.row("Atlas")[1])
+    y = probe.row("Atlas")[1]
+    probe.seat.click(x, y)
     probe.seat.move(*PAGE_MIDDLE)
     probe.rows("Atlas")
     probe.retired(offset, [1])
-    probe.seat.click(x, probe.row("Atlas")[1])
+    probe.seat.click(x, y)
+    probe.seat.move(*PAGE_MIDDLE)
     probe.rows("Atlas", "Birch")
     probe.activate("Birch")
 
@@ -821,19 +830,22 @@ def move_active_case(probe):
 def tear_off_case(probe):
     probe.navigate("Atlas")
     probe.navigate("Cedar", new=True)
-    start = probe.row("Atlas")
-    probe.seat.drag(start, PAGE_MIDDLE, steps=4)
-    probe.rows("Cedar", "Atlas")
-    probe.seat.drag(start, PAGE_MIDDLE, steps=40)
+    probe.seat.drag(probe.row("Atlas"), PAGE_MIDDLE, steps=4)
+    probe.wait("short-drag-kept-one-window", lambda _: ["Cedar"] if browser_windows(probe) == ["Cedar"] else None)
+    probe.seat.move(*PAGE_MIDDLE)
+    probe.seat.drag(probe.row("Atlas"), PAGE_MIDDLE, steps=40)
 
-    def two_windows(_):
-        windows = json.loads(probe.seat.run("niri", "msg", "--json", "windows"))
-        names = [item["title"] for item in windows if item["app_id"] == "browser"]
-        if len(names) == 2 and all(any(title in label for label in names) for title in ("Atlas", "Cedar")):
-            return names
-        return None
+    probe.wait("tear-off-moved-tab-to-new-window", lambda _: all_titles(probe))
 
-    probe.wait("tear-off-moved-tab-to-new-window", two_windows)
+
+def browser_windows(probe):
+    windows = json.loads(probe.seat.run("niri", "msg", "--json", "windows"))
+    return [item["title"] for item in windows if item["app_id"] == "browser"]
+
+
+def all_titles(probe):
+    names = browser_windows(probe)
+    return names if sorted(names) == ["Atlas", "Cedar"] else None
 
 
 def reload_limit_case(probe):

@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::*;
 use sidebar::DraggedTab;
@@ -41,32 +41,68 @@ impl HoverEffect {
     }
 }
 
+pub(super) struct TabDrag {
+    payload: DraggedTab,
+    started: Instant,
+}
+
+pub(super) fn capture_tear_off(cx: &mut Context<Browser>) -> impl IntoElement {
+    let dispatch = cx.listener(Browser::tear_off_tab_drag);
+    canvas(
+        |_, _, _| (),
+        move |_, _, window, _| {
+            // The native page surface blocks hit-testing in the ordinary drop listener.
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture {
+                    dispatch(event, window, cx);
+                }
+            });
+        },
+    )
+    .absolute()
+}
+
 impl Browser {
-    pub(super) fn tear_off_tab_drag(
+    pub(super) fn begin_tab_drag(&mut self, payload: &DraggedTab) {
+        self.tab_drag = Some(TabDrag {
+            payload: payload.clone(),
+            started: Instant::now(),
+        });
+    }
+
+    fn tear_off_tab_drag(
         &mut self,
-        drag: &DraggedTab,
+        event: &MouseUpEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if window.mouse_position().x < style::scaled_px(style::SIDEBAR_WIDTH) {
+        if event.button != MouseButton::Left
+            || event.position.x < style::scaled_px(style::SIDEBAR_WIDTH)
+            || !cx.has_active_drag()
+        {
             return;
         }
-        let prefs = self.prefs.borrow();
-        let timeout = Duration::from_millis(prefs.int("tabs.dnd_outside_delay") as u64);
-        let allowed = prefs.str("tabs.dnd_outside") == "win"
-            && drag.elapsed().is_some_and(|elapsed| elapsed > timeout);
-        drop(prefs);
-        if !allowed {
+        let Some(drag) = self.tab_drag.take() else {
+            return;
+        };
+        if !self.can_tear_off(&drag) {
             return;
         }
-        self.clear_drag_hover();
-        self.drop_marker = None;
+        cx.stop_active_drag(window);
+        cx.stop_propagation();
         let ids: Vec<_> = drag
+            .payload
             .roots()
             .iter()
             .flat_map(|&id| self.tree.branch(id))
             .collect();
         self.move_tabs_to_new_window(&ids, window, cx);
+    }
+
+    fn can_tear_off(&self, drag: &TabDrag) -> bool {
+        let prefs = self.prefs.borrow();
+        let timeout = Duration::from_millis(prefs.int("tabs.dnd_outside_delay") as u64);
+        prefs.str("tabs.dnd_outside") == "win" && drag.started.elapsed() >= timeout
     }
 
     pub(super) fn track_tab_drag(

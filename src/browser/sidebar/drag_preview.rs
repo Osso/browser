@@ -24,10 +24,12 @@ pub(super) fn render_drag_preview(
 {
     let browser = cx.weak_entity();
     move |dragged, _, _, cx| {
-        dragged.record_start();
-        let view = browser
-            .upgrade()
-            .map(|browser| browser.read(cx).drag_preview(dragged));
+        let view = browser.upgrade().map(|browser| {
+            browser.update(cx, |browser, _| {
+                browser.begin_tab_drag(dragged);
+                browser.drag_preview(dragged)
+            })
+        });
         cx.new(|_| {
             view.unwrap_or_else(|| TabDragPreview {
                 rows: Vec::new(),

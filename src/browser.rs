@@ -209,6 +209,7 @@ pub struct Browser {
     drop_marker: Option<DropMarker>,
     sidebar_transfer_drag: bool,
     drag_hover: Option<DragHover>,
+    tab_drag: Option<tab_drag::TabDrag>,
     /// Pointer x of the last press in the sidebar: a drag starts there.
     press_x: Pixels,
     commands: commands::CommandState,
@@ -284,6 +285,7 @@ impl Browser {
             drop_marker: None,
             sidebar_transfer_drag: false,
             drag_hover: None,
+            tab_drag: None,
             press_x: px(0.),
             commands: commands::CommandState::default(),
             mouse: mouse::SidebarMouse::default(),
@@ -1177,7 +1179,7 @@ impl Render for Browser {
             .capture_key_down(cx.listener(Self::dispatch_shortcut))
             .map(|root| mouse::register_window(root, cx))
             .on_drag_move(cx.listener(|this, event, _, cx| this.track_tab_drag(event, cx)))
-            .on_drop(cx.listener(Self::tear_off_tab_drag))
+            .child(tab_drag::capture_tear_off(cx))
             .on_modifiers_changed(
                 cx.listener(|this, _, window, cx| this.update_drag_modifiers(window, cx)),
             )
@@ -1214,6 +1216,7 @@ impl Browser {
     fn clear_finished_drag(&mut self, cx: &Context<Self>) {
         if !cx.has_active_drag() {
             self.sidebar_transfer_drag = false;
+            self.tab_drag = None;
             self.drop_marker = None;
             self.clear_drag_hover();
             self.bookmarks.clear_marker();
