@@ -11,7 +11,8 @@ from pathlib import Path
 from threading import Thread
 import tomllib
 
-from layout import NAV_HEIGHT, SIDEBAR_TOP, SIDEBAR_WIDTH, STYLE, TAB_LIST_TOP, TAB_PITCH, panel_nav_slot, seat_px
+from layout import (NAV_HEIGHT, SCREEN_HEIGHT, SIDEBAR_TOP, SIDEBAR_WIDTH, STYLE,
+                    TAB_LIST_TOP, TAB_PITCH, panel_nav_slot, seat_px)
 from seat import Seat, write_text_scale
 from sidebar_check import pixels, require
 from tab_menu_check import CTRL, CONTAINER_PROFILE, DocumentServer, Probe, text_positions
@@ -20,7 +21,7 @@ MAIN_COLOR = (55, 173, 255)
 REDDIT_COLOR = (192, 113, 252)
 GREEN = (81, 205, 0)
 ORANGE = (255, 159, 0)
-EDITOR = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, seat_px(530))
+EDITOR = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, SCREEN_HEIGHT - TAB_LIST_TOP)
 ROWS = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, 6 * TAB_PITCH)
 PREFS = '''"sidebar.hide_empty_panels" = false
 "sidebar.subpanel_bookmarks" = false
@@ -142,6 +143,8 @@ def create_and_remove(probe, prefs):
     probe.press_text("Create")
     probe.rows("Cedar")
     probe.page("Cedar document")
+    screenshot = probe.seat.screenshot("move-without-extra-blank")
+    require(not text_positions(screenshot, "New Tab", ROWS), "move-to-new added a blank tab")
     probe.open_panel_menu(panel_nav_slot(4, 7), "Remove panel")
     probe.press_text("Move to Tabs")
     probe.rows("Cedar")
