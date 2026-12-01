@@ -19,13 +19,15 @@ use std::time::{Duration, Instant};
 
 use futures::channel::mpsc::UnboundedSender;
 use glib::prelude::Cast as _;
-use wayland_client::backend::{Backend, ObjectId};
+use wayland_client::backend::{Backend, ObjectId, WaylandError};
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::wl_buffer::{self, WlBuffer};
 use wayland_client::protocol::wl_callback::{self, WlCallback};
 use wayland_client::protocol::wl_registry::WlRegistry;
 use wayland_client::protocol::wl_surface::WlSurface;
-use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, event_created_child};
+use wayland_client::{
+    Connection, Dispatch, DispatchError, EventQueue, Proxy, QueueHandle, event_created_child,
+};
 use wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_buffer_params_v1::{
     self, ZwpLinuxBufferParamsV1,
 };
@@ -37,6 +39,7 @@ use wpe_platform::{BufferExt as _, ViewExt as _};
 use crate::stats::FrameStats;
 use crate::wpe_display::{buffer_key, view_key};
 
+pub(crate) mod failure;
 mod transfer;
 
 /// A `wl_display` or `wl_surface` of GPUI's Wayland connection, as a pointer.
@@ -63,6 +66,15 @@ thread_local! {
 /// Makes `presenter` the target of the views' `render_buffer` on this thread.
 pub fn install(presenter: Rc<RefCell<Presenter>>) {
     PRESENTER.with(|slot| *slot.borrow_mut() = Some(presenter));
+}
+
+pub fn log_start_failure(display: WaylandObject) {
+    // SAFETY: GPUI keeps the display live until the engine thread returns.
+    if let Some(errno) = unsafe { failure::display_failure_errno(display) } {
+        failure::log_display_failure(errno);
+    } else {
+        failure::log_diagnostics("presenter could not start", None);
+    }
 }
 
 fn installed() -> Result<Rc<RefCell<Presenter>>, String> {
@@ -127,7 +139,7 @@ impl Presenter {
     /// that reads our events into `events`.
     pub fn new(
         display: WaylandObject,
-        events: UnboundedSender<PresentEvent>,
+        events: UnboundedSender<Result<PresentEvent, String>>,
     ) -> Result<Self, String> {
         // SAFETY: GPUI's wl_display outlives the process's windows and us.
         let backend = unsafe { Backend::from_foreign_display(display.0 as *mut _) };
@@ -138,7 +150,8 @@ impl Presenter {
         let dmabuf: ZwpLinuxDmabufV1 = globals
             .bind(&queue, 3..=3, ())
             .map_err(|error| format!("zwp_linux_dmabuf_v1 v3: {error}"))?;
-        spawn_event_reader(event_queue, events)?;
+        failure::record_client_id(dmabuf.id().protocol_id());
+        spawn_event_reader(display, event_queue, events)?;
         Ok(Self {
             connection,
             queue,
@@ -267,7 +280,8 @@ impl Presenter {
         }
         self.frame_serial += 1;
         let serial = self.frame_serial;
-        target.surface.frame(&self.queue, (key, serial));
+        let callback = target.surface.frame(&self.queue, (key, serial));
+        failure::record_client_id(callback.id().protocol_id());
         target.surface.commit();
         target.pending = Some((serial, buffer.clone()));
         let released = target.present_front(buffer_key);
@@ -326,6 +340,7 @@ impl Presenter {
         let params = self
             .dmabuf
             .create_params(&self.queue, Mutex::new(Some(reply)));
+        failure::record_client_id(params.id().protocol_id());
         add_planes(&params, dmabuf);
         params.create(
             buffer.width(),
@@ -391,14 +406,15 @@ fn add_planes(params: &ZwpLinuxBufferParamsV1, dmabuf: &wpe_platform::BufferDMAB
 
 /// Reads the presenter queue's events on their own thread, forever.
 fn spawn_event_reader(
+    display: WaylandObject,
     mut event_queue: EventQueue<Dispatcher>,
-    events: UnboundedSender<PresentEvent>,
+    events: UnboundedSender<Result<PresentEvent, String>>,
 ) -> Result<(), String> {
     let mut dispatcher = Dispatcher { events };
     let read_events = move || {
         loop {
             if let Err(error) = event_queue.blocking_dispatch(&mut dispatcher) {
-                log::error!("presenter events: {error}");
+                dispatcher.report_failure(display, error);
                 return;
             }
         }
@@ -431,13 +447,29 @@ impl Notify {
 
 /// State of the event-reading thread.
 struct Dispatcher {
-    events: UnboundedSender<PresentEvent>,
+    events: UnboundedSender<Result<PresentEvent, String>>,
 }
 
 impl Dispatcher {
     fn forward(&self, event: PresentEvent) {
         // The WebKit thread is gone only when the process is exiting.
-        let _ = self.events.unbounded_send(event);
+        let _ = self.events.unbounded_send(Ok(event));
+    }
+
+    fn report_failure(&self, display: WaylandObject, error: DispatchError) {
+        let message = format!("presenter events: {error}");
+        log::error!("{message}");
+        // SAFETY: The queue borrows GPUI's display while GPUI runs.
+        if let Some(errno) = unsafe { failure::display_failure_errno(display) } {
+            failure::log_display_failure(errno);
+            return;
+        }
+        let errno = match error {
+            DispatchError::Backend(WaylandError::Io(error)) => error.raw_os_error(),
+            _ => None,
+        };
+        failure::log_diagnostics("presenter event reader stopped", errno);
+        let _ = self.events.unbounded_send(Err(message));
     }
 }
 

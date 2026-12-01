@@ -28,6 +28,7 @@ use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::*;
 
 fn main() {
+    presenter::failure::record_process_start();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("browser=info"))
         .init();
     let text_scale = read_desktop_text_scale(gio::SettingsSchemaSource::default());

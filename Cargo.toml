@@ -13,6 +13,7 @@ icu_collator = "2.3"
 icu_locale_core = "2.3"
 # Keep sidebar selections in click order without a linear membership check per row.
 indexmap = "2"
+libc = "0.2"
 # gpui-fast: window composition, so pages present DMA-BUFs on a native subsurface.
 gpui-kit = { version = "0.11", features = ["gpui-fast"] }
 anyhow = "1"
@@ -39,6 +40,8 @@ urlencoding = "2.1"
 wayland-backend = { version = "0.3", features = ["client_system"] }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client"] }
+# Inspect fatal errors on the shared display even if GPUI returns before our reader.
+wayland-sys = { version = "0.31", features = ["client", "dlopen"] }
 wpe-platform = "2.54"
 wpe-webkit = "2.54"
 

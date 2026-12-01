@@ -740,6 +740,7 @@ dependencies = [
  "icu_collator",
  "icu_locale_core",
  "indexmap",
+ "libc",
  "log",
  "png 0.18.1",
  "raw-window-handle",
@@ -757,6 +758,7 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-wlr",
+ "wayland-sys",
  "wpe-platform",
  "wpe-webkit",
 ]
