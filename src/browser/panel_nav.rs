@@ -4,6 +4,7 @@ mod audio;
 mod keyboard;
 mod order;
 mod popups;
+mod subpanels;
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};

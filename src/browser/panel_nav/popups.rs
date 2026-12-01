@@ -1,3 +1,4 @@
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::Browser;
@@ -6,6 +7,8 @@ use crate::browser::style::{self, scaled_px};
 #[derive(Default)]
 pub(in crate::browser) struct NavPopups {
     pub(in crate::browser) recent_open: bool,
+    pub(in crate::browser) recent_bottom: bool,
+    pub(in crate::browser) history_open: bool,
 }
 
 impl Browser {
@@ -14,6 +17,10 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.nav_popups.history_open {
+            self.show_sidebar_view(crate::browser::SidebarView::Tabs, window, cx);
+            return true;
+        }
         if !std::mem::take(&mut self.nav_popups.recent_open) {
             return false;
         }
@@ -33,7 +40,12 @@ impl Browser {
             div()
                 .id("nav-recently-closed")
                 .absolute()
-                .top(scaled_px(style::SIDEBAR_TOP + style::NAV_HEIGHT))
+                .when(self.nav_popups.recent_bottom, |popup| {
+                    popup.bottom(scaled_px(style::NAV_HEIGHT))
+                })
+                .when(!self.nav_popups.recent_bottom, |popup| {
+                    popup.top(scaled_px(style::SIDEBAR_TOP + style::NAV_HEIGHT))
+                })
                 .left(scaled_px(style::MARGIN))
                 .right(scaled_px(style::MARGIN))
                 .max_h(scaled_px(style::NAV_PICKER_MAX_HEIGHT))
@@ -42,9 +54,13 @@ impl Browser {
                 .shadow_lg()
                 .bg(self.sidebar_appearance.toolbar_bg())
                 .occlude()
-                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                    this.nav_popups.recent_open = false;
-                    cx.notify();
+                .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    let at_bottom = event.position.y
+                        >= window.viewport_size().height - scaled_px(style::NAV_HEIGHT);
+                    if !this.nav_popups.recent_bottom || !at_bottom {
+                        this.nav_popups.recent_open = false;
+                        cx.notify();
+                    }
                 }))
                 .child(self.render_recently_closed(cx))
                 .into_any_element(),

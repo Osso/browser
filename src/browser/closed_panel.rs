@@ -259,6 +259,45 @@ impl Browser {
         );
     }
 
+    fn restore_recent_row(
+        &mut self,
+        id: TabId,
+        mut options: RestoreOptions,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        options.target = Some(self.recent_row_destination());
+        self.restore_closed_tabs(id, options, window, cx);
+    }
+
+    fn recent_row_destination(&self) -> Drop {
+        let panel = self.active_panel;
+        let tabs = self.tree.panel_tab_ids(panel, false);
+        let (parent, before) = match self.new_tab_placement() {
+            Placement::PanelStart => (None, tabs.first().copied()),
+            Placement::PanelEnd => (None, None),
+            Placement::BeforeOpener(id) => (self.tree.parent_tab(id), Some(id)),
+            Placement::AfterOpenerBranch(id) => (
+                self.tree.parent_tab(id),
+                self.next_recent_restore_sibling(id, &tabs),
+            ),
+            Placement::FirstChildOf(id) => (Some(id), self.tree.branch(id).get(1).copied()),
+            Placement::LastChildOf(id) => (Some(id), None),
+        };
+        Drop {
+            panel,
+            parent,
+            before,
+        }
+    }
+
+    fn next_recent_restore_sibling(&self, id: TabId, tabs: &[TabId]) -> Option<TabId> {
+        let branch_end = *self.tree.branch(id).last()?;
+        let index = tabs.iter().position(|&tab| tab == branch_end)?;
+        let next = *tabs.get(index + 1)?;
+        (self.tree.parent_tab(next) == self.tree.parent_tab(id)).then_some(next)
+    }
+
     pub(super) fn render_recently_closed(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         v_flex()
             .id("recently-closed")
@@ -324,12 +363,12 @@ impl Browser {
         let browser = cx.entity();
         row.on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
             let options = RestoreOptions::from_click(event.modifiers());
-            this.restore_closed_tabs(id, options, window, cx);
+            this.restore_recent_row(id, options, window, cx);
         }))
         .on_mouse_down(
             MouseButton::Middle,
             cx.listener(move |this, _, window, cx| {
-                this.restore_closed_tabs(
+                this.restore_recent_row(
                     id,
                     RestoreOptions {
                         scope: RestoreScope::Tab,
@@ -362,7 +401,7 @@ fn branch_button(id: TabId, cx: &mut Context<Browser>) -> Stateful<Div> {
         .child("Branch")
         .on_click(cx.listener(move |this, _, window, cx| {
             cx.stop_propagation();
-            this.restore_closed_tabs(
+            this.restore_recent_row(
                 id,
                 RestoreOptions {
                     scope: RestoreScope::Branch,

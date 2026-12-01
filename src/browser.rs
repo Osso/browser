@@ -897,7 +897,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         let from = self.sidebar_destination();
-        self.nav_popups.recent_open = false;
+        self.nav_popups = NavPopups::default();
         self.clear_bookmark_subpanel();
         self.sidebar_view = view;
         self.sidebar_panel_changed(from, window, cx);
@@ -958,7 +958,7 @@ impl Browser {
         self.remember_panel(panel);
         self.clear_tab_hover();
         self.active_panel = panel;
-        self.nav_popups.recent_open = false;
+        self.nav_popups = NavPopups::default();
         self.clear_bookmark_subpanel();
         self.sidebar_view = SidebarView::Tabs;
         self.sidebar_panel_changed(from, window, cx);

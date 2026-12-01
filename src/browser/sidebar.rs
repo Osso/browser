@@ -193,6 +193,7 @@ impl Browser {
         let inline = self.inline_hover_id(window.viewport_size());
         let horizontal = matches!(self.nav_mode(), NavMode::Inline | NavMode::Wrap);
         v_flex_full()
+            .relative()
             .flex_1()
             .min_w_0()
             .when(horizontal, |sidebar| {
@@ -212,9 +213,13 @@ impl Browser {
             })
             .map(|this| match self.sidebar_destination() {
                 Destination::Tabs(panel) => this.child(self.render_tab_sidebar(panel, inline, cx)),
+                Destination::History if self.nav_popups.history_open => this
+                    .child(self.render_tab_sidebar(self.active_panel, inline, cx))
+                    .child(deferred(self.render_history_subpanel(cx))),
                 Destination::History => this.child(self.history_panel.clone()),
                 Destination::Bookmarks => this.child(self.render_bookmarks_panel(cx)),
             })
+            .children(self.render_bottom_subpanel_bar(cx))
     }
 
     pub(super) fn update_nav_drag_hover(
