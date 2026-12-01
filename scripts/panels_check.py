@@ -223,9 +223,16 @@ def check_nav_controls(probe):
     probe.rows("Atlas", "Birch", "Cedar")
     probe.navigate_url(f"http://127.0.0.1:{probe.server.server_port}/audio.html")
     probe.page("Audio ready")
+    # The engine logs the event before the browser view consumes it. Wait for
+    # the panel audio badge to paint before clicking the global mute button.
+    badge_size = STYLE["AUDIO_ICON_SIZE"]
+    badge = (0, SIDEBAR_TOP + NAV_HEIGHT - badge_size - STYLE["MARGIN"],
+             badge_size, badge_size)
+    quiet = pixels(probe.seat.screenshot("quiet-panel"), badge)
     offset = len(probe.engine_log())
     probe.press_text("Start tone", DOCUMENT_CROP)
     probe.audio(offset, (True, False))
+    probe.wait("panel-audio-badge", lambda image: pixels(image, badge) != quiet or None)
     offset = len(probe.engine_log())
     probe.seat.click(*remute)
     probe.audio(offset, (True, True))
@@ -255,6 +262,9 @@ def check_site_route_and_group(probe, profile):
     probe.press_text("Cancel")
     probe.context(probe.row("Atlas"), "Group")
     probe.choose("Group")
+    probe.text_at("New tab group", DOCUMENT_CROP)
+    probe.press_text("Create", DOCUMENT_CROP)
+    probe.row("Tab group")
     probe.navigate("Birch", new=True)
     probe.navigate_url("= Tab group")
     probe.seat.run("niri", "msg", "action", "close-window")
@@ -266,6 +276,30 @@ def check_site_route_and_group(probe, profile):
     birch = next(tab for tab in saved["tabs"] if tab["url"] == probe.server.url("Birch"))
     require(group["panel"] == "reddit" and atlas["parent"] == group["id"], saved)
     require(birch["parent"] == group["id"] and saved["active_panel"] == "reddit", saved)
+
+
+def check_vertical_overflow(probe, profile):
+    # The picker is pinned first. The last panel falls below the rail and is
+    # reachable only through the picker at this viewport height.
+    rail_button = STYLE["NAV_BUTTON"] // 2 + STYLE["MARGIN"]
+    probe.seat.click(rail_button, SIDEBAR_TOP + rail_button)
+    probe.press_text("Overflow Target", (STYLE["NAV_HEIGHT"], 0, SIDEBAR_WIDTH, SCREEN_HEIGHT))
+    probe.navigate("Atlas")
+    probe.row("Atlas")
+    probe.seat.run("niri", "msg", "action", "close-window")
+    probe.wait("clean-browser-exit", lambda _: True if "app exit status 0" in probe.engine_log() else None)
+    session = json.loads((profile / "data/browser/session.json").read_text())["windows"][0]
+    atlas = next(tab for tab in session["tabs"] if tab["url"] == probe.server.url("Atlas"))
+    require(atlas["panel"] == session["active_panel"] == "panel-21", session)
+
+
+def vertical_preferences():
+    preferences = PREFS + '"sidebar.nav_mode" = "vertical"\n"sidebar.nav_layout" = "hdn panels add_tp settings"\n'
+    preferences += '[panel_layout]\nnext_id = 22\n'
+    for index in range(22):
+        name = "Overflow Target" if index == 21 else f"Sample {index}"
+        preferences += f'[[panel_layout.panels]]\nid = {index}\nname = "{name}"\n'
+    return preferences
 
 
 def prepare_profile(profile, preferences=PREFS):
@@ -311,9 +345,14 @@ def main():
         routed = out / "routing"
         prepare_profile(routed)
         run_seat(binary, server, out / "routing-seat", routed, lambda probe: check_site_route_and_group(probe, routed))
+        vertical = out / "vertical"
+        prepare_profile(vertical, vertical_preferences())
+        run_seat(binary, server, out / "vertical-seat", vertical,
+                 lambda probe: check_vertical_overflow(probe, vertical))
         server.shutdown()
     results = ["create/configure/rename/reorder", "restart", "new-panel menu/move-to-new/remove",
-               "hidden picker/search/collapse/expand/remute/recently closed", "site route and address group move"]
+               "hidden picker/search/collapse/expand/remute/recently closed", "site route and address group move",
+               "vertical picker overflow"]
     out.joinpath("results.json").write_text(json.dumps({"passed": results}, indent=2) + "\n")
     print(f"PASS: {', '.join(results)}. Evidence: {out}")
 
