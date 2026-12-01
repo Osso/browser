@@ -32,14 +32,8 @@ pub(super) fn request_pause(
     pause: bool,
     reply: oneshot::Sender<Result<bool, String>>,
 ) {
-    let arguments = glib::VariantDict::new(None);
-    arguments.insert("pause", pause);
-    let pending = view.call_async_javascript_function_future(
-        CHANGE_PLAYBACK,
-        Some(&arguments.end()),
-        Some(WORLD),
-        None,
-    );
+    let script = format!("const pause = {pause};\n{CHANGE_PLAYBACK}");
+    let pending = view.call_async_javascript_function_future(&script, None, Some(WORLD), None);
     glib::MainContext::default().spawn_local(async move {
         let result = pending
             .await
