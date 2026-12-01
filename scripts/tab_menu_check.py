@@ -759,7 +759,8 @@ def create_reopen_container(probe):
     probe.context(probe.row("Birch"))
     probe.submenu("Reopen in")
     offset = len(probe.engine_log())
-    probe.choose("New", depth=1)
+    # "New private window" comes first; the second "New" is "New container…".
+    probe.choose("New", depth=1, occurrence=1)
     editor = (0, 0, SIDEBAR_WIDTH + seat_px(80), SCREEN_HEIGHT)
     probe.wait("new-container-editor", lambda image: next(iter(text_positions(image, "Container name", editor)), None))
     probe.seat.type("Reading")
