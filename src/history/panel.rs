@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::path::Path;
 use std::time::SystemTime;
 
-use super::{Day, History, Visit, format_day, local_day, signed_timestamp_ms};
+use super::{Day, History, Visit, day_label, local_day, signed_timestamp_ms};
 
 impl History {
     pub fn page(
@@ -72,7 +72,7 @@ fn group_days<'a>(
         if days.last().is_none_or(|group| group.date_key != day) {
             days.push(Day {
                 date_key: day,
-                label: day_label(now_day, day),
+                label: day_label(day, now_day),
                 visits: Vec::new(),
             });
         }
@@ -82,14 +82,6 @@ fn group_days<'a>(
             .push(visit.clone());
     }
     days
-}
-
-fn day_label(now_day: i64, day: i64) -> String {
-    match now_day - day {
-        0 => "Today".to_owned(),
-        1 => "Yesterday".to_owned(),
-        _ => format_day(day),
-    }
 }
 
 fn write_history_snapshot(path: &Path, visits: &[Visit]) -> Result<(), String> {
