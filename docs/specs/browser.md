@@ -212,6 +212,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [ ] Bulk reload allows at most five simultaneous reloads by default. Reload includes folded descendants. If the operation queues tabs, a notice displays progress and can stop pending reloads without interrupting those already started.
 - [ ] Activation can switch the sidebar to a tab's panel and reveal the row immediately, on pointer exit, or not at all. Moving the active tab leaves the current panel visible by default. Relative wheel and shortcut tab activation can be rate-limited without delaying a direct tab click.
 - [ ] When added to the navigation bar, Collapse and Expand control the shown tab branches or bookmark folders. Neither button is in the default nav layout.
+- [ ] Tab title, icon and audio updates coalesce for 150 ms by default. A delay of zero applies them immediately. Navigation and reload progress do not wait for the metadata delay.
 - [x] Set color marks a tab row (`tab_menu_check.py`: `rows`).
 - [ ] Set color marks a pinned tile; the seat probe checks the regular row mark only.
 - [x] Unload dims the title and favicon but keeps the row or tile. If the active tab is targeted, a visible successor activates first; the last available tab stays active. Selecting a discarded tab creates a new view in its session, requests the page again, and restores back/forward history (`tab_menu_check.py`: `unload`, `audio`).

@@ -44,6 +44,7 @@ mod tab_menu;
 mod tab_preview;
 mod tab_reload;
 mod tab_shortcuts;
+mod tab_updates;
 mod tab_visibility;
 mod toolbar;
 mod window_picker;
@@ -192,6 +193,7 @@ pub struct Browser {
     pinned_groups: HashMap<(TabId, PanelId), TabId>,
     fold_unloads: HashMap<TabId, Task<()>>,
     tab_reload: tab_reload::ReloadQueue,
+    tab_updates: tab_updates::TabUpdates,
     closed_tabs: ClosedTabs,
     tabs: HashMap<TabId, TabState>,
     active: TabId,
@@ -268,6 +270,7 @@ impl Browser {
             pinned_groups: HashMap::new(),
             fold_unloads: HashMap::new(),
             tab_reload: tab_reload::ReloadQueue::default(),
+            tab_updates: tab_updates::TabUpdates::default(),
             closed_tabs: ClosedTabs::default(),
             tabs: HashMap::new(),
             active: 0,
@@ -334,6 +337,18 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(kind) = tab_updates::RowUpdate::from_event(&event) {
+            self.queue_tab_metadata(kind, event, window, cx);
+            return;
+        }
+        if let Event::Uri { tab, .. }
+        | Event::Loading {
+            tab,
+            loading: false,
+        } = &event
+        {
+            self.flush_tab_metadata(Some(*tab), window, cx);
+        }
         self.dispatch_engine_event(event, window, cx);
         cx.notify();
     }

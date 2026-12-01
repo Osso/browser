@@ -59,6 +59,12 @@ const fn milliseconds(name: &'static str, description: &'static str) -> PrefEntr
 }
 
 pub(super) static TAB_PREFS: &[PrefEntry] = &[
+    PrefEntry {
+        name: "tabs.update_delay",
+        kind: PrefKind::Int { min: 0, max: 5000 },
+        default: PrefValueRef::Int(150),
+        description: "Milliseconds to coalesce bursts of tab title, icon and audio updates.",
+    },
     choice(
         "tabs.switch_panel_after_activation",
         &["always", "mouseleave", "never"],
