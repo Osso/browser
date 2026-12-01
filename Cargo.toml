@@ -19,6 +19,7 @@ regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+tempfile = "3"
 toml = "0.8"
 png = "0.18"
 # GPUI's own raw-window-handle, to read the Wayland display and surfaces.
@@ -33,6 +34,5 @@ wpe-platform = "2.54"
 wpe-webkit = "2.54"
 
 [dev-dependencies]
-tempfile = "3"
 # examples/vpointer.rs, the test seat's virtual pointer (already in GPUI's tree).
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }

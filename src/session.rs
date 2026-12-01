@@ -1,6 +1,13 @@
 //! On-disk browser session. Tab identifiers are local to each window.
 
+use std::env;
+use std::fs::{self, File};
+use std::io::{self, BufReader, BufWriter, Write};
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 pub type TabId = u64;
 
@@ -12,6 +19,7 @@ pub struct SessionFile {
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WindowSession {
     pub active_panel: String,
+    pub active_tab: Option<TabId>,
     pub panels: Vec<PanelSession>,
     /// Pinned tabs first, followed by the panel trees in display order (preorder).
     pub tabs: Vec<TabSession>,
@@ -42,4 +50,133 @@ pub struct TabSession {
     pub favicon_key: Option<String>,
     /// Standard base64 of the serialized WebKit back/forward session state.
     pub history: Option<String>,
+}
+
+impl SessionFile {
+    pub fn read(path: &Path) -> Result<Option<Self>> {
+        let file = match File::open(path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error).with_context(|| format!("open {}", path.display())),
+        };
+        serde_json::from_reader(BufReader::new(file))
+            .with_context(|| format!("decode {}", path.display()))
+            .map(Some)
+    }
+
+    pub fn write(&self, path: &Path) -> Result<()> {
+        write_atomic(path, |file| {
+            let mut writer = BufWriter::new(file);
+            serde_json::to_writer(&mut writer, self)?;
+            writer.flush()?;
+            Ok(())
+        })
+    }
+}
+
+pub fn default_path() -> Result<PathBuf> {
+    let data_home = env::var_os("XDG_DATA_HOME").filter(|path| !path.is_empty());
+    let dir = match data_home {
+        Some(path) => PathBuf::from(path),
+        None => PathBuf::from(env::var_os("HOME").context("HOME is not set")?).join(".local/share"),
+    };
+    Ok(dir.join("browser/session.json"))
+}
+
+pub(crate) fn favicon_path(session: &Path, key: &str) -> Option<PathBuf> {
+    let valid_key = key.len() == 64 && key.bytes().all(|byte| byte.is_ascii_hexdigit());
+    valid_key.then(|| {
+        session
+            .with_file_name("session-icons")
+            .join(format!("{key}.png"))
+    })
+}
+
+pub(crate) fn cache_favicon(session: &Path, png: &[u8]) -> Result<String> {
+    let key = format!("{:x}", Sha256::digest(png));
+    let path = favicon_path(session, &key).expect("SHA-256 produces 64 hex digits");
+    if !path.try_exists()? {
+        write_atomic(&path, |file| Ok(file.write_all(png)?))?;
+    }
+    Ok(key)
+}
+
+fn write_atomic(path: &Path, write: impl FnOnce(&mut File) -> Result<()>) -> Result<()> {
+    let replace = || -> Result<()> {
+        let parent = path.parent().context("path has no parent")?;
+        fs::create_dir_all(parent)?;
+        let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+        write(temp.as_file_mut())?;
+        temp.as_file().sync_all()?;
+        temp.persist(path)?;
+        File::open(parent)?.sync_all()?;
+        Ok(())
+    };
+    replace().with_context(|| format!("write {}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trips_window_state_and_replaces_the_previous_session() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("browser/session.json");
+        assert_eq!(SessionFile::read(&path)?, None);
+        let panel = "research".to_owned();
+        let tab = TabSession {
+            id: 12,
+            panel: panel.clone(),
+            parent: Some(11),
+            pinned: false,
+            folded: false,
+            container: Some("study".into()),
+            custom_title: Some("Read later".into()),
+            color: Some(0x00aabb),
+            url: "https://example.org/research".into(),
+            title: "Research notes".into(),
+            favicon_key: Some(cache_favicon(&path, b"icon contents")?),
+            history: Some("AQID".into()),
+        };
+        let key = tab.favicon_key.as_deref().unwrap();
+        assert_eq!(
+            fs::read(favicon_path(&path, key).unwrap())?,
+            b"icon contents"
+        );
+        assert!(favicon_path(&path, "../../session.json").is_none());
+        let file = SessionFile {
+            windows: vec![WindowSession {
+                active_panel: panel.clone(),
+                active_tab: Some(12),
+                panels: vec![PanelSession {
+                    id: panel,
+                    active_tab: Some(12),
+                    hidden: false,
+                }],
+                tabs: vec![tab],
+            }],
+        };
+        file.write(&path)?;
+        assert_eq!(SessionFile::read(&path)?, Some(file));
+        let replacement = SessionFile { windows: vec![] };
+        replacement.write(&path)?;
+        assert_eq!(SessionFile::read(&path)?, Some(replacement));
+        Ok(())
+    }
+
+    #[test]
+    fn failed_write_leaves_the_previous_file_intact() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("session.json");
+        fs::write(&path, "previous")?;
+        let result = write_atomic(&path, |file| {
+            file.write_all(b"partial")?;
+            anyhow::bail!("interrupted serialization");
+        });
+        assert!(result.is_err());
+        assert_eq!(fs::read_to_string(path)?, "previous");
+        assert_eq!(fs::read_dir(dir.path())?.count(), 1);
+        Ok(())
+    }
 }

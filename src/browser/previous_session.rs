@@ -1,0 +1,241 @@
+use std::collections::{HashMap, hash_map::Entry};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use gpui_kit::{Context, Window};
+
+use super::sidebar::PANELS;
+use super::{Browser, TabState, ViewLifecycle};
+use crate::containers::{ContainerId, Containers};
+use crate::engine::{Engine, TabId};
+use crate::session::{self, PanelSession, SessionFile, TabSession, WindowSession};
+use crate::tabs::{PanelId, SessionNode, TabTree};
+
+const SAVE_DELAY: Duration = Duration::from_millis(1500);
+
+impl Browser {
+    pub(super) fn register_session_hooks(&self, cx: &Context<Self>) {
+        cx.on_release(|this, _| this.flush_session()).detach();
+        cx.on_app_quit(|this, _| {
+            this.flush_session();
+            std::future::ready(())
+        })
+        .detach();
+    }
+
+    pub(super) fn session_changed(&mut self, cx: &mut Context<Self>) {
+        if !self.prefs.borrow().bool("session.restore") {
+            self.session_save = None;
+            return;
+        }
+        let timer = cx.background_executor().timer(SAVE_DELAY);
+        self.session_save = Some(cx.spawn(async move |this, cx| {
+            timer.await;
+            if let Err(error) = this.update(cx, |this, _| this.flush_session()) {
+                log::debug!("cancel pending session write: {error:#}");
+            }
+        }));
+    }
+
+    fn flush_session(&mut self) {
+        let pending = self.session_save.take().is_some();
+        if !pending || !self.prefs.borrow().bool("session.restore") {
+            return;
+        }
+        let file = SessionFile {
+            windows: vec![self.session_snapshot()],
+        };
+        if let Err(error) = file.write(&self.session_path) {
+            log::error!("save browser session: {error:#}");
+        }
+    }
+
+    pub fn session_snapshot(&self) -> WindowSession {
+        WindowSession {
+            active_panel: PANELS[self.active_panel].id.into(),
+            active_tab: self.tabs.contains_key(&self.active).then_some(self.active),
+            panels: (0..PANELS.len())
+                .map(|panel| self.snapshot_panel(panel))
+                .collect(),
+            tabs: self
+                .tree
+                .session_nodes()
+                .map(|node| self.snapshot_tab(node))
+                .collect(),
+        }
+    }
+
+    fn snapshot_panel(&self, panel: PanelId) -> PanelSession {
+        let active_tab = self.panel_tabs.get(&panel).copied();
+        PanelSession {
+            id: PANELS[panel].id.into(),
+            active_tab: active_tab.filter(|&id| self.tree.panel(id) == Some(panel)),
+            hidden: self.manually_hidden_panels[panel],
+        }
+    }
+
+    fn snapshot_tab(&self, node: SessionNode) -> TabSession {
+        let tab = &self.tabs[&node.id];
+        TabSession {
+            id: node.id,
+            panel: PANELS[node.panel].id.into(),
+            parent: node.parent,
+            pinned: node.pinned,
+            folded: node.folded,
+            container: tab.container.clone(),
+            custom_title: tab.custom_title.as_ref().map(ToString::to_string),
+            color: tab.color,
+            url: tab.url.clone(),
+            title: tab.title.to_string(),
+            favicon_key: tab.cached_favicon.as_deref().and_then(favicon_key),
+            history: tab.session_history.clone(),
+        }
+    }
+
+    pub(super) fn restore_window(
+        &mut self,
+        saved: WindowSession,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ids = allocate_restored_ids(&self.engine, &saved.tabs);
+        let active_panel = find_panel(&saved.active_panel).unwrap_or_default();
+        self.restore_tabs(saved.tabs, &ids);
+        self.restore_panels(saved.panels, &ids);
+        let active = saved.active_tab.and_then(|id| ids.get(&id).copied());
+        let active = active.or_else(|| self.panel_tabs.get(&active_panel).copied());
+        let active = active.or_else(|| self.tree.session_nodes().next().map(|node| node.id));
+        if let Some(id) = active {
+            self.select_tab(id, window, cx);
+        }
+        self.active_panel = active_panel;
+    }
+
+    fn restore_tabs(&mut self, tabs: Vec<TabSession>, ids: &HashMap<TabId, TabId>) {
+        let mut nodes = Vec::with_capacity(tabs.len());
+        for saved in tabs {
+            let id = ids[&saved.id];
+            let Entry::Vacant(slot) = self.tabs.entry(id) else {
+                continue;
+            };
+            nodes.push(restored_node(&saved, ids, id));
+            slot.insert(restore_tab(saved, &self.containers, &self.session_path));
+        }
+        self.tree = TabTree::from_session(nodes);
+    }
+
+    fn restore_panels(&mut self, panels: Vec<PanelSession>, ids: &HashMap<TabId, TabId>) {
+        for saved in panels {
+            let Some(panel) = find_panel(&saved.id) else {
+                continue;
+            };
+            self.manually_hidden_panels[panel] = saved.hidden;
+            let active = saved.active_tab.and_then(|id| ids.get(&id).copied());
+            if let Some(id) = active.filter(|&id| self.tree.panel(id) == Some(panel)) {
+                self.panel_tabs.insert(panel, id);
+            }
+        }
+    }
+
+    pub(super) fn update_session_history(
+        &mut self,
+        id: TabId,
+        url: &str,
+        history: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.tabs.get_mut(&id).filter(|tab| tab.url == url) else {
+            return;
+        };
+        if tab.session_history.as_ref() != Some(&history) {
+            tab.session_history = Some(history);
+            self.session_changed(cx);
+        }
+    }
+
+    pub(super) fn update_session_container(
+        &mut self,
+        id: TabId,
+        container: Option<ContainerId>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self
+            .tabs
+            .get_mut(&id)
+            .filter(|tab| tab.container != container)
+        else {
+            return;
+        };
+        tab.container = container;
+        tab.session_history = None;
+        self.session_changed(cx);
+    }
+
+    pub(super) fn cache_session_icon(&self, tab: TabId, png: Option<&[u8]>) -> Option<PathBuf> {
+        let png = png?;
+        if !self.tabs.contains_key(&tab) || !self.prefs.borrow().bool("session.restore") {
+            return None;
+        }
+        match session::cache_favicon(&self.session_path, png) {
+            Ok(key) => session::favicon_path(&self.session_path, &key),
+            Err(error) => {
+                log::error!("cache tab {tab} favicon: {error:#}");
+                None
+            }
+        }
+    }
+}
+
+fn find_panel(id: &str) -> Option<PanelId> {
+    PANELS.iter().position(|panel| panel.id == id)
+}
+
+fn allocate_restored_ids(engine: &Engine, tabs: &[TabSession]) -> HashMap<TabId, TabId> {
+    let mut ids = HashMap::with_capacity(tabs.len());
+    for tab in tabs {
+        ids.entry(tab.id)
+            .or_insert_with(|| engine.allocate_tab_id());
+    }
+    ids
+}
+
+fn restored_node(saved: &TabSession, ids: &HashMap<TabId, TabId>, id: TabId) -> SessionNode {
+    SessionNode {
+        id,
+        panel: find_panel(&saved.panel).unwrap_or_default(),
+        parent: saved.parent.and_then(|parent| ids.get(&parent).copied()),
+        pinned: saved.pinned,
+        folded: saved.folded,
+    }
+}
+
+fn restore_tab(mut saved: TabSession, containers: &Containers, path: &Path) -> TabState {
+    if let Some(id) = saved
+        .container
+        .as_deref()
+        .filter(|id| containers.find(id).is_none())
+    {
+        log::warn!("saved tab {}: container {id:?} no longer exists", saved.id);
+        saved.container = None;
+        saved.history = None;
+    }
+    let cached_favicon = saved
+        .favicon_key
+        .as_deref()
+        .and_then(|key| session::favicon_path(path, key));
+    TabState {
+        title: saved.title.into(),
+        custom_title: saved.custom_title.map(Into::into),
+        container: saved.container,
+        color: saved.color,
+        url: saved.url,
+        cached_favicon,
+        session_history: saved.history,
+        view: ViewLifecycle::Unloaded,
+        ..TabState::default()
+    }
+}
+
+fn favicon_key(path: &Path) -> Option<String> {
+    path.file_stem()?.to_str().map(str::to_owned)
+}

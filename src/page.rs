@@ -115,6 +115,10 @@ impl Page {
         self.focus.focus(window, cx);
     }
 
+    pub fn has_tab_surface(&self, tab: TabId) -> bool {
+        self.surfaces.contains_key(&tab)
+    }
+
     /// Creates `tab`'s hidden surface and returns its `wl_surface`.
     pub fn add_tab(&mut self, tab: TabId, window: &mut Window) -> anyhow::Result<WaylandObject> {
         let composition = window.enable_window_composition()?;

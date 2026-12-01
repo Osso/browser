@@ -148,6 +148,14 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - [x] The engine supplies audio and mute state; the sidebar shows a badge during playback, toggles mute and removes the badge when playback stops (`audio_check.py`: `fixture-ready`, `playback-loud-badge`, `mute`, `unmute`, `stop-removes-badge`)
 - [ ] The engine supplies loading state and the sidebar shows its loading indicator
 
+### Session restore
+
+- [ ] `session.restore` defaults to on. Turning it off in `about:config` skips reading and writing the session without deleting the last saved session.
+- [ ] Open windows are saved atomically to `$XDG_DATA_HOME/browser/session.json` after about 1.5 seconds without changes and on normal quit. The file has a list of windows; this version restores one.
+- [ ] The restored window keeps stable panel IDs, the active panel and tab, each panel's last active tab, and tab order, parents, folds, pins, containers, custom titles and colors, URLs, titles and cached favicons.
+- [ ] Only the active tab creates a WebView at startup. Other tabs show their saved labels and icons without visiting their URLs until activation. Activated tabs keep their back/forward history.
+- [ ] A 4,000-tab session shows its first frame within two seconds in the private test seat. The sidebar creates only the visible rows and a small buffer while scrolling.
+
 ### Address bar and search
 
 - [ ] The toolbar has outline navigation icons, a rounded dark address field with matching shield/lock icons, a highlighted host and no Go button
@@ -231,6 +239,9 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 
 - `src/main.rs` — reads desktop text scale, opens the window and starts the engine on GPUI's Wayland display
 - `src/engine.rs`, `src/engine/tab_unload.rs` — WebKit thread: views, input dispatch, tab lifecycle and unloaded session state
+- `src/session.rs`, `src/browser/previous_session.rs` — session file, favicon cache, debounced saves, and startup restoration
+- `src/engine/session_history.rs` — WebKit back/forward state capture and decoding
+- `src/tabs/session_nodes.rs` — ordered tree restoration and linear sidebar row layout
 - `src/engine/sessions.rs` — shared ephemeral session, named session storage and site filters
 - `src/engine/tab_containers.rs` — same-tab view replacement for site routing and manual container changes
 - `src/containers.rs` — container file, validation and most-specific host rules
@@ -273,6 +284,8 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - `src/page.rs` — corner input mask geometry unit test (passed 2026-11-30; `/tmp/enpass-browser-tests.log`)
 - `scripts/smoke.py` — private seat (cage + nested niri); integrated shell, page input, basic navigation, settings and ephemeral session sharing across panels
 - `scripts/links_check.py` — private seat; engine link routing, open/close events and favicon event
+- `src/session.rs` — session file round trip and atomic replacement failure
+- `scripts/session_check.py` — private seat; process restart, lazy navigation, Back, and 4,000-tab startup and scrolling
 - `scripts/tab_menu_check.py` — private seat; tab and panel actions, selection, clipboard, keyboard shortcuts, and unloaded view restoration with a per-request document fixture
 - `scripts/appearance_check.py` — private seat; popup and inline snapshots from an inactive WebKit tab, unread markers, badge rules, tab-menu clipboard formatting, and the multi-close notification stack
 - `src/browser/appearance.rs`, `src/browser/tab_preview.rs`, `src/browser/tab_adornments.rs`, `src/browser/copy_tabs.rs` — appearance and tab-state unit tests

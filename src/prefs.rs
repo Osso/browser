@@ -171,6 +171,12 @@ static PREFS: &[PrefEntry] = &[
         description: "Keep searching after a tab or bookmark result menu action.",
     },
     PrefEntry {
+        name: "session.restore",
+        kind: PrefKind::Bool,
+        default: PrefValueRef::Bool(true),
+        description: "Save open tabs and restore them the next time the browser starts.",
+    },
+    PrefEntry {
         name: "sidebar.hide_empty_panels",
         kind: PrefKind::Bool,
         default: PrefValueRef::Bool(true),

@@ -2,10 +2,11 @@
 
 use std::collections::HashSet;
 
-use gpui_kit::{Context, Window};
+use gpui_kit::{App, Context, Window};
 
 use super::{Browser, is_internal_url};
-use crate::engine::{Command, Event, TabId};
+use crate::containers::ContainerId;
+use crate::engine::{Command, Event, RestoredView, TabId};
 
 #[derive(Default, PartialEq, Eq)]
 pub(super) enum ViewLifecycle {
@@ -61,14 +62,24 @@ impl Browser {
     }
 
     /// Queues view creation before activation or an explicit reload.
-    pub(super) fn wake_tab(&mut self, id: TabId) -> bool {
-        let Some(tab) = self
-            .tabs
-            .get_mut(&id)
-            .filter(|tab| tab.view == ViewLifecycle::Unloaded)
-        else {
+    pub(super) fn wake_tab(
+        &mut self,
+        id: TabId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.is_unloaded(id) {
             return false;
+        }
+        let restored = match self.prepare_restored_view(id, window, cx) {
+            Ok(restored) => restored,
+            Err(error) => {
+                self.engine_error = Some(format!("restore tab {id} surface: {error:#}"));
+                cx.notify();
+                return true;
+            }
         };
+        let tab = self.tabs.get_mut(&id).expect("unloaded tab exists");
         tab.view = ViewLifecycle::Live;
         let has_document = !tab.url.is_empty() && !is_internal_url(&tab.url);
         let url = has_document.then(|| tab.url.clone());
@@ -77,7 +88,46 @@ impl Browser {
             tab: id,
             url,
             muted: tab.muted,
+            restored,
         });
+        true
+    }
+
+    fn prepare_restored_view(
+        &self,
+        id: TabId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<Option<RestoredView>> {
+        if self.page.read(cx).has_tab_surface(id) {
+            return Ok(None);
+        }
+        let tab = &self.tabs[&id];
+        let surface = self.page.update(cx, |page, _| page.add_tab(id, window))?;
+        Ok(Some(RestoredView {
+            surface,
+            container: tab.container.clone(),
+            history: tab.session_history.clone(),
+        }))
+    }
+
+    pub(super) fn set_unopened_container(
+        &mut self,
+        id: TabId,
+        container: Option<ContainerId>,
+        cx: &App,
+    ) -> bool {
+        if self.page.read(cx).has_tab_surface(id) {
+            return false;
+        }
+        let Some(tab) = self.tabs.get_mut(&id) else {
+            return false;
+        };
+        let container = self.containers.assigned(&tab.url).cloned().or(container);
+        if tab.container != container {
+            tab.container = container;
+            tab.session_history = None;
+        }
         true
     }
 
@@ -100,6 +150,7 @@ impl Browser {
             | Event::Audio { tab, .. }
             | Event::Favicon { tab, .. }
             | Event::Navigation { tab, .. }
+            | Event::SessionHistory { tab, .. }
             | Event::Cursor { tab, .. }
             | Event::LoginEligibility { tab, .. } => self.is_unloaded(tab),
             _ => false,

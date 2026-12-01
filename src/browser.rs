@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -24,6 +25,7 @@ mod history_panel;
 mod logins;
 mod mouse;
 mod panel_commands;
+mod previous_session;
 mod sidebar;
 mod sidebar_notices;
 mod sidebar_search;
@@ -41,6 +43,7 @@ use crate::engine::{Command, Engine, Event, PageCursor, TabId};
 use crate::history::History;
 use crate::page::Page;
 use crate::prefs::{PANEL_CONTAINER_PREFS, Prefs};
+use crate::session::WindowSession;
 use crate::tabs::{self, ClosedTabs, PanelId, Placement, Row, TabSelection, TabTree, Zone};
 use bookmarks_panel::BookmarksPanel;
 use config_page::{ConfigEvent, ConfigPage};
@@ -113,6 +116,8 @@ struct TabState {
     playing: bool,
     muted: bool,
     favicon: Option<Arc<Image>>,
+    cached_favicon: Option<PathBuf>,
+    session_history: Option<String>,
     retain_favicon_for: Option<String>,
     view: ViewLifecycle,
     can_back: bool,
@@ -180,6 +185,7 @@ pub struct Browser {
     tab_hover: tab_preview::TabHover,
     tab_badges: tab_adornments::BadgeRules,
     sidebar_notices: sidebar_notices::SidebarNotices,
+    tab_list: ListState,
     prefs: Rc<RefCell<Prefs>>,
     history: Rc<RefCell<History>>,
     containers: Arc<Containers>,
@@ -190,6 +196,8 @@ pub struct Browser {
     config_page: Entity<ConfigPage>,
     sidebar_search: SidebarSearch,
     engine_error: Option<String>,
+    session_path: PathBuf,
+    session_save: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -198,6 +206,7 @@ impl Browser {
         engine: Engine,
         events: UnboundedReceiver<Event>,
         profile: Profile,
+        saved: Option<WindowSession>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -239,6 +248,7 @@ impl Browser {
             tab_hover: tab_preview::TabHover::default(),
             tab_badges,
             sidebar_notices: sidebar_notices::SidebarNotices::default(),
+            tab_list: ListState::new(0, ListAlignment::Top, style::scaled_px(64.)),
             prefs,
             history,
             containers: profile.containers,
@@ -249,22 +259,30 @@ impl Browser {
             config_page,
             sidebar_search,
             engine_error: None,
+            session_path: profile.session_path,
+            session_save: None,
             _subscriptions: Vec::new(),
         };
-        browser.start_initial_tab(events, window, cx);
+        browser.start_initial_tab(events, saved, window, cx);
         browser
     }
 
     fn start_initial_tab(
         &mut self,
         events: UnboundedReceiver<Event>,
+        saved: Option<WindowSession>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.apply_tracking_prevention();
         self.subscribe_controls(window, cx);
+        self.register_session_hooks(cx);
         Self::spawn_event_receiver(events, window, cx);
-        self.open_tab(0, Placement::PanelStart, None, window, cx);
+        if let Some(saved) = saved.filter(|saved| !saved.tabs.is_empty()) {
+            self.restore_window(saved, window, cx);
+        } else {
+            self.open_tab(0, Placement::PanelStart, None, window, cx);
+        }
     }
 
     fn subscribe_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -320,7 +338,10 @@ impl Browser {
                 playing,
                 muted,
             } => self.update_audio(tab, playing, muted),
-            Event::Favicon { tab, png } => self.update_favicon(tab, png),
+            Event::Favicon { tab, png } => self.update_favicon(tab, png, cx),
+            Event::SessionHistory { tab, url, history } => {
+                self.update_session_history(tab, &url, history, cx);
+            }
             Event::BookmarkIcon { url, png } => self.receive_bookmark_icon(url, png),
             Event::TabSnapshot {
                 tab,
@@ -333,7 +354,7 @@ impl Browser {
                 background,
             } => self.adopt_tab(tab, opener, background, window, cx),
             Event::ContainerChanged { tab, container } => {
-                self.update_tab(tab, |state| state.container = container);
+                self.update_session_container(tab, container, cx);
             }
             Event::CloseRequested(tab) => self.close_tab(tab, window, cx),
             Event::Navigation {
@@ -366,16 +387,19 @@ impl Browser {
         });
     }
 
-    fn update_favicon(&mut self, tab: TabId, png: Option<Arc<Vec<u8>>>) {
+    fn update_favicon(&mut self, tab: TabId, png: Option<Arc<Vec<u8>>>, cx: &mut Context<Self>) {
+        let cached = self.cache_session_icon(tab, png.as_deref().map(Vec::as_slice));
         self.update_tab(tab, |state| {
             if png.is_none() && state.retain_favicon_for.is_some() {
                 return;
             }
             state.retain_favicon_for = None;
+            state.cached_favicon = cached;
             state.favicon =
                 png.map(|png| Arc::new(Image::from_bytes(ImageFormat::Png, png.to_vec())));
         });
         self.remember_tab_bookmark_icon(tab);
+        self.session_changed(cx);
     }
 
     fn update_page_cursor(&mut self, tab: TabId, cursor: PageCursor, cx: &mut Context<Self>) {
@@ -435,11 +459,14 @@ impl Browser {
             }
             if changed {
                 state.adornments.clear_title_idle();
+                state.cached_favicon = None;
+                state.session_history = None;
             }
             state.url = uri;
         });
         if changed {
             self.notify_matching_badge(tab, cx);
+            self.session_changed(cx);
         }
         if tab == self.active {
             let covered = self.is_internal_tab(tab);
@@ -457,6 +484,7 @@ impl Browser {
         self.update_tab(tab, |state| state.title = title.clone().into());
         if changed {
             self.record_badge_title_update(tab, cx);
+            self.session_changed(cx);
         }
         if let Some(state) = self.tabs.get(&tab) {
             self.write_history(cx, |history| {
@@ -568,6 +596,7 @@ impl Browser {
                     .values_mut()
                     .for_each(|tab| tab.adornments.unread = false);
             }
+            "session.restore" => self.session_changed(cx),
             _ => (),
         }
         cx.notify();
@@ -611,6 +640,7 @@ impl Browser {
                 ..TabState::default()
             },
         );
+        self.session_changed(cx);
         Some(surface)
     }
 
@@ -783,6 +813,7 @@ impl Browser {
             self.engine.send(Command::Close(tab));
             self.page.update(cx, |page, _| page.remove_tab(tab));
         }
+        self.session_changed(cx);
     }
 
     fn activate_after_close(
@@ -807,7 +838,7 @@ impl Browser {
         let switched = self.active != id;
         let menu_closed = self.close_tab_menu(cx);
         self.title_edit = None;
-        self.wake_tab(id);
+        self.wake_tab(id, window, cx);
         self.update_tab(id, |state| {
             state.accessed = Some(Instant::now());
             state.adornments.mark_read();
@@ -831,6 +862,7 @@ impl Browser {
             self.focus_content(window, cx);
         }
         self.sync_toolbar(id, window, cx);
+        self.session_changed(cx);
         cx.notify();
     }
 
@@ -861,11 +893,13 @@ impl Browser {
         if let Some(tab) = last {
             self.select_tab(tab, window, cx);
         }
+        self.session_changed(cx);
         cx.notify();
     }
 
     fn toggle_fold(&mut self, id: TabId, cx: &mut Context<Self>) {
         self.tree.toggle_fold(id);
+        self.session_changed(cx);
         cx.notify();
     }
 
@@ -900,6 +934,7 @@ impl Browser {
         if self.tree.branch(id).contains(&self.active) {
             self.select_tab(self.active, window, cx);
         }
+        self.session_changed(cx);
         cx.notify();
     }
 

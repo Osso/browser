@@ -21,6 +21,7 @@ use crate::tabs::{PanelId, Placement, Row, Zone};
 
 /// One sidebar panel.
 pub struct Panel {
+    pub id: &'static str,
     pub name: &'static str,
     pub color: PanelColor,
     pub icon: &'static [u8],
@@ -31,24 +32,28 @@ pub struct Panel {
 /// The user's Sidebery panels, in nav-bar order.
 pub const PANELS: &[Panel] = &[
     Panel {
+        id: "tabs",
         name: "Tabs",
         color: PanelColor::Blue,
         icon: icon::SEARCH,
         home: None,
     },
     Panel {
+        id: "reddit",
         name: "Reddit",
         color: PanelColor::Purple,
         icon: icon::TABS,
         home: Some("https://reddit.com"),
     },
     Panel {
+        id: "youtube",
         name: "Youtube",
         color: PanelColor::Red,
         icon: icon::PLAY,
         home: Some("https://youtube.com"),
     },
     Panel {
+        id: "globalcomix",
         name: "Globalcomix",
         color: PanelColor::Blue,
         icon: icon::CODE,
@@ -138,6 +143,8 @@ fn icon_svg(data: &'static [u8], size: f32, color: impl Into<Hsla>) -> Svg {
         .flex_none()
         .text_color(color)
 }
+
+const TAB_LIST_END_HEIGHT: f32 = 64.;
 
 impl Browser {
     pub(super) fn render_sidebar(
@@ -387,6 +394,7 @@ impl Browser {
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.hidden_panels_open = false;
                 this.manually_hidden_panels[panel] = false;
+                this.session_changed(cx);
                 this.select_panel(panel, window, cx)
             }))
     }
@@ -1149,12 +1157,7 @@ fn favicon_box(
     let unloaded = tab.is_some_and(|tab| tab.view == super::ViewLifecycle::Unloaded);
     let loading = !unloaded && tab.is_some_and(|t| t.loading);
     let fg = appearance.tab_fg(active);
-    let icon: AnyElement = match tab.and_then(|t| t.favicon.clone()) {
-        Some(image) => img(image).size(scaled_px(size)).into_any_element(),
-        None => icon_svg(icon::WEB, size, fg)
-            .opacity(0.8)
-            .into_any_element(),
-    };
+    let icon = tab_favicon_image(tab, size, fg);
     div()
         .relative()
         .size(scaled_px(size))
@@ -1171,6 +1174,24 @@ fn favicon_box(
         .when(loading, |this| {
             this.child(spinner(fg, appearance.animation))
         })
+}
+
+fn tab_favicon_image(tab: Option<&TabState>, size: f32, fg: Rgba) -> AnyElement {
+    if let Some(image) = tab.and_then(|tab| tab.favicon.clone()) {
+        return img(image).size(scaled_px(size)).into_any_element();
+    }
+    let globe = move || {
+        icon_svg(icon::WEB, size, fg)
+            .opacity(0.8)
+            .into_any_element()
+    };
+    if let Some(path) = tab.and_then(|tab| tab.cached_favicon.clone()) {
+        return img(path)
+            .size(scaled_px(size))
+            .with_fallback(globe)
+            .into_any_element();
+    }
+    globe()
 }
 
 /// Sidebery's progress spinner: a 12 px ring turning twice a second.

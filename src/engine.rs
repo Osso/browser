@@ -24,9 +24,11 @@ use wpe_webkit::{
     WebViewExt as _,
 };
 
+mod session_history;
 mod sessions;
 mod tab_containers;
 mod tab_unload;
+pub use tab_unload::RestoredView;
 use tab_unload::UnloadedTab;
 
 use crate::containers::{ContainerId, Containers};
@@ -59,6 +61,7 @@ pub enum Command {
         tab: TabId,
         url: Option<String>,
         muted: bool,
+        restored: Option<RestoredView>,
     },
     /// Reopens the current URL without moving or renumbering the tab.
     SetContainer(TabId, Option<ContainerId>),
@@ -158,6 +161,11 @@ pub enum Event {
         container: Option<ContainerId>,
     },
     CloseRequested(TabId),
+    SessionHistory {
+        tab: TabId,
+        url: String,
+        history: String,
+    },
     Navigation {
         tab: TabId,
         can_back: bool,
@@ -959,7 +967,14 @@ impl EngineState {
             Command::Attach { tab, surface } => self.attach(tab, surface),
             Command::Close(tab) => self.close(tab),
             Command::Unload(tab) => self.unload(tab),
-            Command::Wake { tab, url, muted } => self.wake(tab, url.as_deref(), muted),
+            Command::Wake {
+                tab,
+                url,
+                muted,
+                restored,
+            } => {
+                self.wake(tab, url.as_deref(), muted, restored);
+            }
             Command::SetContainer(tab, container) => self.set_container(tab, container),
             Command::Activate(tab) => self.activate(tab),
             Command::Resize {
@@ -1292,6 +1307,7 @@ fn connect_signals(
         send_event(&tx, Event::Title { tab, title });
     });
     connect_navigation_signals(tab, web_view, events);
+    session_history::connect_history_signals(tab, web_view, events);
     connect_cursor_signal(tab, web_view, events);
     connect_state_signals(tab, web_view, events);
     send_navigation(tab, web_view, events);

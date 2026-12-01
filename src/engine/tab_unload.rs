@@ -3,9 +3,17 @@
 use wpe_platform::ViewExt as _;
 use wpe_webkit::{WebView, WebViewExt as _, WebViewSessionState};
 
+use super::session_history::decode_history;
 use super::{EngineState, Event, TabId, report_failure, send_event};
 use crate::containers::{ContainerId, Containers};
 use crate::presenter::WaylandObject;
+
+#[derive(Debug)]
+pub struct RestoredView {
+    pub surface: WaylandObject,
+    pub container: Option<ContainerId>,
+    pub history: Option<String>,
+}
 
 pub(super) struct UnloadedTab {
     surface: WaylandObject,
@@ -58,9 +66,26 @@ impl EngineState {
         }
     }
 
-    pub(super) fn wake(&mut self, tab: TabId, url: Option<&str>, muted: bool) {
-        let Some(saved) = self.unloaded.remove(&tab) else {
-            return;
+    pub(super) fn wake(
+        &mut self,
+        tab: TabId,
+        url: Option<&str>,
+        muted: bool,
+        restored: Option<RestoredView>,
+    ) {
+        let saved = match restored {
+            Some(view) => UnloadedTab {
+                surface: view.surface,
+                session: decode_history(tab, view.history),
+                container: view.container,
+                url: url.map(str::to_owned),
+            },
+            None => {
+                let Some(saved) = self.unloaded.remove(&tab) else {
+                    return;
+                };
+                saved
+            }
         };
         let Some(web_view) = self.open_tab(tab, saved.container, saved.surface) else {
             return;

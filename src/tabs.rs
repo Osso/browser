@@ -6,7 +6,9 @@ use crate::engine::TabId;
 mod commands;
 mod menu;
 pub use commands::{Direction, TreeMove};
+mod session_nodes;
 pub use menu::{ClosedTab, ClosedTabs, TabNavigation, TabPosition};
+pub(crate) use session_nodes::SessionNode;
 
 /// Identifies a tab panel.
 pub type PanelId = usize;
@@ -305,11 +307,15 @@ impl TabTree {
 
     /// Returns visible unpinned rows in a panel.
     pub fn rows(&self, panel: PanelId) -> Vec<Row> {
-        self.visible_unpinned()
-            .into_iter()
-            .filter(|(_, node)| node.panel == panel)
-            .map(|(index, node)| self.row(index, node))
-            .collect()
+        let all = self.unfolded_rows(panel);
+        let mut rows = Vec::new();
+        let mut index = 0;
+        while let Some(row) = all.get(index) {
+            rows.push(*row);
+            let hidden = if row.folded { row.branch_len } else { 0 };
+            index += 1 + hidden;
+        }
+        rows
     }
 
     /// Returns all unpinned rows in a panel without applying its folds.
@@ -335,17 +341,6 @@ impl TabTree {
         }
         close_row_branches(&mut rows, &mut ancestors, None);
         rows
-    }
-
-    fn row(&self, index: usize, node: &Node) -> Row {
-        Row {
-            panel: node.panel,
-            id: node.id,
-            level: self.level(node.id),
-            is_parent: self.is_parent(node.id),
-            folded: node.folded,
-            branch_len: self.branch_end_index(node.id) - index - 1,
-        }
     }
 
     /// Returns pinned tab identifiers in global display order.

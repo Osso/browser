@@ -38,10 +38,12 @@ impl Browser {
         match action {
             Action::Undo => self.undo_close(window, cx),
             Action::Mute(muted) => self.mute_tabs(ids, muted, cx),
-            Action::Reload => self.reload_tabs(ids),
+            Action::Reload => self.reload_tabs(ids, window, cx),
             Action::Bookmark => self.bookmark_tabs(ids, window, cx),
             Action::Move(panel) => self.move_menu_tabs(ids, panel, window, cx),
-            Action::SetContainer(destination) => self.reopen_menu_tabs(ids, destination),
+            Action::SetContainer(destination) => {
+                self.reopen_menu_tabs(ids, destination, window, cx)
+            }
             Action::Color(color) => self.color_tabs(ids, color),
             Action::Sort(key, reverse) => self.sort_tabs(ids, key, reverse),
             Action::Pin(pinned) => self.pin_tabs(ids, pinned),
@@ -57,6 +59,7 @@ impl Browser {
             Action::CloseDuplicates => self.close_panel_duplicates(ids, window, cx),
             Action::HidePanel(panel) => self.hide_nav_panel(panel, window, cx),
         }
+        self.session_changed(cx);
     }
 
     pub(in crate::browser) fn remember_closed_tabs(&mut self, ids: &[TabId]) {
@@ -196,14 +199,22 @@ impl Browser {
         self.selection.clear();
     }
 
-    fn reopen_menu_tabs(&mut self, ids: &[TabId], container: Option<ContainerId>) {
+    fn reopen_menu_tabs(
+        &mut self,
+        ids: &[TabId],
+        container: Option<ContainerId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         for &tab in ids {
             if self.is_internal_tab(tab) {
                 continue;
             }
-            self.engine
-                .send(Command::SetContainer(tab, container.clone()));
-            self.wake_tab(tab);
+            if !self.set_unopened_container(tab, container.clone(), cx) {
+                self.engine
+                    .send(Command::SetContainer(tab, container.clone()));
+            }
+            self.wake_tab(tab, window, cx);
         }
     }
 
@@ -226,9 +237,14 @@ impl Browser {
         }
     }
 
-    pub(super) fn reload_tabs(&mut self, ids: &[TabId]) {
+    pub(super) fn reload_tabs(
+        &mut self,
+        ids: &[TabId],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         for &id in ids {
-            if !self.is_internal_tab(id) && !self.wake_tab(id) {
+            if !self.is_internal_tab(id) && !self.wake_tab(id, window, cx) {
                 self.engine.send(Command::Reload(id));
             }
         }
@@ -319,6 +335,7 @@ impl Browser {
             self.update_tab(tab, |state| state.custom_title = title.clone());
         }
         self.focus_content(window, cx);
+        self.session_changed(cx);
         cx.notify();
     }
 
