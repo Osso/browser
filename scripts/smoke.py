@@ -28,6 +28,7 @@ from layout import (
     FIRST_TAB_ROW, SECOND_TAB_ROW, PANEL_TABS, PANEL_REDDIT, REDDIT_NEW_TAB,
     SETTINGS_BUTTON, CONFIG_FILTER, CONFIG_ROW_ACTION, CONFIG_WIKIPEDIA_CHOICE,
     ADDRESS_REGION, SEARCH_ROW, TAB_LIST_REGION, PROBE_FIELD_TEXT,
+    SCREEN_WIDTH, SCREEN_HEIGHT,
 )
 from seat import Seat, serve_fixtures
 
@@ -209,7 +210,9 @@ def run(seat: Seat, fixtures: str) -> list:
     text = s.look("config")
     s.check("settings opens about:config in a new tab", "about:config" in s.address() and "preference name" in text and "input probe" in s.tabs(), text)
     filter_config(seat, "search.default_engine")
-    text = s.look("config-filtered")
+    s.look("config-filtered")
+    # Full-screen OCR drops the dot in the 13px page text; read the page crop.
+    text = s.region((PAGE_X, PAGE_Y, SCREEN_WIDTH, SCREEN_HEIGHT))
     s.check("about:config filters by preference name", "search.default_engine" in text and "history.enabled" not in text, text)
     seat.click(*CONFIG_ROW_ACTION)
     s.look("config-engine-choices")
