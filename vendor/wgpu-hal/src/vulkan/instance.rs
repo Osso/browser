@@ -457,7 +457,8 @@ impl super::Instance {
             unsafe { w_loader.create_wayland_surface(&info, None) }.expect("WaylandSurface failed")
         };
 
-        Ok(self.create_surface_from_vk_surface_khr(surface, None))
+        let native = crate::vulkan::swapchain::NativeSurface::from_wayland(self, surface);
+        Ok(Self::wrap_native_surface(native))
     }
 
     fn create_surface_android(
@@ -552,7 +553,12 @@ impl super::Instance {
     ) -> super::Surface {
         let native_surface =
             crate::vulkan::swapchain::NativeSurface::from_vk_surface_khr(self, surface, hwnd);
+        Self::wrap_native_surface(native_surface)
+    }
 
+    fn wrap_native_surface(
+        native_surface: crate::vulkan::swapchain::NativeSurface,
+    ) -> super::Surface {
         super::Surface {
             swapchain: RwLock::new(None),
             inner: Box::new(native_surface),

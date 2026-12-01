@@ -15,10 +15,19 @@ use crate::vulkan::{
     DeviceShared, InstanceShared,
 };
 
+#[derive(Clone)]
+struct SurfaceFormatLists {
+    formats: Vec<vk::SurfaceFormatKHR>,
+    present_modes: Vec<vk::PresentModeKHR>,
+}
+
+type WaylandFormatLists = Mutex<Vec<(vk::PhysicalDevice, SurfaceFormatLists)>>;
+
 pub(crate) struct NativeSurface {
     raw: vk::SurfaceKHR,
     functor: khr::surface::Instance,
     instance: Arc<InstanceShared>,
+    wayland_format_lists: Option<WaylandFormatLists>,
     /// Built from the window's `HWND` (Windows only) to answer the display-HDR
     /// query; `None` for non-Win32 surfaces.
     #[cfg(windows)]
@@ -38,9 +47,71 @@ impl NativeSurface {
             raw,
             functor,
             instance: Arc::clone(&instance.shared),
+            wayland_format_lists: None,
             #[cfg(windows)]
             hdr_source: hwnd.map(|wh| crate::auxil::dxgi::hdr::DxgiHdrSource::new(wh.0)),
         }
+    }
+
+    pub fn from_wayland(instance: &crate::vulkan::Instance, raw: vk::SurfaceKHR) -> Self {
+        let mut surface = Self::from_vk_surface_khr(instance, raw, None);
+        surface.wayland_format_lists = Some(Mutex::new(Vec::new()));
+        surface
+    }
+
+    fn surface_format_lists(&self, adapter: &crate::vulkan::Adapter) -> Option<SurfaceFormatLists> {
+        let Some(cache) = &self.wayland_format_lists else {
+            return self.query_surface_format_lists(adapter);
+        };
+        // Mesa allocates temporary registries for these queries. On compositors without
+        // wl_fixes the IDs stay reserved, so do not repeat the queries on each resize.
+        let mut cache = cache.lock();
+        if let Some((_, lists)) = cache.iter().find(|(device, _)| *device == adapter.raw) {
+            return Some(lists.clone());
+        }
+        let lists = self.query_surface_format_lists(adapter)?;
+        cache.push((adapter.raw, lists.clone()));
+        Some(lists)
+    }
+
+    fn query_surface_format_lists(
+        &self,
+        adapter: &crate::vulkan::Adapter,
+    ) -> Option<SurfaceFormatLists> {
+        let present_modes = {
+            profiling::scope!("vkGetPhysicalDeviceSurfacePresentModesKHR");
+            match unsafe {
+                self.functor
+                    .get_physical_device_surface_present_modes(adapter.raw, self.raw)
+            } {
+                Ok(present_modes) => present_modes,
+                Err(e) => {
+                    log::error!("get_physical_device_surface_present_modes: {e}");
+                    // Per definition of `SurfaceCapabilities`, there must be at least one present mode.
+                    return None;
+                }
+            }
+        };
+
+        let formats = {
+            profiling::scope!("vkGetPhysicalDeviceSurfaceFormatsKHR");
+            match unsafe {
+                self.functor
+                    .get_physical_device_surface_formats(adapter.raw, self.raw)
+            } {
+                Ok(formats) => formats,
+                Err(e) => {
+                    log::error!("get_physical_device_surface_formats: {e}");
+                    // Per definition of `SurfaceCapabilities`, there must be at least one present format.
+                    return None;
+                }
+            }
+        };
+
+        Some(SurfaceFormatLists {
+            formats,
+            present_modes,
+        })
     }
 
     pub fn as_raw(&self) -> vk::SurfaceKHR {
@@ -116,40 +187,13 @@ impl Surface for NativeSurface {
             None
         };
 
-        let raw_present_modes = {
-            profiling::scope!("vkGetPhysicalDeviceSurfacePresentModesKHR");
-            match unsafe {
-                self.functor
-                    .get_physical_device_surface_present_modes(adapter.raw, self.raw)
-            } {
-                Ok(present_modes) => present_modes,
-                Err(e) => {
-                    log::error!("get_physical_device_surface_present_modes: {e}");
-                    // Per definition of `SurfaceCapabilities`, there must be at least one present mode.
-                    return None;
-                }
-            }
-        };
-
-        let raw_surface_formats = {
-            profiling::scope!("vkGetPhysicalDeviceSurfaceFormatsKHR");
-            match unsafe {
-                self.functor
-                    .get_physical_device_surface_formats(adapter.raw, self.raw)
-            } {
-                Ok(formats) => formats,
-                Err(e) => {
-                    log::error!("get_physical_device_surface_formats: {e}");
-                    // Per definition of `SurfaceCapabilities`, there must be at least one present format.
-                    return None;
-                }
-            }
-        };
+        let lists = self.surface_format_lists(adapter)?;
 
         // Group the driver's (format, color space) pairs into one entry per
         // format, preserving the driver's format order.
         let mut formats: Vec<wgt::SurfaceFormatCapabilities> = Vec::new();
-        for (format, color_space) in raw_surface_formats
+        for (format, color_space) in lists
+            .formats
             .into_iter()
             .filter_map(conv::map_vk_surface_formats)
         {
@@ -171,7 +215,8 @@ impl Surface for NativeSurface {
             maximum_frame_latency: (caps.min_image_count - 1)..=(max_image_count - 1), // Note this can't underflow since both `min_image_count` is at least one and we already patched `max_image_count`.
             current_extent,
             usage: conv::map_vk_image_usage(caps.supported_usage_flags),
-            present_modes: raw_present_modes
+            present_modes: lists
+                .present_modes
                 .into_iter()
                 .flat_map(conv::map_vk_present_mode)
                 .collect(),

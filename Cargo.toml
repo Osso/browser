@@ -45,3 +45,7 @@ wpe-webkit = "2.54"
 [dev-dependencies]
 # examples/vpointer.rs, the test seat's virtual pointer (already in GPUI's tree).
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+
+[patch.crates-io]
+# Wayland WSI capability queries allocate registries on compositors without wl_fixes.
+wgpu-hal = { path = "vendor/wgpu-hal" }
