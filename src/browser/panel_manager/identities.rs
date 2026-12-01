@@ -450,18 +450,24 @@ impl Browser {
     }
 
     fn render_site_editor(&self, editor: &SiteEditor, cx: &mut Context<Self>) -> Div {
+        v_flex()
+            .gap_1()
+            .child(heading("Site settings"))
+            .child(editor.host.clone())
+            .child(self.render_site_reopen_form(editor, cx))
+            .child(self.render_site_panel_form(editor, cx))
+            .children(editor.error.as_deref().map(error_text))
+            .child(cancel_button(cx))
+    }
+
+    fn render_site_reopen_form(&self, editor: &SiteEditor, cx: &mut Context<Self>) -> Div {
         let entry = editor
             .container
             .as_deref()
             .and_then(|id| self.containers.find(id));
         let container = entry.map_or("No reopen rule", |entry| entry.name.as_str());
-        let prefs = self.prefs.borrow();
-        let panel = editor.panel.and_then(|id| prefs.panel_layout().find(id));
-        let panel = panel.map_or("No move rule", |panel| panel.name.as_str());
         v_flex()
             .gap_1()
-            .child(heading("Site settings"))
-            .child(editor.host.clone())
             .child(field_label("Reopen matching pages in"))
             .child(
                 popup_button("site-container", container.to_owned())
@@ -472,6 +478,14 @@ impl Browser {
                     cx.listener(|this, _, window, cx| this.save_site_rule(false, window, cx)),
                 ),
             )
+    }
+
+    fn render_site_panel_form(&self, editor: &SiteEditor, cx: &mut Context<Self>) -> Div {
+        let prefs = self.prefs.borrow();
+        let panel = editor.panel.and_then(|id| prefs.panel_layout().find(id));
+        let panel = panel.map_or("No move rule", |panel| panel.name.as_str());
+        v_flex()
+            .gap_1()
             .child(field_label("Move URL pattern"))
             .child(Input::new(&editor.url_pattern).small())
             .child(field_label(
@@ -498,8 +512,6 @@ impl Browser {
                     cx.listener(|this, _, window, cx| this.save_site_rule(true, window, cx)),
                 ),
             )
-            .children(editor.error.as_deref().map(error_text))
-            .child(cancel_button(cx))
     }
 
     fn toggle_site_top_level(&mut self, cx: &mut Context<Self>) {
