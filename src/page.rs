@@ -19,6 +19,7 @@ use crate::presenter::WaylandObject;
 
 pub struct Page {
     engine: Rc<Engine>,
+    window: WindowId,
     focus: FocusHandle,
     active: Option<TabId>,
     /// Every open tab's surface, and closed tabs' until the engine lets go.
@@ -65,6 +66,7 @@ impl Page {
         .detach();
         Self {
             engine,
+            window: window.window_handle().window_id(),
             focus,
             active: None,
             surfaces: HashMap::new(),
@@ -153,7 +155,7 @@ impl Page {
         self.covered = covered;
         self.active = Some(tab);
         self.cursor = CursorStyle::Arrow;
-        self.engine.send(Command::Activate(tab));
+        self.engine.send(Command::Activate(self.window, tab));
         self.show(tab, true);
         cx.notify();
     }
@@ -177,6 +179,9 @@ impl Page {
 
     /// Frees a closed tab's surface once the engine no longer presents to it.
     pub fn forget_tab(&mut self, tab: TabId, window: &mut Window) {
+        if self.active == Some(tab) {
+            self.active = None;
+        }
         let Some(surface) = self.surfaces.remove(&tab) else {
             return;
         };
@@ -250,6 +255,7 @@ impl Page {
         if self.sent_size != Some(size) {
             self.sent_size = Some(size);
             self.engine.send(Command::Resize {
+                window: self.window,
                 width: size.0,
                 height: size.1,
                 scale: f64::from(scale),

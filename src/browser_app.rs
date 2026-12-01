@@ -1,0 +1,262 @@
+//! Coordinates browser windows, engine events and the shared profile on the UI thread.
+
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+use anyhow::{Context as _, Result};
+use futures::StreamExt as _;
+use futures::channel::mpsc::UnboundedReceiver;
+use gpui_kit::*;
+
+use crate::browser::{BookmarkStore, Browser};
+use crate::engine::{Command, Engine, Event, TabId};
+use crate::session::WindowSession;
+use crate::{Profile, browser_window_options, exit, page};
+
+mod session_store;
+pub(crate) use session_store::schedule_session_write;
+
+pub(crate) enum StartWindow {
+    Blank,
+    Empty,
+    Restore(WindowSession),
+}
+
+#[derive(Clone)]
+pub(crate) struct BrowserWindow {
+    handle: AnyWindowHandle,
+    browser: WeakEntity<Browser>,
+}
+
+impl BrowserWindow {
+    pub(crate) fn id(&self) -> WindowId {
+        self.handle.window_id()
+    }
+
+    pub(crate) fn entity(&self) -> Option<Entity<Browser>> {
+        self.browser.upgrade()
+    }
+
+    pub(crate) fn update<T>(
+        &self,
+        cx: &mut App,
+        update: impl FnOnce(&mut Browser, &mut Window, &mut Context<Browser>) -> T,
+    ) -> Result<T> {
+        self.handle.update(cx, |_, window, cx| {
+            let browser = self.entity().context("browser window was closed")?;
+            Ok(browser.update(cx, |browser, cx| update(browser, window, cx)))
+        })?
+    }
+}
+
+struct BrowserApp {
+    profile: Profile,
+    bookmarks: Entity<BookmarkStore>,
+    engine: Option<Rc<Engine>>,
+    windows: BTreeMap<u64, BrowserWindow>,
+    session_save: Option<Task<()>>,
+}
+
+impl Global for BrowserApp {}
+
+pub(crate) fn start(profile: Profile, cx: &mut App) -> Result<()> {
+    let saved = session_store::read_windows(&profile);
+    let bookmarks = cx.new(|_| BookmarkStore::load());
+    cx.set_global(BrowserApp {
+        profile,
+        bookmarks,
+        engine: None,
+        windows: BTreeMap::new(),
+        session_save: None,
+    });
+    subscribe_lifecycle(cx);
+    open_session(saved, cx)
+}
+
+fn open_session(saved: Vec<WindowSession>, cx: &mut App) -> Result<()> {
+    let mut saved = saved
+        .into_iter()
+        .filter(|window| !window.tabs.is_empty())
+        .peekable();
+    if saved.peek().is_none() {
+        open_browser_window(StartWindow::Blank, cx)?;
+    }
+    for session in saved {
+        open_browser_window(StartWindow::Restore(session), cx)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn open_browser_window(start: StartWindow, cx: &mut App) -> Result<BrowserWindow> {
+    let options = browser_window_options(cx);
+    let (handle, browser) = gpui_kit::open_window(options, cx, |window, cx| {
+        let engine = shared_engine(window, cx);
+        let app = cx.global::<BrowserApp>();
+        let profile = app.profile.clone();
+        let bookmarks = app.bookmarks.clone();
+        cx.new(|cx| Browser::new(engine, profile, bookmarks, start, window, cx))
+    })
+    .context("open browser window")?;
+    let opened = BrowserWindow {
+        handle,
+        browser: browser.downgrade(),
+    };
+    cx.global_mut::<BrowserApp>()
+        .windows
+        .insert(opened.id().as_u64(), opened.clone());
+    cx.refresh_windows();
+    Ok(opened)
+}
+
+fn shared_engine(window: &Window, cx: &mut App) -> Rc<Engine> {
+    if let Some(engine) = &cx.global::<BrowserApp>().engine {
+        return engine.clone();
+    }
+    let display = page::wayland_display(window).unwrap_or_else(|error| exit(&format!("{error:#}")));
+    let containers = cx.global::<BrowserApp>().profile.containers.clone();
+    let (engine, events) = Engine::start(containers, display);
+    let engine = Rc::new(engine);
+    let enabled = cx
+        .global::<BrowserApp>()
+        .profile
+        .prefs
+        .borrow()
+        .bool("privacy.tracking_prevention");
+    engine.send(Command::SetTrackingPrevention(enabled));
+    cx.global_mut::<BrowserApp>().engine = Some(engine.clone());
+    cx.spawn(async move |cx| receive_events(events, cx).await)
+        .detach();
+    engine
+}
+
+pub(crate) fn windows(cx: &App) -> Vec<BrowserWindow> {
+    cx.global::<BrowserApp>()
+        .windows
+        .values()
+        .cloned()
+        .collect()
+}
+
+fn subscribe_lifecycle(cx: &mut App) {
+    cx.on_window_closed(|cx, _| {
+        if cx.windows().is_empty() {
+            cx.quit();
+        } else {
+            cx.refresh_windows();
+        }
+    })
+    .detach();
+    cx.on_app_quit(|cx| {
+        save_before_quit(cx);
+        async {}
+    })
+    .detach();
+}
+
+pub(crate) fn snapshot_on_close(cx: &App) -> bool {
+    cx.global::<BrowserApp>().windows.len() == 1 && session_store::restore_enabled(cx)
+}
+
+pub(crate) fn prepare_close(id: WindowId, snapshot: Option<WindowSession>, cx: &mut App) {
+    cx.global_mut::<BrowserApp>().windows.remove(&id.as_u64());
+    if let Some(snapshot) = snapshot {
+        session_store::write_windows(vec![snapshot], cx);
+    } else {
+        session_store::write_open_windows(cx);
+    }
+    stop_window_views(id, cx);
+}
+
+fn stop_window_views(id: WindowId, cx: &App) {
+    let engine = cx
+        .global::<BrowserApp>()
+        .engine
+        .as_ref()
+        .expect("open window has an engine");
+    if let Err(error) = engine.close_window(id) {
+        log::error!("close WebKit window {}: {error}", id.as_u64());
+    }
+}
+
+fn save_before_quit(cx: &mut App) {
+    session_store::write_open_windows(cx);
+    for window in windows(cx) {
+        stop_window_views(window.id(), cx);
+    }
+}
+
+pub(crate) fn refresh_preferences(cx: &mut App) {
+    cx.defer(|cx| {
+        for window in windows(cx) {
+            let _ = window.update(cx, |browser, _, cx| browser.refresh_preferences(cx));
+        }
+    });
+}
+
+pub(crate) fn refresh_history(cx: &mut App) {
+    cx.defer(|cx| {
+        for window in windows(cx) {
+            let _ = window.update(cx, |browser, _, cx| browser.refresh_visible_history(cx));
+        }
+    });
+}
+
+async fn receive_events(mut events: UnboundedReceiver<Event>, cx: &mut AsyncApp) {
+    while let Some(first) = events.next().await {
+        let batch = std::iter::once(first).chain(std::iter::from_fn(|| events.try_recv().ok()));
+        let result = cx.update(|cx| {
+            let open = windows(cx);
+            for event in batch {
+                route_event(&open, event, cx);
+            }
+        });
+        if result.is_err() {
+            return;
+        }
+    }
+}
+
+fn route_event(open: &[BrowserWindow], event: Event, cx: &mut App) {
+    let target = open.iter().find(|window| {
+        window
+            .entity()
+            .is_some_and(|browser| browser.read(cx).owns_event(&event, cx))
+    });
+    if let Some(target) = target {
+        deliver_event(target, event, cx);
+        return;
+    }
+    match event {
+        Event::Opened { tab, .. } => close_orphan(tab, cx),
+        Event::BookmarkIcon { url, png } => {
+            for window in open {
+                deliver_event(
+                    window,
+                    Event::BookmarkIcon {
+                        url: url.clone(),
+                        png: png.clone(),
+                    },
+                    cx,
+                );
+            }
+        }
+        Event::Failed(message) => {
+            for window in open {
+                deliver_event(window, Event::Failed(message.clone()), cx);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn deliver_event(target: &BrowserWindow, event: Event, cx: &mut App) {
+    let _ = target.update(cx, |browser, window, cx| {
+        browser.receive_engine_event(event, window, cx)
+    });
+}
+
+fn close_orphan(tab: TabId, cx: &App) {
+    if let Some(engine) = &cx.global::<BrowserApp>().engine {
+        engine.send(Command::Close(tab));
+    }
+}

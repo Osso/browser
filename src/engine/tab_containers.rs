@@ -64,7 +64,7 @@ impl EngineState {
         else {
             return;
         };
-        let Some(surface) = current.surface else {
+        let (Some(window), Some(surface)) = (current.window, current.surface) else {
             report_failure(&self.events, format!("reopened tab {tab} has no surface"));
             return;
         };
@@ -78,7 +78,10 @@ impl EngineState {
             self.close(tab);
             return;
         }
-        self.install_replacement_tab(tab, &web_view, &view, container, surface);
+        let replacement = self.connect_tab(tab, web_view.clone(), view.clone(), container);
+        if let Some(previous) = self.register_attached_tab(window, tab, replacement, surface) {
+            previous.close();
+        }
         self.show_replacement_view(tab, &view, focused);
         if let Some(url) = url {
             web_view.load_uri(&url);
@@ -86,7 +89,11 @@ impl EngineState {
     }
 
     fn show_replacement_view(&self, tab: TabId, view: &wpe_platform::View, focused: bool) {
-        if self.active != Some(tab) {
+        let active = self.tabs[&tab]
+            .window
+            .and_then(|window| self.windows.get(&window))
+            .and_then(|layout| layout.active);
+        if active != Some(tab) {
             return;
         }
         view.map();
@@ -108,20 +115,6 @@ impl EngineState {
         previous_view.unmap();
         self.presenter.borrow_mut().remove(previous_view);
         self.presenter.borrow_mut().add(view, surface)
-    }
-
-    fn install_replacement_tab(
-        &mut self,
-        tab: TabId,
-        web_view: &WebView,
-        view: &wpe_platform::View,
-        container: Option<ContainerId>,
-        surface: WaylandObject,
-    ) {
-        let engine_tab = self.connect_tab(tab, web_view.clone(), view.clone(), container);
-        if let Some(previous) = self.register_attached_tab(tab, engine_tab, surface) {
-            previous.close();
-        }
     }
 }
 

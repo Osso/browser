@@ -10,6 +10,8 @@ mod session_nodes;
 pub use menu::{ClosedTab, ClosedTabs, TabNavigation, TabPosition};
 pub(crate) use session_nodes::SessionNode;
 
+mod window_state;
+
 /// Identifies a tab panel.
 pub type PanelId = usize;
 

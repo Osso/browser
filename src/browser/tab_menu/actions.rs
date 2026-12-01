@@ -161,6 +161,7 @@ impl Browser {
         self.tree.place_tab(id, position);
         self.update_tab(id, |state| state.container = container.clone());
         self.engine.send(Command::Open {
+            window: self.window_controls.id,
             tab: id,
             container,
             surface,

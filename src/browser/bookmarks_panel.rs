@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
@@ -29,10 +30,46 @@ pub(super) fn bookmark_star_svg(filled: bool) -> Vec<u8> {
     format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="{STAR_PATH}" fill="{fill}" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>"#).into_bytes()
 }
 
+pub(crate) struct BookmarkStore {
+    tree: Rc<Bookmarks>,
+    path: Result<PathBuf, String>,
+}
+
+impl BookmarkStore {
+    pub(crate) fn load() -> Self {
+        let loaded = Bookmarks::default_path().and_then(|path| Ok((Bookmarks::load(&path)?, path)));
+        match loaded {
+            Ok((tree, path)) => Self {
+                tree: Rc::new(tree),
+                path: Ok(path),
+            },
+            Err(error) => {
+                let message = format!("Bookmarks unavailable: {error:#}");
+                log::error!("{message}");
+                Self {
+                    tree: Rc::new(Bookmarks::default()),
+                    path: Err(message),
+                }
+            }
+        }
+    }
+
+    fn update_and_save(&mut self, change: impl FnOnce(&mut Bookmarks) -> Result<()>) -> Result<()> {
+        let path = self
+            .path
+            .as_ref()
+            .map_err(|error| anyhow::anyhow!("{error}"))?;
+        let mut tree = (*self.tree).clone();
+        change(&mut tree)?;
+        tree.save(path)?;
+        self.tree = Rc::new(tree);
+        Ok(())
+    }
+}
+
 pub(super) struct BookmarksPanel {
-    pub(super) tree: Bookmarks,
-    path: Option<PathBuf>,
-    error: Option<String>,
+    pub(super) tree: Rc<Bookmarks>,
+    store: Entity<BookmarkStore>,
     folded: HashSet<BookmarkId>,
     search_expanded: HashSet<BookmarkId>,
     icons: HashMap<String, Arc<Image>>,
@@ -43,20 +80,10 @@ pub(super) struct BookmarksPanel {
 }
 
 impl BookmarksPanel {
-    pub(super) fn load(cx: &mut Context<Browser>) -> Self {
-        let loaded = Bookmarks::default_path().and_then(|path| Ok((Bookmarks::load(&path)?, path)));
-        let (tree, path, error) = match loaded {
-            Ok((tree, path)) => (tree, Some(path), None),
-            Err(error) => {
-                let message = format!("Bookmarks unavailable: {error:#}");
-                log::error!("{message}");
-                (Bookmarks::default(), None, Some(message))
-            }
-        };
+    pub(super) fn new(store: Entity<BookmarkStore>, cx: &mut Context<Browser>) -> Self {
         Self {
-            tree,
-            path,
-            error,
+            tree: store.read(cx).tree.clone(),
+            store,
             folded: HashSet::new(),
             search_expanded: HashSet::new(),
             icons: HashMap::new(),
@@ -67,21 +94,15 @@ impl BookmarksPanel {
         }
     }
 
-    fn update_and_save(&mut self, change: impl FnOnce(&mut Bookmarks) -> Result<()>) -> Result<()> {
-        let path = self.path.as_deref().with_context(|| {
-            self.error
-                .as_deref()
-                .unwrap_or("Bookmark store unavailable")
-                .to_owned()
-        })?;
-        let mut tree = self.tree.clone();
-        change(&mut tree)?;
-        tree.save(path)?;
-        self.tree = tree;
+    pub(super) fn store(&self) -> &Entity<BookmarkStore> {
+        &self.store
+    }
+
+    fn sync_tree(&mut self, cx: &App) {
+        self.tree = self.store.read(cx).tree.clone();
         self.icons.retain(|url, _| self.tree.contains_url(url));
         self.queried.retain(|url| self.tree.contains_url(url));
         self.folded.retain(|id| self.tree.node(*id).is_some());
-        Ok(())
     }
 
     fn rows(&self) -> Vec<(&Node, usize)> {
@@ -224,11 +245,20 @@ impl Browser {
         change: impl FnOnce(&mut Bookmarks) -> Result<()>,
         cx: &mut Context<Self>,
     ) -> Result<()> {
-        self.bookmarks.update_and_save(change)?;
+        self.bookmarks.store.update(cx, |store, cx| {
+            store.update_and_save(change)?;
+            cx.notify();
+            Ok::<_, anyhow::Error>(())
+        })?;
+        self.sync_shared_bookmarks(cx);
+        Ok(())
+    }
+
+    pub(super) fn sync_shared_bookmarks(&mut self, cx: &mut Context<Self>) {
+        self.bookmarks.sync_tree(cx);
         self.refresh_bookmark_star(cx);
         self.request_bookmark_icons();
         cx.notify();
-        Ok(())
     }
 
     pub(super) fn refresh_bookmark_star(&self, cx: &mut Context<Self>) {
@@ -387,8 +417,11 @@ impl Browser {
                 ));
         rows.children(
             self.bookmarks
-                .error
+                .store
+                .read(cx)
+                .path
                 .as_ref()
+                .err()
                 .map(|message| div().p_2().child(message.clone())),
         )
     }

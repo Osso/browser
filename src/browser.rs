@@ -9,8 +9,6 @@ use std::sync::Arc;
 use std::time::SystemTime;
 use std::time::{Duration, Instant};
 
-use futures::StreamExt as _;
-use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -38,15 +36,18 @@ mod tab_menu;
 mod tab_preview;
 mod tab_shortcuts;
 mod toolbar;
+mod window_picker;
+mod windows;
 
 use crate::Profile;
+use crate::browser_app::{self, StartWindow};
 use crate::containers::{ContainerId, Containers};
 use crate::engine::{Command, Engine, Event, PageCursor, TabId};
 use crate::history::History;
 use crate::page::Page;
 use crate::prefs::Prefs;
-use crate::session::WindowSession;
 use crate::tabs::{self, ClosedTabs, PanelId, Placement, Row, TabSelection, TabTree, Zone};
+pub(crate) use bookmarks_panel::BookmarkStore;
 use bookmarks_panel::BookmarksPanel;
 use config_page::{ConfigEvent, ConfigPage};
 use history_panel::{HistoryPanel, HistoryPanelEvent};
@@ -58,11 +59,14 @@ use sidebar_search::SidebarSearch;
 use tab_lifecycle::ViewLifecycle;
 use tab_menu::{GROUP_URL, TabMenu, TitleEdit};
 use toolbar::{Toolbar, ToolbarEvent};
+use windows::WindowControls;
 
 actions!(
     browser,
     [
         NewTab,
+        NewWindow,
+        QuitBrowser,
         ToggleSearch,
         HideOverlays,
         FocusAddress,
@@ -83,6 +87,8 @@ actions!(
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("ctrl-t", NewTab, None),
+        KeyBinding::new("ctrl-n", NewWindow, None),
+        KeyBinding::new("ctrl-shift-q", QuitBrowser, None),
         KeyBinding::new("ctrl-f", ToggleSearch, None),
         KeyBinding::new("escape", HideOverlays, None),
         KeyBinding::new("ctrl-l", FocusAddress, None),
@@ -202,22 +208,21 @@ pub struct Browser {
     sidebar_search: SidebarSearch,
     engine_error: Option<String>,
     session_path: PathBuf,
-    session_save: Option<Task<()>>,
+    window_controls: WindowControls,
     _subscriptions: Vec<Subscription>,
 }
 
 impl Browser {
     pub fn new(
-        engine: Engine,
-        events: UnboundedReceiver<Event>,
+        engine: Rc<Engine>,
         profile: Profile,
-        saved: Option<WindowSession>,
+        bookmarks: Entity<BookmarkStore>,
+        start: StartWindow,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let engine = Rc::new(engine);
-        let prefs = Rc::new(RefCell::new(profile.prefs));
-        let history = Rc::new(RefCell::new(profile.history));
+        let prefs = profile.prefs;
+        let history = profile.history;
         let page = cx.new(|cx| Page::new(engine.clone(), window, cx));
         let BrowserControls {
             toolbar,
@@ -261,36 +266,17 @@ impl Browser {
             containers: profile.containers,
             toolbar,
             logins: Logins::new(cx),
-            bookmarks: BookmarksPanel::load(cx),
+            bookmarks: BookmarksPanel::new(bookmarks, cx),
             history_panel,
             config_page,
             sidebar_search,
             engine_error: None,
             session_path: profile.session_path,
-            session_save: None,
+            window_controls: WindowControls::new(window, cx),
             _subscriptions: Vec::new(),
         };
-        browser.start_initial_tab(events, saved, window, cx);
+        browser.start_window(start, window, cx);
         browser
-    }
-
-    fn start_initial_tab(
-        &mut self,
-        events: UnboundedReceiver<Event>,
-        saved: Option<WindowSession>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.apply_tracking_prevention();
-        self.subscribe_controls(window, cx);
-        self.register_session_hooks(cx);
-        Self::spawn_event_receiver(events, window, cx);
-        if let Some(saved) = saved.filter(|saved| !saved.tabs.is_empty()) {
-            self.restore_window(saved, window, cx);
-        } else {
-            self.open_tab(self.active_panel, Placement::PanelStart, None, window, cx);
-        }
-        self.fill_empty_panels(window, cx);
     }
 
     fn subscribe_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -299,6 +285,9 @@ impl Browser {
             cx.subscribe_in(&self.toolbar, window, Self::on_toolbar_event),
             cx.subscribe_in(&self.history_panel, window, Self::on_history_event),
             cx.subscribe_in(&self.config_page, window, Self::on_config_event),
+            cx.observe_in(self.bookmarks.store(), window, |this, _, _, cx| {
+                this.sync_shared_bookmarks(cx);
+            }),
             cx.subscribe_in(
                 &self.sidebar_search.input,
                 window,
@@ -307,26 +296,13 @@ impl Browser {
         ];
     }
 
-    fn spawn_event_receiver(
-        events: UnboundedReceiver<Event>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        cx.spawn_in(window, async move |this, cx| {
-            receive_events(this, events, cx).await
-        })
-        .detach();
-    }
-
-    fn dispatch_engine_events(
+    pub(crate) fn receive_engine_event(
         &mut self,
-        events: Vec<Event>,
+        event: Event,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        for event in events {
-            self.dispatch_engine_event(event, window, cx);
-        }
+        self.dispatch_engine_event(event, window, cx);
         cx.notify();
     }
 
@@ -521,9 +497,7 @@ impl Browser {
         }
         let result = write(&mut self.history.borrow_mut());
         match result {
-            Ok(()) => self
-                .history_panel
-                .update(cx, |panel, cx| panel.refresh_if_visible(cx)),
+            Ok(()) => browser_app::refresh_history(cx),
             Err(error) => log::error!("history: {error}"),
         }
     }
@@ -590,7 +564,10 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let HistoryPanelEvent::Open { url, new_tab } = event;
+        let HistoryPanelEvent::Open { url, new_tab } = event else {
+            browser_app::refresh_history(cx);
+            return;
+        };
         if *new_tab {
             let placement = self.new_tab_placement();
             self.open_tab(self.active_panel, placement, Some(url.clone()), window, cx);
@@ -621,6 +598,7 @@ impl Browser {
             "session.restore" => self.session_changed(cx),
             _ => (),
         }
+        browser_app::refresh_preferences(cx);
         cx.notify();
     }
 
@@ -708,6 +686,7 @@ impl Browser {
         let id = self.engine.allocate_tab_id();
         let surface = self.add_tab(id, panel, placement, window, cx)?;
         self.engine.send(Command::Open {
+            window: self.window_controls.id,
             tab: id,
             container,
             surface,
@@ -734,7 +713,11 @@ impl Browser {
         let Some(surface) = self.add_tab(id, panel, placement, window, cx) else {
             return;
         };
-        self.engine.send(Command::Attach { tab: id, surface });
+        self.engine.send(Command::Attach {
+            window: self.window_controls.id,
+            tab: id,
+            surface,
+        });
         let unread = background && self.prefs.borrow().bool("tabs.unread_mark");
         self.update_tab(id, |tab| {
             tab.adornments.unread = unread;
@@ -1048,7 +1031,7 @@ impl Browser {
         if self.close_panel_popup(window, cx) || self.close_nav_popups(window, cx) {
             return;
         }
-        if self.close_bookmark_popup(window, cx) {
+        if self.close_window_picker(window, cx) || self.close_bookmark_popup(window, cx) {
             return;
         }
         if self.close_logins(cx) {
@@ -1078,38 +1061,20 @@ impl Browser {
     }
 }
 
-async fn receive_events(
-    this: WeakEntity<Browser>,
-    mut events: UnboundedReceiver<Event>,
-    cx: &mut AsyncWindowContext,
-) {
-    while let Some(first) = events.next().await {
-        let mut batch = vec![first];
-        while let Ok(event) = events.try_recv() {
-            batch.push(event);
-        }
-        if this
-            .update_in(cx, |browser, window, cx| {
-                browser.dispatch_engine_events(batch, window, cx)
-            })
-            .is_err()
-        {
-            return;
-        }
-    }
-}
-
 impl Render for Browser {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.clear_finished_drag(cx);
         self.sidebar_appearance =
             appearance::SidebarAppearance::read(&self.prefs.borrow(), window.appearance());
+        self.sync_window(window);
         h_flex()
             .id("browser")
             .key_context("Browser")
             .capture_key_down(cx.listener(Self::dispatch_shortcut))
             .map(|root| mouse::register_window(root, cx))
             .on_action(cx.listener(Self::new_tab))
+            .on_action(cx.listener(Self::new_window_action))
+            .on_action(cx.listener(|_, _: &QuitBrowser, _, cx| cx.quit()))
             .on_action(cx.listener(Self::toggle_sidebar_search))
             .on_action(cx.listener(Self::hide_overlays))
             .on_action(cx.listener(Self::focus_address))
@@ -1130,6 +1095,7 @@ impl Render for Browser {
             .children(self.render_logins(cx))
             .children(self.render_bookmark_popup(window, cx))
             .children(self.render_tab_menu(window, cx))
+            .children(self.render_window_picker(window, cx))
     }
 }
 

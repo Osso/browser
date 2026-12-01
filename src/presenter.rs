@@ -46,7 +46,7 @@ pub struct WaylandObject(pub usize);
 #[derive(Debug)]
 pub enum PresentEvent {
     /// The frame last committed for the view with this key was shown.
-    FrameDone(usize),
+    FrameDone { view: usize, serial: u64 },
     /// The compositor no longer reads this `wl_buffer`.
     Released(ObjectId),
 }
@@ -97,7 +97,7 @@ struct Target {
     surface: WlSurface,
     imported: HashMap<usize, Imported>,
     /// The committed buffer whose frame callback is outstanding.
-    pending: Option<wpe_platform::Buffer>,
+    pending: Option<(u64, wpe_platform::Buffer)>,
 }
 
 pub struct Presenter {
@@ -107,6 +107,7 @@ pub struct Presenter {
     targets: HashMap<usize, Target>,
     pending: HashSet<usize>,
     stats: FrameStats,
+    frame_serial: u64,
 }
 
 impl Presenter {
@@ -133,16 +134,13 @@ impl Presenter {
             targets: HashMap::new(),
             pending: HashSet::new(),
             stats: FrameStats::new("present"),
+            frame_serial: 0,
         })
     }
 
     /// Presents `view`'s frames on `surface`.
     pub fn add(&mut self, view: &wpe_platform::View, surface: WaylandObject) -> Result<(), String> {
-        // SAFETY: GPUI keeps the surface alive until `remove` has run.
-        let id = unsafe { ObjectId::from_ptr(WlSurface::interface(), surface.0 as *mut _) }
-            .map_err(|error| format!("wl_surface: {error}"))?;
-        let surface = WlSurface::from_id(&self.connection, id)
-            .map_err(|error| format!("wl_surface: {error}"))?;
+        let surface = self.lookup_surface(surface)?;
         let key = view_key(view);
         self.pending.remove(&key);
         self.targets.insert(
@@ -155,6 +153,33 @@ impl Presenter {
             },
         );
         Ok(())
+    }
+
+    fn lookup_surface(&self, surface: WaylandObject) -> Result<WlSurface, String> {
+        // SAFETY: GPUI keeps its surfaces alive until the presenter lets go.
+        let id = unsafe { ObjectId::from_ptr(WlSurface::interface(), surface.0 as *mut _) }
+            .map_err(|error| format!("wl_surface: {error}"))?;
+        WlSurface::from_id(&self.connection, id).map_err(|error| format!("wl_surface: {error}"))
+    }
+
+    pub fn resolve_move(
+        &self,
+        view: &wpe_platform::View,
+        surface: WaylandObject,
+    ) -> Result<WlSurface, String> {
+        if !self.targets.contains_key(&view_key(view)) {
+            return Err("view has no surface to move".into());
+        }
+        self.lookup_surface(surface)
+    }
+
+    /// Switches the Wayland target but keeps the WPE view and buffer release tracking.
+    pub fn retarget(&mut self, view: &wpe_platform::View, surface: WlSurface) {
+        let target = self
+            .targets
+            .get_mut(&view_key(view))
+            .expect("move validated the target");
+        target.surface = surface;
     }
 
     /// Commits `view`'s surface again without a new buffer.
@@ -224,9 +249,11 @@ impl Presenter {
                 .surface
                 .damage_buffer(rect.x, rect.y, rect.width, rect.height);
         }
-        target.surface.frame(&self.queue, key);
+        self.frame_serial += 1;
+        let serial = self.frame_serial;
+        target.surface.frame(&self.queue, (key, serial));
         target.surface.commit();
-        target.pending = Some(buffer.clone());
+        target.pending = Some((serial, buffer.clone()));
         self.flush()?;
         self.stats.record(started.elapsed());
         Ok(())
@@ -306,7 +333,7 @@ impl Presenter {
         let target = self.targets.get_mut(&view_key(view))?;
         Some(Notify::Rendered(
             target.view.clone(),
-            target.pending.take()?,
+            target.pending.take()?.1,
         ))
     }
 
@@ -314,11 +341,14 @@ impl Presenter {
     /// presenter is no longer borrowed.
     pub fn handle(&mut self, event: PresentEvent) -> Option<Notify> {
         match event {
-            PresentEvent::FrameDone(key) => {
-                let target = self.targets.get_mut(&key)?;
+            PresentEvent::FrameDone { view, serial } => {
+                let target = self.targets.get_mut(&view)?;
+                if target.pending.as_ref()?.0 != serial {
+                    return None;
+                }
                 Some(Notify::Rendered(
                     target.view.clone(),
-                    target.pending.take()?,
+                    target.pending.take()?.1,
                 ))
             }
             PresentEvent::Released(id) => self.targets.values().find_map(|target| {
@@ -459,17 +489,17 @@ impl Dispatch<WlBuffer, ()> for Dispatcher {
     }
 }
 
-impl Dispatch<WlCallback, usize> for Dispatcher {
+impl Dispatch<WlCallback, (usize, u64)> for Dispatcher {
     fn event(
         state: &mut Self,
         _: &WlCallback,
         event: wl_callback::Event,
-        view: &usize,
+        &(view, serial): &(usize, u64),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
         if let wl_callback::Event::Done { .. } = event {
-            state.forward(PresentEvent::FrameDone(*view));
+            state.forward(PresentEvent::FrameDone { view, serial });
         }
     }
 }

@@ -1,5 +1,6 @@
 //! Retire an inactive WebKit view while keeping the tab and its history.
 
+use gpui_kit::WindowId;
 use wpe_platform::ViewExt as _;
 use wpe_webkit::{WebView, WebViewExt as _, WebViewSessionState};
 
@@ -10,13 +11,15 @@ use crate::presenter::WaylandObject;
 
 #[derive(Debug)]
 pub struct RestoredView {
+    pub window: WindowId,
     pub surface: WaylandObject,
     pub container: Option<ContainerId>,
     pub history: Option<String>,
 }
 
 pub(super) struct UnloadedTab {
-    surface: WaylandObject,
+    pub(super) window: WindowId,
+    pub(super) surface: WaylandObject,
     session: Option<WebViewSessionState>,
     container: Option<ContainerId>,
     url: Option<String>,
@@ -39,19 +42,23 @@ impl UnloadedTab {
 
 impl EngineState {
     pub(super) fn unload(&mut self, tab: TabId) {
-        if self.active == Some(tab) {
+        if self.is_active_tab(tab) {
             report_failure(&self.events, format!("cannot unload active tab {tab}"));
             return;
         }
         let Some(engine_tab) = self.tabs.remove(&tab) else {
             return;
         };
-        let saved = engine_tab.surface.map(|surface| UnloadedTab {
-            surface,
-            session: engine_tab.web_view.session_state(),
-            container: engine_tab.container.clone(),
-            url: engine_tab.web_view.uri().map(String::from),
-        });
+        let saved = engine_tab
+            .window
+            .zip(engine_tab.surface)
+            .map(|(window, surface)| UnloadedTab {
+                window,
+                surface,
+                session: engine_tab.web_view.session_state(),
+                container: engine_tab.container.clone(),
+                url: engine_tab.web_view.uri().map(String::from),
+            });
         let finished = self.presenter.borrow_mut().finish_frame(&engine_tab.view);
         if let Some(notify) = finished {
             notify.send();
@@ -75,6 +82,7 @@ impl EngineState {
     ) {
         let saved = match restored {
             Some(view) => UnloadedTab {
+                window: view.window,
                 surface: view.surface,
                 session: decode_history(tab, view.history),
                 container: view.container,
@@ -87,7 +95,8 @@ impl EngineState {
                 saved
             }
         };
-        let Some(web_view) = self.open_tab(tab, saved.container, saved.surface) else {
+        let Some(web_view) = self.open_tab(saved.window, tab, saved.container, saved.surface)
+        else {
             return;
         };
         web_view.set_is_muted(muted);

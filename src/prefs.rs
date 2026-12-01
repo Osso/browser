@@ -238,6 +238,30 @@ static PREFS: &[PrefEntry] = &[
         description: "Switch sidebar panels when the pointer wheel is used over the panel bar.",
     },
     PrefEntry {
+        name: "windows.update_sidebar_title",
+        kind: PrefKind::Bool,
+        default: PrefValueRef::Bool(true),
+        description: "Show the active sidebar panel in the window title.",
+    },
+    PrefEntry {
+        name: "windows.mark_window",
+        kind: PrefKind::Bool,
+        default: PrefValueRef::Bool(false),
+        description: "Add a prefix to the window title.",
+    },
+    PrefEntry {
+        name: "windows.title_prefix",
+        kind: PrefKind::String,
+        default: PrefValueRef::Str("[Sidebery] "),
+        description: "Window title prefix. %PN is replaced by the active panel name.",
+    },
+    PrefEntry {
+        name: "windows.picker_previews",
+        kind: PrefKind::Bool,
+        default: PrefValueRef::Bool(false),
+        description: "Show screenshots of active pages in the window picker.",
+    },
+    PrefEntry {
         name: "tabs.close_folded_branch",
         kind: PrefKind::Bool,
         default: PrefValueRef::Bool(true),

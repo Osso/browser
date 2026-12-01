@@ -1,5 +1,6 @@
 pub mod bookmarks;
 mod browser;
+mod browser_app;
 pub mod containers;
 pub mod engine;
 mod enpass;
@@ -15,7 +16,9 @@ mod stats;
 mod tabs;
 mod wpe_display;
 
+use std::cell::RefCell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gio::prelude::SettingsExt as _;
@@ -32,7 +35,8 @@ fn main() {
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
             initialize_app(cx);
-            open_browser_window(profile.take().expect("one window"), cx);
+            browser_app::start(profile.take().expect("one profile"), cx)
+                .unwrap_or_else(|error| exit(&format!("{error:#}")));
         });
 }
 
@@ -46,9 +50,10 @@ fn read_desktop_text_scale(source: Option<gio::SettingsSchemaSource>) -> f64 {
     settings.double(KEY)
 }
 
+#[derive(Clone)]
 struct Profile {
-    prefs: prefs::Prefs,
-    history: history::History,
+    prefs: Rc<RefCell<prefs::Prefs>>,
+    history: Rc<RefCell<history::History>>,
     containers: Arc<containers::Containers>,
     session_path: PathBuf,
 }
@@ -64,8 +69,8 @@ fn load_profile() -> Profile {
         .and_then(history::History::open)
         .unwrap_or_else(|error| exit(&error));
     Profile {
-        prefs,
-        history,
+        prefs: Rc::new(RefCell::new(prefs)),
+        history: Rc::new(RefCell::new(history)),
         containers,
         session_path: session::default_path().unwrap_or_else(|error| exit(&format!("{error:#}"))),
     }
@@ -76,12 +81,6 @@ fn initialize_app(cx: &mut App) {
     Theme::change(ThemeMode::Dark, None, cx);
     Theme::global_mut(cx).font_size = browser::style::rem_size();
     browser::bind_keys(cx);
-    cx.on_window_closed(|cx, _| {
-        if cx.windows().is_empty() {
-            cx.quit();
-        }
-    })
-    .detach();
 }
 
 fn browser_window_options(cx: &App) -> WindowOptions {
@@ -97,32 +96,6 @@ fn browser_window_options(cx: &App) -> WindowOptions {
             cx,
         ))),
         ..Default::default()
-    }
-}
-
-fn open_browser_window(profile: Profile, cx: &mut App) {
-    let options = browser_window_options(cx);
-    let saved = read_previous_window(&profile);
-    if let Err(error) = gpui_kit::open_window(options, cx, |window, cx| {
-        let display =
-            page::wayland_display(window).unwrap_or_else(|error| exit(&format!("{error:#}")));
-        let (engine, events) = engine::Engine::start(profile.containers.clone(), display);
-        cx.new(|cx| browser::Browser::new(engine, events, profile, saved, window, cx))
-    }) {
-        exit(&format!("open window: {error:#}"));
-    }
-}
-
-fn read_previous_window(profile: &Profile) -> Option<session::WindowSession> {
-    if !profile.prefs.bool("session.restore") {
-        return None;
-    }
-    match session::SessionFile::read(&profile.session_path) {
-        Ok(saved) => saved.and_then(|file| file.windows.into_iter().next()),
-        Err(error) => {
-            log::error!("read browser session: {error:#}");
-            None
-        }
     }
 }
 

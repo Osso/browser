@@ -118,6 +118,24 @@ pub const SEARCH_ENGINES: &[SearchEngine] = &[
     },
 ];
 
+pub fn window_title(prefs: &Prefs, panel: &str, page: &str) -> String {
+    let prefix = if prefs.bool("windows.mark_window") {
+        prefs.str("windows.title_prefix").replace("%PN", panel)
+    } else {
+        String::new()
+    };
+    let suffix = if prefs.bool("windows.update_sidebar_title") {
+        format!("{panel} — Browser")
+    } else {
+        "Browser".into()
+    };
+    if page.is_empty() {
+        format!("{prefix}{suffix}")
+    } else {
+        format!("{prefix}{page} — {suffix}")
+    }
+}
+
 pub enum AddressTarget<'q> {
     Url(String),
     Search {

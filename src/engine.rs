@@ -10,14 +10,15 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use futures::{FutureExt as _, StreamExt as _};
 use glib::object::{Cast as _, ObjectExt as _};
-use wpe_platform::{DisplayExt as _, ToplevelExt as _, ViewExt as _};
+use gpui_kit::WindowId;
+use wpe_platform::{DisplayExt as _, ViewExt as _};
 use wpe_webkit::{
     NavigationPolicyDecision, NavigationType, PolicyDecisionExt as _, PolicyDecisionType,
     UserContentInjectedFrames, UserContentManager, UserScript, UserScriptInjectionTime, WebView,
@@ -30,6 +31,7 @@ mod tab_containers;
 mod tab_unload;
 pub use tab_unload::RestoredView;
 use tab_unload::UnloadedTab;
+mod windows;
 
 use crate::containers::{ContainerId, Containers};
 use crate::enpass;
@@ -38,6 +40,7 @@ use crate::presenter::{self, Presenter, WaylandObject};
 use crate::wpe_display;
 use sessions::{Session, Sessions};
 use tab_containers::SiteRoute;
+use windows::WindowLayout;
 
 pub type TabId = u64;
 
@@ -46,12 +49,14 @@ pub enum Command {
     /// Creates a tab whose frames go to `surface`, a `wl_surface` GPUI keeps
     /// alive until the engine answers [`Event::Closed`].
     Open {
+        window: WindowId,
         tab: TabId,
         container: Option<ContainerId>,
         surface: WaylandObject,
     },
     /// Attaches a page-created tab after the UI creates its Wayland surface.
     Attach {
+        window: WindowId,
         tab: TabId,
         surface: WaylandObject,
     },
@@ -62,6 +67,12 @@ pub enum Command {
         url: Option<String>,
         muted: bool,
         restored: Option<RestoredView>,
+    },
+    CloseWindow(WindowId, mpsc::Sender<()>),
+    MoveTabs {
+        destination: WindowId,
+        surfaces: Vec<(TabId, WaylandObject)>,
+        reply: mpsc::Sender<Result<(), String>>,
     },
     /// Reopens the current URL without moving or renumbering the tab.
     SetContainer(TabId, Option<ContainerId>),
@@ -98,14 +109,19 @@ pub enum Command {
         request: u64,
         crop: u8,
     },
+    WindowPreviews {
+        tabs: Vec<TabId>,
+        reply: UnboundedSender<(TabId, Vec<u8>)>,
+    },
     Load {
         tab: TabId,
         url: String,
     },
     /// Maps `tab`'s view and unmaps the previously active one.
-    Activate(TabId),
+    Activate(WindowId, TabId),
     /// The page area, in logical pixels, and the window's scale factor.
     Resize {
+        window: WindowId,
         width: u32,
         height: u32,
         scale: f64,
@@ -808,6 +824,7 @@ async fn evaluate_login_fill(
 
 struct EngineTab {
     container: Option<ContainerId>,
+    window: Option<WindowId>,
     route_after_attach: Option<SiteRoute>,
     web_view: WebView,
     view: wpe_platform::View,
@@ -900,9 +917,7 @@ struct EngineState {
     routes: UnboundedSender<SiteRoute>,
     tabs: HashMap<TabId, EngineTab>,
     unloaded: HashMap<TabId, UnloadedTab>,
-    active: Option<TabId>,
-    size: (i32, i32),
-    scale: f64,
+    windows: HashMap<WindowId, WindowLayout>,
     events: UnboundedSender<Event>,
     tab_ids: Arc<AtomicU64>,
     pending: Rc<RefCell<HashMap<TabId, EngineTab>>>,
@@ -928,9 +943,7 @@ impl EngineState {
             routes,
             tabs: HashMap::new(),
             unloaded: HashMap::new(),
-            active: None,
-            size: (800, 600),
-            scale: 1.0,
+            windows: HashMap::new(),
             events,
             tab_ids,
             pending: Rc::new(RefCell::new(HashMap::new())),
@@ -958,13 +971,18 @@ impl EngineState {
     fn handle(&mut self, command: Command) {
         match command {
             Command::Open {
+                window,
                 tab,
                 container,
                 surface,
             } => {
-                self.open_tab(tab, container, surface);
+                self.open_tab(window, tab, container, surface);
             }
-            Command::Attach { tab, surface } => self.attach(tab, surface),
+            Command::Attach {
+                window,
+                tab,
+                surface,
+            } => self.attach(window, tab, surface),
             Command::Close(tab) => self.close(tab),
             Command::Unload(tab) => self.unload(tab),
             Command::Wake {
@@ -975,16 +993,29 @@ impl EngineState {
             } => {
                 self.wake(tab, url.as_deref(), muted, restored);
             }
+            Command::CloseWindow(window, reply) => {
+                self.close_window(window);
+                let _ = reply.send(());
+            }
+            Command::MoveTabs {
+                destination,
+                surfaces,
+                reply,
+            } => {
+                let _ = reply.send(self.move_tabs(destination, surfaces));
+            }
             Command::SetContainer(tab, container) => self.set_container(tab, container),
-            Command::Activate(tab) => self.activate(tab),
+            Command::Activate(window, tab) => self.activate(window, tab),
             Command::Resize {
+                window,
                 width,
                 height,
                 scale,
-            } => self.resize(width as i32, height as i32, scale),
+            } => self.resize(window, width as i32, height as i32, scale),
             Command::Recommit(tab) => self.recommit(tab),
             Command::SetTrackingPrevention(enabled) => self.set_tracking_prevention(enabled),
             Command::BookmarkIcons(urls) => self.query_bookmark_icons(urls),
+            Command::WindowPreviews { tabs, reply } => self.capture_previews(tabs, reply),
             action => self.dispatch_tab_action(action),
         }
     }
@@ -1023,12 +1054,15 @@ impl EngineState {
             | Command::Close(_)
             | Command::Unload(_)
             | Command::Wake { .. }
+            | Command::CloseWindow(..)
+            | Command::MoveTabs { .. }
             | Command::SetContainer(..)
-            | Command::Activate(_)
+            | Command::Activate(..)
             | Command::Resize { .. }
             | Command::Recommit(_)
             | Command::SetTrackingPrevention(_)
-            | Command::BookmarkIcons(_) => unreachable!("not a tab-local action"),
+            | Command::BookmarkIcons(_)
+            | Command::WindowPreviews { .. } => unreachable!("not a tab-local action"),
         }
     }
 
@@ -1063,6 +1097,7 @@ impl EngineState {
 
     fn open_tab(
         &mut self,
+        window: WindowId,
         tab: TabId,
         container: Option<ContainerId>,
         surface: WaylandObject,
@@ -1073,7 +1108,7 @@ impl EngineState {
             return None;
         }
         let engine_tab = self.connect_tab(tab, web_view.clone(), view, container);
-        self.register_attached_tab(tab, engine_tab, surface);
+        self.register_attached_tab(window, tab, engine_tab, surface);
         Some(web_view)
     }
 
@@ -1114,12 +1149,17 @@ impl EngineState {
 
     fn register_attached_tab(
         &mut self,
+        window: WindowId,
         tab: TabId,
         mut engine_tab: EngineTab,
         surface: WaylandObject,
     ) -> Option<EngineTab> {
-        self.resize_view(&engine_tab.view);
+        self.windows
+            .entry(window)
+            .or_default()
+            .resize_view(&engine_tab.view);
         engine_tab.view.unmap();
+        engine_tab.window = Some(window);
         engine_tab.surface = Some(surface);
         send_event(
             &self.events,
@@ -1134,14 +1174,12 @@ impl EngineState {
     fn close(&mut self, tab: TabId) {
         self.unloaded.remove(&tab);
         if let Some(engine_tab) = self.tabs.remove(&tab) {
+            self.clear_active_tab(engine_tab.window, tab);
             self.presenter.borrow_mut().remove(&engine_tab.view);
             engine_tab.close();
         } else if let Some(engine_tab) = self.pending.borrow_mut().remove(&tab) {
             self.presenter.borrow_mut().remove_pending(&engine_tab.view);
             engine_tab.close();
-        }
-        if self.active == Some(tab) {
-            self.active = None;
         }
         send_event(&self.events, Event::Closed(tab));
     }
@@ -1155,20 +1193,7 @@ impl EngineState {
         }
     }
 
-    fn activate(&mut self, tab: TabId) {
-        if let Some(previous) = self.active.and_then(|id| self.tabs.get(&id)) {
-            // Its surface is hidden now and may never get the frame callback.
-            let finished = self.presenter.borrow_mut().finish_frame(&previous.view);
-            if let Some(notify) = finished {
-                notify.send();
-            }
-            previous.view.unmap();
-        }
-        self.active = Some(tab);
-        self.with_tab(tab, |t| t.view.map());
-    }
-
-    fn attach(&mut self, tab: TabId, surface: WaylandObject) {
+    fn attach(&mut self, window: WindowId, tab: TabId, surface: WaylandObject) {
         let Some(mut engine_tab) = self.pending.borrow_mut().remove(&tab) else {
             log::warn!("webkit engine: no pending tab {tab} to attach");
             return;
@@ -1181,7 +1206,7 @@ impl EngineState {
             return;
         }
         let route = engine_tab.route_after_attach.take();
-        self.register_attached_tab(tab, engine_tab, surface);
+        self.register_attached_tab(window, tab, engine_tab, surface);
         if let Some(route) = route {
             self.route_tab(route);
         }
@@ -1197,21 +1222,6 @@ impl EngineState {
             pending: self.pending.clone(),
             presenter: self.presenter.clone(),
             passkey_router: self.passkey_router.clone(),
-        }
-    }
-
-    fn resize_view(&self, view: &wpe_platform::View) {
-        if let Some(toplevel) = view.toplevel() {
-            toplevel.scale_changed(self.scale);
-            toplevel.resize(self.size.0, self.size.1);
-        }
-    }
-
-    fn resize(&mut self, width: i32, height: i32, scale: f64) {
-        self.size = (width.max(1), height.max(1));
-        self.scale = scale;
-        for engine_tab in self.tabs.values() {
-            self.resize_view(&engine_tab.view);
         }
     }
 }
@@ -1284,6 +1294,7 @@ impl OpenHooks {
         let passkeys = connect_enpass(tab, &web_view, &self.passkey_router, &self.events);
         EngineTab {
             container: self.container.clone(),
+            window: None,
             route_after_attach: None,
             web_view,
             view,

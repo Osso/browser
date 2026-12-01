@@ -22,6 +22,7 @@ const VISIT_TIME_COLOR: u32 = 0xa3a3a3;
 
 pub enum HistoryPanelEvent {
     Open { url: String, new_tab: bool },
+    Cleared,
 }
 
 impl HistoryPanelEvent {
@@ -215,6 +216,7 @@ impl HistoryPanel {
         self.clear_error = match result {
             Ok(()) => {
                 self.folding = GroupFolding::default();
+                cx.emit(HistoryPanelEvent::Cleared);
                 None
             }
             Err(error) => {

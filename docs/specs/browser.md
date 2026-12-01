@@ -13,7 +13,7 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [x] Pages render through WPE WebKit; the binary does not link GTK, GDK or libadwaita (smoke: "binary links no GTK")
 - [x] Frames reach the window as DMA-BUFs attached to the tab's Wayland surface, never read back to the CPU (smoke: "frames reach the surface as imported DMA-BUFs")
 - [x] At a fractional scale, WebKit renders at device pixels (`scale_check.py`: `buffers are device pixels`)
-- [x] Closing the window exits the process with status 0 (`scale_check.py`: `app exits after close-window`, `exit status 0`)
+- [x] Closing the last browser window exits the process with status 0 (`scale_check.py`: `app exits after close-window`, `exit status 0`)
 - [ ] WebKit runs on its own thread; a frame import blocks only that thread
 - [ ] Only the active web tab's view is mapped and its surface visible
 - [x] Internal pages hide web content; returning to a web tab restores the page at its content bounds (`config_check.py`: `config-covers-web-surface`, `switch-to-web-restores-page-at-x260-y44`, before the Firefox inset)
@@ -24,6 +24,14 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [x] `navigator.gpu` is absent while the WebKit build has no WebGPU backend (`gpu_check.py`)
 - [x] H.264, VP9 and AV1 video decode on the GPU through VA-API when `gst-plugin-va` is installed (`gpu_check.py`: `vah264dec`, `vavp9dec`, `vaav1dec`)
 - [ ] A 60 fps page costs the browser process no more CPU than the GTK build did (`perf.py`: 2026-11-30 sample 61.7–62.0 fps, 1.8% vs prior GTK 3.9% of one core; measured, not an automated threshold check)
+
+### Browser windows
+
+- [ ] `Ctrl+N` opens a browser window with an independent sidebar, active panel, and tab tree. Windows share containers, preferences, history, and bookmarks.
+- [ ] `Move to` offers a new window and a title-based picker for existing windows. The move keeps the live WebKit view and container without reloading the page; hidden descendants of a folded selection move with it.
+- [ ] Window titles follow the active tab and, by default, the active sidebar panel. `windows.update_sidebar_title` hides the panel name when off. `windows.mark_window` is off by default; when enabled, `windows.title_prefix` defaults to `[Sidebery] ` and replaces `%PN` with the panel name.
+- [ ] `windows.picker_previews` defaults to off. When enabled, the picker shows screenshots of the destination windows' active web pages.
+- [ ] Open windows restore with their own tabs, tree, and selections. Closing a non-last window removes it from the next session; closing the last window keeps its snapshot. `Ctrl+Shift+Q` quits with all open windows in the next session.
 
 ### Input
 
@@ -162,7 +170,7 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 ### Session restore
 
 - [x] `session.restore` defaults to on. Turning it off in `about:config` skips reading and writing the session without deleting the last saved session (`session_check.py`: restore and disabled profiles).
-- [x] Open windows are saved atomically to `$XDG_DATA_HOME/browser/session.json` after about 1.5 seconds without changes and on normal quit. The file has a list of windows; this version restores one (`session.rs` atomic replacement tests; `session_check.py` normal exit before the debounce expires).
+- [x] Open windows are saved atomically to `$XDG_DATA_HOME/browser/session.json` after about 1.5 seconds without changes and on normal quit. The file has one snapshot per open window (`session.rs` atomic replacement tests; `session_check.py` normal exit before the debounce expires).
 - [x] The restored window keeps stable panel IDs, the active panel and tab, each panel's last active tab, and tab order, parents, folds, pins, containers, custom titles and colors, URLs, titles and cached favicons (`session_check.py`: three-panel restart; `session_nodes.rs`: restored preorder and nested folds).
 - [x] Only the active tab creates a WebView at startup. Other tabs show their saved labels and icons without visiting their URLs until activation. Activated tabs keep their back/forward history (`session_check.py`: startup request counts, one view with 4,000 tabs, Back and Forward).
 - [x] A 4,000-tab session shows its first frame within two seconds in the private test seat. The sidebar creates only the visible rows and a small buffer while scrolling (`session_check.py`: startup and wheel-to-painted-frame timing).
@@ -248,7 +256,10 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - `src/browser/mouse.rs` and `src/browser/mouse/wheel.rs` — click, hold, sweep, and wheel actions.
 - `src/prefs/{mouse,shortcuts}.rs` — mouse and shortcut defaults, choices, and shortcut validation.
 
-- `src/main.rs` — reads desktop text scale, opens the window and starts the engine on GPUI's Wayland display
+- `src/main.rs` — reads desktop text scale and opens the profile
+- `src/browser_app.rs` — shares the profile and engine across windows; coordinates lifecycle, events and session persistence
+- `src/browser/windows.rs` and `src/browser/window_picker.rs` — independent window state, tab moves and the destination picker
+- `src/engine/windows.rs` — window-scoped views, viewport sizing and previews
 - `src/engine.rs`, `src/engine/tab_unload.rs` — WebKit thread: views, input dispatch, tab lifecycle and unloaded session state
 - `src/session.rs`, `src/browser/previous_session.rs` — session file, favicon cache, debounced saves, and startup restoration
 - `src/engine/session_history.rs` — WebKit back/forward state capture and decoding

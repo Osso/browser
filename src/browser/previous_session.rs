@@ -1,16 +1,16 @@
 use std::collections::{HashMap, hash_map::Entry};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui_kit::{Context, Window};
 
 use super::{Browser, TabState, ViewLifecycle};
+use crate::browser_app;
 use crate::containers::{ContainerId, Containers};
 use crate::engine::{Engine, TabId};
-use crate::session::{self, PanelSession, SessionFile, TabSession, WindowSession};
+use crate::session::{self, PanelSession, TabSession, WindowSession};
 use crate::tabs::{PanelId, SessionNode, TabTree};
 
-const SAVE_DELAY: Duration = Duration::from_millis(1500);
 const ORIGINAL_PANEL_KEYS: &[&str] = &["tabs", "reddit", "youtube", "globalcomix"];
 
 struct RestorePanelIds {
@@ -35,40 +35,8 @@ impl RestorePanelIds {
 }
 
 impl Browser {
-    pub(super) fn register_session_hooks(&self, cx: &Context<Self>) {
-        cx.on_release(|this, _| this.flush_session()).detach();
-        cx.on_app_quit(|this, _| {
-            this.flush_session();
-            std::future::ready(())
-        })
-        .detach();
-    }
-
-    pub(super) fn session_changed(&mut self, cx: &mut Context<Self>) {
-        if !self.prefs.borrow().bool("session.restore") {
-            self.session_save = None;
-            return;
-        }
-        let timer = cx.background_executor().timer(SAVE_DELAY);
-        self.session_save = Some(cx.spawn(async move |this, cx| {
-            timer.await;
-            if let Err(error) = this.update(cx, |this, _| this.flush_session()) {
-                log::debug!("cancel pending session write: {error:#}");
-            }
-        }));
-    }
-
-    fn flush_session(&mut self) {
-        let pending = self.session_save.take().is_some();
-        if !pending || !self.prefs.borrow().bool("session.restore") {
-            return;
-        }
-        let file = SessionFile {
-            windows: vec![self.session_snapshot()],
-        };
-        if let Err(error) = file.write(&self.session_path) {
-            log::error!("save browser session: {error:#}");
-        }
+    pub(super) fn session_changed(&self, cx: &mut Context<Self>) {
+        browser_app::schedule_session_write(cx);
     }
 
     pub fn session_snapshot(&self) -> WindowSession {

@@ -105,6 +105,7 @@ impl Browser {
         let tab = &self.tabs[&id];
         let surface = self.page.update(cx, |page, _| page.add_tab(id, window))?;
         Ok(Some(RestoredView {
+            window: self.window_controls.id,
             surface,
             container: tab.container.clone(),
             history: tab.session_history.clone(),
