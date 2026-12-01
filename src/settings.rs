@@ -237,6 +237,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn window_title_uses_sidebery_defaults_and_expands_the_panel_prefix() {
+        use crate::prefs::PrefValue;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut prefs = Prefs::load(dir.path().join("prefs.toml")).unwrap();
+        assert!(!prefs.bool("windows.picker_previews"));
+        assert_eq!(
+            window_title(&prefs, "Reddit", "Reading"),
+            "Reading — Reddit — Browser"
+        );
+        prefs
+            .set("windows.mark_window", PrefValue::Bool(true))
+            .unwrap();
+        assert_eq!(
+            window_title(&prefs, "Reddit", "Reading"),
+            "[Sidebery] Reading — Reddit — Browser"
+        );
+        prefs
+            .set("windows.title_prefix", PrefValue::Str("[%PN] ".into()))
+            .unwrap();
+        prefs
+            .set("windows.update_sidebar_title", PrefValue::Bool(false))
+            .unwrap();
+        assert_eq!(
+            window_title(&prefs, "Reddit", "Reading"),
+            "[Reddit] Reading — Browser"
+        );
+    }
+
+    #[test]
     fn validated_preference_selects_the_default_search_engine() {
         use crate::prefs::PrefValue;
         use std::time::{SystemTime, UNIX_EPOCH};

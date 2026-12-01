@@ -204,15 +204,12 @@ pub(crate) fn refresh_history(cx: &mut App) {
 async fn receive_events(mut events: UnboundedReceiver<Event>, cx: &mut AsyncApp) {
     while let Some(first) = events.next().await {
         let batch = std::iter::once(first).chain(std::iter::from_fn(|| events.try_recv().ok()));
-        let result = cx.update(|cx| {
+        cx.update(|cx| {
             let open = windows(cx);
             for event in batch {
                 route_event(&open, event, cx);
             }
         });
-        if result.is_err() {
-            return;
-        }
     }
 }
 

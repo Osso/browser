@@ -8,7 +8,7 @@ use gpui_kit::*;
 use super::window_picker::WindowPicker;
 use super::{Browser, NewWindow, SidebarView, TabState, is_internal_url};
 use crate::browser_app::{self, BrowserWindow, StartWindow};
-use crate::engine::{Command, Event, TabId};
+use crate::engine::{Event, TabId};
 use crate::presenter::WaylandObject;
 use crate::session::WindowSession;
 use crate::tabs::{Placement, TabTree};
