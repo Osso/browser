@@ -59,6 +59,33 @@ const fn milliseconds(name: &'static str, description: &'static str) -> PrefEntr
 }
 
 pub(super) static TAB_PREFS: &[PrefEntry] = &[
+    toggle(
+        "tabs.pinned_no_unload",
+        false,
+        "Protect pinned tabs from bulk unloading.",
+    ),
+    toggle(
+        "tabs.pinned_no_unload_explicit",
+        true,
+        "Apply pinned protection to explicit Unload actions as well.",
+    ),
+    toggle(
+        "tabs.discard_folded",
+        false,
+        "Unload inactive descendants after folding their branch.",
+    ),
+    PrefEntry {
+        name: "tabs.discard_folded_delay",
+        kind: PrefKind::Int { min: 0, max: 86400 },
+        default: PrefValueRef::Int(0),
+        description: "Delay before unloading the descendants of a folded branch.",
+    },
+    choice(
+        "tabs.discard_folded_delay_unit",
+        &["ms", "sec", "min"],
+        "sec",
+        "Unit for the delay before folded descendants unload.",
+    ),
     choice(
         "tabs.group_layout",
         &["grid", "list"],

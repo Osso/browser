@@ -109,6 +109,7 @@ pub(super) enum Action {
     Pin(bool),
     Duplicate,
     Unload,
+    UnloadBulk,
     Copy(CopyField),
     EditTitle,
     Group,

@@ -187,6 +187,7 @@ pub struct Browser {
     title_edit: Option<TitleEdit>,
     group_focus: FocusHandle,
     group_draft: Option<GroupDraft>,
+    fold_unloads: HashMap<TabId, Task<()>>,
     closed_tabs: ClosedTabs,
     tabs: HashMap<TabId, TabState>,
     active: TabId,
@@ -258,6 +259,7 @@ impl Browser {
             title_edit: None,
             group_focus: cx.focus_handle(),
             group_draft: None,
+            fold_unloads: HashMap::new(),
             closed_tabs: ClosedTabs::default(),
             tabs: HashMap::new(),
             active: 0,
@@ -880,7 +882,7 @@ impl Browser {
         });
         if switched {
             self.close_logins(cx);
-            self.update_tree_activation(id, cx.has_active_drag());
+            self.update_tree_activation(id, cx);
         }
         self.remember_activation(id);
         self.active = id;
@@ -896,11 +898,14 @@ impl Browser {
         cx.notify();
     }
 
-    fn update_tree_activation(&mut self, id: TabId, dragging: bool) {
+    fn update_tree_activation(&mut self, id: TabId, cx: &mut Context<Self>) {
+        let previous = self.folded_before_policy_change();
         let prefs = self.prefs.borrow();
-        let expand = prefs.bool("tabs.auto_expand") && !dragging;
+        let expand = prefs.bool("tabs.auto_expand") && !cx.has_active_drag();
         let expansion = TabSettings(&prefs).expansion();
+        drop(prefs);
         self.tree.activate(id, self.active, expansion, expand);
+        self.schedule_changed_folds(previous, cx);
     }
 
     fn is_internal_tab(&self, id: TabId) -> bool {
@@ -952,8 +957,10 @@ impl Browser {
         if self.tree.is_folded(id) {
             let expansion = TabSettings(&self.prefs.borrow()).expansion();
             self.tree.expand(id, expansion);
+            self.fold_unloads.remove(&id);
         } else {
             self.tree.fold(id);
+            self.schedule_fold_unload(id, cx);
         }
         self.session_changed(cx);
         cx.notify();

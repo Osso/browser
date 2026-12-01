@@ -1,12 +1,14 @@
 //! Coordinates discarded rows with view retirement and restoration on the engine thread.
 
 use std::collections::HashSet;
+use std::time::Duration;
 
 use gpui_kit::{App, Context, Window};
 
 use super::{Browser, is_internal_url};
 use crate::containers::ContainerId;
 use crate::engine::{Command, Event, RestoredView, TabId};
+use crate::tabs::PanelId;
 
 #[derive(Default, PartialEq, Eq)]
 pub(super) enum ViewLifecycle {
@@ -23,9 +25,30 @@ impl Browser {
     }
 
     pub(super) fn can_unload(&self, ids: &[TabId]) -> bool {
-        ids.iter()
-            .any(|&id| id != self.active && !self.is_unloaded(id))
+        self.can_unload_targets(&self.unload_targets(ids, true))
+    }
+
+    pub(super) fn can_unload_in_bulk(&self, ids: &[TabId]) -> bool {
+        self.can_unload_targets(&self.unload_targets(ids, false))
+    }
+
+    fn can_unload_targets(&self, ids: &[TabId]) -> bool {
+        ids.iter().any(|&id| id != self.active)
             || (ids.contains(&self.active) && self.unload_successor(ids).is_some())
+    }
+
+    fn unload_targets(&self, ids: &[TabId], explicit: bool) -> Vec<TabId> {
+        let prefs = self.prefs.borrow();
+        let protect_pins = protect_pinned(
+            prefs.bool("tabs.pinned_no_unload"),
+            prefs.bool("tabs.pinned_no_unload_explicit"),
+            explicit,
+        );
+        ids.iter()
+            .copied()
+            .filter(|&id| self.tabs.contains_key(&id) && !self.is_unloaded(id))
+            .filter(|&id| !(protect_pins && self.tree.is_pinned(id)))
+            .collect()
     }
 
     pub(super) fn unload_tabs(
@@ -34,11 +57,30 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let targets = self.unload_targets(ids, true);
+        self.run_unload(&targets, window, cx);
+    }
+
+    pub(super) fn unload_tabs_in_bulk(
+        &mut self,
+        ids: &[TabId],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let targets = self.unload_targets(ids, false);
+        self.run_unload(&targets, window, cx);
+    }
+
+    fn run_unload(&mut self, ids: &[TabId], window: &mut Window, cx: &mut Context<Self>) {
         if ids.contains(&self.active)
             && let Some(next) = self.unload_successor(ids)
         {
             self.select_tab(next, window, cx);
         }
+        self.unload_inactive_tabs(ids);
+    }
+
+    fn unload_inactive_tabs(&mut self, ids: &[TabId]) {
         for &id in ids {
             if id == self.active || self.is_unloaded(id) {
                 continue;
@@ -46,6 +88,70 @@ impl Browser {
             self.update_tab(id, |tab| tab.view = ViewLifecycle::Unloaded);
             self.engine.send(Command::Unload(id));
         }
+    }
+
+    pub(super) fn schedule_fold_unload(&mut self, root: TabId, cx: &mut Context<Self>) {
+        let Some(delay) = self.fold_unload_delay() else {
+            return;
+        };
+        let timer = cx.background_executor().timer(delay);
+        let task = cx.spawn(async move |this, cx| {
+            timer.await;
+            let _ = this.update(cx, |this, cx| this.unload_folded_descendants(root, cx));
+        });
+        self.fold_unloads.insert(root, task);
+    }
+
+    fn fold_unload_delay(&self) -> Option<Duration> {
+        let prefs = self.prefs.borrow();
+        prefs.bool("tabs.discard_folded").then(|| {
+            fold_delay(
+                prefs.int("tabs.discard_folded_delay") as u64,
+                prefs.str("tabs.discard_folded_delay_unit"),
+            )
+        })
+    }
+
+    fn unload_folded_descendants(&mut self, root: TabId, cx: &mut Context<Self>) {
+        self.fold_unloads.remove(&root);
+        if self.fold_unload_delay().is_none() || !self.tree.is_folded(root) {
+            return;
+        }
+        let descendants = self.tree.branch(root);
+        let Some(children) = descendants.get(1..) else {
+            return;
+        };
+        let targets = self.unload_targets(children, false);
+        self.unload_inactive_tabs(&targets);
+        cx.notify();
+    }
+
+    pub(super) fn folded_before_policy_change(&self) -> Option<HashSet<TabId>> {
+        self.fold_unload_delay()
+            .map(|_| self.tree.folded_parents().collect())
+    }
+
+    pub(super) fn schedule_changed_folds(
+        &mut self,
+        previous: Option<HashSet<TabId>>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(previous) = previous else { return };
+        self.fold_unloads.retain(|&id, _| self.tree.is_folded(id));
+        let new_folds: Vec<_> = self
+            .tree
+            .folded_parents()
+            .filter(|id| !previous.contains(id))
+            .collect();
+        for id in new_folds {
+            self.schedule_fold_unload(id, cx);
+        }
+    }
+
+    pub(super) fn collapse_tab_branches(&mut self, panel: PanelId, cx: &mut Context<Self>) {
+        let previous = self.folded_before_policy_change();
+        self.tree.collapse_inactive(panel, self.active);
+        self.schedule_changed_folds(previous, cx);
     }
 
     fn unload_successor(&self, ids: &[TabId]) -> Option<TabId> {
@@ -156,5 +262,40 @@ impl Browser {
             | Event::LoginEligibility { tab, .. } => self.is_unloaded(tab),
             _ => false,
         }
+    }
+}
+
+fn protect_pinned(protect: bool, explicit_protection: bool, explicit: bool) -> bool {
+    protect && (!explicit || explicit_protection)
+}
+
+fn fold_delay(value: u64, unit: &str) -> Duration {
+    match unit {
+        "min" => Duration::from_secs(value * 60),
+        "sec" => Duration::from_secs(value),
+        _ => Duration::from_millis(value),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::{fold_delay, protect_pinned};
+
+    #[test]
+    fn pin_protection_distinguishes_explicit_and_bulk_unload() {
+        assert!(!protect_pinned(false, true, true));
+        assert!(protect_pinned(true, false, false));
+        assert!(!protect_pinned(true, false, true));
+        assert!(protect_pinned(true, true, true));
+    }
+
+    #[test]
+    fn fold_unload_timers_interpret_the_configured_unit() {
+        assert_eq!(fold_delay(0, "sec"), Duration::ZERO);
+        assert_eq!(fold_delay(350, "ms"), Duration::from_millis(350));
+        assert_eq!(fold_delay(4, "sec"), Duration::from_secs(4));
+        assert_eq!(fold_delay(2, "min"), Duration::from_secs(120));
     }
 }

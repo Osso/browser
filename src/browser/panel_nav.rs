@@ -486,7 +486,7 @@ impl Browser {
             NavControl::Settings => self.open_config(window, cx),
             NavControl::Search => self.toggle_sidebar_search(&ToggleSearch, window, cx),
             NavControl::Remute => self.remute_audio_tabs(cx),
-            NavControl::Collapse => self.tree.collapse_inactive(self.active_panel, self.active),
+            NavControl::Collapse => self.collapse_tab_branches(self.active_panel, cx),
             NavControl::Expand => self.tree.expand_panel(self.active_panel),
             NavControl::Bookmarks => self.select_bookmarks_launcher(window, cx),
             NavControl::History => self.toggle_history(window, cx),

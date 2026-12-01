@@ -130,7 +130,7 @@ impl Browser {
                 Tool {
                     label: "Unload tabs",
                     icon: Cow::Borrowed(style::icon::UNLOAD),
-                    action: self.can_unload(all).then_some(Action::Unload),
+                    action: self.can_unload_in_bulk(all).then_some(Action::UnloadBulk),
                 },
             ),
         ]
@@ -143,16 +143,15 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let include_pinned = matches!(action, Action::Mute(_) | Action::Unload);
+        let include_pinned = matches!(action, Action::Mute(_) | Action::UnloadBulk);
         let mut ids = self.tree.panel_tab_ids(panel, include_pinned);
         if matches!(action, Action::Mute(_)) {
             ids.retain(|id| self.is_audible(*id));
         }
-        if matches!(action, Action::Close) {
-            self.close_tabs_without_children(&ids, window, cx);
-            return;
+        match action {
+            Action::Close => self.close_tabs_without_children(&ids, window, cx),
+            _ => self.apply_tab_action(action, &ids, window, cx),
         }
-        self.apply_tab_action(action, &ids, window, cx);
     }
 
     fn is_audible(&self, id: TabId) -> bool {

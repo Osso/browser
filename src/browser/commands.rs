@@ -628,7 +628,7 @@ impl Browser {
                 .collect(),
             _ => return,
         };
-        self.unload_tabs(&targets, window, cx);
+        self.unload_tabs_in_bulk(&targets, window, cx);
         cx.notify();
     }
 }

@@ -60,6 +60,13 @@ impl TabTree {
         self.index(id).is_some_and(|index| self.nodes[index].folded)
     }
 
+    pub fn folded_parents(&self) -> impl Iterator<Item = TabId> + '_ {
+        self.nodes
+            .iter()
+            .filter(|node| node.folded)
+            .map(|node| node.id)
+    }
+
     pub fn is_hidden(&self, id: TabId) -> bool {
         self.ancestors(id).any(|parent| self.is_folded(parent))
     }
