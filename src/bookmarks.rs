@@ -1,7 +1,7 @@
 //! The bookmark tree and its on-disk snapshot.
 
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt as _;
@@ -147,6 +147,19 @@ impl Bookmarks {
             .collect();
         children.sort_by_key(|node| node.index);
         children
+    }
+
+    pub fn child_lists(&self) -> HashMap<BookmarkId, Vec<&Node>> {
+        let mut lists: HashMap<_, Vec<_>> = HashMap::new();
+        for node in &self.nodes {
+            if let Some(parent) = node.parent {
+                lists.entry(parent).or_default().push(node);
+            }
+        }
+        for list in lists.values_mut() {
+            list.sort_by_key(|node| node.index);
+        }
+        lists
     }
 
     pub fn contains_url(&self, url: &str) -> bool {
@@ -297,7 +310,7 @@ impl Bookmarks {
     }
 
     fn set_order(&mut self, parent: BookmarkId, order: &[BookmarkId]) {
-        let indices: std::collections::HashMap<_, _> = order.iter().zip(0..).collect();
+        let indices: HashMap<_, _> = order.iter().zip(0..).collect();
         for node in self
             .nodes
             .iter_mut()
@@ -337,27 +350,19 @@ impl Bookmarks {
         for root in &roots.nodes {
             ensure!(self.node(root.id) == Some(root), "invalid bookmark root");
         }
-        for node in &self.nodes {
-            if node.id > OTHER {
-                self.validate_child(node)?;
-            }
-            if node.kind == Kind::Folder {
-                self.validate_child_order(node.id)?;
-            }
+        for node in self.nodes.iter().filter(|node| node.id > OTHER) {
+            self.validate_child(node)?;
         }
-        Ok(())
-    }
-
-    fn validate_child_order(&self, parent: BookmarkId) -> Result<()> {
-        let children = self.children(parent);
-        let contiguous = children
-            .iter()
-            .enumerate()
-            .all(|(index, node)| node.index == index);
-        ensure!(
-            contiguous,
-            "invalid child order in bookmark folder {parent}"
-        );
+        for (parent, children) in self.child_lists() {
+            let contiguous = children
+                .iter()
+                .enumerate()
+                .all(|(index, node)| node.index == index);
+            ensure!(
+                contiguous,
+                "invalid child order in bookmark folder {parent}"
+            );
+        }
         Ok(())
     }
 

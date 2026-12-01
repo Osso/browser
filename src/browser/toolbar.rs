@@ -160,8 +160,10 @@ impl Toolbar {
     }
 
     pub(super) fn set_bookmarked(&mut self, bookmarked: bool, cx: &mut Context<Self>) {
-        self.bookmarked = bookmarked;
-        cx.notify();
+        if self.bookmarked != bookmarked {
+            self.bookmarked = bookmarked;
+            cx.notify();
+        }
     }
 
     pub fn set_login_eligible(&mut self, eligible: bool) {

@@ -1482,6 +1482,9 @@ fn send_event(events: &UnboundedSender<Event>, event: Event) {
                 png.is_some()
             );
         }
+        Event::BookmarkIcon { url, .. } => {
+            log::debug!("webkit event: BookmarkIcon {{ url: {url:?} }}")
+        }
         _ => log::debug!("webkit event: {event:?}"),
     }
     if events.unbounded_send(event).is_err() {

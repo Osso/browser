@@ -115,10 +115,15 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 
 - [x] The browser stores folders, bookmarks and separators with stable IDs, parent IDs, sibling order and time added. The store starts with Bookmarks Toolbar, Bookmarks Menu and Other Bookmarks, and commits whole snapshots atomically to `$XDG_DATA_HOME/browser/bookmarks.json` (default `~/.local/share/browser/bookmarks.json`).
 - [x] An opt-in example imports a supplied copy of Firefox `places.sqlite`, retaining its hierarchy, order, titles, URLs and times. It never discovers a Firefox profile and refuses to overwrite an existing browser bookmark file. The example requires `sqlite3`.
-- [ ] The Bookmarks nav button opens a tree panel. Folder clicks fold or unfold the tree, and bookmark rows show a WebKit favicon when available or a globe otherwise.
-- [ ] A bookmark click opens a foreground tab in the active tab panel; a middle-click opens a background tab there. Open in lets the user select another tab panel.
-- [ ] The bookmark menu creates bookmarks, folders and separators; edits titles and URLs; sorts by title, URL or time added; and deletes items. A drag reorders siblings or moves items into folders without permitting a folder to enter its own branch.
-- [ ] Ctrl+D and the address-field star bookmark the current tab in Other Bookmarks. The star is filled while the URL is in the tree. The tab menu can use `Browser::bookmark_tabs` to save several tabs.
+- [x] The Bookmarks nav button opens a tree panel. Folder clicks fold or unfold the tree.
+- [ ] A bookmark row shows a WebKit favicon when available or a globe otherwise.
+- [x] A bookmark click opens a foreground tab in the active tab panel; a middle-click opens a background tab there.
+- [ ] The Open in menu lets the user select another tab panel.
+- [x] The context menu creates folders, edits bookmark titles and URLs, and deletes items.
+- [ ] The context menu creates bookmarks and separators and sorts by title, URL or time added.
+- [x] A drag moves an item into a folder. The store supports sibling reordering and rejects moving a folder into its own branch.
+- [x] Ctrl+D saves the current tab in Other Bookmarks. The address-field star fills when a URL is bookmarked and opens the editor when clicked.
+- [ ] Clicking the outline star saves the current tab. The tab menu can use `Browser::bookmark_tabs(&[TabId], window, cx)` to save several tabs.
 
 ### Preferences and tracking prevention
 
@@ -197,5 +202,6 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 
 - WebGPU: needs a WebKit build with a WebGPU backend
 - Persistent network sessions and downloads: not in the current scope
-- Sidebar multi-select, context menus, panel search, snapshots and bookmarks: excluded from the sidebar scope
+- Sidebar multi-select, tab context menus, panel search and tab snapshots: excluded from the sidebar scope
+- Automatic Firefox profile discovery or import: the example accepts an explicit copy of the database only
 - X11 sessions: pages are presented on Wayland subsurfaces

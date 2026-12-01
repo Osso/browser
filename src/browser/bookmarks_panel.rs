@@ -79,21 +79,16 @@ impl BookmarksPanel {
     }
 
     fn rows(&self) -> Vec<(&Node, usize)> {
-        let mut pending: Vec<_> = ROOTS.iter().rev().map(|&(id, _)| (id, 0)).collect();
+        let children = self.tree.child_lists();
+        let roots = ROOTS.iter().rev().filter_map(|&(id, _)| self.tree.node(id));
+        let mut pending: Vec<_> = roots.map(|root| (root, 0)).collect();
         let mut rows = Vec::new();
-        while let Some((id, depth)) = pending.pop() {
-            let Some(node) = self.tree.node(id) else {
-                continue;
-            };
+        while let Some((node, depth)) = pending.pop() {
             rows.push((node, depth));
-            if node.kind == Kind::Folder && !self.folded.contains(&id) {
-                pending.extend(
-                    self.tree
-                        .children(id)
-                        .iter()
-                        .rev()
-                        .map(|child| (child.id, depth + 1)),
-                );
+            if let Some(list) = children.get(&node.id)
+                && !self.folded.contains(&node.id)
+            {
+                pending.extend(list.iter().rev().map(|&child| (child, depth + 1)));
             }
         }
         rows

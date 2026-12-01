@@ -79,9 +79,18 @@ STAR_X = ADDRESS_RIGHT - STYLE["ADDRESS_PADDING"] - STAR_SIZE // 2
 BOOKMARK_STAR = (STAR_X, TOOLBAR_CENTER_Y)
 BOOKMARK_STAR_REGION = (STAR_X - STAR_SIZE // 2, ADDRESS_TOP,
                         STAR_X + STAR_SIZE // 2, ADDRESS_BOTTOM)
-# The editor shifts left to fit the viewport when opened from the star.
-BOOKMARK_STAR_POPUP = (SCREEN_WIDTH - 320, TOOLBAR_CENTER_Y,
-                       SCREEN_WIDTH, TOOLBAR_CENTER_Y + 230)
+# Match the clamped popup at the mouse position (bookmark_menu.rs).
+BOOKMARK_MENU_WIDTH = 218
+BOOKMARK_EDITOR_WIDTH = 320
+BOOKMARK_POPUP_MAX_HEIGHT = 302
+
+
+def bookmark_popup(anchor, *, editor=False):
+    width = BOOKMARK_EDITOR_WIDTH if editor else BOOKMARK_MENU_WIDTH
+    x = min(anchor[0], SCREEN_WIDTH - width)
+    y = min(anchor[1], SCREEN_HEIGHT - BOOKMARK_POPUP_MAX_HEIGHT)
+    height = 225 if editor else 205
+    return x + 5, y + 5, x + width - 5, y + height
 # Dropdown offset +3px, then 1px border and 4px padding before its rows.
 SUGGESTION_TOP = ADDRESS_BOTTOM + 3
 SUGGESTION_ROWS_TOP = SUGGESTION_TOP + 5
@@ -122,7 +131,6 @@ PANEL_REDDIT = sidebar_button(1)
 # Default empty profile: Tabs, hidden-panels toggle, then Bookmarks.
 BOOKMARKS_BUTTON = sidebar_button(2)
 BOOKMARK_ROWS = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, TAB_LIST_TOP + 10 * TAB_PITCH)
-BOOKMARK_POPUP = (0, TAB_LIST_TOP, 2 * SIDEBAR_WIDTH, TAB_LIST_TOP + 12 * TAB_PITCH)
 SETTINGS_BUTTON = sidebar_button(0, right=True)
 CLOCK = sidebar_button(1, right=True)
 REDDIT_NEW_TAB = (SIDEBAR_WIDTH // 2, TAB_LIST_TOP + STYLE["NEW_TAB_BUTTON"] // 2)

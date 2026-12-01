@@ -149,17 +149,7 @@ impl Browser {
         let hidden_exists = shown.len() < PANELS.len();
         let width = nav_button_width(shown.len() + usize::from(hidden_exists) + 3);
         let fit = |button: Stateful<Div>| button.w(px(width));
-        h_flex()
-            .id("nav-bar")
-            .flex_none()
-            .h(px(style::NAV_HEIGHT))
-            .items_center()
-            .gap(px(style::GRID_GAP))
-            .pl(px(style::GRID_INSET))
-            .pr(px(style::MARGIN))
-            .mb(px(style::MARGIN))
-            .bg(style::toolbar_bg())
-            .text_color(style::toolbar_fg())
+        nav_bar_frame()
             .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
                 this.switch_panel_by_wheel(event, window, cx)
             }))
@@ -755,6 +745,20 @@ impl Browser {
 
 fn v_flex_full() -> Div {
     div().flex().flex_col().h_full()
+}
+
+fn nav_bar_frame() -> Stateful<Div> {
+    h_flex()
+        .id("nav-bar")
+        .flex_none()
+        .h(px(style::NAV_HEIGHT))
+        .items_center()
+        .gap(px(style::GRID_GAP))
+        .pl(px(style::GRID_INSET))
+        .pr(px(style::MARGIN))
+        .mb(px(style::MARGIN))
+        .bg(style::toolbar_bg())
+        .text_color(style::toolbar_fg())
 }
 
 fn nav_button_width(buttons: usize) -> f32 {

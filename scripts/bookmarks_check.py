@@ -14,8 +14,8 @@ from PIL import Image
 
 from history_check import Checks, click_word, enlarged_crop, navigate, read_log, region, tab_for_url
 from layout import (
-    BOOKMARK_POPUP, BOOKMARK_ROWS, BOOKMARK_STAR, BOOKMARK_STAR_POPUP,
-    BOOKMARK_STAR_REGION, BOOKMARKS_BUTTON, ROOT, page_crop,
+    BOOKMARK_ROWS, BOOKMARK_STAR, BOOKMARK_STAR_REGION, BOOKMARKS_BUTTON,
+    PANEL_REDDIT, PANEL_TABS, ROOT, bookmark_popup, page_crop,
 )
 import seat as private_seat
 
@@ -58,7 +58,7 @@ def panel_text(*wanted, absent=()):
     return observe
 
 
-def popup_text(*wanted, bounds=BOOKMARK_POPUP, absent=()):
+def popup_text(bounds, *wanted, absent=()):
     def observe(image):
         text = region(image, bounds)
         return all(label in text for label in wanted) and not any(label in text for label in absent), text
@@ -110,10 +110,12 @@ def check_open(checks, seat, panel, birch, cedar):
 
 
 def check_folder(checks, seat, panel):
-    menu = checks.check(seat, "folder context menu offers Create folder", popup_text("create folder"),
-                        action=lambda: click_word(seat, panel, BOOKMARK_ROWS, "Other", button="right"))
-    checks.check(seat, "folder editor shows its title field", popup_text("create folder", "title", "save"),
-                 action=lambda: click_word(seat, menu, BOOKMARK_POPUP, "folder"))
+    anchor = point_for(seat, panel, BOOKMARK_ROWS, "Other")
+    menu_bounds = bookmark_popup(anchor)
+    menu = checks.check(seat, "folder context menu offers Create folder", popup_text(menu_bounds, "create folder"),
+                        action=lambda: seat.click(*anchor, button="right"))
+    checks.check(seat, "folder editor shows its title field", popup_text(bookmark_popup(anchor, editor=True), "create folder", "title"),
+                 action=lambda: click_word(seat, menu, menu_bounds, "folder"))
 
     def save_folder():
         seat.type("Research")
@@ -127,7 +129,9 @@ def check_folder(checks, seat, panel):
     def moved(image):
         entry, folder = node(seat, "Birch Grove"), node(seat, "Research")
         text = region(image, BOOKMARK_ROWS)
-        return bool(entry and folder and entry["parent"] == folder["id"] and "birch grove" in text), f"{entry}; {folder}; {text}"
+        still_dragging = text.count("birch grove") != 1 or "research" not in text
+        correct_parent = entry and folder and entry["parent"] == folder["id"]
+        return bool(correct_parent and not still_dragging), f"{entry}; {folder}; {text}"
 
     moved_image = checks.check(seat, "drag moves the bookmark into the folder", moved,
                                action=lambda: seat.drag(source, target))
@@ -138,10 +142,12 @@ def check_folder(checks, seat, panel):
 
 
 def check_edit(checks, seat, panel, cedar):
-    menu = checks.check(seat, "bookmark menu offers Edit and Delete", popup_text("edit", "delete"),
-                        action=lambda: click_word(seat, panel, BOOKMARK_ROWS, "Birch", button="right"))
-    checks.check(seat, "edit bookmark shows title and URL", popup_text("edit bookmark", "title", "url", "save"),
-                 action=lambda: click_word(seat, menu, BOOKMARK_POPUP, "Edit"))
+    anchor = point_for(seat, panel, BOOKMARK_ROWS, "Birch")
+    menu_bounds = bookmark_popup(anchor)
+    menu = checks.check(seat, "bookmark menu offers Edit and Delete", popup_text(menu_bounds, "edit", "delete"),
+                        action=lambda: seat.click(*anchor, button="right"))
+    checks.check(seat, "edit bookmark shows title and URL", popup_text(bookmark_popup(anchor, editor=True), "edit bookmark", "title", "url"),
+                 action=lambda: click_word(seat, menu, menu_bounds, "Edit"))
 
     def edit():
         seat.type("Revised")
@@ -166,11 +172,12 @@ def check_first_seat(checks, seat, birch, cedar):
         action=lambda: navigate(seat, birch))
     checks.check(seat, "Ctrl+D saves the current URL and fills the star", verify_bookmarked(seat, birch),
                  action=lambda: seat.key("d", ("ctrl",)))
+    editor_bounds = bookmark_popup(BOOKMARK_STAR, editor=True)
     checks.check(seat, "filled toolbar star opens the editor",
-                 popup_text("edit bookmark", "title", "url", bounds=BOOKMARK_STAR_POPUP),
+                 popup_text(editor_bounds, "edit bookmark", "title", "url"),
                  action=lambda: seat.click(*BOOKMARK_STAR))
     checks.check(seat, "Escape dismisses the editor",
-                 popup_text(bounds=BOOKMARK_STAR_POPUP, absent=("edit bookmark", "save")),
+                 popup_text(editor_bounds, absent=("edit bookmark", "save")),
                  action=lambda: seat.key("Escape"))
     panel = checks.check(seat, "Bookmarks panel lists the saved page and Firefox roots",
                          panel_text("bookmarks toolbar", "bookmarks menu", "other bookmarks", "birch grove"),
@@ -192,8 +199,10 @@ def check_restart(checks, seat, before, cedar):
     checks.check(seat, "the edited bookmark opens the new URL and fills the star", lambda image: (
         page_text("landing three")(image)[0] and star_color(image) >= 16,
         f"star pixels={star_color(image)}"), action=lambda: click_word(seat, panel, BOOKMARK_ROWS, "Revised"))
-    menu = checks.check(seat, "restored bookmark can be deleted", popup_text("delete"),
-                        action=lambda: click_word(seat, panel, BOOKMARK_ROWS, "Revised", button="right"))
+    anchor = point_for(seat, panel, BOOKMARK_ROWS, "Revised")
+    menu_bounds = bookmark_popup(anchor)
+    menu = checks.check(seat, "restored bookmark can be deleted", popup_text(menu_bounds, "delete"),
+                        action=lambda: seat.click(*anchor, button="right"))
 
     def deleted(image):
         text = region(image, BOOKMARK_ROWS)
@@ -201,7 +210,97 @@ def check_restart(checks, seat, before, cedar):
         return ok, f"remaining nodes={snapshot(seat)}; star pixels={star_color(image)}; {text}"
 
     checks.check(seat, "Delete removes the row from disk and clears the star", deleted,
-                 action=lambda: click_word(seat, menu, BOOKMARK_POPUP, "Delete"))
+                 action=lambda: click_word(seat, menu, menu_bounds, "Delete"))
+
+
+def check_cached_icon(checks, seat, icon_url, birch):
+    seat.click(*PANEL_TABS)
+    offset = len(read_log(seat))
+
+    def loaded(image):
+        tab = tab_for_url(seat, icon_url, offset)
+        favicon = f"Favicon {{ tab: {tab}, present: true }}" in read_log(seat)[offset:]
+        seen = region(image, PAGE)
+        return favicon and "middle click link" in seen, f"tab={tab}, favicon={favicon}; {seen}"
+
+    checks.check(seat, "icon fixture loads with a WebKit favicon", loaded,
+                 action=lambda: navigate(seat, icon_url))
+    checks.check(seat, "save favicon page without opening the bookmarks panel",
+                 lambda _: (node(seat, "Link probe").get("url") == icon_url, str(snapshot(seat))),
+                 action=lambda: seat.key("d", ("ctrl",)))
+    checks.check(seat, "navigate away before querying the favicon database", page_text("landing two"),
+                 action=lambda: navigate(seat, birch))
+    offset = len(read_log(seat))
+
+    def restored(image):
+        found = f'BookmarkIcon {{ url: "{icon_url}" }}' in read_log(seat)[offset:]
+        with Image.open(image) as screenshot:
+            rows = screenshot.convert("RGB").crop(BOOKMARK_ROWS).tobytes()
+        red = sum(r > 95 and r > 2 * g and r > 2 * b
+                  for r, g, b in zip(rows[::3], rows[1::3], rows[2::3]))
+        text = region(image, BOOKMARK_ROWS)
+        return found and red >= 30 and "link probe" in text, f"DB hit={found}; red pixels={red}; {text}"
+
+    return checks.check(seat, "sidebar paints a favicon recovered from the WebKit database", restored,
+                        action=lambda: seat.click(*BOOKMARKS_BUTTON))
+
+
+def check_creation_and_sort(checks, seat, panel, cedar):
+    anchor = point_for(seat, panel, BOOKMARK_ROWS, "Other")
+    bounds = bookmark_popup(anchor)
+    seat.click(*anchor, button="right")
+    menu = checks.check(seat, "context menu offers bookmark and separator creation", popup_text(bounds, "create bookmark", "create separator"))
+    seat.click(*point_for(seat, menu, bounds, "bookmark"))
+    checks.check(seat, "create bookmark editor opens", popup_text(bookmark_popup(anchor, editor=True), "create bookmark", "title", "url"))
+
+    def create():
+        seat.type("Aardvark")
+        seat.key("Tab")
+        seat.type(cedar)
+        seat.key("Return")
+
+    panel = checks.check(seat, "bookmark editor creates a new URL", panel_text("aardvark", "link probe"), action=create)
+    assert node(seat, "Aardvark")["url"] == cedar
+    seat.click(*anchor, button="right")
+    menu = checks.check(seat, "sort is available on the parent folder", popup_text(bounds, "sort"))
+    sort = checks.check(seat, "sort submenu offers title, URL and time", popup_text(bounds, "title", "url", "oldest first"),
+                        action=lambda: click_word(seat, menu, bounds, "Sort"))
+
+    def sorted_by_title(image):
+        text = region(image, BOOKMARK_ROWS)
+        titles = ["aardvark", "link probe", "research"]
+        positions = [text.find(title) for title in titles]
+        indices = [node(seat, title)["index"] for title in ["Aardvark", "Link probe", "Research"]]
+        return positions == sorted(positions) and all(p >= 0 for p in positions) and indices == [0, 1, 2], f"{indices}; {text}"
+
+    first_sort_row = point_for(seat, sort, bounds, "Title")
+    panel = checks.check(seat, "sorting changes visible and persisted sibling order", sorted_by_title,
+                         action=lambda: seat.click(*first_sort_row))
+    seat.click(*anchor, button="right")
+    menu = seat.screenshot("separator-menu")
+
+    def separator(_):
+        rows = [entry for entry in snapshot(seat) if entry["kind"] == "separator"]
+        return len(rows) == 1 and rows[0]["parent"] == node(seat, "Other Bookmarks")["id"], str(rows)
+
+    return checks.check(seat, "Create separator saves a separator in the folder", separator,
+                        action=lambda: click_word(seat, menu, bounds, "separator"))
+
+
+def check_open_in_panel(checks, seat, panel, cedar):
+    anchor = point_for(seat, panel, BOOKMARK_ROWS, "Aardvark")
+    bounds = bookmark_popup(anchor)
+    seat.click(*anchor, button="right")
+    menu = checks.check(seat, "bookmark offers Open in", popup_text(bounds, "open in"))
+    sub = checks.check(seat, "Open in offers New tab and Panel", popup_text(bounds, "new tab", "panel"),
+                       action=lambda: click_word(seat, menu, bounds, "Open"))
+    panels = checks.check(seat, "Panel submenu lists actual tab panels", popup_text(bounds, "tabs", "reddit", "youtube", "globalcomix"),
+                          action=lambda: click_word(seat, sub, bounds, "Panel"))
+    offset = len(read_log(seat))
+    checks.check(seat, "Open in Reddit loads the chosen URL", opens_tab(seat, cedar, "landing three", None, offset),
+                 action=lambda: click_word(seat, panels, bounds, "Reddit"))
+    checks.check(seat, "the opened tab is in Reddit", panel_text("cedar meadow", absent=("bookmarks toolbar",)),
+                 action=lambda: seat.click(*PANEL_REDDIT))
 
 
 def main():
@@ -220,6 +319,7 @@ def main():
     base = f"http://127.0.0.1:{server.server_address[1]}"
     birch = f"{base}/history-birch.html"
     cedar = f"{base}/history-cedar.html"
+    icon_url = f"{base}/links.html"
     checks = BookmarkChecks()
     try:
         with private_seat.Seat(app, out, scale=1.0, env=env) as seat:
@@ -231,6 +331,9 @@ def main():
         with private_seat.Seat(app, out, scale=1.0, env=env) as seat:
             checks.check(seat, "restarted browser opens", panel_text("new tab"))
             check_restart(checks, seat, before, cedar)
+            panel = check_cached_icon(checks, seat, icon_url, birch)
+            panel = check_creation_and_sort(checks, seat, panel, cedar)
+            check_open_in_panel(checks, seat, panel, cedar)
     finally:
         server.shutdown()
         server.server_close()
