@@ -13,7 +13,7 @@ import tomllib
 from bookmarks_check import bookmark_popup
 from layout import (BOOKMARK_MENU_ROW_HEIGHT, MENU_ROW_HEIGHT, MENU_WIDTH, PAGE_X, PAGE_Y,
                     HISTORY_ROWS, PANEL_TABS, SCREEN_HEIGHT, SCREEN_WIDTH, SIDEBAR_WIDTH,
-                    STYLE, panel_nav_slot)
+                    STYLE, TAB_PITCH, panel_nav_slot)
 from panels_check import PREFS, Panels, prepare_profile
 from seat import Seat
 from sidebar_check import require, words
@@ -22,6 +22,7 @@ from windows_check import browser_windows, close, focus, wait_for
 
 BOOKMARK_PANEL = panel_nav_slot(2, 5)
 HISTORY_PANEL = panel_nav_slot(4, 5)
+HISTORY_DAY_HEADER = (0, HISTORY_ROWS[1], SIDEBAR_WIDTH // 3, TAB_PITCH)
 REFERENCE_PANEL = panel_nav_slot(1, 5)
 BOOKMARK_ANCHOR = (SIDEBAR_WIDTH // 2, 280)
 PAGE = (PAGE_X + 16, PAGE_Y + 16, 950, 400)
@@ -200,7 +201,7 @@ def check_move_panel_pin(probe):
 
 def check_history_icons(probe):
     probe.seat.click(*HISTORY_PANEL)
-    probe.text_at("Today", SIDEBAR)
+    probe.text_at("Today", HISTORY_DAY_HEADER, psm=7)
     point = probe.text_at("Atlas", HISTORY_ROWS)
     probe.seat.click(*point, button="right")
     x, _ = probe.text_at("Copy titles", (0, point[1], SIDEBAR_WIDTH, 140))
