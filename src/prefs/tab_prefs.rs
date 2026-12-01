@@ -134,6 +134,11 @@ pub(super) static TAB_PREFS: &[PrefEntry] = &[
         "Expand folded ancestors when a new child opens.",
     ),
     toggle(
+        "tabs.sticky_active_tab",
+        false,
+        "Show the active tab at the edge of the list when it is off-screen.",
+    ),
+    toggle(
         "tabs.sticky_ancestors",
         false,
         "Show off-screen ancestors of the active tab at the edge of the list.",
@@ -176,6 +181,11 @@ pub(super) static TAB_PREFS: &[PrefEntry] = &[
         "tabs.auto_group_on_close_mouse_only",
         false,
         "Only group when the close originates from the tab row.",
+    ),
+    toggle(
+        "tabs.sort_groups_first",
+        true,
+        "Keep tab groups before normal tabs when sorting.",
     ),
     toggle(
         "tabs.ignore_folded_parent",

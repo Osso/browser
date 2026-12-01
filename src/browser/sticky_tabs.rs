@@ -7,6 +7,9 @@ enum Edge {
     Bottom,
 }
 
+// Sidebery caps the “none” choice at 16 rows.
+const MAX_STICKY_ANCESTORS: usize = 16;
+
 impl Browser {
     pub(super) fn scroll_to_new_tab(&self, id: TabId) {
         if self.sidebar_view != SidebarView::Tabs
@@ -20,19 +23,17 @@ impl Browser {
         }
     }
 
-    pub(super) fn render_sticky_ancestors(&self, rows: &[Row], cx: &mut Context<Self>) -> Vec<Div> {
-        let prefs = self.prefs.borrow();
-        if !prefs.bool("tabs.sticky_ancestors")
-            || self.tree.panel(self.active) != Some(self.active_panel)
-        {
+    pub(super) fn render_sticky_ancestors(
+        &self,
+        rows: &[Row],
+        cx: &mut Context<Self>,
+    ) -> Vec<Stateful<Div>> {
+        if self.tree.panel(self.active) != Some(self.active_panel) {
             return Vec::new();
         }
-        let limit = prefs
-            .str("tabs.sticky_ancestors_limit")
-            .parse()
-            .unwrap_or(usize::MAX);
-        let row_layout = prefs.str("tabs.sticky_ancestors_layout") == "row";
-        let (top, bottom) = self.sticky_rows(rows, limit);
+        let candidates = self.sticky_candidates();
+        let row_layout = self.prefs.borrow().str("tabs.sticky_ancestors_layout") == "row";
+        let (top, bottom) = self.sticky_rows(rows, candidates);
         [(Edge::Top, top), (Edge::Bottom, bottom)]
             .into_iter()
             .filter(|(_, ancestors)| !ancestors.is_empty())
@@ -40,9 +41,25 @@ impl Browser {
             .collect()
     }
 
-    fn sticky_rows(&self, rows: &[Row], limit: usize) -> (Vec<TabId>, Vec<TabId>) {
-        let mut ancestors: Vec<_> = self.tree.ancestors(self.active).take(limit).collect();
-        ancestors.reverse();
+    fn sticky_candidates(&self) -> Vec<TabId> {
+        let prefs = self.prefs.borrow();
+        let limit = if prefs.bool("tabs.sticky_ancestors") {
+            prefs
+                .str("tabs.sticky_ancestors_limit")
+                .parse()
+                .unwrap_or(MAX_STICKY_ANCESTORS)
+        } else {
+            0
+        };
+        let mut tabs: Vec<_> = self.tree.ancestors(self.active).take(limit).collect();
+        tabs.reverse();
+        if prefs.bool("tabs.sticky_active_tab") {
+            tabs.push(self.active);
+        }
+        tabs
+    }
+
+    fn sticky_rows(&self, rows: &[Row], tabs: Vec<TabId>) -> (Vec<TabId>, Vec<TabId>) {
         let viewport = self.tab_list_scroll.bounds();
         let offset = self.tab_list_scroll.offset().y;
         let above = |index| {
@@ -55,7 +72,7 @@ impl Browser {
                 .bounds_for_item(index)
                 .is_some_and(|row| row.bottom() + offset > viewport.bottom())
         };
-        let indexed = ancestors.into_iter().filter_map(|id| {
+        let indexed = tabs.into_iter().filter_map(|id| {
             rows.iter()
                 .position(|row| row.id == id)
                 .map(|index| (id, index))
@@ -78,8 +95,13 @@ impl Browser {
         ids: &[TabId],
         row_layout: bool,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> Stateful<Div> {
         div()
+            .id(match edge {
+                Edge::Top => "sticky-tabs-top",
+                Edge::Bottom => "sticky-tabs-bottom",
+            })
+            .occlude()
             .absolute()
             .left(scaled_px(style::MARGIN))
             .right(scaled_px(style::MARGIN))

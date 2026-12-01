@@ -134,11 +134,11 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - [ ] `about:config` offers separate placement for the new-tab button, other new tabs, page opens, and pinned openers. The active pinned tab has a separate start/end rule for each relative button or general placement.
 - [ ] By default, closing a folded parent closes its branch and requires confirmation when it includes hidden tabs. Closing an expanded parent lifts its child branches. Preferences control removal, first-child promotion and warning policy.
 - [ ] Closing an expanded parent can replace it with a named group that keeps its children. Preferences can restrict grouping to root tabs or closes from the tab row.
-- [ ] The default close successor is a visible tab in the same branch or panel, with the next tab preferred. The user can choose the previous tab, activation history, or native adjacency, and control the history scope, panel preference and eligibility of hidden tabs.
+- [ ] The default close successor is a visible loaded tab, with the next tab in the same branch or panel preferred. The user can choose previous, activation history, or native adjacency, and control history scope, panel preference and whether hidden or unloaded tabs are eligible.
 - [ ] Expanding a branch can fold peer branches and keep a configured number of recent branches open. Selecting a tab reveals its ancestors; optional settings expand a selected folded parent or reveal a new background child.
 - [ ] By default the tree has no depth limit and shows level marks. Preferences can cap depth, flatten the list, or hide the marks without changing indentation.
-- [ ] Switching panels restores the last active tab by default. The user can switch the visible panel without changing the current page.
-- [ ] The list can reveal new tabs and show off-screen ancestors of the active tab. The user can limit the number of sticky ancestors or arrange them in a row.
+- [ ] Switching panels restores the last active loaded tab by default. The user can include unloaded tabs or switch the visible panel without changing the current page.
+- [ ] The list reveals new tabs by default. The user can keep an off-screen active tab or its ancestors at the edge of the list, limit the number of sticky ancestors, or arrange them in a row.
 - [x] Folding hides descendants; rows report depth and descendant count (`tabs.rs`: `rows_hide_folded_descendants_and_report_branch_lengths`)
 - [x] Pinning outdents children and removes the pinned tab from the tree; unpinning places it at the panel start (`tabs.rs`: `pinning_outdents_children_and_unpinning_starts_panel`)
 - [x] Branch moves support before, inside and after positions, and moving to another panel while preserving descendants (`tabs.rs`: `move_branch_before_inside_after_and_across_panels`)
@@ -293,7 +293,7 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - `src/browser/tab_menu.rs`, `src/browser/tab_menu/` — menu overlay, tab commands and panel commands
 - `src/browser/tab_lifecycle.rs`, `src/browser/tab_shortcuts.rs` — discarded tab transitions and keyboard navigation
 - `src/tabs/closing.rs` and `src/tabs/policy.rs` — close, successor, expansion and depth rules
-- `src/browser/tab_close.rs` and `src/browser/sticky_tabs.rs` — close confirmations, group pages, tab reveal and sticky ancestors
+- `src/browser/tab_close.rs` and `src/browser/sticky_tabs.rs` — close confirmations, replacement groups, tab reveal and sticky rows
 - `src/browser/tab_drag.rs` — drag hover actions and timing
 - `src/prefs/tab_prefs.rs` and `src/settings/tab_settings.rs` — tab preference declarations and policy values
 - `src/browser/toolbar.rs` — address field, navigation controls and suggestion dropdown

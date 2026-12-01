@@ -99,7 +99,9 @@ impl TabSettings<'_> {
     }
 
     fn opener_panel(&self, tree: &TabTree, opener: TabId, active_panel: PanelId) -> PanelId {
-        if tree.is_pinned(opener) || self.0.bool("tabs.move_new_tab_parent_active_panel") {
+        let restrict = self.0.bool("tabs.move_new_tab_parent_active_panel");
+        let use_general = self.0.str("tabs.move_new_tab_parent") == "none";
+        if tree.is_pinned(opener) || restrict || use_general {
             return active_panel;
         }
         tree.panel(opener).unwrap_or(active_panel)
@@ -141,5 +143,54 @@ fn relative_tab(rule: &str, tab: TabId) -> Placement {
         "first_child" => Placement::FirstChildOf(tab),
         "last_child" => Placement::LastChildOf(tab),
         _ => unreachable!("invalid relative placement: {rule}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::prefs::PrefValue;
+
+    #[test]
+    fn defaults_and_overrides_use_the_right_opening_source_and_panel() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut prefs = Prefs::load(dir.path().join("prefs.toml")).unwrap();
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 1, Placement::PanelEnd);
+        let settings = TabSettings(&prefs);
+        assert_eq!(
+            settings.page_opened(&tree, 1, 2, 1),
+            (0, Placement::LastChildOf(1))
+        );
+        assert_eq!(settings.new_tab(&tree, 1, 2, true), Placement::PanelEnd);
+        prefs
+            .set(
+                "tabs.move_new_tab_button",
+                PrefValue::Str("first_child".into()),
+            )
+            .unwrap();
+        prefs
+            .set(
+                "tabs.move_new_tab_parent_active_panel",
+                PrefValue::Bool(true),
+            )
+            .unwrap();
+        let settings = TabSettings(&prefs);
+        assert_eq!(
+            settings.page_opened(&tree, 1, 2, 1),
+            (1, Placement::PanelEnd)
+        );
+        assert_eq!(
+            settings.new_tab(&tree, 1, 2, true),
+            Placement::FirstChildOf(2)
+        );
+        assert_eq!(settings.new_tab(&tree, 1, 2, false), Placement::PanelEnd);
+        tree.set_pinned(2, true);
+        assert_eq!(settings.new_tab(&tree, 1, 2, true), Placement::PanelStart);
+        assert_eq!(
+            settings.page_opened(&tree, 0, 1, 2),
+            (0, Placement::PanelStart)
+        );
     }
 }

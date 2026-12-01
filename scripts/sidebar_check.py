@@ -200,6 +200,9 @@ class Check:
         try:
             self.seat.move(190, y)
             time.sleep(0.4)
+            # Move the newly laid-out preview outside the OCR crop.
+            self.seat.move(*PARK)
+            time.sleep(0.15)
             image = self.snap("drag-layout")
             x, y = destination(image, self.rows(image))
             self.observe(image, drag_destination=(x, y))

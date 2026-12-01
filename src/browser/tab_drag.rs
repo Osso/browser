@@ -205,3 +205,44 @@ fn hover_delay(
     }
     Duration::from_millis(prefs.int(delay_key) as u64)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::prefs::PrefValue;
+
+    #[test]
+    fn a_configured_modifier_skips_only_its_own_drag_delay() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut prefs = Prefs::load(dir.path().join("prefs.toml")).unwrap();
+        prefs
+            .set("tabs.dnd_activate_delay", PrefValue::Int(1200))
+            .unwrap();
+        prefs
+            .set("tabs.dnd_activate_modifier", PrefValue::Str("ctrl".into()))
+            .unwrap();
+        let ctrl = Modifiers {
+            control: true,
+            ..Modifiers::default()
+        };
+        let activate = |mods| {
+            hover_delay(
+                &prefs,
+                mods,
+                "tabs.dnd_activate_delay",
+                "tabs.dnd_activate_modifier",
+            )
+        };
+        assert_eq!(activate(Modifiers::default()), Duration::from_millis(1200));
+        assert_eq!(activate(ctrl), Duration::ZERO);
+        assert_eq!(
+            hover_delay(
+                &prefs,
+                ctrl,
+                "tabs.dnd_expand_delay",
+                "tabs.dnd_expand_modifier"
+            ),
+            Duration::from_millis(750)
+        );
+    }
+}

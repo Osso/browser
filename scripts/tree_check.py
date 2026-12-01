@@ -8,9 +8,8 @@ from contextlib import contextmanager
 import time
 
 from layout import SCREEN_HEIGHT, STYLE, TAB_LIST_TOP, TAB_HEIGHT
-from sidebar_check import (GRID_GAP, NAV_BUTTON, NAV_HEIGHT, PARK, PITCH, REDDIT,
-                           SIDEBAR, TABS, ctrl_t, main, middle_link, panel_button,
-                           require, words)
+from sidebar_check import (PARK, PITCH, REDDIT, SIDEBAR, TABS, ctrl_t, main,
+                           middle_link, panel_button, require, words)
 
 
 def settings(**values):

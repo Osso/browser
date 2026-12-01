@@ -235,8 +235,9 @@ impl Browser {
 
     fn sort_tabs(&mut self, ids: &[TabId], key: SortKey, reverse: bool) {
         let tabs = &self.tabs;
+        let groups_first = self.prefs.borrow().bool("tabs.sort_groups_first");
         self.tree.sort_branches(ids, |left, right| {
-            compare_tabs(&tabs[&left], &tabs[&right], key, reverse)
+            compare_tabs(&tabs[&left], &tabs[&right], key, reverse, groups_first)
         });
     }
 
@@ -425,10 +426,16 @@ impl Browser {
     }
 }
 
-fn compare_tabs(left: &TabState, right: &TabState, key: SortKey, reverse: bool) -> Ordering {
-    let groups_first = (right.url == GROUP_URL).cmp(&(left.url == GROUP_URL));
-    if groups_first != Ordering::Equal {
-        return groups_first;
+fn compare_tabs(
+    left: &TabState,
+    right: &TabState,
+    key: SortKey,
+    reverse: bool,
+    groups_first: bool,
+) -> Ordering {
+    let group_order = (right.url == GROUP_URL).cmp(&(left.url == GROUP_URL));
+    if groups_first && group_order != Ordering::Equal {
+        return group_order;
     }
     let order = match key {
         SortKey::Title => left
