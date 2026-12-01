@@ -153,8 +153,12 @@ class Probe:
         self.seat.click(*menu_tool(self.anchor, index, count))
 
     def no_menu(self, label):
-        x = self.anchor[0]
-        self.wait(f"dismiss-{label}", lambda image: True if menu_crop(image, x) is None else None)
+        x, y = self.anchor
+        def hidden(image):
+            # Probe the exact top rim, not other gray sidebar controls.
+            rim = pixels(image, (x + MENU_WIDTH - 30, y, 16, 1))
+            return True if rim != [MENU_RIM] * len(rim) else None
+        self.wait(f"dismiss-{label}", hidden)
 
     def modified_click(self, title, modifier):
         at = self.row(title)
@@ -480,13 +484,21 @@ def panel_hide_unload_close(probe):
     panel_context(probe)
     probe.choose("Hide panel")
     probe.rows("Cedar")
-    probe.seat.click(*sidebar_button(1))
-    found = probe.wait("hidden-tabs-panel", lambda image: next(iter(text_positions(image, "Tabs", (0, TAB_LIST_TOP - 2, SIDEBAR_WIDTH, 150))), None))
-    probe.seat.click(*found)
+    show_tabs_panel(probe)
     probe.rows("Atlas", "Cedar")
     panel_context(probe)
     probe.choose("Close tabs")
+    probe.rows("Cedar")
+    probe.page("Cedar document")
+    show_tabs_panel(probe)
     probe.rows()
+
+
+def show_tabs_panel(probe):
+    probe.seat.click(*sidebar_button(1))
+    box = (0, TAB_LIST_TOP - 2, SIDEBAR_WIDTH, 150)
+    found = probe.wait("hidden-tabs-panel", lambda image: next(iter(text_positions(image, "Tabs", box)), None))
+    probe.seat.click(*found)
 
 
 def audio_case(probe):
