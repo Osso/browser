@@ -201,7 +201,7 @@ impl HistoryPanel {
         self.visit_rows.len()
     }
 
-    pub(super) fn scroll_to_edge(&self, direction: Direction, cx: &mut Context<Self>) {
+    pub(super) fn scroll_to_edge(&mut self, direction: Direction, cx: &mut Context<Self>) {
         if direction == Direction::Next && self.has_more {
             self.limit = usize::MAX;
             self.refresh(cx);
