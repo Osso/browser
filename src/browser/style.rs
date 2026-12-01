@@ -195,6 +195,45 @@ pub mod icon {
     pub const RELOAD: &[u8] = include_bytes!("../../assets/icons/reload.svg");
     pub const CLOCK: &[u8] = include_bytes!("../../assets/icons/clock.svg");
     pub const TRASH: &[u8] = include_bytes!("../../assets/icons/trash.svg");
+    pub const TOOLBAR_BACK: &[u8] = include_bytes!("../../assets/icons/toolbar-back.svg");
+}
+
+pub mod menu {
+    use gpui_kit::{BoxShadow, Pixels, Rgba, px, rgba};
+
+    pub const WIDTH: f32 = 192.;
+    pub const ROW: f32 = 26.;
+    pub const TOOLS: f32 = 30.;
+    pub const OUTER: f32 = 2.;
+    pub const INNER: f32 = 4.;
+    pub const RADIUS: f32 = 6.;
+    pub const ROW_RADIUS: f32 = 4.;
+    pub const DISABLED: f32 = 0.4;
+    pub const ICON: f32 = 16.;
+    pub const SEPARATOR: f32 = 1. + OUTER * 2.;
+    pub const TAB_COLORS: &[(&str, Option<u32>)] = &[
+        ("Default", None),
+        ("Blue", Some(0x37adff)),
+        ("Turquoise", Some(0x00c79a)),
+        ("Green", Some(0x51cd00)),
+        ("Yellow", Some(0xffcb00)),
+        ("Orange", Some(0xff9f00)),
+        ("Red", Some(0xff613d)),
+        ("Pink", Some(0xff4bda)),
+        ("Purple", Some(0xaf51f5)),
+    ];
+
+    pub fn font() -> Pixels {
+        super::rem(14.)
+    }
+
+    pub fn hover() -> Rgba {
+        rgba(0xcccccc29)
+    }
+
+    pub fn shadow() -> Vec<BoxShadow> {
+        vec![BoxShadow::new(px(0.), px(1.), rgba(0x00000048).into()).blur_radius(px(16.))]
+    }
 }
 
 // Firefox's live toolbar has adjacent targets with smaller hover plates.

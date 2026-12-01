@@ -1,0 +1,238 @@
+use std::cmp::Ordering;
+use std::collections::{HashMap, HashSet};
+
+use super::{Drop, Node, PanelId, TabId, TabSelection, TabTree};
+use crate::containers::ContainerId;
+
+#[derive(Clone, Copy)]
+pub struct TabPosition {
+    pub panel: PanelId,
+    parent: Option<TabId>,
+    pinned: bool,
+    index: usize,
+}
+
+pub struct ClosedTab {
+    pub url: String,
+    pub container: Option<ContainerId>,
+    pub position: TabPosition,
+}
+
+#[derive(Default)]
+pub struct ClosedTabs(Vec<ClosedTab>);
+
+impl ClosedTabs {
+    pub fn push(&mut self, tab: ClosedTab) {
+        self.0.push(tab);
+    }
+
+    pub fn pop(&mut self) -> Option<ClosedTab> {
+        self.0.pop()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl TabPosition {
+    pub fn after(self) -> Self {
+        Self {
+            index: self.index + 1,
+            ..self
+        }
+    }
+}
+
+impl TabSelection {
+    pub fn menu_targets(&self, tree: &TabTree, clicked: TabId) -> Vec<TabId> {
+        if !self.contains(clicked) {
+            return vec![clicked];
+        }
+        tree.selection_scope(clicked)
+            .into_iter()
+            .filter(|id| self.contains(*id))
+            .collect()
+    }
+}
+
+type Siblings = (Option<PanelId>, Option<TabId>);
+
+impl TabTree {
+    pub fn position(&self, id: TabId) -> Option<TabPosition> {
+        let index = self.index(id)?;
+        let node = &self.nodes[index];
+        let siblings_before = self.nodes[..index]
+            .iter()
+            .filter(|other| sibling_key(other) == sibling_key(node));
+        Some(TabPosition {
+            panel: node.panel,
+            parent: node.parent,
+            pinned: node.pinned,
+            index: siblings_before.count(),
+        })
+    }
+
+    /// Places a newly inserted tab at its saved sibling position.
+    pub fn place_tab(&mut self, id: TabId, position: TabPosition) {
+        if position.pinned {
+            self.set_pinned(id, true);
+            let Some(index) = self.index(id) else { return };
+            let tab = self.nodes.remove(index);
+            self.nodes.insert(position.index.min(index), tab);
+            return;
+        }
+        let panel = position.panel;
+        let parent = position
+            .parent
+            .filter(|parent| self.eligible_opener(*parent, panel).is_some());
+        let before = self
+            .nodes
+            .iter()
+            .filter(|node| {
+                !node.pinned && node.id != id && node.panel == panel && node.parent == parent
+            })
+            .nth(position.index)
+            .map(|node| node.id);
+        self.move_branch(
+            id,
+            Drop {
+                panel,
+                parent,
+                before,
+            },
+        );
+    }
+
+    /// Returns selected branches, omitting any tab already carried by a selected ancestor.
+    pub fn branch_roots(&self, ids: &[TabId]) -> Vec<TabId> {
+        let selected: HashSet<_> = ids.iter().copied().collect();
+        ids.iter()
+            .copied()
+            .filter(|id| !self.has_selected_ancestor(*id, &selected))
+            .collect()
+    }
+
+    fn has_selected_ancestor(&self, id: TabId, selected: &HashSet<TabId>) -> bool {
+        let mut ancestor = self.parent(id);
+        while let Some(parent) = ancestor {
+            if selected.contains(&parent) {
+                return true;
+            }
+            ancestor = self.parent(parent);
+        }
+        false
+    }
+
+    fn parent(&self, id: TabId) -> Option<TabId> {
+        self.index(id).and_then(|index| self.nodes[index].parent)
+    }
+
+    pub fn children(&self, id: TabId) -> impl Iterator<Item = TabId> + '_ {
+        self.nodes
+            .iter()
+            .filter(move |node| node.parent == Some(id))
+            .map(|node| node.id)
+    }
+
+    pub fn can_flatten(&self, ids: &[TabId]) -> bool {
+        let Some(&first) = ids.first() else {
+            return false;
+        };
+        if self.is_pinned(first) {
+            return false;
+        }
+        if ids.len() == 1 {
+            return self.is_parent(first) || self.parent(first).is_some();
+        }
+        ids.iter().any(|&id| self.level(id) != self.level(first))
+    }
+
+    pub fn flatten(&mut self, ids: &[TabId]) {
+        let mut roots = self.branch_roots(ids);
+        if let [id] = roots.as_mut_slice()
+            && !self.is_parent(*id)
+            && let Some(parent) = self.parent(*id)
+        {
+            *id = parent;
+        }
+        for id in roots {
+            self.flatten_branch(id);
+        }
+    }
+
+    fn flatten_branch(&mut self, id: TabId) {
+        let Some(start) = self.index(id) else { return };
+        let end = self.branch_end_index(id);
+        let parent = self.nodes[start].parent;
+        for node in &mut self.nodes[start..end] {
+            node.parent = parent;
+            node.folded = false;
+        }
+    }
+
+    /// Sorts each selected sibling set, carrying whole subtrees and leaving other slots alone.
+    pub fn sort_branches(&mut self, ids: &[TabId], compare: impl Fn(TabId, TabId) -> Ordering) {
+        let slots = self.sort_slots(ids);
+        let mut order = HashMap::new();
+        for siblings in slots.into_values() {
+            let mut sorted = siblings.clone();
+            sorted.sort_by(|&left, &right| compare(left, right));
+            order.extend(siblings.into_iter().zip(sorted));
+        }
+        let groups = self.nodes_by_parent();
+        let mut nodes = Vec::with_capacity(self.nodes.len());
+        self.append_sorted_branches(&groups[&None], &groups, &order, &mut nodes);
+        self.nodes = nodes;
+    }
+
+    fn sort_slots(&self, ids: &[TabId]) -> HashMap<Siblings, Vec<TabId>> {
+        let selected: HashSet<_> = ids.iter().copied().collect();
+        let peers = match ids {
+            [id] => self.index(*id).map(|i| sibling_key(&self.nodes[i])),
+            _ => None,
+        };
+        let mut slots: HashMap<Siblings, Vec<TabId>> = HashMap::new();
+        for node in &self.nodes {
+            let key = sibling_key(node);
+            if peers == Some(key) || selected.contains(&node.id) {
+                slots.entry(key).or_default().push(node.id);
+            }
+        }
+        slots
+    }
+
+    fn nodes_by_parent(&self) -> HashMap<Option<TabId>, Vec<usize>> {
+        let mut groups: HashMap<Option<TabId>, Vec<usize>> = HashMap::new();
+        groups.insert(None, Vec::new());
+        for (index, node) in self.nodes.iter().enumerate() {
+            groups.entry(node.parent).or_default().push(index);
+        }
+        groups
+    }
+
+    fn append_sorted_branches(
+        &self,
+        slots: &[usize],
+        groups: &HashMap<Option<TabId>, Vec<usize>>,
+        order: &HashMap<TabId, TabId>,
+        output: &mut Vec<Node>,
+    ) {
+        for &slot in slots {
+            let original = &self.nodes[slot];
+            let index = order
+                .get(&original.id)
+                .and_then(|id| self.index(*id))
+                .unwrap_or(slot);
+            let node = &self.nodes[index];
+            output.push(node.clone());
+            if let Some(children) = groups.get(&Some(node.id)) {
+                self.append_sorted_branches(children, groups, order, output);
+            }
+        }
+    }
+}
+
+fn sibling_key(node: &Node) -> Siblings {
+    ((!node.pinned).then_some(node.panel), node.parent)
+}

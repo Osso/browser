@@ -1,0 +1,487 @@
+//! Sidebar context menus, positioned in the browser's composition overlay.
+
+mod actions;
+
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{Sizable as _, Size as ComponentSize, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use super::Browser;
+use super::sidebar::PANELS;
+use super::style::{self, menu as theme};
+use crate::engine::TabId;
+use crate::tabs::PanelId;
+
+pub(super) use actions::{GROUP_URL, TitleEdit};
+
+pub(super) struct TabMenu {
+    anchor: Point<Pixels>,
+    target: TabId,
+    trail: Vec<usize>,
+}
+
+struct Menu {
+    tools: Vec<Tool>,
+    rows: Vec<Row>,
+}
+
+struct Tool {
+    label: &'static str,
+    icon: &'static [u8],
+    action: Option<Action>,
+}
+
+struct Item {
+    label: &'static str,
+    color: Option<u32>,
+    entry: Entry,
+}
+
+enum Entry {
+    Run(Option<Action>),
+    Submenu(Menu),
+}
+
+enum Row {
+    Item(Item),
+    Separator,
+}
+
+#[derive(Clone, Copy)]
+enum Action {
+    Undo,
+    Mute(bool),
+    Reload,
+    Move(PanelId),
+    Color(Option<u32>),
+    Sort(SortKey, bool),
+    Pin(bool),
+    Duplicate,
+    Copy(CopyField),
+    EditTitle,
+    Group,
+    Flatten,
+    Close,
+}
+
+#[derive(Clone, Copy)]
+enum CopyField {
+    Url,
+    Title,
+}
+
+#[derive(Clone, Copy)]
+enum SortKey {
+    Title,
+    Url,
+    AccessTime,
+}
+
+impl Row {
+    fn action(label: &'static str, action: Action) -> Self {
+        Self::conditional(label, true, action)
+    }
+
+    fn conditional(label: &'static str, enabled: bool, action: Action) -> Self {
+        Self::Item(Item {
+            label,
+            color: None,
+            entry: Entry::Run(enabled.then_some(action)),
+        })
+    }
+
+    fn submenu(label: &'static str, rows: Vec<Self>) -> Self {
+        let menu = Menu {
+            tools: Vec::new(),
+            rows,
+        };
+        Self::Item(Item {
+            label,
+            color: None,
+            entry: Entry::Submenu(menu),
+        })
+    }
+
+    fn height(&self) -> Pixels {
+        match self {
+            Self::Item(_) => px(theme::ROW),
+            Self::Separator => px(theme::SEPARATOR),
+        }
+    }
+}
+
+impl Browser {
+    pub(super) fn open_tab_menu(
+        &mut self,
+        tab: TabId,
+        anchor: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_logins(cx);
+        self.hidden_panels_open = false;
+        self.tab_menu = Some(TabMenu {
+            target: tab,
+            anchor,
+            trail: Vec::new(),
+        });
+        cx.notify();
+    }
+
+    pub(super) fn close_tab_menu(&mut self, cx: &mut Context<Self>) -> bool {
+        let was_open = self.tab_menu.take().is_some();
+        if was_open {
+            cx.notify();
+        }
+        was_open
+    }
+
+    pub(super) fn render_tab_menu(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Deferred> {
+        let popup = self.tab_menu.as_ref()?;
+        let ids = self.selection.menu_targets(&self.tree, popup.target);
+        let menu = self.tab_menu_entries(&ids)?;
+        let viewport = window.viewport_size();
+        let backdrop = div()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .on_any_mouse_down(cx.listener(|this, _, window, cx| {
+                cx.stop_propagation();
+                this.close_tab_menu(cx);
+                this.focus_content(window, cx);
+            }));
+        let mut overlay = div().absolute().inset_0().child(backdrop);
+        let mut position = popup.anchor;
+        let mut current = &menu;
+        for depth in 0..=popup.trail.len() {
+            position = current.clamp(position, viewport);
+            let selected = popup.trail.get(depth).copied();
+            overlay = overlay.child(current.render(position, viewport, depth, selected, cx));
+            let Some((child, y)) = selected.and_then(|idx| current.submenu_at(idx)) else {
+                break;
+            };
+            position = submenu_position(position, y, viewport.width);
+            current = child;
+        }
+        Some(deferred(overlay))
+    }
+
+    fn highlight_menu_row(&mut self, depth: usize, index: Option<usize>, cx: &mut Context<Self>) {
+        let Some(menu) = self.tab_menu.as_mut() else {
+            return;
+        };
+        if menu.trail.get(depth).copied() == index {
+            return;
+        }
+        menu.trail.truncate(depth);
+        menu.trail.extend(index);
+        cx.notify();
+    }
+
+    fn tab_menu_entries(&self, ids: &[TabId]) -> Option<Menu> {
+        let &first = ids.first()?;
+        let state = self.tabs.get(&first)?;
+        let pinned = self.tree.is_pinned(first);
+        let mute_label = if state.muted { "Unmute" } else { "Mute" };
+        let mute_icon = if state.muted {
+            style::icon::LOUD
+        } else {
+            style::icon::MUTE
+        };
+        let tools = vec![
+            Tool::undo(!self.closed_tabs.is_empty()),
+            Tool {
+                label: mute_label,
+                icon: mute_icon,
+                action: Some(Action::Mute(!state.muted)),
+            },
+            Tool {
+                label: "Reload",
+                icon: style::icon::RELOAD,
+                action: Some(Action::Reload),
+            },
+            // Integration hook: append Add to bookmarks here; dispatch the ordered `ids`
+            // from run_menu_action to the bookmarks feature's bulk-add operation.
+        ];
+        let mut rows = Vec::new();
+        if !pinned {
+            rows.push(move_submenu(self.tree.panel(first)?));
+        }
+        // Integration hook: add window destinations to move_submenu and Reopen in here.
+        // Dispatch each destination with the ordered `ids` from run_menu_action.
+        rows.extend([
+            color_submenu((ids.len() == 1).then_some(state.color)),
+            sort_submenu("Sort"),
+            Row::Separator,
+        ]);
+        rows.extend(tab_operations(pinned, ids.len()));
+        if !pinned {
+            rows.extend([
+                Row::Separator,
+                Row::action("Group", Action::Group),
+                Row::conditional("Flatten", self.tree.can_flatten(ids), Action::Flatten),
+            ]);
+        }
+        rows.extend([
+            Row::Separator,
+            Row::conditional("Close", ids.len() < self.tabs.len(), Action::Close),
+        ]);
+        Some(Menu { tools, rows })
+    }
+
+    fn run_menu_action(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(menu) = self.tab_menu.take() else {
+            return;
+        };
+        let ids = self.selection.menu_targets(&self.tree, menu.target);
+        self.apply_tab_action(action, &ids, window, cx);
+        cx.notify();
+    }
+}
+
+fn tab_operations(pinned: bool, count: usize) -> Vec<Row> {
+    let pin_label = if pinned { "Unpin" } else { "Pin" };
+    let urls = if count == 1 { "Copy URL" } else { "Copy URLs" };
+    let titles = if count == 1 {
+        "Copy title"
+    } else {
+        "Copy titles"
+    };
+    let mut rows = vec![
+        Row::action(pin_label, Action::Pin(!pinned)),
+        Row::action("Duplicate", Action::Duplicate),
+        Row::action(urls, Action::Copy(CopyField::Url)),
+        Row::action(titles, Action::Copy(CopyField::Title)),
+    ];
+    if !pinned {
+        rows.push(Row::action("Edit title", Action::EditTitle));
+    }
+    rows
+}
+
+fn move_submenu(current: PanelId) -> Row {
+    let panels = PANELS
+        .iter()
+        .enumerate()
+        .filter(|(panel, _)| *panel != current);
+    let rows = panels
+        .map(|(panel, spec)| Row::action(spec.name, Action::Move(panel)))
+        .collect();
+    Row::submenu("Move to", vec![Row::submenu("Panel", rows)])
+}
+
+fn color_submenu(used: Option<Option<u32>>) -> Row {
+    let colors = theme::TAB_COLORS
+        .iter()
+        .copied()
+        .filter(|(_, color)| Some(*color) != used);
+    let rows = colors
+        .map(|(label, color)| {
+            Row::Item(Item {
+                label,
+                color,
+                entry: Entry::Run(Some(Action::Color(color))),
+            })
+        })
+        .collect();
+    Row::submenu("Set color", rows)
+}
+
+fn sort_submenu(label: &'static str) -> Row {
+    use SortKey::*;
+    let directions = [
+        ("Title (A–Z)", Title, false),
+        ("Title (Z–A)", Title, true),
+        ("URL (A–Z)", Url, false),
+        ("URL (Z–A)", Url, true),
+        ("Access time (oldest)", AccessTime, false),
+        ("Access time (newest)", AccessTime, true),
+    ];
+    Row::submenu(
+        label,
+        directions
+            .map(|(label, key, reverse)| Row::action(label, Action::Sort(key, reverse)))
+            .into(),
+    )
+}
+
+fn submenu_position(parent: Point<Pixels>, offset: Pixels, width: Pixels) -> Point<Pixels> {
+    let menu_width = px(theme::WIDTH);
+    let right = parent.x + menu_width;
+    let x = if right + menu_width <= width {
+        right
+    } else {
+        parent.x - menu_width
+    };
+    point(x, parent.y + offset)
+}
+
+impl Menu {
+    fn inset(&self) -> Pixels {
+        let header = if self.tools.is_empty() {
+            0.
+        } else {
+            theme::TOOLS + theme::SEPARATOR
+        };
+        px(theme::OUTER + 1. + header)
+    }
+
+    fn clamp(&self, position: Point<Pixels>, viewport: Size<Pixels>) -> Point<Pixels> {
+        let rows: Pixels = self.rows.iter().map(Row::height).sum();
+        let height = self.inset() + rows + px(theme::OUTER + 1.);
+        let x = position
+            .x
+            .min(viewport.width - px(theme::WIDTH))
+            .max(px(0.));
+        let y = position.y.min(viewport.height - height).max(px(0.));
+        point(x, y)
+    }
+
+    fn submenu_at(&self, index: usize) -> Option<(&Self, Pixels)> {
+        let Row::Item(Item {
+            entry: Entry::Submenu(menu),
+            ..
+        }) = self.rows.get(index)?
+        else {
+            return None;
+        };
+        let previous: Pixels = self.rows[..index].iter().map(Row::height).sum();
+        Some((menu, self.inset() + previous))
+    }
+
+    fn render(
+        &self,
+        position: Point<Pixels>,
+        viewport: Size<Pixels>,
+        depth: usize,
+        selected: Option<usize>,
+        cx: &mut Context<Browser>,
+    ) -> impl IntoElement {
+        v_flex()
+            .id(("tab-menu", depth))
+            .absolute()
+            .top(position.y)
+            .left(position.x)
+            .w(px(theme::WIDTH))
+            .max_w_full()
+            .max_h(viewport.height)
+            .overflow_y_scroll()
+            .bg(style::frame_bg())
+            .text_color(style::frame_fg())
+            .text_size(theme::font())
+            .rounded(px(theme::RADIUS))
+            .border_1()
+            .border_color(style::hover_overlay())
+            .shadow(theme::shadow())
+            .p(px(theme::OUTER))
+            .occlude()
+            .when(!self.tools.is_empty(), |menu| {
+                menu.child(
+                    h_flex().h(px(theme::TOOLS)).children(
+                        self.tools
+                            .iter()
+                            .enumerate()
+                            .map(|(index, tool)| tool.render(index, cx)),
+                    ),
+                )
+                .child(separator())
+            })
+            .children(
+                self.rows
+                    .iter()
+                    .enumerate()
+                    .map(|(index, row)| render_row(row, depth, index, selected == Some(index), cx)),
+            )
+    }
+}
+
+impl Tool {
+    fn undo(enabled: bool) -> Self {
+        Self {
+            label: "Undo close tab",
+            icon: style::icon::TOOLBAR_BACK,
+            action: enabled.then_some(Action::Undo),
+        }
+    }
+
+    fn render(&self, index: usize, cx: &mut Context<Browser>) -> Button {
+        let action = self.action;
+        Button::new(("tab-tool", index))
+            .ghost()
+            .with_size(ComponentSize::Small)
+            .flex_1()
+            .h_full()
+            .disabled(action.is_none())
+            .tooltip(self.label)
+            .accessibility_label(self.label)
+            .child(
+                svg()
+                    .data(self.icon)
+                    .size(px(theme::ICON))
+                    .text_color(style::frame_fg()),
+            )
+            .when_some(action, |button, action| {
+                button.on_click(
+                    cx.listener(move |this, _, window, cx| {
+                        this.run_menu_action(action, window, cx)
+                    }),
+                )
+            })
+    }
+}
+
+fn separator() -> Div {
+    div()
+        .flex_none()
+        .mx(px(theme::INNER))
+        .my(px(theme::OUTER))
+        .h(px(1.))
+        .bg(style::hover_overlay())
+}
+
+fn render_row(
+    row: &Row,
+    depth: usize,
+    index: usize,
+    selected: bool,
+    cx: &mut Context<Browser>,
+) -> AnyElement {
+    let Row::Item(item) = row else {
+        return separator().into_any_element();
+    };
+    let submenu = matches!(item.entry, Entry::Submenu(_));
+    h_flex()
+        .id(("tab-menu-item", index))
+        .flex_none()
+        .h(px(theme::ROW))
+        .px(px(theme::INNER * 2.))
+        .rounded(px(theme::ROW_RADIUS))
+        .gap(px(theme::INNER * 2.))
+        .child(item.label)
+        .hover(|row| row.bg(theme::hover()))
+        .when(selected, |row| row.bg(theme::hover()))
+        .when_some(item.color, |row, color| {
+            row.child(div().size(px(8.)).rounded_full().bg(rgb(color)))
+        })
+        .on_mouse_move(cx.listener(move |this, _, _, cx| {
+            this.highlight_menu_row(depth, submenu.then_some(index), cx)
+        }))
+        .map(|row| match item.entry {
+            Entry::Submenu(_) => {
+                row.child(div().flex_1())
+                    .child("›")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.highlight_menu_row(depth, Some(index), cx)
+                    }))
+            }
+            Entry::Run(None) => row.opacity(theme::DISABLED),
+            Entry::Run(Some(action)) => row.on_click(
+                cx.listener(move |this, _, window, cx| this.run_menu_action(action, window, cx)),
+            ),
+        })
+        .into_any_element()
+}

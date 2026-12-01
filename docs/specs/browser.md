@@ -93,6 +93,11 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 ### Tab menu and selection
 
 - [ ] Ctrl+click toggles a row or pinned tile without activating it. Shift+click selects the visible range in the same panel or pinned grid. A plain tab click or Escape clears the selection.
+- [ ] A right-button release on a tab or pinned tile opens a window-clamped menu at the pointer. Opening and dismissing the menu does not activate or move tabs. Escape and outside mouse-down dismiss the menu without running an action.
+- [ ] When opened on a selected row, actions apply to the selection in display order. Otherwise they apply only to the clicked tab. Copy writes one URL or visible title per line. Inline editing retains a custom title across page navigation; an empty title clears the override.
+- [ ] Pin and unpin use the same placement as drag and drop. Duplicate opens a copy next to its original in the same session. Undo close restores the closed URL, panel, position, and session.
+- [ ] Move to Panel uses the destination session. Set color marks rows and pinned tiles. Sort groups siblings independently and keeps subtrees intact. Group creates an `about:group` parent that lists its children. Flatten moves descendants to the selected branch root's depth.
+- [ ] Bookmarks, moving to another window, and reopening in a container are separate features. Creating or removing panels is not available for fixed panels.
 
 ### Page-opened tabs and tab state
 

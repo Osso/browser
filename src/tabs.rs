@@ -3,6 +3,9 @@ use std::ops::Range;
 
 use crate::engine::TabId;
 
+mod menu;
+pub use menu::{ClosedTab, ClosedTabs, TabPosition};
+
 /// Identifies a tab panel.
 pub type PanelId = usize;
 
@@ -650,6 +653,64 @@ mod tests {
         assert!(selection.contains(4));
         selection.forget(4);
         assert!(!selection.contains(4));
+    }
+
+    #[test]
+    fn menu_targets_follow_display_order_and_ignore_unselected_context_tab() {
+        let tree = tree();
+        let mut selection = TabSelection::default();
+        selection.toggle(&tree, 5);
+        selection.toggle(&tree, 2);
+        assert_eq!(selection.menu_targets(&tree, 5), [2, 5]);
+        assert_eq!(selection.menu_targets(&tree, 1), [1]);
+    }
+
+    #[test]
+    fn sort_moves_whole_subtrees_and_sorts_siblings_independently() {
+        let mut tree = tree();
+        tree.sort_branches(&[1, 2, 4, 5], |a, b| b.cmp(&a));
+        assert_eq!(ids(&tree), [5, 1, 4, 2, 3]);
+        assert_eq!(tree.branch(1), [1, 4, 2, 3]);
+        assert_eq!(tree.branch(2), [2, 3]);
+    }
+
+    #[test]
+    fn flatten_nested_branch_preserves_its_parent_and_frees_folded_rows() {
+        let mut tree = tree();
+        tree.toggle_fold(2);
+        tree.flatten(&[2]);
+        assert_eq!(tree.branch(2), [2]);
+        assert_eq!(tree.branch(1), [1, 2, 3, 4]);
+        let levels: Vec<_> = tree.rows(0).iter().map(|row| row.level).collect();
+        assert_eq!(levels, [0, 1, 1, 1, 0]);
+    }
+
+    #[test]
+    fn undo_restores_latest_url_session_and_sibling_position() {
+        let mut tree = tree();
+        let mut closed = ClosedTabs::default();
+        for (id, url, container) in [
+            (5, "https://first.example", None),
+            (2, "https://second.example", Some("work".into())),
+        ] {
+            closed.push(ClosedTab {
+                url: url.into(),
+                container,
+                position: tree.position(id).unwrap(),
+            });
+            let plan = tree.plan_close(id, false).unwrap();
+            tree.remove(plan);
+        }
+        let latest = closed.pop().unwrap();
+        assert_eq!(
+            (&*latest.url, latest.container.as_deref()),
+            ("https://second.example", Some("work"))
+        );
+        tree.insert(99, latest.position.panel, Placement::PanelEnd);
+        tree.place_tab(99, latest.position);
+        assert_eq!(tree.branch(1), [1, 99, 3, 4]);
+        assert_eq!(closed.pop().unwrap().url, "https://first.example");
+        assert!(closed.is_empty());
     }
 
     #[test]

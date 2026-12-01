@@ -24,6 +24,7 @@ mod history_panel;
 mod logins;
 mod sidebar;
 pub(crate) mod style;
+mod tab_menu;
 mod toolbar;
 
 use crate::Profile;
@@ -33,12 +34,13 @@ use crate::history::History;
 use crate::page::Page;
 use crate::prefs::{PANEL_CONTAINER_PREFS, Prefs};
 use crate::settings::Settings;
-use crate::tabs::{self, PanelId, Placement, Row, TabSelection, TabTree, Zone};
+use crate::tabs::{self, ClosedTabs, PanelId, Placement, Row, TabSelection, TabTree, Zone};
 use bookmarks_panel::BookmarksPanel;
 use config_page::{ConfigEvent, ConfigPage};
 use history_panel::{HistoryPanel, HistoryPanelEvent};
 use logins::Logins;
 use sidebar::{DropMarker, PANELS};
+use tab_menu::{GROUP_URL, TabMenu, TitleEdit};
 use toolbar::{Toolbar, ToolbarEvent};
 
 actions!(
@@ -72,8 +74,8 @@ pub fn bind_keys(cx: &mut App) {
 /// The browser's own page, drawn by the browser instead of WebKit.
 const CONFIG_URL: &str = "about:config";
 
-fn is_config_url(url: &str) -> bool {
-    url == CONFIG_URL
+fn is_internal_url(url: &str) -> bool {
+    matches!(url, CONFIG_URL | GROUP_URL)
 }
 
 /// How long a dragged tab hovers over another before that one activates
@@ -84,6 +86,9 @@ const DRAG_ACTIVATE_DELAY: Duration = Duration::from_millis(750);
 #[derive(Default)]
 struct TabState {
     title: SharedString,
+    custom_title: Option<SharedString>,
+    color: Option<u32>,
+    accessed: Option<Instant>,
     url: String,
     container: Option<ContainerId>,
     loading: bool,
@@ -134,6 +139,10 @@ pub struct Browser {
     page: Entity<Page>,
     tree: TabTree,
     selection: TabSelection,
+    tab_menu: Option<TabMenu>,
+    title_edit: Option<TitleEdit>,
+    group_focus: FocusHandle,
+    closed_tabs: ClosedTabs,
     tabs: HashMap<TabId, TabState>,
     active: TabId,
     active_panel: PanelId,
@@ -185,6 +194,10 @@ impl Browser {
             page,
             tree: TabTree::new(),
             selection: TabSelection::default(),
+            tab_menu: None,
+            title_edit: None,
+            group_focus: cx.focus_handle(),
+            closed_tabs: ClosedTabs::default(),
             tabs: HashMap::new(),
             active: 0,
             active_panel: 0,
@@ -267,7 +280,10 @@ impl Browser {
     fn dispatch_engine_event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             Event::Title { tab, title } => self.update_title(tab, title, cx),
-            Event::Uri { tab, uri } => self.update_uri(tab, uri, window, cx),
+            Event::Uri { tab, uri } if !self.is_internal_tab(tab) => {
+                self.update_uri(tab, uri, window, cx)
+            }
+            Event::Uri { .. } => {}
             Event::Loading { tab, loading } => self.update_loading(tab, loading, window, cx),
             Event::Audio {
                 tab,
@@ -369,7 +385,7 @@ impl Browser {
     fn update_uri(&mut self, tab: TabId, uri: String, window: &mut Window, cx: &mut Context<Self>) {
         self.update_tab(tab, |t| t.url = uri);
         if tab == self.active {
-            let covered = self.is_config_tab(tab);
+            let covered = self.is_internal_tab(tab);
             self.page.update(cx, |page, _| page.set_covered(covered));
         }
         self.sync_toolbar(tab, window, cx);
@@ -661,6 +677,7 @@ impl Browser {
             return;
         }
         let next = plan.successor;
+        self.remember_closed_tabs(&plan.doomed);
         for tab in self.tree.remove(plan) {
             self.selection.forget(tab);
             self.tabs.remove(&tab);
@@ -678,6 +695,9 @@ impl Browser {
 
     fn select_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         let switched = self.active != id;
+        self.close_tab_menu(cx);
+        self.title_edit = None;
+        self.update_tab(id, |state| state.accessed = Some(Instant::now()));
         if switched {
             self.close_logins(cx);
         }
@@ -688,7 +708,7 @@ impl Browser {
             self.active_panel = panel;
             self.panel_tabs.insert(panel, id);
         }
-        let covered = self.is_config_tab(id);
+        let covered = self.is_internal_tab(id);
         self.page
             .update(cx, |page, cx| page.activate(id, covered, cx));
         if switched {
@@ -699,7 +719,11 @@ impl Browser {
     }
 
     fn is_config_tab(&self, id: TabId) -> bool {
-        self.tabs.get(&id).is_some_and(|t| is_config_url(&t.url))
+        self.tabs.get(&id).is_some_and(|tab| tab.url == CONFIG_URL)
+    }
+
+    fn is_internal_tab(&self, id: TabId) -> bool {
+        self.tabs.get(&id).is_some_and(|t| is_internal_url(&t.url))
     }
 
     /// Shows a panel and activates its last active tab (Sidebery
@@ -726,14 +750,14 @@ impl Browser {
     }
 
     fn toggle_mute(&mut self, id: TabId, cx: &mut Context<Self>) {
-        let Some(state) = self.tabs.get_mut(&id) else {
-            return;
-        };
-        state.muted = !state.muted;
-        self.engine.send(Command::SetMuted {
-            tab: id,
-            muted: state.muted,
-        });
+        if let Some(state) = self.tabs.get(&id) {
+            self.set_tab_muted(id, !state.muted, cx);
+        }
+    }
+
+    fn set_tab_muted(&mut self, id: TabId, muted: bool, cx: &mut Context<Self>) {
+        self.update_tab(id, |state| state.muted = muted);
+        self.engine.send(Command::SetMuted { tab: id, muted });
         cx.notify();
     }
 
@@ -827,31 +851,24 @@ impl Browser {
     /// Loads `url` in the active tab; about:config is drawn by the browser.
     fn load(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
         self.close_logins(cx);
-        let tab = self.active;
-        let internal = is_config_url(&url);
-        if internal {
-            self.update_tab(tab, |t| {
-                t.title = CONFIG_URL.into();
-                t.favicon = None;
-                t.loading = false;
-            });
-        } else {
-            self.engine.send(Command::Load {
-                tab,
-                url: url.clone(),
-            });
-        }
-        self.update_uri(tab, url, window, cx);
+        self.load_tab_url(self.active, &url, window, cx);
         self.focus_content(window, cx);
     }
 
     fn focus_content(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_config_tab(self.active) {
-            self.config_page
-                .update(cx, |config, cx| config.focus(window, cx));
-        } else {
-            self.page.update(cx, |page, cx| page.focus(window, cx));
+        match self.active_url() {
+            CONFIG_URL => self
+                .config_page
+                .update(cx, |config, cx| config.focus(window, cx)),
+            GROUP_URL => self.group_focus.focus(window, cx),
+            _ => self.page.update(cx, |page, cx| page.focus(window, cx)),
         }
+    }
+
+    fn active_url(&self) -> &str {
+        self.tabs
+            .get(&self.active)
+            .map_or("", |tab| tab.url.as_str())
     }
 
     fn execute_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -886,7 +903,13 @@ impl Browser {
                 .update(cx, |toolbar, cx| toolbar.focus_login_key(window, cx));
             return;
         }
-        if self.selection.clear() {
+        let menu_closed = self.close_tab_menu(cx);
+        let edit_canceled = self.title_edit.take().is_some();
+        let selection_cleared = self.selection.clear();
+        if menu_closed || edit_canceled || selection_cleared {
+            if menu_closed || edit_canceled {
+                self.focus_content(window, cx);
+            }
             cx.notify();
             return;
         }
@@ -943,6 +966,7 @@ impl Render for Browser {
             .child(self.render_page_column(cx))
             .children(self.render_logins(cx))
             .children(self.render_bookmark_popup(window, cx))
+            .children(self.render_tab_menu(window, cx))
     }
 }
 
@@ -957,11 +981,11 @@ impl Browser {
     }
 
     fn render_page_column(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let internal_page = self.is_config_tab(self.active);
-        let content = if internal_page {
-            self.config_page.clone().into_any_element()
-        } else {
-            self.page.clone().into_any_element()
+        let internal_page = self.is_internal_tab(self.active);
+        let content = match self.active_url() {
+            CONFIG_URL => self.config_page.clone().into_any_element(),
+            GROUP_URL => self.render_group_page(cx).into_any_element(),
+            _ => self.page.clone().into_any_element(),
         };
         v_flex()
             .flex_1()

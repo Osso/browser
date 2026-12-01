@@ -113,6 +113,17 @@ fn selection_outline(active: bool) -> Div {
         .border_color(style::accent())
 }
 
+fn tab_color_mark(color: u32) -> Div {
+    div()
+        .absolute()
+        .left_0()
+        .top(px(style::RADIUS))
+        .bottom(px(style::RADIUS))
+        .w(px(2.))
+        .rounded_full()
+        .bg(rgb(color))
+}
+
 /// An SVG icon. GPUI paints an SVG with its own text colour, not the
 /// parent's.
 fn icon_svg(data: &'static [u8], size: f32, color: impl Into<Hsla>) -> Svg {
@@ -366,6 +377,9 @@ impl Browser {
                 self.tab_container_color(tab)
                     .unwrap_or_else(|| PANELS[panel].color.rgb()),
             ))
+            .when_some(tab.and_then(|tab| tab.color), |tile, color| {
+                tile.child(tab_color_mark(color))
+            })
             .when_some(tab.filter(|t| t.playing || t.muted), |this, tab| {
                 this.child(pinned_audio_badge(tab))
             })
@@ -399,6 +413,12 @@ impl Browser {
         .on_mouse_down(
             MouseButton::Middle,
             cx.listener(move |this, _, window, cx| this.close_tab(id, window, cx)),
+        )
+        .on_mouse_up(
+            MouseButton::Right,
+            cx.listener(move |this, event: &MouseUpEvent, _, cx| {
+                this.open_tab_menu(id, event.position, cx);
+            }),
         )
         .on_drag(DraggedTab(id), self.drag_preview(id))
     }
@@ -556,7 +576,10 @@ impl Browser {
             .when_some(tab.filter(|_| audible), |this, tab| {
                 this.child(self.render_audio_button(id, tab, cx))
             })
-            .child(self.render_tab_title(tab, audible))
+            .child(self.render_tab_title(id, tab, audible))
+            .when_some(tab.and_then(|tab| tab.color), |body, color| {
+                body.child(tab_color_mark(color))
+            })
             .child(self.render_close_button(id, cx))
             .children(self.tab_indicator(tab, row.panel))
     }
@@ -570,7 +593,7 @@ impl Browser {
         (panel != 0).then(|| tab_stripe(PANELS[panel].color.rgb(), PANEL_WIDTH))
     }
 
-    fn render_tab_title(&self, tab: Option<&TabState>, audible: bool) -> Div {
+    fn render_tab_title(&self, id: TabId, tab: Option<&TabState>, audible: bool) -> Div {
         let title_indent = if audible {
             style::FAVICON - 1.0 + style::AUDIO_BUTTON
         } else {
@@ -586,7 +609,12 @@ impl Browser {
             .group_hover("tab-row", |s| s.right(scaled_px(style::TAB_HEIGHT)))
             .line_height(scaled_px(style::TITLE_LINE))
             .truncate()
-            .child(tab.map_or_else(|| SharedString::from(""), |t| t.title.clone()))
+            .map(|title| match self.render_title_edit(id) {
+                Some(input) => title.child(input),
+                None => title.child(
+                    tab.map_or_else(SharedString::default, |tab| tab.display_title().clone()),
+                ),
+            })
     }
 
     /// The favicon; on a parent it also folds and unfolds the branch.
@@ -726,7 +754,7 @@ impl Browser {
         let title = self
             .tabs
             .get(&id)
-            .map_or_else(SharedString::default, |t| t.title.clone());
+            .map_or_else(SharedString::default, |t| t.display_title().clone());
         move |_, _, _, cx| {
             let title = title.clone();
             cx.new(|_| DragPreview { title })
