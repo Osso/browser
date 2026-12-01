@@ -130,10 +130,9 @@ impl Browser {
         }
     }
 
-    pub(crate) fn refresh_visible_history(&mut self, cx: &mut Context<Self>) {
-        if self.sidebar_view == SidebarView::History {
-            self.history_panel.update(cx, |panel, cx| panel.refresh(cx));
-        }
+    pub(crate) fn refresh_visible_history(&self, cx: &mut Context<Self>) {
+        self.history_panel
+            .update(cx, |panel, cx| panel.refresh_if_visible(cx));
     }
 
     pub(crate) fn refresh_preferences(&self, cx: &mut Context<Self>) {
