@@ -5,7 +5,7 @@ use gpui_kit::{Context, Window};
 use super::{Action, Browser, NamedRow, Row};
 use crate::browser::copy_tabs::named_templates;
 use crate::engine::TabId;
-use crate::tabs::{PanelId, TabTree};
+use crate::tabs::TabTree;
 
 #[derive(Clone, Copy)]
 pub(in crate::browser) enum RelatedTabs {
