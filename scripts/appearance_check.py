@@ -16,7 +16,7 @@ from layout import (APPEARANCE_FIXTURE_LINK, BOOKMARKS_BUTTON, MARGIN, NOTICE_RE
                     PAGE_X, PAGE_Y, PANEL_TABS,
                     PREVIEW_PROBE_X, SCREEN_HEIGHT, SIDEBAR_WIDTH, STYLE,
                     TAB_HEIGHT, TAB_LIST_TOP, TAB_PITCH, seat_px, tab_row,
-                    unread_marker_region)
+                    tooltip_caption_region, unread_marker_region)
 from sidebar_check import pixels, require, words
 from tab_menu_check import Probe as MenuProbe, text_positions
 
@@ -55,8 +55,8 @@ class Probe(MenuProbe):
             return None
         return tuple(self.wait(f"tab-{title.lower()}", found))
 
-    def row_color(self, index, color, *, expected=True):
-        area = unread_marker_region(index)
+    def row_color(self, index, color, *, expected=True, level=0):
+        area = unread_marker_region(index, level=level)
         label = f"unread-{index}-{expected}"
         return self.wait(label, lambda image: True if (color in pixels(image, area)) == expected else None)
 
@@ -113,10 +113,10 @@ def preview_without_image_case(probe):
 
 def disabled_preview_fallback_case(probe):
     _, y = probe.locate("New Tab")
-    tooltip = (SIDEBAR_WIDTH, y, seat_px(280), seat_px(54))
+    tooltip = tooltip_caption_region(y)
     inline = (seat_px(5), y + TAB_HEIGHT // 2 + seat_px(2), SIDEBAR_WIDTH - seat_px(10), seat_px(44))
     probe.seat.move(SIDEBAR_WIDTH // 2, y)
-    probe.wait("disabled-inline-fallback-uses-tooltip", lambda image: next(iter(text_positions(image, "New Tab", tooltip)), None))
+    probe.wait("disabled-inline-fallback-uses-tooltip", lambda image: next(iter(text_positions(image, "New Tab", tooltip, psm=7)), None))
     image = probe.seat.screenshot("no-inline-fallback")
     require(not text_positions(image, "New Tab", inline), "inline caption appeared with fallback off")
 
@@ -207,7 +207,7 @@ def adornment_case(probe):
     _, cedar_y = probe.locate("Cedar")
     probe.page_color(ATLAS)
     index = round((cedar_y - tab_row(0)[1]) / TAB_PITCH)
-    probe.row_color(index, FRAME_TEXT)
+    probe.row_color(index, FRAME_TEXT, level=1)
     tint_probe = (SIDEBAR_WIDTH // 2, cedar_y, 1, 1)
     probe.wait("domain-tints-unselected-row", lambda image: True
                if pixels(image, tint_probe) != [(40, 40, 40)] else None)
@@ -216,7 +216,7 @@ def adornment_case(probe):
     probe.seat.click(SIDEBAR_WIDTH // 2, cedar_y)
     probe.page("Cedar document")
     probe.seat.move(*PAGE_MIDDLE)
-    probe.row_color(index, FRAME_TEXT, expected=False)
+    probe.row_color(index, FRAME_TEXT, expected=False, level=1)
 
 
 def bookmark_unread_case(probe):
@@ -251,13 +251,13 @@ def seed_bookmark(out, server):
 def tooltip_case(probe):
     probe.open("Atlas")
     _, y = probe.locate("Atlas")
-    area = (SIDEBAR_WIDTH, y, seat_px(300), seat_px(57))
+    area = tooltip_caption_region(y)
     probe.seat.move(SIDEBAR_WIDTH // 2, y)
     early = probe.seat.screenshot("tooltip-before-delay")
-    require(not text_positions(early, "Atlas", area), "tooltip appeared before the delay")
-    probe.wait("tooltip-after-delay", lambda image: next(iter(text_positions(image, "Atlas", area)), None))
+    require(not text_positions(early, "Atlas", area, psm=7), "tooltip appeared before the delay")
+    probe.wait("tooltip-after-delay", lambda image: next(iter(text_positions(image, "Atlas", area, psm=7)), None))
     probe.seat.move(*PAGE_MIDDLE)
-    probe.wait("tooltip-dismissed", lambda image: True if not text_positions(image, "Atlas", area) else None)
+    probe.wait("tooltip-dismissed", lambda image: True if not text_positions(image, "Atlas", area, psm=7) else None)
 
 
 def chrome_case(probe):

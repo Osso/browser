@@ -175,10 +175,17 @@ PREVIEW_PROBE_X = SIDEBAR_WIDTH + STYLE["PREVIEW_EDGE"] + seat_px(210)
 NOTICE_REGION = (0, SCREEN_HEIGHT - seat_px(175), SIDEBAR_WIDTH, seat_px(175))
 
 
-def unread_marker_region(index):
+def unread_marker_region(index, *, level=0):
     top = TAB_LIST_TOP + index * TAB_PITCH
     size = STYLE["UNREAD_SIZE"] + seat_px(1)
-    return MARGIN + STYLE["UNREAD_OFFSET_X"], top + STYLE["UNREAD_OFFSET_Y"], size, size
+    left = MARGIN + STYLE["UNREAD_OFFSET_X"] + level * STYLE["INDENT"]
+    return left, top + STYLE["UNREAD_OFFSET_Y"], size, size
+
+
+def tooltip_caption_region(anchor_y):
+    """OCR the first caption line without the page content below it."""
+    left = SIDEBAR_WIDTH + STYLE["PREVIEW_EDGE"] + seat_px(2)
+    return left, anchor_y + seat_px(2), seat_px(120), seat_px(17)
 MENU_BG = (40, 40, 40)
 MENU_RIM = (59, 59, 59)
 MENU_WIDTH = STYLE["WIDTH"]
