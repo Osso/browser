@@ -242,6 +242,31 @@ impl Bookmarks {
         Ok(())
     }
 
+    pub fn copy_selected(&mut self, ids: &[BookmarkId], target: Drop) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        for &id in ids {
+            self.parent(id)?;
+            self.drop_parent(id, target)?;
+        }
+        let parent = self.drop_parent(self.next_id, target)?;
+        let mut order = self.child_ids_without(parent, self.next_id);
+        let index = Self::drop_index(&order, target)?;
+        let originals = self.ordered_selection(ids, true);
+        let next_id = self
+            .next_id
+            .checked_add(originals.len() as u64)
+            .context("bookmark IDs exhausted")?;
+        let copies = clone_bookmark_branches(originals, self.next_id..next_id, parent);
+        let copied_roots = copies.iter().filter(|node| node.parent == Some(parent));
+        order.splice(index..index, copied_roots.map(|node| node.id));
+        self.nodes.extend(copies);
+        self.next_id = next_id;
+        self.set_order(parent, &order);
+        Ok(())
+    }
+
     pub fn delete_selected(&mut self, ids: &[BookmarkId]) -> Result<DeletedBookmarks> {
         for &id in ids {
             self.parent(id)?;
@@ -457,6 +482,29 @@ impl Bookmarks {
     }
 }
 
+fn clone_bookmark_branches(
+    originals: Vec<&Node>,
+    new_ids: std::ops::Range<BookmarkId>,
+    destination: BookmarkId,
+) -> Vec<Node> {
+    let mut copied_ids = HashMap::new();
+    originals
+        .into_iter()
+        .zip(new_ids)
+        .map(|(original, id)| {
+            let parent = original
+                .parent
+                .and_then(|parent| copied_ids.get(&parent).copied());
+            copied_ids.insert(original.id, id);
+            Node {
+                id,
+                parent: Some(parent.unwrap_or(destination)),
+                ..original.clone()
+            }
+        })
+        .collect()
+}
+
 fn restore_link(node: &Node, parent: Option<u64>) -> Option<TabBookmark> {
     Some(TabBookmark {
         id: node.id,
@@ -579,6 +627,85 @@ mod tests {
         );
         assert_eq!(tree.node(b).unwrap().parent, Some(a));
         tree.validate().unwrap();
+    }
+
+    #[test]
+    fn copying_selected_bookmarks_keeps_originals_and_persists_new_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bookmarks.json");
+        let mut tree = Bookmarks::default();
+        let dest = tree
+            .insert(OTHER, Kind::Folder, "Destination".into(), None, 1)
+            .unwrap();
+        let anchor = tree
+            .insert(dest, Kind::Folder, "Anchor".into(), None, 2)
+            .unwrap();
+        let mut parent = page(10, None, "Field notes");
+        parent.details = Some(TabBookmarkDetails {
+            folded: true,
+            ..Default::default()
+        });
+        let child = page(11, Some(10), "Diary");
+        let separate = page(12, None, "Index");
+        let entries = SavedBookmark::from_tabs(&[parent, child, separate], true);
+        tree.insert_saved(OTHER, &entries, 123).unwrap();
+        let folder = tree.children(OTHER)[1].id;
+        let leaf = tree.children(OTHER)[2].id;
+        let nested = tree.children(folder)[1].id;
+        let originals: Vec<_> = tree
+            .ordered_selection(&[folder, leaf], true)
+            .into_iter()
+            .cloned()
+            .collect();
+
+        assert!(tree.copy_selected(&[folder], Drop::Inside(folder)).is_err());
+        tree.copy_selected(&[leaf, nested, folder, folder], Drop::Before(anchor))
+            .unwrap();
+        let siblings = tree.children(dest);
+        assert_eq!(
+            siblings
+                .iter()
+                .map(|node| node.title.as_str())
+                .collect::<Vec<_>>(),
+            ["Field notes", "Index", "Anchor"]
+        );
+        let copies: Vec<_> = tree
+            .ordered_selection(&[siblings[0].id, siblings[1].id], true)
+            .into_iter()
+            .cloned()
+            .collect();
+        assert_eq!(copies.len(), originals.len());
+        let original_ids: HashSet<_> = originals.iter().map(|node| node.id).collect();
+        assert_eq!(
+            copies
+                .iter()
+                .map(|node| node.id)
+                .collect::<HashSet<_>>()
+                .len(),
+            copies.len()
+        );
+        for (copy, original) in copies.iter().zip(&originals) {
+            assert!(!original_ids.contains(&copy.id));
+            assert_eq!(copy.title, original.title);
+            assert_eq!(copy.kind, original.kind);
+            assert_eq!(copy.url, original.url);
+            assert_eq!(copy.tab, original.tab);
+            assert_eq!(copy.added, original.added);
+        }
+        assert_eq!(
+            copies.iter().map(|node| node.parent).collect::<Vec<_>>(),
+            [
+                Some(dest),
+                Some(copies[0].id),
+                Some(copies[0].id),
+                Some(dest)
+            ]
+        );
+        tree.save(&path).unwrap();
+        let reopened = Bookmarks::load(&path).unwrap();
+        for node in copies.iter().chain(&originals) {
+            assert_eq!(reopened.node(node.id), Some(node));
+        }
     }
 
     #[test]

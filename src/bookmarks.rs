@@ -290,11 +290,14 @@ impl Bookmarks {
     fn drop_order(&self, id: BookmarkId, target: Drop) -> Result<(BookmarkId, Vec<BookmarkId>)> {
         let parent = self.drop_parent(id, target)?;
         let mut order = self.child_ids_without(parent, id);
+        let index = Self::drop_index(&order, target)?;
+        order.insert(index, id);
+        Ok((parent, order))
+    }
+
+    fn drop_index(order: &[BookmarkId], target: Drop) -> Result<usize> {
         let (anchor, offset) = match target {
-            Drop::Inside(_) => {
-                order.push(id);
-                return Ok((parent, order));
-            }
+            Drop::Inside(_) => return Ok(order.len()),
             Drop::Before(anchor) => (anchor, 0),
             Drop::After(anchor) => (anchor, 1),
         };
@@ -302,8 +305,7 @@ impl Bookmarks {
             .iter()
             .position(|&sibling| sibling == anchor)
             .context("bookmark drop target is missing")?;
-        order.insert(index + offset, id);
-        Ok((parent, order))
+        Ok(index + offset)
     }
 
     fn child_ids_without(&self, parent: BookmarkId, excluded: BookmarkId) -> Vec<BookmarkId> {

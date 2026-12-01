@@ -37,7 +37,7 @@ impl Browser {
             return None;
         }
         let filter = self.sidebar_search.needle().filter(|_| active);
-        nav_count_label(self.bookmark_nav_count(panel.root, filter))
+        nav_count_label(self.bookmark_nav_count(panel.root, filter, panel.recent))
     }
 }
 

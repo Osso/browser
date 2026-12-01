@@ -148,27 +148,9 @@ impl BookmarksPanel {
     fn walk_rows(
         &self,
         root: Option<BookmarkId>,
-        expanded: impl Fn(BookmarkId) -> bool,
+        expanded: impl Fn(&Node) -> bool,
     ) -> Vec<(&Node, usize)> {
-        let children = self.tree.child_lists();
-        let roots = match root {
-            Some(root) => children.get(&root).cloned().unwrap_or_default(),
-            None => ROOTS
-                .iter()
-                .filter_map(|&(id, _)| self.tree.node(id))
-                .collect(),
-        };
-        let mut pending: Vec<_> = roots.into_iter().rev().map(|root| (root, 0)).collect();
-        let mut rows = Vec::new();
-        while let Some((node, depth)) = pending.pop() {
-            rows.push((node, depth));
-            if let Some(list) = children.get(&node.id)
-                && expanded(node.id)
-            {
-                pending.extend(list.iter().rev().map(|&child| (child, depth + 1)));
-            }
-        }
-        rows
+        walk_bookmark_rows(&self.tree, root, expanded)
     }
 
     fn filtered_rows(&self, root: Option<BookmarkId>, needle: &str) -> Vec<(&Node, usize, bool)> {
@@ -204,6 +186,49 @@ impl BookmarksPanel {
     pub(super) fn clear_marker(&mut self) {
         self.marker = None;
     }
+}
+
+fn walk_bookmark_rows(
+    tree: &Bookmarks,
+    root: Option<BookmarkId>,
+    descend: impl Fn(&Node) -> bool,
+) -> Vec<(&Node, usize)> {
+    let children = tree.child_lists();
+    let roots = match root {
+        Some(root) => children.get(&root).cloned().unwrap_or_default(),
+        None => ROOTS.iter().filter_map(|&(id, _)| tree.node(id)).collect(),
+    };
+    let mut pending: Vec<_> = roots.into_iter().rev().map(|root| (root, 0)).collect();
+    let mut rows = Vec::new();
+    while let Some((node, depth)) = pending.pop() {
+        rows.push((node, depth));
+        if let Some(list) = children.get(&node.id)
+            && descend(node)
+        {
+            pending.extend(list.iter().rev().map(|&child| (child, depth + 1)));
+        }
+    }
+    rows
+}
+
+fn count_bookmark_search_results(
+    tree: &Bookmarks,
+    root: Option<BookmarkId>,
+    needle: &str,
+    recent: bool,
+) -> usize {
+    if recent {
+        return tree
+            .recent(root)
+            .into_iter()
+            .filter(|node| bookmark_matches(node, needle))
+            .count();
+    }
+    // A matching folder is one result. Expanding it reveals content, not more results.
+    walk_bookmark_rows(tree, root, |node| !bookmark_matches(node, needle))
+        .into_iter()
+        .filter(|(node, _)| bookmark_matches(node, needle))
+        .count()
 }
 
 fn bookmark_matches(node: &Node, needle: &str) -> bool {
@@ -452,7 +477,7 @@ impl Browser {
                 .collect();
         }
         self.bookmarks
-            .walk_rows(root, |id| !self.bookmark_folder_folded(id))
+            .walk_rows(root, |node| !self.bookmark_folder_folded(node.id))
             .into_iter()
             .map(|(node, depth)| (node, depth, false))
             .collect()
@@ -713,8 +738,54 @@ impl Browser {
 mod tests {
     use std::rc::Rc;
 
-    use super::BookmarkStore;
-    use crate::bookmarks::{Bookmarks, Kind, OTHER};
+    use super::{BookmarkStore, count_bookmark_search_results};
+    use crate::bookmarks::{Bookmarks, Kind, MENU, OTHER};
+
+    #[test]
+    fn search_count_treats_a_matched_folder_as_one_tree_result() {
+        let mut tree = Bookmarks::default();
+        let folder = tree
+            .insert(OTHER, Kind::Folder, "Orchid folder".into(), None, 1)
+            .unwrap();
+        let url_match = Some("https://example.test/orchid".into());
+        for (parent, title, url) in [
+            (
+                folder,
+                "Orchid guide",
+                Some("https://example.test/guide".into()),
+            ),
+            (
+                folder,
+                "Unrelated",
+                Some("https://example.test/unrelated".into()),
+            ),
+            (OTHER, "Reference", url_match.clone()),
+            (MENU, "Orchid menu link", url_match),
+        ] {
+            tree.insert(parent, Kind::Bookmark, title.into(), url, 2)
+                .unwrap();
+        }
+        assert_eq!(
+            count_bookmark_search_results(&tree, Some(OTHER), "orchid", false),
+            2
+        );
+        assert_eq!(
+            count_bookmark_search_results(&tree, Some(folder), "orchid", false),
+            1
+        );
+        assert_eq!(
+            count_bookmark_search_results(&tree, None, "orchid", false),
+            3
+        );
+        assert_eq!(
+            count_bookmark_search_results(&tree, Some(OTHER), "orchid", true),
+            2
+        );
+        assert_eq!(
+            count_bookmark_search_results(&tree, Some(OTHER), "folder", true),
+            0
+        );
+    }
 
     #[test]
     fn deferred_load_reads_bookmarks_only_after_first_use() {
