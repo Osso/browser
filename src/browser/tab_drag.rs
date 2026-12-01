@@ -2,7 +2,6 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use sidebar::DraggedTab;
-use window_drag::WindowPayload;
 
 const NAV_HOVER_DELAY: Duration = Duration::from_millis(750);
 const HIDDEN_NAV_HOVER_DELAY: Duration = Duration::from_millis(250);
@@ -12,7 +11,7 @@ pub(super) enum HoverTarget {
     Tab { id: TabId, pointer: bool },
     Panel(PanelId),
     HiddenPanels,
-    Bookmarks(Option<PanelId>),
+    BookmarkPanel(Option<PanelId>),
 }
 
 pub(super) struct DragHover {
@@ -29,7 +28,7 @@ enum HoverEffect {
     ToggleBranch(TabId),
     SwitchPanel(PanelId),
     ShowHiddenPanels,
-    OpenBookmarks(Option<PanelId>),
+    OpenBookmarkPanel(Option<PanelId>),
 }
 
 impl HoverEffect {
@@ -37,7 +36,7 @@ impl HoverEffect {
         let (delay, modifier) = match self {
             Self::Activate(_) => ("tabs.dnd_activate_delay", "tabs.dnd_activate_modifier"),
             Self::ToggleBranch(_) => ("tabs.dnd_expand_delay", "tabs.dnd_expand_modifier"),
-            Self::SwitchPanel(_) | Self::OpenBookmarks(_) => return NAV_HOVER_DELAY,
+            Self::SwitchPanel(_) | Self::OpenBookmarkPanel(_) => return NAV_HOVER_DELAY,
             Self::ShowHiddenPanels => return HIDDEN_NAV_HOVER_DELAY,
         };
         hover_delay(prefs, modifiers, delay, modifier)
@@ -49,8 +48,8 @@ pub(super) struct TabDrag {
     started: Instant,
 }
 
-pub(super) fn capture_drag_release(cx: &mut Context<Browser>) -> impl IntoElement {
-    let dispatch = cx.listener(Browser::release_sidebar_drag);
+pub(super) fn capture_tear_off(cx: &mut Context<Browser>) -> impl IntoElement {
+    let dispatch = cx.listener(Browser::tear_off_tab_drag);
     canvas(
         |_, _, _| (),
         move |_, _, window, _| {
@@ -73,7 +72,7 @@ impl Browser {
         });
     }
 
-    fn release_sidebar_drag(
+    fn tear_off_tab_drag(
         &mut self,
         event: &MouseUpEvent,
         window: &mut Window,
@@ -82,47 +81,26 @@ impl Browser {
         if event.button != MouseButton::Left || !cx.has_active_drag() {
             return;
         }
-        let bounds = Bounds::new(Point::default(), window.viewport_size());
-        if !bounds.contains(&event.position) {
-            self.release_outside_window(window, cx);
+        let viewport = Bounds::new(Point::default(), window.viewport_size());
+        let over_sidebar = event.position.x < style::scaled_px(style::SIDEBAR_WIDTH);
+        if over_sidebar && viewport.contains(&event.position) {
             return;
         }
-        if event.position.x >= style::scaled_px(style::SIDEBAR_WIDTH) {
-            self.release_over_page(window, cx);
-        }
-    }
-
-    fn release_outside_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let payload = self.tab_drag.take().map(|drag| WindowPayload::Tabs {
-            ids: self.drag_tab_ids(&drag),
-            tear_off: self.can_tear_off(&drag),
-        });
-        let payload = payload.or_else(|| self.bookmark_drag.take().map(WindowPayload::Bookmarks));
-        if let Some(payload) = payload {
-            cx.stop_active_drag(window);
-            cx.stop_propagation();
-            window_drag::queue_release(self, payload, cx);
-        }
-    }
-
-    fn release_over_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(drag) = self.tab_drag.take() else {
             return;
         };
-        if self.can_tear_off(&drag) {
-            cx.stop_active_drag(window);
-            cx.stop_propagation();
-            let ids = self.drag_tab_ids(&drag);
-            self.move_tabs_to_new_window(&ids, window, cx);
+        if !self.can_tear_off(&drag) {
+            return;
         }
-    }
-
-    fn drag_tab_ids(&self, drag: &TabDrag) -> Vec<TabId> {
-        drag.payload
+        cx.stop_active_drag(window);
+        cx.stop_propagation();
+        let ids: Vec<_> = drag
+            .payload
             .roots()
             .iter()
             .flat_map(|&id| self.tree.branch(id))
-            .collect()
+            .collect();
+        self.move_tabs_to_new_window(&ids, window, cx);
     }
 
     fn can_tear_off(&self, drag: &TabDrag) -> bool {
@@ -204,13 +182,11 @@ impl Browser {
                 vec![HoverEffect::ShowHiddenPanels]
             }
             HoverTarget::Tab { id, pointer } => self.row_hover_effects(id, pointer, prefs),
-            HoverTarget::Bookmarks(panel) => {
-                let unchanged =
-                    self.sidebar_view == SidebarView::Bookmarks && self.active_auxiliary == panel;
-                (!unchanged)
-                    .then_some(HoverEffect::OpenBookmarks(panel))
-                    .into_iter()
-                    .collect()
+            HoverTarget::BookmarkPanel(panel)
+                if self.sidebar_view != SidebarView::Bookmarks
+                    || self.active_auxiliary != panel =>
+            {
+                vec![HoverEffect::OpenBookmarkPanel(panel)]
             }
             _ => Vec::new(),
         }
@@ -245,10 +221,10 @@ impl Browser {
             }
             HoverEffect::ToggleBranch(id) if self.tree.is_parent(id) => self.toggle_fold(id, cx),
             HoverEffect::SwitchPanel(panel) => self.select_panel(panel, window, cx),
-            HoverEffect::OpenBookmarks(Some(panel)) => {
+            HoverEffect::OpenBookmarkPanel(Some(panel)) => {
                 self.select_auxiliary_panel(panel, window, cx)
             }
-            HoverEffect::OpenBookmarks(None) => self.select_bookmarks_launcher(window, cx),
+            HoverEffect::OpenBookmarkPanel(None) => self.open_bookmarks_subpanel(window, cx),
             HoverEffect::ShowHiddenPanels => {
                 self.hidden_panels_open = true;
                 cx.notify();

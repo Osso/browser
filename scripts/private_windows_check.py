@@ -8,7 +8,7 @@ from threading import Thread
 
 import seat
 from layout import (BOOKMARK_ROWS, BOOKMARKS_BUTTON, CLOCK, DOCUMENT_SESSION_CROP,
-                    HISTORY_ROWS, RECENT_ROWS, bookmark_popup)
+                    HISTORY_ROWS, RECENT_ROWS, bookmark_menu_item, bookmark_popup)
 from recent_check import open_recent
 from sidebar_check import require
 from tab_menu_check import CTRL, CONTAINER_PROFILE, DocumentServer
@@ -118,11 +118,14 @@ def check_bookmark(probe, normal):
     probe.navigate("Birch")
     probe.seat.key("d", CTRL)
     probe.seat.click(*BOOKMARKS_BUTTON)
+    visible_text(probe, "Other Bookmarks", dimensions(BOOKMARK_ROWS))
     anchor = visible_text(probe, "Birch", dimensions(BOOKMARK_ROWS))
     probe.seat.click(*anchor, button="right")
-    bounds = dimensions(bookmark_popup(anchor))
-    probe.seat.click(*visible_text(probe, "Open in", bounds))
-    probe.seat.click(*visible_text(probe, "Open in private window", bounds))
+    bounds = bookmark_popup(anchor)
+    visible_text(probe, "Move to", dimensions(bounds))
+    probe.seat.click(*bookmark_menu_item(bounds, 3))
+    visible_text(probe, "New window", dimensions(bounds))
+    probe.seat.click(*bookmark_menu_item(bounds, 4))
     private = window_id(probe, "Birch", private=True)
     focus(probe.seat, private)
     probe.page("Birch document")

@@ -12,7 +12,7 @@ use crate::containers::ContainerId;
 use crate::engine::{Command, Event, TabId};
 use crate::presenter::WaylandObject;
 use crate::session::WindowSession;
-use crate::tabs::{Drop, Placement, TabTree};
+use crate::tabs::{Placement, TabTree};
 
 pub(super) struct WindowControls {
     pub(super) id: WindowId,
@@ -36,7 +36,6 @@ struct Transfer {
     ids: Vec<TabId>,
     active: Option<TabId>,
     successor: Option<TabId>,
-    target: Option<Drop>,
 }
 
 impl Transfer {
@@ -56,7 +55,6 @@ impl Transfer {
             ids,
             active,
             successor,
-            target: None,
         })
     }
 }
@@ -252,39 +250,6 @@ impl Browser {
         }
     }
 
-    pub(super) fn drop_tabs_in_window(
-        &mut self,
-        ids: &[TabId],
-        destination: &BrowserWindow,
-        target: Drop,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(mut transfer) = Transfer::plan(self, ids) else {
-            return;
-        };
-        transfer.target = Some(target);
-        let move_tabs = self.prefs.borrow().bool("tabs.dnd_move_tabs");
-        let result = match (move_tabs, self.private) {
-            (true, false) => self.move_tabs(transfer, destination, window, cx),
-            _ => self
-                .copy_dropped_tabs(&transfer.incoming, destination, target, cx)
-                .map(|()| {
-                    if move_tabs {
-                        self.remove_reopened_originals(
-                            &transfer.ids,
-                            transfer.remaining,
-                            window,
-                            cx,
-                        );
-                    }
-                }),
-        };
-        if let Err(error) = result {
-            self.report_window_error(error, cx);
-        }
-    }
-
     fn move_tabs(
         &mut self,
         transfer: Transfer,
@@ -298,13 +263,12 @@ impl Browser {
             ids,
             active,
             successor,
-            target,
         } = transfer;
         let surface_ids = self.window_surface_ids(&ids, cx);
-        destination.update(cx, |browser, window, cx| -> Result<()> {
-            self.move_window_surfaces(browser, &surface_ids, window, cx)?;
+        destination.update(cx, |target, window, cx| -> Result<()> {
+            self.move_window_surfaces(target, &surface_ids, window, cx)?;
             let states = self.take_tab_states(&ids, cx);
-            browser.receive_moved_tabs(incoming, states, active, target, window, cx);
+            target.receive_moved_tabs(incoming, states, active, window, cx);
             Ok(())
         })??;
         self.finish_window_move(remaining, &ids, active.and(successor), window, cx);
@@ -380,7 +344,6 @@ impl Browser {
         incoming: TabTree,
         states: HashMap<TabId, TabState>,
         active: Option<TabId>,
-        target: Option<Drop>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -388,9 +351,9 @@ impl Browser {
         let select = if empty {
             active.or_else(|| incoming.ids().next())
         } else {
-            active.filter(|id| target.is_some() || incoming.panel(*id) == Some(self.active_panel))
+            active.filter(|id| incoming.panel(*id) == Some(self.active_panel))
         };
-        self.append_window_tabs(incoming, target);
+        self.tree.append_tabs(incoming);
         self.tabs.extend(states);
         if let Some(id) = select {
             self.select_tab(id, window, cx);
@@ -401,17 +364,6 @@ impl Browser {
         self.fill_empty_panels(window, cx);
         self.session_changed(cx);
         cx.notify();
-    }
-
-    pub(super) fn append_window_tabs(&mut self, incoming: TabTree, target: Option<Drop>) {
-        let roots: Vec<_> = incoming
-            .session_nodes()
-            .filter_map(|node| node.parent.is_none().then_some(node.id))
-            .collect();
-        self.tree.append_tabs(incoming);
-        if let Some(target) = target {
-            self.tree.move_branch_set(&roots, target);
-        }
     }
 
     fn finish_window_move(

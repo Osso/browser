@@ -2,11 +2,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::Browser;
-use crate::bookmarks::{BookmarkId, Drop, Kind, Node, OTHER, SavedBookmark};
+use crate::bookmarks::{BookmarkId, Drop, Kind, Node, OTHER};
 use crate::browser::sidebar::DraggedTab;
 use crate::browser::style::{self, scaled_px};
 use crate::browser::tab_drag::HoverTarget;
-use crate::browser::window_drag::{self, DropDestination};
 use crate::engine::TabId;
 use crate::tabs::PanelId;
 
@@ -33,36 +32,35 @@ impl Browser {
     pub(in crate::browser) fn register_bookmark_panel_drop(
         &self,
         row: Stateful<Div>,
-        panel: Option<PanelId>,
         root: Option<BookmarkId>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let destination = Drop::Inside(root.unwrap_or(OTHER));
+        row.on_drop(cx.listener(move |this, drag: &DraggedTab, window, cx| {
+            this.ensure_bookmarks_loaded(cx);
+            let target = Drop::Inside(root.unwrap_or(OTHER));
+            this.save_dragged_tab_branch(drag.0, target, window, cx);
+        }))
+    }
+
+    pub(in crate::browser) fn bind_bookmark_nav_hover(
+        &self,
+        row: Stateful<Div>,
+        panel: Option<PanelId>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let hover = HoverTarget::BookmarkPanel(panel);
         row.on_drag_move(
             cx.listener(move |this, event: &DragMoveEvent<DraggedTab>, window, cx| {
-                this.update_nav_drag_hover(event, HoverTarget::Bookmarks(panel), window, cx);
+                this.update_nav_drag_hover(event, hover, window, cx);
             }),
         )
         .on_drag_move(cx.listener(
             move |this, event: &DragMoveEvent<DraggedBookmark>, window, cx| {
                 if event.bounds.contains(&event.event.position) {
-                    this.update_drag_hover(HoverTarget::Bookmarks(panel), event.bounds, window, cx);
+                    this.update_drag_hover(hover, event.bounds, window, cx);
                 }
             },
         ))
-        .on_drop(cx.listener(move |this, drag: &DraggedTab, window, cx| {
-            this.ensure_bookmarks_loaded(cx);
-            this.save_dragged_tab_branch(drag.0, destination, window, cx);
-        }))
-        .on_drop(
-            cx.listener(move |this, drag: &DraggedBookmark, window, cx| {
-                let ids = this.bookmark_menu_selection(drag.0);
-                this.move_dragged_bookmarks(&ids, destination, window, cx);
-            }),
-        )
-        .child(window_drag::drop_area(cx, move |_, _, _| {
-            Some(DropDestination::Bookmarks(destination))
-        }))
     }
 
     pub(super) fn register_bookmark_drag(
@@ -75,21 +73,11 @@ impl Browser {
         let folder = node.kind == Kind::Folder;
         let root = node.parent.is_none();
         let title: SharedString = node.title.clone().into();
-        let browser = cx.weak_entity();
         row.when(!root, |row| {
             row.on_drag(DraggedBookmark(id), move |_, _, _, cx| {
-                if let Some(browser) = browser.upgrade() {
-                    browser.update(cx, |browser, _| {
-                        browser.bookmark_drag = Some(browser.bookmark_menu_selection(id));
-                    });
-                }
                 cx.new(|_| BookmarkDragPreview(title.clone()))
             })
         })
-        .relative()
-        .child(window_drag::drop_area(cx, move |_, position, bounds| {
-            bookmark_drop_target(position, bounds, id, folder, root).map(DropDestination::Bookmarks)
-        }))
         .map(|row| paint_drop_marker(row, id, self.bookmarks.marker))
         .on_drag_move(
             cx.listener(move |this, event: &DragMoveEvent<DraggedBookmark>, _, cx| {
@@ -150,42 +138,7 @@ impl Browser {
             return;
         }
         let ids = self.bookmark_menu_selection(id);
-        self.move_dragged_bookmarks(&ids, target, window, cx);
-    }
-
-    fn move_dragged_bookmarks(
-        &mut self,
-        ids: &[BookmarkId],
-        target: Drop,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Err(error) = self.save_bookmark_change(|tree| tree.move_selected(ids, target), cx) {
-            self.show_bookmark_error(error, window, cx);
-        }
-    }
-
-    pub(in crate::browser) fn drop_bookmarks_from_window(
-        &mut self,
-        ids: &[BookmarkId],
-        target: Drop,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.ensure_bookmarks_loaded(cx);
-        if self.prefs.borrow().bool("bookmarks.dnd_move_bookmarks") {
-            self.move_dragged_bookmarks(ids, target, window, cx);
-            return;
-        }
-        let added = chrono::Utc::now().timestamp_micros();
-        let result = self.save_bookmark_change(
-            |tree| {
-                let entries = tree.copy_selected(ids);
-                tree.insert_saved_at(target, &entries, added)
-            },
-            cx,
-        );
-        if let Err(error) = result {
+        if let Err(error) = self.save_bookmark_change(|tree| tree.move_selected(&ids, target), cx) {
             self.show_bookmark_error(error, window, cx);
         }
     }

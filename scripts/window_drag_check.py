@@ -1,172 +1,152 @@
-"""Exercise same-process drag and drop with two visible headless Wayland windows."""
+"""Exercise outside tear-off, bookmark hover, and Wayland window drag routing."""
 
-import json
 import os
 from pathlib import Path
+import re
 import sys
 from threading import Thread
 import time
+from unittest.mock import patch
 
 import seat
-from layout import (BOOKMARK_ROWS, BOOKMARKS_BUTTON, DOCUMENT_CROP, FIRST_TAB_ROW,
-                    SCREEN_WIDTH, SIDEBAR_WIDTH, TAB_LIST_TOP, TAB_PITCH)
-from sidebar_check import require
-from tab_menu_check import CONTAINER_PROFILE, CTRL, DocumentServer
-from windows_check import PREFS, dimensions, expect_exit, find_text, focus, run_seat, wait_for
+from layout import BOOKMARK_ROWS, SCREEN_WIDTH, SIDEBAR_WIDTH, panel_nav_slot
 from private_windows_check import window_id
+from search_check import keyed_bookmarks_profile
+from sidebar_check import require
+from tab_menu_check import CTRL, DocumentServer
+from windows_check import browser_windows, dimensions, expect_exit, find_text, focus, run_seat, wait_for
 
 HALF = SCREEN_WIDTH // 2
+RELEASE = re.compile(r"wl_pointer#\d+\.button\(\d+, \d+, 272, 0\)")
+ENTER = re.compile(r"wl_pointer#\d+\.enter\(\d+, wl_surface#\d+, ([\d.]+), ([\d.]+)\)")
 
 
-def sidebar_text(probe, label, offset=0, bounds=BOOKMARK_ROWS):
-    x, y, w, h = dimensions(bounds)
+def sidebar_text(probe, label, offset=0):
+    x, y, w, h = dimensions(BOOKMARK_ROWS)
     region = (x + offset, y, w, h)
     return probe.wait(f"{label.replace(' ', '-')}-{offset}", lambda image: find_text(image, label, region))
 
 
-def display_both(probe, first, second):
-    for window in (first, second):
-        focus(probe.seat, window)
-        probe.seat.run("niri", "msg", "action", "set-column-width", "50%")
-    probe.seat.run("niri", "msg", "action", "center-visible-columns")
+def side_by_side(probe):
+    probe.navigate("Atlas")
+    first = window_id(probe, "Atlas")
+    probe.seat.key("n", CTRL)
+    second = window_id(probe, "New Tab")
+    probe.navigate("Birch")
+    for identifier in (first, second):
+        probe.seat.run("niri", "msg", "action", "set-window-width", "--id", str(identifier), "50%")
+        wait_for(f"window {identifier} did not fit half the output", lambda: next((w for w in browser_windows(probe.seat)
+            if w["id"] == identifier and w["layout"]["window_size"][0] == HALF), None))
+    focus(probe.seat, first)
+    sidebar_text(probe, "Atlas")
+    sidebar_text(probe, "Birch", HALF)
+    return first, second
 
 
-def drag(probe, source, destination, pause=0.0):
-    sx, sy = source
-    probe.seat.move(sx, sy)
+def begin_drag(probe, source):
+    x, y = source
+    probe.seat.move(x, y)
     probe.seat._pointer("down left")
-    probe.seat.move(sx + 16, sy)
-    time.sleep(pause)
+    probe.seat.move(x + 16, y)
+
+
+def drag(probe, source, destination):
+    begin_drag(probe, source)
+    sx, sy = source
     dx, dy = destination
+    time.sleep(.4)
     for step in range(1, 11):
         probe.seat.move(sx + (dx - sx) * step // 10, sy + (dy - sy) * step // 10)
-        time.sleep(.03)
+        time.sleep(.02)
     probe.seat._pointer("up left")
 
 
-def tab_pairs(probe):
-    source = window_id(probe, "Atlas")
-    probe.seat.key("n", CTRL)
-    target = window_id(probe, "New Tab")
-    probe.navigate("Birch")
-    display_both(probe, source, target)
-    sidebar_text(probe, "Atlas")
-    sidebar_text(probe, "Birch", HALF)
-    return source, target
+def check_outside(probe):
+    first, source = side_by_side(probe)
+    require(first != source, "fixture did not open separate browser windows")
+    # Move from the right window to its left, beyond x=0 in source-local coordinates.
+    drag(probe, sidebar_text(probe, "Birch", HALF), (SIDEBAR_WIDTH + 85, 320))
+    new = window_id(probe, "Birch")
+    require(new != source, "a release left of the source viewport did not tear off")
+    require(window_id(probe, "Atlas") == first, "the unrelated window changed")
 
 
-def check_tabs(probe, profile, moving):
-    source, target = tab_pairs(probe)
+def check_platform_handoff(probe):
+    source, destination = side_by_side(probe)
     start = sidebar_text(probe, "Atlas")
-    x = HALF + SIDEBAR_WIDTH // 2
-    y = TAB_LIST_TOP + TAB_PITCH * 3
+    x, y = sidebar_text(probe, "Birch", HALF)
+    offset = len(probe.engine_log())
     drag(probe, start, (x, y))
-    sidebar_text(probe, "Atlas", HALF)
-    sidebar_text(probe, "Cedar", HALF)
-    if moving:
-        sidebar_text(probe, "Delta", 0)
-        probe.wait("source-no-atlas", lambda image: True if not find_text(image, "Atlas", dimensions(BOOKMARK_ROWS)) else None)
+
+    def release_tail():
+        trace = probe.engine_log()[offset:]
+        release = RELEASE.search(trace)
+        return trace[release.end():] if release else None
+
+    wait_for("no delivered Wayland button release", release_tail)
+    # Data mode prevents tear-off from changing the compositor focus.
+    time.sleep(.2)
+    require(not ENTER.search(release_tail()), "Wayland entered the destination on a stationary release")
+    require(window_id(probe, "Atlas") == source and window_id(probe, "Birch") == destination,
+            "data mode changed the windows")
+    probe.seat.move(x + 4, y)
+    enter = wait_for("no destination enter after moving again", lambda: ENTER.search(release_tail()))
+    require(abs(float(enter[1]) - (x + 4 - HALF)) < 2, "pointer did not enter the sibling sidebar")
+
+
+def check_hover(probe):
+    probe.navigate("Atlas")
+    begin_drag(probe, sidebar_text(probe, "Atlas"))
+    # One tab panel, two named bookmark panels, then the linked-folder launcher.
+    probe.seat.move(*panel_nav_slot(3, 4))
+    sidebar_text(probe, "Arctic Orchid")
+    probe.seat._pointer("up left")
+    probe.seat.click(*panel_nav_slot(0, 4))
+    begin_drag(probe, sidebar_text(probe, "Atlas"))
+    probe.seat.move(*panel_nav_slot(2, 4))
+    sidebar_text(probe, "Pacific Orchid")
+    probe.seat._pointer("up left")
+    require(probe.server.count("Atlas") == 1, "opening the linked subpanel reloaded the dragged tab")
+
+
+def run_case(binary, profile, case, server):
+    config = profile / "config/browser"
+    if case == "linked-hover":
+        keyed_bookmarks_profile(profile, server.url("Atlas"))
+        prefs = config / "prefs.toml"
+        nav = ('"sidebar.nav_layout" = "panels"\n'
+               '"sidebar.subpanel_history" = false\n'
+               '"sidebar.subpanel_recently_closed" = false\n')
+        prefs.write_text(nav + prefs.read_text())
+        check = check_hover
     else:
-        sidebar_text(probe, "Atlas", 0)
-        sidebar_text(probe, "Cedar", 0)
-        px, py, _, ph = DOCUMENT_CROP
-        probe.wait("copied-atlas-new-document", lambda image: find_text(image, "Load 2", (px + HALF, py, HALF - px, ph)))
-    focus(probe.seat, target)
-    probe.seat.key("q", ("ctrl", "shift"))
-    expect_exit(probe)
-    snapshots = json.loads((profile / "data/browser/session.json").read_text())["windows"]
-    destination = next(window for window in snapshots if any(tab["title"] == "Birch" for tab in window["tabs"]))
-    atlas = next(tab for tab in destination["tabs"] if tab["title"] == "Atlas")
-    cedar = next(tab for tab in destination["tabs"] if tab["title"] == "Cedar")
-    require(cedar["parent"] == atlas["id"], "the Cedar tab lost its parent")
-    for row in (atlas, cedar):
-        require(row["url"] == probe.server.url(row["title"]), f"bad tab URL: {row}")
-        require(row["container"] == "work", f"bad tab container: {row}")
-    require(probe.server.count("Atlas") == (1 if moving else 2), "move reloaded the source or copy did not open")
-    return source
+        config.mkdir(parents=True)
+        mode = "win" if case == "outside-win" else "data"
+        (config / "prefs.toml").write_text(f'"tabs.dnd_outside" = "{mode}"\n')
+        check = check_outside if mode == "win" else check_platform_handoff
 
+    def checks(probe):
+        check(probe)
+        probe.seat.key("q", ("ctrl", "shift"))
+        expect_exit(probe)
 
-def seed_tabs(profile, server):
-    path = profile / "data/browser/session.json"
-    path.parent.mkdir(parents=True)
-    tabs = [dict(id=id, panel="tabs", title=title, url=server.url(title), container="work")
-            for id, title in enumerate(("Atlas", "Cedar", "Delta"), 10)]
-    tabs[1]["parent"] = 10
-    path.write_text(json.dumps({"windows": [{"active_panel": "tabs", "active_tab": 10,
-        "panels": [{"id": "tabs", "active_tab": 10}], "tabs": tabs}]}))
-
-
-def check_bookmarks(probe, profile, moving):
-    probe.navigate("Birch")
-    source = window_id(probe, "Birch")
-    probe.seat.key("d", CTRL)
-    probe.seat.key("n", CTRL)
-    target = window_id(probe, "New Tab")
-    display_both(probe, source, target)
-    for offset in (0, HALF):
-        probe.seat.click(BOOKMARKS_BUTTON[0] + offset, BOOKMARKS_BUTTON[1])
-        sidebar_text(probe, "Birch", offset)
-    start = sidebar_text(probe, "Birch")
-    destination = sidebar_text(probe, "Bookmarks Toolbar", HALF)
-    drag(probe, start, destination)
-    path = profile / "data/browser/bookmarks.json"
-
-    def check_store():
-        nodes = json.loads(path.read_text())["nodes"]
-        toolbar = next(node for node in nodes if node["title"] == "Bookmarks Toolbar")
-        links = [node for node in nodes if node.get("url") == probe.server.url("Birch")]
-        in_toolbar = sum(node["parent"] == toolbar["id"] for node in links)
-        return links if len(links) == (1 if moving else 2) and in_toolbar == 1 else None
-
-    wait_for("bookmark was not copied or moved to the destination folder", check_store)
-    probe.seat.key("q", ("ctrl", "shift"))
-    expect_exit(probe)
-
-
-def check_tear_off(probe, mode):
-    source, target = tab_pairs(probe)
-    drag(probe, sidebar_text(probe, "Atlas"), (HALF + SIDEBAR_WIDTH + 170, 430), pause=.45)
-    if mode == "win":
-        reopened = window_id(probe, "Atlas")
-        wait_for("drag did not create a new window", lambda: window_id(probe, "Atlas") != source or None)
-        require(reopened != target, "a page is not an existing-window drop target")
-    else:
-        time.sleep(.4)
-        require(window_id(probe, "Atlas") == source, "data mode tore off the tab")
-    probe.seat.key("q", ("ctrl", "shift"))
-    expect_exit(probe)
+    env = {"WAYLAND_DEBUG": "client"} if case == "handoff-probe" else {}
+    with patch.dict(os.environ, env):
+        run_seat(binary, profile, server, profile, checks)
 
 
 def main():
     output = Path(sys.argv[1]).resolve()
-    cases = set(sys.argv[2:])
+    selected = set(sys.argv[2:])
     target = Path(os.environ["CARGO_TARGET_DIR"]).resolve() / "debug"
     seat.VPOINTER = target / "examples/vpointer"
-    for case in ("tabs-copy", "tabs-move", "bookmarks-copy", "bookmarks-move", "outside-win", "outside-data"):
-        if cases and case not in cases:
+    for case in ("outside-win", "handoff-probe", "linked-hover"):
+        if selected and case not in selected:
             continue
-        moving = case.endswith("move")
-        mode = case.removeprefix("outside-")
-        profile = output / case
-        config = profile / "config/browser"
-        config.mkdir(parents=True, exist_ok=True)
-        values = (f'"tabs.dnd_move_tabs" = {str(moving).lower()}\n'
-                  f'"bookmarks.dnd_move_bookmarks" = {str(moving).lower()}\n'
-                  f'"tabs.dnd_outside" = "{mode if case.startswith("outside") else "win"}"\n')
-        (config / "prefs.toml").write_text(PREFS + values)
-        (config / "containers.toml").write_text(CONTAINER_PROFILE)
         with DocumentServer() as server:
             Thread(target=server.serve_forever, daemon=True).start()
             try:
-                if not case.startswith("bookmarks"):
-                    seed_tabs(profile, server)
-                if case.startswith("tabs"):
-                    check = lambda probe: check_tabs(probe, profile, moving)
-                elif case.startswith("bookmarks"):
-                    check = lambda probe: check_bookmarks(probe, profile, moving)
-                else:
-                    check = lambda probe: check_tear_off(probe, mode)
-                run_seat(target / "browser", profile, server, profile, check)
+                run_case(target / "browser", output / case, case, server)
             finally:
                 server.shutdown()
         print(f"PASS: {case}", flush=True)

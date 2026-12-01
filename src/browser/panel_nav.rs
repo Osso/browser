@@ -289,14 +289,6 @@ impl Browser {
                     this.drop_tab_on_panel(tab, panel, window, cx);
                 }
             }))
-            .child(super::window_drag::drop_area(cx, move |_, _, _| {
-                let target = crate::tabs::Drop {
-                    panel,
-                    parent: None,
-                    before: None,
-                };
-                Some(super::window_drag::DropDestination::Tabs(target))
-            }))
             .on_mouse_up(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseUpEvent, window, cx| {
@@ -437,6 +429,9 @@ impl Browser {
             )
         })
         .map(|button| self.bind_nav_control_drag(button, control, label, cx))
+        .when(control == NavControl::Bookmarks, |button| {
+            self.bind_bookmark_nav_hover(button, None, cx)
+        })
         .when(control == NavControl::Remute, |control| {
             control
                 .on_mouse_up(
@@ -453,9 +448,6 @@ impl Browser {
             this.apply_nav_control(control, window, cx);
             cx.notify();
         }))
-        .when(control == NavControl::Bookmarks, |button| {
-            self.register_bookmark_panel_drop(button, None, None, cx)
-        })
     }
 
     fn nav_control_content(&self, control: NavControl) -> (&'static str, &'static [u8], bool) {
@@ -507,11 +499,7 @@ impl Browser {
         }
     }
 
-    pub(super) fn select_bookmarks_launcher(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn select_bookmarks_launcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.sidebar_destination() == Destination::Bookmarks
             && self.active_auxiliary_panel().is_none()
         {
@@ -570,7 +558,8 @@ impl Browser {
             }
         }));
         if panel.kind == AuxiliaryPanelKind::Bookmarks {
-            self.register_bookmark_panel_drop(button, Some(id), panel.root, cx)
+            let button = self.bind_bookmark_nav_hover(button, Some(id), cx);
+            self.register_bookmark_panel_drop(button, panel.root, cx)
         } else {
             button
         }
