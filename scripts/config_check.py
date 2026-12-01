@@ -382,7 +382,7 @@ class Checks:
                    lambda: click_label(seat, "Local storage", TOOLBAR_CONTROLS))
         def cleared(_):
             unchanged = before == file_snapshot(prefs_path(seat))
-            webkit = "cleared WebKit favicon databases" in log_text(seat)
+            webkit = "requested WebKit favicon database clearing" in log_text(seat)
             return not favicon.exists() and unchanged and webkit, f"icon exists={favicon.exists()}; preferences unchanged={unchanged}; WebKit clear={webkit}"
 
         self.check(seat, "clears-favicons-only-after-confirmation", cleared,

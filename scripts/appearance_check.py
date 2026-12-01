@@ -157,6 +157,7 @@ def media_case(probe):
 
 
 def media_status(probe, state, step="initial"):
+    probe.seat.move(*PAGE_MIDDLE)
     area = (PAGE_X + seat_px(12), PAGE_Y + seat_px(32), seat_px(560), seat_px(82))
 
     def observe(image):
@@ -290,6 +291,10 @@ def close_and_restore_case(probe):
     close_folded_branch(probe, tab_row(0))
     stacked = probe.notice("Undo", count=2)
     older = min(stacked, key=lambda point: point[1])
+    probe.seat.move(*older)
+    time.sleep(6)
+    hovered = probe.seat.screenshot("notices-stay-visible-while-hovered")
+    require(len(text_positions(hovered, "Undo", NOTICE_REGION)) == 2, "a hovered notice expired")
     probe.seat.click(*older)
     fold(probe, "Delta")
     probe.locate("Ember")

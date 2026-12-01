@@ -1135,7 +1135,7 @@ impl EngineState {
         for database in self.favicon_databases() {
             database.clear();
         }
-        log::debug!("cleared WebKit favicon databases");
+        log::debug!("requested WebKit favicon database clearing");
     }
 
     fn query_bookmark_icons(&self, urls: Vec<String>) {
