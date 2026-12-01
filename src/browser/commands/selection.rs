@@ -3,29 +3,85 @@ use super::*;
 
 impl Browser {
     pub(super) fn visible_tab_ids(&self, include_pinned: bool) -> Vec<TabId> {
-        let mut ids = if include_pinned {
-            self.tree.pinned()
-        } else {
-            Vec::new()
+        let Destination::Tabs(panel) = self.sidebar_destination() else {
+            return Vec::new();
         };
-        ids.extend(self.tree.ordered_unpinned(Some(self.active_panel), true));
+        let mut ids = self.pinned_scope(include_pinned);
+        let visible = if self.sidebar_search.needle().is_some() {
+            self.search_tab_ids()
+        } else {
+            self.tree.ordered_unpinned(Some(panel), true)
+        };
+        ids.extend(visible);
         ids
     }
 
+    fn pinned_scope(&self, include_pinned: bool) -> Vec<TabId> {
+        if include_pinned {
+            self.tree.pinned()
+        } else {
+            Vec::new()
+        }
+    }
+
+    pub(super) fn numbered_tab_ids(&self, include_pinned: bool) -> Vec<TabId> {
+        let Destination::Tabs(panel) = self.sidebar_destination() else {
+            return Vec::new();
+        };
+        let mut tabs = self.pinned_scope(include_pinned);
+        tabs.extend(self.tree.ordered_unpinned(Some(panel), false));
+        tabs
+    }
+
     pub(in crate::browser) fn selected_tabs(&self) -> Vec<TabId> {
-        let mut ids = self.tree.pinned();
-        ids.extend(self.tree.ordered_unpinned(None, false));
+        let mut ids = if self.sidebar_search.needle().is_some() {
+            self.visible_tab_ids(true)
+        } else {
+            self.numbered_tab_ids(true)
+        };
         ids.retain(|&id| self.selection.contains(id));
         ids
     }
 
     pub(super) fn command_targets(&self) -> Vec<TabId> {
         let selected = self.selected_tabs();
-        if selected.is_empty() {
-            vec![self.active]
-        } else {
-            selected
+        if !selected.is_empty() {
+            return selected;
         }
+        let active = self.active;
+        self.visible_tab_ids(true)
+            .contains(&active)
+            .then_some(active)
+            .into_iter()
+            .collect()
+    }
+
+    pub(super) fn tab_selection_scope(&self, tab: TabId) -> Vec<TabId> {
+        let pinned = self.tree.is_pinned(tab);
+        let mut ids = self.visible_tab_ids(pinned);
+        ids.retain(|&id| self.tree.is_pinned(id) == pinned);
+        ids
+    }
+
+    pub(super) fn select_all_sidebar_rows(&mut self, cx: &mut Context<Self>) {
+        let tabs = if self.sidebar_search.needle().is_some() {
+            self.search_tab_ids()
+        } else {
+            self.numbered_tab_ids(true)
+        };
+        self.commands.selection_anchor = tabs.first().copied();
+        self.selection.select_ids(tabs);
+        self.clear_search_cursor();
+        self.clear_panel_selection();
+        cx.notify();
+    }
+
+    pub(super) fn toggle_sidebar_selection_lock(&mut self, cx: &mut Context<Self>) {
+        if self.selection.is_empty() && self.visible_tab_ids(true).contains(&self.active) {
+            self.selection.select_ids(vec![self.active]);
+        }
+        self.commands.selection_locked = !self.commands.selection_locked;
+        cx.notify();
     }
 
     pub(super) fn step_selection(
@@ -34,6 +90,14 @@ impl Browser {
         extend: bool,
         cx: &mut Context<Self>,
     ) {
+        if self.sidebar_is_previewing_or_filtering() {
+            self.step_search_result(direction, cx);
+            return;
+        }
+        if self.sidebar_destination() == Destination::History {
+            self.step_history_result(direction, cx);
+            return;
+        }
         let ids = self.visible_tab_ids(true);
         let prefs = self.prefs.borrow();
         let first_active = prefs.bool("keybindings.selectActiveTabFirst");
@@ -46,29 +110,78 @@ impl Browser {
         let target = next_selection(&ids, cursor, self.active, direction, first_active, cyclic);
         let Some(id) = target else { return };
         if extend {
-            self.selection.select_range(&self.tree, self.active, id);
+            let scope = self.tab_selection_scope(id);
+            let anchor = self
+                .commands
+                .selection_anchor
+                .or(cursor)
+                .unwrap_or(self.active);
+            self.select_tab_range(&scope, anchor, id);
         } else {
-            self.selection.clear();
-            self.selection.toggle(&self.tree, id);
+            self.selection.select_ids(vec![id]);
+            self.commands.selection_anchor = Some(id);
         }
         self.commands.selection_cursor = Some(id);
-        self.commands.selected_panel = None;
+        self.clear_panel_selection();
         self.scroll_to_tab(id, cx);
         cx.notify();
     }
 
     pub(super) fn step_panel_selection(&mut self, direction: Direction, cx: &mut Context<Self>) {
-        let panels = self.visible_nav_panels();
-        let from = self.commands.selected_panel.unwrap_or(self.active_panel);
-        let Some(index) = panels.iter().position(|&panel| panel == from) else {
+        let mut panels: Vec<_> = self
+            .visible_nav_panels()
+            .into_iter()
+            .map(Destination::Tabs)
+            .collect();
+        panels.extend(self.auxiliary_destinations());
+        let from = self
+            .selected_destination()
+            .unwrap_or(self.sidebar_destination());
+        let Some(next) = adjacent_destination(&panels, from, direction, true) else {
             return;
         };
-        let Some(next) = direction.adjacent(index, panels.len(), true) else {
-            return;
-        };
-        self.selection.clear();
-        self.commands.selected_panel = Some(panels[next]);
+        self.reset_sidebar_selection(cx);
+        match next {
+            Destination::Tabs(panel) => self.commands.selected_panel = Some(panel),
+            auxiliary => self.commands.selected_auxiliary = Some(auxiliary),
+        }
         cx.notify();
+    }
+
+    pub(super) fn selected_destination(&self) -> Option<Destination> {
+        self.commands
+            .selected_panel
+            .map(Destination::Tabs)
+            .or(self.commands.selected_auxiliary)
+    }
+
+    pub(super) fn clear_panel_selection(&mut self) {
+        self.commands.selected_panel = None;
+        self.commands.selected_auxiliary = None;
+    }
+
+    pub(super) fn sidebar_destinations(&self) -> Vec<Destination> {
+        let mut panels: Vec<_> = self
+            .panel_ids()
+            .into_iter()
+            .map(Destination::Tabs)
+            .collect();
+        panels.extend(self.auxiliary_destinations());
+        panels
+    }
+
+    pub(super) fn auxiliary_destinations(&self) -> impl Iterator<Item = Destination> + use<> {
+        let prefs = self.prefs.borrow();
+        [
+            prefs
+                .bool("sidebar.subpanel_bookmarks")
+                .then_some(Destination::Bookmarks),
+            prefs
+                .bool("sidebar.subpanel_history")
+                .then_some(Destination::History),
+        ]
+        .into_iter()
+        .flatten()
     }
 
     pub(super) fn activate_sidebar_selection(
@@ -76,26 +189,47 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let panel = self.commands.selected_panel;
-        let tab = self.selected_tabs().first().copied();
-        self.reset_sidebar_selection(cx);
-        if let Some(panel) = panel {
-            self.select_panel(panel, window, cx);
-        } else if let Some(tab) = tab {
-            self.reveal_and_activate(tab, window, cx);
+        if let Some(destination) = self.selected_destination() {
+            self.reset_sidebar_selection(cx);
+            self.activate_destination(destination, window, cx);
+            return;
+        }
+        if self.sidebar_is_previewing_or_filtering() {
+            self.activate_search_result(window, cx);
+            return;
+        }
+        if self.sidebar_destination() == Destination::History {
+            self.activate_selected_history(window, cx);
+            return;
+        }
+        if let Some(tab) = self.command_targets().first().copied() {
+            self.reset_sidebar_selection(cx);
+            if tab == self.active && self.tree.is_parent(tab) {
+                self.toggle_fold(tab, cx);
+            } else {
+                self.reveal_and_activate(tab, window, cx);
+            }
         }
     }
 
     pub(super) fn reset_sidebar_selection(&mut self, cx: &mut Context<Self>) {
-        self.commands.selected_panel = None;
+        self.clear_panel_selection();
         self.commands.selection_cursor = None;
+        self.commands.selection_anchor = None;
         self.commands.selection_locked = false;
         self.selection.clear();
+        self.clear_search_cursor();
+        self.history_panel
+            .update(cx, |history, cx| history.clear_selection(cx));
         self.close_tab_menu(cx);
         cx.notify();
     }
 
     pub(super) fn open_shortcut_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected_destination().is_none() && self.sidebar_search.needle().is_some() {
+            self.open_search_result_menu(window, cx);
+            return;
+        }
         let (target, anchor) = if let Some(panel) = self.commands.selected_panel {
             (
                 Target::Panel(panel),
@@ -105,7 +239,9 @@ impl Browser {
                 ),
             )
         } else {
-            let tab = self.command_targets()[0];
+            let Some(tab) = self.command_targets().first().copied() else {
+                return;
+            };
             let row = self
                 .tree
                 .rows(self.active_panel)
@@ -127,7 +263,9 @@ impl Browser {
     }
 
     pub(super) fn select_descendants(&mut self, include_parent: bool, cx: &mut Context<Self>) {
-        let parent = self.command_targets()[0];
+        let Some(parent) = self.command_targets().first().copied() else {
+            return;
+        };
         let branch = self.tree.branch(parent);
         self.selection.clear();
         for id in branch.into_iter().skip(usize::from(!include_parent)) {
@@ -135,6 +273,35 @@ impl Browser {
         }
         cx.notify();
     }
+    pub(super) fn select_tab_range(&mut self, scope: &[TabId], anchor: TabId, end: TabId) {
+        if let Some(ids) = tab_range(scope, anchor, end) {
+            self.selection.select_ids(ids.to_vec());
+            self.commands.selection_anchor = Some(if ids.contains(&anchor) { anchor } else { end });
+        }
+    }
+
+    pub(in crate::browser) fn render_selection_count(&self) -> Option<Div> {
+        let count = self.selected_tabs().len().max(self.ranged_tabs().len());
+        let show = self.prefs.borrow().bool("sidebar.selection_count");
+        (show && count > 1).then(|| {
+            div()
+                .absolute()
+                .bottom(scaled_px(style::MARGIN))
+                .right(scaled_px(style::MARGIN))
+                .px_2()
+                .rounded(scaled_px(style::RADIUS))
+                .bg(style::active_bg())
+                .text_color(style::active_fg())
+                .text_size(style::count_font())
+                .child(count.to_string())
+        })
+    }
+}
+
+fn tab_range(scope: &[TabId], anchor: TabId, end: TabId) -> Option<&[TabId]> {
+    let end = scope.iter().position(|&id| id == end)?;
+    let start = scope.iter().position(|&id| id == anchor).unwrap_or(end);
+    Some(&scope[start.min(end)..=start.max(end)])
 }
 
 fn next_selection(

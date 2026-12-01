@@ -125,12 +125,6 @@ impl ConfigPage {
         self.search.update(cx, |input, cx| input.focus(window, cx));
     }
 
-    pub(super) fn filter_to(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.search
-            .update(cx, |input, cx| input.set_value(key, window, cx));
-        cx.notify();
-    }
-
     fn begin_edit(&mut self, edit: Edit, value: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.edit = Some(edit);
         self.errors.remove(edit.name);

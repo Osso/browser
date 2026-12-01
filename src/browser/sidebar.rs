@@ -148,6 +148,7 @@ impl Browser {
             .when_some(appearance.font.clone(), |this, font| this.font_family(font))
             .child(body)
             .children(self.render_sidebar_notices(cx))
+            .children(self.render_selection_count())
             .children(self.render_recent_nav_popup(cx))
             .children(self.render_panel_popup(cx))
     }

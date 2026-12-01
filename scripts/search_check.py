@@ -112,7 +112,7 @@ def check_tree(checks, seat):
     checks.check(seat, "live title and URL matches show with a retained ancestor and count", filtered_tree,
                  action=lambda: press_search(seat, "Orchard"))
     checks.check(seat, "Down selects the first matching row", selected_row(0), action=lambda: seat.key("Down"))
-    checks.check(seat, "Down skips the ancestor to select the second result", selected_row(2), action=lambda: seat.key("Down"))
+    checks.check(seat, "Alt+Down skips the ancestor to select the second result", selected_row(2), action=lambda: seat.key("Down", ("alt",)))
     checks.check(seat, "Up selects the preceding match", selected_row(0), action=lambda: seat.key("Up"))
 
     def restored(image):

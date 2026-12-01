@@ -28,6 +28,13 @@ pub(super) struct SidebarMouse {
     last_preselection: Option<Instant>,
     hold: Option<Hold>,
     range: Option<CloseRange>,
+    right_sweep: Option<RightSweep>,
+}
+
+struct RightSweep {
+    start: TabId,
+    press_y: Pixels,
+    swept: bool,
 }
 
 struct Hold {
@@ -41,6 +48,7 @@ struct Hold {
 struct CloseRange {
     start: TabId,
     end: TabId,
+    before: Vec<TabId>,
 }
 
 #[derive(Clone, Copy)]
@@ -83,7 +91,10 @@ pub(super) fn register_window(root: Stateful<Div>, cx: &mut Context<Browser>) ->
         )
         .on_mouse_up(
             MouseButton::Right,
-            cx.listener(|this, event, _, cx| this.release_tab_hold(event, cx)),
+            cx.listener(|this, event, _, cx| {
+                this.release_tab_hold(event, cx);
+                this.mouse.right_sweep = None;
+            }),
         )
         .on_mouse_up(
             MouseButton::Middle,
@@ -164,6 +175,13 @@ impl Browser {
             }
         }
         if plain_click(event.modifiers) {
+            if event.button == MouseButton::Right && !self.selection.contains(tab) {
+                self.mouse.right_sweep = Some(RightSweep {
+                    start: tab,
+                    press_y: event.position.y,
+                    swept: false,
+                });
+            }
             self.start_tab_hold(tab, event, window, cx);
         }
     }
@@ -266,7 +284,7 @@ impl Browser {
             return;
         }
         if !plain_click(event.modifiers()) {
-            self.click_tab(tab, event.modifiers(), window, cx);
+            self.select_modified_tab(tab, event.modifiers(), cx);
             return;
         }
         if self.prefs.borrow().bool("mouse.activateOnMouseUp") {
@@ -278,6 +296,28 @@ impl Browser {
         }
     }
 
+    fn select_modified_tab(&mut self, tab: TabId, modifiers: Modifiers, cx: &mut Context<Self>) {
+        let scope = self.tab_selection_scope(tab);
+        if !scope.contains(&tab) {
+            return;
+        }
+        let existing = self.selected_tabs();
+        if modifiers.control {
+            let seed = self.prefs.borrow().bool("mouse.ctrlSelAct");
+            let ids = toggle_visible_tab(&scope, &existing, self.active, tab, seed);
+            self.selection.select_ids(ids);
+            self.commands.selection_anchor = Some(tab);
+        } else {
+            let seed = self.prefs.borrow().bool("mouse.shiftSelAct");
+            let active = if seed { self.active } else { tab };
+            let anchor = self.commands.selection_anchor.unwrap_or(active);
+            self.select_tab_range(&scope, anchor, tab);
+        }
+        self.clear_panel_selection();
+        self.clear_search_cursor();
+        cx.notify();
+    }
+
     pub(super) fn tab_right_release(
         &mut self,
         tab: TabId,
@@ -286,13 +326,31 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         let held = self.mouse.hold.take().is_some_and(|hold| hold.applied);
-        if !held {
-            self.open_tab_menu(Target::Tab(tab), event.position, window, cx);
+        let swept = self
+            .mouse
+            .right_sweep
+            .take()
+            .is_some_and(|sweep| sweep.swept);
+        let auto_menu = self.prefs.borrow().bool("mouse.autoMenuMultiSel");
+        if held || !plain_click(event.modifiers) {
+            return;
+        }
+        if !swept || auto_menu || self.selected_tabs().len() <= 1 {
+            let target = if swept {
+                self.selected_tabs().first().copied().unwrap_or(tab)
+            } else {
+                tab
+            };
+            self.open_tab_menu(Target::Tab(target), event.position, window, cx);
         }
     }
 
     fn activate_clicked_tab(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
         self.mouse.preselected = None;
+        self.clear_panel_selection();
+        if !self.commands.selection_locked {
+            self.commands.selection_anchor = None;
+        }
         let prefs = self.prefs.borrow();
         let flip = tab == self.active && prefs.bool("mouse.tabsSecondClickActPrev");
         drop(prefs);
@@ -316,9 +374,13 @@ impl Browser {
         let sweep = action == "close" && !pinned && prefs.bool("mouse.multipleMiddleClose");
         drop(prefs);
         if sweep {
+            let before = self.selected_tabs();
+            self.selection.clear();
+            self.commands.selection_anchor = None;
             self.mouse.range = Some(CloseRange {
                 start: tab,
                 end: tab,
+                before,
             });
             cx.notify();
         } else {
@@ -332,26 +394,64 @@ impl Browser {
         event: &MouseMoveEvent,
         cx: &mut Context<Self>,
     ) {
-        if event.pressed_button != Some(MouseButton::Middle) {
+        match event.pressed_button {
+            Some(MouseButton::Middle) => {
+                if let Some(range) = &mut self.mouse.range {
+                    range.end = tab;
+                    cx.notify();
+                }
+            }
+            Some(MouseButton::Right) => self.extend_right_sweep(tab, event.position.y, cx),
+            _ => {}
+        }
+    }
+
+    fn extend_right_sweep(&mut self, tab: TabId, y: Pixels, cx: &mut Context<Self>) {
+        let Some(sweep) = self.mouse.right_sweep.as_ref() else {
+            return;
+        };
+        if !sweep.swept && (y - sweep.press_y).abs() <= scaled_px(HOLD_SLOP) {
             return;
         }
-        if let Some(range) = &mut self.mouse.range {
-            range.end = tab;
-            cx.notify();
+        let start = sweep.start;
+        let scope = self.tab_selection_scope(start);
+        if !scope.contains(&tab) {
+            return;
         }
+        self.mouse.hold = None;
+        if let Some(sweep) = self.mouse.right_sweep.as_mut() {
+            sweep.swept = true;
+        }
+        let ids = ids_in_range(&scope, start, tab);
+        let selected = self.expand_folded_sweep(ids);
+        self.selection.select_ids(selected);
+        self.commands.selection_anchor = Some(start);
+        self.clear_panel_selection();
+        self.clear_search_cursor();
+        cx.notify();
+    }
+
+    fn expand_folded_sweep(&self, ids: &[TabId]) -> Vec<TabId> {
+        if self.sidebar_search.needle().is_some() {
+            return ids.to_vec();
+        }
+        self.tree.window_move_ids(ids)
     }
 
     pub(super) fn ranged_tabs(&self) -> Vec<TabId> {
         let Some(range) = &self.mouse.range else {
             return Vec::new();
         };
-        let ids = self.tree.ordered_unpinned(Some(self.active_panel), true);
-        ids_in_range(&ids, range.start, range.end).to_vec()
+        let scope = self.tab_selection_scope(range.start);
+        ids_in_range(&scope, range.start, range.end).to_vec()
     }
 
     fn finish_close_range(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let doomed = self.ranged_tabs();
-        self.mouse.range = None;
+        let visible_range = self.ranged_tabs();
+        let Some(range) = self.mouse.range.take() else {
+            return;
+        };
+        let doomed = sweep_close_targets(visible_range, range.before, range.start);
         if !doomed.is_empty() {
             self.close_menu_tabs(&doomed, window, cx);
         }
@@ -552,7 +652,7 @@ impl Browser {
     ) {
         let reopen = self.prefs.borrow().str("mouse.newTabMiddleClickAction") == "reopen";
         if reopen {
-            self.apply_new_tab_button(self.active, home, window, cx);
+            self.reopen_plus_targets(home, window, cx);
         } else {
             self.open_plus_child(home, window, cx);
         }
@@ -579,21 +679,38 @@ impl Browser {
         }
     }
 
-    fn apply_new_tab_button(
+    fn reopen_plus_targets(
         &mut self,
-        active: TabId,
         home: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.tree.panel(active) != Some(self.active_panel) {
+        let ids = self.command_targets();
+        let panel = self.active_panel;
+        self.reset_sidebar_selection(cx);
+        if ids.iter().any(|&id| self.tree.panel(id) != Some(panel)) {
             return;
         }
+        for id in self.tree.window_move_ids(&ids) {
+            self.apply_new_tab_button(id, home, window, cx);
+        }
+    }
+
+    fn apply_new_tab_button(
+        &mut self,
+        tab: TabId,
+        home: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(url) = home {
-            self.load(url.to_owned(), window, cx);
-        } else if !self.is_internal_tab(active) {
+            self.load_tab_url(tab, url, window, cx);
+        } else if !self.is_internal_tab(tab) {
             let container = self.panel_default_container(self.active_panel);
-            self.engine.send(Command::SetContainer(active, container));
+            if !self.set_unopened_container(tab, container.clone(), cx) {
+                self.engine.send(Command::SetContainer(tab, container));
+            }
+            self.wake_tab(tab, window, cx);
         }
     }
 }
@@ -625,9 +742,54 @@ fn ids_in_range(ids: &[TabId], start: TabId, end: TabId) -> &[TabId] {
     &ids[start.min(end)..=start.max(end)]
 }
 
+fn toggle_visible_tab(
+    scope: &[TabId],
+    selected: &[TabId],
+    active: TabId,
+    tab: TabId,
+    seed: bool,
+) -> Vec<TabId> {
+    let initially_empty = selected.is_empty();
+    scope
+        .iter()
+        .copied()
+        .filter(|&id| {
+            if id == tab {
+                return !selected.contains(&id);
+            }
+            selected.contains(&id) || (seed && initially_empty && id == active)
+        })
+        .collect()
+}
+
+fn sweep_close_targets(range: Vec<TabId>, mut prior: Vec<TabId>, start: TabId) -> Vec<TabId> {
+    if range.as_slice() != [start] || prior.is_empty() {
+        return range;
+    }
+    if !prior.contains(&start) {
+        prior.push(start);
+    }
+    prior
+}
+
 #[cfg(test)]
 mod tests {
-    use super::ids_in_range;
+    use super::{ids_in_range, sweep_close_targets, toggle_visible_tab};
+
+    #[test]
+    fn ctrl_click_seeds_the_active_row_only_if_it_is_in_scope() {
+        let visible = [7, 19, 3];
+        assert_eq!(toggle_visible_tab(&visible, &[], 7, 3, true), [7, 3]);
+        assert_eq!(toggle_visible_tab(&visible, &[], 7, 3, false), [3]);
+        assert_eq!(toggle_visible_tab(&visible, &[], 12, 3, true), [3]);
+        assert_eq!(toggle_visible_tab(&visible, &[7, 3], 7, 3, true), [7]);
+    }
+
+    #[test]
+    fn a_middle_click_closes_the_prior_selection_but_a_sweep_replaces_it() {
+        assert_eq!(sweep_close_targets(vec![19], vec![7, 3], 19), [7, 3, 19]);
+        assert_eq!(sweep_close_targets(vec![19, 3], vec![7, 3], 19), [19, 3]);
+    }
 
     #[test]
     fn middle_sweep_uses_visible_order_in_both_directions() {

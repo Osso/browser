@@ -51,12 +51,26 @@ pub(super) static ENTRIES: &[PrefEntry] = &[
         false,
         "Wrap keyboard selection around the ends of the tab list.",
     ),
-    PrefEntry {
-        name: "keybindings.copyTemplates",
-        kind: PrefKind::String,
-        default: PrefValueRef::Str("HTML:%B<a href=\"%U\">%CT</a>\nMarkdown:%B[%CT](%U)"),
-        description: "Named clipboard templates. Separate entries with a newline or \\n. Use %U for URL, %T for title, and %CT for displayed title.",
-    },
+    toggle(
+        "sidebar.selection_count",
+        true,
+        "Show the number of selected sidebar items when more than one is selected.",
+    ),
+    toggle(
+        "mouse.autoMenuMultiSel",
+        true,
+        "Open the tab menu when releasing the right button after a selection sweep.",
+    ),
+    toggle(
+        "mouse.ctrlSelAct",
+        true,
+        "Include the active tab in a new Ctrl-click selection of the same type.",
+    ),
+    toggle(
+        "mouse.shiftSelAct",
+        true,
+        "Start a new Shift-click range at the active tab when it is shown.",
+    ),
     toggle(
         "mouse.scrollThroughTabsSkipDiscarded",
         true,

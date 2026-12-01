@@ -112,7 +112,9 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [x] `about:config` has a Shortcuts section. A user can assign, clear, or reset a chord. Invalid or duplicate chords do not change the persisted binding. A saved chord takes effect immediately and stays assigned after restart (`mouse_check.py`; `prefs.rs`: `shortcut_edits_validate_persist_and_reset`).
 - [x] On Linux, Ctrl+E toggles the sidebar, Alt+Period/Comma switches tab panels, Ctrl+Space opens a tab in the panel, and Ctrl+Shift+Space opens a sibling after the active branch. Alt+Down selects a row without activation and Alt+Space activates the selection (`mouse_check.py`: defaults and tree shortcuts).
 - [x] Rebound commands open first and last children, activate the parent or the preceding active tab, fold or expand a branch, move a tab up, and focus the sidebar search (`mouse_check.py`: defaults, restart, and tree shortcuts).
-- [ ] Other registered commands include panel loops, native selection ranges, clipboard operations, and additional tree commands. See the [command coverage](../wiki/systems/sidebar-input-coverage.md#key-commands).
+- [ ] Sidebar selection commands use the shown view. Ctrl-click and Shift-click can include the active tab when starting a selection without changing the active page. A right-button sweep selects a range and opens its menu on release by default. Show a count for selections of two or more items by default. The seed, menu and count settings are in `about:config`.
+- [ ] Numbered and last-tab sidebar commands include folded descendants. Panel navigation commands can target enabled auxiliary views. The panel-settings shortcut opens the editor for the current or selected tab panel, including generated panels.
+- [ ] Title, URL and named-template shortcuts use the same clipboard formatting settings as the tab menu and honor the current selection. See the [command coverage](../wiki/systems/sidebar-input-coverage.md#key-commands).
 
 ### Containers
 

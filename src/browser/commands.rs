@@ -4,7 +4,9 @@ use std::collections::HashMap;
 
 use gpui_kit::*;
 
-use super::tab_menu::{Action, CopyField, SortKey, Target};
+use super::copy_tabs::{TITLES, URLS, named_templates};
+use super::sidebar_search::Destination;
+use super::tab_menu::{Action, SortKey, Target};
 use super::{Browser, SidebarView};
 use crate::containers::ContainerId;
 use crate::engine::TabId;
@@ -58,8 +60,10 @@ pub(super) struct CommandState {
     activation: Timeline,
     panel_activation: HashMap<PanelId, Timeline>,
     pub(super) selected_panel: Option<PanelId>,
+    selected_auxiliary: Option<Destination>,
     pub(super) selection_locked: bool,
     selection_cursor: Option<TabId>,
+    pub(super) selection_anchor: Option<TabId>,
 }
 
 impl Default for CommandState {
@@ -75,8 +79,10 @@ impl Default for CommandState {
             activation: Timeline::default(),
             panel_activation: HashMap::new(),
             selected_panel: None,
+            selected_auxiliary: None,
             selection_locked: false,
             selection_cursor: None,
+            selection_anchor: None,
         }
     }
 }
@@ -105,7 +111,10 @@ impl Browser {
             "loop_panels_backwards" => self.loop_panels(Direction::Previous, window, cx),
             "switch_to_prev_panel" => self.switch_to_previous_panel(window, cx),
             "open_bookmarks_sub_panel" => {
-                self.toggle_sidebar_view(SidebarView::Bookmarks, window, cx)
+                let enabled = self.prefs.borrow().bool("sidebar.subpanel_bookmarks");
+                if enabled && self.sidebar_destination() != Destination::History {
+                    self.toggle_sidebar_view(SidebarView::Bookmarks, window, cx);
+                }
             }
             "search" => self.open_sidebar_search(window, cx),
             "new_tab_on_panel" => self.open_panel_tab(
@@ -144,7 +153,8 @@ impl Browser {
             "down_shift" => self.step_selection(Direction::Next, true, cx),
             "sel_prev_panel" => self.step_panel_selection(Direction::Previous, cx),
             "sel_next_panel" => self.step_panel_selection(Direction::Next, cx),
-            "lock_selection" => self.commands.selection_locked = !self.commands.selection_locked,
+            "lock_selection" => self.toggle_sidebar_selection_lock(cx),
+            "select_all" => self.select_all_sidebar_rows(cx),
             "menu" => self.open_shortcut_menu(window, cx),
             _ => self.run_tab_management(command, window, cx),
         }
@@ -211,8 +221,10 @@ impl Browser {
     }
 
     fn run_command_family(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(panel) = self.numbered_panel(command, "switch_to_panel_") {
-            self.select_panel(panel, window, cx);
+        if let Some(index) = index_suffix(command, "switch_to_panel_") {
+            if let Some(&destination) = self.sidebar_destinations().get(index) {
+                self.activate_destination(destination, window, cx);
+            }
         } else if let Some(panel) = self.numbered_panel(command, "move_tabs_to_panel_") {
             self.apply_selected_tab_action(Action::Move(panel), window, cx);
         } else if let Some(index) = index_suffix(command, "switch_to_unpinned_tab_") {
@@ -273,16 +285,17 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let panels = self.cycling_panels(shown_only);
-        let Some(index) = panels.iter().position(|&panel| panel == self.active_panel) else {
-            return;
-        };
-        if let Some(next) = direction.adjacent(index, panels.len(), cyclic) {
-            self.select_panel(panels[next], window, cx);
+        let current = self.sidebar_destination();
+        let mut panels = self.cycling_panels(shown_only);
+        if !shown_only || !matches!(current, Destination::Tabs(_)) {
+            panels.extend(self.auxiliary_destinations());
+        }
+        if let Some(next) = adjacent_destination(&panels, current, direction, cyclic) {
+            self.activate_destination(next, window, cx);
         }
     }
 
-    fn cycling_panels(&self, shown_only: bool) -> Vec<PanelId> {
+    fn cycling_panels(&self, shown_only: bool) -> Vec<Destination> {
         let shown = self.visible_nav_panels();
         let skip_empty = self.prefs.borrow().bool("sidebar.skip_empty_panels");
         let candidates = self.panel_ids().into_iter().filter(|&panel| {
@@ -296,7 +309,7 @@ impl Browser {
                 .into_iter()
                 .filter(|&id| !shown_only || id == self.active_panel),
         );
-        visible
+        visible.into_iter().map(Destination::Tabs).collect()
     }
 
     fn loop_panels(&mut self, direction: Direction, window: &mut Window, cx: &mut Context<Self>) {
@@ -462,7 +475,8 @@ impl Browser {
     }
 
     pub(super) fn activate_parent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(parent) = self.tree.parent(self.command_targets()[0]) {
+        let target = self.command_targets().first().copied();
+        if let Some(parent) = target.and_then(|id| self.tree.parent(id)) {
             self.reveal_and_activate(parent, window, cx);
         }
     }
@@ -485,7 +499,7 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let ids = self.visible_tab_ids(include_pinned);
+        let ids = self.numbered_tab_ids(include_pinned);
         if let Some(&id) = ids.get(index) {
             self.reveal_and_activate(id, window, cx);
         }
@@ -504,14 +518,35 @@ impl Browser {
     }
 
     pub(super) fn scroll_panel(&self, direction: Direction, cx: &mut Context<Self>) {
-        match direction {
-            Direction::Previous => self.commands.scroll.scroll_to(ListOffset {
-                item_ix: 0,
-                offset_in_item: px(0.),
+        match self.sidebar_destination() {
+            Destination::Tabs(_) => self.scroll_tab_list(direction),
+            Destination::Bookmarks => self.scroll_bookmarks(direction),
+            Destination::History => self.history_panel.update(cx, |history, cx| {
+                history.scroll_to_edge(direction, cx);
             }),
-            Direction::Next => self.commands.scroll.scroll_to_end(),
         }
         cx.notify();
+    }
+
+    fn scroll_tab_list(&self, direction: Direction) {
+        let list = if self.sidebar_search.needle().is_some() {
+            &self.sidebar_search.tab_list
+        } else {
+            &self.commands.scroll
+        };
+        match direction {
+            Direction::Previous => list.scroll_to(ListOffset::default()),
+            Direction::Next => list.scroll_to_end(),
+        }
+    }
+
+    fn scroll_bookmarks(&self, direction: Direction) {
+        let scroll = &self.sidebar_search.scroll;
+        let y = match direction {
+            Direction::Previous => px(0.),
+            Direction::Next => -scroll.max_offset().y,
+        };
+        scroll.set_offset(point(px(0.), y));
     }
 
     pub(super) fn toggle_pin(&mut self, tab: TabId, cx: &mut Context<Self>) {
@@ -521,10 +556,13 @@ impl Browser {
     }
 
     fn open_panel_config(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let key = crate::prefs::PANEL_CONTAINER_PREFS[self.active_panel];
-        self.open_config(window, cx);
-        self.config_page
-            .update(cx, |config, cx| config.filter_to(key, window, cx));
+        let destination = self
+            .selected_destination()
+            .unwrap_or(self.sidebar_destination());
+        if let Destination::Tabs(panel) = destination {
+            self.reset_sidebar_selection(cx);
+            self.edit_panel_popup(panel, window, cx);
+        }
     }
 
     fn run_selected_tab_command(
@@ -534,15 +572,19 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         let action = match command {
-            "copy_title" => Action::Copy(CopyField::Title),
-            "copy_url" => Action::Copy(CopyField::Url),
+            "copy_title" => return self.copy_sidebar_selection(TITLES, cx),
+            "copy_url" => return self.copy_sidebar_selection(URLS, cx),
             "duplicate_tabs" => Action::Duplicate,
-            "pin_tabs" => Action::Pin(!self.tree.is_pinned(self.command_targets()[0])),
+            "pin_tabs" => {
+                let Some(tab) = self.command_targets().first().copied() else {
+                    return;
+                };
+                Action::Pin(!self.tree.is_pinned(tab))
+            }
             "edit_title" => Action::EditTitle,
             "flatten_tabs" => Action::Flatten,
             "rm_tab_on_panel" => Action::Close,
             "unload_tabs" => Action::Unload,
-            "select_all" => Action::SelectAll(self.active_panel),
             _ => return self.run_extra_command(command, window, cx),
         };
         self.apply_selected_tab_action(action, window, cx);
@@ -568,7 +610,7 @@ impl Browser {
             "sel_tabs_branch" => self.select_descendants(true, cx),
             "sel_child_tabs" => self.select_descendants(false, cx),
             "move_tab_to_active" => self.move_selection_to_active(window, cx),
-            "switch_to_last_tab" => self.activate_last_visible(window, cx),
+            "switch_to_last_tab" => self.activate_last_tab(window, cx),
             "switch_to_next_tab" => self.cycle_active_tabs(Direction::Next, window, cx),
             "switch_to_prev_tab" => self.cycle_active_tabs(Direction::Previous, window, cx),
             _ => self.run_scoped_command(command, window, cx),
@@ -609,21 +651,21 @@ impl Browser {
         cx.notify();
     }
 
-    fn copy_with_template(&self, index: usize, cx: &mut Context<Self>) {
-        let prefs = self.prefs.borrow();
-        let templates = prefs.str("keybindings.copyTemplates").replace("\\n", "\n");
-        let Some(template) = find_template(&templates, index) else {
-            return;
-        };
+    fn copy_with_template(&mut self, index: usize, cx: &mut Context<Self>) {
+        let template = named_templates(self.prefs.borrow().str("sidebar.copy_templates"))
+            .nth(index)
+            .map(|(_, template)| template.to_owned());
+        if let Some(template) = template {
+            self.copy_sidebar_selection(&template, cx);
+        }
+    }
+
+    fn copy_sidebar_selection(&mut self, template: &str, cx: &mut Context<Self>) {
         let ids = self.command_targets();
-        let text = ids
-            .iter()
-            .filter_map(|id| self.tabs.get(id))
-            .map(|tab| expand_template(template, tab))
-            .collect::<Vec<_>>()
-            .join("\n");
+        let text = self.format_copy(&ids, template);
         if !text.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
+            self.reset_sidebar_selection(cx);
         }
     }
 
@@ -648,8 +690,8 @@ impl Browser {
         self.finish_tab_move(self.active, window, cx);
     }
 
-    fn activate_last_visible(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(&id) = self.visible_tab_ids(true).last() {
+    fn activate_last_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(&id) = self.numbered_tab_ids(true).last() {
             self.reveal_and_activate(id, window, cx);
         }
     }
@@ -709,22 +751,17 @@ fn tabs_on_side(ids: Vec<TabId>, active: TabId, direction: Direction) -> Vec<Tab
     }
 }
 
-fn find_template(templates: &str, index: usize) -> Option<&str> {
-    templates
-        .lines()
-        .filter_map(|line| {
-            let (label, template) = line.trim().split_once(':')?;
-            (!label.is_empty() && !template.is_empty()).then_some(template)
-        })
-        .nth(index)
-}
-
-fn expand_template(template: &str, tab: &super::TabState) -> String {
-    template
-        .replace("%B", "")
-        .replace("%CT", tab.display_title())
-        .replace("%T", &tab.title)
-        .replace("%U", &tab.url)
+fn adjacent_destination(
+    panels: &[Destination],
+    current: Destination,
+    direction: Direction,
+    cyclic: bool,
+) -> Option<Destination> {
+    let next = match panels.iter().position(|&panel| panel == current) {
+        Some(index) => direction.adjacent(index, panels.len(), cyclic),
+        None => direction.edge(panels.len()),
+    }?;
+    panels.get(next).copied()
 }
 
 #[cfg(test)]

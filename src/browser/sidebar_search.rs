@@ -121,6 +121,13 @@ pub(super) enum Direction {
     Next,
 }
 
+fn result_direction(direction: crate::tabs::Direction) -> Direction {
+    match direction {
+        crate::tabs::Direction::Previous => Direction::Previous,
+        crate::tabs::Direction::Next => Direction::Next,
+    }
+}
+
 pub(super) fn next_result(
     selected: Option<usize>,
     count: usize,
@@ -204,6 +211,20 @@ impl Browser {
         self.sidebar_search
             .preview
             .unwrap_or_else(|| self.current_destination())
+    }
+
+    pub(super) fn clear_search_cursor(&mut self) {
+        self.sidebar_search.selected = None;
+    }
+
+    pub(super) fn search_tab_ids(&self) -> Vec<TabId> {
+        self.search_results()
+            .into_iter()
+            .filter_map(|(_, key)| match key {
+                ResultKey::Tab(id) => Some(id),
+                ResultKey::Bookmark(_) => None,
+            })
+            .collect()
     }
 
     pub(super) fn sidebar_search_visible(&self) -> bool {
@@ -451,11 +472,35 @@ impl Browser {
             return;
         }
         cx.stop_propagation();
+        self.step_search_cursor(direction, cx);
+    }
+
+    pub(super) fn step_search_result(
+        &mut self,
+        direction: crate::tabs::Direction,
+        cx: &mut Context<Self>,
+    ) {
+        self.step_search_cursor(result_direction(direction), cx);
+    }
+
+    pub(super) fn step_history_result(
+        &self,
+        direction: crate::tabs::Direction,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_history_relative(result_direction(direction), cx);
+    }
+
+    fn select_history_relative(&self, direction: Direction, cx: &mut Context<Self>) {
+        self.history_panel
+            .update(cx, |history, cx| history.select_relative(direction, cx));
+    }
+
+    fn step_search_cursor(&mut self, direction: Direction, cx: &mut Context<Self>) {
         self.sidebar_search.pending = None;
         self.apply_sidebar_query(cx);
         if self.sidebar_destination() == Destination::History {
-            self.history_panel
-                .update(cx, |history, cx| history.select_relative(direction, cx));
+            self.select_history_relative(direction, cx);
             return;
         }
         let results = self.search_results();
@@ -483,7 +528,7 @@ impl Browser {
         cx.notify();
     }
 
-    fn activate_search_result(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn activate_search_result(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sidebar_search.pending = None;
         self.apply_sidebar_query(cx);
         if matches!(self.sidebar_search.query, Query::Panel(_)) {
@@ -501,6 +546,7 @@ impl Browser {
         let result = results
             .iter()
             .find(|(_, key)| self.sidebar_search.selected(key))
+            .or_else(|| results.iter().find(|(_, key)| self.result_is_selected(key)))
             .or_else(|| results.first());
         if let Some((_, key)) = result {
             self.open_search_result(key, window, cx);
@@ -509,11 +555,31 @@ impl Browser {
         }
     }
 
+    fn result_is_selected(&self, key: &ResultKey) -> bool {
+        match key {
+            ResultKey::Tab(id) => self.selection.contains(*id),
+            ResultKey::Bookmark(_) => false,
+        }
+    }
+
     fn open_search_result(&mut self, key: &ResultKey, window: &mut Window, cx: &mut Context<Self>) {
         match key {
             ResultKey::Tab(tab) => self.activate_tab_search_result(*tab, window, cx),
             ResultKey::Bookmark(id) => self.activate_bookmark_search_result(*id, window, cx),
         }
+    }
+
+    pub(super) fn activate_selected_history(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(url) = self.history_panel.read(cx).selected_url() else {
+            return;
+        };
+        self.history_panel
+            .update(cx, |history, cx| history.clear_selection(cx));
+        self.load(url, window, cx);
     }
 
     fn open_history_search_result(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -594,7 +660,7 @@ impl Browser {
         }
     }
 
-    fn activate_destination(
+    pub(super) fn activate_destination(
         &mut self,
         destination: Destination,
         window: &mut Window,

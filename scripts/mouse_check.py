@@ -29,6 +29,7 @@ TREE_CHORDS = {
     "shortcuts.new_tab_as_last_child": "alt-shift-l",
     "shortcuts.switch_to_parent_tab": "alt-shift-a",
     "shortcuts.fold_branch": "alt-shift-f",
+    "shortcuts.switch_to_unpinned_tab_1": "alt-shift-b",
     "shortcuts.expand_branch": "alt-shift-g",
     "shortcuts.move_tabs_up": "alt-shift-m",
     "shortcuts.search": "alt-shift-s",
@@ -166,6 +167,11 @@ def tree_shortcuts(check):
     check.select("Atlas", rows)
     press_key("f")
     check.expect_rows("Atlas", label="fold-shortcut-hides-children")
+    press_key("b")
+    check.page("Birch")
+    _, rows = check.expect_rows("Atlas", "Birch", "Cedar", "Delta", label="numbered-shortcut-reveals-folded-child")
+    check.select("Atlas", rows)
+    press_key("f")
     press_key("g")
     _, rows = check.expect_rows("Atlas", "Birch", "Cedar", "Delta", label="expand-shortcut-reveals-children")
     check.select("Cedar", rows)

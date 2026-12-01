@@ -15,6 +15,7 @@ use super::sidebar_search::{Direction, next_result, result_style};
 use super::style::{self, icon, scaled_px};
 use crate::history::{Day, History, visit_host};
 use crate::prefs::Prefs;
+use crate::tabs::Direction as TabDirection;
 
 mod menu;
 mod visit_rows;
@@ -197,10 +198,22 @@ impl HistoryPanel {
         self.visit_rows.len()
     }
 
-    pub(super) fn select_relative(&mut self, direction: Direction, cx: &mut Context<Self>) {
-        if !self.filtering() {
-            return;
+    pub(super) fn scroll_to_edge(&self, direction: TabDirection, cx: &mut Context<Self>) {
+        let (index, strategy) = match direction {
+            TabDirection::Previous => (0, ScrollStrategy::Top),
+            TabDirection::Next => (self.rows.len().saturating_sub(1), ScrollStrategy::Bottom),
+        };
+        self.scroll.scroll_to_item_strict(index, strategy);
+        cx.notify();
+    }
+
+    pub(super) fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        if self.selected.take().is_some() {
+            cx.notify();
         }
+    }
+
+    pub(super) fn select_relative(&mut self, direction: Direction, cx: &mut Context<Self>) {
         let Some(index) = next_result(self.selected, self.result_count(), direction) else {
             return;
         };
@@ -211,10 +224,8 @@ impl HistoryPanel {
     }
 
     pub(super) fn selected_url(&self) -> Option<String> {
-        if !self.filtering() {
-            return None;
-        }
-        let row = *self.visit_rows.get(self.selected.unwrap_or(0))?;
+        let selected = self.selected.or_else(|| self.filtering().then_some(0))?;
+        let row = *self.visit_rows.get(selected)?;
         let HistoryRow::Visit { day, visit } = self.rows[row] else {
             return None;
         };

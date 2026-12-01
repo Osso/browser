@@ -56,11 +56,18 @@ impl Browser {
         self.refresh_search_results(cx);
     }
 
-    fn open_search_result_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::browser) fn open_search_result_menu(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.sidebar_search.pending = None;
+        self.apply_sidebar_query(cx);
         let results = self.search_results();
         let chosen = results
             .iter()
-            .find(|(_, key)| self.sidebar_search.selected(key));
+            .find(|(_, key)| self.sidebar_search.selected(key))
+            .or_else(|| results.iter().find(|(_, key)| self.result_is_selected(key)));
         let Some((index, key)) = chosen.or_else(|| results.first()) else {
             return;
         };
