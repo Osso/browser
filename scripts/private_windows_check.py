@@ -7,7 +7,8 @@ import sys
 from threading import Thread
 
 import seat
-from layout import BOOKMARK_ROWS, BOOKMARKS_BUTTON, CLOCK, HISTORY_ROWS, RECENT_ROWS, bookmark_popup
+from layout import (BOOKMARK_ROWS, BOOKMARKS_BUTTON, CLOCK, DOCUMENT_SESSION_CROP,
+                    HISTORY_ROWS, RECENT_ROWS, bookmark_popup)
 from recent_check import open_recent
 from sidebar_check import require
 from tab_menu_check import CTRL, CONTAINER_PROFILE, DocumentServer
@@ -35,6 +36,11 @@ def visible_text(probe, label, area):
     return probe.wait(label.lower().replace(" ", "-"), lambda image: find_text(image, label, area))
 
 
+def check_cookie(probe, value):
+    x, y, w, h = DOCUMENT_SESSION_CROP
+    visible_text(probe, f"Session {value}", (x, y, w, 2 * h))
+
+
 def check_isolation(probe, profile):
     probe.navigate("Birch")
     normal = window_id(probe, "Birch")
@@ -44,7 +50,7 @@ def check_isolation(probe, profile):
     visible_text(probe, "Private browsing", (170, 0, 500, 105))
     probe.navigate("Atlas")
     probe.navigate("Cedar", new=True)
-    probe.session("present")
+    check_cookie(probe, "present")
     probe.seat.click(*probe.row("Cedar"), button="middle")
     open_recent(probe.seat)
     visible_text(probe, "No closed tabs", dimensions(RECENT_ROWS))
@@ -69,7 +75,7 @@ def check_isolation(probe, profile):
     probe.seat.key("p", CTRL_SHIFT)
     fresh = window_id(probe, "New Tab", private=True)
     probe.navigate("Delta")
-    probe.session("empty")
+    check_cookie(probe, "empty")
     close(probe.seat, fresh)
     wait_closed(probe, fresh)
     focus(probe.seat, normal)
@@ -85,7 +91,7 @@ def reopen(probe, title, target):
 
 def check_reopen(probe, normal):
     probe.navigate("Cedar", new=True)
-    reopen(probe, "Cedar", "Reopen in new private window")
+    reopen(probe, "Cedar", "New private window")
     private = window_id(probe, "Cedar", private=True)
     focus(probe.seat, normal)
     probe.rows("Birch")
@@ -99,7 +105,7 @@ def check_reopen(probe, normal):
     require(window_id(probe, "Amber") == normal, "existing normal window was not reused")
     focus(probe.seat, private)
     probe.rows("Cedar")
-    reopen(probe, "Cedar", "Reopen in new normal window")
+    reopen(probe, "Cedar", "New normal window")
     reopened = window_id(probe, "Cedar")
     require(reopened != normal, "new normal window did not open")
     wait_closed(probe, private)
@@ -120,7 +126,7 @@ def check_bookmark(probe, normal):
     private = window_id(probe, "Birch", private=True)
     focus(probe.seat, private)
     probe.page("Birch document")
-    probe.session("empty")
+    check_cookie(probe, "empty")
 
 
 def main():

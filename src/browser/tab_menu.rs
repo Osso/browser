@@ -314,9 +314,9 @@ impl Browser {
 
     fn reopen_submenu(&self, ids: &[TabId], cx: &App) -> Row {
         let (new, existing) = if self.private {
-            ("Reopen in new normal window", "Reopen in normal window")
+            ("New normal window", "Reopen in normal window")
         } else {
-            ("Reopen in new private window", "Reopen in private window")
+            ("New private window", "Reopen in private window")
         };
         let mut rows = vec![
             Row::action(new, Action::ReopenInNewWindow),
