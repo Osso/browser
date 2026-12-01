@@ -132,6 +132,20 @@ mod tests {
     }
 
     #[test]
+    fn clearing_favicons_does_not_follow_a_cache_directory_symlink() {
+        let directory = tempfile::tempdir().unwrap();
+        let session = directory.path().join("session.json");
+        let other = directory.path().join("not-the-cache");
+        fs::create_dir(&other).unwrap();
+        let png = other.join(format!("{}.png", "1".repeat(64)));
+        fs::write(&png, b"do not delete").unwrap();
+        std::os::unix::fs::symlink(other, favicon_cache(&session)).unwrap();
+        let result = remove_favicon_cache(&session, &AtomicBool::new(false));
+        assert!(result.is_err());
+        assert_eq!(fs::read(png).unwrap(), b"do not delete");
+    }
+
+    #[test]
     fn cancellation_preserves_pending_favicon_files() {
         let directory = tempfile::tempdir().unwrap();
         let session = directory.path().join("session.json");

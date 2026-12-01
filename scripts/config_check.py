@@ -270,11 +270,21 @@ def backup_file_state(path):
     return backup.get("version") == 1 and backup.get("sections") == expected, repr(backup)
 
 
-def restored_style_state(seat, image):
+def sidebar_frame_color(image):
     with Image.open(image) as screen:
-        color = screen.convert("RGB").getpixel((seat_px(10), SCREEN_HEIGHT - seat_px(48)))
+        return screen.convert("RGB").getpixel((seat_px(10), SCREEN_HEIGHT - seat_px(48)))
+
+
+def restored_style_state(seat, image):
+    color = sidebar_frame_color(image)
     expected = {TRACKING: False, "sidebar.style_variables": "--frame-bg: #2a4e68;"}
     return prefs(seat) == expected and color == (42, 78, 104), f"{prefs(seat)}; sidebar={color}"
+
+
+def default_style_state(seat, image):
+    color = sidebar_frame_color(image)
+    matches, values = saved(seat, {TRACKING: False})
+    return matches and color == (40, 40, 40), f"{values}; sidebar={color}"
 
 
 class Checks:
@@ -390,7 +400,7 @@ class Checks:
 
     def check_styles_reset(self, seat):
         self.check(seat, "style-editor-resets-native-colors",
-                   lambda _: saved(seat, {TRACKING: False}),
+                   lambda image: default_style_state(seat, image),
                    lambda: reset_sidebar_styles(seat))
 
     def second_launch(self, seat, probe):
