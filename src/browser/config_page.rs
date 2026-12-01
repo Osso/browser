@@ -15,7 +15,7 @@ use super::style::{self, scaled_px};
 use crate::prefs::{PrefKind, PrefRow, PrefValue, Prefs};
 
 #[path = "config_storage.rs"]
-mod storage;
+pub(super) mod storage;
 #[path = "config_utilities.rs"]
 mod utilities;
 

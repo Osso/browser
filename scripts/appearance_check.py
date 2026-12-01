@@ -12,8 +12,8 @@ import time
 from pathlib import Path
 
 import seat
-from layout import (APPEARANCE_FIXTURE_LINK, MARGIN, NOTICE_REGION, PAGE_MIDDLE,
-                    PAGE_X, PAGE_Y,
+from layout import (APPEARANCE_FIXTURE_LINK, BOOKMARKS_BUTTON, MARGIN, NOTICE_REGION, PAGE_MIDDLE,
+                    PAGE_X, PAGE_Y, PANEL_TABS,
                     PREVIEW_PROBE_X, SCREEN_HEIGHT, SIDEBAR_WIDTH, STYLE,
                     TAB_HEIGHT, TAB_LIST_TOP, TAB_PITCH, seat_px, tab_row,
                     unread_marker_region)
@@ -157,7 +157,7 @@ def media_case(probe):
 
 
 def media_status(probe, state, step="initial"):
-    area = (PAGE_X, PAGE_Y, seat_px(560), seat_px(105))
+    area = (PAGE_X + seat_px(12), PAGE_Y + seat_px(32), seat_px(560), seat_px(82))
 
     def observe(image):
         seen = " ".join(word.lower() for word, _, _ in words(image, area, psm=7))
@@ -182,6 +182,35 @@ def adornment_case(probe):
     probe.page("Cedar document")
     probe.seat.move(*PAGE_MIDDLE)
     probe.row_color(index, FRAME_TEXT, expected=False)
+
+
+def bookmark_unread_case(probe):
+    probe.open("Atlas")
+    probe.seat.click(*BOOKMARKS_BUTTON)
+    area = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, seat_px(160))
+    bookmark = probe.wait("bookmark-opens-in-background", lambda image: next(iter(text_positions(image, "Cedar bookmark", area)), None))
+    probe.seat.click(*bookmark, button="middle")
+    probe.seat.click(*PANEL_TABS)
+    probe.locate("Atlas")
+    cedar = probe.locate("Cedar")
+    probe.page_color(ATLAS)
+    index = round((cedar[1] - tab_row(0)[1]) / TAB_PITCH)
+    probe.row_color(index, FRAME_TEXT)
+    probe.seat.click(*cedar)
+    probe.page("Cedar document")
+    probe.seat.move(*PAGE_MIDDLE)
+    probe.row_color(index, FRAME_TEXT, expected=False)
+
+
+def seed_bookmark(out, server):
+    path = out / "data/browser/bookmarks.json"
+    path.parent.mkdir(parents=True)
+    nodes = [dict(id=index + 1, kind="folder", title=title, parent=None, url=None,
+                  index=index, added=0)
+             for index, title in enumerate(("Bookmarks Toolbar", "Bookmarks Menu", "Other Bookmarks"))]
+    url = f"http://127.0.0.1:{server.server_port}/appearance.html?name=Cedar"
+    nodes.append(dict(id=4, kind="bookmark", title="Cedar bookmark", parent=3, url=url, index=0, added=1))
+    path.write_text(json.dumps({"next_id": 5, "nodes": nodes}))
 
 
 def tooltip_case(probe):
@@ -301,6 +330,7 @@ CASES = {
     "typography": (typography_case, {"sidebar.font_size": "xxl", "tabs.title_lines_max": 3,
                                       "tabs.close_button": "always"}),
     "media": (media_case, {}),
+    "bookmark-unread": (bookmark_unread_case, {"tabs.unread_mark": True}),
     "adornments": (adornment_case, {
         "tabs.unread_mark": True, "tabs.colorize": True,
         "tabs.badge_rules": "title:^Cedar$; value:42; urgent; bg:#ff00ff",
@@ -322,6 +352,8 @@ def run_case(out, binary, server, case):
     config.mkdir(parents=True, exist_ok=True)
     entries = [f"{json.dumps(key)} = {json.dumps(value)}" for key, value in prefs.items()]
     (config / "prefs.toml").write_text("\n".join(entries) + "\n")
+    if case == "bookmark-unread":
+        seed_bookmark(out, server)
     with seat.Seat([str(binary)], out, height=SCREEN_HEIGHT, scale=1, env={"RUST_LOG": "browser=debug"}) as private:
         probe = Probe(private, server)
         try:

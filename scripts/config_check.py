@@ -380,8 +380,12 @@ class Checks:
         self.check(seat, "inspects-session-favicon-cache",
                    lambda image: display_contains(seat, image, "session favicon cache"),
                    lambda: click_label(seat, "Local storage", TOOLBAR_CONTROLS))
-        self.check(seat, "clears-favicons-only-after-confirmation",
-                   lambda _: (not favicon.exists() and before == file_snapshot(prefs_path(seat)), str(favicon)),
+        def cleared(_):
+            unchanged = before == file_snapshot(prefs_path(seat))
+            webkit = "cleared WebKit favicon databases" in log_text(seat)
+            return not favicon.exists() and unchanged and webkit, f"icon exists={favicon.exists()}; preferences unchanged={unchanged}; WebKit clear={webkit}"
+
+        self.check(seat, "clears-favicons-only-after-confirmation", cleared,
                    lambda: confirm_favicon_clear(seat, favicon))
 
     def check_styles_reset(self, seat):

@@ -73,6 +73,7 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [ ] Offer optional branch tints by domain or root URL and individual tinting by container. Keep both automatic coloring modes off by default; inherit the closest custom ancestor color by default.
 - [x] Stack dismissible sidebar notices. A close of multiple tabs together offers Undo for that group, not for the most recent unrelated close (`appearance_check.py`: `notices`).
 - [ ] Keep notices visible while the pointer is over the stack. Do not show a switch action on a badge notice for the active tab.
+- [ ] Show a progress notice while clearing local favicons. Its Cancel action stops the remaining work; it does not restore icons already deleted.
 - [ ] Show a distinct badge after pausing top-document audio/video. Middle-click the audio badge to pause or play. Left-click to mute or, if paused, resume. Only media paused by the browser badge resumes.
 - [ ] Badge rules can capture a value named `v` in alternative title or URL patterns. The native rule engine uses Rust regex syntax and does not support all JavaScript regex features.
 - [ ] A matching badge notification can switch to its tab.

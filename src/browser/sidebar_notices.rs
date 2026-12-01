@@ -1,5 +1,7 @@
 //! Sidebar notifications for completed tab operations and badge events.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use gpui_kit::component::{h_flex, v_flex};
@@ -7,11 +9,13 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::Browser;
-use super::style::scaled_px;
+use super::config_page::storage::clear_session_favicons;
+use super::style::{self, scaled_px};
 use crate::bookmarks::DeletedBookmarks;
-use crate::engine::TabId;
+use crate::engine::{Command, TabId};
 
 const NOTICE_TIMEOUT: Duration = Duration::from_millis(5555);
+const INDETERMINATE_MARKER_WIDTH: f32 = 0.28;
 
 #[derive(Default)]
 pub(super) struct SidebarNotices {
@@ -32,6 +36,13 @@ enum NoticeAction {
     Restore(Vec<TabId>),
     RestoreBookmarks(DeletedBookmarks),
     Select(TabId),
+    CancelFaviconClear(Arc<AtomicBool>),
+}
+
+impl NoticeAction {
+    fn in_progress(&self) -> bool {
+        matches!(self, Self::CancelFaviconClear(_))
+    }
 }
 
 impl Browser {
@@ -95,14 +106,52 @@ impl Browser {
         );
     }
 
+    pub(super) fn start_favicon_clear(&mut self, cx: &mut Context<Self>) {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let id = self.enqueue_sidebar_notice(
+            "Clearing favicon caches".into(),
+            "Local session and WebKit icons".into(),
+            NoticeAction::CancelFaviconClear(cancel.clone()),
+            cx,
+        );
+        let worker_cancel = cancel.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { clear_session_favicons(&worker_cancel) });
+        cx.spawn(async move |browser, cx| {
+            let result = task
+                .await
+                .map(|done| done && !cancel.load(Ordering::Relaxed));
+            let _ = browser.update(cx, |browser, cx| {
+                browser.finish_favicon_clear(id, result, cx)
+            });
+        })
+        .detach();
+    }
+
+    fn finish_favicon_clear(
+        &mut self,
+        id: usize,
+        result: Result<bool, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if result == Ok(true) {
+            self.engine.send(Command::ClearFavicons);
+        }
+        self.config_page
+            .update(cx, |page, cx| page.favicon_clear_finished(result, cx));
+        self.dismiss_sidebar_notice(id, cx);
+    }
+
     fn enqueue_sidebar_notice(
         &mut self,
         title: String,
         detail: String,
         action: NoticeAction,
         cx: &mut Context<Self>,
-    ) {
+    ) -> usize {
         let id = self.sidebar_notices.next_id;
+        let timed = !action.in_progress();
         self.sidebar_notices.next_id += 1;
         self.sidebar_notices.items.push(Notice {
             id,
@@ -110,10 +159,11 @@ impl Browser {
             detail,
             action,
         });
-        if !self.sidebar_notices.hovered {
+        if timed && !self.sidebar_notices.hovered {
             self.schedule_sidebar_notice_expiry(id, cx);
         }
         cx.notify();
+        id
     }
 
     fn schedule_sidebar_notice_expiry(&self, id: usize, cx: &mut Context<Self>) {
@@ -140,7 +190,12 @@ impl Browser {
             notices.timer_generation = notices.timer_generation.wrapping_add(1);
             return;
         }
-        for notice in &self.sidebar_notices.items {
+        for notice in self
+            .sidebar_notices
+            .items
+            .iter()
+            .filter(|notice| !notice.action.in_progress())
+        {
             self.schedule_sidebar_notice_expiry(notice.id, cx);
         }
     }
@@ -178,6 +233,7 @@ impl Browser {
                 self.select_tab(tab, window, cx)
             }
             NoticeAction::Select(_) => (),
+            NoticeAction::CancelFaviconClear(cancel) => cancel.store(true, Ordering::Relaxed),
         }
         cx.notify();
     }
@@ -248,6 +304,9 @@ impl Browser {
                     .truncate()
                     .child(notice.detail.clone()),
             )
+            .when(notice.action.in_progress(), |card| {
+                card.child(notice_progress_bar())
+            })
             .child(self.render_notice_actions(notice, cx))
     }
 
@@ -259,6 +318,7 @@ impl Browser {
                 Some("Switch to tab")
             }
             NoticeAction::Select(_) => None,
+            NoticeAction::CancelFaviconClear(_) => Some("Cancel"),
         };
         h_flex()
             .justify_end()
@@ -286,4 +346,18 @@ impl Browser {
             .hover(move |button| button.bg(hover))
             .child(label)
     }
+}
+
+fn notice_progress_bar() -> Div {
+    div()
+        .h(scaled_px(4.))
+        .flex()
+        .justify_center()
+        .bg(style::progress_track())
+        .child(
+            div()
+                .h_full()
+                .w(relative(INDETERMINATE_MARKER_WIDTH))
+                .bg(style::accent()),
+        )
 }

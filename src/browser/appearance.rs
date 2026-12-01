@@ -296,8 +296,7 @@ mod tests {
     fn sidebar_defaults_keep_one_line_and_use_sideberys_medium_font() {
         let directory = tempfile::tempdir().unwrap();
         let mut prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
-        let appearance = |prefs| SidebarAppearance::read(prefs, WindowAppearance::Dark);
-        let original = appearance(&prefs);
+        let original = SidebarAppearance::read(&prefs, WindowAppearance::Dark);
         assert_eq!(original.row_height(), style::TAB_HEIGHT);
         assert_eq!(original.tab_font(), style::scaled_px(15.));
         prefs
@@ -309,7 +308,7 @@ mod tests {
                 crate::prefs::PrefValue::Str("xxl".into()),
             )
             .unwrap();
-        let changed = appearance(&prefs);
+        let changed = SidebarAppearance::read(&prefs, WindowAppearance::Dark);
         assert_eq!(
             changed.row_height(),
             style::TAB_HEIGHT + 2. * style::TITLE_LINE

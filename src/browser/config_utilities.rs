@@ -27,6 +27,7 @@ pub(super) struct ConfigUtilities {
     status: String,
     group_style: bool,
     confirm_clear: bool,
+    clearing_favicons: bool,
     profile: Vec<StorageEntry>,
 }
 
@@ -40,6 +41,7 @@ impl ConfigUtilities {
             status: String::new(),
             group_style: false,
             confirm_clear: false,
+            clearing_favicons: false,
             profile: Vec::new(),
         }
     }
@@ -350,25 +352,38 @@ impl ConfigPage {
     }
 
     fn render_storage(&self, cx: &mut Context<Self>) -> Div {
+        v_flex().gap_3().child(utility_heading("Local profile storage"))
+            .child("The favicon action does not remove browsing history, cookies, session data, or bookmarks.")
+            .child(self.render_storage_actions(cx))
+            .children(self.utilities.profile.iter().map(render_storage_entry))
+    }
+
+    fn render_storage_actions(&self, cx: &mut Context<Self>) -> Div {
         let confirm = self.utilities.confirm_clear;
         let clear = if confirm {
             "Confirm clear favicon cache"
         } else {
             "Clear favicon cache"
         };
-        v_flex().gap_3().child(utility_heading("Local profile storage"))
-            .child("The favicon action does not remove browsing history, cookies, session data, or bookmarks.")
-            .children(self.utilities.profile.iter().map(render_storage_entry))
-            .child(h_flex().gap_2()
-                .child(utility_button("Refresh storage").on_click(cx.listener(|page, _, _, cx| {
+        h_flex()
+            .gap_2()
+            .child(
+                utility_button("Refresh storage").on_click(cx.listener(|page, _, _, cx| {
                     page.refresh_storage();
                     cx.notify();
-                })))
-                .child(utility_button(clear).on_click(cx.listener(Self::clear_favicon_cache)))
-                .when(confirm, |row| row.child(utility_button("Cancel clear").on_click(cx.listener(|page, _, _, cx| {
-                    page.utilities.confirm_clear = false;
-                    cx.notify();
-                })))))
+                })),
+            )
+            .when(!self.utilities.clearing_favicons, |row| {
+                row.child(utility_button(clear).on_click(cx.listener(Self::clear_favicon_cache)))
+            })
+            .when(confirm, |row| {
+                row.child(
+                    utility_button("Cancel clear").on_click(cx.listener(|page, _, _, cx| {
+                        page.utilities.confirm_clear = false;
+                        cx.notify();
+                    })),
+                )
+            })
     }
 
     fn refresh_storage(&mut self) {
@@ -385,12 +400,32 @@ impl ConfigPage {
             return;
         }
         self.utilities.confirm_clear = false;
-        let result = storage::clear_session_favicons().map(|()| {
-            cx.emit(ConfigEvent::ClearFavicons);
-            self.refresh_storage();
-            "Removed cached session icons and requested WebKit favicon clearing."
+        self.utilities.clearing_favicons = true;
+        self.utility_report(
+            Ok("Clearing favicon caches. Use the sidebar notice to cancel."),
+            cx,
+        );
+        cx.emit(ConfigEvent::ClearFavicons);
+    }
+
+    pub(in crate::browser) fn favicon_clear_finished(
+        &mut self,
+        result: Result<bool, String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.utilities.clearing_favicons = false;
+        if self.utilities.view != Utility::Storage {
+            return;
+        }
+        self.refresh_storage();
+        let status = result.map(|finished| {
+            if finished {
+                "Removed cached session icons and requested WebKit favicon clearing."
+            } else {
+                "Canceled remaining favicon work. Already deleted icons are not restored."
+            }
         });
-        self.utility_report(result, cx);
+        self.utility_report(status, cx);
     }
 }
 

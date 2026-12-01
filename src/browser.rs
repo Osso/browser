@@ -590,7 +590,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         let ConfigEvent::Changed(name) = event else {
-            self.engine.send(Command::ClearFavicons);
+            self.start_favicon_clear(cx);
             return;
         };
         self.sidebar_search_pref_changed(name, window, cx);

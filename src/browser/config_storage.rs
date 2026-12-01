@@ -3,6 +3,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(super) struct StorageEntry {
     pub label: &'static str,
@@ -63,22 +64,57 @@ fn favicon_cache(session: &Path) -> PathBuf {
     session.with_file_name("session-icons")
 }
 
-pub(super) fn clear_session_favicons() -> Result<(), String> {
+pub(in crate::browser) fn clear_session_favicons(cancel: &AtomicBool) -> Result<bool, String> {
     let session = crate::session::default_path().map_err(|error| error.to_string())?;
-    remove_favicon_cache(&session)
+    remove_favicon_cache(&session, cancel)
 }
 
-fn remove_favicon_cache(session: &Path) -> Result<(), String> {
+fn remove_favicon_cache(session: &Path, cancel: &AtomicBool) -> Result<bool, String> {
     let cache = favicon_cache(session);
-    match fs::remove_dir_all(&cache) {
-        Ok(()) => Ok(()),
+    clear_favicon_entries(&cache, session, cancel)
+        .map_err(|error| format!("Clear {}: {error}", cache.display()))
+}
+
+fn clear_favicon_entries(cache: &Path, session: &Path, cancel: &AtomicBool) -> io::Result<bool> {
+    let entries = match read_favicon_directory(cache) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(!cancel.load(Ordering::Relaxed));
+        }
+        Err(error) => return Err(error),
+    };
+    for entry in entries {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
+        remove_favicon_entry(&entry?, session)?;
+    }
+    Ok(!cancel.load(Ordering::Relaxed))
+}
+
+fn read_favicon_directory(cache: &Path) -> io::Result<fs::ReadDir> {
+    if !fs::symlink_metadata(cache)?.is_dir() {
+        return Err(io::Error::other("Favicon cache path is not a directory."));
+    }
+    fs::read_dir(cache)
+}
+
+fn remove_favicon_entry(entry: &fs::DirEntry, session: &Path) -> io::Result<()> {
+    let file = entry.file_name();
+    let key = file.to_str().and_then(|name| name.strip_suffix(".png"));
+    let Some(path) = key.and_then(|key| crate::session::favicon_path(session, key)) else {
+        return Ok(());
+    };
+    match fs::remove_file(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(format!("Clear {}: {error}", cache.display())),
+        result => result,
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn clearing_favicons_removes_cached_pngs_without_touching_the_session() {
         let directory = tempfile::tempdir().unwrap();
@@ -90,8 +126,18 @@ mod tests {
             super::cache_size(&super::favicon_cache(&session)).unwrap(),
             12
         );
-        super::remove_favicon_cache(&session).unwrap();
+        assert!(remove_favicon_cache(&session, &AtomicBool::new(false)).unwrap());
         assert!(!icon.exists());
         assert_eq!(std::fs::read_to_string(session).unwrap(), "saved windows");
+    }
+
+    #[test]
+    fn cancellation_preserves_pending_favicon_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let session = directory.path().join("session.json");
+        let key = crate::session::cache_favicon(&session, b"pending image").unwrap();
+        let icon = crate::session::favicon_path(&session, &key).unwrap();
+        assert!(!remove_favicon_cache(&session, &AtomicBool::new(true)).unwrap());
+        assert_eq!(std::fs::read(icon).unwrap(), b"pending image");
     }
 }
