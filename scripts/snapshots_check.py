@@ -48,7 +48,8 @@ def ui_point(probe, label, box=FULL_SCREEN):
     def locate(image):
         return next(iter(text_positions(image, label, box)), None)
 
-    return probe.wait(label.lower().replace(" ", "-"), locate)
+    name = label.lower().replace(" ", "-").replace("/", "-")
+    return probe.wait(name, locate)
 
 
 def click_label(probe, label, box=FULL_SCREEN):
