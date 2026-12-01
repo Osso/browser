@@ -395,7 +395,7 @@ impl HistoryPanel {
                 div()
                     .text_color(style::toolbar_fg())
                     .text_size(scaled_px(11.625))
-                    .child(day.visits.len().to_string()),
+                    .child(day.total_visits.unwrap_or(day.visits.len()).to_string()),
             )
             .child(expand_icon(expanded))
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
@@ -514,7 +514,9 @@ fn append_days(current: &mut Vec<Day>, incoming: Vec<Day>) {
             .peek()
             .is_some_and(|first| first.date_key == last.date_key)
     {
-        last.visits.extend(days.next().expect("day exists").visits);
+        let first = days.next().expect("day exists");
+        last.total_visits = first.total_visits.or(last.total_visits);
+        last.visits.extend(first.visits);
     }
     current.extend(days);
 }
@@ -564,6 +566,7 @@ mod tests {
         Day {
             date_key: timestamp_ms.div_euclid(86_400_000),
             label: label.into(),
+            total_visits: None,
             visits: vec![Visit {
                 id: 0,
                 t_us: None,

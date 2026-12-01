@@ -212,8 +212,8 @@ def clear_history_filter(seat):
 def check_menu(checks, seat, base):
     history_menu_action(checks, seat, "Birch", "Copy titles", "titles", clipboard_is(seat, "Birch Grove"))
     history_menu_action(checks, seat, "Cedar", "Copy URLs", "URLs", clipboard_is(seat, url(base.replace("127.0.0.1", "localhost"), "cedar")))
-    history_menu_action(checks, seat, "Birch", "Delete visits", "visits", count_title(seat, "Birch Grove", 1))
-    history_menu_action(checks, seat, "Birch", "Delete sites", "sites", count_title(seat, "Birch Grove", 0))
+    history_menu_action(checks, seat, "Birch", "Delete visits", "visits", deletion_visible(seat, "Birch Grove", 1))
+    history_menu_action(checks, seat, "Birch", "Delete sites", "sites", deletion_visible(seat, "Birch Grove", 0))
     checks.check(seat, "delete site leaves the other host in the history file", count_title(seat, "Cedar Meadow", 1))
     history_menu_action(checks, seat, "Cedar", "Open", "Open", contains(PAGE, "landing three"))
     seat.click(*CLOCK)
@@ -227,6 +227,16 @@ def history_menu_action(checks, seat, visit, label, word, result):
                         action=lambda: click_word(seat, before, HISTORY_DAYS, visit, "right"))
     checks.check(seat, f"history menu {label} changes observable state", result,
                  action=lambda: click_word(seat, menu, HISTORY_DAYS, word))
+
+
+def deletion_visible(seat, title, expected):
+    def observe(image):
+        persisted, detail = count_title(seat, title, expected)(image)
+        text = region(image, HISTORY_DAYS)
+        menu_closed = "delete sites" not in text
+        row_visible = title.lower() in text
+        return persisted and menu_closed and row_visible == bool(expected), f"{detail}\n{text}"
+    return observe
 
 
 def count_title(seat, title, expected):
@@ -244,7 +254,7 @@ def clipboard_is(seat, expected):
 
 
 def check_paging_and_drag(checks, seat, base):
-    image = checks.check(seat, "first history page stops at fifty visits", contains(HISTORY_DAYS, "Today", "50", absent=("Bottom Birch",)),
+    image = checks.check(seat, "history shows the total and the first visits", contains(HISTORY_DAYS, "Today", "56", "Entry 55", absent=("Bottom Birch",)),
                          action=lambda: seat.click(*CLOCK))
     seat.move(*word_point(image, HISTORY_DAYS, "Today"))
     image = checks.check(seat, "scrolling at bottom loads the next history page", contains(HISTORY_DAYS, "Bottom Birch"),

@@ -40,6 +40,21 @@ impl Timeline {
         self.terms[index].title = title.to_lowercase();
     }
 
+    pub(super) fn between<'a>(
+        &self,
+        visits: &'a [Visit],
+        range: std::ops::Range<i64>,
+    ) -> impl Iterator<Item = &'a Visit> {
+        let split = |timestamp_ms: i64| {
+            let timestamp_us = timestamp_ms.saturating_mul(1000);
+            self.ordered
+                .partition_point(|&index| time_key(&visits[index]).0 < timestamp_us)
+        };
+        self.ordered[split(range.start)..split(range.end)]
+            .iter()
+            .map(|&index| &visits[index])
+    }
+
     pub(super) fn matching<'a>(
         &'a self,
         visits: &'a [Visit],

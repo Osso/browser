@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::path::Path;
 use std::time::SystemTime;
 
-use super::{Day, History, Visit, day_label, local_day, signed_timestamp_ms};
+use super::{Day, History, MS_PER_DAY, Visit, day_label, local_day, signed_timestamp_ms};
 
 impl History {
     pub fn page(
@@ -21,8 +21,41 @@ impl History {
             .timeline
             .matching(&self.visits, filter, domain)
             .skip(range.start);
-        let days = group_days(visits.by_ref().take(range.len()), now, offset_at);
-        (days, visits.next().is_some())
+        let mut days = group_days(visits.by_ref().take(range.len()), now, &offset_at);
+        let more = visits.next().is_some();
+        if filter.is_empty() && domain.is_none() {
+            self.count_boundary_days(&mut days, range.start > 0, more, offset_at);
+        }
+        (days, more)
+    }
+
+    fn count_boundary_days(
+        &self,
+        days: &mut [Day],
+        has_previous: bool,
+        has_next: bool,
+        offset_at: impl Fn(i64) -> i32,
+    ) {
+        if has_previous && let Some(first) = days.first_mut() {
+            first.total_visits = Some(self.count_day_visits(first.date_key, &offset_at));
+        }
+        if has_next
+            && let Some(last) = days.last_mut()
+            && last.total_visits.is_none()
+        {
+            last.total_visits = Some(self.count_day_visits(last.date_key, offset_at));
+        }
+    }
+
+    fn count_day_visits(&self, day: i64, offset_at: impl Fn(i64) -> i32) -> usize {
+        // A local day can overlap the preceding or following UTC day. Check
+        // the offset per visit so that a clock change does not skew the total.
+        let start = (day - 1) * MS_PER_DAY;
+        let end = (day + 2) * MS_PER_DAY;
+        self.timeline
+            .between(&self.visits, start..end)
+            .filter(|visit| local_day(visit.timestamp_ms, offset_at(visit.timestamp_ms)) == day)
+            .count()
     }
 
     pub fn delete_visits(&mut self, visits: &[Visit]) -> Result<(), String> {
@@ -74,6 +107,7 @@ fn group_days<'a>(
                 date_key: day,
                 label: day_label(day, now_day),
                 visits: Vec::new(),
+                total_visits: None,
             });
         }
         days.last_mut()

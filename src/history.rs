@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MERGE_WINDOW_MS: i64 = 30_000;
+const MS_PER_DAY: i64 = 86_400_000;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Visit {
@@ -44,6 +45,7 @@ pub struct Day {
     pub date_key: i64,
     pub label: String,
     pub visits: Vec<Visit>,
+    pub total_visits: Option<usize>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -483,7 +485,7 @@ fn signed_timestamp_ms(time: SystemTime) -> i64 {
 }
 
 fn local_day(timestamp_ms: i64, offset_seconds: i32) -> i64 {
-    (timestamp_ms + i64::from(offset_seconds) * 1000).div_euclid(86_400_000)
+    (timestamp_ms + i64::from(offset_seconds) * 1000).div_euclid(MS_PER_DAY)
 }
 
 fn format_day(day: i64) -> String {
@@ -629,6 +631,7 @@ mod tests {
         assert!(more);
         assert_eq!(first[0].visits[0].title, "Catalog 204999");
         assert_eq!(first[0].visits.len(), 50);
+        assert_eq!(first[0].total_visits, Some(205_000));
         let (second, more) = history.page("", None, 50..100, at(205_000), |_| 0);
         assert!(more);
         assert_eq!(second[0].visits[0].title, "Catalog 204949");
