@@ -139,10 +139,6 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(id) = self.parent_to_group(&pending, policy) {
-            self.replace_closed_parent_with_group(id, window, cx);
-            return;
-        }
         let next = self.successor_for_pending_close(&pending, policy);
         let ordered = self.tree.ordered_close_ids(&pending.doomed);
         let labels = self.closed_notice_labels(ordered.iter().copied());
@@ -150,28 +146,16 @@ impl Browser {
         if pending.roots.len() > 1 || pending.children.is_some() {
             self.selection.clear();
         }
-        self.remove_close_roots(pending.roots, policy, cx);
+        let replacement = self.remove_close_roots(pending, policy, window, cx);
         if !self.private {
             self.show_close_notice(labels, cx);
         }
-        if let Some(next) = next {
+        if let Some(next) = replacement.or(next) {
             self.select_tab(next, window, cx);
         }
         self.fill_empty_panels(window, cx);
         self.session_changed(cx);
         cx.notify();
-    }
-
-    fn parent_to_group(&self, pending: &PendingClose, policy: ClosePolicy) -> Option<TabId> {
-        let [id] = pending.roots.as_slice() else {
-            return None;
-        };
-        if pending.children.is_some() {
-            return None;
-        }
-        let plan = self.tree.plan_close(*id, policy)?;
-        self.should_group_close(*id, &plan, pending.pointer)
-            .then_some(*id)
     }
 
     fn successor_for_pending_close(
@@ -222,17 +206,34 @@ impl Browser {
 
     fn remove_close_roots(
         &mut self,
-        roots: Vec<TabId>,
+        pending: PendingClose,
         policy: ClosePolicy,
+        window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        for id in roots.into_iter().rev() {
-            if let Some(plan) = self.tree.plan_close(id, policy) {
-                let closed = self.tree.remove(plan);
-                for tab in closed {
-                    self.remove_tab_surface(tab, cx);
+    ) -> Option<TabId> {
+        let mut active_replacement = None;
+        for id in pending.roots.into_iter().rev() {
+            let Some(plan) = self.tree.plan_close(id, policy) else {
+                continue;
+            };
+            let group =
+                pending.children.is_none() && self.should_group_close(id, &plan, pending.pointer);
+            if group
+                && let Some(replacement) = self.replace_closed_parent_with_group(id, window, cx)
+            {
+                if id == self.active {
+                    active_replacement = Some(replacement);
                 }
+                continue;
             }
+            self.remove_planned_tabs(plan, cx);
+        }
+        active_replacement
+    }
+
+    fn remove_planned_tabs(&mut self, plan: ClosePlan, cx: &mut Context<Self>) {
+        for tab in self.tree.remove(plan) {
+            self.remove_tab_surface(tab, cx);
         }
     }
 
@@ -252,23 +253,18 @@ impl Browser {
         id: TabId,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Option<TabId> {
         let group = self.engine.allocate_tab_id();
         let surface = self.page.update(cx, |page, _| page.add_tab(group, window));
         let surface = match surface {
             Ok(surface) => surface,
             Err(error) => {
                 self.engine_error = Some(format!("tab group surface: {error:#}"));
-                cx.notify();
-                return;
+                return None;
             }
         };
         self.install_tab_group(id, group, surface, cx);
-        if self.active == id {
-            self.select_tab(group, window, cx);
-        }
-        self.session_changed(cx);
-        cx.notify();
+        Some(group)
     }
 
     fn install_tab_group(
@@ -279,7 +275,6 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         let title = self.tabs[&id].display_title().clone();
-        self.record_closed_tabs(&[id]);
         self.tabs.insert(
             group,
             TabState {
