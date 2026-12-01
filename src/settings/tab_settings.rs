@@ -26,6 +26,9 @@ impl TabSettings<'_> {
         match rule {
             "start" => Placement::PanelStart,
             "end" | "none" => Placement::PanelEnd,
+            _ if tree.is_pinned(active) && self.0.str("tabs.pinned_position") != "panel" => {
+                panel_edge(self.0.str(pinned))
+            }
             _ if tree.panel(active) != Some(panel) => Placement::PanelEnd,
             _ if tree.is_pinned(active) => panel_edge(self.0.str(pinned)),
             _ => relative_tab(rule, active),
@@ -145,8 +148,37 @@ fn relative_tab(rule: &str, tab: TabId) -> Placement {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::prefs::PrefValue;
+    use super::TabSettings;
+    use crate::prefs::{PrefValue, Prefs};
+    use crate::tabs::{Placement, TabTree};
+
+    #[test]
+    fn relative_new_tabs_use_the_global_pin_fallback_across_panels() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut prefs = Prefs::load(dir.path().join("prefs.toml")).unwrap();
+        let mut tree = TabTree::new();
+        tree.insert(10, 0, Placement::PanelEnd);
+        tree.insert(20, 1, Placement::PanelEnd);
+        tree.set_pinned(10, true);
+        for key in ["tabs.move_new_tab", "tabs.move_new_tab_button"] {
+            prefs.set(key, PrefValue::Str("after".into())).unwrap();
+        }
+        for button in [true, false] {
+            assert_eq!(
+                TabSettings(&prefs).new_tab(&tree, 1, 10, button),
+                Placement::PanelStart
+            );
+        }
+        prefs
+            .set("tabs.pinned_position", PrefValue::Str("panel".into()))
+            .unwrap();
+        for button in [true, false] {
+            assert_eq!(
+                TabSettings(&prefs).new_tab(&tree, 1, 10, button),
+                Placement::PanelEnd
+            );
+        }
+    }
 
     #[test]
     fn defaults_and_overrides_use_the_right_opening_source_and_panel() {
