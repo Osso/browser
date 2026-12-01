@@ -117,6 +117,8 @@ def check_single(checks, seat, base):
                  action=lambda: seat.key("t", ("ctrl", "shift")))
     checks.check(seat, "shortcut consumes the Recently closed entry", contains(RECENT_ROWS, "no closed tabs"),
                  action=lambda: open_recent(seat))
+    checks.check(seat, "History paints Birch's live favicon", visit_favicon_visible(),
+                 action=lambda: seat.click(*CLOCK))
 
 
 def titles_in_order(*titles, absent=()):
@@ -132,6 +134,18 @@ def favicon_loaded(seat, tab):
     def observe(_):
         marker = f"Favicon {{ tab: {tab}, present: true }}"
         return marker in read_log(seat), marker
+    return observe
+
+
+def visit_favicon_visible():
+    def observe(image):
+        try:
+            _, y = word_point(image, HISTORY_DAYS, "Birch")
+        except RuntimeError as error:
+            return False, str(error)
+        with Image.open(image) as screen:
+            pixel = screen.convert("RGB").getpixel((HISTORY_FAVICON_X, y))
+        return pixel == FAVICON_COLOR, f"history favicon={pixel}"
     return observe
 
 
@@ -196,6 +210,9 @@ def check_domain_and_folding(checks, seat):
     image = checks.check(seat, "repeat control reveals the second recorded visit", contains(HISTORY_DAYS, "Birch Grove", absent=("Show 1 more",)),
                          action=lambda: click_word(seat, image, HISTORY_DAYS, "more"))
     birch = word_point(image, HISTORY_DAYS, "Birch")
+    tooltip_bounds = (0, HISTORY_DAYS[1], 2 * SIDEBAR_WIDTH, HISTORY_DAYS[3])
+    checks.check(seat, "hovering a visit reveals its URL", contains(tooltip_bounds, "history-birch"),
+                 action=lambda: seat.move(*birch))
     checks.check(seat, "favicon filters by exact host without navigating", contains(
         (0, HIDDEN_PANELS_ROWS[1], SIDEBAR_WIDTH, HISTORY_DAYS[3]), "127.0.0.1", "Birch Grove", absent=("Cedar Meadow",)),
         action=lambda: seat.click(HISTORY_FAVICON_X, birch[1]))
@@ -217,8 +234,27 @@ def check_menu(checks, seat, base):
     checks.check(seat, "delete site leaves the other host in the history file", count_title(seat, "Cedar Meadow", 1))
     history_menu_action(checks, seat, "Cedar", "Open", "Open", contains(PAGE, "landing three"))
     seat.click(*CLOCK)
-    checks.check(seat, "hidden menu opens History as a sidebar subpanel", contains(RECENT_ROWS, "Today", "Cedar Meadow"),
-                 action=lambda: open_subpanel(seat, "History"))
+    image = checks.check(seat, "hidden menu opens History as a sidebar subpanel", contains(RECENT_ROWS, "Today", "Cedar Meadow"),
+                         action=lambda: open_subpanel(seat, "History"))
+    check_history_row_drop(checks, seat, base, image)
+
+
+def check_history_row_drop(checks, seat, base, image):
+    cedar = url(base.replace("127.0.0.1", "localhost"), "cedar")
+    offset = len(read_log(seat))
+    checks.check(seat, "dropping on a tab row opens a new tab", opened_tabs(seat, [cedar], offset),
+                 action=lambda: seat.drag(word_point(image, RECENT_ROWS, "Cedar"), FIRST_TAB_ROW))
+    checks.check(seat, "the new tab appears under its drop target", title_count(TAB_LIST_REGION, "Cedar Meadow", 2))
+    parent_favicon = (STYLE["MARGIN"] + STYLE["TAB_PADDING"] + STYLE["FAVICON"] // 2, FIRST_TAB_ROW[1])
+    checks.check(seat, "folding the drop target hides that child", title_count(TAB_LIST_REGION, "Cedar Meadow", 1),
+                 action=lambda: seat.click(*parent_favicon))
+
+
+def title_count(bounds, title, expected):
+    def observe(image):
+        text = region(image, bounds)
+        return text.count(title.lower()) == expected, text
+    return observe
 
 
 def history_menu_action(checks, seat, visit, label, word, result):
