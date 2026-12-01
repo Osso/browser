@@ -69,7 +69,9 @@ ADDRESS_TOP = (TOOLBAR_HEIGHT - ADDRESS_HEIGHT) // 2
 ADDRESS_BOTTOM = ADDRESS_TOP + ADDRESS_HEIGHT
 # Security icon 20px, followed by an 8px gap. Include one pixel before the text.
 ADDRESS_TEXT_LEFT = ADDRESS_LEFT + STYLE["ADDRESS_PADDING"] + 20 + 8 - 1
-ADDRESS_REGION = (ADDRESS_TEXT_LEFT, ADDRESS_TOP, ADDRESS_RIGHT, ADDRESS_BOTTOM)
+# OCR only the text-bearing interior; the focused capsule edge looks like ')'.
+ADDRESS_REGION = (ADDRESS_TEXT_LEFT, ADDRESS_TOP + 2,
+                  ADDRESS_RIGHT - STYLE["ADDRESS_RADIUS"], ADDRESS_BOTTOM - 2)
 ADDRESS_CLICK = ((ADDRESS_LEFT + ADDRESS_RIGHT) // 2, TOOLBAR_CENTER_Y)
 # Dropdown offset +3px, then 1px border and 4px padding before its rows.
 SUGGESTION_TOP = ADDRESS_BOTTOM + 3

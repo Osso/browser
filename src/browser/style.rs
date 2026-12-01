@@ -33,7 +33,7 @@ pub const MARGIN: f32 = 2.0;
 pub const RADIUS: f32 = 5.0;
 
 // tab.styl
-pub const TAB_PADDING: f32 = 2.5;
+pub const TAB_PADDING: f32 = 2.25;
 pub const TITLE_LINE: f32 = 20.0;
 pub const TITLE_PADDING: f32 = 3.0;
 /// Row height: padding, title line and title padding (`--tabs-min-height`).

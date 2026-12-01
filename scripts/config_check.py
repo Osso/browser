@@ -20,7 +20,7 @@ from PIL import Image, ImageOps
 from layout import (
     ROOT, SETTINGS_BUTTON, SECOND_TAB_ROW, CONFIG_FILTER, CONFIG_ROW_ACTION,
     CONFIG_GOOGLE_CHOICE, CONFIG_VALUE_EDIT, PAGE_MIDDLE, ADDRESS_REGION,
-    ADDRESS_CLICK, SEARCH_ROW, TWO_TAB_REGION, PAGE_X, PAGE_Y, PAGE_ORIGIN,
+    ADDRESS_CLICK, SEARCH_ROW, TWO_TAB_REGION, PAGE_X, PAGE_Y,
     CONFIG_NAME_ROWS, CONFIG_VALUE_REGION, CONFIG_ERROR_REGION,
     PROBE_MARKER_START, PROBE_MARKER_END,
 )
@@ -105,8 +105,10 @@ def web_position(seat, image):
     # Check the two page edges, not only the presence of the fixture's text.
     with Image.open(image) as screen:
         screen = screen.convert("RGB")
-        points = [PAGE_ORIGIN, (PAGE_X - 1, PAGE_Y), (PAGE_X, PAGE_Y - 1),
-                  PROBE_MARKER_START, PROBE_MARKER_END]
+        # Sample the straight edges beyond the rounded top-left corner.
+        edge_offset = 20
+        points = [(PAGE_X + edge_offset, PAGE_Y), (PAGE_X - 1, PAGE_Y + edge_offset),
+                  (PAGE_X + edge_offset, PAGE_Y - 1), PROBE_MARKER_START, PROBE_MARKER_END]
         colors = [screen.getpixel(point) for point in points]
     text = seat.text(image).lower()
     white, left, top, red_start, red_end = colors
