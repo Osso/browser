@@ -11,6 +11,10 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use anyhow::{Context as _, Result, ensure};
 use serde::{Deserialize, Serialize};
 
+#[path = "bookmarks/operations.rs"]
+mod operations;
+pub use operations::{DeletedBookmarks, SavedBookmark, TabBookmark};
+
 pub type BookmarkId = u64;
 pub const TOOLBAR: BookmarkId = 1;
 pub const MENU: BookmarkId = 2;

@@ -1,0 +1,458 @@
+use std::collections::{HashMap, HashSet};
+
+use anyhow::{Context as _, Result, ensure};
+
+use super::{BookmarkId, Bookmarks, Drop, Kind, Node, OTHER, ROOTS};
+
+pub struct DeletedBookmarks(Vec<Node>);
+
+impl DeletedBookmarks {
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TabBookmark {
+    pub id: u64,
+    pub parent: Option<u64>,
+    pub title: String,
+    pub url: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedBookmark {
+    pub kind: Kind,
+    pub title: String,
+    pub url: Option<String>,
+    pub children: Vec<Self>,
+}
+
+impl SavedBookmark {
+    pub fn link(title: String, url: String) -> Self {
+        Self {
+            kind: Kind::Bookmark,
+            title,
+            url: Some(url),
+            children: Vec::new(),
+        }
+    }
+
+    pub fn from_tabs(tabs: &[TabBookmark], preserve_tree: bool) -> Vec<Self> {
+        if !preserve_tree {
+            return tabs.iter().filter_map(tab_link).collect();
+        }
+        let ids: HashSet<_> = tabs.iter().map(|tab| tab.id).collect();
+        let mut groups: HashMap<_, Vec<_>> = HashMap::new();
+        for tab in tabs {
+            let parent = tab.parent.filter(|id| ids.contains(id));
+            groups.entry(parent).or_default().push(tab);
+        }
+        encode_tabs(None, &mut groups)
+    }
+}
+
+fn tab_link(tab: &TabBookmark) -> Option<SavedBookmark> {
+    Some(SavedBookmark::link(tab.title.clone(), tab.url.clone()?))
+}
+
+fn encode_tabs(
+    parent: Option<u64>,
+    groups: &mut HashMap<Option<u64>, Vec<&TabBookmark>>,
+) -> Vec<SavedBookmark> {
+    groups
+        .remove(&parent)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|tab| {
+            let mut children = encode_tabs(Some(tab.id), groups);
+            if children.is_empty() && tab.url.is_some() {
+                return tab_link(tab);
+            }
+            if let Some(link) = tab_link(tab) {
+                children.insert(0, link);
+            }
+            Some(SavedBookmark {
+                kind: Kind::Folder,
+                title: tab.title.clone(),
+                url: None,
+                children,
+            })
+        })
+        .collect()
+}
+
+impl Bookmarks {
+    /// Walk the selected branches in tree order, even when an ancestor and child are both selected.
+    pub fn ordered_selection(&self, ids: &[BookmarkId], descendants: bool) -> Vec<&Node> {
+        let ids: HashSet<_> = ids.iter().copied().collect();
+        let children = self.child_lists();
+        let mut ordered = Vec::new();
+        let mut stack: Vec<_> = ROOTS
+            .iter()
+            .rev()
+            .filter_map(|(id, _)| self.node(*id))
+            .map(|node| (node, false))
+            .collect();
+        while let Some((node, inherited)) = stack.pop() {
+            let selected = ids.contains(&node.id);
+            if selected || inherited {
+                ordered.push(node);
+            }
+            let include_children = descendants && (selected || inherited);
+            stack.extend(
+                children
+                    .get(&node.id)
+                    .into_iter()
+                    .flatten()
+                    .rev()
+                    .map(|&child| (child, include_children)),
+            );
+        }
+        ordered
+    }
+
+    pub fn recent(&self, root: Option<BookmarkId>) -> Vec<&Node> {
+        let mut rows: Vec<_> = self
+            .nodes
+            .iter()
+            .filter(|node| node.kind == Kind::Bookmark)
+            .filter(|node| root.is_none_or(|root| self.ancestors_include(node.id, root)))
+            .collect();
+        rows.sort_by_key(|node| std::cmp::Reverse((node.added, node.id)));
+        rows
+    }
+
+    pub fn folders(&self, hide_inside: &[BookmarkId]) -> Vec<(&Node, usize)> {
+        let children = self.child_lists();
+        let mut result = Vec::new();
+        let mut stack: Vec<_> = ROOTS
+            .iter()
+            .rev()
+            .filter_map(|(id, _)| self.node(*id))
+            .map(|root| (root, 0))
+            .collect();
+        while let Some((node, depth)) = stack.pop() {
+            if node.kind != Kind::Folder || hide_inside.contains(&node.id) {
+                continue;
+            }
+            result.push((node, depth));
+            stack.extend(
+                children
+                    .get(&node.id)
+                    .into_iter()
+                    .flatten()
+                    .rev()
+                    .map(|&child| (child, depth + 1)),
+            );
+        }
+        result
+    }
+
+    fn selection_roots(&self, ids: &[BookmarkId]) -> Vec<BookmarkId> {
+        self.ordered_selection(ids, false)
+            .into_iter()
+            .filter(|node| {
+                node.parent
+                    .is_some_and(|parent| ids.iter().all(|&id| !self.ancestors_include(parent, id)))
+            })
+            .map(|node| node.id)
+            .collect()
+    }
+
+    pub fn move_selected(&mut self, ids: &[BookmarkId], target: Drop) -> Result<()> {
+        let roots = self.selection_roots(ids);
+        for &id in &roots {
+            self.drop_parent(id, target)?;
+        }
+        let mut destination = target;
+        for id in roots {
+            self.move_to(id, destination)?;
+            destination = Drop::After(id);
+        }
+        Ok(())
+    }
+
+    pub fn delete_selected(&mut self, ids: &[BookmarkId]) -> Result<DeletedBookmarks> {
+        for &id in ids {
+            self.parent(id)?;
+        }
+        let nodes = self
+            .ordered_selection(ids, true)
+            .into_iter()
+            .cloned()
+            .collect();
+        for id in self.selection_roots(ids) {
+            self.delete(id)?;
+        }
+        Ok(DeletedBookmarks(nodes))
+    }
+
+    pub fn restore_deleted(&mut self, deleted: &DeletedBookmarks) -> Result<()> {
+        for node in &deleted.0 {
+            self.restore_node(node)?;
+        }
+        Ok(())
+    }
+
+    fn restore_node(&mut self, node: &Node) -> Result<()> {
+        ensure!(self.node(node.id).is_none(), "bookmark already exists");
+        let parent = node.parent.context("cannot restore a root bookmark")?;
+        // A different window can remove the original parent before Undo is pressed.
+        let destination = if self.is_folder(parent) {
+            parent
+        } else {
+            OTHER
+        };
+        let index = node.index.min(self.children(destination).len());
+        for sibling in self
+            .nodes
+            .iter_mut()
+            .filter(|node| node.parent == Some(destination))
+        {
+            if sibling.index >= index {
+                sibling.index += 1;
+            }
+        }
+        self.nodes.push(Node {
+            parent: Some(destination),
+            index,
+            ..node.clone()
+        });
+        Ok(())
+    }
+
+    pub fn insert_saved(
+        &mut self,
+        parent: BookmarkId,
+        entries: &[SavedBookmark],
+        added: i64,
+    ) -> Result<()> {
+        self.save_entries(parent, entries, added, false)?;
+        Ok(())
+    }
+
+    /// Reuse matching entries in the same folder, place saved tabs first, and report old entries.
+    pub fn refresh_saved(
+        &mut self,
+        parent: BookmarkId,
+        entries: &[SavedBookmark],
+        added: i64,
+    ) -> Result<Vec<BookmarkId>> {
+        self.save_entries(parent, entries, added, true)
+    }
+
+    fn save_entries(
+        &mut self,
+        parent: BookmarkId,
+        entries: &[SavedBookmark],
+        added: i64,
+        reuse: bool,
+    ) -> Result<Vec<BookmarkId>> {
+        let mut old: Vec<_> = self
+            .children(parent)
+            .into_iter()
+            .map(|node| node.id)
+            .collect();
+        let mut order = Vec::with_capacity(old.len() + entries.len());
+        let mut unused = Vec::new();
+        for entry in entries {
+            let id = self.reuse_or_insert(parent, entry, &mut old, added, reuse)?;
+            order.push(id);
+            if entry.kind == Kind::Folder {
+                unused.extend(self.save_entries(id, &entry.children, added, reuse)?);
+            }
+        }
+        if reuse {
+            order.extend(&old);
+            self.set_order(parent, &order);
+            unused.extend(old);
+        }
+        Ok(unused)
+    }
+
+    fn reuse_or_insert(
+        &mut self,
+        parent: BookmarkId,
+        entry: &SavedBookmark,
+        old: &mut Vec<BookmarkId>,
+        added: i64,
+        reuse: bool,
+    ) -> Result<BookmarkId> {
+        if reuse && let Some(index) = old.iter().position(|&id| self.entry_matches(id, entry)) {
+            return Ok(old.remove(index));
+        }
+        self.insert(
+            parent,
+            entry.kind,
+            entry.title.clone(),
+            entry.url.clone(),
+            added,
+        )
+    }
+
+    fn entry_matches(&self, id: BookmarkId, entry: &SavedBookmark) -> bool {
+        self.node(id).is_some_and(|node| {
+            node.kind == entry.kind && node.title == entry.title && node.url == entry.url
+        })
+    }
+
+    pub fn restore_tabs(&self, ids: &[BookmarkId], preserve_tree: bool) -> Vec<TabBookmark> {
+        let nodes = self.ordered_selection(ids, true);
+        if !preserve_tree {
+            return nodes
+                .into_iter()
+                .filter_map(|node| restore_link(node, None))
+                .collect();
+        }
+        let selection: HashSet<_> = nodes.iter().map(|node| node.id).collect();
+        let mut parents = HashMap::new();
+        let mut tabs = Vec::new();
+        for node in nodes {
+            let parent = node.parent.filter(|id| selection.contains(id));
+            let parent_tab = parent.and_then(|id| parents.get(&id).copied());
+            self.append_restored_tab(node, parent_tab, &mut parents, &mut tabs);
+        }
+        tabs
+    }
+
+    fn append_restored_tab(
+        &self,
+        node: &Node,
+        parent: Option<u64>,
+        parents: &mut HashMap<u64, u64>,
+        tabs: &mut Vec<TabBookmark>,
+    ) {
+        match node.kind {
+            Kind::Folder => {
+                let first = self.children(node.id).into_iter().next();
+                let own_page =
+                    first.filter(|child| child.url.is_some() && child.title == node.title);
+                let url = own_page.and_then(|child| child.url.clone());
+                if let Some(child) = own_page {
+                    parents.insert(child.id, node.id);
+                }
+                parents.insert(node.id, node.id);
+                tabs.push(TabBookmark {
+                    id: node.id,
+                    parent,
+                    title: node.title.clone(),
+                    url,
+                });
+            }
+            Kind::Bookmark if !parents.contains_key(&node.id) => {
+                tabs.extend(restore_link(node, parent))
+            }
+            _ => (),
+        }
+    }
+}
+
+fn restore_link(node: &Node, parent: Option<u64>) -> Option<TabBookmark> {
+    Some(TabBookmark {
+        id: node.id,
+        parent,
+        title: node.title.clone(),
+        url: Some(node.url.clone()?),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn page(id: u64, parent: Option<u64>, title: &str) -> TabBookmark {
+        TabBookmark {
+            id,
+            parent,
+            title: title.into(),
+            url: Some(format!("https://example.test/{title}")),
+        }
+    }
+
+    #[test]
+    fn round_trip_preserves_parent_pages_nested_groups_order_and_duplicate_urls() {
+        let mut tree = Bookmarks::default();
+        let mut tabs = vec![
+            page(10, None, "alpha"),
+            page(11, Some(10), "beta"),
+            page(12, Some(11), "gamma"),
+            page(13, None, "delta"),
+        ];
+        tabs[1].url = None;
+        tabs[3].url = tabs[0].url.clone();
+        let saved = SavedBookmark::from_tabs(&tabs, true);
+        tree.insert_saved(OTHER, &saved, 10).unwrap();
+        let ids: Vec<_> = tree.children(OTHER).iter().map(|node| node.id).collect();
+        let restored = tree.restore_tabs(&ids, true);
+        let positions: HashMap<_, _> = restored
+            .iter()
+            .zip(10..)
+            .map(|(tab, id)| (tab.id, id))
+            .collect();
+        let translated: Vec<_> = restored
+            .into_iter()
+            .map(|tab| TabBookmark {
+                id: positions[&tab.id],
+                parent: tab.parent.map(|id| positions[&id]),
+                ..tab
+            })
+            .collect();
+        assert_eq!(translated, tabs);
+        assert_eq!(tree.restore_tabs(&ids, false).len(), 3);
+        assert_eq!(SavedBookmark::from_tabs(&tabs, false).len(), 3);
+    }
+
+    #[test]
+    fn selected_move_and_undo_keep_identity_order_and_later_insertions() {
+        let mut tree = Bookmarks::default();
+        let a = tree
+            .insert(OTHER, Kind::Folder, "A".into(), None, 1)
+            .unwrap();
+        let b = tree.insert(a, Kind::Folder, "B".into(), None, 2).unwrap();
+        let c = tree
+            .insert(OTHER, Kind::Folder, "C".into(), None, 3)
+            .unwrap();
+        let d = tree
+            .insert(OTHER, Kind::Folder, "D".into(), None, 4)
+            .unwrap();
+        assert!(tree.move_selected(&[a], Drop::Inside(b)).is_err());
+        tree.move_selected(&[c, b, a], Drop::Inside(d)).unwrap();
+        assert_eq!(
+            tree.children(d).iter().map(|n| n.id).collect::<Vec<_>>(),
+            [a, c]
+        );
+        let deleted = tree.delete_selected(&[c, b, a]).unwrap();
+        assert_eq!(deleted.len(), 3);
+        let later = tree
+            .insert(d, Kind::Separator, String::new(), None, 5)
+            .unwrap();
+        tree.restore_deleted(&deleted).unwrap();
+        assert_eq!(
+            tree.children(d).iter().map(|n| n.id).collect::<Vec<_>>(),
+            [a, c, later]
+        );
+        assert_eq!(tree.node(b).unwrap().parent, Some(a));
+        tree.validate().unwrap();
+    }
+
+    #[test]
+    fn refreshing_keeps_matched_ids_and_reports_only_unused_rows() {
+        let mut tree = Bookmarks::default();
+        let entries =
+            SavedBookmark::from_tabs(&[page(1, None, "keep"), page(2, None, "old")], true);
+        tree.insert_saved(OTHER, &entries, 1).unwrap();
+        let children = tree.children(OTHER);
+        let (keep, old) = (children[0].id, children[1].id);
+        let updated =
+            SavedBookmark::from_tabs(&[page(2, None, "new"), page(1, None, "keep")], true);
+        assert_eq!(tree.refresh_saved(OTHER, &updated, 2).unwrap(), [old]);
+        assert_eq!(tree.children(OTHER)[1].id, keep);
+        assert_eq!(tree.children(OTHER)[2].id, old);
+        assert_eq!(tree.recent(Some(OTHER))[0].title, "new");
+    }
+}
