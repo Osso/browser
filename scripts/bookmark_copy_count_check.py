@@ -74,7 +74,7 @@ def seed_profile(out):
         (12, 5, 0, "Southern page", "south"),
         (13, 5, 1, "Southern map", "map"),
     ]
-    nodes = [dict(id=id, parent=parent, index=index, title=title, added=id,
+    nodes = [dict(id=id, parent=parent, index=index, title=title, added=id if parent else 0,
                   kind="folder" if url is None else "bookmark",
                   url=None if url is None else f"https://example.test/{url}")
              for id, parent, index, title, url in entries]
