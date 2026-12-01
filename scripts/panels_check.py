@@ -82,13 +82,19 @@ class Panels(Probe):
         self.seat.type(self.server.url("Atlas"))
         self.submit_editor()
 
+    def wait_layout(self, prefs, label, matches):
+        def observed(_):
+            panels = read_panels(prefs)
+            return [panel["name"] for panel in panels] if matches(panels) else None
+        return self.wait(label, observed)
+
     def open_panel_menu(self, button, action):
         self.context(button, "Panel settings")
         self.choose(action)
 
 
 def read_panels(path):
-    return tomllib.loads(path.read_text())["panel_layout"]["panels"]
+    return tomllib.loads(path.read_text()).get("panel_layout", {}).get("panels", [])
 
 
 def require_panel(path, name):
@@ -112,12 +118,14 @@ def configure_and_reorder(probe, prefs):
     probe.open_panel_menu(research, "Panel settings")
     probe.edit_name("Panel settings", "Reference")
     probe.submit_editor()
-    require(require_panel(prefs, "Reference")["id"] == saved["id"], "rename changed panel identity")
+    probe.wait_layout(prefs, "saved-rename", lambda panels: any(
+        p["name"] == "Reference" and p["id"] == saved["id"] for p in panels))
     reddit = probe.nav_color(REDDIT_COLOR)
     require(research[0] > reddit[0], "precondition: new panel should start after Reddit")
     probe.seat.drag(research, reddit)
+    probe.wait_layout(prefs, "saved-order", lambda panels:
+                      [p["name"] for p in panels][:3] == ["Tabs", "Reference", "Reddit"])
     require(probe.nav_color(GREEN)[0] < probe.nav_color(REDDIT_COLOR)[0], "nav drag did not change rendered order")
-    require([p["name"] for p in read_panels(prefs)][:3] == ["Tabs", "Reference", "Reddit"], "order not saved")
     return saved["id"]
 
 
@@ -140,7 +148,8 @@ def create_and_remove(probe, prefs):
     probe.navigate("Birch")
     probe.open_panel_menu(panel_nav_slot(4, 7), "Remove panel")
     probe.press_text("Close its tabs")
-    require("Discard" not in [panel["name"] for panel in read_panels(prefs)], "close did not remove the panel")
+    probe.wait_layout(prefs, "saved-closed-panel-removal", lambda panels:
+                      bool(panels) and all(panel["name"] != "Discard" for panel in panels))
     probe.text_at("New Tab", ROWS)
     probe.navigate("Cedar")
     probe.context(probe.row("Cedar"))
@@ -156,7 +165,8 @@ def create_and_remove(probe, prefs):
     probe.press_text("Move to Tabs")
     probe.rows("Cedar")
     probe.page("Cedar document")
-    require("Transfer" not in [panel["name"] for panel in read_panels(prefs)], "move did not remove the panel")
+    probe.wait_layout(prefs, "saved-moved-panel-removal", lambda panels:
+                      bool(panels) and all(panel["name"] != "Transfer" for panel in panels))
 
 
 def prepare_profile(profile):
