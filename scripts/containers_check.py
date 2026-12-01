@@ -41,6 +41,7 @@ icon = "briefcase"
 """
 PREFS = '''"sidebar.hide_empty_panels" = false
 "panels.reddit.default_container" = "beta"
+"session.restore" = false
 '''
 
 
