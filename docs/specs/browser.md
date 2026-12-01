@@ -116,14 +116,16 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - [x] The browser stores folders, bookmarks and separators with stable IDs, parent IDs, sibling order and time added. The store starts with Bookmarks Toolbar, Bookmarks Menu and Other Bookmarks, and commits whole snapshots atomically to `$XDG_DATA_HOME/browser/bookmarks.json` (default `~/.local/share/browser/bookmarks.json`).
 - [x] An opt-in example imports a supplied copy of Firefox `places.sqlite`, retaining its hierarchy, order, titles, URLs and times. It never discovers a Firefox profile and refuses to overwrite an existing browser bookmark file. The example requires `sqlite3`.
 - [x] The Bookmarks nav button opens a tree panel. Folder clicks fold or unfold the tree.
-- [ ] A bookmark row shows a WebKit favicon when available or a globe otherwise.
+- [x] A bookmark row shows a favicon recovered from the WebKit database when available (`bookmarks_check.py`: `sidebar paints a favicon recovered from the WebKit database`).
+- [ ] A bookmark row without a favicon shows a globe (seen in seat screenshots; not asserted by the script).
 - [x] A bookmark click opens a foreground tab in the active tab panel; a middle-click opens a background tab there.
-- [ ] The Open in menu lets the user select another tab panel.
+- [x] The Open in menu lets the user select another tab panel (`bookmarks_check.py`: `the opened tab is in Reddit`).
 - [x] The context menu creates folders, edits bookmark titles and URLs, and deletes items.
-- [ ] The context menu creates bookmarks and separators and sorts by title, URL or time added.
+- [x] The context menu creates bookmarks and separators, sorts by title and offers URL and time sorting. The store tests assert URL and time sort order.
 - [x] A drag moves an item into a folder. The store supports sibling reordering and rejects moving a folder into its own branch.
 - [x] Ctrl+D saves the current tab in Other Bookmarks. The address-field star fills when a URL is bookmarked and opens the editor when clicked.
-- [ ] Clicking the outline star saves the current tab. The tab menu can use `Browser::bookmark_tabs(&[TabId], window, cx)` to save several tabs.
+- [x] Clicking the outline star saves the current tab. The bulk operation behind `Browser::bookmark_tabs(&[TabId], window, cx)` saves distinct URLs in input order (`bookmarks_panel.rs`: `bulk_bookmark_tabs_preserves_order_and_skips_existing_urls`).
+- [ ] The separate tab context menu invokes the bulk save hook after integration.
 
 ### Preferences and tracking prevention
 
