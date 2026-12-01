@@ -4,7 +4,7 @@ use std::ops::Range;
 use crate::engine::TabId;
 
 mod menu;
-pub use menu::{ClosedTab, ClosedTabs, TabPosition};
+pub use menu::{ClosedTab, ClosedTabs, TabNavigation, TabPosition};
 
 /// Identifies a tab panel.
 pub type PanelId = usize;
@@ -663,6 +663,22 @@ mod tests {
         selection.toggle(&tree, 2);
         assert_eq!(selection.menu_targets(&tree, 5), [2, 5]);
         assert_eq!(selection.menu_targets(&tree, 1), [1]);
+    }
+
+    #[test]
+    fn keyboard_navigation_counts_pins_and_visible_rows_and_wraps_in_panel() {
+        use TabNavigation::*;
+        let mut tree = tree();
+        tree.insert(6, 1, Placement::PanelStart);
+        tree.insert(7, 1, Placement::PanelStart);
+        tree.set_pinned(6, true);
+        tree.toggle_fold(2);
+        assert_eq!(tree.navigate(0, 6, Number(3)), Some(2));
+        assert_eq!(tree.navigate(0, 6, Number(8)), None);
+        assert_eq!(tree.navigate(0, 6, Last), Some(5));
+        assert_eq!(tree.navigate(0, 5, Next), Some(6));
+        assert_eq!(tree.navigate(0, 6, Previous), Some(5));
+        assert_eq!(tree.navigate(1, 6, Next), Some(7));
     }
 
     #[test]

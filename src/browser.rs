@@ -26,6 +26,7 @@ mod sidebar;
 pub(crate) mod style;
 mod tab_lifecycle;
 mod tab_menu;
+mod tab_shortcuts;
 mod toolbar;
 
 use crate::Profile;
@@ -71,6 +72,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("f5", Reload, None),
         KeyBinding::new("ctrl-r", Reload, None),
     ]);
+    tab_shortcuts::bind_keys(cx);
 }
 
 /// The browser's own page, drawn by the browser instead of WebKit.
@@ -984,6 +986,7 @@ impl Render for Browser {
             .on_action(cx.listener(|this, _: &GoBack, _, _| this.go_back()))
             .on_action(cx.listener(|this, _: &GoForward, _, _| this.go_forward()))
             .on_action(cx.listener(|this, _: &Reload, _, _| this.reload()))
+            .map(|root| tab_shortcuts::register(root, cx))
             .size_full()
             .bg(style::frame_bg())
             .text_color(cx.theme().foreground)

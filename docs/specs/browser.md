@@ -98,6 +98,7 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - [ ] Pin and unpin use the same placement as drag and drop. Duplicate opens a copy next to its original in the same session. Undo close restores the closed URL, panel, position, and session.
 - [ ] Move to Panel uses the destination session. Set color marks rows and pinned tiles. Sort groups siblings independently and keeps subtrees intact. Group creates an `about:group` parent that lists its children. Flatten moves descendants to the selected branch root's depth.
 - [ ] Unload dims the title and favicon without removing the tab from its tree or pinned grid. If the active tab is targeted, a visible successor activates first; the last available tab stays active. Selecting a discarded tab creates a new view in its session, requests the page again, and restores its back/forward history.
+- [ ] Ctrl+W closes the active tab. Ctrl+Shift+T reopens the most recent closed tab. Ctrl+Tab / Ctrl+Shift+Tab and Ctrl+PgDn / Ctrl+PgUp cycle in visible order. Ctrl+1 through Ctrl+8 select the corresponding visible tab; Ctrl+9 selects the last. These shortcuts also work when a web page has focus.
 - [ ] Bookmarks, moving to another window, and reopening in a container are separate features. Creating or removing panels is not available for fixed panels.
 
 ### Page-opened tabs and tab state

@@ -56,9 +56,40 @@ impl TabSelection {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TabNavigation {
+    Next,
+    Previous,
+    Number(usize),
+    Last,
+}
+
 type Siblings = (Option<PanelId>, Option<TabId>);
 
 impl TabTree {
+    pub fn navigate(
+        &self,
+        panel: PanelId,
+        active: TabId,
+        navigation: TabNavigation,
+    ) -> Option<TabId> {
+        let mut visible = self.pinned();
+        visible.extend(self.rows(panel).into_iter().map(|row| row.id));
+        let last = visible.len().checked_sub(1)?;
+        let current = visible.iter().position(|&id| id == active);
+        let index = match navigation {
+            TabNavigation::Next => current
+                .filter(|&index| index < last)
+                .map_or(0, |index| index + 1),
+            TabNavigation::Previous => current
+                .and_then(|index| index.checked_sub(1))
+                .unwrap_or(last),
+            TabNavigation::Number(number) => number.checked_sub(1)?,
+            TabNavigation::Last => last,
+        };
+        visible.get(index).copied()
+    }
+
     pub fn position(&self, id: TabId) -> Option<TabPosition> {
         let index = self.index(id)?;
         let node = &self.nodes[index];
