@@ -103,7 +103,13 @@ def load_three_tabs(probe, storage, requests):
     private = probe.seat
     storage.storage(IDENTITY)  # The first page seeds Work, never the wake URL.
     url = requests.probe("Atlas", tag="atlas", receipt=ATLAS_RECEIPT)
-    probe.navigate_url(url)
+    private.key("l", ("ctrl",))
+    private.type(url)
+    # Verify the address before Return so partial virtual-key input cannot search.
+    private.key("a", ("ctrl",))
+    private.key("c", ("ctrl",))
+    probe.paste(url)
+    private.key("Return")
     storage.storage(IDENTITY, receipt=ATLAS_RECEIPT)
     atlas_row = probe.row("Atlas")
     birch_row = probe.row("Birch")
