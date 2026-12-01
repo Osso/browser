@@ -97,6 +97,7 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - [ ] When opened on a selected row, actions apply to the selection in display order. Otherwise they apply only to the clicked tab. Copy writes one URL or visible title per line. Inline editing retains a custom title across page navigation; an empty title clears the override.
 - [ ] Pin and unpin use the same placement as drag and drop. Duplicate opens a copy next to its original in the same session. Undo close restores the closed URL, panel, position, and session.
 - [ ] Move to Panel uses the destination session. Set color marks rows and pinned tiles. Sort groups siblings independently and keeps subtrees intact. Group creates an `about:group` parent that lists its children. Flatten moves descendants to the selected branch root's depth.
+- [ ] Unload dims the title and favicon without removing the tab from its tree or pinned grid. If the active tab is targeted, a visible successor activates first; the last available tab stays active. Selecting a discarded tab creates a new view in its session, requests the page again, and restores its back/forward history.
 - [ ] Bookmarks, moving to another window, and reopening in a container are separate features. Creating or removing panels is not available for fixed panels.
 
 ### Page-opened tabs and tab state

@@ -43,6 +43,7 @@ impl Browser {
             Action::Sort(key, reverse) => self.sort_tabs(ids, key, reverse),
             Action::Pin(pinned) => self.pin_tabs(ids, pinned),
             Action::Duplicate => self.duplicate_tabs(ids, window, cx),
+            Action::Unload => self.unload_tabs(ids, window, cx),
             Action::Copy(field) => self.copy_tabs(ids, field, cx),
             Action::EditTitle => self.start_title_edit(ids, window, cx),
             Action::Group => self.group_tabs(ids, window, cx),
@@ -171,9 +172,9 @@ impl Browser {
         }
     }
 
-    pub(super) fn reload_tabs(&self, ids: &[TabId]) {
+    pub(super) fn reload_tabs(&mut self, ids: &[TabId]) {
         for &id in ids {
-            if !self.is_internal_tab(id) {
+            if !self.is_internal_tab(id) && !self.wake_tab(id) {
                 self.engine.send(Command::Reload(id));
             }
         }

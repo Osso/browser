@@ -26,6 +26,8 @@ use wpe_webkit::{
 
 mod sessions;
 mod tab_containers;
+mod tab_unload;
+use tab_unload::UnloadedTab;
 
 use crate::containers::{ContainerId, Containers};
 use crate::enpass;
@@ -52,6 +54,12 @@ pub enum Command {
         surface: WaylandObject,
     },
     Close(TabId),
+    Unload(TabId),
+    Wake {
+        tab: TabId,
+        url: Option<String>,
+        muted: bool,
+    },
     /// Reopens the current URL without moving or renumbering the tab.
     SetContainer(TabId, Option<ContainerId>),
     Back(TabId),
@@ -173,6 +181,8 @@ pub enum Event {
     },
     /// The engine no longer touches the tab's surface.
     Closed(TabId),
+    /// The engine retired the view but the UI still owns its hidden surface.
+    Unloaded(TabId),
     /// The engine could not start or hit an unrecoverable error.
     Failed(String),
 }
@@ -871,6 +881,7 @@ struct EngineState {
     containers: Arc<Containers>,
     routes: UnboundedSender<SiteRoute>,
     tabs: HashMap<TabId, EngineTab>,
+    unloaded: HashMap<TabId, UnloadedTab>,
     active: Option<TabId>,
     size: (i32, i32),
     scale: f64,
@@ -898,6 +909,7 @@ impl EngineState {
             containers,
             routes,
             tabs: HashMap::new(),
+            unloaded: HashMap::new(),
             active: None,
             size: (800, 600),
             scale: 1.0,
@@ -931,9 +943,13 @@ impl EngineState {
                 tab,
                 container,
                 surface,
-            } => self.open_tab(tab, container, surface),
+            } => {
+                self.open_tab(tab, container, surface);
+            }
             Command::Attach { tab, surface } => self.attach(tab, surface),
             Command::Close(tab) => self.close(tab),
+            Command::Unload(tab) => self.unload(tab),
+            Command::Wake { tab, url, muted } => self.wake(tab, url.as_deref(), muted),
             Command::SetContainer(tab, container) => self.set_container(tab, container),
             Command::Activate(tab) => self.activate(tab),
             Command::Resize {
@@ -977,6 +993,8 @@ impl EngineState {
             Command::Open { .. }
             | Command::Attach { .. }
             | Command::Close(_)
+            | Command::Unload(_)
+            | Command::Wake { .. }
             | Command::SetContainer(..)
             | Command::Activate(_)
             | Command::Resize { .. }
@@ -1015,16 +1033,20 @@ impl EngineState {
         }
     }
 
-    fn open_tab(&mut self, tab: TabId, container: Option<ContainerId>, surface: WaylandObject) {
-        let Ok((web_view, view)) = self.build_view(container.as_ref()) else {
-            return;
-        };
+    fn open_tab(
+        &mut self,
+        tab: TabId,
+        container: Option<ContainerId>,
+        surface: WaylandObject,
+    ) -> Option<WebView> {
+        let (web_view, view) = self.build_view(container.as_ref()).ok()?;
         if let Err(error) = self.presenter.borrow_mut().add(&view, surface) {
             report_failure(&self.events, format!("tab {tab} surface: {error}"));
-            return;
+            return None;
         }
-        let engine_tab = self.connect_tab(tab, web_view, view, container);
+        let engine_tab = self.connect_tab(tab, web_view.clone(), view, container);
         self.register_attached_tab(tab, engine_tab, surface);
+        Some(web_view)
     }
 
     fn build_view(
@@ -1082,6 +1104,7 @@ impl EngineState {
     }
 
     fn close(&mut self, tab: TabId) {
+        self.unloaded.remove(&tab);
         if let Some(engine_tab) = self.tabs.remove(&tab) {
             self.presenter.borrow_mut().remove(&engine_tab.view);
             engine_tab.close();

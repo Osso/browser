@@ -24,6 +24,7 @@ mod history_panel;
 mod logins;
 mod sidebar;
 pub(crate) mod style;
+mod tab_lifecycle;
 mod tab_menu;
 mod toolbar;
 
@@ -40,6 +41,7 @@ use config_page::{ConfigEvent, ConfigPage};
 use history_panel::{HistoryPanel, HistoryPanelEvent};
 use logins::Logins;
 use sidebar::{DropMarker, PANELS};
+use tab_lifecycle::ViewLifecycle;
 use tab_menu::{GROUP_URL, TabMenu, TitleEdit};
 use toolbar::{Toolbar, ToolbarEvent};
 
@@ -95,6 +97,8 @@ struct TabState {
     playing: bool,
     muted: bool,
     favicon: Option<Arc<Image>>,
+    retain_favicon_for: Option<String>,
+    view: ViewLifecycle,
     can_back: bool,
     can_forward: bool,
     login_eligible: bool,
@@ -278,6 +282,9 @@ impl Browser {
     }
 
     fn dispatch_engine_event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_retired_view_event(&event) {
+            return;
+        }
         match event {
             Event::Title { tab, title } => self.update_title(tab, title, cx),
             Event::Uri { tab, uri } if !self.is_internal_tab(tab) => {
@@ -319,6 +326,7 @@ impl Browser {
                 outcome,
             } => self.finish_login_fill(tab, query, outcome, window, cx),
             Event::Closed(tab) => self.forget_closed_tab(tab, window, cx),
+            Event::Unloaded(tab) => self.finish_unload(tab),
             Event::Failed(message) => self.engine_error = Some(message),
         }
     }
@@ -332,6 +340,10 @@ impl Browser {
 
     fn update_favicon(&mut self, tab: TabId, png: Option<Arc<Vec<u8>>>) {
         self.update_tab(tab, |state| {
+            if png.is_none() && state.retain_favicon_for.is_some() {
+                return;
+            }
+            state.retain_favicon_for = None;
             state.favicon =
                 png.map(|png| Arc::new(Image::from_bytes(ImageFormat::Png, png.to_vec())));
         });
@@ -383,7 +395,17 @@ impl Browser {
     }
 
     fn update_uri(&mut self, tab: TabId, uri: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.update_tab(tab, |t| t.url = uri);
+        self.update_tab(tab, |state| {
+            if state
+                .retain_favicon_for
+                .as_ref()
+                .is_some_and(|saved| saved != &uri)
+            {
+                state.retain_favicon_for = None;
+                state.favicon = None;
+            }
+            state.url = uri;
+        });
         if tab == self.active {
             let covered = self.is_internal_tab(tab);
             self.page.update(cx, |page, _| page.set_covered(covered));
@@ -697,6 +719,7 @@ impl Browser {
         let switched = self.active != id;
         self.close_tab_menu(cx);
         self.title_edit = None;
+        self.wake_tab(id);
         self.update_tab(id, |state| state.accessed = Some(Instant::now()));
         if switched {
             self.close_logins(cx);
@@ -757,7 +780,9 @@ impl Browser {
 
     fn set_tab_muted(&mut self, id: TabId, muted: bool, cx: &mut Context<Self>) {
         self.update_tab(id, |state| state.muted = muted);
-        self.engine.send(Command::SetMuted { tab: id, muted });
+        if !self.is_unloaded(id) {
+            self.engine.send(Command::SetMuted { tab: id, muted });
+        }
         cx.notify();
     }
 

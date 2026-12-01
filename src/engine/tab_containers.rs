@@ -22,6 +22,10 @@ pub(super) struct SiteRoute {
 
 impl EngineState {
     pub(super) fn set_container(&mut self, tab: TabId, container: Option<ContainerId>) {
+        if let Some(saved) = self.unloaded.get_mut(&tab) {
+            saved.change_container(&self.containers, container);
+            return;
+        }
         let Some(current) = self.tabs.get(&tab) else {
             log::warn!("webkit engine: cannot reopen missing tab {tab}");
             return;

@@ -104,6 +104,39 @@ impl TabTree {
         );
     }
 
+    /// Finds the next eligible visible tab, then the previous one, before leaving the current scope.
+    pub fn successor(
+        &self,
+        active: TabId,
+        shown: PanelId,
+        eligible: impl Fn(TabId) -> bool,
+    ) -> Option<TabId> {
+        let scope = self.selection_scope(active);
+        let neighbors = scope.iter().position(|&id| id == active).and_then(|index| {
+            scope[index + 1..]
+                .iter()
+                .chain(scope[..index].iter().rev())
+                .copied()
+                .find(|&id| eligible(id))
+        });
+        neighbors.or_else(|| self.successor_outside_scope(active, shown, eligible))
+    }
+
+    fn successor_outside_scope(
+        &self,
+        active: TabId,
+        shown: PanelId,
+        eligible: impl Fn(TabId) -> bool,
+    ) -> Option<TabId> {
+        let shown_rows = self.rows(shown).into_iter().map(|row| row.id);
+        let pins = self.pinned();
+        let visible = self.visible_unpinned().into_iter().map(|(_, node)| node.id);
+        shown_rows
+            .chain(pins)
+            .chain(visible)
+            .find(|&id| id != active && eligible(id))
+    }
+
     /// Returns selected branches, omitting any tab already carried by a selected ancestor.
     pub fn branch_roots(&self, ids: &[TabId]) -> Vec<TabId> {
         let selected: HashSet<_> = ids.iter().copied().collect();

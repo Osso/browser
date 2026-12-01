@@ -666,6 +666,20 @@ mod tests {
     }
 
     #[test]
+    fn unload_successor_skips_the_selection_and_folded_descendants() {
+        let mut tree = tree();
+        tree.insert(6, 1, Placement::PanelStart);
+        tree.toggle_fold(2);
+        assert_eq!(tree.successor(1, 0, |id| ![1, 2].contains(&id)), Some(4));
+        assert_eq!(tree.successor(5, 0, |id| id != 5), Some(4));
+        assert_eq!(tree.successor(5, 0, |id| id >= 5), Some(6));
+        tree.set_pinned(1, true);
+        tree.set_pinned(6, true);
+        assert_eq!(tree.successor(1, 0, |id| id != 1), Some(6));
+        assert_eq!(tree.successor(1, 0, |id| id != 6), Some(2));
+    }
+
+    #[test]
     fn sort_moves_whole_subtrees_and_sorts_siblings_independently() {
         let mut tree = tree();
         tree.sort_branches(&[1, 2, 4, 5], |a, b| b.cmp(&a));

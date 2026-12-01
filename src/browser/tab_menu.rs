@@ -58,6 +58,7 @@ enum Action {
     Sort(SortKey, bool),
     Pin(bool),
     Duplicate,
+    Unload,
     Copy(CopyField),
     EditTitle,
     Group,
@@ -218,7 +219,7 @@ impl Browser {
             sort_submenu("Sort"),
             Row::Separator,
         ]);
-        rows.extend(tab_operations(pinned, ids.len()));
+        rows.extend(tab_operations(pinned, ids.len(), self.can_unload(ids)));
         if !pinned {
             rows.extend([
                 Row::Separator,
@@ -243,7 +244,7 @@ impl Browser {
     }
 }
 
-fn tab_operations(pinned: bool, count: usize) -> Vec<Row> {
+fn tab_operations(pinned: bool, count: usize, can_unload: bool) -> Vec<Row> {
     let pin_label = if pinned { "Unpin" } else { "Pin" };
     let urls = if count == 1 { "Copy URL" } else { "Copy URLs" };
     let titles = if count == 1 {
@@ -254,6 +255,7 @@ fn tab_operations(pinned: bool, count: usize) -> Vec<Row> {
     let mut rows = vec![
         Row::action(pin_label, Action::Pin(!pinned)),
         Row::action("Duplicate", Action::Duplicate),
+        Row::conditional("Unload", can_unload, Action::Unload),
         Row::action(urls, Action::Copy(CopyField::Url)),
         Row::action(titles, Action::Copy(CopyField::Title)),
     ];

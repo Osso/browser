@@ -611,9 +611,13 @@ impl Browser {
             .truncate()
             .map(|title| match self.render_title_edit(id) {
                 Some(input) => title.child(input),
-                None => title.child(
-                    tab.map_or_else(SharedString::default, |tab| tab.display_title().clone()),
-                ),
+                None => title
+                    .when(self.is_unloaded(id), |title| {
+                        title.opacity(style::UNLOADED_TITLE_OPACITY)
+                    })
+                    .child(
+                        tab.map_or_else(SharedString::default, |tab| tab.display_title().clone()),
+                    ),
             })
     }
 
@@ -947,7 +951,8 @@ fn new_tab_button(id: &'static str, data: &'static [u8], color: Rgba) -> Statefu
 /// The page's favicon (or a globe), with the loading spinner over its
 /// lower right corner. Folded parents dim it under the fold arrow.
 fn favicon_box(tab: Option<&TabState>, active: bool, folded: bool, size: f32) -> Div {
-    let loading = tab.is_some_and(|t| t.loading);
+    let unloaded = tab.is_some_and(|tab| tab.view == super::ViewLifecycle::Unloaded);
+    let loading = !unloaded && tab.is_some_and(|t| t.loading);
     let fg = tab_fg(active);
     let icon: AnyElement = match tab.and_then(|t| t.favicon.clone()) {
         Some(image) => img(image).size(scaled_px(size)).into_any_element(),
@@ -958,6 +963,9 @@ fn favicon_box(tab: Option<&TabState>, active: bool, folded: bool, size: f32) ->
     div()
         .relative()
         .size(scaled_px(size))
+        .when(unloaded, |icon| {
+            icon.opacity(style::UNLOADED_FAVICON_OPACITY)
+        })
         .child(
             div()
                 .size_full()
