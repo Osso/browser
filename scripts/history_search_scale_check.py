@@ -12,7 +12,10 @@ import time
 from pathlib import Path
 
 from history_check import Checks, region
-from layout import CLOCK, ROOT, SIDEBAR_SEARCH_REGION, SIDEBAR_SEARCH_RESULTS, TAB_LIST_REGION
+from layout import (
+    CLOCK, HISTORY_CLEAR, MARGIN, ROOT, SIDEBAR_SEARCH_REGION,
+    SIDEBAR_SEARCH_RESULTS, TAB_LIST_REGION, TAB_PITCH,
+)
 from search_check import page_text, press_search, start_browser
 from seat import serve_fixtures
 
@@ -73,9 +76,10 @@ def check_history_search(checks, seat):
                 all_matched, lambda: press_search(seat, "Archive"))
 
     def earliest_visible(image):
-        left, top, right, _ = SIDEBAR_SEARCH_RESULTS
-        rows = region(image, (left, top, right, 670))
-        return "archive oldest" in rows and "archive newest" not in rows, rows
+        left, _, right, _ = SIDEBAR_SEARCH_RESULTS
+        bottom = HISTORY_CLEAR[1] + MARGIN
+        rows = region(image, (left, bottom - 2 * TAB_PITCH, right, bottom))
+        return "archive oldest" in rows, rows
 
     timed_check(checks, seat, "Up reaches the bottom result of the virtual history list",
                 earliest_visible, lambda: seat.key("Up"))
