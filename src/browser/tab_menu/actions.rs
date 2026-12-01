@@ -379,8 +379,11 @@ impl Browser {
                 .rounded(px(style::RADIUS))
                 .child(state.display_title().clone())
                 .hover(move |row| {
-                    row.bg(hover_bg)
-                        .when_some(hover_fg, |row, fg| row.text_color(fg))
+                    let row = row.bg(hover_bg);
+                    match hover_fg {
+                        Some(fg) => row.text_color(fg),
+                        None => row,
+                    }
                 })
                 .on_click(cx.listener(move |this, _, window, cx| this.select_tab(id, window, cx))),
         )

@@ -1,6 +1,6 @@
 """Check about:config and preference persistence in a private headless seat.
 
-Build: cargo build --release --bins && cargo build --bins --examples
+Build: cargo build --bins --examples
 Run:   python scripts/config_check.py OUT_DIR [--binary PATH]
 
 OUT_DIR must be empty. Both browser launches use its isolated config/data.
@@ -24,7 +24,12 @@ from layout import (
     CONFIG_NAME_ROWS, CONFIG_VALUE_REGION, CONFIG_ERROR_REGION,
     PROBE_MARKER_START, PROBE_MARKER_END,
 )
-from seat import Seat, serve_fixtures
+from seat import Seat, TARGET, serve_fixtures
+from tab_menu_check import Probe, text_positions
+from layout import SCREEN_WIDTH, SCREEN_HEIGHT, seat_px
+
+UTILITY_SURFACE = (PAGE_X, PAGE_Y, SCREEN_WIDTH - PAGE_X, SCREEN_HEIGHT - PAGE_Y)
+TOOLBAR_CONTROLS = (PAGE_X, PAGE_Y, SCREEN_WIDTH - PAGE_X, seat_px(106))
 TRACKING = "privacy.tracking_prevention"
 ENGINE = "search.default_engine"
 SUGGESTIONS = "history.suggestions"
@@ -234,6 +239,44 @@ def google_search(seat, image):
     )
 
 
+def click_label(seat, label, area=UTILITY_SURFACE):
+    probe = Probe(seat, None)
+    position = probe.wait(f"utility-{label.lower().replace(' ', '-')}",
+                          lambda image: next(iter(text_positions(image, label, area)), None))
+    seat.click(*position)
+
+
+def display_contains(seat, image, phrase):
+    text = " ".join(seat.text(image).lower().split())
+    return phrase.lower() in text, text
+
+
+def enter_backup_path(seat, path, *, initial=False):
+    if initial:
+        click_label(seat, "Path to a local JSON file")
+    else:
+        position = getattr(seat, "backup_path_position")
+        seat.click(*position)
+    position = seat.out / "utility-path-to-a-local-json-file.png"
+    if initial:
+        seat.backup_path_position = text_positions(position, "Path to a local JSON file", UTILITY_SURFACE)[0]
+    seat.key("a", ("ctrl",))
+    seat.type(str(path))
+
+
+def backup_file_state(path):
+    backup = json.loads(path.read_text()) if path.exists() else {}
+    expected = {"Settings": {"preferences": {TRACKING: False}}}
+    return backup.get("version") == 1 and backup.get("sections") == expected, repr(backup)
+
+
+def restored_style_state(seat, image):
+    with Image.open(image) as screen:
+        color = screen.convert("RGB").getpixel((seat_px(10), SCREEN_HEIGHT - seat_px(48)))
+    expected = {TRACKING: False, "sidebar.style_variables": "--frame-bg: #2a4e68;"}
+    return prefs(seat) == expected and color == (42, 78, 104), f"{prefs(seat)}; sidebar={color}"
+
+
 class Checks:
     def __init__(self):
         self.results = []
@@ -311,6 +354,40 @@ class Checks:
             ] == ITP_FALSE, repr(states)
 
         self.check(seat, "toggle-disables-itp-in-all-sessions", live_itp)
+
+    def check_local_backup(self, seat):
+        self.check(seat, "backup-categories-start-unchecked",
+                   lambda image: display_contains(seat, image, "select at least one category"),
+                   lambda: open_empty_backup(seat))
+        destination = seat.out / "local-export.json"
+        self.check(seat, "exports-selected-settings-as-local-json", lambda _: backup_file_state(destination),
+                   lambda: export_settings(seat, destination))
+        source = seat.out / "selective-input.json"
+        backup = {"version": 1, "sections": {
+            "Settings": {"preferences": {TRACKING: True}},
+            "Styles": {"preferences": {"sidebar.style_variables": "--frame-bg: #2a4e68;"}},
+        }}
+        source.write_text(json.dumps(backup))
+        self.check(seat, "restores-only-selected-style-and-paints-sidebar",
+                   lambda image: restored_style_state(seat, image),
+                   lambda: restore_styles(seat, source))
+
+    def check_local_storage(self, seat):
+        favicon = seat.out / "data/browser/session-icons" / ("1" * 64 + ".png")
+        favicon.parent.mkdir(parents=True, exist_ok=True)
+        favicon.write_bytes(b"cached icon fixture")
+        before = file_snapshot(prefs_path(seat))
+        self.check(seat, "inspects-session-favicon-cache",
+                   lambda image: display_contains(seat, image, "session favicon cache"),
+                   lambda: click_label(seat, "Local storage", TOOLBAR_CONTROLS))
+        self.check(seat, "clears-favicons-only-after-confirmation",
+                   lambda _: (not favicon.exists() and before == file_snapshot(prefs_path(seat)), str(favicon)),
+                   lambda: confirm_favicon_clear(seat, favicon))
+
+    def check_styles_reset(self, seat):
+        self.check(seat, "style-editor-resets-native-colors",
+                   lambda _: saved(seat, {TRACKING: False}),
+                   lambda: reset_sidebar_styles(seat))
 
     def second_launch(self, seat, probe):
         def restarted_itp(_):
@@ -406,10 +483,43 @@ class Checks:
         )
 
 
+def open_empty_backup(seat):
+    click_label(seat, "Config backup", TOOLBAR_CONTROLS)
+    click_label(seat, "Export selected")
+
+
+def export_settings(seat, destination):
+    click_label(seat, "Settings", (PAGE_X, PAGE_Y + seat_px(115), seat_px(640), seat_px(125)))
+    click_label(seat, "Export selected")
+    enter_backup_path(seat, destination, initial=True)
+    click_label(seat, "Save JSON file")
+
+
+def restore_styles(seat, source):
+    enter_backup_path(seat, source)
+    click_label(seat, "Open JSON file")
+    categories = (PAGE_X, PAGE_Y + seat_px(115), seat_px(640), seat_px(115))
+    click_label(seat, "Settings", categories)
+    click_label(seat, "Styles", categories)
+    click_label(seat, "Restore selected")
+
+
+def reset_sidebar_styles(seat):
+    click_label(seat, "Sidebar styles", TOOLBAR_CONTROLS)
+    click_label(seat, "Reset styles")
+
+
+def confirm_favicon_clear(seat, favicon):
+    click_label(seat, "Clear favicon cache")
+    if not favicon.exists():
+        raise RuntimeError("favicon deleted before confirmation")
+    click_label(seat, "Confirm clear favicon cache")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
-    parser.add_argument("--binary", type=Path, default=ROOT / "target/release/browser")
+    parser.add_argument("--binary", type=Path, default=TARGET / "debug/browser")
     args = parser.parse_args()
     out = args.out.resolve()
     if out.exists() and any(out.iterdir()):
@@ -423,6 +533,9 @@ def main():
     try:
         with Seat([str(args.binary.resolve())], out, **options) as seat:
             checks.first_launch(seat, probe)
+            checks.check_local_backup(seat)
+            checks.check_styles_reset(seat)
+            checks.check_local_storage(seat)
         # Seat truncates app.log on launch; preserve the first launch's evidence.
         (out / "app.log").rename(out / "first-launch.log")
         with Seat([str(args.binary.resolve())], out, **options) as seat:

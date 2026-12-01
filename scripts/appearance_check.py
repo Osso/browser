@@ -101,6 +101,61 @@ def preview_case(probe, *, inline=False):
     probe.page_color(BIRCH)
 
 
+def preview_without_image_case(probe):
+    _, y = probe.locate("New Tab")
+    area = (seat_px(5), y + TAB_HEIGHT // 2 + seat_px(2), SIDEBAR_WIDTH - seat_px(10), seat_px(44))
+    probe.seat.move(SIDEBAR_WIDTH // 2, y)
+    probe.wait("inline-fallback-title-without-snapshot", lambda image: next(iter(text_positions(image, "New Tab", area)), None))
+    require(not SNAPSHOT_LOG.search(probe.engine_log()), "blank tab unexpectedly produced a snapshot")
+    probe.seat.move(*PAGE_MIDDLE)
+    probe.wait("caption-dismissed", lambda image: True if not text_positions(image, "New Tab", area) else None)
+
+
+def typography_case(probe):
+    probe.navigate_url(probe.url("Birch"))
+    probe.page("Birch document")
+    probe.seat.key("t", CTRL)
+    probe.navigate_url(probe.url("Paper+Trail+Horizon+Glacier"))
+    area = (seat_px(27), TAB_LIST_TOP, SIDEBAR_WIDTH - seat_px(60), TAB_HEIGHT + seat_px(40))
+
+    def several_lines(image):
+        paper = text_positions(image, "Paper", area)
+        glacier = text_positions(image, "Glacier", area)
+        if paper and glacier and glacier[0][1] > paper[0][1] + seat_px(10):
+            return paper[0], glacier[0]
+        return None
+
+    probe.wait("wraps-words-into-more-than-one-title-line", several_lines)
+    close_x = SIDEBAR_WIDTH - seat_px(15)
+    close_y = tab_row(0)[1]
+    icon_area = (close_x - seat_px(5), close_y - seat_px(5), seat_px(10), seat_px(10))
+    image = probe.seat.screenshot("persistent-close-without-hover")
+    require(any(min(color) >= 120 for color in pixels(image, icon_area)), "close icon was not visible without hovering")
+    probe.seat.click(close_x, close_y)
+    probe.wait("always-visible-close-removes-tab", lambda image: True if not text_positions(image, "Paper", area) else None)
+
+
+def media_case(probe):
+    url = f"http://127.0.0.1:{probe.server.server_port}/appearance-media.html"
+    probe.navigate_url(url)
+    probe.page("Media ready")
+    start = probe.wait("start-media", lambda image: next(iter(text_positions(image, "Start tone", (PAGE_X, PAGE_Y, 450, 180))), None))
+    offset = len(probe.engine_log())
+    probe.seat.click(*start)
+    probe.page("Media playing")
+    probe.audio(offset, (True, False))
+    audio_x = MARGIN + STYLE["TAB_PADDING"] + STYLE["FAVICON"] + STYLE["FAV_MARGIN"] + STYLE["AUDIO_BUTTON"] // 2
+    badge = (audio_x, tab_row(0)[1])
+    probe.seat.click(*badge, button="middle")
+    probe.page("Media paused")
+    probe.seat.click(*badge)
+    probe.page("Media playing")
+    probe.seat.click(*badge, button="middle")
+    probe.page("Media paused")
+    probe.seat.click(*badge, button="middle")
+    probe.page("Media playing")
+
+
 def adornment_case(probe):
     probe.open("Atlas")
     probe.seat.click(*APPEARANCE_FIXTURE_LINK, button="middle")
@@ -232,6 +287,10 @@ CASES = {
         "tabs.preview": True, "tabs.preview_delay": 1200, "tabs.preview_mode": "i",
         "tabs.preview_inline_height": 110,
     }),
+    "preview-without-image": (preview_without_image_case, {"tabs.preview": True}),
+    "typography": (typography_case, {"sidebar.font_size": "xxl", "tabs.title_lines_max": 3,
+                                      "tabs.close_button": "always"}),
+    "media": (media_case, {}),
     "adornments": (adornment_case, {
         "tabs.unread_mark": True, "tabs.colorize": True,
         "tabs.badge_rules": "title:^Cedar$; value:42; urgent; bg:#ff00ff",
