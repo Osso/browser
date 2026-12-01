@@ -372,7 +372,7 @@ impl Editor {
     }
 
     pub(super) fn name_is_focused(&self, window: &Window, cx: &App) -> bool {
-        self.name.read(cx).focus_handle().is_focused(window)
+        self.name.read(cx).focus_handle(cx).is_focused(window)
     }
 
     fn panel_from_inputs(&self, containers: &Containers, cx: &App) -> Result<Panel, String> {
