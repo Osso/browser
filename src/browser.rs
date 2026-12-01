@@ -31,7 +31,7 @@ use crate::containers::{ContainerId, Containers};
 use crate::engine::{Command, Engine, Event, PageCursor, TabId};
 use crate::history::History;
 use crate::page::Page;
-use crate::prefs::Prefs;
+use crate::prefs::{PANEL_CONTAINER_PREFS, Prefs};
 use crate::settings::Settings;
 use crate::tabs::{self, PanelId, Placement, Row, TabTree, Zone};
 use bookmarks_panel::BookmarksPanel;
@@ -75,14 +75,6 @@ const CONFIG_URL: &str = "about:config";
 fn is_config_url(url: &str) -> bool {
     url == CONFIG_URL
 }
-
-// Same order as the sidebar panels. A default only applies when opening a tab.
-const PANEL_CONTAINER_PREFS: [&str; 4] = [
-    "panels.tabs.default_container",
-    "panels.reddit.default_container",
-    "panels.youtube.default_container",
-    "panels.globalcomix.default_container",
-];
 
 /// How long a dragged tab hovers over another before that one activates
 /// (Sidebery `dndTabActDelay`).

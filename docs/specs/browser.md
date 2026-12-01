@@ -58,13 +58,13 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 
 ### Containers
 
-- [ ] Each named container has its own persistent cookies and site storage. Data goes to `$XDG_DATA_HOME/browser/containers/<id>/data`; cache goes to `$XDG_CACHE_HOME/browser/containers/<id>`
-- [ ] Tabs with no container share one ephemeral session across panels. Its cookies and site storage do not survive a restart
-- [ ] Edit `$XDG_CONFIG_HOME/browser/containers.toml` and restart to change definitions. An entry is `[[container]]` with `id`, `name`, `color`, `icon` and optional `sites`. Colors are `blue`, `turquoise`, `green`, `yellow`, `orange`, `red`, `pink`, `purple` and `toolbar`
-- [ ] Site rules match the host and its subdomains. The longest match wins. Unassigned hosts stay in the current container
-- [ ] A top-level navigation to an assigned site switches the tab before sending a request to that site in the wrong session. It preserves the tab ID, row and branch position. Subframe navigations cannot switch the tab
-- [ ] Page-opened tabs inherit the opener's container unless a site rule overrides it. Blank tabs use `panels.<panel>.default_container` in `prefs.toml`; all panels default to no container
-- [ ] A container tab shows a 3 px container-color bar at the right of its row, or a short underline when pinned
+- [x] Each named container has its own persistent cookies and site storage. Data goes to `$XDG_DATA_HOME/browser/containers/<id>/data`; cache goes to `$XDG_CACHE_HOME/browser/containers/<id>` (`containers_check.py`)
+- [ ] Tabs with no container share one ephemeral session across panels. Its cookies and site storage do not survive a restart (`containers_check.py` verifies restart; smoke verifies sharing across panels)
+- [x] Edit `$XDG_CONFIG_HOME/browser/containers.toml` and restart to change definitions. An entry is `[[container]]` with `id`, `name`, `color`, `icon` and optional `sites`. Colors are `blue`, `turquoise`, `green`, `yellow`, `orange`, `red`, `pink`, `purple` and `toolbar` (`containers.rs` and `containers_check.py`)
+- [x] Site rules match the host and its subdomains. The longest match wins. Unassigned hosts stay in the current container (`containers.rs` and `containers_check.py`)
+- [x] A top-level navigation to an assigned site switches the tab before sending a request to that site in the wrong session. It preserves the tab ID, row and branch position. Subframe navigations cannot switch the tab (`containers_check.py`)
+- [x] Page-opened tabs inherit the opener's container unless a site rule overrides it. Blank tabs use `panels.<panel>.default_container` in `prefs.toml`; all panels default to no container (`prefs.rs` and `containers_check.py`)
+- [x] A container tab shows a 3 px container-color bar at the right of its row, or a short underline when pinned (`containers_check.py`)
 - [ ] `Command::SetContainer(tab, container)` reopens the current URL without moving the tab. A site assignment takes precedence over a manual change
 
 ### Tab tree and drag and drop
@@ -147,7 +147,7 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - [ ] The browser's internal controls use the dark component theme
 - [x] Preferences control history recording and the default search engine (`history_check.py`: `history remains empty in disabled profile`; `config_check.py`: `plain-query-suggests-google`, `plain-query-navigates-to-google`)
 - [ ] Preferences control the suggestion limit, empty-panel hiding, wheel switching, new-tab and page-opened-tab placement, and folded-branch closing
-- [ ] WebKit Intelligent Tracking Prevention is enabled by default for all sessions. Changing `privacy.tracking_prevention` applies to all sessions and persists across restart
+- [x] WebKit Intelligent Tracking Prevention is enabled by default for all sessions. Changing `privacy.tracking_prevention` applies to all sessions and persists across restart (`config_check.py` and `containers_check.py`)
 
 ## How it works
 

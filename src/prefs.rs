@@ -43,6 +43,13 @@ impl PrefValueRef {
 const SEARCH_ENGINES: &[&str] = &["b", "g", "y", "a", "d", "w"];
 const TAB_POSITIONS: &[&str] = &["start", "end"];
 const OPENED_FROM_PAGE: &[&str] = &["sibling", "child"];
+// Same order as the sidebar panels.
+pub const PANEL_CONTAINER_PREFS: [&str; 4] = [
+    "panels.tabs.default_container",
+    "panels.reddit.default_container",
+    "panels.youtube.default_container",
+    "panels.globalcomix.default_container",
+];
 
 struct PrefEntry {
     name: &'static str,
@@ -61,10 +68,10 @@ const fn panel_container_pref(name: &'static str) -> PrefEntry {
 }
 
 static PREFS: &[PrefEntry] = &[
-    panel_container_pref("panels.tabs.default_container"),
-    panel_container_pref("panels.reddit.default_container"),
-    panel_container_pref("panels.youtube.default_container"),
-    panel_container_pref("panels.globalcomix.default_container"),
+    panel_container_pref(PANEL_CONTAINER_PREFS[0]),
+    panel_container_pref(PANEL_CONTAINER_PREFS[1]),
+    panel_container_pref(PANEL_CONTAINER_PREFS[2]),
+    panel_container_pref(PANEL_CONTAINER_PREFS[3]),
     PrefEntry {
         name: "history.enabled",
         kind: PrefKind::Bool,
@@ -462,6 +469,29 @@ mod tests {
         assert_eq!(prefs.int("history.suggestions"), 8);
         assert!(prefs.bool("history.enabled"));
         assert!(!prefs.is_modified("history.enabled"));
+    }
+
+    #[test]
+    fn panel_defaults_are_independent_and_optional() {
+        let temp = TempDir::new();
+        let path = temp.prefs_path();
+        let mut prefs = Prefs::load(&path).unwrap();
+        assert!(
+            PANEL_CONTAINER_PREFS
+                .iter()
+                .all(|name| prefs.str(name).is_empty())
+        );
+
+        let reddit = "panels.reddit.default_container";
+        prefs
+            .set(reddit, PrefValue::Str("personal".into()))
+            .unwrap();
+        let reloaded = Prefs::load(&path).unwrap();
+        assert_eq!(reloaded.str(reddit), "personal");
+        assert!(reloaded.str("panels.tabs.default_container").is_empty());
+
+        prefs.reset(reddit).unwrap();
+        assert!(Prefs::load(&path).unwrap().str(reddit).is_empty());
     }
 
     #[test]

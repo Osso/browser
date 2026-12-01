@@ -100,7 +100,8 @@ impl Containers {
         if !matches!(url.scheme(), "https" | "http") {
             return None;
         }
-        let host = url.host_str()?.trim_end_matches('.');
+        let url_host = url.host_str()?;
+        let host = url_host.strip_suffix('.').unwrap_or(url_host);
         let (id, _) = self
             .rules()
             .filter(|(_, site)| site_matches(host, site))
@@ -179,6 +180,7 @@ sites = ["ACCOUNTS.GOOGLE.COM.", "127.0.0.1"]
             ("http://127.0.0.1:8000/", Some("accounts")),
             ("https://notgoogle.com/", None),
             ("https://google.com.example/", None),
+            ("https://google.com../", None),
             ("https://google.com@unassigned.example/", None),
             ("file:///google.com", None),
         ];
