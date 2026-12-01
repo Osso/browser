@@ -7,7 +7,7 @@ use gpui_kit::*;
 use super::tab_menu::{Action, CopyField, SortKey, Target};
 use super::{Browser, SidebarView};
 use crate::containers::ContainerId;
-use crate::engine::{Command, TabId};
+use crate::engine::TabId;
 use crate::prefs::shortcut_for_event;
 use crate::tabs::{Direction, PanelId, Placement, TreeMove};
 
