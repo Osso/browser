@@ -39,7 +39,7 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 
 ### Appearance
 
-- [ ] At startup, the GNOME desktop text factor scales the chrome's fonts and dimensions, including the sidebar, toolbar, popups, bookmarks, history, `about:config` and page frame. Apply the Wayland output scale separately.
+- [ ] At startup, the GNOME desktop text factor scales the chrome's fonts and dimensions, including the sidebar, toolbar, popups, bookmarks, history and `about:config`. Apply the Wayland output scale separately.
 - [x] If the desktop settings schema is unavailable, use a factor of 1.0 (`main.rs`: `missing_settings_schema_source_uses_normal_text_scale`).
 - [x] Apply the same factor as full-page zoom to new tabs, including tabs opened by a page (`chrome_scale_check.py`: `main page`, `page-opened tab`).
 - [ ] Preserve that initial page zoom when WebKit replaces a view during a container change.

@@ -773,19 +773,19 @@ fn tab_stripe(color: Rgba, width: f32) -> Div {
     div()
         .absolute()
         .right_0()
-        .top(px(style::RADIUS))
-        .w(px(width))
-        .h(px(style::TAB_HEIGHT - style::RADIUS * 2.0))
+        .top(scaled_px(style::RADIUS))
+        .w(scaled_px(width))
+        .h(scaled_px(style::TAB_HEIGHT - style::RADIUS * 2.0))
         .bg(color)
 }
 
 fn pinned_stripe(color: Rgba) -> Div {
     div()
         .absolute()
-        .bottom(px(1.))
-        .left(px((style::PINNED_SIZE - style::PINNED_STRIPE) / 2.0))
-        .w(px(style::PINNED_STRIPE))
-        .h(px(2.))
+        .bottom(scaled_px(1.))
+        .left(scaled_px((style::PINNED_SIZE - style::PINNED_STRIPE) / 2.0))
+        .w(scaled_px(style::PINNED_STRIPE))
+        .h(scaled_px(2.))
         .bg(color)
 }
 

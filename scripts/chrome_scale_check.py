@@ -6,6 +6,7 @@ Run without BROWSER_SEAT_TEXT_SCALE to check the normal-size baseline.
 
 import argparse
 import json
+import re
 import time
 from pathlib import Path
 
@@ -23,6 +24,13 @@ EXPECTED = {
     1.35: {"sidebar": 297, "toolbar": 58, "address": 47, "tab_pitch": 47},
 }
 S = style_constants()
+CONTAINER = '''[[container]]
+id = "scaled"
+name = "Scaled"
+color = "orange"
+icon = "fingerprint"
+sites = ["localhost"]
+'''
 
 
 def fixture(out):
@@ -110,9 +118,20 @@ def capture(seat, url):
     chrome["tab_pitch"] = measure_tab_pitch(image)
     for label, pixels in chrome.items():
         assert_near(label, pixels, EXPECTED[TEXT_SCALE][label])
-    for label, box in [("main page", main), ("page-opened tab", child)]:
+    replacement = capture_replacement(seat, url)
+    markers = {"main page": main, "page-opened tab": child, "container replacement": replacement}
+    for label, box in markers.items():
         assert_near(label, box[2] - box[0], round(100 * TEXT_SCALE * OUTPUT_SCALE))
-    return {"chrome": chrome, "main": main, "child": child}
+    return {"chrome": chrome, "markers": markers}
+
+
+def capture_replacement(seat, url):
+    navigate(seat, url.replace("127.0.0.1", "localhost") + "/main.html")
+    _, marker = wait_for_pixels(seat, "container", MARKERS["main"])
+    log = (seat.out / "app.log").read_text()
+    changed = r'ContainerChanged \{ tab: \d+, container: Some\("scaled"\) \}'
+    assert re.search(changed, log), log[-2000:]
+    return marker
 
 
 def main():
@@ -126,9 +145,14 @@ def main():
     files = out / "fixtures"
     files.mkdir(parents=True)
     fixture(files)
+    profile = out / "config/browser"
+    profile.mkdir(parents=True)
+    (profile / "containers.toml").write_text(CONTAINER)
     with serve_fixtures(files) as server:
         try:
-            with Seat([str(args.binary.resolve())], out, scale=OUTPUT_SCALE) as seat:
+            with Seat([str(args.binary.resolve())], out, scale=OUTPUT_SCALE,
+                      env={"RUST_LOG": "browser=debug,warn"}) as seat:
+                seat.wait_for_window("browser")
                 result = capture(seat, f"http://127.0.0.1:{server.server_port}")
         finally:
             server.shutdown()

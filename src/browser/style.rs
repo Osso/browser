@@ -216,7 +216,6 @@ pub const SUGGESTION_ICON_GAP: f32 = 8.0;
 // Balance Firefox's asymmetric insets with the page frame's uniform gap.
 pub const PAGE_GAP: f32 = 1.0;
 pub const PAGE_BORDER: f32 = 1.0;
-pub const PAGE_RADIUS: f32 = 13.0;
 pub const PAGE_BORDER_COLOR: u32 = 0x14367b;
 
 pub fn address_bg() -> Rgba {

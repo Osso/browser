@@ -120,6 +120,7 @@ class Seat:
     def __init__(self, app: list[str], out: Path, width=1280, height=800, renderer="gles2", env=None, scale=None):
         self.out = out
         self.out.mkdir(parents=True, exist_ok=True)
+        write_text_scale(out / "config")
         self.runtime = Path(tempfile.mkdtemp(prefix="browser-seat-"))
         os.chmod(self.runtime, 0o700)
         self.size = (width, height)
@@ -140,7 +141,6 @@ class Seat:
         if renderer == "pixman":
             base["VK_DRIVER_FILES"] = "/usr/share/vulkan/icd.d/lvp_icd.json"
         base.update(env or {})
-        write_text_scale(Path(base["XDG_CONFIG_HOME"]))
         # Append mode: the nested niri's app wrapper appends to the same file.
         (out / "app.log").write_text("")
         self.log = open(out / "app.log", "a")
