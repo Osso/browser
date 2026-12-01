@@ -453,6 +453,35 @@ container = "work"
 '''
 
 
+def check_temporary_history_panel(probe):
+    probe.navigate("Atlas")
+    probe.seat.click(*panel_nav_slot(1, 4))
+    probe.text_at("Today", ROWS)
+    probe.text_at("Atlas", ROWS)
+    probe.seat.move(*PARK)
+
+    def back_at_tabs(image):
+        first_row = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, TAB_PITCH)
+        return text_positions(image, "Atlas", first_row) or None
+
+    probe.wait("temporary-history-returns-to-tabs", back_at_tabs)
+
+
+TEMPORARY_PANEL_PREFS = PREFS + '''[panel_layout]
+next_id = 2
+[[panel_layout.panels]]
+id = 0
+name = "Tabs"
+[[panel_layout.auxiliary]]
+id = 1
+kind = "history"
+name = "Quick History"
+icon = "clock"
+color = "toolbar"
+temporary = true
+'''
+
+
 def check_vertical_overflow(probe, profile):
     # The picker is pinned first. The last panel falls below the rail and is
     # reachable only through the picker at this viewport height.
@@ -543,12 +572,16 @@ def main():
         shortcuts = out / "new-tab-shortcuts"
         prepare_profile(shortcuts, shortcut_preferences(server))
         run_seat(binary, server, out / "new-tab-shortcuts-seat", shortcuts, check_shortcut_rows)
+        temporary = out / "temporary-history"
+        prepare_profile(temporary, TEMPORARY_PANEL_PREFS)
+        run_seat(binary, server, out / "temporary-history-seat", temporary, check_temporary_history_panel)
         server.shutdown()
     results = ["create/configure/rename/reorder", "restart", "new-panel menu/move-to-new/remove",
                "hidden picker/search/collapse/expand/remute/recently closed", "site route and address group move",
                "vertical picker overflow", "live address move to a group in another window",
                "copy picker excludes private destinations and keeps the source", "row drop uses target container",
-               "drag navigation spacers and delimiters", "open a container shortcut after a new-tab separator"]
+               "drag navigation spacers and delimiters", "open a container shortcut after a new-tab separator",
+               "temporary History returns to tabs after pointer leave"]
     out.joinpath("results.json").write_text(json.dumps({"passed": results}, indent=2) + "\n")
     print(f"PASS: {', '.join(results)}. Evidence: {out}")
 
