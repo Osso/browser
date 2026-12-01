@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 use gpui_kit::{Context, Window};
@@ -44,17 +45,17 @@ impl Browser {
             Tool::undo(!self.closed_tabs.is_empty()),
             Tool {
                 label: "Mute all audible",
-                icon: style::icon::MUTE,
+                icon: Cow::Borrowed(style::icon::MUTE),
                 action: audible.then_some(Action::Mute(true)),
             },
             Tool {
                 label: "Reload tabs",
-                icon: style::icon::RELOAD,
+                icon: Cow::Borrowed(style::icon::RELOAD),
                 action: (!regular.is_empty()).then_some(Action::Reload),
             },
             Tool {
                 label: "Unload tabs",
-                icon: style::icon::UNLOAD,
+                icon: Cow::Borrowed(style::icon::UNLOAD),
                 action: self.can_unload(all).then_some(Action::Unload),
             },
         ]

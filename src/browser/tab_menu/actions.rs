@@ -37,6 +37,7 @@ impl Browser {
             Action::Undo => self.undo_close(window, cx),
             Action::Mute(muted) => self.mute_tabs(ids, muted, cx),
             Action::Reload => self.reload_tabs(ids),
+            Action::Bookmark => self.bookmark_tabs(ids, window, cx),
             Action::Move(panel) => self.move_menu_tabs(ids, panel, window, cx),
             Action::Color(color) => self.color_tabs(ids, color),
             Action::Sort(key, reverse) => self.sort_tabs(ids, key, reverse),

@@ -149,7 +149,7 @@ class Probe:
     def submenu(self, label, depth=0):
         self.seat.move(*self.menu_item(label, depth))
 
-    def tool(self, index, count=3):
+    def tool(self, index, count=4):
         self.seat.click(*menu_tool(self.anchor, index, count))
 
     def no_menu(self, label):
@@ -253,6 +253,7 @@ def check_selection_clipboard(probe):
     probe.context(probe.row("Atlas"))
     probe.choose("Copy URLs")
     probe.paste("\n".join(probe.server.url(title) for title in ("Birch", "Atlas")))
+    bookmark_selection(probe)
     probe.modified_click("Atlas", "ctrl")
     probe.selected("Atlas", False)
     probe.seat.key("Escape")
@@ -267,6 +268,19 @@ def check_selection_clipboard(probe):
     probe.context(probe.row("Birch"))
     probe.tool(2)
     probe.expect_load("Birch", before)
+
+
+def bookmark_selection(probe):
+    probe.context(probe.row("Atlas"))
+    probe.tool(3)
+    path = probe.seat.out / "data/browser/bookmarks.json"
+    def bookmarks(_):
+        if not path.is_file():
+            return None
+        saved = [node["url"] for node in json.loads(path.read_text())["nodes"] if node["url"]]
+        expected = [probe.server.url(title) for title in ("Birch", "Atlas")]
+        return saved if saved == expected else None
+    probe.wait("bookmark-selection", bookmarks)
 
 
 def check_rename_color_duplicate(probe):

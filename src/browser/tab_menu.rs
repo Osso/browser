@@ -3,6 +3,8 @@
 mod actions;
 mod panel;
 
+use std::borrow::Cow;
+
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Sizable as _, Size as ComponentSize, h_flex, v_flex};
@@ -10,6 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::Browser;
+use super::bookmarks_panel::bookmark_star_svg;
 use super::sidebar::PANELS;
 use super::style::{self, menu as theme};
 use crate::engine::TabId;
@@ -37,7 +40,7 @@ struct Menu {
 
 struct Tool {
     label: &'static str,
-    icon: &'static [u8],
+    icon: Cow<'static, [u8]>,
     action: Option<Action>,
 }
 
@@ -62,6 +65,7 @@ enum Action {
     Undo,
     Mute(bool),
     Reload,
+    Bookmark,
     Move(PanelId),
     Color(Option<u32>),
     Sort(SortKey, bool),
@@ -134,6 +138,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         self.close_logins(cx);
+        self.close_bookmark_popup(window, cx);
         self.hidden_panels_open = false;
         let focus = cx.focus_handle();
         focus.focus(window, cx);
@@ -288,16 +293,19 @@ fn tab_tools(can_undo: bool, muted: bool) -> Vec<Tool> {
         Tool::undo(can_undo),
         Tool {
             label: mute_label,
-            icon: mute_icon,
+            icon: Cow::Borrowed(mute_icon),
             action: Some(Action::Mute(!muted)),
         },
         Tool {
             label: "Reload",
-            icon: style::icon::RELOAD,
+            icon: Cow::Borrowed(style::icon::RELOAD),
             action: Some(Action::Reload),
         },
-        // Integration hook: append Add to bookmarks here; dispatch the ordered `ids`
-        // from run_menu_action to the bookmarks feature's bulk-add operation.
+        Tool {
+            label: "Add to bookmarks",
+            icon: Cow::Owned(bookmark_star_svg(false)),
+            action: Some(Action::Bookmark),
+        },
     ]
 }
 
@@ -467,7 +475,7 @@ impl Tool {
     fn undo(enabled: bool) -> Self {
         Self {
             label: "Undo close tab",
-            icon: style::icon::TOOLBAR_BACK,
+            icon: Cow::Borrowed(style::icon::TOOLBAR_BACK),
             action: enabled.then_some(Action::Undo),
         }
     }
@@ -484,7 +492,7 @@ impl Tool {
             .accessibility_label(self.label)
             .child(
                 svg()
-                    .data(self.icon)
+                    .data(self.icon.as_ref())
                     .size(px(theme::ICON))
                     .text_color(style::frame_fg()),
             )
@@ -495,6 +503,24 @@ impl Tool {
                     }),
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tab_menu_stays_inside_the_window_at_bottom_right() {
+        let menu = Menu {
+            tools: tab_tools(true, false),
+            rows: vec![Row::action("Unload", Action::Unload), Row::Separator],
+        };
+        let viewport = size(px(320.), px(150.));
+        let position = menu.clamp(point(px(319.), px(149.)), viewport);
+        assert_eq!(position, point(px(128.), px(78.)));
+        let next = submenu_position(position, px(10.), viewport.width);
+        assert_eq!(menu.clamp(next, viewport), point(px(0.), px(78.)));
     }
 }
 
