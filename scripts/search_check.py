@@ -14,7 +14,7 @@ from PIL import Image
 
 from history_check import Checks, click_word, navigate, region
 from layout import (
-    BOOKMARKS_BUTTON, CLOCK, MARGIN, PANEL_REDDIT, ROOT, SEARCH_BOTTOM, SIDEBAR_SEARCH_REGION,
+    BOOKMARKS_BUTTON, CLOCK, MARGIN, PANEL_REDDIT, ROOT, SEARCH_BOTTOM, SIDEBAR_SEARCH_CLICK, SIDEBAR_SEARCH_REGION,
     SUGGESTIONS,
     SIDEBAR_SEARCH_RESULTS, SIDEBAR_WIDTH, STYLE, TAB_HEIGHT, TAB_PITCH,
     TAB_LIST_REGION, page_crop, tab_row,
@@ -233,6 +233,7 @@ def configured_profile(out):
     prefs.write_text('''"search.bar_mode" = "static"
 "search.tab_switch" = true
 "search.panel_switch" = "any"
+"search.menu_trigger" = true
 "search.input_timeout" = 0
 "search.bookmarks_shortcut" = "Ctrl+B"
 "search.history_shortcut" = "Ctrl+H"
@@ -252,8 +253,31 @@ def check_configured_search(checks, seat, base):
         press_search(seat, "Orchard")
         seat.key("Return")
 
-    checks.check(seat, "searchTabSwitch true keeps the result after Enter",
-                 panel_text(("orchard amber",)), action=filter_tab)
+    def query_kept(image):
+        query = region(image, SIDEBAR_SEARCH_REGION, psm=7)
+        match, rows = panel_text(("orchard amber",))(image)
+        return "orchard" in query and "1" in query and match, f"{query}\n{rows}"
+
+    checks.check(seat, "searchTabSwitch true keeps the query after Enter", query_kept, action=filter_tab)
+    menu = checks.check(seat, "configured search opens the menu for its tab result",
+                        panel_text(("copy url",), bounds=RESULT_MENU), action=lambda: seat.key("F10", ("shift",)))
+
+    def copied_and_kept(image):
+        still_searching, text = query_kept(image)
+        clipboard = seat.run("wl-paste", "--no-newline")
+        return still_searching and clipboard == f"{base}/amber.html", f"{text}\nclipboard: {clipboard}"
+
+    checks.check(seat, "searchMenuTrig true retains search after copying the result URL", copied_and_kept,
+                 action=lambda: click_word(seat, menu, RESULT_MENU, "URL"))
+
+    def kept_in_history(image):
+        kept, text = query_kept(image)
+        return kept and "today" in text, text
+
+    checks.check(seat, "any panel policy retains the query when switching to History", kept_in_history,
+                 action=lambda: seat.click(*CLOCK))
+    seat.click(*CLOCK)
+    seat.click(*SIDEBAR_SEARCH_CLICK)
     checks.check(seat, "configured Bookmarks shortcut searches the alternate panel",
                  panel_text(("other bookmarks", "orchard amber")), action=lambda: seat.key("b", CTRL))
     checks.check(seat, "configured History shortcut searches the alternate panel",
@@ -263,6 +287,14 @@ def check_configured_search(checks, seat, base):
     checks.check(seat, "configured switch prefix offers only the requested action",
                  panel_text(("switch to panel: youtube",), ("move tab to panel",), SUGGESTIONS),
                  action=lambda: type_address(seat, "= sw you"))
+
+
+def check_search_disabled(checks, seat, base):
+    navigate(seat, f"{base}/pine.html")
+    checks.check(seat, "disabled-search profile loads the fixture", page_text("PINE LANDING"))
+    checks.check(seat, "none preference leaves the sidebar unchanged on Ctrl+F",
+                 panel_text(("pine parent",), ("search sidebar", "orchard"), TAB_LIST_REGION),
+                 action=lambda: press_search(seat, "Orchard"))
 
 
 def run_checks(checks, binary, out, base):
@@ -281,6 +313,13 @@ def run_checks(checks, binary, out, base):
     with start_browser(binary, configured) as seat:
         seat.wait_for_window("browser")
         check_configured_search(checks, seat, base)
+    disabled = out / "disabled"
+    prefs = disabled / "config/browser/prefs.toml"
+    prefs.parent.mkdir(parents=True)
+    prefs.write_text('"search.bar_mode" = "none"\n')
+    with start_browser(binary, disabled) as seat:
+        seat.wait_for_window("browser")
+        check_search_disabled(checks, seat, base)
 
 
 def main():
