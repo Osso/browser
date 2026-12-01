@@ -1,19 +1,21 @@
-"""Enpass password fill in the private Wayland seat, using a fake Enpass socket.
+"""Enpass password fill in the private Wayland seat.
 
 Build: cargo build --release --bins && cargo build --example vpointer
-Run: python scripts/logins_check.py /tmp/logins-proof
+Run with fake Enpass: python scripts/logins_check.py /tmp/logins-fake-proof
+Run with a built Enpass GUI: python scripts/logins_check.py /tmp/logins-proof --enpass PATH
 """
 
 import argparse
 import json
 import socketserver
 import struct
+import tempfile
 import threading
 import time
 from pathlib import Path
 from queue import Queue
 
-from enpass_check import focus, wait_text
+from enpass_check import (click_prompt_button, click_word, focus, prepare_vault, wait_text)
 from layout import ADDRESS_RIGHT, STYLE, TOOLBAR_CENTER_Y, TOOLBAR_HEIGHT, PAGE_MIDDLE, ROOT
 from links_check import navigate
 from seat import Seat, serve_fixtures
@@ -23,6 +25,8 @@ KEY = (ADDRESS_RIGHT - STYLE['ADDRESS_PADDING'] - (STYLE['ADDRESS_HEIGHT'] - 2) 
        TOOLBAR_CENTER_Y)
 POPUP = (ADDRESS_RIGHT - 308, TOOLBAR_HEIGHT, ADDRESS_RIGHT, TOOLBAR_HEIGHT + 133)
 POPUP_MESSAGE = (POPUP[0] + 9, POPUP[1] + 8, POPUP[2] - 9, POPUP[1] + 71)
+FIRST_ACCOUNT = (POPUP[0] + 95, TOOLBAR_HEIGHT + 48)
+FIRST_ACCOUNT_TEXT = (*POPUP_MESSAGE[:3], POPUP[1] + 80)
 SECOND_ACCOUNT = (POPUP[0] + 95, TOOLBAR_HEIGHT + 96)
 ACCOUNTS = [
     {'id': 'other', 'title': 'Work account', 'username': 'work.user'},
@@ -118,6 +122,10 @@ def check_fill(seat, origin, fake):
     popup_text(seat, 'accounts', 'Work account', 'work.user', 'Test RP Login', 'test-rp-user', bounds=POPUP)
     seat.click(*SECOND_ACCOUNT)
     expect_request(fake, origin, 'password', id='rp')
+    check_filled_page(seat)
+
+
+def check_filled_page(seat):
     wait_text(seat, 'filled', 'Verified credential fill and isolated delivery')
     assert 'test-rp-password' not in (seat.out / 'app.log').read_text(), 'password in log'
 
@@ -135,32 +143,81 @@ def check_cancellation(seat, origin, fake, name, dismiss):
     popup_text(seat, f'{name}-closed', 'Enpass logins', absent=True)
 
 
+def check_fake(seat, origin):
+    with FakeEnpass(seat.runtime / 'enpass-gui.sock') as fake:
+        check_fill(seat, origin, fake)
+        check_cancellation(seat, origin, fake, 'escape', lambda: seat.key('Escape'))
+        check_cancellation(seat, origin, fake, 'outside', lambda: seat.click(*PAGE_MIDDLE))
+        url = origin + '/logins-form.html?new-document'
+        check_cancellation(seat, origin, fake, 'navigation', lambda: navigate(seat, url))
+        wait_text(seat, 'new-document-unfilled', 'Waiting for credentials')
+        fake.mode = 'locked'
+        seat.click(*KEY)
+        expect_request(fake, origin, 'logins')
+        popup_text(seat, 'locked', 'Unlock Enpass to see logins')
+        seat.key('Escape')
+    seat.click(*KEY)
+    popup_text(seat, 'not-running', 'Enpass not running')
+
+
+def unlock_real_enpass(seat, binary):
+    seat.run('niri', 'msg', 'action', 'spawn', '--', str(binary))
+    focus(seat, 'enpass-gui')
+    wait_text(seat, 'enpass-login', 'Enpass Vault')
+    deadline = time.monotonic() + 10
+    while not (seat.runtime / 'enpass-gui.sock').exists():
+        assert time.monotonic() < deadline, 'Enpass socket did not appear'
+        time.sleep(.1)
+    focus(seat, 'browser')
+    seat.click(*KEY)
+    popup_text(seat, 'locked', 'Unlock Enpass to see logins')
+    seat.key('Escape')
+    focus(seat, 'enpass-gui')
+    login = wait_text(seat, 'enpass-unlock', 'Enpass Vault')
+    click_word(seat, login, 'password')
+    seat.type('audit-fixture')
+    seat.key('Return')
+    wait_text(seat, 'enpass-unlocked', 'Test RP Login')
+
+
+def check_real(seat, origin, binary):
+    seat.click(*KEY)
+    popup_text(seat, 'not-running', 'Enpass not running')
+    seat.key('Escape')
+    unlock_real_enpass(seat, binary)
+    focus(seat, 'browser')
+    seat.click(*KEY)
+    popup_text(seat, 'accounts', 'Test RP Login', 'test-rp-user', bounds=FIRST_ACCOUNT_TEXT)
+    seat.click(*FIRST_ACCOUNT)
+    focus(seat, 'enpass-gui')
+    prompt = wait_text(seat, 'enpass-approval', 'PASSWORD SIGN-IN')
+    assert origin in seat.text(prompt), prompt
+    click_prompt_button(seat, prompt, 'Approve', '62x22+768+368', (799, 378))
+    focus(seat, 'browser')
+    check_filled_page(seat)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('out', type=Path)
     parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/browser')
+    parser.add_argument('--enpass', type=Path)
     args = parser.parse_args()
     server = serve_fixtures()
     origin = f'http://localhost:{server.server_address[1]}'
     try:
-        with Seat([str(args.binary.resolve())], args.out.resolve(), scale=1,
-                  env={'RUST_LOG': 'browser=debug,warn'}) as seat:
-            focus(seat, 'browser')
-            check_key(seat, origin)
-            with FakeEnpass(seat.runtime / 'enpass-gui.sock') as fake:
-                check_fill(seat, origin, fake)
-                check_cancellation(seat, origin, fake, 'escape', lambda: seat.key('Escape'))
-                check_cancellation(seat, origin, fake, 'outside', lambda: seat.click(*PAGE_MIDDLE))
-                url = origin + '/logins-form.html?new-document'
-                check_cancellation(seat, origin, fake, 'navigation', lambda: navigate(seat, url))
-                wait_text(seat, 'new-document-unfilled', 'Waiting for credentials')
-                fake.mode = 'locked'
-                seat.click(*KEY)
-                expect_request(fake, origin, 'logins')
-                popup_text(seat, 'locked', 'Unlock Enpass to see logins')
-                seat.key('Escape')
-            seat.click(*KEY)
-            popup_text(seat, 'not-running', 'Enpass not running')
+        with tempfile.TemporaryDirectory(prefix='browser-logins-home-') as home:
+            env = {'RUST_LOG': 'browser=debug,warn'}
+            if args.enpass:
+                prepare_vault(Path(home))
+                env['HOME'] = home
+            with Seat([str(args.binary.resolve())], args.out.resolve(), scale=1, env=env) as seat:
+                focus(seat, 'browser')
+                check_key(seat, origin)
+                if args.enpass:
+                    check_real(seat, origin, args.enpass.resolve())
+                else:
+                    check_fake(seat, origin)
     finally:
         server.shutdown()
         server.server_close()
