@@ -16,7 +16,7 @@ from layout import (
     CLOCK, HISTORY_CLEAR, MARGIN, ROOT, SIDEBAR_SEARCH_REGION,
     SIDEBAR_SEARCH_RESULTS, TAB_LIST_REGION, TAB_PITCH,
 )
-from search_check import page_text, press_search, start_browser
+from search_check import accent_pixels, page_text, press_search, start_browser
 from seat import serve_fixtures
 
 VISITS = 205_000
@@ -51,9 +51,10 @@ def timed_check(checks, seat, name, observe, action):
         started = time.monotonic()
 
     def under_budget(image):
+        captured = time.monotonic()
         present, evidence = observe(image)
-        elapsed = time.monotonic() - started
-        return present and elapsed < MAX_OBSERVATION_SECONDS, f"{elapsed:.3f}s after input\n{evidence}"
+        elapsed = captured - started
+        return present and elapsed < MAX_OBSERVATION_SECONDS, f"frame captured {elapsed:.3f}s after input\n{evidence}"
 
     checks.check(seat, name, under_budget, action=send_input, timeout=MAX_OBSERVATION_SECONDS)
 
@@ -67,6 +68,8 @@ def check_history_search(checks, seat):
                 collapsed, lambda: seat.click(*CLOCK))
 
     def all_matched(image):
+        if accent_pixels(image, SIDEBAR_SEARCH_RESULTS) < 20:
+            return False, "no highlighted results yet"
         bar = region(image, SIDEBAR_SEARCH_REGION, psm=7)
         rows = region(image, SIDEBAR_SEARCH_RESULTS)
         count_visible = str(VISITS) in bar.replace(" ", "")
@@ -78,7 +81,11 @@ def check_history_search(checks, seat):
     def earliest_visible(image):
         left, _, right, _ = SIDEBAR_SEARCH_RESULTS
         bottom = HISTORY_CLEAR[1] + MARGIN
-        rows = region(image, (left, bottom - 2 * TAB_PITCH, right, bottom))
+        bounds = (left, bottom - 2 * TAB_PITCH, right, bottom)
+        border = (right - 10, bounds[1], right - MARGIN, bottom)
+        if accent_pixels(image, border) < 10:
+            return False, "last row is not selected yet"
+        rows = region(image, bounds)
         return "archive oldest" in rows, rows
 
     timed_check(checks, seat, "Up reaches the bottom result of the virtual history list",

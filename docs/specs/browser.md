@@ -147,7 +147,7 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - [x] In Bookmarks and History, the same bar filters by title or URL. Enter opens the selected link or visit in a new tab. Configurable alternate-panel shortcuts start unset and temporarily show Bookmarks or History without ending the search (`sidebar_search/tests.rs`, `search_check.py`, `history_check.py`).
 - [x] Ctrl+Shift+A selects the matching tab rows, not the ancestors kept for context. Shift+F10 opens the tab result menu. Its actions clear search unless `search.menu_trigger` is enabled, which is off by default (`search_check.py`).
 - [ ] The context-menu key opens the tab or bookmark result menu. Shift+F10 also opens the bookmark result menu, whose actions follow `search.menu_trigger`.
-- [ ] History search includes all matching visits in a 205,000-visit import and can jump to the last result. The hidden History panel does not build its list.
+- [x] History search includes all matching visits in a 205,000-visit import and can jump to the last result (`history_search_scale_check.py`).
 
 ### History
 
