@@ -770,7 +770,7 @@ mod tests {
     #[test]
     fn sort_moves_whole_subtrees_and_sorts_siblings_independently() {
         let mut tree = tree();
-        tree.sort_branches(&[1, 2, 4, 5], |a, b| b.cmp(&a));
+        tree.sort_branches(&[1, 2, 4, 5], false, |a, b| b.cmp(&a));
         assert_eq!(ids(&tree), [5, 1, 4, 2, 3]);
         assert_eq!(tree.branch(1), [1, 4, 2, 3]);
         assert_eq!(tree.branch(2), [2, 3]);

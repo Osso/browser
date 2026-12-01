@@ -451,7 +451,8 @@ def check_sort_orders(probe):
     ]:
         probe.context(probe.row("Atlas"))
         probe.submenu("Sort")
-        probe.choose(key, depth=1, occurrence=occurrence)
+        # The first two matching rows are the recursive actions, shown disabled for a leaf.
+        probe.choose(key, depth=1, occurrence=occurrence + 2)
         probe.rows(*order)
 
 
@@ -790,8 +791,8 @@ def metadata_batch_case(probe):
     probe.page("Atlas document")
     # Let the navigation's initial metadata batch finish before the first change.
     time.sleep(2.5)
-    area = (PAGE_X, PAGE_Y, SCREEN_WIDTH - PAGE_X, 300)
-    button = probe.wait("change-document-titles", lambda image: next(iter(text_positions(image, "Change titles", area)), None))
+    area = (PAGE_X + 225, PAGE_Y + 188, 180, 55)
+    button = probe.wait("change-document-titles", lambda image: next(iter(text_positions(image, "Change titles", area, psm=7)), None))
     start = time.monotonic()
     probe.seat.click(*button)
     row_has = lambda image, title: next((entry for entry in probe.row_words(image) if entry[0] == title), None)
@@ -887,6 +888,25 @@ def drag_selected_before_first_row(probe, source):
     finally:
         probe.seat._pointer("up left")
     probe.seat.move(*PAGE_MIDDLE)
+
+
+def close_unloaded_successor_case(probe):
+    probe.navigate("Atlas")
+    probe.navigate("Birch", new=True)
+    probe.navigate("Cedar", new=True)
+    probe.context(probe.row("Cedar"))
+    probe.submenu("Move to")
+    probe.submenu("Panel", depth=1)
+    probe.choose("Reddit", depth=2)
+    probe.seat.click(*sidebar_button(0))
+    probe.activate("Birch")
+    before = probe.server.count("Atlas")
+    probe.context(probe.row("Atlas"))
+    probe.choose("Unload")
+    probe.context(probe.row("Birch"))
+    probe.choose("Close")
+    probe.page("Atlas document")
+    probe.expect_load("Atlas", before)
 
 
 def branch_close_case(probe):
@@ -991,6 +1011,7 @@ CASES = {"rows": rows_case, "tree": tree_case, "unload": unload_case,
          "pinned_slots": pinned_slots_case, "pinned_title": pinned_title_case,
          "group_batch_close": group_batch_close_case,
          "selected_drag": selected_drag_case, "branch_close": branch_close_case, "reload_limit": reload_limit_case,
+         "close_unloaded_successor": close_unloaded_successor_case,
          "tear_off": tear_off_case, "folded_unload": folded_unload_case,
          "move_active": move_active_case, "scale": scale_case}
 
@@ -1012,6 +1033,8 @@ def run_case(out, binary, server, case):
     if case == "visual_editor":
         layout = ["edit_layout", "duplicate", "pin", "close"]
         prefs += f'"menu.tab_layout" = \'{json.dumps(layout)}\'\n'
+    if case == "close_unloaded_successor":
+        prefs += '"tabs.activate_after_closing_stay_in_panel" = true\n'
     if case == "metadata_batch":
         prefs += '"tabs.update_delay" = 2400\n'
     if case == "pinned_title":

@@ -21,20 +21,17 @@ pub(super) fn sort_submenu(label: &'static str, enabled: bool, tree: bool) -> Ro
     if !enabled {
         return Row::run(label, None);
     }
-    Row::submenu(label, sort_rows(tree))
+    Row::submenu(label, sort_rows(tree, true))
 }
 
 pub(super) fn combined_sort_submenu(can_sort_tree: bool) -> Row {
-    let mut rows = Vec::new();
-    if can_sort_tree {
-        rows.extend(sort_rows(true));
-        rows.push(Row::Separator);
-    }
-    rows.extend(sort_rows(false));
+    let mut rows = sort_rows(true, can_sort_tree);
+    rows.push(Row::Separator);
+    rows.extend(sort_rows(false, true));
     Row::submenu("Sort", rows)
 }
 
-fn sort_rows(tree: bool) -> Vec<Row> {
+fn sort_rows(tree: bool, enabled: bool) -> Vec<Row> {
     let directions = [
         ("Title (A–Z)", SortKey::Title, false),
         ("Title (Z–A)", SortKey::Title, true),
@@ -47,7 +44,11 @@ fn sort_rows(tree: bool) -> Vec<Row> {
         .into_iter()
         .map(|(label, key, reverse)| {
             if tree {
-                Row::action(format!("Tree: {label}"), Action::SortTree(key, reverse))
+                Row::conditional(
+                    format!("Tree: {label}"),
+                    enabled,
+                    Action::SortTree(key, reverse),
+                )
             } else {
                 Row::action(label, Action::Sort(key, reverse))
             }
@@ -70,7 +71,10 @@ impl Browser {
                 return;
             }
         };
-        let groups_first = self.prefs.borrow().bool("tabs.sort_groups_first");
+        let prefs = self.prefs.borrow();
+        let groups_first = prefs.bool("tabs.sort_groups_first");
+        let panel_pins = prefs.str("tabs.pinned_position") == "panel";
+        drop(prefs);
         let urls = self.sortable_urls(key);
         let compare = |left: TabId, right: TabId| {
             let (a, b) = (&self.tabs[&left], &self.tabs[&right]);
@@ -87,7 +91,7 @@ impl Browser {
         if recursive {
             self.tree.sort_subtrees(ids, compare);
         } else {
-            self.tree.sort_branches(ids, compare);
+            self.tree.sort_branches(ids, panel_pins, compare);
         }
     }
 
@@ -168,7 +172,7 @@ mod tests {
         ];
         let collator = locale_collator(parse_locale("en_US.UTF-8")).unwrap();
         let compare = |a, b| collator.compare(labels[a as usize - 1], labels[b as usize - 1]);
-        tree.sort_branches(&[1], compare);
+        tree.sort_branches(&[1], false, compare);
         assert_eq!(tree.ordered_ids().collect::<Vec<_>>(), [6, 1, 2, 4, 5, 3]);
         tree.sort_subtrees(&[1], compare);
         assert_eq!(tree.ordered_ids().collect::<Vec<_>>(), [6, 1, 3, 2, 5, 4]);
@@ -191,7 +195,7 @@ mod tests {
         }
         tree.fold(40);
         let mut recursive = tree.clone();
-        tree.sort_branches(&[40, 20], |left, right| right.cmp(&left));
+        tree.sort_branches(&[40, 20], false, |left, right| right.cmp(&left));
         let roots = |tree: &TabTree| {
             tree.rows(0)
                 .into_iter()
@@ -208,6 +212,19 @@ mod tests {
         assert_eq!(recursive.branch(40), [40, 41, 42]);
         assert_eq!(recursive.branch(30), [30, 32, 31]);
         assert!(recursive.is_folded(40));
+    }
+
+    #[test]
+    fn sorting_one_panel_pin_leaves_other_panel_pins_alone() {
+        let mut tree = TabTree::new();
+        for (id, panel) in [(30, 0), (20, 1), (10, 0)] {
+            tree.insert(id, panel, Placement::PanelEnd);
+            tree.set_pinned(id, true);
+        }
+        tree.sort_branches(&[30], true, |a, b| a.cmp(&b));
+        assert_eq!(tree.pinned(), [10, 30, 20]);
+        tree.sort_branches(&[30], false, |a, b| a.cmp(&b));
+        assert_eq!(tree.pinned(), [10, 20, 30]);
     }
 
     #[test]

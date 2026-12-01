@@ -337,17 +337,24 @@ impl TabTree {
     }
 
     /// Sorts each sibling set together at its first selected position, carrying subtrees.
-    pub fn sort_branches(&mut self, ids: &[TabId], compare: impl Fn(TabId, TabId) -> Ordering) {
+    pub fn sort_branches(
+        &mut self,
+        ids: &[TabId],
+        panel_pins: bool,
+        compare: impl Fn(TabId, TabId) -> Ordering,
+    ) {
         let visible: Vec<_> = ids
             .iter()
             .copied()
             .filter(|id| !self.is_hidden(*id))
             .collect();
         let peers = match visible.as_slice() {
-            [id] => self.index(*id).map(|index| sibling_key(&self.nodes[index])),
+            [id] => self
+                .index(*id)
+                .map(|index| sibling_key(&self.nodes[index], panel_pins)),
             _ => None,
         };
-        self.apply_branch_sort(&visible, peers, compare);
+        self.apply_branch_sort(&visible, peers, panel_pins, compare);
     }
 
     /// Sorts only the chosen branches and all of their descendants, including folded rows.
@@ -357,17 +364,18 @@ impl TabTree {
             .into_iter()
             .flat_map(|id| self.branch(id))
             .collect();
-        self.apply_branch_sort(&included, None, compare);
+        self.apply_branch_sort(&included, None, false, compare);
     }
 
     fn apply_branch_sort(
         &mut self,
         ids: &[TabId],
         peers: Option<Siblings>,
+        panel_pins: bool,
         compare: impl Fn(TabId, TabId) -> Ordering,
     ) {
         let mut order = HashMap::new();
-        for mut siblings in self.sort_slots(ids, peers).into_values() {
+        for mut siblings in self.sort_slots(ids, peers, panel_pins).into_values() {
             let first = siblings[0];
             order.extend(siblings[1..].iter().map(|&slot| (slot, Vec::new())));
             siblings.sort_by(|&left, &right| compare(self.nodes[left].id, self.nodes[right].id));
@@ -379,11 +387,16 @@ impl TabTree {
         self.nodes = nodes;
     }
 
-    fn sort_slots(&self, ids: &[TabId], peers: Option<Siblings>) -> HashMap<Siblings, Vec<usize>> {
+    fn sort_slots(
+        &self,
+        ids: &[TabId],
+        peers: Option<Siblings>,
+        panel_pins: bool,
+    ) -> HashMap<Siblings, Vec<usize>> {
         let selected: HashSet<_> = ids.iter().copied().collect();
         let mut slots: HashMap<Siblings, Vec<usize>> = HashMap::new();
         for (index, node) in self.nodes.iter().enumerate() {
-            let key = sibling_key(node);
+            let key = sibling_key(node, panel_pins);
             if peers == Some(key) || selected.contains(&node.id) {
                 slots.entry(key).or_default().push(index);
             }
@@ -422,6 +435,7 @@ impl TabTree {
     }
 }
 
-fn sibling_key(node: &Node) -> Siblings {
-    ((!node.pinned).then_some(node.panel), node.parent)
+fn sibling_key(node: &Node, panel_pins: bool) -> Siblings {
+    let scoped = !node.pinned || panel_pins;
+    (scoped.then_some(node.panel), node.parent)
 }
