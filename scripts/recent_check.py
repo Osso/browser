@@ -23,7 +23,7 @@ from history_check import (
 )
 from layout import (
     CLOCK, FIRST_TAB_ROW, HIDDEN_PANELS_BUTTON, HISTORY_DAYS,
-    HISTORY_FAVICON_X, SIDEBAR_SEARCH_CLICK, HIDDEN_PANELS_ROWS, PANEL_TABS, RECENT_ROWS,
+    HISTORY_FAVICON_X, HISTORY_SEARCH_ROWS, SIDEBAR_SEARCH_CLICK, HIDDEN_PANELS_ROWS, PANEL_TABS, RECENT_ROWS,
     ROOT, SCREEN_HEIGHT, SIDEBAR_WIDTH, STYLE, TAB_LIST_REGION, TAB_LIST_TOP, TAB_PITCH,
     panel_nav_slot, seat_px, tab_row,
 )
@@ -278,7 +278,8 @@ def check_prefix_delete_keeps_search(checks, seat):
     search_area = (0, HIDDEN_PANELS_ROWS[1], SIDEBAR_WIDTH, HISTORY_DAYS[3])
     checks.check(seat, "History can filter to the selected site", contains(search_area, "Reference", absent=("Cedar Meadow",)),
                  action=filter_reference)
-    history_menu_action(checks, seat, "Reference", "Delete sites", "sites", count_title(seat, "Reference", 0))
+    history_menu_action(checks, seat, "Reference", "Delete sites", "sites", count_title(seat, "Reference", 0),
+                        visits_region=HISTORY_SEARCH_ROWS)
     checks.check(seat, "Delete sites retains the query and displays no matching visits", contains(search_area, "Reference", "No history", absent=("Cedar Meadow",)))
     seat.key("Escape")
 
@@ -309,10 +310,10 @@ def title_count(bounds, title, expected):
     return observe
 
 
-def history_menu_action(checks, seat, visit, label, word, result):
+def history_menu_action(checks, seat, visit, label, word, result, *, visits_region=HISTORY_DAYS):
     before = seat.screenshot(f"before-{word}")
     menu = checks.check(seat, f"history context menu shows {label}", contains(HISTORY_DAYS, "Copy URLs", "Delete sites"),
-                        action=lambda: click_word(seat, before, HISTORY_DAYS, visit, "right"))
+                        action=lambda: click_word(seat, before, visits_region, visit, "right"))
     checks.check(seat, f"history menu {label} changes observable state", result,
                  action=lambda: click_word(seat, menu, HISTORY_DAYS, word))
 
