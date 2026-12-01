@@ -434,6 +434,7 @@ def run_checks(checks, binary, out, base):
     preferences.parent.mkdir(parents=True)
     preferences.write_text('''"tabs.move_new_tab" = "start"
 "shortcuts.copy_tmplt_1" = "alt-shift-j"
+"menu.tab_layout" = '["copy_titles"]'
 ''' + BOOKMARK_FIXTURE_PREF)
     with start_browser(binary, out) as seat:
         seat.wait_for_window("browser")

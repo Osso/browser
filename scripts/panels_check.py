@@ -578,7 +578,8 @@ def main():
         prepare_profile(profile, NAV_PREFS)
         run_seat(binary, server, out / "nav", profile, check_nav_controls)
         routed = out / "routing"
-        prepare_profile(routed)
+        routing_layout = '"menu.tab_layout" = \'["site_settings","group"]\'\n'
+        prepare_profile(routed, PREFS + routing_layout)
         run_seat(binary, server, out / "routing-seat", routed, lambda probe: check_site_route_and_group(probe, routed))
         vertical = out / "vertical"
         prepare_profile(vertical, vertical_preferences())
@@ -586,7 +587,8 @@ def main():
                  lambda probe: check_vertical_overflow(probe, vertical))
         window_preferences = PREFS + '"windows.mark_window" = true\n"windows.title_prefix" = "Seat %PN: "\n'
         remote = out / "remote-group"
-        prepare_profile(remote, window_preferences)
+        group_layout = '"menu.tab_layout" = \'["group"]\'\n'
+        prepare_profile(remote, window_preferences + group_layout)
         run_seat(binary, server, out / "remote-group-seat", remote,
                  lambda probe: check_remote_group_move(probe, remote))
         copy = out / "window-copy"

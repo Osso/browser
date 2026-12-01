@@ -454,7 +454,10 @@ def main():
         (second / "prefs.toml").write_text(persisted)
         run_case(args.binary.resolve(), out / "restart", base, lambda check, _: restarted(check))
         run_case(args.binary.resolve(), out / "tree-shortcuts", base, lambda check, _: tree_shortcuts(check), TREE_CHORDS)
-        run_case(args.binary.resolve(), out / "selection-sweep", base, lambda check, _: modifier_selection_and_sweep(check))
+        run_case(args.binary.resolve(), out / "selection-sweep", base,
+                 lambda check, _: modifier_selection_and_sweep(check), {
+                     "menu.tab_layout": '["copy_titles"]',
+                 })
         run_case(args.binary.resolve(), out / "retarget-folded-branch", base,
                  lambda check, _: retarget_folded_branch(check), {
                      **TREE_CHORDS,

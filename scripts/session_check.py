@@ -246,7 +246,8 @@ def restore_case(binary, out):
     config = profile / "config/browser"
     config.mkdir(parents=True)
     (config / "containers.toml").write_text(CONTAINER_PROFILE)
-    (config / "prefs.toml").write_text(PREFS)
+    prefs = config / "prefs.toml"
+    prefs.write_text(PREFS + "[menu]\ntab_layout = '[\"reopen\",\"pin\",\"duplicate\",\"edit_title\",\"color\"]'\n")
     TITLES.add("Spruce")
     with DocumentServer() as server:
         Thread(target=server.serve_forever, daemon=True).start()
@@ -254,6 +255,7 @@ def restore_case(binary, out):
             populate(binary, out / "before", profile, server)
             verify_saved_file(profile)
             before = counts(server)
+            prefs.write_text(PREFS)
             restart(binary, out / "after", profile, server, before)
             verify_disabled(binary, out / "disabled", profile, server)
             return {"result": "pass", "before_restart": before, "after_restart": counts(server)}

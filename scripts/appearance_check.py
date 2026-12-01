@@ -365,10 +365,10 @@ def toolbar_copy_case(probe):
     atlas = probe.locate("Atlas")
     # The first Ctrl-click includes the active child by default.
     probe.modified_click_at(atlas, "ctrl")
-    probe.context(atlas)
+    probe.context(atlas, first="Copy URLs")
     probe.choose("Copy URLs")
     probe.paste(f"- {probe.url('Atlas')}\n  - {probe.url('Birch')}")
-    probe.context(atlas)
+    probe.context(atlas, first="Copy titles")
     probe.choose("Copy titles")
     probe.paste("- Atlas\n  - Birch")
 
@@ -452,7 +452,10 @@ CASES = {
     "chrome": (chrome_case, {"sidebar.color_scheme": "light", "sidebar.theme": "plain",
                              "sidebar.density": "compact", "sidebar.native_scrollbars_left": True,
                              "sidebar.native_scrollbars_thin": False}),
-    "copy": (toolbar_copy_case, {"sidebar.copy_tree_indent": "  ", "sidebar.copy_multi_bullet": "- "}),
+    "copy": (toolbar_copy_case, {
+        "sidebar.copy_tree_indent": "  ", "sidebar.copy_multi_bullet": "- ",
+        "menu.tab_layout": '["copy_urls","copy_titles"]',
+    }),
     "notices": (close_and_restore_case, {}),
 }
 
