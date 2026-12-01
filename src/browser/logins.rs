@@ -87,7 +87,7 @@ impl Browser {
             return;
         }
         let tab = self.active;
-        if self.is_config_tab(tab)
+        if self.is_internal_tab(tab)
             || !self
                 .tabs
                 .get(&tab)
