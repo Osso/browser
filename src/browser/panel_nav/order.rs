@@ -121,8 +121,10 @@ impl Browser {
             log::error!("reorder navigation: {error}");
             return;
         }
+        drop(prefs);
         self.session_changed(cx);
-        cx.refresh_windows();
+        crate::browser_app::refresh_preferences(cx);
+        cx.notify();
     }
 }
 

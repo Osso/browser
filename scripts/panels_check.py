@@ -139,8 +139,17 @@ def configure_and_reorder(probe, prefs):
     probe.seat.drag(research, reddit)
     probe.wait_layout(prefs, "saved-order", lambda panels:
                       [p["name"] for p in panels][:3] == ["Tabs", "Reference", "Reddit"])
+    nav = (0, SIDEBAR_TOP, SIDEBAR_WIDTH, NAV_HEIGHT)
+    probe.seat.move(*PARK)
+
+    def moved_to_left(image):
+        painted = pixels(image, nav)
+        reference = [index % SIDEBAR_WIDTH for index, pixel in enumerate(painted) if pixel == GREEN]
+        reddit = [index % SIDEBAR_WIDTH for index, pixel in enumerate(painted) if pixel == REDDIT_COLOR]
+        return bool(reference and reddit and max(reference) < min(reddit)) or None
+
+    probe.wait("nav-painted-in-new-order", moved_to_left)
     reference = probe.nav_color(GREEN)
-    require(reference[0] < probe.nav_color(REDDIT_COLOR)[0], "nav drag did not change rendered order")
     probe.seat.click(*reference)
     # Locking the sidebar does not also lock the browser's active page.
     probe.press_text("New Tab", ROWS)
