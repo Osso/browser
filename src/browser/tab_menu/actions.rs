@@ -114,7 +114,7 @@ impl Browser {
             Action::EditMenu(pref) => self.edit_menu_layout(pref, window, cx),
             Action::CopyTemplate(template) => self.copy_tab_text(ids, &template, cx),
             Action::ClearSiteCookies => self.clear_menu_tab_cookies(ids),
-            Action::Paste(panel) => self.paste_tabs(ids, panel, cx),
+            Action::Paste(panel) => self.paste_tabs(ids, panel, window, cx),
             Action::Related(target) => self.run_related_tab_action(ids, target, window, cx),
         }
         self.session_changed(cx);

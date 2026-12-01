@@ -227,7 +227,8 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [ ] Open copy in container is available through the tab menu editor and is off by default. Omit the first selected tab’s container from the destinations.
 - [ ] A pin in the top or panel title list supports the same title editing as a regular tab. Audio badges on pinned tiles support mute and pause or resume.
 - [x] The tab menu can add named copy templates, paste tabs, and clear exact-host cookies from the tab's current session (`tab_menu_check.py`: `custom_layout`).
-- [ ] The tab-panel menu can add Paste tabs. The tab menu can add Unload other tabs, Close duplicates, Close descendants, Close branch, Close tabs above, Close tabs below and Close other tabs.
+- [x] Both tab menus can add Paste tabs. They accept indented headings with links, omit empty headings, and treat one plain-text item as a search (`tab_menu/paste.rs`: clipboard tests).
+- [ ] The tab menu can add Unload other tabs, Close duplicates, Close descendants, Close branch, Close tabs above, Close tabs below and Close other tabs.
 - [x] Reopen in can create a named container and reopen the tab in that container (`tab_menu_check.py`: `containers`).
 - [x] Duplicate copies the tab's WebKit Back and Forward entries (`tab_menu_check.py`: `undo_history`).
 - [ ] Duplicate retains the copied branch's folded state.
