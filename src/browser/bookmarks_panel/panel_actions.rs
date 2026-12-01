@@ -231,15 +231,8 @@ impl Browser {
         let ids = self.folder_bookmarks_to_open(folder);
         ensure!(!ids.is_empty(), "bookmark folder has no pages");
         let tabs = self.bookmark_tab_plan(&ids);
-        let container = self.panel_default_container(panel);
-        let destination = OpenTabs {
-            panel,
-            placement: Placement::PanelEnd,
-            activate: true,
-            container,
-        };
         self.select_panel(panel, window, cx);
-        self.open_bookmark_tabs(&tabs, destination, window, cx)
+        self.restore_linked_panel_tabs(panel, &tabs, window, cx)
             .ok_or_else(|| anyhow!("could not restore the bookmark folder"))?;
         self.persist_linked_bookmark_folder(panel, Some(folder), cx)
     }

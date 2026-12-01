@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context as _, Result, ensure};
+use serde::{Deserialize, Serialize};
 
 use super::{BookmarkId, Bookmarks, Drop, Kind, Node, OTHER, ROOTS};
 
@@ -22,6 +23,17 @@ pub struct TabBookmark {
     pub parent: Option<u64>,
     pub title: String,
     pub url: Option<String>,
+    pub details: Option<TabBookmarkDetails>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(default)]
+pub struct TabBookmarkDetails {
+    pub pinned: bool,
+    pub folded: bool,
+    pub color: Option<u32>,
+    pub container: Option<String>,
+    pub custom_title: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,6 +42,7 @@ pub struct SavedBookmark {
     pub title: String,
     pub url: Option<String>,
     pub children: Vec<Self>,
+    pub details: Option<TabBookmarkDetails>,
 }
 
 impl SavedBookmark {
@@ -39,6 +52,7 @@ impl SavedBookmark {
             title,
             url: Some(url),
             children: Vec::new(),
+            details: None,
         }
     }
 
@@ -57,7 +71,9 @@ impl SavedBookmark {
 }
 
 fn tab_link(tab: &TabBookmark) -> Option<SavedBookmark> {
-    Some(SavedBookmark::link(tab.title.clone(), tab.url.clone()?))
+    let mut link = SavedBookmark::link(tab.title.clone(), tab.url.clone()?);
+    link.details = tab.details.clone();
+    Some(link)
 }
 
 fn encode_tabs(
@@ -81,6 +97,7 @@ fn encode_tabs(
                 title: tab.title.clone(),
                 url: None,
                 children,
+                details: tab.details.clone(),
             })
         })
         .collect()
@@ -336,6 +353,9 @@ impl Bookmarks {
         let mut unused = Vec::new();
         for entry in entries {
             let id = self.reuse_or_insert(parent, entry, &mut old, added, reuse)?;
+            if let Some(node) = self.nodes.iter_mut().find(|node| node.id == id) {
+                node.tab = entry.details.clone();
+            }
             order.push(id);
             if entry.kind == Kind::Folder {
                 unused.extend(self.save_entries(id, &entry.children, added, reuse)?);
@@ -426,6 +446,7 @@ impl Bookmarks {
                     parent,
                     title: node.title.clone(),
                     url,
+                    details: node.tab.clone(),
                 });
             }
             Kind::Bookmark if !parents.contains_key(&node.id) => {
@@ -442,12 +463,15 @@ fn restore_link(node: &Node, parent: Option<u64>) -> Option<TabBookmark> {
         parent,
         title: node.title.clone(),
         url: Some(node.url.clone()?),
+        details: node.tab.clone(),
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        BookmarkId, Bookmarks, Drop, Kind, OTHER, SavedBookmark, TabBookmark, TabBookmarkDetails,
+    };
 
     fn page(id: u64, parent: Option<u64>, title: &str) -> TabBookmark {
         TabBookmark {
@@ -455,7 +479,39 @@ mod tests {
             parent,
             title: title.into(),
             url: Some(format!("https://example.test/{title}")),
+            details: None,
         }
+    }
+
+    #[test]
+    fn panel_bookmark_metadata_survives_refresh_and_snapshot_reload() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("bookmarks.json");
+        let mut tree = Bookmarks::default();
+        let mut pin = page(11, None, "Calendar");
+        pin.details = Some(TabBookmarkDetails {
+            pinned: true,
+            container: Some("work".into()),
+            color: Some(0x114488),
+            custom_title: Some("Calendar".into()),
+            ..Default::default()
+        });
+        let mut branch = page(12, None, "Research");
+        branch.details = Some(TabBookmarkDetails {
+            folded: true,
+            ..Default::default()
+        });
+        let child = page(13, Some(12), "Notes");
+        let tabs = [pin, branch, child];
+        let saved = SavedBookmark::from_tabs(&tabs, true);
+        assert!(tree.refresh_saved(OTHER, &saved, 123).unwrap().is_empty());
+        assert!(tree.refresh_saved(OTHER, &saved, 124).unwrap().is_empty());
+        tree.save(&path).unwrap();
+        let reopened = Bookmarks::load(&path).unwrap();
+        let restored = reopened.restore_tabs(&[OTHER], true);
+        assert_eq!(restored[1].details, tabs[0].details);
+        assert_eq!(restored[2].details, tabs[1].details);
+        assert_eq!(restored[3].parent, Some(restored[2].id));
     }
 
     #[test]

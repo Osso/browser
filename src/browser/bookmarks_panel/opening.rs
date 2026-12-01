@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use gpui_kit::{Context, Window};
 
 use super::{BookmarkOpen, Browser, bookmarkable_url};
-use crate::bookmarks::{BookmarkId, Kind, OTHER, TabBookmark};
+use crate::bookmarks::{BookmarkId, Kind, OTHER, TabBookmark, TabBookmarkDetails};
 use crate::browser::tab_menu::GROUP_URL;
 use crate::browser_app::{self, StartWindow};
 use crate::containers::ContainerId;
@@ -172,7 +172,7 @@ impl Browser {
         first
     }
 
-    fn load_bookmark_tab(
+    pub(super) fn load_bookmark_tab(
         &mut self,
         tab: TabId,
         bookmark: &TabBookmark,
@@ -338,6 +338,13 @@ impl Browser {
             parent: self.tree.parent_tab(id),
             title: tab.display_title().to_string(),
             url,
+            details: Some(TabBookmarkDetails {
+                pinned: self.tree.is_pinned(id),
+                folded: self.tree.is_folded(id),
+                color: tab.color,
+                container: tab.container.clone(),
+                custom_title: tab.custom_title.as_ref().map(ToString::to_string),
+            }),
         })
     }
 }

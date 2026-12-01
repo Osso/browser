@@ -15,7 +15,7 @@ mod folding;
 pub use folding::{BookmarkFolds, BookmarkViewKey};
 #[path = "bookmarks/operations.rs"]
 mod operations;
-pub use operations::{DeletedBookmarks, SavedBookmark, TabBookmark};
+pub use operations::{DeletedBookmarks, SavedBookmark, TabBookmark, TabBookmarkDetails};
 #[path = "bookmarks/sorting.rs"]
 mod sorting;
 
@@ -41,6 +41,8 @@ pub enum Kind {
 pub struct Node {
     pub id: BookmarkId,
     pub kind: Kind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab: Option<TabBookmarkDetails>,
     pub title: String,
     pub url: Option<String>,
     pub parent: Option<BookmarkId>,
@@ -79,6 +81,7 @@ impl Default for Bookmarks {
             .map(|(index, &(id, title))| Node {
                 id,
                 kind: Kind::Folder,
+                tab: None,
                 title: title.into(),
                 url: None,
                 parent: None,
@@ -206,6 +209,7 @@ impl Bookmarks {
         self.nodes.push(Node {
             id,
             kind,
+            tab: None,
             title,
             url,
             parent: Some(parent),

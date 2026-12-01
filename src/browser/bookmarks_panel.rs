@@ -28,6 +28,7 @@ mod drag;
 mod opening;
 mod panel_actions;
 pub(super) use panel_actions::SaveBookmarkPanel;
+mod restore;
 mod scope;
 mod selection;
 mod view;
