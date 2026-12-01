@@ -11,7 +11,7 @@ import json
 import ssl
 import sys
 import tempfile
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 import subprocess
@@ -43,16 +43,17 @@ def make_certificate(directory):
     anchors.mkdir()
     openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
             "-subj", "/CN=Private Seat CA", "-keyout", "root.key", "-out", "anchors/root.pem")
-    openssl("req", "-new", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=localhost",
-            "-keyout", "site.key", "-out", "site.csr")
-    (directory / "site.ext").write_text("subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\n")
-    openssl("x509", "-req", "-in", "site.csr", "-CA", "anchors/root.pem", "-CAkey", "root.key",
-            "-CAcreateserial", "-days", "1", "-extfile", "site.ext", "-out", "site.pem")
+    for name, hostname in [("valid", "localhost"), ("wrong-host", "wrong.localhost")]:
+        openssl("req", "-new", "-newkey", "rsa:2048", "-nodes", "-subj", f"/CN={hostname}",
+                "-keyout", f"{name}.key", "-out", f"{name}.csr")
+        (directory / "site.ext").write_text(f"subjectAltName=DNS:{hostname}\nextendedKeyUsage=serverAuth\n")
+        openssl("x509", "-req", "-in", f"{name}.csr", "-CA", "anchors/root.pem", "-CAkey", "root.key",
+                "-CAcreateserial", "-days", "1", "-extfile", "site.ext", "-out", f"{name}.pem")
     return anchors
 
 
 @contextmanager
-def serve_page(directory, tls=None):
+def serve_page(directory, *, redirect_to=None, cert=None):
     received = Event()
     release = Event()
 
@@ -60,14 +61,16 @@ def serve_page(directory, tls=None):
         def do_GET(self):
             if self.path == "/redirect":
                 self.send_response(302)
-                self.send_header("Location", tls)
+                self.send_header("Location", redirect_to)
                 self.end_headers()
                 return
             if self.path == "/pending":
                 received.set()
                 if not release.wait(25):
                     return
-            label = "TLS READY" if tls is None else "HTTP READY"
+            if self.path == "/rejected":
+                received.set()
+            label = "TLS READY" if cert else "HTTP READY"
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             self.end_headers()
@@ -75,9 +78,9 @@ def serve_page(directory, tls=None):
 
     factory = functools.partial(Handler, directory=str(directory))
     with ThreadingHTTPServer(("127.0.0.1", 0), factory) as server:
-        if tls is None:
+        if cert:
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            context.load_cert_chain(directory / "site.pem", directory / "site.key")
+            context.load_cert_chain(directory / f"{cert}.pem", directory / f"{cert}.key")
             server.socket = context.wrap_socket(server.socket, server_side=True)
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -112,13 +115,14 @@ class SiteCheck(ToolbarCheck):
 
     def keyboard(self):
         self.seat.key("Escape")
+        self.popup(absent=(TITLE,))
         self.seat.key("l", ("ctrl",))
         self.seat.key("Tab", ("shift",))
-        self.seat.screenshot("site-info-keyboard-focus")
         self.seat.key("space")
         self.popup(TITLE, VERIFIED)
         self.seat.key("Escape")
         self.popup(absent=(TITLE,))
+        self.seat.screenshot("site-info-keyboard-focus")
         self.seat.key("Return")
         return self.popup(TITLE, VERIFIED)
 
@@ -136,7 +140,7 @@ class SiteCheck(ToolbarCheck):
     def plain_http(self):
         self.popup(absent=(TITLE,))
         self.click_site()
-        return self.popup(TITLE, HTTP, "127.0.0.1", absent=("issuer", VERIFIED))
+        return self.popup(TITLE, HTTP, "localhost", absent=("issuer", VERIFIED))
 
     def redirect(self, url):
         self.seat.key("Escape")
@@ -156,30 +160,35 @@ class SiteCheck(ToolbarCheck):
         self.click_site()
         return self.popup(TITLE, VERIFIED, "localhost")
 
-    def rejected(self, url):
+    def rejected(self, url, received):
         self.seat.key("Escape")
         self.location(url, lambda: self.navigate(url))
         self.page_heading("unacceptable tls certificate")
+        self.seat.screenshot("webkit-certificate-error")
         self.click_site()
-        return self.popup(TITLE, REJECTED, "127.0.0.1", "private seat ca", absent=(VERIFIED,))
+        text = self.popup(TITLE, REJECTED, "cn=wrong.localhost", "private seat ca", absent=(VERIFIED,))
+        if received.is_set():
+            raise AssertionError("The wrong-host certificate must not reach the HTTP handler")
+        return text
 
 
 def run_suite(binary, out, directory):
-    with serve_page(directory) as (port, _, _):
-        https = f"https://localhost:{port}/"
-        rejected = f"https://127.0.0.1:{port}/"
-        with serve_page(directory, https) as (port, received, release):
-            http = f"http://127.0.0.1:{port}"
-            with Seat([str(binary)], out, env={"RUST_LOG": "browser=debug,warn"}, scale=1.0) as seat:
-                seat.wait_for_window("browser")
-                check = SiteCheck(seat, http)
-                check.check("certificate-not-typed-address", lambda: check.certificate(https, http))
-                check.check("escape-space-enter", check.keyboard)
-                check.check("pending-clears-certificate", lambda: check.pending(http + "/pending", received, release))
-                check.check("unencrypted-http", check.plain_http)
-                check.check("redirect-final-origin", lambda: check.redirect(http + "/redirect"))
-                check.check("internal-and-tab-switch", check.tabs)
-                check.check("hostname-error-stays-rejected", lambda: check.rejected(rejected))
+    with ExitStack() as stack:
+        tls_port, _, _ = stack.enter_context(serve_page(directory, cert="valid"))
+        https = f"https://localhost:{tls_port}/"
+        wrong_port, rejected, _ = stack.enter_context(serve_page(directory, cert="wrong-host"))
+        port, received, release = stack.enter_context(serve_page(directory, redirect_to=https))
+        http = f"http://localhost:{port}"
+        seat = stack.enter_context(Seat([str(binary)], out, env={"RUST_LOG": "browser=debug,warn"}, scale=1.0))
+        seat.wait_for_window("browser")
+        check = SiteCheck(seat, http)
+        check.check("certificate-not-typed-address", lambda: check.certificate(https, http))
+        check.check("escape-space-enter", check.keyboard)
+        check.check("pending-clears-certificate", lambda: check.pending(http + "/pending", received, release))
+        check.check("unencrypted-http", check.plain_http)
+        check.check("redirect-final-origin", lambda: check.redirect(f"http://127.0.0.1:{port}/redirect"))
+        check.check("internal-and-tab-switch", check.tabs)
+        check.check("hostname-error-stays-rejected", lambda: check.rejected(f"https://localhost:{wrong_port}/rejected", rejected))
     (out / "results.json").write_text(json.dumps(check.results, indent=2) + "\n")
     return all(result["status"] == "PASS" for result in check.results)
 

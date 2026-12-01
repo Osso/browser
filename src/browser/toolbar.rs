@@ -519,8 +519,17 @@ impl Toolbar {
                 .child(self.render_display())
         };
         address_field_frame(focused)
-            .child(self.render_site_info(cx))
-            .child(address)
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .h_full()
+                    .min_w_0()
+                    .items_center()
+                    .gap(scaled_px(style::ADDRESS_ICON_GAP / 2.))
+                    .child(self.render_site_info(cx))
+                    .child(address),
+            )
             .when(self.login_eligible, |field| {
                 field.child(self.render_login_key(cx))
             })
@@ -630,7 +639,7 @@ fn address_field_frame(focused: bool) -> Stateful<Div> {
                 .px(scaled_px(style::ADDRESS_PADDING - 2.))
                 .py_0()
         })
-        .gap(scaled_px(style::ADDRESS_ICON_GAP / 2.))
+        .gap_2()
 }
 
 fn suggestion_row(index: usize, row: &Suggestion, selected: bool) -> Stateful<Div> {
