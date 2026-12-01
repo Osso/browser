@@ -33,7 +33,7 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [x] Browsing history is available in every window. Changing a window title preference in `about:config` updates all open windows (`windows_check.py`: shared history and title preference).
 - [x] `Move to` offers a new window and a title-based picker for existing windows. The move keeps the live WebKit view and container without reloading the page; hidden descendants of a folded selection move with it (`windows_check.py`: two live moves, unchanged document state and one HTTP load; `window_move_preserves_folded_subtree_and_outdents_survivors`).
 - [x] Window titles follow the active tab and, by default, the active sidebar panel. `windows.update_sidebar_title` hides the panel name when off. `windows.mark_window` is off by default; when enabled, `windows.title_prefix` defaults to `[Sidebery] ` and replaces `%PN` with the panel name (`windows_check.py`; `window_title_uses_sidebery_defaults_and_expands_the_panel_prefix`).
-- [ ] `Reopen in` can open a copy in another normal window. The source stays open. Private windows are not listed for this action.
+- [x] `Reopen in` can open a copy in another normal window. The source stays open. Private windows are not listed for this action (`panels_check.py`: `check_copy_to_normal_window`).
 - [x] `windows.picker_previews` defaults to off. When enabled, the picker shows screenshots of the destination windows' active web pages (`windows_check.py`; `window_title_uses_sidebery_defaults_and_expands_the_panel_prefix`).
 - [x] Open windows restore with their own tabs, tree and selections. Closing a non-last window removes it from the next session; closing the last window keeps its snapshot. `Ctrl+Shift+Q` quits with all open windows in the next session (`windows_check.py`; `session_check.py`).
 - [x] Moving an unopened restored tab preserves its URL, container and place in the destination without loading until activation (`windows_check.py`).
@@ -163,7 +163,7 @@ See the [Wave 3 coverage matrix](../wiki/systems/sidebar-input-wave-3.md) for pr
 
 ### Address commands
 
-- [ ] `=` in the address bar offers named tab groups from this window and other normal windows. Private groups are available only in their own window. Choose a group to move the active tab and its branch there without reloading the live pages.
+- [x] `=` in the address bar offers named tab groups from this window and other normal windows. Private groups are available only in their own window. Choose a group to move the active tab and its branch there without reloading the live pages (`panels_check.py`: `check_remote_group_move`).
 
 ### Containers
 
@@ -171,7 +171,8 @@ See the [Wave 3 coverage matrix](../wiki/systems/sidebar-input-wave-3.md) for pr
 - [x] Tabs with no container share one ephemeral session across panels. Its cookies and site storage do not survive a restart (`containers_check.py` verifies restart; smoke verifies sharing across panels)
 - [x] Edit `$XDG_CONFIG_HOME/browser/containers.toml` and restart to change definitions. An entry is `[[container]]` with `id`, `name`, `color`, `icon` and optional `sites`. Colors are `blue`, `turquoise`, `green`, `yellow`, `orange`, `red`, `pink`, `purple` and `toolbar` (`containers.rs` and `containers_check.py`)
 - [x] The new-tab menu can create a named container and open the new tab in it without restarting. The first HTTP request uses the user-agent override (`containers_check.py`: `check_live_container_edit`).
-- [ ] The new-tab menu opens a blank tab in a chosen container or no container, or opens the container or shortcut editor. The editor changes names, icons, colors, host rules, proxy URI and user-agent overrides without restarting. Creation uses a blue fingerprint by default. After confirmation, removal closes that container’s tabs in all windows and clears its panel references without erasing its storage. Tabs in other containers stay open.
+- [ ] The new-tab menu opens a blank tab in a chosen container or no container, or opens the container or shortcut editor. The editor changes names, icons, colors, host rules, proxy URI and user-agent overrides without restarting. Creation uses a blue fingerprint by default.
+- [x] After confirmation, removal closes that container’s tabs and clears its panel references without erasing its storage. Other containers stay open (`containers_check.py`: `check_live_container_removal`).
 - [ ] Container menus use configuration order by default. `containers.sort_by_name` orders names alphabetically.
 - [ ] Site settings on a web tab edits host-based reopen rules. Panel rules start with the tab’s host and can instead match URL text or a regular expression. The optional Open copy in container action opens a copy and leaves the original tab open.
 - [x] Site rules match the host and its subdomains. The longest match wins. Unassigned hosts stay in the current container (`containers.rs` and `containers_check.py`)
@@ -182,11 +183,13 @@ See the [Wave 3 coverage matrix](../wiki/systems/sidebar-input-wave-3.md) for pr
 
 ### Panel navigation and routing
 
-- [ ] The navigation bar supports a single row with overflow, wrapping, a left or right vertical strip, and hidden mode. Overflow on either axis stays reachable in the picker. The picker also lists empty or explicitly hidden panels, and unload-only panels if `sidebar.hide_unloaded_panels` is enabled. Drag panel buttons, static controls, spacers, delimiters, or the picker to set their mixed order. The order persists across restart.
+- [ ] The navigation bar supports a single row with overflow, wrapping, a left or right vertical strip, and hidden mode. The picker also lists empty or explicitly hidden panels, and unload-only panels if `sidebar.hide_unloaded_panels` is enabled.
+- [x] Overflow on either axis stays reachable in the picker. Drag panel buttons, static controls, spacers, delimiters, or the picker to set their mixed order. The order persists across restart (`panel_nav/plan.rs` and `panel_nav/order.rs`: layout unit tests; `panels_check.py`: vertical overflow and separator drags).
 - [ ] The Add panel menu creates named Bookmarks or History panel instances. Name, icon, color, and the lock, temporary, and skip settings persist. Lock prevents a tab activation from switching views; a temporary auxiliary panel returns to the tabs view after the pointer leaves the sidebar. Tab and auxiliary panels can use a short text label or a local image instead of a preset icon. Local SVG icons can use the panel color.
 - [x] A panel may route tabs by URL, container and tree depth, and route unmatched web pages to a chosen panel. A rule that matches both URL and container takes priority over a rule that matches one; ties follow panel and rule order. Prefix one rule with `off:` to disable it without deleting it. Automatic moves follow the active tab by default (`panel_layout.rs`: move-rule tests; `panels_check.py`: site route and address group move).
-- [ ] A panel can request a container override for a branch dropped on its button or among its rows. No override is the default. Reordering global pins keeps their original containers.
-- [ ] The new-tab bar is visible after the tabs by default. Preferences can hide it or fix it at the bottom of the sidebar. Drag shortcuts to reorder them or drop a web tab on the bar to save its URL and container. Alternate click applies a shortcut to the selected tabs instead of opening a new tab. A separator starts a row of wider shortcuts. The editor accepts native space-separated entries or a Sidebery JSON list of URL and container-name parts.
+- [x] A panel can request a container override for a branch dropped on its button or among its rows. No override is the default. Reordering global pins keeps their original containers (`panels_check.py`: `check_row_drop_container`).
+- [ ] The new-tab bar is visible after the tabs by default. Preferences can hide it or fix it at the bottom of the sidebar. Drag shortcuts to reorder them or drop a web tab on the bar to save its URL and container. Alternate click applies a shortcut to the selected tabs instead of opening a new tab.
+- [x] A separator starts a row of wider shortcuts. The editor accepts native space-separated entries or a Sidebery JSON list of URL and container-name parts (`panel_manager/shortcuts.rs`: parser tests; `panels_check.py`: `check_shortcut_rows`).
 - [ ] When `tabs.reopen_new_tab_in_container` is on, ordinary blank tabs start without a container, then use the panel container for their first HTTP(S) navigation. The setting is off by default. Explicitly chosen containers are not deferred.
 - [ ] Navigation panel badges show unread changes and media state. Audio controls can mute, pause or resume top-document media, or select a tab. The global media control can also pause or resume playback.
 
@@ -535,7 +538,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 
 - WebGPU: needs a WebKit build with a WebGPU backend
 - Downloads: not in the current scope
-- The window menu moves tabs between windows of the same profile. Cross-profile transfer is out of scope. Cross-window drag, native text and URL drop, and opposite-privacy reopen are unavailable; see the [tab-operation coverage matrix](../wiki/systems/tab-operation-coverage.md#native-transfer-limits-and-exclusions).
+- Cross-profile transfer is out of scope. Native text and URL drops are unavailable; see the [tab-operation coverage matrix](../wiki/systems/tab-operation-coverage.md#native-transfer-limits-and-exclusions).
 - Saved tab-session snapshots are out of scope. This does not exclude hover previews of live WebKit views.
 - Automatic Firefox bookmark profile discovery or import: the example accepts an explicit copy of the database only
 - X11 sessions: pages are presented on Wayland subsurfaces
