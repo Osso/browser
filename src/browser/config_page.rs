@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use gpui_kit::base::{Checkbox, CheckboxState};
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
-use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
+use gpui_kit::component::input::{Escape, Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::{Selectable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -38,7 +38,7 @@ pub struct ConfigPage {
     prefs: Rc<RefCell<Prefs>>,
     search: Entity<InputState>,
     editor: Entity<InputState>,
-    multiline_editor: Entity<InputState>,
+    multiline_editor: Entity<TextareaState>,
     focus: FocusHandle,
     modified_only: bool,
     edit: Option<Edit>,
@@ -80,7 +80,7 @@ impl ConfigPage {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search preference name"));
         let editor = cx.new(|cx| InputState::new(window, cx));
         let multiline_editor =
-            cx.new(|cx| InputState::new(window, cx).rows(4).submit_on_enter(true));
+            cx.new(|cx| TextareaState::new(window, cx).rows(4).submit_on_enter(true));
         let subscriptions = vec![
             cx.subscribe_in(&search, window, |_, _, event: &InputEvent, _, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -129,10 +129,7 @@ impl ConfigPage {
         if matches!(edit.kind, PrefKind::Choice(_)) {
             self.focus.focus(window, cx);
         } else {
-            self.editor_for(edit).update(cx, |input, cx| {
-                input.set_value(value.to_owned(), window, cx);
-                input.focus(window, cx);
-            });
+            self.focus_editor(edit, value, window, cx);
         }
         cx.notify();
     }
@@ -149,16 +146,26 @@ impl ConfigPage {
 
     fn save_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(edit) = self.edit else { return };
-        let value = self.editor_for(edit).read(cx).value();
+        let value = if edit.multiline() {
+            self.multiline_editor.read(cx).value()
+        } else {
+            self.editor.read(cx).value()
+        };
         self.save_value(edit, value.as_ref(), window, cx);
     }
 
-    fn editor_for(&self, edit: Edit) -> &Entity<InputState> {
+    fn focus_editor(&self, edit: Edit, value: &str, window: &mut Window, cx: &mut Context<Self>) {
         if edit.multiline() {
-            &self.multiline_editor
-        } else {
-            &self.editor
+            self.multiline_editor.update(cx, |input, cx| {
+                input.set_value(value.to_owned(), window, cx);
+                input.focus(window, cx);
+            });
+            return;
         }
+        self.editor.update(cx, |input, cx| {
+            input.set_value(value.to_owned(), window, cx);
+            input.focus(window, cx);
+        });
     }
 
     fn save_value(&mut self, edit: Edit, text: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -290,10 +297,13 @@ impl ConfigPage {
         };
         match edit.kind {
             PrefKind::Choice(choices) => cell.child(self.render_choices(row, edit, choices, cx)),
-            _ => cell.child(
-                config_input(self.editor_for(edit), row.name, window, cx)
-                    .when(edit.multiline(), |input| input.h(scaled_px(88.))),
+            _ if edit.multiline() => cell.child(
+                Textarea::new(&self.multiline_editor)
+                    .aria_label(row.name)
+                    .h(scaled_px(88.))
+                    .bg(style::address_bg()),
             ),
+            _ => cell.child(config_input(&self.editor, row.name, window, cx)),
         }
     }
 

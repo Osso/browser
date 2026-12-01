@@ -94,6 +94,10 @@ pub struct TabSelection {
 }
 
 impl TabSelection {
+    pub fn is_empty(&self) -> bool {
+        self.selected.is_empty()
+    }
+
     pub fn contains(&self, id: TabId) -> bool {
         self.selected.contains(&id)
     }

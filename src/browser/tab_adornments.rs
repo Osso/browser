@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use gpui_kit::{Div, Hsla, Rgba, Styled, hsl, rgb, rgba};
+use gpui_kit::{Div, Hsla, Rgba, Styled, hsla, rgb, rgba};
 use gpui_kit::{ParentElement, div};
 use regex::Regex;
 
@@ -284,7 +284,7 @@ fn source_color(text: &str) -> Hsla {
     let hue = (even.wrapping_add(odd) % 181) as f32 / 180.;
     let saturation = (60 + even % 6 * 5) as f32 / 100.;
     let lightness = (60 + odd % 3 * 10) as f32 / 100.;
-    hsl(hue, saturation, lightness)
+    hsla(hue, saturation, lightness, 1.)
 }
 
 pub(super) fn color_layer(mut color: Hsla, dark: bool, active: bool, radius: f32) -> Div {
