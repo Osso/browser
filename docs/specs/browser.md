@@ -341,11 +341,13 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [ ] The integrated history panel shows newest-first, collapsible day groups with URLs, and groups visits across daylight-saving boundaries
 - [x] Search filters panel visits and clearing the filter restores them. By default left-click opens in the current tab and middle-click opens a new background tab. Closing History returns focus to the current page (`history_check.py`).
 - [x] The History button and the hidden-panels menu can both open History (`history_check.py`, `recent_check.py`).
-- [ ] The tab sidebar has default-on bottom-bar controls for History and Recently closed. They open a subpanel over the tabs and can return to the same tab panel.
+- [x] The tab sidebar has default-on bottom-bar controls for History and Recently closed. They open a subpanel over the tabs and can return to the same tab panel (`recent_check.py`).
 - [x] Click a day header to toggle that day; Alt-click applies its new state to all loaded days. Scrolling to the bottom adds the next batch of visits (`history_panel.rs`, `recent_check.py`).
 - [x] In browsing mode, consecutive visits with the same title in one day can expand from a single row. The tooltip shows the title and URL; the row shows the favicon when available. Click the favicon to filter to the exact host (`recent_check.py`).
 - [x] Ctrl-click selects visits. Drag a selection to a tab panel or a tab-tree position to open background tabs (`recent_check.py`).
-- [ ] The History menu opens only the first selected visit. Delete visits and Delete sites keep the active filter. Delete sites matches the selected URL's scheme-and-site prefix and has a Cancel control before it commits. Deletions survive reopening the store (`recent_check.py`, `history.rs`).
+- [ ] The History menu opens only the first selected visit.
+- [x] Delete sites keeps the active filter, matches the selected URL's scheme-and-site prefix, and can cancel before it commits. Deletions survive reopening the store (`recent_check.py`, `history.rs`).
+- [ ] Delete visits removes only the selected visit IDs and also keeps the filter.
 - [x] History selects the next 50 visits from a 205,000-visit timeline. Deleting an imported visit preserves the distinct microsecond timestamps of retained visits (`history.rs`).
 - [x] Mouse preferences select current tab, new tab, or delete-visit actions, and set activation and placement for new tabs (`history_panel/visit_rows.rs`: `history_mouse_defaults_and_overrides_choose_the_expected_action`).
 - [ ] `sidebar.history_subpanel` also shows the History launcher in the hidden menu when `sidebar.subpanel_history` is enabled. `history.title_update_interval_ms` controls the title refresh interval (default 1,100 ms).
@@ -357,7 +359,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] The browser stores folders, bookmarks and separators with stable IDs, parent IDs, sibling order and time added. The store starts with Bookmarks Toolbar, Bookmarks Menu and Other Bookmarks, and commits whole snapshots atomically to `$XDG_DATA_HOME/browser/bookmarks.json` (default `~/.local/share/browser/bookmarks.json`).
 - [x] An opt-in example imports a supplied copy of Firefox `places.sqlite`, retaining its hierarchy, order, titles, URLs and times. It never discovers a Firefox profile and refuses to overwrite an existing browser bookmark file. The example requires `sqlite3`.
 - [x] The Bookmarks nav button opens a tree panel. Folder clicks fold or unfold the tree.
-- [ ] Each bookmark view keeps its folder fold state across restarts (`bookmarks/folding.rs`).
+- [x] Each bookmark view keeps its folder fold state across restarts (`bookmarks/folding.rs`, `bookmarks_check.py`).
 - [x] A bookmark row shows a favicon recovered from the WebKit database when available (`bookmarks_check.py`: `sidebar paints a favicon recovered from the WebKit database`).
 - [ ] A bookmark row without a favicon shows a globe (seen in seat screenshots; not asserted by the script).
 - [x] A bookmark click reuses the active tab by default. A middle-click opens a background tab by default (`bookmarks_check.py`: `left-click reuses the active tab`, `middle-click loads a new background tab`).
@@ -368,7 +370,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] The context menu creates folders, edits bookmark titles and URLs, and deletes items.
 - [x] The context menu creates bookmarks and separators.
 - [ ] Create Bookmark and Create Folder offer a location picker. An expanded folder receives the new entry; a folded folder places it next to the folder. A new folder follows existing folders when created inside an expanded folder.
-- [ ] The Sort menu sorts selected siblings and expanded descendants by title, URL, or time, in either direction. Name and time keep folders first. URL sort uses the part after the scheme and does not select folder rows (`bookmarks/sorting.rs`).
+- [x] The Sort menu sorts selected siblings and expanded descendants by title, URL, or time, in either direction. Name and time keep folders first. URL sort uses the part after the scheme and does not select folder rows (`bookmarks/sorting.rs`, `bookmarks_check.py`).
 - [ ] Ctrl-click toggles bookmark selection and Shift-click extends it through visible rows. The context menu can copy URLs or titles in tree order, move selected branches to a folder, and delete the selection as one operation. The warning and undo controls use the Sidebery defaults. Named template copy and URL paste entries are off by default.
 - [x] Undo restores deleted bookmark IDs, branch structure and sibling positions without discarding later bookmark changes (`bookmarks/operations.rs`: reversible batch test; `bookmarks_check.py`: `Undo restores the same bookmark and folder position`).
 - [x] A drag moves an item into a folder. The store supports sibling reordering and rejects moving a folder into its own branch.
@@ -376,13 +378,15 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] Ctrl+D and the outline star use the folder picker by default. Its default location is Other Bookmarks. The filled address-field star opens the editor (`bookmarks_check.py`: `save asks for a bookmark folder`, `filled toolbar star opens the editor`).
 - [x] The bookmark format saves a parent page, folder-only groups, and ordered child pages, and decodes them to the same tab tree. Turning off tree saving produces a flat list of pages (`bookmarks/operations.rs`: round-trip test).
 - [x] Saving a tab panel creates its linked folder and preserves parent pages and child order (`bookmarks_check.py`: `panel save persists a linked folder with parent and child pages in order`).
-- [ ] Saving that panel again refreshes its linked folder. The folder picker accepts a folder name, and Alt-click opens the picker even when the panel already has a link. When entries are no longer present, the default asks whether to keep them. Restoration uses the linked folder unless none is set, in which case it asks for one. It reuses matching tabs in the panel and restores saved pin, fold, custom title, color, and container data (`bookmarks/operations.rs`).
+- [ ] Saving that panel again refreshes its linked folder. The folder picker accepts a folder name, and Alt-click opens the picker even when the panel already has a link. When entries are no longer present, the default asks whether to keep them. Restoration uses the linked folder unless none is set, in which case it asks for one.
+- [x] Restore reuses matching tabs in the panel and restores saved pin, fold, custom title, color, and container data (`bookmarks/operations.rs`, `bookmarks_check.py`).
 - [x] A linked panel can convert between Bookmarks and Tabs with the same root folder and live tab hierarchy (`bookmarks_check.py`: `tab panel converts to a rooted bookmark instance`, `conversion back to tabs restores the live parent edge and saved link`).
 - [ ] Conversion preserves the stable panel ID, navigation position, tab-panel settings, and Bookmark panel view and auto-convert settings. Converting the last tab panel creates a replacement Tabs panel. A tab-panel middle-click can convert or convert and hide; its default remains Unload. A bookmark-panel middle-click can convert; its default does nothing.
 - [ ] A bookmark folder opens a prefilled editor for a new Bookmark panel or Tab panel. Alt-clicking New panel opens the folder directly. When enabled on a rooted Bookmark panel, auto-convert opens the clicked page in the converted Tabs panel.
 - [x] The launcher uses the active tab panel's linked folder, and a rooted Bookmark panel can switch between a tree and date-ordered recent view without including other roots (`bookmarks_check.py`: `the bookmark subpanel opens the active tab panel's linked folder`, `recent view groups child pages by month and keeps the linked root`).
 - [ ] Bookmark panel menus expose collapse, configuration, hide, remove, and an opt-in paste action. Dropping a tab branch onto a bookmark folder copies it without moving the source tabs.
-- [ ] The shared menu layout editor edits both bookmark context menus. Add, remove, or order entries in the menu or a named submenu. Named template copy, paste, and Settings in sidebar are off by default. Paste accepts plain URLs, Markdown, and HTML links and restores their indented folder hierarchy.
+- [x] The shared menu layout editor edits both bookmark context menus. Named template copy, paste, and Settings in sidebar are off by default and can be added in the editor (`bookmark_layout_check.py`).
+- [x] Paste accepts plain URLs, Markdown, and HTML links and restores their indented folder hierarchy (`bookmark_menu/clipboard.rs`).
 
 ### Preferences and tracking prevention
 
