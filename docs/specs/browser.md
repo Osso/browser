@@ -15,7 +15,7 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [x] At a fractional scale, WebKit renders at device pixels (`scale_check.py`: `buffers are device pixels`)
 - [x] Closing the last browser window exits the process with status 0 (`scale_check.py`: `app exits after close-window`, `exit status 0`)
 - [ ] WebKit runs on its own thread; a frame import blocks only that thread
-- [ ] Only the active web tab's view is mapped and its surface visible
+- [ ] Only the active web tab in each window has a mapped view and a visible surface
 - [x] Internal pages hide web content; returning to a web tab restores the page at its content bounds (`config_check.py`: `config-covers-web-surface`, `switch-to-web-restores-page-at-x260-y44`, before the Firefox inset)
 - [ ] The page frame has a blue border (`#14367b`) and a rounded upper-left corner, with no square page pixels outside the arc
 - [x] The corner input mask blocks only pixels outside the inner arc (`page.rs`: `corner_input_blocks_only_pixels_outside_the_inner_arc`; geometry unit test, not a seat test)
@@ -27,11 +27,13 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 
 ### Browser windows
 
-- [ ] `Ctrl+N` opens a browser window with an independent sidebar, active panel, and tab tree. Windows share containers, preferences, history, and bookmarks.
-- [ ] `Move to` offers a new window and a title-based picker for existing windows. The move keeps the live WebKit view and container without reloading the page; hidden descendants of a folded selection move with it.
-- [ ] Window titles follow the active tab and, by default, the active sidebar panel. `windows.update_sidebar_title` hides the panel name when off. `windows.mark_window` is off by default; when enabled, `windows.title_prefix` defaults to `[Sidebery] ` and replaces `%PN` with the panel name.
-- [ ] `windows.picker_previews` defaults to off. When enabled, the picker shows screenshots of the destination windows' active web pages.
-- [ ] Open windows restore with their own tabs, tree, and selections. Closing a non-last window removes it from the next session; closing the last window keeps its snapshot. `Ctrl+Shift+Q` quits with all open windows in the next session.
+- [x] `Ctrl+N` opens a window with its own sidebar, active panel and tab tree. Windows use the same container and bookmark stores (`windows_check.py`: independent rows and a shared named-container cookie and bookmark).
+- [ ] Windows share preferences and browsing history.
+- [x] `Move to` offers a new window and a title-based picker for existing windows. The move keeps the live WebKit view and container without reloading the page; hidden descendants of a folded selection move with it (`windows_check.py`: two live moves, unchanged document state and one HTTP load; `window_move_preserves_folded_subtree_and_outdents_survivors`).
+- [x] Window titles follow the active tab and, by default, the active sidebar panel. `windows.update_sidebar_title` hides the panel name when off. `windows.mark_window` is off by default; when enabled, `windows.title_prefix` defaults to `[Sidebery] ` and replaces `%PN` with the panel name (`windows_check.py`; `window_title_uses_sidebery_defaults_and_expands_the_panel_prefix`).
+- [x] `windows.picker_previews` defaults to off. When enabled, the picker shows screenshots of the destination windows' active web pages (`windows_check.py`; `window_title_uses_sidebery_defaults_and_expands_the_panel_prefix`).
+- [x] Open windows restore with their own tabs, tree and selections. Closing a non-last window removes it from the next session; closing the last window keeps its snapshot. `Ctrl+Shift+Q` quits with all open windows in the next session (`windows_check.py`; `session_check.py`).
+- [x] Moving an unopened restored tab preserves its URL, container and place in the destination without loading until activation (`windows_check.py`).
 
 ### Input
 
@@ -310,6 +312,7 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - `src/page.rs` — corner input mask geometry unit test (passed 2026-11-30; `/tmp/enpass-browser-tests.log`)
 - `scripts/smoke.py` — private seat (cage + nested niri); integrated shell, page input, basic navigation, settings and ephemeral session sharing across panels
 - `scripts/links_check.py` — private seat; engine link routing, open/close events and favicon event
+- `scripts/windows_check.py` — private seat; window creation and closure, window picker, live tab moves and per-window restore
 - `src/session.rs` — session file round trip and atomic replacement failure
 - `scripts/session_check.py` — private seat; process restart, lazy navigation, Back, and 4,000-tab startup and scrolling
 - `scripts/tab_menu_check.py` — private seat; tab and panel actions, selection, clipboard, keyboard shortcuts, and unloaded view restoration with a per-request document fixture
@@ -355,6 +358,7 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 
 - WebGPU: needs a WebKit build with a WebGPU backend
 - Downloads: not in the current scope
+- Cross-window drag and drop, tear-off, and reopening in a private window are not part of the window menu feature.
 - Saved tab-session snapshots are out of scope. This does not exclude hover previews of live WebKit views.
 - Automatic Firefox bookmark profile discovery or import: the example accepts an explicit copy of the database only
 - X11 sessions: pages are presented on Wayland subsurfaces

@@ -12,7 +12,9 @@ from pathlib import Path
 from threading import Thread
 
 import seat
-from layout import (BOOKMARKS_BUTTON, BOOKMARK_ROWS, DOCUMENT_CROP, MENU_WIDTH,
+from config_check import filter_rows, filtered
+from layout import (BOOKMARKS_BUTTON, BOOKMARK_ROWS, CLOCK, CONFIG_ROW_ACTION,
+                    DOCUMENT_CROP, HISTORY_ROWS, MENU_WIDTH, PAGE_MIDDLE,
                     WINDOW_PICKER_REGION, WINDOW_PREVIEW_HEIGHT)
 from sidebar_check import pixels, require, words
 from tab_menu_check import CONTAINER_PROFILE, CTRL, DocumentServer, Probe, menu_crop, text_positions
@@ -44,7 +46,11 @@ def browser_windows(private):
 
 
 def expect_windows(private, *pages):
-    titles = sorted(expected_title(page) for page in pages)
+    return expect_titles(private, [expected_title(page) for page in pages])
+
+
+def expect_titles(private, expected):
+    titles = sorted(expected)
 
     def matching_windows():
         windows = browser_windows(private)
@@ -129,12 +135,36 @@ def move_to_existing(probe):
 def check_shared_profile(probe):
     probe.session("present")
     probe.seat.click(*BOOKMARKS_BUTTON)
-    region = (BOOKMARK_ROWS[0], BOOKMARK_ROWS[1], BOOKMARK_ROWS[2] - BOOKMARK_ROWS[0],
-              BOOKMARK_ROWS[3] - BOOKMARK_ROWS[1])
-    probe.wait("shared-bookmarks", lambda image: find_text(image, "Atlas", region))
+    probe.wait("shared-bookmarks", lambda image: find_text(image, "Atlas", dimensions(BOOKMARK_ROWS)))
     wait_for("bookmarks panel title did not update", lambda: next((w for w in browser_windows(probe.seat)
                 if w["title"] == expected_title("Birch", "Bookmarks")), None))
     probe.seat.click(*BOOKMARKS_BUTTON)
+    probe.seat.click(*CLOCK)
+    probe.seat.move(*PAGE_MIDDLE)
+    probe.wait("shared-history", lambda image: find_text(image, "Atlas", dimensions(HISTORY_ROWS)))
+    probe.seat.click(*CLOCK)
+
+
+def dimensions(bounds):
+    left, top, right, bottom = bounds
+    return left, top, right - left, bottom - top
+
+
+def check_shared_title_preference(probe):
+    private = probe.seat
+    private.key("n", CTRL)
+    expect_windows(private, "Cedar", "Atlas", "New Tab")
+    probe.navigate_url("about:config")
+    config = expect_windows(private, "Cedar", "Atlas", "about:config")[expected_title("about:config")]
+    key = "windows.update_sidebar_title"
+    filter_rows(private, key)
+    probe.wait("title-pref-before-toggle", lambda image: True if filtered(image, key, "true")[0] else None)
+    private.click(*CONFIG_ROW_ACTION)
+    expect_titles(private, [f"Seat Tabs: {page} — Browser" for page in ("Cedar", "Atlas", "about:config")])
+    private.click(*CONFIG_ROW_ACTION)
+    expect_windows(private, "Cedar", "Atlas", "about:config")
+    close(private, config)
+    expect_windows(private, "Cedar", "Atlas")
 
 
 def check_moves(probe):
@@ -178,6 +208,8 @@ def check_moves(probe):
     focus(private, original)
     probe.navigate("Delta", new=True)
     probe.activate("Cedar")
+    check_shared_title_preference(probe)
+    focus(private, original)
     private.key("q", ("ctrl", "shift"))
     expect_exit(probe)
 
@@ -242,6 +274,11 @@ def main():
         try:
             run_seat(binary, first, server, first, check_moves)
             run_seat(binary, out / "restored", server, first, check_restored)
+            saved = json.loads((first / "data/browser/session.json").read_text())["windows"]
+            require(len(saved) == 1, "closing the last window did not leave one snapshot")
+            last = saved[0]
+            active = next(tab for tab in last["tabs"] if tab["id"] == last["active_tab"])
+            require(active["title"] == "Delta", "last-window close did not save its active tab")
         finally:
             server.shutdown()
     print("PASS: Ctrl+N, shared profile, title picker, live moves, restore and last-window exit")
