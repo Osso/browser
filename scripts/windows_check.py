@@ -262,7 +262,8 @@ def check_shared_panel_removal(probe):
     expect_titles(private, [expected_title("Atlas", "Research"), expected_title("New Tab")])
     research = panel_nav_slot(4, 7)
     private.click(*research)
-    probe.navigate("Birch", new=True)
+    probe.navigate("Birch")
+    probe.row("Birch")
     titles = expect_titles(private, [expected_title("Atlas", "Research"), expected_title("Birch", "Research")])
     sibling = titles[expected_title("Birch", "Research")]
     focus(private, original)

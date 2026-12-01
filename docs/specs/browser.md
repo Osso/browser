@@ -28,7 +28,7 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 ### Browser windows
 
 - [x] `Ctrl+N` opens a window with its own sidebar, active panel and tab tree. Windows share panel definitions, containers and bookmarks (`windows_check.py`: independent rows and a shared named-container cookie and bookmark).
-- [ ] Removing a shared panel applies the chosen close or move action to the current window. Other windows keep their tabs and move them to a remaining panel without reloading (`windows_check.py`).
+- [x] Removing a shared panel applies the chosen close or move action to the current window. Other windows keep their tabs and move them to a remaining panel without reloading (`windows_check.py`: close in the first window preserves the live tab in the second).
 - [x] Browsing history is available in every window. Changing a window title preference in `about:config` updates all open windows (`windows_check.py`: shared history and title preference).
 - [x] `Move to` offers a new window and a title-based picker for existing windows. The move keeps the live WebKit view and container without reloading the page; hidden descendants of a folded selection move with it (`windows_check.py`: two live moves, unchanged document state and one HTTP load; `window_move_preserves_folded_subtree_and_outdents_survivors`).
 - [x] Window titles follow the active tab and, by default, the active sidebar panel. `windows.update_sidebar_title` hides the panel name when off. `windows.mark_window` is off by default; when enabled, `windows.title_prefix` defaults to `[Sidebery] ` and replaces `%PN` with the panel name (`windows_check.py`; `window_title_uses_sidebery_defaults_and_expands_the_panel_prefix`).
