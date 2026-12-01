@@ -1,5 +1,7 @@
 use super::{Drop, PanelId, TabId, TabSelection, TabTree};
 
+mod move_items;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction {
     Previous,

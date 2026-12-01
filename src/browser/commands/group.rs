@@ -1,4 +1,6 @@
 use super::{Browser, TabId};
+use crate::browser::tab_menu::GROUP_URL;
+use crate::tabs::Drop;
 use gpui_kit::{Context, SharedString, Window};
 
 impl Browser {
@@ -9,16 +11,60 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(&first) = ids.first() else { return };
-        if self.tree.is_pinned(first) || !self.prefs.borrow().bool("tabs.tree") {
+        let members = self.shortcut_group_members(ids);
+        let Some(&first) = members.first() else {
             return;
+        };
+        let Some(position) = self.tree.shortcut_group_position(first) else {
+            return;
+        };
+        let title = self.shortcut_group_title(&members);
+        let Some(container) = self.tabs.get(&first).map(|tab| tab.container.clone()) else {
+            return;
+        };
+        let Some(group) = self.open_menu_tab(position, container, window, cx) else {
+            return;
+        };
+        self.move_shortcut_group_members(group, members);
+        self.load_tab_url(group, GROUP_URL, window, cx);
+        self.update_tab(group, |tab| tab.custom_title = title);
+        if activate {
+            self.select_tab(group, window, cx);
         }
-        let members = self
-            .tree
+        self.selection.clear();
+        self.finish_tab_move(group, window, cx);
+    }
+
+    fn shortcut_group_members(&self, ids: &[TabId]) -> Vec<TabId> {
+        if self.tree.is_flat() {
+            return self.tree.command_move_ids(ids);
+        }
+        self.tree
             .branch_roots(ids)
             .into_iter()
-            .flat_map(|root| self.tree.branch(root));
-        let pages: Vec<_> = members.filter_map(|id| self.tabs.get(&id)).collect();
+            .flat_map(|id| self.tree.branch(id))
+            .collect()
+    }
+
+    fn move_shortcut_group_members(&mut self, group: TabId, mut members: Vec<TabId>) {
+        let Some(panel) = self.tree.panel(group) else {
+            return;
+        };
+        if self.command_pins_are_local() {
+            members.retain(|&id| !self.tree.is_pinned(id));
+        }
+        self.tree.move_command_items(
+            &members,
+            Drop {
+                panel,
+                parent: Some(group),
+                before: None,
+            },
+        );
+    }
+
+    fn shortcut_group_title(&self, members: &[TabId]) -> Option<SharedString> {
+        let pages: Vec<_> = members.iter().filter_map(|id| self.tabs.get(id)).collect();
         let titles: Vec<_> = pages.iter().map(|tab| tab.title.as_str()).collect();
         let sites: Vec<_> = pages
             .iter()
@@ -26,10 +72,7 @@ impl Browser {
             .filter_map(|url| url.host_str().map(str::to_owned))
             .collect();
         let sites: Vec<_> = sites.iter().map(String::as_str).collect();
-        let title = group_title(&titles, &sites).map(|title| SharedString::from(title.to_owned()));
-        self.create_tab_group(ids, activate, title, window, cx);
-        self.session_changed(cx);
-        cx.notify();
+        group_title(&titles, &sites).map(|title| SharedString::from(title.to_owned()))
     }
 }
 

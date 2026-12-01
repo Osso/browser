@@ -1,10 +1,27 @@
 use std::collections::HashSet;
+use std::time::{Duration, Instant};
 
-use super::{Browser, TabId, TreeMove};
+use super::{Browser, Destination, TabId, TreeMove};
 use crate::tabs::{Direction, Drop, PanelId, PinSlot, Row, TabTree};
 use gpui_kit::{Context, Window};
 
+const MOVE_SELECTION_GRACE: Duration = Duration::from_millis(300);
+
 impl Browser {
+    pub(super) fn move_numbered_selection(
+        &mut self,
+        panel: PanelId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let items = self.tree.command_move_ids(&self.command_targets());
+        let local_pins = self.command_pins_are_local();
+        let moved = self
+            .tree
+            .move_numbered_command_tabs(&items, panel, local_pins);
+        self.finish_command_items_move(&moved, window, cx);
+    }
+
     pub(super) fn move_selection_to_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let selected = self.selected_tabs();
         let Some(panel) = selected.first().and_then(|&tab| self.tree.panel(tab)) else {
@@ -13,27 +30,48 @@ impl Browser {
         if self.tree.is_pinned(self.active) {
             return;
         }
-        let roots = self.tree.branch_roots(&selected);
-        let target = self.drop_beside_active(panel, &roots);
-        if let Some(parent) = target.parent {
+        let mut items = self.tree.command_move_ids(&selected);
+        if self.command_pins_are_local() {
+            items.retain(|&id| !self.tree.is_pinned(id));
+        }
+        let target = self.drop_beside_active(panel, &items);
+        self.selection.clear();
+        let moved = self.tree.move_command_items(&items, target);
+        if !moved.is_empty()
+            && let Some(parent) = target.parent
+        {
             self.tree.set_folded(parent, false);
         }
-        self.selection.clear();
-        for id in roots {
-            if self.tree.move_branch(id, target) {
-                self.finish_tab_move(id, window, cx);
-            }
-        }
-        self.session_changed(cx);
+        self.finish_command_items_move(&moved, window, cx);
         cx.notify();
     }
 
-    fn drop_beside_active(&self, panel: PanelId, roots: &[TabId]) -> Drop {
+    pub(super) fn command_pins_are_local(&self) -> bool {
+        self.prefs.borrow().str("tabs.pinned_position") == "panel"
+    }
+
+    fn finish_command_items_move(
+        &mut self,
+        moved: &[TabId],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(&first) = moved.first() {
+            let active = if moved.contains(&self.active) {
+                self.active
+            } else {
+                first
+            };
+            self.finish_tab_move(active, window, cx);
+        }
+    }
+
+    fn drop_beside_active(&self, panel: PanelId, items: &[TabId]) -> Drop {
         if self.tree.panel(self.active) == Some(panel) {
             let before = self
                 .tree
                 .children(self.active)
-                .find(|id| !roots.contains(id));
+                .find(|id| !items.contains(id));
             return Drop {
                 panel,
                 parent: Some(self.active),
@@ -51,7 +89,7 @@ impl Browser {
             self.tree
                 .panel_tab_ids(panel, false)
                 .into_iter()
-                .find(|&id| self.tree.parent(id).is_none() && !roots.contains(&id))
+                .find(|&id| self.tree.parent(id).is_none() && !items.contains(&id))
         } else {
             None
         };
@@ -72,20 +110,117 @@ impl Browser {
         let Some(first) = targets.first().copied() else {
             return;
         };
+        let Some(panel) = self.tree.panel(first) else {
+            return;
+        };
+        if matches!(movement, TreeMove::Start | TreeMove::End) {
+            return self.move_command_panel_edge(&targets, panel, movement, window, cx);
+        }
         let pinned = self.tree.is_pinned(first);
         if targets.iter().any(|&id| self.tree.is_pinned(id) != pinned) {
             return;
         }
+        let vertical = matches!(movement, TreeMove::Up | TreeMove::Down);
+        if self.tree.is_flat() && !vertical {
+            return;
+        }
         let roots = self.tree.branch_roots(&targets);
-        let local_pins = self.prefs.borrow().str("tabs.pinned_position") == "panel";
+        if vertical {
+            self.retain_vertical_selection(&roots);
+        }
         let scope = MoveScope {
-            local_pins,
-            shown_panel: self.active_panel,
+            local_pins: self.command_pins_are_local(),
+            shown_panel: self.global_unpin_panel(),
         };
         let moves = move_selected_roots(&mut self.tree, &roots, movement, scope);
+        self.finish_tree_command(moves, movement, window, cx);
+    }
+
+    fn move_command_panel_edge(
+        &mut self,
+        targets: &[TabId],
+        panel: PanelId,
+        movement: TreeMove,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let first = targets[0];
+        if self.tree.is_pinned(first) {
+            return;
+        }
+        let items = if targets.len() == 1 && !self.tree.is_flat() {
+            self.tree.branch(first)
+        } else {
+            self.tree.command_move_ids(targets)
+        };
+        let start = matches!(movement, TreeMove::Start);
+        let moved = self.tree.move_command_tabs_to_edge(&items, panel, start);
+        self.finish_command_items_move(&moved, window, cx);
+    }
+
+    fn retain_vertical_selection(&mut self, roots: &[TabId]) {
+        let moved: Vec<_> = roots.iter().flat_map(|&id| self.tree.branch(id)).collect();
+        if moved.len() < 2 && self.selected_tabs().is_empty() {
+            return;
+        }
+        self.commands.selection_anchor = moved.first().copied();
+        self.selection.select_ids(moved);
+        self.commands.selection_reset_after = Some(Instant::now() + MOVE_SELECTION_GRACE);
+    }
+
+    pub(in crate::browser) fn tab_selection_reset_locked(&self) -> bool {
+        self.commands.selection_locked
+            || self
+                .commands
+                .selection_reset_after
+                .is_some_and(|deadline| Instant::now() < deadline)
+    }
+
+    fn global_unpin_panel(&self) -> PanelId {
+        match self.sidebar_destination() {
+            Destination::Tabs(panel) => panel,
+            _ => self
+                .panel_ids()
+                .first()
+                .copied()
+                .unwrap_or(self.active_panel),
+        }
+    }
+
+    fn finish_tree_command(
+        &mut self,
+        moves: Vec<TabId>,
+        movement: TreeMove,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         for id in moves {
             self.tree.reveal(id);
+            self.inherit_reparented_color(id, movement);
             self.finish_tab_move(id, window, cx);
+        }
+        cx.notify();
+    }
+
+    fn inherit_reparented_color(&mut self, id: TabId, movement: TreeMove) {
+        let outdent = matches!(movement, TreeMove::Outdent);
+        let inherit = self.prefs.borrow().bool("tabs.inherit_custom_color");
+        if !inherit || !(outdent || matches!(movement, TreeMove::Indent)) {
+            return;
+        }
+        let Some(parent) = self.tree.parent(id) else {
+            return;
+        };
+        let color = self.tabs.get(&parent).and_then(|tab| tab.color);
+        let color = color.or_else(|| {
+            outdent
+                .then(|| self.tabs.get(&id).and_then(|tab| tab.color))
+                .flatten()
+        });
+        if let Some(color) = color {
+            for member in self.tree.branch(id) {
+                self.update_tab(member, |tab| tab.color = Some(color));
+            }
         }
     }
 }
@@ -114,16 +249,10 @@ fn move_selected_roots(
     if matches!(movement, TreeMove::Indent) {
         return indent_rows(tree, roots);
     }
-    let reverse = matches!(
-        movement,
-        TreeMove::Outdent | TreeMove::Down | TreeMove::Start
-    );
-    let mut ordered = roots.to_vec();
-    if reverse {
-        ordered.reverse();
-    }
-    ordered
-        .into_iter()
+    roots
+        .iter()
+        .rev()
+        .copied()
         .filter(|&id| tree.reposition(id, movement))
         .collect()
 }

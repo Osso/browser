@@ -1,0 +1,243 @@
+use std::collections::{HashMap, HashSet};
+
+use super::{Drop, PanelId, TabId, TabTree};
+use crate::tabs::Node;
+
+impl TabTree {
+    /// Include explicitly selected rows and descendants of selected folded branches.
+    pub fn command_move_ids(&self, selected: &[TabId]) -> Vec<TabId> {
+        let mut included: HashSet<_> = selected.iter().copied().collect();
+        for &id in selected.iter().filter(|&&id| self.is_folded(id)) {
+            included.extend(self.branch(id));
+        }
+        self.ordered_ids()
+            .filter(|id| included.contains(id))
+            .collect()
+    }
+
+    pub fn move_numbered_command_tabs(
+        &mut self,
+        ids: &[TabId],
+        panel: PanelId,
+        local_pins: bool,
+    ) -> Vec<TabId> {
+        let Some(source) = ids.first().and_then(|&id| self.panel(id)) else {
+            return Vec::new();
+        };
+        if source == panel {
+            return Vec::new();
+        }
+        if !local_pins {
+            return self.move_command_tabs_to_edge(ids, panel, false);
+        }
+        let regular: Vec<_> = ids
+            .iter()
+            .copied()
+            .filter(|&id| !self.is_pinned(id))
+            .collect();
+        let mut moved = self.move_command_tabs_to_edge(&regular, panel, false);
+        for node in self
+            .nodes
+            .iter_mut()
+            .filter(|node| node.pinned && ids.contains(&node.id))
+        {
+            node.panel = panel;
+            moved.push(node.id);
+        }
+        moved
+    }
+
+    pub fn move_command_tabs_to_edge(
+        &mut self,
+        ids: &[TabId],
+        panel: PanelId,
+        start: bool,
+    ) -> Vec<TabId> {
+        let items: HashSet<_> = ids.iter().copied().collect();
+        let before = start
+            .then(|| self.first_command_root_after_cut(panel, &items))
+            .flatten();
+        self.move_command_items(
+            ids,
+            Drop {
+                panel,
+                parent: None,
+                before,
+            },
+        )
+    }
+
+    fn first_command_root_after_cut(
+        &self,
+        panel: PanelId,
+        items: &HashSet<TabId>,
+    ) -> Option<TabId> {
+        self.nodes
+            .iter()
+            .find(|node| {
+                let stays = !node.pinned && node.panel == panel && !items.contains(&node.id);
+                stays
+                    && self
+                        .ancestors(node.id)
+                        .all(|parent| items.contains(&parent))
+            })
+            .map(|node| node.id)
+    }
+
+    /// Relocate exactly these rows into the tab list. Preserve links within the moved block.
+    pub fn move_command_items(&mut self, ids: &[TabId], drop: Drop) -> Vec<TabId> {
+        let items: HashSet<_> = ids.iter().copied().collect();
+        let orphans = self.command_orphan_parents(&items);
+        if items.is_empty() || !self.valid_command_drop(drop, &items, &orphans) {
+            return Vec::new();
+        }
+        let moving = self.cut_command_items(drop, &items, &orphans);
+        let moved = moving.iter().map(|node| node.id).collect();
+        let index = self.insertion_index(drop);
+        self.nodes.splice(index..index, moving);
+        self.enforce_depth_limit();
+        self.reset_empty_command_folds();
+        moved
+    }
+
+    fn command_orphan_parents(&self, items: &HashSet<TabId>) -> HashMap<TabId, Option<TabId>> {
+        items
+            .iter()
+            .map(|&id| {
+                let parent = self
+                    .ancestors(id)
+                    .find(|ancestor| !items.contains(ancestor));
+                (id, parent)
+            })
+            .collect()
+    }
+
+    fn valid_command_drop(
+        &self,
+        drop: Drop,
+        items: &HashSet<TabId>,
+        orphans: &HashMap<TabId, Option<TabId>>,
+    ) -> bool {
+        let valid_parent = drop.parent.is_none_or(|id| {
+            !items.contains(&id) && self.eligible_opener(id, drop.panel).is_some()
+        });
+        valid_parent
+            && drop.before.is_none_or(|id| {
+                !items.contains(&id)
+                    && self.eligible_opener(id, drop.panel).is_some()
+                    && remaining_parent(self.parent(id), orphans) == drop.parent
+            })
+    }
+
+    fn cut_command_items(
+        &mut self,
+        drop: Drop,
+        items: &HashSet<TabId>,
+        orphans: &HashMap<TabId, Option<TabId>>,
+    ) -> Vec<Node> {
+        let (mut moving, staying): (Vec<_>, Vec<_>) = std::mem::take(&mut self.nodes)
+            .into_iter()
+            .partition(|node| items.contains(&node.id));
+        self.nodes = staying;
+        for node in &mut self.nodes {
+            node.parent = remaining_parent(node.parent, orphans);
+        }
+        for node in &mut moving {
+            node.panel = drop.panel;
+            node.pinned = false;
+            node.parent = node.parent.filter(|id| items.contains(id)).or(drop.parent);
+        }
+        moving
+    }
+
+    fn reset_empty_command_folds(&mut self) {
+        let parents: HashSet<_> = self.nodes.iter().filter_map(|node| node.parent).collect();
+        for node in &mut self.nodes {
+            node.folded &= parents.contains(&node.id);
+        }
+    }
+}
+
+fn remaining_parent(
+    parent: Option<TabId>,
+    orphans: &HashMap<TabId, Option<TabId>>,
+) -> Option<TabId> {
+    parent.and_then(|id| orphans.get(&id).copied().unwrap_or(Some(id)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Drop, TabTree};
+    use crate::tabs::Placement;
+
+    #[test]
+    fn numbered_move_leaves_open_descendants_and_carries_folded_descendants() {
+        let mut tree = TabTree::new();
+        tree.insert(10, 1, Placement::PanelEnd);
+        tree.insert(11, 1, Placement::LastChildOf(10));
+        tree.insert(12, 1, Placement::LastChildOf(11));
+        tree.insert(13, 1, Placement::LastChildOf(10));
+        tree.insert(20, 2, Placement::PanelEnd);
+        tree.fold(11);
+        let ids = tree.command_move_ids(&[10, 11]);
+        assert_eq!(tree.move_numbered_command_tabs(&ids, 1, false), []);
+        assert_eq!(
+            tree.move_numbered_command_tabs(&ids, 2, false),
+            [10, 11, 12]
+        );
+        assert_eq!(tree.branch(10), [10, 11, 12]);
+        assert!(tree.is_folded(11));
+        assert_eq!(tree.parent(13), None);
+        assert_eq!(tree.panel_tab_ids(1, false), [13]);
+        assert_eq!(tree.panel_tab_ids(2, false), [20, 10, 11, 12]);
+    }
+
+    #[test]
+    fn numbered_move_transfers_local_pins_but_unpins_global_pins() {
+        let mut tree = TabTree::new();
+        tree.insert(10, 1, Placement::PanelEnd);
+        tree.set_pinned(10, true);
+        assert_eq!(tree.move_numbered_command_tabs(&[10], 2, true), [10]);
+        assert_eq!(tree.pins_in_scope(Some(2)), [10]);
+        assert_eq!(tree.move_numbered_command_tabs(&[10], 1, false), [10]);
+        assert_eq!(tree.panel_tab_ids(1, false), [10]);
+        assert!(!tree.is_pinned(10));
+    }
+
+    #[test]
+    fn moving_a_selection_to_the_start_uses_the_promoted_child_as_the_anchor() {
+        let mut tree = TabTree::new();
+        tree.insert(10, 1, Placement::PanelEnd);
+        tree.insert(11, 1, Placement::LastChildOf(10));
+        tree.insert(20, 1, Placement::PanelEnd);
+        let ids = tree.command_move_ids(&[10, 20]);
+        assert_eq!(tree.move_command_tabs_to_edge(&ids, 1, true), [10, 20]);
+        assert_eq!(tree.panel_tab_ids(1, false), [10, 20, 11]);
+        assert_eq!(tree.parent(11), None);
+        assert_eq!(tree.move_command_tabs_to_edge(&ids, 1, false), [10, 20]);
+        assert_eq!(tree.panel_tab_ids(1, false), [11, 10, 20]);
+    }
+
+    #[test]
+    fn moving_an_open_parent_below_the_active_child_does_not_move_its_siblings() {
+        let mut tree = TabTree::new();
+        tree.insert(10, 1, Placement::PanelEnd);
+        tree.insert(11, 1, Placement::LastChildOf(10));
+        tree.insert(12, 1, Placement::LastChildOf(10));
+        let ids = tree.command_move_ids(&[10]);
+        assert_eq!(
+            tree.move_command_items(
+                &ids,
+                Drop {
+                    panel: 1,
+                    parent: Some(11),
+                    before: None
+                }
+            ),
+            [10]
+        );
+        assert_eq!(tree.panel_tab_ids(1, false), [11, 10, 12]);
+        assert_eq!(tree.parent(10), Some(11));
+        assert_eq!(tree.parent(12), None);
+    }
+}

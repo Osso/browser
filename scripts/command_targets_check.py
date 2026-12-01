@@ -1,6 +1,7 @@
 """Verify sidebar key-command targets in the private headless seat."""
 
 import argparse
+import json
 import re
 import tomllib
 from pathlib import Path
@@ -141,6 +142,17 @@ def move_keeps_selected_panel(check, _):
     check.page("Atlas")
 
 
+def session_window(check):
+    path = check.seat.out / "data/browser/session.json"
+    if path.exists():
+        return json.loads(path.read_text())["windows"][0]
+    return {"tabs": [], "active_tab": None}
+
+
+def tab_state(check, title):
+    return next((tab for tab in session_window(check)["tabs"] if tab["title"] == title), None)
+
+
 def fold_active_descendant_and_edit_first_target(check, _):
     seat = check.seat
     check.start("Atlas")
@@ -149,15 +161,86 @@ def fold_active_descendant_and_edit_first_target(check, _):
     check.expect_rows("Atlas", "Birch", label="two-tabs-in-branch")
     seat.key("q", CHORD)
     seat.key("f", CHORD)
-    check.expect_rows("Atlas", label="fold-hides-selected-active-child")
     check.page("Atlas")
+    check.wait("command-folds-atlas", lambda _: tab_state(check, "Atlas")["folded"] or None)
     seat.key("g", CHORD)
-    check.expect_rows("Atlas", "Birch", label="expand-shows-child")
+    check.wait("command-expands-atlas", lambda _: not tab_state(check, "Atlas")["folded"] or None)
     seat.key("q", CHORD)
     seat.key("e", CHORD)
     seat.type("Edited Atlas")
     seat.key("Return")
-    check.expect_rows("Edited Atlas", "Birch", label="enter-edits-only-first-target")
+    def only_atlas_changed(_):
+        titles = {tab["title"]: tab["custom_title"] for tab in session_window(check)["tabs"]}
+        return titles if titles == {"Atlas": "Edited Atlas", "Birch": None} else None
+
+    check.wait("enter-edits-only-first-target", only_atlas_changed)
+
+
+def numbered_move_leaves_visible_unselected_children(check, _):
+    seat = check.seat
+    check.start("Atlas")
+    seat.key("j", CHORD)
+    check.navigate("Birch")
+    _, rows = check.expect_rows("Atlas", "Birch", label="numbered-move-source")
+    check.select("Atlas", rows)
+    seat.key("v", CHORD)
+
+    def moved_parent(_):
+        atlas, birch = tab_state(check, "Atlas"), tab_state(check, "Birch")
+        if atlas["panel"] == "panel-42" and birch["panel"] == "tabs" and birch["parent"] is None:
+            return True
+        return None
+
+    check.wait("numbered-move-promotes-visible-child-in-source", moved_parent)
+
+
+def vertical_moves_preserve_branch_selection(check, _):
+    seat = check.seat
+    check.start("Atlas")
+    seat.key("j", CHORD)
+    check.navigate("Birch")
+    _, rows = check.expect_rows("Atlas", "Birch", label="vertical-source")
+    check.select("Atlas", rows)
+    seat.key("m", CHORD)
+    seat.key("y", CHORD)
+    clipboard_becomes(check, "moved-branch-is-selected", "Atlas\nBirch")
+    check.wait("the-branch-is-pinned", lambda _: all(
+        tab_state(check, title)["pinned"] for title in ("Atlas", "Birch")
+    ) or None)
+    seat.key("z", CHORD)
+
+    def unpinned(_):
+        tabs = session_window(check)["tabs"]
+        state = [(tab["title"], tab["pinned"]) for tab in tabs]
+        return state if state == [("Atlas", False), ("Birch", False)] else None
+
+    check.wait("the-next-command-unpins-the-entire-selection", unpinned)
+
+
+def group_shortcuts_accept_flat_mode_and_pins(check, _):
+    seat = check.seat
+    check.start("Atlas")
+    seat.key("p", CHORD)
+    check.wait("pinned-group-target", lambda _: tab_state(check, "Atlas")["pinned"] or None)
+    seat.key("q", CHORD)
+
+    def grouped_without_activation(_):
+        state = session_window(check)
+        groups = [tab for tab in state["tabs"] if tab["url"] == "about:group"]
+        atlas = tab_state(check, "Atlas")
+        if len(groups) != 1 or state["active_tab"] != atlas["id"]:
+            return None
+        return groups if atlas["parent"] == groups[0]["id"] and not atlas["pinned"] else None
+
+    check.wait("pinned-target-group-created-without-activation", grouped_without_activation)
+    seat.key("w", CHORD)
+
+    def second_group_active(_):
+        state = session_window(check)
+        groups = [tab["id"] for tab in state["tabs"] if tab["url"] == "about:group"]
+        return groups if len(groups) == 2 and state["active_tab"] in groups else None
+
+    check.wait("group-and-activate-works-in-flat-mode", second_group_active)
 
 
 def parent_disabled_in_flat_mode(check, _):
@@ -194,6 +277,16 @@ CASES = (
                                  "tabs.activate_last_on_panel_switch": False, "tabs.move_new_tab": "end"}),
     (fold_active_descendant_and_edit_first_target, {
         **TREE_CHORDS, "shortcuts.select_all": "alt-shift-q", "shortcuts.edit_title": "alt-shift-e",
+    }),
+    (numbered_move_leaves_visible_unselected_children, {
+        **TREE_CHORDS, "shortcuts.move_tabs_to_panel_1": "alt-shift-v",
+    }),
+    (vertical_moves_preserve_branch_selection, {
+        **TREE_CHORDS, "shortcuts.copy_title": "alt-shift-y", "shortcuts.move_tabs_down": "alt-shift-z",
+    }),
+    (group_shortcuts_accept_flat_mode_and_pins, {
+        "tabs.tree": False, "shortcuts.pin_tabs": "alt-shift-p",
+        "shortcuts.group_tabs": "alt-shift-q", "shortcuts.group_tabs_act": "alt-shift-w",
     }),
     (parent_disabled_in_flat_mode, {**TREE_CHORDS, "shortcuts.copy_title": "alt-shift-y"}),
 )

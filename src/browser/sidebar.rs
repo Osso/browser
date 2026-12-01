@@ -449,7 +449,7 @@ impl Browser {
         } else if modifiers.shift {
             self.selection.select_range(&self.tree, self.active, id);
         } else {
-            if !self.commands.selection_locked {
+            if !self.tab_selection_reset_locked() {
                 self.selection.clear();
             }
             if !self.tree.is_pinned(id) {

@@ -175,6 +175,25 @@ impl TabTree {
         })
     }
 
+    pub fn shortcut_group_position(&self, first: TabId) -> Option<TabPosition> {
+        let position = self.position(first)?;
+        let allowed = self.flat
+            || self
+                .depth_limit
+                .is_none_or(|limit| self.level(first) < limit);
+        if !allowed {
+            return None;
+        }
+        if position.pinned {
+            return Some(TabPosition {
+                pinned: false,
+                index: 0,
+                ..position
+            });
+        }
+        Some(position)
+    }
+
     /// Places a newly inserted tab at its saved sibling position.
     pub fn place_tab(&mut self, id: TabId, position: TabPosition) {
         if position.pinned {
@@ -347,7 +366,7 @@ impl TabTree {
             node.parent = parent;
             node.folded = false;
         }
-        self.apply_branch_sort(&[], None, false, |_, _| Ordering::Equal);
+        self.rebuild_preorder(&HashMap::new());
         let emptied: Vec<_> = self.folded_parents().collect();
         for id in emptied {
             self.clear_empty_fold(Some(id));
@@ -422,9 +441,13 @@ impl TabTree {
             siblings.sort_by(|&left, &right| compare(self.nodes[left].id, self.nodes[right].id));
             order.insert(first, siblings);
         }
+        self.rebuild_preorder(&order);
+    }
+
+    fn rebuild_preorder(&mut self, order: &HashMap<usize, Vec<usize>>) {
         let groups = self.nodes_by_parent();
         let mut nodes = Vec::with_capacity(self.nodes.len());
-        self.append_sorted_branches(&groups[&None], &groups, &order, &mut nodes);
+        self.append_sorted_branches(&groups[&None], &groups, order, &mut nodes);
         self.nodes = nodes;
     }
 

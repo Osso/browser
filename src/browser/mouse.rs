@@ -302,7 +302,7 @@ impl Browser {
     fn activate_clicked_tab(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
         self.mouse.preselected = None;
         self.clear_panel_selection();
-        if !self.commands.selection_locked {
+        if !self.tab_selection_reset_locked() {
             self.commands.selection_anchor = None;
         }
         let prefs = self.prefs.borrow();

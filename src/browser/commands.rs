@@ -73,6 +73,7 @@ pub(super) struct CommandState {
     pub(super) selected_panel: Option<PanelId>,
     pub(super) selected_auxiliary: Option<PanelShortcutTarget>,
     pub(super) selection_locked: bool,
+    selection_reset_after: Option<std::time::Instant>,
     selection_cursor: Option<TabId>,
     bookmark_cursor: Option<crate::bookmarks::BookmarkId>,
     pub(super) selection_anchor: Option<TabId>,
@@ -96,6 +97,7 @@ impl Default for CommandState {
             selected_panel: None,
             selected_auxiliary: None,
             selection_locked: false,
+            selection_reset_after: None,
             selection_cursor: None,
             bookmark_cursor: None,
             selection_anchor: None,
@@ -225,7 +227,7 @@ impl Browser {
                 self.activate_panel_target(destination, window, cx);
             }
         } else if let Some(panel) = self.numbered_panel(command, "move_tabs_to_panel_") {
-            self.apply_selected_tab_action(Action::Move(panel), window, cx);
+            self.move_numbered_selection(panel, window, cx);
         } else if let Some(index) = index_suffix(command, "switch_to_unpinned_tab_") {
             self.activate_numbered_tab(index, false, window, cx);
         } else if let Some(index) = index_suffix(command, "switch_to_tab_") {
