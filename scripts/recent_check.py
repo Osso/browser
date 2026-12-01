@@ -119,11 +119,12 @@ def check_single(checks, seat, base):
                  action=lambda: open_recent(seat))
 
 
-def titles_in_order(*titles):
+def titles_in_order(*titles, absent=()):
     def observe(image):
         text = region(image, TAB_LIST_REGION)
         positions = [text.find(title.lower()) for title in titles]
-        return -1 not in positions and positions == sorted(positions), text
+        ordered = -1 not in positions and positions == sorted(positions)
+        return ordered and all(title.lower() not in text for title in absent), text
     return observe
 
 
@@ -155,7 +156,7 @@ def check_branch(checks, seat, base):
     checks.check(seat, "Branch button restores both tabs with their work container", opened_tabs(seat, [cedar, birch], offset, "work"),
                  action=lambda: click_word(seat, image, RECENT_ROWS, "Branch"))
     seat.key("Escape")
-    checks.check(seat, "branch restores at its original Reddit position and stays folded", titles_in_order("Cedar Meadow", "Alpine Final"))
+    checks.check(seat, "branch restores at its original Reddit position and stays folded", titles_in_order("Cedar Meadow", "Alpine", absent=("Birch",)))
     checks.check(seat, "close the restored branch again", contains(TAB_LIST_REGION, "alpine", absent=("cedar", "birch")),
                  action=lambda: seat.click(*FIRST_TAB_ROW, button="middle"))
     image = checks.check(seat, "Recently closed lists the branch again", contains(RECENT_ROWS, "cedar", "birch"),
@@ -198,7 +199,8 @@ def check_domain_and_folding(checks, seat):
     checks.check(seat, "favicon filters by exact host without navigating", contains(
         (0, HIDDEN_PANELS_ROWS[1], SIDEBAR_WIDTH, HISTORY_DAYS[3]), "127.0.0.1", "Birch Grove", absent=("Cedar Meadow",)),
         action=lambda: seat.click(HISTORY_FAVICON_X, birch[1]))
-    clear_history_filter(seat)
+    checks.check(seat, "clearing the domain filter restores both hosts", contains(HISTORY_DAYS, "Cedar Meadow", "Birch Grove"),
+                 action=lambda: clear_history_filter(seat))
 
 
 def clear_history_filter(seat):
@@ -214,6 +216,9 @@ def check_menu(checks, seat, base):
     history_menu_action(checks, seat, "Birch", "Delete sites", "sites", count_title(seat, "Birch Grove", 0))
     checks.check(seat, "delete site leaves the other host in the history file", count_title(seat, "Cedar Meadow", 1))
     history_menu_action(checks, seat, "Cedar", "Open", "Open", contains(PAGE, "landing three"))
+    seat.click(*CLOCK)
+    checks.check(seat, "hidden menu opens History as a sidebar subpanel", contains(RECENT_ROWS, "Filter history", "Cedar Meadow"),
+                 action=lambda: open_subpanel(seat, "History"))
 
 
 def history_menu_action(checks, seat, visit, label, word, result):

@@ -230,3 +230,48 @@ fn visit_label(visit: &Visit) -> Div {
         .text_size(scaled_px(13.56))
         .child(displayed_title(visit).to_owned())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::prefs::{PrefValue, Prefs};
+
+    #[test]
+    fn history_mouse_defaults_and_overrides_choose_the_expected_action() {
+        let profile = tempfile::tempdir().unwrap();
+        let mut prefs = Prefs::load(profile.path().join("prefs.toml")).unwrap();
+        assert!(matches!(click_mode(&prefs, false), Some(OpenMode::Current)));
+        assert!(matches!(
+            click_mode(&prefs, true),
+            Some(OpenMode::New {
+                activate: false,
+                after_active: false,
+            })
+        ));
+        for (pref, value) in [
+            (
+                "history.left_click_action",
+                PrefValue::Str("open_in_new".into()),
+            ),
+            ("history.left_click_activate", PrefValue::Bool(true)),
+            (
+                "history.left_click_position",
+                PrefValue::Str("after".into()),
+            ),
+            (
+                "history.middle_click_action",
+                PrefValue::Str("forget_visit".into()),
+            ),
+        ] {
+            prefs.set(pref, value).unwrap();
+        }
+        assert!(matches!(
+            click_mode(&prefs, false),
+            Some(OpenMode::New {
+                activate: true,
+                after_active: true,
+            })
+        ));
+        assert!(click_mode(&prefs, true).is_none());
+    }
+}
