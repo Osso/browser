@@ -696,23 +696,18 @@ impl Browser {
     /// Closes a tab, and its branch when folded. The last tab stays open.
     fn close_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         let close_branch = self.prefs.borrow().bool("tabs.close_folded_branch");
-        self.close_tab_with_policy(id, close_branch, window, cx);
-    }
-
-    fn close_tab_with_policy(
-        &mut self,
-        id: TabId,
-        close_branch: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
         let Some(plan) = self.tree.plan_close(id, close_branch) else {
             return;
         };
+        let next = plan.successor;
+        self.retire_closed_tabs(plan, cx);
+        self.activate_after_close(next, window, cx);
+    }
+
+    fn retire_closed_tabs(&mut self, plan: tabs::ClosePlan, cx: &mut Context<Self>) {
         if plan.doomed.len() >= self.tabs.len() {
             return;
         }
-        let next = plan.successor;
         self.remember_closed_tabs(&plan.doomed);
         for tab in self.tree.remove(plan) {
             self.selection.forget(tab);
@@ -720,8 +715,18 @@ impl Browser {
             self.engine.send(Command::Close(tab));
             self.page.update(cx, |page, _| page.remove_tab(tab));
         }
+    }
+
+    fn activate_after_close(
+        &mut self,
+        next: Option<TabId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.tabs.contains_key(&self.active) {
-            let next = next.or_else(|| self.tabs.keys().copied().min());
+            let next = next
+                .filter(|id| self.tabs.contains_key(id))
+                .or_else(|| self.tabs.keys().copied().min());
             if let Some(next) = next {
                 self.select_tab(next, window, cx);
             }

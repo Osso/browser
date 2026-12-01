@@ -201,26 +201,28 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let roots = self.close_selection_roots(ids);
-        for id in roots.into_iter().rev() {
-            self.close_tab(id, window, cx);
-        }
-        self.selection.clear();
+        let close_branches = self.prefs.borrow().bool("tabs.close_folded_branch");
+        self.close_tab_targets(ids, close_branches, window, cx);
     }
 
-    fn close_selection_roots(&self, ids: &[TabId]) -> Vec<TabId> {
-        if !self.prefs.borrow().bool("tabs.close_folded_branch") {
-            return ids.to_vec();
+    pub(super) fn close_tab_targets(
+        &mut self,
+        ids: &[TabId],
+        close_branches: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (roots, doomed) = self.tree.close_targets(ids, close_branches);
+        let successor = self
+            .tree
+            .successor(self.active, self.active_panel, |id| !doomed.contains(&id));
+        for id in roots.into_iter().rev() {
+            if let Some(plan) = self.tree.plan_close(id, close_branches) {
+                self.retire_closed_tabs(plan, cx);
+            }
         }
-        let folded_descendants = ids
-            .iter()
-            .filter_map(|&id| self.tree.plan_close(id, true))
-            .flat_map(|plan| plan.doomed.into_iter().skip(1))
-            .collect::<std::collections::HashSet<_>>();
-        ids.iter()
-            .copied()
-            .filter(|id| !folded_descendants.contains(id))
-            .collect()
+        self.selection.clear();
+        self.activate_after_close(successor, window, cx);
     }
 
     fn start_title_edit(&mut self, ids: &[TabId], window: &mut Window, cx: &mut Context<Self>) {

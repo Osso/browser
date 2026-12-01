@@ -207,6 +207,25 @@ impl TabTree {
             .find(|&id| id != active && eligible(id))
     }
 
+    pub fn close_targets(
+        &self,
+        ids: &[TabId],
+        close_branches: bool,
+    ) -> (Vec<TabId>, HashSet<TabId>) {
+        let mut doomed = HashSet::new();
+        let mut roots = Vec::new();
+        for &id in ids {
+            if let Some(plan) = self
+                .plan_close(id, close_branches)
+                .filter(|_| !doomed.contains(&id))
+            {
+                doomed.extend(plan.doomed);
+                roots.push(id);
+            }
+        }
+        (roots, doomed)
+    }
+
     /// Returns selected branches, omitting any tab already carried by a selected ancestor.
     pub fn branch_roots(&self, ids: &[TabId]) -> Vec<TabId> {
         let selected: HashSet<_> = ids.iter().copied().collect();

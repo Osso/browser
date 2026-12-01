@@ -273,8 +273,8 @@ impl Browser {
         }))
         .on_mouse_up(
             MouseButton::Right,
-            cx.listener(move |this, event: &MouseUpEvent, _, cx| {
-                this.open_tab_menu(Target::Panel(panel), event.position, cx);
+            cx.listener(move |this, event: &MouseUpEvent, window, cx| {
+                this.open_tab_menu(Target::Panel(panel), event.position, window, cx);
             }),
         )
         .on_click(cx.listener(move |this, _, window, cx| this.select_panel(panel, window, cx)))
@@ -427,8 +427,8 @@ impl Browser {
         )
         .on_mouse_up(
             MouseButton::Right,
-            cx.listener(move |this, event: &MouseUpEvent, _, cx| {
-                this.open_tab_menu(Target::Tab(id), event.position, cx);
+            cx.listener(move |this, event: &MouseUpEvent, window, cx| {
+                this.open_tab_menu(Target::Tab(id), event.position, window, cx);
             }),
         )
         .on_drag(DraggedTab(id), self.drag_preview(id))

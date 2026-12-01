@@ -666,6 +666,16 @@ mod tests {
     }
 
     #[test]
+    fn closing_a_selection_excludes_covered_tabs_and_chooses_a_survivor() {
+        let mut tree = tree();
+        tree.toggle_fold(2);
+        let (targets, doomed) = tree.close_targets(&[2, 3, 4], true);
+        assert_eq!(targets, [2, 4]);
+        assert_eq!(doomed, HashSet::from([2, 3, 4]));
+        assert_eq!(tree.successor(2, 0, |id| !doomed.contains(&id)), Some(5));
+    }
+
+    #[test]
     fn panel_selection_includes_folded_descendants_and_excludes_pins() {
         let mut tree = tree();
         tree.insert(6, 1, Placement::PanelEnd);

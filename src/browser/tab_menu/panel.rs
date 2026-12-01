@@ -73,7 +73,7 @@ impl Browser {
             ids.retain(|id| self.is_audible(*id));
         }
         if matches!(action, Action::Close) {
-            self.close_panel_tabs(&ids, window, cx);
+            self.close_tab_targets(&ids, false, window, cx);
             return;
         }
         self.apply_tab_action(action, &ids, window, cx);
@@ -102,7 +102,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         let duplicates = self.find_panel_duplicates(ids);
-        self.close_panel_tabs(&duplicates, window, cx);
+        self.close_tab_targets(&duplicates, false, window, cx);
     }
 
     fn find_panel_duplicates(&self, ids: &[TabId]) -> Vec<TabId> {
@@ -115,13 +115,6 @@ impl Browser {
                     .is_some_and(|tab| !seen.insert(tab.url.as_str()))
             })
             .collect()
-    }
-
-    fn close_panel_tabs(&mut self, ids: &[TabId], window: &mut Window, cx: &mut Context<Self>) {
-        for &id in ids.iter().rev() {
-            self.close_tab_with_policy(id, false, window, cx);
-        }
-        self.selection.clear();
     }
 
     pub(super) fn hide_nav_panel(

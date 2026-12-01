@@ -20,6 +20,7 @@ pub(super) use actions::{GROUP_URL, TitleEdit};
 pub(super) struct TabMenu {
     anchor: Point<Pixels>,
     target: Target,
+    focus: FocusHandle,
     trail: Vec<usize>,
 }
 
@@ -129,13 +130,17 @@ impl Browser {
         &mut self,
         target: Target,
         anchor: Point<Pixels>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.close_logins(cx);
         self.hidden_panels_open = false;
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
         self.tab_menu = Some(TabMenu {
             target,
             anchor,
+            focus,
             trail: Vec::new(),
         });
         cx.notify();
@@ -171,20 +176,15 @@ impl Browser {
                 this.close_tab_menu(cx);
                 this.focus_content(window, cx);
             }));
-        let mut overlay = div().absolute().inset_0().child(backdrop);
-        let mut position = popup.anchor;
-        let mut current = &menu;
-        for depth in 0..=popup.trail.len() {
-            position = current.clamp(position, viewport);
-            let selected = popup.trail.get(depth).copied();
-            overlay = overlay.child(current.render(position, viewport, depth, selected, cx));
-            let Some((child, y)) = selected.and_then(|idx| current.submenu_at(idx)) else {
-                break;
-            };
-            position = submenu_position(position, y, viewport.width);
-            current = child;
-        }
-        Some(deferred(overlay))
+        let overlay = div()
+            .id("context-menu-layer")
+            .track_focus(&popup.focus)
+            .absolute()
+            .inset_0()
+            .child(backdrop);
+        Some(deferred(render_menu_chain(
+            overlay, &menu, popup, viewport, cx,
+        )))
     }
 
     fn highlight_menu_row(&mut self, depth: usize, index: Option<usize>, cx: &mut Context<Self>) {
@@ -203,35 +203,26 @@ impl Browser {
         let &first = ids.first()?;
         let state = self.tabs.get(&first)?;
         let pinned = self.tree.is_pinned(first);
-        let mute_label = if state.muted { "Unmute" } else { "Mute" };
-        let mute_icon = if state.muted {
-            style::icon::LOUD
-        } else {
-            style::icon::MUTE
-        };
-        let tools = vec![
-            Tool::undo(!self.closed_tabs.is_empty()),
-            Tool {
-                label: mute_label,
-                icon: mute_icon,
-                action: Some(Action::Mute(!state.muted)),
-            },
-            Tool {
-                label: "Reload",
-                icon: style::icon::RELOAD,
-                action: Some(Action::Reload),
-            },
-            // Integration hook: append Add to bookmarks here; dispatch the ordered `ids`
-            // from run_menu_action to the bookmarks feature's bulk-add operation.
-        ];
+        let tools = tab_tools(!self.closed_tabs.is_empty(), state.muted);
+        let rows = self.tab_menu_rows(ids, first, pinned, state.color)?;
+        Some(Menu { tools, rows })
+    }
+
+    fn tab_menu_rows(
+        &self,
+        ids: &[TabId],
+        first: TabId,
+        pinned: bool,
+        color: Option<u32>,
+    ) -> Option<Vec<Row>> {
         let mut rows = Vec::new();
         if !pinned {
             rows.push(move_submenu(self.tree.panel(first)?));
         }
-        // Integration hook: add window destinations to move_submenu and Reopen in here.
-        // Dispatch each destination with the ordered `ids` from run_menu_action.
+        // Reopen in hook: build destinations from self.containers.entries(); dispatch
+        // Command::SetContainer(tab, Some(id.clone())) for each target (None for default).
         rows.extend([
-            color_submenu((ids.len() == 1).then_some(state.color)),
+            color_submenu((ids.len() == 1).then_some(color)),
             sort_submenu("Sort", true),
             Row::Separator,
         ]);
@@ -247,7 +238,7 @@ impl Browser {
             Row::Separator,
             Row::conditional("Close", self.tabs.len() > 1, Action::Close),
         ]);
-        Some(Menu { tools, rows })
+        Some(rows)
     }
 
     fn run_menu_action(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
@@ -263,6 +254,51 @@ impl Browser {
         }
         cx.notify();
     }
+}
+
+fn render_menu_chain(
+    mut overlay: Stateful<Div>,
+    mut current: &Menu,
+    popup: &TabMenu,
+    viewport: Size<Pixels>,
+    cx: &mut Context<Browser>,
+) -> Stateful<Div> {
+    let mut position = popup.anchor;
+    for depth in 0..=popup.trail.len() {
+        position = current.clamp(position, viewport);
+        let selected = popup.trail.get(depth).copied();
+        overlay = overlay.child(current.render(position, viewport, depth, selected, cx));
+        let Some((child, y)) = selected.and_then(|idx| current.submenu_at(idx)) else {
+            break;
+        };
+        position = submenu_position(position, y, viewport.width);
+        current = child;
+    }
+    overlay
+}
+
+fn tab_tools(can_undo: bool, muted: bool) -> Vec<Tool> {
+    let mute_label = if muted { "Unmute" } else { "Mute" };
+    let mute_icon = if muted {
+        style::icon::LOUD
+    } else {
+        style::icon::MUTE
+    };
+    vec![
+        Tool::undo(can_undo),
+        Tool {
+            label: mute_label,
+            icon: mute_icon,
+            action: Some(Action::Mute(!muted)),
+        },
+        Tool {
+            label: "Reload",
+            icon: style::icon::RELOAD,
+            action: Some(Action::Reload),
+        },
+        // Integration hook: append Add to bookmarks here; dispatch the ordered `ids`
+        // from run_menu_action to the bookmarks feature's bulk-add operation.
+    ]
 }
 
 fn tab_operations(pinned: bool, count: usize, can_unload: bool) -> Vec<Row> {
@@ -287,6 +323,8 @@ fn tab_operations(pinned: bool, count: usize, can_unload: bool) -> Vec<Row> {
 }
 
 fn move_submenu(current: PanelId) -> Row {
+    // Move to window hook: add destinations here and dispatch the ordered tab IDs
+    // through the window feature from apply_tab_action.
     let panels = PANELS
         .iter()
         .enumerate()
