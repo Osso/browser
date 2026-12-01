@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use gpui_kit::{Context, Window};
 
 use super::{Action, Menu, Row, Tool, sort_submenu};
-use crate::browser::{Browser, PANELS, style};
+use crate::browser::{Browser, style};
 use crate::engine::TabId;
 use crate::tabs::PanelId;
 
@@ -34,6 +34,14 @@ impl Browser {
                 "Hide panel",
                 self.nearest_unhidden_panel(panel).is_some(),
                 Action::HidePanel(panel),
+            ),
+            Row::Separator,
+            Row::action("Panel settings", Action::EditPanel(panel)),
+            Row::action("New panel", Action::NewPanel),
+            Row::conditional(
+                "Remove panel",
+                self.panel_ids().len() > 1,
+                Action::RemovePanel(panel),
             ),
         ];
         Menu { tools, rows }
@@ -127,15 +135,20 @@ impl Browser {
         let Some(next) = self.nearest_unhidden_panel(panel) else {
             return;
         };
-        self.manually_hidden_panels[panel] = true;
+        self.manually_hidden_panels.insert(panel);
         if self.active_panel == panel {
             self.select_panel(next, window, cx);
         }
     }
 
     fn nearest_unhidden_panel(&self, panel: PanelId) -> Option<PanelId> {
-        (0..PANELS.len())
-            .filter(|&other| other != panel && !self.manually_hidden_panels[other])
-            .min_by_key(|&other| (self.tree.count(other) == 0, other.abs_diff(panel)))
+        let ordered = self.panel_ids();
+        let from = ordered.iter().position(|&id| id == panel)?;
+        ordered
+            .into_iter()
+            .enumerate()
+            .filter(|(_, other)| *other != panel && !self.manually_hidden_panels.contains(other))
+            .min_by_key(|(index, other)| (self.tree.count(*other) == 0, index.abs_diff(from)))
+            .map(|(_, id)| id)
     }
 }

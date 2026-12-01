@@ -6,6 +6,7 @@ mod enpass;
 pub mod history;
 mod input;
 mod page;
+mod panel_layout;
 mod prefs;
 mod presenter;
 mod session;

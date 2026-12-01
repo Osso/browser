@@ -8,58 +8,16 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::appearance::SidebarAppearance;
-use super::bookmarks_panel::BOOKMARKS_NAV;
 use super::mouse::{self, WheelZone};
 use super::sidebar_search::{Destination, ResultKey, result_style};
-use super::style::{self, PanelColor, icon, scaled_px};
+use super::style::{self, icon, scaled_px};
 use super::tab_adornments::{badge_mark, color_layer, unread_mark, urgent_dot};
 use super::tab_menu::Target;
 use super::{Browser, SidebarView, TabState};
 use crate::containers::ContainerColor;
 use crate::engine::TabId;
+use crate::panel_layout::NewTabButton;
 use crate::tabs::{PanelId, Placement, Row, Zone};
-
-/// One sidebar panel.
-pub struct Panel {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub color: PanelColor,
-    pub icon: &'static [u8],
-    /// The panel's extra new-tab button opens this page.
-    pub home: Option<&'static str>,
-}
-
-/// The user's Sidebery panels, in nav-bar order.
-pub const PANELS: &[Panel] = &[
-    Panel {
-        id: "tabs",
-        name: "Tabs",
-        color: PanelColor::Blue,
-        icon: icon::SEARCH,
-        home: None,
-    },
-    Panel {
-        id: "reddit",
-        name: "Reddit",
-        color: PanelColor::Purple,
-        icon: icon::TABS,
-        home: Some("https://reddit.com"),
-    },
-    Panel {
-        id: "youtube",
-        name: "Youtube",
-        color: PanelColor::Red,
-        icon: icon::PLAY,
-        home: Some("https://youtube.com"),
-    },
-    Panel {
-        id: "globalcomix",
-        name: "Globalcomix",
-        color: PanelColor::Blue,
-        icon: icon::CODE,
-        home: None,
-    },
-];
 
 /// The value carried while a tab is dragged.
 #[derive(Clone, Copy, Debug)]
@@ -136,7 +94,7 @@ fn tab_color_mark(color: u32) -> Div {
 
 /// An SVG icon. GPUI paints an SVG with its own text colour, not the
 /// parent's.
-fn icon_svg(data: &'static [u8], size: f32, color: impl Into<Hsla>) -> Svg {
+pub(super) fn icon_svg(data: &'static [u8], size: f32, color: impl Into<Hsla>) -> Svg {
     svg()
         .data(data)
         .size(scaled_px(size))
@@ -170,7 +128,7 @@ impl Browser {
                 }
             }))
             .when_some(appearance.font.clone(), |this, font| this.font_family(font))
-            .child(self.render_nav_bar(cx))
+            .child(self.render_sidebar_nav(cx))
             .when(
                 !matches!(self.sidebar_destination(), Destination::Tabs(_)),
                 |sidebar| {
@@ -195,209 +153,8 @@ impl Browser {
                 Destination::Bookmarks => this.child(self.render_bookmarks_panel(cx)),
             })
             .children(self.render_sidebar_notices(cx))
-            .when(self.hidden_panels_open, |this| {
-                this.child(self.render_hidden_panels(cx))
-            })
-    }
-
-    /// Panels with tabs, plus the active one (Sidebery `hideEmptyPanels`).
-    pub(super) fn panel_shown(&self, panel: PanelId) -> bool {
-        if self.manually_hidden_panels[panel] {
-            return false;
-        }
-        panel == self.active_panel
-            || self.sidebar_destination() == Destination::Tabs(panel)
-            || self.tree.count(panel) > 0
-            || !self.prefs.borrow().bool("sidebar.hide_empty_panels")
-    }
-
-    fn render_nav_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let shown: Vec<_> = (0..PANELS.len())
-            .filter(|&panel| self.panel_shown(panel))
-            .collect();
-        let hidden_exists = shown.len() < PANELS.len();
-        let panel_buttons = shown.len() + usize::from(hidden_exists);
-        let (panel_width, control_width) = nav_button_widths(panel_buttons);
-        let fit_panel = |button: Stateful<Div>| button.w(scaled_px(panel_width));
-        let fit_control = |button: Stateful<Div>| button.w(scaled_px(control_width));
-        nav_bar_frame(&self.sidebar_appearance)
-            .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
-                this.sidebar_scroll(WheelZone::Navigation, event, window, cx)
-            }))
-            .children(
-                shown
-                    .into_iter()
-                    .map(|panel| fit_panel(self.render_panel_button(panel, cx))),
-            )
-            .when(hidden_exists, |this| {
-                this.child(fit_panel(self.render_hidden_panels_toggle(cx)))
-            })
-            .child(fit_control(self.render_bookmarks_button(cx)))
-            .child(div().flex_1())
-            .child(fit_control(self.render_history_button(cx)))
-            .child(div().w(scaled_px(style::NAV_CONTROL_SPACER)).flex_none())
-            .child(fit_control(self.render_settings_button(cx)))
-    }
-
-    fn render_hidden_panels_toggle(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        nav_button(
-            &self.sidebar_appearance,
-            "hidden-panels",
-            icon::EXPAND,
-            self.sidebar_appearance.toolbar_fg(),
-            self.hidden_panels_open,
-        )
-        .when(!self.hidden_panels_open, |button| {
-            button.on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.hidden_panels_open = true;
-                    cx.notify();
-                }),
-            )
-        })
-    }
-
-    fn render_bookmarks_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        nav_button(
-            &self.sidebar_appearance,
-            "bookmarks",
-            BOOKMARKS_NAV,
-            self.sidebar_appearance.toolbar_fg(),
-            self.sidebar_destination() == Destination::Bookmarks,
-        )
-        .tooltip(|window, cx| {
-            gpui_kit::component::tooltip::Tooltip::new("Bookmarks").build(window, cx)
-        })
-        .on_click(cx.listener(|this, _, window, cx| {
-            this.toggle_sidebar_view(SidebarView::Bookmarks, window, cx)
-        }))
-    }
-
-    fn render_history_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let active = self.sidebar_destination() == Destination::History;
-        nav_button(
-            &self.sidebar_appearance,
-            "history",
-            icon::CLOCK,
-            if active {
-                self.sidebar_appearance.toolbar_fg()
-            } else {
-                rgb(0x6c6c6c)
-            },
-            active,
-        )
-        .on_click(cx.listener(|this, _, window, cx| this.toggle_history(window, cx)))
-    }
-
-    fn render_settings_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        nav_button(
-            &self.sidebar_appearance,
-            "settings",
-            icon::SETTINGS,
-            self.sidebar_appearance.toolbar_fg(),
-            false,
-        )
-        .on_click(cx.listener(|this, _, window, cx| this.open_config(window, cx)))
-    }
-
-    fn render_panel_button(&self, panel: PanelId, cx: &mut Context<Self>) -> Stateful<Div> {
-        let active = self.sidebar_destination() == Destination::Tabs(panel);
-        let count = if let Some(needle) = self.sidebar_search.needle().filter(|_| active) {
-            self.searched_tab_rows(panel, needle)
-                .iter()
-                .filter(|row| self.tab_matches_search(row.id, needle))
-                .count()
-        } else {
-            self.tree.count(panel)
-        };
-        nav_button(
-            &self.sidebar_appearance,
-            ("panel", panel),
-            PANELS[panel].icon,
-            PANELS[panel].color.rgb(),
-            active,
-        )
-        .when(self.commands.selected_panel == Some(panel), |button| {
-            button.border_1().border_color(style::accent())
-        })
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .right_0()
-                .text_size(scaled_px(style::NAV_COUNT_FONT))
-                .line_height(scaled_px(style::NAV_COUNT_LINE))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(self.sidebar_appearance.frame_fg())
-                .when(count == 0, |this| this.opacity(0.5))
-                .child(count.to_string()),
-        )
-        .when(self.panel_has_urgent_badge(panel), |button| {
-            button.child(urgent_dot())
-        })
-        .drag_over::<DraggedTab>(|style, _, _, _| style.border_1().border_color(style::accent()))
-        .on_drop(cx.listener(move |this, dragged: &DraggedTab, window, cx| {
-            this.move_tab_to_panel(dragged.0, panel, window, cx)
-        }))
-        .on_mouse_up(
-            MouseButton::Right,
-            cx.listener(move |this, event: &MouseUpEvent, window, cx| {
-                this.open_tab_menu(Target::Panel(panel), event.position, window, cx);
-            }),
-        )
-        .on_click(
-            cx.listener(move |this, _, window, cx| this.panel_button_click(panel, window, cx)),
-        )
-        .on_mouse_down(
-            MouseButton::Middle,
-            cx.listener(move |this, _, window, cx| {
-                this.panel_button_middle(panel, window, cx);
-            }),
-        )
-    }
-
-    fn render_hidden_panels(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex()
-            .id("hidden-panels")
-            .absolute()
-            .top(scaled_px(style::SIDEBAR_TOP + style::NAV_HEIGHT))
-            .left(scaled_px(style::MARGIN))
-            .p(scaled_px(style::MARGIN))
-            .gap(scaled_px(style::MARGIN))
-            .rounded(scaled_px(style::RADIUS + style::MARGIN))
-            .bg(style::toolbar_bg())
-            .shadow_lg()
-            .occlude()
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                this.hidden_panels_open = false;
-                cx.notify();
-            }))
-            .children(
-                (0..PANELS.len())
-                    .filter(|panel| !self.panel_shown(*panel))
-                    .map(|panel| self.render_hidden_panel_row(panel, cx)),
-            )
-    }
-
-    fn render_hidden_panel_row(&self, panel: PanelId, cx: &mut Context<Self>) -> Stateful<Div> {
-        h_flex()
-            .id(("hidden-panel", panel))
-            .h(scaled_px(style::NAV_BUTTON))
-            .pr(scaled_px(12.))
-            .gap(scaled_px(7.))
-            .rounded(scaled_px(style::RADIUS))
-            .hover(|row| row.bg(style::hover_overlay()))
-            .text_color(PANELS[panel].color.rgb())
-            .child(div().w(scaled_px(7.)))
-            .child(icon_svg(PANELS[panel].icon, 16., PANELS[panel].color.rgb()))
-            .child(PANELS[panel].name)
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.hidden_panels_open = false;
-                this.manually_hidden_panels[panel] = false;
-                this.session_changed(cx);
-                this.select_panel(panel, window, cx)
-            }))
+            .children(self.render_recent_nav_popup(cx))
+            .children(self.render_panel_popup(cx))
     }
 
     fn render_pinned_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -458,7 +215,7 @@ impl Browser {
             .child(pinned_favicon(appearance, tab, active))
             .child(pinned_stripe(
                 self.tab_container_color(tab)
-                    .unwrap_or_else(|| PANELS[panel].color.rgb()),
+                    .unwrap_or_else(|| container_color(self.panel(panel).color)),
             ))
             .when_some(tab.and_then(|tab| tab.color), |tile, color| {
                 tile.child(tab_color_mark(color))
@@ -703,7 +460,7 @@ impl Browser {
         if let Some(color) = self.tab_container_color(tab) {
             return Some(tab_stripe(color, CONTAINER_WIDTH));
         }
-        (panel != 0).then(|| tab_stripe(PANELS[panel].color.rgb(), PANEL_WIDTH))
+        (panel != 0).then(|| tab_stripe(container_color(self.panel(panel).color), PANEL_WIDTH))
     }
 
     fn render_tab_title(&self, id: TabId, tab: Option<&TabState>, audible: bool) -> Div {
@@ -833,19 +590,22 @@ impl Browser {
             .map(|button| mouse::register_close_button(button, id, cx))
     }
 
-    /// Sidebery's new-tab bar after the tabs: a wide "+" and the panel's
-    /// own page button. Middle-click on "+" opens a child of the active tab.
     fn render_new_tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let panel = self.active_panel;
+        let panel = self.panel(self.active_panel);
         h_flex()
             .flex_none()
+            .flex_wrap()
             .gap(scaled_px(style::MARGIN))
             .child(
                 new_tab_button("new-tab", icon::PLUS, self.sidebar_appearance.frame_fg())
                     .flex_1()
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.new_tab(&super::NewTab, window, cx)),
-                    )
+                    .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                        if event.modifiers().control {
+                            this.new_child_tab(window, cx);
+                        } else {
+                            this.new_tab(&super::NewTab, window, cx);
+                        }
+                    }))
                     .on_mouse_down(
                         MouseButton::Middle,
                         cx.listener(|this, _, window, cx| {
@@ -853,25 +613,67 @@ impl Browser {
                         }),
                     ),
             )
-            .when_some(PANELS[panel].home, |this, home| {
-                this.child(
-                    new_tab_button(
-                        "new-tab-home",
-                        PANELS[panel].icon,
-                        PANELS[panel].color.rgb(),
-                    )
-                    .w(scaled_px(style::NEW_TAB_BUTTON))
-                    .on_mouse_down(
-                        MouseButton::Middle,
-                        cx.listener(move |this, _, window, cx| {
-                            this.new_tab_button_middle(Some(home), window, cx);
-                        }),
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_tab(panel, Placement::PanelStart, Some(home.into()), window, cx)
-                    })),
-                )
-            })
+            .children(
+                panel
+                    .new_tab_buttons
+                    .iter()
+                    .cloned()
+                    .enumerate()
+                    .map(|(index, shortcut)| {
+                        self.render_new_tab_shortcut(index, shortcut, &panel, cx)
+                    }),
+            )
+    }
+
+    fn render_new_tab_shortcut(
+        &self,
+        index: usize,
+        shortcut: NewTabButton,
+        panel: &crate::panel_layout::Panel,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let tooltip = shortcut
+            .url
+            .as_ref()
+            .or(shortcut.container.as_ref())
+            .cloned()
+            .unwrap_or_default();
+        let id = panel.id;
+        new_tab_button(
+            ("new-tab-shortcut", index),
+            panel.icon.asset(),
+            container_color(panel.color),
+        )
+        .w(scaled_px(style::NEW_TAB_BUTTON))
+        .tooltip(move |window, cx| {
+            gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+        })
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.open_panel_shortcut(id, &shortcut, window, cx)
+        }))
+    }
+
+    fn open_panel_shortcut(
+        &mut self,
+        panel: PanelId,
+        shortcut: &NewTabButton,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let placement = self.new_tab_placement();
+        let Some(container) = shortcut.container.clone() else {
+            self.open_tab(panel, placement, shortcut.url.clone(), window, cx);
+            return;
+        };
+        let Some(id) = self.create_web_tab_in(panel, placement, Some(container), window, cx) else {
+            return;
+        };
+        self.select_tab(id, window, cx);
+        if let Some(url) = &shortcut.url {
+            self.load(url.clone(), window, cx);
+        } else {
+            self.focus_address(&super::FocusAddress, window, cx);
+        }
     }
 
     fn drag_preview(
@@ -922,7 +724,7 @@ fn render_folded_count(branch_len: usize) -> Div {
         .child(branch_len.to_string())
 }
 
-fn container_color(color: ContainerColor) -> Rgba {
+pub(super) fn container_color(color: ContainerColor) -> Rgba {
     // Sidebery's palette for a dark toolbar.
     const BLUE: u32 = 0x37adff;
     const TURQUOISE: u32 = 0x00c79a;
@@ -969,9 +771,10 @@ fn v_flex_full() -> Div {
     div().flex().flex_col().h_full()
 }
 
-fn nav_bar_frame(appearance: &SidebarAppearance) -> Stateful<Div> {
+pub(super) fn nav_bar_frame(appearance: &SidebarAppearance) -> Stateful<Div> {
     h_flex()
         .id("nav-bar")
+        .relative()
         .flex_none()
         .h(scaled_px(style::NAV_HEIGHT))
         .items_center()
@@ -983,23 +786,7 @@ fn nav_bar_frame(appearance: &SidebarAppearance) -> Stateful<Div> {
         .text_color(appearance.toolbar_fg())
 }
 
-fn nav_button_widths(panel_buttons: usize) -> (f32, f32) {
-    const CONTROLS: f32 = 3.0;
-    let panels = panel_buttons as f32;
-    // The stretch and separator use two extra flex slots in the nav bar.
-    let gaps = (panels + CONTROLS + 1.0) * style::GRID_GAP;
-    let spacing = style::GRID_INSET + style::MARGIN + style::NAV_CONTROL_SPACER + gaps;
-    let available = style::SIDEBAR_WIDTH - spacing;
-    // Keep panel spacing close to Sidebery when the added bookmark button crowds it.
-    let min_control_width = style::NAV_ICON + style::MARGIN;
-    let panel_space = available - CONTROLS * min_control_width;
-    let panel_width = style::NAV_BUTTON.min((panel_space / panels).floor());
-    let control_space = available - panels * panel_width;
-    let control_width = style::NAV_BUTTON.min((control_space / CONTROLS).floor());
-    (panel_width, control_width)
-}
-
-fn nav_button(
+pub(super) fn nav_button(
     appearance: &SidebarAppearance,
     id: impl Into<ElementId>,
     data: &'static [u8],
@@ -1046,7 +833,7 @@ fn active_tab_shadow() -> Vec<BoxShadow> {
     ]
 }
 
-fn new_tab_button(id: &'static str, data: &'static [u8], color: Rgba) -> Stateful<Div> {
+fn new_tab_button(id: impl Into<ElementId>, data: &'static [u8], color: Rgba) -> Stateful<Div> {
     div()
         .id(id)
         .h(scaled_px(style::NEW_TAB_BUTTON))

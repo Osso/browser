@@ -89,6 +89,7 @@ pub const NAV_ICON: f32 = 16.0;
 pub const NAV_COUNT_FONT: f32 = 10.0;
 pub const NAV_COUNT_LINE: f32 = 11.0;
 pub const NAV_CONTROL_SPACER: f32 = 4.0;
+pub const NAV_PICKER_MAX_HEIGHT: f32 = 260.;
 
 // panel.tabs.styl
 pub const NEW_TAB_BUTTON: f32 = 30.0;
@@ -163,31 +164,10 @@ pub fn with_opacity(color: Rgba, opacity: f32) -> Hsla {
     color
 }
 
-/// Sidebery's named panel and container colours (`vars.styl`, dark).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum PanelColor {
-    Blue,
-    Purple,
-    Red,
-}
-
-impl PanelColor {
-    pub fn rgb(self) -> Rgba {
-        match self {
-            PanelColor::Blue => rgb(0x37adff),
-            PanelColor::Purple => rgb(0xc071fc),
-            PanelColor::Red => rgb(0xff613d),
-        }
-    }
-}
-
 /// Sidebery's icons (MIT, see `assets/icons/LICENSE-sidebery`), drawn with
 /// the element's text colour.
 pub mod icon {
     pub const SEARCH: &[u8] = include_bytes!("../../assets/icons/search.svg");
-    pub const TABS: &[u8] = include_bytes!("../../assets/icons/tabs.svg");
-    pub const PLAY: &[u8] = include_bytes!("../../assets/icons/play.svg");
-    pub const CODE: &[u8] = include_bytes!("../../assets/icons/code.svg");
     pub const EXPAND: &[u8] = include_bytes!("../../assets/icons/expand.svg");
     pub const LOUD: &[u8] = include_bytes!("../../assets/icons/loud-badge.svg");
     pub const MUTE: &[u8] = include_bytes!("../../assets/icons/mute-badge.svg");

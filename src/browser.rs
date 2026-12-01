@@ -2,7 +2,7 @@
 //! tree), URL bar, search bar, settings panel and the page.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -25,6 +25,8 @@ mod history_panel;
 mod logins;
 mod mouse;
 mod panel_commands;
+mod panel_manager;
+mod panel_nav;
 mod previous_session;
 mod sidebar;
 mod sidebar_notices;
@@ -42,14 +44,16 @@ use crate::containers::{ContainerId, Containers};
 use crate::engine::{Command, Engine, Event, PageCursor, TabId};
 use crate::history::History;
 use crate::page::Page;
-use crate::prefs::{PANEL_CONTAINER_PREFS, Prefs};
+use crate::prefs::Prefs;
 use crate::session::WindowSession;
 use crate::tabs::{self, ClosedTabs, PanelId, Placement, Row, TabSelection, TabTree, Zone};
 use bookmarks_panel::BookmarksPanel;
 use config_page::{ConfigEvent, ConfigPage};
 use history_panel::{HistoryPanel, HistoryPanelEvent};
 use logins::Logins;
-use sidebar::{DropMarker, PANELS};
+use panel_manager::PanelPopup;
+use panel_nav::NavPopups;
+use sidebar::DropMarker;
 use sidebar_search::SidebarSearch;
 use tab_lifecycle::ViewLifecycle;
 use tab_menu::{GROUP_URL, TabMenu, TitleEdit};
@@ -171,7 +175,9 @@ pub struct Browser {
     /// Each panel's last active tab, restored when switching to the panel.
     panel_tabs: HashMap<PanelId, TabId>,
     hidden_panels_open: bool,
-    manually_hidden_panels: [bool; PANELS.len()],
+    manually_hidden_panels: HashSet<PanelId>,
+    panel_popup: Option<PanelPopup>,
+    nav_popups: NavPopups,
     /// Where the dragged tab would land, while a drag is over the sidebar.
     drop_marker: Option<DropMarker>,
     /// The tab a drag hovers inside; it activates after a delay.
@@ -222,6 +228,7 @@ impl Browser {
         let sidebar_appearance =
             appearance::SidebarAppearance::read(&prefs.borrow(), window.appearance());
         let tab_badges = tab_adornments::BadgeRules::read(&prefs.borrow());
+        let active_panel = prefs.borrow().panel_layout().panels()[0].id;
         let mut browser = Self {
             engine,
             page,
@@ -233,10 +240,12 @@ impl Browser {
             closed_tabs: ClosedTabs::default(),
             tabs: HashMap::new(),
             active: 0,
-            active_panel: 0,
+            active_panel,
             panel_tabs: HashMap::new(),
             hidden_panels_open: false,
-            manually_hidden_panels: [false; PANELS.len()],
+            manually_hidden_panels: HashSet::new(),
+            panel_popup: None,
+            nav_popups: NavPopups::default(),
             drop_marker: None,
             hover_target: None,
             press_x: px(0.),
@@ -279,8 +288,9 @@ impl Browser {
         if let Some(saved) = saved.filter(|saved| !saved.tabs.is_empty()) {
             self.restore_window(saved, window, cx);
         } else {
-            self.open_tab(0, Placement::PanelStart, None, window, cx);
+            self.open_tab(self.active_panel, Placement::PanelStart, None, window, cx);
         }
+        self.fill_empty_panels(window, cx);
     }
 
     fn subscribe_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -669,30 +679,26 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<TabId> {
+        let container = self.panel_default_container(panel);
+        self.create_web_tab_in(panel, placement, container, window, cx)
+    }
+
+    fn create_web_tab_in(
+        &mut self,
+        panel: PanelId,
+        placement: Placement,
+        container: Option<ContainerId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<TabId> {
         let id = self.engine.allocate_tab_id();
         let surface = self.add_tab(id, panel, placement, window, cx)?;
         self.engine.send(Command::Open {
             tab: id,
-            container: self.panel_default_container(panel),
+            container,
             surface,
         });
         Some(id)
-    }
-
-    fn panel_default_container(&self, panel: PanelId) -> Option<ContainerId> {
-        let prefs = self.prefs.borrow();
-        let id = prefs.str(PANEL_CONTAINER_PREFS[panel]);
-        if id.is_empty() {
-            return None;
-        }
-        if self.containers.find(id).is_none() {
-            log::warn!(
-                "panel {} names unknown default container {id:?}",
-                PANELS[panel].name
-            );
-            return None;
-        }
-        Some(id.to_owned())
     }
 
     /// A tab the page opened (link in a new tab, `window.open`): it goes
@@ -798,6 +804,7 @@ impl Browser {
         self.retire_closed_tabs(plan, cx);
         self.show_close_notice(labels, cx);
         self.activate_after_close(next, window, cx);
+        self.fill_empty_panels(window, cx);
     }
 
     fn retire_closed_tabs(&mut self, plan: tabs::ClosePlan, cx: &mut Context<Self>) {
@@ -846,13 +853,7 @@ impl Browser {
         }
         self.remember_activation(id);
         self.active = id;
-        if !self.tree.is_pinned(id)
-            && let Some(panel) = self.tree.panel(id)
-        {
-            self.remember_panel(panel);
-            self.active_panel = panel;
-            self.panel_tabs.insert(panel, id);
-        }
+        self.follow_active_tab(id);
         let covered = self.is_internal_tab(id);
         self.page
             .update(cx, |page, cx| page.activate(id, covered, cx));
@@ -932,6 +933,7 @@ impl Browser {
         if self.tree.branch(id).contains(&self.active) {
             self.select_tab(self.active, window, cx);
         }
+        self.fill_empty_panels(window, cx);
         self.session_changed(cx);
         cx.notify();
     }
@@ -1029,6 +1031,9 @@ impl Browser {
     /// Escape closes an open panel and gives the keyboard back to the page;
     /// otherwise it goes on to the page.
     fn hide_overlays(&mut self, _: &HideOverlays, window: &mut Window, cx: &mut Context<Self>) {
+        if self.close_panel_popup(window, cx) || self.close_nav_popups(window, cx) {
+            return;
+        }
         if self.close_bookmark_popup(window, cx) {
             return;
         }

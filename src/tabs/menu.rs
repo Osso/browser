@@ -12,6 +12,7 @@ pub struct TabPosition {
     index: usize,
 }
 
+#[derive(Clone)]
 pub struct ClosedTab {
     pub url: String,
     pub container: Option<ContainerId>,
@@ -24,6 +25,10 @@ pub struct ClosedTabs(Vec<(TabId, ClosedTab)>);
 impl ClosedTabs {
     pub fn push(&mut self, id: TabId, tab: ClosedTab) {
         self.0.push((id, tab));
+    }
+
+    pub fn entries(&self) -> impl DoubleEndedIterator<Item = (TabId, &ClosedTab)> {
+        self.0.iter().map(|(id, tab)| (*id, tab))
     }
 
     pub fn pop(&mut self) -> Option<(TabId, ClosedTab)> {
@@ -109,6 +114,26 @@ impl TabTree {
             if node.id != active_branch && parents.contains(&node.id) {
                 node.folded = true;
             }
+        }
+    }
+
+    pub fn expand_panel(&mut self, panel: PanelId) {
+        for node in self.nodes.iter_mut().filter(|node| node.panel == panel) {
+            node.folded = false;
+        }
+    }
+
+    pub fn transfer_panel_tabs(&mut self, from: PanelId, to: PanelId) {
+        let regular = self.panel_tab_ids(from, false);
+        for root in self.branch_roots(&regular) {
+            self.move_to_panel_end(root, to);
+        }
+        for pinned in self
+            .nodes
+            .iter_mut()
+            .filter(|node| node.pinned && node.panel == from)
+        {
+            pinned.panel = to;
         }
     }
 

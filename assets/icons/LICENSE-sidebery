@@ -1,5 +1,7 @@
 Icons in this directory are copied unchanged from Sidebery (https://github.com/mbnuqw/sidebery, src/assets), except spinner-track.svg, spinner-arc.svg and toolbar-*.svg, which were drawn for this browser (the spinner after Sidebery's CSS spinner).
 
+Panel-management additions copied unchanged from src/assets: add-tabs-panel.svg, archive.svg, book.svg, books.svg, briefcase.svg, cart.svg, chill.svg, circle-o.svg, circle.svg, clipboard.svg, clock-arrow.svg, coffee.svg, collapse-all.svg, dollar.svg, edu.svg, expand-all.svg, fence.svg, fingerprint.svg, flask.svg, food.svg, fruit.svg, gamepad.svg, gift.svg, lock.svg, loud.svg, mail.svg, man.svg, mute.svg, pet.svg, robot.svg, tree.svg, vacation.svg.
+
 The MIT License
 
 Copyright (c) 2018 mbnuqw

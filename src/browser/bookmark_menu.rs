@@ -6,9 +6,9 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
+use super::Browser;
 use super::bookmarks_panel::BookmarkOpen;
 use super::style::{self, scaled_px};
-use super::{Browser, sidebar::PANELS};
 use crate::bookmarks::{BookmarkId, Bookmarks, Drop, Kind, Node, Sort};
 
 const MENU_WIDTH: f32 = 218.;
@@ -408,10 +408,13 @@ impl Browser {
         let Some(node) = self.bookmarks.tree.node(id) else {
             return div().into_any_element();
         };
+        if matches!(page, MenuPage::Panels) {
+            return self.render_panel_destinations(id, cx);
+        }
         let items = match page {
             MenuPage::Main => main_items(node),
             MenuPage::Open => open_items(self.active_panel),
-            MenuPage::Panels => panel_items(),
+            MenuPage::Panels => unreachable!("panel destinations are rendered above"),
             MenuPage::Sort => back_to("‹ Sort", MenuPage::Main)
                 .chain(SORT_ITEMS)
                 .collect(),
@@ -429,6 +432,29 @@ impl Browser {
                         ))
                     }),
             )
+            .into_any_element()
+    }
+
+    fn render_panel_destinations(
+        &self,
+        bookmark: BookmarkId,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let panels = self.panel_ids().into_iter().map(|panel| {
+            (
+                self.panel(panel).name.clone(),
+                Action::Open(BookmarkOpen::Foreground(panel)),
+            )
+        });
+        let back = ("‹ Panel".to_owned(), Action::Menu(MenuPage::Open));
+        v_flex()
+            .children(std::iter::once(back).chain(panels).enumerate().map(
+                |(index, (label, action))| {
+                    menu_button(index, label).on_click(cx.listener(move |this, _, window, cx| {
+                        this.apply_bookmark_menu_action(bookmark, action, window, cx);
+                    }))
+                },
+            ))
             .into_any_element()
     }
 }
@@ -502,14 +528,6 @@ fn open_items(current: usize) -> Vec<MenuItem> {
         .collect()
 }
 
-fn panel_items() -> Vec<MenuItem> {
-    let panels = PANELS
-        .iter()
-        .enumerate()
-        .map(|(id, panel)| (panel.name, Action::Open(BookmarkOpen::Foreground(id))));
-    back_to("‹ Panel", MenuPage::Open).chain(panels).collect()
-}
-
 fn bookmark_backdrop(cx: &mut Context<Browser>) -> Stateful<Div> {
     div()
         .id("bookmark-backdrop")
@@ -521,7 +539,7 @@ fn bookmark_backdrop(cx: &mut Context<Browser>) -> Stateful<Div> {
         }))
 }
 
-fn menu_button(index: usize, label: &'static str) -> Button {
+fn menu_button(index: usize, label: impl Into<SharedString>) -> Button {
     Button::new(("bookmark-menu-item", index))
         .ghost()
         .w_full()

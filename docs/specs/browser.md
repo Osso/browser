@@ -63,7 +63,15 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 
 ### Sidebar and panels
 
-- [ ] Four panels, in order: Tabs, Reddit, Youtube, Globalcomix. Panels organize tabs independently of containers
+- [ ] Start with four tab panels, in order: Tabs, Reddit, Youtube, Globalcomix. Keep their original IDs and existing default-container preferences.
+- [ ] The nav Add Panel button and a panel's **New panel** action open the editor. Set the name, built-in Sidebery icon, color, default container, cycling exclusion, automatic-switch lock, keep-nonempty flag, and new-tab shortcuts there. The name can be changed in **Panel settings**.
+- [ ] **Move to → New panel** creates a panel and moves the selected tabs and their branches there. Do not open an extra blank tab.
+- [ ] Drag a panel button onto another panel button to reorder the panels. Reordering and renaming do not change a panel's ID or its tabs.
+- [ ] **Remove panel** asks whether to close its tabs or move them to a remaining panel. Leave at least one panel. Moving tabs preserves their branch and pinned state.
+- [ ] Save panel definitions and order in `prefs.toml`; restore them at startup.
+- [ ] `sidebar.nav_layout` defaults to `panels add_tp sp-0 settings`. It accepts search, remute audio, collapse, expand, spacers, and delimiters. Inline mode puts overflow in the hidden-panels picker; non-inline mode shows spacers and delimiters and wraps.
+- [ ] Show nonzero counts by default. Empty-panel visibility and empty-panel cycling exclusion are separate options. The picker can select hidden panels. Preferences control the Bookmarks, History, and Recently closed launchers.
+- [ ] New-tab shortcuts accept a full URL, `container:<id>`, or `container:<id>@<URL>`; separate shortcuts with spaces. Ctrl-click on the main plus opens a child.
 - [ ] The dark Sidebery-style sidebar has no separator border. Navigation buttons and pinned tiles share a grid; ordinary tree rows keep the default Sidebery density. The history and settings controls are on the right; search remains available via Ctrl+F
 - [x] The active panel has the lighter `#444444` background; an inactive pinned tab has no tile background and shows its panel-colour underline (`sidebar_check.py`: `ctrl_t`, `pin`)
 - [x] The nav bar displays tab counts, hides empty panels by default and lets the user select a hidden panel (`sidebar_check.py`: `move_panel`).
@@ -251,8 +259,11 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - `src/page.rs` — native surface per tab, bounds, visibility, input, focus, cursor and rounded-corner composition overlay
 - `src/input.rs` — GPUI input to WPE keysyms, buttons, modifiers and scroll deltas
 - `src/browser.rs` — window shell, tab lifecycle, navigation and UI coordination
-- `src/browser/sidebar.rs`, `src/browser/style.rs` — panel and tab rendering, drag and drop, style constants
+- `src/browser/sidebar.rs`, `src/browser/style.rs` — tab rendering, drag and drop, style constants
 - `src/browser/sidebar_search.rs`, `src/browser/sidebar_search/keys.rs` — shared sidebar query, temporary panel selection and keyboard results
+- `src/panel_layout.rs`, `src/prefs.rs` — stable panel IDs, saved definitions and navigation options
+- `src/browser/panel_manager.rs`, `src/browser/panel_manager/editor.rs` — panel editor, removal prompt, and panel behavior
+- `src/browser/panel_nav.rs`, `src/browser/panel_nav/popups.rs` — nav layout, picker, search and recently closed launchers
 - `src/browser/appearance.rs`, `src/browser/tab_preview.rs`, `src/browser/tab_adornments.rs` — sidebar styles, hover previews and tab markers
 - `src/browser/copy_tabs.rs`, `src/browser/sidebar_notices.rs` — tab copy formatting and actionable notices
 - `src/tabs.rs`, `src/tabs/menu.rs` — tab tree, selection, saved tab positions, sorting and drop-target rules

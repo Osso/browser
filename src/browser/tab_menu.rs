@@ -13,7 +13,6 @@ use gpui_kit::*;
 
 use super::Browser;
 use super::bookmarks_panel::bookmark_star_svg;
-use super::sidebar::PANELS;
 use super::style::{self, menu as theme, scaled_px};
 use crate::containers::ContainerId;
 use crate::engine::TabId;
@@ -68,6 +67,10 @@ pub(super) enum Action {
     Reload,
     Bookmark,
     Move(PanelId),
+    MoveToNewPanel,
+    NewPanel,
+    EditPanel(PanelId),
+    RemovePanel(PanelId),
     SetContainer(Option<ContainerId>),
     Color(Option<u32>),
     Sort(SortKey, bool),
@@ -224,7 +227,7 @@ impl Browser {
     ) -> Option<Vec<Row>> {
         let mut rows = Vec::new();
         if !pinned {
-            rows.push(move_submenu(self.tree.panel(first)?));
+            rows.push(self.move_submenu(self.tree.panel(first)?));
         }
         rows.extend(self.container_submenu(ids));
         rows.extend([
@@ -361,17 +364,24 @@ fn tab_operations(pinned: bool, count: usize, can_unload: bool) -> Vec<Row> {
     rows
 }
 
-fn move_submenu(current: PanelId) -> Row {
-    // Move to window hook: add destinations here and dispatch the ordered tab IDs
-    // through the window feature from apply_tab_action.
-    let panels = PANELS
-        .iter()
-        .enumerate()
-        .filter(|(panel, _)| *panel != current);
-    let rows = panels
-        .map(|(panel, spec)| Row::action(spec.name, Action::Move(panel)))
-        .collect();
-    Row::submenu("Move to", vec![Row::submenu("Panel", rows)])
+impl Browser {
+    fn move_submenu(&self, current: PanelId) -> Row {
+        // Move-to-window destinations can also be added to this submenu.
+        let panels = self
+            .panel_ids()
+            .into_iter()
+            .filter(|&panel| panel != current);
+        let rows = panels
+            .map(|panel| Row::action(self.panel(panel).name.clone(), Action::Move(panel)))
+            .collect();
+        Row::submenu(
+            "Move to",
+            vec![
+                Row::submenu("Panel", rows),
+                Row::action("New panel", Action::MoveToNewPanel),
+            ],
+        )
+    }
 }
 
 fn color_submenu(used: Option<Option<u32>>) -> Row {

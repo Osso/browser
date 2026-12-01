@@ -41,12 +41,19 @@ impl Browser {
             Action::Reload => self.reload_tabs(ids, window, cx),
             Action::Bookmark => self.bookmark_tabs(ids, window, cx),
             Action::Move(panel) => self.move_menu_tabs(ids, panel, window, cx),
+            Action::MoveToNewPanel => self.create_panel_popup(ids.to_vec(), window, cx),
+            Action::NewPanel => self.create_panel_popup(Vec::new(), window, cx),
+            Action::EditPanel(panel) => self.edit_panel_popup(panel, window, cx),
+            Action::RemovePanel(panel) => self.remove_panel_popup(panel, window, cx),
             Action::SetContainer(destination) => {
                 self.reopen_menu_tabs(ids, destination, window, cx)
             }
             Action::Color(color) => self.color_tabs(ids, color),
             Action::Sort(key, reverse) => self.sort_tabs(ids, key, reverse),
-            Action::Pin(pinned) => self.pin_tabs(ids, pinned),
+            Action::Pin(pinned) => {
+                self.pin_tabs(ids, pinned);
+                self.fill_empty_panels(window, cx);
+            }
             Action::Duplicate => self.duplicate_tabs(ids, window, cx),
             Action::Unload => self.unload_tabs(ids, window, cx),
             Action::Copy(field) => self.copy_tabs(ids, field, cx),
@@ -131,7 +138,11 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<TabId> {
-        let id = self.open_menu_tab(source.position, source.container.clone(), window, cx)?;
+        let mut position = source.position;
+        if !self.panel_exists(position.panel) {
+            position.panel = self.active_panel;
+        }
+        let id = self.open_menu_tab(position, source.container.clone(), window, cx)?;
         if !source.url.is_empty() {
             self.load_tab_url(id, &source.url, window, cx);
         }
@@ -231,7 +242,12 @@ impl Browser {
         });
     }
 
-    pub(super) fn mute_tabs(&mut self, ids: &[TabId], muted: bool, cx: &mut Context<Self>) {
+    pub(in crate::browser) fn mute_tabs(
+        &mut self,
+        ids: &[TabId],
+        muted: bool,
+        cx: &mut Context<Self>,
+    ) {
         for &id in ids {
             self.set_tab_muted(id, muted, cx);
         }
@@ -292,6 +308,7 @@ impl Browser {
         self.selection.clear();
         self.show_close_notice(labels, cx);
         self.activate_after_close(successor, window, cx);
+        self.fill_empty_panels(window, cx);
     }
 
     fn start_title_edit(&mut self, ids: &[TabId], window: &mut Window, cx: &mut Context<Self>) {

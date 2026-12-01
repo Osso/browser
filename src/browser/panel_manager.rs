@@ -1,0 +1,256 @@
+//! Panel editor, removal prompt, and runtime policy for editable tab panels.
+
+mod editor;
+
+use std::cell::Ref;
+
+use gpui_kit::*;
+
+use super::{Browser, SidebarView};
+use crate::containers::ContainerId;
+use crate::engine::TabId;
+use crate::panel_layout::{Panel, PanelLayout};
+use crate::prefs::PANEL_CONTAINER_PREFS;
+use crate::tabs::{PanelId, Placement};
+
+pub(super) enum PanelPopup {
+    Edit(editor::Editor),
+    Remove {
+        panel: PanelId,
+        error: Option<String>,
+    },
+}
+
+#[derive(Clone)]
+enum EditTarget {
+    Create(Vec<TabId>),
+    Existing(PanelId),
+}
+
+impl Browser {
+    pub(super) fn panel(&self, id: PanelId) -> Ref<'_, Panel> {
+        Ref::map(self.prefs.borrow(), |prefs| {
+            prefs.panel_layout().find(id).expect("registered panel")
+        })
+    }
+
+    pub(super) fn panel_ids(&self) -> Vec<PanelId> {
+        self.prefs
+            .borrow()
+            .panel_layout()
+            .panels()
+            .iter()
+            .map(|panel| panel.id)
+            .collect()
+    }
+
+    pub(super) fn panel_exists(&self, id: PanelId) -> bool {
+        self.prefs.borrow().panel_layout().find(id).is_some()
+    }
+
+    pub(super) fn panel_default_container(&self, panel: PanelId) -> Option<ContainerId> {
+        let prefs = self.prefs.borrow();
+        let spec = prefs.panel_layout().find(panel)?;
+        let id = spec
+            .default_container
+            .as_deref()
+            .or_else(|| PANEL_CONTAINER_PREFS.get(panel).map(|name| prefs.str(name)))?;
+        if id.is_empty() {
+            return None;
+        }
+        if self.containers.find(id).is_none() {
+            log::warn!("panel {} names unknown default container {id:?}", spec.name);
+            return None;
+        }
+        Some(id.to_owned())
+    }
+
+    pub(super) fn follow_active_tab(&mut self, id: TabId) {
+        let Some(panel) = self.tree.panel(id) else {
+            return;
+        };
+        if self.tree.is_pinned(id) {
+            return;
+        }
+        self.panel_tabs.insert(panel, id);
+        if !self.panel(self.active_panel).locked_panel {
+            self.active_panel = panel;
+        }
+    }
+
+    pub(super) fn fill_empty_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for panel in self.panel_ids() {
+            if self.panel(panel).no_empty && self.tree.count(panel) == 0 {
+                self.create_web_tab(panel, Placement::PanelStart, window, cx);
+            }
+        }
+    }
+
+    pub(super) fn create_panel_popup(
+        &mut self,
+        tabs: Vec<TabId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let panel = Panel {
+            name: self.next_panel_name(),
+            ..Panel::default()
+        };
+        self.open_panel_editor(EditTarget::Create(tabs), panel, window, cx);
+    }
+
+    fn next_panel_name(&self) -> String {
+        let prefs = self.prefs.borrow();
+        let panels = prefs.panel_layout().panels();
+        (1..)
+            .map(|index| format!("Tabs {index}"))
+            .find(|name| panels.iter().all(|panel| panel.name != *name))
+            .expect("an unused name exists")
+    }
+
+    pub(super) fn edit_panel_popup(
+        &mut self,
+        id: PanelId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut panel = self.panel(id).clone();
+        panel.default_container = self.panel_default_container(id);
+        self.open_panel_editor(EditTarget::Existing(id), panel, window, cx);
+    }
+
+    pub(super) fn remove_panel_popup(
+        &mut self,
+        panel: PanelId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.hidden_panels_open = false;
+        self.panel_popup = Some(PanelPopup::Remove { panel, error: None });
+        self.focus_content(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn close_panel_popup(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.panel_popup.take().is_none() {
+            return false;
+        }
+        self.focus_content(window, cx);
+        cx.notify();
+        true
+    }
+
+    pub(super) fn reorder_panels(&self, source: PanelId, target: PanelId, cx: &mut Context<Self>) {
+        if source == target {
+            return;
+        }
+        let mut layout = self.panel_layout();
+        layout.reorder(source, target);
+        if let Err(error) = self.prefs.borrow_mut().save_panel_layout(layout) {
+            log::error!("reorder panels: {error}");
+        }
+        cx.notify();
+    }
+
+    fn panel_layout(&self) -> PanelLayout {
+        self.prefs.borrow().panel_layout().clone()
+    }
+
+    fn persist_panel_edit(
+        &mut self,
+        target: EditTarget,
+        panel: Panel,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let mut layout = self.panel_layout();
+        match target {
+            EditTarget::Create(tabs) => {
+                let id = layout.insert(panel);
+                self.prefs.borrow_mut().save_panel_layout(layout)?;
+                self.finish_panel_creation(id, &tabs, window, cx);
+            }
+            EditTarget::Existing(id) => {
+                if layout.find(id).is_none() {
+                    return Err("This panel no longer exists.".into());
+                }
+                layout.update(panel);
+                self.prefs.borrow_mut().save_panel_layout(layout)?;
+            }
+        }
+        self.fill_empty_panels(window, cx);
+        Ok(())
+    }
+
+    fn finish_panel_creation(
+        &mut self,
+        panel: PanelId,
+        tabs: &[TabId],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.sidebar_view = SidebarView::Tabs;
+        self.active_panel = panel;
+        if tabs.is_empty() {
+            self.open_tab(panel, Placement::PanelStart, None, window, cx);
+            return;
+        }
+        for root in self.tree.branch_roots(tabs) {
+            self.tree.move_to_panel_end(root, panel);
+        }
+        self.select_panel(panel, window, cx);
+    }
+
+    fn remove_panel(
+        &mut self,
+        panel: PanelId,
+        move_to: Option<PanelId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let replacement = self
+            .panel_ids()
+            .into_iter()
+            .find(|&id| id != panel)
+            .ok_or("The last tab panel cannot be removed.")?;
+        let next = move_to.unwrap_or(replacement);
+        let tabs = self.tree.panel_tab_ids(panel, true);
+        if move_to.is_none() && tabs.len() == self.tabs.len() {
+            self.create_web_tab(next, Placement::PanelStart, window, cx)
+                .ok_or("Could not open a tab in the remaining panel.")?;
+        }
+        let mut layout = self.panel_layout();
+        layout.remove(panel);
+        self.prefs.borrow_mut().save_panel_layout(layout)?;
+        self.finish_panel_removal(panel, move_to, next, &tabs, window, cx);
+        Ok(())
+    }
+
+    fn finish_panel_removal(
+        &mut self,
+        panel: PanelId,
+        move_to: Option<PanelId>,
+        next: PanelId,
+        tabs: &[TabId],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let select_next = self.active_panel == panel;
+        if select_next {
+            self.active_panel = next;
+        }
+        self.panel_tabs.remove(&panel);
+        self.manually_hidden_panels.remove(&panel);
+        match move_to {
+            Some(to) => self.tree.transfer_panel_tabs(panel, to),
+            None => self.close_tab_targets(tabs, false, window, cx),
+        }
+        if select_next {
+            self.select_panel(next, window, cx);
+        }
+    }
+}

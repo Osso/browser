@@ -12,6 +12,10 @@ mod mouse;
 mod shortcuts;
 pub(crate) use shortcuts::shortcut_for_event;
 
+use crate::panel_layout::{DEFAULT_NAV_LAYOUT, PanelLayout, nav_items};
+
+const PANEL_LAYOUT: &str = "panel_layout";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PrefValue {
     Bool(bool),
@@ -74,6 +78,15 @@ const fn panel_container_pref(name: &'static str) -> PrefEntry {
 
 #[path = "browser/appearance_prefs.rs"]
 mod appearance;
+
+const fn sidebar_bool(name: &'static str, default: bool, description: &'static str) -> PrefEntry {
+    PrefEntry {
+        name,
+        kind: PrefKind::Bool,
+        default: PrefValueRef::Bool(default),
+        description,
+    }
+}
 
 static PREFS: &[PrefEntry] = &[
     panel_container_pref(PANEL_CONTAINER_PREFS[0]),
@@ -182,6 +195,42 @@ static PREFS: &[PrefEntry] = &[
         default: PrefValueRef::Bool(true),
         description: "Hide sidebar panels that have no tabs.",
     },
+    sidebar_bool(
+        "sidebar.nav_inline",
+        true,
+        "Keep sidebar navigation on one row and put overflow in the picker.",
+    ),
+    sidebar_bool(
+        "sidebar.nav_counts",
+        true,
+        "Show nonzero tab counts on panel buttons.",
+    ),
+    sidebar_bool(
+        "sidebar.skip_empty_panels",
+        false,
+        "Skip empty panels when cycling with the wheel.",
+    ),
+    sidebar_bool(
+        "sidebar.subpanel_bookmarks",
+        true,
+        "Show the Bookmarks launcher.",
+    ),
+    sidebar_bool(
+        "sidebar.subpanel_history",
+        true,
+        "Show the History launcher.",
+    ),
+    sidebar_bool(
+        "sidebar.subpanel_recently_closed",
+        true,
+        "Show the Recently closed launcher in the picker.",
+    ),
+    PrefEntry {
+        name: "sidebar.nav_layout",
+        kind: PrefKind::String,
+        default: PrefValueRef::Str(DEFAULT_NAV_LAYOUT),
+        description: "Space-separated navigation items: panels, add_tp, settings, search, remute_audio_tabs, collapse, expand, sp-0 (spacer) or sd-0 (delimiter).",
+    },
     PrefEntry {
         name: "sidebar.wheel_switches_panels",
         kind: PrefKind::Bool,
@@ -223,6 +272,7 @@ pub struct Prefs {
     path: PathBuf,
     modified: BTreeMap<String, PrefValue>,
     defaults: BTreeMap<String, PrefValue>,
+    panel_layout: PanelLayout,
 }
 
 impl Prefs {
@@ -233,11 +283,12 @@ impl Prefs {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(error) => return Err(format!("read {}: {error}", path.display())),
         };
-        let values = parse_preferences(&contents, &path)?;
+        let (modified, panel_layout) = parse_preferences(&contents, &path)?;
         Ok(Self {
             path,
-            modified: values,
+            modified,
             defaults: default_values(),
+            panel_layout,
         })
     }
 
@@ -296,7 +347,7 @@ impl Prefs {
             modified.insert(name.to_owned(), value);
         }
         shortcuts::validate_bindings(&modified)?;
-        write_preferences(&self.path, &modified)?;
+        write_preferences(&self.path, &modified, &self.panel_layout)?;
         self.modified = modified;
         Ok(())
     }
@@ -306,8 +357,19 @@ impl Prefs {
         let mut modified = self.modified.clone();
         modified.remove(name);
         shortcuts::validate_bindings(&modified)?;
-        write_preferences(&self.path, &modified)?;
+        write_preferences(&self.path, &modified, &self.panel_layout)?;
         self.modified = modified;
+        Ok(())
+    }
+
+    pub fn panel_layout(&self) -> &PanelLayout {
+        &self.panel_layout
+    }
+
+    pub fn save_panel_layout(&mut self, layout: PanelLayout) -> Result<(), String> {
+        layout.validate()?;
+        write_preferences(&self.path, &self.modified, &layout)?;
+        self.panel_layout = layout;
         Ok(())
     }
 
@@ -365,24 +427,33 @@ fn default_values() -> BTreeMap<String, PrefValue> {
         .collect()
 }
 
-fn parse_preferences(contents: &str, path: &Path) -> Result<BTreeMap<String, PrefValue>, String> {
-    if contents.is_empty() {
-        return Ok(BTreeMap::new());
-    }
-    let document: toml::Value = contents
+type ParsedPreferences = (BTreeMap<String, PrefValue>, PanelLayout);
+
+fn parse_preferences(contents: &str, path: &Path) -> Result<ParsedPreferences, String> {
+    let mut table: toml::Table = contents
         .parse()
         .map_err(|error| format!("parse {}: {error}", path.display()))?;
-    let Some(table) = document.as_table() else {
-        return Err(format!("parse {}: expected a TOML table", path.display()));
-    };
+    let layout = parse_panel_layout(table.remove(PANEL_LAYOUT))
+        .map_err(|error| format!("parse {} {PANEL_LAYOUT}: {error}", path.display()))?;
     let mut flattened = BTreeMap::new();
-    flatten_table(table, "", &mut flattened);
+    flatten_table(&table, "", &mut flattened);
     let mut values = flattened
         .into_iter()
         .filter_map(|(name, raw)| load_value(&name, &raw))
         .collect();
     shortcuts::remove_binding_conflicts(&mut values);
-    Ok(values)
+    Ok((values, layout))
+}
+
+fn parse_panel_layout(raw: Option<toml::Value>) -> Result<PanelLayout, String> {
+    let Some(raw) = raw else {
+        return Ok(PanelLayout::default());
+    };
+    let layout: PanelLayout = raw
+        .try_into()
+        .map_err(|error: toml::de::Error| error.to_string())?;
+    layout.validate()?;
+    Ok(layout)
 }
 
 fn flatten_table(table: &toml::Table, prefix: &str, flattened: &mut BTreeMap<String, toml::Value>) {
@@ -437,6 +508,9 @@ fn normalize_value(pref: &PrefEntry, value: PrefValue) -> Result<PrefValue, Stri
 
 fn validate_value(pref: &PrefEntry, value: &PrefValue) -> Result<(), String> {
     match (pref.kind, value) {
+        (PrefKind::String, PrefValue::Str(value)) if pref.name == "sidebar.nav_layout" => {
+            nav_items(value).map(|_| ())
+        }
         (PrefKind::Bool, PrefValue::Bool(_)) | (PrefKind::String, PrefValue::Str(_)) => Ok(()),
         (PrefKind::Int { min, max }, PrefValue::Int(value)) if (min..=max).contains(value) => {
             Ok(())
@@ -474,18 +548,25 @@ fn value_text(value: &PrefValue) -> String {
 
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
-fn write_preferences(path: &Path, values: &BTreeMap<String, PrefValue>) -> Result<(), String> {
+fn write_preferences(
+    path: &Path,
+    values: &BTreeMap<String, PrefValue>,
+    layout: &PanelLayout,
+) -> Result<(), String> {
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent).map_err(|error| format!("create {}: {error}", parent.display()))?;
-    let contents = serialize_preferences(values)?;
+    let contents = serialize_preferences(values, layout)?;
     let temp_path = temporary_path(path);
     write_and_replace(path, &temp_path, contents.as_bytes())
 }
 
-fn serialize_preferences(values: &BTreeMap<String, PrefValue>) -> Result<String, String> {
+fn serialize_preferences(
+    values: &BTreeMap<String, PrefValue>,
+    layout: &PanelLayout,
+) -> Result<String, String> {
     let mut table = toml::Table::new();
     for (name, value) in values {
         let raw = match value {
@@ -494,6 +575,11 @@ fn serialize_preferences(values: &BTreeMap<String, PrefValue>) -> Result<String,
             PrefValue::Str(value) => toml::Value::String(value.clone()),
         };
         table.insert(name.clone(), raw);
+    }
+    if layout != &PanelLayout::default() {
+        let layout = toml::Value::try_from(layout)
+            .map_err(|error| format!("serialize {PANEL_LAYOUT}: {error}"))?;
+        table.insert(PANEL_LAYOUT.into(), layout);
     }
     toml::to_string_pretty(&toml::Value::Table(table))
         .map_err(|error| format!("serialize preferences: {error}"))
@@ -559,6 +645,61 @@ mod tests {
         fn prefs_path(&self) -> PathBuf {
             self.0.join("browser/prefs.toml")
         }
+    }
+
+    #[test]
+    fn panel_edit_survives_scalar_preference_writes_and_reload() {
+        use crate::panel_layout::{Panel, PanelIcon};
+        let root = TempDir::new();
+        let path = root.prefs_path();
+        let mut prefs = Prefs::load(&path).unwrap();
+        prefs
+            .set(PANEL_CONTAINER_PREFS[1], PrefValue::Str("legacy".into()))
+            .unwrap();
+        let mut layout = prefs.panel_layout().clone();
+        assert_eq!(
+            layout
+                .panels()
+                .iter()
+                .map(|panel| panel.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Tabs", "Reddit", "Youtube", "Globalcomix"]
+        );
+        let id = layout.insert(Panel {
+            name: "Research".into(),
+            icon: PanelIcon::Flask,
+            no_empty: true,
+            ..Panel::default()
+        });
+        layout.reorder(id, 1);
+        layout.remove(2);
+        prefs.save_panel_layout(layout.clone()).unwrap();
+        prefs
+            .set("sidebar.nav_counts", PrefValue::Bool(false))
+            .unwrap();
+        let loaded = Prefs::load(path).unwrap();
+        assert_eq!(loaded.panel_layout(), &layout);
+        assert_eq!(loaded.str(PANEL_CONTAINER_PREFS[1]), "legacy");
+        assert!(!loaded.bool("sidebar.nav_counts"));
+    }
+
+    #[test]
+    fn invalid_navigation_tokens_do_not_replace_the_configured_layout() {
+        let dir = TempDir::new();
+        let mut prefs = Prefs::load(dir.prefs_path()).unwrap();
+        let layout = "panels sd-1 search sp-0 settings";
+        prefs
+            .set("sidebar.nav_layout", PrefValue::Str(layout.into()))
+            .unwrap();
+        assert!(
+            prefs
+                .set(
+                    "sidebar.nav_layout",
+                    PrefValue::Str("panels unknown".into())
+                )
+                .is_err()
+        );
+        assert_eq!(prefs.str("sidebar.nav_layout"), layout);
     }
 
     impl Drop for TempDir {
