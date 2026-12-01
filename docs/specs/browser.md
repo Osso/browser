@@ -325,6 +325,7 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 
 ## Known gaps (current cycle)
 
+- [ ] The [W2b panel coverage matrix](../wiki/systems/panel-coverage.md) lists panel and navigation differences from Sidebery.
 - [ ] The [W2e coverage matrix](../wiki/systems/sidebar-input-coverage.md) lists native differences and unverified settings and commands.
 - [ ] Bookmark result multi-select and History result menus are not available in sidebar search.
 - [ ] The sidebar has no custom CSS or style-variable editor.
