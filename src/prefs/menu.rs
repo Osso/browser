@@ -9,7 +9,7 @@ pub(crate) const TAB_LAYOUT: &str = "menu.tab_layout";
 pub(crate) const PANEL_LAYOUT: &str = "menu.tab_panel_layout";
 pub(crate) const IGNORE_CONTAINERS: &str = "menu.ignore_containers";
 
-const TAB_DEFAULT: &str = r#"["tools","move","reopen","open_copy","site_settings","color","sort_all","-","pin","duplicate","unload","copy_urls","copy_titles","edit_title","-","group","flatten","-","close","edit_layout"]"#;
+const TAB_DEFAULT: &str = r#"["tools","move","reopen","site_settings","color","sort_all","-","pin","duplicate","unload","copy_urls","copy_titles","edit_title","-","group","flatten","-","close","edit_layout"]"#;
 const PANEL_DEFAULT: &str = r#"["tools","sort","-","select_all","collapse","dedupe","close","-","save_bookmarks","restore_bookmarks","convert_bookmarks","-","hide","-","settings","link_bookmarks","unlink_bookmarks","new_panel","remove_panel","edit_layout"]"#;
 const TAB_ACTIONS: &[&str] = &[
     "tools",
@@ -90,7 +90,7 @@ pub(super) static ENTRIES: &[PrefEntry] = &[
     string(
         TAB_LAYOUT,
         TAB_DEFAULT,
-        "Tab menu: reorder IDs, use '-' for a divider, or add {\"name\":\"More\",\"items\":[\"paste\"]}. Optional IDs: copy_templates, paste, clear_site_data, unload_others, dedupe, close_descendants, close_branch, close_above, close_below, close_others. Reset restores defaults.",
+        "Tab menu: reorder IDs, use '-' for a divider, or add {\"name\":\"More\",\"items\":[\"paste\"]}. Optional IDs: open_copy, copy_templates, paste, clear_site_data, unload_others, dedupe, close_descendants, close_branch, close_above, close_below, close_others. Reset restores defaults.",
     ),
     string(
         PANEL_LAYOUT,

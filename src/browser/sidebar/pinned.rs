@@ -41,6 +41,10 @@ impl Browser {
         PinLayout { position, list }
     }
 
+    pub(in crate::browser) fn pinned_titles_visible(&self) -> bool {
+        self.pin_layout().list
+    }
+
     pub(in crate::browser) fn pinned_ids_in_sidebar(&self, panel: PanelId) -> Vec<TabId> {
         let scope = (self.pin_layout().position == PinPosition::Panel).then_some(panel);
         self.tree.pins_in_scope(scope)
@@ -72,11 +76,14 @@ impl Browser {
     }
 }
 
-pub(super) fn pin_title(tab: &TabState) -> Div {
+pub(super) fn pin_title(tab: &TabState, editor: Option<impl IntoElement>) -> Div {
     h_flex()
         .size_full()
         .items_center()
         .pl(scaled_px(style::PINNED_SIZE))
-        .pr(scaled_px(style::GRID_INSET))
-        .child(div().truncate().child(tab.display_title().clone()))
+        .pr(scaled_px(style::PINNED_SIZE))
+        .map(|row| match editor {
+            Some(editor) => row.child(div().flex_1().min_w_0().child(editor)),
+            None => row.child(div().truncate().child(tab.display_title().clone())),
+        })
 }

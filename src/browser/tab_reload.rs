@@ -14,6 +14,10 @@ pub(super) struct ReloadQueue {
 }
 
 impl ReloadQueue {
+    pub(super) fn is_pending(&self, tab: TabId) -> bool {
+        self.waiting.contains(&tab)
+    }
+
     fn enqueue(&mut self, ids: impl IntoIterator<Item = TabId>) {
         if self.is_idle() {
             self.total = 0;
@@ -173,12 +177,15 @@ mod tests {
         let mut queue = ReloadQueue::default();
         queue.enqueue([31, 32, 33, 31, 34]);
         assert_eq!(queue.fill_slots(2), [31, 32]);
+        assert!(!queue.is_pending(31));
+        assert!(queue.is_pending(33));
         assert_eq!(queue.progress(), "0 of 4 complete");
         assert!(!queue.observe_loading(31, false));
         assert!(queue.fill_slots(2).is_empty());
         assert!(!queue.observe_loading(31, true));
         assert!(queue.observe_loading(31, false));
         assert_eq!(queue.fill_slots(2), [33]);
+        assert!(!queue.is_pending(33));
         queue.enqueue([33, 35]);
         assert_eq!(queue.progress(), "1 of 5 complete");
         assert!(queue.forget(32));

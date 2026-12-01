@@ -402,6 +402,8 @@ def tree_case(probe):
     probe.wait("new-tab-group-create", lambda image: next(iter(text_positions(image, "New tab group", group_modal)), None))
     probe.seat.type("Reading group")
     probe.seat.key("Return")
+    probe.page("Cedar document")
+    probe.seat.click(*probe.row("Reading group"))
     probe.page("Tab group")
     probe.wait("new-group-custom-title", lambda image: next(iter(text_positions(image, "Reading group", GROUP_CROP)), None))
     group_grid = (GROUP_CROP[0], GROUP_CROP[1], GROUP_CROP[2] * 3, GROUP_CROP[3])
@@ -767,8 +769,8 @@ def custom_layout_case(probe):
 def visual_editor_case(probe):
     probe.navigate("Atlas")
     probe.navigate("Birch", new=True)
-    probe.context(probe.row("Atlas"), first="Edit menu layout")
-    probe.choose("Edit menu layout")
+    probe.context(probe.row("Atlas"), first="Edit menu layout...")
+    probe.choose("Edit menu layout...")
     region = (PAGE_X, PAGE_Y, SCREEN_WIDTH - PAGE_X, SCREEN_HEIGHT - PAGE_Y)
 
     def click(label):

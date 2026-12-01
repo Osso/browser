@@ -219,11 +219,6 @@ static PREFS: &[PrefEntry] = &[
         true,
         "Switch to the destination panel when a rule moves the active tab.",
     ),
-    sidebar_bool(
-        "menu.open_copy_in_container",
-        false,
-        "Show the Open copy in container submenu for web tabs.",
-    ),
     PrefEntry {
         name: "privacy.tracking_prevention",
         kind: PrefKind::Bool,

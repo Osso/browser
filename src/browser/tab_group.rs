@@ -10,6 +10,9 @@ use crate::engine::TabId;
 use crate::prefs::PrefValue;
 use crate::tabs::{PanelId, Placement};
 
+mod title;
+use title::group_title;
+
 const SHOW_CONFIG: &str = "tabs.show_new_group_config";
 const GROUP_TILE_WIDTH: f32 = 140.;
 const GROUP_PROMPT_BACKDROP: u32 = 0x00000060;
@@ -37,17 +40,31 @@ impl Browser {
         }
         let ask = prefs.bool(SHOW_CONFIG);
         drop(prefs);
+        let title = self.suggest_group_title(ids);
         if ask {
-            self.show_group_config(ids, activate, window, cx);
+            self.show_group_config(ids, activate, title, window, cx);
         } else {
-            self.create_tab_group(ids, activate, None, window, cx);
+            self.create_tab_group(ids, activate, Some(title), window, cx);
         }
+    }
+
+    fn suggest_group_title(&self, ids: &[TabId]) -> SharedString {
+        let pages: Vec<_> = self
+            .tree
+            .branch_roots(ids)
+            .into_iter()
+            .flat_map(|id| self.tree.branch(id))
+            .filter_map(|id| self.tabs.get(&id))
+            .map(|tab| (tab.title.as_ref(), tab.url.as_str()))
+            .collect();
+        group_title(&pages).into()
     }
 
     fn show_group_config(
         &mut self,
         ids: &[TabId],
         activate: bool,
+        suggested_title: SharedString,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -65,7 +82,11 @@ impl Browser {
             skip_next: false,
             _subscription: subscription,
         });
-        title.update(cx, |input, cx| input.focus(window, cx));
+        title.update(cx, |input, cx| {
+            input.set_value(suggested_title, window, cx);
+            input.focus(window, cx);
+            input.select_all(window, cx);
+        });
         cx.notify();
     }
 

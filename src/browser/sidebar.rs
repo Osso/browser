@@ -310,7 +310,7 @@ impl Browser {
             })
             .child(pinned_favicon(appearance, tab, active))
             .when_some(tab.filter(|_| layout.list), |row, tab| {
-                row.child(pinned::pin_title(tab))
+                row.child(pinned::pin_title(tab, self.render_title_edit(id)))
             })
             .child(pinned_stripe(self.tab_container_color(tab).unwrap_or_else(
                 || {
@@ -321,9 +321,14 @@ impl Browser {
             .when_some(tab.and_then(|tab| tab.color), |tile, color| {
                 tile.child(tab_color_mark(color))
             })
-            .when_some(tab.filter(|t| t.playing || t.muted), |this, tab| {
-                this.child(pinned_audio_badge(appearance, tab))
-            })
+            .when_some(
+                tab.filter(|t| t.playing || t.muted || t.media_paused),
+                |this, tab| {
+                    let badge =
+                        pinned_audio_badge(appearance, tab).id(("pinned-audio", id as usize));
+                    this.child(Self::bind_tab_audio_button(badge, id, cx))
+                },
+            )
             .when(self.selection.contains(id), |tile| {
                 tile.child(selection_outline(active))
             })
@@ -606,7 +611,9 @@ impl Browser {
         let unread = tab.is_some_and(|tab| tab.adornments.unread);
         let unread = unread.then(|| unread_mark(self.sidebar_appearance.tab_fg(false)));
         let badge = self.tab_badge(id).map(|badge| badge_mark(badge, pinned));
-        unread.into_iter().chain(badge)
+        let pending = tab.is_some_and(|tab| !tab.loading) && self.tab_reload.is_pending(id);
+        let pending = pending.then(|| pending_mark(&self.sidebar_appearance, pinned));
+        unread.into_iter().chain(badge).chain(pending)
     }
 
     fn tab_indicator(&self, tab: Option<&TabState>, panel: PanelId) -> Option<Div> {
@@ -801,6 +808,28 @@ fn render_folded_count(branch_len: usize) -> Div {
         .text_size(style::count_font())
         .line_height(scaled_px(10.))
         .child(branch_len.to_string())
+}
+
+fn pending_mark(appearance: &SidebarAppearance, pinned: bool) -> Div {
+    const SIZE: f32 = 6.;
+    let offset = if pinned {
+        (style::PINNED_SIZE + style::PINNED_FAVICON) / 2. - SIZE + 1.
+    } else {
+        style::TAB_PADDING + style::FAV_MARGIN + style::FAVICON - SIZE + 1.
+    };
+    let top = offset
+        + if pinned {
+            0.
+        } else {
+            appearance.height_delta / 2.
+        };
+    div()
+        .absolute()
+        .left(scaled_px(offset))
+        .top(scaled_px(top))
+        .size(scaled_px(SIZE))
+        .rounded_full()
+        .bg(appearance.frame_fg())
 }
 
 fn tab_audio_icon(tab: &TabState) -> &'static [u8] {
@@ -1036,8 +1065,8 @@ fn pinned_audio_badge(appearance: &SidebarAppearance, tab: &TabState) -> Div {
         .border_1()
         .border_color(rgb(0x7a7a7a))
         .child(icon_svg(
-            if tab.muted { icon::MUTE } else { icon::LOUD },
-            12.,
+            tab_audio_icon(tab),
+            style::AUDIO_ICON_SIZE,
             appearance.frame_fg(),
         ))
 }

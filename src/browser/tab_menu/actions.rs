@@ -104,7 +104,7 @@ impl Browser {
             Action::UnloadBulk => self.unload_tabs_in_bulk(ids, window, cx),
             Action::Copy(field) => self.copy_tabs(ids, field, cx),
             Action::EditTitle => self.start_title_edit(ids, window, cx),
-            Action::Group => self.group_tabs(ids, true, window, cx),
+            Action::Group => self.group_tabs(ids, false, window, cx),
             Action::Flatten => self.tree.flatten(ids),
             Action::Close => self.close_menu_tabs(ids, window, cx),
             Action::SelectAll(panel) => self.select_all_panel_tabs(panel, window, cx),

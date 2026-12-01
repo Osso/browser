@@ -294,7 +294,13 @@ impl Browser {
         ];
         rows.push(("reopen", self.reopen_submenu(ids, cx)));
         rows.extend(self.site_menu_rows(ids));
-        rows.extend(tab_operations(pinned, ids.len(), self.can_unload(ids)));
+        let can_edit_title = !pinned || self.pinned_titles_visible();
+        rows.extend(tab_operations(
+            pinned,
+            ids.len(),
+            self.can_unload(ids),
+            can_edit_title,
+        ));
         rows.extend(self.optional_tab_rows(ids, pinned));
         rows
     }
@@ -307,8 +313,8 @@ impl Browser {
             "site_settings",
             Row::conditional("Site settings", site, Action::ConfigureSite),
         )];
-        if !self.private && self.prefs.borrow().bool("menu.open_copy_in_container") {
-            rows.push(("open_copy", self.open_copy_submenu()));
+        if !self.private {
+            rows.push(("open_copy", self.open_copy_submenu(ids)));
         }
         rows
     }
@@ -359,9 +365,16 @@ impl Browser {
         Row::conditional(label, enabled, Action::SetContainer(destination))
     }
 
-    fn open_copy_submenu(&self) -> Row {
-        let choices = container_choices(self.menu_containers(), Action::CopyInContainer);
-        Row::submenu("Open copy in container", choices)
+    fn open_copy_submenu(&self, ids: &[TabId]) -> Row {
+        let source = &self.tabs[&ids[0]].container;
+        let named = self
+            .menu_containers()
+            .map(|entry| (entry.name.clone(), Some(entry.id.clone())));
+        let destinations = std::iter::once(("No container".into(), None)).chain(named);
+        let choices = destinations
+            .filter(|(_, destination)| destination != source)
+            .map(|(label, destination)| Row::action(label, Action::CopyInContainer(destination)));
+        Row::submenu("Open copy in container", choices.collect())
     }
 
     pub(super) fn menu_containers(&self) -> impl Iterator<Item = &Container> {
@@ -551,7 +564,12 @@ fn tab_tools(can_undo: bool, muted: bool) -> Vec<NamedTool> {
     ]
 }
 
-fn tab_operations(pinned: bool, count: usize, can_unload: bool) -> Vec<NamedRow> {
+fn tab_operations(
+    pinned: bool,
+    count: usize,
+    can_unload: bool,
+    can_edit_title: bool,
+) -> Vec<NamedRow> {
     let pin_label = if pinned { "Unpin" } else { "Pin" };
     let urls = if count == 1 { "Copy URL" } else { "Copy URLs" };
     let titles = if count == 1 {
@@ -559,7 +577,7 @@ fn tab_operations(pinned: bool, count: usize, can_unload: bool) -> Vec<NamedRow>
     } else {
         "Copy titles"
     };
-    let mut rows = vec![
+    vec![
         ("pin", Row::action(pin_label, Action::Pin(!pinned))),
         ("duplicate", Row::action("Duplicate", Action::Duplicate)),
         (
@@ -571,11 +589,11 @@ fn tab_operations(pinned: bool, count: usize, can_unload: bool) -> Vec<NamedRow>
             "copy_titles",
             Row::action(titles, Action::Copy(CopyField::Title)),
         ),
-    ];
-    if !pinned {
-        rows.push(("edit_title", Row::action("Edit title", Action::EditTitle)));
-    }
-    rows
+        (
+            "edit_title",
+            Row::conditional("Edit title", can_edit_title, Action::EditTitle),
+        ),
+    ]
 }
 
 impl Browser {
