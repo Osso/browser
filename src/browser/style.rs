@@ -97,6 +97,8 @@ pub const PANEL_CHOICE: f32 = 22.;
 
 // panel.tabs.styl
 pub const NEW_TAB_BUTTON: f32 = 30.0;
+pub const WINDOW_PICKER_WIDTH: f32 = 360.0;
+pub const WINDOW_PREVIEW_HEIGHT: f32 = 104.0;
 pub const AUDIO_ICON_SIZE: f32 = 12.0;
 pub const UNREAD_OFFSET_X: f32 = 3.0;
 pub const UNREAD_OFFSET_Y: f32 = 2.0;

@@ -13,9 +13,6 @@ use super::style::{self, scaled_px};
 use crate::browser_app;
 use crate::engine::{Command, TabId};
 
-const PICKER_WIDTH: f32 = 360.;
-const PREVIEW_HEIGHT: f32 = 104.;
-
 pub(super) struct WindowPicker {
     open: Option<Picker>,
     focus: FocusHandle,
@@ -226,7 +223,7 @@ impl Browser {
             .id("window-picker")
             .track_focus(&self.window_controls.picker.focus)
             .on_key_down(cx.listener(Self::window_picker_key))
-            .w(scaled_px(PICKER_WIDTH))
+            .w(scaled_px(style::WINDOW_PICKER_WIDTH))
             .max_w_full()
             .max_h(window.viewport_size().height * 0.8)
             .rounded(scaled_px(style::RADIUS))
@@ -316,7 +313,7 @@ fn choice_row(choice: &Choice, index: usize, selected: bool) -> Stateful<Div> {
             row.child(
                 img(preview)
                     .w_full()
-                    .h(scaled_px(PREVIEW_HEIGHT))
+                    .h(scaled_px(style::WINDOW_PREVIEW_HEIGHT))
                     .object_fit(ObjectFit::Contain),
             )
         })
