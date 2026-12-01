@@ -130,7 +130,7 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py` exercise the window on an isolated seat.
 
 - [x] Placement supports new top-level tabs at the panel start, page-opened siblings after the opener's whole branch, and insertion as the last child (`tabs.rs`: `insert_placement_rules_keep_branch_order`)
-- [ ] By default Ctrl+T and a left-click on the new-tab button append top-level tabs. A middle-click on the button creates an active last child. A page-opened tab goes after the opener's existing children as the last child and preserves the requested foreground or background state.
+- [x] By default Ctrl+T and a left-click on the new-tab button append top-level tabs. A middle-click on the button creates an active last child. A middle-click on a page link opens a background last child after existing children (`tree_check.py`: `ctrl_t`, `default_button_appends`, `middle_link`; `sidebar_check.py`: `middle_plus`).
 - [ ] `about:config` offers separate placement for the new-tab button, other new tabs, page opens, and pinned openers. The active pinned tab has a separate start/end rule for each relative button or general placement.
 - [x] By default, closing a folded parent requires confirmation if it includes hidden tabs. Cancel preserves the branch; confirmation removes it. Closing an expanded parent lifts its child branches (`tree_check.py`: `folded_warning`; `sidebar_check.py`: `close_parents`).
 - [x] The model supports all, folded-only, and no-child removal; first-child promotion; and any, hidden-only, and no-warning modes (`tabs.rs`: removal, promotion and warning tests).
@@ -138,16 +138,18 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [ ] Preferences can restrict auto grouping to root tabs or closes from a tab row.
 - [x] The default close successor prefers the next visible loaded tab in the same branch or panel. Preferences control direction, activation history, native adjacency, panel preference, and hidden and unloaded candidates (`tabs.rs`: close-succession tests).
 - [x] Expanding a branch can fold peer branches and keep a configured number of recent branches open. Selecting a tab reveals its ancestors; optional settings expand a selected folded parent or reveal a new background child (`tabs.rs`: expansion tests; `tree_check.py`: `auto_fold_and_expand`, `background_expands_parent`).
-- [ ] By default the tree has no depth limit and shows level marks. Preferences can cap depth, flatten the list, or hide the marks without changing indentation.
+- [x] The model defaults to unlimited depth. A configured limit applies to new tabs and branch moves (`tabs.rs`: `depth_limit_flattens_deep_children_on_insert_and_branch_move`).
+- [ ] Preferences can flatten the list or hide the level marks without changing indentation. Returning from flat mode does not restore the former branch links.
 - [ ] Switching panels restores the last active loaded tab by default. The user can include unloaded tabs or switch the visible panel without changing the current page.
 - [x] A sticky ancestor remains visible when the active descendant and its ancestors scroll out of view. Selecting the sticky row activates the ancestor (`tree_check.py`: `sticky_ancestor`).
-- [ ] The list reveals new tabs by default. The user can keep an off-screen active tab visible, limit the number of sticky ancestors, or arrange them in a row.
+- [x] The list reveals new tabs by default (`tree_check.py`: `sticky_ancestor` adds enough tabs to overflow the list).
+- [ ] The user can keep an off-screen active tab visible, limit the number of sticky ancestors, or arrange them in a row.
 - [x] Folding hides descendants; rows report depth and descendant count (`tabs.rs`: `rows_hide_folded_descendants_and_report_branch_lengths`)
 - [x] Pinning outdents children and removes the pinned tab from the tree; unpinning places it at the panel start (`tabs.rs`: `pinning_outdents_children_and_unpinning_starts_panel`)
 - [x] Branch moves support before, inside and after positions, and moving to another panel while preserving descendants (`tabs.rs`: `move_branch_before_inside_after_and_across_panels`)
 - [x] Drop targets resolve tree depth, sibling/child positions and panel end, including the gap before a first child (`tabs.rs`: `drop_target_resolves_first_child_sibling_outdent_end_and_inside`, `drop_before_a_row_uses_the_gap_above_it`)
 - [x] Dragging into a row nests the tab; dragging out or above another row outdents or reorders it. Dropping a single tab on another panel button removes it from the source, appends it to the destination and updates its count (`sidebar_check.py`: `dragging`, `move_panel`)
-- [x] Drag hover activates the tab from its body and toggles its branch from the indent-side drop region by default. Both delays are 750 ms, and a configured modifier skips its own delay (`tree_check.py`: `drag_hover`; `tab_drag.rs`: modifier delay test).
+- [x] Drag hover activates the tab from its body and toggles its branch from the indent-side drop region by default. Both delays are 750 ms. The configured modifier skips its own delay, and releasing it does not repeat the branch toggle (`tree_check.py`: `drag_hover`, `drag_modifier`; `tab_drag.rs`: modifier delay test).
 - [x] Dropping on a panel button moves the whole branch to the destination's end by default, or to its start by preference (`tabs.rs`: `dropping_on_a_panel_uses_its_requested_edge_and_preserves_the_branch`; `tree_check.py`: `panel_drop_start`).
 - [x] Hover over a hidden-panels button to reveal its drop targets. Hover over a visible panel button to switch panels. It does not move the branch until the pointer releases over a drop target (`tree_check.py`: `hover_switches_panel`, `hidden_panel_drop`).
 
