@@ -283,7 +283,8 @@ def check_bookmark_open_in(probe, *, custom):
     probe.seat.click(*anchor, button="right")
     click_bookmark_item(probe, anchor, "Open in")
     windows = ["New window", "Open in private window"]
-    panels = ["Open in Project Tabs", "Open in Reference"]
+    first = "Project Tabs" if custom else "Updated Tabs"
+    panels = [f"Open in {first}", "Open in Reference"]
     labels = [*windows, *panels, "New panel", "Open in Work"]
     pitch = BOOKMARK_MENU_ROW_HEIGHT
     if custom:
