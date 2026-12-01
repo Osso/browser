@@ -1,0 +1,116 @@
+"""Check DMA-BUF lifetime during animation, resize and tab switches at scale 13/12.
+
+Build the browser, then run: python scripts/presenter_lifetime_check.py OUT BROWSER
+"""
+
+import argparse
+import os
+import re
+import time
+from pathlib import Path
+
+from seat import Seat, seat_processes, serve_fixtures
+
+CYCLES = 90
+MIN_FRAMES = 1_000
+MAX_LIVE_BUFFERS = 16  # Two visible-in-turn WebKit buffer pools, including resize overlap.
+FD_HEADROOM = 20  # Includes transient files and sockets, not just DMA-BUFs.
+
+CREATED = re.compile(r"zwp_linux_buffer_params_v1#\d+\.created\(new id wl_buffer#(\d+)\)")
+DESTROYED = re.compile(r" -> wl_buffer#(\d+)\.destroy\(\)")
+ATTACH = re.compile(r" -> wl_surface#(\d+)\.attach\(wl_buffer#(\d+),")
+
+
+def browser_pid(seat: Seat, binary: Path) -> int:
+    pid, = (pid for pid in seat_processes(seat.runtime)
+            if Path(f"/proc/{pid}/exe").resolve() == binary)
+    return pid
+
+
+def navigate(seat: Seat, url: str):
+    seat.key("l", ("ctrl",))
+    seat.type(url)
+    seat.key("Return")
+
+
+def churn(seat: Seat, fd_dir: Path) -> list[int]:
+    time.sleep(3)
+    counts = [len(os.listdir(fd_dir))]
+    for cycle in range(CYCLES):
+        seat.run("niri", "msg", "action", "set-window-width", f"{76 + cycle % 24}%")
+        seat.run("niri", "msg", "action", "set-window-height", f"{70 + cycle % 26}%")
+        seat.key("Tab", ("ctrl",))
+        time.sleep(.75)
+        counts.append(len(os.listdir(fd_dir)))
+    return counts
+
+
+def measure_buffers(log: str) -> tuple[int, int, int, int]:
+    live = set()
+    surfaces = set()
+    imports = frames = peak = 0
+    for line in log.splitlines():
+        if match := CREATED.search(line):
+            identifier = match[1]
+            if identifier in live:
+                raise RuntimeError(f"compositor reused live DMA-BUF id {identifier}")
+            live.add(identifier)
+            imports += 1
+            peak = max(peak, len(live))
+        elif match := DESTROYED.search(line):
+            live.discard(match[1])
+        elif (match := ATTACH.search(line)) and match[2] in live:
+            surfaces.add(match[1])
+            frames += 1
+    return imports, frames, peak, len(surfaces)
+
+
+def exercise(out: Path, binary: Path, url: str) -> list[int]:
+    app = ["env", "WAYLAND_DEBUG=client", "RUST_LOG=browser=info,warn", str(binary)]
+    with Seat(app, out, scale=13 / 12) as seat:
+        seat.wait_for_window("browser")
+        fd_dir = Path(f"/proc/{browser_pid(seat, binary)}/fd")
+        navigate(seat, f"{url}&tab=1")
+        time.sleep(3)
+        seat.key("t", ("ctrl",))
+        navigate(seat, f"{url}&tab=2")
+        counts = churn(seat, fd_dir)
+        seat.run("niri", "msg", "action", "close-window")
+        deadline = time.monotonic() + 10
+        while fd_dir.is_dir() and time.monotonic() < deadline:
+            time.sleep(.1)
+        if fd_dir.is_dir():
+            raise RuntimeError("browser did not exit after closing its window")
+        return counts
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("binary", type=Path)
+    args = parser.parse_args()
+    server = serve_fixtures()
+    url = f"http://127.0.0.1:{server.server_address[1]}/input.html?animate"
+    try:
+        fds = exercise(args.out.resolve(), args.binary.resolve(), url)
+    finally:
+        server.shutdown()
+        server.server_close()
+    log = (args.out / "app.log").read_text(errors="replace")
+    imports, frames, peak, surfaces = measure_buffers(log)
+    print(f"{frames} attachments on {surfaces} surfaces; {imports} imports; {peak} live at peak")
+    print(f"FD count: {fds[0]} before, {fds[-1]} after, {max(fds)} at peak ({len(fds)} samples)")
+    checks = {
+        "both animated tabs presented frames": surfaces == 2 and frames >= MIN_FRAMES,
+        "resizes replaced DMA-BUFs": imports >= CYCLES,
+        "live DMA-BUFs stayed bounded": peak <= MAX_LIVE_BUFFERS,
+        "FD count stayed bounded": max(fds) <= fds[0] + FD_HEADROOM,
+        "browser exited cleanly on close": "app exit status 0" in log and "presenter events:" not in log,
+    }
+    for name, ok in checks.items():
+        print(f"{'PASS' if ok else 'FAIL'} {name}")
+    return 0 if all(checks.values()) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
