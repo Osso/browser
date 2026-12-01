@@ -160,6 +160,10 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 
 See the [Wave 3 coverage matrix](../wiki/systems/sidebar-input-wave-3.md) for proof by audit row and remaining differences.
 
+### Address commands
+
+- [ ] `=` in the address bar offers named tab groups from this window and other windows. Choose a group to move the active tab and its branch there without reloading the live pages.
+
 ### Containers
 
 - [x] Each named container has its own persistent cookies and site storage. Data goes to `$XDG_DATA_HOME/browser/containers/<id>/data`; cache goes to `$XDG_CACHE_HOME/browser/containers/<id>` (`containers_check.py`)

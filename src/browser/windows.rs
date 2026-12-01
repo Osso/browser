@@ -12,7 +12,7 @@ use crate::containers::ContainerId;
 use crate::engine::{Command, Event, TabId};
 use crate::presenter::WaylandObject;
 use crate::session::WindowSession;
-use crate::tabs::{Placement, TabTree};
+use crate::tabs::{Drop, Placement, TabTree};
 
 pub(super) struct WindowControls {
     pub(super) id: WindowId,
@@ -218,7 +218,7 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Err(error) = self.move_tabs(transfer, target, window, cx) {
+        if let Err(error) = self.move_tabs(transfer, target, None, window, cx) {
             let _ = target.update(cx, |target, window, cx| {
                 target.close_browser_window(window, cx)
             });
@@ -244,16 +244,48 @@ impl Browser {
             .find(|entry| entry.id() == target && !entry.is_private());
         let result = target
             .context("destination window closed")
-            .and_then(|target| self.move_tabs(transfer, &target, window, cx));
+            .and_then(|target| self.move_tabs(transfer, &target, None, window, cx));
         if let Err(error) = result {
             self.report_window_error(error, cx);
         }
+    }
+
+    pub(super) fn move_active_to_window_group(
+        &mut self,
+        group: TabId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(destination) = self.find_window_with_group(group, cx) else {
+            return;
+        };
+        let root = self.active;
+        let branch = self.tree.branch(root);
+        let Some(transfer) = Transfer::plan(self, &branch) else {
+            return;
+        };
+        if let Err(error) = self.move_tabs(transfer, &destination, Some((root, group)), window, cx)
+        {
+            self.report_window_error(error, cx);
+        }
+    }
+
+    fn find_window_with_group(&self, group: TabId, cx: &App) -> Option<BrowserWindow> {
+        browser_app::windows(cx)
+            .into_iter()
+            .filter(|entry| entry.id() != self.window_controls.id)
+            .find(|entry| {
+                entry
+                    .entity()
+                    .is_some_and(|entity| entity.read(cx).address_group_target(group).is_some())
+            })
     }
 
     fn move_tabs(
         &mut self,
         transfer: Transfer,
         destination: &BrowserWindow,
+        attach_to_group: Option<(TabId, TabId)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
@@ -268,11 +300,43 @@ impl Browser {
         destination.update(cx, |target, window, cx| -> Result<()> {
             self.move_window_surfaces(target, &surface_ids, window, cx)?;
             let states = self.take_tab_states(&ids, cx);
-            target.receive_moved_tabs(incoming, states, active, window, cx);
+            let active_at_destination = active.filter(|_| attach_to_group.is_none());
+            target.receive_moved_tabs(incoming, states, active_at_destination, window, cx);
+            if let Some((root, group)) = attach_to_group {
+                target.attach_transferred_branch(root, group, window, cx);
+            }
             Ok(())
         })??;
         self.finish_window_move(remaining, &ids, active.and(successor), window, cx);
         Ok(())
+    }
+
+    fn attach_transferred_branch(
+        &mut self,
+        root: TabId,
+        group: TabId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(panel) = self.tree.panel(group) else {
+            return;
+        };
+        if self.tree.is_pinned(root) {
+            self.tree.set_pinned(root, false);
+        }
+        let target = Drop {
+            panel,
+            parent: Some(group),
+            before: None,
+        };
+        if self.tree.move_branch(root, target) {
+            self.select_panel(panel, window, cx);
+            self.tree.reveal(root);
+            self.select_tab(root, window, cx);
+            self.focus_content(window, cx);
+            window.activate_window();
+            self.session_changed(cx);
+        }
     }
 
     fn window_surface_ids(&self, ids: &[TabId], cx: &App) -> Vec<TabId> {

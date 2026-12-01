@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use gpui_kit::{Context, Window};
+use gpui_kit::{App, Context, Window};
 
 use super::{Browser, GROUP_URL, SidebarView};
 use crate::containers::ContainerId;
@@ -134,15 +134,45 @@ fn match_rank(name: &str, needle: &str) -> Option<u8> {
 impl Browser {
     pub(super) fn additional_address_targets(&self) -> Vec<CommandTarget> {
         let excluded = self.excluded_address_groups();
-        let groups = self
+        let local = self
             .tree
             .ids()
             .filter(|id| !excluded.contains(id))
             .filter_map(|id| self.address_group_target(id));
         if self.is_internal_tab(self.active) {
-            return groups.collect();
+            return local.collect();
         }
-        groups.chain(self.address_container_targets()).collect()
+        local.chain(self.address_container_targets()).collect()
+    }
+
+    fn remote_group_targets(&self, cx: &App) -> Vec<CommandTarget> {
+        let mut targets = Vec::new();
+        for window in crate::browser_app::windows(cx) {
+            if window.id() == self.window_controls.id {
+                continue;
+            }
+            let Some(browser) = window.entity() else {
+                continue;
+            };
+            let browser = browser.read(cx);
+            targets.extend(
+                browser
+                    .tree
+                    .ids()
+                    .filter_map(|id| browser.address_group_target(id)),
+            );
+        }
+        targets
+    }
+
+    pub(super) fn refresh_address_targets(&self, cx: &mut Context<Self>) {
+        let mut targets = self.additional_address_targets();
+        targets.extend(self.remote_group_targets(cx));
+        self.toolbar.update(cx, |toolbar, cx| {
+            toolbar.set_address_targets(targets);
+            toolbar.refresh_suggestions(cx);
+            cx.notify();
+        });
     }
 
     fn address_container_targets(&self) -> Vec<CommandTarget> {
@@ -175,7 +205,7 @@ impl Browser {
             .collect()
     }
 
-    fn address_group_target(&self, id: TabId) -> Option<CommandTarget> {
+    pub(super) fn address_group_target(&self, id: TabId) -> Option<CommandTarget> {
         let state = self.tabs.get(&id)?;
         if state.url != GROUP_URL || self.tree.is_pinned(id) {
             return None;
@@ -205,7 +235,13 @@ impl Browser {
             {
                 self.reopen_menu_tabs(&[self.active], container.clone(), window, cx)
             }
-            PanelCommand::MoveToGroup(group) => self.move_active_to_group(*group, window, cx),
+            PanelCommand::MoveToGroup(group) => {
+                if self.address_group_target(*group).is_none() {
+                    self.move_active_to_window_group(*group, window, cx);
+                    return;
+                }
+                self.move_active_to_group(*group, window, cx);
+            }
             _ => return,
         }
         self.focus_content(window, cx);

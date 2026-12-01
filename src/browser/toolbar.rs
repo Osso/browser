@@ -28,6 +28,7 @@ const LOCK_ICON: &[u8] = include_bytes!("../../assets/icons/toolbar-lock.svg");
 const SHIELD_ICON: &[u8] = include_bytes!("../../assets/icons/toolbar-shield.svg");
 
 pub(super) enum ToolbarEvent {
+    QueryAddressCommands,
     Navigate(String),
     PanelCommand(PanelCommand),
     Back,
@@ -245,7 +246,7 @@ impl Toolbar {
         self.command_targets = targets;
     }
 
-    fn refresh_suggestions(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn refresh_suggestions(&mut self, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value();
         if text.trim().is_empty() {
             self.close_suggestions();
@@ -293,7 +294,12 @@ impl Toolbar {
     ) {
         match event {
             InputEvent::Change | InputEvent::Focus => {
-                if self.is_address_focused(window, cx) {
+                if !self.is_address_focused(window, cx) {
+                    return;
+                }
+                if panel_command_query(&self.input.read(cx).value()).is_some() {
+                    cx.emit(ToolbarEvent::QueryAddressCommands);
+                } else {
                     self.refresh_suggestions(cx);
                 }
             }

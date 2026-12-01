@@ -606,6 +606,7 @@ impl Browser {
     ) {
         match event {
             ToolbarEvent::Navigate(url) => self.navigate_from_address(url.clone(), window, cx),
+            ToolbarEvent::QueryAddressCommands => self.refresh_address_targets(cx),
             ToolbarEvent::PanelCommand(command) => self.apply_panel_command(command, window, cx),
             ToolbarEvent::Back => self.go_back(),
             ToolbarEvent::Forward => self.go_forward(),
