@@ -301,6 +301,14 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let delay = if policy.preselect {
+            policy.preselect_delay
+        } else {
+            duration(&self.prefs.borrow(), "tabs.switch_delay")
+        };
+        if !begin_tab_cycle(&mut self.mouse.tab_cycle_paused_until, now, delay) {
+            return;
+        }
         let Destination::Tabs(shown) = self.sidebar_destination() else {
             return;
         };
@@ -324,25 +332,10 @@ impl Browser {
             ids.retain(|&id| !self.is_unloaded(id));
         }
         if policy.preselect {
-            self.preselect_tab(&ids, &policy, direction, now, cx);
-        } else if let Some(id) = next_tab(&ids, self.active, direction, policy.cyclic)
-            && self.begin_tab_cycle(now)
-        {
+            self.preselect_tab(&ids, &policy, direction, cx);
+        } else if let Some(id) = next_tab(&ids, self.active, direction, policy.cyclic) {
             self.activate_wheel_tab(id, window, cx);
         }
-    }
-
-    fn begin_tab_cycle(&mut self, now: Instant) -> bool {
-        let delay = duration(&self.prefs.borrow(), "tabs.switch_delay");
-        if self
-            .mouse
-            .last_tab_cycle
-            .is_some_and(|last| now.duration_since(last) < delay)
-        {
-            return false;
-        }
-        self.mouse.last_tab_cycle = Some(now);
-        true
     }
 
     fn activate_wheel_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
@@ -380,16 +373,8 @@ impl Browser {
         ids: &[TabId],
         policy: &TabWheel,
         direction: Direction,
-        now: Instant,
         cx: &mut Context<Self>,
     ) {
-        if self
-            .mouse
-            .last_preselection
-            .is_some_and(|last| now.duration_since(last) < policy.preselect_delay)
-        {
-            return;
-        }
         let selected = self
             .mouse
             .preselected
@@ -397,7 +382,6 @@ impl Browser {
         let target = wheel_preselection(ids, selected, self.active, policy, direction);
         let Some(tab) = target else { return };
         self.mouse.preselected = Some(tab);
-        self.mouse.last_preselection = Some(now);
         if self.sidebar_search.needle().is_none()
             && !self.tree.is_pinned(tab)
             && let Some(panel) = self.tree.panel(tab)
@@ -416,11 +400,18 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         let target = self.mouse.preselected.take();
-        self.mouse.last_preselection = None;
         if let Some(id) = target.filter(|id| self.tabs.contains_key(id)) {
             self.activate_wheel_tab(id, window, cx);
         }
     }
+}
+
+fn begin_tab_cycle(paused_until: &mut Option<Instant>, now: Instant, delay: Duration) -> bool {
+    if paused_until.is_some_and(|until| now < until) {
+        return false;
+    }
+    *paused_until = (!delay.is_zero()).then(|| now + delay);
+    true
 }
 
 fn wheel_preselection(
@@ -441,8 +432,34 @@ fn wheel_preselection(
 mod tests {
     use super::{
         Direction, Duration, Instant, Modifiers, PanelWheel, Prefs, TabWheel, WHEEL_IDLE,
-        WheelAxis, WheelDelta, WheelThreshold, WheelZone, next_tab, px, wheel_preselection,
+        WheelAxis, WheelDelta, WheelThreshold, WheelZone, begin_tab_cycle, next_tab, px,
+        wheel_preselection,
     };
+
+    #[test]
+    fn next_cycle_waits_for_the_previous_modes_delay() {
+        let start = Instant::now();
+        let direct = Duration::from_millis(400);
+        let preselect = Duration::from_millis(150);
+        let mut cooldown = None;
+        assert!(begin_tab_cycle(&mut cooldown, start, direct));
+        assert!(!begin_tab_cycle(
+            &mut cooldown,
+            start + preselect,
+            preselect
+        ));
+        assert!(begin_tab_cycle(&mut cooldown, start + direct, preselect));
+        assert!(!begin_tab_cycle(
+            &mut cooldown,
+            start + direct,
+            Duration::ZERO
+        ));
+        assert!(begin_tab_cycle(
+            &mut cooldown,
+            start + direct + preselect,
+            direct
+        ));
+    }
 
     fn wheel_test_prefs(path: &std::path::Path) -> Prefs {
         let mut prefs = Prefs::load(path.join("prefs.toml")).unwrap();

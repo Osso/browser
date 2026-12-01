@@ -34,6 +34,14 @@ impl TabSelection {
         ids.into_iter().filter(|id| self.contains(*id)).collect()
     }
 
+    pub fn first_menu_target(&self, targets: &[TabId]) -> Option<TabId> {
+        self.selected
+            .iter()
+            .copied()
+            .find(|id| targets.contains(id))
+            .or_else(|| targets.first().copied())
+    }
+
     pub fn select_panel(&mut self, tree: &TabTree, panel: PanelId) {
         self.select_ids(tree.panel_tab_ids(panel, false));
     }

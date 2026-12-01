@@ -251,11 +251,19 @@ impl Browser {
 
     pub(super) fn remember_panel(&mut self, panel: PanelId) {
         if self.active_panel != panel {
-            self.commands.previous_tab_panel = Some(self.active_panel);
+            if self.sidebar_view == SidebarView::Tabs {
+                self.commands.previous_tab_panel = Some(self.active_panel);
+            }
             self.commands.scroll.scroll_to(ListOffset {
                 item_ix: 0,
                 offset_in_item: px(0.),
             });
+        }
+    }
+
+    pub(super) fn remember_tab_panel_before_auxiliary(&mut self) {
+        if self.active_auxiliary.is_some() {
+            self.commands.previous_tab_panel = Some(self.active_panel);
         }
     }
 

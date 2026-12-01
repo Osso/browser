@@ -311,7 +311,13 @@ impl Browser {
             return;
         }
         for root in self.tree.branch_roots(tabs) {
-            self.tree.move_to_panel(root, panel, false);
+            if self.tree.is_pinned(root)
+                && self.prefs.borrow().str("tabs.pinned_position") == "panel"
+            {
+                self.tree.move_panel_pin(root, panel);
+            } else {
+                self.tree.move_to_panel(root, panel, false);
+            }
         }
         self.select_panel(panel, window, cx);
     }

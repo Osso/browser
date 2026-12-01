@@ -908,6 +908,9 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         let from = self.sidebar_destination();
+        if self.sidebar_view == SidebarView::Tabs && view != SidebarView::Tabs {
+            self.remember_tab_panel_before_auxiliary();
+        }
         self.nav_popups = NavPopups::default();
         self.clear_bookmark_subpanel();
         self.sidebar_view = view;
@@ -986,19 +989,17 @@ impl Browser {
             return None;
         }
         let loaded_only = prefs.bool("tabs.activate_last_on_panel_switch_loaded_only");
-        let eligible = |id| !loaded_only || !self.is_unloaded(id);
         let last = self
             .panel_tabs
             .get(&panel)
             .copied()
-            .filter(|id| self.tree.panel(*id) == Some(panel) && !self.tree.is_pinned(*id))
-            .filter(|id| eligible(*id));
-        last.or_else(|| {
+            .filter(|id| self.tree.panel(*id) == Some(panel) && !self.tree.is_pinned(*id));
+        let eligible = |id| !loaded_only || !self.is_unloaded(id);
+        last.filter(|&id| eligible(id)).or_else(|| {
             self.tree
-                .rows(panel)
+                .panel_tab_ids(panel, false)
                 .into_iter()
-                .find(|row| eligible(row.id))
-                .map(|row| row.id)
+                .find(|&id| eligible(id))
         })
     }
 

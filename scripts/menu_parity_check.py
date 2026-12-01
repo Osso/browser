@@ -128,8 +128,8 @@ def check_tab_defaults(probe, prefs):
     probe.context(anchor)
     probe.submenu("Reopen in")
     check_order(probe, "default-reopen-in", tab_layout(probe, depth=1),
-                ["New private window", "Reopen in private window", "No container", "Work", "New container"],
-                MENU_ROW_HEIGHT, (0, divider, 0, 0), absent=("Open copy in window",))
+                ["New private window", "Reopen in private window", "Work", "New container"],
+                MENU_ROW_HEIGHT, (0, divider, 0), absent=("No container", "Open copy in window"))
     probe.seat.key("Escape")
     probe.context(anchor)
     check_order(probe, "default-site-settings", tab_layout(probe),
@@ -151,8 +151,9 @@ def check_tab_defaults(probe, prefs):
          if panel["id"] == 0 and panel["name"] == "Updated Tabs"), None))
     probe.context(PANEL_TABS, "Panel settings")
     probe.modified_click_at(probe.menu_item("Panel settings"), "alt")
-    probe.text_at("Updated Tabs", SIDEBAR_NAME, psm=7)
+    probe.no_menu("Panel settings")
     require(window_ids(probe) == source, "Alt-click must keep the settings inline")
+    probe.text_at("Updated Tabs", SIDEBAR_NAME, psm=7)
     probe.seat.key("Escape")
 
 

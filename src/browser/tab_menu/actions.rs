@@ -105,11 +105,7 @@ impl Browser {
             Action::CopyInContainer(destination) => {
                 self.copy_tabs_to_container(ids, destination, window, cx)
             }
-            Action::ConfigureSite => {
-                if let Some(&id) = ids.first() {
-                    self.open_site_editor(id, window, cx);
-                }
-            }
+            Action::ConfigureSite(tab) => self.open_site_editor(tab, window, cx),
             Action::NewInContainer(_)
             | Action::CreateContainer
             | Action::ManageContainers
@@ -180,8 +176,19 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let local_pins = self.prefs.borrow().str("tabs.pinned_position") == "panel";
         for id in self.tree.branch_roots(ids) {
-            self.move_tab_to_panel(id, panel, window, cx);
+            if local_pins && self.tree.is_pinned(id) {
+                self.tree.move_panel_pin(id, panel);
+            } else {
+                self.move_tab_to_panel(id, panel, window, cx);
+            }
+        }
+        if local_pins && ids.contains(&self.active) && self.tree.is_pinned(self.active) {
+            let follow = self.prefs.borrow().bool("tabs.follow_active_after_move");
+            if follow {
+                self.select_panel(panel, window, cx);
+            }
         }
         self.selection.clear();
     }

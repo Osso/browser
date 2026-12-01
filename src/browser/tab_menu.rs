@@ -100,7 +100,7 @@ pub(super) enum Action {
     SetContainer(Option<ContainerId>),
     ReopenInNewContainer,
     CopyInContainer(Option<ContainerId>),
-    ConfigureSite,
+    ConfigureSite(TabId),
     NewInContainer(Option<ContainerId>),
     CreateContainer,
     ManageContainers,
@@ -260,31 +260,33 @@ impl Browser {
     }
 
     fn tab_menu_entries(&self, ids: &[TabId], cx: &App) -> Option<Menu> {
-        let &first = ids.first()?;
+        let first = self.selection.first_menu_target(ids)?;
         let state = self.tabs.get(&first)?;
-        let pinned = self.tree.is_pinned(first);
         let tools = tab_tools(!self.closed_tabs.is_empty(), state.muted);
-        let panel = self.tree.panel(first)?;
-        let rows = self.tab_menu_rows(ids, pinned, state.color, panel, cx);
+        let rows = self.tab_menu_rows(ids, first, state, cx);
         Some(self.build_tab_context_menu(TAB_LAYOUT, tools, rows))
     }
 
     fn tab_menu_rows(
         &self,
         ids: &[TabId],
-        pinned: bool,
-        color: Option<u32>,
-        panel: PanelId,
+        first: TabId,
+        state: &super::TabState,
         cx: &App,
     ) -> Vec<NamedRow> {
-        let panel_move = (!pinned).then_some(panel);
+        let pinned = self.tree.is_pinned(first);
+        let local_pins = self.prefs.borrow().str("tabs.pinned_position") == "panel";
+        let panel_move = self.tree.panel(first).filter(|_| !pinned || local_pins);
         let can_sort_tree = ids.len() > 1 || ids.iter().any(|&id| self.tree.is_parent(id));
         let mut rows = vec![
             (
                 "move",
                 self.move_submenu(panel_move, self.other_windows_available(cx)),
             ),
-            ("color", color_submenu((ids.len() == 1).then_some(color))),
+            (
+                "color",
+                color_submenu((ids.len() == 1).then_some(state.color)),
+            ),
             ("sort_all", sorting::combined_sort_submenu(can_sort_tree)),
             ("sort", sort_submenu("Sort", true, false)),
             ("sort_tree", sort_submenu("Sort tree", can_sort_tree, true)),
@@ -293,8 +295,8 @@ impl Browser {
                 Row::conditional("Close", self.tabs.len() > 1, Action::Close),
             ),
         ];
-        rows.push(("reopen", self.reopen_submenu(ids, cx)));
-        rows.extend(self.site_menu_rows(ids, cx));
+        rows.push(("reopen", self.reopen_submenu(ids, &state.container, cx)));
+        rows.extend(self.site_menu_rows(ids, first, &state.url, cx));
         let can_edit_title = !pinned || self.pinned_titles_visible();
         rows.extend(tab_operations(
             pinned,
@@ -306,13 +308,11 @@ impl Browser {
         rows
     }
 
-    fn site_menu_rows(&self, ids: &[TabId], cx: &App) -> Vec<NamedRow> {
-        let site = matches!(ids, [id] if self.tabs.get(id).is_some_and(|tab| {
-            tab.url.starts_with("https://") || tab.url.starts_with("http://")
-        }));
+    fn site_menu_rows(&self, ids: &[TabId], first: TabId, url: &str, cx: &App) -> Vec<NamedRow> {
+        let site = url.starts_with("https://") || url.starts_with("http://");
         let mut rows = vec![(
             "site_settings",
-            Row::conditional("Site settings", site, Action::ConfigureSite),
+            Row::conditional("Site settings", site, Action::ConfigureSite(first)),
         )];
         if !self.private {
             rows.extend([
@@ -330,7 +330,7 @@ impl Browser {
         rows
     }
 
-    fn reopen_submenu(&self, ids: &[TabId], cx: &App) -> Row {
+    fn reopen_submenu(&self, ids: &[TabId], source: &Option<ContainerId>, cx: &App) -> Row {
         let (new, existing) = if self.private {
             ("New normal window", "Reopen in normal window")
         } else {
@@ -346,47 +346,41 @@ impl Browser {
         ];
         if !self.private && ids.iter().any(|&id| !self.is_internal_tab(id)) {
             rows.push(Row::Separator);
-            rows.extend(self.reopen_container_rows(ids));
+            rows.extend(self.reopen_container_rows(source));
         }
         Row::submenu("Reopen in", rows)
     }
 
-    fn reopen_container_rows(&self, ids: &[TabId]) -> Vec<Row> {
-        let mut rows = vec![self.container_destination(ids, "No container".into(), None)];
-        rows.extend(self.menu_containers().map(|container| {
-            self.container_destination(
-                ids,
-                container.name.clone().into(),
-                Some(container.id.clone()),
-            )
-        }));
-        rows.push(Row::action("New container…", Action::ReopenInNewContainer));
-        rows
-    }
-
-    fn container_destination(
+    fn reopen_container_rows(
         &self,
-        ids: &[TabId],
-        label: SharedString,
-        destination: Option<ContainerId>,
-    ) -> Row {
-        let enabled = ids
-            .iter()
-            .filter_map(|id| self.tabs.get(id))
-            .any(|state| state.container != destination);
-        Row::conditional(label, enabled, Action::SetContainer(destination))
+        source: &Option<ContainerId>,
+    ) -> impl Iterator<Item = Row> + '_ {
+        self.container_destinations(source, Action::SetContainer)
+            .chain(std::iter::once(Row::action(
+                "New container…",
+                Action::ReopenInNewContainer,
+            )))
     }
 
     fn open_copy_submenu(&self, ids: &[TabId]) -> Row {
         let source = &self.tabs[&ids[0]].container;
+        let choices = self.container_destinations(source, Action::CopyInContainer);
+        Row::submenu("Open copy in container", choices.collect())
+    }
+
+    fn container_destinations(
+        &self,
+        source: &Option<ContainerId>,
+        action: fn(Option<ContainerId>) -> Action,
+    ) -> impl Iterator<Item = Row> + '_ {
+        let source = source.clone();
         let named = self
             .menu_containers()
             .map(|entry| (entry.name.clone(), Some(entry.id.clone())));
         let destinations = std::iter::once(("No container".into(), None)).chain(named);
-        let choices = destinations
-            .filter(|(_, destination)| destination != source)
-            .map(|(label, destination)| Row::action(label, Action::CopyInContainer(destination)));
-        Row::submenu("Open copy in container", choices.collect())
+        destinations
+            .filter(move |(_, destination)| *destination != source)
+            .map(move |(label, destination)| Row::action(label, action(destination)))
     }
 
     pub(super) fn menu_containers(&self) -> impl Iterator<Item = &Container> {

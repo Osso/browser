@@ -88,9 +88,9 @@ impl Browser {
     }
 
     pub(super) fn show_activated_tab_panel(&mut self, panel: PanelId) {
+        self.remember_panel(panel);
         self.sidebar_view = SidebarView::Tabs;
         self.active_auxiliary = None;
-        self.remember_panel(panel);
         self.active_panel = panel;
     }
 

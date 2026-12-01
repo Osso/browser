@@ -104,7 +104,7 @@ pub enum Zone {
 /// Explicit sidebar selection, independent of the page with keyboard focus.
 #[derive(Default)]
 pub struct TabSelection {
-    selected: HashSet<TabId>,
+    selected: indexmap::IndexSet<TabId>,
     anchor: Option<TabId>,
 }
 
@@ -125,7 +125,7 @@ impl TabSelection {
     }
 
     pub fn forget(&mut self, id: TabId) {
-        self.selected.remove(&id);
+        self.selected.shift_remove(&id);
         if self.anchor == Some(id) {
             self.anchor = None;
         }
@@ -134,7 +134,7 @@ impl TabSelection {
     pub fn toggle(&mut self, tree: &TabTree, id: TabId) {
         let scope = tree.selection_scope(id);
         self.selected.retain(|tab| scope.contains(tab));
-        if !self.selected.remove(&id) {
+        if !self.selected.shift_remove(&id) {
             self.selected.insert(id);
         }
         self.anchor = Some(id);
@@ -694,8 +694,14 @@ mod tests {
         let mut selection = TabSelection::default();
         selection.toggle(&tree, 5);
         selection.toggle(&tree, 2);
-        assert_eq!(selection.menu_targets(&tree, 5), [2, 5]);
-        assert_eq!(selection.menu_targets(&tree, 1), [1]);
+        let targets = selection.menu_targets(&tree, 5);
+        assert_eq!(targets, [2, 5]);
+        assert_eq!(selection.first_menu_target(&targets), Some(5));
+        let targets = selection.menu_targets(&tree, 1);
+        assert_eq!(targets, [1]);
+        assert_eq!(selection.first_menu_target(&targets), Some(1));
+        selection.toggle(&tree, 5);
+        assert_eq!(selection.first_menu_target(&[2]), Some(2));
     }
 
     #[test]

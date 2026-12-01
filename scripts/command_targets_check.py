@@ -98,6 +98,24 @@ def panel_switch_loaded_only(check, _):
     check.page("Atlas")  # There is no loaded tab in Research, so the page must not change.
 
 
+def panel_switch_loaded_folded_child(check, _):
+    seat = check.seat
+    check.start("Atlas")
+    seat.key("b", CHORD)
+    seat.key("space", ("ctrl",))
+    check.navigate("Birch")
+    seat.key("j", CHORD)
+    check.navigate("Cedar")
+    _, rows = check.expect_rows("Birch", "Cedar", label="research-branch-created")
+    check.select("Birch", rows)
+    check.fold("Birch", rows)
+    check.expect_rows("Birch", label="loaded-cedar-is-folded")
+    seat.key("u", CHORD)
+    check.page("Atlas")
+    seat.key("b", CHORD)
+    check.page("Cedar")
+
+
 def move_and_parent_in_tree(check, _):
     seat = check.seat
     check.start("Atlas")
@@ -304,6 +322,8 @@ CASES = (
     (copy_from_auxiliary_views, TARGET_KEYS),
     (copy_from_filtered_tabs, TARGET_KEYS),
     (panel_switch_loaded_only, {**PANEL_OPTIONS, "shortcuts.unload_all_tabs_in_inact_panels": "alt-shift-u"}),
+    (panel_switch_loaded_folded_child, {**PANEL_OPTIONS, "shortcuts.unload_tabs": "alt-shift-u",
+                                        "shortcuts.new_tab_as_first_child": "alt-shift-j"}),
     (move_and_parent_in_tree, {**TREE_CHORDS, **MOVE_KEY, "tabs.move_new_tab": "end"}),
     (move_keeps_selected_panel, {**PANEL_OPTIONS, **MOVE_KEY,
                                  "tabs.activate_last_on_panel_switch": False, "tabs.move_new_tab": "end"}),

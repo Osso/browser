@@ -134,8 +134,8 @@ def panel_histories(check, _):
     seat.key("v", CHORD)
     check.expect_rows("Birch", label="previous-shown-target-is-now-research")
     seat.key("w", ("ctrl",))
-    check.page("Atlas")
-    check.expect_rows("Atlas", label="close-falls-back-to-previous-tab-panel-not-adjacent-queue")
+    check.page("Cedar")
+    check.expect_rows("Cedar", label="close-skips-previous-tab-panel-when-it-is-the-closing-panel")
 
 
 def check_named_history_settings(check, label):
