@@ -21,6 +21,20 @@ pub(super) fn sort_submenu(label: &'static str, enabled: bool, tree: bool) -> Ro
     if !enabled {
         return Row::run(label, None);
     }
+    Row::submenu(label, sort_rows(tree))
+}
+
+pub(super) fn combined_sort_submenu(can_sort_tree: bool) -> Row {
+    let mut rows = Vec::new();
+    if can_sort_tree {
+        rows.extend(sort_rows(true));
+        rows.push(Row::Separator);
+    }
+    rows.extend(sort_rows(false));
+    Row::submenu("Sort", rows)
+}
+
+fn sort_rows(tree: bool) -> Vec<Row> {
     let directions = [
         ("Title (A–Z)", SortKey::Title, false),
         ("Title (Z–A)", SortKey::Title, true),
@@ -29,15 +43,16 @@ pub(super) fn sort_submenu(label: &'static str, enabled: bool, tree: bool) -> Ro
         ("Access time (oldest)", SortKey::AccessTime, false),
         ("Access time (newest)", SortKey::AccessTime, true),
     ];
-    let rows = directions.map(|(label, key, reverse)| {
-        let action = if tree {
-            Action::SortTree(key, reverse)
-        } else {
-            Action::Sort(key, reverse)
-        };
-        Row::action(label, action)
-    });
-    Row::submenu(label, rows.into())
+    directions
+        .into_iter()
+        .map(|(label, key, reverse)| {
+            if tree {
+                Row::action(format!("Tree: {label}"), Action::SortTree(key, reverse))
+            } else {
+                Row::action(label, Action::Sort(key, reverse))
+            }
+        })
+        .collect()
 }
 
 impl Browser {
@@ -164,6 +179,35 @@ mod tests {
                 .collect::<Vec<_>>(),
             [6, 1]
         );
+    }
+
+    #[test]
+    fn noncontiguous_selection_sorts_together_at_its_first_branch() {
+        let mut tree = TabTree::new();
+        for root in [10, 20, 30, 40, 50] {
+            tree.insert(root, 0, Placement::PanelEnd);
+            tree.insert(root + 2, 0, Placement::LastChildOf(root));
+            tree.insert(root + 1, 0, Placement::LastChildOf(root));
+        }
+        tree.fold(40);
+        let mut recursive = tree.clone();
+        tree.sort_branches(&[40, 20], |left, right| right.cmp(&left));
+        let roots = |tree: &TabTree| {
+            tree.rows(0)
+                .into_iter()
+                .filter(|row| row.level == 0)
+                .map(|row| row.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(roots(&tree), [10, 40, 20, 30, 50]);
+        assert_eq!(tree.branch(40), [40, 42, 41]);
+        recursive.sort_subtrees(&[40, 20], |left, right| {
+            (left % 10, right).cmp(&(right % 10, left))
+        });
+        assert_eq!(roots(&recursive), [10, 40, 20, 30, 50]);
+        assert_eq!(recursive.branch(40), [40, 41, 42]);
+        assert_eq!(recursive.branch(30), [30, 32, 31]);
+        assert!(recursive.is_folded(40));
     }
 
     #[test]

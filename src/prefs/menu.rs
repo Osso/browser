@@ -9,7 +9,7 @@ pub(crate) const TAB_LAYOUT: &str = "menu.tab_layout";
 pub(crate) const PANEL_LAYOUT: &str = "menu.tab_panel_layout";
 pub(crate) const IGNORE_CONTAINERS: &str = "menu.ignore_containers";
 
-const TAB_DEFAULT: &str = r#"["tools","move","reopen","open_copy","site_settings","color","sort","sort_tree","-","pin","duplicate","unload","copy_urls","copy_titles","edit_title","-","group","flatten","-","close","edit_layout"]"#;
+const TAB_DEFAULT: &str = r#"["tools","move","reopen","open_copy","site_settings","color","sort_all","-","pin","duplicate","unload","copy_urls","copy_titles","edit_title","-","group","flatten","-","close","edit_layout"]"#;
 const PANEL_DEFAULT: &str = r#"["tools","sort","-","select_all","collapse","dedupe","close","-","save_bookmarks","restore_bookmarks","convert_bookmarks","-","hide","-","settings","link_bookmarks","unlink_bookmarks","new_panel","remove_panel","edit_layout"]"#;
 const TOOL_ACTIONS: &[&str] = &[
     "tools",
@@ -28,6 +28,7 @@ const TAB_ACTIONS: &[&str] = &[
     "color",
     "sort",
     "sort_tree",
+    "sort_all",
     "pin",
     "duplicate",
     "copy_urls",

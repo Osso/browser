@@ -284,6 +284,7 @@ impl Browser {
                 self.move_submenu(panel_move, self.other_windows_available(cx)),
             ),
             ("color", color_submenu((ids.len() == 1).then_some(color))),
+            ("sort_all", sorting::combined_sort_submenu(can_sort_tree)),
             ("sort", sort_submenu("Sort", true, false)),
             ("sort_tree", sort_submenu("Sort tree", can_sort_tree, true)),
             (
