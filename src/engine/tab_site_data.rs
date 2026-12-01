@@ -1,5 +1,8 @@
 //! Remove one site's cookies from the tab's current WebKit session.
 
+use std::ffi::{CStr, CString};
+use std::ptr;
+
 use wpe_webkit::{
     NetworkSession, WebViewExt as _, WebsiteDataManagerExtManual as _, WebsiteDataTypes,
 };
@@ -78,8 +81,19 @@ fn cookie_domain(url: &str) -> Option<String> {
         return None;
     }
     let host = url.host_str()?.trim_end_matches('.');
-    let base = soup::tld_get_base_domain(host);
-    Some(base.as_deref().unwrap_or(host).to_owned())
+    let hostname = CString::new(host).ok()?;
+    // libsoup returns a pointer into the hostname. Keep its storage alive until we copy it.
+    let base = unsafe { soup::ffi::soup_tld_get_base_domain(hostname.as_ptr(), ptr::null_mut()) };
+    if base.is_null() {
+        return Some(host.to_owned());
+    }
+    let domain = unsafe { CStr::from_ptr(base) };
+    Some(
+        domain
+            .to_str()
+            .expect("URL hostname must be ASCII")
+            .to_owned(),
+    )
 }
 
 fn matches_cookie_domain(name: &str, domain: &str) -> bool {
