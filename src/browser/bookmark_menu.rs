@@ -161,13 +161,12 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(popup) = self.bookmarks.popup.as_ref() else {
+        let Some(origin) = self.bookmarks.popup.as_ref().map(|popup| popup.origin) else {
             return;
         };
         let Some(node) = self.bookmarks.tree.node(id).cloned() else {
             return;
         };
-        let origin = popup.origin;
         match action {
             Action::Menu(page) => {
                 self.show_bookmark_popup(origin, View::Menu { id, page }, window, cx)

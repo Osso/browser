@@ -58,9 +58,8 @@ impl Browser {
             ),
             (
                 "convert_bookmarks",
-                Row::conditional(
+                Row::action(
                     "Convert to bookmarks",
-                    self.panel_ids().len() > 1,
                     Action::SavePanelBookmarks(panel, true),
                 ),
             ),

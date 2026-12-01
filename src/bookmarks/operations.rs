@@ -485,6 +485,7 @@ mod tests {
 
     #[test]
     fn panel_bookmark_metadata_survives_refresh_and_snapshot_reload() {
+        const SAVED_TAB_COLOR: u32 = 0x114488;
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("bookmarks.json");
         let mut tree = Bookmarks::default();
@@ -492,7 +493,7 @@ mod tests {
         pin.details = Some(TabBookmarkDetails {
             pinned: true,
             container: Some("work".into()),
-            color: Some(0x114488),
+            color: Some(SAVED_TAB_COLOR),
             custom_title: Some("Calendar".into()),
             ..Default::default()
         });

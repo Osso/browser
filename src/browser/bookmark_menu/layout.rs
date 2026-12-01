@@ -171,6 +171,7 @@ fn find_bookmark_action(
 ) -> Option<(&'static str, Action)> {
     resolve_open_action(key, available, panel, path)
         .or_else(|| resolve_sort_action(key, available))
+        .or_else(|| resolve_create_action(key, available))
         .or_else(|| resolve_bookmark_edit(key, available, path))
 }
 
@@ -216,6 +217,22 @@ fn resolve_sort_action(key: &str, available: &Availability) -> Option<(&'static 
     Some((label, Action::Sort(sort, descending)))
 }
 
+fn resolve_create_action(key: &str, available: &Availability) -> Option<(&'static str, Action)> {
+    if !available.single {
+        return None;
+    }
+    Some(match key {
+        "create_bookmark" => ("Create bookmark", Action::Create(Kind::Bookmark)),
+        "create_folder" => ("Create folder", Action::Create(Kind::Folder)),
+        "create_separator" => ("Create separator", Action::Create(Kind::Separator)),
+        "as_bookmarks" if available.folder => {
+            ("Open as bookmarks panel", Action::OpenAsBookmarksPanel)
+        }
+        "as_tabs" if available.folder => ("Open as tabs panel", Action::OpenAsTabsPanel),
+        _ => return None,
+    })
+}
+
 fn resolve_bookmark_edit(
     key: &str,
     available: &Availability,
@@ -225,17 +242,6 @@ fn resolve_bookmark_edit(
         "edit" if available.editable => ("Edit", Action::Edit),
         "delete" if !available.root => ("Delete", Action::Delete),
         "move" if !available.root => ("Move to  ›", Action::Menu(MenuPage::Move(path))),
-        "create_bookmark" if available.single => {
-            ("Create bookmark", Action::Create(Kind::Bookmark))
-        }
-        "create_folder" if available.single => ("Create folder", Action::Create(Kind::Folder)),
-        "create_separator" if available.single => {
-            ("Create separator", Action::Create(Kind::Separator))
-        }
-        "as_bookmarks" if available.folder => {
-            ("Open as bookmarks panel", Action::OpenAsBookmarksPanel)
-        }
-        "as_tabs" if available.folder => ("Open as tabs panel", Action::OpenAsTabsPanel),
         "collapse" if available.root => ("Collapse all folders", Action::Collapse),
         "paste" => ("Paste bookmarks", Action::Paste),
         "edit_layout" => ("Edit menu layout", Action::EditLayout),

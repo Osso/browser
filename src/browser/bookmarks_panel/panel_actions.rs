@@ -3,10 +3,12 @@ use gpui_kit::{Context, Window};
 
 use super::Browser;
 use super::opening::OpenTabs;
-use crate::bookmarks::{BookmarkFolds, BookmarkId, BookmarkViewKey, Kind, OTHER};
+use crate::bookmarks::{BookmarkFolds, BookmarkId, BookmarkViewKey, Bookmarks, Kind, OTHER};
 use crate::browser::bookmark_menu::FolderAction;
 use crate::containers::ContainerColor;
-use crate::panel_layout::{AuxiliaryPanel, AuxiliaryPanelKind, Panel, PanelIcon};
+use crate::panel_layout::{
+    AuxiliaryPanel, AuxiliaryPanelKind, BookmarkViewSettings, Panel, PanelIcon,
+};
 use crate::tabs::{PanelId, Placement};
 
 #[derive(Clone, Copy)]
@@ -150,21 +152,7 @@ impl Browser {
                     None => tree.insert(parent, Kind::Folder, title, None, added)?,
                 };
                 let unused = tree.refresh_saved(folder, &entries, added)?;
-                let exceptions = tree
-                    .ordered_selection(&[folder], true)
-                    .into_iter()
-                    .filter_map(|node| {
-                        let open = node.kind == Kind::Folder
-                            && node.tab.as_ref().is_some_and(|tab| !tab.folded);
-                        open.then_some(node.id)
-                    })
-                    .collect();
-                let folds = BookmarkFolds {
-                    collapsed: true,
-                    exceptions,
-                };
-                tree.set_folds(BookmarkViewKey::Panel(panel), folds.clone());
-                tree.set_folds(BookmarkViewKey::Subpanel(panel), folds);
+                apply_saved_bookmark_folds(tree, folder, panel);
                 Ok((folder, unused))
             },
             cx,
@@ -288,6 +276,10 @@ impl Browser {
         };
         let mut bookmarks = bookmarks_panel_definition(panel.name, icon, panel.color, root, true);
         bookmarks.hidden = hide;
+        if let Some(settings) = panel.bookmark_view {
+            bookmarks.recent = settings.recent;
+            bookmarks.auto_convert = settings.auto_convert;
+        }
         let was_active = self.active_panel == source;
         let mut layout = self.prefs.borrow().panel_layout().clone();
         layout
@@ -441,6 +433,10 @@ impl Browser {
         panel.name = source.name;
         panel.color = source.color;
         panel.linked_bookmark_folder = Some(root);
+        panel.bookmark_view = Some(BookmarkViewSettings {
+            recent: source.recent,
+            auto_convert: source.auto_convert,
+        });
         panel.icon = if source.icon == PanelIcon::Books {
             PanelIcon::Tabs
         } else {
@@ -519,6 +515,24 @@ impl Browser {
         cx.refresh_windows();
         Ok(id)
     }
+}
+
+fn apply_saved_bookmark_folds(tree: &mut Bookmarks, folder: BookmarkId, panel: PanelId) {
+    let exceptions = tree
+        .ordered_selection(&[folder], true)
+        .into_iter()
+        .filter_map(|node| {
+            let open =
+                node.kind == Kind::Folder && node.tab.as_ref().is_some_and(|tab| !tab.folded);
+            open.then_some(node.id)
+        })
+        .collect();
+    let folds = BookmarkFolds {
+        collapsed: true,
+        exceptions,
+    };
+    tree.set_folds(BookmarkViewKey::Panel(panel), folds.clone());
+    tree.set_folds(BookmarkViewKey::Subpanel(panel), folds);
 }
 
 fn bookmarks_panel_definition(

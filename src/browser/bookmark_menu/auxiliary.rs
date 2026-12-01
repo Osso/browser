@@ -39,29 +39,39 @@ fn bookmark_panel_action(
     key: &str,
     panel: Option<&AuxiliaryPanel>,
 ) -> Option<(&'static str, Action)> {
-    let recent = panel.is_some_and(|panel| panel.recent);
-    let rooted = panel.is_some_and(|panel| panel.root.is_some());
     Some(match key {
-        "collapse" if !recent => ("Collapse all folders", Action::Collapse),
-        "switch_view" if panel.is_some() => {
-            let label = if recent {
+        "collapse" if panel.is_none_or(|panel| !panel.recent) => {
+            ("Collapse all folders", Action::Collapse)
+        }
+        "unload" => ("Unload panel type", Action::Unload),
+        "settings" => ("Panel settings", Action::Settings),
+        "sidebar_settings" => ("Settings in sidebar", Action::SidebarSettings),
+        "paste" => ("Paste bookmarks", Action::Paste),
+        "edit_layout" => ("Edit menu layout", Action::EditLayout),
+        _ => return configured_bookmark_panel_action(key, panel?),
+    })
+}
+
+fn configured_bookmark_panel_action(
+    key: &str,
+    panel: &AuxiliaryPanel,
+) -> Option<(&'static str, Action)> {
+    let rooted = panel.root.is_some();
+    Some(match key {
+        "switch_view" => {
+            let label = if panel.recent {
                 "Switch to tree view"
             } else {
                 "Switch to recent view"
             };
             (label, Action::SwitchView)
         }
-        "choose_root" if panel.is_some() => ("Choose root folder…", Action::ChooseRoot),
+        "choose_root" => ("Choose root folder…", Action::ChooseRoot),
         "all_folders" if rooted => ("Use all bookmark folders", Action::AllFolders),
-        "auto_convert" if rooted => (auto_convert_label(panel?.auto_convert), Action::AutoConvert),
+        "auto_convert" if rooted => (auto_convert_label(panel.auto_convert), Action::AutoConvert),
         "convert_tabs" if rooted => ("Convert to tabs panel", Action::Convert),
-        "unload" => ("Unload panel type", Action::Unload),
-        "settings" => ("Panel settings", Action::Settings),
-        "sidebar_settings" => ("Settings in sidebar", Action::SidebarSettings),
-        "hide" if panel.is_some() => ("Hide panel", Action::Hide),
-        "remove" if panel.is_some() => ("Remove panel", Action::Remove),
-        "paste" => ("Paste bookmarks", Action::Paste),
-        "edit_layout" => ("Edit menu layout", Action::EditLayout),
+        "hide" => ("Hide panel", Action::Hide),
+        "remove" => ("Remove panel", Action::Remove),
         _ => return None,
     })
 }

@@ -138,6 +138,12 @@ pub struct NewTabButton {
     pub container: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct BookmarkViewSettings {
+    pub recent: bool,
+    pub auto_convert: bool,
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default)]
 pub struct Panel {
@@ -157,6 +163,8 @@ pub struct Panel {
     pub no_empty: bool,
     pub new_tab_buttons: Vec<NewTabButton>,
     pub linked_bookmark_folder: Option<BookmarkId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bookmark_view: Option<BookmarkViewSettings>,
 }
 
 impl Default for Panel {
@@ -176,6 +184,7 @@ impl Default for Panel {
             no_empty: false,
             new_tab_buttons: Vec::new(),
             linked_bookmark_folder: None,
+            bookmark_view: None,
         }
     }
 }
