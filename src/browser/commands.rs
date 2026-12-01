@@ -100,34 +100,46 @@ impl Browser {
             "loop_panels_forwards" => self.loop_panels(Direction::Next, window, cx),
             "loop_panels_backwards" => self.loop_panels(Direction::Previous, window, cx),
             "switch_to_prev_panel" => self.switch_to_previous_panel(window, cx),
+            "open_bookmarks_sub_panel" => self.toggle_bookmarks(cx),
             "new_tab_on_panel" => self.open_panel_tab(
                 self.active_panel,
                 "keybindings.kbNewTabInPanelPos",
                 window,
                 cx,
             ),
-            "new_tab_in_group" => self.open_related_tab(
-                self.active,
-                Placement::AfterOpenerBranch(self.active),
-                None,
-                window,
-                cx,
-            ),
-            "new_tab_as_first_child" => self.open_related_tab(
-                self.active,
-                Placement::FirstChildOf(self.active),
-                None,
-                window,
-                cx,
-            ),
-            "new_tab_as_last_child" => self.open_related_tab(
-                self.active,
-                Placement::LastChildOf(self.active),
-                None,
-                window,
-                cx,
-            ),
-            _ => self.run_tab_command(command, window, cx),
+            _ => self.run_tree_command(command, window, cx),
+        }
+    }
+
+    fn run_tree_command(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let active = self.active;
+        let placement = match command {
+            "new_tab_in_group" => Placement::AfterOpenerBranch(active),
+            "new_tab_as_first_child" => Placement::FirstChildOf(active),
+            "new_tab_as_last_child" => Placement::LastChildOf(active),
+            _ => return self.run_tab_command(command, window, cx),
+        };
+        self.open_related_tab(active, placement, None, window, cx);
+    }
+
+    fn run_selection_command(
+        &mut self,
+        command: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match command {
+            "activate" => self.activate_sidebar_selection(window, cx),
+            "reset_selection" => self.reset_sidebar_selection(cx),
+            "up" => self.step_selection(Direction::Previous, false, cx),
+            "down" => self.step_selection(Direction::Next, false, cx),
+            "up_shift" => self.step_selection(Direction::Previous, true, cx),
+            "down_shift" => self.step_selection(Direction::Next, true, cx),
+            "sel_prev_panel" => self.step_panel_selection(Direction::Previous, cx),
+            "sel_next_panel" => self.step_panel_selection(Direction::Next, cx),
+            "lock_selection" => self.commands.selection_locked = !self.commands.selection_locked,
+            "menu" => self.open_shortcut_menu(window, cx),
+            _ => self.run_tab_management(command, window, cx),
         }
     }
 
@@ -152,19 +164,9 @@ impl Browser {
             "switch_to_parent_tab" => self.activate_parent(window, cx),
             "scroll_to_active_panel_top" => self.scroll_panel(Direction::Previous, cx),
             "scroll_to_active_panel_bottom" => self.scroll_panel(Direction::Next, cx),
-            "activate" => self.activate_sidebar_selection(window, cx),
-            "reset_selection" => self.reset_sidebar_selection(cx),
             "hide_act_panel" => self.hide_tab_panel(panel, window, cx),
             "open_panel_config" => self.open_panel_config(window, cx),
-            "up" => self.step_selection(Direction::Previous, false, cx),
-            "down" => self.step_selection(Direction::Next, false, cx),
-            "up_shift" => self.step_selection(Direction::Previous, true, cx),
-            "down_shift" => self.step_selection(Direction::Next, true, cx),
-            "sel_prev_panel" => self.step_panel_selection(Direction::Previous, cx),
-            "sel_next_panel" => self.step_panel_selection(Direction::Next, cx),
-            "lock_selection" => self.commands.selection_locked = !self.commands.selection_locked,
-            "menu" => self.open_shortcut_menu(window, cx),
-            _ => self.run_tab_management(command, window, cx),
+            _ => self.run_selection_command(command, window, cx),
         }
     }
 
@@ -241,12 +243,17 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut panels: Vec<_> = (0..PANELS.len())
-            .filter(|&panel| self.panel_shown(panel))
-            .collect();
-        if !shown_only {
-            panels.extend((0..PANELS.len()).filter(|&panel| !self.panel_shown(panel)));
-        }
+        let hide_empty = self.prefs.borrow().bool("sidebar.hide_empty_panels");
+        let hidden = |panel: PanelId| {
+            self.manually_hidden_panels[panel] || (hide_empty && self.tree.count(panel) == 0)
+        };
+        let (mut panels, hidden_panels): (Vec<_>, Vec<_>) =
+            (0..PANELS.len()).partition(|&panel| !hidden(panel));
+        panels.extend(
+            hidden_panels
+                .into_iter()
+                .filter(|&panel| !shown_only || panel == self.active_panel),
+        );
         let Some(index) = panels.iter().position(|&panel| panel == self.active_panel) else {
             return;
         };
@@ -686,7 +693,7 @@ fn expand_template(template: &str, tab: &super::TabState) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Direction, Timeline};
 
     #[test]
     fn activation_history_supports_back_and_forward_and_skips_closed_tabs() {

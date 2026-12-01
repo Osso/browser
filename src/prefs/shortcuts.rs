@@ -80,6 +80,7 @@ shortcuts! {
     ("sort_panel_tabs_by_time_asc", "", "Sort panel tabs by time asc"),
     ("sort_panel_tabs_by_time_des", "", "Sort panel tabs by time des"),
     ("open_panel_config", "", "Open panel config"),
+    ("open_bookmarks_sub_panel", "", "Open the bookmarks sidebar"),
     ("copy_title", "", "Copy title"),
     ("copy_url", "", "Copy url"),
     ("copy_tmplt_0", "", "Copy tmplt 0"),

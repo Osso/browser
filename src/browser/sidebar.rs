@@ -8,7 +8,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::bookmarks_panel::BOOKMARKS_NAV;
-use super::mouse::{PanelClick, WheelZone};
+use super::mouse::{self, WheelZone};
 use super::sidebar_search::{Destination, ResultKey, result_style};
 use super::style::{self, PanelColor, icon, scaled_px};
 use super::tab_menu::Target;
@@ -519,21 +519,22 @@ impl Browser {
         let swept = self.ranged_tabs();
         v_flex()
             .id(("tab-list", usize::from(needle.is_some())))
-
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .track_scroll(if needle.is_some() { &self.sidebar_search.scroll } else { &self.commands.scroll })
+            .track_scroll(if needle.is_some() {
+                &self.sidebar_search.scroll
+            } else {
+                &self.commands.scroll
+            })
             .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
                 this.sidebar_scroll(WheelZone::Tabs, event, window, cx);
             }))
             .px(scaled_px(style::MARGIN))
             .gap(scaled_px(style::MARGIN))
-            .children(
-                rows.iter()
-                    .enumerate()
-                    .map(|(index, row)| self.render_tab_row(&rows, index, *row, swept.contains(&row.id), cx)),
-            )
+            .children(rows.iter().enumerate().map(|(index, row)| {
+                self.render_tab_row(&rows, index, *row, swept.contains(&row.id), cx)
+            }))
             .when(!self.sidebar_is_previewing_or_filtering(), |list| {
                 list.child(self.render_new_tab_bar(cx))
                     .child(self.render_tab_list_end(&rows, cx))
@@ -548,26 +549,7 @@ impl Browser {
             .relative()
             .flex_1()
             .min_h(scaled_px(64.))
-            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-                let click = if event.click_count() == 2 {
-                    PanelClick::Double
-                } else {
-                    PanelClick::Left
-                };
-                this.empty_panel_click(click, window, cx);
-            }))
-            .on_mouse_down(
-                MouseButton::Middle,
-                cx.listener(|this, _, window, cx| {
-                    this.empty_panel_click(PanelClick::Middle, window, cx);
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Right,
-                cx.listener(|this, _, window, cx| {
-                    this.empty_panel_click(PanelClick::Right, window, cx);
-                }),
-            )
+            .map(|area| mouse::register_blank_panel(area, cx))
             .when_some(end_level, |this, level| {
                 this.child(drop_line(level, scaled_px(-style::MARGIN)))
             })
@@ -817,33 +799,7 @@ impl Browser {
             .group_hover("tab-row", |s| s.visible())
             .hover(|s| s.bg(style::hover_overlay()))
             .child(icon_svg(icon::CLOSE, 18., tab_fg(id == self.active)).opacity(0.7))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _, window, cx| {
-                    cx.stop_propagation();
-                    if !this.prefs.borrow().bool("mouse.tabCloseOnMouseUp") {
-                        this.close_tab(id, window, cx);
-                    }
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Middle,
-                cx.listener(move |this, _, window, cx| {
-                    cx.stop_propagation();
-                    let action = this
-                        .prefs
-                        .borrow()
-                        .str("mouse.tabCloseMiddleClick")
-                        .to_owned();
-                    this.run_mouse_tab_action(id, &action, window, cx);
-                }),
-            )
-            .on_click(cx.listener(move |this, _, window, cx| {
-                cx.stop_propagation();
-                if this.prefs.borrow().bool("mouse.tabCloseOnMouseUp") {
-                    this.close_tab(id, window, cx);
-                }
-            }))
+            .map(|button| mouse::register_close_button(button, id, cx))
     }
 
     /// Sidebery's new-tab bar after the tabs: a wide "+" and the panel's

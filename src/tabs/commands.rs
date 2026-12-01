@@ -154,15 +154,7 @@ impl TabTree {
             }
             TreeMove::Down | TreeMove::Outdent => self.outdent_destination(node.parent?)?,
             TreeMove::Indent => (Some(previous?.id), None),
-            TreeMove::Start => (
-                None,
-                self.sibling_at(self.panel_start(panel), index).or_else(|| {
-                    self.nodes
-                        .get(self.panel_start(panel))
-                        .filter(|first| first.panel == panel)
-                        .map(|first| first.id)
-                }),
-            ),
+            TreeMove::Start => (None, Some(self.nodes[self.panel_start(panel)].id)),
             TreeMove::End => (None, None),
         };
         Some(Drop {

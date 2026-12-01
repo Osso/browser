@@ -159,7 +159,7 @@ fn next_selection(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Direction, next_selection};
 
     #[test]
     fn keyboard_selection_starts_on_active_and_can_wrap() {

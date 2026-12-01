@@ -990,19 +990,7 @@ impl Render for Browser {
             .id("browser")
             .key_context("Browser")
             .capture_key_down(cx.listener(Self::dispatch_shortcut))
-            .on_mouse_move(cx.listener(|this, event, _, _| this.track_mouse_motion(event)))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, event, _, cx| this.release_tab_hold(event, cx)),
-            )
-            .on_mouse_up(
-                MouseButton::Right,
-                cx.listener(|this, event, _, cx| this.release_tab_hold(event, cx)),
-            )
-            .on_mouse_up(
-                MouseButton::Middle,
-                cx.listener(|this, _, window, cx| this.finish_close_range(window, cx)),
-            )
+            .map(|root| mouse::register_window(root, cx))
             .on_action(cx.listener(Self::new_tab))
             .on_action(cx.listener(Self::toggle_sidebar_search))
             .on_action(cx.listener(Self::hide_overlays))

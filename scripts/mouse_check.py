@@ -12,8 +12,8 @@ from pathlib import Path
 
 from config_check import Checks, filter_rows, prefs, region_text
 from layout import (
-    CONFIG_ROW_ACTION, CONFIG_VALUE_EDIT, PAGE_MIDDLE, SETTINGS_BUTTON, SIDEBAR_EMPTY,
-    SIDEBAR_WIDTH, TAB_LIST_REGION, TAB_LIST_TOP, seat_px,
+    CONFIG_SHORTCUT_ACTION, CONFIG_SHORTCUT_EDIT, CONFIG_SHORTCUT_REGION, PAGE_MIDDLE,
+    SETTINGS_BUTTON, SIDEBAR_EMPTY, SIDEBAR_WIDTH, STYLE, TAB_LIST_REGION,
 )
 from seat import Seat, TARGET, serve_fixtures
 from sidebar_check import Check, TABS, panel_button, require
@@ -21,6 +21,14 @@ from sidebar_check import Check, TABS, panel_button, require
 
 SHORTCUT = "shortcuts.activate_prev_active_tab"
 NEW_CHORD = "alt-shift-k"
+TREE_CHORDS = {
+    "shortcuts.new_tab_as_first_child": "alt-shift-j",
+    "shortcuts.new_tab_as_last_child": "alt-shift-l",
+    "shortcuts.switch_to_parent_tab": "alt-shift-a",
+    "shortcuts.fold_branch": "alt-shift-f",
+    "shortcuts.expand_branch": "alt-shift-g",
+    "shortcuts.move_tabs_up": "alt-shift-m",
+}
 
 
 def double_click(seat, point):
@@ -41,13 +49,10 @@ def contains_text(image, box, text):
 
 def edit_shortcut(seat, checks):
     filter_rows(seat, SHORTCUT)
-    offset = seat_px(52)
-    action = CONFIG_ROW_ACTION[0], CONFIG_ROW_ACTION[1] + offset
-    value = CONFIG_VALUE_EDIT[0], CONFIG_VALUE_EDIT[1] + offset
-    page = (SIDEBAR_WIDTH, TAB_LIST_TOP, 1280, 350)
-    checks.check(seat, "shortcut-section-visible", lambda image: contains_text(image, page, "unbound"))
-    seat.click(*action)
-    seat.click(*value)
+    checks.check(seat, "shortcut-section-visible", lambda image: contains_text(image, CONFIG_SHORTCUT_REGION, "unbound"))
+    require(checks.results[-1]["ok"], "the shortcuts section was not visible")
+    seat.click(*CONFIG_SHORTCUT_ACTION)
+    seat.click(*CONFIG_SHORTCUT_EDIT)
     seat.key("a", ("ctrl",))
     seat.type("Alt+Shift+K")
     seat.key("Return")
@@ -128,6 +133,59 @@ def duplicate_visible(image, title):
     return None
 
 
+def tree_shortcuts(check):
+    seat = check.seat
+    check.start()
+    press_key = lambda key: seat.key(key, ("alt", "shift"))
+    press_key("j")
+    check.navigate("Birch")
+    press_key("a")
+    check.page("Atlas")
+    press_key("l")
+    check.navigate("Cedar")
+    seat.key("space", ("ctrl", "shift"))
+    check.navigate("Delta")
+    image, rows = check.expect_rows("Atlas", "Birch", "Cedar", "Delta", label="child-and-sibling-placement")
+    for child in ("Birch", "Cedar", "Delta"):
+        check.indent(image, rows, child, "Atlas", STYLE["INDENT"])
+    check.select("Atlas", rows)
+    press_key("f")
+    check.expect_rows("Atlas", label="fold-shortcut-hides-children")
+    press_key("g")
+    _, rows = check.expect_rows("Atlas", "Birch", "Cedar", "Delta", label="expand-shortcut-reveals-children")
+    check.select("Cedar", rows)
+    press_key("m")
+    check.expect_rows("Atlas", "Cedar", "Birch", "Delta", label="move-up-carries-tab")
+    seat.key("Down", ("alt",))
+    check.page("Cedar")
+    seat.key("Down", ("alt",))
+    seat.key("space", ("alt",))
+    check.page("Birch")
+    seat.key("e", ("ctrl",))
+    check.wait("sidebar-toggle-hides-rows", lambda image: matching_rows(check, image))
+    seat.key("e", ("ctrl",))
+    check.expect_rows("Atlas", "Cedar", "Birch", "Delta", label="sidebar-toggle-restores-rows")
+
+
+def horizontal_panels(check):
+    seat = check.seat
+    check.start()
+    for title in ("Birch", "Cedar"):
+        seat.key("period", ("alt",))
+        seat.key("space", ("ctrl",))
+        check.navigate(title)
+    seat.key("comma", ("alt",))
+    seat.key("comma", ("alt",))
+    check.page("Atlas")
+    seat.move(*SIDEBAR_EMPTY)
+    seat._pointer("scrollx 1")
+    seat._pointer("scrollx 1")
+    check.page("Birch")
+    time.sleep(0.32)
+    seat._pointer("scrollx 1")
+    check.page("Cedar")
+
+
 def restarted(check):
     require(prefs(check.seat).get(SHORTCUT) == NEW_CHORD, repr(prefs(check.seat)))
     check.start("Atlas")
@@ -169,6 +227,13 @@ def main():
         persisted = (out / "defaults/config/browser/prefs.toml").read_text()
         (second / "prefs.toml").write_text(persisted)
         run_case(args.binary.resolve(), out / "restart", base, lambda check, _: restarted(check))
+        run_case(args.binary.resolve(), out / "tree-shortcuts", base, lambda check, _: tree_shortcuts(check), TREE_CHORDS)
+        run_case(args.binary.resolve(), out / "horizontal-panels", base, lambda check, _: horizontal_panels(check), {
+            "sidebar.hide_empty_panels": False,
+            "mouse.hScrollAction": "switch_panels",
+            "mouse.onePanelSwitchPerScroll": True,
+            "mouse.navSwitchPanelsDelay": 300,
+        })
         run_case(args.binary.resolve(), out / "wheel-hold-sweep", base, lambda check, _: wheel_and_hold(check), {
             "mouse.scrollThroughTabs": "psp",
             "mouse.tabLongRightClick": "dup_child",

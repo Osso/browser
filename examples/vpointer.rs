@@ -5,7 +5,7 @@
 //! keeps a single device for a whole test run.
 //!
 //! usage: vpointer WIDTH HEIGHT, then one command per line:
-//!   move X Y | down BUTTON | up BUTTON | click BUTTON | scroll STEPS
+//!   move X Y | down BUTTON | up BUTTON | click BUTTON | scroll STEPS | scrollx STEPS
 //! BUTTON is left, middle or right; positive STEPS scroll down. Each command
 //! is answered with "ok" once the compositor has processed it.
 
@@ -85,15 +85,15 @@ fn run_command(
                 pointer.button(time, code, wl_pointer::ButtonState::Released);
             }
         }
-        Some("scroll") => {
+        Some(verb @ ("scroll" | "scrollx")) => {
             let steps: i32 = parse(words.next(), "steps")?;
+            let axis = if verb == "scrollx" {
+                wl_pointer::Axis::HorizontalScroll
+            } else {
+                wl_pointer::Axis::VerticalScroll
+            };
             pointer.axis_source(wl_pointer::AxisSource::Wheel);
-            pointer.axis_discrete(
-                time,
-                wl_pointer::Axis::VerticalScroll,
-                15.0 * f64::from(steps),
-                steps,
-            );
+            pointer.axis_discrete(time, axis, 15.0 * f64::from(steps), steps);
         }
         _ => return Err(format!("unknown command {line:?}")),
     }

@@ -4,112 +4,19 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::*;
 
-use super::style::{self, scaled_px};
+use super::style::scaled_px;
 use super::tab_menu::{Action, Target};
 use super::{Browser, SidebarView};
 use crate::engine::{Command, TabId};
 use crate::prefs::Prefs;
 use crate::tabs::{Direction, PanelId, Placement};
 
-const WHEEL_IDLE: Duration = Duration::from_millis(500);
+mod wheel;
+
+pub(super) use wheel::WheelZone;
+use wheel::{PanelWheel, WheelAxis};
+
 const HOLD_SLOP: f32 = 6.;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum WheelZone {
-    Navigation,
-    Tabs,
-    Pinned,
-}
-
-#[derive(Default)]
-struct WheelAxis {
-    last: Option<(Instant, WheelZone)>,
-    accumulated: Pixels,
-}
-
-impl WheelAxis {
-    fn accepts(&mut self, now: Instant, input: WheelDelta, config: WheelThreshold) -> bool {
-        let continuing = self.last.is_some_and(|(last, zone)| {
-            zone == input.zone && now.duration_since(last) < WHEEL_IDLE
-        });
-        self.last = Some((now, input.zone));
-        if !input.precise || !config.enabled {
-            self.accumulated = px(0.);
-            return true;
-        }
-        self.accumulated = match (config.accumulate, continuing) {
-            (true, false) => px(0.),
-            (true, true) => self.accumulated + input.amount,
-            (false, _) => input.amount,
-        };
-        if self.accumulated.abs() <= config.pixels {
-            return false;
-        }
-        self.accumulated = px(0.);
-        true
-    }
-}
-
-#[derive(Clone, Copy)]
-struct WheelDelta {
-    zone: WheelZone,
-    amount: Pixels,
-    precise: bool,
-}
-
-struct WheelThreshold {
-    enabled: bool,
-    accumulate: bool,
-    pixels: Pixels,
-}
-
-impl WheelThreshold {
-    fn read(prefs: &Prefs, horizontal: bool) -> Self {
-        let (amount, accumulate) = if horizontal {
-            ("mouse.wheelThresholdX", "mouse.wheelAccumulationX")
-        } else {
-            ("mouse.wheelThresholdY", "mouse.wheelAccumulationY")
-        };
-        Self {
-            enabled: prefs.bool("mouse.wheelThreshold"),
-            accumulate: prefs.bool(accumulate),
-            pixels: scaled_px(prefs.int(amount) as f32),
-        }
-    }
-}
-
-#[derive(Default)]
-struct PanelWheel {
-    last_switch: Option<Instant>,
-    last_horizontal: Option<(Instant, Direction)>,
-}
-
-impl PanelWheel {
-    fn allows(
-        &mut self,
-        now: Instant,
-        delay: Duration,
-        single_direction: Option<Direction>,
-    ) -> bool {
-        if let Some(direction) = single_direction {
-            let repeating = self.last_horizontal.is_some_and(|(last, previous)| {
-                previous == direction && now.duration_since(last) < delay
-            });
-            self.last_horizontal = Some((now, direction));
-            if repeating {
-                return false;
-            }
-        }
-        if self
-            .last_switch
-            .is_some_and(|last| now.duration_since(last) < delay)
-        {
-            return false;
-        }
-        self.last_switch = Some(now);
-        true
-    }
-}
 
 #[derive(Default)]
 pub(super) struct SidebarMouse {
@@ -135,42 +42,8 @@ struct CloseRange {
     end: TabId,
 }
 
-struct TabWheel {
-    global: bool,
-    cyclic: bool,
-    visible: bool,
-    skip_unloaded: bool,
-    pinned: Option<bool>,
-    preselect: bool,
-    start_on_active: bool,
-    preselect_delay: Duration,
-}
-
-impl TabWheel {
-    fn read(prefs: &Prefs, zone: WheelZone, modifiers: Modifiers) -> Option<Self> {
-        let mode = prefs.str("mouse.scrollThroughTabs");
-        if mode == "none" {
-            return None;
-        }
-        let pinned_bar = zone == WheelZone::Pinned;
-        let global = mode == "global" || (mode == "psg" && !pinned_bar);
-        Some(Self {
-            global: global ^ modifiers.shift,
-            cyclic: prefs.bool("mouse.scrollThroughTabsCyclic") ^ modifiers.control,
-            visible: prefs.bool("mouse.scrollThroughVisibleTabs"),
-            skip_unloaded: prefs.bool("mouse.scrollThroughTabsSkipDiscarded"),
-            pinned: prefs
-                .bool("mouse.scrollThroughTabsGlobPinIsolate")
-                .then_some(pinned_bar),
-            preselect: matches!(mode, "psp" | "psg") && !pinned_bar,
-            start_on_active: prefs.bool("mouse.scrollThroughTabsPreselAct"),
-            preselect_delay: duration(prefs, "mouse.scrollThroughTabsPreselDelay"),
-        })
-    }
-}
-
 #[derive(Clone, Copy)]
-pub(super) enum PanelClick {
+enum PanelClick {
     Left,
     Double,
     Middle,
@@ -201,243 +74,80 @@ fn duration(prefs: &Prefs, name: &str) -> Duration {
     Duration::from_millis(prefs.int(name) as u64)
 }
 
-fn wheel_direction(delta: Pixels) -> Direction {
-    if delta < px(0.) {
-        Direction::Next
-    } else {
-        Direction::Previous
-    }
+pub(super) fn register_window(root: Stateful<Div>, cx: &mut Context<Browser>) -> Stateful<Div> {
+    root.on_mouse_move(cx.listener(|this, event, _, _| this.track_mouse_motion(event)))
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|this, event, _, cx| this.release_tab_hold(event, cx)),
+        )
+        .on_mouse_up(
+            MouseButton::Right,
+            cx.listener(|this, event, _, cx| this.release_tab_hold(event, cx)),
+        )
+        .on_mouse_up(
+            MouseButton::Middle,
+            cx.listener(|this, _, window, cx| this.finish_close_range(window, cx)),
+        )
 }
 
-fn next_tab(ids: &[TabId], active: TabId, direction: Direction, cyclic: bool) -> Option<TabId> {
-    let index = match ids.iter().position(|&tab| tab == active) {
-        Some(index) => direction.adjacent(index, ids.len(), cyclic),
-        None => direction.edge(ids.len()),
-    }?;
-    Some(ids[index])
+pub(super) fn register_blank_panel(
+    area: Stateful<Div>,
+    cx: &mut Context<Browser>,
+) -> Stateful<Div> {
+    area.on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+        let click = if event.click_count() == 2 {
+            PanelClick::Double
+        } else {
+            PanelClick::Left
+        };
+        this.empty_panel_click(click, window, cx);
+    }))
+    .on_mouse_down(
+        MouseButton::Middle,
+        cx.listener(|this, _, window, cx| this.empty_panel_click(PanelClick::Middle, window, cx)),
+    )
+    .on_mouse_up(
+        MouseButton::Right,
+        cx.listener(|this, _, window, cx| this.empty_panel_click(PanelClick::Right, window, cx)),
+    )
+}
+
+pub(super) fn register_close_button(
+    button: Stateful<Div>,
+    id: TabId,
+    cx: &mut Context<Browser>,
+) -> Stateful<Div> {
+    button
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                if !this.prefs.borrow().bool("mouse.tabCloseOnMouseUp") {
+                    this.close_tab(id, window, cx);
+                }
+            }),
+        )
+        .on_mouse_down(
+            MouseButton::Middle,
+            cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                let action = this
+                    .prefs
+                    .borrow()
+                    .str("mouse.tabCloseMiddleClick")
+                    .to_owned();
+                this.run_mouse_tab_action(id, &action, window, cx);
+            }),
+        )
+        .on_click(cx.listener(move |this, _, window, cx| {
+            cx.stop_propagation();
+            if this.prefs.borrow().bool("mouse.tabCloseOnMouseUp") {
+                this.close_tab(id, window, cx);
+            }
+        }))
 }
 
 impl Browser {
-    pub(super) fn sidebar_scroll(
-        &mut self,
-        zone: WheelZone,
-        event: &ScrollEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let delta = event.delta.pixel_delta(scaled_px(style::TAB_HEIGHT));
-        let horizontal = delta.x.abs() > delta.y.abs();
-        let amount = if horizontal { delta.x } else { delta.y };
-        if amount == px(0.) {
-            return;
-        }
-        let input = WheelDelta {
-            zone,
-            amount,
-            precise: event.delta.precise(),
-        };
-        let now = Instant::now();
-        if horizontal {
-            self.scroll_horizontal(input, now, window, cx);
-        } else if zone == WheelZone::Navigation {
-            self.scroll_navigation(input, now, window, cx);
-        } else {
-            self.scroll_tabs(input, event, now, window, cx);
-        }
-    }
-
-    fn scroll_horizontal(
-        &mut self,
-        input: WheelDelta,
-        now: Instant,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let prefs = self.prefs.borrow();
-        let action = prefs.str("mouse.hScrollAction").to_owned();
-        let threshold = WheelThreshold::read(&prefs, true);
-        let single = prefs.bool("mouse.onePanelSwitchPerScroll");
-        drop(prefs);
-        if action == "none" {
-            return;
-        }
-        cx.stop_propagation();
-        if !self.mouse.horizontal.accepts(now, input, threshold) {
-            return;
-        }
-        let direction = wheel_direction(input.amount);
-        if action == "switch_panels" {
-            self.scroll_panels(direction, now, single.then_some(direction), window, cx);
-        } else {
-            self.step_activation(direction, false, window, cx);
-        }
-    }
-
-    fn scroll_navigation(
-        &mut self,
-        input: WheelDelta,
-        now: Instant,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let prefs = self.prefs.borrow();
-        let enabled = prefs.bool("sidebar.wheel_switches_panels");
-        let threshold = WheelThreshold::read(&prefs, false);
-        drop(prefs);
-        if enabled && self.mouse.vertical.accepts(now, input, threshold) {
-            self.scroll_panels(wheel_direction(input.amount), now, None, window, cx);
-        }
-    }
-
-    fn scroll_panels(
-        &mut self,
-        direction: Direction,
-        now: Instant,
-        single: Option<Direction>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let delay = duration(&self.prefs.borrow(), "mouse.navSwitchPanelsDelay");
-        if self.mouse.panel_wheel.allows(now, delay, single) {
-            self.step_panel(direction, true, false, window, cx);
-        }
-    }
-
-    fn scroll_tabs(
-        &mut self,
-        input: WheelDelta,
-        event: &ScrollEvent,
-        now: Instant,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let prefs = self.prefs.borrow();
-        let Some(policy) = TabWheel::read(&prefs, input.zone, event.modifiers) else {
-            return;
-        };
-        let regular_scroll =
-            input.zone == WheelZone::Tabs && self.scroll_area_contains(&prefs, event.position.x);
-        if regular_scroll || (!policy.preselect && !self.selected_tabs().is_empty()) {
-            return;
-        }
-        let threshold = WheelThreshold::read(&prefs, false);
-        drop(prefs);
-        cx.stop_propagation();
-        if self.mouse.vertical.accepts(now, input, threshold) {
-            self.advance_tab_wheel(policy, wheel_direction(input.amount), now, window, cx);
-        }
-    }
-
-    fn scroll_area_contains(&self, prefs: &Prefs, x: Pixels) -> bool {
-        let scroll = &self.commands.scroll;
-        if prefs.bool("mouse.scrollThroughTabsExceptOverflow") {
-            return scroll.max_offset().y > px(0.);
-        }
-        let area = prefs.int("mouse.scrollThroughTabsScrollArea");
-        let bounds = scroll.bounds();
-        match area.cmp(&0) {
-            std::cmp::Ordering::Greater => x > bounds.right() - scaled_px(area as f32),
-            std::cmp::Ordering::Less => x < bounds.left() + scaled_px(area.abs() as f32),
-            std::cmp::Ordering::Equal => false,
-        }
-    }
-
-    fn advance_tab_wheel(
-        &mut self,
-        policy: TabWheel,
-        direction: Direction,
-        now: Instant,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let panel = (!policy.global).then_some(self.active_panel);
-        let mut ids = if policy.pinned == Some(false) {
-            Vec::new()
-        } else {
-            self.tree.pinned()
-        };
-        if policy.pinned != Some(true) {
-            ids.extend(self.tree.ordered_unpinned(panel, policy.visible));
-        }
-        if policy.skip_unloaded {
-            ids.retain(|&id| !self.is_unloaded(id));
-        }
-        if policy.preselect {
-            self.preselect_tab(&ids, &policy, direction, now, cx);
-        } else if let Some(id) = next_tab(&ids, self.active, direction, policy.cyclic) {
-            self.reveal_and_activate(id, window, cx);
-        }
-    }
-
-    pub(super) fn cycle_active_tabs(
-        &mut self,
-        direction: Direction,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let prefs = self.prefs.borrow();
-        let policy = TabWheel {
-            global: prefs.str("mouse.scrollThroughTabs") == "global",
-            cyclic: prefs.bool("mouse.scrollThroughTabsCyclic"),
-            visible: prefs.bool("mouse.scrollThroughVisibleTabs"),
-            skip_unloaded: prefs.bool("mouse.scrollThroughTabsSkipDiscarded"),
-            pinned: prefs
-                .bool("mouse.scrollThroughTabsGlobPinIsolate")
-                .then_some(false),
-            preselect: false,
-            start_on_active: false,
-            preselect_delay: Duration::ZERO,
-        };
-        drop(prefs);
-        self.advance_tab_wheel(policy, direction, Instant::now(), window, cx);
-    }
-
-    fn preselect_tab(
-        &mut self,
-        ids: &[TabId],
-        policy: &TabWheel,
-        direction: Direction,
-        now: Instant,
-        cx: &mut Context<Self>,
-    ) {
-        if self
-            .mouse
-            .last_preselection
-            .is_some_and(|last| now.duration_since(last) < policy.preselect_delay)
-        {
-            return;
-        }
-        let target = match self.mouse.preselected {
-            None if policy.start_on_active && ids.contains(&self.active) => Some(self.active),
-            selected => next_tab(
-                ids,
-                selected.unwrap_or(self.active),
-                direction,
-                policy.cyclic,
-            ),
-        };
-        let Some(tab) = target else { return };
-        self.mouse.preselected = Some(tab);
-        self.mouse.last_preselection = Some(now);
-        if !self.tree.is_pinned(tab)
-            && let Some(panel) = self.tree.panel(tab)
-        {
-            self.remember_panel(panel);
-            self.active_panel = panel;
-            self.tree.reveal(tab);
-        }
-        self.scroll_to_tab(tab, cx);
-        cx.notify();
-    }
-
-    pub(super) fn apply_preselection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let target = self.mouse.preselected.take();
-        self.mouse.last_preselection = None;
-        if let Some(id) = target.filter(|id| self.tabs.contains_key(id)) {
-            self.reveal_and_activate(id, window, cx);
-        }
-    }
-
     pub(super) fn tab_press(
         &mut self,
         tab: TabId,
@@ -512,7 +222,7 @@ impl Browser {
         self.run_mouse_tab_action(tab, action, window, cx);
     }
 
-    pub(super) fn track_mouse_motion(&mut self, event: &MouseMoveEvent) {
+    fn track_mouse_motion(&mut self, event: &MouseMoveEvent) {
         let Some(hold) = self.mouse.hold.as_ref().filter(|hold| !hold.applied) else {
             return;
         };
@@ -523,7 +233,7 @@ impl Browser {
         }
     }
 
-    pub(super) fn release_tab_hold(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
+    fn release_tab_hold(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
         let Some(hold) = self
             .mouse
             .hold
@@ -638,7 +348,7 @@ impl Browser {
         ids_in_range(&ids, range.start, range.end).to_vec()
     }
 
-    pub(super) fn finish_close_range(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn finish_close_range(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let doomed = self.ranged_tabs();
         self.mouse.range = None;
         if !doomed.is_empty() {
@@ -646,7 +356,7 @@ impl Browser {
         }
     }
 
-    pub(super) fn run_mouse_tab_action(
+    fn run_mouse_tab_action(
         &mut self,
         tab: TabId,
         action: &str,
@@ -686,11 +396,10 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut ids = self.selected_tabs();
+        let selected = self.selected_tabs();
+        let unselected_clicked = (!self.selection.contains(tab)).then_some(tab);
+        let ids: Vec<_> = selected.into_iter().chain(unselected_clicked).collect();
         self.selection.clear();
-        if !ids.contains(&tab) {
-            ids.push(tab);
-        }
         match action {
             "close" => self.close_menu_tabs(&ids, window, cx),
             "discard_or_close" if self.is_unloaded(tab) => self.close_menu_tabs(&ids, window, cx),
@@ -700,7 +409,7 @@ impl Browser {
         cx.notify();
     }
 
-    pub(super) fn empty_panel_click(
+    fn empty_panel_click(
         &mut self,
         click: PanelClick,
         window: &mut Window,
@@ -908,55 +617,13 @@ fn ids_in_range(ids: &[TabId], start: TabId, end: TabId) -> &[TabId] {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::ids_in_range;
 
     #[test]
-    fn precise_wheel_accumulates_only_inside_one_gesture_and_discrete_bypasses_threshold() {
-        let mut axis = WheelAxis::default();
-        let mut delta = WheelDelta {
-            zone: WheelZone::Tabs,
-            amount: px(-35.),
-            precise: true,
-        };
-        let config = || WheelThreshold {
-            enabled: true,
-            accumulate: true,
-            pixels: px(60.),
-        };
-        let now = Instant::now();
-        assert!(!axis.accepts(now, delta, config()));
-        assert!(!axis.accepts(now, delta, config()));
-        assert!(axis.accepts(now, delta, config()));
-        assert!(!axis.accepts(now + WHEEL_IDLE, delta, config()));
-        delta.zone = WheelZone::Pinned;
-        assert!(!axis.accepts(now + WHEEL_IDLE, delta, config()));
-        delta.precise = false;
-        assert!(axis.accepts(now + WHEEL_IDLE, delta, config()));
-    }
-
-    #[test]
-    fn panel_wheel_suppresses_continuous_repeats_and_allows_new_gestures() {
-        let mut wheel = PanelWheel::default();
-        let now = Instant::now();
-        let delay = Duration::from_millis(128);
-        let next = Some(Direction::Next);
-        assert!(wheel.allows(now, delay, next));
-        assert!(!wheel.allows(now + Duration::from_millis(100), delay, next));
-        assert!(!wheel.allows(now + Duration::from_millis(200), delay, next));
-        assert!(wheel.allows(
-            now + Duration::from_millis(230),
-            delay,
-            Some(Direction::Previous)
-        ));
-        assert!(wheel.allows(now + Duration::from_millis(400), delay, next));
-    }
-
-    #[test]
-    fn tab_wheel_wraps_only_when_requested_and_middle_sweep_uses_visible_order() {
-        let ids = [7, 19, 3, 12];
-        assert_eq!(next_tab(&ids, 12, Direction::Next, false), None);
-        assert_eq!(next_tab(&ids, 12, Direction::Next, true), Some(7));
-        assert_eq!(next_tab(&ids, 2, Direction::Previous, false), Some(12));
-        assert_eq!(ids_in_range(&ids, 3, 7), &[7, 19, 3]);
+    fn middle_sweep_uses_visible_order_in_both_directions() {
+        let visible = [7, 19, 3, 12];
+        assert_eq!(ids_in_range(&visible, 3, 7), &[7, 19, 3]);
+        assert_eq!(ids_in_range(&visible, 19, 12), &[19, 3, 12]);
+        assert_eq!(ids_in_range(&visible, 19, 2), &[19]);
     }
 }
