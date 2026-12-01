@@ -111,6 +111,16 @@ def preview_without_image_case(probe):
     probe.wait("caption-dismissed", lambda image: True if not text_positions(image, "New Tab", area) else None)
 
 
+def disabled_preview_fallback_case(probe):
+    _, y = probe.locate("New Tab")
+    tooltip = (SIDEBAR_WIDTH, y, seat_px(280), seat_px(54))
+    inline = (seat_px(5), y + TAB_HEIGHT // 2 + seat_px(2), SIDEBAR_WIDTH - seat_px(10), seat_px(44))
+    probe.seat.move(SIDEBAR_WIDTH // 2, y)
+    probe.wait("disabled-inline-fallback-uses-tooltip", lambda image: next(iter(text_positions(image, "New Tab", tooltip)), None))
+    image = probe.seat.screenshot("no-inline-fallback")
+    require(not text_positions(image, "New Tab", inline), "inline caption appeared with fallback off")
+
+
 def typography_case(probe):
     probe.navigate_url(probe.url("Birch"))
     probe.page("Birch document")
@@ -126,13 +136,33 @@ def typography_case(probe):
         return None
 
     probe.wait("wraps-words-into-more-than-one-title-line", several_lines)
-    close_x = SIDEBAR_WIDTH - seat_px(15)
-    close_y = tab_row(0)[1]
-    icon_area = (close_x - seat_px(5), close_y - seat_px(5), seat_px(10), seat_px(10))
+    target, icon_area = close_button_probe()
     image = probe.seat.screenshot("persistent-close-without-hover")
-    require(any(min(color) >= 120 for color in pixels(image, icon_area)), "close icon was not visible without hovering")
-    probe.seat.click(close_x, close_y)
+    require(close_icon_visible(image, icon_area), "close icon was not visible without hovering")
+    probe.seat.click(*target)
     probe.wait("always-visible-close-removes-tab", lambda image: True if not text_positions(image, "Paper", area) else None)
+
+
+def close_button_probe():
+    x = SIDEBAR_WIDTH - MARGIN - TAB_HEIGHT // 2
+    y = tab_row(0)[1]
+    edge = seat_px(5)
+    return (x, y), (x - edge, y - edge, edge * 2, edge * 2)
+
+
+def close_icon_visible(image, area):
+    return any(min(color) >= 120 for color in pixels(image, area))
+
+
+def hidden_close_case(probe):
+    probe.open("Atlas")
+    target, area = close_button_probe()
+    probe.seat.move(*target)
+    image = probe.seat.screenshot("close-hidden-on-hover")
+    require(not close_icon_visible(image, area), "close icon appeared with None selected")
+    probe.seat.click(*target)
+    probe.page_color(ATLAS)
+    probe.locate("Atlas")
 
 
 def media_case(probe):
@@ -336,6 +366,8 @@ CASES = {
         "tabs.preview_inline_height": 110,
     }),
     "preview-without-image": (preview_without_image_case, {"tabs.preview": True}),
+    "preview-fallback-disabled": (disabled_preview_fallback_case, {"tabs.preview": True, "tabs.preview_popup_fallback": "n"}),
+    "close-hidden": (hidden_close_case, {"tabs.close_button": "none"}),
     "typography": (typography_case, {"sidebar.font_size": "xxl", "tabs.title_lines_max": 3,
                                       "tabs.close_button": "always"}),
     "media": (media_case, {}),

@@ -1,5 +1,5 @@
-//! Sidebar look, copied from Sidebery 5 for the user's settings: theme
-//! "proton", dark colour scheme, density "default", font size "s".
+//! Sidebar geometry and palette from Sidebery 5: Proton, dark colors, and
+//! default density. Live sidebar typography is selected in `appearance.rs`.
 //! Source files are under `src/styles/` in the Sidebery repository
 //! (`vars.styl`, `sidebar/tab.styl`, `sidebar/bar.navigation.styl`,
 //! `sidebar/bar.pinned-tabs.styl`, `sidebar/panel.tabs.styl`). Colours are

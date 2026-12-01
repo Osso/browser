@@ -20,7 +20,7 @@ from PIL import Image, ImageOps
 from layout import (
     SETTINGS_BUTTON, FIRST_TAB_ROW, CONFIG_FILTER, CONFIG_ROW_ACTION,
     CONFIG_GOOGLE_CHOICE, CONFIG_VALUE_EDIT, PAGE_MIDDLE, ADDRESS_REGION,
-    ADDRESS_CLICK, SEARCH_ROW, TWO_TAB_REGION, PAGE_X, PAGE_Y, PAGE_BORDER,
+    ADDRESS_CLICK, SEARCH_ROW, TAB_LIST_REGION, PAGE_X, PAGE_Y, PAGE_BORDER,
     CONFIG_NAME_ROWS, CONFIG_VALUE_REGION, CONFIG_ERROR_REGION,
     PROBE_MARKER_START, PROBE_MARKER_END,
 )
@@ -132,7 +132,7 @@ def web_position(seat, image):
 
 def config_tab(seat, image):
     address = address_text(image)
-    tabs = region_text(image, TWO_TAB_REGION)
+    tabs = region_text(image, TAB_LIST_REGION)
     return (
         "about:config" in address and "about:config" in tabs and "input probe" in tabs,
         f"address: {address}\ntabs: {tabs}",
