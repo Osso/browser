@@ -30,6 +30,7 @@ PAGES = {
 TITLE_BOX = page_crop(2, 4, 540, 90)
 RESULT_MENU = (0, SEARCH_BOTTOM, SIDEBAR_WIDTH + 160, 560)
 CTRL = ("ctrl",)
+BOOKMARK_FIXTURE_PREF = '"tabs.askNewBookmarkPlace" = false\n'
 
 
 def write_fixtures(directory):
@@ -239,7 +240,7 @@ def configured_profile(out):
 "search.history_shortcut" = "Ctrl+H"
 "omnibox.switch_to_panel_prefix" = "sw"
 "omnibox.move_to_panel_prefix" = "mv"
-''')
+''' + BOOKMARK_FIXTURE_PREF)
 
 
 def check_configured_search(checks, seat, base):
@@ -302,7 +303,7 @@ def run_checks(checks, binary, out, base):
     # Keep the independent title match before Pine's retained ancestor in this fixture.
     preferences = out / "config/browser/prefs.toml"
     preferences.parent.mkdir(parents=True)
-    preferences.write_text('"tabs.move_new_tab" = "start"\n')
+    preferences.write_text('"tabs.move_new_tab" = "start"\n' + BOOKMARK_FIXTURE_PREF)
     with start_browser(binary, out) as seat:
         seat.wait_for_window("browser")
         seed_tabs(checks, seat, base)
