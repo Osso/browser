@@ -455,10 +455,12 @@ impl Toolbar {
         let icon = svg()
             .data(&bookmark_star_svg(self.bookmarked))
             .size(px(style::NAV_ICON))
+            .flex_none()
             .text_color(color);
         Button::new("bookmark-page")
             .ghost()
             .size(px(style::ADDRESS_HEIGHT - 2.))
+            .p_0()
             .accessibility_label(label)
             .tooltip(label)
             .child(icon)

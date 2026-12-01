@@ -74,8 +74,9 @@ def page_text(marker):
 
 def star_color(image):
     with Image.open(image) as screenshot:
-        pixels = screenshot.convert("RGB").crop(BOOKMARK_STAR_REGION)
-        return sum(r < 120 and g > 165 and b > 210 for r, g, b in pixels.getdata())
+        pixels = screenshot.convert("RGB").crop(BOOKMARK_STAR_REGION).tobytes()
+        return sum(r < 120 and g > 165 and b > 210
+                   for r, g, b in zip(pixels[::3], pixels[1::3], pixels[2::3]))
 
 
 def verify_bookmarked(seat, birch):
@@ -222,13 +223,13 @@ def main():
     checks = BookmarkChecks()
     try:
         with private_seat.Seat(app, out, scale=1.0, env=env) as seat:
-            checks.check(seat, "browser opens", page_text("new tab"))
+            checks.check(seat, "browser opens", panel_text("new tab"))
             check_first_seat(checks, seat, birch, cedar)
         before = snapshot_path(seat).read_bytes()
         (out / "before-restart.json").write_bytes(before)
         (out / "first-app.log").write_text(read_log(seat))
         with private_seat.Seat(app, out, scale=1.0, env=env) as seat:
-            checks.check(seat, "restarted browser opens", page_text("new tab"))
+            checks.check(seat, "restarted browser opens", panel_text("new tab"))
             check_restart(checks, seat, before, cedar)
     finally:
         server.shutdown()

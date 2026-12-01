@@ -523,9 +523,8 @@ fn menu_button(index: usize, label: &'static str) -> Button {
         .w_full()
         .h(px(MENU_ROW_HEIGHT))
         .px_2()
-        .justify_start()
         .text_sm()
-        .child(label)
+        .child(div().w_full().text_left().child(label))
 }
 
 fn render_editor(editor: &Editor, cx: &mut Context<Browser>) -> Div {
