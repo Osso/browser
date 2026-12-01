@@ -215,7 +215,7 @@ mod tests {
         tree.insert(4, 0, Placement::LastChildOf(2));
         tree.insert(1, 0, Placement::PanelEnd);
         tree.insert(3, 0, Placement::LastChildOf(1));
-        tree.sort_branches(&[2, 4, 1, 3], |left, right| left.cmp(&right));
+        tree.sort_branches(&[2, 4, 1, 3], false, |left, right| left.cmp(&right));
         tree.fold_inactive(0, 4);
         assert_eq!(tree.ordered_unpinned(Some(0), true), [1, 2, 4]);
         assert_eq!(tree.ordered_unpinned(Some(0), false), [1, 3, 2, 4]);
