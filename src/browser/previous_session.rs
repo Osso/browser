@@ -1,6 +1,6 @@
 use std::collections::{HashMap, hash_map::Entry};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::{Context, Window};
 
@@ -103,17 +103,49 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let started = Instant::now();
         let ids = allocate_restored_ids(&self.engine, &saved.tabs);
-        let active_panel = find_panel(&saved.active_panel).unwrap_or_default();
+        self.active_panel = find_panel(&saved.active_panel).unwrap_or_default();
         self.restore_tabs(saved.tabs, &ids);
         self.restore_panels(saved.panels, &ids);
         let active = saved.active_tab.and_then(|id| ids.get(&id).copied());
-        let active = active.or_else(|| self.panel_tabs.get(&active_panel).copied());
+        let active = active.or_else(|| self.panel_tabs.get(&self.active_panel).copied());
         let active = active.or_else(|| self.tree.session_nodes().next().map(|node| node.id));
         if let Some(id) = active {
-            self.select_tab(id, window, cx);
+            self.select_restored_tab(id, window, cx);
         }
-        self.active_panel = active_panel;
+        log::debug!(
+            "restored {} tab rows in {:?}",
+            self.tabs.len(),
+            started.elapsed()
+        );
+    }
+
+    fn select_restored_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        self.active = id;
+        self.update_tab(id, |tab| tab.accessed = Some(Instant::now()));
+        self.sync_toolbar(id, window, cx);
+        let browser = cx.weak_entity();
+        // Present the sidebar before creating a native page surface.
+        window.on_next_frame(move |window, _| {
+            window.on_next_frame(move |window, cx| {
+                if let Some(browser) = browser.upgrade() {
+                    browser.update(cx, |this, cx| this.wake_restored_active(id, window, cx));
+                }
+            });
+        });
+    }
+
+    fn wake_restored_active(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.active != id || !self.is_unloaded(id) {
+            return;
+        }
+        self.wake_tab(id, window, cx);
+        let covered = self.is_internal_tab(id);
+        self.page
+            .update(cx, |page, cx| page.activate(id, covered, cx));
+        self.focus_content(window, cx);
+        cx.notify();
     }
 
     fn restore_tabs(&mut self, tabs: Vec<TabSession>, ids: &HashMap<TabId, TabId>) {

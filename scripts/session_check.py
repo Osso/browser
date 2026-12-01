@@ -7,6 +7,7 @@ Build browser and vpointer first with CARGO_TARGET_DIR set.
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 from statistics import median, quantiles
 from threading import Thread
@@ -19,7 +20,7 @@ from containers_check import ORANGE, wait_for_exit
 from layout import (FIRST_PINNED_TILE, GRID_GAP, GRID_INSET, MARGIN, NAV_BUTTON,
                     NAV_HEIGHT, PANEL_REDDIT, PANEL_TABS, PINNED_ROW_SHIFT,
                     SCREEN_HEIGHT, SIDEBAR_WIDTH, STYLE, TAB_LIST_TOP, TAB_PITCH,
-                    tab_row)
+                    sidebar_button, tab_row)
 from sidebar_check import digit, pixels, require, words
 from tab_menu_check import (BLUE, CONTAINER_PROFILE, CTRL, TITLES, DocumentServer,
                             Probe, new_child, text_positions)
@@ -56,12 +57,12 @@ def window_state(profile):
     return json.loads(session_path(profile).read_text())["windows"][0]
 
 
-def wait_until(predicate, message, timeout=8):
+def wait_until(predicate, message, timeout=8, interval=.04):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if result := predicate():
             return result
-        time.sleep(.04)
+        time.sleep(interval)
     raise AssertionError(message)
 
 
@@ -113,6 +114,8 @@ def populate(binary, out, profile, server):
         private.wait_for_window("browser")
         probe = SessionProbe(private, server)
         create_tree(probe)
+        private.click(*sidebar_button(2))
+        probe.navigate("Spruce", new=True)
         private.click(*PANEL_REDDIT)
         probe.navigate("Birch", new=True)
         probe.navigate("Amber", new=True)
@@ -144,12 +147,13 @@ def verify_saved_file(profile):
     require(by_title["Cedar"]["pinned"] and by_title["Cedar"]["favicon_key"],
             "the pinned tab lost its state or cached favicon")
     panels = {panel["id"]: panel["active_tab"] for panel in window["panels"]}
-    require(panels["tabs"] == atlas["id"] and panels["reddit"] == by_title["Birch"]["id"],
-            "the window did not retain both panels' active tabs")
+    require(panels["tabs"] == atlas["id"] and panels["reddit"] == by_title["Birch"]["id"]
+            and panels["youtube"] == by_title["Spruce"]["id"],
+            "the window did not retain the three panels' active tabs")
 
 
 def counts(server):
-    return {title: server.count(title) for title in ("Atlas", "Birch", "Cedar", "Delta", "Amber")}
+    return {title: server.count(title) for title in ("Atlas", "Birch", "Cedar", "Delta", "Amber", "Spruce")}
 
 
 def assert_initial_sidebar(probe, before):
@@ -157,10 +161,10 @@ def assert_initial_sidebar(probe, before):
     probe.rows("Amber", "Birch")
     image = probe.seat.screenshot("restored-panel-counts-and-pin")
     width = NAV_BUTTON // 2 + MARGIN
-    for index in (0, 1):
+    for index, expected in enumerate(("2", "2", "1")):
         right = GRID_INSET + index * (NAV_BUTTON + GRID_GAP) + NAV_BUTTON
-        require(digit(image, (right - width, 0, width, NAV_HEIGHT // 2)) == "2",
-                f"panel {index} did not show both tabs in its count")
+        require(digit(image, (right - width, 0, width, NAV_HEIGHT // 2)) == expected,
+                f"panel {index} did not show {expected} in its count")
     x, y = FIRST_PINNED_TILE
     icon = pixels(image, (x - 5, y - 5, 11, 11))
     require(any(r > g + 12 and b > g + 12 for r, g, b in icon),
@@ -227,6 +231,7 @@ def restore_case(binary, out):
     config.mkdir(parents=True)
     (config / "containers.toml").write_text(CONTAINER_PROFILE)
     (config / "prefs.toml").write_text(PREFS)
+    TITLES.add("Spruce")
     with DocumentServer() as server:
         Thread(target=server.serve_forever, daemon=True).start()
         try:
@@ -265,29 +270,31 @@ def first_frame(private):
     return wait_until(sample, "no painted synthetic tab rows")
 
 
-def top_rows(image):
-    with Image.open(image) as pixels:
-        bounds = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, TAB_LIST_TOP + 3 * TAB_PITCH)
-        return pixels.crop(bounds).tobytes()
+def capture_top_rows(private):
+    height = 3 * TAB_PITCH
+    path = private.out / "scroll-sample.png"
+    private.run("grim", "-g", f"0,{TAB_LIST_TOP} {SIDEBAR_WIDTH}x{height}", str(path))
+    with Image.open(path) as pixels:
+        return pixels.tobytes()
 
 
 def scroll_samples(private):
     # The capture cost makes these upper bounds on input-to-displayed-frame time.
     private.move(SIDEBAR_WIDTH // 2, SCREEN_HEIGHT // 2)
-    previous = top_rows(private.screenshot("before-scroll"))
+    previous = capture_top_rows(private)
     samples = []
     for index in range(SCROLL_STEPS):
         started = time.monotonic()
         private.scroll(1)
 
         def changed():
-            image = private.screenshot("scrolled-4000")
-            rows = top_rows(image)
+            rows = capture_top_rows(private)
             return rows if rows != previous else None
 
-        previous = wait_until(changed, f"wheel input {index + 1} did not scroll", timeout=1)
+        previous = wait_until(changed, f"wheel input {index + 1} did not scroll",
+                              timeout=1, interval=.005)
         samples.append((time.monotonic() - started) * 1000)
-    after = private.out / "scrolled-4000.png"
+    after = private.screenshot("scrolled-4000")
     box = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, 3 * TAB_PITCH)
     require(text_positions(after, "Batch", box), "the scrolled list did not paint tab rows")
     return samples
@@ -296,7 +303,7 @@ def scroll_samples(private):
 def perf_case(binary, out):
     synthetic_session(out)
     app = ["python", "-c", START_WRAPPER, str(binary)]
-    with seat.Seat(app, out, scale=1) as private:
+    with seat.Seat(app, out, scale=1, env={"RUST_LOG": "browser=debug"}) as private:
         startup = first_frame(private)
         require(startup < STARTUP_LIMIT, f"the first populated frame took {startup:.3f}s")
         samples = scroll_samples(private)
@@ -309,6 +316,9 @@ def perf_case(binary, out):
         require(p95 < P95_SCROLL_FRAME_MS and max(samples) < MAX_SCROLL_FRAME_MS,
                 f"scroll blocked; see {out / 'timings.json'}")
         close_window(private, out)
+        log = (out / "app.log").read_text(errors="replace")
+        views = re.findall(r"ContainerChanged \{ tab: (\d+),", log)
+        require(views == ["0"], f"startup created views for tabs {views}")
     return result
 
 
