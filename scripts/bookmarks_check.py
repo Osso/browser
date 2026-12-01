@@ -363,7 +363,7 @@ def main():
         (out / "before-restart.json").write_bytes(before)
         (out / "first-app.log").write_text(read_log(seat))
         with private_seat.Seat(app, out, scale=1.0, env=env) as seat:
-            checks.check(seat, "restarted browser opens", panel_text("new tab"), timeout=25)
+            checks.check(seat, "restarted browser restores the active page", page_text("landing two"), timeout=25)
             check_restart(checks, seat, before, cedar)
             panel = check_cached_icon(checks, seat, icon_url, birch)
             panel = check_creation_and_sort(checks, seat, panel, cedar)
