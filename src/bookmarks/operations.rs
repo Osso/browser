@@ -116,13 +116,14 @@ impl Bookmarks {
         ordered
     }
 
-    pub fn folded_except_ancestors(&self, expanded: BookmarkId) -> HashSet<BookmarkId> {
-        self.nodes
-            .iter()
-            .filter(|node| node.kind == Kind::Folder)
-            .filter(|node| !self.ancestors_include(expanded, node.id))
-            .map(|node| node.id)
-            .collect()
+    pub fn folder_path(&self, folder: BookmarkId) -> Vec<BookmarkId> {
+        let mut path = Vec::new();
+        let mut next = self.node(folder).filter(|node| node.kind == Kind::Folder);
+        while let Some(node) = next {
+            path.push(node.id);
+            next = node.parent.and_then(|id| self.node(id));
+        }
+        path
     }
 
     pub fn folder_counts(&self) -> HashMap<BookmarkId, usize> {
@@ -282,6 +283,32 @@ impl Bookmarks {
         Ok(())
     }
 
+    pub fn insert_saved_at(
+        &mut self,
+        target: Drop,
+        entries: &[SavedBookmark],
+        added: i64,
+    ) -> Result<()> {
+        let parent = match target {
+            Drop::Inside(folder) => return self.insert_saved(folder, entries, added),
+            Drop::Before(anchor) | Drop::After(anchor) => self.parent(anchor)?,
+        };
+        let original = self.children(parent).len();
+        self.insert_saved(parent, entries, added)?;
+        let inserted: Vec<_> = self
+            .children(parent)
+            .into_iter()
+            .skip(original)
+            .map(|node| node.id)
+            .collect();
+        let mut next = target;
+        for id in inserted {
+            self.move_to(id, next)?;
+            next = Drop::After(id);
+        }
+        Ok(())
+    }
+
     /// Reuse matching entries in the same folder, place saved tabs first, and report old entries.
     pub fn refresh_saved(
         &mut self,
@@ -347,6 +374,18 @@ impl Bookmarks {
         })
     }
 
+    pub fn is_folder_parent_page(&self, id: BookmarkId) -> bool {
+        self.node(id)
+            .and_then(|node| self.parent_page(node))
+            .is_some()
+    }
+
+    fn parent_page(&self, node: &Node) -> Option<&Node> {
+        let first = self.children(node.id).into_iter().next()?;
+        (node.kind == Kind::Folder && first.url.is_some() && first.title == node.title)
+            .then_some(first)
+    }
+
     pub fn restore_tabs(&self, ids: &[BookmarkId], preserve_tree: bool) -> Vec<TabBookmark> {
         let nodes = self.ordered_selection(ids, true);
         if !preserve_tree {
@@ -375,9 +414,7 @@ impl Bookmarks {
     ) {
         match node.kind {
             Kind::Folder => {
-                let first = self.children(node.id).into_iter().next();
-                let own_page =
-                    first.filter(|child| child.url.is_some() && child.title == node.title);
+                let own_page = self.parent_page(node);
                 let url = own_page.and_then(|child| child.url.clone());
                 if let Some(child) = own_page {
                     parents.insert(child.id, node.id);

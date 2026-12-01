@@ -282,7 +282,11 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [ ] Undo restores deleted bookmark IDs, branch structure and sibling positions without discarding later bookmark changes.
 - [x] A drag moves an item into a folder. The store supports sibling reordering and rejects moving a folder into its own branch.
 - [ ] Ctrl+D, the outline star, and Add to bookmarks use the bookmark-folder picker by default. The default location is Other Bookmarks. The filled address-field star opens the editor.
-- [ ] Tab branches save parent pages and child order, and restore as tab branches. Turning off tree saving produces a flat list of pages.
+- [x] The bookmark format saves a parent page, folder-only groups, and ordered child pages, and decodes them to the same tab tree. Turning off tree saving produces a flat list of pages (`bookmarks/operations.rs`: round-trip test).
+- [ ] Saving a tab panel creates or refreshes its linked folder. When entries are no longer present, the default asks whether to keep them. Restoration uses the linked folder unless none is set, in which case it asks for one.
+- [ ] A bookmark folder can open as a new Bookmark panel or Tab panel. A linked panel can convert between those types with its folder as the root. When enabled, auto-convert opens the clicked page in the converted Tabs panel.
+- [ ] Bookmark panel instances can choose a root and switch between a nested tree and a date-ordered recent view. The hidden-navigation Bookmarks launcher opens the active tab panel's linked folder when it has one.
+- [ ] Bookmark panel menus expose collapse, configuration, hide, remove, and an opt-in paste action. Dropping a tab branch onto a bookmark folder copies it without moving the source tabs.
 
 ### Preferences and tracking prevention
 

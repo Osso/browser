@@ -10,13 +10,15 @@ use super::Browser;
 use super::bookmarks_panel::BookmarkOpen;
 use super::style::{self, scaled_px};
 use crate::bookmarks::{BookmarkId, Bookmarks, Drop, Kind, Node, SavedBookmark, Sort};
+use crate::tabs::PanelId;
 
 use super::bookmarks_panel::bookmarkable_url;
 use super::copy_tabs::named_templates;
 
+mod auxiliary;
 mod folder_picker;
 pub(super) use folder_picker::FolderAction;
-use folder_picker::FolderPicker;
+use folder_picker::{FolderPicker, UnusedBookmarks};
 
 const MENU_WIDTH: f32 = 218.;
 const EDITOR_WIDTH: f32 = 320.;
@@ -32,6 +34,8 @@ enum View {
     Menu { id: BookmarkId, page: MenuPage },
     Editor(Editor),
     FolderPicker(FolderPicker),
+    UnusedBookmarks(UnusedBookmarks),
+    AuxiliaryMenu(Option<PanelId>),
     ConfirmDelete(Vec<BookmarkId>),
     Error(String),
 }
@@ -58,6 +62,9 @@ enum Action {
     CopyTemplate(usize),
     Move(BookmarkId),
     Paste,
+    OpenInNewPanel,
+    OpenAsBookmarksPanel,
+    OpenAsTabsPanel,
     Collapse,
     Delete,
 }
@@ -214,7 +221,20 @@ impl Browser {
                     cx,
                 );
             }
-            Action::Paste => self.paste_bookmarks(destination_folder(&node), window, cx),
+            Action::Paste => self.paste_bookmarks(bookmark_paste_target(&node), window, cx),
+            Action::OpenInNewPanel => {
+                let ids = self.bookmark_menu_selection(id);
+                self.close_bookmark_popup(window, cx);
+                self.open_bookmarks_in_new_tab_panel(&ids, window, cx);
+            }
+            Action::OpenAsBookmarksPanel => {
+                self.close_bookmark_popup(window, cx);
+                self.open_folder_as_bookmarks_panel(id, window, cx);
+            }
+            Action::OpenAsTabsPanel => {
+                self.close_bookmark_popup(window, cx);
+                self.open_folder_as_tabs_panel(id, window, cx);
+            }
             Action::Collapse => {
                 self.close_bookmark_popup(window, cx);
                 self.collapse_bookmark_folders(cx);
@@ -449,7 +469,7 @@ impl Browser {
         }
     }
 
-    fn paste_bookmarks(&mut self, folder: BookmarkId, window: &mut Window, cx: &mut Context<Self>) {
+    fn paste_bookmarks(&mut self, target: Drop, window: &mut Window, cx: &mut Context<Self>) {
         let text = cx
             .read_from_clipboard()
             .and_then(|item| item.text())
@@ -464,7 +484,7 @@ impl Browser {
             return;
         }
         self.apply_bookmark_operation(
-            |tree| tree.insert_saved(folder, &entries, now()),
+            |tree| tree.insert_saved_at(target, &entries, now()),
             window,
             cx,
         );
@@ -490,7 +510,7 @@ impl Browser {
     ) -> Option<Deferred> {
         let popup = self.bookmarks.popup.as_ref()?;
         let width = scaled_px(match popup.view {
-            View::Menu { .. } => MENU_WIDTH,
+            View::Menu { .. } | View::AuxiliaryMenu(_) => MENU_WIDTH,
             _ => EDITOR_WIDTH,
         });
         let viewport = window.viewport_size();
@@ -542,6 +562,10 @@ impl Browser {
             View::Menu { id, page } => self.render_bookmark_menu(*id, *page, cx),
             View::Editor(editor) => render_editor(editor, cx).into_any_element(),
             View::FolderPicker(picker) => self.render_folder_picker(picker, cx).into_any_element(),
+            View::UnusedBookmarks(confirm) => {
+                self.render_unused_bookmarks(confirm, cx).into_any_element()
+            }
+            View::AuxiliaryMenu(panel) => self.render_auxiliary_bookmark_menu(*panel, cx),
             View::ConfirmDelete(ids) => render_delete_prompt(ids.clone(), cx).into_any_element(),
             View::Error(message) => render_bookmark_error(message, cx).into_any_element(),
         }
@@ -657,6 +681,14 @@ impl Browser {
     }
 }
 
+fn bookmark_paste_target(node: &Node) -> Drop {
+    if node.kind == Kind::Folder {
+        Drop::Inside(node.id)
+    } else {
+        Drop::After(node.id)
+    }
+}
+
 fn destination_folder(node: &Node) -> BookmarkId {
     if node.kind == Kind::Folder {
         node.id
@@ -717,6 +749,10 @@ fn main_items(node: &Node, count: usize, templates: bool, paste: bool) -> Vec<Me
     if count == 1 {
         items.push(("Sort  ›", Action::Menu(MenuPage::Sort)));
         items.extend(CREATE_ITEMS);
+        if node.kind == Kind::Folder {
+            items.push(("Open as bookmarks panel", Action::OpenAsBookmarksPanel));
+            items.push(("Open as tabs panel", Action::OpenAsTabsPanel));
+        }
     }
     if node.parent.is_none() {
         items.push(("Collapse all folders", Action::Collapse));
@@ -767,6 +803,7 @@ fn open_items(current: usize) -> Vec<MenuItem> {
             ("New tab", Action::Open(BookmarkOpen::Foreground(current))),
             ("Panel  ›", Action::Menu(MenuPage::Panels)),
             ("New window", Action::Open(BookmarkOpen::Window)),
+            ("New panel", Action::OpenInNewPanel),
             ("Container  ›", Action::Menu(MenuPage::Containers)),
         ])
         .collect()

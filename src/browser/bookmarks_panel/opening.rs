@@ -199,14 +199,37 @@ impl Browser {
         else {
             return;
         };
-        if matches!(click, Click::Left) && self.activate_open_bookmark(&url, window, cx) {
-            return;
+        if matches!(click, Click::Left) {
+            if self.open_after_auto_convert(id, window, cx)
+                || self.activate_open_bookmark(&url, window, cx)
+            {
+                return;
+            }
         }
         let policy = self.bookmark_click_policy(click);
         let opened = self.open_clicked_bookmark(url, &policy, window, cx);
         if opened {
             self.remove_opened_bookmarks(&[id], policy.remove, window, cx);
         }
+    }
+
+    fn open_after_auto_convert(
+        &mut self,
+        id: BookmarkId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(panel) = self
+            .current_bookmarks_auxiliary()
+            .filter(|panel| panel.auto_convert)
+        else {
+            return false;
+        };
+        match self.convert_bookmarks_panel_to_tabs(panel, false, window, cx) {
+            Ok(panel) => self.open_bookmark(id, BookmarkOpen::Foreground(panel), window, cx),
+            Err(error) => self.show_bookmark_error(error, window, cx),
+        }
+        true
     }
 
     fn open_clicked_bookmark(

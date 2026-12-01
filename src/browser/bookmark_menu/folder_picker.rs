@@ -5,7 +5,9 @@ use gpui_kit::*;
 use super::{BookmarkPopup, View, now, popup_actions, popup_heading};
 use crate::bookmarks::{BookmarkId, SavedBookmark};
 use crate::browser::Browser;
+use crate::browser::bookmarks_panel::SaveBookmarkPanel;
 use crate::browser::style::{self, scaled_px};
+use crate::tabs::PanelId;
 
 pub(super) struct FolderPicker {
     heading: &'static str,
@@ -16,6 +18,15 @@ pub(super) struct FolderPicker {
 
 pub(in crate::browser) enum FolderAction {
     SaveTabs(Vec<SavedBookmark>),
+    SavePanel(SaveBookmarkPanel),
+    RestorePanel(PanelId),
+    SetPanelRoot(PanelId),
+}
+
+pub(super) struct UnusedBookmarks {
+    request: SaveBookmarkPanel,
+    folder: BookmarkId,
+    unused: Vec<BookmarkId>,
 }
 
 impl Browser {
@@ -28,6 +39,12 @@ impl Browser {
     ) {
         let (heading, button) = match &action {
             FolderAction::SaveTabs(_) => ("Save tabs as bookmarks", "Save"),
+            FolderAction::SavePanel(request) if request.convert => {
+                ("Convert to bookmarks panel", "Convert")
+            }
+            FolderAction::SavePanel(_) => ("Save panel in bookmarks", "Save"),
+            FolderAction::RestorePanel(_) => ("Restore from bookmarks", "Restore"),
+            FolderAction::SetPanelRoot(_) => ("Choose bookmark root folder", "Save"),
         };
         let picker = FolderPicker {
             heading,
@@ -66,8 +83,92 @@ impl Browser {
             FolderAction::SaveTabs(entries) => {
                 self.save_tabs_in_bookmark_folder(picker.folder, &entries, window, cx)
             }
+            FolderAction::SavePanel(request) => {
+                self.save_bookmark_panel(request, picker.folder, window, cx)
+            }
+            FolderAction::RestorePanel(panel) => {
+                self.restore_bookmark_panel(panel, picker.folder, window, cx)
+            }
+            FolderAction::SetPanelRoot(panel) => {
+                self.set_bookmark_panel_root(panel, Some(picker.folder), window, cx)
+            }
         }
         cx.notify();
+    }
+
+    pub(in crate::browser) fn confirm_unused_bookmarks(
+        &mut self,
+        request: SaveBookmarkPanel,
+        folder: BookmarkId,
+        unused: Vec<BookmarkId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let unused = UnusedBookmarks {
+            request,
+            folder,
+            unused,
+        };
+        self.show_bookmark_popup(
+            window.mouse_position(),
+            View::UnusedBookmarks(unused),
+            window,
+            cx,
+        );
+    }
+
+    fn choose_unused_bookmarks(
+        &mut self,
+        delete: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(BookmarkPopup {
+            view: View::UnusedBookmarks(confirm),
+            ..
+        }) = self.bookmarks.popup.take()
+        else {
+            return;
+        };
+        self.focus_content(window, cx);
+        let remove = if delete { &confirm.unused[..] } else { &[] };
+        self.finish_bookmark_panel_save(confirm.request, confirm.folder, remove, window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn render_unused_bookmarks(
+        &self,
+        confirm: &UnusedBookmarks,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let detail = format!(
+            "{} entries are not in the current tab panel.",
+            confirm.unused.len()
+        );
+        let actions = gpui_kit::component::h_flex()
+            .gap_1()
+            .justify_end()
+            .child(
+                Button::new("keep-unused-bookmarks")
+                    .ghost()
+                    .child("Keep")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.choose_unused_bookmarks(false, window, cx)
+                    })),
+            )
+            .child(
+                Button::new("delete-unused-bookmarks")
+                    .child("Delete unused")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.choose_unused_bookmarks(true, window, cx)
+                    })),
+            );
+        v_flex()
+            .p_2()
+            .gap_2()
+            .child(popup_heading("Keep unused bookmarks?"))
+            .child(div().text_sm().child(detail))
+            .child(actions)
     }
 
     pub(super) fn render_folder_picker(

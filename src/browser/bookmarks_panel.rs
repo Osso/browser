@@ -12,6 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::bookmark_menu::{BookmarkPopup, FolderAction};
+use super::sidebar::DraggedTab;
 use super::sidebar_search::{
     Destination, ResultKey, matches_text, result_style, retain_matches_and_ancestors,
 };
@@ -22,11 +23,15 @@ use crate::engine::{Command, TabId};
 use crate::tabs::PanelId;
 
 mod opening;
+mod panel_actions;
+pub(super) use panel_actions::SaveBookmarkPanel;
+mod scope;
 mod selection;
 mod view;
 use opening::Click;
+use scope::{BookmarkFolds, BookmarkSubpanel, BookmarkViewKey};
 use selection::BookmarkSelection;
-use view::BookmarkRowFlags;
+use view::{BookmarkRowFlags, VisualRow};
 
 pub(super) const BOOKMARKS_NAV: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-5-7 5V4a1 1 0 0 1 1-1Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>"#;
 const STAR_PATH: &str =
@@ -95,8 +100,9 @@ impl BookmarkStore {
 pub(super) struct BookmarksPanel {
     pub(super) tree: Rc<Bookmarks>,
     store: Entity<BookmarkStore>,
-    folded: HashSet<BookmarkId>,
-    scroll: ScrollHandle,
+    folds: HashMap<BookmarkViewKey, BookmarkFolds>,
+    month_overrides: HashSet<(BookmarkViewKey, i32)>,
+    subpanel: Option<BookmarkSubpanel>,
     search_expanded: HashSet<BookmarkId>,
     icons: HashMap<String, Arc<Image>>,
     queried: HashSet<String>,
@@ -112,8 +118,9 @@ impl BookmarksPanel {
         Self {
             tree: store.read(cx).tree.clone(),
             store,
-            folded: HashSet::new(),
-            scroll: ScrollHandle::new(),
+            folds: HashMap::new(),
+            month_overrides: HashSet::new(),
+            subpanel: None,
             search_expanded: HashSet::new(),
             icons: HashMap::new(),
             queried: HashSet::new(),
@@ -133,20 +140,28 @@ impl BookmarksPanel {
         self.tree = self.store.read(cx).tree.clone();
         self.icons.retain(|url, _| self.tree.contains_url(url));
         self.queried.retain(|url| self.tree.contains_url(url));
-        self.folded.retain(|id| self.tree.node(*id).is_some());
+        for folds in self.folds.values_mut() {
+            folds.exceptions.retain(|id| self.tree.node(*id).is_some());
+        }
         self.selection
             .ids
             .retain(|id| self.tree.node(*id).is_some());
     }
 
-    fn rows(&self) -> Vec<(&Node, usize)> {
-        self.walk_rows(|id| !self.folded.contains(&id))
-    }
-
-    fn walk_rows(&self, expanded: impl Fn(BookmarkId) -> bool) -> Vec<(&Node, usize)> {
+    fn walk_rows(
+        &self,
+        root: Option<BookmarkId>,
+        expanded: impl Fn(BookmarkId) -> bool,
+    ) -> Vec<(&Node, usize)> {
         let children = self.tree.child_lists();
-        let roots = ROOTS.iter().rev().filter_map(|&(id, _)| self.tree.node(id));
-        let mut pending: Vec<_> = roots.map(|root| (root, 0)).collect();
+        let roots = match root {
+            Some(root) => children.get(&root).cloned().unwrap_or_default(),
+            None => ROOTS
+                .iter()
+                .filter_map(|&(id, _)| self.tree.node(id))
+                .collect(),
+        };
+        let mut pending: Vec<_> = roots.into_iter().rev().map(|root| (root, 0)).collect();
         let mut rows = Vec::new();
         while let Some((node, depth)) = pending.pop() {
             rows.push((node, depth));
@@ -159,10 +174,10 @@ impl BookmarksPanel {
         rows
     }
 
-    fn filtered_rows(&self, needle: &str) -> Vec<(&Node, usize, bool)> {
+    fn filtered_rows(&self, root: Option<BookmarkId>, needle: &str) -> Vec<(&Node, usize, bool)> {
         let mut expanded_depth = None;
         let rows = self
-            .walk_rows(|_| true)
+            .walk_rows(root, |_| true)
             .into_iter()
             .map(|(node, depth)| {
                 if expanded_depth.is_some_and(|parent_depth| depth <= parent_depth) {
@@ -177,16 +192,6 @@ impl BookmarksPanel {
             })
             .collect();
         retain_matches_and_ancestors(rows, |(_, depth, _)| *depth, |(_, _, matched)| *matched)
-    }
-
-    pub(super) fn search_results(&self, needle: &str) -> Vec<(usize, ResultKey)> {
-        self.filtered_rows(needle)
-            .into_iter()
-            .enumerate()
-            .filter_map(|(index, (node, _, matched))| {
-                matched.then_some((index, ResultKey::Bookmark(node.id)))
-            })
-            .collect()
     }
 
     pub(super) fn reset_search_folders(&mut self) {
@@ -293,7 +298,27 @@ impl Browser {
     }
 
     pub(super) fn bookmark_folder_folded(&self, id: BookmarkId) -> bool {
-        self.bookmarks.folded.contains(&id)
+        let key = self.bookmarks_view_key();
+        self.bookmarks.folds.get(&key).map_or_else(
+            || self.default_bookmark_folds(),
+            |state| state.is_folded(id),
+        )
+    }
+
+    fn default_bookmark_folds(&self) -> bool {
+        self.bookmarks_view_root().is_some()
+    }
+
+    fn bookmark_folds_mut(&mut self) -> &mut BookmarkFolds {
+        let key = self.bookmarks_view_key();
+        let collapsed = self.default_bookmark_folds();
+        self.bookmarks
+            .folds
+            .entry(key)
+            .or_insert_with(|| BookmarkFolds {
+                collapsed,
+                exceptions: HashSet::new(),
+            })
     }
 
     pub(super) fn sync_shared_bookmarks(&mut self, cx: &mut Context<Self>) {
@@ -385,8 +410,7 @@ impl Browser {
         if let Some(needle) = self.sidebar_search.needle() {
             let key = ResultKey::Bookmark(id);
             if self
-                .bookmarks
-                .search_results(needle)
+                .bookmark_search_results(needle)
                 .iter()
                 .any(|(_, result)| *result == key)
             {
@@ -402,13 +426,17 @@ impl Browser {
     }
 
     fn toggle_bookmark_folder(&mut self, id: BookmarkId, cx: &mut Context<Self>) {
-        if self.bookmarks.folded.remove(&id) {
-            let auto_close = self.prefs.borrow().bool("bookmarks.autoCloseBookmarks");
-            if auto_close && !self.bookmarks.tree.children(id).is_empty() {
-                self.bookmarks.folded = self.bookmarks.tree.folded_except_ancestors(id);
-            }
+        let auto_close = self.prefs.borrow().bool("bookmarks.autoCloseBookmarks");
+        let opens_nonempty =
+            self.bookmark_folder_folded(id) && !self.bookmarks.tree.children(id).is_empty();
+        if auto_close && opens_nonempty {
+            let exceptions = self.bookmarks.tree.folder_path(id).into_iter().collect();
+            *self.bookmark_folds_mut() = BookmarkFolds {
+                collapsed: true,
+                exceptions,
+            };
         } else {
-            self.bookmarks.folded.insert(id);
+            self.bookmark_folds_mut().toggle(id);
         }
         self.request_bookmark_icons();
         cx.notify();
@@ -433,12 +461,46 @@ impl Browser {
 
     fn bookmark_rows_for_display(&self) -> Vec<(&Node, usize, bool)> {
         if let Some(needle) = self.sidebar_search.needle() {
-            return self.bookmarks.filtered_rows(needle);
+            return self.filtered_bookmark_view(needle);
+        }
+        let root = self.bookmarks_view_root();
+        if self.bookmarks_recent_view() {
+            return self
+                .bookmarks
+                .tree
+                .recent(root)
+                .into_iter()
+                .map(|node| (node, 0, false))
+                .collect();
         }
         self.bookmarks
-            .rows()
+            .walk_rows(root, |id| !self.bookmark_folder_folded(id))
             .into_iter()
             .map(|(node, depth)| (node, depth, false))
+            .collect()
+    }
+
+    fn filtered_bookmark_view(&self, needle: &str) -> Vec<(&Node, usize, bool)> {
+        let root = self.bookmarks_view_root();
+        if !self.bookmarks_recent_view() {
+            return self.bookmarks.filtered_rows(root, needle);
+        }
+        self.bookmarks
+            .tree
+            .recent(root)
+            .into_iter()
+            .filter(|node| bookmark_matches(node, needle))
+            .map(|node| (node, 0, true))
+            .collect()
+    }
+
+    pub(super) fn bookmark_search_results(&self, needle: &str) -> Vec<(usize, ResultKey)> {
+        self.filtered_bookmark_view(needle)
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, (node, _, matched))| {
+                matched.then_some((index, ResultKey::Bookmark(node.id)))
+            })
             .collect()
     }
 
@@ -461,17 +523,30 @@ impl Browser {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                    this.open_bookmark_menu(OTHER, event.position, window, cx);
+                    this.open_bookmarks_panel_menu(event.position, window, cx);
                 }),
             )
-            .children(visible.iter().map(|&(node, depth, matched)| {
-                self.render_bookmark_row(node, depth, matched, meta.flags(node), cx)
-            }));
+            .children(
+                self.bookmark_visual_rows(&visible)
+                    .into_iter()
+                    .map(|row| match row {
+                        VisualRow::Entry(node, depth, matched) => {
+                            self.render_bookmark_row(node, depth, matched, meta.flags(node), cx)
+                        }
+                        VisualRow::Month {
+                            id,
+                            title,
+                            count,
+                            open,
+                        } => self.render_bookmark_month(id, title, count, open, cx),
+                    }),
+            );
         v_flex()
             .id("bookmark-viewport")
             .relative()
             .flex_1()
             .min_h_0()
+            .children(self.render_bookmark_subpanel_header(cx))
             .child(rows)
             .children(self.render_sticky_bookmark(&visible, cx))
             .children(
@@ -553,7 +628,10 @@ impl Browser {
     }
 
     pub(super) fn collapse_bookmark_folders(&mut self, cx: &mut Context<Self>) {
-        self.bookmarks.folded = self.bookmarks.tree.folded_except_ancestors(0);
+        *self.bookmark_folds_mut() = BookmarkFolds {
+            collapsed: true,
+            exceptions: HashSet::new(),
+        };
         self.request_bookmark_icons();
         cx.notify();
     }
@@ -601,7 +679,7 @@ impl Browser {
                 let folded = if self.sidebar_search.needle().is_some() {
                     matched && !self.bookmarks.search_expanded.contains(&node.id)
                 } else {
-                    self.bookmarks.folded.contains(&node.id)
+                    self.bookmark_folder_folded(node.id)
                 };
                 let icon = if folded {
                     IconName::ChevronRight
@@ -661,7 +739,9 @@ impl Browser {
         .map(|row| paint_drop_marker(row, id, self.bookmarks.marker))
         .on_drag_move(
             cx.listener(move |this, event: &DragMoveEvent<DraggedBookmark>, _, cx| {
-                let Some(target) = bookmark_drop_target(event, id, folder, root) else {
+                let Some(target) =
+                    bookmark_drop_target(event.event.position, event.bounds, id, folder, root)
+                else {
                     return;
                 };
                 this.mark_bookmark_drop(event.drag(cx).0, target, cx);
@@ -672,10 +752,30 @@ impl Browser {
                 this.drop_bookmark(drag.0, id, window, cx);
             }),
         )
+        .on_drag_move(
+            cx.listener(move |this, event: &DragMoveEvent<DraggedTab>, _, cx| {
+                if let Some(target) =
+                    bookmark_drop_target(event.event.position, event.bounds, id, folder, root)
+                {
+                    this.set_bookmark_marker(Some(target), cx);
+                }
+            }),
+        )
+        .on_drop(cx.listener(move |this, drag: &DraggedTab, window, cx| {
+            this.drop_tab_on_bookmarks(drag.0, id, window, cx);
+        }))
     }
 
     fn mark_bookmark_drop(&mut self, id: BookmarkId, target: Drop, cx: &mut Context<Self>) {
-        let marker = self.bookmarks.tree.can_drop(id, target).then_some(target);
+        let selected = self.bookmark_menu_selection(id);
+        let marker = selected
+            .iter()
+            .all(|&id| self.bookmarks.tree.can_drop(id, target))
+            .then_some(target);
+        self.set_bookmark_marker(marker, cx);
+    }
+
+    fn set_bookmark_marker(&mut self, marker: Option<Drop>, cx: &mut Context<Self>) {
         if self.bookmarks.marker != marker {
             self.bookmarks.marker = marker;
             cx.notify();
@@ -695,23 +795,51 @@ impl Browser {
         if drop_anchor(target) != anchor {
             return;
         }
-        if let Err(error) = self.save_bookmark_change(|tree| tree.move_to(id, target), cx) {
+        let ids = self.bookmark_menu_selection(id);
+        if let Err(error) = self.save_bookmark_change(|tree| tree.move_selected(&ids, target), cx) {
+            self.show_bookmark_error(error, window, cx);
+        }
+    }
+
+    fn drop_tab_on_bookmarks(
+        &mut self,
+        tab: TabId,
+        anchor: BookmarkId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(target) = self
+            .bookmarks
+            .marker
+            .take()
+            .filter(|target| drop_anchor(*target) == anchor)
+        else {
+            return;
+        };
+        let entries = self.bookmark_entries(&self.tree.branch(tab));
+        if entries.is_empty() {
+            return;
+        }
+        let added = chrono::Utc::now().timestamp_micros();
+        if let Err(error) =
+            self.save_bookmark_change(|tree| tree.insert_saved_at(target, &entries, added), cx)
+        {
             self.show_bookmark_error(error, window, cx);
         }
     }
 }
 
 fn bookmark_drop_target(
-    event: &DragMoveEvent<DraggedBookmark>,
+    position: Point<Pixels>,
+    bounds: Bounds<Pixels>,
     id: BookmarkId,
     folder: bool,
     root: bool,
 ) -> Option<Drop> {
-    let position = event.event.position;
-    if !event.bounds.contains(&position) {
+    if !bounds.contains(&position) {
         return None;
     }
-    let fraction = (position.y - event.bounds.origin.y) / event.bounds.size.height;
+    let fraction = (position.y - bounds.origin.y) / bounds.size.height;
     let target = if root || (folder && (0.25..0.75).contains(&fraction)) {
         Drop::Inside(id)
     } else if fraction < 0.5 {

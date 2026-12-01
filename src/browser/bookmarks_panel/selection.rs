@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use gpui_kit::Context;
 
-use super::Browser;
+use super::{Browser, VisualRow};
 use crate::bookmarks::{BookmarkId, Kind, Node};
 
 #[derive(Default)]
@@ -44,11 +44,14 @@ impl Browser {
     }
 
     pub(in crate::browser) fn visible_bookmark_rows(&self) -> Vec<(usize, BookmarkId)> {
-        self.bookmark_rows_for_display()
+        let entries = self.bookmark_rows_for_display();
+        self.bookmark_visual_rows(&entries)
             .into_iter()
             .enumerate()
-            .filter(|(_, (node, _, _))| node.parent.is_some())
-            .map(|(index, (node, _, _))| (index, node.id))
+            .filter_map(|(index, row)| match row {
+                VisualRow::Entry(node, _, _) if node.parent.is_some() => Some((index, node.id)),
+                _ => None,
+            })
             .collect()
     }
 

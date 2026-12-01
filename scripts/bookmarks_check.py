@@ -324,10 +324,10 @@ def check_open_in_panel(checks, seat, panel, cedar):
     anchor = point_for(seat, panel, BOOKMARK_ROWS, "Aardvark")
     bounds = bookmark_popup(anchor)
     seat.click(*anchor, button="right")
-    main = checks.check(seat, "bookmark offers Open in", popup_text(bounds, "open in"))
+    checks.check(seat, "bookmark offers Open in", popup_text(bounds, "open in"))
     checks.check(seat, "Open in offers tabs, panels, windows, and named containers",
                  popup_text(bounds, "new tab", "panel", "new window", "container"),
-                 action=lambda: click_word(seat, main, bounds, "Open"))
+                 action=lambda: seat.click(*bookmark_menu_item(bounds, 3)))
     panels = checks.check(seat, "Panel submenu lists actual tab panels", popup_text(bounds, "tabs", "reddit", "youtube", "globalcomix"),
                           action=lambda: seat.click(*bookmark_menu_item(bounds, 2)))
     offset = len(read_log(seat))

@@ -39,6 +39,14 @@ impl Browser {
             Action::Mute(muted) => self.mute_tabs(ids, muted, cx),
             Action::Reload => self.reload_tabs(ids, window, cx),
             Action::Bookmark => self.bookmark_tabs(ids, window, cx),
+            Action::SavePanelBookmarks(panel, convert) => self.start_save_bookmark_panel(
+                super::super::bookmarks_panel::SaveBookmarkPanel { panel, convert },
+                window,
+                cx,
+            ),
+            Action::RestorePanelBookmarks(panel) => {
+                self.start_restore_bookmark_panel(panel, window, cx)
+            }
             Action::Move(panel) => self.move_menu_tabs(ids, panel, window, cx),
             Action::MoveToNewPanel => self.create_panel_popup(ids.to_vec(), window, cx),
             Action::NewPanel => self.create_panel_popup(Vec::new(), window, cx),

@@ -31,6 +31,21 @@ impl Browser {
             Row::conditional("Close tabs", has_tabs && self.tabs.len() > 1, Action::Close),
             Row::Separator,
             Row::conditional(
+                "Save panel in bookmarks",
+                has_tabs,
+                Action::SavePanelBookmarks(panel, false),
+            ),
+            Row::action(
+                "Restore from bookmarks",
+                Action::RestorePanelBookmarks(panel),
+            ),
+            Row::conditional(
+                "Convert to bookmarks panel",
+                self.panel_ids().len() > 1,
+                Action::SavePanelBookmarks(panel, true),
+            ),
+            Row::Separator,
+            Row::conditional(
                 "Hide panel",
                 self.nearest_unhidden_panel(panel).is_some(),
                 Action::HidePanel(panel),

@@ -278,7 +278,7 @@ impl Browser {
         self.select_panel(panel, window, cx);
     }
 
-    fn remove_panel(
+    pub(super) fn remove_panel(
         &mut self,
         panel: PanelId,
         move_to: Option<PanelId>,

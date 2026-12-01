@@ -69,6 +69,8 @@ pub(super) enum Action {
     Mute(bool),
     Reload,
     Bookmark,
+    SavePanelBookmarks(PanelId, bool),
+    RestorePanelBookmarks(PanelId),
     Move(PanelId),
     MoveToNewPanel,
     NewPanel,

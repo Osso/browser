@@ -838,6 +838,7 @@ impl Browser {
     ) {
         let from = self.sidebar_destination();
         self.nav_popups.recent_open = false;
+        self.clear_bookmark_subpanel();
         self.sidebar_view = view;
         self.sidebar_panel_changed(from, window, cx);
         if view == SidebarView::Bookmarks {
@@ -895,6 +896,7 @@ impl Browser {
         self.clear_tab_hover();
         self.active_panel = panel;
         self.nav_popups.recent_open = false;
+        self.clear_bookmark_subpanel();
         self.sidebar_view = SidebarView::Tabs;
         self.sidebar_panel_changed(from, window, cx);
         if let Some(tab) = self.panel_resume_tab(panel) {

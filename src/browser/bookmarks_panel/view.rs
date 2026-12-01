@@ -7,6 +7,16 @@ use super::{Browser, Click};
 use crate::bookmarks::{BookmarkId, Kind, Node};
 use crate::browser::style::{self, scaled_px};
 
+pub(super) enum VisualRow<'a> {
+    Entry(&'a Node, usize, bool),
+    Month {
+        id: i32,
+        title: String,
+        count: usize,
+        open: bool,
+    },
+}
+
 pub(super) struct BookmarkRowFlags {
     pub open: bool,
     pub count: Option<usize>,
@@ -46,12 +56,68 @@ impl Browser {
         BookmarkRowMeta { open, counts }
     }
 
+    pub(super) fn bookmark_visual_rows<'a>(
+        &'a self,
+        rows: &[(&'a Node, usize, bool)],
+    ) -> Vec<VisualRow<'a>> {
+        if !self.bookmarks_recent_view() || self.sidebar_search.needle().is_some() {
+            return rows
+                .iter()
+                .map(|&(node, depth, matched)| VisualRow::Entry(node, depth, matched))
+                .collect();
+        }
+        let mut visual = Vec::new();
+        for (index, month) in self.bookmark_months().into_iter().enumerate() {
+            let open = self.bookmark_month_open(month.id, index);
+            visual.push(VisualRow::Month {
+                id: month.id,
+                title: month.title,
+                count: month.entries.len(),
+                open,
+            });
+            if open {
+                visual.extend(
+                    month
+                        .entries
+                        .into_iter()
+                        .map(|node| VisualRow::Entry(node, 0, false)),
+                );
+            }
+        }
+        visual
+    }
+
+    pub(super) fn render_bookmark_month(
+        &self,
+        id: i32,
+        title: String,
+        count: usize,
+        open: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let icon = if open { "▾" } else { "▸" };
+        h_flex()
+            .id(("bookmarks-month", id as usize))
+            .h(scaled_px(style::TAB_HEIGHT))
+            .flex_none()
+            .gap_1()
+            .rounded(scaled_px(style::RADIUS))
+            .px(scaled_px(style::TAB_PADDING))
+            .cursor_pointer()
+            .hover(|row| row.bg(style::hover_overlay()))
+            .child(div().child(icon))
+            .child(div().flex_1().truncate().child(title))
+            .child(div().child(count.to_string()))
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle_bookmark_month(id, cx)))
+    }
+
     pub(super) fn render_sticky_bookmark(
         &self,
         rows: &[(&Node, usize, bool)],
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
-        if self.sidebar_search.needle().is_some()
+        if self.bookmarks_recent_view()
+            || self.sidebar_search.needle().is_some()
             || !self
                 .prefs
                 .borrow()

@@ -436,7 +436,7 @@ impl Browser {
                 .filter(|(_, row)| self.tab_matches_search(row.id, needle))
                 .map(|(index, row)| (index, ResultKey::Tab(row.id)))
                 .collect(),
-            Destination::Bookmarks => self.bookmarks.search_results(needle),
+            Destination::Bookmarks => self.bookmark_search_results(needle),
             Destination::History => Vec::new(),
         }
     }

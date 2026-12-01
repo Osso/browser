@@ -1,0 +1,218 @@
+use std::collections::HashSet;
+
+use chrono::{Datelike, Local, TimeZone as _};
+use gpui_kit::component::h_flex;
+use gpui_kit::*;
+
+use super::Browser;
+use crate::bookmarks::{BookmarkId, Kind, Node};
+use crate::browser::SidebarView;
+use crate::browser::style::{self, scaled_px};
+use crate::panel_layout::{AuxiliaryPanel, AuxiliaryPanelKind};
+use crate::tabs::PanelId;
+
+#[derive(Clone, Copy, Hash, Eq, PartialEq)]
+pub(super) enum BookmarkViewKey {
+    All,
+    Panel(PanelId),
+    Subpanel(PanelId),
+}
+
+pub(super) struct BookmarkFolds {
+    pub collapsed: bool,
+    pub exceptions: HashSet<BookmarkId>,
+}
+
+impl BookmarkFolds {
+    pub(super) fn is_folded(&self, id: BookmarkId) -> bool {
+        self.collapsed != self.exceptions.contains(&id)
+    }
+
+    pub(super) fn toggle(&mut self, id: BookmarkId) {
+        if !self.exceptions.remove(&id) {
+            self.exceptions.insert(id);
+        }
+    }
+}
+
+pub(super) struct BookmarkSubpanel {
+    host: PanelId,
+    path: Vec<Option<BookmarkId>>,
+    depth: usize,
+}
+
+pub(super) struct BookmarkMonth<'a> {
+    pub id: i32,
+    pub title: String,
+    pub entries: Vec<&'a Node>,
+}
+
+impl Browser {
+    pub(in crate::browser) fn current_bookmarks_auxiliary(&self) -> Option<AuxiliaryPanel> {
+        if self.sidebar_view != SidebarView::Bookmarks || self.bookmarks.subpanel.is_some() {
+            return None;
+        }
+        self.active_auxiliary_panel()
+            .filter(|panel| panel.kind == AuxiliaryPanelKind::Bookmarks)
+    }
+
+    pub(super) fn bookmarks_view_key(&self) -> BookmarkViewKey {
+        if let Some(subpanel) = &self.bookmarks.subpanel {
+            return BookmarkViewKey::Subpanel(subpanel.host);
+        }
+        self.current_bookmarks_auxiliary()
+            .map_or(BookmarkViewKey::All, |panel| {
+                BookmarkViewKey::Panel(panel.id)
+            })
+    }
+
+    pub(in crate::browser) fn bookmarks_view_root(&self) -> Option<BookmarkId> {
+        let configured = if let Some(subpanel) = &self.bookmarks.subpanel {
+            subpanel.path[subpanel.depth]
+        } else {
+            self.current_bookmarks_auxiliary()
+                .and_then(|panel| panel.root)
+        }?;
+        self.bookmarks
+            .tree
+            .node(configured)
+            .filter(|node| node.kind == Kind::Folder)
+            .map(|node| node.id)
+    }
+
+    pub(super) fn bookmarks_recent_view(&self) -> bool {
+        self.current_bookmarks_auxiliary()
+            .is_some_and(|panel| panel.recent)
+    }
+
+    pub(super) fn bookmark_month_open(&self, month: i32, index: usize) -> bool {
+        let default = index < 2;
+        default
+            != self
+                .bookmarks
+                .month_overrides
+                .contains(&(self.bookmarks_view_key(), month))
+    }
+
+    pub(super) fn toggle_bookmark_month(&mut self, month: i32, cx: &mut Context<Self>) {
+        let key = (self.bookmarks_view_key(), month);
+        if !self.bookmarks.month_overrides.remove(&key) {
+            self.bookmarks.month_overrides.insert(key);
+        }
+        self.replace_bookmark_selection(&[], None, cx);
+        self.request_bookmark_icons();
+    }
+
+    pub(super) fn bookmark_months(&self) -> Vec<BookmarkMonth<'_>> {
+        let bookmarks = self.bookmarks.tree.recent(self.bookmarks_view_root());
+        let mut months: Vec<BookmarkMonth<'_>> = Vec::new();
+        for node in bookmarks {
+            let date = Local.timestamp_micros(node.added).single();
+            let id = date.map_or(0, |date| date.year() * 12 + date.month0() as i32);
+            if let Some(last) = months.last_mut().filter(|month| month.id == id) {
+                last.entries.push(node);
+            } else {
+                let title = date.map_or_else(
+                    || "Unknown date".into(),
+                    |date| date.format("%B, %Y").to_string(),
+                );
+                months.push(BookmarkMonth {
+                    id,
+                    title,
+                    entries: vec![node],
+                });
+            }
+        }
+        months
+    }
+
+    pub(in crate::browser) fn open_bookmarks_subpanel(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.prefs.borrow().bool("sidebar.subpanel_bookmarks") {
+            return;
+        }
+        if self.sidebar_view == SidebarView::Bookmarks && self.bookmarks.subpanel.is_some() {
+            self.show_sidebar_view(SidebarView::Tabs, window, cx);
+            return;
+        }
+        self.ensure_bookmarks_loaded(cx);
+        let host = self.active_panel;
+        let linked = self.panel(host).linked_bookmark_folder;
+        let linked_path = linked
+            .map(|id| self.bookmarks.tree.folder_path(id))
+            .unwrap_or_default();
+        let mut path: Vec<_> = linked_path.into_iter().map(Some).collect();
+        path.push(None);
+        self.show_sidebar_view(SidebarView::Bookmarks, window, cx);
+        self.bookmarks.subpanel = Some(BookmarkSubpanel {
+            host,
+            path,
+            depth: 0,
+        });
+        self.request_bookmark_icons();
+        cx.notify();
+    }
+
+    pub(in crate::browser) fn clear_bookmark_subpanel(&mut self) {
+        self.bookmarks.subpanel = None;
+    }
+
+    pub(in crate::browser) fn unload_bookmark_view(&mut self) {
+        self.bookmarks.folds.clear();
+        self.bookmarks.month_overrides.clear();
+        self.bookmarks.search_expanded.clear();
+        self.bookmarks.icons.clear();
+        self.bookmarks.queried.clear();
+        self.bookmarks.selection.ids.clear();
+    }
+
+    pub(super) fn render_bookmark_subpanel_header(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let subpanel = self.bookmarks.subpanel.as_ref()?;
+        let root = subpanel.path[subpanel.depth];
+        let name = root
+            .and_then(|root| self.bookmarks.tree.node(root))
+            .map_or("Bookmarks", |node| &node.title);
+        if subpanel.path.len() == 1 {
+            return None;
+        }
+        Some(
+            h_flex()
+                .h(scaled_px(style::TAB_HEIGHT))
+                .flex_none()
+                .gap_1()
+                .px_1()
+                .children(
+                    (subpanel.depth + 1 < subpanel.path.len()).then(|| subpanel_button("↑", 1, cx)),
+                )
+                .child(div().truncate().flex_1().child(name.to_owned()))
+                .children((subpanel.depth > 0).then(|| subpanel_button("↓", -1, cx))),
+        )
+    }
+
+    fn browse_linked_bookmark_path(&mut self, step: isize, cx: &mut Context<Self>) {
+        let Some(subpanel) = &mut self.bookmarks.subpanel else {
+            return;
+        };
+        let depth = subpanel.depth.saturating_add_signed(step);
+        subpanel.depth = depth.min(subpanel.path.len() - 1);
+        self.bookmarks.scroll.set_offset(point(px(0.), px(0.)));
+        self.replace_bookmark_selection(&[], None, cx);
+        self.request_bookmark_icons();
+    }
+}
+
+fn subpanel_button(label: &'static str, step: isize, cx: &mut Context<Browser>) -> Stateful<Div> {
+    div()
+        .id(("bookmark-subpanel-path", label))
+        .rounded(scaled_px(style::RADIUS))
+        .px_2()
+        .cursor_pointer()
+        .hover(|div| div.bg(style::hover_overlay()))
+        .child(label)
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.browse_linked_bookmark_path(step, cx);
+        }))
+}
