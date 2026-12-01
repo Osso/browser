@@ -329,16 +329,25 @@ impl Browser {
     }
 
     pub(in crate::browser) fn render_group_page(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let vars = super::super::appearance::variables::StyleVariables::read(
+            self.prefs.borrow().str("sidebar.group_style_variables"),
+        );
         v_flex()
             .id("tab-group-page")
             .track_focus(&self.group_focus)
             .size_full()
             .overflow_y_scroll()
-            .bg(style::frame_bg())
-            .text_color(style::toolbar_fg())
+            .bg(vars.frame_bg.unwrap_or_else(style::frame_bg))
+            .text_color(vars.frame_fg.unwrap_or_else(style::toolbar_fg))
             .p_6()
             .gap_2()
-            .child(div().text_xl().child("Tab group"))
+            .child(
+                div()
+                    .text_xl()
+                    .when_some(vars.toolbar_bg, |title, bg| title.bg(bg))
+                    .when_some(vars.toolbar_fg, |title, fg| title.text_color(fg))
+                    .child("Tab group"),
+            )
             .children(
                 self.tabs
                     .get(&self.active)
@@ -348,12 +357,19 @@ impl Browser {
             .children(
                 self.tree
                     .children(self.active)
-                    .filter_map(|id| self.render_group_child(id, cx)),
+                    .filter_map(|id| self.render_group_child(id, &vars, cx)),
             )
     }
 
-    fn render_group_child(&self, id: TabId, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+    fn render_group_child(
+        &self,
+        id: TabId,
+        vars: &super::super::appearance::variables::StyleVariables,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
         let state = self.tabs.get(&id)?;
+        let hover_bg = vars.active_bg.unwrap_or_else(style::hover_overlay);
+        let hover_fg = vars.active_fg;
         Some(
             div()
                 .id(("group-child", id as usize))
@@ -361,7 +377,10 @@ impl Browser {
                 .py_2()
                 .rounded(px(style::RADIUS))
                 .child(state.display_title().clone())
-                .hover(|row| row.bg(style::hover_overlay()))
+                .hover(move |row| {
+                    row.bg(hover_bg)
+                        .when_some(hover_fg, |row, fg| row.text_color(fg))
+                })
                 .on_click(cx.listener(move |this, _, window, cx| this.select_tab(id, window, cx))),
         )
     }

@@ -581,7 +581,10 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let ConfigEvent::Changed(name) = event;
+        let ConfigEvent::Changed(name) = event else {
+            self.engine.send(Command::ClearFavicons);
+            return;
+        };
         self.sidebar_search_pref_changed(name, window, cx);
         match name.as_str() {
             "privacy.tracking_prevention" => self.apply_tracking_prevention(),

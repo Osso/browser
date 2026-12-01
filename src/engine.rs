@@ -119,6 +119,7 @@ pub enum Command {
     /// WebKit Intelligent Tracking Prevention on every session.
     SetTrackingPrevention(bool),
     BookmarkIcons(Vec<String>),
+    ClearFavicons,
     TabSnapshot {
         tab: TabId,
         request: u64,
@@ -1053,6 +1054,7 @@ impl EngineState {
             Command::Recommit(tab) => self.recommit(tab),
             Command::SetTrackingPrevention(enabled) => self.set_tracking_prevention(enabled),
             Command::BookmarkIcons(urls) => self.query_bookmark_icons(urls),
+            Command::ClearFavicons => self.clear_favicons(),
             Command::WindowPreviews { tabs, reply } => self.capture_previews(tabs, reply),
             action => self.dispatch_tab_action(action),
         }
@@ -1107,17 +1109,26 @@ impl EngineState {
             | Command::Recommit(_)
             | Command::SetTrackingPrevention(_)
             | Command::BookmarkIcons(_)
+            | Command::ClearFavicons
             | Command::WindowPreviews { .. } => unreachable!("not a tab-local action"),
         }
     }
 
-    fn query_bookmark_icons(&self, urls: Vec<String>) {
-        let databases: Vec<_> = self
-            .sessions
+    fn favicon_databases(&self) -> impl Iterator<Item = wpe_webkit::FaviconDatabase> {
+        self.sessions
             .iter()
             .filter_map(|session| session.website_data_manager())
             .filter_map(|manager| manager.favicon_database())
-            .collect();
+    }
+
+    fn clear_favicons(&self) {
+        for database in self.favicon_databases() {
+            database.clear();
+        }
+    }
+
+    fn query_bookmark_icons(&self, urls: Vec<String>) {
+        let databases: Vec<_> = self.favicon_databases().collect();
         let events = self.events.clone();
         glib::MainContext::default().spawn_local(async move {
             for url in urls {

@@ -312,6 +312,9 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] An out-of-range integer edit shows an inline error without writing the file (`config_check.py`: `out-of-range-int-shows-inline-error`, `out-of-range-int-does-not-write`)
 - [ ] Entering `about:config` in the address field opens the editor; the editor supports modified-only filtering and valid integer edits
 - [ ] The browser's internal controls use the dark component theme
+- [ ] Export selected Settings, Sidebar layout, Styles, and Shortcuts categories as local JSON. Start with all categories unchecked. Open or inspect JSON before restoring selected categories. If selected data fails validation, do not change preferences. The backup does not contain saved sessions, browsing history, or site data.
+- [ ] Inspect local profile storage paths and sizes. Confirm before clearing browser-session and WebKit favicon caches. Do not remove history, session state, bookmarks, cookies, or other site data.
+- [ ] Edit and preview native sidebar and group-page color variables separately. Apply valid CSS color declarations to the selected surface, or reset that surface to its default colors. Arbitrary CSS selectors do not apply to native chrome.
 - [x] Preferences control history recording and the default search engine (`history_check.py`: `history remains empty in disabled profile`; `config_check.py`: `plain-query-suggests-google`, `plain-query-navigates-to-google`)
 - [ ] Preferences control the suggestion limit, empty-panel hiding, wheel switching, new-tab and page-opened-tab placement, and folded-branch closing
 - [x] WebKit Intelligent Tracking Prevention is enabled by default for all sessions. Changing `privacy.tracking_prevention` applies to all sessions and persists across restart (`config_check.py` and `containers_check.py`)
@@ -371,6 +374,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - `src/browser/bookmarks_panel.rs`, `src/browser/bookmark_menu.rs` — bookmark panel, tab-menu save hook, context menus and editors
 - `examples/import_bookmarks.rs` — copy-only Firefox Places importer
 - `src/prefs.rs`, `src/browser/appearance_prefs.rs`, `src/browser/config_page.rs` — preference store, appearance definitions and internal editor
+- `src/browser/config_backup.rs`, `src/browser/config_storage.rs`, `src/browser/config_utilities.rs`, `src/browser/style_variables.rs` — local Settings tools and native color declarations
 - `src/stats.rs` — presented frame rate and per-commit cost logging
 - `examples/wpe_headless.rs` — headless load-and-dump proof
 - `examples/features.rs` — lists WebKit runtime features and their state

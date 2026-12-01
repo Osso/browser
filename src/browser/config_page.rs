@@ -14,12 +14,20 @@ use gpui_kit::*;
 use super::style::{self, scaled_px};
 use crate::prefs::{PrefKind, PrefRow, PrefValue, Prefs};
 
+#[path = "config_storage.rs"]
+mod storage;
+#[path = "config_utilities.rs"]
+mod utilities;
+
+use utilities::{ConfigUtilities, Utility};
+
 const CHECKBOX_BORDER: u32 = 0x777777;
 const DESCRIPTION_COLOR: u32 = 0xa3a3a3;
 const TRANSPARENT: u32 = 0x00000000;
 
 pub enum ConfigEvent {
     Changed(String),
+    ClearFavicons,
 }
 
 #[derive(Clone, Copy)]
@@ -30,7 +38,14 @@ struct Edit {
 
 impl Edit {
     fn multiline(self) -> bool {
-        matches!(self.name, "sidebar.copy_templates" | "tabs.badge_rules")
+        matches!(self.name, "sidebar.copy_templates" | "tabs.badge_rules") || self.style_variables()
+    }
+
+    fn style_variables(self) -> bool {
+        matches!(
+            self.name,
+            "sidebar.style_variables" | "sidebar.group_style_variables"
+        )
     }
 }
 
@@ -39,6 +54,7 @@ pub struct ConfigPage {
     search: Entity<InputState>,
     editor: Entity<InputState>,
     multiline_editor: Entity<TextareaState>,
+    utilities: ConfigUtilities,
     focus: FocusHandle,
     modified_only: bool,
     edit: Option<Edit>,
@@ -83,7 +99,9 @@ impl ConfigPage {
         let editor = cx.new(|cx| InputState::new(window, cx));
         let multiline_editor =
             cx.new(|cx| TextareaState::new(window, cx).rows(4).submit_on_enter(true));
+        let utilities = ConfigUtilities::new(window, cx);
         let subscriptions = vec![
+            utilities.observe_text(window, cx),
             cx.subscribe_in(&search, window, |_, _, event: &InputEvent, _, cx| {
                 if matches!(event, InputEvent::Change) {
                     cx.notify();
@@ -113,6 +131,7 @@ impl ConfigPage {
             search,
             editor,
             multiline_editor,
+            utilities,
             focus: cx.focus_handle(),
             modified_only: false,
             edit: None,
@@ -138,7 +157,11 @@ impl ConfigPage {
 
     fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(edit) = self.edit.take() else {
-            cx.propagate();
+            if self.utilities.view != Utility::Preferences {
+                self.select_utility(Utility::Preferences, window, cx);
+            } else {
+                cx.propagate();
+            }
             return;
         };
         self.errors.remove(edit.name);
@@ -171,8 +194,12 @@ impl ConfigPage {
     }
 
     fn save_value(&mut self, edit: Edit, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let result = parse_value(edit.kind, text)
-            .and_then(|value| self.prefs.borrow_mut().set(edit.name, value));
+        let result = parse_value(edit.kind, text).and_then(|value| {
+            if edit.style_variables() {
+                super::appearance::variables::StyleVariables::parse(text)?;
+            }
+            self.prefs.borrow_mut().set(edit.name, value)
+        });
         self.finish_change(edit.name, result, window, cx);
     }
 
@@ -218,7 +245,13 @@ impl ConfigPage {
                 window,
                 cx,
             ))
-            .child(self.render_modified_checkbox(cx))
+            .child(
+                h_flex()
+                    .justify_between()
+                    .gap_1()
+                    .child(self.render_modified_checkbox(cx))
+                    .child(self.render_utility_buttons(cx)),
+            )
     }
 
     fn render_modified_checkbox(&self, cx: &mut Context<Self>) -> Checkbox {
@@ -584,7 +617,10 @@ impl Render for ConfigPage {
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &Escape, window, cx| this.cancel_edit(window, cx)))
             .child(self.render_controls(window, cx))
-            .child(self.render_table(window, cx))
+            .map(|page| match self.utilities.view {
+                Utility::Preferences => page.child(self.render_table(window, cx)),
+                _ => page.child(self.render_utility(window, cx)),
+            })
     }
 }
 

@@ -56,6 +56,11 @@ impl SidebarAppearance {
         }
     }
 
+    pub fn with_color_variables(mut self, variables: variables::StyleVariables) -> Self {
+        self.variables = variables;
+        self
+    }
+
     pub fn row_height(&self) -> f32 {
         self.first_line_height() + (self.typography.lines - 1) as f32 * style::TITLE_LINE
     }

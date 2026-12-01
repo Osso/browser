@@ -2,6 +2,9 @@
 
 use super::{PrefEntry, PrefKind, PrefValueRef};
 
+#[path = "config_backup.rs"]
+mod backup;
+
 const fn boolean(name: &'static str, default: bool, description: &'static str) -> PrefEntry {
     PrefEntry {
         name,
@@ -121,6 +124,11 @@ pub(super) const ENTRIES: &[PrefEntry] = &[
         "sidebar.style_variables",
         "",
         "Native sidebar color variables. Edit and preview in Sidebar styles.",
+    ),
+    text(
+        "sidebar.group_style_variables",
+        "",
+        "Native group page color variables. Edit and preview in Sidebar styles.",
     ),
     boolean(
         "sidebar.animations",
