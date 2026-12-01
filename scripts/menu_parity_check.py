@@ -21,6 +21,7 @@ BOOKMARK_PANEL = panel_nav_slot(2, 4)
 BOOKMARK_ANCHOR = (SIDEBAR_WIDTH // 2, 280)
 PAGE = (PAGE_X + 16, PAGE_Y + 16, 950, 400)
 SIDEBAR = (0, 34, SIDEBAR_WIDTH, 430)
+SIDEBAR_NAME = (10, 95, SIDEBAR_WIDTH - 18, 23)
 PANEL_PREFS = PREFS + '''"sidebar.nav_layout" = "panels settings"
 [panel_layout]
 next_id = 3
@@ -214,7 +215,7 @@ def check_bookmark_panel(probe, prefs, *, custom):
         probe.wait("inactive-convert-hidden", lambda image: not text_positions(image, "Convert to tabs panel", rect) or None)
         click_bookmark_item(probe, BOOKMARK_ANCHOR, "Settings in sidebar")
         probe.text_at("Panel name", SIDEBAR)
-        probe.text_at("Research Shelf", SIDEBAR)
+        probe.text_at("Research Shelf", SIDEBAR_NAME, psm=7)
         probe.seat.key("Escape")
         probe.seat.click(*BOOKMARK_ANCHOR, button="right")
         click_bookmark_item(probe, BOOKMARK_ANCHOR, "Settings in sidebar", alt=True)
@@ -236,7 +237,7 @@ def check_bookmark_panel(probe, prefs, *, custom):
              if panel["id"] == 2 and panel["name"] == "Updated Shelf"), None))
         probe.seat.click(*BOOKMARK_ANCHOR, button="right")
         click_bookmark_item(probe, BOOKMARK_ANCHOR, "Panel settings", alt=True)
-        probe.text_at("Updated Shelf", SIDEBAR)
+        probe.text_at("Updated Shelf", SIDEBAR_NAME, psm=7)
     return x
 
 
