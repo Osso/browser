@@ -5,6 +5,56 @@ use crate::tabs::{Direction, Drop, PanelId, PinSlot, Row, TabTree};
 use gpui_kit::{Context, Window};
 
 impl Browser {
+    pub(super) fn move_selection_to_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let selected = self.selected_tabs();
+        let Some(panel) = selected.first().and_then(|&tab| self.tree.panel(tab)) else {
+            return;
+        };
+        if self.tree.is_pinned(self.active) {
+            return;
+        }
+        let roots = self.tree.branch_roots(&selected);
+        let target = self.drop_beside_active(panel, &roots);
+        self.tree.move_branch_set(&roots, target);
+        if let Some(parent) = target.parent {
+            self.tree.set_folded(parent, false);
+        }
+        self.selection.clear();
+        self.finish_tab_move(self.active, window, cx);
+    }
+
+    fn drop_beside_active(&self, panel: PanelId, roots: &[TabId]) -> Drop {
+        if self.tree.panel(self.active) == Some(panel) {
+            let before = self
+                .tree
+                .children(self.active)
+                .find(|id| !roots.contains(id));
+            return Drop {
+                panel,
+                parent: Some(self.active),
+                before,
+            };
+        }
+        // A tab cannot have a parent in another panel.
+        let panels = self.panel_ids();
+        let active_panel = self.tree.panel(self.active);
+        let comes_after_active = panels.iter().position(|&id| Some(id) == active_panel)
+            < panels.iter().position(|&id| id == panel);
+        let before = if comes_after_active {
+            self.tree
+                .panel_tab_ids(panel, false)
+                .into_iter()
+                .find(|&id| self.tree.parent(id).is_none() && !roots.contains(&id))
+        } else {
+            None
+        };
+        Drop {
+            panel,
+            parent: None,
+            before,
+        }
+    }
+
     pub(super) fn move_command_selection(
         &mut self,
         movement: TreeMove,

@@ -58,12 +58,24 @@ impl Browser {
         if !selected.is_empty() {
             return selected;
         }
-        let active = self.active;
-        self.visible_tab_ids(true)
-            .contains(&active)
-            .then_some(active)
-            .into_iter()
-            .collect()
+        vec![self.active]
+    }
+
+    pub(super) fn edit_command_titles(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let targets = self.command_targets();
+        let tab = targets[0];
+        if !self.visible_tab_ids(true).contains(&tab) {
+            let Some(panel) = self.tree.panel(tab) else {
+                return;
+            };
+            self.clear_sidebar_search(window, cx);
+            self.show_activated_tab_panel(panel);
+            self.tree.reveal(tab);
+            self.scroll_to_tab(tab, cx);
+        }
+        self.commands.sidebar_open = true;
+        self.apply_tab_action(Action::EditTitle, &targets, window, cx);
+        cx.notify();
     }
 
     pub(in crate::browser) fn tab_selection_scope(&self, tab: TabId) -> Vec<TabId> {

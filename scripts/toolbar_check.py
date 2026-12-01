@@ -46,11 +46,12 @@ def fixtures(directory: Path):
         (directory / f"toolbar-{name}.html").write_text(
             f"<!doctype html><title>{title}</title><h1>{title.upper()}</h1>"
         )
-    (directory / "toolbar-reload.html").write_text("""<!doctype html>
-<title>Reload Fixture</title><h1 id="counter"></h1>
+    for name in ("reload", "reopen"):
+        (directory / f"toolbar-{name}.html").write_text(f"""<!doctype html>
+<title>{name.title()} Fixture</title><h1 id="counter"></h1>
 <script>
-const loads = Number(sessionStorage.getItem('toolbar-loads') || 0) + 1;
-sessionStorage.setItem('toolbar-loads', loads);
+const loads = Number(sessionStorage.getItem(location.pathname) || 0) + 1;
+sessionStorage.setItem(location.pathname, loads);
 document.getElementById('counter').textContent = 'LOAD COUNT ' + loads;
 </script>""")
 
@@ -162,8 +163,8 @@ class ToolbarCheck:
         self.seat.move(*SIDEBAR_EMPTY)
         return f"{event}; {self.nav_buttons(back, forward)}"
 
-    def reload(self):
-        self.visit("reload")
+    def reload(self, name="reload"):
+        self.visit(name)
         before = self.page_heading("load count 1")
         self.seat.screenshot(f"{self.label}-before-click")
         self.seat.click(*RELOAD)
@@ -221,16 +222,20 @@ class ToolbarCheck:
         return expected in text, f"expected {expected!r}; OCR: {text!r}"
 
     def reopen_in_container(self):
-        self.visit("alpha")
-        last = re.findall(r'Title \{ tab: (\d+), title: "Alpha Fixture" \}', self.log())[-1]
+        self.reload("reopen")  # The old WebView has session storage and shows LOAD COUNT 2.
+        tab = self.wait(self.latest_reopen_tab)
         self.type_address("= qa seat work")
         self.wait(lambda: self.suggestion_text("reopen tab in container: seat work"))
         offset = len(self.log())
         self.seat.key("Return")
-        expected = f'ContainerChanged {{ tab: {last}, container: Some("seat-work") }}'
+        expected = f'ContainerChanged {{ tab: {tab}, container: Some("seat-work") }}'
         self.wait(lambda: (expected in self.log()[offset:], expected))
-        self.page_heading("alpha fixture")
-        return expected
+        fresh = self.page_heading("load count 1")
+        return f"{expected}; new WebView renders {fresh}"
+
+    def latest_reopen_tab(self):
+        matches = re.findall(r'Title \{ tab: (\d+), title: "Reopen Fixture" \}', self.log())
+        return (True, matches[-1]) if matches else (False, "no Reopen Fixture title event")
 
     def run(self):
         self.check("fresh-tab-buttons-disabled", lambda: self.nav_buttons(False, False))

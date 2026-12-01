@@ -388,8 +388,13 @@ impl Browser {
     }
 
     fn change_branch_folds(&mut self, command: &str, cx: &mut Context<Self>) {
-        if self.sidebar_destination() == Destination::Bookmarks {
+        if self.sidebar_destination() == Destination::Bookmarks
+            && !self.selected_bookmark_ids().is_empty()
+        {
             self.change_bookmark_branch_folds(command, cx);
+            return;
+        }
+        if self.selection_count(cx) != 0 && self.sidebar_destination() == Destination::History {
             return;
         }
         let previous = self.folded_before_policy_change();
@@ -466,6 +471,9 @@ impl Browser {
     }
 
     pub(super) fn activate_parent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.prefs.borrow().bool("tabs.tree") {
+            return;
+        }
         let target = self.command_targets().first().copied();
         if let Some(parent) = target.and_then(|id| self.tree.parent(id)) {
             self.reveal_and_activate(parent, window, cx);
@@ -543,7 +551,7 @@ impl Browser {
                 };
                 Action::Pin(!self.tree.is_pinned(tab))
             }
-            "edit_title" => Action::EditTitle,
+            "edit_title" => return self.edit_command_titles(window, cx),
             "flatten_tabs" => Action::Flatten,
             "rm_tab_on_panel" => return self.remove_sidebar_selection(window, cx),
             "unload_tabs" => Action::Unload,
@@ -640,38 +648,17 @@ impl Browser {
     }
 
     fn copy_sidebar_selection(&mut self, template: &str, cx: &mut Context<Self>) {
-        let text = match self.sidebar_destination() {
-            Destination::Bookmarks => {
-                self.format_bookmark_copy(&self.selected_bookmark_ids(), template)
-            }
-            Destination::Tabs(_) => self.format_copy(&self.command_targets(), template),
-            Destination::History => return,
+        let bookmarks = self.selected_bookmark_ids();
+        let text = if self.sidebar_destination() == Destination::Bookmarks && !bookmarks.is_empty()
+        {
+            self.format_bookmark_copy(&bookmarks, template)
+        } else {
+            self.format_copy(&self.command_targets(), template)
         };
         if !text.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
             self.reset_sidebar_selection(cx);
         }
-    }
-
-    fn move_selection_to_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(panel) = self.tree.panel(self.active) else {
-            return;
-        };
-        if self.tree.is_pinned(self.active) {
-            return;
-        }
-        let target = crate::tabs::Drop {
-            panel,
-            parent: Some(self.active),
-            before: self.tree.children(self.active).next(),
-        };
-        let ids = self.selected_tabs();
-        for id in self.tree.branch_roots(&ids) {
-            self.tree.move_branch(id, target);
-        }
-        self.tree.set_folded(self.active, false);
-        self.selection.clear();
-        self.finish_tab_move(self.active, window, cx);
     }
 
     fn activate_last_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
