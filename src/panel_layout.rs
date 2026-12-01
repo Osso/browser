@@ -230,9 +230,14 @@ pub struct MoveRule {
     pub url: String,
     pub container: Option<String>,
     pub top_level_only: bool,
+    pub disabled: bool,
 }
 
 impl MoveRule {
+    fn specificity(&self) -> usize {
+        usize::from(self.container.is_some()) + usize::from(!self.url.is_empty())
+    }
+
     pub fn matches(&self, url: &str, container: Option<&str>, top_level: bool) -> bool {
         if self.top_level_only && !top_level {
             return false;
@@ -501,14 +506,12 @@ impl PanelLayout {
         container: Option<&str>,
         top_level: bool,
     ) -> Option<PanelId> {
-        let route = self.panels.iter().find(|panel| {
-            panel
-                .move_rules
-                .iter()
-                .any(|rule| rule.matches(url, container, top_level))
-        });
-        if let Some(panel) = route {
-            return (panel.id != current).then_some(panel.id);
+        let mut rules = self.active_move_rules().peekable();
+        rules.peek()?;
+        let matching = rules.filter(|(_, rule)| rule.matches(url, container, top_level));
+        let best = matching.min_by_key(|(_, rule)| std::cmp::Reverse(rule.specificity()));
+        if let Some((id, _)) = best {
+            return (id != current).then_some(id);
         }
         let panel = self.find(current)?;
         if panel.move_rules.is_empty()
@@ -517,6 +520,16 @@ impl PanelLayout {
             return None;
         }
         panel.move_excluded_to.filter(|&id| id != current)
+    }
+
+    fn active_move_rules(&self) -> impl Iterator<Item = (PanelId, &MoveRule)> {
+        self.panels.iter().flat_map(|panel| {
+            panel
+                .move_rules
+                .iter()
+                .filter(|rule| !rule.disabled && rule.specificity() > 0)
+                .map(move |rule| (panel.id, rule))
+        })
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -643,6 +656,7 @@ mod tests {
                 url: r"/^https:\/\/notes\.example\//".into(),
                 container: Some("work".into()),
                 top_level_only: true,
+                ..MoveRule::default()
             }],
             move_excluded_to: Some(0),
             ..Panel::default()
@@ -659,6 +673,45 @@ mod tests {
             layout.route_tab(notes, "about:blank", Some("work"), true),
             None
         );
+    }
+
+    #[test]
+    fn routing_prefers_two_criteria_then_panel_order_and_ignores_disabled_rules() {
+        let mut layout = PanelLayout::default();
+        let url = "https://docs.example/handbook";
+        let broad = layout.insert(Panel {
+            move_rules: vec![MoveRule {
+                url: "docs.example".into(),
+                ..MoveRule::default()
+            }],
+            ..Panel::default()
+        });
+        let strict = layout.insert(Panel {
+            move_rules: vec![MoveRule {
+                url: "docs.example".into(),
+                container: Some("work".into()),
+                ..MoveRule::default()
+            }],
+            ..Panel::default()
+        });
+        let other = layout.insert(Panel {
+            move_rules: vec![MoveRule {
+                url: "handbook".into(),
+                top_level_only: true,
+                ..MoveRule::default()
+            }],
+            ..Panel::default()
+        });
+        assert_eq!(layout.route_tab(0, url, Some("work"), true), Some(strict));
+        assert_eq!(layout.route_tab(strict, url, Some("work"), true), None);
+        assert_eq!(layout.route_tab(0, url, None, true), Some(broad));
+        let mut panel = layout.find(strict).unwrap().clone();
+        panel.move_rules[0].disabled = true;
+        layout.update(panel);
+        let reloaded: PanelLayout = toml::from_str(&toml::to_string(&layout).unwrap()).unwrap();
+        assert_eq!(reloaded.route_tab(0, url, Some("work"), true), Some(broad));
+        layout.reorder(other, broad);
+        assert_eq!(layout.route_tab(0, url, None, true), Some(other));
     }
 
     #[test]

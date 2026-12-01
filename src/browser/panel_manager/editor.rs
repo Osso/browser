@@ -202,7 +202,7 @@ impl Browser {
             .child(field_label("Move rules (space-separated)"))
             .child(Input::new(&editor.rules).small())
             .child(field_label(
-                "URL, /regexp/, or container:id. Prefix top: for roots.",
+                "URL, /regexp/, or container:id. Prefix top: for roots and off: to disable a rule.",
             ))
             .child(field_label("Custom icon (optional)"))
             .child(Input::new(&editor.custom_icon).small())
@@ -389,6 +389,8 @@ fn editor_input(
 }
 
 fn parse_rule(text: &str) -> MoveRule {
+    let disabled = text.strip_prefix("off:");
+    let text = disabled.unwrap_or(text);
     let top_only = text.strip_prefix("top:");
     let text = top_only.unwrap_or(text);
     let (container, url) = if let Some(tail) = text.strip_prefix("container:") {
@@ -401,15 +403,17 @@ fn parse_rule(text: &str) -> MoveRule {
         url: url.into(),
         container,
         top_level_only: top_only.is_some(),
+        disabled: disabled.is_some(),
     }
 }
 
 fn format_rule(rule: &MoveRule) -> String {
+    let off = if rule.disabled { "off:" } else { "" };
     let top = if rule.top_level_only { "top:" } else { "" };
     match rule.container.as_deref() {
-        Some(id) if rule.url.is_empty() => format!("{top}container:{id}"),
-        Some(id) => format!("{top}container:{id}@{}", rule.url),
-        None => format!("{top}{}", rule.url),
+        Some(id) if rule.url.is_empty() => format!("{off}{top}container:{id}"),
+        Some(id) => format!("{off}{top}container:{id}@{}", rule.url),
+        None => format!("{off}{top}{}", rule.url),
     }
 }
 
