@@ -17,7 +17,7 @@ from PIL import Image
 
 import seat
 from containers_check import ORANGE, wait_for_exit
-from layout import (FIRST_PINNED_TILE, GRID_GAP, GRID_INSET, MARGIN, NAV_BUTTON,
+from layout import (DOCUMENT_CROP, FIRST_PINNED_TILE, GRID_GAP, GRID_INSET, MARGIN, NAV_BUTTON,
                     NAV_HEIGHT, PANEL_REDDIT, PANEL_TABS, PINNED_ROW_SHIFT,
                     SCREEN_HEIGHT, SIDEBAR_WIDTH, STYLE, TAB_LIST_TOP, TAB_PITCH,
                     sidebar_button, tab_row)
@@ -43,6 +43,14 @@ class SessionProbe(Probe):
     def row_words(self, image):
         box = (29, TAB_LIST_TOP, SIDEBAR_WIDTH - 60, 6 * TAB_PITCH)
         return [entry for entry in words(image, box, psm=11) if entry[0] in TITLES]
+
+    def page(self, heading):
+        def visible(image):
+            entire_page = words(image, DOCUMENT_CROP, factor=2, psm=6)
+            text = " ".join(word for word, _, _ in entire_page).lower()
+            return text if heading.lower() in text else None
+
+        return self.wait(f"page-{heading.replace(' ', '-').lower()}", visible)
 
 
 def session_path(profile):
