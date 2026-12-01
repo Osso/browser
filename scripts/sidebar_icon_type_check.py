@@ -101,8 +101,10 @@ def check_shortcut_icons(probe, prefs):
     probe.page("Birch document")
     seat.click(*shortcut_center(2))
     probe.select_chip(ORANGE, ROWS)
+    offset = len(probe.engine_log())
     seat.click(*shortcut_center(3))
     probe.page("Delta document")
+    probe.wait("url-and-container-action", lambda _: 'container: Some("work")' in probe.engine_log()[offset:] or None)
     probe.select_chip(ORANGE, (0, probe.row("Delta")[1] - 8, SIDEBAR_WIDTH, 16))
     close(seat, normal)
     expect_exit(probe)
@@ -128,10 +130,10 @@ def check_window_isolation(probe, normal, baseline):
 
     probe.navigate_url(probe.server.url("Amber").replace("127.0.0.1", "localhost"))
     probe.page("Amber document")
-    close(seat, private)
-    wait_closed(probe, private)
     focus(seat, normal)
     check_glyphs(probe, "private-visit-does-not-change-normal-shortcuts", baseline, warm=True)
+    close(seat, private)
+    wait_closed(probe, private)
 
 
 def check_icons(binary, server, out):
@@ -161,6 +163,8 @@ container = "work"
     run_seat(binary, server, out / "restart", profile,
              lambda probe: check_glyphs(probe, "fresh-process-miss", baseline))
     require(server.traffic() == traffic, "render after restart caused HTTP traffic")
+    session_icons = profile / "data/browser/session-icons"
+    require(not list(session_icons.glob("*.png")), "disabled session restore still wrote session icons")
 
 
 def timestamp_size(image):
