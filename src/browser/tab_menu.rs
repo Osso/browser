@@ -94,6 +94,7 @@ pub(super) enum Action {
     MoveToNewWindow,
     ReopenInNewWindow,
     ReopenInWindow,
+    CopyInWindow,
     ChooseWindow,
     SetContainer(Option<ContainerId>),
     ReopenInNewContainer,
@@ -330,8 +331,15 @@ impl Browser {
                 Action::ReopenInWindow,
             ),
         ];
-        if !self.private && ids.iter().any(|&id| !self.is_internal_tab(id)) {
-            rows.extend(self.reopen_container_rows(ids));
+        if !self.private {
+            rows.push(Row::conditional(
+                "Open copy in window",
+                self.other_windows_available(cx),
+                Action::CopyInWindow,
+            ));
+            if ids.iter().any(|&id| !self.is_internal_tab(id)) {
+                rows.extend(self.reopen_container_rows(ids));
+            }
         }
         Row::submenu("Reopen in", rows)
     }

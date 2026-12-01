@@ -33,6 +33,7 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [x] Browsing history is available in every window. Changing a window title preference in `about:config` updates all open windows (`windows_check.py`: shared history and title preference).
 - [x] `Move to` offers a new window and a title-based picker for existing windows. The move keeps the live WebKit view and container without reloading the page; hidden descendants of a folded selection move with it (`windows_check.py`: two live moves, unchanged document state and one HTTP load; `window_move_preserves_folded_subtree_and_outdents_survivors`).
 - [x] Window titles follow the active tab and, by default, the active sidebar panel. `windows.update_sidebar_title` hides the panel name when off. `windows.mark_window` is off by default; when enabled, `windows.title_prefix` defaults to `[Sidebery] ` and replaces `%PN` with the panel name (`windows_check.py`; `window_title_uses_sidebery_defaults_and_expands_the_panel_prefix`).
+- [ ] `Reopen in` can open a copy in another normal window. The source stays open. Private windows are not listed for this action.
 - [x] `windows.picker_previews` defaults to off. When enabled, the picker shows screenshots of the destination windows' active web pages (`windows_check.py`; `window_title_uses_sidebery_defaults_and_expands_the_panel_prefix`).
 - [x] Open windows restore with their own tabs, tree and selections. Closing a non-last window removes it from the next session; closing the last window keeps its snapshot. `Ctrl+Shift+Q` quits with all open windows in the next session (`windows_check.py`; `session_check.py`).
 - [x] Moving an unopened restored tab preserves its URL, container and place in the destination without loading until activation (`windows_check.py`).
@@ -162,7 +163,7 @@ See the [Wave 3 coverage matrix](../wiki/systems/sidebar-input-wave-3.md) for pr
 
 ### Address commands
 
-- [ ] `=` in the address bar offers named tab groups from this window and other windows. Choose a group to move the active tab and its branch there without reloading the live pages.
+- [ ] `=` in the address bar offers named tab groups from this window and other normal windows. Private groups are available only in their own window. Choose a group to move the active tab and its branch there without reloading the live pages.
 
 ### Containers
 

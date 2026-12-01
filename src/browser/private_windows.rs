@@ -78,6 +78,47 @@ impl Browser {
         }
     }
 
+    pub(super) fn copy_tabs_to_normal_window(
+        &mut self,
+        ids: &[TabId],
+        destination: WindowId,
+        cx: &mut Context<Self>,
+    ) {
+        let target = self
+            .normal_window_targets(cx)
+            .find(|target| target.id() == destination);
+        let result = target
+            .context("normal destination window closed")
+            .and_then(|target| self.copy_tabs_to_window(ids, &target, cx));
+        if let Err(error) = result {
+            self.report_window_error(error, cx);
+        }
+    }
+
+    fn copy_tabs_to_window(
+        &self,
+        ids: &[TabId],
+        target: &BrowserWindow,
+        cx: &mut App,
+    ) -> Result<()> {
+        let ids = self.tree.window_move_ids(ids);
+        let incoming = self.tree.clone().detach_tabs(&ids);
+        let tabs = incoming
+            .session_nodes()
+            .map(|node| self.copy_normal_tab(node));
+        target.update(cx, |target, window, cx| {
+            target.receive_reopened_tabs(tabs, self.active, window, cx)
+        })
+    }
+
+    fn copy_normal_tab(&self, node: SessionNode) -> (SessionNode, TabState) {
+        let source = &self.tabs[&node.id];
+        let (node, mut state) = self.reopen_tab(node);
+        state.container = source.container.clone();
+        state.session_history = source.session_history.clone();
+        (node, state)
+    }
+
     fn reopen_tabs(
         &mut self,
         ids: &[TabId],

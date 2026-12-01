@@ -26,6 +26,7 @@ pub(super) struct WindowPicker {
 pub(super) enum WindowPick {
     Move,
     Reopen,
+    Copy,
 }
 
 struct Picker {
@@ -56,27 +57,21 @@ impl WindowPicker {
 
 impl Browser {
     pub(super) fn other_windows_available(&self, cx: &App) -> bool {
-        !self.private && self.destinations(WindowPick::Move, cx).next().is_some()
+        self.normal_window_targets(cx).next().is_some()
     }
 
     pub(super) fn opposite_window_available(&self, cx: &App) -> bool {
-        self.destinations(WindowPick::Reopen, cx).next().is_some()
+        !self.destinations(WindowPick::Reopen, cx).is_empty()
     }
 
-    fn destinations(
-        &self,
-        purpose: WindowPick,
-        cx: &App,
-    ) -> impl Iterator<Item = browser_app::BrowserWindow> {
-        let source = self.window_controls.id;
-        let private = self.private;
-        browser_app::windows(cx).into_iter().filter(move |window| {
-            window.id() != source
-                && match purpose {
-                    WindowPick::Move => !private && !window.is_private(),
-                    WindowPick::Reopen => window.is_private() != private,
-                }
-        })
+    fn destinations(&self, purpose: WindowPick, cx: &App) -> Vec<browser_app::BrowserWindow> {
+        if purpose != WindowPick::Reopen {
+            return self.normal_window_targets(cx).collect();
+        }
+        browser_app::windows(cx)
+            .into_iter()
+            .filter(|window| window.is_private() != self.private)
+            .collect()
     }
 
     pub(super) fn open_window_picker(
@@ -118,6 +113,7 @@ impl Browser {
 
     fn window_choices(&self, purpose: WindowPick, cx: &App) -> Vec<Choice> {
         self.destinations(purpose, cx)
+            .into_iter()
             .filter_map(|window| {
                 let entity = window.entity()?;
                 let browser = entity.read(cx);
@@ -212,6 +208,7 @@ impl Browser {
         self.close_window_picker(window, cx);
         match purpose {
             WindowPick::Move => self.move_tabs_to_window(&ids, destination, window, cx),
+            WindowPick::Copy => self.copy_tabs_to_normal_window(&ids, destination, cx),
             WindowPick::Reopen => {
                 self.reopen_tabs_in_opposite_window(&ids, destination, window, cx)
             }
@@ -329,6 +326,7 @@ fn picker_header(purpose: WindowPick) -> impl IntoElement {
     let title = match purpose {
         WindowPick::Move => "Move to window",
         WindowPick::Reopen => "Reopen in window",
+        WindowPick::Copy => "Open copy in window",
     };
     h_flex()
         .flex_none()

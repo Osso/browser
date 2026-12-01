@@ -147,10 +147,7 @@ impl Browser {
 
     fn remote_group_targets(&self, cx: &App) -> Vec<CommandTarget> {
         let mut targets = Vec::new();
-        for window in crate::browser_app::windows(cx) {
-            if window.id() == self.window_controls.id {
-                continue;
-            }
+        for window in self.normal_window_targets(cx) {
             let Some(browser) = window.entity() else {
                 continue;
             };

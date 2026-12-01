@@ -81,6 +81,12 @@ impl Browser {
             Action::ReopenInNewWindow => {
                 self.reopen_tabs_in_new_window(ids, self.opposite_window_start(), window, cx)
             }
+            Action::CopyInWindow => self.open_window_picker(
+                ids,
+                super::super::window_picker::WindowPick::Copy,
+                window,
+                cx,
+            ),
             Action::ReopenInWindow => self.open_window_picker(
                 ids,
                 super::super::window_picker::WindowPick::Reopen,

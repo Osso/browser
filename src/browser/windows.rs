@@ -239,9 +239,9 @@ impl Browser {
         if target == self.window_controls.id {
             return;
         }
-        let target = browser_app::windows(cx)
-            .into_iter()
-            .find(|entry| entry.id() == target && !entry.is_private());
+        let target = self
+            .normal_window_targets(cx)
+            .find(|entry| entry.id() == target);
         let result = target
             .context("destination window closed")
             .and_then(|target| self.move_tabs(transfer, &target, None, window, cx));
@@ -270,15 +270,23 @@ impl Browser {
         }
     }
 
-    fn find_window_with_group(&self, group: TabId, cx: &App) -> Option<BrowserWindow> {
+    pub(super) fn normal_window_targets(
+        &self,
+        cx: &App,
+    ) -> impl Iterator<Item = BrowserWindow> + use<> {
+        let source = self.window_controls.id;
+        let normal = !self.private;
         browser_app::windows(cx)
             .into_iter()
-            .filter(|entry| entry.id() != self.window_controls.id)
-            .find(|entry| {
-                entry
-                    .entity()
-                    .is_some_and(|entity| entity.read(cx).address_group_target(group).is_some())
-            })
+            .filter(move |window| normal && window.id() != source && !window.is_private())
+    }
+
+    fn find_window_with_group(&self, group: TabId, cx: &App) -> Option<BrowserWindow> {
+        self.normal_window_targets(cx).find(|entry| {
+            entry
+                .entity()
+                .is_some_and(|entity| entity.read(cx).address_group_target(group).is_some())
+        })
     }
 
     fn move_tabs(

@@ -12,7 +12,7 @@ from threading import Thread
 import tomllib
 
 from layout import (DOCUMENT_CROP, NAV_HEIGHT, SCREEN_HEIGHT, SCREEN_WIDTH, SIDEBAR_TOP, SIDEBAR_WIDTH,
-                    STYLE, TAB_LIST_TOP, TAB_PITCH, panel_nav_slot, seat_px)
+                    STYLE, TAB_LIST_TOP, TAB_PITCH, WINDOW_PICKER_REGION, panel_nav_slot, seat_px)
 from seat import Seat, write_text_scale
 from sidebar_check import PARK, pixels, require
 from tab_menu_check import CTRL, CONTAINER_PROFILE, DocumentServer, Probe, text_positions
@@ -329,6 +329,56 @@ def check_remote_group_move(probe, profile):
     require(atlas["parent"] == group["id"], saved)
 
 
+def check_copy_to_normal_window(probe):
+    from windows_check import browser_windows, expect_exit, expected_title, expect_windows, focus, wait_for
+
+    probe.navigate("Atlas")
+    source = expect_windows(probe.seat, "Atlas")[expected_title("Atlas")]
+    probe.seat.click(*probe.text_at("Poke document", DOCUMENT_CROP))
+    probe.page("Document clicked")
+    probe.seat.key("n", CTRL)
+    expect_windows(probe.seat, "Atlas", "New Tab")
+    probe.navigate("Birch")
+    target = expect_windows(probe.seat, "Atlas", "Birch")[expected_title("Birch")]
+    probe.seat.key("n", ("ctrl", "shift"))
+    wait_for("private destination fixture did not open", lambda: len(browser_windows(probe.seat)) == 3 or None)
+    probe.navigate("Cedar")
+    focus(probe.seat, source)
+    probe.context(probe.row("Atlas"))
+    probe.submenu("Reopen in")
+    probe.choose("Open copy in window", depth=1)
+    probe.text_at("Open copy in window", WINDOW_PICKER_REGION)
+    picker = probe.seat.screenshot("copy-picker-normal-window-only")
+    require(not text_positions(picker, "Cedar", WINDOW_PICKER_REGION), "private window shown as a copy destination")
+    probe.press_text("Seat Tabs: Birch", WINDOW_PICKER_REGION)
+    focus(probe.seat, target)
+    probe.page("Atlas document")
+    probe.rows("Birch", "Atlas")
+    focus(probe.seat, source)
+    probe.page("Document clicked")
+    probe.seat.key("q", ("ctrl", "shift"))
+    expect_exit(probe)
+
+
+def check_row_drop_container(probe, profile):
+    probe.navigate("Birch")
+    probe.navigate("Atlas", new=True)
+    source_y = probe.row("Atlas")[1]
+    parent_y = probe.row("Birch")[1]
+    offset = len(probe.engine_log())
+    probe.seat.drag((80, source_y), (140, parent_y))
+    probe.wait("row-drop-used-container", lambda _:
+               'container: Some("work")' in probe.engine_log()[offset:] or None)
+    probe.page("Atlas document")
+    probe.seat.run("niri", "msg", "action", "close-window")
+    probe.wait("clean-browser-exit", lambda _: True if "app exit status 0" in probe.engine_log() else None)
+    saved = json.loads((profile / "data/browser/session.json").read_text())["windows"][0]
+    atlas = next(tab for tab in saved["tabs"] if tab["url"] == probe.server.url("Atlas"))
+    birch = next(tab for tab in saved["tabs"] if tab["url"] == probe.server.url("Birch"))
+    require(atlas["parent"] == birch["id"] and atlas["container"] == "work", saved)
+    require(birch["container"] is None, "the untouched parent changed container")
+
+
 def check_vertical_overflow(probe, profile):
     # The picker is pinned first. The last panel falls below the rail and is
     # reachable only through the picker at this viewport height.
@@ -401,14 +451,22 @@ def main():
         prepare_profile(vertical, vertical_preferences())
         run_seat(binary, server, out / "vertical-seat", vertical,
                  lambda probe: check_vertical_overflow(probe, vertical))
+        window_preferences = PREFS + '"windows.mark_window" = true\n"windows.title_prefix" = "Seat %PN: "\n'
         remote = out / "remote-group"
-        prepare_profile(remote, PREFS + '"windows.mark_window" = true\n"windows.title_prefix" = "Seat %PN: "\n')
+        prepare_profile(remote, window_preferences)
         run_seat(binary, server, out / "remote-group-seat", remote,
                  lambda probe: check_remote_group_move(probe, remote))
+        copy = out / "window-copy"
+        prepare_profile(copy, window_preferences)
+        run_seat(binary, server, out / "window-copy-seat", copy, check_copy_to_normal_window)
+        row = out / "row-drop"
+        prepare_profile(row, PREFS + '[panel_layout]\nnext_id = 1\n[[panel_layout.panels]]\nid = 0\nname = "Tabs"\ndrop_container = "work"\n')
+        run_seat(binary, server, out / "row-drop-seat", row, lambda probe: check_row_drop_container(probe, row))
         server.shutdown()
     results = ["create/configure/rename/reorder", "restart", "new-panel menu/move-to-new/remove",
                "hidden picker/search/collapse/expand/remute/recently closed", "site route and address group move",
-               "vertical picker overflow", "live address move to a group in another window"]
+               "vertical picker overflow", "live address move to a group in another window",
+               "copy picker excludes private destinations and keeps the source", "row drop uses target container"]
     out.joinpath("results.json").write_text(json.dumps({"passed": results}, indent=2) + "\n")
     print(f"PASS: {', '.join(results)}. Evidence: {out}")
 
