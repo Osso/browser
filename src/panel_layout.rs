@@ -71,6 +71,7 @@ panel_icons! {
     Chill => "chill",
     Fence => "fence",
     Robot => "robot",
+    Bookmarks => "bookmarks",
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -347,7 +348,7 @@ pub struct AuxiliaryPanel {
 impl AuxiliaryPanel {
     pub(crate) fn new(kind: AuxiliaryPanelKind) -> Self {
         let (name, icon) = match kind {
-            AuxiliaryPanelKind::Bookmarks => ("Bookmarks", PanelIcon::Books),
+            AuxiliaryPanelKind::Bookmarks => ("Bookmarks", PanelIcon::Bookmarks),
             AuxiliaryPanelKind::History => ("History", PanelIcon::Clock),
         };
         Self {
@@ -676,9 +677,32 @@ impl PanelLayout {
 #[cfg(test)]
 mod tests {
     use super::{
-        AuxiliaryPanel, AuxiliaryPanelKind, ContainerColor, CustomPanelIcon, MoveRule, NewTabButton, Panel,
+        AuxiliaryPanel, AuxiliaryPanelKind, CustomPanelIcon, MoveRule, NewTabButton, Panel,
         PanelIcon, PanelLayout,
     };
+    use crate::containers::ContainerColor;
+
+    #[test]
+    fn auxiliary_defaults_survive_reload_and_start_with_each_policy_off() {
+        let mut layout = PanelLayout::default();
+        let bookmarks = layout.save_auxiliary(AuxiliaryPanel::new(AuxiliaryPanelKind::Bookmarks));
+        let history = layout.save_auxiliary(AuxiliaryPanel::new(AuxiliaryPanelKind::History));
+        let saved = toml::to_string(&layout).unwrap();
+        let loaded: PanelLayout = toml::from_str(&saved).unwrap();
+        let cases = [
+            (bookmarks, "Bookmarks", PanelIcon::Bookmarks),
+            (history, "History", PanelIcon::Clock),
+        ];
+        for (id, name, icon) in cases {
+            let panel = loaded.find_auxiliary(id).unwrap();
+            assert_eq!(panel.name, name);
+            assert_eq!(panel.icon, icon);
+            assert_eq!(panel.color, ContainerColor::Toolbar);
+            assert!(!panel.locked_panel);
+            assert!(!panel.temporary);
+            assert!(!panel.skip_on_switching);
+        }
+    }
 
     #[test]
     fn conversion_keeps_panel_identity_position_and_tab_settings_through_reload() {
