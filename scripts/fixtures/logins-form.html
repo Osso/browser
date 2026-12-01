@@ -4,21 +4,35 @@
 <style>
   body { font: 20px system-ui; margin: 32px; }
   label { display: block; margin: 12px 0; }
+  .offscreen { position: absolute; left: -9999px; }
+  .clipped { width: 0; height: 0; overflow: hidden; }
+  .covered { position: relative; width: max-content; }
+  .overlay { position: absolute; inset: 0; background: Canvas; }
   .transparent { opacity: 0; }
 </style>
 <h1>Login fixture</h1>
+<input class="decoy offscreen" type="password" id="offscreen-password" aria-label="Offscreen password">
+<div class="clipped"><input class="decoy" type="password" id="clipped-password" aria-label="Clipped password"></div>
+<div class="covered">
+  <input class="decoy" type="password" id="covered-password" aria-label="Covered password">
+  <div class="overlay"></div>
+</div>
+<input class="decoy transparent" type="password" id="transparent-password" aria-label="Transparent password">
 <form id="login">
-  <input class="transparent" type="password" aria-label="Decoy password" id="decoy">
   <label>Username <input id="username" type="email" autocomplete="username"></label>
+  <input class="decoy offscreen" type="email" id="offscreen-username" aria-label="Offscreen username">
+  <div class="covered">
+    <input class="decoy" type="email" id="covered-username" aria-label="Covered username">
+    <div class="overlay"></div>
+  </div>
   <label>Password <input id="password" type="password" autocomplete="current-password"></label>
 </form>
 <iframe hidden srcdoc='<input id="child-pass" type="password">'></iframe>
 <p id="proof">Waiting for credentials</p>
 <script>
-  const form = document.querySelector('#login');
   const username = document.querySelector('#username');
   const password = document.querySelector('#password');
-  const decoy = document.querySelector('#decoy');
+  const decoys = Array.from(document.querySelectorAll('.decoy'));
   const proof = document.querySelector('#proof');
   const frame = document.querySelector('iframe');
   const events = [];
@@ -29,19 +43,24 @@
     ...descriptor,
     set(value) { setterCalls++; descriptor.set.call(this, value); },
   });
-  for (const type of ['input', 'change']) form.addEventListener(type, record);
+  for (const type of ['input', 'change']) document.addEventListener(type, record, true);
   document.addEventListener('enpass-gui-webauthn-reply', () => bridgeEvents++);
 
   function record(event) {
     events.push(`${event.target.id}:${event.type}`);
+    const filledDecoys = decoys.filter((field) => field.value).map((field) => field.id);
+    if (filledDecoys.length) {
+      proof.textContent = `Unexpected fill: ${filledDecoys.join(', ')}`;
+      return;
+    }
     if (events.length < 4) return;
     const expected = 'username:input,username:change,password:input,password:change';
     const valuesMatch = username.value === 'test-rp-user' && password.value === 'test-rp-password';
-    const fieldsOnly = !decoy.value && !frame.contentDocument.querySelector('input').value;
+    const childEmpty = !frame.contentDocument.querySelector('input').value;
     const isolated = !setterCalls && !bridgeEvents && !('data' in event) &&
       !globalThis.__enpassDocument && !globalThis.fillLogin && !window.webkit?.messageHandlers?.enpass;
-    proof.textContent = events.join() === expected && valuesMatch && fieldsOnly && isolated
-      ? 'Verified credential fill and isolated delivery'
+    proof.textContent = events.join() === expected && valuesMatch && childEmpty && isolated
+      ? 'Verified visible fields only and isolated delivery'
       : 'Credential isolation check failed';
   }
 </script>

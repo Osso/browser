@@ -129,7 +129,7 @@ def check_fill(seat, origin, fake):
 
 
 def check_filled_page(seat):
-    wait_text(seat, 'filled', 'Verified credential fill and isolated delivery')
+    wait_text(seat, 'filled-visible-only', 'Verified visible fields only and isolated delivery')
     assert 'test-rp-password' not in (seat.out / 'app.log').read_text(), 'password in log'
 
 

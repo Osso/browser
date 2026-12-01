@@ -1,14 +1,27 @@
 (function fillLogin(origin, documentId, username, password) {
   "use strict";
 
+  function isExposedInViewport(input) {
+    const rect = input.getBoundingClientRect();
+    const left = Math.max(0, rect.left);
+    const top = Math.max(0, rect.top);
+    const right = Math.min(innerWidth, rect.right);
+    const bottom = Math.min(innerHeight, rect.bottom);
+    if (left >= right || top >= bottom) return false;
+
+    const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+    const hitLabel = hit?.localName === "label" && hit.control === input;
+    return input.contains(hit) || hitLabel;
+  }
+
   function canFill(input) {
     if (input.readOnly || input.matches(":disabled")) return false;
-    if (!input.getClientRects().length) return false;
-    if (getComputedStyle(input).visibility !== "visible") return false;
+    const style = getComputedStyle(input);
+    if (style.display === "none" || style.visibility !== "visible") return false;
     for (let node = input; node; node = node.parentElement) {
-      if (getComputedStyle(node).opacity === "0") return false;
+      if (!(Number(getComputedStyle(node).opacity) > 0)) return false;
     }
-    return true;
+    return isExposedInViewport(input);
   }
 
   function precedingUsername(inputs, passwordField) {

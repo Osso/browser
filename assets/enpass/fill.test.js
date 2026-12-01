@@ -13,20 +13,39 @@ class Input {
   get value() { return this.#value; }
   set value(value) { this.#value = value; }
   matches(selector) { return selector === ':disabled' && this.disabled; }
-  getClientRects() { return this.hidden ? [] : [{}]; }
+  getBoundingClientRect() { return this.rect; }
+  contains(element) { return element === this; }
   dispatchEvent(event) { this.events.push([event.type, this.#value, event.bubbles]); }
 }
 
 function run(inputs, { pageOrigin = 'https://example.test', documentId = 'doc', subframe = false } = {}) {
   const self = { origin: pageOrigin };
+  inputs.forEach((input, index) => {
+    const left = 10 + index * 50;
+    input.rect ??= { left, right: left + 40, top: 10, bottom: 40 };
+  });
   return vm.runInNewContext(`${source}('https://example.test', 'doc', 'alex@test', 'pass"word')`, {
-    document: { querySelectorAll: () => inputs },
+    document: {
+      querySelectorAll: () => inputs,
+      elementFromPoint(x, y) {
+        if (x < 0 || x >= 500 || y < 0 || y >= 500) return null;
+        const input = inputs.find(({ rect }) =>
+          rect.left <= x && x < rect.right && rect.top <= y && y < rect.bottom);
+        return input?.hit ?? input ?? null;
+      },
+    },
     HTMLInputElement: Input,
     Event,
     self,
     top: subframe ? {} : self,
     __enpassDocument: documentId,
-    getComputedStyle: (node) => ({ visibility: node.visibility ?? 'visible', opacity: node.opacity ?? '1' }),
+    innerWidth: 500,
+    innerHeight: 500,
+    getComputedStyle: (node) => ({
+      display: node.display ?? 'block',
+      visibility: node.visibility ?? 'visible',
+      opacity: node.opacity ?? '1',
+    }),
   });
 }
 
@@ -36,7 +55,7 @@ test('fills the visible password and nearest preceding username in its form', ()
   const pass = new Input('password', form);
   const unused = [
     new Input('password', form, { parentElement: { opacity: '0' } }),
-    new Input('password', form, { hidden: true }),
+    new Input('password', form, { display: 'none' }),
     new Input('text', form),
     new Input('text', {}, {}),
     new Input('email', form, { disabled: true }),
@@ -68,8 +87,46 @@ test('fills a standalone password without choosing an unrelated text input', () 
   assert.equal(pass.value, 'pass"word');
 });
 
-test('does not fill a read-only password', () => {
-  const pass = new Input('password', {}, { readOnly: true });
-  assert.equal(run([pass]), false);
-  assert.equal(pass.value, '');
+const hiddenFields = {
+  offscreen: { rect: { left: -9999, right: -9959, top: 10, bottom: 40 } },
+  'zero area': { rect: { left: 10, right: 10, top: 10, bottom: 40 } },
+  covered: { hit: { localName: 'div' } },
+  'wrong label': { hit: { localName: 'label', control: new Input('text') } },
+  transparent: { opacity: '0' },
+  'visibility hidden': { visibility: 'hidden' },
+  'display none': { display: 'none' },
+  'read-only': { readOnly: true },
+  disabled: { disabled: true },
+};
+
+for (const [reason, options] of Object.entries(hiddenFields)) {
+  test(`skips ${reason} password and username fields`, () => {
+    const form = {};
+    const decoyPassword = new Input('password', form, options);
+    const username = new Input('email', form);
+    const decoyUsername = new Input('email', form, options);
+    const password = new Input('password', form);
+    assert.equal(run([decoyPassword, username, decoyUsername, password]), true);
+    assert.equal(username.value, 'alex@test');
+    assert.equal(password.value, 'pass"word');
+    for (const field of [decoyPassword, decoyUsername]) {
+      assert.equal(field.value, '');
+      assert.deepEqual(field.events, []);
+    }
+  });
+}
+
+test('hit-tests the viewport intersection and accepts the field’s label', () => {
+  const password = new Input('password', {}, {
+    rect: { left: -100, right: 20, top: 10, bottom: 40 },
+  });
+  password.hit = { localName: 'label', control: password };
+  assert.equal(run([password]), true);
+  assert.equal(password.value, 'pass"word');
+});
+
+test('does not fill anything if no password field is exposed', () => {
+  const password = new Input('password', {}, hiddenFields.covered);
+  assert.equal(run([password]), false);
+  assert.equal(password.value, '');
 });
