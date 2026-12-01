@@ -19,18 +19,31 @@ pub(crate) use session_store::schedule_session_write;
 pub(crate) enum StartWindow {
     Blank,
     Empty,
+    PrivateBlank,
+    PrivateEmpty,
     Restore(WindowSession),
+}
+
+impl StartWindow {
+    pub(crate) fn is_private(&self) -> bool {
+        matches!(self, Self::PrivateBlank | Self::PrivateEmpty)
+    }
 }
 
 #[derive(Clone)]
 pub(crate) struct BrowserWindow {
     handle: AnyWindowHandle,
     browser: WeakEntity<Browser>,
+    private: bool,
 }
 
 impl BrowserWindow {
     pub(crate) fn id(&self) -> WindowId {
         self.handle.window_id()
+    }
+
+    pub(crate) fn is_private(&self) -> bool {
+        self.private
     }
 
     pub(crate) fn entity(&self) -> Option<Entity<Browser>> {
@@ -93,8 +106,14 @@ fn open_session(saved: Vec<WindowSession>, cx: &mut App) -> Result<()> {
 
 pub(crate) fn open_browser_window(start: StartWindow, cx: &mut App) -> Result<BrowserWindow> {
     let options = browser_window_options(cx);
+    let private = start.is_private();
     let (handle, browser) = gpui_kit::open_window(options, cx, |window, cx| {
         let engine = shared_engine(window, cx);
+        if private {
+            engine.send(Command::OpenPrivateWindow(
+                window.window_handle().window_id(),
+            ));
+        }
         let app = cx.global::<BrowserApp>();
         let profile = app.profile.clone();
         let bookmarks = app.bookmarks.clone();
@@ -104,6 +123,7 @@ pub(crate) fn open_browser_window(start: StartWindow, cx: &mut App) -> Result<Br
     let opened = BrowserWindow {
         handle,
         browser: browser.downgrade(),
+        private,
     };
     cx.global_mut::<BrowserApp>()
         .windows
@@ -165,15 +185,24 @@ fn subscribe_lifecycle(cx: &mut App) {
 }
 
 pub(crate) fn snapshot_on_close(cx: &App) -> bool {
-    cx.global::<BrowserApp>().windows.len() == 1 && session_store::restore_enabled(cx)
+    cx.global::<BrowserApp>()
+        .windows
+        .values()
+        .filter(|window| !window.is_private())
+        .count()
+        == 1
+        && session_store::restore_enabled(cx)
 }
 
 pub(crate) fn prepare_close(id: WindowId, snapshot: Option<WindowSession>, cx: &mut App) {
-    cx.global_mut::<BrowserApp>().windows.remove(&id.as_u64());
-    if let Some(snapshot) = snapshot {
-        session_store::write_windows(vec![snapshot], cx);
-    } else {
-        session_store::write_open_windows(cx);
+    let closed = cx.global_mut::<BrowserApp>().windows.remove(&id.as_u64());
+    let Some(closed) = closed else { return };
+    if !closed.is_private() {
+        if let Some(snapshot) = snapshot {
+            session_store::write_windows(vec![snapshot], cx);
+        } else {
+            session_store::write_open_windows(cx);
+        }
     }
     stop_window_views(id, cx);
 }

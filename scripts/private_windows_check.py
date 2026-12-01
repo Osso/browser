@@ -1,0 +1,152 @@
+"""Exercise private-window isolation and menu actions in the headless seat."""
+
+import json
+import os
+from pathlib import Path
+import sys
+from threading import Thread
+
+import seat
+from layout import BOOKMARK_ROWS, BOOKMARKS_BUTTON, CLOCK, HISTORY_ROWS, RECENT_ROWS, bookmark_popup
+from recent_check import open_recent
+from sidebar_check import require
+from tab_menu_check import CTRL, CONTAINER_PROFILE, DocumentServer
+from windows_check import (PREFS, browser_windows, close, dimensions, expect_exit,
+                           find_text, focus, run_seat, wait_for)
+
+PRIVATE = "Private window — "
+CTRL_SHIFT = ("ctrl", "shift")
+
+
+def window_id(probe, page, private=False):
+    def match():
+        windows = browser_windows(probe.seat)
+        return next((w["id"] for w in windows if w["title"]
+                     and w["title"].startswith(PRIVATE) == private and page in w["title"]), None)
+    return wait_for(f"no {'private' if private else 'normal'} window for {page}", match)
+
+
+def wait_closed(probe, identifier):
+    wait_for(f"window {identifier} was not closed", lambda: True if not any(
+        w["id"] == identifier for w in browser_windows(probe.seat)) else None)
+
+
+def visible_text(probe, label, area):
+    return probe.wait(label.lower().replace(" ", "-"), lambda image: find_text(image, label, area))
+
+
+def check_isolation(probe, profile):
+    probe.navigate("Birch")
+    normal = window_id(probe, "Birch")
+    probe.session("empty")
+    probe.seat.key("p", CTRL_SHIFT)
+    private = window_id(probe, "New Tab", private=True)
+    visible_text(probe, "Private browsing", (170, 0, 500, 105))
+    probe.navigate("Atlas")
+    probe.navigate("Cedar", new=True)
+    probe.session("present")
+    probe.seat.click(*probe.row("Cedar"), button="middle")
+    open_recent(probe.seat)
+    visible_text(probe, "No closed tabs", dimensions(RECENT_ROWS))
+    focus(probe.seat, normal)
+    probe.navigate("Birch")
+    probe.session("empty")
+    probe.seat.click(*CLOCK)
+    visible_text(probe, "Birch", dimensions(HISTORY_ROWS))
+    history = profile / "data/browser/history.jsonl"
+    contents = history.read_text()
+    require(probe.server.url("Birch") in contents, "normal control visit was not persisted")
+    for title in ("Atlas", "Cedar"):
+        require(probe.server.url(title) not in contents, f"private {title} visit reached history")
+    session = profile / "data/browser/session.json"
+    saved = json.loads(session.read_text())["windows"]
+    require(len(saved) == 1, f"saved {len(saved)} windows while private was open")
+    require([tab["url"] for tab in saved[0]["tabs"]] == [probe.server.url("Birch")],
+            "the profile snapshot did not contain exactly the normal tab")
+    close(probe.seat, private)
+    wait_closed(probe, private)
+    focus(probe.seat, normal)
+    probe.seat.key("p", CTRL_SHIFT)
+    fresh = window_id(probe, "New Tab", private=True)
+    probe.navigate("Delta")
+    probe.session("empty")
+    close(probe.seat, fresh)
+    wait_closed(probe, fresh)
+    focus(probe.seat, normal)
+    probe.seat.click(*CLOCK)
+    return normal
+
+
+def reopen(probe, title, target):
+    probe.context(probe.row(title))
+    probe.submenu("Reopen in")
+    probe.seat.click(*probe.menu_item(target, depth=1))
+
+
+def check_reopen(probe, normal):
+    probe.navigate("Cedar", new=True)
+    reopen(probe, "Cedar", "Reopen in new private window")
+    private = window_id(probe, "Cedar", private=True)
+    focus(probe.seat, normal)
+    probe.rows("Birch")
+    probe.navigate("Amber", new=True)
+    reopen(probe, "Amber", "Reopen in private window")
+    require(window_id(probe, "Amber", private=True) == private, "existing private window was not reused")
+    focus(probe.seat, normal)
+    probe.rows("Birch")
+    focus(probe.seat, private)
+    reopen(probe, "Amber", "Reopen in normal window")
+    require(window_id(probe, "Amber") == normal, "existing normal window was not reused")
+    focus(probe.seat, private)
+    probe.rows("Cedar")
+    reopen(probe, "Cedar", "Reopen in new normal window")
+    reopened = window_id(probe, "Cedar")
+    require(reopened != normal, "new normal window did not open")
+    wait_closed(probe, private)
+    close(probe.seat, reopened)
+    wait_closed(probe, reopened)
+
+
+def check_bookmark(probe, normal):
+    focus(probe.seat, normal)
+    probe.navigate("Birch")
+    probe.seat.key("d", CTRL)
+    probe.seat.click(*BOOKMARKS_BUTTON)
+    anchor = visible_text(probe, "Birch", dimensions(BOOKMARK_ROWS))
+    probe.seat.click(*anchor, button="right")
+    bounds = dimensions(bookmark_popup(anchor))
+    probe.seat.click(*visible_text(probe, "Open in", bounds))
+    probe.seat.click(*visible_text(probe, "Open in private window", bounds))
+    private = window_id(probe, "Birch", private=True)
+    focus(probe.seat, private)
+    probe.page("Birch document")
+    probe.session("empty")
+
+
+def main():
+    out = Path(sys.argv[1]).resolve()
+    target = Path(os.environ["CARGO_TARGET_DIR"]).resolve() / "debug"
+    seat.VPOINTER = target / "examples/vpointer"
+    config = out / "config/browser"
+    config.mkdir(parents=True, exist_ok=True)
+    (config / "prefs.toml").write_text(PREFS)
+    (config / "containers.toml").write_text(CONTAINER_PROFILE + 'sites = ["127.0.0.1"]\n')
+
+    def checks(probe):
+        normal = check_isolation(probe, out)
+        check_reopen(probe, normal)
+        check_bookmark(probe, normal)
+        probe.seat.key("q", CTRL_SHIFT)
+        expect_exit(probe)
+
+    with DocumentServer() as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            run_seat(target / "browser", out, server, out, checks)
+        finally:
+            server.shutdown()
+    print("PASS: private cookies, history, closed tabs, session files, and menu actions")
+
+
+if __name__ == "__main__":
+    main()

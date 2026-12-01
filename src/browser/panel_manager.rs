@@ -55,6 +55,9 @@ impl Browser {
     }
 
     pub(super) fn panel_default_container(&self, panel: PanelId) -> Option<ContainerId> {
+        if self.private {
+            return None;
+        }
         let prefs = self.prefs.borrow();
         let spec = prefs.panel_layout().find(panel)?;
         let id = match PANEL_CONTAINER_PREFS.get(panel) {

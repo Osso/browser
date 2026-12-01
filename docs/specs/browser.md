@@ -36,6 +36,9 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [x] `windows.picker_previews` defaults to off. When enabled, the picker shows screenshots of the destination windows' active web pages (`windows_check.py`; `window_title_uses_sidebery_defaults_and_expands_the_panel_prefix`).
 - [x] Open windows restore with their own tabs, tree and selections. Closing a non-last window removes it from the next session; closing the last window keeps its snapshot. `Ctrl+Shift+Q` quits with all open windows in the next session (`windows_check.py`; `session_check.py`).
 - [x] Moving an unopened restored tab preserves its URL, container and place in the destination without loading until activation (`windows_check.py`).
+- [ ] `Ctrl+Shift+P` opens a visibly marked private window. All tabs in it share one ephemeral website-data store, isolated from normal windows and other private windows. Closing the window discards that store. Container defaults and site rules do not apply.
+- [ ] Private browsing adds no visits, Recently Closed entries, favicon cache files, or restorable window snapshots.
+- [ ] The tab menu reopens tabs in a new or existing window of the opposite kind, then removes the originals. The bookmark menu can open a bookmark in a new private window.
 
 ### Input
 
@@ -435,6 +438,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - `scripts/smoke.py` — private seat (cage + nested niri); integrated shell, page input, basic navigation, settings and ephemeral session sharing across panels
 - `scripts/links_check.py` — private seat; engine link routing, open/close events and favicon event
 - `scripts/windows_check.py` — private seat; window creation and closure, window picker, live tab moves and per-window restore
+- `scripts/private_windows_check.py` — private seat; cookie isolation, private chrome, history, closed tabs, session restore, and opposite-window menu actions
 - `src/session.rs` — session file round trip and atomic replacement failure
 - `scripts/session_check.py` — private seat; process restart, lazy navigation, Back, and 4,000-tab startup and scrolling
 - `scripts/tab_menu_check.py` — private seat; tab and panel actions, selection, clipboard, keyboard shortcuts, and unloaded view restoration with a per-request document fixture

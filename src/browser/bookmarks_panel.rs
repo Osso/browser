@@ -217,6 +217,7 @@ fn bookmark_matches(node: &Node, needle: &str) -> bool {
 pub(super) enum BookmarkOpen {
     Foreground(PanelId),
     Window,
+    PrivateWindow,
     Container(Option<usize>),
 }
 

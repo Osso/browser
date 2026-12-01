@@ -38,7 +38,10 @@ pub(super) fn write_open_windows(cx: &mut App) {
     if !restore_enabled(cx) {
         return;
     }
-    let open = windows(cx).into_iter().filter_map(|window| window.entity());
+    let open = windows(cx)
+        .into_iter()
+        .filter(|window| !window.is_private())
+        .filter_map(|window| window.entity());
     let snapshots = open
         .map(|browser| browser.read(cx).session_snapshot())
         .filter(|snapshot| !snapshot.tabs.is_empty())

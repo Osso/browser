@@ -90,6 +90,8 @@ pub(super) enum Action {
     EditPanel(PanelId),
     RemovePanel(PanelId),
     MoveToNewWindow,
+    ReopenInNewWindow,
+    ReopenInWindow,
     ChooseWindow,
     SetContainer(Option<ContainerId>),
     ReopenInNewContainer,
@@ -289,7 +291,7 @@ impl Browser {
                 Row::conditional("Close", self.tabs.len() > 1, Action::Close),
             ),
         ];
-        rows.extend(self.container_submenu(ids).map(|row| ("reopen", row)));
+        rows.push(("reopen", self.reopen_submenu(ids, cx)));
         rows.extend(self.site_menu_rows(ids));
         rows.extend(tab_operations(pinned, ids.len(), self.can_unload(ids)));
         rows.extend(self.optional_tab_rows(ids, pinned));
@@ -304,16 +306,33 @@ impl Browser {
             "site_settings",
             Row::conditional("Site settings", site, Action::ConfigureSite),
         )];
-        if self.prefs.borrow().bool("menu.open_copy_in_container") {
+        if !self.private && self.prefs.borrow().bool("menu.open_copy_in_container") {
             rows.push(("open_copy", self.open_copy_submenu()));
         }
         rows
     }
 
-    fn container_submenu(&self, ids: &[TabId]) -> Option<Row> {
-        if ids.iter().all(|&id| self.is_internal_tab(id)) {
-            return None;
+    fn reopen_submenu(&self, ids: &[TabId], cx: &App) -> Row {
+        let (new, existing) = if self.private {
+            ("Reopen in new normal window", "Reopen in normal window")
+        } else {
+            ("Reopen in new private window", "Reopen in private window")
+        };
+        let mut rows = vec![
+            Row::action(new, Action::ReopenInNewWindow),
+            Row::conditional(
+                existing,
+                self.opposite_window_available(cx),
+                Action::ReopenInWindow,
+            ),
+        ];
+        if !self.private && ids.iter().any(|&id| !self.is_internal_tab(id)) {
+            rows.extend(self.reopen_container_rows(ids));
         }
+        Row::submenu("Reopen in", rows)
+    }
+
+    fn reopen_container_rows(&self, ids: &[TabId]) -> Vec<Row> {
         let mut rows = vec![self.container_destination(ids, "No container".into(), None)];
         rows.extend(self.menu_containers().map(|container| {
             self.container_destination(
@@ -323,7 +342,7 @@ impl Browser {
             )
         }));
         rows.push(Row::action("New container…", Action::ReopenInNewContainer));
-        Some(Row::submenu("Reopen in", rows))
+        rows
     }
 
     fn container_destination(

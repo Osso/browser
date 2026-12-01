@@ -53,7 +53,10 @@ impl Browser {
             return;
         }
         let opened = match target {
-            BookmarkOpen::Window => self.open_bookmark_window(tabs, window, cx),
+            BookmarkOpen::Window => self.open_bookmark_window(tabs, StartWindow::Empty, window, cx),
+            BookmarkOpen::PrivateWindow => {
+                self.open_bookmark_window(tabs, StartWindow::PrivateEmpty, window, cx)
+            }
             BookmarkOpen::Foreground(panel) => {
                 let container = self.panel_default_container(panel);
                 self.open_bookmark_tabs(
@@ -100,10 +103,11 @@ impl Browser {
     fn open_bookmark_window(
         &mut self,
         tabs: Vec<TabBookmark>,
+        start: StartWindow,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let result = browser_app::open_browser_window(StartWindow::Empty, cx).and_then(|opened| {
+        let result = browser_app::open_browser_window(start, cx).and_then(|opened| {
             opened.update(cx, |browser, window, cx| {
                 browser
                     .open_bookmark_tabs(

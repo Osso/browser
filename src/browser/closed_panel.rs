@@ -40,6 +40,9 @@ impl RestoreOptions {
 
 impl Browser {
     pub(super) fn record_closed_tabs(&mut self, ordered: &[TabId]) {
+        if self.private {
+            return;
+        }
         let doomed = ordered.iter().copied().collect();
         let tabs = ordered
             .iter()

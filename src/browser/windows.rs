@@ -90,10 +90,10 @@ impl Browser {
         self.subscribe_controls(window, cx);
         self.subscribe_native_close(window, cx);
         match start {
-            StartWindow::Blank => {
+            StartWindow::Blank | StartWindow::PrivateBlank => {
                 self.open_tab(self.active_panel, Placement::PanelStart, None, window, cx)
             }
-            StartWindow::Empty => return,
+            StartWindow::Empty | StartWindow::PrivateEmpty => return,
             StartWindow::Restore(saved) => self.restore_window(saved, window, cx),
         }
         self.fill_empty_panels(window, cx);
@@ -134,7 +134,12 @@ impl Browser {
             .tabs
             .get(&self.active)
             .map_or("", |tab| tab.display_title().as_ref());
-        crate::settings::window_title(&self.prefs.borrow(), &panel, page)
+        let title = crate::settings::window_title(&self.prefs.borrow(), &panel, page);
+        if self.private {
+            format!("Private window — {title}")
+        } else {
+            title
+        }
     }
 
     pub(super) fn sync_window(&mut self, window: &mut Window) {
@@ -193,6 +198,10 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.private {
+            self.reopen_tabs_in_new_window(ids, StartWindow::PrivateEmpty, window, cx);
+            return;
+        }
         let Some(transfer) = Transfer::plan(self, ids) else {
             return;
         };
@@ -232,7 +241,7 @@ impl Browser {
         }
         let target = browser_app::windows(cx)
             .into_iter()
-            .find(|entry| entry.id() == target);
+            .find(|entry| entry.id() == target && !entry.is_private());
         let result = target
             .context("destination window closed")
             .and_then(|target| self.move_tabs(transfer, &target, window, cx));
@@ -382,17 +391,17 @@ impl Browser {
     }
 
     fn snapshot_for_close(&self, cx: &App) -> Option<WindowSession> {
-        let has_tabs = !self.tabs.is_empty();
+        let has_tabs = !self.private && !self.tabs.is_empty();
         (has_tabs && browser_app::snapshot_on_close(cx)).then(|| self.session_snapshot())
     }
 
-    fn close_browser_window(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn close_browser_window(&self, window: &mut Window, cx: &mut Context<Self>) {
         let snapshot = self.snapshot_for_close(cx);
         browser_app::prepare_close(self.window_controls.id, snapshot, cx);
         window.remove_window();
     }
 
-    fn report_window_error(&mut self, error: anyhow::Error, cx: &mut Context<Self>) {
+    pub(super) fn report_window_error(&mut self, error: anyhow::Error, cx: &mut Context<Self>) {
         log::error!("browser window: {error:#}");
         self.engine_error = Some(format!("window: {error:#}"));
         cx.notify();

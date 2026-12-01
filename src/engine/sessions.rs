@@ -5,6 +5,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use gpui_kit::WindowId;
 use serde_json::json;
 use wpe_webkit::{
     CookiePersistentStorage, NetworkProxyMode, NetworkProxySettings, NetworkSession,
@@ -37,6 +38,7 @@ impl Session {
 pub(super) struct Sessions {
     shared: Session,
     named: HashMap<ContainerId, Session>,
+    private: HashMap<WindowId, Session>,
 }
 
 impl Sessions {
@@ -44,9 +46,35 @@ impl Sessions {
         let mut sessions = Self {
             shared: Session::new(NetworkSession::new_ephemeral(), None)?,
             named: HashMap::new(),
+            private: HashMap::new(),
         };
         sessions.reconfigure(containers).await?;
         Ok(sessions)
+    }
+
+    pub fn open_private(&mut self, window: WindowId) {
+        let network = NetworkSession::new_ephemeral();
+        network.set_itp_enabled(self.shared.network.is_itp_enabled());
+        // Do not enable the favicon database or install profile site rules.
+        self.private.insert(
+            window,
+            Session {
+                network,
+                filter: None,
+            },
+        );
+    }
+
+    pub fn private(&self, window: WindowId) -> Option<&Session> {
+        self.private.get(&window)
+    }
+
+    pub fn close_private(&mut self, window: WindowId) {
+        self.private.remove(&window);
+    }
+
+    pub fn private_networks(&self) -> impl Iterator<Item = &NetworkSession> {
+        self.private.values().map(|session| &session.network)
     }
 
     pub async fn reconfigure(&mut self, containers: &Containers) -> Result<(), String> {

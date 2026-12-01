@@ -40,7 +40,7 @@ use crate::enpass;
 use crate::input::PageInput;
 use crate::presenter::{self, Presenter, WaylandObject};
 use crate::wpe_display;
-use sessions::{Session, Sessions};
+use sessions::Sessions;
 use tab_containers::SiteRoute;
 use windows::WindowLayout;
 
@@ -70,6 +70,7 @@ pub enum Command {
         muted: bool,
         restored: Option<RestoredView>,
     },
+    OpenPrivateWindow(WindowId),
     CloseWindow(WindowId, mpsc::Sender<()>),
     MoveTabs {
         destination: WindowId,
@@ -1001,7 +1002,7 @@ impl EngineState {
     }
 
     fn set_tracking_prevention(&self, enabled: bool) {
-        for session in self.sessions.iter() {
+        for session in self.sessions.iter().chain(self.sessions.private_networks()) {
             session.set_itp_enabled(enabled);
         }
         let read_back: Vec<bool> = self.sessions.iter().map(|s| s.is_itp_enabled()).collect();
@@ -1033,6 +1034,7 @@ impl EngineState {
             } => {
                 self.wake(tab, url.as_deref(), muted, restored);
             }
+            Command::OpenPrivateWindow(window) => self.sessions.open_private(window),
             Command::CloseWindow(window, reply) => {
                 self.close_window(window);
                 let _ = reply.send(());
@@ -1108,6 +1110,7 @@ impl EngineState {
             | Command::Close(_)
             | Command::Unload(_)
             | Command::Wake { .. }
+            | Command::OpenPrivateWindow(_)
             | Command::CloseWindow(..)
             | Command::MoveTabs { .. }
             | Command::SetContainer(..)
@@ -1184,51 +1187,51 @@ impl EngineState {
         container: Option<ContainerId>,
         surface: WaylandObject,
     ) -> Option<WebView> {
-        let (web_view, view) = self.build_view(container.as_ref()).ok()?;
+        let private_window = self.sessions.private(window).map(|_| window);
+        let container = if private_window.is_some() {
+            None
+        } else {
+            container
+        };
+        let (web_view, view) = self.build_view(window, container.as_ref()).ok()?;
         if let Err(error) = self.presenter.borrow_mut().add(&view, surface) {
             report_failure(&self.events, format!("tab {tab} surface: {error}"));
             return None;
         }
-        let engine_tab = self.connect_tab(tab, web_view.clone(), view, container);
+        let hooks = self.open_hooks(container, private_window);
+        let engine_tab = hooks.connect_tab(tab, web_view.clone(), view);
         self.register_attached_tab(window, tab, engine_tab, surface);
         Some(web_view)
     }
 
     fn build_view(
         &self,
+        window: WindowId,
         container: Option<&ContainerId>,
     ) -> Result<(WebView, wpe_platform::View), ()> {
-        self.create_view(container)
+        self.create_view(window, container)
             .map_err(|error| report_failure(&self.events, error))
     }
 
     fn create_view(
         &self,
+        window: WindowId,
         container: Option<&ContainerId>,
     ) -> Result<(WebView, wpe_platform::View), String> {
-        let session = self
-            .sessions
-            .find(container)
-            .ok_or_else(|| format!("unknown container {container:?}"))?;
+        let private = self.sessions.private(window);
+        let session = private.or_else(|| self.sessions.find(container));
+        let session = session.ok_or_else(|| format!("unknown container {container:?}"))?;
+        let manager = session_content_manager(private.is_some());
+        session.add_site_filter(&manager);
         let web_view = WebView::builder()
             .display(&self.display)
             .web_context(&self.web_context)
             .network_session(&session.network)
-            .user_content_manager(&session_content_manager(session))
+            .user_content_manager(&manager)
             .build();
         self.apply_container_user_agent(&web_view, container);
         let view = web_view.wpe_view().ok_or("WebView has no WPEView")?;
         Ok((web_view, view))
-    }
-
-    fn connect_tab(
-        &self,
-        tab: TabId,
-        web_view: WebView,
-        view: wpe_platform::View,
-        container: Option<ContainerId>,
-    ) -> EngineTab {
-        self.open_hooks(container).connect_tab(tab, web_view, view)
     }
 
     fn register_attached_tab(
@@ -1296,9 +1299,14 @@ impl EngineState {
         }
     }
 
-    fn open_hooks(&self, container: Option<ContainerId>) -> OpenHooks {
+    fn open_hooks(
+        &self,
+        container: Option<ContainerId>,
+        private_window: Option<WindowId>,
+    ) -> OpenHooks {
         OpenHooks {
             container,
+            private_window,
             containers: self.containers.clone(),
             routes: self.routes.clone(),
             events: self.events.clone(),
@@ -1310,15 +1318,18 @@ impl EngineState {
     }
 }
 
-fn session_content_manager(session: &Session) -> UserContentManager {
-    let manager = enpass_content_manager();
-    session.add_site_filter(&manager);
-    manager
+fn session_content_manager(private: bool) -> UserContentManager {
+    if private {
+        UserContentManager::new()
+    } else {
+        enpass_content_manager()
+    }
 }
 
 #[derive(Clone)]
 struct OpenHooks {
     container: Option<ContainerId>,
+    private_window: Option<WindowId>,
     containers: Rc<RefCell<Arc<Containers>>>,
     routes: UnboundedSender<SiteRoute>,
     events: UnboundedSender<Event>,
@@ -1339,7 +1350,7 @@ impl OpenHooks {
         let tab = self.tab_ids.fetch_add(1, Ordering::Relaxed);
         let web_view = WebView::builder()
             .related_view(source)
-            .user_content_manager(&enpass_content_manager())
+            .user_content_manager(&session_content_manager(self.private_window.is_some()))
             .build();
         if let Err(error) = self.register_pending_tab(tab, &web_view) {
             report_failure(&self.events, error);
@@ -1367,7 +1378,8 @@ impl OpenHooks {
             .borrow_mut()
             .add_pending(&view)
             .map_err(|error| format!("opened tab {tab}: {error}"))?;
-        let engine_tab = self.connect_tab(tab, web_view.clone(), view);
+        let mut engine_tab = self.connect_tab(tab, web_view.clone(), view);
+        engine_tab.window = self.private_window;
         self.pending.borrow_mut().insert(tab, engine_tab);
         Ok(())
     }
@@ -1375,7 +1387,11 @@ impl OpenHooks {
     fn connect_tab(&self, tab: TabId, web_view: WebView, view: wpe_platform::View) -> EngineTab {
         web_view.set_zoom_level(crate::browser::style::text_scale());
         let close_handler = connect_signals(tab, &web_view, &self.events, self.clone());
-        let passkeys = connect_enpass(tab, &web_view, &self.passkey_router, &self.events);
+        let passkeys = if self.private_window.is_some() {
+            ViewPasskeyState::default()
+        } else {
+            connect_enpass(tab, &web_view, &self.passkey_router, &self.events)
+        };
         EngineTab {
             container: self.container.clone(),
             window: None,
@@ -1402,11 +1418,15 @@ fn connect_signals(
         send_event(&tx, Event::Title { tab, title });
     });
     connect_navigation_signals(tab, web_view, events);
-    session_history::connect_history_signals(tab, web_view, events);
+    if hooks.private_window.is_none() {
+        session_history::connect_history_signals(tab, web_view, events);
+    }
     connect_cursor_signal(tab, web_view, events);
     connect_state_signals(tab, web_view, events);
     send_navigation(tab, web_view, events);
-    hooks.connect_site_routes(tab, web_view);
+    if hooks.private_window.is_none() {
+        hooks.connect_site_routes(tab, web_view);
+    }
     connect_open_signals(tab, web_view, hooks);
     let tx = events.clone();
     web_view.connect_close(move |_| {

@@ -28,6 +28,7 @@ mod panel_commands;
 mod panel_manager;
 mod panel_nav;
 mod previous_session;
+mod private_windows;
 mod sidebar;
 mod sidebar_notices;
 mod sidebar_search;
@@ -82,6 +83,7 @@ actions!(
     [
         NewTab,
         NewWindow,
+        NewPrivateWindow,
         QuitBrowser,
         ToggleSearch,
         HideOverlays,
@@ -104,6 +106,7 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("ctrl-t", NewTab, None),
         KeyBinding::new("ctrl-n", NewWindow, None),
+        KeyBinding::new("ctrl-shift-p", NewPrivateWindow, None),
         KeyBinding::new("ctrl-shift-q", QuitBrowser, None),
         KeyBinding::new("ctrl-f", ToggleSearch, None),
         KeyBinding::new("escape", HideOverlays, None),
@@ -234,6 +237,7 @@ pub struct Browser {
     engine_error: Option<String>,
     session_path: PathBuf,
     window_controls: WindowControls,
+    private: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -309,6 +313,7 @@ impl Browser {
             engine_error: None,
             session_path: profile.session_path,
             window_controls: WindowControls::new(window, cx),
+            private: start.is_private(),
             _subscriptions: Vec::new(),
         };
         browser.apply_tree_limit();
@@ -556,7 +561,7 @@ impl Browser {
     }
 
     fn write_history(&self, write: impl FnOnce(&mut History) -> Result<(), String>) -> bool {
-        if !self.prefs.borrow().bool("history.enabled") {
+        if self.private || !self.prefs.borrow().bool("history.enabled") {
             return false;
         }
         match write(&mut self.history.borrow_mut()) {
@@ -775,6 +780,7 @@ impl Browser {
     ) -> Option<TabId> {
         let id = self.engine.allocate_tab_id();
         let surface = self.add_tab(id, panel, placement, window, cx)?;
+        let container = container.filter(|_| !self.private);
         self.update_tab(id, |state| state.container = container.clone());
         self.queue_view_open(id, container, surface);
         self.mark_background_tab_opened(id);
@@ -1185,6 +1191,7 @@ impl Render for Browser {
             )
             .on_action(cx.listener(Self::new_tab))
             .on_action(cx.listener(Self::new_window_action))
+            .on_action(cx.listener(Self::new_private_window_action))
             .on_action(cx.listener(|_, _: &QuitBrowser, _, cx| cx.quit()))
             .on_action(cx.listener(Self::toggle_sidebar_search))
             .on_action(cx.listener(Self::hide_overlays))
@@ -1235,6 +1242,9 @@ impl Browser {
             .h_full()
             .min_w_0()
             .child(self.toolbar.clone())
+            .when(self.private, |this| {
+                this.child(private_windows::private_badge())
+            })
             .when_some(self.engine_error.clone(), |this, error| {
                 this.child(
                     div()

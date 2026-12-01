@@ -57,7 +57,21 @@ impl Browser {
             Action::EditPanel(panel) => self.edit_panel_popup(panel, window, cx),
             Action::RemovePanel(panel) => self.remove_panel_popup(panel, window, cx),
             Action::MoveToNewWindow => self.move_tabs_to_new_window(ids, window, cx),
-            Action::ChooseWindow => self.open_window_picker(ids, window, cx),
+            Action::ChooseWindow => self.open_window_picker(
+                ids,
+                super::super::window_picker::WindowPick::Move,
+                window,
+                cx,
+            ),
+            Action::ReopenInNewWindow => {
+                self.reopen_tabs_in_new_window(ids, self.opposite_window_start(), window, cx)
+            }
+            Action::ReopenInWindow => self.open_window_picker(
+                ids,
+                super::super::window_picker::WindowPick::Reopen,
+                window,
+                cx,
+            ),
             Action::ReopenInNewContainer => self.edit_container_for_reopen(ids, window, cx),
             Action::SetContainer(destination) => {
                 self.reopen_menu_tabs(ids, destination, window, cx)

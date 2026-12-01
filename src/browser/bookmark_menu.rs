@@ -474,7 +474,7 @@ impl Browser {
                 prefs.bool("bookmarks.menuCopyTemplates"),
                 prefs.bool("bookmarks.menuPaste"),
             ),
-            MenuPage::Open => open_items(self.active_panel),
+            MenuPage::Open => open_items(self.active_panel, self.private),
             MenuPage::Sort => back_to("‹ Sort", MenuPage::Main)
                 .chain(SORT_ITEMS)
                 .collect(),
@@ -632,15 +632,19 @@ fn back_to(label: &'static str, page: MenuPage) -> impl Iterator<Item = MenuItem
     std::iter::once((label, Action::Menu(page)))
 }
 
-fn open_items(current: usize) -> Vec<MenuItem> {
+fn open_items(current: usize, private: bool) -> Vec<MenuItem> {
     back_to("‹ Open in", MenuPage::Main)
         .chain([
             ("New tab", Action::Open(BookmarkOpen::Foreground(current))),
             ("Panel  ›", Action::Menu(MenuPage::Panels)),
             ("New window", Action::Open(BookmarkOpen::Window)),
+            (
+                "Open in private window",
+                Action::Open(BookmarkOpen::PrivateWindow),
+            ),
             ("New panel", Action::OpenInNewPanel),
-            ("Container  ›", Action::Menu(MenuPage::Containers)),
         ])
+        .chain((!private).then_some(("Container  ›", Action::Menu(MenuPage::Containers))))
         .collect()
 }
 

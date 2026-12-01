@@ -22,7 +22,14 @@ pub(super) struct WindowPicker {
     request: u64,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum WindowPick {
+    Move,
+    Reopen,
+}
+
 struct Picker {
+    purpose: WindowPick,
     tabs: Vec<TabId>,
     choices: Vec<Choice>,
     selected: Option<usize>,
@@ -49,18 +56,43 @@ impl WindowPicker {
 
 impl Browser {
     pub(super) fn other_windows_available(&self, cx: &App) -> bool {
-        browser_app::windows(cx)
-            .iter()
-            .any(|window| window.id() != self.window_controls.id)
+        !self.private && self.destinations(WindowPick::Move, cx).next().is_some()
+    }
+
+    pub(super) fn opposite_window_available(&self, cx: &App) -> bool {
+        self.destinations(WindowPick::Reopen, cx).next().is_some()
+    }
+
+    fn destinations(
+        &self,
+        purpose: WindowPick,
+        cx: &App,
+    ) -> impl Iterator<Item = browser_app::BrowserWindow> {
+        let source = self.window_controls.id;
+        let private = self.private;
+        browser_app::windows(cx).into_iter().filter(move |window| {
+            window.id() != source
+                && match purpose {
+                    WindowPick::Move => !private && !window.is_private(),
+                    WindowPick::Reopen => window.is_private() != private,
+                }
+        })
     }
 
     pub(super) fn open_window_picker(
         &mut self,
         ids: &[TabId],
+        purpose: WindowPick,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let choices = self.window_choices(cx);
+        let choices = self.window_choices(purpose, cx);
+        if let [choice] = choices.as_slice() {
+            if purpose == WindowPick::Reopen {
+                self.reopen_tabs_in_opposite_window(ids, choice.window, window, cx);
+                return;
+            }
+        }
         let previews = self
             .prefs
             .borrow()
@@ -70,6 +102,7 @@ impl Browser {
         picker.request += 1;
         let request = picker.request;
         picker.open = Some(Picker {
+            purpose,
             tabs: ids.to_vec(),
             choices,
             selected: None,
@@ -83,10 +116,8 @@ impl Browser {
         cx.notify();
     }
 
-    fn window_choices(&self, cx: &App) -> Vec<Choice> {
-        browser_app::windows(cx)
-            .into_iter()
-            .filter(|window| window.id() != self.window_controls.id)
+    fn window_choices(&self, purpose: WindowPick, cx: &App) -> Vec<Choice> {
+        self.destinations(purpose, cx)
             .filter_map(|window| {
                 let entity = window.entity()?;
                 let browser = entity.read(cx);
@@ -177,8 +208,14 @@ impl Browser {
         };
         let destination = choice.window;
         let ids = picker.tabs.clone();
+        let purpose = picker.purpose;
         self.close_window_picker(window, cx);
-        self.move_tabs_to_window(&ids, destination, window, cx);
+        match purpose {
+            WindowPick::Move => self.move_tabs_to_window(&ids, destination, window, cx),
+            WindowPick::Reopen => {
+                self.reopen_tabs_in_opposite_window(&ids, destination, window, cx)
+            }
+        }
     }
 
     fn window_picker_key(
@@ -235,7 +272,7 @@ impl Browser {
             .text_color(style::toolbar_fg())
             .shadow_lg()
             .occlude()
-            .child(picker_header())
+            .child(picker_header(open.purpose))
             .child(render_choices(open, cx));
         Some(deferred(
             div()
@@ -267,14 +304,18 @@ impl Picker {
     }
 }
 
-fn picker_header() -> impl IntoElement {
+fn picker_header(purpose: WindowPick) -> impl IntoElement {
+    let title = match purpose {
+        WindowPick::Move => "Move to window",
+        WindowPick::Reopen => "Reopen in window",
+    };
     h_flex()
         .flex_none()
         .px_3()
         .py_2()
         .text_size(style::tab_font())
         .font_weight(FontWeight::SEMIBOLD)
-        .child("Move to window")
+        .child(title)
 }
 
 fn render_choices(open: &Picker, cx: &mut Context<Browser>) -> impl IntoElement {

@@ -104,11 +104,18 @@ impl EngineState {
             .iter()
             .filter(|(_, tab)| tab.window == window)
             .map(|(&id, _)| id);
-        let tabs: Vec<_> = live.chain(unloaded).collect();
+        let pending: Vec<_> = self
+            .pending
+            .borrow()
+            .iter()
+            .filter_map(|(&id, tab)| (tab.window == Some(window)).then_some(id))
+            .collect();
+        let tabs: Vec<_> = live.chain(unloaded).chain(pending).collect();
         for tab in tabs {
             self.close(tab);
         }
         self.windows.remove(&window);
+        self.sessions.close_private(window);
     }
 
     pub(super) fn resize(&mut self, window: WindowId, width: i32, height: i32, scale: f64) {
@@ -172,7 +179,7 @@ impl EngineState {
     ) -> Result<(), String> {
         let targets = surfaces
             .iter()
-            .map(|&(tab, surface)| self.resolve_target(tab, surface));
+            .map(|&(tab, surface)| self.resolve_target(tab, destination, surface));
         let targets = targets.collect::<Result<Vec<_>, _>>()?;
         for ((tab, raw), surface) in surfaces.into_iter().zip(targets) {
             match surface {
@@ -186,19 +193,34 @@ impl EngineState {
     fn resolve_target(
         &self,
         id: TabId,
+        destination: WindowId,
         surface: WaylandObject,
     ) -> Result<Option<WlSurface>, String> {
-        if self.unloaded.contains_key(&id) {
+        if let Some(saved) = self.unloaded.get(&id) {
+            self.validate_live_move(Some(saved.window), destination)?;
             return Ok(None);
         }
         let tab = self
             .tabs
             .get(&id)
             .ok_or_else(|| format!("no WebKit tab {id}"))?;
+        self.validate_live_move(tab.window, destination)?;
         self.presenter
             .borrow()
             .resolve_move(&tab.view, surface)
             .map(Some)
+    }
+
+    fn validate_live_move(
+        &self,
+        source: Option<WindowId>,
+        destination: WindowId,
+    ) -> Result<(), String> {
+        let source_private = source.is_some_and(|id| self.sessions.private(id).is_some());
+        if source_private || self.sessions.private(destination).is_some() {
+            return Err("live tabs cannot cross private session boundaries".into());
+        }
+        Ok(())
     }
 
     fn move_unloaded_tab(&mut self, tab: TabId, window: WindowId, surface: WaylandObject) {

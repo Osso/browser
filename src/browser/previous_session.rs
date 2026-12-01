@@ -36,7 +36,9 @@ impl RestorePanelIds {
 
 impl Browser {
     pub(super) fn session_changed(&self, cx: &mut Context<Self>) {
-        browser_app::schedule_session_write(cx);
+        if !self.private {
+            browser_app::schedule_session_write(cx);
+        }
     }
 
     pub fn session_snapshot(&self) -> WindowSession {
@@ -219,7 +221,8 @@ impl Browser {
 
     pub(super) fn cache_session_icon(&self, tab: TabId, png: Option<&[u8]>) -> Option<PathBuf> {
         let png = png?;
-        if !self.tabs.contains_key(&tab) || !self.prefs.borrow().bool("session.restore") {
+        let cache_enabled = !self.private && self.prefs.borrow().bool("session.restore");
+        if !cache_enabled || !self.tabs.contains_key(&tab) {
             return None;
         }
         match session::cache_favicon(&self.session_path, png) {

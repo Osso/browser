@@ -35,7 +35,9 @@ impl EngineState {
         self.containers.replace(config);
         self.set_tracking_prevention(itp);
         for tab in self.tabs.values().chain(self.pending.borrow().values()) {
-            self.refresh_tab_container_settings(&tab.web_view, tab.container.as_ref());
+            if !self.is_private_window(tab.window) {
+                self.refresh_tab_container_settings(&tab.web_view, tab.container.as_ref());
+            }
         }
         Ok(())
     }
@@ -71,11 +73,15 @@ impl EngineState {
         container: Option<ContainerId>,
         url: String,
     ) {
-        let required = self.containers.borrow().assigned(&url).cloned();
-        let container = required.or(container);
         let Some(current) = self.tabs.get(&tab) else {
             return;
         };
+        if self.is_private_window(current.window) {
+            current.web_view.load_uri(&url);
+            return;
+        }
+        let required = self.containers.borrow().assigned(&url).cloned();
+        let container = required.or(container);
         if current.container == container {
             current.web_view.load_uri(&url);
             return;
@@ -85,19 +91,28 @@ impl EngineState {
 
     pub(super) fn set_container(&mut self, tab: TabId, container: Option<ContainerId>) {
         if let Some(saved) = self.unloaded.get_mut(&tab) {
-            saved.change_container(&self.containers.borrow(), container);
+            if self.sessions.private(saved.window).is_none() {
+                saved.change_container(&self.containers.borrow(), container);
+            }
             return;
         }
         let Some(current) = self.tabs.get(&tab) else {
             log::warn!("webkit engine: cannot reopen missing tab {tab}");
             return;
         };
+        if self.is_private_window(current.window) {
+            return;
+        }
         let url = current.web_view.uri().map(String::from);
         let required = url
             .as_deref()
             .and_then(|url| self.containers.borrow().assigned(url).cloned());
         let container = required.or(container);
         self.reopen(tab, container, url);
+    }
+
+    fn is_private_window(&self, window: Option<gpui_kit::WindowId>) -> bool {
+        window.is_some_and(|id| self.sessions.private(id).is_some())
     }
 
     pub(super) fn route_tab(&mut self, route: SiteRoute) {
@@ -132,7 +147,7 @@ impl EngineState {
             report_failure(&self.events, format!("reopened tab {tab} has no surface"));
             return;
         };
-        let Ok((web_view, view)) = self.build_view(container.as_ref()) else {
+        let Ok((web_view, view)) = self.build_view(window, container.as_ref()) else {
             return;
         };
         web_view.set_is_muted(current.web_view.is_muted());
@@ -142,7 +157,8 @@ impl EngineState {
             self.close(tab);
             return;
         }
-        let replacement = self.connect_tab(tab, web_view.clone(), view.clone(), container);
+        let hooks = self.open_hooks(container, None);
+        let replacement = hooks.connect_tab(tab, web_view.clone(), view.clone());
         if let Some(previous) = self.register_attached_tab(window, tab, replacement, surface) {
             previous.close();
         }

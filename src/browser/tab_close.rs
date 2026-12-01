@@ -151,7 +151,9 @@ impl Browser {
             self.selection.clear();
         }
         self.remove_close_roots(pending.roots, policy, cx);
-        self.show_close_notice(labels, cx);
+        if !self.private {
+            self.show_close_notice(labels, cx);
+        }
         if let Some(next) = next {
             self.select_tab(next, window, cx);
         }
@@ -279,7 +281,7 @@ impl Browser {
         self.remove_tab_surface(id, cx);
     }
 
-    fn remove_tab_surface(&mut self, id: TabId, cx: &mut Context<Self>) {
+    pub(super) fn remove_tab_surface(&mut self, id: TabId, cx: &mut Context<Self>) {
         self.selection.forget(id);
         self.pinned_groups
             .retain(|&(opener, _), group| opener != id && *group != id);

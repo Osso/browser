@@ -231,6 +231,7 @@ impl Browser {
             return false;
         };
         let container = self.containers.assigned(&tab.url).cloned().or(container);
+        let container = container.filter(|_| !self.private);
         if tab.container != container {
             tab.container = container;
             tab.session_history = None;
