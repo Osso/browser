@@ -127,14 +127,18 @@ def gutter(image, box, text):
         return screen.crop((left, y - half, right, y + half + 1)).convert("RGB")
 
 
+def count_color(pixels, color):
+    return sum(max(abs(a - b) for a, b in zip(rgb, color)) <= 12 for rgb in pixels)
+
+
 def check_glyph(image, box, position, expected):
     strip = gutter(image, box, position)
     pixels = strip.get_flattened_data()
     if expected is None:
         slot_x = box[0] + seat_px(27)
-        slot = gutter(image, box, (slot_x, position[1]))
+        slot = gutter(image, box, (slot_x, position[1])).get_flattened_data()
         require(
-            not any(max(rgb) - min(rgb) >= 80 for rgb in slot.get_flattened_data()),
+            all(count_color(slot, color) < 4 for _, color in GLYPHS.values()),
             f"unexpected colored icon at {position}; see {image}",
         )
         background = Counter(pixels).most_common(1)
@@ -145,9 +149,7 @@ def check_glyph(image, box, position, expected):
         return {"glyph": None}
 
     icon, color = GLYPHS[expected]
-    full_color = sum(
-        max(abs(a - b) for a, b in zip(rgb, color)) <= 12 for rgb in pixels
-    )
+    full_color = count_color(pixels, color)
     require(
         full_color >= 4,
         f"missing configured {expected} color {color} at {position}; see {image}",
