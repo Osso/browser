@@ -78,16 +78,19 @@ def measure_chrome(image):
 
 
 def measure_tab_pitch(image):
-    x = point(16, 0)[0]
-    top = point(0, S["SIDEBAR_TOP"] + S["NAV_HEIGHT"])[1]
-    bottom = top + point(0, 2 * (S["TAB_HEIGHT"] + S["MARGIN"]))[1]
-    rows = [y for y in range(top, bottom) if min(image.getpixel((x, y))) >= 135]
-    groups = [rows[0]] if rows else []
-    for previous, current in zip(rows, rows[1:]):
-        if current - previous > 6:
-            groups.append(current)
-    assert len(groups) == 2, f"Expected two favicon rows, got {groups}"
-    return groups[1] - groups[0]
+    start = S["SIDEBAR_TOP"] + S["NAV_HEIGHT"] + S["MARGIN"]
+    pitch = S["TAB_HEIGHT"] + S["MARGIN"]
+    first, second = (favicon_top(image, start + index * pitch, pitch) for index in range(2))
+    return second - first
+
+
+def favicon_top(image, top, pitch):
+    left, y = point(S["MARGIN"] + S["TAB_PADDING"], top)
+    right, bottom = point(S["FAVICON"] + 2 * S["FAV_MARGIN"], top + pitch)
+    badge = image.crop((left, y, right, bottom)).convert("L")
+    ink = badge.point(lambda value: 255 if value >= 135 else 0).getbbox()
+    assert ink, f"No favicon in row starting at {y}"
+    return y + ink[1]
 
 
 def point(x, y):

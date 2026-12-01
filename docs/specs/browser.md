@@ -39,9 +39,11 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 
 ### Appearance
 
-- [ ] At startup, the GNOME desktop text factor scales the chrome's fonts and dimensions, including the sidebar, toolbar, popups, history, `about:config` and page frame. If the setting schema is unavailable, use 1.0. Apply the Wayland output scale separately.
-- [ ] Use the same factor for the initial full-page zoom of web tabs, including tabs opened by a page or moved to another panel.
-- [ ] At GNOME text factor 1.35 and Wayland output scale 13/12, aim for a 300 physical px sidebar, 47 px tab pitch, 58 px toolbar and 47 px address field, as measured in the live Firefox reference.
+- [ ] At startup, the GNOME desktop text factor scales the chrome's fonts and dimensions, including the sidebar, toolbar, popups, history, `about:config` and page frame. Apply the Wayland output scale separately.
+- [x] If the desktop settings schema is unavailable, use a factor of 1.0 (`main.rs`: `missing_settings_schema_source_uses_normal_text_scale`).
+- [x] Apply the same factor as full-page zoom to new tabs, including tabs opened by a page (`chrome_scale_check.py`: `main page`, `page-opened tab`).
+- [ ] Preserve that initial page zoom when WebKit replaces a view during a container change.
+- [x] At factor 1.35 and output scale 13/12, match the live Firefox sizes within 2 physical px: 297 px sidebar, 47 px tab pitch, 58 px toolbar and 47 px address field (`chrome_scale_check.py`).
 
 ### Sidebar and panels
 
@@ -161,7 +163,7 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 
 ## Implementation inventory
 
-- `src/main.rs` — opens the window, starts the engine on GPUI's Wayland display
+- `src/main.rs` — reads desktop text scale, opens the window and starts the engine on GPUI's Wayland display
 - `src/engine.rs` — WebKit thread: web views, input dispatch, tab lifecycle and container changes
 - `src/engine/sessions.rs` — shared ephemeral session, named session storage and site filters
 - `src/engine/tab_containers.rs` — same-tab view replacement for site routing and manual container changes
@@ -206,6 +208,7 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - `scripts/audio_check.py` — private seat; playback state, badge and mute/unmute
 - `examples/cookie_sessions.rs` — two ephemeral sessions do not share cookies (headless WebKit)
 - `scripts/scale_check.py` — nested niri at scale 13/12
+- `scripts/chrome_scale_check.py` — physical chrome dimensions and page zoom at text factors 1.0 and 1.35 on a private fractional-scale output
 - `scripts/cursor_check.py` — cursor screenshots (by eye)
 - `scripts/gpu_check.py` — WebGL, WebGPU absence and VA video decode (9 checks)
 - `scripts/perf.py` — CPU and frame rate
