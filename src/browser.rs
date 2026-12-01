@@ -558,7 +558,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         match event {
-            ToolbarEvent::Navigate(url) => self.load(url.clone(), window, cx),
+            ToolbarEvent::Navigate(url) => self.navigate_from_address(url.clone(), window, cx),
             ToolbarEvent::PanelCommand(command) => self.apply_panel_command(*command, window, cx),
             ToolbarEvent::Back => self.go_back(),
             ToolbarEvent::Forward => self.go_forward(),
@@ -566,6 +566,20 @@ impl Browser {
             ToolbarEvent::Stop => self.engine.send(Command::Stop(self.active)),
             ToolbarEvent::ToggleLogins => self.toggle_logins(window, cx),
             ToolbarEvent::BookmarkPage => self.bookmark_from_toolbar(window, cx),
+        }
+    }
+
+    /// A panel without tabs still shows the previous panel's active tab.
+    /// Typing an address there opens a tab in the shown panel instead of
+    /// navigating a tab the sidebar does not list.
+    fn navigate_from_address(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        let shows_active_tab = self.sidebar_view != SidebarView::Tabs
+            || self.tree.panel(self.active) == Some(self.active_panel);
+        if shows_active_tab {
+            self.load(url, window, cx);
+        } else {
+            let placement = self.new_tab_placement();
+            self.open_tab(self.active_panel, placement, Some(url), window, cx);
         }
     }
 

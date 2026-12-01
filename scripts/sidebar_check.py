@@ -209,6 +209,13 @@ class Check:
         self.seat.move(*PARK)
 
     def panel_setup(self):
+        self.select_empty_reddit()
+        self.add("Ember")
+        image, _ = self.expect_rows("Ember")
+        self.seat.click(*panel_button(image, TABS))
+        self.expect_rows("Atlas")
+
+    def select_empty_reddit(self):
         self.start()
         # With only Tabs populated, the adjacent button opens hidden panels.
         x, y = panel_button(self.snap("nav"), TABS)
@@ -224,10 +231,6 @@ class Check:
         image, _ = self.expect_rows(label="empty-panel-selected")
         nav = (0, SIDEBAR_TOP, SIDEBAR, NAV_HEIGHT)
         require(REDDIT not in pixels(image, nav), "empty selected panel remained in the nav")
-        self.add("Ember")
-        image, _ = self.expect_rows("Ember")
-        self.seat.click(*panel_button(image, TABS))
-        self.expect_rows("Atlas")
 
 
 def ctrl_t(c):
@@ -315,6 +318,17 @@ def move_panel(c):
         c.rows(c.snap("destination-count-failure"))
     require(count == "2", f"target panel count did not increment to 2 (got {count!r})")
     c.expect_rows("Ember", "Cedar", label="destination-after-move")
+
+
+def address_in_empty_panel(c):
+    """An empty panel still shows the previous tab's page; an address typed
+    there opens a tab in the shown panel instead of replacing that page."""
+    c.select_empty_reddit()
+    c.navigate("Ember")
+    image, _ = c.expect_rows("Ember", label="reddit-after-address")
+    c.seat.click(*panel_button(image, TABS))
+    c.expect_rows("Atlas", label="tabs-unchanged")
+    c.page("Atlas")
 
 
 def pin(c):
@@ -409,7 +423,8 @@ def close_button(c):
     c.page("Atlas")
 
 
-CASES = [ctrl_t, middle_link, middle_plus, folding, dragging, move_panel, pin,
+CASES = [ctrl_t, middle_link, middle_plus, folding, dragging, move_panel,
+         address_in_empty_panel, pin,
          wheel, close_parents, close_button]
 
 
