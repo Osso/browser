@@ -722,7 +722,6 @@ mod tests {
             ],
             hidden: vec![Control(RecentlyClosed)],
             ..NavPlan::default()
-            ..NavPlan::default()
         };
         plan.limit_inline();
         plan.insert_picker();
