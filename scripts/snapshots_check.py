@@ -179,8 +179,9 @@ def restore_after_restart(profile, out, server, saved):
         click_label(probe, "Open all windows")
         window_id(probe, "Spruce")
         with_tree = next(window for window in saved["windows"] if len(window["tabs"]) > 1)
-        active = next(tab["title"] for tab in with_tree["tabs"] if tab["id"] == with_tree["active_tab"])
-        restored = window_id(probe, active)
+        first = with_tree["tabs"][0]
+        require(first["id"] != with_tree["active_tab"], "Test needs a different saved active tab")
+        restored = window_id(probe, first["title"])
         focus(private, restored)
         restored_tree(probe)
         config = profile / "config/browser/containers.toml"
@@ -217,7 +218,7 @@ def automatic_snapshot_and_prune(profile, server):
         files = saved_files(profile)
         return read(files[0]) if len(files) == 1 and read(files[0])["automatic"] else None
 
-    saved = wait_for("One automatic snapshot did not replace older snapshots", retained, timeout=80)
+    saved = wait_for("One automatic snapshot did not replace older snapshots", retained, timeout=150)
     urls = [tab["url"] for window in saved["windows"] for tab in window["tabs"]]
     require(server.url("Delta") in urls and server.url("Spruce") in urls, "Automatic capture lost normal tabs")
     require(server.url("Amber") not in urls, "Automatic capture included a private tab")

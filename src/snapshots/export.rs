@@ -32,11 +32,14 @@ impl Snapshot {
             path.file_name().is_some_and(|name| name != "session.json"),
             "Use a file name other than session.json"
         );
-        let bytes = match format {
-            Format::Json => serde_json::to_vec_pretty(self)?,
-            Format::Markdown => self.markdown(full_tree).into_bytes(),
-        };
-        super::store::write_new(path, &bytes)
+        super::store::write_new(path, &self.export_bytes(format, full_tree)?)
+    }
+
+    fn export_bytes(&self, format: Format, full_tree: bool) -> Result<Vec<u8>> {
+        match format {
+            Format::Json => Ok(serde_json::to_vec_pretty(self)?),
+            Format::Markdown => Ok(self.markdown(full_tree).into_bytes()),
+        }
     }
 
     pub(crate) fn markdown(&self, full_tree: bool) -> String {
@@ -106,6 +109,14 @@ pub(crate) fn export_auto(snapshot: &Snapshot, prefs: &Prefs) -> Result<()> {
     let downloads = glib::user_special_dir(glib::UserDirectory::Downloads)
         .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join("Downloads")))
         .context("Downloads directory is not set")?;
+    export_to_downloads(snapshot, prefs, &downloads)
+}
+
+pub(super) fn export_to_downloads(
+    snapshot: &Snapshot,
+    prefs: &Prefs,
+    downloads: &Path,
+) -> Result<()> {
     let base = export_base(snapshot, prefs.str("snapshots.export_path"))?;
     let formats: &[_] = match prefs.str("snapshots.export_type") {
         "md" => &[Format::Markdown],
@@ -114,7 +125,8 @@ pub(crate) fn export_auto(snapshot: &Snapshot, prefs: &Prefs) -> Result<()> {
     };
     for &format in formats {
         let path = downloads.join(format!("{base}.{}", format.extension()));
-        snapshot.export(&path, format, prefs.bool("snapshots.markdown_full_tree"))?;
+        let bytes = snapshot.export_bytes(format, prefs.bool("snapshots.markdown_full_tree"))?;
+        super::store::write_auto_export(&path, &bytes)?;
     }
     Ok(())
 }
@@ -136,6 +148,11 @@ pub(super) fn export_base(snapshot: &Snapshot, template: &str) -> Result<String>
         .with_timezone(&Local)
         .format_with_items(items.iter())
         .to_string();
+    let rendered = rendered
+        .split(['/', '\\'])
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("/");
     let path = Path::new(&rendered);
     ensure!(
         !rendered.is_empty()

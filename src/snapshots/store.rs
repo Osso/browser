@@ -155,6 +155,11 @@ pub(super) fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
     write().with_context(|| format!("Export snapshot to {}", path.display()))
 }
 
+pub(super) fn write_auto_export(path: &Path, bytes: &[u8]) -> Result<()> {
+    crate::session::write_atomic(path, |file| Ok(file.write_all(bytes)?))
+        .with_context(|| format!("Auto-export snapshot to {}", path.display()))
+}
+
 fn persist_new(mut temp: tempfile::NamedTempFile, path: &Path, bytes: &[u8]) -> Result<()> {
     temp.write_all(bytes)?;
     temp.as_file().sync_all()?;

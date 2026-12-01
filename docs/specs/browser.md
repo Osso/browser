@@ -316,11 +316,12 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [ ] The optional `create_snapshot` navigation button saves on left-click and opens the viewer on middle-click.
 - [x] Save each snapshot as inspectable JSON under `$XDG_DATA_HOME/browser/snapshots/`. Capture normal windows, tab panels, URLs, pins, tree links and folds, and named container identities. Never capture private-window tabs or write snapshots to `session.json` (`snapshots_check.py`: capture and restart; `snapshot_store_export_and_remove_never_replace_session`).
 - [x] Automatic capture is off by default. An enabled interval uses minutes by default; hours and days are also available. The retention limit defaults to unlimited. A nonzero count, size in KiB, or age in days removes older snapshots and always keeps the latest one (`snapshots_check.py`: interval; `snapshot_retention_keeps_latest_even_if_it_alone_exceeds_the_limit`).
-- [ ] Skip an automatic capture when its saved state is unchanged.
+- [ ] After the startup wait, wait one full interval before the first automatic capture. Skip an automatic capture when its saved state is unchanged.
 - [x] Notify normal windows by default when a snapshot is saved (`snapshots_check.py`: capture notice).
 - [ ] The notice opens the viewer. Users can turn off notices.
 - [x] List saved snapshots and show their windows, panels, and indented tab trees. Restore all saved windows after restart. Match or recreate named containers for normal windows. Open selected tabs in a private window without named containers (`snapshots_check.py`: restart and selected tab restore).
-- [ ] Restore one saved window or a saved panel. Restore missing tab panels. Open selected tabs in the current panel or in a new normal window.
+- [ ] Restore one saved window or a saved panel. Activate the first restored tab when restoring a whole window. Restore missing tab panels. Open selected tabs in the current panel or in a new normal window.
+- [ ] Automatic export can reuse a fixed path. Normalize separators and replace the old export if the path already exists. Manual export does not overwrite a file.
 - [x] Remove individual snapshots. Import and export native snapshot JSON. Automatic export is off by default; when enabled, the default is JSON under Downloads at `Sidebery/snapshot-%Y.%M.%D-%h.%m.%s.json` (`snapshots_check.py`: file operations and automatic export).
 - [ ] Export or copy Markdown. Use window and panel headings by default; the full-tree option indents them as list entries.
 

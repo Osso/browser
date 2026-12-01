@@ -110,7 +110,7 @@ pub(crate) fn cache_favicon(session: &Path, png: &[u8]) -> Result<String> {
     Ok(key)
 }
 
-fn write_atomic(path: &Path, write: impl FnOnce(&mut File) -> Result<()>) -> Result<()> {
+pub(crate) fn write_atomic(path: &Path, write: impl FnOnce(&mut File) -> Result<()>) -> Result<()> {
     let replace = || -> Result<()> {
         let parent = path.parent().context("path has no parent")?;
         fs::create_dir_all(parent)?;

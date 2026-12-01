@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Local, TimeDelta, Utc};
 
-use super::export::export_base;
+use super::export::{export_base, export_to_downloads};
 use super::{Format, Limit, Snapshot, Store, TabKey, interval, select_tabs};
 use crate::panel_layout::PanelLayout;
 use crate::prefs::{PrefValue, Prefs};
@@ -125,6 +125,32 @@ fn snapshot_selection_reparents_to_nearest_selected_ancestor_per_window() {
             (3, "Cedar", None)
         ]
     );
+}
+
+#[test]
+fn automatic_snapshot_export_replaces_files_for_the_same_normalized_path() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
+    prefs
+        .set(
+            "snapshots.export_path",
+            PrefValue::Str(r"Exports\//latest".into()),
+        )
+        .unwrap();
+    prefs
+        .set("snapshots.export_type", PrefValue::Str("both".into()))
+        .unwrap();
+    let downloads = directory.path().join("Downloads");
+    let older = snapshot(fixture_time());
+    let mut newer = snapshot(fixture_time() + TimeDelta::minutes(1));
+    newer.windows[0].tabs[0].title = "Replacement pin".into();
+    export_to_downloads(&older, &prefs, &downloads).unwrap();
+    export_to_downloads(&newer, &prefs, &downloads).unwrap();
+    let json = downloads.join("Exports/latest.json");
+    assert_eq!(Store::read(&json).unwrap(), newer);
+    assert!(newer.export(&json, Format::Json, false).is_err());
+    let markdown = fs::read_to_string(downloads.join("Exports/latest.md")).unwrap();
+    assert!(markdown.contains("Replacement pin"));
 }
 
 #[test]

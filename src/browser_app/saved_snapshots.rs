@@ -165,18 +165,37 @@ pub(crate) fn schedule(cx: &mut App) {
     cx.global_mut::<BrowserApp>().snapshot_timer = Some(task);
 }
 
+fn first_capture_delay(interval: Duration, elapsed: Duration) -> Duration {
+    const MIN_DELAY: Duration = Duration::from_secs(60);
+    let startup = interval.saturating_sub(elapsed).max(MIN_DELAY);
+    startup + interval
+}
+
 fn first_delay(interval: Duration, cx: &App) -> Duration {
     let entries = match store(cx).list() {
         Ok(entries) => entries,
         Err(error) => {
             log::error!("Schedule snapshots: {error:#}");
-            return interval;
+            return first_capture_delay(interval, Duration::ZERO);
         }
     };
     let elapsed = entries
         .first()
         .and_then(|last| (Utc::now() - last.created).to_std().ok());
-    interval
-        .saturating_sub(elapsed.unwrap_or_default())
-        .max(Duration::from_secs(60))
+    first_capture_delay(interval, elapsed.unwrap_or_default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::first_capture_delay;
+    use std::time::Duration;
+
+    #[test]
+    fn the_first_capture_follows_the_startup_wait_and_one_full_interval() {
+        let interval = Duration::from_secs(300);
+        let first = |elapsed| first_capture_delay(interval, Duration::from_secs(elapsed));
+        assert_eq!(first(0), Duration::from_secs(600));
+        assert_eq!(first(90), Duration::from_secs(510));
+        assert_eq!(first(900), Duration::from_secs(360));
+    }
 }

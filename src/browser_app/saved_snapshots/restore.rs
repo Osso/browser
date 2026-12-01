@@ -39,6 +39,10 @@ pub(super) fn open_windows(
     for saved in saved {
         let mut window = saved.clone();
         remap_window(&mut window, &panels, &containers);
+        if let Some(first) = window.tabs.first() {
+            window.active_tab = Some(first.id);
+            window.active_panel.clone_from(&first.panel);
+        }
         open_window(window, private, cx)?;
     }
     Ok(())
