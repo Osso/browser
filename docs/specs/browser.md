@@ -60,7 +60,27 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [x] If the desktop settings schema is unavailable, use a factor of 1.0 (`main.rs`: `missing_settings_schema_source_uses_normal_text_scale`).
 - [x] Apply the same factor as full-page zoom to new tabs, including tabs opened by a page (`chrome_scale_check.py`: `main page`, `page-opened tab`).
 - [x] Preserve that initial page zoom when WebKit replaces a view during a container change (`chrome_scale_check.py`: `container replacement`).
-- [x] At factor 1.35 and output scale 13/12, match the live Firefox sizes within 2 physical px: 297 px sidebar, 47 px tab pitch, 58 px toolbar and 47 px address field (`chrome_scale_check.py`).
+- [x] At text factor 1.35 and output scale 13/12, keep sidebar width, unpinned tab pitch, toolbar height and address field height within 2 physical px of the live Firefox reference below (`chrome_scale_check.py` measures the private seat only).
+
+**VERIFIED:** The saved comparison uses a live Firefox screenshot with Sidebery and a private Cage/Niri browser seat. The recorded desktop settings were GNOME `text-scaling-factor = 1.35` and `font-name = 'Inter Variable 11'`. The private seat used text factor 1.35 and output scale 13/12.
+
+| Measurement (physical px) | Live Firefox | Private browser seat |
+|---|---:|---:|
+| Sidebar width, excluding the window border | 297 | 297 |
+| Toolbar height, excluding window decoration | 58 | 59 |
+| Address field height | 47 | 48 |
+| Unpinned tab pitch (no pinned rows in the seat check) | 47 | 47 |
+| Unpinned tab pitch below two pinned rows | 47 | 48 |
+| Navigation icon pitch, mean across the first four panels | 46.7 | 45.7 |
+| Pinned icon horizontal pitch, mean across sampled columns | 46.8 | 48.0 |
+| Sidebar search icon ink width × height | 20 × 20 | 20 × 20 |
+| Reload icon ink width × height | 20 × 19 | 18 × 19 |
+| Tab label cap height | 16 | 16 |
+| Address text cap or digit height | 17 | 17 |
+
+**VERIFIED:** The Firefox address height uses the visible field rim; the seat check uses the rim and fill. The horizontal pinned icon measurement does not measure vertical pitch between pinned rows. The comparison did not measure the page corner radius. These are size measurements, not evidence of control alignment or pixel-perfect parity.
+
+Local evidence (not tracked): `/tmp/firefox-sizes-live/measurements.md`, `pixel-measurements.log` and `compare.png` in the same directory.
 
 - [x] The tab sidebar supports Compact density and a light Plain theme (`appearance_check.py`: `chrome`).
 - [ ] Set the sidebar font size independently of the browser toolbar. Use Sidebery’s seven sizes and default to medium.
