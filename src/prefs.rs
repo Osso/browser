@@ -233,7 +233,7 @@ static PREFS: &[PrefEntry] = &[
         name: "sidebar.history_subpanel",
         kind: PrefKind::Bool,
         default: PrefValueRef::Bool(true),
-        description: "Show History in the sidebar's hidden panels menu.",
+        description: "Also show the enabled History launcher in the hidden panels menu.",
     },
     PrefEntry {
         name: "session.restore",

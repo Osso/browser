@@ -14,7 +14,7 @@ from PIL import Image
 
 from history_check import Checks, click_word, navigate, region
 from layout import (
-    BOOKMARKS_BUTTON, CLOCK, MARGIN, PANEL_REDDIT, ROOT, SEARCH_BOTTOM, SIDEBAR_SEARCH_CLICK, SIDEBAR_SEARCH_REGION,
+    BOOKMARKS_BUTTON, CLOCK, HISTORY_SEARCH_HEADER, MARGIN, PANEL_REDDIT, ROOT, SEARCH_BOTTOM, SIDEBAR_SEARCH_CLICK, SIDEBAR_SEARCH_REGION,
     SUGGESTIONS,
     SIDEBAR_SEARCH_RESULTS, SIDEBAR_WIDTH, STYLE, TAB_HEIGHT, TAB_PITCH,
     TAB_LIST_REGION, page_crop, tab_row,
@@ -272,7 +272,8 @@ def check_configured_search(checks, seat, base):
 
     def kept_in_history(image):
         kept, text = query_kept(image)
-        return kept and "today" in text, text
+        header = region(image, HISTORY_SEARCH_HEADER, psm=7)
+        return kept and "today" in header, f"{header}\n{text}"
 
     checks.check(seat, "any panel policy retains the query when switching to History", kept_in_history,
                  action=lambda: seat.click(*CLOCK))
@@ -281,7 +282,7 @@ def check_configured_search(checks, seat, base):
     checks.check(seat, "configured Bookmarks shortcut searches the alternate panel",
                  panel_text(("other bookmarks", "orchard amber")), action=lambda: seat.key("b", CTRL))
     checks.check(seat, "configured History shortcut searches the alternate panel",
-                 panel_text(("today", "orchard amber")), action=lambda: seat.key("h", CTRL))
+                 kept_in_history, action=lambda: seat.key("h", CTRL))
     checks.check(seat, "Escape restores Tabs but leaves the static bar visible", bar,
                  action=lambda: seat.key("Escape"))
     checks.check(seat, "configured switch prefix offers only the requested action",

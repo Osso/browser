@@ -444,7 +444,7 @@ impl NavPlan {
             .filter(|(key, _)| prefs.bool(key))
             .map(|(_, control)| Entry::Control(control));
         self.visible.splice(position..position, launchers);
-        if prefs.bool("sidebar.history_subpanel") {
+        if prefs.bool("sidebar.subpanel_history") && prefs.bool("sidebar.history_subpanel") {
             self.hidden.push(Entry::Control(NavControl::History));
         }
         if prefs.bool("sidebar.subpanel_recently_closed") {

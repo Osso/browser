@@ -38,6 +38,24 @@ impl ClosedPosition {
         node.pinned == self.pinned
             && (self.pinned || (node.parent == self.parent && node.panel == self.panel))
     }
+
+    fn capture_anchors(&mut self, nodes: &[Node], doomed: &HashSet<TabId>) {
+        let mut next_siblings = nodes[self.branch_end..]
+            .iter()
+            .filter(|node| self.is_sibling(node));
+        let surviving_child = nodes[self.index + 1..self.branch_end]
+            .iter()
+            .find(|child| child.parent == Some(self.id) && !doomed.contains(&child.id));
+        let before = surviving_child.or_else(|| next_siblings.clone().next());
+        let before_survivor = next_siblings.find(|node| !doomed.contains(&node.id));
+        let after = nodes[..self.index]
+            .iter()
+            .rev()
+            .find(|node| self.is_sibling(node));
+        self.before = before.map(|node| node.id);
+        self.after = after.map(|node| node.id);
+        self.before_survivor = before_survivor.map(|node| node.id);
+    }
 }
 
 impl TabTree {
@@ -58,23 +76,7 @@ impl TabTree {
             index,
             branch_end,
         };
-        let next_siblings = self.nodes[branch_end..]
-            .iter()
-            .filter(|other| position.is_sibling(other));
-        let surviving_child = self.nodes[index + 1..branch_end]
-            .iter()
-            .find(|child| child.parent == Some(id) && !doomed.contains(&child.id));
-        let before = surviving_child.or_else(|| next_siblings.clone().next());
-        let before_survivor = next_siblings
-            .filter(|other| !doomed.contains(&other.id))
-            .next();
-        let after = self.nodes[..index]
-            .iter()
-            .rev()
-            .find(|other| position.is_sibling(other));
-        position.before = before.map(|other| other.id);
-        position.after = after.map(|other| other.id);
-        position.before_survivor = before_survivor.map(|other| other.id);
+        position.capture_anchors(&self.nodes, doomed);
         position
     }
 

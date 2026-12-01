@@ -17,11 +17,11 @@ import time
 from PIL import Image, ImageOps
 
 from layout import (
-    ROOT, CLOCK, HISTORY_SIDEBAR as SIDEBAR, SIDEBAR_SEARCH_CLICK,
+    CLOCK, HISTORY_SIDEBAR as SIDEBAR, SIDEBAR_SEARCH_CLICK,
     HISTORY_ROWS as ROWS, HISTORY_SEARCH_ROWS, HISTORY_CLEAR as CLEAR, HISTORY_CLEAR_CLICK,
     ALPINE_RENAME, SUGGESTIONS, page_crop,
 )
-from seat import Seat, serve_fixtures
+from seat import TARGET, Seat, serve_fixtures
 
 PAGE = page_crop(0, 0, 740, 320)
 PAGES = (
@@ -353,7 +353,7 @@ def check_disabled(checks, seat, base):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("out", type=Path)
-    parser.add_argument("--binary", type=Path, default=ROOT / "target/release/browser")
+    parser.add_argument("--binary", type=Path, default=TARGET / "debug/browser")
     args = parser.parse_args()
     out = args.out.resolve()
     if (out / "data").exists() or (out / "config").exists() or (out / "disabled").exists():
@@ -363,6 +363,9 @@ def main():
     checks = Checks()
     app = [str(args.binary.resolve())]
     env = {"RUST_LOG": "browser=debug,warn"}
+    preferences = out / "config/browser/prefs.toml"
+    preferences.parent.mkdir(parents=True)
+    preferences.write_text('"session.restore" = false\n')
     try:
         with Seat(app, out, scale=1.0, env=env) as seat:
             seat.wait_for_window("browser", timeout=45)

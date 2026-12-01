@@ -97,6 +97,48 @@ mod tests {
     use crate::tabs::{ClosePolicy, Placement, TabTree};
 
     #[test]
+    fn restoring_part_of_a_close_keeps_the_remaining_sibling_anchors() {
+        let mut tree = TabTree::new();
+        for id in [10, 20, 30] {
+            tree.insert(id, 2, Placement::PanelEnd);
+        }
+        let doomed = HashSet::from([10, 20]);
+        let tabs = [10, 20]
+            .into_iter()
+            .map(|id| snapshot(&tree, id, &doomed))
+            .collect();
+        let mut stack = ClosedTabs::default();
+        stack.push(CloseEntry {
+            closed_at: 1000,
+            tabs,
+        });
+        for id in [20, 10] {
+            let plan = tree.plan_close(id, ClosePolicy::default()).unwrap();
+            tree.remove(plan);
+        }
+        for (old, new) in [(20, 200), (10, 100)] {
+            let selected = stack.snapshots_for_ids(&[old]);
+            assert_eq!(selected.len(), 1);
+            let position = selected[0].position;
+            tree.insert(new, position.panel, Placement::PanelEnd);
+            tree.restore_position(new, position, None);
+            stack.restore(&HashMap::from([(old, new)]));
+        }
+        assert_eq!(tree.ids().collect::<Vec<_>>(), [100, 200, 30]);
+        assert!(stack.is_empty());
+    }
+
+    fn snapshot(tree: &TabTree, id: TabId, doomed: &HashSet<TabId>) -> ClosedTab {
+        ClosedTab {
+            position: tree.closed_position(id, doomed),
+            title: format!("Tab {id}").into(),
+            url: format!("https://notes.test/{id}"),
+            container: Some(format!("session-{id}")),
+            favicon: None,
+        }
+    }
+
+    #[test]
     fn restores_a_folded_branch_between_its_original_siblings() {
         let mut tree = TabTree::new();
         tree.insert(10, 2, Placement::PanelEnd);
@@ -110,13 +152,7 @@ mod tests {
         let tabs = plan
             .doomed
             .iter()
-            .map(|&id| ClosedTab {
-                position: tree.closed_position(id, &doomed),
-                title: format!("Tab {id}").into(),
-                url: format!("https://notes.test/{id}"),
-                container: Some(format!("session-{id}")),
-                favicon: None,
-            })
+            .map(|&id| snapshot(&tree, id, &doomed))
             .collect();
         stack.push(CloseEntry {
             closed_at: 1000,
