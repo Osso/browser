@@ -15,7 +15,7 @@ from pathlib import Path
 from seat import Seat, serve_fixtures
 from layout import (SIDEBAR_WIDTH as SIDEBAR, TAB_HEIGHT as ROW,
                     TAB_PITCH as PITCH, NAV_BUTTON, NAV_HEIGHT, GRID_GAP,
-                    GRID_INSET, PINNED_SIZE, SIDEBAR_TOP, TAB_LIST_TOP)
+                    GRID_INSET, PINNED_SIZE, SIDEBAR_TOP, TAB_LIST_TOP, panel_nav_count_box)
 
 ROOT = Path(__file__).resolve().parent.parent
 TITLES = {"Atlas", "Birch", "Cedar", "Delta", "Ember", "Maple"}
@@ -183,10 +183,11 @@ class Check:
                 f"{child} relative to {parent}: favicon offset {actual}px, expected {expected}px")
 
     def count(self, image, color):
-        x, y = panel_button(image, color)
-        box = (x + NAV_BUTTON // 2 - 12, y - NAV_BUTTON // 2, 13, 13)
+        nav = (0, SIDEBAR_TOP, SIDEBAR, NAV_HEIGHT)
+        slots = 7 if REDDIT in pixels(image, nav) else 6
+        box = panel_nav_count_box(int(color == REDDIT), slots)
         value = digit(image, box)
-        self.observe(image, button=(x, y), count_box=box, nav_count=value)
+        self.observe(image, count_box=box, nav_count=value)
         return value
 
     def drag(self, title, rows, destination):

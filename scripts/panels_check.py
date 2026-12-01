@@ -14,7 +14,7 @@ import tomllib
 from layout import (DOCUMENT_CROP, NAV_HEIGHT, SCREEN_HEIGHT, SIDEBAR_TOP, SIDEBAR_WIDTH,
                     STYLE, TAB_LIST_TOP, TAB_PITCH, panel_nav_slot, seat_px)
 from seat import Seat, write_text_scale
-from sidebar_check import pixels, require
+from sidebar_check import PARK, pixels, require
 from tab_menu_check import CTRL, CONTAINER_PROFILE, DocumentServer, Probe, text_positions
 
 MAIN_COLOR = (55, 173, 255)
@@ -36,6 +36,10 @@ NAV_PREFS = PREFS.replace('"sidebar.hide_empty_panels" = false\n', '').replace(
 
 
 class Panels(Probe):
+    def page(self, heading):
+        self.seat.move(*PARK)
+        return super().page(heading)
+
     def text_at(self, label, region=EDITOR, occurrence=0, *, psm=11):
         def locate(image):
             positions = text_positions(image, label, region, psm=psm)
@@ -119,6 +123,12 @@ def configure_and_reorder(probe, prefs):
     _, tab_y = probe.text_at("New Tab", ROWS)
     probe.seat.click(SIDEBAR_WIDTH - STYLE["NEW_TAB_BUTTON"] // 2, tab_y + TAB_PITCH)
     probe.page("Atlas document")
+    probe.seat.click(*probe.text_at("New Tab", ROWS), button="middle")
+    probe.wait("only-atlas-before-last-close", lambda image:
+               True if not text_positions(image, "New Tab", ROWS) else None)
+    probe.seat.click(*probe.row("Atlas"), button="middle")
+    probe.text_at("New Tab", ROWS)
+    probe.select_chip(ORANGE, ROWS)
     probe.open_panel_menu(research, "Panel settings")
     probe.edit_name("Panel settings", "Reference")
     probe.submit_editor()
@@ -143,9 +153,6 @@ def check_restart(probe, prefs, panel_id):
     require(panel["id"] == panel_id and panel["new_tab_buttons"] == [{"url": probe.server.url("Atlas")}], panel)
     probe.press_text("Cancel")
     probe.seat.click(*reference)
-    probe.text_at("New Tab", ROWS)
-    probe.navigate("Birch")
-    probe.seat.click(*probe.row("Birch"), button="middle")
     probe.text_at("New Tab", ROWS)
     probe.select_chip(ORANGE, ROWS)
 
@@ -215,7 +222,7 @@ def check_nav_controls(probe):
     probe.rows("Atlas", "Birch")
     probe.seat.click(*picker)
     probe.press_text("Recently closed", ROWS)
-    _, header_y = probe.text_at("Recently closed", ROWS)
+    _, header_y = probe.text_at("Recently closed", (0, TAB_LIST_TOP, SIDEBAR_WIDTH, TAB_PITCH))
     probe.seat.click(SIDEBAR_WIDTH // 2, header_y + seat_px(27))
     probe.page("Audio ready")
 

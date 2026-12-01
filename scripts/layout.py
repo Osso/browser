@@ -145,10 +145,22 @@ def sidebar_button(index, *, right=False):
     return x, SIDEBAR_TOP + NAV_HEIGHT // 2
 
 
-def panel_nav_slot(index, slots):
+def panel_nav_width(slots):
     available = SIDEBAR_WIDTH - GRID_INSET - MARGIN - (slots - 1) * GRID_GAP
-    width = min(NAV_BUTTON, available // slots)
+    return min(NAV_BUTTON, available // slots)
+
+
+def panel_nav_slot(index, slots):
+    width = panel_nav_width(slots)
     return GRID_INSET + index * (width + GRID_GAP) + width // 2, SIDEBAR_TOP + NAV_HEIGHT // 2
+
+
+def panel_nav_count_box(index, slots):
+    center, _ = panel_nav_slot(index, slots)
+    width = panel_nav_width(slots)
+    right = center + (width + 1) // 2
+    count_width = STYLE["NAV_COUNT_FONT"] - MARGIN
+    return right - count_width, SIDEBAR_TOP + MARGIN, count_width, STYLE["NAV_COUNT_LINE"]
 
 
 FIRST_TAB_ROW = tab_row(0)
