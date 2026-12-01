@@ -159,8 +159,10 @@ def expect_rejected_restore(check, profile, config, status):
     prefs = config.with_name("prefs.toml")
     before_prefs = prefs.read_bytes()
     before_jars = [set(root.iterdir()) for root in storage_roots(profile)]
+    log = check.seat.out / "app.log"
+    offset = log.stat().st_size
     click_label(check, "Open all windows")
-    ui_point(check, status)
+    wait_for(status, lambda: f"Saved snapshots: {status}" in log.read_bytes()[offset:].decode() or None)
     require(browser_windows(check.seat) == before_windows, "Rejected restore created a window or tab")
     require(config.read_bytes() == before_config, "Rejected restore changed containers configuration")
     require(prefs.read_bytes() == before_prefs, "Rejected restore changed preferences")
