@@ -148,12 +148,14 @@ def chrome_case(probe):
         probe.seat.key("t", CTRL)
     height = SCREEN_HEIGHT
     thumb_y = TAB_LIST_TOP + seat_px(34)
-    area = (0, thumb_y, 1, 1)
-    thumb = [(170, 170, 170)]
-    probe.wait("left-scrollbar-on-overflow", lambda image: True if pixels(image, area) == thumb else None)
+    area = (0, thumb_y, seat_px(16), 1)
+    def thumb_width(image):
+        return sum(155 <= red <= 201 for red, _, _ in pixels(image, area))
+    probe.wait("left-scrollbar-on-overflow", lambda image: thumb_width(image)
+               if thumb_width(image) >= seat_px(11) else None)
     probe.seat.drag((seat_px(5), thumb_y), (seat_px(5), height - seat_px(30)))
     probe.seat.move(SIDEBAR_WIDTH // 2, thumb_y)
-    probe.wait("scrollbar-thumb-drags", lambda image: True if pixels(image, area) != thumb else None)
+    probe.wait("scrollbar-thumb-drags", lambda image: True if thumb_width(image) == 0 else None)
     viewport = (seat_px(29), TAB_LIST_TOP, SIDEBAR_WIDTH // 2, height - TAB_LIST_TOP)
     probe.wait("scrollbar-reveals-bottom-tab", lambda image: next(iter(text_positions(image, "Atlas", viewport, psm=6)), None))
 
