@@ -299,9 +299,8 @@ def toolbar_copy_case(probe):
     probe.open("Atlas")
     probe.add_child("Birch", 1)
     atlas = probe.locate("Atlas")
-    birch = probe.locate("Birch")
+    # The first Ctrl-click includes the active child by default.
     probe.modified_click_at(atlas, "ctrl")
-    probe.modified_click_at(birch, "ctrl")
     probe.context(atlas)
     probe.choose("Copy URLs")
     probe.paste(f"- {probe.url('Atlas')}\n  - {probe.url('Birch')}")
