@@ -49,10 +49,10 @@ impl Browser {
         editor.focus(window, cx);
         self.hidden_panels_open = false;
         self.panel_popup = Some(PanelPopup::Edit(editor));
-        window.refresh();
+        cx.notify();
     }
 
-    fn save_panel_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn save_panel_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((place, PanelPopup::Edit(mut editor))) = self.take_panel_form(window) else {
             return;
         };
@@ -346,7 +346,8 @@ impl Editor {
             .map(CustomPanelIcon::editor_value)
             .unwrap_or_default();
         let enter = cx.subscribe_in(&name, window, |this, _, event, window, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
+            let browser_window = window.window_handle().window_id() == this.window_controls.id;
+            if browser_window && matches!(event, InputEvent::PressEnter { .. }) {
                 this.save_panel_editor(window, cx);
             }
         });
@@ -368,6 +369,10 @@ impl Editor {
             input.focus(window, cx);
             input.select_all(window, cx);
         });
+    }
+
+    pub(super) fn name_is_focused(&self, window: &Window, cx: &App) -> bool {
+        self.name.read(cx).focus_handle().is_focused(window)
     }
 
     fn panel_from_inputs(&self, containers: &Containers, cx: &App) -> Result<Panel, String> {

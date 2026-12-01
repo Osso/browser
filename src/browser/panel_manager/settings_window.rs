@@ -2,7 +2,7 @@
 
 use gpui_kit::*;
 
-use super::{Browser, PanelSettingsTarget, settings::focus_form};
+use super::{Browser, PanelPopup, PanelSettingsTarget, settings::focus_form};
 
 const TITLE: &str = "Panel settings";
 const WIDTH: f32 = 720.;
@@ -73,13 +73,51 @@ impl SettingsWindow {
     }
 }
 
+impl SettingsWindow {
+    fn release_editor_key(&self, event: &KeyUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event.keystroke.key.as_str() {
+            "escape" => window.remove_window(),
+            "enter" => {
+                let _ = self.browser.update(cx, |browser, cx| {
+                    browser.submit_popup_panel_name(self.id, window, cx);
+                });
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Browser {
+    fn submit_popup_panel_name(
+        &mut self,
+        id: WindowId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(PanelPopup::Edit(editor)) = self.panel_settings_windows.get(&id) else {
+            return;
+        };
+        if editor.name_is_focused(window, cx) {
+            self.save_panel_editor(window, cx);
+        }
+    }
+}
+
 impl Render for SettingsWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.browser
+        let form = self
+            .browser
             .update(cx, |browser, cx| {
                 browser.render_settings_form(browser.panel_settings_windows.get(&self.id), cx)
             })
             .map(IntoElement::into_any_element)
-            .unwrap_or_else(|_| div().child("Browser window closed").into_any_element())
+            .unwrap_or_else(|_| div().child("Browser window closed").into_any_element());
+        // A Wayland key held during window close can repeat in the next focused window.
+        div()
+            .size_full()
+            .on_key_up(cx.listener(|this, event, window, cx| {
+                this.release_editor_key(event, window, cx);
+            }))
+            .child(form)
     }
 }

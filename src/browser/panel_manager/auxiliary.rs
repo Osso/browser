@@ -127,7 +127,7 @@ impl Browser {
         let editor = AuxiliaryEditor::new(panel, window, cx);
         editor.focus(window, cx);
         self.panel_popup = Some(PanelPopup::Auxiliary(editor));
-        window.refresh();
+        cx.notify();
     }
 
     fn commit_auxiliary_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
