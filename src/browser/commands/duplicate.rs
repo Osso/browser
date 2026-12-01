@@ -86,6 +86,7 @@ impl Browser {
             return;
         };
         let url = tab.url.clone();
+        let saved_history = tab.session_history.clone();
         let custom_title = tab.custom_title.clone();
         self.update_tab(id, |tab| tab.custom_title = custom_title);
         if super::super::is_internal_url(&url) {
@@ -96,6 +97,7 @@ impl Browser {
                 from: source,
                 to: id,
                 url,
+                saved_history,
             });
         }
     }

@@ -93,6 +93,7 @@ pub enum Command {
         from: TabId,
         to: TabId,
         url: String,
+        saved_history: Option<String>,
     },
     Stop(TabId),
     QueryLogins {
@@ -1071,7 +1072,12 @@ impl EngineState {
             Command::Forward(tab) => self.with_tab(tab, |t| t.web_view.go_forward()),
             Command::Reload(tab) => self.with_tab(tab, |t| t.web_view.reload()),
             Command::ClearSiteCookies(tab) => self.clear_site_cookies(tab),
-            Command::CopyNavigation { from, to, url } => self.copy_navigation(from, to, &url),
+            Command::CopyNavigation {
+                from,
+                to,
+                url,
+                saved_history,
+            } => self.copy_navigation(from, to, &url, saved_history),
             Command::Stop(tab) => self.with_tab(tab, |t| t.web_view.stop_loading()),
             Command::TabSnapshot { tab, request, crop } => self.with_tab(tab, |t| {
                 request_tab_snapshot(&t.web_view, tab, request, crop, self.events.clone());

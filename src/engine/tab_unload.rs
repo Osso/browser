@@ -45,12 +45,19 @@ impl UnloadedTab {
 }
 
 impl EngineState {
-    pub(super) fn copy_navigation(&self, from: TabId, to: TabId, url: &str) {
+    pub(super) fn copy_navigation(
+        &self,
+        from: TabId,
+        to: TabId,
+        url: &str,
+        saved_history: Option<String>,
+    ) {
         let state = self
             .tabs
             .get(&from)
             .and_then(|tab| tab.web_view.session_state())
-            .or_else(|| self.unloaded.get(&from)?.session.clone());
+            .or_else(|| self.unloaded.get(&from)?.session.clone())
+            .or_else(|| decode_history(from, saved_history));
         if let Some(target) = self.tabs.get(&to) {
             restore_document(&target.web_view, state, url);
         }
