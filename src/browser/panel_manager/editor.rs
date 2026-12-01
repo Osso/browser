@@ -4,12 +4,13 @@ use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::shortcuts::{format_shortcut, parse_shortcuts};
 use super::{Browser, EditTarget, PanelPopup};
 use crate::browser::appearance::SidebarAppearance;
 use crate::browser::sidebar::icon_svg;
 use crate::browser::style::{self, container_color, scaled_px};
 use crate::containers::{ContainerColor, Containers};
-use crate::panel_layout::{CustomPanelIcon, MoveRule, NewTabButton, Panel, PanelIcon};
+use crate::panel_layout::{CustomPanelIcon, MoveRule, Panel, PanelIcon};
 use crate::tabs::PanelId;
 
 const COLORS: &[ContainerColor] = &[
@@ -145,7 +146,9 @@ impl Browser {
             .child(render_panel_flags(&editor.draft, cx))
             .child(field_label("New-tab shortcuts"))
             .child(Input::new(&editor.shortcuts).small())
-            .child(field_label("Separate entries with spaces."))
+            .child(field_label(
+                "Separate entries with spaces. Use | for a new row, or enter a JSON list.",
+            ))
             .children(editor.error.as_deref().map(error_text))
             .child(self.routing_toggle(cx))
             .children(
@@ -355,10 +358,7 @@ impl Editor {
             return Err("Enter a panel name.".into());
         }
         let text = self.shortcuts.read(cx).value();
-        let new_tab_buttons = text
-            .split_whitespace()
-            .map(|entry| parse_shortcut(entry, containers))
-            .collect::<Result<_, _>>()?;
+        let new_tab_buttons = parse_shortcuts(&text, containers)?;
         let custom_icon = CustomPanelIcon::parse(&self.custom_icon.read(cx).value())?;
         let move_rules = self
             .rules
@@ -414,35 +414,6 @@ fn format_rule(rule: &MoveRule) -> String {
         Some(id) if rule.url.is_empty() => format!("{off}{top}container:{id}"),
         Some(id) => format!("{off}{top}container:{id}@{}", rule.url),
         None => format!("{off}{top}{}", rule.url),
-    }
-}
-
-fn parse_shortcut(text: &str, containers: &Containers) -> Result<NewTabButton, String> {
-    let (container, url) = if let Some(text) = text.strip_prefix("container:") {
-        let (id, url) = text
-            .split_once('@')
-            .map_or((text, None), |(id, url)| (id, Some(url)));
-        if !id.is_empty() && containers.find(id).is_none() {
-            return Err(format!("Unknown container: {id}"));
-        }
-        (Some(id.to_owned()), url)
-    } else {
-        (None, Some(text))
-    };
-    if let Some(url) = url {
-        url::Url::parse(url).map_err(|_| format!("Enter a full URL: {url}"))?;
-    }
-    Ok(NewTabButton {
-        url: url.map(str::to_owned),
-        container,
-    })
-}
-
-fn format_shortcut(button: &NewTabButton) -> String {
-    match (&button.container, &button.url) {
-        (Some(id), Some(url)) => format!("container:{id}@{url}"),
-        (Some(id), None) => format!("container:{id}"),
-        (None, url) => url.clone().unwrap_or_default(),
     }
 }
 

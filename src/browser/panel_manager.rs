@@ -3,6 +3,7 @@
 mod auxiliary;
 mod editor;
 mod identities;
+mod shortcuts;
 
 use std::cell::Ref;
 

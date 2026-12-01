@@ -152,6 +152,12 @@ pub struct NewTabButton {
     pub container: Option<String>,
 }
 
+impl NewTabButton {
+    pub(crate) fn is_separator(&self) -> bool {
+        self.url.is_none() && self.container.is_none()
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct BookmarkViewSettings {
     pub recent: bool,

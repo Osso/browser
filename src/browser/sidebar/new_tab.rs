@@ -36,16 +36,21 @@ impl Browser {
             .flex_wrap()
             .gap(scaled_px(style::MARGIN))
             .child(self.render_plus_button(panel.id, cx))
-            .children(
-                panel
-                    .new_tab_buttons
-                    .iter()
-                    .cloned()
-                    .enumerate()
-                    .map(|(index, shortcut)| {
-                        self.render_new_tab_shortcut(index, shortcut, &panel, cx)
-                    }),
-            )
+            .children(panel.new_tab_buttons.iter().cloned().enumerate().scan(
+                false,
+                |wide, (index, shortcut)| {
+                    if shortcut.is_separator() {
+                        *wide = true;
+                        return Some(div().w_full().h_0().into_any_element());
+                    }
+                    let button = self.render_new_tab_shortcut(index, shortcut, &panel, cx);
+                    Some(
+                        button
+                            .when(*wide, |button| button.flex_1())
+                            .into_any_element(),
+                    )
+                },
+            ))
     }
 
     fn render_plus_button(&self, panel: PanelId, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -119,11 +124,15 @@ impl Browser {
             .or_else(|| identity.map(|entry| entry.name.as_str()))
             .unwrap_or("No container");
         let color = identity.map_or(panel.color, |entry| entry.color);
+        let icon = identity.map_or_else(
+            || panel.icon.asset(),
+            |entry| crate::panel_layout::PanelIcon::container_icon(&entry.icon).asset(),
+        );
         let title = SharedString::from(title.to_owned());
         let id = panel.id;
         new_tab_button(
             ("new-tab-shortcut", index),
-            panel.icon.asset(),
+            icon,
             self.sidebar_appearance.marker_color(color),
         )
         .w(scaled_px(style::NEW_TAB_BUTTON))
@@ -294,7 +303,9 @@ impl Browser {
             log::error!("save new-tab shortcuts: {error}");
             return;
         }
-        cx.refresh_windows();
+        drop(prefs);
+        crate::browser_app::refresh_preferences(cx);
+        cx.notify();
     }
 
     pub(in crate::browser) fn apply_new_tab_shortcut(
