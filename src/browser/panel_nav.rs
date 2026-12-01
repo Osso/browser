@@ -7,6 +7,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::mouse::WheelZone;
 use super::sidebar::{DraggedTab, nav_bar_frame, nav_button};
 use super::sidebar_search::Destination;
 use super::style::{self, container_color, icon, scaled_px};
@@ -52,7 +53,7 @@ impl Browser {
                 bar.flex_wrap().h_auto().min_h(scaled_px(style::NAV_HEIGHT))
             })
             .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
-                this.switch_panel_by_wheel(event, window, cx);
+                this.sidebar_scroll(WheelZone::Navigation, event, window, cx);
             }))
             .children(
                 nav.visible
@@ -62,6 +63,18 @@ impl Browser {
             .when(self.hidden_panels_open, |bar| {
                 bar.child(deferred(self.render_nav_picker(nav.hidden, cx)))
             })
+    }
+
+    pub(super) fn visible_nav_panels(&self) -> Vec<PanelId> {
+        let inline = self.prefs.borrow().bool("sidebar.nav_inline");
+        self.plan_nav(inline)
+            .visible
+            .into_iter()
+            .filter_map(|entry| match entry {
+                Entry::Panel(id) => Some(id),
+                _ => None,
+            })
+            .collect()
     }
 
     fn plan_nav(&self, inline: bool) -> NavPlan {
@@ -126,6 +139,9 @@ impl Browser {
         );
         let count = self.nav_panel_count(id);
         button
+            .when(self.commands.selected_panel == Some(id), |button| {
+                button.border_1().border_color(style::accent())
+            })
             .when_some(count, |button, count| {
                 button.child(count_badge(count, picker))
             })
@@ -136,13 +152,14 @@ impl Browser {
             .on_drop(cx.listener(move |this, dragged: &DraggedPanel, _, cx| {
                 this.reorder_panels(dragged.0, id, cx)
             }))
-            .map(|button| self.bind_panel_button(button, id, cx))
+            .map(|button| self.bind_panel_button(button, id, picker, cx))
     }
 
     fn bind_panel_button(
         &self,
         button: Stateful<Div>,
         panel: PanelId,
+        picker: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         button
@@ -159,10 +176,22 @@ impl Browser {
                     this.open_tab_menu(Target::Panel(panel), event.position, window, cx);
                 }),
             )
+            .when(!picker, |button| {
+                button.on_mouse_down(
+                    MouseButton::Middle,
+                    cx.listener(move |this, _, window, cx| {
+                        this.panel_button_middle(panel, window, cx)
+                    }),
+                )
+            })
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.hidden_panels_open = false;
-                this.manually_hidden_panels.remove(&panel);
-                this.select_panel(panel, window, cx);
+                if picker {
+                    this.manually_hidden_panels.remove(&panel);
+                    this.select_panel(panel, window, cx);
+                } else {
+                    this.panel_button_click(panel, window, cx);
+                }
             }))
     }
 

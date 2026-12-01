@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use gpui_kit::*;
 
 use super::tab_menu::{Action, CopyField, SortKey, Target};
-use super::{Browser, PANELS, SidebarView};
+use super::{Browser, SidebarView};
 use crate::containers::ContainerId;
 use crate::engine::{Command, TabId};
 use crate::prefs::shortcut_for_event;
@@ -211,9 +211,9 @@ impl Browser {
     }
 
     fn run_command_family(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(panel) = panel_suffix(command, "switch_to_panel_") {
+        if let Some(panel) = self.numbered_panel(command, "switch_to_panel_") {
             self.select_panel(panel, window, cx);
-        } else if let Some(panel) = panel_suffix(command, "move_tabs_to_panel_") {
+        } else if let Some(panel) = self.numbered_panel(command, "move_tabs_to_panel_") {
             self.apply_selected_tab_action(Action::Move(panel), window, cx);
         } else if let Some(index) = index_suffix(command, "switch_to_unpinned_tab_") {
             self.activate_numbered_tab(index, false, window, cx);
@@ -245,6 +245,20 @@ impl Browser {
         }
     }
 
+    pub(super) fn forget_panel_commands(&mut self, panel: PanelId) {
+        if self.commands.previous_panel == Some(panel) {
+            self.commands.previous_panel = None;
+        }
+        if self.commands.selected_panel == Some(panel) {
+            self.commands.selected_panel = None;
+        }
+    }
+
+    fn numbered_panel(&self, command: &str, prefix: &str) -> Option<PanelId> {
+        let index = index_suffix(command, prefix)?;
+        self.panel_ids().get(index).copied()
+    }
+
     fn switch_to_previous_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(panel) = self.commands.previous_panel {
             self.select_panel(panel, window, cx);
@@ -259,23 +273,30 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let hide_empty = self.prefs.borrow().bool("sidebar.hide_empty_panels");
-        let hidden = |panel: PanelId| {
-            self.manually_hidden_panels[panel] || (hide_empty && self.tree.count(panel) == 0)
-        };
-        let (mut panels, hidden_panels): (Vec<_>, Vec<_>) =
-            (0..PANELS.len()).partition(|&panel| !hidden(panel));
-        panels.extend(
-            hidden_panels
-                .into_iter()
-                .filter(|&panel| !shown_only || panel == self.active_panel),
-        );
+        let panels = self.cycling_panels(shown_only);
         let Some(index) = panels.iter().position(|&panel| panel == self.active_panel) else {
             return;
         };
         if let Some(next) = direction.adjacent(index, panels.len(), cyclic) {
             self.select_panel(panels[next], window, cx);
         }
+    }
+
+    fn cycling_panels(&self, shown_only: bool) -> Vec<PanelId> {
+        let shown = self.visible_nav_panels();
+        let skip_empty = self.prefs.borrow().bool("sidebar.skip_empty_panels");
+        let candidates = self.panel_ids().into_iter().filter(|&panel| {
+            let skip =
+                self.panel(panel).skip_on_switching || (skip_empty && self.tree.count(panel) == 0);
+            panel == self.active_panel || !skip
+        });
+        let (mut visible, hidden): (Vec<_>, Vec<_>) = candidates.partition(|id| shown.contains(id));
+        visible.extend(
+            hidden
+                .into_iter()
+                .filter(|&id| !shown_only || id == self.active_panel),
+        );
+        visible
     }
 
     fn loop_panels(&mut self, direction: Direction, window: &mut Window, cx: &mut Context<Self>) {
@@ -675,10 +696,6 @@ impl Browser {
         self.unload_tabs(&targets, window, cx);
         cx.notify();
     }
-}
-
-fn panel_suffix(command: &str, prefix: &str) -> Option<PanelId> {
-    index_suffix(command, prefix).filter(|&panel| panel < PANELS.len())
 }
 
 fn index_suffix(command: &str, prefix: &str) -> Option<usize> {

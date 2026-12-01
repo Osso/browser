@@ -75,6 +75,7 @@ impl Browser {
         }
         self.panel_tabs.insert(panel, id);
         if !self.panel(self.active_panel).locked_panel {
+            self.remember_panel(panel);
             self.active_panel = panel;
         }
     }
@@ -242,6 +243,7 @@ impl Browser {
         }
         self.panel_tabs.remove(&panel);
         self.manually_hidden_panels.remove(&panel);
+        self.forget_panel_commands(panel);
         match move_to {
             Some(to) => self.tree.transfer_panel_tabs(panel, to),
             None => self.close_tab_targets(tabs, false, window, cx),

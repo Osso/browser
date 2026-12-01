@@ -549,11 +549,22 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         let reopen = self.prefs.borrow().str("mouse.newTabMiddleClickAction") == "reopen";
+        if reopen {
+            self.apply_new_tab_button(self.active, home, window, cx);
+        } else {
+            self.open_plus_child(home, window, cx);
+        }
+    }
+
+    pub(super) fn open_plus_child(
+        &mut self,
+        home: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let panel = self.active_panel;
         let active = self.active;
-        if reopen {
-            self.apply_new_tab_button(active, home, window, cx);
-        } else if !self.tree.is_pinned(active) && self.tree.panel(active) == Some(panel) {
+        if !self.tree.is_pinned(active) && self.tree.panel(active) == Some(panel) {
             self.open_related_tab(
                 active,
                 Placement::LastChildOf(active),

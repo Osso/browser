@@ -58,9 +58,7 @@ impl Browser {
     }
 
     pub(super) fn step_panel_selection(&mut self, direction: Direction, cx: &mut Context<Self>) {
-        let panels: Vec<_> = (0..PANELS.len())
-            .filter(|&panel| self.panel_shown(panel))
-            .collect();
+        let panels = self.visible_nav_panels();
         let from = self.commands.selected_panel.unwrap_or(self.active_panel);
         let Some(index) = panels.iter().position(|&panel| panel == from) else {
             return;

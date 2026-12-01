@@ -600,7 +600,7 @@ impl Browser {
                     .flex_1()
                     .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
                         if event.modifiers().control {
-                            this.new_child_tab(window, cx);
+                            this.open_plus_child(None, window, cx);
                         } else {
                             this.new_tab(&super::NewTab, window, cx);
                         }
@@ -638,6 +638,7 @@ impl Browser {
             .cloned()
             .unwrap_or_default();
         let id = panel.id;
+        let middle_url = shortcut.url.clone();
         new_tab_button(
             ("new-tab-shortcut", index),
             panel.icon.asset(),
@@ -647,6 +648,12 @@ impl Browser {
         .tooltip(move |window, cx| {
             gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
         })
+        .on_mouse_down(
+            MouseButton::Middle,
+            cx.listener(move |this, _, window, cx| {
+                this.new_tab_button_middle(middle_url.as_deref(), window, cx);
+            }),
+        )
         .on_click(cx.listener(move |this, _, window, cx| {
             this.open_panel_shortcut(id, &shortcut, window, cx)
         }))
