@@ -163,9 +163,10 @@ impl TabTree {
     pub fn position(&self, id: TabId) -> Option<TabPosition> {
         let index = self.index(id)?;
         let node = &self.nodes[index];
+        let key = sibling_key(node, false);
         let siblings_before = self.nodes[..index]
             .iter()
-            .filter(|other| sibling_key(other) == sibling_key(node));
+            .filter(|other| sibling_key(other, false) == key);
         Some(TabPosition {
             panel: node.panel,
             parent: node.parent,
