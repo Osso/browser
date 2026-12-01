@@ -42,7 +42,7 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [ ] At startup, the GNOME desktop text factor scales the chrome's fonts and dimensions, including the sidebar, toolbar, popups, bookmarks, history and `about:config`. Apply the Wayland output scale separately.
 - [x] If the desktop settings schema is unavailable, use a factor of 1.0 (`main.rs`: `missing_settings_schema_source_uses_normal_text_scale`).
 - [x] Apply the same factor as full-page zoom to new tabs, including tabs opened by a page (`chrome_scale_check.py`: `main page`, `page-opened tab`).
-- [ ] Preserve that initial page zoom when WebKit replaces a view during a container change.
+- [x] Preserve that initial page zoom when WebKit replaces a view during a container change (`chrome_scale_check.py`: `container replacement`).
 - [x] At factor 1.35 and output scale 13/12, match the live Firefox sizes within 2 physical px: 297 px sidebar, 47 px tab pitch, 58 px toolbar and 47 px address field (`chrome_scale_check.py`).
 
 ### Sidebar and panels
