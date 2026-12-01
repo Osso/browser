@@ -236,7 +236,9 @@ AUDIO_BADGE = tuple(value + sign * AUDIO_ICON_SIZE // 2
                     for sign in (-1, 1) for value in AUDIO_BADGE_CLICK)
 AUDIO_BACKGROUND = (AUDIO_BADGE[0] - 2, AUDIO_BADGE[1] - 2)
 
-# Page-local fixtures: input.html and the config view's first filtered row.
+# Page-local fixtures. WPE uses the same text scale as the browser chrome.
+ALPINE_RENAME = page_point(seat_px(120), seat_px(196))
+# Input.html and the config view's first filtered row.
 PROBE_FIELD = page_point(222, 268)
 PROBE_LINK = page_point(102, 330)
 PROBE_FIELD_TEXT = page_crop(22, 254, 424, 283)

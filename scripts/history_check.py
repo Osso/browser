@@ -19,7 +19,7 @@ from PIL import Image, ImageOps
 from layout import (
     ROOT, CLOCK, HISTORY_SIDEBAR as SIDEBAR, SIDEBAR_SEARCH_CLICK,
     HISTORY_ROWS as ROWS, HISTORY_SEARCH_ROWS, HISTORY_CLEAR as CLEAR, HISTORY_CLEAR_CLICK,
-    SUGGESTIONS, PAGE_X, SCREEN_WIDTH, page_crop,
+    ALPINE_RENAME, SUGGESTIONS, page_crop,
 )
 from seat import Seat, serve_fixtures
 
@@ -189,7 +189,7 @@ def visit_page(seat, base, name, marker, title):
     return observe
 
 
-def check_title_update(checks, seat, base, image):
+def check_title_update(checks, seat, base):
     target = url(base, "alpine")
 
     def observe(image):
@@ -201,18 +201,18 @@ def check_title_update(checks, seat, base, image):
         return updated and latest_titles(seat.out).get(target) == "Alpine Final" and "alpine final" in text, repr(rows) + "\n" + text
 
     checks.check(seat, "title change after load appends an update", observe,
-                 action=lambda: click_word(seat, image, page_crop(0, 0, SCREEN_WIDTH - PAGE_X, 360), "RENAME"))
+                 action=lambda: seat.click(*ALPINE_RENAME))
 
 
 def check_visits(checks, seat, base):
     checks.check(seat, "browser opens", page_visible(seat, "new tab"))
     for name, title, marker in PAGES:
         initial_title = "Alpine Draft" if name == "alpine" else title
-        image = checks.check(seat, f"visit {name} renders and records its URL and title",
-                             visit_page(seat, base, name, marker, initial_title),
-                             action=lambda: navigate(seat, url(base, name)))
+        checks.check(seat, f"visit {name} renders and records its URL and title",
+                     visit_page(seat, base, name, marker, initial_title),
+                     action=lambda: navigate(seat, url(base, name)))
         if name == "alpine":
-            check_title_update(checks, seat, base, image)
+            check_title_update(checks, seat, base)
 
     def observe(_):
         visits = visit_records(seat.out)
@@ -263,8 +263,7 @@ def check_panel(checks, seat, base):
         ok = len(revisits) == 2 and all(r["title"] == "Birch Grove" for r in revisits) and text.count("birch grove") == 2
         return ok, f"replayed Birch visits: {revisits}\n{text}"
 
-    checks.check(seat, "both Birch visits retain their titles in the open history panel", revisit_titles,
-                 action=lambda: click_word(seat, image, ROWS, "more"))
+    checks.check(seat, "both Birch visits retain their titles in the open history panel", revisit_titles)
 
     def clear_filter():
         seat.click(*SIDEBAR_SEARCH_CLICK)
