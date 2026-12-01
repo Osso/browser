@@ -783,6 +783,38 @@ def pinned_slots_case(probe):
     probe.page("Cedar document")
 
 
+def selected_drag_case(probe):
+    probe.navigate("Atlas")
+    new_child(probe, "Atlas", "Birch")
+    probe.seat.click(STYLE["MARGIN"] + STYLE["TAB_PADDING"] + STYLE["FAVICON"] // 2,
+                     TAB_LIST_TOP + STYLE["TAB_HEIGHT"] // 2)
+    probe.seat.move(*PAGE_MIDDLE)
+    probe.rows("Atlas")
+    probe.navigate("Cedar", new=True)
+    probe.navigate("Delta", new=True)
+    probe.rows("Delta", "Cedar", "Atlas")
+    probe.modified_click("Cedar", "ctrl")
+    probe.modified_click("Atlas", "ctrl")
+    probe.selected("Cedar", True)
+    probe.selected("Atlas", True)
+    drag_selected_before(probe, "Cedar", "Delta")
+    probe.rows("Cedar", "Atlas", "Delta")
+
+
+def drag_selected_before(probe, source, target):
+    x, y = probe.row(source)
+    probe.seat.move(x, y)
+    probe.seat._pointer("down left")
+    try:
+        probe.seat.move(x + seat_px(30), y)
+        _, target_y = probe.row(target)
+        probe.seat.move(x, target_y - STYLE["TAB_HEIGHT"] // 3)
+        probe.seat.screenshot("selected-drag-preview")
+    finally:
+        probe.seat._pointer("up left")
+    probe.seat.move(*PAGE_MIDDLE)
+
+
 def branch_close_case(probe):
     probe.navigate("Atlas")
     new_child(probe, "Atlas", "Birch")
@@ -879,7 +911,7 @@ CASES = {"rows": rows_case, "tree": tree_case, "unload": unload_case,
          "shortcuts": shortcut_case, "panel": panel_case, "audio": audio_case,
          "containers": containers_case, "undo_history": undo_history_case,
          "custom_layout": custom_layout_case, "pinned_slots": pinned_slots_case,
-         "branch_close": branch_close_case, "reload_limit": reload_limit_case,
+         "selected_drag": selected_drag_case, "branch_close": branch_close_case, "reload_limit": reload_limit_case,
          "tear_off": tear_off_case, "folded_unload": folded_unload_case,
          "move_active": move_active_case, "scale": scale_case}
 
