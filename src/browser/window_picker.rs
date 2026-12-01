@@ -13,6 +13,8 @@ use super::style::{self, scaled_px};
 use crate::browser_app;
 use crate::engine::{Command, TabId};
 
+const PICKER_BACKDROP: u32 = 0x00000060;
+
 pub(super) struct WindowPicker {
     open: Option<Picker>,
     focus: FocusHandle,
@@ -211,7 +213,7 @@ impl Browser {
         let backdrop = div()
             .absolute()
             .inset_0()
-            .bg(rgba(0x00000060))
+            .bg(rgba(PICKER_BACKDROP))
             .occlude()
             .on_mouse_down(
                 MouseButton::Left,

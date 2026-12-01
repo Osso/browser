@@ -97,7 +97,7 @@ def verify_preview(probe, title):
     def preview(image):
         if not find_text(image, "Move to window", WINDOW_PICKER_REGION):
             return None
-        row = find_text(image, title, WINDOW_PICKER_REGION)
+        row = find_text(image, f"Seat Tabs: {title}", WINDOW_PICKER_REGION)
         if row is None:
             return None
         left, top = row
