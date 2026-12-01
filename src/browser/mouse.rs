@@ -591,7 +591,7 @@ impl Browser {
         }
         if let Some(url) = home {
             self.load(url.to_owned(), window, cx);
-        } else if !self.is_config_tab(active) {
+        } else if !self.is_internal_tab(active) {
             let container = self.panel_default_container(self.active_panel);
             self.engine.send(Command::SetContainer(active, container));
         }

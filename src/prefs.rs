@@ -51,6 +51,7 @@ impl PrefValueRef {
 
 const SEARCH_ENGINES: &[&str] = &["b", "g", "y", "a", "d", "w"];
 mod tab_prefs;
+
 // Same order as the sidebar panels.
 pub const PANEL_CONTAINER_PREFS: [&str; 4] = [
     "panels.tabs.default_container",
