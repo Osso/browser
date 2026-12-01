@@ -182,7 +182,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] With auto grouping enabled, closing an expanded parent can replace it with a named group that keeps its children (`tree_check.py`: `group_on_close`).
 - [ ] Preferences can restrict auto grouping to root tabs or closes from a tab row.
 - [x] When group-on-close is enabled, each eligible parent in a batch close leaves a group containing its surviving children (`tab_menu_check.py`: `group_batch_close`).
-- [x] The default close successor prefers the next visible loaded tab in the same branch or panel. Stay-in-panel tries an unloaded tab before it leaves the panel. The backward scan treats folded descendants as a last resort, even when hidden tabs are allowed. When the local search fails, prefer the previous panel's last loaded active tab over unrelated tabs (`tabs.rs`: close-succession tests).
+- [x] The default close successor prefers the next visible loaded tab in the same branch or panel. Stay-in-panel tries an unloaded tab before it leaves the panel. The backward scan treats folded descendants as a last resort, even when hidden tabs are allowed. When the local search fails, prefer the previous panel's last loaded active tab over unrelated tabs (`tabs.rs`: close-succession tests; `tab_menu_check.py`: `close_unloaded_successor`).
 - [x] Expanding a branch can fold peer branches and keep a configured number of recent branches open. Selecting a tab reveals its ancestors; optional settings expand a selected folded parent or reveal a new background child (`tabs.rs`: expansion tests; `tree_check.py`: `auto_fold_and_expand`, `background_expands_parent`).
 - [x] The model defaults to unlimited depth. A configured limit applies to new tabs, branch moves, and tabs moved into a window (`tabs.rs`: `depth_limit_flattens_deep_children_on_insert_and_branch_move`; `window_state.rs`: `window_move_respects_destination_tree_depth`).
 - [ ] Restoring a session and changing the tree depth in another window use the configured limit.
@@ -226,7 +226,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] **Edit menu layout** opens a visual editor for the tab or tabs-panel menu. It can reorder and disable actions, restore disabled actions, add separators, and create or rename submenus. Save applies the draft. Reset reloads the default layout (`config_menu_editor.rs`: `editing_a_menu_groups_reorders_disables_and_restores_actions`).
 - [ ] Hide unavailable context-menu entries and icons by preference. Container names and patterns can hide destinations without deleting their containers.
 - [ ] Open copy in container is available through the tab menu editor and is off by default. Omit the first selected tab’s container from the destinations.
-- [ ] A pin in the top or panel title list supports the same title editing as a regular tab. Audio badges on pinned tiles support mute and pause or resume.
+- [x] A pin in the top or panel title list supports the same title editing as a regular tab. Audio badges on pinned tiles support mute and pause or resume (`tab_menu_check.py`: `pinned_title`; `appearance_check.py`: `pinned-media`).
 - [x] The tab menu can add named copy templates, paste tabs, and clear cookies for the registrable domain in the tab's current session (`tab_menu_check.py`: `custom_layout`).
 - [x] Both tab menus can add Paste tabs. They accept indented headings with links, omit empty headings, and treat one plain-text item as a search (`tab_menu/paste.rs`: clipboard tests).
 - [ ] The tab menu can add Unload other tabs, Close duplicates, Close descendants, Close branch, Close tabs above, Close tabs below and Close other tabs.
@@ -235,7 +235,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [ ] Duplicate retains the copied branch's folded state.
 - [ ] Creating a group asks for a title by default. Cancel leaves the tree unchanged; Create groups the selected branches. The **Don't ask again** option applies after Create. Group pages use a grid by default and offer a list layout (`tab_menu_check.py`: `tree`).
 - [x] Bulk reload limits simultaneous reloads to the configured number, five by default. Waiting tabs show a pending mark. If the operation queues tabs, a notice displays progress and can stop pending reloads without interrupting those already started (`tab_menu_check.py`: `reload_limit`; `tab_reload.rs`: reload slot test).
-- [ ] Apply the first tab metadata update immediately. Buffer later updates until the original 150 ms deadline (configurable), then apply the latest value for each tab and field.
+- [x] Apply the first tab metadata update immediately. Buffer later updates until the original 150 ms deadline (configurable), then apply the latest value for each tab and field (`tab_menu_check.py`: `metadata_batch`).
 - [ ] Bulk reload includes folded descendants.
 - [x] Moving the active tab leaves the current panel visible by default (`tab_menu_check.py`: `move_active`).
 - [ ] Activation can switch the sidebar to a tab's panel and reveal the row immediately, on pointer exit, or not at all. Relative wheel activation can be rate-limited without delaying a direct tab click.

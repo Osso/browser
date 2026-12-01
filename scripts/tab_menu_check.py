@@ -786,6 +786,23 @@ def custom_layout_case(probe):
     probe.session("empty")
 
 
+def copy_in_container_case(probe):
+    probe.navigate("Atlas")
+    probe.navigate("Birch")
+    probe.session("present")
+    probe.context(probe.row("Birch"), first="Open copy in container")
+    probe.submenu("Open copy in container")
+    probe.menu_item("Work", depth=1)
+    image = probe.seat.screenshot("open-copy-destinations")
+    bounds = menu_crop(image, probe.anchor[0] + MENU_WIDTH)
+    require(bounds and not text_positions(image, "No container", bounds, psm=6), "source container was offered as a destination")
+    probe.choose("Work", depth=1)
+    probe.rows("Birch", "Birch")
+    probe.session("empty")
+    probe.seat.click(*probe.row("Birch", 0))
+    probe.session("present")
+
+
 def metadata_batch_case(probe):
     probe.navigate_url(probe.server.url("Atlas") + "#metadata")
     probe.page("Atlas document")
@@ -1007,7 +1024,7 @@ CASES = {"rows": rows_case, "tree": tree_case, "unload": unload_case,
          "shortcuts": shortcut_case, "panel": panel_case, "audio": audio_case,
          "containers": containers_case, "undo_history": undo_history_case,
          "custom_layout": custom_layout_case, "visual_editor": visual_editor_case,
-         "metadata_batch": metadata_batch_case,
+         "metadata_batch": metadata_batch_case, "copy_in_container": copy_in_container_case,
          "pinned_slots": pinned_slots_case, "pinned_title": pinned_title_case,
          "group_batch_close": group_batch_close_case,
          "selected_drag": selected_drag_case, "branch_close": branch_close_case, "reload_limit": reload_limit_case,
@@ -1033,6 +1050,8 @@ def run_case(out, binary, server, case):
     if case == "visual_editor":
         layout = ["edit_layout", "duplicate", "pin", "close"]
         prefs += f'"menu.tab_layout" = \'{json.dumps(layout)}\'\n'
+    if case == "copy_in_container":
+        prefs += '"menu.tab_layout" = \'["open_copy","close"]\'\n'
     if case == "close_unloaded_successor":
         prefs += '"tabs.activate_after_closing_stay_in_panel" = true\n'
     if case == "metadata_batch":
@@ -1049,7 +1068,7 @@ def run_case(out, binary, server, case):
         prefs += ('"tabs.discard_folded" = true\n"tabs.discard_folded_delay" = 250\n'
                   '"tabs.discard_folded_delay_unit" = "ms"\n')
     (config / "prefs.toml").write_text(prefs)
-    if case == "containers":
+    if case in {"containers", "copy_in_container"}:
         (config / "containers.toml").write_text(CONTAINER_PROFILE)
     env = {"RUST_LOG": "browser=debug", "XDG_CACHE_HOME": str(case_out / "cache")}
     with seat.Seat([str(binary)], case_out, scale=1, env=env) as private:
