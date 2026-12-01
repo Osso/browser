@@ -77,15 +77,15 @@ ADDRESS_BOTTOM = ADDRESS_TOP + ADDRESS_HEIGHT
 # Include one pixel before the text.
 ADDRESS_TEXT_LEFT = (ADDRESS_LEFT + STYLE["ADDRESS_PADDING"]
                      + STYLE["ADDRESS_ICON"] + STYLE["ADDRESS_ICON_GAP"] - 1)
-# OCR only the text-bearing interior; the focused capsule edge looks like ')'.
-ADDRESS_REGION = (ADDRESS_TEXT_LEFT, ADDRESS_TOP + 2,
-                  ADDRESS_RIGHT - STYLE["ADDRESS_RADIUS"], ADDRESS_BOTTOM - 2)
 ADDRESS_CLICK = ((ADDRESS_LEFT + ADDRESS_RIGHT) // 2, TOOLBAR_CENTER_Y)
 STAR_SIZE = ADDRESS_HEIGHT - seat_px(2)
 STAR_X = ADDRESS_RIGHT - STYLE["ADDRESS_PADDING"] - STAR_SIZE // 2
 BOOKMARK_STAR = (STAR_X, TOOLBAR_CENTER_Y)
 BOOKMARK_STAR_REGION = (STAR_X - STAR_SIZE // 2, ADDRESS_TOP,
                         STAR_X + STAR_SIZE // 2, ADDRESS_BOTTOM)
+# OCR only the text-bearing interior, excluding the action buttons and capsule.
+ADDRESS_REGION = (ADDRESS_TEXT_LEFT, ADDRESS_TOP + 2,
+                  BOOKMARK_STAR_REGION[0] - STAR_SIZE, ADDRESS_BOTTOM - 2)
 # Match the clamped popup at the mouse position (bookmark_menu.rs).
 BOOKMARK_MENU_WIDTH = seat_px(218)
 BOOKMARK_EDITOR_WIDTH = seat_px(320)
