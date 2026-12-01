@@ -500,7 +500,7 @@ impl Browser {
         let back = ("‹ Copy with template", Action::Menu(MenuPage::Layout(path)));
         let items = named_templates(prefs.str("sidebar.copy_templates"))
             .enumerate()
-            .map(|(index, (name, _))| (name.to_owned(), Action::CopyTemplate(index)));
+            .map(|(index, (name, _))| (name, Action::CopyTemplate(index)));
         self.render_bookmark_menu_items(id, std::iter::once(back).chain(items), cx)
     }
 
