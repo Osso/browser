@@ -65,12 +65,16 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 
 ### Sidebar mouse and shortcuts
 
-- [ ] By default the nav wheel does not switch panels and the tab wheel scrolls the list normally. The user can enable panel or tab switching, set wheel thresholds, and configure panel switch timing.
-- [ ] Tab wheel cycling can include multiple panels, wrap, restrict cycling to visible rows or a pinned region, reserve space for ordinary scrolling, and preselect a tab until the pointer leaves the sidebar.
-- [ ] By default a tab activates on release, middle-click closes an unpinned tab, a blank-panel double-click or middle-click opens a tab, and middle-click on the new-tab button opens a child. The user can change these actions and configure holds, repeat activation, and middle-button sweep closing.
-- [ ] `about:config` lists sidebar shortcuts in a Shortcuts section. A user can assign, clear, or reset a chord. Invalid or duplicate chords do not change the persisted binding. A saved chord takes effect without a restart.
-- [ ] On Linux, Ctrl+E toggles the sidebar, Alt+Period/Comma switches panels, Ctrl+Space opens a tab in the active panel, and Ctrl+Shift+Space opens a sibling after the active branch. Alt+Up/Down selects tabs (Shift extends the range), Alt+Space activates the selection, and Alt+R clears it. Other Sidebery commands are unbound by default.
-- [ ] Commands can loop panels, move and fold branches, open first and last children, traverse tab activation history, copy tab titles and URLs, and focus the sidebar search.
+- [x] The nav wheel does not switch panels by default. When enabled, it switches between visible panels. Horizontal scrolling can switch panels and restrict a continuous gesture to one switch (`mouse_check.py`: defaults and horizontal panels; `sidebar_check.py`: `wheel`).
+- [x] A configured wheel preselection highlights a tab without activating it. Leaving the sidebar activates it (`mouse_check.py`: wheel, hold, and sweep).
+- [ ] Wheel controls also cover global cycling, pinned groups, hidden rows, unloaded tabs, and an area for ordinary scrolling. See the [coverage matrix](../wiki/systems/sidebar-input-coverage.md) for proof by setting and current differences.
+- [x] By default, middle-click closes an unpinned tab, double-click or middle-click on blank panel space opens a tab, and middle-click on the new-tab button opens a child (`mouse_check.py`: defaults; `sidebar_check.py`: `close_button`, `middle_plus`).
+- [x] A configured right hold runs its action without opening a context menu. A middle-button sweep highlights the range and closes it on release (`mouse_check.py`: wheel, hold, and sweep).
+- [ ] The user can configure press-versus-release activation and closing, tab-click actions, repeat activation, and the actions on navigation buttons.
+- [x] `about:config` has a Shortcuts section. A user can assign, clear, or reset a chord. Invalid or duplicate chords do not change the persisted binding. A saved chord takes effect immediately and stays assigned after restart (`mouse_check.py`; `prefs.rs`: `shortcut_edits_validate_persist_and_reset`).
+- [x] On Linux, Ctrl+E toggles the sidebar, Alt+Period/Comma switches tab panels, Ctrl+Space opens a tab in the panel, and Ctrl+Shift+Space opens a sibling after the active branch. Alt+Down selects a row without activation and Alt+Space activates the selection (`mouse_check.py`: defaults and tree shortcuts).
+- [x] Rebound commands open first and last children, activate the parent or the preceding active tab, fold or expand a branch, move a tab up, and focus the sidebar search (`mouse_check.py`: defaults, restart, and tree shortcuts).
+- [ ] Other registered commands include panel loops, native selection ranges, clipboard operations, and additional tree commands. See the [command coverage](../wiki/systems/sidebar-input-coverage.md#key-commands).
 
 ### Containers
 
@@ -273,6 +277,7 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 
 ## Known gaps (current cycle)
 
+- [ ] The [W2e coverage matrix](../wiki/systems/sidebar-input-coverage.md) lists native differences and unverified settings and commands.
 - [ ] Bookmark result multi-select and History result menus are not available in sidebar search.
 - [ ] The navigation layout has no optional Search button. Ctrl+F opens sidebar search.
 
