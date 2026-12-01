@@ -5,6 +5,7 @@ an address bar. The GPUI window (`gpui-kit` with the `gpui-fast` backend) hosts
 WPE WebKit pages on native Wayland surfaces without copying frames. Source:
 `src/`. See the [engine wiki](../wiki/systems/engine.md) for the architecture
 and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
+[Sidebery parity](../sidebery-parity.md) records the status of every Sidebery feature.
 
 ## What it must do
 
