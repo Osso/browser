@@ -1,10 +1,12 @@
 use std::cmp::Ordering;
+use std::collections::HashMap;
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Sizable as _, v_flex};
 use gpui_kit::*;
 
 use super::{Action, CopyField, SortKey};
+use crate::browser::copy_tabs::{TITLES, URLS};
 use crate::browser::{Browser, TabState, is_internal_url, style};
 use crate::containers::ContainerId;
 use crate::engine::{Command, TabId};
@@ -65,23 +67,59 @@ impl Browser {
             let Some(state) = self.tabs.get(&id) else {
                 continue;
             };
-            self.closed_tabs.push(ClosedTab {
-                url: state.url.clone(),
-                container: state.container.clone(),
-                position,
-            });
+            self.closed_tabs.push(
+                id,
+                ClosedTab {
+                    url: state.url.clone(),
+                    container: state.container.clone(),
+                    position,
+                },
+            );
         }
     }
 
     pub(in crate::browser) fn undo_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(closed) = self.closed_tabs.pop() else {
+        let Some((old_id, closed)) = self.closed_tabs.pop() else {
             return;
         };
-        if let Some(id) = self.open_positioned_tab(&closed, window, cx) {
+        if let Some(id) = self.reopen_closed_tab(old_id, closed, window, cx) {
             self.select_tab(id, window, cx);
-        } else {
-            self.closed_tabs.push(closed);
         }
+    }
+
+    pub(in crate::browser) fn restore_closed_tabs(
+        &mut self,
+        ids: &[TabId],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut restored = HashMap::new();
+        for &old_id in ids {
+            let Some(mut closed) = self.closed_tabs.take(old_id) else {
+                continue;
+            };
+            closed.position.remap_parent(&restored);
+            if let Some(id) = self.reopen_closed_tab(old_id, closed, window, cx) {
+                restored.insert(old_id, id);
+            }
+        }
+        if let Some(id) = ids.iter().find_map(|id| restored.get(id).copied()) {
+            self.select_tab(id, window, cx);
+        }
+    }
+
+    fn reopen_closed_tab(
+        &mut self,
+        old_id: TabId,
+        closed: ClosedTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<TabId> {
+        let restored = self.open_positioned_tab(&closed, window, cx);
+        if restored.is_none() {
+            self.closed_tabs.push(old_id, closed);
+        }
+        restored
     }
 
     fn open_positioned_tab(
@@ -197,15 +235,14 @@ impl Browser {
     }
 
     fn copy_tabs(&self, ids: &[TabId], field: CopyField, cx: &mut Context<Self>) {
-        let lines: Vec<_> = ids
-            .iter()
-            .filter_map(|id| self.tabs.get(id))
-            .map(|state| match field {
-                CopyField::Url => state.url.as_str(),
-                CopyField::Title => state.display_title().as_ref(),
-            })
-            .collect();
-        cx.write_to_clipboard(ClipboardItem::new_string(lines.join("\n")));
+        let template = match field {
+            CopyField::Url => URLS,
+            CopyField::Title => TITLES,
+        };
+        let text = self.format_copy(ids, template);
+        if !text.is_empty() {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
     }
 
     pub(in crate::browser) fn close_menu_tabs(
@@ -226,6 +263,8 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         let (roots, doomed) = self.tree.close_targets(ids, close_branches);
+        let labels =
+            self.closed_notice_labels(self.tree.ordered_ids().filter(|id| doomed.contains(id)));
         let successor = self
             .tree
             .successor(self.active, self.active_panel, |id| !doomed.contains(&id));
@@ -235,6 +274,7 @@ impl Browser {
             }
         }
         self.selection.clear();
+        self.show_close_notice(labels, cx);
         self.activate_after_close(successor, window, cx);
     }
 

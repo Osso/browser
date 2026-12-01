@@ -72,6 +72,9 @@ const fn panel_container_pref(name: &'static str) -> PrefEntry {
     }
 }
 
+#[path = "browser/appearance_prefs.rs"]
+mod appearance;
+
 static PREFS: &[PrefEntry] = &[
     panel_container_pref(PANEL_CONTAINER_PREFS[0]),
     panel_container_pref(PANEL_CONTAINER_PREFS[1]),
@@ -339,7 +342,11 @@ impl Prefs {
 }
 
 fn entries() -> impl Iterator<Item = &'static PrefEntry> {
-    PREFS.iter().chain(mouse::ENTRIES).chain(shortcuts::ENTRIES)
+    PREFS
+        .iter()
+        .chain(mouse::ENTRIES)
+        .chain(shortcuts::ENTRIES)
+        .chain(appearance::ENTRIES)
 }
 
 fn find_pref(name: &str) -> Option<&'static PrefEntry> {

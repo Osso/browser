@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Appearance fixture</title>
+<style>
+  body { margin: 36px; color: white; font: 22px system-ui; }
+  h1 { margin: 0; }
+  a { position: absolute; left: 36px; top: 118px; padding: 10px; color: white; }
+</style>
+<h1 id="heading"></h1>
+<a href="?name=Cedar">Open Cedar</a>
+<script>
+  const colors = { Atlas: '#237d55', Birch: '#263457', Cedar: '#6d3345', Delta: '#49355d', Ember: '#513321' };
+  const name = new URLSearchParams(location.search).get('name');
+  document.title = name;
+  heading.textContent = `${name.toUpperCase()} DOCUMENT`;
+  document.documentElement.style.backgroundColor = colors[name];
+</script>

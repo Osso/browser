@@ -14,19 +14,24 @@ use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+mod appearance;
 mod bookmark_menu;
 mod bookmarks_panel;
 mod commands;
 mod config_page;
+mod copy_tabs;
 mod history_panel;
 mod logins;
 mod mouse;
 mod panel_commands;
 mod sidebar;
+mod sidebar_notices;
 mod sidebar_search;
 pub(crate) mod style;
+mod tab_adornments;
 mod tab_lifecycle;
 mod tab_menu;
+mod tab_preview;
 mod tab_shortcuts;
 mod toolbar;
 
@@ -57,7 +62,14 @@ actions!(
         BookmarkCurrent,
         GoBack,
         GoForward,
-        Reload
+        Reload,
+        CopyTabUrl,
+        CopyTabTitle,
+        CopyTabTemplate0,
+        CopyTabTemplate1,
+        CopyTabTemplate2,
+        CopyTabTemplate3,
+        CopyTabTemplate4
     ]
 );
 
@@ -94,6 +106,7 @@ struct TabState {
     custom_title: Option<SharedString>,
     color: Option<u32>,
     accessed: Option<Instant>,
+    adornments: tab_adornments::Adornments,
     url: String,
     container: Option<ContainerId>,
     loading: bool,
@@ -163,6 +176,10 @@ pub struct Browser {
     commands: commands::CommandState,
     mouse: mouse::SidebarMouse,
     sidebar_view: SidebarView,
+    sidebar_appearance: appearance::SidebarAppearance,
+    tab_hover: tab_preview::TabHover,
+    tab_badges: tab_adornments::BadgeRules,
+    sidebar_notices: sidebar_notices::SidebarNotices,
     prefs: Rc<RefCell<Prefs>>,
     history: Rc<RefCell<History>>,
     containers: Arc<Containers>,
@@ -194,6 +211,9 @@ impl Browser {
             config_page,
             sidebar_search,
         } = BrowserControls::new(&history, &prefs, window, cx);
+        let sidebar_appearance =
+            appearance::SidebarAppearance::read(&prefs.borrow(), window.appearance());
+        let tab_badges = tab_adornments::BadgeRules::read(&prefs.borrow());
         let mut browser = Self {
             engine,
             page,
@@ -215,6 +235,10 @@ impl Browser {
             commands: commands::CommandState::default(),
             mouse: mouse::SidebarMouse::default(),
             sidebar_view: SidebarView::Tabs,
+            sidebar_appearance,
+            tab_hover: tab_preview::TabHover::default(),
+            tab_badges,
+            sidebar_notices: sidebar_notices::SidebarNotices::default(),
             prefs,
             history,
             containers: profile.containers,
@@ -298,6 +322,11 @@ impl Browser {
             } => self.update_audio(tab, playing, muted),
             Event::Favicon { tab, png } => self.update_favicon(tab, png),
             Event::BookmarkIcon { url, png } => self.receive_bookmark_icon(url, png),
+            Event::TabSnapshot {
+                tab,
+                request,
+                pixels,
+            } => self.receive_tab_snapshot(tab, request, pixels),
             Event::Opened {
                 tab,
                 opener,
@@ -394,6 +423,7 @@ impl Browser {
     }
 
     fn update_uri(&mut self, tab: TabId, uri: String, window: &mut Window, cx: &mut Context<Self>) {
+        let changed = self.tabs.get(&tab).is_some_and(|state| state.url != uri);
         self.update_tab(tab, |state| {
             if state
                 .retain_favicon_for
@@ -403,8 +433,14 @@ impl Browser {
                 state.retain_favicon_for = None;
                 state.favicon = None;
             }
+            if changed {
+                state.adornments.clear_title_idle();
+            }
             state.url = uri;
         });
+        if changed {
+            self.notify_matching_badge(tab, cx);
+        }
         if tab == self.active {
             let covered = self.is_internal_tab(tab);
             self.page.update(cx, |page, _| page.set_covered(covered));
@@ -414,7 +450,14 @@ impl Browser {
     }
 
     fn update_title(&mut self, tab: TabId, title: String, cx: &mut Context<Self>) {
+        let changed = self
+            .tabs
+            .get(&tab)
+            .is_some_and(|state| state.title.as_ref() != title);
         self.update_tab(tab, |state| state.title = title.clone().into());
+        if changed {
+            self.record_badge_title_update(tab, cx);
+        }
         if let Some(state) = self.tabs.get(&tab) {
             self.write_history(cx, |history| {
                 history.update_title(&state.url, &title, state.loading)
@@ -515,8 +558,17 @@ impl Browser {
     ) {
         let ConfigEvent::Changed(name) = event;
         self.sidebar_search_pref_changed(name, window, cx);
-        if name == "privacy.tracking_prevention" {
-            self.apply_tracking_prevention();
+        match name.as_str() {
+            "privacy.tracking_prevention" => self.apply_tracking_prevention(),
+            "tabs.badge" | "tabs.badge_rules" => {
+                self.tab_badges = tab_adornments::BadgeRules::read(&self.prefs.borrow())
+            }
+            "tabs.unread_mark" if !self.prefs.borrow().bool(name) => {
+                self.tabs
+                    .values_mut()
+                    .for_each(|tab| tab.adornments.unread = false);
+            }
+            _ => (),
         }
         cx.notify();
     }
@@ -635,6 +687,11 @@ impl Browser {
             return;
         };
         self.engine.send(Command::Attach { tab: id, surface });
+        let unread = background && self.prefs.borrow().bool("tabs.unread_mark");
+        self.update_tab(id, |tab| {
+            tab.adornments.unread = unread;
+            tab.accessed = Some(Instant::now());
+        });
         if !background {
             self.select_tab(id, window, cx);
         }
@@ -709,7 +766,9 @@ impl Browser {
             return;
         };
         let next = plan.successor;
+        let labels = self.closed_notice_labels(plan.doomed.iter().copied());
         self.retire_closed_tabs(plan, cx);
+        self.show_close_notice(labels, cx);
         self.activate_after_close(next, window, cx);
     }
 
@@ -744,11 +803,15 @@ impl Browser {
     }
 
     fn select_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        self.clear_tab_hover();
         let switched = self.active != id;
         let menu_closed = self.close_tab_menu(cx);
         self.title_edit = None;
         self.wake_tab(id);
-        self.update_tab(id, |state| state.accessed = Some(Instant::now()));
+        self.update_tab(id, |state| {
+            state.accessed = Some(Instant::now());
+            state.adornments.mark_read();
+        });
         if switched {
             self.close_logins(cx);
         }
@@ -785,6 +848,7 @@ impl Browser {
         let from = self.sidebar_destination();
         self.selection.clear();
         self.remember_panel(panel);
+        self.clear_tab_hover();
         self.active_panel = panel;
         self.sidebar_view = SidebarView::Tabs;
         self.sidebar_panel_changed(from, window, cx);
@@ -986,6 +1050,8 @@ async fn receive_events(
 impl Render for Browser {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.clear_finished_drag(cx);
+        self.sidebar_appearance =
+            appearance::SidebarAppearance::read(&self.prefs.borrow(), window.appearance());
         h_flex()
             .id("browser")
             .key_context("Browser")
@@ -1000,13 +1066,15 @@ impl Render for Browser {
             .on_action(cx.listener(|this, _: &GoForward, _, _| this.go_forward()))
             .on_action(cx.listener(|this, _: &Reload, _, _| this.reload()))
             .map(|root| tab_shortcuts::register(root, cx))
+            .map(|root| self.register_copy_actions(root, cx))
             .size_full()
             .bg(style::frame_bg())
             .text_color(cx.theme().foreground)
             .when(self.commands.sidebar_open, |root| {
-                root.child(self.render_sidebar(cx))
+                root.child(self.render_sidebar(window, cx))
             })
             .child(self.render_page_column(cx))
+            .children(self.render_tab_hover(window))
             .children(self.render_logins(cx))
             .children(self.render_bookmark_popup(window, cx))
             .children(self.render_tab_menu(window, cx))

@@ -1,0 +1,453 @@
+//! Tab badge rules and appearance derived from the current tab state.
+
+use std::time::{Duration, Instant};
+
+use gpui_kit::{Div, Hsla, Rgba, Styled, hsla, rgb, rgba};
+use gpui_kit::{ParentElement, div};
+use regex::Regex;
+
+use super::style::{self, scaled_px};
+use super::{Browser, TabState, ViewLifecycle, is_internal_url};
+use crate::engine::TabId;
+use crate::prefs::Prefs;
+use crate::tabs::PanelId;
+
+const URGENT_BADGE_BG: u32 = 0xd9534f;
+const BADGE_BG: u32 = 0x0080ff;
+const BADGE_FG: u32 = 0xffffff;
+
+#[derive(Default)]
+pub(super) struct Adornments {
+    pub unread: bool,
+    title_idle: Option<Duration>,
+}
+
+impl Adornments {
+    pub fn mark_read(&mut self) {
+        self.unread = false;
+        self.clear_title_idle();
+    }
+
+    pub fn clear_title_idle(&mut self) {
+        self.title_idle = None;
+    }
+}
+
+pub(super) struct BadgeRules(Vec<BadgeRule>);
+
+#[derive(Default)]
+struct BadgeRule {
+    url: Option<Regex>,
+    title: Option<Regex>,
+    value: Option<String>,
+    bg: Option<Rgba>,
+    fg: Option<Rgba>,
+    idle: Option<Duration>,
+    pinned: bool,
+    normal: bool,
+    urgent: bool,
+    notify: bool,
+}
+
+pub(super) struct Badge<'a> {
+    value: Option<&'a str>,
+    bg: Option<Rgba>,
+    fg: Option<Rgba>,
+    pub urgent: bool,
+    notify: bool,
+}
+
+struct BadgeInput<'a> {
+    title: &'a str,
+    url: &'a str,
+    active: bool,
+    unloaded: bool,
+    pinned: bool,
+    title_idle: Option<Duration>,
+}
+
+impl BadgeRules {
+    pub fn read(prefs: &Prefs) -> Self {
+        if !prefs.bool("tabs.badge") {
+            return Self(Vec::new());
+        }
+        Self(
+            prefs
+                .str("tabs.badge_rules")
+                .lines()
+                .filter_map(read_rule)
+                .collect(),
+        )
+    }
+
+    fn matching<'a>(&'a self, input: &BadgeInput<'a>) -> Option<Badge<'a>> {
+        self.0.iter().find_map(|rule| rule.badge(input))
+    }
+}
+
+fn read_rule(line: &str) -> Option<BadgeRule> {
+    let line = line.trim();
+    if line.is_empty() {
+        return None;
+    }
+    let result = line
+        .split("; ")
+        .try_fold(BadgeRule::default(), |mut rule, part| {
+            rule.parse_option(part.trim().trim_end_matches(';'))?;
+            Ok::<_, String>(rule)
+        });
+    result
+        .map_err(|error| log::warn!("tab badge rule ignored: {error}"))
+        .ok()
+}
+
+impl BadgeRule {
+    fn parse_option(&mut self, option: &str) -> Result<(), String> {
+        match option.split_once(':') {
+            Some(("url", pattern)) => self.url = Some(compile_pattern(pattern)?),
+            Some(("title", pattern)) => self.title = Some(compile_pattern(pattern)?),
+            Some(("value", ".")) => self.value = Some(" ".into()),
+            Some(("value", value)) => self.value = Some(value.into()),
+            Some(("bg", color)) => self.bg = Some(parse_color(color)?),
+            Some(("fg", color)) => self.fg = Some(parse_color(color)?),
+            Some(("minIdleTime", millis)) => {
+                self.idle = Some(Duration::from_millis(
+                    millis
+                        .parse()
+                        .map_err(|_| format!("invalid idle time {millis:?}"))?,
+                ))
+            }
+            _ => self.parse_flag(option)?,
+        }
+        Ok(())
+    }
+
+    fn parse_flag(&mut self, option: &str) -> Result<(), String> {
+        match option {
+            "urgent" => self.urgent = true,
+            "notify" => self.notify = true,
+            "pinned" => self.pinned = true,
+            "normal" => self.normal = true,
+            "" => (),
+            _ => return Err(format!("unknown option {option:?}")),
+        }
+        Ok(())
+    }
+
+    fn badge<'a>(&'a self, input: &BadgeInput<'a>) -> Option<Badge<'a>> {
+        if self.pinned != self.normal && self.pinned != input.pinned {
+            return None;
+        }
+        if self
+            .idle
+            .is_some_and(|threshold| input.title_idle.is_none_or(|idle| idle < threshold))
+        {
+            return None;
+        }
+        let url_value = match_value(self.url.as_ref(), input.url)?;
+        let title_value = match_value(self.title.as_ref(), input.title)?;
+        let value = url_value.or(title_value).or(self.value.as_deref());
+        let quiet = input.active || input.unloaded;
+        if quiet && value.is_none() {
+            return None;
+        }
+        Some(Badge {
+            value,
+            bg: self.bg,
+            fg: self.fg,
+            urgent: self.urgent && !quiet,
+            notify: self.notify,
+        })
+    }
+}
+
+fn compile_pattern(pattern: &str) -> Result<Regex, String> {
+    Regex::new(pattern).map_err(|error| format!("invalid pattern {pattern:?}: {error}"))
+}
+
+fn match_value<'a>(pattern: Option<&Regex>, text: &'a str) -> Option<Option<&'a str>> {
+    let Some(pattern) = pattern else {
+        return Some(None);
+    };
+    let matched = pattern.captures(text)?;
+    Some(
+        matched
+            .name("v")
+            .map(|value| value.as_str())
+            .filter(|value| !value.is_empty()),
+    )
+}
+
+fn parse_color(text: &str) -> Result<Rgba, String> {
+    let hex = text.strip_prefix('#').unwrap_or(text);
+    let expanded;
+    let hex = if hex.len() == 3 {
+        expanded = hex
+            .chars()
+            .flat_map(|digit| [digit, digit])
+            .collect::<String>();
+        expanded.as_str()
+    } else {
+        hex
+    };
+    let parsed = u32::from_str_radix(hex, 16).map_err(|_| format!("invalid color {text:?}"))?;
+    match hex.len() {
+        6 => Ok(rgb(parsed)),
+        8 => Ok(rgba(parsed)),
+        _ => Err(format!("expected a hex color, got {text:?}")),
+    }
+}
+
+impl Browser {
+    pub(super) fn record_badge_title_update(
+        &mut self,
+        id: TabId,
+        cx: &mut gpui_kit::Context<Self>,
+    ) {
+        let now = Instant::now();
+        self.update_tab(id, |tab| {
+            tab.adornments.title_idle = tab
+                .accessed
+                .and_then(|time| now.checked_duration_since(time));
+        });
+        self.notify_matching_badge(id, cx);
+    }
+
+    pub(super) fn notify_matching_badge(&mut self, id: TabId, cx: &mut gpui_kit::Context<Self>) {
+        if self.tab_badge(id).is_some_and(|badge| badge.notify) {
+            let title = self.tabs[&id].display_title().to_string();
+            self.show_badge_notice(id, title, cx);
+        }
+    }
+
+    pub(super) fn tab_badge(&self, id: TabId) -> Option<Badge<'_>> {
+        let tab = self.tabs.get(&id)?;
+        if is_internal_url(&tab.url) || tab.url.is_empty() {
+            return None;
+        }
+        self.tab_badges.matching(&BadgeInput {
+            title: &tab.title,
+            url: &tab.url,
+            active: self.active == id,
+            unloaded: tab.view == ViewLifecycle::Unloaded,
+            pinned: self.tree.is_pinned(id),
+            title_idle: tab.adornments.title_idle,
+        })
+    }
+
+    pub(super) fn branch_has_urgent_badge(&self, id: TabId) -> bool {
+        self.any_urgent_badge(self.tree.branch(id).into_iter().skip(1))
+    }
+
+    pub(super) fn panel_has_urgent_badge(&self, panel: PanelId) -> bool {
+        self.any_urgent_badge(self.tree.panel_tab_ids(panel, false).into_iter())
+    }
+
+    fn any_urgent_badge(&self, mut ids: impl Iterator<Item = TabId>) -> bool {
+        ids.any(|id| self.tab_badge(id).is_some_and(|badge| badge.urgent))
+    }
+
+    pub(super) fn tab_color(&self, id: TabId, tab: Option<&TabState>) -> Option<Hsla> {
+        let tab = tab?;
+        let prefs = self.prefs.borrow();
+        let custom = tab.color.or_else(|| self.inherited_tab_color(id, &prefs));
+        if let Some(color) = custom {
+            return Some(rgb(color).into());
+        }
+        self.branch_color(id, &prefs)
+            .or_else(|| self.individual_color(tab, &prefs))
+    }
+
+    fn inherited_tab_color(&self, id: TabId, prefs: &Prefs) -> Option<u32> {
+        if !prefs.bool("tabs.inherit_custom_color") {
+            return None;
+        }
+        self.ancestors(id).find_map(|id| self.tabs.get(&id)?.color)
+    }
+
+    fn branch_color(&self, id: TabId, prefs: &Prefs) -> Option<Hsla> {
+        if !prefs.bool("tabs.colorize_branches") {
+            return None;
+        }
+        let root = self.ancestors(id).last().unwrap_or(id);
+        if root == id && !self.tree.is_parent(id) {
+            return None;
+        }
+        let url = &self.tabs.get(&root)?.url;
+        if prefs.str("tabs.colorize_branches_source") == "domain" {
+            domain_color(url)
+        } else {
+            Some(source_color(url))
+        }
+    }
+
+    fn individual_color(&self, tab: &TabState, prefs: &Prefs) -> Option<Hsla> {
+        if !prefs.bool("tabs.colorize") {
+            return None;
+        }
+        if prefs.str("tabs.colorize_source") == "container" {
+            return self.tab_container_color(Some(tab)).map(Into::into);
+        }
+        domain_color(&tab.url)
+    }
+
+    fn ancestors(&self, id: TabId) -> impl Iterator<Item = TabId> + '_ {
+        std::iter::successors(self.tree.parent_tab(id), |id| self.tree.parent_tab(*id))
+    }
+}
+
+fn domain_color(url: &str) -> Option<Hsla> {
+    let url = url::Url::parse(url).ok()?;
+    url.host_str().map(source_color)
+}
+
+fn source_color(text: &str) -> Hsla {
+    let mut units = text.encode_utf16();
+    let (mut even, mut odd) = (0u32, 0u32);
+    while let (Some(first), Some(second)) = (units.next(), units.next()) {
+        even = even.wrapping_add(u32::from(first));
+        odd = odd.wrapping_add(u32::from(second));
+    }
+    let hue = (even.wrapping_add(odd) % 181) as f32 / 180.;
+    let saturation = (60 + even % 6 * 5) as f32 / 100.;
+    let lightness = (60 + odd % 3 * 10) as f32 / 100.;
+    hsla(hue, saturation, lightness, 1.)
+}
+
+pub(super) fn color_layer(mut color: Hsla, dark: bool, active: bool, radius: f32) -> Div {
+    color.a *= match (dark, active) {
+        (true, false) => 0.20,
+        (true, true) => 0.30,
+        (false, false) => 0.36,
+        (false, true) => 0.50,
+    };
+    div()
+        .absolute()
+        .inset_0()
+        .rounded(scaled_px(radius))
+        .bg(color)
+}
+
+pub(super) fn badge_mark(badge: Badge<'_>, pinned: bool) -> Div {
+    let default_bg = if badge.urgent {
+        rgb(URGENT_BADGE_BG)
+    } else {
+        rgb(BADGE_BG)
+    };
+    let dot = badge.value.is_none();
+    let mark = div().absolute().right(scaled_px(3.));
+    let mark = if pinned {
+        mark.bottom(scaled_px(2.))
+    } else {
+        mark.top(scaled_px(2.))
+    };
+    let mark = mark
+        .rounded_full()
+        .bg(badge.bg.unwrap_or(default_bg))
+        .text_color(badge.fg.unwrap_or(rgb(BADGE_FG)))
+        .text_size(style::count_font())
+        .line_height(scaled_px(12.));
+    if dot {
+        mark.size(scaled_px(8.))
+    } else {
+        mark.px(scaled_px(3.))
+            .child(badge.value.unwrap_or_default().to_owned())
+    }
+}
+
+pub(super) fn urgent_dot() -> Div {
+    unread_mark(rgb(URGENT_BADGE_BG)).size(scaled_px(6.))
+}
+
+pub(super) fn unread_mark(color: Rgba) -> Div {
+    div()
+        .absolute()
+        .top(scaled_px(style::UNREAD_OFFSET_Y))
+        .left(scaled_px(style::UNREAD_OFFSET_X))
+        .size(scaled_px(style::UNREAD_SIZE))
+        .rounded_full()
+        .bg(color)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tab() -> BadgeInput<'static> {
+        BadgeInput {
+            title: "(42) Inbox",
+            url: "https://mail.example/inbox",
+            active: false,
+            unloaded: false,
+            pinned: true,
+            title_idle: Some(Duration::from_secs(8)),
+        }
+    }
+
+    #[test]
+    fn badge_captures_value_and_downgrades_urgent_when_selected() {
+        let rule =
+            read_rule(r"url:mail\.example; title:^\((?<v>\d+)\); pinned; urgent; notify; bg:#f00")
+                .unwrap();
+        let idle = rule.badge(&tab()).unwrap();
+        const RED_RGB: u32 = 0xff0000;
+        assert_eq!(idle.value, Some("42"));
+        assert_eq!(idle.bg, Some(rgb(RED_RGB)));
+        assert!(idle.urgent && idle.notify);
+        let selected = rule
+            .badge(&BadgeInput {
+                active: true,
+                ..tab()
+            })
+            .unwrap();
+        assert_eq!(selected.value, Some("42"));
+        assert!(!selected.urgent);
+        assert!(
+            rule.badge(&BadgeInput {
+                pinned: false,
+                ..tab()
+            })
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn default_badge_only_marks_inactive_tabs_after_an_idle_title_change() {
+        let rule = read_rule("minIdleTime:5000; urgent").unwrap();
+        assert!(rule.badge(&tab()).unwrap().urgent);
+        assert!(
+            rule.badge(&BadgeInput {
+                title_idle: None,
+                ..tab()
+            })
+            .is_none()
+        );
+        assert!(
+            rule.badge(&BadgeInput {
+                title_idle: Some(Duration::from_secs(4)),
+                ..tab()
+            })
+            .is_none()
+        );
+        assert!(
+            rule.badge(&BadgeInput {
+                unloaded: true,
+                ..tab()
+            })
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn paths_of_one_domain_share_a_color() {
+        assert_eq!(
+            domain_color("https://news.example/first"),
+            domain_color("https://news.example/second")
+        );
+        assert_ne!(
+            domain_color("https://news.example/first"),
+            domain_color("https://mail.example/first")
+        );
+        assert!(domain_color("about:config").is_none());
+    }
+}

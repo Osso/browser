@@ -740,6 +740,7 @@ dependencies = [
  "log",
  "png 0.18.1",
  "raw-window-handle",
+ "regex",
  "serde",
  "serde_json",
  "sha2 0.10.9",

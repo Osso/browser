@@ -19,15 +19,20 @@ pub struct ClosedTab {
 }
 
 #[derive(Default)]
-pub struct ClosedTabs(Vec<ClosedTab>);
+pub struct ClosedTabs(Vec<(TabId, ClosedTab)>);
 
 impl ClosedTabs {
-    pub fn push(&mut self, tab: ClosedTab) {
-        self.0.push(tab);
+    pub fn push(&mut self, id: TabId, tab: ClosedTab) {
+        self.0.push((id, tab));
     }
 
-    pub fn pop(&mut self) -> Option<ClosedTab> {
+    pub fn pop(&mut self) -> Option<(TabId, ClosedTab)> {
         self.0.pop()
+    }
+
+    pub fn take(&mut self, id: TabId) -> Option<ClosedTab> {
+        let index = self.0.iter().position(|(closed, _)| *closed == id)?;
+        Some(self.0.remove(index).1)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -36,6 +41,12 @@ impl ClosedTabs {
 }
 
 impl TabPosition {
+    pub fn remap_parent(&mut self, restored: &HashMap<TabId, TabId>) {
+        self.parent = self
+            .parent
+            .map(|id| restored.get(&id).copied().unwrap_or(id));
+    }
+
     pub fn after(self) -> Self {
         Self {
             index: self.index + 1,

@@ -7,10 +7,12 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::appearance::SidebarAppearance;
 use super::bookmarks_panel::BOOKMARKS_NAV;
 use super::mouse::{self, WheelZone};
 use super::sidebar_search::{Destination, ResultKey, result_style};
 use super::style::{self, PanelColor, icon, scaled_px};
+use super::tab_adornments::{badge_mark, color_layer, unread_mark, urgent_dot};
 use super::tab_menu::Target;
 use super::{Browser, SidebarView, TabState};
 use crate::containers::ContainerColor;
@@ -138,14 +140,20 @@ fn icon_svg(data: &'static [u8], size: f32, color: impl Into<Hsla>) -> Svg {
 }
 
 impl Browser {
-    pub(super) fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_sidebar(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let appearance = &self.sidebar_appearance;
+        let inline = self.inline_hover_id(window.viewport_size());
         v_flex_full()
             .w(scaled_px(style::SIDEBAR_WIDTH))
             .pt(scaled_px(style::SIDEBAR_TOP))
             .flex_none()
             .relative()
-            .bg(style::frame_bg())
-            .text_color(style::frame_fg())
+            .bg(appearance.frame_bg())
+            .text_color(appearance.frame_fg())
             .text_size(style::tab_font())
             .id("sidebar")
             .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
@@ -153,6 +161,7 @@ impl Browser {
                     this.apply_preselection(window, cx);
                 }
             }))
+            .when_some(appearance.font.clone(), |this, font| this.font_family(font))
             .child(self.render_nav_bar(cx))
             .when(
                 !matches!(self.sidebar_destination(), Destination::Tabs(_)),
@@ -168,10 +177,16 @@ impl Browser {
             .map(|this| match self.sidebar_destination() {
                 Destination::Tabs(panel) => this
                     .child(self.render_pinned_bar(cx))
-                    .child(self.render_tab_list(panel, cx)),
+                    .children(
+                        inline
+                            .filter(|id| self.tree.is_pinned(*id))
+                            .and_then(|id| self.render_inline_hover(id)),
+                    )
+                    .child(self.render_tab_list(panel, inline, cx)),
                 Destination::History => this.child(self.history_panel.clone()),
                 Destination::Bookmarks => this.child(self.render_bookmarks_panel(cx)),
             })
+            .children(self.render_sidebar_notices(cx))
             .when(self.hidden_panels_open, |this| {
                 this.child(self.render_hidden_panels(cx))
             })
@@ -197,7 +212,7 @@ impl Browser {
         let (panel_width, control_width) = nav_button_widths(panel_buttons);
         let fit_panel = |button: Stateful<Div>| button.w(scaled_px(panel_width));
         let fit_control = |button: Stateful<Div>| button.w(scaled_px(control_width));
-        nav_bar_frame()
+        nav_bar_frame(&self.sidebar_appearance)
             .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
                 this.sidebar_scroll(WheelZone::Navigation, event, window, cx)
             }))
@@ -218,9 +233,10 @@ impl Browser {
 
     fn render_hidden_panels_toggle(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         nav_button(
+            &self.sidebar_appearance,
             "hidden-panels",
             icon::EXPAND,
-            style::toolbar_fg(),
+            self.sidebar_appearance.toolbar_fg(),
             self.hidden_panels_open,
         )
         .when(!self.hidden_panels_open, |button| {
@@ -236,9 +252,10 @@ impl Browser {
 
     fn render_bookmarks_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         nav_button(
+            &self.sidebar_appearance,
             "bookmarks",
             BOOKMARKS_NAV,
-            style::toolbar_fg(),
+            self.sidebar_appearance.toolbar_fg(),
             self.sidebar_destination() == Destination::Bookmarks,
         )
         .tooltip(|window, cx| {
@@ -252,10 +269,11 @@ impl Browser {
     fn render_history_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let active = self.sidebar_destination() == Destination::History;
         nav_button(
+            &self.sidebar_appearance,
             "history",
             icon::CLOCK,
             if active {
-                style::toolbar_fg()
+                self.sidebar_appearance.toolbar_fg()
             } else {
                 rgb(0x6c6c6c)
             },
@@ -265,8 +283,14 @@ impl Browser {
     }
 
     fn render_settings_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        nav_button("settings", icon::SETTINGS, style::toolbar_fg(), false)
-            .on_click(cx.listener(|this, _, window, cx| this.open_config(window, cx)))
+        nav_button(
+            &self.sidebar_appearance,
+            "settings",
+            icon::SETTINGS,
+            self.sidebar_appearance.toolbar_fg(),
+            false,
+        )
+        .on_click(cx.listener(|this, _, window, cx| this.open_config(window, cx)))
     }
 
     fn render_panel_button(&self, panel: PanelId, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -280,6 +304,7 @@ impl Browser {
             self.tree.count(panel)
         };
         nav_button(
+            &self.sidebar_appearance,
             ("panel", panel),
             PANELS[panel].icon,
             PANELS[panel].color.rgb(),
@@ -288,7 +313,21 @@ impl Browser {
         .when(self.commands.selected_panel == Some(panel), |button| {
             button.border_1().border_color(style::accent())
         })
-        .child(nav_tab_count(count))
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .right_0()
+                .text_size(scaled_px(style::NAV_COUNT_FONT))
+                .line_height(scaled_px(style::NAV_COUNT_LINE))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(self.sidebar_appearance.frame_fg())
+                .when(count == 0, |this| this.opacity(0.5))
+                .child(count.to_string()),
+        )
+        .when(self.panel_has_urgent_badge(panel), |button| {
+            button.child(urgent_dot())
+        })
         .drag_over::<DraggedTab>(|style, _, _, _| style.border_1().border_color(style::accent()))
         .on_drop(cx.listener(move |this, dragged: &DraggedTab, window, cx| {
             this.move_tab_to_panel(dragged.0, panel, window, cx)
@@ -399,27 +438,15 @@ impl Browser {
         let active = id == self.active;
         let panel = self.tree.panel(id).unwrap_or(0);
         let tab = self.tabs.get(&id);
-        let favicon_offset = scaled_px((style::PINNED_SIZE - style::PINNED_FAVICON) / 2.0);
-        div()
+        let appearance = &self.sidebar_appearance;
+        self.tab_plate(id, tab, active)
             .id(("pinned", id as usize))
-            .relative()
             .size(scaled_px(style::PINNED_SIZE))
             .flex_none()
-            .rounded(scaled_px(style::RADIUS))
-            .when(active, |this| {
-                this.bg(style::active_bg()).shadow(active_tab_shadow())
-            })
-            .when(!active, |this| this.hover(|s| s.bg(style::hover_overlay())))
             .when(self.mouse.preselected == Some(id), |this| {
                 this.border_1().border_color(style::accent())
             })
-            .child(
-                div()
-                    .absolute()
-                    .top(favicon_offset)
-                    .left(favicon_offset)
-                    .child(favicon_box(tab, active, false, style::PINNED_FAVICON)),
-            )
+            .child(pinned_favicon(appearance, tab, active))
             .child(pinned_stripe(
                 self.tab_container_color(tab)
                     .unwrap_or_else(|| PANELS[panel].color.rgb()),
@@ -428,15 +455,16 @@ impl Browser {
                 tile.child(tab_color_mark(color))
             })
             .when_some(tab.filter(|t| t.playing || t.muted), |this, tab| {
-                this.child(pinned_audio_badge(tab))
+                this.child(pinned_audio_badge(appearance, tab))
             })
             .when(self.selection.contains(id), |tile| {
                 tile.child(selection_outline(active))
             })
+            .children(self.render_tab_adornments(id, tab, true))
             .map(|this| self.register_tab_interactions(this, id, cx))
     }
 
-    fn tab_container_color(&self, tab: Option<&TabState>) -> Option<Rgba> {
+    pub(super) fn tab_container_color(&self, tab: Option<&TabState>) -> Option<Rgba> {
         let id = tab?.container.as_ref()?;
         let container = self.containers.find(id)?;
         Some(container_color(container.color))
@@ -480,6 +508,7 @@ impl Browser {
         }))
         .when(!self.sidebar_is_previewing_or_filtering(), |tab| {
             tab.on_drag(DraggedTab(id), self.drag_preview(id))
+                .map(|row| self.register_tab_hover(row, id, cx))
         })
     }
 
@@ -506,34 +535,65 @@ impl Browser {
         cx.notify();
     }
 
-    fn render_tab_list(&self, panel: PanelId, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_tab_list(
+        &self,
+        panel: PanelId,
+        inline: Option<TabId>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let needle = self.sidebar_search.needle();
+        let scroll = if needle.is_some() {
+            &self.sidebar_search.scroll
+        } else {
+            &self.commands.scroll
+        };
         let rows = match needle {
             Some(needle) => self.searched_tab_rows(panel, needle),
             None => self.tree.rows(panel),
         };
-        let swept = self.ranged_tabs();
-        v_flex()
-            .id(("tab-list", usize::from(needle.is_some())))
+        let list = self.render_tab_scroll_area(&rows, inline, scroll, needle.is_some(), cx);
+        div()
+            .relative()
             .flex_1()
             .min_h_0()
+            .child(list)
+            .child(self.sidebar_appearance.scrollbar(scroll))
+    }
+
+    fn render_tab_scroll_area(
+        &self,
+        rows: &[Row],
+        inline: Option<TabId>,
+        scroll: &ScrollHandle,
+        filtered: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let margin = scaled_px(self.sidebar_appearance.margin);
+        let swept = self.ranged_tabs();
+        v_flex()
+            .id(("tab-list", usize::from(filtered)))
+            .size_full()
+            .min_h_0()
             .overflow_y_scroll()
-            .track_scroll(if needle.is_some() {
-                &self.sidebar_search.scroll
-            } else {
-                &self.commands.scroll
-            })
+            .track_scroll(scroll)
             .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
                 this.sidebar_scroll(WheelZone::Tabs, event, window, cx);
             }))
-            .px(scaled_px(style::MARGIN))
-            .gap(scaled_px(style::MARGIN))
-            .children(rows.iter().enumerate().map(|(index, row)| {
-                self.render_tab_row(&rows, index, *row, swept.contains(&row.id), cx)
+            .px(margin)
+            .gap(margin)
+            .children(rows.iter().enumerate().flat_map(|(index, row)| {
+                let row_element = self
+                    .render_tab_row(rows, index, *row, swept.contains(&row.id), cx)
+                    .into_any_element();
+                let preview = inline
+                    .filter(|id| *id == row.id)
+                    .and_then(|id| self.render_inline_hover(id))
+                    .map(IntoElement::into_any_element);
+                std::iter::once(row_element).chain(preview)
             }))
             .when(!self.sidebar_is_previewing_or_filtering(), |list| {
                 list.child(self.render_new_tab_bar(cx))
-                    .child(self.render_tab_list_end(&rows, cx))
+                    .child(self.render_tab_list_end(rows, cx))
             })
     }
 
@@ -547,7 +607,7 @@ impl Browser {
             .min_h(scaled_px(64.))
             .map(|area| mouse::register_blank_panel(area, cx))
             .when_some(end_level, |this, level| {
-                this.child(drop_line(level, scaled_px(-style::MARGIN)))
+                this.child(drop_line(level, scaled_px(-self.sidebar_appearance.margin)))
             })
             .on_drag_move(
                 cx.listener(|this, event: &DragMoveEvent<DraggedTab>, _, cx| {
@@ -575,21 +635,22 @@ impl Browser {
         let tab = self.tabs.get(&id);
         let marker = self.row_marker(index);
         let marker_level = marker.and_then(|_| self.marker_level(rows));
+        let appearance = &self.sidebar_appearance;
         div()
             .id(("tab", id as usize))
             .group("tab-row")
             .relative()
             .flex_none()
-            .h(scaled_px(style::TAB_HEIGHT))
+            .h(scaled_px(appearance.row_height()))
             .pl(scaled_px(row.level as f32 * style::INDENT))
-            .children((0..row.level).map(|depth| level_line(row.level, depth)))
+            .children((0..row.level).map(|depth| level_line(appearance, row.level, depth)))
             .child(self.render_tab_body(row, active, tab, marker == Some(Zone::Inside), cx))
             .when(swept || self.mouse.preselected == Some(id), |this| {
                 this.border_1().border_color(style::accent())
             })
             .when_some(marker.zip(marker_level), |this, (zone, level)| match zone {
-                Zone::Before => this.child(drop_line(level, scaled_px(-style::MARGIN))),
-                Zone::After => this.child(drop_line(level, scaled_px(style::TAB_HEIGHT))),
+                Zone::Before => this.child(drop_line(level, scaled_px(-appearance.margin))),
+                Zone::After => this.child(drop_line(level, scaled_px(appearance.row_height()))),
                 Zone::Inside => this,
             })
             .map(|this| self.register_tab_interactions(this, id, cx))
@@ -641,20 +702,10 @@ impl Browser {
     ) -> impl IntoElement {
         let id = row.id;
         let audible = tab.is_some_and(|t| t.playing || t.muted);
-        let needle = self.sidebar_search.needle();
-        let matched = needle.is_some_and(|needle| self.tab_matches_search(id, needle));
-        let selected = self.sidebar_search.selected(&ResultKey::Tab(id));
-        let body = div()
+        let body = self
+            .tab_plate(id, tab, active)
             .id(("tab-result", id as usize))
-            .relative()
             .size_full()
-            .rounded(scaled_px(style::RADIUS))
-            .when(active, |this| {
-                this.bg(style::active_bg())
-                    .text_color(style::active_fg())
-                    .shadow(active_tab_shadow())
-            })
-            .when(!active, |this| this.hover(|s| s.bg(style::hover_overlay())))
             .when(self.selection.contains(id), |body| {
                 body.child(selection_outline(active))
             })
@@ -669,9 +720,59 @@ impl Browser {
             .when_some(tab.and_then(|tab| tab.color), |body, color| {
                 body.child(tab_color_mark(color))
             })
+            .children(self.render_tab_adornments(id, tab, false))
+            .when(row.folded && self.branch_has_urgent_badge(id), |body| {
+                body.child(urgent_dot().left(scaled_px(11.)))
+            })
             .child(self.render_close_button(id, cx))
             .children(self.tab_indicator(tab, row.panel));
+        self.style_tab_search_result(id, body)
+    }
+
+    fn style_tab_search_result(&self, id: TabId, body: Stateful<Div>) -> Stateful<Div> {
+        let needle = self.sidebar_search.needle();
+        let matched = needle.is_some_and(|needle| self.tab_matches_search(id, needle));
+        let selected = self.sidebar_search.selected(&ResultKey::Tab(id));
         result_style(body, matched, selected)
+    }
+
+    fn tab_plate(&self, id: TabId, tab: Option<&TabState>, active: bool) -> Div {
+        let appearance = &self.sidebar_appearance;
+        div()
+            .relative()
+            .rounded(scaled_px(appearance.radius))
+            .when(appearance.plain && !active, |plate| {
+                plate.bg(appearance.toolbar_bg())
+            })
+            .when(active, |plate| {
+                plate
+                    .bg(appearance.active_bg())
+                    .text_color(appearance.tab_fg(true))
+                    .shadow(active_tab_shadow())
+            })
+            .when(!active, |plate| {
+                plate.hover(|style| style.bg(appearance.hover_overlay()))
+            })
+            .when_some(self.tab_color(id, tab), |plate, color| {
+                plate.child(color_layer(
+                    color,
+                    appearance.dark,
+                    active,
+                    appearance.radius,
+                ))
+            })
+    }
+
+    fn render_tab_adornments(
+        &self,
+        id: TabId,
+        tab: Option<&TabState>,
+        pinned: bool,
+    ) -> impl Iterator<Item = Div> {
+        let unread = tab.is_some_and(|tab| tab.adornments.unread);
+        let unread = unread.then(|| unread_mark(self.sidebar_appearance.tab_fg(false)));
+        let badge = self.tab_badge(id).map(|badge| badge_mark(badge, pinned));
+        unread.into_iter().chain(badge)
     }
 
     fn tab_indicator(&self, tab: Option<&TabState>, panel: PanelId) -> Option<Div> {
@@ -691,7 +792,11 @@ impl Browser {
         };
         div()
             .absolute()
-            .top(scaled_px(style::TAB_PADDING + style::TITLE_PADDING))
+            .top(scaled_px(
+                style::TAB_PADDING
+                    + style::TITLE_PADDING
+                    + self.sidebar_appearance.height_delta / 2.0,
+            ))
             .left(scaled_px(
                 style::TAB_PADDING + style::FAV_MARGIN + title_indent,
             ))
@@ -723,16 +828,17 @@ impl Browser {
         let offset = style::TAB_PADDING + style::FAV_MARGIN;
         let filtering = self.sidebar_search.needle().is_some();
         let folded = row.folded && !filtering;
+        let appearance = &self.sidebar_appearance;
         div()
             .id(("favicon", id as usize))
             .absolute()
-            .top(scaled_px(offset))
+            .top(scaled_px(offset + appearance.height_delta / 2.0))
             .left(scaled_px(offset))
             .size(scaled_px(style::FAVICON))
             .group("favicon")
-            .child(favicon_box(tab, active, folded, style::FAVICON))
+            .child(favicon_box(appearance, tab, active, folded, style::FAVICON))
             .when(row.is_parent && !filtering, |this| {
-                this.child(fold_icon(row.folded, active))
+                this.child(fold_icon(row.folded, appearance.tab_fg(active)))
                     .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                         let modifiers = event.modifiers();
                         if !modifiers.control && !modifiers.shift {
@@ -771,7 +877,7 @@ impl Browser {
             .child(icon_svg(
                 if tab.muted { icon::MUTE } else { icon::LOUD },
                 style::AUDIO_ICON_SIZE,
-                tab_fg(id == self.active),
+                self.sidebar_appearance.tab_fg(id == self.active),
             ))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
@@ -780,7 +886,7 @@ impl Browser {
     }
 
     fn render_close_button(&self, id: TabId, cx: &mut Context<Self>) -> impl IntoElement {
-        let size = style::TAB_HEIGHT - style::CLOSE_MARGIN * 2.0;
+        let size = self.sidebar_appearance.row_height() - style::CLOSE_MARGIN * 2.0;
         div()
             .id(("close", id as usize))
             .absolute()
@@ -794,7 +900,14 @@ impl Browser {
             .invisible()
             .group_hover("tab-row", |s| s.visible())
             .hover(|s| s.bg(style::hover_overlay()))
-            .child(icon_svg(icon::CLOSE, 18., tab_fg(id == self.active)).opacity(0.7))
+            .child(
+                icon_svg(
+                    icon::CLOSE,
+                    18.,
+                    self.sidebar_appearance.tab_fg(id == self.active),
+                )
+                .opacity(0.7),
+            )
             .map(|button| mouse::register_close_button(button, id, cx))
     }
 
@@ -806,7 +919,7 @@ impl Browser {
             .flex_none()
             .gap(scaled_px(style::MARGIN))
             .child(
-                new_tab_button("new-tab", icon::PLUS, style::frame_fg())
+                new_tab_button("new-tab", icon::PLUS, self.sidebar_appearance.frame_fg())
                     .flex_1()
                     .on_click(
                         cx.listener(|this, _, window, cx| this.new_tab(&super::NewTab, window, cx)),
@@ -934,7 +1047,7 @@ fn v_flex_full() -> Div {
     div().flex().flex_col().h_full()
 }
 
-fn nav_bar_frame() -> Stateful<Div> {
+fn nav_bar_frame(appearance: &SidebarAppearance) -> Stateful<Div> {
     h_flex()
         .id("nav-bar")
         .flex_none()
@@ -944,21 +1057,8 @@ fn nav_bar_frame() -> Stateful<Div> {
         .pl(scaled_px(style::GRID_INSET))
         .pr(scaled_px(style::MARGIN))
         .mb(scaled_px(style::MARGIN))
-        .bg(style::toolbar_bg())
-        .text_color(style::toolbar_fg())
-}
-
-fn nav_tab_count(count: usize) -> Div {
-    div()
-        .absolute()
-        .top_0()
-        .right_0()
-        .text_size(scaled_px(style::NAV_COUNT_FONT))
-        .line_height(scaled_px(style::NAV_COUNT_LINE))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(style::frame_fg())
-        .when(count == 0, |this| this.opacity(0.5))
-        .child(count.to_string())
+        .bg(appearance.toolbar_bg())
+        .text_color(appearance.toolbar_fg())
 }
 
 fn nav_button_widths(panel_buttons: usize) -> (f32, f32) {
@@ -978,6 +1078,7 @@ fn nav_button_widths(panel_buttons: usize) -> (f32, f32) {
 }
 
 fn nav_button(
+    appearance: &SidebarAppearance,
     id: impl Into<ElementId>,
     data: &'static [u8],
     color: Rgba,
@@ -991,9 +1092,14 @@ fn nav_button(
         .flex()
         .items_center()
         .justify_center()
-        .rounded(scaled_px(style::RADIUS))
+        .rounded(scaled_px(appearance.radius))
         .when(active, |this| {
-            this.bg(style::nav_active_bg()).shadow(vec![
+            let fill = if appearance.dark {
+                style::nav_active_bg()
+            } else {
+                appearance.active_bg()
+            };
+            this.bg(fill).shadow(vec![
                 BoxShadow::new(px(0.), px(0.), rgba(0xffffff12).into())
                     .spread_radius(scaled_px(1.))
                     .inset(),
@@ -1033,10 +1139,16 @@ fn new_tab_button(id: &'static str, data: &'static [u8], color: Rgba) -> Statefu
 
 /// The page's favicon (or a globe), with the loading spinner over its
 /// lower right corner. Folded parents dim it under the fold arrow.
-fn favicon_box(tab: Option<&TabState>, active: bool, folded: bool, size: f32) -> Div {
+fn favicon_box(
+    appearance: &SidebarAppearance,
+    tab: Option<&TabState>,
+    active: bool,
+    folded: bool,
+    size: f32,
+) -> Div {
     let unloaded = tab.is_some_and(|tab| tab.view == super::ViewLifecycle::Unloaded);
     let loading = !unloaded && tab.is_some_and(|t| t.loading);
-    let fg = tab_fg(active);
+    let fg = appearance.tab_fg(active);
     let icon: AnyElement = match tab.and_then(|t| t.favicon.clone()) {
         Some(image) => img(image).size(scaled_px(size)).into_any_element(),
         None => icon_svg(icon::WEB, size, fg)
@@ -1056,11 +1168,13 @@ fn favicon_box(tab: Option<&TabState>, active: bool, folded: bool, size: f32) ->
                 .group_hover("favicon", |s| s.opacity(0.2))
                 .child(icon),
         )
-        .when(loading, |this| this.child(spinner(fg)))
+        .when(loading, |this| {
+            this.child(spinner(fg, appearance.animation))
+        })
 }
 
 /// Sidebery's progress spinner: a 12 px ring turning twice a second.
-fn spinner(fg: Rgba) -> Div {
+fn spinner(fg: Rgba, animation: Option<Duration>) -> Div {
     let place = |svg: Svg| svg.absolute().top_0().left_0();
     div()
         .absolute()
@@ -1073,19 +1187,19 @@ fn spinner(fg: Rgba) -> Div {
             style::progress_track(),
         )))
         .child(
-            place(icon_svg(icon::SPINNER_ARC, 12., fg)).with_timed_transformation(
-                TimedTransformation::rotation(
-                    Duration::from_millis(500),
+            place(icon_svg(icon::SPINNER_ARC, 12., fg)).when_some(animation, |arc, duration| {
+                arc.with_timed_transformation(TimedTransformation::rotation(
+                    duration.mul_f32(500. / 160.),
                     Transformation::default(),
-                ),
-            ),
+                ))
+            }),
         )
 }
 
 /// The fold arrow: shown while hovering a parent's favicon, pointing right
 /// while the branch is folded.
-fn fold_icon(folded: bool, active: bool) -> Svg {
-    let arrow = icon_svg(icon::EXPAND, style::FAVICON, tab_fg(active))
+fn fold_icon(folded: bool, color: Rgba) -> Svg {
+    let arrow = icon_svg(icon::EXPAND, style::FAVICON, color)
         .absolute()
         .top_0()
         .left_0();
@@ -1098,7 +1212,18 @@ fn fold_icon(folded: bool, active: bool) -> Svg {
     }
 }
 
-fn pinned_audio_badge(tab: &TabState) -> Div {
+fn pinned_favicon(appearance: &SidebarAppearance, tab: Option<&TabState>, active: bool) -> Div {
+    let offset = scaled_px((style::PINNED_SIZE - style::PINNED_FAVICON) / 2.0);
+    div().absolute().top(offset).left(offset).child(favicon_box(
+        appearance,
+        tab,
+        active,
+        false,
+        style::PINNED_FAVICON,
+    ))
+}
+
+fn pinned_audio_badge(appearance: &SidebarAppearance, tab: &TabState) -> Div {
     div()
         .absolute()
         .top_0()
@@ -1108,35 +1233,26 @@ fn pinned_audio_badge(tab: &TabState) -> Div {
         .items_center()
         .justify_center()
         .rounded(scaled_px(style::RADIUS - 1.0))
-        .bg(style::frame_bg())
+        .bg(appearance.frame_bg())
         .border_1()
         .border_color(rgb(0x7a7a7a))
         .child(icon_svg(
             if tab.muted { icon::MUTE } else { icon::LOUD },
             12.,
-            style::frame_fg(),
+            appearance.frame_fg(),
         ))
 }
 
-/// Text and icon colour of a tab row.
-fn tab_fg(active: bool) -> Rgba {
-    if active {
-        style::active_fg()
-    } else {
-        style::frame_fg()
-    }
-}
-
 /// One of Sidebery's tree lines: a 1 px line left of the row per level.
-fn level_line(level: usize, depth: usize) -> Div {
+fn level_line(appearance: &SidebarAppearance, level: usize, depth: usize) -> Div {
     let x = (level - depth) as f32 * style::INDENT - style::INDENT / 2.0;
     div()
         .absolute()
         .left(scaled_px(x))
-        .top(scaled_px(-(4.0 + style::MARGIN)))
+        .top(scaled_px(-(4.0 + appearance.margin)))
         .w(scaled_px(1.))
-        .h(scaled_px(style::TAB_HEIGHT + style::MARGIN))
-        .bg(style::indent_line())
+        .h(scaled_px(appearance.row_height() + appearance.margin))
+        .bg(appearance.indent_line())
 }
 
 /// The accent line where a dragged tab would be inserted at `level`.

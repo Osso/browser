@@ -14,6 +14,8 @@ anyhow = "1"
 base64 = "0.22"
 chrono = "0.4"
 log = "0.4"
+# Configurable tab badges use compiled URL and title patterns.
+regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

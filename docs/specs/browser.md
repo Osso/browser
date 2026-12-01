@@ -45,6 +45,22 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [x] Preserve that initial page zoom when WebKit replaces a view during a container change (`chrome_scale_check.py`: `container replacement`).
 - [x] At factor 1.35 and output scale 13/12, match the live Firefox sizes within 2 physical px: 297 px sidebar, 47 px tab pitch, 58 px toolbar and 47 px address field (`chrome_scale_check.py`).
 
+- [x] The tab sidebar supports Compact density and a light Plain theme (`appearance_check.py`: `chrome`).
+- [ ] Offer sidebar font family, density, Proton/Plain theme, dark/light/system/browser color scheme, and animation controls in `about:config`. Keep Proton, default density and browser colors by default.
+- [x] The plain scrollbar can move to the left and use the wider thumb. Dragging that thumb can reveal a tab below the viewport (`appearance_check.py`: `chrome`).
+- [ ] Keep a thin, right plain scrollbar by default; provide a fading overlay alternative.
+- [x] Show the tab tooltip after the selected delay; dismiss it when the pointer leaves the tab (`appearance_check.py`: `tooltip`).
+- [ ] The tooltip displays the configured URL and container details. Eager updates bypass the 100 ms default delay.
+- [x] The hovered tab's WebKit snapshot appears in popup or inline mode without activating that tab. Honor the hover delay and popup pointer following. Ignore snapshots from previous hovers (`appearance_check.py`: `popup`, `inline`; `tab_preview.rs`: `an_old_snapshot_cannot_replace_the_current_hover_even_for_the_same_tab`).
+- [ ] Provide preview captions, size, side, position offsets, right crop and inline fallback controls. Keep previews off by default, with popup mode selected.
+- [x] Format selected tab URLs, titles or named templates in display order. Apply the configured bullet for multiple tabs and indent only under copied ancestors. Use the same formatter for the tab menu's Copy URLs and Copy titles actions (`copy_tabs.rs`: `copies_selected_ancestors_in_tree_order_with_literal_values`; `appearance_check.py`: `copy`).
+- [x] When unread marks are enabled, mark background-created tabs until selected (`appearance_check.py`: `adornments`).
+- [x] Badge rules can match URL, title and pinned state, and show a captured or fixed value. Downgrade urgent valued badges on selection and remove valueless badges when the tab is selected or unloaded. The default rule applies to an inactive title change after five seconds of inactivity (`tab_adornments.rs`: badge rule tests; `appearance_check.py`: `adornments`).
+- [x] When domain coloring is enabled, tint rows on the same domain consistently across paths (`tab_adornments.rs`: `paths_of_one_domain_share_a_color`; `appearance_check.py`: `adornments`).
+- [ ] Offer optional branch tints by domain or root URL and individual tinting by container. Keep both automatic coloring modes off by default; inherit the closest custom ancestor color by default.
+- [x] Stack dismissible sidebar notices. A close of multiple tabs together offers Undo for that group, not for the most recent unrelated close (`appearance_check.py`: `notices`).
+- [ ] A matching badge notification can switch to its tab.
+
 ### Sidebar and panels
 
 - [ ] Four panels, in order: Tabs, Reddit, Youtube, Globalcomix. Panels organize tabs independently of containers
@@ -225,6 +241,8 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - `src/browser.rs` — window shell, tab lifecycle, navigation and UI coordination
 - `src/browser/sidebar.rs`, `src/browser/style.rs` — panel and tab rendering, drag and drop, style constants
 - `src/browser/sidebar_search.rs`, `src/browser/sidebar_search/keys.rs` — shared sidebar query, temporary panel selection and keyboard results
+- `src/browser/appearance.rs`, `src/browser/tab_preview.rs`, `src/browser/tab_adornments.rs` — sidebar styles, hover previews and tab markers
+- `src/browser/copy_tabs.rs`, `src/browser/sidebar_notices.rs` — tab copy formatting and actionable notices
 - `src/tabs.rs`, `src/tabs/menu.rs` — tab tree, selection, saved tab positions, sorting and drop-target rules
 - `src/browser/tab_menu.rs`, `src/browser/tab_menu/` — menu overlay, tab commands and panel commands
 - `src/browser/tab_lifecycle.rs`, `src/browser/tab_shortcuts.rs` — discarded tab transitions and keyboard navigation
@@ -236,7 +254,7 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - `src/bookmarks.rs` — bookmark tree and atomic JSON store
 - `src/browser/bookmarks_panel.rs`, `src/browser/bookmark_menu.rs` — bookmark panel, tab-menu save hook, context menus and editors
 - `examples/import_bookmarks.rs` — copy-only Firefox Places importer
-- `src/prefs.rs`, `src/browser/config_page.rs` — preference store and internal editor
+- `src/prefs.rs`, `src/browser/appearance_prefs.rs`, `src/browser/config_page.rs` — preference store, appearance definitions and internal editor
 - `src/stats.rs` — presented frame rate and per-commit cost logging
 - `examples/wpe_headless.rs` — headless load-and-dump proof
 - `examples/features.rs` — lists WebKit runtime features and their state
@@ -256,6 +274,8 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - `scripts/smoke.py` — private seat (cage + nested niri); integrated shell, page input, basic navigation, settings and ephemeral session sharing across panels
 - `scripts/links_check.py` — private seat; engine link routing, open/close events and favicon event
 - `scripts/tab_menu_check.py` — private seat; tab and panel actions, selection, clipboard, keyboard shortcuts, and unloaded view restoration with a per-request document fixture
+- `scripts/appearance_check.py` — private seat; popup and inline snapshots from an inactive WebKit tab, unread markers, badge rules, tab-menu clipboard formatting, and the multi-close notification stack
+- `src/browser/appearance.rs`, `src/browser/tab_preview.rs`, `src/browser/tab_adornments.rs`, `src/browser/copy_tabs.rs` — appearance and tab-state unit tests
 - `scripts/sidebar_check.py` — private seat; 10/10 passed on 2026-11-30 after the Firefox sidebar and rounded-corner changes (`/tmp/rounded-sidebar/results.json`). Uses favicon pixels for indentation, pinned appearance and panel-icon colours to locate buttons, with OCR for titles and counts. `ctrl_t` checks the active panel fill; `pin` checks pinned tile appearance
 - `scripts/layout.py` — shared seat coordinates and OCR regions derived from style tokens, local control offsets and `BROWSER_SEAT_TEXT_SCALE` (default 1.0)
 - One-off popup probe (`/tmp/popup-dismiss-probe-dqp8skks/results.json`, 2026-11-30, untracked) — hidden-panel selection, popup dismissal on sidebar/page mouse-down, toggle mouse-down and Escape
@@ -280,6 +300,9 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - [ ] The [W2e coverage matrix](../wiki/systems/sidebar-input-coverage.md) lists native differences and unverified settings and commands.
 - [ ] Bookmark result multi-select and History result menus are not available in sidebar search.
 - [ ] The navigation layout has no optional Search button. Ctrl+F opens sidebar search.
+- [ ] The sidebar has no custom CSS or style-variable editor.
+- [ ] Bulk tab reload has no progress notification or configurable reload-limit notification.
+- [ ] Named copy templates have no menu chooser. The tab menu uses the formatter for Copy URLs and Copy titles.
 
 - [ ] Add a tracked regression test for hidden-panels popup dismissal; the one-off seat probe passed
 - [ ] Add automated visual coverage for the complete Firefox sidebar and rounded page frame, including native-page input at the corner
@@ -292,6 +315,6 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 
 - WebGPU: needs a WebKit build with a WebGPU backend
 - Downloads: not in the current scope
-- Tab snapshots are out of scope.
+- Saved tab-session snapshots are out of scope. This does not exclude hover previews of live WebKit views.
 - Automatic Firefox bookmark profile discovery or import: the example accepts an explicit copy of the database only
 - X11 sessions: pages are presented on Wayland subsurfaces
