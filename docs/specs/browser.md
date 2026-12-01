@@ -108,6 +108,8 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [ ] The dark Sidebery-style sidebar has no separator border. Navigation buttons and pinned tiles share a grid; ordinary tree rows keep the default Sidebery density. The history and settings controls are on the right; search remains available via Ctrl+F
 - [x] The active panel has the lighter `#444444` background; an inactive pinned tab has no tile background and shows its panel-colour underline (`sidebar_check.py`: `ctrl_t`, `pin`)
 - [x] The nav bar displays tab counts, hides empty panels by default and lets the user select a hidden panel (`sidebar_check.py`: `move_panel`).
+- [ ] When the active Tabs or named Bookmarks panel is filtered, show its match count in place of its total. Hide a zero count. Keep inactive panel counts unfiltered.
+- [ ] Middle-click the Remute launcher to pause audible tabs, or resume playback when exactly one tab is paused and none is audible. The panel audio badge pauses with middle-click, resumes a paused panel with left-click, and excludes global pins from the panel scope. A page's same-origin frames share its playback controls.
 - [x] The hidden-panels popup occludes the rows below and dismisses on outside mouse-down, including on the native page (one-off popup seat probe, 2026-11-30; no tracked regression test)
 - [x] Switching between Tabs and Reddit restores the Tabs panel's last active tab (`smoke.py`: "switching panels restores the Tabs panel's last tab")
 - [ ] Tab rows show the favicon, title, tree indent and guides, loading indicator, audio/mute control and active highlight

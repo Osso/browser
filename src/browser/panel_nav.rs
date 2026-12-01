@@ -198,9 +198,10 @@ impl Browser {
         picker: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let count = self.nav_panel_count(id);
+        let active = self.sidebar_destination() == Destination::Tabs(id);
+        let count = self.nav_panel_count(id, active);
         let show_updates = self.prefs.borrow().bool("sidebar.nav_counts");
-        let updates = show_updates
+        let updates = (show_updates && !active)
             .then(|| self.panel_update_count(id))
             .filter(|&count| count != 0);
         button
@@ -279,21 +280,21 @@ impl Browser {
             }))
     }
 
-    fn nav_panel_count(&self, panel: PanelId) -> Option<String> {
+    fn nav_panel_count(&self, panel: PanelId, active: bool) -> Option<String> {
         if !self.prefs.borrow().bool("sidebar.nav_counts") {
             return None;
         }
-        let count = self.tree.count(panel);
-        let Some(query) = self.sidebar_search.needle() else {
-            return (count != 0).then(|| count.to_string());
+        let filter = self.sidebar_search.needle().filter(|_| active);
+        let count = match filter {
+            Some(query) => self
+                .tree
+                .panel_tab_ids(panel, false)
+                .into_iter()
+                .filter(|&id| self.tab_matches_search(id, query))
+                .count(),
+            None => self.tree.count(panel),
         };
-        let matches = self
-            .tree
-            .panel_tab_ids(panel, false)
-            .into_iter()
-            .filter(|&id| self.tab_matches_search(id, query))
-            .count();
-        (count != 0).then(|| format!("{matches}/{count}"))
+        nav_count_label(count)
     }
 
     fn render_picker_toggle(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -408,7 +409,7 @@ impl Browser {
             control
                 .on_mouse_up(
                     MouseButton::Middle,
-                    cx.listener(|this, _, _, cx| this.toggle_nav_audio(None, cx)),
+                    cx.listener(|this, _, _, cx| this.toggle_global_audio(cx)),
                 )
                 .on_mouse_up(
                     MouseButton::Right,
@@ -508,6 +509,7 @@ impl Browser {
             .active_auxiliary_panel()
             .is_some_and(|current| current.id == id);
         let color = self.sidebar_appearance.marker_color(panel.color);
+        let count = self.nav_auxiliary_count(&panel, active);
         let label = SharedString::from(panel.name);
         let button = nav_item_button(
             &self.sidebar_appearance,
@@ -518,6 +520,13 @@ impl Browser {
             active,
             picker,
         )
+        .when_some(count, |button, count| {
+            button.child(count_badge(
+                count,
+                picker,
+                self.sidebar_appearance.frame_fg(),
+            ))
+        })
         .when(
             self.commands.selected_auxiliary
                 == Some(PanelShortcutTarget::Auxiliary(id, panel.kind)),
@@ -558,6 +567,20 @@ impl Browser {
         } else {
             button
         }
+    }
+
+    fn nav_auxiliary_count(
+        &self,
+        panel: &crate::panel_layout::AuxiliaryPanel,
+        active: bool,
+    ) -> Option<String> {
+        if panel.kind != AuxiliaryPanelKind::Bookmarks
+            || !self.prefs.borrow().bool("sidebar.nav_counts")
+        {
+            return None;
+        }
+        let filter = self.sidebar_search.needle().filter(|_| active);
+        nav_count_label(self.bookmark_nav_count(panel.root, filter))
     }
 
     fn bookmarks_reclick(&self, cx: &mut Context<Self>) {
@@ -662,6 +685,10 @@ fn position_in_nav(mode: NavMode, position: Point<Pixels>) -> bool {
         }
         NavMode::Hidden => false,
     }
+}
+
+fn nav_count_label(count: usize) -> Option<String> {
+    (count != 0).then(|| count.to_string())
 }
 
 fn count_badge(count: String, picker: bool, color: Rgba) -> Div {

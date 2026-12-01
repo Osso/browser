@@ -8,6 +8,23 @@ use crate::browser::style;
 use crate::engine::TabId;
 use crate::tabs::PanelId;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Playback {
+    Audible,
+    Paused,
+    Muted,
+}
+
+impl Playback {
+    fn icon(self) -> &'static [u8] {
+        match self {
+            Self::Audible => REMUTE,
+            Self::Paused => style::icon::AUDIO_PAUSED,
+            Self::Muted => MUTED,
+        }
+    }
+}
+
 impl Browser {
     pub(super) fn render_panel_audio(
         &self,
@@ -18,7 +35,7 @@ impl Browser {
         if tabs.is_empty() {
             return None;
         }
-        let icon = self.panel_playback_icon(&tabs);
+        let icon = self.panel_playback(&tabs).icon();
         let button = div()
             .id(("panel-audio", panel))
             .absolute()
@@ -35,14 +52,14 @@ impl Browser {
         Some(self.bind_audio_button(button, panel, cx))
     }
 
-    fn panel_playback_icon(&self, tabs: &[TabId]) -> &'static [u8] {
+    fn panel_playback(&self, tabs: &[TabId]) -> Playback {
         if tabs.iter().any(|&id| self.tab_is_audible(id)) {
-            return REMUTE;
+            return Playback::Audible;
         }
         if tabs.iter().any(|id| self.tabs[id].media_paused) {
-            return style::icon::AUDIO_PAUSED;
+            return Playback::Paused;
         }
-        MUTED
+        Playback::Muted
     }
 
     fn bind_audio_button(
@@ -54,7 +71,7 @@ impl Browser {
         button
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
-                this.mute_panel_audio(panel, cx);
+                this.click_panel_audio(panel, cx);
             }))
             .on_mouse_down(
                 MouseButton::Middle,
@@ -64,7 +81,7 @@ impl Browser {
                 MouseButton::Middle,
                 cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    this.toggle_nav_audio(Some(panel), cx);
+                    this.middle_click_panel_audio(panel, cx);
                 }),
             )
             .on_mouse_up(
@@ -76,33 +93,71 @@ impl Browser {
             )
     }
 
-    fn mute_panel_audio(&mut self, panel: PanelId, cx: &mut Context<Self>) {
+    fn click_panel_audio(&mut self, panel: PanelId, cx: &mut Context<Self>) {
         let mut tabs = self.nav_audio_tabs(Some(panel));
-        let mute = tabs.iter().any(|id| self.tab_is_audible(*id));
-        tabs.retain(|id| self.tabs[id].muted != mute);
-        self.mute_tabs(&tabs, mute, cx);
+        match self.panel_playback(&tabs) {
+            Playback::Paused => self.resume_audio_tabs(tabs),
+            Playback::Audible => {
+                tabs.retain(|&id| self.tab_is_audible(id));
+                self.mute_tabs(&tabs, true, cx);
+            }
+            Playback::Muted => {
+                tabs.retain(|id| self.tabs[id].muted);
+                self.mute_tabs(&tabs, false, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn middle_click_panel_audio(&mut self, panel: PanelId, cx: &mut Context<Self>) {
+        let tabs = self.nav_audio_tabs(Some(panel));
+        let paused = self.panel_playback(&tabs) == Playback::Paused;
+        for id in tabs {
+            if paused {
+                self.update_tab(id, |tab| tab.clear_media_playback());
+            } else {
+                self.request_tab_playback(id, true);
+            }
+        }
+        cx.notify();
+    }
+
+    fn resume_audio_tabs(&mut self, tabs: Vec<TabId>) {
+        for id in tabs {
+            if self.tabs[&id].media_paused {
+                self.request_tab_playback(id, false);
+            }
+        }
     }
 
     fn jump_to_panel_audio(&mut self, panel: PanelId, window: &mut Window, cx: &mut Context<Self>) {
         let tabs = self.nav_audio_tabs(Some(panel));
-        let audible = tabs.iter().copied().find(|&id| self.tab_is_audible(id));
-        if let Some(tab) = audible.or_else(|| tabs.first().copied()) {
+        let Some(&tab) = tabs.first() else { return };
+        if tab == self.active {
+            self.flip_tab(window, cx);
+        } else {
             self.select_tab(tab, window, cx);
         }
     }
 
-    pub(super) fn toggle_nav_audio(&mut self, panel: Option<PanelId>, cx: &mut Context<Self>) {
-        let tabs = self.nav_audio_tabs(panel);
-        let pause = tabs.iter().any(|id| self.tab_is_audible(*id));
-        for id in tabs {
-            let tab = &self.tabs[&id];
-            let change = if pause {
-                self.tab_is_audible(id)
-            } else {
-                tab.media_paused
-            };
-            if change {
-                self.request_tab_playback(id, pause);
+    pub(super) fn toggle_global_audio(&mut self, cx: &mut Context<Self>) {
+        let tabs = self.nav_audio_tabs(None);
+        let audible: Vec<_> = tabs
+            .iter()
+            .copied()
+            .filter(|&id| self.tab_is_audible(id))
+            .collect();
+        if audible.is_empty() {
+            let paused: Vec<_> = tabs
+                .into_iter()
+                .filter(|id| self.tabs[id].media_paused)
+                .collect();
+            if paused.len() == 1 {
+                self.resume_audio_tabs(paused);
+            }
+        } else {
+            for id in audible {
+                self.request_tab_playback(id, true);
             }
         }
         cx.notify();
@@ -110,7 +165,10 @@ impl Browser {
 
     fn nav_audio_tabs(&self, panel: Option<PanelId>) -> Vec<TabId> {
         let ids = match panel {
-            Some(panel) => self.tree.panel_tab_ids(panel, true),
+            Some(panel) => {
+                let local_pins = self.prefs.borrow().str("tabs.pinned_position") == "panel";
+                self.tree.panel_tab_ids(panel, local_pins)
+            }
             None => self.tree.ids().collect(),
         };
         ids.into_iter()
