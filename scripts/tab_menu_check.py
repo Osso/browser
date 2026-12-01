@@ -14,11 +14,11 @@ import json
 import os
 from pathlib import Path
 import re
-from threading import Lock, Thread
+from threading import Event, Lock, Thread
 import time
 
 import seat
-from layout import (DOCUMENT_CROP, DOCUMENT_SESSION_CROP, FIRST_PINNED_TILE, GROUP_CROP, MENU_BG, MENU_RIM,
+from layout import (DOCUMENT_CROP, DOCUMENT_SESSION_CROP, FIRST_PINNED_TILE, GROUP_CROP, MENU_BG, MENU_RIM, NOTICE_REGION, STYLE,
                     MENU_ROW_HEIGHT, MENU_WIDTH, PAGE_MIDDLE, PAGE_X, PAGE_Y, PANEL_TABS, SCREEN_HEIGHT,
                     SCREEN_WIDTH, SECOND_PINNED_TILE, SIDEBAR_WIDTH, TAB_LIST_TOP, TAB_PITCH,
                     TAB_TITLE_STRIP, TEXT_SCALE, bookmark_popup, menu_tool, seat_px, sidebar_button)
@@ -41,6 +41,8 @@ class DocumentServer(ThreadingHTTPServer):
     def __init__(self):
         self.loads = Counter()
         self.lock = Lock()
+        self.release_reload = Event()
+        self.release_reload.set()
         self.template = (seat.FIXTURES / "menu-document.html").read_text()
         super().__init__(("127.0.0.1", 0), partial(DocumentHandler, directory=seat.FIXTURES))
 
@@ -55,6 +57,7 @@ class DocumentServer(ThreadingHTTPServer):
         with self.lock:
             self.loads[title] += 1
             count = self.loads[title]
+        self.release_reload.wait(15)
         return (self.template.replace("{{title}}", title).replace("{{load}}", str(count))
                 .replace("{{session}}", session).encode())
 
@@ -706,9 +709,80 @@ def scale_case(probe):
     probe.no_menu("scaled-menu")
 
 
+def custom_layout_case(probe):
+    probe.navigate("Atlas")
+    probe.navigate("Birch", new=True)
+    probe.context(probe.row("Birch"), first="Actions")
+    probe.submenu("Actions")
+    probe.submenu("Copy with template", depth=1)
+    probe.choose("Markdown", depth=2)
+    probe.paste(f"[Birch]({probe.server.url('Birch')})")
+    probe.context(probe.row("Atlas"), first="Actions")
+    probe.choose("Paste tabs")
+    probe.rows("Birch", "Atlas", "Birch")
+    probe.seat.click(*probe.row("Birch", 1))
+    probe.seat.move(*PAGE_MIDDLE)
+    probe.page("Birch document")
+
+
+def pinned_slots_case(probe):
+    probe.navigate("Atlas")
+    probe.navigate("Birch", new=True)
+    for title in ("Atlas", "Birch"):
+        probe.context(probe.row(title))
+        probe.choose("Pin")
+    before_first = (FIRST_PINNED_TILE[0] - seat_px(6), FIRST_PINNED_TILE[1])
+    probe.seat.drag(SECOND_PINNED_TILE, before_first)
+    probe.seat.click(*FIRST_PINNED_TILE)
+    probe.seat.move(*PAGE_MIDDLE)
+    probe.page("Birch document")
+    probe.navigate("Cedar", new=True)
+    after_first = (FIRST_PINNED_TILE[0] + seat_px(6), FIRST_PINNED_TILE[1])
+    probe.seat.drag(probe.row("Cedar"), after_first)
+    probe.seat.click(*SECOND_PINNED_TILE)
+    probe.seat.move(*PAGE_MIDDLE)
+    probe.page("Cedar document")
+
+
+def branch_close_case(probe):
+    probe.navigate("Atlas")
+    new_child(probe, "Atlas", "Birch")
+    probe.navigate("Cedar", new=True)
+    close_x = SIDEBAR_WIDTH - STYLE["MARGIN"] - STYLE["TAB_HEIGHT"] // 2
+    probe.seat.click(close_x, probe.row("Atlas")[1], button="right")
+    probe.rows("Cedar")
+    probe.no_menu("right-close-control")
+
+
+def reload_limit_case(probe):
+    titles = ("Atlas", "Birch", "Cedar")
+    for index, title in enumerate(titles):
+        probe.navigate(title, new=index > 0)
+    before = sum(probe.server.count(title) for title in titles)
+    probe.server.release_reload.clear()
+    try:
+        panel_context(probe)
+        probe.tool(2)
+        probe.wait("exactly-one-reload-in-flight", lambda _: True if
+                   sum(probe.server.count(title) for title in titles) == before + 1 else None)
+        stop = probe.wait("reload-progress-stop", lambda image: next(iter(
+            text_positions(image, "Stop", NOTICE_REGION)), None))
+        require(sum(probe.server.count(title) for title in titles) == before + 1,
+                "another reload started while the first request was held")
+        probe.seat.click(*stop)
+    finally:
+        probe.server.release_reload.set()
+    probe.wait("reload-progress-closed", lambda image: True if not text_positions(image, "Stop", NOTICE_REGION) else None)
+    probe.page("Cedar document")
+    require(sum(probe.server.count(title) for title in titles) == before + 1,
+            "stopped progress still started a queued reload")
+
+
 CASES = {"rows": rows_case, "tree": tree_case, "unload": unload_case,
          "shortcuts": shortcut_case, "panel": panel_case, "audio": audio_case,
-         "containers": containers_case, "undo_history": undo_history_case, "scale": scale_case}
+         "containers": containers_case, "undo_history": undo_history_case,
+         "custom_layout": custom_layout_case, "pinned_slots": pinned_slots_case,
+         "branch_close": branch_close_case, "reload_limit": reload_limit_case, "scale": scale_case}
 
 
 def run_case(out, binary, server, case):
@@ -718,10 +792,15 @@ def run_case(out, binary, server, case):
     config.mkdir(parents=True, exist_ok=True)
     # These cases use reverse creation order as their fixed input for selection,
     # sorting, shortcuts and undo. tree_check.py checks the default placement.
-    (config / "prefs.toml").write_text(
-        '"tabs.move_new_tab" = "start"\n'
-        '"tabs.activate_last_on_panel_switch_loaded_only" = false\n'
-    )
+    prefs = ('"tabs.move_new_tab" = "start"\n'
+             '"tabs.activate_last_on_panel_switch_loaded_only" = false\n')
+    if case == "custom_layout":
+        layout = ["duplicate", {"name": "Actions", "items": ["copy_templates", "close_descendants"]},
+                  "-", "paste", "pin", "unload", "close", "edit_layout"]
+        prefs += f'"menu.tab_layout" = \'{json.dumps(layout)}\'\n"menu.show_disabled" = false\n'
+    if case == "reload_limit":
+        prefs += '"tabs.reload_limit" = 1\n'
+    (config / "prefs.toml").write_text(prefs)
     if case == "containers":
         (config / "containers.toml").write_text(CONTAINER_PROFILE)
     env = {"RUST_LOG": "browser=debug", "XDG_CACHE_HOME": str(case_out / "cache")}
