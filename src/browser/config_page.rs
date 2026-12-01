@@ -134,6 +134,26 @@ impl ConfigPage {
         self.search.update(cx, |input, cx| input.focus(window, cx));
     }
 
+    pub(super) fn edit_menu_preference(
+        &mut self,
+        name: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let value = self.prefs.borrow().str(name).to_owned();
+        self.search
+            .update(cx, |input, cx| input.set_value(name, window, cx));
+        self.begin_edit(
+            Edit {
+                name,
+                kind: PrefKind::String,
+            },
+            &value,
+            window,
+            cx,
+        );
+    }
+
     fn begin_edit(&mut self, edit: Edit, value: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.edit = Some(edit);
         self.errors.remove(edit.name);

@@ -225,7 +225,7 @@ impl Browser {
         pinned: Vec<TabId>,
         layout: pinned::PinLayout,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> Stateful<Div> {
         let dragging = cx.has_active_drag() && !self.sidebar_transfer_drag;
         let marked = self.drop_marker == Some(DropMarker::Pinned(PinSlot::End));
         h_flex()

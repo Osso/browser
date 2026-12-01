@@ -205,7 +205,8 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [ ] Dropping a tab on either side of a pinned tile inserts it there. A pinned tab can change slots. Pinning a parent leaves its unpinned descendants in the regular list.
 - [ ] The right button on a tab's close control closes the full branch, with the configured warning policy.
 - [ ] **Edit menu layout** opens the tab or tab-panel layout preference. It must accept reordered action IDs, dividers, and named menus with their own ordered items. Removing an ID hides it; adding it again restores it. Reset restores the default layout. Hide unavailable entries and icons by preference; container names and patterns can hide destinations without deleting their containers.
-- [ ] Both tab menus offer optional Paste tabs. The tab menu can also add named copy templates, unload other tabs, close duplicates, and close descendants, a branch, tabs above, tabs below, or other tabs.
+- [ ] Both tab menus offer optional Paste tabs. The tab menu can also add named copy templates, clear cookies for a tab's site in its current WebKit session, unload other tabs, close duplicates, and close descendants, a branch, tabs above, tabs below, or other tabs.
+- [ ] Duplicate retains the copied branch's folded state and WebKit back/forward history.
 - [ ] Creating a group asks for a title by default. Cancel leaves the tree unchanged; Create groups the selected branches. The **Don't ask again** option applies after Create. Group pages use a grid by default and offer a list layout (`tab_menu_check.py`: `tree`).
 - [ ] Bulk reload allows at most five simultaneous reloads by default. Reload includes folded descendants. If the operation queues tabs, a notice displays progress and can stop pending reloads without interrupting those already started.
 - [x] Set color marks a tab row (`tab_menu_check.py`: `rows`).

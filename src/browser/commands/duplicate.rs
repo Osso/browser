@@ -17,8 +17,16 @@ impl Browser {
         for source in sources {
             self.duplicate_branch_row(source, &mut duplicates, window, cx);
         }
+        self.copy_duplicate_folds(&duplicates);
         if activate && let Some(&id) = duplicates.values().next() {
             self.reveal_and_activate(id, window, cx);
+        }
+    }
+
+    fn copy_duplicate_folds(&mut self, duplicates: &HashMap<TabId, TabId>) {
+        for (&source, &copy) in duplicates {
+            let folded = self.tree.is_folded(source);
+            self.tree.set_folded(copy, folded);
         }
     }
 

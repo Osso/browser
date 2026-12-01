@@ -57,6 +57,11 @@ impl Browser {
                 ),
             ),
         ];
+        let can_clear = ids.iter().any(|&id| self.can_clear_tab_cookies(id));
+        rows.push((
+            "clear_site_data",
+            Row::conditional("Clear site cookies", can_clear, Action::ClearSiteCookies),
+        ));
         rows.extend(self.copy_template_menu().map(|row| ("copy_templates", row)));
         rows.extend(RELATED_ACTIONS.iter().map(|&(id, label, target)| {
             let related = self.tree.related_menu_tabs(ids, target);
@@ -73,6 +78,20 @@ impl Browser {
         rows
     }
 
+    fn can_clear_tab_cookies(&self, id: TabId) -> bool {
+        self.tabs
+            .get(&id)
+            .and_then(|tab| url::Url::parse(&tab.url).ok())
+            .is_some_and(|url| matches!(url.scheme(), "http" | "https"))
+    }
+
+    pub(super) fn clear_menu_tab_cookies(&self, ids: &[TabId]) {
+        for &id in ids.iter().filter(|&&id| self.can_clear_tab_cookies(id)) {
+            self.engine
+                .send(crate::engine::Command::ClearSiteCookies(id));
+        }
+    }
+
     fn copy_template_menu(&self) -> Option<Row> {
         let prefs = self.prefs.borrow();
         let rows: Vec<_> = named_templates(prefs.str("sidebar.copy_templates"))
@@ -85,13 +104,14 @@ impl Browser {
 
     pub(super) fn edit_menu_layout(
         &mut self,
-        pref: &str,
+        pref: &'static str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.open_config(window, cx);
-        self.config_page
-            .update(cx, |config, cx| config.filter_to(pref, window, cx));
+        self.config_page.update(cx, |config, cx| {
+            config.edit_menu_preference(pref, window, cx)
+        });
     }
 
     pub(super) fn run_related_tab_action(

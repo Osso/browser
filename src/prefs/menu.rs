@@ -40,6 +40,7 @@ const TAB_ACTIONS: &[&str] = &[
     "close",
     "unload_others",
     "dedupe",
+    "clear_site_data",
     "close_descendants",
     "close_branch",
     "close_above",
@@ -83,7 +84,7 @@ pub(super) static ENTRIES: &[PrefEntry] = &[
     string(
         TAB_LAYOUT,
         TAB_DEFAULT,
-        "Tab menu: reorder IDs, use '-' for a divider, or add {\"name\":\"More\",\"items\":[\"paste\"]}. Optional IDs: copy_templates, paste, unload_others, dedupe, close_descendants, close_branch, close_above, close_below, close_others. Reset restores defaults.",
+        "Tab menu: reorder IDs, use '-' for a divider, or add {\"name\":\"More\",\"items\":[\"paste\"]}. Optional IDs: copy_templates, paste, clear_site_data, unload_others, dedupe, close_descendants, close_branch, close_above, close_below, close_others. Reset restores defaults.",
     ),
     string(
         PANEL_LAYOUT,

@@ -121,6 +121,7 @@ pub(super) enum Action {
     HidePanel(PanelId),
     EditMenu(&'static str),
     CopyTemplate(String),
+    ClearSiteCookies,
     Paste(Option<PanelId>),
     Related(RelatedTabs),
 }
