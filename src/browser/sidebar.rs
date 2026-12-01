@@ -158,12 +158,12 @@ impl Browser {
         let body = match mode {
             NavMode::Left => h_flex()
                 .h_full()
-                .child(self.render_sidebar_nav(cx))
+                .child(self.render_sidebar_nav(window, cx))
                 .child(contents),
             NavMode::Right => h_flex()
                 .h_full()
                 .child(contents)
-                .child(self.render_sidebar_nav(cx)),
+                .child(self.render_sidebar_nav(window, cx)),
             _ => h_flex().h_full().child(contents),
         };
         v_flex_full()
@@ -198,7 +198,7 @@ impl Browser {
             .flex_1()
             .min_w_0()
             .when(horizontal, |sidebar| {
-                sidebar.child(self.render_sidebar_nav(cx))
+                sidebar.child(self.render_sidebar_nav(window, cx))
             })
             .when(
                 !matches!(self.sidebar_destination(), Destination::Tabs(_)),

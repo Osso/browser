@@ -1,4 +1,6 @@
 use gpui_kit::prelude::FluentBuilder as _;
+use std::cell::Cell;
+
 use gpui_kit::*;
 
 use super::Browser;
@@ -9,6 +11,7 @@ pub(in crate::browser) struct NavPopups {
     pub(in crate::browser) recent_open: bool,
     pub(in crate::browser) recent_bottom: bool,
     pub(in crate::browser) history_open: bool,
+    pub(super) vertical_height: Cell<Pixels>,
 }
 
 impl Browser {

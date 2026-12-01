@@ -1,14 +1,17 @@
-//! Drag ordering of navigation controls in the saved token list.
+//! Resolve and persist mixed navigation order from the drag handles.
+
+use std::collections::HashSet;
 
 use gpui_kit::*;
 
 use super::{Browser, NavControl, PanelDragPreview, style};
-use crate::prefs::PrefValue;
+use crate::panel_layout::nav_panel_id;
+use crate::tabs::PanelId;
 
-#[derive(Clone, Copy)]
-struct DraggedControl(&'static str);
+#[derive(Clone)]
+struct DraggedNavItem(String);
 
-fn token(control: NavControl) -> &'static str {
+pub(super) fn control_token(control: NavControl) -> &'static str {
     match control {
         NavControl::AddPanel => "add_tp",
         NavControl::Settings => "settings",
@@ -22,88 +25,139 @@ fn token(control: NavControl) -> &'static str {
     }
 }
 
-fn reorder(text: &str, source: &str, target: &str) -> Option<String> {
+pub(super) fn panel_token(id: PanelId) -> String {
+    format!("panel-{id}")
+}
+
+fn expand_panels(text: &str, registered: &[PanelId]) -> Vec<String> {
+    let explicit: HashSet<_> = text.split_whitespace().filter_map(nav_panel_id).collect();
+    let missing = registered.iter().filter(|id| !explicit.contains(id));
+    let mut missing = missing.map(|&id| panel_token(id));
+    let mut tokens = Vec::new();
+    for token in text.split_whitespace() {
+        if token == "panels" {
+            tokens.extend(missing.by_ref());
+        }
+        if nav_panel_id(token).is_none_or(|id| registered.contains(&id)) {
+            tokens.push(token.to_owned());
+        }
+    }
+    tokens
+}
+
+fn reorder(mut tokens: Vec<String>, source: &str, target: &str) -> Option<String> {
     if source == target {
         return None;
     }
-    let mut tokens: Vec<_> = text.split_whitespace().collect();
-    if let Some(from) = tokens.iter().position(|&item| item == source) {
+    let from = tokens.iter().position(|item| item == source);
+    let to = tokens.iter().position(|item| item == target)?;
+    if let Some(from) = from {
         tokens.remove(from);
     }
-    let index = tokens
-        .iter()
-        .position(|&item| item == target)
-        .unwrap_or(tokens.len());
-    tokens.insert(index, source);
+    tokens.insert(to, source.to_owned());
     Some(tokens.join(" "))
 }
 
+fn insert_default_token(tokens: &mut Vec<String>, token: &str) {
+    if tokens.iter().any(|item| item == token) {
+        return;
+    }
+    let index = if token == "hdn" {
+        tokens
+            .iter()
+            .rposition(|item| nav_panel_id(item).is_some())
+            .map_or(0, |index| index + 1)
+    } else {
+        tokens
+            .iter()
+            .position(|item| item == "settings")
+            .unwrap_or(tokens.len())
+    };
+    tokens.insert(index, token.to_owned());
+}
+
 impl Browser {
-    pub(super) fn bind_nav_control_drag(
+    pub(super) fn bind_nav_drag(
         &self,
         button: Stateful<Div>,
-        control: NavControl,
-        label: &'static str,
+        token: String,
+        label: SharedString,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let control = token(control);
         let background = self.sidebar_appearance.toolbar_bg();
         let foreground = self.sidebar_appearance.toolbar_fg();
-        let button = button.on_drag(DraggedControl(control), move |_, _, _, cx| {
+        let button = button.on_drag(DraggedNavItem(token.clone()), move |_, _, _, cx| {
             cx.new(|_| PanelDragPreview {
-                label: label.into(),
+                label: label.clone(),
                 background,
                 foreground,
             })
         });
-        self.bind_nav_control_drop(button, control, cx)
-    }
-
-    pub(super) fn bind_nav_control_drop(
-        &self,
-        button: Stateful<Div>,
-        target: &'static str,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+        let target = token.clone();
         button
-            .drag_over::<DraggedControl>(move |button, dragged, _, _| {
+            .drag_over::<DraggedNavItem>(move |button, dragged, _, _| {
                 if target == dragged.0 {
-                    button
-                } else {
-                    button.border_1().border_color(style::accent())
+                    return button;
                 }
+                button.border_1().border_color(style::accent())
             })
-            .on_drop(cx.listener(move |this, dragged: &DraggedControl, _, cx| {
-                this.reorder_nav_control(dragged.0, target, cx);
+            .on_drop(cx.listener(move |this, dragged: &DraggedNavItem, _, cx| {
+                this.reorder_nav_items(&dragged.0, &token, cx);
             }))
     }
 
-    fn reorder_nav_control(&self, source: &str, target: &str, cx: &mut Context<Self>) {
+    fn reorder_nav_items(&self, source: &str, target: &str, cx: &mut Context<Self>) {
         let mut prefs = self.prefs.borrow_mut();
-        let Some(updated) = reorder(prefs.str("sidebar.nav_layout"), source, target) else {
+        let layout = prefs.panel_layout();
+        let tabs = layout.panels().iter().map(|panel| panel.id);
+        let auxiliary = layout.auxiliary_panels().iter().map(|panel| panel.id);
+        let registered: Vec<_> = tabs.chain(auxiliary).collect();
+        let mut tokens = expand_panels(prefs.str("sidebar.nav_layout"), &registered);
+        insert_default_token(&mut tokens, target);
+        let Some(updated) = reorder(tokens, source, target) else {
             return;
         };
-        if let Err(error) = prefs.set("sidebar.nav_layout", PrefValue::Str(updated)) {
-            log::error!("reorder navigation controls: {error}");
+        if let Err(error) = prefs.save_nav_order(updated) {
+            log::error!("reorder navigation: {error}");
             return;
         }
+        self.session_changed(cx);
         cx.refresh_windows();
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::reorder;
+    use super::{expand_panels, insert_default_token, reorder};
 
     #[test]
-    fn moving_static_controls_preserves_the_other_nav_tokens() {
+    fn moving_items_persists_mixed_navigation_around_individual_panels() {
+        let original = "panels add_tp sp-0 sd-0 settings";
+        let registered = [4, 9, 15];
+        let tokens = expand_panels(original, &registered);
+        let moved = reorder(tokens, "sd-0", "panel-9").unwrap();
         assert_eq!(
-            reorder("panels add_tp sp-0 settings", "settings", "panels").as_deref(),
-            Some("settings panels add_tp sp-0")
+            moved,
+            "panel-4 sd-0 panel-9 panel-15 panels add_tp sp-0 settings"
         );
+        let tokens = expand_panels(&moved, &registered);
+        let moved = reorder(tokens, "sp-0", "panel-4").unwrap();
         assert_eq!(
-            reorder("panels add_tp sp-0 settings", "bookmarks", "add_tp").as_deref(),
-            Some("panels bookmarks add_tp sp-0 settings")
+            moved,
+            "sp-0 panel-4 sd-0 panel-9 panel-15 panels add_tp settings"
+        );
+        let tokens = expand_panels(&moved, &registered);
+        let moved = reorder(tokens, "panel-4", "panel-9").unwrap();
+        assert_eq!(
+            moved,
+            "sp-0 sd-0 panel-9 panel-4 panel-15 panels add_tp settings"
+        );
+        let mut tokens = expand_panels(&moved, &[4, 15, 20]);
+        insert_default_token(&mut tokens, "hdn");
+        let moved = reorder(tokens, "hdn", "sd-0").unwrap();
+        assert_eq!(
+            moved,
+            "sp-0 hdn sd-0 panel-4 panel-15 panel-20 panels add_tp settings"
         );
     }
 }

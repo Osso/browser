@@ -88,8 +88,10 @@ pub enum NavControl {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NavItem {
     Panels,
-    Spacer,
-    Delimiter,
+    Panel(PanelId),
+    Spacer(usize),
+    Delimiter(usize),
+    Picker,
     Control(NavControl),
 }
 
@@ -99,11 +101,12 @@ pub fn nav_items(text: &str) -> Result<Vec<NavItem>, String> {
     let mut seen = HashSet::new();
     let items = text
         .split_whitespace()
-        .map(|token| {
+        .enumerate()
+        .map(|(index, token)| {
             if !seen.insert(token) {
                 return Err(format!("Duplicate navigation item {token:?}"));
             }
-            nav_item(token)
+            nav_item(index, token)
         })
         .collect::<Result<Vec<_>, _>>()?;
     if !items.contains(&NavItem::Panels) {
@@ -112,9 +115,10 @@ pub fn nav_items(text: &str) -> Result<Vec<NavItem>, String> {
     Ok(items)
 }
 
-fn nav_item(token: &str) -> Result<NavItem, String> {
+fn nav_item(index: usize, token: &str) -> Result<NavItem, String> {
     let control = match token {
         "panels" => return Ok(NavItem::Panels),
+        "hdn" => return Ok(NavItem::Picker),
         "add_tp" => NavControl::AddPanel,
         "settings" => NavControl::Settings,
         "search" => NavControl::Search,
@@ -124,11 +128,21 @@ fn nav_item(token: &str) -> Result<NavItem, String> {
         "bookmarks" => NavControl::Bookmarks,
         "history" => NavControl::History,
         "recently_closed" => NavControl::RecentlyClosed,
-        token if token.starts_with("sp-") => return Ok(NavItem::Spacer),
-        token if token.starts_with("sd-") => return Ok(NavItem::Delimiter),
-        _ => return Err(format!("Unknown navigation item {token:?}")),
+        token if token.starts_with("sp-") => return Ok(NavItem::Spacer(index)),
+        token if token.starts_with("sd-") => return Ok(NavItem::Delimiter(index)),
+        _ => {
+            return nav_panel_id(token)
+                .map(NavItem::Panel)
+                .ok_or_else(|| format!("Unknown navigation item {token:?}"));
+        }
     };
     Ok(NavItem::Control(control))
+}
+
+pub(crate) fn nav_panel_id(token: &str) -> Option<PanelId> {
+    let suffix = token.strip_prefix("panel-")?;
+    let id: PanelId = suffix.parse().ok()?;
+    (id.to_string() == suffix).then_some(id)
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -506,6 +520,19 @@ impl PanelLayout {
         }
     }
 
+    pub(crate) fn order_by_nav(&mut self, tokens: &str) {
+        let ranks: std::collections::HashMap<_, _> = tokens
+            .split_whitespace()
+            .enumerate()
+            .filter_map(|(index, token)| Some((nav_panel_id(token)?, index)))
+            .collect();
+        self.panels
+            .sort_by_key(|panel| ranks.get(&panel.id).copied().unwrap_or(usize::MAX));
+        self.auxiliary
+            .sort_by_key(|panel| ranks.get(&panel.id).copied().unwrap_or(usize::MAX));
+    }
+
+    #[cfg(test)]
     pub fn reorder(&mut self, source: PanelId, target: PanelId) {
         let Some(from) = self.index(source) else {
             return;
@@ -527,6 +554,7 @@ impl PanelLayout {
         }
     }
 
+    #[cfg(test)]
     fn index(&self, id: PanelId) -> Option<usize> {
         self.panels.iter().position(|panel| panel.id == id)
     }

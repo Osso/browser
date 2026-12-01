@@ -34,7 +34,7 @@ impl Browser {
         &self,
         index: usize,
     ) -> Option<PanelShortcutTarget> {
-        let plan = self.plan_nav(self.nav_mode() == NavMode::Inline);
+        let plan = self.plan_nav(self.nav_mode());
         if let Some(entry) = plan.numbered_panel(index) {
             return self.nav_target(entry);
         }
@@ -53,9 +53,9 @@ impl Browser {
     pub(in crate::browser) fn ordered_nav_targets(
         &self,
     ) -> Vec<(PanelShortcutTarget, Option<usize>)> {
-        let inline = self.nav_mode() == NavMode::Inline;
-        self.plan_nav(inline)
-            .keyboard_order(inline)
+        let mode = self.nav_mode();
+        self.plan_nav(mode)
+            .keyboard_order(mode == NavMode::Inline)
             .into_iter()
             .filter_map(|(entry, picker_index)| Some((self.nav_target(entry)?, picker_index)))
             .collect()

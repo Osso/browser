@@ -212,26 +212,6 @@ impl Browser {
         true
     }
 
-    pub(super) fn reorder_panels(
-        &mut self,
-        source: PanelId,
-        target: PanelId,
-        cx: &mut Context<Self>,
-    ) {
-        if source == target {
-            return;
-        }
-        let mut layout = self.panel_layout();
-        layout.reorder(source, target);
-        let saved = self.prefs.borrow_mut().save_panel_layout(layout);
-        if let Err(error) = saved {
-            log::error!("reorder panels: {error}");
-            return;
-        }
-        self.session_changed(cx);
-        cx.refresh_windows();
-    }
-
     fn panel_layout(&self) -> PanelLayout {
         self.prefs.borrow().panel_layout().clone()
     }

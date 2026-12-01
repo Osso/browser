@@ -509,6 +509,18 @@ impl Prefs {
         Ok(())
     }
 
+    pub(crate) fn save_nav_order(&mut self, tokens: String) -> Result<(), String> {
+        nav_items(&tokens)?;
+        let mut layout = self.panel_layout.clone();
+        layout.order_by_nav(&tokens);
+        let mut values = self.modified.clone();
+        values.insert("sidebar.nav_layout".into(), PrefValue::Str(tokens));
+        write_preferences(&self.path, &values, &layout)?;
+        self.panel_layout = layout;
+        self.modified = values;
+        Ok(())
+    }
+
     pub(crate) fn clear_panel_container(&mut self, id: &str) -> Result<(), String> {
         let mut layout = self.panel_layout.clone();
         layout.clear_container(id);
