@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use chrono::{Local, TimeZone};
 use gpui_kit::component::{h_flex, v_flex};
@@ -57,7 +57,8 @@ pub struct HistoryPanel {
     queried_icons: HashSet<String>,
     menu: Option<menu::HistoryMenu>,
     site_deletion: Option<Task<()>>,
-    title_refresh_pending: bool,
+    title_refresh_epoch: Instant,
+    title_refresh_task: Option<Task<()>>,
     days: Vec<Day>,
     rows: Vec<HistoryRow>,
     visit_rows: Vec<usize>,
@@ -173,7 +174,8 @@ impl HistoryPanel {
             queried_icons: HashSet::new(),
             menu: None,
             site_deletion: None,
-            title_refresh_pending: false,
+            title_refresh_epoch: Instant::now(),
+            title_refresh_task: None,
             scroll: UniformListScrollHandle::new(),
             selected: None,
             keyboard_anchor: None,
@@ -192,6 +194,12 @@ impl HistoryPanel {
         }
         if self.domain.as_deref() != query {
             self.domain = None;
+        }
+        if self.query.is_none() {
+            self.title_refresh_epoch = Instant::now();
+        }
+        if query.is_none() {
+            self.title_refresh_task.take();
         }
         self.query = query.map(str::to_owned);
         self.selection.clear();
@@ -262,23 +270,21 @@ impl HistoryPanel {
         }
         let interval = self.prefs.borrow().int("history.title_update_interval_ms");
         if interval == 0 {
+            self.title_refresh_task.take();
             self.refresh(cx);
             return;
         }
-        if self.title_refresh_pending {
+        if self.title_refresh_task.is_some() {
             return;
         }
-        self.title_refresh_pending = true;
-        cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(interval as u64))
-                .await;
+        let delay = next_title_tick(interval as u64, self.title_refresh_epoch.elapsed());
+        self.title_refresh_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
             let _ = this.update(cx, |this, cx| {
-                this.title_refresh_pending = false;
+                this.title_refresh_task.take();
                 this.refresh_if_visible(cx);
             });
-        })
-        .detach();
+        }));
     }
 
     fn query_rendered_icons(&mut self, range: std::ops::Range<usize>, cx: &mut Context<Self>) {
@@ -567,9 +573,26 @@ impl Render for HistoryPanel {
     }
 }
 
+fn next_title_tick(interval_ms: u64, since_open: Duration) -> Duration {
+    let elapsed_in_tick = (since_open.as_millis() % u128::from(interval_ms)) as u64;
+    Duration::from_millis(interval_ms - elapsed_in_tick)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Day, GroupFolding, format_time};
+    use super::{Day, GroupFolding, format_time, next_title_tick};
+    use std::time::Duration;
+
+    #[test]
+    fn titles_updated_at_different_times_share_the_same_refresh_tick() {
+        let tick = |changed_at_ms| {
+            let elapsed = Duration::from_millis(changed_at_ms);
+            elapsed + next_title_tick(1100, elapsed)
+        };
+        assert_eq!(tick(500), Duration::from_millis(1100));
+        assert_eq!(tick(1000), Duration::from_millis(1100));
+        assert_eq!(tick(1200), Duration::from_millis(2200));
+    }
     use crate::history::Visit;
 
     fn day(label: &str, timestamp_ms: i64) -> Day {

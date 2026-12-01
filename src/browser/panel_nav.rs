@@ -1,12 +1,14 @@
 //! Sidebar nav layout, panel drag reordering, and optional launcher buttons.
 
 mod audio;
+mod counts;
 mod keyboard;
 mod order;
 mod plan;
 mod popups;
 mod subpanels;
 
+use counts::count_badge;
 use order::{control_token, panel_token};
 use plan::{Entry, NavPlan};
 
@@ -278,23 +280,6 @@ impl Browser {
                     this.panel_button_click(panel, window, cx);
                 }
             }))
-    }
-
-    fn nav_panel_count(&self, panel: PanelId, active: bool) -> Option<String> {
-        if !self.prefs.borrow().bool("sidebar.nav_counts") {
-            return None;
-        }
-        let filter = self.sidebar_search.needle().filter(|_| active);
-        let count = match filter {
-            Some(query) => self
-                .tree
-                .panel_tab_ids(panel, false)
-                .into_iter()
-                .filter(|&id| self.tab_matches_search(id, query))
-                .count(),
-            None => self.tree.count(panel),
-        };
-        nav_count_label(count)
     }
 
     fn render_picker_toggle(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -569,20 +554,6 @@ impl Browser {
         }
     }
 
-    fn nav_auxiliary_count(
-        &self,
-        panel: &crate::panel_layout::AuxiliaryPanel,
-        active: bool,
-    ) -> Option<String> {
-        if panel.kind != AuxiliaryPanelKind::Bookmarks
-            || !self.prefs.borrow().bool("sidebar.nav_counts")
-        {
-            return None;
-        }
-        let filter = self.sidebar_search.needle().filter(|_| active);
-        nav_count_label(self.bookmark_nav_count(panel.root, filter))
-    }
-
     fn bookmarks_reclick(&self, cx: &mut Context<Self>) {
         if self.prefs.borrow().str("sidebar.active_bookmarks_click") == "scroll" {
             self.scroll_bookmarks_to_edge(cx);
@@ -685,22 +656,6 @@ fn position_in_nav(mode: NavMode, position: Point<Pixels>) -> bool {
         }
         NavMode::Hidden => false,
     }
-}
-
-fn nav_count_label(count: usize) -> Option<String> {
-    (count != 0).then(|| count.to_string())
-}
-
-fn count_badge(count: String, picker: bool, color: Rgba) -> Div {
-    div()
-        .absolute()
-        .top_0()
-        .right(scaled_px(if picker { style::MARGIN } else { 0. }))
-        .text_size(scaled_px(style::NAV_COUNT_FONT))
-        .line_height(scaled_px(style::NAV_COUNT_LINE))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(color)
-        .child(count)
 }
 
 fn nav_item_button(

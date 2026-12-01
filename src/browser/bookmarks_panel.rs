@@ -472,21 +472,6 @@ impl Browser {
             .collect()
     }
 
-    pub(super) fn bookmark_nav_count(
-        &self,
-        root: Option<BookmarkId>,
-        filter: Option<&str>,
-    ) -> usize {
-        if let Some(needle) = filter {
-            return self.bookmark_search_results(needle).len();
-        }
-        let counts = self.bookmarks.tree.folder_counts();
-        match root {
-            Some(root) => counts.get(&root).copied().unwrap_or_default(),
-            None => ROOTS.iter().filter_map(|(id, _)| counts.get(id)).sum(),
-        }
-    }
-
     pub(super) fn bookmark_search_results(&self, needle: &str) -> Vec<(usize, ResultKey)> {
         self.filtered_bookmark_view(needle)
             .into_iter()

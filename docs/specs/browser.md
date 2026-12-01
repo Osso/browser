@@ -388,7 +388,8 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [ ] Delete visits removes only the selected visit IDs and also keeps the filter.
 - [x] History selects the next 50 visits from a 205,000-visit timeline. Deleting an imported visit preserves the distinct microsecond timestamps of retained visits (`history.rs`).
 - [x] Mouse preferences select current tab, new tab, or delete-visit actions, and set activation and placement for new tabs (`history_panel/visit_rows.rs`: `history_mouse_defaults_and_overrides_choose_the_expected_action`).
-- [ ] `sidebar.history_subpanel` also shows the History launcher in the hidden menu when `sidebar.subpanel_history` is enabled. `history.title_update_interval_ms` controls the title refresh interval (default 1,100 ms).
+- [ ] `sidebar.history_subpanel` also shows the History launcher in the hidden menu when `sidebar.subpanel_history` is enabled.
+- [ ] Refresh changed titles on a fixed cadence while History is visible (default 1,100 ms). A zero interval refreshes immediately. The profile history index can persist a new title before the view updates.
 - [x] Clearing history requires confirmation and empties the panel and file (`history_check.py`: `first Clear history click requests confirmation without erasing`, `second Clear history click empties panel and file`)
 - [x] `import_history` merges eligible HTTP(S) visits from a Firefox Places copy at their original times without losing existing visits or adding duplicates; it refuses to replace history in use (`examples/import_history.rs`, `scripts/history_import_check.py`).
 
