@@ -190,7 +190,9 @@ def check_bookmarks_and_history(checks, seat, base):
         checks.check(seat, "History menu copies the selected visit and clears search by default",
                      history_copy_clears_search,
                      action=lambda: click_word(seat, menu, RESULT_MENU, "URLs"))
-    press_search(seat, "Quartz")
+    checks.check(seat, "History search can reopen after closing its result menu",
+                 panel_text(("quartz noise",), ("cobalt branch", "orchard amber")),
+                 action=lambda: press_search(seat, "Quartz"))
     seat.key("Down")
     checks.check(seat, "Enter opens the chosen history visit", page_text("QUARTZ LANDING"), action=lambda: seat.key("Return"))
     seat.click(*CLOCK)

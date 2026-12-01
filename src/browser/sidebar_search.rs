@@ -633,8 +633,7 @@ impl Browser {
         let searching_menu_panel =
             self.sidebar_destination().view() == view && self.sidebar_search.needle().is_some();
         if searching_menu_panel && !self.prefs.borrow().bool("search.menu_trigger") {
-            self.reset_sidebar_query(window, cx);
-            self.sidebar_search.dynamic_open = false;
+            self.clear_sidebar_search(window, cx);
         }
     }
 

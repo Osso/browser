@@ -3,6 +3,7 @@ use gpui_kit::*;
 use super::{Browser, Destination, Direction, ResultKey, next_result};
 use crate::browser::commands::PanelShortcutTarget;
 use crate::browser::sidebar::reveal_tab_list_item;
+use crate::browser::style::{self, scaled_px};
 use crate::browser::tab_menu::Target;
 use crate::settings::SearchShortcut;
 
@@ -180,11 +181,8 @@ impl Browser {
             ResultKey::Tab(_) => self.sidebar_search.tab_list.bounds_for_item(*index),
             ResultKey::Bookmark(_) => self.sidebar_search.scroll.bounds_for_item(*index),
         };
-        let Some(bounds) = bounds else {
-            return;
-        };
+        let origin = bounds.map_or_else(search_menu_origin, |bounds| bounds.bottom_left());
         cx.stop_propagation();
-        let origin = point(bounds.left(), bounds.bottom());
         match key {
             ResultKey::Tab(id) => self.open_tab_menu(Target::Tab(*id), origin, window, cx),
             ResultKey::Bookmark(id) => self.open_bookmark_menu(*id, origin, window, cx),
@@ -225,6 +223,11 @@ impl Browser {
         }
         cx.notify();
     }
+}
+
+fn search_menu_origin() -> Point<Pixels> {
+    let y = style::SIDEBAR_TOP + style::NAV_HEIGHT + style::SIDEBAR_SEARCH_HEIGHT;
+    point(scaled_px(style::MARGIN), scaled_px(y))
 }
 
 fn next_auxiliary_preview(
