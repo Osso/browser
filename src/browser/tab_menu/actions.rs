@@ -45,6 +45,8 @@ impl Browser {
             Action::NewPanel => self.create_panel_popup(Vec::new(), window, cx),
             Action::EditPanel(panel) => self.edit_panel_popup(panel, window, cx),
             Action::RemovePanel(panel) => self.remove_panel_popup(panel, window, cx),
+            Action::MoveToNewWindow => self.move_tabs_to_new_window(ids, window, cx),
+            Action::ChooseWindow => self.open_window_picker(ids, window, cx),
             Action::SetContainer(destination) => {
                 self.reopen_menu_tabs(ids, destination, window, cx)
             }

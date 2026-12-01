@@ -71,6 +71,8 @@ pub(super) enum Action {
     NewPanel,
     EditPanel(PanelId),
     RemovePanel(PanelId),
+    MoveToNewWindow,
+    ChooseWindow,
     SetContainer(Option<ContainerId>),
     Color(Option<u32>),
     Sort(SortKey, bool),
@@ -172,7 +174,7 @@ impl Browser {
         let popup = self.tab_menu.as_ref()?;
         let menu = match popup.target {
             Target::Tab(tab) => {
-                self.tab_menu_entries(&self.selection.menu_targets(&self.tree, tab))?
+                self.tab_menu_entries(&self.selection.menu_targets(&self.tree, tab), cx)?
             }
             Target::Panel(panel) => self.panel_menu_entries(panel),
         };
@@ -209,26 +211,26 @@ impl Browser {
         cx.notify();
     }
 
-    fn tab_menu_entries(&self, ids: &[TabId]) -> Option<Menu> {
+    fn tab_menu_entries(&self, ids: &[TabId], cx: &App) -> Option<Menu> {
         let &first = ids.first()?;
         let state = self.tabs.get(&first)?;
         let pinned = self.tree.is_pinned(first);
         let tools = tab_tools(!self.closed_tabs.is_empty(), state.muted);
-        let rows = self.tab_menu_rows(ids, first, pinned, state.color)?;
+        let panel = self.tree.panel(first)?;
+        let rows = self.tab_menu_rows(ids, pinned, state.color, panel, cx);
         Some(Menu { tools, rows })
     }
 
     fn tab_menu_rows(
         &self,
         ids: &[TabId],
-        first: TabId,
         pinned: bool,
         color: Option<u32>,
-    ) -> Option<Vec<Row>> {
-        let mut rows = Vec::new();
-        if !pinned {
-            rows.push(self.move_submenu(self.tree.panel(first)?));
-        }
+        panel: PanelId,
+        cx: &App,
+    ) -> Vec<Row> {
+        let panel_move = (!pinned).then_some(panel);
+        let mut rows = vec![self.move_submenu(panel_move, self.other_windows_available(cx))];
         rows.extend(self.container_submenu(ids));
         rows.extend([
             color_submenu((ids.len() == 1).then_some(color)),
@@ -247,7 +249,7 @@ impl Browser {
             Row::Separator,
             Row::conditional("Close", self.tabs.len() > 1, Action::Close),
         ]);
-        Some(rows)
+        rows
     }
 
     fn container_submenu(&self, ids: &[TabId]) -> Option<Row> {
@@ -365,22 +367,29 @@ fn tab_operations(pinned: bool, count: usize, can_unload: bool) -> Vec<Row> {
 }
 
 impl Browser {
-    fn move_submenu(&self, current: PanelId) -> Row {
-        // Move-to-window destinations can also be added to this submenu.
+    fn move_submenu(&self, current: Option<PanelId>, has_other_window: bool) -> Row {
+        let mut rows = Vec::new();
+        if let Some(current) = current {
+            rows.extend(self.panel_move_rows(current));
+        }
+        rows.extend([
+            Row::action("New window", Action::MoveToNewWindow),
+            Row::conditional("Window…", has_other_window, Action::ChooseWindow),
+        ]);
+        Row::submenu("Move to", rows)
+    }
+
+    fn panel_move_rows(&self, current: PanelId) -> [Row; 2] {
         let panels = self
             .panel_ids()
             .into_iter()
             .filter(|&panel| panel != current);
-        let rows = panels
-            .map(|panel| Row::action(self.panel(panel).name.clone(), Action::Move(panel)))
-            .collect();
-        Row::submenu(
-            "Move to",
-            vec![
-                Row::submenu("Panel", rows),
-                Row::action("New panel", Action::MoveToNewPanel),
-            ],
-        )
+        let targets =
+            panels.map(|panel| Row::action(self.panel(panel).name.clone(), Action::Move(panel)));
+        [
+            Row::submenu("Panel", targets.collect()),
+            Row::action("New panel", Action::MoveToNewPanel),
+        ]
     }
 }
 
