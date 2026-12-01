@@ -26,7 +26,7 @@ from PIL import Image, ImageOps
 from layout import (
     ROOT, PAGE_X, PAGE_Y, PROBE_FIELD, PROBE_LINK, PAGE_MIDDLE, SIDEBAR_EMPTY,
     FIRST_TAB_ROW, SECOND_TAB_ROW, PANEL_TABS, PANEL_REDDIT, REDDIT_NEW_TAB,
-    SETTINGS_BUTTON, CONFIG_FILTER, CONFIG_ROW_ACTION, CONFIG_WIKIPEDIA_CHOICE,
+    SETTINGS_BUTTON, CONFIG_FILTER, CONFIG_ROW_ACTION, CONFIG_WIKIPEDIA_CHOICE, CONFIG_NAME_ROWS,
     ADDRESS_REGION, SEARCH_ROW, TAB_LIST_REGION, PROBE_FIELD_TEXT,
     SCREEN_WIDTH, SCREEN_HEIGHT,
 )
@@ -254,8 +254,8 @@ def check_config_filter(s: Smoke):
         return ready, f"{address}\n{tabs}\n{text}"
 
     def config_filtered():
-        text = s.region(bounds)
-        return "search.default_engine" in text and "history.enabled" not in text, text
+        text = s.region(CONFIG_NAME_ROWS)
+        return re.findall(r"^[a-z]\w*(?:\.\w+)+$", text, re.M) == ["search.default_engine"], text
 
     s.seat.click(*SETTINGS_BUTTON)
     s.wait_for("settings opens about:config in a new tab", config_open)
