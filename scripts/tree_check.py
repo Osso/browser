@@ -133,7 +133,7 @@ def held_drag(c, title, rows, *, drop=False):
         c.seat.move(*PARK)
 
 
-def drag_hover(c):
+def folded_drag_fixture(c):
     c.start()
     _, rows = c.expect_rows("Atlas")
     c.child("Atlas", "Cedar", rows)
@@ -141,6 +141,11 @@ def drag_hover(c):
     _, rows = c.expect_rows("Atlas", "Cedar", "Birch")
     c.fold("Atlas", rows)
     _, rows = c.expect_rows("Atlas", "Birch")
+    return rows
+
+
+def drag_hover(c):
+    rows = folded_drag_fixture(c)
     with held_drag(c, "Birch", rows) as dragged_rows:
         y = dragged_rows["Atlas"][1]
         c.seat.move(SIDEBAR * 2 // 3, y)
@@ -151,6 +156,22 @@ def drag_hover(c):
         c.seat.move(*PARK)
         c.expect_rows("Atlas", "Cedar", "Birch", label="indent-hover-expanded-branch")
     c.expect_rows("Atlas", "Cedar", "Birch", label="cancelled-drag-keeps-order")
+
+
+def drag_modifier(c):
+    rows = folded_drag_fixture(c)
+    with held_drag(c, "Birch", rows) as dragged_rows:
+        y = dragged_rows["Atlas"][1]
+        started = time.monotonic()
+        c.seat.move(STYLE["DRAG_POINTER_WIDTH"] // 2, y)
+        c.seat.run("wtype", "-M", "shift", "-s", "200", "-m", "shift")
+        early = c.snap("modifier-skip-delay")
+        require(time.monotonic() - started < 1.6, "screenshot missed the configured delay")
+        require("Cedar" in c.rows(early), "modifier did not reveal Cedar before the delay")
+        # A second toggle after the ordinary delay would hide Cedar again.
+        time.sleep(1.8)
+        c.seat.move(*PARK)
+        c.expect_rows("Atlas", "Cedar", "Birch", label="modifier-release-keeps-branch-open")
 
 
 def panel_drop_start(c):
@@ -238,6 +259,7 @@ CASES = [
     (background_expands_parent, settings(auto_expand_on_new=True)),
     (group_on_close, settings(auto_group_on_close=True)),
     (drag_hover, ""),
+    (drag_modifier, settings(dnd_expand_modifier="shift", dnd_expand_delay=1600)),
     (panel_drop_start, settings(dnd_tab_to_panel_position="start", activate_last_on_panel_switch=False)),
     (hover_switches_panel, ""),
     (hidden_panel_drop, ""),

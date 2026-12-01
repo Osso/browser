@@ -18,14 +18,27 @@ pub(super) struct DragHover {
     bounds: Bounds<Pixels>,
     modifiers: Modifiers,
     tasks: Vec<Task<()>>,
+    completed: Vec<HoverEffect>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum HoverEffect {
     Activate(TabId),
     ToggleBranch(TabId),
     SwitchPanel(PanelId),
     ShowHiddenPanels,
+}
+
+impl HoverEffect {
+    fn delay(self, prefs: &Prefs, modifiers: Modifiers) -> Duration {
+        let (delay, modifier) = match self {
+            Self::Activate(_) => ("tabs.dnd_activate_delay", "tabs.dnd_activate_modifier"),
+            Self::ToggleBranch(_) => ("tabs.dnd_expand_delay", "tabs.dnd_expand_modifier"),
+            Self::SwitchPanel(_) => return NAV_HOVER_DELAY,
+            Self::ShowHiddenPanels => return HIDDEN_NAV_HOVER_DELAY,
+        };
+        hover_delay(prefs, modifiers, delay, modifier)
+    }
 }
 
 impl Browser {
@@ -54,26 +67,31 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         let modifiers = window.modifiers();
-        let unchanged = self
+        let mut completed = Vec::new();
+        if let Some(hover) = self
             .drag_hover
-            .as_ref()
-            .is_some_and(|hover| hover.target == target && hover.modifiers == modifiers);
-        if unchanged {
-            if let Some(hover) = &mut self.drag_hover {
-                hover.bounds = bounds;
+            .as_mut()
+            .filter(|hover| hover.target == target)
+        {
+            hover.bounds = bounds;
+            if hover.modifiers == modifiers {
+                return;
             }
-            return;
+            completed = std::mem::take(&mut hover.completed);
         }
-        let effects = self.drag_hover_effects(target, modifiers);
-        let tasks = effects
+        let prefs = self.prefs.borrow();
+        let tasks = self
+            .drag_hover_effects(target, &prefs)
             .into_iter()
-            .map(|(effect, delay)| schedule_hover(effect, delay, window, cx))
+            .filter(|effect| !completed.contains(effect))
+            .map(|effect| schedule_hover(effect, effect.delay(&prefs, modifiers), window, cx))
             .collect();
         self.drag_hover = Some(DragHover {
             target,
             bounds,
             modifiers,
             tasks,
+            completed,
         });
     }
 
@@ -86,58 +104,28 @@ impl Browser {
         }
     }
 
-    fn drag_hover_effects(
-        &self,
-        target: HoverTarget,
-        modifiers: Modifiers,
-    ) -> Vec<(HoverEffect, Duration)> {
+    fn drag_hover_effects(&self, target: HoverTarget, prefs: &Prefs) -> Vec<HoverEffect> {
         match target {
             HoverTarget::Panel(panel)
                 if panel != self.active_panel || self.sidebar_view != SidebarView::Tabs =>
             {
-                vec![(HoverEffect::SwitchPanel(panel), NAV_HOVER_DELAY)]
+                vec![HoverEffect::SwitchPanel(panel)]
             }
             HoverTarget::HiddenPanels if !self.hidden_panels_open => {
-                vec![(HoverEffect::ShowHiddenPanels, HIDDEN_NAV_HOVER_DELAY)]
+                vec![HoverEffect::ShowHiddenPanels]
             }
-            HoverTarget::Tab { id, pointer } => self.row_hover_effects(id, pointer, modifiers),
+            HoverTarget::Tab { id, pointer } => self.row_hover_effects(id, pointer, prefs),
             _ => Vec::new(),
         }
     }
 
-    fn row_hover_effects(
-        &self,
-        id: TabId,
-        pointer: bool,
-        modifiers: Modifiers,
-    ) -> Vec<(HoverEffect, Duration)> {
-        let prefs = self.prefs.borrow();
+    fn row_hover_effects(&self, id: TabId, pointer: bool, prefs: &Prefs) -> Vec<HoverEffect> {
         let expand_mode = prefs.str("tabs.dnd_expand");
         let on_pointer = expand_mode == "pointer" && pointer;
         let can_activate = prefs.bool("tabs.dnd_activate") && !on_pointer;
         let can_expand = self.tree.is_parent(id) && (on_pointer || expand_mode == "hover");
-        let activate = can_activate.then(|| {
-            (
-                HoverEffect::Activate(id),
-                hover_delay(
-                    &prefs,
-                    modifiers,
-                    "tabs.dnd_activate_delay",
-                    "tabs.dnd_activate_modifier",
-                ),
-            )
-        });
-        let expand = can_expand.then(|| {
-            (
-                HoverEffect::ToggleBranch(id),
-                hover_delay(
-                    &prefs,
-                    modifiers,
-                    "tabs.dnd_expand_delay",
-                    "tabs.dnd_expand_modifier",
-                ),
-            )
-        });
+        let activate = can_activate.then_some(HoverEffect::Activate(id));
+        let expand = can_expand.then_some(HoverEffect::ToggleBranch(id));
         activate.into_iter().chain(expand).collect()
     }
 
@@ -147,12 +135,13 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(hover) = self.drag_hover.as_ref() else {
+        let Some(hover) = self.drag_hover.as_mut() else {
             return;
         };
         if !cx.has_active_drag() || !hover.bounds.contains(&window.mouse_position()) {
             return;
         }
+        hover.completed.push(effect);
         match effect {
             HoverEffect::Activate(id) if self.tabs.contains_key(&id) => {
                 self.select_tab(id, window, cx)
@@ -208,7 +197,7 @@ fn hover_delay(
 
 #[cfg(test)]
 mod tests {
-    use super::hover_delay;
+    use super::HoverEffect;
     use crate::prefs::{PrefValue, Prefs};
     use gpui_kit::Modifiers;
     use std::time::Duration;
@@ -227,24 +216,13 @@ mod tests {
             control: true,
             ..Modifiers::default()
         };
-        let activate = |mods| {
-            hover_delay(
-                &prefs,
-                mods,
-                "tabs.dnd_activate_delay",
-                "tabs.dnd_activate_modifier",
-            )
-        };
-        assert_eq!(activate(Modifiers::default()), Duration::from_millis(1200));
-        assert_eq!(activate(ctrl), Duration::ZERO);
+        let activate = HoverEffect::Activate(1);
+        let expand = HoverEffect::ToggleBranch(1);
         assert_eq!(
-            hover_delay(
-                &prefs,
-                ctrl,
-                "tabs.dnd_expand_delay",
-                "tabs.dnd_expand_modifier"
-            ),
-            Duration::from_millis(750)
+            activate.delay(&prefs, Modifiers::default()),
+            Duration::from_millis(1200)
         );
+        assert_eq!(activate.delay(&prefs, ctrl), Duration::ZERO);
+        assert_eq!(expand.delay(&prefs, ctrl), Duration::from_millis(750));
     }
 }
