@@ -174,6 +174,7 @@ impl Browser {
             | Event::Title { tab, .. }
             | Event::Uri { tab, .. }
             | Event::Loading { tab, .. }
+            | Event::SiteConnection { tab, .. }
             | Event::Audio { tab, .. }
             | Event::MediaPlayback { tab, .. }
             | Event::Favicon { tab, .. }

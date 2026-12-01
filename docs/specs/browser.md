@@ -384,6 +384,12 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] An `=` query can reopen the active web tab in another container or move it into an existing tab group. Both commands start enabled with empty prefixes and have separate toggles and prefixes (`panel_commands.rs`: target tests; `toolbar_check.py`: `reopen-container-keeps-tab-id` checks the original tab ID, destination container, and a fresh rendered page; `panels_check.py`: site route and address group move).
 - [ ] Unmatched `=` queries do not navigate.
 
+### Site connection information
+
+- [ ] The site information button opens a native popup by click, Enter or Space. It has an accessible name and a visible focus ring. Escape closes the popup and returns keyboard focus to the button.
+- [ ] Show the committed main page's hostname and WebKit's certificate result. Show the subject, issuer and validity dates when available. Show distinct states for HTTP, internal pages, missing information and a certificate that did not verify. Do not change WebKit's certificate error policy.
+- [ ] Clear old connection information when a new navigation starts. After a redirect, show only information for the final destination. Close the popup on tab switch and show only the selected tab's information when it reopens. Text in the address editor must not change the connection result.
+
 ### Sidebar search
 
 - [x] Ctrl+F opens and focuses the dynamic sidebar search bar; Escape clears it. `search.bar_mode` defaults to `dynamic`; `static` always shows the bar and `none` disables it (`search_check.py`).

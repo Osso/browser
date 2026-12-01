@@ -85,7 +85,10 @@ impl Browser {
             if id == self.active || self.is_unloaded(id) {
                 continue;
             }
-            self.update_tab(id, |tab| tab.view = ViewLifecycle::Unloaded);
+            self.update_tab(id, |tab| {
+                tab.view = ViewLifecycle::Unloaded;
+                tab.site_connection = Default::default();
+            });
             self.engine.send(Command::Unload(id));
         }
     }
@@ -255,6 +258,7 @@ impl Browser {
             Event::Title { tab, .. }
             | Event::Uri { tab, .. }
             | Event::Loading { tab, .. }
+            | Event::SiteConnection { tab, .. }
             | Event::Audio { tab, .. }
             | Event::Favicon { tab, .. }
             | Event::Navigation { tab, .. }

@@ -375,6 +375,7 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.update_tab(id, |state| state.site_connection = Default::default());
         if is_internal_url(url) {
             let title = if url == GROUP_URL { "Tab group" } else { url };
             self.update_tab(id, |state| {

@@ -27,6 +27,7 @@ use wpe_webkit::{
 
 mod session_history;
 mod sessions;
+pub(crate) mod site_connection;
 mod tab_containers;
 mod tab_media;
 mod tab_site_data;
@@ -219,6 +220,10 @@ pub enum Event {
     Uri {
         tab: TabId,
         uri: String,
+    },
+    SiteConnection {
+        tab: TabId,
+        connection: site_connection::SiteConnection,
     },
     Cursor {
         tab: TabId,
@@ -890,6 +895,7 @@ struct EngineTab {
     view: wpe_platform::View,
     surface: Option<WaylandObject>,
     close_handler: glib::SignalHandlerId,
+    connection_signals: site_connection::ConnectionSignals,
     passkeys: ViewPasskeyState,
     passkey_router: PasskeyRouter,
 }
@@ -964,6 +970,7 @@ impl EngineTab {
             .borrow_mut()
             .invalidate_document(&self.passkey_router);
         self.web_view.disconnect(self.close_handler);
+        self.connection_signals.disconnect(&self.web_view);
         self.web_view.try_close();
     }
 }
@@ -1406,6 +1413,7 @@ impl OpenHooks {
     fn connect_tab(&self, tab: TabId, web_view: WebView, view: wpe_platform::View) -> EngineTab {
         web_view.set_zoom_level(crate::browser::style::text_scale());
         let close_handler = connect_signals(tab, &web_view, &self.events, self.clone());
+        let connection_signals = site_connection::connect_signals(tab, &web_view, &self.events);
         let passkeys = if self.private_window.is_some() {
             ViewPasskeyState::default()
         } else {
@@ -1419,6 +1427,7 @@ impl OpenHooks {
             view,
             surface: None,
             close_handler,
+            connection_signals,
             passkeys,
             passkey_router: self.passkey_router.clone(),
         }

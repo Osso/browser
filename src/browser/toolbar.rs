@@ -15,17 +15,18 @@ use super::panel_commands::{
     CommandTarget, PanelCommand, panel_command_query, suggest_panel_commands,
 };
 use super::style::{self, scaled_px};
+use crate::engine::{TabId, site_connection::SiteConnection};
 use crate::history::{History, Suggestions};
 use crate::prefs::Prefs;
 use crate::settings::{AddressTarget, Settings};
+
+mod site_info;
 
 const PLACEHOLDER: &str = "Search or enter address";
 const BACK_ICON: &[u8] = include_bytes!("../../assets/icons/toolbar-back.svg");
 const FORWARD_ICON: &[u8] = include_bytes!("../../assets/icons/toolbar-forward.svg");
 const RELOAD_ICON: &[u8] = include_bytes!("../../assets/icons/toolbar-reload.svg");
 const STOP_ICON: &[u8] = include_bytes!("../../assets/icons/toolbar-stop.svg");
-const LOCK_ICON: &[u8] = include_bytes!("../../assets/icons/toolbar-lock.svg");
-const SHIELD_ICON: &[u8] = include_bytes!("../../assets/icons/toolbar-shield.svg");
 
 pub(super) enum ToolbarEvent {
     QueryAddressCommands,
@@ -147,6 +148,9 @@ pub struct Toolbar {
     can_forward: bool,
     login_eligible: bool,
     login_focus: FocusHandle,
+    site_connection: SiteConnection,
+    site_info_tab: Option<TabId>,
+    site_info_open: bool,
     suggestions: Vec<Suggestion>,
     command_targets: Vec<CommandTarget>,
     selected: usize,
@@ -175,6 +179,9 @@ impl Toolbar {
             can_forward: false,
             login_eligible: false,
             login_focus: cx.focus_handle(),
+            site_connection: SiteConnection::default(),
+            site_info_tab: None,
+            site_info_open: false,
             suggestions: Vec::new(),
             command_targets: Vec::new(),
             selected: 0,
@@ -202,6 +209,21 @@ impl Toolbar {
             });
             self.close_suggestions();
         }
+        cx.notify();
+    }
+
+    pub(super) fn set_site_connection(
+        &mut self,
+        tab: TabId,
+        connection: SiteConnection,
+        cx: &mut Context<Self>,
+    ) {
+        if self.site_info_tab == Some(tab) && self.site_connection == connection {
+            return;
+        }
+        self.site_info_open = false;
+        self.site_info_tab = Some(tab);
+        self.site_connection = connection;
         cx.notify();
     }
 
@@ -481,25 +503,13 @@ impl Toolbar {
     }
 
     fn render_address_field(&self, focused: bool, cx: &mut Context<Self>) -> Stateful<Div> {
-        let (scheme, _, _) = split_display_url(&self.page_url);
-        let icon = if scheme.eq_ignore_ascii_case("https://") {
-            LOCK_ICON
-        } else {
-            SHIELD_ICON
-        };
         let address = div()
             .id("address-text")
             .flex()
             .flex_1()
             .h_full()
             .min_w_0()
-            .items_center()
-            .gap(scaled_px(style::ADDRESS_ICON_GAP))
-            .child(toolbar_icon(
-                icon,
-                style::ADDRESS_ICON,
-                rgb(style::SECURITY_ICON_FG),
-            ));
+            .items_center();
         let address = if focused {
             address.child(self.render_address_input())
         } else {
@@ -509,6 +519,7 @@ impl Toolbar {
                 .child(self.render_display())
         };
         address_field_frame(focused)
+            .child(self.render_site_info(cx))
             .child(address)
             .when(self.login_eligible, |field| {
                 field.child(self.render_login_key(cx))
@@ -619,7 +630,7 @@ fn address_field_frame(focused: bool) -> Stateful<Div> {
                 .px(scaled_px(style::ADDRESS_PADDING - 2.))
                 .py_0()
         })
-        .gap_2()
+        .gap(scaled_px(style::ADDRESS_ICON_GAP / 2.))
 }
 
 fn suggestion_row(index: usize, row: &Suggestion, selected: bool) -> Stateful<Div> {

@@ -152,6 +152,7 @@ struct TabState {
     can_back: bool,
     can_forward: bool,
     login_eligible: bool,
+    site_connection: crate::engine::site_connection::SiteConnection,
 }
 
 /// What the sidebar shows below the nav bar.
@@ -378,6 +379,10 @@ impl Browser {
                 self.update_uri(tab, uri, window, cx)
             }
             Event::Uri { .. } => {}
+            Event::SiteConnection { tab, connection } => {
+                self.update_tab(tab, |state| state.site_connection = connection);
+                self.sync_site_connection(tab, cx);
+            }
             Event::Loading { tab, loading } => self.update_loading(tab, loading, window, cx),
             Event::Audio {
                 tab,
@@ -612,7 +617,25 @@ impl Browser {
             toolbar.set_login_eligible(login_eligible);
             toolbar.set_page(&url, loading, back, forward, window, cx)
         });
+        self.sync_site_connection(tab, cx);
         self.refresh_bookmark_star(cx);
+    }
+
+    fn sync_site_connection(&self, tab: TabId, cx: &mut Context<Self>) {
+        if tab != self.active {
+            return;
+        }
+        let Some(state) = self.tabs.get(&tab) else {
+            return;
+        };
+        let connection = if is_internal_url(&state.url) {
+            crate::engine::site_connection::SiteConnection::Internal
+        } else {
+            state.site_connection.for_address(&state.url)
+        };
+        self.toolbar.update(cx, |toolbar, cx| {
+            toolbar.set_site_connection(tab, connection, cx);
+        });
     }
 
     fn on_toolbar_event(
