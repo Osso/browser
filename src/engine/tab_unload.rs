@@ -63,9 +63,19 @@ impl Engine {
 impl EngineState {
     pub(super) fn sleep_idle_tabs(&mut self, window: WindowId, tabs: Vec<TabId>) -> Vec<TabId> {
         tabs.into_iter()
-            .filter(|&id| self.can_sleep_view(window, id) && self.unload(id))
-            .inspect(|id| log::info!("tab {id} auto-slept after background idle timeout"))
+            .filter_map(|id| self.try_sleep_idle_tab(window, id))
             .collect()
+    }
+
+    fn try_sleep_idle_tab(&mut self, window: WindowId, id: TabId) -> Option<TabId> {
+        if !self.can_sleep_view(window, id) {
+            return None;
+        }
+        if !self.unload(id) {
+            return None;
+        }
+        log::info!("tab {id} auto-slept after background idle timeout");
+        Some(id)
     }
 
     fn can_sleep_view(&self, window: WindowId, id: TabId) -> bool {
