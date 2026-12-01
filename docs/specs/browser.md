@@ -119,7 +119,8 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [x] Each named container has its own persistent cookies and site storage. Data goes to `$XDG_DATA_HOME/browser/containers/<id>/data`; cache goes to `$XDG_CACHE_HOME/browser/containers/<id>` (`containers_check.py`)
 - [x] Tabs with no container share one ephemeral session across panels. Its cookies and site storage do not survive a restart (`containers_check.py` verifies restart; smoke verifies sharing across panels)
 - [x] Edit `$XDG_CONFIG_HOME/browser/containers.toml` and restart to change definitions. An entry is `[[container]]` with `id`, `name`, `color`, `icon` and optional `sites`. Colors are `blue`, `turquoise`, `green`, `yellow`, `orange`, `red`, `pink`, `purple` and `toolbar` (`containers.rs` and `containers_check.py`)
-- [ ] The new-tab menu opens a blank tab in a chosen container or no container, creates a container, or opens the container or shortcut editor. The container editor changes names, colors, host rules, proxy URI and user-agent overrides without restarting. Creation uses a blue fingerprint by default. An unused container with no panel references can be removed after confirmation without erasing its storage.
+- [x] The new-tab menu can create a named container and open the new tab in it without restarting. The first HTTP request uses the user-agent override (`containers_check.py`: `check_live_container_edit`).
+- [ ] The new-tab menu opens a blank tab in a chosen container or no container, or opens the container or shortcut editor. The editor changes names, icons, colors, host rules, proxy URI and user-agent overrides without restarting. Creation uses a blue fingerprint by default. An unused container with no panel references can be removed after confirmation without erasing its storage.
 - [ ] Container menus use configuration order by default. `containers.sort_by_name` orders names alphabetically.
 - [ ] Site settings on a web tab edits host-based reopen and panel rules. The optional Open copy in container action opens a copy and leaves the original tab open.
 - [x] Site rules match the host and its subdomains. The longest match wins. Unassigned hosts stay in the current container (`containers.rs` and `containers_check.py`)
@@ -132,7 +133,8 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 
 - [ ] The navigation bar supports a single row with overflow, wrapping, a left or right vertical strip, and hidden mode. Empty or explicitly hidden panels remain reachable in the picker, as do unload-only panels if `sidebar.hide_unloaded_panels` is enabled.
 - [ ] The Add panel menu creates named Bookmarks or History panel instances. Their settings, icon, color and hidden state persist. Tab panels can use a short text label or a local image instead of a preset icon. Local SVG icons can use the panel color.
-- [ ] A panel may route tabs by URL, container and tree depth, and route unmatched web pages to a chosen panel. Automatic moves follow the active tab by default. A panel can request a container override for a branch dropped on its button.
+- [x] A panel may route tabs by URL, container and tree depth, and route unmatched web pages to a chosen panel. Automatic moves follow the active tab by default (`panel_layout.rs`: move-rule tests; `panels_check.py`: site route and address group move).
+- [ ] A panel can request a container override for a branch dropped on its button.
 - [ ] The new-tab bar is visible after the tabs by default. Preferences can hide it or fix it at the bottom of the sidebar. Drag shortcuts to reorder them or drop a web tab on the bar to save its URL and container. Alternate click applies a shortcut to the selected tabs instead of opening a new tab.
 - [ ] When `tabs.reopen_new_tab_in_container` is on, ordinary blank tabs start without a container, then use the panel container for their first HTTP(S) navigation. The setting is off by default. Explicitly chosen containers are not deferred.
 - [ ] Navigation panel badges show unread changes and media state. Audio controls can mute, pause or resume top-document media, or select a tab. The global media control can also pause or resume playback.
@@ -221,7 +223,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [ ] The configured history suggestion limit applies
 
 - [x] An address query beginning with `=` offers Move tab to panel and Switch to panel suggestions for tab panels. Both actions are enabled by default with empty prefixes. `about:config` can disable either action or give it a preferred prefix. Switch changes the visible panel; Move moves only the active tab, leaves its descendants in the source panel, and shows the destination panel (`panel_commands.rs`, `tabs.rs`, `search_check.py`).
-- [ ] An `=` query can reopen the active web tab in another container or move it into an existing tab group. Both commands start enabled with empty prefixes and have separate toggles and prefixes.
+- [x] An `=` query can reopen the active web tab in another container or move it into an existing tab group. Both commands start enabled with empty prefixes and have separate toggles and prefixes (`panel_commands.rs`: target tests; `toolbar_check.py`: `reopen-container-keeps-tab-id`; `panels_check.py`: site route and address group move).
 - [ ] Unmatched `=` queries do not navigate.
 
 ### Sidebar search

@@ -264,8 +264,8 @@ def check_site_route_and_group(probe, profile):
     group = next(tab for tab in saved["tabs"] if tab["url"] == "about:group")
     atlas = next(tab for tab in saved["tabs"] if tab["url"] == probe.server.url("Atlas"))
     birch = next(tab for tab in saved["tabs"] if tab["url"] == probe.server.url("Birch"))
-    require(group["panel"] == "1" and atlas["parent"] == group["id"], saved)
-    require(birch["parent"] == group["id"] and saved["active_panel"] == "1", saved)
+    require(group["panel"] == "reddit" and atlas["parent"] == group["id"], saved)
+    require(birch["parent"] == group["id"] and saved["active_panel"] == "reddit", saved)
 
 
 def prepare_profile(profile, preferences=PREFS):
