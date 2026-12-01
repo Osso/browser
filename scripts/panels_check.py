@@ -142,7 +142,10 @@ def configure_and_reorder(probe, prefs):
     reference = probe.nav_color(GREEN)
     require(reference[0] < probe.nav_color(REDDIT_COLOR)[0], "nav drag did not change rendered order")
     probe.seat.click(*reference)
+    # Locking the sidebar does not also lock the browser's active page.
+    probe.press_text("New Tab", ROWS)
     probe.navigate("Atlas")
+    probe.row("Atlas")
     probe.seat.run("niri", "msg", "action", "close-window")
     probe.wait("clean-browser-exit", lambda _: True if "app exit status 0" in probe.engine_log() else None)
     return saved["id"]
