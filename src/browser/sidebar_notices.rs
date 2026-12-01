@@ -145,11 +145,26 @@ impl Browser {
     }
 
     pub(super) fn show_reload_progress(&mut self, detail: String, cx: &mut Context<Self>) -> usize {
-        self.enqueue_sidebar_notice("Reloading tabs".into(), detail, NoticeAction::StopReload, cx)
+        self.enqueue_sidebar_notice(
+            "Reloading tabs".into(),
+            detail,
+            NoticeAction::StopReload,
+            cx,
+        )
     }
 
-    pub(super) fn update_reload_progress(&mut self, id: usize, detail: String, cx: &mut Context<Self>) {
-        if let Some(notice) = self.sidebar_notices.items.iter_mut().find(|notice| notice.id == id) {
+    pub(super) fn update_reload_progress(
+        &mut self,
+        id: usize,
+        detail: String,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(notice) = self
+            .sidebar_notices
+            .items
+            .iter_mut()
+            .find(|notice| notice.id == id)
+        {
             notice.detail = detail;
             cx.notify();
         }

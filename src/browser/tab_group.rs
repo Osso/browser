@@ -213,8 +213,13 @@ impl Browser {
             .text_color(vars.frame_fg.unwrap_or_else(style::toolbar_fg))
             .p_6()
             .gap_2()
-            .child(div().text_xl().when_some(vars.toolbar_bg, |title, bg| title.bg(bg))
-                .when_some(vars.toolbar_fg, |title, fg| title.text_color(fg)).child("Tab group"))
+            .child(
+                div()
+                    .text_xl()
+                    .when_some(vars.toolbar_bg, |title, bg| title.bg(bg))
+                    .when_some(vars.toolbar_fg, |title, fg| title.text_color(fg))
+                    .child("Tab group"),
+            )
             .children(
                 self.tabs
                     .get(&self.active)
@@ -246,7 +251,10 @@ impl Browser {
                         .bg(vars.toolbar_bg.unwrap_or_else(style::toolbar_bg))
                 })
                 .child(tab.display_title().clone())
-                .hover(move |row| row.bg(hover_bg).when_some(hover_fg, |row, fg| row.text_color(fg)))
+                .hover(move |row| {
+                    row.bg(hover_bg)
+                        .when_some(hover_fg, |row, fg| row.text_color(fg))
+                })
                 .on_click(cx.listener(move |this, _, window, cx| this.select_tab(id, window, cx))),
         )
     }
