@@ -1,0 +1,319 @@
+"""Verify browser session restore in a private cage + nested niri seat.
+
+From scripts/: python session_check.py OUT [--case restore|perf]
+Build browser and vpointer first with CARGO_TARGET_DIR set.
+"""
+
+import argparse
+from itertools import pairwise
+import json
+import os
+from pathlib import Path
+import re
+from statistics import median
+from threading import Thread
+import time
+
+import seat
+from containers_check import ORANGE, wait_for_exit
+from layout import (FIRST_PINNED_TILE, GRID_GAP, GRID_INSET, MARGIN, NAV_BUTTON,
+                    NAV_HEIGHT, PANEL_REDDIT, PANEL_TABS, PINNED_ROW_SHIFT,
+                    SCREEN_HEIGHT, SIDEBAR_WIDTH, STYLE, TAB_LIST_TOP, TAB_PITCH,
+                    tab_row)
+from sidebar_check import digit, pixels, require
+from tab_menu_check import (BLUE, CONTAINER_PROFILE, CTRL, TITLES, DocumentServer,
+                            Probe, new_child, text_positions)
+
+TABS = 4_000
+STARTUP_LIMIT = 2.0
+SCROLL_INTERVAL = 0.025
+SCROLL_STEPS = 72
+MAX_FRAME_GAP_MS = 110.0
+PREFS = '[sidebar]\nhide_empty_panels = false\n'
+
+
+def session_path(profile):
+    return profile / "data/browser/session.json"
+
+
+def profile_env(profile):
+    return {f"XDG_{key.upper()}_HOME": str(profile / key) for key in ("data", "config", "cache")}
+
+
+def window_state(profile):
+    return json.loads(session_path(profile).read_text())["windows"][0]
+
+
+def wait_until(predicate, message, timeout=8):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if result := predicate():
+            return result
+        time.sleep(.04)
+    raise AssertionError(message)
+
+
+def close_window(private, out):
+    private.run("niri", "msg", "action", "close-window")
+    wait_for_exit(out)
+
+
+def restored_row(index):
+    x, y = tab_row(index)
+    return x, y + PINNED_ROW_SHIFT
+
+
+def rename_child(probe):
+    probe.context(probe.row("Delta"))
+    probe.choose("Edit title")
+    probe.seat.type("SavedChild")
+    probe.seat.key("Return")
+    TITLES.add("SavedChild")
+    probe.context(probe.row("SavedChild"))
+    probe.submenu("Set color")
+    probe.choose("Blue", depth=1)
+
+
+def create_tree(probe):
+    probe.navigate("Atlas")
+    new_child(probe, "Atlas", "Birch")
+    probe.context(probe.row("Birch"))
+    probe.submenu("Reopen in")
+    before = probe.server.count("Birch")
+    probe.choose("Work", depth=1)
+    probe.expect_load("Birch", before)
+    probe.navigate("Delta")
+    probe.session("empty")
+    rename_child(probe)
+    probe.activate("Atlas")
+    _, y = probe.row("Atlas")
+    x = MARGIN + STYLE["TAB_PADDING"] + STYLE["FAV_MARGIN"] + STYLE["FAVICON"] // 2
+    probe.seat.click(x, y)
+    probe.rows("Atlas")
+    probe.navigate("Cedar", new=True)
+    probe.context(probe.row("Cedar"))
+    probe.choose("Pin")
+    probe.rows("Atlas")
+
+
+def populate(binary, out, profile, server):
+    with seat.Seat([str(binary)], out, env=profile_env(profile), scale=1) as private:
+        private.wait_for_window("browser")
+        probe = Probe(private, server)
+        create_tree(probe)
+        private.click(*PANEL_REDDIT)
+        probe.navigate("Birch", new=True)
+        probe.navigate("Amber", new=True)
+        probe.rows("Amber", "Birch")
+        path = session_path(profile)
+        wait_until(lambda: path.exists() and active_title(window_state(profile)) == "Amber",
+                   "the debounce did not persist the open window")
+        before = path.stat().st_mtime_ns
+        private.click(*restored_row(1))
+        require(path.stat().st_mtime_ns == before, "session write did not debounce the tab switch")
+        close_window(private, out)
+
+
+def active_title(window):
+    tab = next(tab for tab in window["tabs"] if tab["id"] == window["active_tab"])
+    return tab["title"]
+
+
+def verify_saved_file(profile):
+    window = window_state(profile)
+    by_title = {tab["title"]: tab for tab in window["tabs"]}
+    atlas, child = by_title["Atlas"], by_title["Delta"]
+    require(active_title(window) == "Birch" and window["active_panel"] == "reddit",
+            "normal close did not immediately persist the new active tab and panel")
+    require(child["panel"] == "tabs" and child["parent"] == atlas["id"] and atlas["folded"],
+            "the session did not save the folded tab tree")
+    require(child["container"] == "work" and child["custom_title"] == "SavedChild"
+            and child["color"] and child["history"], "the child lost container, title, color or history")
+    require(by_title["Cedar"]["pinned"] and by_title["Cedar"]["favicon_key"],
+            "the pinned tab lost its state or cached favicon")
+    panels = {panel["id"]: panel["active_tab"] for panel in window["panels"]}
+    require(panels["tabs"] == atlas["id"] and panels["reddit"] == by_title["Birch"]["id"],
+            "the window did not retain both panels' active tabs")
+
+
+def counts(server):
+    return {title: server.count(title) for title in ("Atlas", "Birch", "Cedar", "Delta", "Amber")}
+
+
+def assert_initial_sidebar(probe, before):
+    probe.page("Birch document")
+    probe.rows("Amber", "Birch")
+    image = probe.seat.screenshot("restored-panel-counts-and-pin")
+    width = NAV_BUTTON // 2 + MARGIN
+    for index in (0, 1):
+        right = GRID_INSET + index * (NAV_BUTTON + GRID_GAP) + NAV_BUTTON
+        require(digit(image, (right - width, 0, width, NAV_HEIGHT // 2)) == "2",
+                f"panel {index} did not show both tabs in its count")
+    x, y = FIRST_PINNED_TILE
+    icon = pixels(image, (x - 5, y - 5, 11, 11))
+    require(any(g > r + 12 and g > b + 12 for r, g, b in icon),
+            "pinned row did not paint its cached green favicon")
+    probe.context(FIRST_PINNED_TILE)
+    probe.menu_item("Unpin")
+    probe.seat.key("Escape")
+    expected = dict(before, Birch=before["Birch"] + 1)
+    require(counts(probe.server) == expected, f"unexpected startup requests: {counts(probe.server)}")
+
+
+def unfold_saved_tree(probe):
+    probe.seat.click(*PANEL_TABS)
+    probe.page("Atlas document")
+    probe.rows("Atlas")
+    x = MARGIN + STYLE["TAB_PADDING"] + STYLE["FAV_MARGIN"] + STYLE["FAVICON"] // 2
+    probe.seat.click(x, restored_row(0)[1])
+    atlas, child = probe.rows("Atlas", "SavedChild")
+    require(child[1] > atlas[1] + 6, "restored child was not indented")
+    y = child[2]
+    image = probe.seat.screenshot("restored-tree-container-and-color")
+    require(ORANGE in pixels(image, (SIDEBAR_WIDTH - 9, y - 8, 9, 16)),
+            "restored child did not show the Work container mark")
+    area = pixels(image, (0, y - 9, SIDEBAR_WIDTH // 3, 18))
+    require(BLUE in area, "restored child did not show its custom color mark")
+
+
+def restart(binary, out, profile, server, before):
+    with seat.Seat([str(binary)], out, env=profile_env(profile), scale=1) as private:
+        private.wait_for_window("browser")
+        probe = Probe(private, server)
+        assert_initial_sidebar(probe, before)
+        unfold_saved_tree(probe)
+        require(server.count("Delta") == before["Delta"], "unfolding loaded the child")
+        probe.seat.click(*probe.row("SavedChild"))
+        probe.page("Delta document")
+        probe.session("empty")
+        require(server.count("Delta") == before["Delta"] + 1, "activation did not load the child once")
+        private.key("Left", ("alt",))
+        probe.page("Birch document")
+        private.key("Right", ("alt",))
+        probe.page("Delta document")
+        close_window(private, out)
+
+
+def verify_disabled(binary, out, profile, server):
+    prefs = profile / "config/browser/prefs.toml"
+    prefs.write_text(PREFS + "[session]\nrestore = false\n")
+    previous = session_path(profile).read_bytes()
+    before = counts(server)
+    with seat.Seat([str(binary)], out, env=profile_env(profile), scale=1) as private:
+        private.wait_for_window("browser")
+        probe = Probe(private, server)
+        box = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, 45)
+        probe.wait("starts-fresh", lambda image: next(iter(text_positions(image, "New Tab", box)), None))
+        close_window(private, out)
+    require(counts(server) == before, "session.restore=false opened a saved document")
+    require(session_path(profile).read_bytes() == previous, "disabled restore overwrote the session")
+
+
+def restore_case(binary, out):
+    profile = out / "profile"
+    config = profile / "config/browser"
+    config.mkdir(parents=True)
+    (config / "containers.toml").write_text(CONTAINER_PROFILE)
+    (config / "prefs.toml").write_text(PREFS)
+    with DocumentServer() as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            populate(binary, out / "before", profile, server)
+            verify_saved_file(profile)
+            before = counts(server)
+            restart(binary, out / "after", profile, server, before)
+            verify_disabled(binary, out / "disabled", profile, server)
+            return {"result": "pass", "before_restart": before, "after_restart": counts(server)}
+        finally:
+            server.shutdown()
+
+
+def synthetic_session(profile):
+    path = session_path(profile)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tabs = [{"id": index, "panel": "tabs", "url": "", "title": f"Batch {index:04d}"}
+            for index in range(TABS)]
+    window = {"active_panel": "tabs", "active_tab": 0,
+              "panels": [{"id": "tabs", "active_tab": 0}], "tabs": tabs}
+    path.write_text(json.dumps({"windows": [window]}))
+
+
+def first_frame(private, started):
+    box = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, 3 * TAB_PITCH)
+
+    def sample():
+        image = private.screenshot("initial-4000")
+        elapsed = time.monotonic() - started
+        match = text_positions(image, "Batch", box)
+        return (image, elapsed) if match else None
+
+    return wait_until(sample, "no painted synthetic tab rows")
+
+
+def root_frame_intervals(log, offset):
+    root = re.search(r"get_xdg_surface\([^,]+, wl_surface#(\d+)\)", log)
+    require(root is not None, "missing root surface in Wayland trace")
+    commit = rf"\[\s*(\d+\.\d+)\].*wl_surface#{root[1]}\.commit\(\)"
+    frames = [float(match) for match in re.findall(commit, log[offset:])]
+    require(len(frames) >= SCROLL_STEPS // 2, f"only {len(frames)} frames during sustained scroll")
+    return [right - left for left, right in pairwise(frames)]
+
+
+def scroll_samples(private, initial):
+    private.move(SIDEBAR_WIDTH // 2, SCREEN_HEIGHT // 2)
+    log_path = private.out / "app.log"
+    offset = log_path.stat().st_size
+    for _ in range(SCROLL_STEPS):
+        private.scroll(1)
+        time.sleep(SCROLL_INTERVAL)
+    log = log_path.read_text(errors="replace")
+    intervals = root_frame_intervals(log, offset)
+    after = private.screenshot("scrolled-4000")
+    box = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, 3 * TAB_PITCH)
+    require(pixels(initial, box) != pixels(after, box), "scroll did not reveal different rows")
+    require(text_positions(after, "Batch", box), "the scrolled list did not paint tab rows")
+    return intervals
+
+
+def perf_case(binary, out):
+    synthetic_session(out)
+    started = time.monotonic()
+    app = ["env", "WAYLAND_DEBUG=client", str(binary)]
+    with seat.Seat(app, out, scale=1) as private:
+        initial, startup = first_frame(private, started)
+        require(startup < STARTUP_LIMIT, f"the first populated frame took {startup:.3f}s")
+        intervals = scroll_samples(private, initial)
+        result = {"tabs": TABS, "first_frame_seconds": round(startup, 3),
+                  "frame_interval_ms": {"samples": len(intervals), "median": round(median(intervals), 2),
+                                        "max": round(max(intervals), 2)}}
+        (out / "timings.json").write_text(json.dumps(result, indent=2) + "\n")
+        require(max(intervals) < MAX_FRAME_GAP_MS, f"scroll blocked; see {out / 'timings.json'}")
+        close_window(private, out)
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--case", action="append", choices=("restore", "perf"))
+    args = parser.parse_args()
+    target = Path(os.environ["CARGO_TARGET_DIR"]).resolve() / "debug"
+    binary = target / "browser"
+    seat.VPOINTER = target / "examples/vpointer"
+    require(binary.is_file() and seat.VPOINTER.is_file(), f"build browser and vpointer in {target}")
+    cases = {"restore": restore_case, "perf": perf_case}
+    out = args.out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    results = {}
+    for name in args.case or cases:
+        try:
+            results[name] = cases[name](binary, out / name)
+        except (AssertionError, RuntimeError) as error:
+            results[name] = {"error": str(error)}
+        print(f"{name}: {results[name]}", flush=True)
+    (out / "results.json").write_text(json.dumps(results, indent=2) + "\n")
+    return int(any("error" in result for result in results.values()))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
