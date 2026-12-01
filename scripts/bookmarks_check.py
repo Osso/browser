@@ -279,9 +279,12 @@ def check_creation_and_sort(checks, seat, panel, cedar):
     menu = checks.check(seat, "sorted folder still offers Create separator", popup_text(bounds, "create separator"),
                         action=lambda: seat.click(*anchor, button="right"))
 
-    def separator(_):
+    def separator(image):
         rows = [entry for entry in snapshot(seat) if entry["kind"] == "separator"]
-        return len(rows) == 1 and rows[0]["parent"] == node(seat, "Other Bookmarks")["id"], str(rows)
+        saved = len(rows) == 1 and rows[0]["parent"] == node(seat, "Other Bookmarks")["id"]
+        text = region(image, BOOKMARK_ROWS)
+        closed = "aardvark" in text and "create separator" not in text
+        return saved and closed, f"{rows}; {text}"
 
     return checks.check(seat, "Create separator saves a separator in the folder", separator,
                         action=lambda: click_word(seat, menu, bounds, "separator"))
