@@ -175,7 +175,7 @@ impl Browser {
             .collect();
         let from = self
             .selected_destination()
-            .unwrap_or_else(|| self.current_panel_target());
+            .unwrap_or_else(|| self.navigation_panel_target());
         let next = adjacent_destination(&panels, from, direction, false).unwrap_or(from);
         self.reset_sidebar_selection(cx);
         self.reveal_nav_target(next);

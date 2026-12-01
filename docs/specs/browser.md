@@ -134,14 +134,15 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [x] Search up/down selects visits in visible History order. Shift+F10 opens the selected visit menu. Taking a menu action ends the query unless `search.menu_trigger` is enabled (`search_check.py`: History result menu and configured tab result menu).
 - [x] The same-type search policy keeps the query when switching named bookmark panels, but searches only the target folder. The linked bookmark shortcut opens the current tab panel's subpanel and moves up its folder path until the top level, where the shortcut closes it (`search_check.py`: named bookmark roots and linked bookmark subpanel).
 - [x] Numbered tab shortcuts include folded descendants and begin with panel-local pins, but exclude global pins. The unpinned-only commands skip all pins (`commands/selection.rs`; `mouse_check.py`). Numbered panel shortcuts use configured panel order regardless of hidden state. The panel-settings shortcut opens the editor for the current or selected stable panel ID (`panel_nav/keyboard.rs`; `mouse_check.py`).
-- [ ] Panel step and selection shortcuts visit hidden entries at the picker, or after visible entries in inline mode, and reveal the picker when they land on a hidden entry. Panel loops can skip hidden entries. The previous-panel shortcut can return to a named Bookmarks or History panel.
-- [x] Close-above, close-below, and close-other shortcuts do nothing unless the displayed panel contains the active unpinned tab. They do not close tabs while Bookmarks or History is shown (`commands.rs`: panel close scope test).
+- [x] Panel step and selection shortcuts visit hidden entries at the picker, or after visible entries in inline mode, and reveal the picker when they land on a hidden entry. Panel loops can skip hidden entries (`keys_check.py`: panel navigation).
+- [ ] The previous-panel shortcut can return to a named Bookmarks or History panel.
+- [x] Close-above, close-below, and close-other shortcuts do nothing unless the displayed panel contains the active unpinned tab. They do not close tabs while Bookmarks or History is shown (`commands/scopes.rs`; `keys_check.py`: close scopes).
 - [ ] The dedicated panel-close command closes the active tab if there is no selection, including in Bookmarks and History. A bookmark selection is handled as bookmarks, not as tabs.
 - [ ] Select All includes panel-local pins and folded bookmark descendants. Branch selection includes each selected branch; selecting children expands the first selected parent. Fold commands apply to selected bookmark folders.
 - [x] Lock Selection can retain selected bookmarks when the normal selection changes. History and navigation selections do not support locking (`bookmarks_panel/selection.rs`: bookmark-lock test).
 - [ ] When an empty-panel click or the new-tab-in-panel shortcut uses the **New tab button** position, it follows the main New Tab button's separate placement setting.
 - [ ] After-position bookmark and History clicks insert on the next row for a nested branch. A top-level branch remains contiguous; do not split it to insert a sibling above its descendants.
-- [ ] A pinned opener's new-group-tab shortcut opens the new tab as the next pin in the same container.
+- [x] A pinned opener's new-group-tab shortcut opens the new tab as the next pin in the same container (`keys_check.py`: panel-local pins; `mouse_check.py`: regular opener).
 - [x] Wheel isolation applies only to global pins. Wheel preselection advances from an existing selection before it uses the active tab (`mouse/wheel.rs`: scope and preselection tests).
 - [ ] Activate targets an open window picker or tab context menu before sidebar rows. Reset closes the tab or History menu before it clears selection, clears search, or closes the linked bookmark subpanel and sidebar popups.
 - [ ] Unload Other Tabs uses the selected tabs' panel and preserves the selection. Unload Inactive Panels skips the shown tab panel (or the active tab's panel in auxiliary views) and includes panel-local pins.
@@ -453,6 +454,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 ## Tests asserting this spec
 
 - `scripts/mouse_check.py` — private seat; default panel shortcuts, empty-panel clicks, rebinding across restarts, wheel preselection, right hold, and middle-button sweep.
+- `scripts/keys_check.py` — private seat; auxiliary close guards, hidden picker navigation, and numbered panel-local pins.
 - `src/browser/{commands,mouse}.rs`, `src/tabs/commands.rs`, `src/prefs.rs` tests — activation history, wheel timing, branch moves, shortcut validation, and persistence.
 
 - `src/input.rs`, `src/tabs.rs`, `src/settings.rs`, `src/history.rs`, `src/prefs.rs` — unit tests cited above

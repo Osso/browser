@@ -58,11 +58,21 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let current = self.current_panel_target();
+        let current = self.navigation_panel_target();
         let panels = self.cycling_panels(shown_only, current);
         if let Some(next) = adjacent_destination(&panels, current, direction, cyclic) {
+            self.reset_sidebar_selection(cx);
             self.reveal_nav_target(next);
             self.activate_panel_target(next, window, cx);
+        }
+    }
+
+    pub(super) fn navigation_panel_target(&self) -> PanelShortcutTarget {
+        match self.current_panel_target() {
+            PanelShortcutTarget::View(Destination::Bookmarks | Destination::History) => {
+                PanelShortcutTarget::View(Destination::Tabs(self.active_panel))
+            }
+            panel => panel,
         }
     }
 

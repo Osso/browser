@@ -444,18 +444,29 @@ mod tests {
         WheelAxis, WheelDelta, WheelThreshold, WheelZone, next_tab, px, wheel_preselection,
     };
 
+    fn wheel_test_prefs(path: &std::path::Path) -> Prefs {
+        let mut prefs = Prefs::load(path.join("prefs.toml")).unwrap();
+        prefs
+            .set(
+                "mouse.scrollThroughTabs",
+                crate::prefs::PrefValue::Str("psp".into()),
+            )
+            .unwrap();
+        prefs
+    }
+
     #[test]
     fn wheel_pin_isolation_ignores_panel_local_pins() {
         use crate::prefs::PrefValue;
         let directory = tempfile::tempdir().unwrap();
-        let mut prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
+        let mut prefs = wheel_test_prefs(directory.path());
         prefs
             .set(
                 "mouse.scrollThroughTabsGlobPinIsolate",
                 PrefValue::Bool(true),
             )
             .unwrap();
-        let read = |prefs, zone| {
+        let read = |prefs: &Prefs, zone| {
             TabWheel::read(prefs, zone, Modifiers::default())
                 .unwrap()
                 .pinned
@@ -473,7 +484,7 @@ mod tests {
     fn wheel_preselection_advances_from_the_selection_before_using_the_active_tab() {
         let tabs = [10, 20, 30];
         let directory = tempfile::tempdir().unwrap();
-        let mut prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
+        let mut prefs = wheel_test_prefs(directory.path());
         prefs
             .set(
                 "mouse.scrollThroughTabsPreselAct",

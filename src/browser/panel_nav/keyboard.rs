@@ -13,15 +13,14 @@ impl NavPlan {
             .iter()
             .copied()
             .enumerate()
-            .filter_map(|(index, entry)| {
-                (!self.visible.contains(&entry)).then_some((entry, Some(index)))
-            });
+            .map(|(index, entry)| (entry, Some(index)));
         before
             .iter()
             .copied()
             .map(|entry| (entry, None))
             .chain(hidden)
             .chain(after.iter().copied().map(|entry| (entry, None)))
+            .filter(|(entry, _)| matches!(entry, Entry::Panel(_) | Entry::Auxiliary(_)))
             .collect()
     }
 
@@ -106,7 +105,6 @@ mod tests {
                 (Panel(21), None),
                 (Panel(37), Some(0)),
                 (Auxiliary(12), Some(1)),
-                (Picker, None),
                 (Auxiliary(6), None)
             ]
         );
@@ -114,7 +112,6 @@ mod tests {
             plan.keyboard_order(true),
             [
                 (Panel(21), None),
-                (Picker, None),
                 (Auxiliary(6), None),
                 (Panel(37), Some(0)),
                 (Auxiliary(12), Some(1))
