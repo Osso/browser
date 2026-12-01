@@ -141,6 +141,12 @@ def check_restart(probe, prefs, panel_id):
     panel = require_panel(prefs, "Reference")
     require(panel["id"] == panel_id and panel["new_tab_buttons"] == [{"url": probe.server.url("Atlas")}], panel)
     probe.press_text("Cancel")
+    probe.seat.click(*reference)
+    probe.text_at("New Tab", ROWS)
+    probe.navigate("Birch")
+    probe.seat.click(*probe.row("Birch"), button="middle")
+    probe.text_at("New Tab", ROWS)
+    probe.select_chip(ORANGE, ROWS)
 
 
 def create_and_remove(probe, prefs):
@@ -155,6 +161,7 @@ def create_and_remove(probe, prefs):
                       bool(panels) and all(panel["name"] != "Discard" for panel in panels))
     probe.text_at("New Tab", ROWS)
     probe.navigate("Cedar")
+    loads = probe.server.count("Cedar")
     probe.context(probe.row("Cedar"))
     probe.submenu("Move to")
     probe.choose("New panel", depth=1)
@@ -170,6 +177,7 @@ def create_and_remove(probe, prefs):
     probe.page("Cedar document")
     probe.wait_layout(prefs, "saved-moved-panel-removal", lambda panels:
                       bool(panels) and all(panel["name"] != "Transfer" for panel in panels))
+    require(probe.server.count("Cedar") == loads, "panel transfer reloaded the tab")
 
 
 def check_nav_controls(probe):

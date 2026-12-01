@@ -386,13 +386,25 @@ impl NavPlan {
             return;
         }
         while self.visible.len() >= capacity {
-            let last_panel = self
-                .visible
-                .iter()
-                .rposition(|item| matches!(item, Entry::Panel(_)));
-            let overflow_index = last_panel.unwrap_or(0);
-            self.hidden.push(self.visible.remove(overflow_index));
+            let overflow = self.inline_overflow_index();
+            self.hidden.push(self.visible.remove(overflow));
         }
+    }
+
+    fn inline_overflow_index(&self) -> usize {
+        let subpanel = self.visible.iter().position(|item| {
+            matches!(
+                item,
+                Entry::Control(NavControl::Bookmarks | NavControl::History)
+            )
+        });
+        subpanel
+            .or_else(|| {
+                self.visible
+                    .iter()
+                    .rposition(|item| matches!(item, Entry::Panel(_)))
+            })
+            .unwrap_or(0)
     }
 
     fn insert_picker(&mut self) {
@@ -458,6 +470,52 @@ impl Render for PanelDragPreview {
             .bg(style::toolbar_bg())
             .text_color(style::toolbar_fg())
             .child(self.0.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Entry, NavControl, NavPlan};
+
+    #[test]
+    fn inline_panel_nav_keeps_four_panels_and_places_auxiliary_launchers_in_picker() {
+        use Entry::{Control, Panel, Picker};
+        use NavControl::{AddPanel, Bookmarks, History, RecentlyClosed, Settings};
+        let mut plan = NavPlan {
+            visible: vec![
+                Panel(0),
+                Panel(1),
+                Panel(2),
+                Panel(3),
+                Control(AddPanel),
+                Control(Bookmarks),
+                Control(History),
+                Control(Settings),
+            ],
+            hidden: vec![Control(RecentlyClosed)],
+        };
+        plan.limit_inline();
+        plan.insert_picker();
+        assert_eq!(
+            plan.visible,
+            [
+                Panel(0),
+                Panel(1),
+                Panel(2),
+                Panel(3),
+                Picker,
+                Control(AddPanel),
+                Control(Settings)
+            ]
+        );
+        assert_eq!(
+            plan.hidden,
+            [
+                Control(RecentlyClosed),
+                Control(Bookmarks),
+                Control(History)
+            ]
+        );
     }
 }
 
