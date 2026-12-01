@@ -28,7 +28,7 @@ from layout import (
     FIRST_TAB_ROW, SECOND_TAB_ROW, PANEL_TABS, PANEL_REDDIT, REDDIT_NEW_TAB,
     SETTINGS_BUTTON, CONFIG_FILTER, CONFIG_ROW_ACTION, CONFIG_WIKIPEDIA_CHOICE, CONFIG_NAME_ROWS,
     ADDRESS_REGION, SEARCH_ROW, TAB_LIST_REGION, PROBE_FIELD_TEXT,
-    SCREEN_WIDTH, SCREEN_HEIGHT,
+    SCREEN_WIDTH, SCREEN_HEIGHT, page_crop,
 )
 from seat import TARGET, Seat, serve_fixtures
 
@@ -299,8 +299,9 @@ def check_shared_session(s: Smoke, fixtures: str):
     s.check("switching panels restores the Tabs panel's last tab", "about:config" in s.address() and "cookie probe" in tabs, tabs)
     leave_config(seat)
     navigate(seat, f"{fixtures}/cookie.html")
-    text = s.look("cookie-tabs", wait=3)
-    s.check("the Tabs panel tab still gets its cookie", "who=default" in text, s.line(text, "COOKIE"))
+    s.look("cookie-tabs", wait=3)
+    text = s.region(page_crop(8, 12, 440, 65), psm=7)
+    s.check("the Tabs panel tab still gets its cookie", text.strip() == "cookie who=default", text)
 
     # Restore panel visibility and prove the only saved change is the engine.
     seat.click(*SECOND_TAB_ROW)
