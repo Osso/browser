@@ -5,7 +5,9 @@ Build with: cargo build --bin browser --example vpointer
 """
 
 import argparse
+from datetime import datetime
 import json
+import tomllib
 import os
 from pathlib import Path
 import tempfile
@@ -15,7 +17,7 @@ from PIL import Image
 from history_check import Checks, click_word, enlarged_crop, navigate, read_log, region, tab_for_url
 from layout import (
     BOOKMARK_ROWS, BOOKMARK_STAR, BOOKMARK_STAR_REGION, BOOKMARKS_BUTTON,
-    PANEL_REDDIT, PANEL_TABS, ROOT, SCREEN_HEIGHT, SIDEBAR_WIDTH,
+    MENU_WIDTH, PANEL_REDDIT, PANEL_TABS, ROOT, SCREEN_HEIGHT, SIDEBAR_WIDTH,
     bookmark_menu_item, bookmark_popup, page_crop,
 )
 import seat as private_seat
@@ -337,6 +339,108 @@ def check_open_in_panel(checks, seat, panel, cedar):
                  action=lambda: seat.click(*PANEL_REDDIT))
 
 
+def seed_tab_branch(profile, birch, cedar):
+    path = profile / "data/browser/session.json"
+    path.parent.mkdir(parents=True)
+    window = {
+        "active_panel": "tabs", "active_tab": 10,
+        "panels": [{"id": "tabs", "active_tab": 10}],
+        "tabs": [
+            {"id": 10, "panel": "tabs", "title": "Birch Grove", "url": birch},
+            {"id": 11, "panel": "tabs", "parent": 10, "title": "Cedar Meadow", "url": cedar},
+        ],
+    }
+    path.write_text(json.dumps({"windows": [window]}))
+
+
+def saved_layout(seat):
+    path = seat.out / "config/browser/prefs.toml"
+    return tomllib.loads(path.read_text()).get("panel_layout", {}) if path.exists() else {}
+
+
+def assert_saved_branch(seat, birch, cedar):
+    def observed(_):
+        tree = snapshot(seat)
+        panel = node(seat, "Tabs")
+        branches = [n for n in tree if n["title"] == "Birch Grove"]
+        parent = next((n for n in branches if n["kind"] == "folder"), {})
+        page = next((n for n in branches if n["kind"] == "bookmark"), {})
+        child = node(seat, "Cedar Meadow")
+        linked = any(p.get("linked_bookmark_folder") == panel.get("id") for p in saved_layout(seat).get("panels", []))
+        ok = bool(panel and parent.get("parent") == panel["id"] and linked)
+        ok = ok and page.get("url") == birch and page.get("parent") == parent["id"] and page.get("index") == 0
+        ok = ok and child.get("url") == cedar and child.get("parent") == parent["id"] and child.get("index") == 1
+        return ok, f"linked={linked}; panel={panel}; branch={parent}; page={page}; child={child}"
+    return observed
+
+
+def save_tab_panel_branch(checks, seat, birch, cedar):
+    left, top = PANEL_TABS
+    bounds = (left + 3, top + 3, left + MENU_WIDTH - 3, top + 490)
+    menu = checks.check(seat, "tab panel menu offers save, restore, and convert",
+                         popup_text(bounds, "save panel in bookmarks", "restore from bookmarks", "convert to bookmarks panel"),
+                         action=lambda: seat.click(*PANEL_TABS, button="right"))
+    save = point_for(seat, menu, bounds, "Save")
+    checks.check(seat, "saving an unlinked panel asks for its parent folder",
+                 popup_text(bookmark_popup(save, editor=True), "save panel in bookmarks", "other bookmarks"),
+                 action=lambda: seat.click(*save))
+    checks.check(seat, "panel save persists a linked folder with parent and child pages in order",
+                 assert_saved_branch(seat, birch, cedar), action=lambda: seat.key("Return"))
+    return bounds
+
+
+def restore_converted_panel(checks, seat, birch, cedar):
+    context = (SIDEBAR_WIDTH // 2, SCREEN_HEIGHT // 2)
+    bounds = bookmark_popup(context)
+    checks.check(seat, "bookmark panel offers a recent view and reverse conversion",
+                 popup_text(bounds, "switch to recent view", "convert to tabs panel"),
+                 action=lambda: seat.click(*context, button="right"))
+    month = datetime.now().strftime("%B, %Y").lower()
+    checks.check(seat, "recent view groups child pages by month and keeps the linked root",
+                 panel_text(month, "birch grove", "cedar meadow", absent=("other bookmarks",)),
+                 action=lambda: seat.click(*bookmark_menu_item(bounds, 1)))
+    checks.check(seat, "recent panel menu offers the tree view and conversion",
+                 popup_text(bounds, "switch to tree view", "convert to tabs panel"),
+                 action=lambda: seat.click(*context, button="right"))
+
+    def restored(image):
+        path = seat.out / "data/browser/session.json"
+        tabs = json.loads(path.read_text())["windows"][0]["tabs"]
+        parent = next((tab for tab in tabs if tab.get("url") == birch), {})
+        child = next((tab for tab in tabs if tab.get("url") == cedar), {})
+        linked = node(seat, "Tabs")["id"]
+        model = saved_layout(seat)
+        exists = any(p.get("linked_bookmark_folder") == linked for p in model.get("panels", []))
+        tree_ok = bool(parent and child and child.get("parent") == parent["id"])
+        visible = panel_text("birch grove", "cedar meadow", absent=(month,))(image)[0]
+        return exists and tree_ok and not model.get("auxiliary") and visible, f"parent={parent}; child={child}; layout={model}"
+
+    checks.check(seat, "conversion back to tabs restores the live parent edge and saved link", restored,
+                 action=lambda: seat.click(*bookmark_menu_item(bounds, 3)))
+
+
+def check_panel_round_trip(checks, seat, birch, cedar):
+    checks.check(seat, "private fixture restores a parent and child tab", panel_text("birch grove", "cedar meadow"))
+    bounds = save_tab_panel_branch(checks, seat, birch, cedar)
+    checks.check(seat, "the bookmark subpanel opens the active tab panel's linked folder",
+                 panel_text("tabs", "birch grove", absent=("other bookmarks", "cedar meadow")),
+                 action=lambda: seat.click(*BOOKMARKS_BUTTON))
+    menu = checks.check(seat, "linked tab panel continues to offer conversion",
+                         popup_text(bounds, "convert to bookmarks panel"),
+                         action=lambda: seat.click(*PANEL_TABS, button="right"))
+
+    def converted(image):
+        panel = node(seat, "Tabs")
+        aux = saved_layout(seat).get("auxiliary", [])
+        model_ok = any(p.get("root") == panel["id"] and p.get("auto_convert") for p in aux)
+        visible, text = panel_text("birch grove", absent=("other bookmarks", "cedar meadow"))(image)
+        return model_ok and visible, f"auxiliary={aux}; {text}"
+
+    checks.check(seat, "tab panel converts to a rooted bookmark instance", converted,
+                 action=lambda: click_word(seat, menu, bounds, "Convert"))
+    restore_converted_panel(checks, seat, birch, cedar)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("out", type=Path)
@@ -368,6 +472,10 @@ def main():
             panel = check_cached_icon(checks, seat, icon_url, birch)
             panel = check_creation_and_sort(checks, seat, panel, cedar)
             check_open_in_panel(checks, seat, panel, cedar)
+        round_trip = out / "round-trip"
+        seed_tab_branch(round_trip, birch, cedar)
+        with private_seat.Seat(app, round_trip, scale=1.0, env=env) as seat:
+            check_panel_round_trip(checks, seat, birch, cedar)
     finally:
         server.shutdown()
         server.server_close()
