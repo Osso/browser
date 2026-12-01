@@ -4,7 +4,7 @@ use gpui_kit::*;
 
 use super::{Browser, MUTED, REMUTE};
 use crate::browser::sidebar::icon_svg;
-use crate::browser::style::{self, scaled_px};
+use crate::browser::style;
 use crate::engine::{Command, TabId};
 use crate::tabs::PanelId;
 

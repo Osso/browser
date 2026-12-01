@@ -78,6 +78,11 @@ pub enum Command {
     /// Reopens the current URL without moving or renumbering the tab.
     SetContainer(TabId, Option<ContainerId>),
     UpdateContainers(Arc<Containers>),
+    LoadInContainer {
+        tab: TabId,
+        container: Option<ContainerId>,
+        url: String,
+    },
     SetMediaPaused(TabId, bool),
     Back(TabId),
     Forward(TabId),
@@ -1026,6 +1031,11 @@ impl EngineState {
                 let _ = reply.send(self.move_tabs(destination, surfaces));
             }
             Command::SetContainer(tab, container) => self.set_container(tab, container),
+            Command::LoadInContainer {
+                tab,
+                container,
+                url,
+            } => self.load_in_container(tab, container, url),
             Command::Activate(window, tab) => self.activate(window, tab),
             Command::Resize {
                 window,
@@ -1082,6 +1092,7 @@ impl EngineState {
             | Command::MoveTabs { .. }
             | Command::SetContainer(..)
             | Command::UpdateContainers(..)
+            | Command::LoadInContainer { .. }
             | Command::Activate(..)
             | Command::Resize { .. }
             | Command::Recommit(_)

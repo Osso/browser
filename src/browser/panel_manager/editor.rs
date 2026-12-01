@@ -388,7 +388,7 @@ fn parse_shortcut(text: &str, containers: &Containers) -> Result<NewTabButton, S
         let (id, url) = text
             .split_once('@')
             .map_or((text, None), |(id, url)| (id, Some(url)));
-        if containers.find(id).is_none() {
+        if !id.is_empty() && containers.find(id).is_none() {
             return Err(format!("Unknown container: {id}"));
         }
         (Some(id.to_owned()), url)

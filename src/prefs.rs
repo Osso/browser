@@ -208,6 +208,11 @@ static PREFS: &[PrefEntry] = &[
         "Sort container choices alphabetically instead of in creation order.",
     ),
     sidebar_bool(
+        "tabs.reopen_new_tab_in_container",
+        false,
+        "Apply the panel container when a blank new tab makes its first web request.",
+    ),
+    sidebar_bool(
         "tabs.follow_automatic_move",
         true,
         "Switch to the destination panel when a rule moves the active tab.",

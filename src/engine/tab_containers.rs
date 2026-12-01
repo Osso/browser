@@ -65,6 +65,24 @@ impl EngineState {
         }
     }
 
+    pub(super) fn load_in_container(
+        &mut self,
+        tab: TabId,
+        container: Option<ContainerId>,
+        url: String,
+    ) {
+        let required = self.containers.borrow().assigned(&url).cloned();
+        let container = required.or(container);
+        let Some(current) = self.tabs.get(&tab) else {
+            return;
+        };
+        if current.container == container {
+            current.web_view.load_uri(&url);
+            return;
+        }
+        self.reopen(tab, container, Some(url));
+    }
+
     pub(super) fn set_container(&mut self, tab: TabId, container: Option<ContainerId>) {
         if let Some(saved) = self.unloaded.get_mut(&tab) {
             saved.change_container(&self.containers.borrow(), container);

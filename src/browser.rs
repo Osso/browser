@@ -128,6 +128,7 @@ struct TabState {
     adornments: tab_adornments::Adornments,
     url: String,
     container: Option<ContainerId>,
+    first_request_container: Option<ContainerId>,
     loading: bool,
     playing: bool,
     muted: bool,
@@ -756,8 +757,21 @@ impl Browser {
     }
 
     fn new_tab(&mut self, _: &NewTab, window: &mut Window, cx: &mut Context<Self>) {
+        let panel = self.active_panel;
         let placement = self.new_tab_placement();
-        self.open_tab(self.active_panel, placement, None, window, cx);
+        let postpone = self.prefs.borrow().bool("tabs.reopen_new_tab_in_container");
+        let destination = postpone
+            .then(|| self.panel_default_container(panel))
+            .flatten();
+        let Some(container) = destination else {
+            self.open_tab(panel, placement, None, window, cx);
+            return;
+        };
+        if let Some(tab) = self.create_web_tab_in(panel, placement, None, window, cx) {
+            self.update_tab(tab, |state| state.first_request_container = Some(container));
+            self.select_tab(tab, window, cx);
+            self.focus_address(&FocusAddress, window, cx);
+        }
     }
 
     fn focus_address(&mut self, _: &FocusAddress, window: &mut Window, cx: &mut Context<Self>) {

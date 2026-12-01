@@ -386,12 +386,29 @@ impl Browser {
                 state.loading = false;
             });
         } else {
-            self.engine.send(Command::Load {
-                tab: id,
-                url: url.to_owned(),
-            });
+            self.queue_tab_navigation(id, url);
         }
         self.update_uri(id, url.to_owned(), window, cx);
+    }
+
+    fn queue_tab_navigation(&mut self, tab: TabId, url: &str) {
+        let container = if url.starts_with("http://") || url.starts_with("https://") {
+            self.tabs
+                .get_mut(&tab)
+                .and_then(|tab| tab.first_request_container.take())
+        } else {
+            None
+        };
+        let url = url.to_owned();
+        let request = match container {
+            Some(container) => Command::LoadInContainer {
+                tab,
+                container: Some(container),
+                url,
+            },
+            None => Command::Load { tab, url },
+        };
+        self.engine.send(request);
     }
 }
 
