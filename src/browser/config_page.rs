@@ -643,8 +643,16 @@ mod tests {
             names("HISTORY", false),
             [
                 "history.enabled",
+                "history.left_click_action",
+                "history.left_click_activate",
+                "history.left_click_position",
+                "history.middle_click_action",
+                "history.middle_click_activate",
+                "history.middle_click_position",
                 "history.suggestions",
+                "history.title_update_interval_ms",
                 "search.history_shortcut",
+                "sidebar.history_subpanel",
                 "sidebar.subpanel_history"
             ]
         );

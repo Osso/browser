@@ -209,9 +209,17 @@ pub(crate) fn update_other_windows(
 }
 
 pub(crate) fn refresh_history(cx: &mut App) {
-    cx.defer(|cx| {
+    update_history_panels(cx, Browser::refresh_visible_history);
+}
+
+pub(crate) fn schedule_history_title_refresh(cx: &mut App) {
+    update_history_panels(cx, Browser::schedule_history_title_refresh);
+}
+
+fn update_history_panels(cx: &mut App, update: fn(&Browser, &mut Context<Browser>)) {
+    cx.defer(move |cx| {
         for window in windows(cx) {
-            let _ = window.update(cx, |browser, _, cx| browser.refresh_visible_history(cx));
+            let _ = window.update(cx, |browser, _, cx| update(browser, cx));
         }
     });
 }

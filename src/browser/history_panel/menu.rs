@@ -113,6 +113,8 @@ impl HistoryPanel {
         self.clear_error = result.err();
         if let Some(error) = &self.clear_error {
             log::error!("{error}");
+        } else {
+            cx.emit(HistoryPanelEvent::Changed);
         }
         self.refresh(cx);
     }

@@ -12,12 +12,6 @@ pub struct TabPosition {
 }
 
 impl TabPosition {
-    pub fn remap_parent(&mut self, restored: &HashMap<TabId, TabId>) {
-        self.parent = self
-            .parent
-            .map(|id| restored.get(&id).copied().unwrap_or(id));
-    }
-
     pub fn after(self) -> Self {
         Self {
             index: self.index + 1,

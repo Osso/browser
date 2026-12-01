@@ -66,18 +66,19 @@ impl Browser {
     pub(super) fn register_row_transfer(
         &self,
         row: Stateful<Div>,
-        index: usize,
+        id: TabId,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         row.on_drag_move(
             cx.listener(move |this, event: &DragMoveEvent<SidebarTransfer>, _, cx| {
                 let position = event.event.position;
-                if event.bounds.contains(&position) {
+                let in_viewport = this.commands.scroll.viewport_bounds().contains(&position);
+                if event.bounds.contains(&position) && in_viewport && !this.hidden_panels_open {
                     let zone = zone_at(event.bounds, position.y);
                     let level_offset = this.level_offset(position.x);
                     this.set_drop_marker(
                         Some(DropMarker::Row {
-                            row: index,
+                            target: id,
                             zone,
                             level_offset,
                         }),
@@ -114,6 +115,7 @@ impl Browser {
                 }
             }
         }
+        self.session_changed(cx);
         cx.notify();
     }
 

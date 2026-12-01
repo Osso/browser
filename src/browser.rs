@@ -149,12 +149,6 @@ enum SidebarView {
     History,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SidebarSubpanel {
-    RecentlyClosed,
-    History,
-}
-
 struct BrowserControls {
     toolbar: Entity<Toolbar>,
     history_panel: Entity<HistoryPanel>,
@@ -499,8 +493,7 @@ impl Browser {
             history.record_visit(&state.url, &state.title, SystemTime::now())
         });
         if saved {
-            self.history_panel
-                .update(cx, |panel, cx| panel.refresh_if_visible(cx));
+            browser_app::refresh_history(cx);
         }
     }
 
@@ -786,15 +779,6 @@ impl Browser {
         self.toggle_sidebar_view(SidebarView::History, window, cx);
     }
 
-    fn toggle_history_subpanel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sidebar_subpanel == Some(SidebarSubpanel::History) {
-            self.show_sidebar_view(SidebarView::Tabs, window, cx);
-            return;
-        }
-        self.show_sidebar_view(SidebarView::History, window, cx);
-        self.sidebar_subpanel = Some(SidebarSubpanel::History);
-    }
-
     fn toggle_sidebar_view(
         &mut self,
         view: SidebarView,
@@ -816,7 +800,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         let from = self.sidebar_destination();
-        self.sidebar_subpanel = None;
+        self.nav_popups.recent_open = false;
         self.sidebar_view = view;
         self.sidebar_panel_changed(from, window, cx);
         if view == SidebarView::Bookmarks {
@@ -872,7 +856,7 @@ impl Browser {
         self.remember_panel(panel);
         self.clear_tab_hover();
         self.active_panel = panel;
-        self.sidebar_subpanel = None;
+        self.nav_popups.recent_open = false;
         self.sidebar_view = SidebarView::Tabs;
         self.sidebar_panel_changed(from, window, cx);
         if let Some(tab) = self.panel_resume_tab(panel) {
@@ -1062,9 +1046,6 @@ impl Browser {
             cx.notify();
         } else if self.sidebar_search_has_query(cx) {
             self.clear_sidebar_search(window, cx);
-        } else if self.sidebar_subpanel.is_some() {
-            self.show_sidebar_view(SidebarView::Tabs, window, cx);
-            self.focus_content(window, cx);
         } else {
             cx.propagate();
         }

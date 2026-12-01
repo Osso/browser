@@ -23,6 +23,7 @@ impl Browser {
             }
             HistoryPanelEvent::BeginDrag(x) => self.start_sidebar_transfer(*x, window, cx),
             HistoryPanelEvent::FilterHost(host) => self.show_host_query(host, window, cx),
+            HistoryPanelEvent::Changed => super::browser_app::refresh_history(cx),
             // Both history and bookmarks read the same WebKit favicon databases.
             HistoryPanelEvent::QueryIcons(urls) => {
                 self.engine.send(Command::BookmarkIcons(urls.clone()))
@@ -100,9 +101,13 @@ impl Browser {
         let saved =
             self.write_history(|history| history.update_title(&state.url, title, state.loading));
         if saved {
-            self.history_panel
-                .update(cx, |panel, cx| panel.schedule_title_refresh(cx));
+            super::browser_app::schedule_history_title_refresh(cx);
         }
+    }
+
+    pub(crate) fn schedule_history_title_refresh(&self, cx: &mut Context<Self>) {
+        self.history_panel
+            .update(cx, |panel, cx| panel.schedule_title_refresh(cx));
     }
 
     pub(super) fn remember_tab_history_icon(&mut self, tab: TabId, cx: &mut Context<Self>) {

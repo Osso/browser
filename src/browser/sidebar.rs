@@ -97,18 +97,6 @@ fn tab_color_mark(color: u32) -> Div {
         .bg(rgb(color))
 }
 
-fn subpanel_entry(label: &'static str, icon: &'static [u8]) -> Stateful<Div> {
-    h_flex()
-        .id(label)
-        .h(scaled_px(style::NAV_BUTTON))
-        .px(scaled_px(7.))
-        .gap(scaled_px(7.))
-        .rounded(scaled_px(style::RADIUS))
-        .hover(|row| row.bg(style::hover_overlay()))
-        .child(icon_svg(icon, 16., style::toolbar_fg()))
-        .child(label)
-}
-
 /// An SVG icon. GPUI paints an SVG with its own text colour, not the
 /// parent's.
 pub(super) fn icon_svg(data: &'static [u8], size: f32, color: impl Into<Hsla>) -> Svg {
@@ -398,7 +386,7 @@ impl Browser {
             .on_drop(cx.listener(|this, dragged: &DraggedTab, window, cx| {
                 this.drop_tab(dragged.0, window, cx)
             }))
-            .map(|row| self.register_row_transfer(row, index, cx))
+            .map(|row| self.register_row_transfer(row, id, cx))
     }
 
     fn update_row_drag_marker(

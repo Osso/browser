@@ -795,7 +795,11 @@ mod tests {
             (5, "https://first.example", None),
             (2, "https://second.example", Some("work".into())),
         ] {
-            let plan = tree.plan_close(id, false).unwrap();
+            let policy = ClosePolicy {
+                children: CloseChildren::None,
+                ..ClosePolicy::default()
+            };
+            let plan = tree.plan_close(id, policy).unwrap();
             closed.push(CloseEntry {
                 closed_at: id as i64,
                 tabs: vec![ClosedTab {
@@ -803,7 +807,7 @@ mod tests {
                     container,
                     title: "Tab".into(),
                     favicon: None,
-                    position: tree.closed_position(id, &plan),
+                    position: tree.closed_position(id, &plan.doomed.iter().copied().collect()),
                 }],
             });
             tree.remove(plan);
@@ -817,7 +821,11 @@ mod tests {
         tree.restore_position(99, latest.position, None);
         assert_eq!(tree.branch(1), [1, 99, 3, 4]);
         closed.restore(&std::collections::HashMap::from([(2, 99)]));
-        assert_eq!(closed.pop().unwrap().tabs[0].url, "https://first.example");
+        assert_eq!(
+            closed.list().next().unwrap().tabs[0].url,
+            "https://first.example"
+        );
+        closed.restore(&std::collections::HashMap::from([(5, 100)]));
         assert!(closed.is_empty());
     }
 

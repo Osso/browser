@@ -11,13 +11,11 @@ use gpui_kit::*;
 
 use super::sidebar::{DragPreview, SidebarTransfer};
 use super::style::{self, icon};
-use super::{Browser, SidebarSubpanel, SidebarView, TabState, is_internal_url};
+use super::{Browser, SidebarView, TabState, is_internal_url};
 use crate::closed_tabs::{CloseEntry, ClosedTab, RestoreScope};
 use crate::engine::{Command, TabId};
 use crate::presenter::WaylandObject;
-use crate::tabs::{ClosePlan, Drop, Placement};
-
-pub(super) const RECENT_PREF: &str = "sidebar.recently_closed";
+use crate::tabs::{Drop, Placement};
 
 pub(super) struct RestoreOptions {
     pub scope: RestoreScope,
@@ -41,14 +39,14 @@ impl RestoreOptions {
 }
 
 impl Browser {
-    pub(super) fn record_closed_tabs(&mut self, plan: &ClosePlan) {
-        let tabs = plan
-            .doomed
+    pub(super) fn record_closed_tabs(&mut self, ordered: &[TabId]) {
+        let doomed = ordered.iter().copied().collect();
+        let tabs = ordered
             .iter()
             .map(|&id| {
                 let state = &self.tabs[&id];
                 ClosedTab {
-                    position: self.tree.closed_position(id, plan),
+                    position: self.tree.closed_position(id, &doomed),
                     title: state.display_title().clone(),
                     url: state.url.clone(),
                     container: state.container.clone(),
@@ -64,11 +62,9 @@ impl Browser {
 
     pub(super) fn toggle_recently_closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.hidden_panels_open = false;
-        let already_open = self.sidebar_subpanel == Some(SidebarSubpanel::RecentlyClosed);
+        let show = !self.nav_popups.recent_open;
         self.show_sidebar_view(SidebarView::Tabs, window, cx);
-        if !already_open {
-            self.sidebar_subpanel = Some(SidebarSubpanel::RecentlyClosed);
-        }
+        self.nav_popups.recent_open = show;
     }
 
     pub(super) fn undo_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -104,6 +100,34 @@ impl Browser {
                 (!selection.is_empty()).then(|| selection.to_vec())
             })
             .unwrap_or_default();
+        self.restore_snapshots(
+            snapshots,
+            options.activate.then_some(id),
+            options.target,
+            window,
+            cx,
+        );
+    }
+
+    pub(super) fn restore_closed_notice(
+        &mut self,
+        ids: &[TabId],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let snapshots = self.closed_tabs.snapshots_for_ids(ids);
+        let activate = snapshots.first().map(|tab| tab.position.id);
+        self.restore_snapshots(snapshots, activate, None, window, cx);
+    }
+
+    fn restore_snapshots(
+        &mut self,
+        snapshots: Vec<ClosedTab>,
+        activate: Option<TabId>,
+        target: Option<Drop>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if snapshots.is_empty() {
             return;
         }
@@ -115,14 +139,13 @@ impl Browser {
             .zip(&surfaces)
             .map(|(tab, (id, _))| (tab.position.id, *id))
             .collect();
-        self.reopen_snapshots(snapshots, surfaces, &ids, &options);
+        self.reopen_snapshots(snapshots, surfaces, &ids, target);
         self.closed_tabs.restore(&ids);
-        if options.activate {
-            if self.sidebar_subpanel == Some(SidebarSubpanel::RecentlyClosed) {
-                self.show_sidebar_view(SidebarView::Tabs, window, cx);
-            }
+        if let Some(id) = activate {
+            self.nav_popups.recent_open = false;
             self.select_tab(ids[&id], window, cx);
         }
+        self.session_changed(cx);
         cx.notify();
     }
 
@@ -162,27 +185,39 @@ impl Browser {
         snapshots: Vec<ClosedTab>,
         surfaces: Vec<(TabId, WaylandObject)>,
         ids: &HashMap<TabId, TabId>,
-        options: &RestoreOptions,
+        target: Option<Drop>,
     ) {
-        for (index, (tab, (id, surface))) in snapshots.into_iter().zip(surfaces).enumerate() {
+        for (index, (tab, (id, surface))) in snapshots.iter().zip(surfaces).enumerate() {
             let mut position = tab.position;
             position.remap_anchors(ids);
-            if let Some(target) = options.target {
-                position.panel = target.panel;
-            }
-            let drop = options.target.filter(|_| index == 0);
+            position.panel = self.restore_panel(position.panel, target);
+            let drop = target.filter(|_| index == 0);
             self.tree.insert(id, position.panel, Placement::PanelEnd);
             self.tree.restore_position(id, position, drop);
             self.open_restored_page(id, tab, surface);
         }
+        for tab in snapshots {
+            self.tree
+                .set_folded(ids[&tab.position.id], tab.position.folded);
+        }
     }
 
-    fn open_restored_page(&mut self, id: TabId, tab: ClosedTab, surface: WaylandObject) {
-        self.engine.send(Command::Open {
-            tab: id,
-            container: tab.container.clone(),
-            surface,
-        });
+    fn restore_panel(
+        &self,
+        original: crate::tabs::PanelId,
+        target: Option<Drop>,
+    ) -> crate::tabs::PanelId {
+        if let Some(drop) = target {
+            return drop.panel;
+        }
+        if self.panel_exists(original) {
+            return original;
+        }
+        self.active_panel
+    }
+
+    fn open_restored_page(&mut self, id: TabId, tab: &ClosedTab, surface: WaylandObject) {
+        self.queue_view_open(id, tab.container.clone(), surface);
         if !tab.url.is_empty() && !is_internal_url(&tab.url) {
             self.engine.send(Command::Load {
                 tab: id,
@@ -192,10 +227,10 @@ impl Browser {
         self.tabs.insert(
             id,
             TabState {
-                title: tab.title,
-                url: tab.url,
-                container: tab.container,
-                favicon: tab.favicon,
+                title: tab.title.clone(),
+                url: tab.url.clone(),
+                container: tab.container.clone(),
+                favicon: tab.favicon.clone(),
                 ..TabState::default()
             },
         );
@@ -204,9 +239,6 @@ impl Browser {
     pub(super) fn render_recently_closed(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         v_flex()
             .id("recently-closed")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
             .p(scaled_px(style::MARGIN))
             .gap(scaled_px(style::MARGIN))
             .child(

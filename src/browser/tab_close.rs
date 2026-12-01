@@ -137,7 +137,7 @@ impl Browser {
         let next = self.successor_for_pending_close(&pending, policy);
         let ordered = self.tree.ordered_close_ids(&pending.doomed);
         let labels = self.closed_notice_labels(ordered.iter().copied());
-        self.remember_closed_tabs(&ordered);
+        self.record_closed_tabs(&ordered);
         if pending.roots.len() > 1 || pending.children.is_some() {
             self.selection.clear();
         }
@@ -253,7 +253,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         let title = self.tabs[&id].display_title().clone();
-        self.remember_closed_tabs(&[id]);
+        self.record_closed_tabs(&[id]);
         self.tabs.insert(
             group,
             TabState {

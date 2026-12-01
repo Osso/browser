@@ -58,7 +58,6 @@ pub fn count_font() -> Pixels {
 pub const SIDEBAR_WIDTH: f32 = 203.0;
 pub const SIDEBAR_TOP: f32 = 2.0;
 pub const SIDEBAR_SEARCH_HEIGHT: f32 = 34.0;
-pub const SIDEBAR_SUBPANEL_PERCENT: f32 = 66.0;
 
 // vars.styl, density "default".
 pub const MARGIN: f32 = 2.0;

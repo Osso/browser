@@ -117,7 +117,7 @@ impl Browser {
             return;
         };
         match notice.action {
-            NoticeAction::Restore(ids) => self.restore_closed_tabs(&ids, window, cx),
+            NoticeAction::Restore(ids) => self.restore_closed_notice(&ids, window, cx),
             NoticeAction::Select(tab) if self.tabs.contains_key(&tab) => {
                 self.select_tab(tab, window, cx)
             }

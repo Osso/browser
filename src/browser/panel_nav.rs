@@ -153,6 +153,7 @@ impl Browser {
                 button.child(urgent_dot())
             })
             .map(|button| self.bind_panel_drag(button, id, label, cx))
+            .map(|button| self.register_panel_transfer(button, id, cx))
             .map(|button| self.bind_panel_button(button, id, picker, cx))
     }
 
@@ -376,9 +377,7 @@ impl Browser {
             NavControl::Expand => self.tree.expand_panel(self.active_panel),
             NavControl::Bookmarks => self.toggle_sidebar_view(SidebarView::Bookmarks, window, cx),
             NavControl::History => self.toggle_history(window, cx),
-            NavControl::RecentlyClosed => {
-                self.nav_popups.recent_open = !self.nav_popups.recent_open
-            }
+            NavControl::RecentlyClosed => self.toggle_recently_closed(window, cx),
         }
     }
 
@@ -445,6 +444,9 @@ impl NavPlan {
             .filter(|(key, _)| prefs.bool(key))
             .map(|(_, control)| Entry::Control(control));
         self.visible.splice(position..position, launchers);
+        if prefs.bool("sidebar.history_subpanel") {
+            self.hidden.push(Entry::Control(NavControl::History));
+        }
         if prefs.bool("sidebar.subpanel_recently_closed") {
             self.hidden.push(Entry::Control(NavControl::RecentlyClosed));
         }

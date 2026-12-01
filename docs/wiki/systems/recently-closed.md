@@ -4,9 +4,9 @@ See the [browser spec](../../specs/browser.md) for the contract.
 
 ## Tab-menu Undo integration
 
-`Browser::retire_closed_tabs` records a `CloseEntry` before applying its `ClosePlan`. Direct closes and tab-menu closes both use this path.
+`Browser::apply_tab_close` records a `CloseEntry` before it removes the tree rows. Direct closes and tab-menu closes use this path.
 
-`ClosedTabs::list()` yields newest close operations first, with each entry in tree order. Both tab-menu Undo and Ctrl+Shift+T call `Browser::undo_close`, which restores the whole newest remaining entry. Do not pop before allocating surfaces: `ClosedTabs::pop()` consumes the entry, while `ClosedTabs::restore()` consumes only the rows the browser can reopen. The store then remaps placement anchors to the new tab IDs.
+`ClosedTabs::list()` yields newest close operations first, with each entry in tree order. Tab-menu Undo and Ctrl+Shift+T call `Browser::undo_close` to restore the newest remaining entry. A notification uses the tab IDs from its own close operation. After the browser creates the replacement tabs, `ClosedTabs::restore()` consumes only their rows and remaps placement anchors to the new tab IDs.
 
 The stack is local to the browser window. It stores URLs and tree placement, not live WebKit sessions or per-tab back/forward stacks. Restore loads the saved URL through the saved container; the engine still applies site rules.
 

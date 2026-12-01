@@ -1,8 +1,8 @@
 //! Records and restores anchors around removed tree rows.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use super::{ClosePlan, Drop, Node, PanelId, TabId, TabTree};
+use super::{Drop, Node, PanelId, TabId, TabTree};
 
 /// Position of a closed row relative to its original siblings.
 #[derive(Clone, Copy)]
@@ -13,8 +13,11 @@ pub struct ClosedPosition {
     parent: Option<TabId>,
     before: Option<TabId>,
     after: Option<TabId>,
+    before_survivor: Option<TabId>,
+    index: usize,
+    branch_end: usize,
     pinned: bool,
-    folded: bool,
+    pub folded: bool,
 }
 
 impl ClosedPosition {
@@ -22,6 +25,13 @@ impl ClosedPosition {
         self.parent = self.parent.map(|id| ids.get(&id).copied().unwrap_or(id));
         self.before = self.before.map(|id| ids.get(&id).copied().unwrap_or(id));
         self.after = self.after.map(|id| ids.get(&id).copied().unwrap_or(id));
+        self.before_survivor = self
+            .before_survivor
+            .map(|id| ids.get(&id).copied().unwrap_or(id));
+    }
+
+    pub fn is_descendant_of(&self, parent: &Self) -> bool {
+        self.index > parent.index && self.index < parent.branch_end
     }
 
     fn is_sibling(&self, node: &Node) -> bool {
@@ -31,9 +41,10 @@ impl ClosedPosition {
 }
 
 impl TabTree {
-    pub fn closed_position(&self, id: TabId, plan: &ClosePlan) -> ClosedPosition {
+    pub fn closed_position(&self, id: TabId, doomed: &HashSet<TabId>) -> ClosedPosition {
         let index = self.index(id).expect("close plan contains a live tab");
         let node = &self.nodes[index];
+        let branch_end = self.branch_end_index(id);
         let mut position = ClosedPosition {
             id,
             panel: node.panel,
@@ -43,23 +54,27 @@ impl TabTree {
             folded: node.folded,
             before: None,
             after: None,
+            before_survivor: None,
+            index,
+            branch_end,
         };
-        let branch_end = self.branch_end_index(id);
-        let surviving_child = self.nodes[plan.removed.end..plan.branch_end]
+        let next_siblings = self.nodes[branch_end..]
             .iter()
-            .find(|child| child.parent == Some(id));
-        position.before = surviving_child
-            .or_else(|| {
-                self.nodes[branch_end..]
-                    .iter()
-                    .find(|other| position.is_sibling(other))
-            })
-            .map(|other| other.id);
-        position.after = self.nodes[..index]
+            .filter(|other| position.is_sibling(other));
+        let surviving_child = self.nodes[index + 1..branch_end]
+            .iter()
+            .find(|child| child.parent == Some(id) && !doomed.contains(&child.id));
+        let before = surviving_child.or_else(|| next_siblings.clone().next());
+        let before_survivor = next_siblings
+            .filter(|other| !doomed.contains(&other.id))
+            .next();
+        let after = self.nodes[..index]
             .iter()
             .rev()
-            .find(|other| position.is_sibling(other))
-            .map(|other| other.id);
+            .find(|other| position.is_sibling(other));
+        position.before = before.map(|other| other.id);
+        position.after = after.map(|other| other.id);
+        position.before_survivor = before_survivor.map(|other| other.id);
         position
     }
 
@@ -75,8 +90,7 @@ impl TabTree {
         } else {
             self.restore_original_position(id, &mut position);
         }
-        let index = self.index(id).expect("restored tab exists");
-        self.nodes[index].folded = position.folded;
+        self.enforce_depth_limit();
     }
 
     fn restore_original_position(&mut self, id: TabId, position: &mut ClosedPosition) {
@@ -101,6 +115,9 @@ impl TabTree {
         }
         if let Some(previous) = position.after.and_then(sibling) {
             return self.branch_end_index(self.nodes[previous].id);
+        }
+        if let Some(next) = position.before_survivor.and_then(sibling) {
+            return next;
         }
         if position.pinned {
             return self.nodes.iter().take_while(|node| node.pinned).count();
