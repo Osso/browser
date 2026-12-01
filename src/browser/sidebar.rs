@@ -16,7 +16,6 @@ use super::tab_adornments::{badge_mark, color_layer, unread_mark, urgent_dot};
 use super::tab_drag::HoverTarget;
 use super::{Browser, TabState};
 use crate::engine::TabId;
-use crate::panel_layout::NewTabButton;
 use crate::tabs::{PanelId, Row, Zone};
 
 /// The value carried while a tab is dragged.
@@ -672,150 +671,6 @@ impl Browser {
             .map(|button| mouse::register_close_button(button, id, cx))
     }
 
-    fn render_new_tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let panel = self.panel(self.active_panel);
-        h_flex()
-            .flex_none()
-            .flex_wrap()
-            .gap(scaled_px(style::MARGIN))
-            .child(
-                new_tab_button("new-tab", icon::PLUS, self.sidebar_appearance.frame_fg())
-                    .flex_1()
-                    .map(|button| self.bind_shortcut_drop(button, panel.id, None, cx))
-                    .on_mouse_up(
-                        MouseButton::Right,
-                        cx.listener(|this, event: &MouseUpEvent, window, cx| {
-                            this.open_new_tab_menu(this.active_panel, event.position, window, cx);
-                            cx.stop_propagation();
-                        }),
-                    )
-                    .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-                        if event.modifiers().alt {
-                            let panel = this.active_panel;
-                            let container = this.panel_default_container(panel).unwrap_or_default();
-                            let button = NewTabButton {
-                                url: None,
-                                container: Some(container),
-                            };
-                            this.apply_new_tab_shortcut(panel, &button, window, cx);
-                        } else if event.modifiers().control {
-                            this.open_plus_child(None, window, cx);
-                        } else {
-                            this.open_new_tab_button(None, window, cx);
-                        }
-                    }))
-                    .on_mouse_down(
-                        MouseButton::Middle,
-                        cx.listener(|this, _, window, cx| {
-                            this.new_tab_button_middle(None, window, cx)
-                        }),
-                    ),
-            )
-            .children(
-                panel
-                    .new_tab_buttons
-                    .iter()
-                    .cloned()
-                    .enumerate()
-                    .map(|(index, shortcut)| {
-                        self.render_new_tab_shortcut(index, shortcut, &panel, cx)
-                    }),
-            )
-    }
-
-    fn render_new_tab_shortcut(
-        &self,
-        index: usize,
-        shortcut: NewTabButton,
-        panel: &crate::panel_layout::Panel,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let container_name = shortcut.container.as_deref().map(|id| {
-            self.containers
-                .find(id)
-                .map_or("No container", |entry| entry.name.as_str())
-        });
-        let tooltip = shortcut
-            .url
-            .as_deref()
-            .or(container_name)
-            .unwrap_or("")
-            .to_owned();
-        let id = panel.id;
-        let middle = shortcut.clone();
-        new_tab_button(
-            ("new-tab-shortcut", index),
-            panel.icon.asset(),
-            self.sidebar_appearance.marker_color(panel.color),
-        )
-        .w(scaled_px(style::NEW_TAB_BUTTON))
-        .map(|button| self.bind_shortcut_drag(button, id, index, tooltip.clone().into(), cx))
-        .tooltip(move |window, cx| {
-            gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
-        })
-        .on_mouse_up(
-            MouseButton::Right,
-            cx.listener(move |this, event: &MouseUpEvent, window, cx| {
-                this.open_new_tab_menu(id, event.position, window, cx);
-                cx.stop_propagation();
-            }),
-        )
-        .on_mouse_down(
-            MouseButton::Middle,
-            cx.listener(move |this, _, window, cx| {
-                let reopen = this.prefs.borrow().str("mouse.newTabMiddleClickAction") == "reopen";
-                if reopen {
-                    this.apply_new_tab_shortcut(id, &middle, window, cx);
-                } else {
-                    this.open_panel_shortcut(id, &middle, true, window, cx);
-                }
-            }),
-        )
-        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-            if event.modifiers().alt {
-                this.apply_new_tab_shortcut(id, &shortcut, window, cx);
-            } else {
-                this.open_panel_shortcut(id, &shortcut, event.modifiers().control, window, cx);
-            }
-        }))
-    }
-
-    fn open_panel_shortcut(
-        &mut self,
-        panel: PanelId,
-        shortcut: &NewTabButton,
-        child: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let child = child
-            && !self.tree.is_pinned(self.active)
-            && self.tree.panel(self.active) == Some(panel);
-        let placement = if child {
-            crate::tabs::Placement::LastChildOf(self.active)
-        } else {
-            self.new_tab_button_placement()
-        };
-        let container = match &shortcut.container {
-            Some(id) => (!id.is_empty()).then(|| id.clone()),
-            None if child => self
-                .tabs
-                .get(&self.active)
-                .and_then(|tab| tab.container.clone()),
-            None => self.panel_default_container(panel),
-        };
-        let Some(id) = self.create_web_tab_in(panel, placement, container, window, cx) else {
-            return;
-        };
-        self.select_tab(id, window, cx);
-        self.scroll_to_new_tab(id);
-        if let Some(url) = &shortcut.url {
-            self.load(url.clone(), window, cx);
-        } else {
-            self.focus_address(&super::FocusAddress, window, cx);
-        }
-    }
-
     fn drag_preview(
         &self,
         id: TabId,
@@ -910,6 +765,20 @@ pub(super) fn nav_button(
     color: Rgba,
     active: bool,
 ) -> Stateful<Div> {
+    nav_button_content(
+        appearance,
+        id,
+        icon_svg(data, style::NAV_ICON, color).into_any_element(),
+        active,
+    )
+}
+
+pub(super) fn nav_button_content(
+    appearance: &SidebarAppearance,
+    id: impl Into<ElementId>,
+    glyph: AnyElement,
+    active: bool,
+) -> Stateful<Div> {
     div()
         .id(id)
         .relative()
@@ -935,7 +804,7 @@ pub(super) fn nav_button(
         })
         .when(!active, |this| this.hover(|s| s.bg(style::hover_overlay())))
         .active(|s| s.bg(style::pressed_overlay()))
-        .child(icon_svg(data, style::NAV_ICON, color))
+        .child(glyph)
 }
 
 /// Sidebery's dark active-element shadow, shared by rows and pinned tabs.

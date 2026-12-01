@@ -9,7 +9,7 @@ use crate::browser::appearance::SidebarAppearance;
 use crate::browser::sidebar::icon_svg;
 use crate::browser::style::{self, container_color, scaled_px};
 use crate::containers::{ContainerColor, Containers};
-use crate::panel_layout::{MoveRule, NewTabButton, Panel, PanelIcon};
+use crate::panel_layout::{CustomPanelIcon, MoveRule, NewTabButton, Panel, PanelIcon};
 use crate::tabs::PanelId;
 
 const COLORS: &[ContainerColor] = &[
@@ -30,6 +30,7 @@ pub(in crate::browser) struct Editor {
     name: Entity<InputState>,
     shortcuts: Entity<InputState>,
     rules: Entity<InputState>,
+    custom_icon: Entity<InputState>,
     routing_open: bool,
     error: Option<String>,
     _enter: Subscription,
@@ -43,45 +44,9 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Panel name"));
-        let shortcuts = cx.new(|cx| InputState::new(window, cx).placeholder("URL or container:id"));
-        let value = draft
-            .new_tab_buttons
-            .iter()
-            .map(format_shortcut)
-            .collect::<Vec<_>>()
-            .join(" ");
-        shortcuts.update(cx, |input, cx| input.set_value(value, window, cx));
-        name.update(cx, |input, cx| {
-            input.set_value(draft.name.clone(), window, cx);
-            input.focus(window, cx);
-            input.select_all(window, cx);
-        });
-        let rules =
-            cx.new(|cx| InputState::new(window, cx).placeholder("URL pattern or container:id"));
-        let value = draft
-            .move_rules
-            .iter()
-            .map(format_rule)
-            .collect::<Vec<_>>()
-            .join(" ");
-        rules.update(cx, |input, cx| input.set_value(value, window, cx));
-        let enter = cx.subscribe_in(&name, window, |this, _, event, window, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
-                this.save_panel_editor(window, cx);
-            }
-        });
+        let editor = Editor::new(target, draft, window, cx);
         self.hidden_panels_open = false;
-        self.panel_popup = Some(PanelPopup::Edit(Editor {
-            target,
-            draft,
-            name,
-            shortcuts,
-            rules,
-            routing_open: false,
-            error: None,
-            _enter: enter,
-        }));
+        self.panel_popup = Some(PanelPopup::Edit(editor));
         cx.notify();
     }
 
@@ -182,22 +147,24 @@ impl Browser {
             .child(Input::new(&editor.shortcuts).small())
             .child(field_label("Separate entries with spaces."))
             .children(editor.error.as_deref().map(error_text))
-            .child(
-                popup_button("panel-routing", "Routing and drop rules").on_click(cx.listener(
-                    |this, _, _, cx| {
-                        if let Some(PanelPopup::Edit(editor)) = &mut this.panel_popup {
-                            editor.routing_open = !editor.routing_open;
-                            cx.notify();
-                        }
-                    },
-                )),
-            )
+            .child(self.routing_toggle(cx))
             .children(
                 editor
                     .routing_open
                     .then(|| self.render_routing_editor(editor, cx)),
             )
             .child(editor_footer(creating, cx))
+    }
+
+    fn routing_toggle(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        popup_button("panel-routing", "Routing and drop rules").on_click(cx.listener(
+            |this, _, _, cx| {
+                if let Some(PanelPopup::Edit(editor)) = &mut this.panel_popup {
+                    editor.routing_open = !editor.routing_open;
+                    cx.notify();
+                }
+            },
+        ))
     }
 
     fn render_default_container(&self, draft: &Panel, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -219,10 +186,12 @@ impl Browser {
                 .find(id)
                 .map_or("Unknown container", |entry| entry.name.as_str()),
         };
+        let prefs = self.prefs.borrow();
         let excluded = editor
             .draft
             .move_excluded_to
-            .map_or_else(|| "Stay in panel".into(), |id| self.panel(id).name.clone());
+            .and_then(|id| prefs.panel_layout().find(id));
+        let excluded = excluded.map_or("Stay in panel", |panel| panel.name.as_str());
         v_flex()
             .gap_1()
             .child(field_label("Container for dropped tabs"))
@@ -235,9 +204,11 @@ impl Browser {
             .child(field_label(
                 "URL, /regexp/, or container:id. Prefix top: for roots.",
             ))
+            .child(field_label("Custom icon (optional)"))
+            .child(Input::new(&editor.custom_icon).small())
             .child(field_label("If no rule matches"))
             .child(
-                popup_button("excluded-panel", excluded)
+                popup_button("excluded-panel", excluded.to_owned())
                     .on_click(cx.listener(|this, _, _, cx| this.cycle_excluded_panel(cx))),
             )
     }
@@ -331,6 +302,52 @@ impl Browser {
 }
 
 impl Editor {
+    fn new(
+        target: EditTarget,
+        draft: Panel,
+        window: &mut Window,
+        cx: &mut Context<Browser>,
+    ) -> Self {
+        let name = editor_input("Panel name", draft.name.clone(), window, cx);
+        name.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.select_all(window, cx);
+        });
+        let shortcuts = draft
+            .new_tab_buttons
+            .iter()
+            .map(format_shortcut)
+            .collect::<Vec<_>>()
+            .join(" ");
+        let rules = draft
+            .move_rules
+            .iter()
+            .map(format_rule)
+            .collect::<Vec<_>>()
+            .join(" ");
+        let custom_icon = draft
+            .custom_icon
+            .as_ref()
+            .map(CustomPanelIcon::editor_value)
+            .unwrap_or_default();
+        let enter = cx.subscribe_in(&name, window, |this, _, event, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                this.save_panel_editor(window, cx);
+            }
+        });
+        Self {
+            target,
+            draft,
+            name,
+            shortcuts: editor_input("URL or container:id", shortcuts, window, cx),
+            rules: editor_input("URL pattern or container:id", rules, window, cx),
+            custom_icon: editor_input("text:ABC or file:/path/to/icon", custom_icon, window, cx),
+            routing_open: false,
+            error: None,
+            _enter: enter,
+        }
+    }
+
     fn panel_from_inputs(&self, containers: &Containers, cx: &App) -> Result<Panel, String> {
         let name = self.name.read(cx).value();
         let name = name.trim();
@@ -342,6 +359,7 @@ impl Editor {
             .split_whitespace()
             .map(|entry| parse_shortcut(entry, containers))
             .collect::<Result<_, _>>()?;
+        let custom_icon = CustomPanelIcon::parse(&self.custom_icon.read(cx).value())?;
         let move_rules = self
             .rules
             .read(cx)
@@ -352,10 +370,22 @@ impl Editor {
         Ok(Panel {
             name: name.into(),
             new_tab_buttons,
+            custom_icon,
             move_rules,
             ..self.draft.clone()
         })
     }
+}
+
+fn editor_input(
+    placeholder: &str,
+    value: String,
+    window: &mut Window,
+    cx: &mut Context<Browser>,
+) -> Entity<InputState> {
+    let state = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder.to_owned()));
+    state.update(cx, |input, cx| input.set_value(value, window, cx));
+    state
 }
 
 fn parse_rule(text: &str) -> MoveRule {

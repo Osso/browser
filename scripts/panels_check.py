@@ -241,6 +241,30 @@ def check_nav_controls(probe):
     probe.page("Audio ready")
 
 
+def check_site_route_and_group(probe, profile):
+    probe.navigate("Atlas")
+    probe.context(probe.row("Atlas"), "Site settings")
+    probe.choose("Site settings")
+    probe.press_text("No move rule")
+    probe.press_text("Tabs")
+    probe.text_at("Reddit")
+    probe.press_text("Save panel rule")
+    probe.press_text("Cancel")
+    probe.context(probe.row("Atlas"), "Group")
+    probe.choose("Group")
+    probe.navigate("Birch", new=True)
+    probe.navigate_url("= Tab group")
+    probe.seat.run("niri", "msg", "action", "close-window")
+    probe.wait("clean-browser-exit", lambda _: True if "app exit status 0" in probe.engine_log() else None)
+
+    saved = json.loads((profile / "data/browser/session.json").read_text())["windows"][0]
+    group = next(tab for tab in saved["tabs"] if tab["url"] == "about:group")
+    atlas = next(tab for tab in saved["tabs"] if tab["url"] == probe.server.url("Atlas"))
+    birch = next(tab for tab in saved["tabs"] if tab["url"] == probe.server.url("Birch"))
+    require(group["panel"] == "1" and atlas["parent"] == group["id"], saved)
+    require(birch["parent"] == group["id"] and saved["active_panel"] == "1", saved)
+
+
 def prepare_profile(profile, preferences=PREFS):
     config = profile / "config"
     config.joinpath("browser").mkdir(parents=True)
@@ -281,9 +305,12 @@ def main():
         profile = out / "navigation"
         prepare_profile(profile, NAV_PREFS)
         run_seat(binary, server, out / "nav", profile, check_nav_controls)
+        routed = out / "routing"
+        prepare_profile(routed)
+        run_seat(binary, server, out / "routing-seat", routed, lambda probe: check_site_route_and_group(probe, routed))
         server.shutdown()
     results = ["create/configure/rename/reorder", "restart", "new-panel menu/move-to-new/remove",
-               "hidden picker/search/collapse/expand/remute/recently closed"]
+               "hidden picker/search/collapse/expand/remute/recently closed", "site route and address group move"]
     out.joinpath("results.json").write_text(json.dumps({"passed": results}, indent=2) + "\n")
     print(f"PASS: {', '.join(results)}. Evidence: {out}")
 

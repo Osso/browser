@@ -27,6 +27,14 @@ macro_rules! panel_icons {
             pub fn label(self) -> &'static str {
                 match self { Self::$first => stringify!($first), $(Self::$variant => stringify!($variant)),+ }
             }
+
+            pub fn asset_name(self) -> &'static str {
+                match self { Self::$first => $first_asset, $(Self::$variant => $asset),+ }
+            }
+
+            pub fn container_icon(name: &str) -> Self {
+                Self::ALL.iter().copied().find(|icon| icon.asset_name() == name).unwrap_or(Self::Fingerprint)
+            }
         }
     };
 }
@@ -137,6 +145,7 @@ pub struct Panel {
     pub name: String,
     pub icon: PanelIcon,
     pub color: ContainerColor,
+    pub custom_icon: Option<CustomPanelIcon>,
     // The four original panels store their container in the scalar preferences.
     pub default_container: Option<String>,
     /// Empty means no override; an empty ID explicitly selects the temporary session.
@@ -157,6 +166,7 @@ impl Default for Panel {
             name: "Tabs".into(),
             icon: PanelIcon::Tabs,
             color: ContainerColor::Toolbar,
+            custom_icon: None,
             default_container: None,
             drop_container: None,
             move_rules: Vec::new(),
@@ -166,6 +176,41 @@ impl Default for Panel {
             no_empty: false,
             new_tab_buttons: Vec::new(),
             linked_bookmark_folder: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case", tag = "kind", content = "value")]
+pub enum CustomPanelIcon {
+    Text(String),
+    File(std::path::PathBuf),
+}
+
+impl CustomPanelIcon {
+    pub fn parse(text: &str) -> Result<Option<Self>, String> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Ok(None);
+        }
+        if let Some(path) = text.strip_prefix("file:") {
+            let path = std::path::PathBuf::from(path);
+            if !path.is_absolute() || path.extension().is_none() {
+                return Err("Use an absolute path to a local icon file.".into());
+            }
+            return Ok(Some(Self::File(path)));
+        }
+        let glyph = text.strip_prefix("text:").unwrap_or(text);
+        if glyph.is_empty() || glyph.chars().count() > 3 {
+            return Err("Enter up to three characters, or file:/path/to/icon.".into());
+        }
+        Ok(Some(Self::Text(glyph.into())))
+    }
+
+    pub fn editor_value(&self) -> String {
+        match self {
+            Self::Text(text) => format!("text:{text}"),
+            Self::File(path) => format!("file:{}", path.display()),
         }
     }
 }
@@ -382,32 +427,35 @@ impl PanelLayout {
     }
 
     pub fn validate(&self) -> Result<(), String> {
-        let mut ids = HashSet::new();
-        for panel in &self.panels {
-            if panel.id >= self.next_id || !ids.insert(panel.id) || panel.name.trim().is_empty() {
-                return Err(format!(
-                    "invalid tab panel {:?} (ID {})",
-                    panel.name, panel.id
-                ));
-            }
-        }
-        for panel in &self.panels {
-            for rule in &panel.move_rules {
-                if let Some(Err(error)) = rule_regex(&rule.url) {
-                    return Err(format!("Invalid URL rule for {}: {error}", panel.name));
-                }
-            }
-        }
-        for panel in &self.auxiliary {
-            if panel.id >= self.next_id || !ids.insert(panel.id) || panel.name.trim().is_empty() {
-                return Err(format!(
-                    "invalid auxiliary panel {:?} (ID {})",
-                    panel.name, panel.id
-                ));
-            }
-        }
         if self.panels.is_empty() || self.next_id == usize::MAX {
             return Err("expected at least one tab panel and a valid next ID".into());
+        }
+        self.validate_panel_ids()?;
+        self.validate_move_rules()
+    }
+
+    fn validate_panel_ids(&self) -> Result<(), String> {
+        let tabs = self.panels.iter().map(|panel| (panel.id, &panel.name));
+        let auxiliary = self.auxiliary.iter().map(|panel| (panel.id, &panel.name));
+        let mut ids = HashSet::new();
+        for (id, name) in tabs.chain(auxiliary) {
+            let duplicate = !ids.insert(id);
+            if id >= self.next_id || duplicate || name.trim().is_empty() {
+                return Err(format!("invalid panel {name:?} (ID {id})"));
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_move_rules(&self) -> Result<(), String> {
+        let rules = self
+            .panels
+            .iter()
+            .flat_map(|panel| panel.move_rules.iter().map(move |rule| (&panel.name, rule)));
+        for (name, rule) in rules {
+            if let Some(Err(error)) = rule_regex(&rule.url) {
+                return Err(format!("Invalid URL rule for {name}: {error}"));
+            }
         }
         Ok(())
     }
@@ -416,6 +464,23 @@ impl PanelLayout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_panel_icons_round_trip_text_and_absolute_paths() {
+        let mut layout = PanelLayout::default();
+        let text = CustomPanelIcon::parse("text:R&D").unwrap();
+        let local = CustomPanelIcon::parse("file:/tmp/research.svg").unwrap();
+        for icon in [&text, &local] {
+            layout.insert(Panel {
+                custom_icon: icon.clone(),
+                ..Panel::default()
+            });
+        }
+        let encoded = toml::to_string(&layout).unwrap();
+        let decoded: PanelLayout = toml::from_str(&encoded).unwrap();
+        assert_eq!(decoded, layout);
+        assert!(CustomPanelIcon::parse("file:relative.svg").is_err());
+    }
 
     #[test]
     fn move_rules_prefer_matches_and_exclude_nonmatching_web_pages() {

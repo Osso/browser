@@ -11,7 +11,7 @@ use super::{Browser, PanelPopup};
 use crate::browser_app;
 use crate::containers::{Container, ContainerColor, ContainerId, Containers};
 use crate::engine::{Command, TabId};
-use crate::panel_layout::MoveRule;
+use crate::panel_layout::{MoveRule, PanelIcon};
 use crate::prefs::Prefs;
 use crate::tabs::PanelId;
 
@@ -33,9 +33,11 @@ pub(in crate::browser) struct ContainerEditor {
 }
 
 pub(in crate::browser) struct SiteEditor {
+    tab: TabId,
     host: String,
     container: Option<ContainerId>,
     panel: Option<PanelId>,
+    top_level_only: bool,
     error: Option<String>,
 }
 
@@ -231,23 +233,27 @@ impl Browser {
             .rules()
             .find(|(_, site)| *site == host)
             .map(|(id, _)| id.clone());
-        let prefs = self.prefs.borrow();
-        let pattern = host_rule(&host);
-        let panel = prefs
-            .panel_layout()
-            .panels()
-            .iter()
-            .find(|panel| panel.move_rules.iter().any(|rule| rule.url == pattern))
-            .map(|panel| panel.id);
-        drop(prefs);
+        let placement = self.known_site_placement(&host);
+        let (panel, top_level_only) = placement.map_or((None, false), |(id, top)| (Some(id), top));
         self.panel_popup = Some(PanelPopup::Identities(IdentityPopup::Site(SiteEditor {
+            tab,
             host,
             container,
             panel,
+            top_level_only,
             error: None,
         })));
         self.focus_content(window, cx);
         cx.notify();
+    }
+
+    fn known_site_placement(&self, host: &str) -> Option<(PanelId, bool)> {
+        let prefs = self.prefs.borrow();
+        let pattern = host_rule(host);
+        prefs.panel_layout().panels().iter().find_map(|panel| {
+            let rule = panel.move_rules.iter().find(|rule| rule.url == pattern)?;
+            Some((panel.id, rule.top_level_only))
+        })
     }
 
     fn save_site_rule(&mut self, move_rule: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -263,10 +269,27 @@ impl Browser {
                 .set_site(&editor.host, editor.container.as_deref())
                 .and_then(|_| self.persist_containers(config, cx))
         };
+        if result.is_ok() {
+            self.apply_saved_site_rule(&editor, move_rule, window, cx);
+        }
         editor.error = result.err();
         self.panel_popup = Some(PanelPopup::Identities(IdentityPopup::Site(editor)));
         self.focus_content(window, cx);
         cx.notify();
+    }
+
+    fn apply_saved_site_rule(
+        &mut self,
+        editor: &SiteEditor,
+        move_rule: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if move_rule {
+            self.route_tab_to_panel(editor.tab, window, cx);
+        } else if let Some(container) = editor.container.clone() {
+            self.reopen_menu_tabs(&[editor.tab], Some(container), window, cx);
+        }
     }
 
     fn save_site_panel_rule(&self, editor: &SiteEditor) -> Result<(), String> {
@@ -277,6 +300,7 @@ impl Browser {
             if editor.panel == Some(panel.id) {
                 panel.move_rules.push(MoveRule {
                     url: pattern.clone(),
+                    top_level_only: editor.top_level_only,
                     ..MoveRule::default()
                 });
             }
@@ -309,7 +333,7 @@ impl Browser {
                         let id = entry.id.clone();
                         popup_button(("edit-container", index), entry.name.clone())
                             .child(crate::browser::sidebar::icon_svg(
-                                crate::panel_layout::PanelIcon::Fingerprint.asset(),
+                                PanelIcon::container_icon(&entry.icon).asset(),
                                 16.,
                                 self.sidebar_appearance.marker_color(entry.color),
                             ))
@@ -330,9 +354,9 @@ impl Browser {
             .as_deref()
             .and_then(|id| self.containers.find(id));
         let container = entry.map_or("No reopen rule", |entry| entry.name.as_str());
-        let panel = editor
-            .panel
-            .map_or_else(|| "No move rule".into(), |id| self.panel(id).name.clone());
+        let prefs = self.prefs.borrow();
+        let panel = editor.panel.and_then(|id| prefs.panel_layout().find(id));
+        let panel = panel.map_or("No move rule", |panel| panel.name.as_str());
         v_flex()
             .gap_1()
             .child(heading("Site settings"))
@@ -349,8 +373,19 @@ impl Browser {
             )
             .child(field_label("Move matching tabs to"))
             .child(
-                popup_button("site-panel", panel)
+                popup_button("site-panel", panel.to_owned())
                     .on_click(cx.listener(|this, _, _, cx| this.cycle_site_panel(cx))),
+            )
+            .child(
+                popup_button(
+                    "site-roots-only",
+                    if editor.top_level_only {
+                        "Root tabs only"
+                    } else {
+                        "All matching tabs"
+                    },
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_site_top_level(cx))),
             )
             .child(
                 popup_button("save-site-move", "Save panel rule").on_click(
@@ -359,6 +394,13 @@ impl Browser {
             )
             .children(editor.error.as_deref().map(error_text))
             .child(cancel_button(cx))
+    }
+
+    fn toggle_site_top_level(&mut self, cx: &mut Context<Self>) {
+        if let Some(PanelPopup::Identities(IdentityPopup::Site(editor))) = &mut self.panel_popup {
+            editor.top_level_only = !editor.top_level_only;
+            cx.notify();
+        }
     }
 
     fn cycle_site_panel(&mut self, cx: &mut Context<Self>) {
@@ -444,7 +486,12 @@ impl ContainerEditor {
             }))
             .child(field_label("Container name"))
             .child(Input::new(&self.name).small())
-            .child(self.color_button(cx))
+            .child(
+                h_flex()
+                    .gap_1()
+                    .child(self.color_button(cx))
+                    .child(self.icon_button(cx)),
+            )
             .child(field_label("Site hosts (space-separated)"))
             .child(Input::new(&self.sites).small())
             .child(field_label("Proxy URL (empty for direct)"))
@@ -453,6 +500,21 @@ impl ContainerEditor {
             .child(Input::new(&self.agent).small())
             .children(self.error.as_deref().map(error_text))
             .child(self.buttons(new, cx))
+    }
+
+    fn icon_button(&self, cx: &mut Context<Browser>) -> Stateful<Div> {
+        let icon = PanelIcon::container_icon(&self.draft.icon);
+        popup_button("container-icon", icon.label()).on_click(cx.listener(|this, _, _, cx| {
+            if let Some(PanelPopup::Identities(IdentityPopup::Edit(editor))) = &mut this.panel_popup
+            {
+                let current = PanelIcon::container_icon(&editor.draft.icon);
+                let next = next_item(PanelIcon::ALL, Some(&current))
+                    .copied()
+                    .unwrap_or_default();
+                editor.draft.icon = next.asset_name().into();
+                cx.notify();
+            }
+        }))
     }
 
     fn color_button(&self, cx: &mut Context<Browser>) -> Stateful<Div> {

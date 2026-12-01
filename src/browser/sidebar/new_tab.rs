@@ -2,7 +2,10 @@
 
 use gpui_kit::*;
 
-use super::{Browser, DraggedTab, PanelId, TabId, style};
+use gpui_kit::component::h_flex;
+use gpui_kit::prelude::FluentBuilder as _;
+
+use super::{Browser, DraggedTab, PanelId, TabId, icon, new_tab_button, scaled_px, style};
 use crate::engine::Command;
 use crate::panel_layout::NewTabButton;
 
@@ -26,6 +29,179 @@ impl Render for ShortcutPreview {
 }
 
 impl Browser {
+    pub(super) fn render_new_tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let panel = self.panel(self.active_panel);
+        h_flex()
+            .flex_none()
+            .flex_wrap()
+            .gap(scaled_px(style::MARGIN))
+            .child(self.render_plus_button(panel.id, cx))
+            .children(
+                panel
+                    .new_tab_buttons
+                    .iter()
+                    .cloned()
+                    .enumerate()
+                    .map(|(index, shortcut)| {
+                        self.render_new_tab_shortcut(index, shortcut, &panel, cx)
+                    }),
+            )
+    }
+
+    fn render_plus_button(&self, panel: PanelId, cx: &mut Context<Self>) -> Stateful<Div> {
+        new_tab_button("new-tab", icon::PLUS, self.sidebar_appearance.frame_fg())
+            .flex_1()
+            .map(|button| self.bind_shortcut_drop(button, panel, None, cx))
+            .map(|button| self.bind_new_tab_menu(button, panel, cx))
+            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                this.click_plus_button(event.modifiers(), window, cx);
+            }))
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(|this, _, window, cx| {
+                    this.new_tab_button_middle(None, window, cx);
+                }),
+            )
+    }
+
+    fn click_plus_button(
+        &mut self,
+        modifiers: Modifiers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if modifiers.alt {
+            let panel = self.active_panel;
+            let container = self.panel_default_container(panel).unwrap_or_default();
+            let button = NewTabButton {
+                url: None,
+                container: Some(container),
+            };
+            self.apply_new_tab_shortcut(panel, &button, window, cx);
+        } else if modifiers.control {
+            self.open_plus_child(None, window, cx);
+        } else {
+            self.open_new_tab_button(None, window, cx);
+        }
+    }
+
+    fn bind_new_tab_menu(
+        &self,
+        button: Stateful<Div>,
+        panel: PanelId,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        button.on_mouse_up(
+            MouseButton::Right,
+            cx.listener(move |this, event: &MouseUpEvent, window, cx| {
+                if !event.modifiers.control && !event.modifiers.shift {
+                    this.open_new_tab_menu(panel, event.position, window, cx);
+                    cx.stop_propagation();
+                }
+            }),
+        )
+    }
+
+    fn render_new_tab_shortcut(
+        &self,
+        index: usize,
+        shortcut: NewTabButton,
+        panel: &crate::panel_layout::Panel,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let identity = shortcut
+            .container
+            .as_deref()
+            .and_then(|id| self.containers.find(id));
+        let title = shortcut
+            .url
+            .as_deref()
+            .or_else(|| identity.map(|entry| entry.name.as_str()))
+            .unwrap_or("No container");
+        let color = identity.map_or(panel.color, |entry| entry.color);
+        let title = SharedString::from(title.to_owned());
+        let id = panel.id;
+        new_tab_button(
+            ("new-tab-shortcut", index),
+            panel.icon.asset(),
+            self.sidebar_appearance.marker_color(color),
+        )
+        .w(scaled_px(style::NEW_TAB_BUTTON))
+        .map(|button| self.bind_shortcut_drag(button, id, index, title.clone(), cx))
+        .tooltip(move |window, cx| {
+            gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(window, cx)
+        })
+        .map(|button| self.bind_new_tab_menu(button, id, cx))
+        .map(|button| self.bind_shortcut_clicks(button, id, shortcut, cx))
+    }
+
+    fn bind_shortcut_clicks(
+        &self,
+        button: Stateful<Div>,
+        panel: PanelId,
+        shortcut: NewTabButton,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let middle = shortcut.clone();
+        button
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(move |this, _, window, cx| {
+                    let reopen =
+                        this.prefs.borrow().str("mouse.newTabMiddleClickAction") == "reopen";
+                    if reopen {
+                        this.apply_new_tab_shortcut(panel, &middle, window, cx);
+                    } else {
+                        this.open_panel_shortcut(panel, &middle, true, window, cx);
+                    }
+                }),
+            )
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                let modifiers = event.modifiers();
+                if modifiers.alt {
+                    this.apply_new_tab_shortcut(panel, &shortcut, window, cx);
+                } else {
+                    this.open_panel_shortcut(panel, &shortcut, modifiers.control, window, cx);
+                }
+            }))
+    }
+
+    fn open_panel_shortcut(
+        &mut self,
+        panel: PanelId,
+        shortcut: &NewTabButton,
+        child: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let child = child
+            && !self.tree.is_pinned(self.active)
+            && self.tree.panel(self.active) == Some(panel);
+        let placement = if child {
+            crate::tabs::Placement::LastChildOf(self.active)
+        } else {
+            self.new_tab_button_placement()
+        };
+        let container = match &shortcut.container {
+            Some(id) => (!id.is_empty()).then(|| id.clone()),
+            None if child => self
+                .tabs
+                .get(&self.active)
+                .and_then(|tab| tab.container.clone()),
+            None => self.panel_default_container(panel),
+        };
+        let Some(id) = self.create_web_tab_in(panel, placement, container, window, cx) else {
+            return;
+        };
+        self.select_tab(id, window, cx);
+        self.scroll_to_new_tab(id);
+        if let Some(url) = &shortcut.url {
+            self.load(url.clone(), window, cx);
+        } else {
+            self.focus_address(&crate::browser::FocusAddress, window, cx);
+        }
+    }
+
     pub(super) fn bind_shortcut_drag(
         &self,
         button: Stateful<Div>,

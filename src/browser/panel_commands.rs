@@ -146,7 +146,7 @@ impl Browser {
         let containers = containers.map(|item| CommandTarget {
             command: PanelCommand::Reopen(Some(item.id.clone())),
             name: item.name.clone(),
-            icon: PanelIcon::Fingerprint.asset(),
+            icon: PanelIcon::container_icon(&item.icon).asset(),
         });
         let temporary = current.is_some().then(|| CommandTarget {
             command: PanelCommand::Reopen(None),

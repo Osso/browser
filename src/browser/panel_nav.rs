@@ -11,13 +11,15 @@ use gpui_kit::*;
 
 use super::appearance::SidebarAppearance;
 use super::mouse::WheelZone;
-use super::sidebar::{DraggedTab, nav_bar_frame, nav_button};
+use super::sidebar::{DraggedTab, icon_svg, nav_bar_frame, nav_button, nav_button_content};
 use super::sidebar_search::Destination;
 use super::style::{self, icon, scaled_px};
 use super::tab_adornments::urgent_dot;
 use super::tab_menu::Target;
 use super::{Browser, SidebarView, ToggleSearch};
-use crate::panel_layout::{AuxiliaryPanelKind, NavControl, NavItem, nav_items};
+use crate::panel_layout::{
+    AuxiliaryPanelKind, CustomPanelIcon, NavControl, NavItem, Panel, nav_items,
+};
 use crate::tabs::PanelId;
 
 const BOOKMARKS: &[u8] = super::bookmarks_panel::BOOKMARKS_NAV;
@@ -182,43 +184,49 @@ impl Browser {
         let button = nav_item_button(
             appearance,
             ("panel", id),
-            panel.icon.asset(),
+            render_panel_glyph(&panel, color),
             color,
             label.clone(),
             active,
             picker,
         );
+        self.decorate_panel_button(button, id, picker, cx)
+            .map(|button| self.bind_panel_drag(button, id, label, cx))
+            .map(|button| self.register_panel_transfer(button, id, cx))
+            .map(|button| self.bind_nav_control_drop(button, "panels", cx))
+            .map(|button| self.bind_panel_button(button, id, picker, cx))
+    }
+
+    fn decorate_panel_button(
+        &self,
+        button: Stateful<Div>,
+        id: PanelId,
+        picker: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let count = self.nav_panel_count(id);
-        let updates = self.panel_update_count(id);
+        let show_updates = self.prefs.borrow().bool("sidebar.nav_counts");
+        let updates = show_updates
+            .then(|| self.panel_update_count(id))
+            .filter(|&count| count != 0);
         button
             .when(self.commands.selected_panel == Some(id), |button| {
                 button.border_1().border_color(style::accent())
             })
             .when_some(count, |button, count| {
-                button.child(count_badge(count, picker, appearance.frame_fg()))
+                button.child(count_badge(
+                    count,
+                    picker,
+                    self.sidebar_appearance.frame_fg(),
+                ))
             })
-            .when(
-                updates != 0 && self.prefs.borrow().bool("sidebar.nav_counts"),
-                |button| {
-                    button.child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .top_0()
-                            .text_size(scaled_px(style::NAV_COUNT_FONT))
-                            .text_color(style::accent())
-                            .child(updates.to_string()),
-                    )
-                },
-            )
+            .when_some(updates, |button, updates| {
+                button.child(panel_update_badge(updates))
+            })
             .children(self.render_panel_audio(id, cx))
             .when(self.panel_has_urgent_badge(id), |button| {
                 button.child(urgent_dot())
             })
-            .map(|button| self.bind_panel_drag(button, id, label, cx))
-            .map(|button| self.register_panel_transfer(button, id, cx))
-            .map(|button| self.bind_nav_control_drop(button, "panels", cx))
-            .map(|button| self.bind_panel_button(button, id, picker, cx))
     }
 
     fn bind_panel_drag(
@@ -364,12 +372,8 @@ impl Browser {
             .bg(self.sidebar_appearance.toolbar_bg())
             .shadow_lg()
             .occlude()
-            .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                let nav_top = scaled_px(style::SIDEBAR_TOP);
-                let inside_nav = event.position.x < scaled_px(style::SIDEBAR_WIDTH)
-                    && event.position.y < nav_top + scaled_px(style::NAV_HEIGHT);
-                let vertical = matches!(this.nav_mode(), NavMode::Left | NavMode::Right);
-                if vertical || !inside_nav {
+            .on_mouse_down_out(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                if !position_in_nav(mode, event.position) {
                     this.hidden_panels_open = false;
                     cx.notify();
                 }
@@ -387,7 +391,8 @@ impl Browser {
         nav_item_button(
             &self.sidebar_appearance,
             ("nav-control", control as usize),
-            asset,
+            icon_svg(asset, style::NAV_ICON, self.sidebar_appearance.toolbar_fg())
+                .into_any_element(),
             self.sidebar_appearance.toolbar_fg(),
             label.into(),
             active,
@@ -496,7 +501,7 @@ impl Browser {
         nav_item_button(
             &self.sidebar_appearance,
             ("aux-nav", id),
-            panel.icon.asset(),
+            icon_svg(panel.icon.asset(), style::NAV_ICON, color).into_any_element(),
             color,
             panel.name.into(),
             active,
@@ -647,6 +652,53 @@ impl NavPlan {
     }
 }
 
+fn render_panel_glyph(panel: &Panel, color: Rgba) -> AnyElement {
+    let size = scaled_px(style::NAV_ICON);
+    match &panel.custom_icon {
+        Some(CustomPanelIcon::Text(value)) => div()
+            .text_size(size)
+            .text_color(color)
+            .child(value.clone())
+            .into_any_element(),
+        Some(CustomPanelIcon::File(path))
+            if path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("svg")) =>
+        {
+            svg()
+                .external_path(path.to_string_lossy().to_string())
+                .size(size)
+                .text_color(color)
+                .into_any_element()
+        }
+        Some(CustomPanelIcon::File(path)) => img(path.clone()).size(size).into_any_element(),
+        None => icon_svg(panel.icon.asset(), style::NAV_ICON, color).into_any_element(),
+    }
+}
+
+fn panel_update_badge(count: usize) -> Div {
+    div()
+        .absolute()
+        .left_0()
+        .top_0()
+        .text_size(scaled_px(style::NAV_COUNT_FONT))
+        .text_color(style::accent())
+        .child(count.to_string())
+}
+
+fn position_in_nav(mode: NavMode, position: Point<Pixels>) -> bool {
+    let width = scaled_px(style::SIDEBAR_WIDTH);
+    let rail = scaled_px(style::NAV_HEIGHT);
+    match mode {
+        NavMode::Left => position.x < rail,
+        NavMode::Right => position.x >= width - rail && position.x < width,
+        NavMode::Inline | NavMode::Wrap => {
+            position.x < width && position.y < scaled_px(style::SIDEBAR_TOP) + rail
+        }
+        NavMode::Hidden => false,
+    }
+}
+
 fn count_badge(count: String, picker: bool, color: Rgba) -> Div {
     div()
         .absolute()
@@ -662,21 +714,21 @@ fn count_badge(count: String, picker: bool, color: Rgba) -> Div {
 fn nav_item_button(
     appearance: &SidebarAppearance,
     id: impl Into<ElementId>,
-    asset: &'static [u8],
+    glyph: AnyElement,
     color: Rgba,
     label: SharedString,
     active: bool,
     picker: bool,
 ) -> Stateful<Div> {
     if picker {
-        return nav_button(appearance, id, asset, color, active)
+        return nav_button_content(appearance, id, glyph, active)
             .w_full()
             .justify_start()
             .pl_2()
             .gap_2()
             .child(div().min_w_0().truncate().text_color(color).child(label));
     }
-    nav_button(appearance, id, asset, color, active)
+    nav_button_content(appearance, id, glyph, active)
         .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
 }
 
