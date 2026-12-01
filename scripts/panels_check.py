@@ -275,7 +275,7 @@ def check_site_route_and_group(probe, profile):
     probe.text_at("New tab group", group_modal)
     create_button = (SCREEN_WIDTH // 2 + 79, SCREEN_HEIGHT // 2 + 50, 64, 27)
     probe.seat.click(*probe.text_at("Create", create_button, psm=7))
-    probe.row("Tab group")
+    probe.page("Tab group")
     probe.navigate("Birch", new=True)
     probe.navigate_url("= Tab group")
     probe.seat.run("niri", "msg", "action", "close-window")
