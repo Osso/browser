@@ -15,7 +15,6 @@ use super::sidebar_search::{Direction, next_result, result_style};
 use super::style::{self, icon, scaled_px};
 use crate::history::{Day, History, visit_host};
 use crate::prefs::Prefs;
-use crate::tabs::Direction as TabDirection;
 
 mod menu;
 mod visit_rows;
@@ -198,10 +197,10 @@ impl HistoryPanel {
         self.visit_rows.len()
     }
 
-    pub(super) fn scroll_to_edge(&self, direction: TabDirection, cx: &mut Context<Self>) {
+    pub(super) fn scroll_to_edge(&self, direction: Direction, cx: &mut Context<Self>) {
         let (index, strategy) = match direction {
-            TabDirection::Previous => (0, ScrollStrategy::Top),
-            TabDirection::Next => (self.rows.len().saturating_sub(1), ScrollStrategy::Bottom),
+            Direction::Previous => (0, ScrollStrategy::Top),
+            Direction::Next => (self.rows.len().saturating_sub(1), ScrollStrategy::Bottom),
         };
         self.scroll.scroll_to_item_strict(index, strategy);
         cx.notify();

@@ -15,6 +15,7 @@ use crate::bookmarks::{BookmarkId, Kind};
 use crate::engine::TabId;
 use crate::panel_layout::Panel;
 use crate::settings::{SearchBarMode, SearchPanelSwitch, SidebarSearchSettings};
+pub(super) use crate::tabs::Direction;
 use crate::tabs::{PanelId, Row};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,19 +114,6 @@ pub(super) fn retain_matches_and_ancestors<T>(
 pub(super) enum ResultKey {
     Tab(TabId),
     Bookmark(BookmarkId),
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum Direction {
-    Previous,
-    Next,
-}
-
-fn result_direction(direction: crate::tabs::Direction) -> Direction {
-    match direction {
-        crate::tabs::Direction::Previous => Direction::Previous,
-        crate::tabs::Direction::Next => Direction::Next,
-    }
 }
 
 pub(super) fn next_result(
@@ -472,90 +460,6 @@ impl Browser {
             Destination::Bookmarks => self.bookmark_search_results(needle),
             Destination::History => Vec::new(),
         }
-    }
-
-    fn move_search_selection(
-        &mut self,
-        direction: Direction,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.sidebar_search_focused(window, cx) {
-            return;
-        }
-        cx.stop_propagation();
-        self.step_search_cursor(direction, false, cx);
-    }
-
-    pub(super) fn step_search_result(
-        &mut self,
-        direction: crate::tabs::Direction,
-        extend: bool,
-        cx: &mut Context<Self>,
-    ) {
-        self.step_search_cursor(result_direction(direction), extend, cx);
-    }
-
-    pub(super) fn step_history_result(
-        &self,
-        direction: crate::tabs::Direction,
-        cx: &mut Context<Self>,
-    ) {
-        self.select_history_relative(result_direction(direction), cx);
-    }
-
-    fn select_history_relative(&self, direction: Direction, cx: &mut Context<Self>) {
-        self.history_panel
-            .update(cx, |history, cx| history.select_relative(direction, cx));
-    }
-
-    fn step_search_cursor(&mut self, direction: Direction, extend: bool, cx: &mut Context<Self>) {
-        self.sidebar_search.pending = None;
-        self.apply_sidebar_query(cx);
-        if self.sidebar_destination() == Destination::History {
-            self.select_history_relative(direction, cx);
-            return;
-        }
-        let results = self.search_results();
-        let current = results
-            .iter()
-            .position(|(_, key)| self.sidebar_search.selected(key));
-        let Some(next) = next_result(current, results.len(), direction) else {
-            return;
-        };
-        let result = &results[next];
-        if let (true, ResultKey::Tab(id)) = (extend, &result.1) {
-            let anchor =
-                self.commands
-                    .selection_anchor
-                    .or_else(|| match current.map(|ix| &results[ix].1) {
-                        Some(ResultKey::Tab(id)) => Some(*id),
-                        _ => None,
-                    });
-            self.scroll_to_selected_result(result, cx);
-            let scope = self.tab_selection_scope(*id);
-            self.select_tab_range(&scope, anchor.unwrap_or(*id), *id);
-        } else {
-            self.commands.selection_anchor = None;
-            self.scroll_to_selected_result(result, cx);
-        }
-    }
-
-    fn scroll_to_selected_result(
-        &mut self,
-        (index, key): &(usize, ResultKey),
-        cx: &mut Context<Self>,
-    ) {
-        self.selection.clear();
-        self.replace_bookmark_selection(&[], None, cx);
-        self.sidebar_search.selected = Some(key.clone());
-        match key {
-            ResultKey::Tab(_) => {
-                super::sidebar::reveal_tab_list_item(&self.sidebar_search.tab_list, *index)
-            }
-            ResultKey::Bookmark(_) => self.sidebar_search.scroll.scroll_to_item(*index),
-        }
-        cx.notify();
     }
 
     pub(super) fn activate_search_result(&mut self, window: &mut Window, cx: &mut Context<Self>) {

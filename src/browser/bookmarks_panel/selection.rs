@@ -44,12 +44,15 @@ impl Browser {
     }
 
     pub(in crate::browser) fn visible_bookmark_rows(&self) -> Vec<(usize, BookmarkId)> {
+        let filtering = self.sidebar_search.needle().is_some();
         let entries = self.bookmark_rows_for_display();
         self.bookmark_visual_rows(&entries)
             .into_iter()
             .enumerate()
             .filter_map(|(index, row)| match row {
-                VisualRow::Entry(node, _, _) if node.parent.is_some() => Some((index, node.id)),
+                VisualRow::Entry(node, _, matched) if node.parent.is_some() && (!filtering || matched) => {
+                    Some((index, node.id))
+                }
                 _ => None,
             })
             .collect()

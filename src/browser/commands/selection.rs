@@ -24,21 +24,24 @@ impl Browser {
         }
     }
 
-    pub(super) fn numbered_tab_ids(&self, include_pinned: bool) -> Vec<TabId> {
+    pub(super) fn numbered_tab_ids(&self) -> Vec<TabId> {
         let Destination::Tabs(panel) = self.sidebar_destination() else {
             return Vec::new();
         };
-        let mut tabs = self.pinned_scope(include_pinned);
-        tabs.extend(self.tree.ordered_unpinned(Some(panel), false));
-        tabs
+        self.tree.ordered_unpinned(Some(panel), false)
+    }
+
+    fn all_panel_selection_ids(&self) -> Vec<TabId> {
+        let mut ids = self.visible_tab_ids(true);
+        if self.sidebar_search.needle().is_none() {
+            ids.retain(|&tab| self.tree.is_pinned(tab));
+            ids.extend(self.numbered_tab_ids());
+        }
+        ids
     }
 
     pub(in crate::browser) fn selected_tabs(&self) -> Vec<TabId> {
-        let mut ids = if self.sidebar_search.needle().is_some() {
-            self.visible_tab_ids(true)
-        } else {
-            self.numbered_tab_ids(true)
-        };
+        let mut ids = self.all_panel_selection_ids();
         ids.retain(|&id| self.selection.contains(id));
         ids
     }
@@ -71,7 +74,7 @@ impl Browser {
         let tabs = if self.sidebar_search.needle().is_some() {
             self.search_tab_ids()
         } else {
-            self.numbered_tab_ids(true)
+            self.all_panel_selection_ids()
         };
         self.commands.selection_anchor = tabs.first().copied();
         self.selection.select_ids(tabs);
@@ -94,9 +97,7 @@ impl Browser {
         extend: bool,
         cx: &mut Context<Self>,
     ) {
-        if self.sidebar_destination() == Destination::Bookmarks
-            && (extend || self.sidebar_search.needle().is_none())
-        {
+        if self.sidebar_destination() == Destination::Bookmarks {
             self.step_bookmark_selection(direction, extend, cx);
             return;
         }

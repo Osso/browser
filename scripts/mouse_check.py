@@ -8,14 +8,16 @@ niri instance in the private headless seat.
 import argparse
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from PIL import Image
 
 from config_check import Checks, filter_rows, prefs, region_text
+from history_check import click_word
 from layout import (
     BACK, FORWARD, CONFIG_SHORTCUT_ACTION, CONFIG_SHORTCUT_EDIT, CONFIG_SHORTCUT_REGION, PAGE_MIDDLE,
-    MARGIN, RELOAD, SETTINGS_BUTTON, SIDEBAR_EMPTY, SIDEBAR_WIDTH, STYLE, TAB_LIST_REGION, page_crop, tab_row,
+    MARGIN, RELOAD, SCREEN_HEIGHT, SETTINGS_BUTTON, SIDEBAR_EMPTY, SIDEBAR_WIDTH, STYLE, TAB_LIST_REGION, page_crop, tab_row,
 )
 from seat import Seat, TARGET, serve_fixtures
 from sidebar_check import Check, TABS, panel_button, require
@@ -191,6 +193,51 @@ def tree_shortcuts(check):
     check.expect_rows("Atlas", "Cedar", label="rebound-search-filters-tab-rows")
 
 
+def modifier_selection_and_sweep(check):
+    seat = check.seat
+    check.start("Atlas")
+    check.add("Birch")
+    check.add("Cedar")
+    _, rows = check.wait("selection-fixture", lambda image: matching_rows(check, image, "Atlas", "Birch", "Cedar"))
+    count_box = (SIDEBAR_WIDTH - 32, SCREEN_HEIGHT - 25, SIDEBAR_WIDTH, SCREEN_HEIGHT)
+
+    def two_selected(image):
+        text = region_text(image, count_box)
+        check.observe(image, selection_count=text)
+        return text if text.strip() == "2" else None
+
+    x = SIDEBAR_WIDTH * 2 // 3
+    seat.click(x, rows["Atlas"][1])
+    check.page("Atlas")
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        held = pool.submit(seat.run, "wtype", "-M", "ctrl", "-s", "700", "-m", "ctrl")
+        time.sleep(0.25)
+        seat.click(x, rows["Birch"][1])
+        held.result()
+    check.wait("ctrl-click-includes-active-row", two_selected)
+    check.page("Atlas")
+    seat.key("r", ("alt",))
+    order = sorted(rows, key=lambda title: rows[title][1])
+    press(seat, "right", (x, rows[order[0]][1]))
+    try:
+        seat.move(x, rows[order[1]][1])
+        check.wait("right-sweep-shows-selected-count", two_selected)
+    finally:
+        seat._pointer("up right")
+    menu_box = (x, 0, x + SIDEBAR_WIDTH, SCREEN_HEIGHT)
+
+    def find_menu(image):
+        text = region_text(image, menu_box)
+        return text if "copy titles" in text else None
+
+    image, _ = check.wait("right-sweep-opens-multi-tab-menu", find_menu)
+    click_word(seat, image, menu_box, "titles")
+    copied = seat.run("wl-paste", "--no-newline")
+    require(copied == "\n".join(order[:2]), f"sweep copied the wrong rows: {copied!r}")
+    check.observe(image, copied=copied)
+    check.page("Atlas")
+
+
 def duplicate_history(check):
     seat = check.seat
     check.start("Atlas")
@@ -298,6 +345,7 @@ def main():
         (second / "prefs.toml").write_text(persisted)
         run_case(args.binary.resolve(), out / "restart", base, lambda check, _: restarted(check))
         run_case(args.binary.resolve(), out / "tree-shortcuts", base, lambda check, _: tree_shortcuts(check), TREE_CHORDS)
+        run_case(args.binary.resolve(), out / "selection-sweep", base, lambda check, _: modifier_selection_and_sweep(check))
         run_case(args.binary.resolve(), out / "duplicate-history", base, lambda check, _: duplicate_history(check), {
             "shortcuts.duplicate_tabs": "alt-shift-d",
         })

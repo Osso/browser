@@ -1,6 +1,7 @@
 use gpui_kit::*;
 
-use super::{Browser, Destination, ResultKey};
+use super::{Browser, Destination, Direction, ResultKey, next_result};
+use crate::browser::sidebar::reveal_tab_list_item;
 use crate::browser::tab_menu::Target;
 use crate::settings::SearchShortcut;
 
@@ -18,6 +19,80 @@ impl Browser {
                 });
             }
         })
+    }
+
+    pub(super) fn move_search_selection(
+        &mut self,
+        direction: Direction,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.sidebar_search_focused(window, cx) {
+            cx.stop_propagation();
+            self.step_search_result(direction, false, cx);
+        }
+    }
+
+    pub(in crate::browser) fn step_search_result(
+        &mut self,
+        direction: Direction,
+        extend: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.sidebar_search.pending = None;
+        self.apply_sidebar_query(cx);
+        match self.sidebar_destination() {
+            Destination::History => self.step_history_result(direction, cx),
+            Destination::Bookmarks => self.step_bookmark_selection(direction, extend, cx),
+            Destination::Tabs(_) => self.step_filtered_tab(direction, extend, cx),
+        }
+    }
+
+    pub(in crate::browser) fn step_history_result(
+        &self,
+        direction: Direction,
+        cx: &mut Context<Self>,
+    ) {
+        self.history_panel
+            .update(cx, |history, cx| history.select_relative(direction, cx));
+    }
+
+    fn step_filtered_tab(&mut self, direction: Direction, extend: bool, cx: &mut Context<Self>) {
+        let results = self.search_results();
+        let cursor = results
+            .iter()
+            .position(|(_, key)| self.sidebar_search.selected(key));
+        let current = cursor.or_else(|| {
+            results
+                .iter()
+                .position(|(_, key)| self.result_is_selected(key))
+        });
+        let Some(index) = next_result(current, results.len(), direction) else {
+            return;
+        };
+        let (row, ResultKey::Tab(tab)) = results[index] else {
+            return;
+        };
+        let anchor =
+            self.commands
+                .selection_anchor
+                .or_else(|| match current.map(|ix| &results[ix].1) {
+                    Some(ResultKey::Tab(id)) => Some(*id),
+                    _ => None,
+                });
+        self.select_filtered_tab(tab, extend.then_some(anchor).flatten());
+        reveal_tab_list_item(&self.sidebar_search.tab_list, row);
+        cx.notify();
+    }
+
+    fn select_filtered_tab(
+        &mut self,
+        tab: crate::engine::TabId,
+        anchor: Option<crate::engine::TabId>,
+    ) {
+        self.sidebar_search.selected = Some(ResultKey::Tab(tab));
+        let scope = self.tab_selection_scope(tab);
+        self.select_tab_range(&scope, anchor.unwrap_or(tab), tab);
     }
 
     fn dispatch_search_key(

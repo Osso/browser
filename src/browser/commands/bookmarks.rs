@@ -4,13 +4,13 @@ use super::{Browser, Direction};
 use crate::bookmarks::BookmarkId;
 
 impl Browser {
-    pub(super) fn step_bookmark_selection(
+    pub(in crate::browser) fn step_bookmark_selection(
         &mut self,
         direction: Direction,
         extend: bool,
         cx: &mut Context<Self>,
     ) {
-        let rows = self.bookmark_keyboard_rows();
+        let rows = self.visible_bookmark_rows();
         let selected = self.selected_bookmark_ids();
         let current = self
             .commands
@@ -47,7 +47,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         let ids: Vec<_> = self
-            .bookmark_keyboard_rows()
+            .visible_bookmark_rows()
             .into_iter()
             .map(|(_, id)| id)
             .collect();
@@ -60,21 +60,6 @@ impl Browser {
         self.clear_panel_selection();
         self.clear_search_cursor();
         self.replace_bookmark_selection(ids, ids.first().copied(), cx);
-    }
-
-    fn bookmark_keyboard_rows(&self) -> Vec<(usize, BookmarkId)> {
-        match self.sidebar_search.needle() {
-            Some(needle) => self
-                .bookmarks
-                .search_results(needle)
-                .into_iter()
-                .filter_map(|(ix, key)| match key {
-                    crate::browser::sidebar_search::ResultKey::Bookmark(id) => Some((ix, id)),
-                    _ => None,
-                })
-                .collect(),
-            None => self.visible_bookmark_rows(),
-        }
     }
 
     pub(super) fn activate_bookmark_selection(
