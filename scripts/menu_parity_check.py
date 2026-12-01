@@ -200,6 +200,7 @@ def check_move_panel_pin(probe):
 
 def check_history_icons(probe):
     probe.seat.click(*HISTORY_PANEL)
+    probe.text_at("Today", SIDEBAR)
     point = probe.text_at("Atlas", HISTORY_ROWS)
     probe.seat.click(*point, button="right")
     x, _ = probe.text_at("Copy titles", (0, point[1], SIDEBAR_WIDTH, 140))
@@ -347,7 +348,7 @@ def check_bookmark_panel(probe, prefs, *, custom):
     return x
 
 
-def run_case(binary, server, profile, *, custom=False, icons=True):
+def run_case(binary, server, profile, *, custom=False, icons=True, tabs_only=False):
     prefs = seed(profile, server, custom=custom, icons=icons)
     with Seat([str(binary)], profile, scale=1.0) as seat:
         seat.wait_for_window("browser")
@@ -372,9 +373,11 @@ def run_case(binary, server, profile, *, custom=False, icons=True):
                 focus(seat, source)
                 check_inline_tab_settings(probe)
             history_x = check_history_icons(probe)
+            if tabs_only:
+                return {"history": history_x}
             bookmark_x = check_bookmark_open_in(probe, custom=custom)
             panel_x = check_bookmark_panel(probe, prefs, custom=custom)
-            return bookmark_x, panel_x, history_x
+            return {"history": history_x, "bookmark": bookmark_x, "bookmark panel": panel_x}
         finally:
             (profile / "observations.json").write_text(json.dumps(probe.observations, indent=2) + "\n")
 
@@ -382,14 +385,17 @@ def run_case(binary, server, profile, *, custom=False, icons=True):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
+    parser.add_argument("--tabs-only", action="store_true", help="Skip the bookmark menu checks")
     args = parser.parse_args()
     binary = Path(os.environ["CARGO_TARGET_DIR"]) / "debug/browser"
     with DocumentServer() as server:
         Thread(target=server.serve_forever, daemon=True).start()
         try:
-            shown = run_case(binary, server, args.out.resolve() / "default")
-            hidden = run_case(binary, server, args.out.resolve() / "custom", custom=True, icons=False)
-            for menu, with_icon, without_icon in zip(("bookmark", "bookmark panel", "history"), shown, hidden):
+            shown = run_case(binary, server, args.out.resolve() / "default", tabs_only=args.tabs_only)
+            hidden = run_case(binary, server, args.out.resolve() / "custom", custom=True, icons=False,
+                              tabs_only=args.tabs_only)
+            for menu, with_icon in shown.items():
+                without_icon = hidden[menu]
                 require(with_icon - without_icon >= STYLE["ICON"],
                         f"{menu} menu icon did not clear: {with_icon=} {without_icon=}")
         finally:
