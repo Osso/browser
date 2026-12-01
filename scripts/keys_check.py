@@ -7,8 +7,9 @@ import argparse
 from pathlib import Path
 
 from config_check import region_text
-from layout import SCREEN_HEIGHT, SIDEBAR_TOP, SIDEBAR_WIDTH, STYLE
-from mouse_check import PANEL_FIXTURE, run_case
+from layout import CLOCK, SCREEN_HEIGHT, SIDEBAR_EMPTY, SIDEBAR_TOP, SIDEBAR_WIDTH
+from mouse_check import PANEL_FIXTURE, double_click, run_case
+from recent_check import paging_fixture
 from seat import TARGET, serve_fixtures
 
 ALT = ("alt",)
@@ -102,6 +103,31 @@ def panel_local_pins(check, _):
     check.expect_rows("Atlas", "Cedar", "Birch", label="close-other-does-not-act-on-a-pin")
 
 
+def history_bottom(check, _):
+    seat = check.seat
+    seat.click(*CLOCK)
+    sidebar_has(check, "history-first-page-is-visible", "entry 55")
+    seat.key("h", CHORD)
+    sidebar_has(check, "history-bottom-shortcut-loads-beyond-the-first-page", "bottom birch")
+
+
+def button_placement(check, _):
+    seat = check.seat
+    check.start("Atlas")
+    seat.key("space", ("ctrl",))
+    check.navigate("Birch")
+    check.expect_rows("Birch", "Atlas", label="shortcut-follows-button-start-policy")
+    seat.click(*SIDEBAR_EMPTY)
+    check.navigate("Cedar")
+    check.expect_rows("Cedar", "Birch", "Atlas", label="left-click-follows-button-start-policy")
+    seat.click(*SIDEBAR_EMPTY, button="middle")
+    check.navigate("Delta")
+    check.expect_rows("Delta", "Cedar", "Birch", "Atlas", label="middle-click-follows-button-start-policy")
+    double_click(seat, SIDEBAR_EMPTY)
+    check.navigate("Ember")
+    check.expect_rows("Ember", "Delta", "Cedar", "Birch", "Atlas", label="double-click-follows-button-start-policy")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
@@ -114,6 +140,19 @@ def main():
     base = f"http://127.0.0.1:{server.server_address[1]}"
     binary = args.binary.resolve()
     try:
+        paging_fixture(out / "history-bottom", base)
+        run_case(binary, out / "history-bottom", base, history_bottom, {
+            "shortcuts.scroll_to_active_panel_bottom": "alt-shift-h",
+        })
+        run_case(binary, out / "button-placement", base, button_placement, {
+            "tabs.move_new_tab": "end",
+            "tabs.move_new_tab_button": "start",
+            "keybindings.kbNewTabInPanelPos": "btn",
+            "mouse.tabsPanelLeftClickAction": "tab",
+            "mouse.tabsPanelLeftClickTabPos": "btn",
+            "mouse.tabsPanelMiddleClickTabPos": "btn",
+            "mouse.tabsPanelDoubleClickTabPos": "btn",
+        })
         run_case(binary, out / "close-scopes", base, close_scopes, {
             **PANEL_OPTIONS,
             "shortcuts.rm_tabs_above_in_panel": "alt-shift-u",
