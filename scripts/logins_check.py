@@ -1,21 +1,24 @@
 """Enpass password fill in the private Wayland seat.
 
 Build: cargo build --release --bins && cargo build --example vpointer
-Run with fake Enpass: python scripts/logins_check.py /tmp/logins-fake-proof
-Run with a built Enpass GUI: python scripts/logins_check.py /tmp/logins-proof --enpass PATH
+Run with real Enpass: python scripts/logins_check.py /tmp/logins-proof
+Run with a fake socket: python scripts/logins_check.py /tmp/logins-fake-proof --fake
 """
 
 import argparse
 import json
+import os
 import socketserver
 import struct
+import subprocess
 import tempfile
 import threading
 import time
 from pathlib import Path
 from queue import Queue
 
-from enpass_check import (click_prompt_button, click_word, focus, prepare_vault, wait_text)
+from enpass_check import (ENPASS, TARGET, click_prompt_button, click_word, focus,
+                          prepare_vault, wait_text)
 from layout import ADDRESS_RIGHT, STYLE, TOOLBAR_CENTER_Y, TOOLBAR_HEIGHT, PAGE_MIDDLE, ROOT
 from links_check import navigate
 from seat import Seat, serve_fixtures
@@ -197,25 +200,36 @@ def check_real(seat, origin, binary):
     check_filled_page(seat)
 
 
+def real_binary(prebuilt):
+    if prebuilt:
+        return prebuilt.resolve()
+    subprocess.run(['cargo', 'build', '--locked', '--bin', 'enpass-gui'], cwd=ENPASS,
+                   env=dict(os.environ, CARGO_TARGET_DIR=str(TARGET)), check=True, timeout=600)
+    return TARGET / 'debug/enpass-gui'
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('out', type=Path)
     parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/browser')
-    parser.add_argument('--enpass', type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--fake', action='store_true')
+    mode.add_argument('--enpass', type=Path, help='use this prebuilt Enpass GUI')
     args = parser.parse_args()
+    enpass = None if args.fake else real_binary(args.enpass)
     server = serve_fixtures()
     origin = f'http://localhost:{server.server_address[1]}'
     try:
         with tempfile.TemporaryDirectory(prefix='browser-logins-home-') as home:
             env = {'RUST_LOG': 'browser=debug,warn'}
-            if args.enpass:
+            if enpass:
                 prepare_vault(Path(home))
                 env['HOME'] = home
             with Seat([str(args.binary.resolve())], args.out.resolve(), scale=1, env=env) as seat:
                 focus(seat, 'browser')
                 check_key(seat, origin)
-                if args.enpass:
-                    check_real(seat, origin, args.enpass.resolve())
+                if enpass:
+                    check_real(seat, origin, enpass)
                 else:
                     check_fake(seat, origin)
     finally:
