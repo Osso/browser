@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::path::{Component, Path};
 
@@ -6,7 +6,7 @@ use anyhow::{Context as _, Result, ensure};
 use chrono::Local;
 use chrono::format::{Item, StrftimeItems};
 
-use super::{Snapshot, tab_depths};
+use super::{Snapshot, TabKey, tab_depths};
 use crate::prefs::Prefs;
 use crate::session::{TabSession, WindowSession, session_panel_key};
 
@@ -53,7 +53,14 @@ impl Snapshot {
             names.insert(session_panel_key(panel.id), panel.name.as_str());
         }
         for (index, window) in self.windows.iter().enumerate() {
-            append_window(&mut output, index + 1, window, &names, full_tree);
+            append_window(
+                &mut output,
+                index,
+                window,
+                &names,
+                &self.global_pins,
+                full_tree,
+            );
         }
         output
     }
@@ -64,17 +71,31 @@ fn append_window(
     number: usize,
     window: &WindowSession,
     names: &HashMap<String, &str>,
+    global_pins: &BTreeSet<TabKey>,
     full_tree: bool,
 ) {
     let window_bullet = if full_tree { "- " } else { "" };
     let panel_bullet = if full_tree { "  - " } else { "" };
     let tab_level = if full_tree { 2 } else { 0 };
     let depths = tab_depths(window);
-    writeln!(output, "\n{window_bullet}## Window {number}").expect("write to String");
+    let display_number = number + 1;
+    writeln!(output, "\n{window_bullet}## Window {display_number}").expect("write to String");
+    let global = |tab: &TabSession| global_pins.contains(&TabKey(number, tab.id));
+    let mut pins = window.tabs.iter().filter(|tab| global(tab)).peekable();
+    if pins.peek().is_some() {
+        writeln!(output, "{panel_bullet}### Global pinned tabs").expect("write to String");
+        for tab in pins {
+            append_tab(output, tab, tab_level);
+        }
+    }
     for panel in &window.panels {
         let name = names.get(&panel.id).copied().unwrap_or(&panel.id);
         writeln!(output, "{panel_bullet}### {}", escape_title(name)).expect("write to String");
-        for tab in window.tabs.iter().filter(|tab| tab.panel == panel.id) {
+        for tab in window
+            .tabs
+            .iter()
+            .filter(|tab| tab.panel == panel.id && !global(tab))
+        {
             append_tab(output, tab, depths[&tab.id] + tab_level);
         }
     }

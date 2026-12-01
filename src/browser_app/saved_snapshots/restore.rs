@@ -74,7 +74,14 @@ pub(super) fn open_panel(
         .iter()
         .find(|panel| session_panel_key(panel.id) == key);
     let panel = panel
-        .map(|panel| restore_panels_from(std::slice::from_ref(panel), &containers, cx))
+        .map(|panel| {
+            restore_panels_from(
+                std::slice::from_ref(panel),
+                &containers,
+                snapshot.sidebery_import,
+                cx,
+            )
+        })
         .transpose()?
         .and_then(|panels| panels.get(key).copied());
     append_tabs(target, tabs, panel, cx)
@@ -239,17 +246,18 @@ fn restore_panels(
     containers: &HashMap<String, String>,
     cx: &mut App,
 ) -> Result<HashMap<String, PanelId>> {
-    restore_panels_from(&snapshot.panels, containers, cx)
+    restore_panels_from(&snapshot.panels, containers, snapshot.sidebery_import, cx)
 }
 
 fn restore_panels_from(
     saved: &[crate::panel_layout::Panel],
     containers: &HashMap<String, String>,
+    match_name: bool,
     cx: &mut App,
 ) -> Result<HashMap<String, PanelId>> {
     let prefs = cx.global::<BrowserApp>().profile.prefs.clone();
     let mut layout = prefs.borrow().panel_layout().clone();
-    let ids = add_missing_panels(saved, containers, &mut layout)?;
+    let ids = add_missing_panels(saved, containers, match_name, &mut layout)?;
     if &layout != prefs.borrow().panel_layout() {
         prefs
             .borrow_mut()
@@ -263,15 +271,27 @@ fn restore_panels_from(
 fn add_missing_panels(
     saved: &[crate::panel_layout::Panel],
     containers: &HashMap<String, String>,
+    match_name: bool,
     layout: &mut PanelLayout,
 ) -> Result<HashMap<String, PanelId>> {
     let mut ids = HashMap::new();
     for panel in saved {
         let key = session_panel_key(panel.id);
         let draft = adapt_panel(panel.clone(), containers);
-        let id = layout
-            .restore_missing_panel(draft)
-            .map_err(|error| anyhow!(error))?;
+        let id = if match_name {
+            let matching = layout
+                .panels()
+                .iter()
+                .find(|panel| panel.name == draft.name);
+            match matching {
+                Some(panel) => panel.id,
+                None => layout.insert(draft),
+            }
+        } else {
+            layout
+                .restore_missing_panel(draft)
+                .map_err(|error| anyhow!(error))?
+        };
         ids.insert(key, id);
     }
     Ok(ids)
@@ -282,5 +302,12 @@ fn adapt_panel(
     ids: &HashMap<String, String>,
 ) -> crate::panel_layout::Panel {
     panel.default_container = panel.default_container.and_then(|id| ids.get(&id).cloned());
+    panel.drop_container = panel.drop_container.and_then(|id| {
+        if id.is_empty() {
+            Some(id)
+        } else {
+            ids.get(&id).cloned()
+        }
+    });
     panel
 }

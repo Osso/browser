@@ -128,6 +128,58 @@ fn snapshot_selection_reparents_to_nearest_selected_ancestor_per_window() {
 }
 
 #[test]
+fn import_a_sidebery_snapshot_with_scoped_pins_and_a_folded_tree() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("sidebery.json");
+    fs::write(&path, r##"{
+      "id": "m3export", "time": 1770000000000,
+      "containers": {"firefox-container-7": {"id":"firefox-container-7", "name":"Work", "color":"blue", "icon":"briefcase", "proxified":false}},
+      "sidebar": {"nav":["research", "history", "add_tp", "work"], "panels":{
+        "research":{"type":2, "id":"research", "name":"Research", "color":"purple", "iconSVG":"icon_book"},
+        "history":{"type":4, "id":"history", "name":"History", "color":"toolbar"},
+        "work":{"type":2, "id":"work", "name":"Work tabs", "color":"blue", "newTabCtx":"firefox-container-7"}
+      }},
+      "tabs": [[
+        [{"title":"Global", "url":"https://example.net/global", "panelId":-1, "pinned":true},
+         {"title":"Local", "url":"https://example.net/local", "panelId":"work", "pinned":true}],
+        [{"title":"Reading", "url":"moz-extension://ext/sidebery/group.html#reading", "panelId":"research", "folded":true},
+         {"title":"Draft", "url":"https://example.net/draft", "panelId":"research", "containerId":"firefox-container-7", "lvl":1, "customTitle":"Notes", "customColor":"purple"}],
+        [{"title":"Work", "url":"https://example.net/work", "panelId":"work"}]
+      ], [[{"title":"Private note", "url":"https://example.net/note", "panelId":"research", "priv":true}]]]
+    }"##).unwrap();
+    let snapshot = Store::read_import(&path).unwrap();
+    assert_eq!(
+        snapshot
+            .panels
+            .iter()
+            .map(|panel| panel.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Research", "Work tabs"]
+    );
+    assert!(snapshot.private_windows.contains(&1));
+    let tabs = &snapshot.windows[0].tabs;
+    assert!(tabs[0].pinned && tabs[1].pinned);
+    assert_ne!(tabs[0].panel, tabs[1].panel);
+    assert_eq!(tabs[1].panel, tabs[4].panel);
+    assert!(tabs[2].folded);
+    assert_eq!(tabs[2].url, "about:group");
+    assert_eq!(tabs[3].parent, Some(tabs[2].id));
+    assert_eq!(tabs[3].custom_title.as_deref(), Some("Notes"));
+    assert_eq!(tabs[3].color, Some(0xaf51f5));
+    assert_eq!(tabs[3].container.as_deref(), Some("firefox-container-7"));
+    assert_eq!(snapshot.containers[0].draft().name, "Work");
+    let markdown = snapshot.markdown(false);
+    assert!(markdown.contains("### Global pinned tabs\n- 📌 [Global]"));
+    assert!(markdown.contains("### Work tabs\n- 📌 [Local]"));
+    assert_eq!(markdown.matches("[Global]").count(), 1);
+    let store = Store::beside_session(&directory.path().join("session.json"));
+    assert_eq!(
+        Store::read(&store.write(&snapshot).unwrap()).unwrap(),
+        snapshot
+    );
+}
+
+#[test]
 fn automatic_snapshot_export_replaces_files_for_the_same_normalized_path() {
     let directory = tempfile::tempdir().unwrap();
     let mut prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();

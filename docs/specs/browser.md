@@ -320,10 +320,12 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] Notify normal windows by default when a snapshot is saved (`snapshots_check.py`: capture notice).
 - [ ] The notice opens the viewer. Users can turn off notices.
 - [x] List saved snapshots and show their windows, panels, and indented tab trees. Restore all saved windows after restart. Match or recreate named containers for normal windows. Open selected tabs in a private window without named containers (`snapshots_check.py`: restart and selected tab restore).
+- [ ] Expand and collapse snapshot windows, panels, and tab branches. Keep the saved branch fold as the initial viewer state.
 - [ ] Restore one saved window or a saved panel. Activate the first restored tab when restoring a whole window. Restore missing tab panels. Open selected tabs in the current panel or in a new normal window.
 - [ ] Automatic export can reuse a fixed path. Normalize separators and replace the old export if the path already exists. Manual export does not overwrite a file.
 - [x] Remove individual snapshots. Import and export native snapshot JSON. Automatic export is off by default; when enabled, the default is JSON under Downloads at `Sidebery/snapshot-%Y.%M.%D-%h.%m.%s.json` (`snapshots_check.py`: file operations and automatic export).
-- [ ] Export or copy Markdown. Use window and panel headings by default; the full-tree option indents them as list entries.
+- [ ] Import Sidebery's exported snapshot JSON, including its tab tree, global and panel-local pins, private-window markers, and named identities.
+- [ ] Export or copy Markdown. Use window, global-pin, and panel headings by default; the full-tree option indents them as list entries.
 
 ### Address bar and search
 

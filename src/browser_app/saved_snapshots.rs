@@ -11,7 +11,7 @@ use chrono::Utc;
 use gpui_kit::*;
 
 use super::{BrowserApp, windows};
-use crate::snapshots::{self, Limit, Snapshot, Store};
+use crate::snapshots::{self, Limit, Snapshot, Store, TabKey};
 
 pub(super) struct ViewerWindow {
     handle: AnyWindowHandle,
@@ -89,20 +89,30 @@ fn collect_normal_windows(automatic: bool, cx: &App) -> Option<Snapshot> {
         return None;
     }
     let profile = &cx.global::<BrowserApp>().profile;
-    let panels = profile.prefs.borrow().panel_layout().panels().to_vec();
+    let prefs = profile.prefs.borrow();
+    let panels = prefs.panel_layout().panels().to_vec();
     let containers = profile
         .containers
         .entries()
         .iter()
         .map(Into::into)
         .collect();
-    Some(Snapshot::new(
-        Utc::now(),
-        automatic,
-        panels,
-        containers,
-        saved,
-    ))
+    let mut snapshot = Snapshot::new(Utc::now(), automatic, panels, containers, saved);
+    if prefs.str("tabs.pinned_position") != "panel" {
+        snapshot.global_pins = snapshot
+            .windows
+            .iter()
+            .enumerate()
+            .flat_map(|(index, window)| {
+                window
+                    .tabs
+                    .iter()
+                    .filter(|tab| tab.pinned)
+                    .map(move |tab| TabKey(index, tab.id))
+            })
+            .collect();
+    }
+    Some(snapshot)
 }
 
 fn is_redundant(snapshot: &Snapshot, store: &Store) -> Result<bool> {

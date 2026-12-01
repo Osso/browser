@@ -66,6 +66,22 @@ impl Store {
         Ok(())
     }
 
+    pub(crate) fn read_import(path: &Path) -> Result<Snapshot> {
+        let read = || -> Result<Snapshot> {
+            let data: serde_json::Value =
+                serde_json::from_reader(BufReader::new(File::open(path)?))?;
+            let mut snapshot = if data.get("version").is_some() {
+                serde_json::from_value::<Snapshot>(data)?
+            } else {
+                serde_json::from_value::<super::sidebery::Export>(data)?.convert()?
+            };
+            snapshot.validate()?;
+            snapshot.discard_profile_data();
+            Ok(snapshot)
+        };
+        read().with_context(|| format!("Import snapshot {}", path.display()))
+    }
+
     pub(crate) fn read(path: &Path) -> Result<Snapshot> {
         let decode = || -> Result<Snapshot> {
             let mut snapshot: Snapshot =

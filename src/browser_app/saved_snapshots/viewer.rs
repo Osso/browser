@@ -1,6 +1,7 @@
 //! Native viewer for the saved snapshot collection.
 
 mod render;
+mod tree;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -12,6 +13,7 @@ use gpui_kit::*;
 
 use super::{BrowserApp, capture, restore, store};
 use crate::snapshots::{Entry, Format, Snapshot, Store, TabKey};
+use tree::{FoldsBySnapshot, TreeFolds, toggle};
 
 pub(super) struct Viewer {
     source: WindowId,
@@ -19,6 +21,7 @@ pub(super) struct Viewer {
     active: Option<PathBuf>,
     snapshot: Option<Snapshot>,
     tabs: HashSet<TabKey>,
+    folds: FoldsBySnapshot,
     path: Entity<InputState>,
     confirm_remove: bool,
     status: String,
@@ -32,6 +35,7 @@ impl Viewer {
             active: None,
             snapshot: None,
             tabs: HashSet::new(),
+            folds: FoldsBySnapshot::new(),
             path: cx.new(|cx| InputState::new(window, cx).placeholder("/path/to/snapshot.json")),
             confirm_remove: false,
             status: String::new(),
@@ -62,6 +66,8 @@ impl Viewer {
         };
         let next = prefer.filter(|path| entries.iter().any(|entry| entry.path == *path));
         let next = next.or_else(|| entries.first().map(|entry| entry.path.clone()));
+        self.folds
+            .retain(|path, _| entries.iter().any(|entry| &entry.path == path));
         self.entries = entries;
         if self.active != next {
             self.activate(next, cx);
@@ -121,7 +127,7 @@ impl Viewer {
     fn read_import(&self, cx: &App) -> Result<PathBuf> {
         let path = self.file_path(cx);
         anyhow::ensure!(path.is_absolute(), "Use an absolute file path");
-        let mut snapshot = Store::read(&path)?;
+        let mut snapshot = Store::read_import(&path)?;
         snapshot.created = Utc::now();
         snapshot.automatic = false;
         store(cx).write(&snapshot)
@@ -171,9 +177,39 @@ impl Viewer {
         self.report(result.map(|()| "Selected tabs opened"), cx);
     }
 
+    fn folds(&self) -> Option<&TreeFolds> {
+        self.active.as_ref().and_then(|path| self.folds.get(path))
+    }
+
+    fn change_folds(&mut self, change: impl FnOnce(&mut TreeFolds), cx: &mut Context<Self>) {
+        let Some(path) = self.active.clone() else {
+            return;
+        };
+        change(self.folds.entry(path).or_default());
+        cx.notify();
+    }
+
     fn toggle_tab(&mut self, key: TabKey, cx: &mut Context<Self>) {
-        if !self.tabs.remove(&key) {
-            self.tabs.insert(key);
+        let Some(saved) = self
+            .snapshot
+            .as_ref()
+            .and_then(|snap| snap.windows.get(key.0))
+        else {
+            return;
+        };
+        let empty_folds = TreeFolds::default();
+        let branch = self
+            .folds()
+            .unwrap_or(&empty_folds)
+            .selection_branch(key, saved);
+        let select = !self.tabs.contains(&key);
+        for id in branch {
+            let key = TabKey(key.0, id);
+            if select {
+                self.tabs.insert(key);
+            } else {
+                self.tabs.remove(&key);
+            }
         }
         cx.notify();
     }

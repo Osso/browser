@@ -175,7 +175,7 @@ def restore_after_restart(profile, out, server, saved):
         window_id(probe, "New Tab")
         require(len(browser_windows(private)) == 1, "Startup restored the snapshot without the viewer")
         open_viewer(probe)
-        ui_point(probe, "Grove", (SIDEBAR_WIDTH, 0, SCREEN_WIDTH - SIDEBAR_WIDTH, SCREEN_HEIGHT))
+        check_folds(probe)
         click_label(probe, "Open all windows")
         window_id(probe, "Spruce")
         with_tree = next(window for window in saved["windows"] if len(window["tabs"]) > 1)
@@ -198,9 +198,30 @@ def restore_after_restart(profile, out, server, saved):
         expect_exit(probe)
 
 
+def check_folds(probe):
+    area = (SIDEBAR_WIDTH, 0, SCREEN_WIDTH - SIDEBAR_WIDTH, SCREEN_HEIGHT)
+    click_label(probe, "Expand branch", area)
+    for section in ("panel", "window"):
+        _, child_y = ui_point(probe, "Grove", area)
+        above_child = (SIDEBAR_WIDTH, 0, SCREEN_WIDTH - SIDEBAR_WIDTH, child_y)
+        collapse = f"Collapse {section}"
+        controls = text_positions(probe.seat.screenshot(collapse), collapse, above_child)
+        require(bool(controls), f"No {section} collapse control above saved child")
+        probe.seat.click(*max(controls, key=lambda point: point[1]))
+        expand = f"Expand {section}"
+        ui_point(probe, expand, area)
+        require(not text_positions(probe.seat.screenshot(expand), "Grove", area), "Collapsed child still visible")
+        click_label(probe, expand, area)
+        ui_point(probe, "Grove", area)
+
+
 def check_selected_private_restore(probe):
     open_viewer(probe)
-    _, y = ui_point(probe, "Grove", (SIDEBAR_WIDTH, 0, SCREEN_WIDTH - SIDEBAR_WIDTH, SCREEN_HEIGHT))
+    area = (SIDEBAR_WIDTH, 0, SCREEN_WIDTH - SIDEBAR_WIDTH, SCREEN_HEIGHT)
+    # The automatic capture can be a new snapshot, with Atlas still saved folded.
+    if text_positions(probe.seat.screenshot("branch-state"), "Expand branch", area):
+        click_label(probe, "Expand branch", area)
+    _, y = ui_point(probe, "Grove", area)
     selector = (SIDEBAR_WIDTH, y - 10, 160, 28)
     click_label(probe, "Select", selector)
     ui_point(probe, "Selected", selector)
