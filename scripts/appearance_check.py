@@ -133,12 +133,15 @@ def tooltip_case(probe):
 
 def chrome_case(probe):
     x = SIDEBAR_WIDTH - seat_px(10)
+    probe.open("Atlas")
     probe.seat.key("t", CTRL)
-    image = probe.seat.screenshot("light-plain-compact")
-    rows = pixels(image, (x, TAB_LIST_TOP + seat_px(5), 1, 2 * TAB_HEIGHT - seat_px(8)))
-    gap = rows.index((234, 234, 234)) if (234, 234, 234) in rows else -1
-    require(gap in range(TAB_HEIGHT - seat_px(9), TAB_HEIGHT - seat_px(4)), "light gap does not follow the compact row height")
-    require((250, 250, 250) in rows[gap + 1:], "inactive Plain row does not use the light toolbar color")
+    def profile(image):
+        rows = pixels(image, (x, TAB_LIST_TOP + seat_px(5), 1, 2 * TAB_HEIGHT - seat_px(8)))
+        first = rows.count((255, 255, 255))
+        if (250, 250, 250) in rows and first in range(TAB_HEIGHT - seat_px(9), TAB_HEIGHT - seat_px(4)):
+            return first
+        return None
+    probe.wait("light-plain-compact", profile)
     for _ in range(25):
         probe.seat.key("t", CTRL)
     middle_y = SCREEN_HEIGHT // 2
@@ -179,8 +182,11 @@ def close_and_restore_case(probe):
     fold(probe, "Birch")
     delta = fold(probe, "Delta")
     probe.seat.click(*delta, button="middle")
-    probe.seat.click(*probe.locate("Birch"), button="middle")
+    first, = probe.notice("Undo")
+    birch = tab_row(0)
+    probe.seat.click(*birch, button="middle")
     undo, _ = probe.notice("Undo", count=2)
+    require(undo[1] < first[1], "older notice did not move above the new notice")
     probe.seat.click(*undo)
     probe.locate("Delta")
     probe.locate("Ember")

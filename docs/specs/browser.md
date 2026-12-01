@@ -231,7 +231,7 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - `src/bookmarks.rs` — bookmark tree and atomic JSON store
 - `src/browser/bookmarks_panel.rs`, `src/browser/bookmark_menu.rs` — bookmark panel, tab-menu save hook, context menus and editors
 - `examples/import_bookmarks.rs` — copy-only Firefox Places importer
-- `src/prefs.rs`, `src/browser/config_page.rs` — preference store and internal editor
+- `src/prefs.rs`, `src/browser/appearance_prefs.rs`, `src/browser/config_page.rs` — preference store, appearance definitions and internal editor
 - `src/stats.rs` — presented frame rate and per-commit cost logging
 - `examples/wpe_headless.rs` — headless load-and-dump proof
 - `examples/features.rs` — lists WebKit runtime features and their state

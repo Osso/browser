@@ -421,6 +421,7 @@ impl Browser {
     }
 
     fn update_uri(&mut self, tab: TabId, uri: String, window: &mut Window, cx: &mut Context<Self>) {
+        let changed = self.tabs.get(&tab).is_some_and(|state| state.url != uri);
         self.update_tab(tab, |state| {
             if state
                 .retain_favicon_for
@@ -430,8 +431,14 @@ impl Browser {
                 state.retain_favicon_for = None;
                 state.favicon = None;
             }
+            if changed {
+                state.adornments.clear_title_idle();
+            }
             state.url = uri;
         });
+        if changed {
+            self.notify_matching_badge(tab, cx);
+        }
         if tab == self.active {
             let covered = self.is_internal_tab(tab);
             self.page.update(cx, |page, _| page.set_covered(covered));
@@ -843,6 +850,7 @@ impl Browser {
     fn select_panel(&mut self, panel: PanelId, window: &mut Window, cx: &mut Context<Self>) {
         let from = self.sidebar_destination();
         self.selection.clear();
+        self.clear_tab_hover();
         self.active_panel = panel;
         self.sidebar_view = SidebarView::Tabs;
         self.sidebar_panel_changed(from, window, cx);

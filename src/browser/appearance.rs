@@ -8,7 +8,17 @@ use gpui_kit::{Rgba, ScrollHandle, SharedString, WindowAppearance, px, rgb, rgba
 use super::style;
 use crate::prefs::Prefs;
 
-#[derive(Clone)]
+const LIGHT_FRAME_BG: u32 = 0xeaeaea;
+const LIGHT_FRAME_FG: u32 = 0x222222;
+const LIGHT_TOOLBAR_BG: u32 = 0xfafafa;
+const LIGHT_TOOLBAR_FG: u32 = 0x111111;
+const LIGHT_ACTIVE_BG: u32 = 0xffffff;
+const LIGHT_ACTIVE_FG: u32 = 0x000000;
+const LIGHT_HOVER: u32 = 0x00000012;
+const LIGHT_INDENT: u32 = 0xcccccc;
+const DARK_SCROLLBAR: u32 = 0xffffff46;
+const LIGHT_SCROLLBAR: u32 = 0x00000046;
+
 pub(super) struct SidebarAppearance {
     pub font: Option<SharedString>,
     pub dark: bool,
@@ -42,28 +52,28 @@ impl SidebarAppearance {
     }
 
     pub fn frame_bg(&self) -> Rgba {
-        self.palette(style::frame_bg(), 0xeaeaea)
+        self.palette(style::frame_bg(), LIGHT_FRAME_BG)
     }
 
     pub fn frame_fg(&self) -> Rgba {
-        self.palette(style::frame_fg(), 0x222222)
+        self.palette(style::frame_fg(), LIGHT_FRAME_FG)
     }
 
     pub fn toolbar_bg(&self) -> Rgba {
-        self.palette(style::toolbar_bg(), 0xfafafa)
+        self.palette(style::toolbar_bg(), LIGHT_TOOLBAR_BG)
     }
 
     pub fn toolbar_fg(&self) -> Rgba {
-        self.palette(style::toolbar_fg(), 0x111111)
+        self.palette(style::toolbar_fg(), LIGHT_TOOLBAR_FG)
     }
 
     pub fn active_bg(&self) -> Rgba {
-        self.palette(style::active_bg(), 0xffffff)
+        self.palette(style::active_bg(), LIGHT_ACTIVE_BG)
     }
 
     pub fn tab_fg(&self, active: bool) -> Rgba {
         if active {
-            self.palette(style::active_fg(), 0x000000)
+            self.palette(style::active_fg(), LIGHT_ACTIVE_FG)
         } else {
             self.frame_fg()
         }
@@ -73,12 +83,12 @@ impl SidebarAppearance {
         if self.dark {
             style::hover_overlay()
         } else {
-            rgba(0x00000012)
+            rgba(LIGHT_HOVER)
         }
     }
 
     pub fn indent_line(&self) -> Rgba {
-        self.palette(style::indent_line(), 0xcccccc)
+        self.palette(style::indent_line(), LIGHT_INDENT)
     }
 
     fn palette(&self, dark: Rgba, light: u32) -> Rgba {
@@ -114,16 +124,15 @@ fn is_dark(setting: &str, system: WindowAppearance) -> bool {
 
 fn animation_duration(prefs: &Prefs) -> Option<Duration> {
     let millis = match prefs.str("sidebar.animation_speed") {
-        "fast" => 100,
-        "slow" => 300,
-        _ => 180,
+        "fast" => 120,
+        "slow" => 200,
+        _ => 160,
     };
     prefs
         .bool("sidebar.animations")
         .then(|| Duration::from_millis(millis))
 }
 
-#[derive(Clone, Copy)]
 struct ScrollbarAppearance {
     plain: bool,
     thin: bool,
@@ -150,9 +159,9 @@ impl ScrollbarAppearance {
             ScrollbarPlacement::BottomRight
         };
         let tint = if appearance.dark {
-            rgba(0xffffff46)
+            rgba(DARK_SCROLLBAR)
         } else {
-            rgba(0x00000046)
+            rgba(LIGHT_SCROLLBAR)
         };
         Scrollbar::vertical(handle)
             .placement(placement)

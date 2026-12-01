@@ -93,6 +93,10 @@ pub const NAV_CONTROL_SPACER: f32 = 4.0;
 // panel.tabs.styl
 pub const NEW_TAB_BUTTON: f32 = 30.0;
 pub const AUDIO_ICON_SIZE: f32 = 12.0;
+pub const UNREAD_OFFSET_X: f32 = 3.0;
+pub const UNREAD_OFFSET_Y: f32 = 2.0;
+pub const UNREAD_SIZE: f32 = 5.0;
+pub const PREVIEW_EDGE: f32 = 6.0;
 
 /// Pixels the pointer moves left per tree level when dropping
 /// (`drag-and-drop.fg.ts`: `(clientX - startX) / 12`).

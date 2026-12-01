@@ -7,12 +7,11 @@ use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::style::{self, scaled_px};
+use super::style::{self, PREVIEW_EDGE as EDGE, scaled_px};
 use super::{Browser, SidebarView, TabState};
 use crate::engine::{Command, TabId};
 use crate::prefs::Prefs;
 
-const EDGE: f32 = 6.;
 const CAPTION_LINE: f32 = 19.;
 const TOOLTIP_WIDTH: f32 = 280.;
 
@@ -187,6 +186,9 @@ impl Browser {
                 let card =
                     self.popup_preview(tab, snapshot.as_ref(), &settings, panel.image_height);
                 (panel.origin, settings.width, card)
+            }
+            HoverDisplay::Preview(_) if settings.popup_without_fallback(&prefs) => {
+                self.tooltip_card(tab, target.y, &prefs, settings.viewport)
             }
             HoverDisplay::Preview(_) => return None,
         };
@@ -392,6 +394,10 @@ impl PopupSettings {
             title: prefs.int("tabs.preview_title") as usize,
             url: prefs.int("tabs.preview_url") as usize,
         }
+    }
+
+    fn popup_without_fallback(&self, prefs: &Prefs) -> bool {
+        prefs.str("tabs.preview_mode") == "p" && prefs.str("tabs.preview_popup_fallback") == "n"
     }
 
     fn geometry(&self, y: Pixels, snapshot: Option<&Snapshot>) -> PopupGeometry {

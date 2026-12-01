@@ -10,6 +10,11 @@ use super::style::{self, scaled_px};
 use super::{Browser, TabState, ViewLifecycle, is_internal_url};
 use crate::engine::TabId;
 use crate::prefs::Prefs;
+use crate::tabs::PanelId;
+
+const URGENT_BADGE_BG: u32 = 0xd9534f;
+const BADGE_BG: u32 = 0x0080ff;
+const BADGE_FG: u32 = 0xffffff;
 
 #[derive(Default)]
 pub(super) struct Adornments {
@@ -20,6 +25,10 @@ pub(super) struct Adornments {
 impl Adornments {
     pub fn mark_read(&mut self) {
         self.unread = false;
+        self.clear_title_idle();
+    }
+
+    pub fn clear_title_idle(&mut self) {
         self.title_idle = None;
     }
 }
@@ -170,13 +179,19 @@ fn match_value<'a>(pattern: Option<&Regex>, text: &'a str) -> Option<Option<&'a 
 }
 
 fn parse_color(text: &str) -> Result<Rgba, String> {
-    let value = text.strip_prefix('#').unwrap_or(text);
-    let parsed = u32::from_str_radix(value, 16).map_err(|_| format!("invalid color {text:?}"))?;
-    match value.len() {
-        3 => Ok(rgb(((parsed & 0xf00) << 8
-            | (parsed & 0x0f0) << 4
-            | parsed & 0x00f)
-            * 17)),
+    let hex = text.strip_prefix('#').unwrap_or(text);
+    let expanded;
+    let hex = if hex.len() == 3 {
+        expanded = hex
+            .chars()
+            .flat_map(|digit| [digit, digit])
+            .collect::<String>();
+        expanded.as_str()
+    } else {
+        hex
+    };
+    let parsed = u32::from_str_radix(hex, 16).map_err(|_| format!("invalid color {text:?}"))?;
+    match hex.len() {
         6 => Ok(rgb(parsed)),
         8 => Ok(rgba(parsed)),
         _ => Err(format!("expected a hex color, got {text:?}")),
@@ -195,6 +210,10 @@ impl Browser {
                 .accessed
                 .and_then(|time| now.checked_duration_since(time));
         });
+        self.notify_matching_badge(id, cx);
+    }
+
+    pub(super) fn notify_matching_badge(&mut self, id: TabId, cx: &mut gpui_kit::Context<Self>) {
         if self.tab_badge(id).is_some_and(|badge| badge.notify) {
             let title = self.tabs[&id].display_title().to_string();
             self.show_badge_notice(id, title, cx);
@@ -214,6 +233,18 @@ impl Browser {
             pinned: self.tree.is_pinned(id),
             title_idle: tab.adornments.title_idle,
         })
+    }
+
+    pub(super) fn branch_has_urgent_badge(&self, id: TabId) -> bool {
+        self.any_urgent_badge(self.tree.branch(id).into_iter().skip(1))
+    }
+
+    pub(super) fn panel_has_urgent_badge(&self, panel: PanelId) -> bool {
+        self.any_urgent_badge(self.tree.panel_tab_ids(panel, false).into_iter())
+    }
+
+    fn any_urgent_badge(&self, mut ids: impl Iterator<Item = TabId>) -> bool {
+        ids.any(|id| self.tab_badge(id).is_some_and(|badge| badge.urgent))
     }
 
     pub(super) fn tab_color(&self, id: TabId, tab: Option<&TabState>) -> Option<Hsla> {
@@ -271,16 +302,12 @@ fn domain_color(url: &str) -> Option<Hsla> {
 }
 
 fn source_color(text: &str) -> Hsla {
-    let (even, odd) = text
-        .encode_utf16()
-        .collect::<Vec<_>>()
-        .chunks_exact(2)
-        .fold((0u32, 0u32), |(even, odd), pair| {
-            (
-                even.wrapping_add(u32::from(pair[0])),
-                odd.wrapping_add(u32::from(pair[1])),
-            )
-        });
+    let mut units = text.encode_utf16();
+    let (mut even, mut odd) = (0u32, 0u32);
+    while let (Some(first), Some(second)) = (units.next(), units.next()) {
+        even = even.wrapping_add(u32::from(first));
+        odd = odd.wrapping_add(u32::from(second));
+    }
     let hue = (even.wrapping_add(odd) % 181) as f32 / 180.;
     let saturation = (60 + even % 6 * 5) as f32 / 100.;
     let lightness = (60 + odd % 3 * 10) as f32 / 100.;
@@ -303,9 +330,9 @@ pub(super) fn color_layer(mut color: Hsla, dark: bool, active: bool, radius: f32
 
 pub(super) fn badge_mark(badge: Badge<'_>, pinned: bool) -> Div {
     let default_bg = if badge.urgent {
-        rgb(0xd9534f)
+        rgb(URGENT_BADGE_BG)
     } else {
-        rgb(0x0080ff)
+        rgb(BADGE_BG)
     };
     let dot = badge.value.is_none();
     let mark = div().absolute().right(scaled_px(3.));
@@ -317,7 +344,7 @@ pub(super) fn badge_mark(badge: Badge<'_>, pinned: bool) -> Div {
     let mark = mark
         .rounded_full()
         .bg(badge.bg.unwrap_or(default_bg))
-        .text_color(badge.fg.unwrap_or(rgb(0xffffff)))
+        .text_color(badge.fg.unwrap_or(rgb(BADGE_FG)))
         .text_size(style::count_font())
         .line_height(scaled_px(12.));
     if dot {
@@ -328,12 +355,16 @@ pub(super) fn badge_mark(badge: Badge<'_>, pinned: bool) -> Div {
     }
 }
 
+pub(super) fn urgent_dot() -> Div {
+    unread_mark(rgb(URGENT_BADGE_BG)).size(scaled_px(6.))
+}
+
 pub(super) fn unread_mark(color: Rgba) -> Div {
     div()
         .absolute()
-        .top(scaled_px(2.))
-        .left(scaled_px(3.))
-        .size(scaled_px(5.))
+        .top(scaled_px(style::UNREAD_OFFSET_Y))
+        .left(scaled_px(style::UNREAD_OFFSET_X))
+        .size(scaled_px(style::UNREAD_SIZE))
         .rounded_full()
         .bg(color)
 }
