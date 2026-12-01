@@ -308,12 +308,17 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 
 ### Saved snapshots
 
-- [ ] Create a snapshot from the viewer or a configured shortcut. The optional `create_snapshot` navigation button saves on left-click and opens the viewer on middle-click. Both snapshot shortcuts are unbound by default.
-- [ ] Save each snapshot as inspectable JSON under `$XDG_DATA_HOME/browser/snapshots/`. Capture normal windows, tab panels, URLs, pins, tree links and folds, and named container identities. Never capture private-window tabs or replace `session.json` with a snapshot.
-- [ ] Automatic capture is off by default. An enabled interval uses minutes by default and also accepts hours and days. Skip unchanged captures. Retention is unlimited by default; a nonzero count, size in KiB, or age in days removes older snapshots and always keeps the latest one.
-- [ ] Notify normal windows when a snapshot is saved unless the user turns off notices. The notice opens the viewer.
-- [ ] List saved snapshots and show their windows, panels, and indented tab trees. Open one or all windows, a saved panel, or selected tabs. Restore missing panels and match or recreate named containers for normal windows. Private restores do not use named containers.
-- [ ] Remove individual snapshots. Import native snapshot JSON, export JSON or Markdown to a local file, and copy Markdown. Automatic export is off by default; when enabled, the default is JSON under Downloads at `Sidebery/snapshot-%Y.%M.%D-%h.%m.%s.json`. Markdown uses window and panel headings by default; the full-tree option indents them as list entries.
+- [x] Create a snapshot from the viewer or a configured shortcut. Both snapshot shortcuts are unbound by default (`snapshots_check.py`: create and open viewer).
+- [ ] The optional `create_snapshot` navigation button saves on left-click and opens the viewer on middle-click.
+- [x] Save each snapshot as inspectable JSON under `$XDG_DATA_HOME/browser/snapshots/`. Capture normal windows, tab panels, URLs, pins, tree links and folds, and named container identities. Never capture private-window tabs or write snapshots to `session.json` (`snapshots_check.py`: capture and restart; `snapshot_store_export_and_remove_never_replace_session`).
+- [x] Automatic capture is off by default. An enabled interval uses minutes by default; hours and days are also available. The retention limit defaults to unlimited. A nonzero count, size in KiB, or age in days removes older snapshots and always keeps the latest one (`snapshots_check.py`: interval; `snapshot_retention_keeps_latest_even_if_it_alone_exceeds_the_limit`).
+- [ ] Skip an automatic capture when its saved state is unchanged.
+- [x] Notify normal windows by default when a snapshot is saved (`snapshots_check.py`: capture notice).
+- [ ] The notice opens the viewer. Users can turn off notices.
+- [x] List saved snapshots and show their windows, panels, and indented tab trees. Restore all saved windows after restart. Match or recreate named containers for normal windows. Open selected tabs in a private window without named containers (`snapshots_check.py`: restart and selected tab restore).
+- [ ] Restore one saved window or a saved panel. Restore missing tab panels. Open selected tabs in the current panel or in a new normal window.
+- [x] Remove individual snapshots. Import and export native snapshot JSON. Automatic export is off by default; when enabled, the default is JSON under Downloads at `Sidebery/snapshot-%Y.%M.%D-%h.%m.%s.json` (`snapshots_check.py`: file operations and automatic export).
+- [ ] Export or copy Markdown. Use window and panel headings by default; the full-tree option indents them as list entries.
 
 ### Address bar and search
 
@@ -512,6 +517,8 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - `scripts/window_drag_check.py` — private seat; outside tear-off, bookmark hover, and the stationary-release probe for Wayland pointer routing
 - `src/session.rs` — session file round trip and atomic replacement failure
 - `scripts/session_check.py` — private seat; process restart, lazy navigation, Back, and 4,000-tab startup and scrolling
+- `scripts/snapshots_check.py` — private seat; snapshot capture, private exclusion, file operations, restore after restart, automatic pruning and export
+- `src/snapshots/tests.rs` — snapshot storage separation, retention, selected-tree remapping, defaults, and Markdown
 - `scripts/tab_menu_check.py` — private seat; tab and panel actions, selection, clipboard, keyboard shortcuts, and unloaded view restoration with a per-request document fixture
 - `scripts/appearance_check.py` — private seat; hover previews, title wrapping and close controls, audio pause/play, unread marks, badges, copy formatting, and the notification stack
 - `src/browser/appearance.rs`, `src/browser/tab_preview.rs`, `src/browser/tab_adornments.rs`, `src/browser/copy_tabs.rs` — appearance and tab-state unit tests
