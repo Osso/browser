@@ -74,8 +74,9 @@ pending-view attachment.
 ## Enpass view and message routing
 
 The browser connects directly to the running Enpass app. See the
-[passkey sign-in spec](../../specs/enpass.md) for the requirements and the
-app protocol link.
+[Enpass spec](../../specs/enpass.md) for the requirements and app protocols.
+
+### Passkeys
 
 `src/engine.rs` supplies a `UserContentManager` for each newly opened or
 reopened `WebView`, including related views opened by the page. It installs
@@ -88,15 +89,37 @@ even when the view has a distinct `UserContentManager` property. The signal's
 manager is therefore not a reliable identifier of the requesting tab. The
 engine routes messages by the originating committed document instead. A
 binding belongs to the specific view, and its origin comes from that view's
-committed URI, not the opener or page data. A new commit refreshes the
-binding, including for restored documents. Navigation start or retirement of
-the view invalidates the binding and cancels the pending request. `src/enpass.rs`
-owns the cancellable socket exchange; closing the connection cancels the
-app-side approval.
+committed URI, not the opener or page data. The isolated bridge reads
+`self.origin`. The engine rejects a request if that value does not equal the
+committed origin, which also rejects opaque origins. The bridge and native
+handler enforce input bounds before the socket exchange.
 
-The private-seat test `scripts/enpass_check.py` verifies that a related popup
-on a different origin opens the approval prompt for its own origin and that
-closing it dismisses the prompt.
+A new commit refreshes the binding, including for restored documents. Navigation
+start or view retirement invalidates the binding and cancels pending work.
+Each pending passkey request holds one of two browser-wide slots until it
+finishes or is cancelled. Native validation or capacity rejection returns
+`not_allowed`; a missing document binding or cancellation of a pending request
+returns `cancelled` to that request. `src/enpass.rs` owns the cancellable
+socket exchange. Closing the connection cancels the app-side approval.
+
+### Username and password autofill
+
+| GPUI / engine message | Implementation |
+|---|---|
+| `Event::LoginEligibility { tab, eligible }` | Reports whether the tab has a supported committed origin. Navigation start clears eligibility; commit sets it from the new origin. |
+| `Command::QueryLogins { tab, query }` | Replaces the previous query for the tab and sends `logins` for its committed origin. |
+| `Event::Logins { tab, query, result }` | Returns `Accounts`, `Locked`, or `Unavailable`. The picker ignores results for a different tab or query. |
+| `Command::FillLogin { tab, query, id }` | Starts `password` for the selected ID if the query still matches, has not started approval, and has a bound document. |
+| `Command::CancelLogins { tab, query }` | Aborts the matching operation. |
+| `Event::LoginFillFinished { tab, query, outcome }` | Reports `Filled`, `Denied`, `NoField`, or `Unavailable` for a completed fill operation. |
+
+The password reply stays on the engine side. Before it evaluates
+`assets/enpass/fill.js`, the engine checks that the view still exists and its
+current origin matches the request. The script runs in the isolated `enpass`
+world and checks the top frame, origin, and committed document ID again before
+it writes to the form. `LoginList` Debug output contains only the account count
+or status. The engine does not log fill-script exceptions because their text
+can include the password.
 
 ## Tab state and navigation
 

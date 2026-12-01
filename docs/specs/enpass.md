@@ -1,11 +1,11 @@
-# Enpass passkey sign-in
+# Enpass sign-in and autofill
 
-Sign in to websites with passkeys stored in Enpass via the running `enpass-gui`
-app. The browser uses the app's socket directly. The
-[Enpass socket protocol and app rules](../../../enpass/docs/specs/browser-passkey-login.md)
-are the source of truth for the app interface. Browser source: `src/enpass.rs`,
-`src/engine.rs` and `assets/enpass/`. See the
-[engine wiki](../wiki/systems/engine.md#enpass-view-and-message-routing) for browser integration.
+Sign in with a passkey or fill a saved username and password through the
+running `enpass-gui` app. The browser connects to the app's socket directly.
+Browser source: `src/enpass.rs`, `src/engine.rs`, `src/browser/logins.rs` and
+`assets/enpass/`. See the
+[engine wiki](../wiki/systems/engine.md#enpass-view-and-message-routing) for
+browser integration and the Enpass app specs below for the socket contracts.
 
 ## What it must do
 
@@ -15,39 +15,57 @@ are the source of truth for the app interface. Browser source: `src/enpass.rs`,
 - [x] A locked Enpass vault requires unlock before approval. An approved request succeeds at the relying party; denying a request returns `NotAllowedError` and produces no additional successful verification (`enpass_check.py`: `enpass-login`, `locked-request`, `approve-prompt`, `approve-verified`, `deny-prompt`, `denied`).
 - [x] When Enpass is not running, sign-in rejects with `NotAllowedError` without a successful verification (`enpass_check.py`: `no-enpass`). The browser does not launch Enpass or fall back to native WebAuthn.
 
-### Request ownership and lifecycle
+### Passkey request ownership and lifecycle
 
-- [x] The browser derives the origin from the view's committed URI, not page-supplied origin data; the approval prompt displays the calling page's origin, including a popup on a different origin from its opener (`enpass_check.py`: `approve-prompt`, `popup-ready`, `popup-prompt`; `enpass.rs`: `validates_page_request_and_uses_browser_origin`, `serializes_supported_origins`).
-- [ ] The native bridge is available only in the isolated `enpass` script world. Both the bridge and the page API are injected in the top frame only; subframes and stale documents cannot submit requests.
-- [ ] Each view can have only one pending passkey request. A second request must not replace the first.
+- [x] The browser derives the origin from the view's committed URI, not page-supplied origin data. The isolated world's document origin must equal that committed origin. An opaque or mismatched origin cannot request approval. The approval prompt shows the calling page's origin, including a popup on a different origin from its opener (`enpass_check.py`: `approve-prompt`, `popup-ready`, `popup-prompt`, `sandbox-ready`, `sandbox-rejected`, `sandbox-no-prompt`; `enpass.rs`: `validates_page_request_and_uses_browser_origin`, `serializes_supported_origins`, `rejects_opaque_and_mismatched_document_origins`).
+- [ ] The native bridge is available only in the isolated `enpass` script world. The browser injects both the bridge and the page API in the top frame only. Subframes and stale documents cannot submit requests.
+- [x] A second request in the same document must not replace the pending request (`inject.test.js`: `a concurrent get rejects without affecting the first request`; `bridge.test.js`: `only the first request is forwarded, and duplicate requests never produce additional replies`).
+- [ ] The native handler must also allow only one pending request per view.
+- [x] The browser permits at most two pending passkey requests across all views. A third request rejects with `NotAllowedError`; cancellation frees capacity for a retry (`enpass_check.py`: `cap-first-prompt`, `cap-second-waiting`, `cap-third-rejected`, `cap-second-prompt`, `cap-no-third-prompt`, `cap-retry-prompt`, `cap-retry-prompt-closed`; `engine.rs`: `passkey_slots_limit_and_release`).
+- [x] Accept a challenge of 16–1024 bytes, at most 64 credential IDs of at most 1024 bytes each, a relying-party ID of at most 253 characters, and a serialized bridge message of at most 64 KiB. Reject requests outside these limits before contacting Enpass (`bridge.test.js`: `out-of-bounds requests reply not_allowed without contacting native WebKit`, `the exact field limits are accepted within the total message budget`, `the total serialized message limit is measured in UTF-8 bytes`; `enpass.rs`: `enforces_challenge_and_credential_byte_limits`, `enforces_rp_id_and_serialized_message_limits`).
+- [x] Keep `not_allowed` and `cancelled` distinct in the native bridge replies. Both produce `NotAllowedError` without fallback if no page abort has already settled the request (`bridge.test.js`: `native not_allowed is forwarded unchanged and the next request can proceed`, `native cancelled is forwarded unchanged and the next request can proceed`; `inject.test.js`: `not_allowed rejects with NotAllowedError without falling back`, `cancelled rejects with NotAllowedError without falling back`, `a page abort before handling native cancellation takes precedence`).
 - [x] Aborting an active request rejects with `AbortError` and dismisses its Enpass approval prompt (`enpass_check.py`: `abort-ready`, `abort-prompt`, `aborted`, `abort-prompt-closed`).
 - [x] Navigating away cancels the pending request and dismisses the prompt (`enpass_check.py`: `navigate-prompt`, `navigated`, `navigate-prompt-closed`).
 - [x] Closing the requesting view cancels the pending request and dismisses its prompt, including when the requesting view is a popup (`enpass_check.py`: `popup-closed`, `close-prompt-closed`).
+
+### Username and password autofill
+
+- [x] Show a key icon in the address field for a committed HTTPS origin or `http://localhost`. Do not show it for other HTTP origins (`logins_check.py`, both modes: `check_key`, with `key-hidden-on-insecure-origin` and `key-visible-on-localhost`; `enpass.rs`: `serializes_supported_origins`).
+- [x] Open an account picker when the user clicks the key. Use Enpass `logins` to list matching account titles and usernames without requesting passwords. Show a status when Enpass is locked or not running (`logins_check.py`, real and `--fake`: `accounts`, `locked`, `not-running`; `--fake`: `check_fill` checks the socket requests and selected account ID).
+- [x] Enpass matches an item when its saved host equals the page host or either host is a subdomain of the other. It ignores ports and excludes public suffixes, with a local-test exception for `localhost`. The [Enpass login matching spec](../../../enpass/docs/specs/browser-logins.md#origin-and-item-matching) defines the full rule and lists its tests.
+- [x] Request `password` for the account the user selects. Fill after the user chooses **Approve** in the Enpass prompt for the page origin (`logins_check.py`, real: `enpass-approval`, `filled`; `--fake`: `check_fill` checks the `password` request and `filled`).
+- [x] Fill only the requesting top-frame document, from the isolated world. Fill a visible, enabled, writable password field and, if available, its preceding username field in the same form. Send `input` and `change` events (`logins_check.py`, both modes: `filled`; `fill.test.js`: `fills the visible password and nearest preceding username in its form`, `does not send credentials to a different document, origin or frame`, `fills a standalone password without choosing an unrelated text input`, `does not fill a read-only password`).
+- [x] Escape, a click outside the picker, or navigation closes the picker and cancels a pending fill. A replacement document must not receive the old credentials (`logins_check.py`, `--fake`: `escape-closed`, `outside-closed`, `navigation-closed`, `new-document-unfilled`; `check_cancellation` also checks that the browser closes the socket).
+- [x] Redact account metadata in Debug output and keep the password out of browser logs (`enpass.rs`: `decodes_login_list_without_exposing_metadata_in_debug`; `logins_check.py`, both modes: `check_filled_page` checks that the fixture password is absent from the debug-level app log).
 
 ## How it works
 
 - [Engine: Enpass view and message routing](../wiki/systems/engine.md#enpass-view-and-message-routing)
 - [Enpass app: browser passkey sign-in protocol](../../../enpass/docs/specs/browser-passkey-login.md#protocol-extension--app)
+- [Enpass app: browser username and password requests](../../../enpass/docs/specs/browser-logins.md)
 
 ## Implementation inventory
 
-- `src/enpass.rs` — browser-side request validation and cancellable Enpass socket client
-- `src/engine.rs` — content manager, committed document ownership and request lifecycle
+- `src/enpass.rs` — request validation, cancellable Enpass socket client and redacted login results
+- `src/engine.rs` — content manager, committed document ownership, request lifecycle and isolated fill dispatch
+- `src/browser.rs`, `src/browser/logins.rs`, `src/browser/toolbar.rs` — key icon, account picker, and routing between the picker and the engine
 - `assets/enpass/inject.js` — page-side WebAuthn sign-in API
 - `assets/enpass/bridge.js` — isolated-world passkey bridge
+- `assets/enpass/fill.js` — isolated-world username and password fill
 
 ## Tests asserting this spec
 
-- `scripts/enpass_check.py` — private nested Wayland seat with the real `enpass-gui` app, a temporary test vault and local test relying party; 19/19 named checks passed on 2026-11-30 (`/tmp/enpass-proof-final/`). The fixture server recorded one successful verification, after approval, and no additional verification after denial.
-- `scripts/fixtures/enpass-abort.html` — cancellation and cross-origin popup fixture used by the seat check
-- `src/enpass.rs` — 10 passing unit tests for request validation, socket exchange, error handling and cancellation (`/tmp/enpass-browser-tests.log`, 2026-11-30)
+- `scripts/enpass_check.py` — VERIFIED on 2026-12-01: 39 named checks passed in a private Wayland seat with the real Enpass app, a temporary vault and a local relying party (`/tmp/browser-logins-passkeys-g1myolwh/check.log`). The relying party recorded one verification, after approval, and no additional verification after denial.
+- `scripts/logins_check.py` — VERIFIED on 2026-12-01: real Enpass mode recorded 10 passing checkpoints (`/tmp/browser-logins-real-final-aprgy2o7/check.log`); `--fake` recorded 16 (`/tmp/browser-logins-fake-final-8q7fs8mx/check.log`). The fake socket checks request contents and disconnects; it does not test the real Enpass prompt.
+- `scripts/fixtures/enpass-abort.html`, `scripts/fixtures/logins-form.html` — seat fixtures for passkey cancellation and related popups, and for credential fill and isolation.
+- `src/enpass.rs`, `src/engine.rs` — request validation, socket exchange, redaction, cancellation and slot accounting. VERIFIED on 2026-12-01 in the passing Rust unit run (`/tmp/browser-logins-build-2z3ry44a/test-aligned.log`).
+- `assets/enpass/inject.test.js`, `assets/enpass/bridge.test.js`, `assets/enpass/fill.test.js` — page API, bridge limits and replies, and form-fill boundaries. VERIFIED on 2026-12-01: 53 JavaScript tests passed.
 
 ## Known gaps (current cycle)
 
-- [ ] Username/password autofill: pending the user's design approval in the Enpass session; not implemented here.
-- [ ] Real-website acceptance is UNVERIFIED. The sign-in test proves acceptance by the local fixture only.
-- [ ] Add dedicated tests for top-frame and isolated-world restrictions, stale document rejection and the one-pending-request-per-view rule.
+- [ ] Real-website acceptance is UNVERIFIED. The browser seat checks use local fixtures.
+- [ ] Add dedicated browser checks for passkey injection boundaries, stale document rejection and the native one-pending-request-per-view rule.
 
 ## Out of scope
 
-- Passkey creation (`navigator.credentials.create`); this feature is sign-in only.
+- Passkey creation (`navigator.credentials.create`) and saving or editing Enpass logins.
