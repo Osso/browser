@@ -15,7 +15,7 @@ from threading import Thread
 
 from PIL import Image
 
-from layout import MENU_ROW_HEIGHT, MENU_WIDTH, ROOT, seat_px
+from layout import MENU_ROW_HEIGHT, MENU_TOOL_HEIGHT, MENU_WIDTH, ROOT, seat_px
 from private_windows_check import window_id
 from seat import TARGET, Seat
 from sidebar_check import command, require
@@ -164,12 +164,14 @@ def open_tab_menu(probe, title):
     probe.seat.click(*probe.anchor, button="right")
 
 
-def check_header(probe, stage, label, glyph=None):
+def check_header(probe, stage, label, glyph=None, *, icons=True):
     def observe(image):
         box = menu_crop(image, probe.anchor[0])
         if box is None:
             return None
-        first_row = (box[0], box[1], box[2], MENU_ROW_HEIGHT + seat_px(4))
+        # The default layout puts quick-action buttons and a divider above the text rows.
+        toolbar = MENU_TOOL_HEIGHT + seat_px(5) if icons else 0
+        first_row = (box[0], box[1] + toolbar, box[2], MENU_ROW_HEIGHT + seat_px(4))
         matches = text_positions(image, label, first_row, psm=7)
         if not matches:
             return None
@@ -232,10 +234,14 @@ def check_identity(probe, session):
     probe.page("Atlas document")
     open_tab_menu(probe, "Birch")
     check_header(probe, "inactive-birch", "Container: Amber", AMBER)
-    probe.page("Atlas document")
+    active = json.loads(probe.seat.run("niri", "msg", "--json", "focused-window"))[
+        "title"
+    ]
     require(
-        probe.server.count("Birch") == 0, "right-click loaded the inactive source tab"
+        "Atlas" in active and probe.server.count("Birch") == 0,
+        f"right-click did not leave Atlas active and Birch unloaded: {active}",
     )
+    probe.observations["active-after-right-click"] = active
     destinations = check_destinations(
         probe, "birch-destinations", (OCEAN, NO_CONTAINER), AMBER, icons=True
     )
@@ -291,10 +297,10 @@ def check_identity(probe, session):
 def check_icons_disabled(probe, _session):
     probe.page("Atlas document")
     open_tab_menu(probe, "Birch")
-    check_header(probe, "header-without-graphic", "Container: Amber")
+    check_header(probe, "header-without-graphic", "Container: Amber", icons=False)
     probe.seat.key("Escape")
     open_tab_menu(probe, "Cedar")
-    check_header(probe, "unassigned-without-graphic", NO_CONTAINER)
+    check_header(probe, "unassigned-without-graphic", NO_CONTAINER, icons=False)
     check_destinations(
         probe,
         "destinations-without-graphics",
