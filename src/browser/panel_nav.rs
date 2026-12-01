@@ -48,6 +48,12 @@ pub(super) enum NavMode {
     Hidden,
 }
 
+impl NavMode {
+    pub(super) fn is_horizontal(self) -> bool {
+        matches!(self, Self::Inline | Self::Wrap)
+    }
+}
+
 impl Browser {
     pub(super) fn nav_mode(&self) -> NavMode {
         let prefs = self.prefs.borrow();
@@ -73,9 +79,12 @@ impl Browser {
         let tokens = self.nav_layout_tokens();
         let has_picker = !nav.hidden.is_empty();
         let width = nav_button_width(nav.visible.len(), inline);
+        let header_height = scaled_px(style::TOOLBAR_HEIGHT);
         nav_bar_frame(&self.sidebar_appearance)
+            .when(inline, |bar| bar.h(header_height))
             .when(mode == NavMode::Wrap, |bar| {
-                bar.flex_wrap().h_auto().min_h(scaled_px(style::NAV_HEIGHT))
+                let padding = (style::TOOLBAR_HEIGHT - style::NAV_BUTTON) / 2.;
+                bar.flex_wrap().min_h(header_height).py(scaled_px(padding))
             })
             .when(matches!(mode, NavMode::Left | NavMode::Right), |bar| {
                 bar.flex_col()
@@ -325,7 +334,7 @@ impl Browser {
         v_flex()
             .id("hidden-panels")
             .absolute()
-            .when(matches!(mode, NavMode::Inline | NavMode::Wrap), |picker| {
+            .when(mode.is_horizontal(), |picker| {
                 picker.top_full().left(scaled_px(style::MARGIN))
             })
             .when(mode == NavMode::Left, |picker| picker.top_0().left_full())
@@ -652,7 +661,7 @@ fn position_in_nav(mode: NavMode, position: Point<Pixels>) -> bool {
         NavMode::Left => position.x < rail,
         NavMode::Right => position.x >= width - rail && position.x < width,
         NavMode::Inline | NavMode::Wrap => {
-            position.x < width && position.y < scaled_px(style::SIDEBAR_TOP) + rail
+            position.x < width && position.y < scaled_px(style::TOOLBAR_HEIGHT)
         }
         NavMode::Hidden => false,
     }

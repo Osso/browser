@@ -148,6 +148,11 @@ Local evidence (not tracked): `/tmp/firefox-sizes-live/measurements.md`, `pixel-
 - [ ] Branch close cannot close the last tab
 - [ ] Moving a branch across panels preserves its pages, containers, tab IDs and surfaces
 
+### Sidebar header alignment
+
+- [x] A single horizontal navigation row and the main toolbar start and end on the same physical pixel edges. The Settings gear and Back glyph optical centers differ by at most one physical pixel at GNOME text factors 1.0 and 1.35 on a 13/12-scale output (`sidebar_header_check.py`).
+- [x] Wrapped navigation keeps the first row aligned and adds rows at the existing button pitch. The Settings gear opens Preferences when it wraps to the second row. Vertical left, vertical right, and hidden modes retain their layout. Sidebar width, toolbar and address heights, and page origin do not change (`sidebar_header_check.py`).
+
 ### Sidebar mouse and shortcuts
 
 - [x] The nav wheel does not switch panels by default. When enabled, it switches between visible panels. Horizontal scrolling can switch panels and restrict a continuous gesture to one switch (`mouse_check.py`: defaults and horizontal panels; `sidebar_check.py`: `wheel`).
@@ -590,6 +595,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - `examples/cookie_sessions.rs` — two ephemeral sessions do not share cookies (headless WebKit)
 - `scripts/scale_check.py` — nested niri at scale 13/12
 - `scripts/chrome_scale_check.py` — physical chrome dimensions and page zoom at text factors 1.0 and 1.35 on a private fractional-scale output
+- `scripts/sidebar_header_check.py` — background edges, glyph centers, wrapped row pitch and navigation modes at both text factors
 - `scripts/cursor_check.py` — cursor screenshots (by eye)
 - `scripts/gpu_check.py` — WebGL, WebGPU absence and VA video decode (9 checks)
 - `scripts/perf.py` — CPU and frame rate

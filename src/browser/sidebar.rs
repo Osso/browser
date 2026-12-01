@@ -168,7 +168,9 @@ impl Browser {
         };
         v_flex_full()
             .w(scaled_px(style::SIDEBAR_WIDTH))
-            .pt(scaled_px(style::SIDEBAR_TOP))
+            .when(!mode.is_horizontal(), |sidebar| {
+                sidebar.pt(scaled_px(style::SIDEBAR_TOP))
+            })
             .flex_none()
             .relative()
             .bg(appearance.frame_bg())
@@ -193,12 +195,11 @@ impl Browser {
 
     fn render_sidebar_contents(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let inline = self.inline_hover_id(window.viewport_size());
-        let horizontal = matches!(self.nav_mode(), NavMode::Inline | NavMode::Wrap);
         v_flex_full()
             .relative()
             .flex_1()
             .min_w_0()
-            .when(horizontal, |sidebar| {
+            .when(self.nav_mode().is_horizontal(), |sidebar| {
                 sidebar.child(self.render_sidebar_nav(window, cx))
             })
             .when(
@@ -879,7 +880,6 @@ pub(super) fn nav_bar_frame(appearance: &SidebarAppearance) -> Stateful<Div> {
         .id("nav-bar")
         .relative()
         .flex_none()
-        .h(scaled_px(style::NAV_HEIGHT))
         .items_center()
         .gap(scaled_px(style::GRID_GAP))
         .pl(scaled_px(style::GRID_INSET))
