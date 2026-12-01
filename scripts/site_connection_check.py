@@ -17,7 +17,7 @@ from pathlib import Path
 import subprocess
 from threading import Event, Thread
 
-from layout import ADDRESS_LEFT, ROOT, STYLE, TOOLBAR_CENTER_Y, TOOLBAR_HEIGHT, seat_px
+from layout import ADDRESS_LEFT, ADDRESS_REGION, ROOT, STYLE, TOOLBAR_CENTER_Y, TOOLBAR_HEIGHT, seat_px
 from seat import RangeHandler, Seat
 from toolbar_check import ToolbarCheck, ocr
 
@@ -109,6 +109,13 @@ class SiteCheck(ToolbarCheck):
     def certificate(self, https, http):
         self.navigate_to(https, "tls ready")
         self.type_address(http)
+
+        def editor_contains_http():
+            text = ocr(self.snapshot(), ADDRESS_REGION, psm=7)
+            return "http://localhost" in text, text
+
+        self.wait(editor_contains_http)
+        self.seat.screenshot("unsubmitted-http-address")
         self.click_site()
         return self.popup(TITLE, VERIFIED, "hostname", "localhost", "subject", "cn=localhost",
                           "issuer", "private seat ca", "valid from", "valid until", "utc")
@@ -149,11 +156,25 @@ class SiteCheck(ToolbarCheck):
         self.click_site()
         return self.popup(TITLE, VERIFIED, "localhost", absent=("127.0.0.1", HTTP))
 
+    def back_and_forward(self):
+        self.seat.key("Escape")
+        self.seat.key("Left", ("alt",))
+        self.page_heading("http ready")
+        self.click_site()
+        self.popup(TITLE, HTTP, absent=(VERIFIED, "private seat ca"))
+        self.seat.screenshot("back-to-http")
+        self.seat.key("Escape")
+        self.seat.key("Right", ("alt",))
+        self.page_heading("tls ready")
+        self.click_site()
+        return self.popup(TITLE, VERIFIED)
+
     def tabs(self):
         self.seat.key("t", ("ctrl",))
         self.navigate("about:config")
         self.click_site()
         self.popup(TITLE, INTERNAL, absent=(VERIFIED, "private seat ca"))
+        self.seat.screenshot("internal-page-site-information")
         self.seat.key("Tab", ("ctrl", "shift"))
         self.page_heading("tls ready")
         self.popup(absent=(TITLE,))
@@ -187,6 +208,7 @@ def run_suite(binary, out, directory):
         check.check("pending-clears-certificate", lambda: check.pending(http + "/pending", received, release))
         check.check("unencrypted-http", check.plain_http)
         check.check("redirect-final-origin", lambda: check.redirect(f"http://127.0.0.1:{port}/redirect"))
+        check.check("keyboard-back-and-forward", check.back_and_forward)
         check.check("internal-and-tab-switch", check.tabs)
         check.check("hostname-error-stays-rejected", lambda: check.rejected(f"https://localhost:{wrong_port}/rejected", rejected))
     (out / "results.json").write_text(json.dumps(check.results, indent=2) + "\n")
