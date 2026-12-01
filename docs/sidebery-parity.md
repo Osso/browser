@@ -11,8 +11,8 @@ Status of every user-facing Sidebery feature in this browser at master `dda4141`
 
 | Status | Rows | Meaning |
 | --- | ---: | --- |
-| MATCHED | 488 | Behaviour and default match. |
-| PARTIAL | 56 | Shipped, with the stated gap. |
+| MATCHED | 489 | Behaviour and default match. |
+| PARTIAL | 55 | Shipped, with the stated gap. |
 | MISSING | 0 | None. |
 | BLOCKED | 6 | The native WPE/GPUI platform cannot do it as specified: rows 27, 70, 71, 72, 73, 79. |
 | EXCLUDED | 44 | Out of scope: WebExtensions, Firefox-only APIs, cloud sync, profile transfer. |
@@ -66,7 +66,7 @@ Status of every user-facing Sidebery feature in this browser at master `dda4141`
 | 54 | Nav bar | `subPanelHistory` | `true` | MATCHED | `src/browser/panel_nav/subpanels.rs:90`; `src/browser/sidebar.rs:217` | VERIFIED: The default-on bottom bar opens History over the Tabs tree and can close it without changing panels. Seat `recent_check.py::check_menu` covers the overlay. | `defaults/settings.ts:49`. |
 | 55 | Nav bar | `subPanelSync` | `false` | EXCLUDED | `src/browser/panel_nav.rs:638-661` | VERIFIED: Sync is outside scope and is not a native launcher. | `defaults/settings.ts:50`. |
 | 56 | Group page | `groupLayout` | `'grid'` | MATCHED | `src/prefs/tab_prefs.rs:160-165`; `src/browser/tab_group.rs:32-157` | VERIFIED: Grid defaults on, with list as an option; `tab_menu_check.py::tree_case` opens a child from the default grid. | `defaults/settings.ts:53`. |
-| 57 | Containers | `containersSortByName` | `false` | PARTIAL | `src/browser/panel_manager/identities.rs:61`; `src/browser/tab_menu.rs:374`; `src/browser/bookmark_menu.rs:512`; `src/containers.rs:158` | VERIFIED: The shared menu adapter honors creation order by default and alphabetical order when enabled. The bookmark renderer in this base still maintains its own order. | `defaults/settings.ts:56`. |
+| 57 | Containers | `containersSortByName` | `false` | MATCHED | `src/browser/panel_manager/identities.rs:61`; `src/browser/tab_menu.rs:385`; `src/browser/bookmark_menu.rs:527`; seat `scripts/bookmarks_check.py::check_container_order` | VERIFIED: Bookmark and tab container menus use the shared adapter. The bookmark seat shows Zebra before Alpha by default and Alpha before Zebra with name sorting enabled. | `defaults/settings.ts:56`. |
 | 58 | Containers | Create, edit and remove independently of panels | Manual; new container starts blue with fingerprint icon | MATCHED | `src/browser/panel_manager/identities.rs:194`; `src/panel_layout.rs:184`; `scripts/containers_check.py:264` | VERIFIED: Confirmed removal closes the container’s tabs, clears panel defaults, drop targets, rules and shortcuts, and leaves WebKit storage on disk. The seat removed an in-use definition. | `page.setup/components/settings.containers.vue:10–38, 61–105`; `defaults/containers.ts:3–16`. |
 | 59 | Containers | Container proxy and optional DNS/auth settings | Direct, `proxy = null` | PARTIAL | `src/containers.rs:29`; `src/browser/panel_manager/identities.rs:603`; `src/engine/sessions.rs:133` | VERIFIED: Per-container proxy URLs are optional; Direct is the default. There is no separate DNS control or credential editor. WPE’s proxy constructor takes a URI and ignore-host list, not a session DNS setting. | `defaults/containers.ts:3–16`; `page.setup/components/popup.container-config.vue:28–74`. |
 | 60 | Containers | Container user-agent override | Off, empty user-agent string | MATCHED | `src/containers.rs:196-207`; `src/browser/panel_manager/identities.rs:508-548`; `src/engine/tab_containers.rs:43-66` | VERIFIED: Empty user agent is the default; `containers_check.py::check_live_container_edit` checks the edited agent on the request. | `defaults/containers.ts:3–16`; `page.setup/components/popup.container-config.vue:77–87`. |
