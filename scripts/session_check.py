@@ -198,8 +198,11 @@ def unfold_saved_tree(probe):
     require(child[1] > atlas[1] + 6, "restored child was not indented")
     y = child[2]
     image = probe.seat.screenshot("restored-tree-container-and-color")
-    require(ORANGE in pixels(image, (SIDEBAR_WIDTH - 9, y - 8, 9, 16)),
-            "restored child did not show the Work container mark")
+    stripe = pixels(image, (SIDEBAR_WIDTH - 9, y - 8, 9, 16))
+    # The compositor can round the stripe's color by a few byte values.
+    matches = sum(all(abs(channel - wanted) <= 3 for channel, wanted in zip(rgb, ORANGE))
+                  for rgb in stripe)
+    require(matches >= 6, "restored child did not show the Work container mark")
     area = pixels(image, (0, y - 9, SIDEBAR_WIDTH // 3, 18))
     require(BLUE in area, "restored child did not show its custom color mark")
 
