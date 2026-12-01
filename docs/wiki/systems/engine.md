@@ -39,6 +39,49 @@ DMA-BUF frame path stay unchanged.
 
 gpui-fast recreates `wl_subsurface` on show. On niri, a parent commit alone does not apply the recreated subsurface's position; an unchanged page can stay at the window origin and cover the sidebar and toolbar. `Command::Recommit` makes the presenter commit and flush the existing child `wl_surface` without a new buffer. The command must follow the show requests on the shared Wayland connection. Retire it when gpui-fast keeps subsurfaces across hide/show or niri applies the parent-committed position without another child commit.
 
+### Vulkan resize and registry lifetime
+
+GPUI's `WgpuRenderer::update_drawable_size` reconfigures its swapchain on a
+Wayland resize. `wgpu-core` validates each configuration by querying Vulkan
+surface capabilities. Mesa opens a temporary `wl_registry` for each format
+and present-mode query. Without `wl_fixes`, destroying the local proxy does
+not release its ID on the compositor. The presenter's DMA-BUF path does not
+issue these queries.
+
+The [local wgpu-hal patch](../../../vendor/wgpu-hal/src/vulkan/swapchain/native.rs)
+caches successful format and present-mode results per Wayland Vulkan surface
+and physical device. Surface support, image-count and extent queries still
+run, and a new surface gets a new cache. Remove the patch when the unpatched
+stack passes `scripts/presenter_lifetime_check.py` on a compositor without
+`wl_fixes`. The check uses Mesa Vulkan and counts all `get_registry` requests
+after both tabs and the shell have started.
+
+### Wayland failure
+
+The presenter retains its existing reader error log. If the shared display
+is still healthy, the reader sends `Event::Failed` through the engine to the
+window. If the shared display has a fatal libwayland error or socket hangup,
+the reader exits the process with status 1. GPUI may stop before the reader
+reports an error, so the quit observer makes the same check while GPUI still
+owns the display. No path restarts or reconnects.
+
+A failure adds one diagnostic line with errno, the highest sampled
+client-side Wayland ID (DMA-BUF global, buffer params and frame callbacks),
+open FD count, VmRSS in KiB and uptime in ms. The sampled ID is a lower bound
+on the object-map high-water mark, not a live object count. The fatal line
+is emitted only once across the two threads. `scripts/presenter_failure_check.py`
+cuts just the browser's socket after a WebKit frame and checks the exit status
+and diagnostic fields while the private compositor continues to respond.
+
+The original ENOMEM site is not known. In libwayland 1.26.0, map insertion
+extends `wl_array` one slot at a time; its limit and gap checks set `ENOSPC`
+and `EINVAL`, respectively. Allocation can fail when the backing array,
+message ring or event closure grows. A single incoming message above the
+4 KiB protocol limit is rejected with `E2BIG`. The ancillary-FD ring overflow
+path reports `EOVERFLOW`, not `ENOMEM`; a `recvmsg` syscall failure can still
+reach the display error. A compositor `wl_display.error` with code
+`no_memory` also maps to `ENOMEM`.
+
 ## Tab lifecycle and link routing
 
 `Engine::allocate_tab_id()` and the engine's page-open hooks use the same

@@ -7,6 +7,7 @@ import argparse
 import os
 import re
 import time
+from itertools import pairwise
 from pathlib import Path
 
 from seat import Seat, seat_processes, serve_fixtures
@@ -19,6 +20,9 @@ FD_HEADROOM = 20  # Includes transient files and sockets, not just DMA-BUFs.
 CREATED = re.compile(r"zwp_linux_buffer_params_v1#\d+\.created\(new id wl_buffer#(\d+)\)")
 DESTROYED = re.compile(r" -> wl_buffer#(\d+)\.destroy\(\)")
 ATTACH = re.compile(r" -> wl_surface#(\d+)\.attach\(wl_buffer#(\d+),")
+REGISTRY = re.compile(r" -> wl_display#1\.get_registry\(new id wl_registry#\d+\)")
+TOPLEVEL_SIZE = re.compile(r"xdg_toplevel#\d+\.configure\(([1-9]\d*), ([1-9]\d*),")
+VULKAN_QUERY = re.compile(r"\{mesa (formats|present modes) query\}.*" + REGISTRY.pattern)
 
 
 def browser_pid(seat: Seat, binary: Path) -> int:
@@ -34,7 +38,6 @@ def navigate(seat: Seat, url: str):
 
 
 def churn(seat: Seat, fd_dir: Path) -> list[int]:
-    time.sleep(3)
     counts = [len(os.listdir(fd_dir))]
     for cycle in range(CYCLES):
         seat.run("niri", "msg", "action", "set-window-width", f"{76 + cycle % 24}%")
@@ -65,7 +68,7 @@ def measure_buffers(log: str) -> tuple[int, int, int, int]:
     return imports, frames, peak, len(surfaces)
 
 
-def exercise(out: Path, binary: Path, url: str) -> list[int]:
+def exercise(out: Path, binary: Path, url: str) -> tuple[list[int], int]:
     app = ["env", "WAYLAND_DEBUG=client", "RUST_LOG=browser=info,warn", str(binary)]
     with Seat(app, out, scale=13 / 12) as seat:
         seat.wait_for_window("browser")
@@ -74,6 +77,8 @@ def exercise(out: Path, binary: Path, url: str) -> list[int]:
         time.sleep(3)
         seat.key("t", ("ctrl",))
         navigate(seat, f"{url}&tab=2")
+        time.sleep(3)
+        startup_bytes = (out / "app.log").stat().st_size
         counts = churn(seat, fd_dir)
         seat.run("niri", "msg", "action", "close-window")
         deadline = time.monotonic() + 10
@@ -81,7 +86,22 @@ def exercise(out: Path, binary: Path, url: str) -> list[int]:
             time.sleep(.1)
         if fd_dir.is_dir():
             raise RuntimeError("browser did not exit after closing its window")
-        return counts
+        return counts, startup_bytes
+
+
+def measure_registries(startup: str, churn_log: str) -> dict[str, bool]:
+    startup_registries = len(REGISTRY.findall(startup))
+    churn_registries = len(REGISTRY.findall(churn_log))
+    configures = TOPLEVEL_SIZE.findall(churn_log)
+    resizes = sum(current != previous for previous, current in pairwise(configures))
+    print(f"{startup_registries} registry requests at startup, {churn_registries} during "
+          f"{resizes} size changes ({CYCLES} churn cycles)")
+    return {
+        "Mesa Vulkan queried formats and present modes at startup":
+            set(VULKAN_QUERY.findall(startup)) == {"formats", "present modes"},
+        "compositor applied size changes": resizes >= CYCLES,
+        "no new registries during resize and tab churn": churn_registries == 0,
+    }
 
 
 def main():
@@ -92,11 +112,14 @@ def main():
     server = serve_fixtures()
     url = f"http://127.0.0.1:{server.server_address[1]}/input.html?animate"
     try:
-        fds = exercise(args.out.resolve(), args.binary.resolve(), url)
+        fds, startup_bytes = exercise(args.out.resolve(), args.binary.resolve(), url)
     finally:
         server.shutdown()
         server.server_close()
-    log = (args.out / "app.log").read_text(errors="replace")
+    transcript = (args.out / "app.log").read_bytes()
+    startup = transcript[:startup_bytes].decode(errors="replace")
+    churn_log = transcript[startup_bytes:].decode(errors="replace")
+    log = startup + churn_log
     imports, frames, peak, surfaces = measure_buffers(log)
     print(f"{frames} attachments on {surfaces} surfaces; {imports} imports; {peak} live at peak")
     print(f"FD count: {fds[0]} before, {fds[-1]} after, {max(fds)} at peak ({len(fds)} samples)")
@@ -106,6 +129,7 @@ def main():
         "live DMA-BUFs stayed bounded": peak <= MAX_LIVE_BUFFERS,
         "FD count stayed bounded": max(fds) <= fds[0] + FD_HEADROOM,
         "browser exited cleanly on close": "app exit status 0" in log and "presenter events:" not in log,
+        **measure_registries(startup, churn_log),
     }
     for name, ok in checks.items():
         print(f"{'PASS' if ok else 'FAIL'} {name}")

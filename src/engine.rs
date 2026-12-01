@@ -255,6 +255,7 @@ pub enum LoginFillOutcome {
 /// Handle to the engine thread. Dropping it stops the thread and waits for
 /// it, so no frame reaches a surface after GPUI drops it.
 pub struct Engine {
+    display: WaylandObject,
     commands: RefCell<Option<UnboundedSender<Command>>>,
     thread: RefCell<Option<std::thread::JoinHandle<()>>>,
     tab_ids: Arc<AtomicU64>,
@@ -275,6 +276,7 @@ impl Engine {
             .spawn(move || run_engine(containers, display, command_rx, events, engine_tab_ids))
             .expect("spawn webkit thread");
         let engine = Self {
+            display,
             commands: RefCell::new(Some(commands)),
             thread: RefCell::new(Some(thread)),
             tab_ids,
@@ -301,6 +303,14 @@ impl Engine {
         sender
             .unbounded_send(command)
             .map_err(|_| "WebKit engine stopped".into())
+    }
+
+    /// Check again when GPUI quits: it can stop before the presenter sees the error.
+    pub(crate) fn exit_if_display_failed(&self) {
+        // SAFETY: The app calls this from GPUI's quit observer, before GPUI drops the display.
+        if let Some(errno) = unsafe { presenter::failure::display_failure_errno(self.display) } {
+            presenter::failure::exit_display_failure(errno);
+        }
     }
 
     /// Release WebKit before GPUI drops its display and the process exits.
@@ -344,9 +354,12 @@ fn run_engine(
         Ok(guard) => guard,
         Err(error) => return report_failure(&events, format!("GLib context busy: {error}")),
     };
-    let presenter = match start_presenter(&context, display) {
+    let presenter = match start_presenter(&context, display, events.clone()) {
         Ok(presenter) => presenter,
-        Err(error) => return report_failure(&events, format!("presenter: {error}")),
+        Err(error) => {
+            presenter::log_start_failure(display);
+            return report_failure(&events, format!("presenter: {error}"));
+        }
     };
     let main_loop = glib::MainLoop::new(Some(&context), false);
     context.spawn_local(run_commands(
@@ -365,13 +378,21 @@ fn run_engine(
 fn start_presenter(
     context: &glib::MainContext,
     display: WaylandObject,
+    events: UnboundedSender<Event>,
 ) -> Result<Rc<RefCell<Presenter>>, String> {
     let (present_tx, mut present_rx) = unbounded();
     let presenter = Rc::new(RefCell::new(Presenter::new(display, present_tx)?));
     presenter::install(presenter.clone());
     let receiver = presenter.clone();
     context.spawn_local(async move {
-        while let Some(event) = present_rx.next().await {
+        while let Some(result) = present_rx.next().await {
+            let event = match result {
+                Ok(event) => event,
+                Err(message) => {
+                    let _ = events.unbounded_send(Event::Failed(message));
+                    return;
+                }
+            };
             // Tell WebKit only once the presenter is no longer borrowed.
             let notify = receiver.borrow_mut().handle(event);
             if let Some(notify) = notify {

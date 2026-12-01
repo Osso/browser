@@ -1,0 +1,2 @@
+# Preserve this vendored file's upstream CRLF endings.
+/src/vulkan/descriptor.rs -text whitespace=cr-at-eol

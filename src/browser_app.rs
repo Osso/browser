@@ -230,8 +230,12 @@ fn stop_window_views(id: WindowId, cx: &App) {
 }
 
 fn save_before_quit(cx: &mut App) {
+    let engine = cx.global::<BrowserApp>().engine.clone();
+    if let Some(engine) = &engine {
+        engine.exit_if_display_failed();
+    }
     session_store::write_open_windows(cx);
-    if let Some(engine) = &cx.global::<BrowserApp>().engine {
+    if let Some(engine) = engine {
         engine.shutdown();
     }
 }

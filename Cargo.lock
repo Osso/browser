@@ -740,6 +740,7 @@ dependencies = [
  "icu_collator",
  "icu_locale_core",
  "indexmap",
+ "libc",
  "log",
  "png 0.18.1",
  "raw-window-handle",
@@ -757,6 +758,7 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-wlr",
+ "wayland-sys",
  "wpe-platform",
  "wpe-webkit",
 ]
@@ -7964,8 +7966,6 @@ dependencies = [
 [[package]]
 name = "wgpu-hal"
 version = "30.0.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a57452fe453658e141aafdb09de1028afa498805fab518238ddf372a518813ff"
 dependencies = [
  "android_system_properties",
  "arrayvec",

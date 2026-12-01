@@ -20,7 +20,9 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [x] Internal pages hide web content; returning to a web tab restores the page at its content bounds (`config_check.py`: `config-covers-web-surface`, `switch-to-web-restores-page-at-x260-y44`, before the Firefox inset)
 - [ ] The page frame has a blue border (`#14367b`) and a rounded upper-left corner, with no square page pixels outside the arc
 - [x] The corner input mask blocks only pixels outside the inner arc (`page.rs`: `corner_input_blocks_only_pixels_outside_the_inner_arc`; geometry unit test, not a seat test)
-- [ ] An engine or surface failure is shown in the window, not silently ignored
+- [x] After startup, resizing the same Wayland window and switching between its open tabs do not create new Wayland registries (`presenter_lifetime_check.py`).
+- [ ] An engine or surface failure is shown in the window while the display can still render, not silently ignored
+- [x] If the shared Wayland connection dies, the browser logs the failure and exits nonzero without restarting (`presenter_failure_check.py`).
 - [x] WebGL and WebGL2 are available (`gpu_check.py`)
 - [x] `navigator.gpu` is absent while the WebKit build has no WebGPU backend (`gpu_check.py`)
 - [x] H.264, VP9 and AV1 video decode on the GPU through VA-API when `gst-plugin-va` is installed (`gpu_check.py`: `vah264dec`, `vavp9dec`, `vaav1dec`)
@@ -536,6 +538,8 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 
 ## Tests asserting this spec
 
+- `scripts/presenter_lifetime_check.py` — private seat; the registry count does not grow after startup during resize and tab churn, and DMA-BUF and FD counts stay bounded.
+- `scripts/presenter_failure_check.py` — private seat; a broken Wayland connection exits nonzero with one resource diagnostic.
 - `scripts/mouse_check.py` — private seat; default panel shortcuts, empty-panel clicks, rebinding across restarts, wheel preselection, right hold, and middle-button sweep.
 - `scripts/keys_check.py` — private seat; auxiliary close guards, hidden picker navigation, numbered panel-local pins, new-tab button placement, History bottom, and keyboard menus.
 - `src/browser/{commands,mouse}.rs`, `src/browser/commands/links.rs`, `src/tabs/commands.rs`, `src/tabs/commands/move_items.rs`, `src/prefs.rs` — activation history, mouse placement, branch moves, shortcut validation, and persistence.
