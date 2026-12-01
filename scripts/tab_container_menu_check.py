@@ -301,10 +301,13 @@ def check_identity(probe, session):
     probe.seat.key("p", ("ctrl", "shift"))
     private = window_id(probe, "New Tab", private=True)
     focus(probe.seat, private)
-    # Paste the whole fixture URL after the new window takes focus.
-    probe.seat.run("wl-copy", probe.server.url("Birch"))
+    url = probe.server.url("Birch")
     probe.seat.key("l", ("ctrl",))
-    probe.seat.key("v", ("ctrl",))
+    probe.seat.type(url)
+    # Check the address before submitting it so a partial URL cannot start a search.
+    probe.seat.key("a", ("ctrl",))
+    probe.seat.key("c", ("ctrl",))
+    probe.paste(url)
     probe.seat.key("Return")
     probe.page("Birch document")
     require(
