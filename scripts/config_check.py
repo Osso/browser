@@ -216,12 +216,10 @@ def enter_query(seat):
 
 
 def google_suggestion(image):
-    address = address_text(image)
+    # The suggestion contains the exact query and engine without the caret or
+    # the bookmark star that can introduce extra OCR characters in the field.
     suggestion = region_text(image, SEARCH_ROW, psm=7)
-    # Tesseract sometimes reads the focused field's caret as a trailing bar.
-    return address.rstrip("|").strip() == QUERY and f"google search: {QUERY}" in suggestion, (
-        f"address: {address}\nsuggestion: {suggestion}"
-    )
+    return suggestion == f"google search: {QUERY}", suggestion
 
 
 def google_search(seat, image):
