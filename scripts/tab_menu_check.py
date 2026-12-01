@@ -16,9 +16,11 @@ from pathlib import Path
 import re
 from threading import Event, Lock, Thread
 import time
+import tomllib
 
 import seat
-from layout import (DOCUMENT_CROP, DOCUMENT_SESSION_CROP, FIRST_PINNED_TILE, GROUP_CROP, MENU_BG, MENU_RIM, NOTICE_REGION, STYLE,
+from layout import (CONFIG_FILTER, CONFIG_ROW_ACTION, DOCUMENT_CROP, DOCUMENT_SESSION_CROP,
+                    FIRST_PINNED_TILE, GROUP_CROP, MENU_BG, MENU_RIM, NOTICE_REGION, SETTINGS_BUTTON, STYLE,
                     MENU_ROW_HEIGHT, MENU_WIDTH, PAGE_MIDDLE, PAGE_X, PAGE_Y, PANEL_TABS, SCREEN_HEIGHT,
                     SCREEN_WIDTH, SECOND_PINNED_TILE, SIDEBAR_WIDTH, TAB_LIST_TOP, TAB_PITCH,
                     TAB_TITLE_STRIP, TEXT_SCALE, bookmark_popup, menu_tool, seat_px, sidebar_button)
@@ -421,6 +423,31 @@ def tree_case(probe):
     probe.rows("Cedar")
     probe.page("Cedar document")
     probe.session("present")
+
+
+def flat_toggle_case(probe):
+    probe.navigate("Atlas")
+    new_child(probe, "Atlas", "Birch")
+    original = probe.rows("Atlas", "Birch")
+    require(original[1][1] - original[0][1] >= 6, "the fixture must start as a nested branch")
+    probe.seat.click(*SETTINGS_BUTTON)
+    probe.seat.click(*CONFIG_FILTER)
+    probe.seat.type("tabs.tree")
+    prefs = probe.seat.out / "config/browser/prefs.toml"
+
+    def toggle(expected):
+        probe.seat.click(*CONFIG_ROW_ACTION)
+        probe.wait(f"tree-pref-{expected}", lambda _: True if tomllib.loads(prefs.read_text()).get("tabs.tree", True) == expected else None)
+        def layout(image):
+            positions = {title: x for title, x, _ in probe.row_words(image)}
+            if not {"Atlas", "Birch"}.issubset(positions):
+                return None
+            nested = positions["Birch"] - positions["Atlas"] >= 6
+            return positions if nested == expected else None
+        probe.wait(f"tree-layout-{expected}", layout)
+
+    toggle(False)
+    toggle(True)
 
 
 def group_batch_close_case(probe):
@@ -1026,7 +1053,7 @@ CASES = {"rows": rows_case, "tree": tree_case, "unload": unload_case,
          "custom_layout": custom_layout_case, "visual_editor": visual_editor_case,
          "metadata_batch": metadata_batch_case, "copy_in_container": copy_in_container_case,
          "pinned_slots": pinned_slots_case, "pinned_title": pinned_title_case,
-         "group_batch_close": group_batch_close_case,
+         "group_batch_close": group_batch_close_case, "flat_toggle": flat_toggle_case,
          "selected_drag": selected_drag_case, "branch_close": branch_close_case, "reload_limit": reload_limit_case,
          "close_unloaded_successor": close_unloaded_successor_case,
          "tear_off": tear_off_case, "folded_unload": folded_unload_case,
