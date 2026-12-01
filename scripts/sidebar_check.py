@@ -418,6 +418,7 @@ def run_case(case, binary, base, out):
         with Seat([binary], out, env={"RUST_LOG": "browser=debug,warn"}, scale=1.0) as seat:
             check = Check(seat, base)
             try:
+                seat.wait_for_window("browser")
                 case(check)
                 require(seat.alive(), "seat exited")
                 result["ok"] = True

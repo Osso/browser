@@ -202,8 +202,10 @@ def select_google(seat):
 
 
 def address_shortcut(image, probe):
-    address = address_text(image)
-    return probe in address, address
+    # The shortcut opens the URL suggestion. Its larger text excludes the
+    # selected address field's highlight, which OCR can read as punctuation.
+    suggestion = region_text(image, SEARCH_ROW, psm=7)
+    return f"go to {probe}" in suggestion, suggestion
 
 
 def enter_query(seat):

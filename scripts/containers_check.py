@@ -245,7 +245,7 @@ def run_seat(binary, out, profile, requests, actions, *, itp):
     with Seat([str(binary)], out, env=env, scale=1.0) as seat:
         check = ContainersCheck(seat, requests)
         try:
-            time.sleep(2)
+            seat.wait_for_window("browser")
             for action in actions:
                 action(check)
                 print(f"PASS {action.__name__}", flush=True)

@@ -109,12 +109,15 @@ def filter_config(seat: Seat, name: str):
 def run(seat: Seat, fixtures: str) -> list:
     s = Smoke(seat)
 
-    text = s.look("start", wait=5)
-    s.check("window opens with one new tab", "new tab" in text, text)
+    seat.wait_for_window("browser")
+    s.look("start")
+    tabs = s.tabs()
+    s.check("window opens with one new tab", tabs.count("new tab") == 1, tabs)
 
     seat.click(*FIRST_TAB_ROW, button="middle")
     text = s.look("close-last-tab")
-    s.check("the last tab cannot be closed", "new tab" in text and "webkit engine failed" not in text, text)
+    tabs = s.tabs()
+    s.check("the last tab cannot be closed", tabs.count("new tab") == 1 and "webkit engine failed" not in text, tabs)
 
     navigate(seat, "example.com")
     text = s.look("example", wait=6)

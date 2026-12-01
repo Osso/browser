@@ -9,6 +9,7 @@ screenshots through wlr-screencopy (grim).
 import functools
 import http.server
 import io
+import json
 import os
 import shutil
 import signal
@@ -178,6 +179,18 @@ class Seat:
                 return
             time.sleep(0.1)
         raise RuntimeError("nested niri socket did not appear")
+
+    def wait_for_window(self, app_id: str, timeout=20.0):
+        """Wait for the private compositor to focus the app before sending input."""
+        if "NIRI_SOCKET" not in self.env:
+            raise RuntimeError("window readiness requires nested niri")
+        deadline = time.monotonic() + timeout
+        while self.alive() and time.monotonic() < deadline:
+            window = json.loads(self.run("niri", "msg", "--json", "focused-window"))
+            if window is not None and window["app_id"] == app_id:
+                return
+            time.sleep(0.15)
+        raise RuntimeError(f"no focused {app_id} window; see {self.out / 'app.log'}")
 
     def _set_mode(self):
         # The headless output starts at 1280x720; wlr-randr is not installed,
