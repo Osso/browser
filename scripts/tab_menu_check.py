@@ -727,9 +727,10 @@ def deferred_page_link_case(probe):
     probe.context(probe.row("Atlas"))
     probe.submenu("Move to")
     probe.choose("Reddit", depth=1)
+    probe.seat.key("b", ("alt", "shift"))
     probe.rows("Atlas")
     link = probe.wait("link-to-birch", lambda image: next(iter(
-        text_positions(image, "Open Birch", (PAGE_X + 225, PAGE_Y + 185, 180, 60), psm=7)), None))
+        text_positions(image, "Birch", (PAGE_X + 225, PAGE_Y + 185, 180, 60), psm=7)), None))
     before = probe.server.count("Birch")
     probe.seat.click(*link, button="middle")
     probe.page("Atlas document")
@@ -1095,7 +1096,8 @@ def run_case(out, binary, server, case):
         prefs += f'"menu.tab_layout" = \'{json.dumps(layout)}\'\n'
     if case == "deferred_page_link":
         prefs += ('"tabs.reopen_new_tab_in_container" = true\n'
-                  '"panels.reddit.default_container" = "work"\n')
+                  '"panels.reddit.default_container" = "work"\n'
+                  '"shortcuts.switch_to_panel_1" = "alt-shift-b"\n')
     if case == "copy_in_container":
         prefs += '"menu.tab_layout" = \'["open_copy","close"]\'\n'
     if case == "close_unloaded_successor":

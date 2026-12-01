@@ -5,6 +5,7 @@ Run from scripts/: python keys_check.py OUT after building bins and examples.
 
 import argparse
 from pathlib import Path
+import re
 from threading import Thread
 
 from config_check import region_text

@@ -190,15 +190,19 @@ impl Browser {
             .on_click(cx.listener(|this, _, window, cx| this.cycle_panel_container(window, cx)))
     }
 
-    fn render_routing_editor(&self, editor: &Editor, cx: &mut Context<Self>) -> Div {
-        let drop = match editor.draft.drop_container.as_deref() {
+    fn drop_container_label(&self, draft: &Panel) -> &str {
+        match draft.drop_container.as_deref() {
             None => "Keep the original container",
             Some("") => "No container",
             Some(id) => self
                 .containers
                 .find(id)
                 .map_or("Unknown container", |entry| entry.name.as_str()),
-        };
+        }
+    }
+
+    fn render_routing_editor(&self, editor: &Editor, cx: &mut Context<Self>) -> Div {
+        let drop = self.drop_container_label(&editor.draft);
         let prefs = self.prefs.borrow();
         let excluded = editor
             .draft

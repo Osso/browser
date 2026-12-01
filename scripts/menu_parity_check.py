@@ -151,7 +151,7 @@ def check_tab_defaults(probe, prefs):
     source = window_ids(probe)
     probe.choose("Panel settings")
     wait_settings_window(probe, source)
-    probe.text_at("Project Tabs", SETTINGS_WINDOW)
+    probe.text_at("Panel settings", SETTINGS_WINDOW)
     probe.seat.type("Updated Tabs")
     probe.seat.key("Return")
     wait_for("save closed the settings window", lambda: window_ids(probe) == source or None)
@@ -163,7 +163,7 @@ def check_tab_defaults(probe, prefs):
     probe.context(PANEL_TABS, "Panel settings")
     choose_alt(probe, "Panel settings")
     require(window_ids(probe) == source, "Alt-click must keep the settings inline")
-    probe.text_at("Updated Tabs", TABS_EDITOR_NAME, psm=7)
+    check_tabs_editor_name(probe, "Updated Tabs")
     probe.seat.key("Escape")
     check_first_selected_site(probe)
     check_move_panel_pin(probe)
@@ -208,8 +208,14 @@ def check_history_icons(probe):
     return x
 
 
+def check_tabs_editor_name(probe, name):
+    probe.text_at("Panel settings", SIDEBAR)
+    probe.wait(f"inline-{name}", lambda image: find_labels(ocr_lines(image, TABS_EDITOR_NAME), [name]))
+
+
 def choose_alt(probe, label):
-    probe.seat.move(*probe.menu_item(label))
+    _, y = probe.menu_item(label)
+    probe.seat.move(probe.anchor[0] + MENU_WIDTH // 2, y)
     with ThreadPoolExecutor(max_workers=1) as pool:
         key = pool.submit(probe.seat.run, "wtype", "-M", "alt", "-s", "950", "-m", "alt")
         time.sleep(.4)
@@ -234,13 +240,13 @@ def check_inline_tab_settings(probe):
     source = window_ids(probe)
     probe.context(PANEL_TABS, "Settings in sidebar")
     probe.choose("Settings in sidebar")
-    probe.text_at("Project Tabs", TABS_EDITOR_NAME, psm=7)
+    check_tabs_editor_name(probe, "Project Tabs")
     require(window_ids(probe) == source, "Settings in sidebar must not create a window")
     probe.seat.key("Escape")
     probe.context(PANEL_TABS, "Settings in sidebar")
     choose_alt(probe, "Settings in sidebar")
     wait_settings_window(probe, source)
-    probe.text_at("Project Tabs", SETTINGS_WINDOW)
+    probe.text_at("Panel settings", SETTINGS_WINDOW)
     probe.press_text("Cancel", SETTINGS_WINDOW)
     wait_for("cancel closed the settings window", lambda: window_ids(probe) == source or None)
     probe.page("Birch document")
