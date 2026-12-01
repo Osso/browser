@@ -1,0 +1,317 @@
+#!/usr/bin/env python3
+"""Import Firefox Multi-Account Containers and site assignments, not session data."""
+
+import argparse
+from collections import Counter, defaultdict
+from contextlib import closing
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sqlite3
+import struct
+import sys
+import tempfile
+import unicodedata
+from uuid import UUID
+
+PROFILE = Path.home() / ".mozilla/firefox/mki81f0c.default"
+DATABASE = "3647222921wleabcEoxlt-eengsairo.sqlite"
+SITE_PREFIX = "siteContainerMap@@_"
+WILDCARD_PREFIX = "wildcardMap@@_"
+
+
+def find_database(profile, prefs):
+    match = re.search(
+        r'^user_pref\("extensions\.webextensions\.uuids", (.+)\);$',
+        prefs.read_text(encoding="utf-8"),
+        re.MULTILINE,
+    )
+    if not match:
+        raise ValueError("Firefox extension UUID preference not found")
+    uuids = json.loads(json.loads(match[1]))
+    if "@testpilot-containers" not in uuids:
+        raise ValueError("Multi-Account Containers extension UUID not found")
+    uuid = UUID(uuids["@testpilot-containers"])
+    origin = f"moz-extension+++{uuid}^userContextId=4294967295"
+    return profile / "storage/default" / origin / "idb" / DATABASE
+
+
+def copy_database(source, destination):
+    wal = source.with_name(source.name + "-wal")
+
+    def signature(path):
+        try:
+            info = path.stat()
+        except FileNotFoundError:
+            return None
+        return info.st_ino, info.st_size, info.st_mtime_ns
+
+    paths = (source, wal)
+    before = [signature(path) for path in paths]
+    shutil.copyfile(source, destination / source.name)
+    if before[1] is not None:
+        shutil.copyfile(wal, destination / wal.name)
+    if [signature(path) for path in paths] != before:
+        raise ValueError("Firefox changed the assignment database during copy; retry")
+    return destination / source.name
+
+
+def idb_prefix(text):
+    return b"\x30" + bytes(ord(char) + 1 for char in text)
+
+
+def decode_idb_hostname(encoded):
+    # Gecko's ordered UTF-16 key encoding (dom/indexedDB/Key.cpp).
+    # Firefox can omit trailing zero bytes, including the string terminator.
+    stream = io.BytesIO(encoded)
+    utf16 = bytearray()
+    while byte := stream.read(1):
+        first = byte[0]
+        if first == 0:
+            if stream.read():
+                raise ValueError("unexpected bytes after the IndexedDB string")
+            break
+        if first < 0x80:
+            unit = first - 1
+        elif first < 0xC0:
+            pair = byte + stream.read(1).ljust(1, b"\0")
+            unit = int.from_bytes(pair, "big") - 0x8000 + 0x7F
+        else:
+            triple = byte + stream.read(2).ljust(2, b"\0")
+            unit = (int.from_bytes(triple, "big") >> 6) & 0xFFFF
+        utf16.extend(unit.to_bytes(2, "little"))
+    host = utf16.decode("utf-16-le")
+    if not host:
+        raise ValueError("site record has no hostname in its key")
+    return host
+
+
+def read_exact(stream, size):
+    result = stream.read(size)
+    if len(result) != size:
+        raise ValueError("truncated binary data")
+    return result
+
+
+def snappy_size(stream):
+    size = 0
+    for shift in range(0, 32, 7):
+        byte = read_exact(stream, 1)[0]
+        size |= (byte & 0x7F) << shift
+        if byte < 0x80 and size <= 0xFFFFFFFF:
+            return size
+    raise ValueError("invalid Snappy size")
+
+
+def read_copy_tag(stream, kind, parameter):
+    if kind == 1:
+        length = 4 + (parameter & 7)
+        offset = ((parameter >> 3) << 8) | read_exact(stream, 1)[0]
+    else:
+        length = parameter + 1
+        offset = int.from_bytes(read_exact(stream, 2 if kind == 2 else 4), "little")
+    return length, offset
+
+
+def decompress_snappy(data):
+    # Raw Snappy block, not the framed stream format.
+    stream = io.BytesIO(data)
+    size = snappy_size(stream)
+    out = bytearray()
+    while tag := stream.read(1):
+        kind, parameter = tag[0] & 3, tag[0] >> 2
+        if kind == 0:
+            if parameter >= 60:
+                parameter = int.from_bytes(read_exact(stream, parameter - 59), "little")
+            out.extend(read_exact(stream, parameter + 1))
+        else:
+            length, offset = read_copy_tag(stream, kind, parameter)
+            if not 0 < offset <= len(out):
+                raise ValueError("invalid Snappy copy offset")
+            for _ in range(length):
+                out.append(out[-offset])
+        if len(out) > size:
+            raise ValueError("invalid Snappy output length")
+    if len(out) != size:
+        raise ValueError("invalid Snappy output length")
+    return out
+
+
+def clone_pair(stream):
+    value, tag = struct.unpack("<II", read_exact(stream, 8))
+    return tag, value
+
+
+def clone_scalar(stream, tag, value):
+    # SpiderMonkey StructuredClone.cpp: primitives in a plain assignment object.
+    if tag == 0xFFFF0004:
+        if value & 0x40000000:
+            raise ValueError("unsupported shared structured-clone string")
+        latin1 = bool(value & 0x80000000)
+        size = (value & 0x3FFFFFFF) * (1 if latin1 else 2)
+        padded = read_exact(stream, (size + 7) & ~7)
+        return padded[:size].decode("latin-1" if latin1 else "utf-16-le")
+    if tag == 0xFFFF0003:
+        return struct.unpack("<i", struct.pack("<I", value))[0]
+    if tag == 0xFFFF0002:
+        return bool(value)
+    if tag in (0xFFFF0000, 0xFFFF0001):
+        return None
+    raise ValueError("unsupported structured-clone property type")
+
+
+def decode_context_id(data):
+    stream = io.BytesIO(decompress_snappy(data))
+    if clone_pair(stream)[0] != 0xFFF10000 or clone_pair(stream) != (0xFFFF0008, 0):
+        raise ValueError("expected a structured-clone object")
+    context_id = None
+    while (pair := clone_pair(stream)) != (0xFFFF0013, 0):
+        if pair[0] != 0xFFFF0004:
+            raise ValueError("expected a structured-clone property name")
+        key = clone_scalar(stream, *pair)
+        value = clone_scalar(stream, *clone_pair(stream))
+        if key == "userContextId":
+            context_id = value
+    if stream.read(1):
+        raise ValueError("unexpected bytes after the structured-clone object")
+    if type(context_id) is int:
+        return context_id
+    if isinstance(context_id, str) and re.fullmatch(r"[0-9]{1,10}", context_id):
+        return int(context_id)
+    raise ValueError("missing or invalid userContextId")
+
+
+def read_assignments(database):
+    assignments = {}
+    unreadable = Counter()
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+        query = """
+            FROM object_data JOIN object_store ON object_store.id = object_store_id
+            WHERE object_store.name = 'storage-local-data' AND substr(key, 1, ?) = ?
+        """
+        prefix = idb_prefix(SITE_PREFIX)
+        for key, data, file_ids in db.execute(
+            "SELECT key, data, file_ids " + query, (len(prefix), prefix)
+        ):
+            try:
+                if file_ids or not isinstance(data, bytes):
+                    raise ValueError("site record has external structured-clone data")
+                assignments[decode_idb_hostname(key[len(prefix) :])] = (
+                    decode_context_id(data)
+                )
+            except UnicodeError:
+                unreadable["invalid IndexedDB or structured-clone text"] += 1
+            except ValueError as error:
+                unreadable[str(error)] += 1
+        prefix = idb_prefix(WILDCARD_PREFIX)
+        (wildcards,) = db.execute(
+            "SELECT count(*) " + query, (len(prefix), prefix)
+        ).fetchone()
+        if wildcards:
+            unreadable["unsupported wildcard assignment record"] = wildcards
+    return assignments, unreadable
+
+
+def import_containers(profile):
+    with tempfile.TemporaryDirectory(prefix="ff-containers-") as directory:
+        temp = Path(directory)
+        prefs = temp / "prefs.js"
+        containers = temp / "containers.json"
+        shutil.copyfile(profile / prefs.name, prefs)
+        shutil.copyfile(profile / containers.name, containers)
+        db = copy_database(find_database(profile, prefs), temp)
+        identities = json.loads(containers.read_text(encoding="utf-8"))["identities"]
+        assignments, unreadable = read_assignments(db)
+
+    public = {
+        item["userContextId"]: item for item in identities if item.get("public") is True
+    }
+    sites = defaultdict(list)
+    nonpublic = 0
+    for host, context_id in assignments.items():
+        if context_id not in public:
+            nonpublic += 1
+            continue
+        plain = host.removeprefix("www.")
+        sites[context_id].append(host if plain in assignments else plain)
+    entries = make_entries(public, sites)
+    return entries, nonpublic, unreadable
+
+
+def make_entries(public, sites):
+    entries = []
+    used = set()
+    for context_id, item in sorted(public.items()):
+        name = item.get("name") or item["l10nId"]
+        ascii_name = (
+            unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
+        )
+        base = re.sub(r"[^a-z0-9]+", "-", ascii_name.lower()).strip("-") or "container"
+        identifier = base
+        suffix = 2
+        while identifier in used:
+            identifier = f"{base}-{suffix}"
+            suffix += 1
+        used.add(identifier)
+        entries.append(
+            dict(
+                id=identifier,
+                name=name,
+                color=item["color"],
+                icon=item["icon"],
+                sites=sorted(sites[context_id]),
+            )
+        )
+    return entries
+
+
+def render_toml(entries):
+    # JSON strings and string arrays use TOML-compatible escapes except raw DEL.
+    result = []
+    for entry in entries:
+        result.append("[[container]]\n")
+        for key, value in entry.items():
+            encoded = json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
+            result.append(f"{key} = {encoded}\n")
+        result.append("\n")
+    return "".join(result).rstrip() + "\n" if result else ""
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    default_config = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
+    parser.add_argument("--profile", type=Path, default=PROFILE)
+    parser.add_argument(
+        "--out", type=Path, default=Path(default_config) / "browser/containers.toml"
+    )
+    args = parser.parse_args()
+    profile, out = args.profile.expanduser().resolve(), args.out.expanduser()
+    if out.resolve().is_relative_to(profile):
+        parser.error("the output cannot be inside the read-only Firefox profile")
+    try:
+        entries, nonpublic, unreadable = import_containers(profile)
+        out.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with os.fdopen(
+            os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600),
+            "w",
+            encoding="utf-8",
+        ) as file:
+            file.write(render_toml(entries))
+    except (KeyError, OSError, ValueError, sqlite3.Error) as error:
+        parser.exit(1, f"Import failed: {error}\n")
+    for entry in entries:
+        print(f"{entry['name']}: {len(entry['sites'])}")
+    print(
+        f"Total: {len(entries)} containers, {sum(len(entry['sites']) for entry in entries)} sites"
+    )
+    print(f"Dropped assignments to non-public or missing containers: {nonpublic}")
+    print(f"Undecodable assignment records: {sum(unreadable.values())}")
+    for reason, count in sorted(unreadable.items()):
+        print(f"  {count}: {reason}", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

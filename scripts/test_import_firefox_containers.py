@@ -1,0 +1,188 @@
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+
+SCRIPT = Path(__file__).with_name("import_firefox_containers.py")
+UUID = "c8531cc4-7b8f-4a85-b7bf-19ce725d0245"
+DATABASE = "3647222921wleabcEoxlt-eengsairo.sqlite"
+
+# Captured assignment, with the hostname, ID, UUID and flag replaced before
+# re-compressing. It contains userContextId as the string "8".
+REDACTED_ASSIGNMENT = bytes.fromhex(
+    "d801040300010104f1ff0106700800ffff0d0000800400ffff75736572436f6e746578"
+    "744964000000010d18003801290c000000080d10406e6576657241736b010000000200"
+    "ffff140d18686964656e746974794d61634164646f6e55554944000000002400000560"
+    "00300d01002d01083a0500110104000019681c686f73746e616d6511607c7777772e"
+    "72656461637465642e6578616d706c6500000000000000001300ffff"
+)
+
+
+def integer_assignment(context_id):
+    # 56-byte raw Snappy literal: structured-clone header, object with one
+    # Latin-1 property name and an int32 value, then the end-of-object tag.
+    return (
+        bytes.fromhex("38dc 030000000000f1ff 000000000800ffff 0d0000800400ffff")
+        + b"userContextId\0\0\0"
+        + context_id.to_bytes(4, "little")
+        + bytes.fromhex("0300ffff 000000001300ffff")
+    )
+
+
+def idb_ascii(text):
+    return bytes(ord(char) + 1 for char in text)
+
+
+def site_key(host):
+    return b"\x30" + idb_ascii("siteContainerMap@@_" + host)
+
+
+def add_record(db, key, value):
+    db.execute("INSERT INTO object_data VALUES (1, ?, NULL, ?)", (key, value))
+
+
+class ImportFirefoxContainersTest(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.profile = root / "firefox"
+        self.config = root / "xdg"
+        self.database = (
+            self.profile
+            / "storage/default"
+            / f"moz-extension+++{UUID}^userContextId=4294967295"
+            / "idb"
+            / DATABASE
+        )
+        self.database.parent.mkdir(parents=True)
+        prefs = json.dumps(json.dumps({"@testpilot-containers": UUID}))
+        (self.profile / "prefs.js").write_text(
+            f'user_pref("extensions.webextensions.uuids", {prefs});\n', encoding="utf-8"
+        )
+        identities = [
+            dict(
+                userContextId=8,
+                name="Góogle",
+                public=True,
+                color="orange",
+                icon="fingerprint",
+            ),
+            dict(
+                userContextId=15,
+                name="Google",
+                public=True,
+                color="purple",
+                icon="circle",
+            ),
+            dict(
+                userContextId=20,
+                l10nId="user-context-personal",
+                public=True,
+                color="blue",
+                icon="briefcase",
+            ),
+            dict(
+                userContextId=99,
+                name="Private",
+                public=False,
+                color="toolbar",
+                icon="circle",
+            ),
+        ]
+        (self.profile / "containers.json").write_text(
+            json.dumps({"identities": identities}), encoding="utf-8"
+        )
+        self.db = sqlite3.connect(self.database)
+        self.addCleanup(self.db.close)
+        self.db.executescript("""
+            CREATE TABLE object_store (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+            INSERT INTO object_store VALUES (1, 'storage-local-data');
+            CREATE TABLE object_data (
+                object_store_id INTEGER NOT NULL, key BLOB NOT NULL, file_ids TEXT, data BLOB NOT NULL,
+                PRIMARY KEY (object_store_id, key)
+            ) WITHOUT ROWID;
+            PRAGMA journal_mode = WAL;
+            PRAGMA wal_autocheckpoint = 0;
+        """)
+
+    def run_import(self, *args):
+        return subprocess.run(
+            [sys.executable, SCRIPT, "--profile", self.profile, *args],
+            env={**os.environ, "XDG_CONFIG_HOME": str(self.config)},
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+
+    def test_imports_assignments_from_wal_and_reports_only_assignment_errors(self):
+        add_record(self.db, site_key("www.redacted.example"), REDACTED_ASSIGNMENT)
+        add_record(self.db, site_key("split.example"), integer_assignment(8))
+        add_record(self.db, site_key("www.split.example"), integer_assignment(15))
+        prefix = b"\x30" + idb_ascii("siteContainerMap@@_")
+        idn_key = prefix + b"c\x80\x7ddifs/\xe2\xa7\x80/fybnqmf"
+        add_record(self.db, idn_key, integer_assignment(15))
+        add_record(self.db, site_key("private.example"), integer_assignment(99))
+        add_record(self.db, site_key("broken.example"), b"\x80")
+        add_record(self.db, b"\x30" + idb_ascii("identitiesState@@_unrelated"), b"bad")
+        self.db.commit()
+
+        result = self.run_import()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = self.config / "browser/containers.toml"
+        entries = tomllib.loads(output.read_text(encoding="utf-8"))["container"]
+        self.assertEqual(
+            entries,
+            [
+                dict(
+                    id="google",
+                    name="Góogle",
+                    color="orange",
+                    icon="fingerprint",
+                    sites=["redacted.example", "split.example"],
+                ),
+                dict(
+                    id="google-2",
+                    name="Google",
+                    color="purple",
+                    icon="circle",
+                    sites=["bücher.語.example", "www.split.example"],
+                ),
+                dict(
+                    id="user-context-personal",
+                    name="user-context-personal",
+                    color="blue",
+                    icon="briefcase",
+                    sites=[],
+                ),
+            ],
+        )
+        for entry in entries:
+            self.assertEqual(list(entry), ["id", "name", "color", "icon", "sites"])
+        self.assertIn(
+            "Dropped assignments to non-public or missing containers: 1", result.stdout
+        )
+        self.assertIn("Undecodable assignment records: 1", result.stdout)
+        self.assertEqual(result.stderr, "  1: truncated binary data\n")
+
+    def test_explicit_output_leaves_default_unused_and_refuses_profile_output(self):
+        output = self.config.parent / "custom.toml"
+        result = self.run_import("--out", output)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(output.is_file())
+        self.assertFalse(self.config.exists())
+
+        profile_output = self.profile / "containers.toml"
+        result = self.run_import("--out", profile_output)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(
+            "the output cannot be inside the read-only Firefox profile", result.stderr
+        )
+        self.assertFalse(profile_output.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
