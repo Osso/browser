@@ -159,7 +159,7 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(container) = self.panel(panel).drop_container else {
+        let Some(container) = self.panel(panel).drop_container.clone() else {
             return;
         };
         let destination = (!container.is_empty()).then_some(container);
