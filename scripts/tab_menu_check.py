@@ -642,12 +642,13 @@ def scale_case(probe):
     _, y = probe.row("Atlas")
     x = seat_px(100)
     probe.context((x, y))
-    _, duplicate_y = probe.menu_item("Duplicate")
-    _, unload_y = probe.menu_item("Unload")
-    pitch = unload_y - duplicate_y
+    # These labels start with the same word, so OCR measures matching glyph bounds.
+    _, urls_y = probe.menu_item("Copy URL")
+    _, titles_y = probe.menu_item("Copy title")
+    pitch = titles_y - urls_y
     require(abs(pitch - MENU_ROW_HEIGHT) <= 1, f"text scale {TEXT_SCALE}: menu pitch {pitch}, expected {MENU_ROW_HEIGHT}")
     image = probe.seat.screenshot("scaled-menu")
-    inner, _, shadow = pixels(image, (x + MENU_WIDTH - 2, duplicate_y, 3, 1))
+    inner, _, shadow = pixels(image, (x + MENU_WIDTH - 2, urls_y, 3, 1))
     require(inner == MENU_BG and shadow != MENU_BG, f"menu right edge not at {x + MENU_WIDTH}")
     probe.observations["scaled-menu"] = {"text_scale": TEXT_SCALE, "row_pitch": pitch, "width": MENU_WIDTH}
     probe.seat.key("Escape")

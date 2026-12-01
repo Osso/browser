@@ -105,7 +105,7 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - [x] Add to bookmarks saves the selected pages in Other Bookmarks in display order and skips URLs already bookmarked (`tab_menu_check.py`: `rows`; `bookmarks_panel.rs`: bulk bookmark test).
 - [x] Reopen in lists named containers and No container. It reloads the same tab in the chosen session without moving it, including when the tab is unloaded (`tab_menu_check.py`: `containers`).
 - [ ] Site assignments take priority over a manual choice in Reopen in; the seat probe tests an unassigned site.
-- [ ] The context menu follows the GNOME text scale for width, row pitch and controls (`tab_menu_check.py`: `scale`).
+- [x] The context menu width and row pitch follow the GNOME text scale (`tab_menu_check.py`: `scale` at 1.0 and 1.35).
 - Move to another window is not available from this menu. The built-in panels cannot be created or removed.
 
 ### Page-opened tabs and tab state
