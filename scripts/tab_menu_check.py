@@ -681,7 +681,7 @@ def run_case(out, binary, server, case):
     with seat.Seat([str(binary)], case_out, scale=1, env=env) as private:
         probe = Probe(private, server)
         try:
-            private.wait_for_window("browser")
+            private.wait_for_window("browser", timeout=45)
             probe.wait("startup", lambda image: next(iter(text_positions(image, "New Tab", (0, TAB_LIST_TOP, SIDEBAR_WIDTH, 45))), None))
             CASES[case](probe)
         finally:

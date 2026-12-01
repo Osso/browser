@@ -25,6 +25,21 @@ pub(super) struct RestoreOptions {
     pub target: Option<Drop>,
 }
 
+impl RestoreOptions {
+    fn from_click(modifiers: Modifiers) -> Self {
+        let scope = if modifiers.shift {
+            RestoreScope::Branch
+        } else {
+            RestoreScope::Tab
+        };
+        Self {
+            scope,
+            activate: !(modifiers.control || modifiers.shift),
+            target: None,
+        }
+    }
+}
+
 impl Browser {
     pub(super) fn record_closed_tabs(&mut self, plan: &ClosePlan) {
         let tabs = plan
@@ -253,16 +268,7 @@ impl Browser {
     ) -> Stateful<Div> {
         let browser = cx.entity();
         row.on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-            let modifiers = event.modifiers();
-            let options = RestoreOptions {
-                scope: if modifiers.shift {
-                    RestoreScope::Branch
-                } else {
-                    RestoreScope::Tab
-                },
-                activate: !(modifiers.control || modifiers.shift),
-                target: None,
-            };
+            let options = RestoreOptions::from_click(event.modifiers());
             this.restore_closed_tabs(id, options, window, cx);
         }))
         .on_mouse_down(

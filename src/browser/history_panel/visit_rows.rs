@@ -233,7 +233,7 @@ fn visit_label(visit: &Visit) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{OpenMode, click_mode};
     use crate::prefs::{PrefValue, Prefs};
 
     #[test]

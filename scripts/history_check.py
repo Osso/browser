@@ -366,6 +366,7 @@ def main():
     env = {"RUST_LOG": "browser=debug,warn"}
     try:
         with Seat(app, out, scale=1.0, env=env) as seat:
+            seat.wait_for_window("browser", timeout=45)
             check_visits(checks, seat, base)
             check_panel(checks, seat, base)
             check_suggestions(checks, seat, base)
@@ -374,6 +375,7 @@ def main():
         (out / "first-app.log").write_bytes((out / "app.log").read_bytes())
         # Seat clears app.log, not data/config; restart with the exact same XDG dirs.
         with Seat(app, out, scale=1.0, env=env) as seat:
+            seat.wait_for_window("browser", timeout=45)
             checks.check(seat, "restarted browser opens", page_visible(seat, "new tab"))
             check_restart(checks, seat, before, base)
         disabled = out / "disabled"
@@ -381,6 +383,7 @@ def main():
         prefs.parent.mkdir(parents=True)
         prefs.write_text('"history.enabled" = false\n')
         with Seat(app, disabled, scale=1.0, env=env) as seat:
+            seat.wait_for_window("browser", timeout=45)
             check_disabled(checks, seat, base)
     finally:
         server.shutdown()
