@@ -523,6 +523,7 @@ def undo_history_case(probe):
     probe.page("Atlas document")
     probe.context(probe.row("Atlas"))
     probe.tool(0)
+    probe.seat.move(*PAGE_MIDDLE)
     probe.page("Cedar document")
     probe.seat.key("Left", ("alt",))
     probe.page("Birch document")
