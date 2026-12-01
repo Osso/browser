@@ -140,6 +140,15 @@ pub(super) static TAB_PREFS: &[PrefEntry] = &[
         true,
         "Apply pinned protection to explicit Unload actions as well.",
     ),
+    PrefEntry {
+        name: "tabs.auto_sleep_minutes",
+        kind: PrefKind::Int {
+            min: 0,
+            max: i32::MAX as i64,
+        },
+        default: PrefValueRef::Int(60),
+        description: "Minutes before an eligible background tab sleeps. Set 0 to disable.",
+    },
     toggle(
         "tabs.discard_folded",
         false,

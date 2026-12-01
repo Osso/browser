@@ -157,6 +157,7 @@ impl Browser {
             .map(|(tab, (id, _))| (tab.position.id, *id))
             .collect();
         self.reopen_snapshots(snapshots, surfaces, &ids, target);
+        self.refresh_idle_sleep_tabs(ids.values().copied(), cx);
         self.closed_tabs.restore(&ids);
         if let Some(id) = activate {
             self.nav_popups.recent_open = false;
@@ -254,6 +255,7 @@ impl Browser {
                 container: tab.container.clone(),
                 favicon: tab.favicon.clone(),
                 session_history: tab.history.clone(),
+                background_since: Some(std::time::Instant::now()),
                 ..TabState::default()
             },
         );

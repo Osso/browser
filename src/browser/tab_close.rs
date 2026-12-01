@@ -281,6 +281,7 @@ impl Browser {
             TabState {
                 title,
                 url: GROUP_URL.into(),
+                background_since: Some(std::time::Instant::now()),
                 ..TabState::default()
             },
         );
@@ -296,7 +297,9 @@ impl Browser {
         self.selection.forget(id);
         self.pinned_groups
             .retain(|&(opener, _), group| opener != id && *group != id);
+        self.forget_idle_sleep_tab(id);
         self.tabs.remove(&id);
+        self.schedule_idle_sleep(cx);
         self.panel_settings.remove(&id);
         self.panel_tabs.retain(|_, tab| *tab != id);
         self.engine.send(Command::Close(id));

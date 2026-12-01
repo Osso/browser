@@ -40,6 +40,7 @@ mod tab_adornments;
 mod tab_close;
 mod tab_drag;
 mod tab_group;
+mod tab_idle_sleep;
 mod tab_lifecycle;
 mod tab_media;
 mod tab_menu;
@@ -135,12 +136,14 @@ struct TabState {
     custom_title: Option<SharedString>,
     color: Option<u32>,
     accessed: Option<Instant>,
+    background_since: Option<Instant>,
     adornments: tab_adornments::Adornments,
     url: String,
     container: Option<ContainerId>,
     first_request_container: Option<ContainerId>,
     loading: bool,
     playing: bool,
+    capturing: bool,
     muted: bool,
     media_paused: bool,
     requested_media_pause: Option<bool>,
@@ -197,6 +200,7 @@ pub struct Browser {
     group_draft: Option<GroupDraft>,
     pinned_groups: HashMap<(TabId, PanelId), TabId>,
     fold_unloads: HashMap<TabId, Task<()>>,
+    idle_sleep: tab_idle_sleep::IdleSleep,
     tab_reload: tab_reload::ReloadQueue,
     tab_updates: tab_updates::TabUpdates,
     closed_tabs: ClosedTabs,
@@ -280,6 +284,7 @@ impl Browser {
             group_draft: None,
             pinned_groups: HashMap::new(),
             fold_unloads: HashMap::new(),
+            idle_sleep: tab_idle_sleep::IdleSleep::default(),
             tab_reload: tab_reload::ReloadQueue::default(),
             tab_updates: tab_updates::TabUpdates::default(),
             closed_tabs: ClosedTabs::default(),
@@ -326,6 +331,7 @@ impl Browser {
             _subscriptions: Vec::new(),
         };
         browser.apply_tree_limit();
+        browser.refresh_idle_sleep_pref(cx);
         browser.start_window(start, window, cx);
         browser
     }
@@ -388,7 +394,11 @@ impl Browser {
                 tab,
                 playing,
                 muted,
-            } => self.update_audio(tab, playing, muted),
+            } => self.update_audio(tab, playing, muted, cx),
+            Event::MediaCapture { tab, capturing } => {
+                self.update_tab(tab, |state| state.capturing = capturing);
+                self.refresh_idle_sleep_tabs([tab], cx);
+            }
             Event::MediaPlayback {
                 tab,
                 requested,
@@ -441,11 +451,12 @@ impl Browser {
         }
     }
 
-    fn update_audio(&mut self, tab: TabId, playing: bool, muted: bool) {
+    fn update_audio(&mut self, tab: TabId, playing: bool, muted: bool, cx: &mut Context<Self>) {
         self.update_tab(tab, |state| {
             state.playing = playing;
             state.muted = muted;
         });
+        self.refresh_idle_sleep_tabs([tab], cx);
     }
 
     fn update_favicon(
@@ -496,6 +507,7 @@ impl Browser {
             }
             state.loading = loading;
         });
+        self.refresh_idle_sleep_tabs([tab], cx);
         self.observe_reload_loading(tab, loading, window, cx);
         if !loading {
             self.record_visit(tab, cx);
@@ -544,6 +556,7 @@ impl Browser {
             state.url = uri;
         });
         if changed {
+            self.refresh_idle_sleep_tabs([tab], cx);
             self.panel_settings.remove(&tab);
             self.route_tab_to_panel(tab, window, cx);
             self.notify_matching_badge(tab, cx);
@@ -762,9 +775,12 @@ impl Browser {
             id,
             TabState {
                 title: "New Tab".into(),
+                background_since: Some(Instant::now()),
                 ..TabState::default()
             },
         );
+        drop(prefs);
+        self.refresh_idle_sleep_tabs([id], cx);
         self.session_changed(cx);
         Some(surface)
     }
@@ -971,12 +987,14 @@ impl Browser {
 
     fn select_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         self.clear_tab_hover();
-        let switched = self.active != id;
+        let previous = self.active;
+        let switched = previous != id;
         let menu_closed = self.close_tab_menu(cx);
         self.title_edit = None;
         self.wake_tab(id, window, cx);
+        let now = Instant::now();
         self.update_tab(id, |state| {
-            state.accessed = Some(Instant::now());
+            state.accessed = Some(now);
             state.adornments.mark_read();
         });
         if switched {
@@ -989,6 +1007,7 @@ impl Browser {
         let covered = self.is_internal_tab(id);
         self.page
             .update(cx, |page, cx| page.activate(id, covered, cx));
+        self.switch_idle_sleep_tabs(previous, id, now, cx);
         if switched || menu_closed {
             self.focus_content(window, cx);
         }
@@ -1094,6 +1113,7 @@ impl Browser {
     }
 
     fn finish_tab_move(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        self.refresh_idle_sleep_tabs([id], cx);
         if self.tree.branch(id).contains(&self.active) {
             self.update_moved_tab_visibility(self.active, cx);
         }

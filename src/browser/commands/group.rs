@@ -25,7 +25,7 @@ impl Browser {
         let Some(group) = self.open_menu_tab(position, container, window, cx) else {
             return;
         };
-        self.move_shortcut_group_members(group, members);
+        self.move_shortcut_group_members(group, members, cx);
         self.load_tab_url(group, GROUP_URL, window, cx);
         self.update_tab(group, |tab| tab.custom_title = title);
         if activate {
@@ -46,14 +46,19 @@ impl Browser {
             .collect()
     }
 
-    fn move_shortcut_group_members(&mut self, group: TabId, mut members: Vec<TabId>) {
+    fn move_shortcut_group_members(
+        &mut self,
+        group: TabId,
+        mut members: Vec<TabId>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(panel) = self.tree.panel(group) else {
             return;
         };
         if self.command_pins_are_local() {
             members.retain(|&id| !self.tree.is_pinned(id));
         }
-        self.tree.move_command_items(
+        let moved = self.tree.move_command_items(
             &members,
             Drop {
                 panel,
@@ -61,6 +66,7 @@ impl Browser {
                 before: None,
             },
         );
+        self.refresh_idle_sleep_tabs(moved, cx);
     }
 
     fn shortcut_group_title(&self, members: &[TabId]) -> Option<SharedString> {

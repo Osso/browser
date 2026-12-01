@@ -56,7 +56,10 @@ impl Engine {
         })?
     }
 
-    fn call<T>(&self, command: impl FnOnce(mpsc::Sender<T>) -> Command) -> Result<T, String> {
+    pub(super) fn call<T>(
+        &self,
+        command: impl FnOnce(mpsc::Sender<T>) -> Command,
+    ) -> Result<T, String> {
         let (reply, result) = mpsc::channel();
         self.try_send(command(reply))?;
         result

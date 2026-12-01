@@ -376,6 +376,7 @@ impl Browser {
         };
         if pinned_sibling {
             self.tree.pin_at(&[id], PinSlot::After(opener));
+            self.refresh_idle_sleep_tabs([id], cx);
         }
         self.queue_view_open(id, container, surface);
         self.activate_new_related_tab(id, url, window, cx);
@@ -511,6 +512,7 @@ impl Browser {
 
     pub(super) fn toggle_pin(&mut self, tab: TabId, cx: &mut Context<Self>) {
         self.tree.set_pinned(tab, !self.tree.is_pinned(tab));
+        self.refresh_idle_sleep_tabs([tab], cx);
         self.session_changed(cx);
         cx.notify();
     }

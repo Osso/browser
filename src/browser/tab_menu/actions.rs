@@ -119,6 +119,7 @@ impl Browser {
             Action::SortTree(key, reverse) => self.sort_tabs(ids, key, reverse, true),
             Action::Pin(pinned) => {
                 self.pin_tabs(ids, pinned);
+                self.refresh_idle_sleep_tabs(ids.iter().copied(), cx);
                 self.fill_empty_panels(window, cx);
             }
             Action::Duplicate => self.duplicate_tabs(ids, window, cx),
@@ -152,6 +153,7 @@ impl Browser {
         let id = self.engine.allocate_tab_id();
         let surface = self.add_tab(id, position.panel, Placement::PanelEnd, window, cx)?;
         self.tree.place_tab(id, position);
+        self.refresh_idle_sleep_tabs([id], cx);
         self.update_tab(id, |state| state.container = container.clone());
         self.queue_view_open(id, container, surface);
         Some(id)
@@ -182,6 +184,7 @@ impl Browser {
             .tree
             .move_numbered_command_tabs(&items, panel, local_pins);
         self.selection.clear();
+        self.refresh_idle_sleep_tabs(moved.iter().copied(), cx);
         if !moved.contains(&self.active) {
             self.fill_empty_panels(window, cx);
             return;
@@ -357,9 +360,10 @@ impl Browser {
             parent: Some(group),
             before: None,
         };
-        for id in roots {
+        for &id in &roots {
             self.tree.move_branch(id, target);
         }
+        self.refresh_idle_sleep_tabs(roots, cx);
         self.load_tab_url(group, GROUP_URL, window, cx);
         self.update_tab(group, |state| state.custom_title = title);
         if activate {

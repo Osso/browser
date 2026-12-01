@@ -1,11 +1,12 @@
 //! Retire an inactive WebKit view while keeping the tab and its history.
 
+use futures::channel::mpsc::UnboundedSender;
 use gpui_kit::WindowId;
 use wpe_platform::ViewExt as _;
-use wpe_webkit::{WebView, WebViewExt as _, WebViewSessionState};
+use wpe_webkit::{MediaCaptureState, WebView, WebViewExt as _, WebViewSessionState};
 
 use super::session_history::decode_history;
-use super::{EngineState, Event, TabId, report_failure, send_event};
+use super::{Command, Engine, EngineState, Event, TabId, report_failure, send_event};
 use crate::containers::{ContainerId, Containers};
 use crate::presenter::WaylandObject;
 
@@ -44,7 +45,38 @@ impl UnloadedTab {
     }
 }
 
+impl Engine {
+    /// Only mark rows asleep after WebKit agrees, so the next activation can wake them.
+    pub(crate) fn sleep_idle_tabs(
+        &self,
+        window: WindowId,
+        tabs: Vec<TabId>,
+    ) -> Result<Vec<TabId>, String> {
+        self.call(|reply| Command::SleepIdleTabs {
+            window,
+            tabs,
+            reply,
+        })
+    }
+}
+
 impl EngineState {
+    pub(super) fn sleep_idle_tabs(&mut self, window: WindowId, tabs: Vec<TabId>) -> Vec<TabId> {
+        tabs.into_iter()
+            .filter(|&id| self.can_sleep_view(window, id) && self.unload(id))
+            .inspect(|id| log::info!("tab {id} auto-slept after background idle timeout"))
+            .collect()
+    }
+
+    fn can_sleep_view(&self, window: WindowId, id: TabId) -> bool {
+        let Some(tab) = self.tabs.get(&id).filter(|tab| tab.window == Some(window)) else {
+            return false;
+        };
+        let view = &tab.web_view;
+        let busy = view.is_loading() || view.is_playing_audio() || captures_media(view);
+        !busy && !self.is_active_tab(id)
+    }
+
     pub(super) fn copy_navigation(
         &self,
         from: TabId,
@@ -63,13 +95,13 @@ impl EngineState {
         }
     }
 
-    pub(super) fn unload(&mut self, tab: TabId) {
+    pub(super) fn unload(&mut self, tab: TabId) -> bool {
         if self.is_active_tab(tab) {
             report_failure(&self.events, format!("cannot unload active tab {tab}"));
-            return;
+            return false;
         }
         let Some(engine_tab) = self.tabs.remove(&tab) else {
-            return;
+            return false;
         };
         let saved = engine_tab
             .window
@@ -88,11 +120,11 @@ impl EngineState {
         engine_tab.view.unmap();
         self.presenter.borrow_mut().remove(&engine_tab.view);
         engine_tab.close();
-        if let Some(saved) = saved {
-            self.unloaded.insert(tab, saved);
-            log::info!("tab {tab} unloaded: retired WebKit view and presenter target");
-            send_event(&self.events, Event::Unloaded(tab));
-        }
+        let Some(saved) = saved else { return false };
+        self.unloaded.insert(tab, saved);
+        log::info!("tab {tab} unloaded: retired WebKit view and presenter target");
+        send_event(&self.events, Event::Unloaded(tab));
+        true
     }
 
     pub(super) fn wake(
@@ -126,6 +158,28 @@ impl EngineState {
             restore_document(&web_view, saved.session, url);
         }
     }
+}
+
+pub(super) fn connect_capture_signals(tab: TabId, view: &WebView, events: &UnboundedSender<Event>) {
+    let events = events.clone();
+    let send_capture = move |view: &WebView| {
+        let capturing = captures_media(view);
+        send_event(&events, Event::MediaCapture { tab, capturing });
+    };
+    view.connect_camera_capture_state_notify(send_capture.clone());
+    view.connect_microphone_capture_state_notify(send_capture.clone());
+    view.connect_display_capture_state_notify(send_capture.clone());
+    send_capture(view);
+}
+
+fn captures_media(view: &WebView) -> bool {
+    [
+        view.camera_capture_state(),
+        view.microphone_capture_state(),
+        view.display_capture_state(),
+    ]
+    .into_iter()
+    .any(|state| state != MediaCaptureState::None)
 }
 
 fn restore_document(web_view: &WebView, session: Option<WebViewSessionState>, url: &str) {

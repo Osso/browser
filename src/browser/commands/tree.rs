@@ -55,6 +55,7 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.refresh_idle_sleep_tabs(moved.iter().copied(), cx);
         if let Some(&first) = moved.first() {
             let active = if moved.contains(&self.active) {
                 self.active

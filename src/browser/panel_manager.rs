@@ -154,6 +154,7 @@ impl Browser {
             return;
         }
         self.tree.move_branch_set(roots, target);
+        self.refresh_idle_sleep_tabs(roots.iter().copied(), cx);
         self.apply_drop_container(&branch, target.panel, window, cx);
     }
 
@@ -312,8 +313,10 @@ impl Browser {
         }
         let items = self.tree.command_move_ids(tabs);
         let local_pins = self.prefs.borrow().str("tabs.pinned_position") == "panel";
-        self.tree
+        let moved = self
+            .tree
             .move_numbered_command_tabs(&items, panel, local_pins);
+        self.refresh_idle_sleep_tabs(moved, cx);
         self.select_panel(panel, window, cx);
     }
 

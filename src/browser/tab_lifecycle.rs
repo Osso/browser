@@ -1,7 +1,7 @@
 //! Coordinates discarded rows with view retirement and restoration on the engine thread.
 
 use std::collections::HashSet;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::{App, Context, Window};
 
@@ -77,20 +77,26 @@ impl Browser {
         {
             self.select_tab(next, window, cx);
         }
-        self.unload_inactive_tabs(ids);
+        self.unload_inactive_tabs(ids, cx);
     }
 
-    fn unload_inactive_tabs(&mut self, ids: &[TabId]) {
+    fn unload_inactive_tabs(&mut self, ids: &[TabId], cx: &mut Context<Self>) {
         for &id in ids {
             if id == self.active || self.is_unloaded(id) {
                 continue;
             }
-            self.update_tab(id, |tab| {
-                tab.view = ViewLifecycle::Unloaded;
-                tab.site_connection = Default::default();
-            });
+            self.mark_tab_unloaded(id);
             self.engine.send(Command::Unload(id));
         }
+        self.schedule_idle_sleep(cx);
+    }
+
+    pub(super) fn mark_tab_unloaded(&mut self, id: TabId) {
+        self.suspend_idle_sleep_tab(id);
+        self.update_tab(id, |tab| {
+            tab.view = ViewLifecycle::Unloaded;
+            tab.site_connection = Default::default();
+        });
     }
 
     pub(super) fn schedule_fold_unload(&mut self, root: TabId, cx: &mut Context<Self>) {
@@ -125,7 +131,7 @@ impl Browser {
             return;
         };
         let targets = self.unload_targets(children, false);
-        self.unload_inactive_tabs(&targets);
+        self.unload_inactive_tabs(&targets, cx);
         cx.notify();
     }
 
@@ -190,6 +196,9 @@ impl Browser {
         };
         let tab = self.tabs.get_mut(&id).expect("unloaded tab exists");
         tab.view = ViewLifecycle::Live;
+        if id != self.active && tab.background_since.is_none() {
+            tab.background_since = Some(Instant::now());
+        }
         let has_document = !tab.url.is_empty() && !is_internal_url(&tab.url);
         let url = has_document.then(|| tab.url.clone());
         tab.retain_favicon_for = url.clone();
@@ -199,6 +208,7 @@ impl Browser {
             muted: tab.muted,
             restored,
         });
+        self.refresh_idle_sleep_tabs([id], cx);
         true
     }
 
@@ -249,6 +259,7 @@ impl Browser {
         self.update_tab(id, |tab| {
             tab.playing = false;
             tab.loading = false;
+            tab.capturing = false;
             tab.login_eligible = false;
         });
     }
@@ -260,6 +271,7 @@ impl Browser {
             | Event::Loading { tab, .. }
             | Event::SiteConnection { tab, .. }
             | Event::Audio { tab, .. }
+            | Event::MediaCapture { tab, .. }
             | Event::Favicon { tab, .. }
             | Event::Navigation { tab, .. }
             | Event::SessionHistory { tab, .. }

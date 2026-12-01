@@ -66,6 +66,11 @@ pub enum Command {
     },
     Close(TabId),
     Unload(TabId),
+    SleepIdleTabs {
+        window: WindowId,
+        tabs: Vec<TabId>,
+        reply: mpsc::Sender<Vec<TabId>>,
+    },
     Wake {
         tab: TabId,
         url: Option<String>,
@@ -173,6 +178,10 @@ pub enum Event {
         tab: TabId,
         playing: bool,
         muted: bool,
+    },
+    MediaCapture {
+        tab: TabId,
+        capturing: bool,
     },
     MediaPlayback {
         tab: TabId,
@@ -1055,7 +1064,16 @@ impl EngineState {
                 surface,
             } => self.attach(window, tab, surface),
             Command::Close(tab) => self.close(tab),
-            Command::Unload(tab) => self.unload(tab),
+            Command::Unload(tab) => {
+                self.unload(tab);
+            }
+            Command::SleepIdleTabs {
+                window,
+                tabs,
+                reply,
+            } => {
+                let _ = reply.send(self.sleep_idle_tabs(window, tabs));
+            }
             Command::Wake {
                 tab,
                 url,
@@ -1139,6 +1157,7 @@ impl EngineState {
             | Command::Attach { .. }
             | Command::Close(_)
             | Command::Unload(_)
+            | Command::SleepIdleTabs { .. }
             | Command::Wake { .. }
             | Command::OpenPrivateWindow(_)
             | Command::CloseWindow(..)
@@ -1452,6 +1471,7 @@ fn connect_signals(
     }
     connect_cursor_signal(tab, web_view, events);
     connect_state_signals(tab, web_view, events);
+    tab_unload::connect_capture_signals(tab, web_view, events);
     send_navigation(tab, web_view, events);
     if !private {
         hooks.connect_site_routes(tab, web_view);

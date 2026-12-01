@@ -1,12 +1,13 @@
 //! Window lifecycle, live tab transfers and per-window session snapshots.
 
 use std::collections::{HashMap, HashSet};
+use std::time::Instant;
 
 use anyhow::{Context as _, Result};
 use gpui_kit::*;
 
 use super::window_picker::WindowPicker;
-use super::{Browser, NewWindow, SidebarView, TabState, is_internal_url};
+use super::{Browser, NewWindow, SidebarView, TabState, ViewLifecycle, is_internal_url};
 use crate::browser_app::{self, BrowserWindow, StartWindow};
 use crate::containers::ContainerId;
 use crate::engine::{Command, Event, TabId};
@@ -158,6 +159,7 @@ impl Browser {
     }
 
     pub(crate) fn refresh_preferences(&mut self, cx: &mut Context<Self>) {
+        self.refresh_idle_sleep_pref(cx);
         if self.apply_tree_limit() {
             self.session_changed(cx);
         }
@@ -176,6 +178,7 @@ impl Browser {
             | Event::Loading { tab, .. }
             | Event::SiteConnection { tab, .. }
             | Event::Audio { tab, .. }
+            | Event::MediaCapture { tab, .. }
             | Event::MediaPlayback { tab, .. }
             | Event::Favicon { tab, .. }
             | Event::ContainerChanged { tab, .. }
@@ -409,12 +412,21 @@ impl Browser {
         if ids.contains(&self.active) {
             self.close_logins(cx);
         }
-        ids.iter()
-            .filter_map(|id| {
-                self.panel_settings.remove(id);
-                self.tabs.remove(id).map(|state| (*id, state))
+        let states = ids
+            .iter()
+            .filter_map(|&id| {
+                self.panel_settings.remove(&id);
+                let mut state = self.tabs.remove(&id)?;
+                self.remove_idle_sleep_candidate(id, state.background_since);
+                // A moved background tab keeps its age; a moved foreground tab starts now.
+                if state.view == ViewLifecycle::Live && state.background_since.is_none() {
+                    state.background_since = Some(Instant::now());
+                }
+                Some((id, state))
             })
-            .collect()
+            .collect();
+        self.schedule_idle_sleep(cx);
+        states
     }
 
     fn receive_moved_tabs(
@@ -431,11 +443,13 @@ impl Browser {
         } else {
             active.filter(|id| incoming.panel(*id) == Some(self.active_panel))
         };
+        let incoming_ids: Vec<_> = incoming.ids().collect();
         self.tree.append_tabs(incoming);
         self.tabs.extend(states);
         if let Some(id) = select {
             self.select_tab(id, window, cx);
         }
+        self.refresh_idle_sleep_tabs(incoming_ids, cx);
         if empty {
             self.focus_content(window, cx);
         }

@@ -153,11 +153,13 @@ impl Browser {
                 );
             }
             self.apply_bookmark_tab_details(tab, entry.bookmark.details.as_ref());
+            self.refresh_idle_sleep_tabs([tab], cx);
             return Some(tab);
         }
         let placement = parent.map_or(Placement::PanelEnd, Placement::LastChildOf);
         let tab = self.create_web_tab_in(panel, placement, entry.container.clone(), window, cx)?;
         self.apply_bookmark_tab_details(tab, entry.bookmark.details.as_ref());
+        self.refresh_idle_sleep_tabs([tab], cx);
         self.load_bookmark_tab(tab, entry.bookmark, window, cx);
         Some(tab)
     }
