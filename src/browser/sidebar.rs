@@ -8,7 +8,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::bookmarks_panel::BOOKMARKS_NAV;
-use super::style::{self, PanelColor, icon};
+use super::style::{self, PanelColor, icon, scaled_px};
 use super::{Browser, SidebarView, TabState};
 use crate::containers::ContainerColor;
 use crate::engine::TabId;
@@ -78,11 +78,11 @@ pub struct DragPreview {
 impl Render for DragPreview {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
-            .px(px(8.))
-            .py(px(4.))
-            .max_w(px(220.))
+            .px(scaled_px(8.))
+            .py(scaled_px(4.))
+            .max_w(scaled_px(220.))
             .truncate()
-            .rounded(px(style::RADIUS))
+            .rounded(scaled_px(style::RADIUS))
             .bg(style::toolbar_bg())
             .text_color(style::active_fg())
             .text_size(style::tab_font())
@@ -108,7 +108,7 @@ fn zone_at(bounds: Bounds<Pixels>, y: Pixels) -> Zone {
 fn icon_svg(data: &'static [u8], size: f32, color: impl Into<Hsla>) -> Svg {
     svg()
         .data(data)
-        .size(px(size))
+        .size(scaled_px(size))
         .flex_none()
         .text_color(color)
 }
@@ -116,8 +116,8 @@ fn icon_svg(data: &'static [u8], size: f32, color: impl Into<Hsla>) -> Svg {
 impl Browser {
     pub(super) fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex_full()
-            .w(px(style::SIDEBAR_WIDTH))
-            .pt(px(style::SIDEBAR_TOP))
+            .w(scaled_px(style::SIDEBAR_WIDTH))
+            .pt(scaled_px(style::SIDEBAR_TOP))
             .flex_none()
             .relative()
             .bg(style::frame_bg())
@@ -149,7 +149,7 @@ impl Browser {
             .collect();
         let hidden_exists = shown.len() < PANELS.len();
         let width = nav_button_width(shown.len() + usize::from(hidden_exists) + 3);
-        let fit = |button: Stateful<Div>| button.w(px(width));
+        let fit = |button: Stateful<Div>| button.w(scaled_px(width));
         nav_bar_frame()
             .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
                 this.switch_panel_by_wheel(event, window, cx)
@@ -165,7 +165,7 @@ impl Browser {
             .child(fit(self.render_bookmarks_button(cx)))
             .child(div().flex_1())
             .child(fit(self.render_history_button(cx)))
-            .child(div().w(px(style::NAV_CONTROL_SPACER)).flex_none())
+            .child(div().w(scaled_px(style::NAV_CONTROL_SPACER)).flex_none())
             .child(fit(self.render_settings_button(cx)))
     }
 
@@ -233,8 +233,8 @@ impl Browser {
                 .absolute()
                 .top_0()
                 .right_0()
-                .text_size(px(style::NAV_COUNT_FONT))
-                .line_height(px(style::NAV_COUNT_LINE))
+                .text_size(scaled_px(style::NAV_COUNT_FONT))
+                .line_height(scaled_px(style::NAV_COUNT_LINE))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(style::frame_fg())
                 .when(count == 0, |this| this.opacity(0.5))
@@ -251,11 +251,11 @@ impl Browser {
         v_flex()
             .id("hidden-panels")
             .absolute()
-            .top(px(style::SIDEBAR_TOP + style::NAV_HEIGHT))
-            .left(px(style::MARGIN))
-            .p(px(style::MARGIN))
-            .gap(px(style::MARGIN))
-            .rounded(px(style::RADIUS + style::MARGIN))
+            .top(scaled_px(style::SIDEBAR_TOP + style::NAV_HEIGHT))
+            .left(scaled_px(style::MARGIN))
+            .p(scaled_px(style::MARGIN))
+            .gap(scaled_px(style::MARGIN))
+            .rounded(scaled_px(style::RADIUS + style::MARGIN))
             .bg(style::toolbar_bg())
             .shadow_lg()
             .occlude()
@@ -273,13 +273,13 @@ impl Browser {
     fn render_hidden_panel_row(&self, panel: PanelId, cx: &mut Context<Self>) -> Stateful<Div> {
         h_flex()
             .id(("hidden-panel", panel))
-            .h(px(style::NAV_BUTTON))
-            .pr(px(12.))
-            .gap(px(7.))
-            .rounded(px(style::RADIUS))
+            .h(scaled_px(style::NAV_BUTTON))
+            .pr(scaled_px(12.))
+            .gap(scaled_px(7.))
+            .rounded(scaled_px(style::RADIUS))
             .hover(|row| row.bg(style::hover_overlay()))
             .text_color(PANELS[panel].color.rgb())
-            .child(div().w(px(7.)))
+            .child(div().w(scaled_px(7.)))
             .child(icon_svg(PANELS[panel].icon, 16., PANELS[panel].color.rgb()))
             .child(PANELS[panel].name)
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -296,17 +296,17 @@ impl Browser {
             .id("pinned-bar")
             .flex_none()
             .flex_wrap()
-            .gap(px(style::GRID_GAP))
-            .px(px(style::GRID_INSET))
+            .gap(scaled_px(style::GRID_GAP))
+            .px(scaled_px(style::GRID_INSET))
             .when(!pinned.is_empty() || dragging, |this| {
-                this.pb(px(style::GRID_GAP))
+                this.pb(scaled_px(style::GRID_GAP))
             })
             .children(pinned.into_iter().map(|id| self.render_pinned_tab(id, cx)))
             .when(dragging, |this| {
                 this.child(
                     div()
-                        .size(px(style::PINNED_SIZE))
-                        .rounded(px(style::RADIUS))
+                        .size(scaled_px(style::PINNED_SIZE))
+                        .rounded(scaled_px(style::RADIUS))
                         .border_1()
                         .border_dashed()
                         .border_color(if marked {
@@ -332,13 +332,13 @@ impl Browser {
         let active = id == self.active;
         let panel = self.tree.panel(id).unwrap_or(0);
         let tab = self.tabs.get(&id);
-        let favicon_offset = px((style::PINNED_SIZE - style::PINNED_FAVICON) / 2.0);
+        let favicon_offset = scaled_px((style::PINNED_SIZE - style::PINNED_FAVICON) / 2.0);
         div()
             .id(("pinned", id as usize))
             .relative()
-            .size(px(style::PINNED_SIZE))
+            .size(scaled_px(style::PINNED_SIZE))
             .flex_none()
-            .rounded(px(style::RADIUS))
+            .rounded(scaled_px(style::RADIUS))
             .when(active, |this| {
                 this.bg(style::active_bg()).shadow(active_tab_shadow())
             })
@@ -395,8 +395,8 @@ impl Browser {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .px(px(style::MARGIN))
-            .gap(px(style::MARGIN))
+            .px(scaled_px(style::MARGIN))
+            .gap(scaled_px(style::MARGIN))
             .children(
                 rows.iter()
                     .enumerate()
@@ -408,9 +408,9 @@ impl Browser {
                     .id("tab-list-end")
                     .relative()
                     .flex_1()
-                    .min_h(px(64.))
+                    .min_h(scaled_px(64.))
                     .when_some(end_level, |this, level| {
-                        this.child(drop_line(level, px(-style::MARGIN)))
+                        this.child(drop_line(level, scaled_px(-style::MARGIN)))
                     })
                     .on_drag_move(
                         cx.listener(|this, event: &DragMoveEvent<DraggedTab>, _, cx| {
@@ -443,13 +443,13 @@ impl Browser {
             .group("tab-row")
             .relative()
             .flex_none()
-            .h(px(style::TAB_HEIGHT))
-            .pl(px(row.level as f32 * style::INDENT))
+            .h(scaled_px(style::TAB_HEIGHT))
+            .pl(scaled_px(row.level as f32 * style::INDENT))
             .children((0..row.level).map(|depth| level_line(row.level, depth)))
             .child(self.render_tab_body(row, active, tab, marker == Some(Zone::Inside), cx))
             .when_some(marker.zip(marker_level), |this, (zone, level)| match zone {
-                Zone::Before => this.child(drop_line(level, px(-style::MARGIN))),
-                Zone::After => this.child(drop_line(level, px(style::TAB_HEIGHT))),
+                Zone::Before => this.child(drop_line(level, scaled_px(-style::MARGIN))),
+                Zone::After => this.child(drop_line(level, scaled_px(style::TAB_HEIGHT))),
                 Zone::Inside => this,
             })
             .map(|this| self.register_tab_interactions(this, id, cx))
@@ -504,7 +504,7 @@ impl Browser {
         div()
             .relative()
             .size_full()
-            .rounded(px(style::RADIUS))
+            .rounded(scaled_px(style::RADIUS))
             .when(active, |this| {
                 this.bg(style::active_bg())
                     .text_color(style::active_fg())
@@ -540,11 +540,13 @@ impl Browser {
         };
         div()
             .absolute()
-            .top(px(style::TAB_PADDING + style::TITLE_PADDING))
-            .left(px(style::TAB_PADDING + style::FAV_MARGIN + title_indent))
-            .right(px(style::TAB_PADDING * 2.0))
-            .group_hover("tab-row", |s| s.right(px(style::TAB_HEIGHT)))
-            .line_height(px(style::TITLE_LINE))
+            .top(scaled_px(style::TAB_PADDING + style::TITLE_PADDING))
+            .left(scaled_px(
+                style::TAB_PADDING + style::FAV_MARGIN + title_indent,
+            ))
+            .right(scaled_px(style::TAB_PADDING * 2.0))
+            .group_hover("tab-row", |s| s.right(scaled_px(style::TAB_HEIGHT)))
+            .line_height(scaled_px(style::TITLE_LINE))
             .truncate()
             .child(tab.map_or_else(|| SharedString::from(""), |t| t.title.clone()))
     }
@@ -562,9 +564,9 @@ impl Browser {
         div()
             .id(("favicon", id as usize))
             .absolute()
-            .top(px(offset))
-            .left(px(offset))
-            .size(px(style::FAVICON))
+            .top(scaled_px(offset))
+            .left(scaled_px(offset))
+            .size(scaled_px(style::FAVICON))
             .group("favicon")
             .child(favicon_box(tab, active, row.folded, style::FAVICON))
             .when(row.is_parent, |this| {
@@ -578,10 +580,10 @@ impl Browser {
                 this.child(
                     div()
                         .absolute()
-                        .right(px(-2.))
-                        .bottom(px(-6.))
+                        .right(scaled_px(-2.))
+                        .bottom(scaled_px(-6.))
                         .text_size(style::count_font())
-                        .line_height(px(10.))
+                        .line_height(scaled_px(10.))
                         .child(row.branch_len.to_string()),
                 )
             })
@@ -597,19 +599,21 @@ impl Browser {
         div()
             .id(("audio", id as usize))
             .absolute()
-            .top(px(style::TAB_PADDING
-                + (style::TITLE_LINE + style::TITLE_PADDING * 2.0 - size)
-                    / 2.0))
-            .left(px(style::TAB_PADDING + style::FAVICON + style::FAV_MARGIN))
-            .size(px(size))
+            .top(scaled_px(
+                style::TAB_PADDING + (style::TITLE_LINE + style::TITLE_PADDING * 2.0 - size) / 2.0,
+            ))
+            .left(scaled_px(
+                style::TAB_PADDING + style::FAVICON + style::FAV_MARGIN,
+            ))
+            .size(scaled_px(size))
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(style::RADIUS))
+            .rounded(scaled_px(style::RADIUS))
             .hover(|s| s.bg(style::with_opacity(style::active_fg(), 0.12)))
             .child(icon_svg(
                 if tab.muted { icon::MUTE } else { icon::LOUD },
-                12.,
+                style::AUDIO_ICON_SIZE,
                 tab_fg(id == self.active),
             ))
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -623,13 +627,13 @@ impl Browser {
         div()
             .id(("close", id as usize))
             .absolute()
-            .top(px(style::CLOSE_MARGIN))
-            .right(px(style::CLOSE_MARGIN))
-            .size(px(size))
+            .top(scaled_px(style::CLOSE_MARGIN))
+            .right(scaled_px(style::CLOSE_MARGIN))
+            .size(scaled_px(size))
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(style::RADIUS - style::CLOSE_MARGIN))
+            .rounded(scaled_px(style::RADIUS - style::CLOSE_MARGIN))
             .invisible()
             .group_hover("tab-row", |s| s.visible())
             .hover(|s| s.bg(style::hover_overlay()))
@@ -646,7 +650,7 @@ impl Browser {
         let panel = self.active_panel;
         h_flex()
             .flex_none()
-            .gap(px(style::MARGIN))
+            .gap(scaled_px(style::MARGIN))
             .child(
                 new_tab_button("new-tab", icon::PLUS, style::frame_fg())
                     .flex_1()
@@ -665,7 +669,7 @@ impl Browser {
                         PANELS[panel].icon,
                         PANELS[panel].color.rgb(),
                     )
-                    .w(px(style::NEW_TAB_BUTTON))
+                    .w(scaled_px(style::NEW_TAB_BUTTON))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.open_tab(panel, Placement::PanelStart, Some(home.into()), window, cx)
                     })),
@@ -690,7 +694,7 @@ impl Browser {
 
     /// Whole tree levels the pointer moved left of where the drag started.
     fn level_offset(&self, x: Pixels) -> i32 {
-        ((x - self.press_x) / px(style::DROP_LEVEL_STEP)) as i32
+        ((x - self.press_x) / scaled_px(style::DROP_LEVEL_STEP)) as i32
     }
 
     /// The marker's zone if it points at row `index`.
@@ -719,7 +723,7 @@ impl Browser {
         if !self.prefs.borrow().bool("sidebar.wheel_switches_panels") {
             return;
         }
-        let dy = event.delta.pixel_delta(px(style::TAB_HEIGHT)).y;
+        let dy = event.delta.pixel_delta(scaled_px(style::TAB_HEIGHT)).y;
         if dy == px(0.) || self.wheel_switched.elapsed() < Duration::from_millis(128) {
             return;
         }
@@ -791,12 +795,12 @@ fn nav_bar_frame() -> Stateful<Div> {
     h_flex()
         .id("nav-bar")
         .flex_none()
-        .h(px(style::NAV_HEIGHT))
+        .h(scaled_px(style::NAV_HEIGHT))
         .items_center()
-        .gap(px(style::GRID_GAP))
-        .pl(px(style::GRID_INSET))
-        .pr(px(style::MARGIN))
-        .mb(px(style::MARGIN))
+        .gap(scaled_px(style::GRID_GAP))
+        .pl(scaled_px(style::GRID_INSET))
+        .pr(scaled_px(style::MARGIN))
+        .mb(scaled_px(style::MARGIN))
         .bg(style::toolbar_bg())
         .text_color(style::toolbar_fg())
 }
@@ -818,18 +822,19 @@ fn nav_button(
     div()
         .id(id)
         .relative()
-        .size(px(style::NAV_BUTTON))
+        .size(scaled_px(style::NAV_BUTTON))
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(style::RADIUS))
+        .rounded(scaled_px(style::RADIUS))
         .when(active, |this| {
             this.bg(style::nav_active_bg()).shadow(vec![
                 BoxShadow::new(px(0.), px(0.), rgba(0xffffff12).into())
-                    .spread_radius(px(1.))
+                    .spread_radius(scaled_px(1.))
                     .inset(),
-                BoxShadow::new(px(0.), px(1.), rgba(0x00000036).into()).blur_radius(px(3.)),
+                BoxShadow::new(px(0.), scaled_px(1.), rgba(0x00000036).into())
+                    .blur_radius(scaled_px(3.)),
             ])
         })
         .when(!active, |this| this.hover(|s| s.bg(style::hover_overlay())))
@@ -840,11 +845,11 @@ fn nav_button(
 /// Sidebery's dark active-element shadow, shared by rows and pinned tabs.
 fn active_tab_shadow() -> Vec<BoxShadow> {
     vec![
-        BoxShadow::new(px(0.), px(1.), rgba(0x00000048).into())
-            .blur_radius(px(4.))
-            .spread_radius(px(-1.)),
+        BoxShadow::new(px(0.), scaled_px(1.), rgba(0x00000048).into())
+            .blur_radius(scaled_px(4.))
+            .spread_radius(scaled_px(-1.)),
         BoxShadow::new(px(0.), px(0.), rgba(0xffffff08).into())
-            .spread_radius(px(1.))
+            .spread_radius(scaled_px(1.))
             .inset(),
     ]
 }
@@ -852,11 +857,11 @@ fn active_tab_shadow() -> Vec<BoxShadow> {
 fn new_tab_button(id: &'static str, data: &'static [u8], color: Rgba) -> Stateful<Div> {
     div()
         .id(id)
-        .h(px(style::NEW_TAB_BUTTON))
+        .h(scaled_px(style::NEW_TAB_BUTTON))
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(style::RADIUS))
+        .rounded(scaled_px(style::RADIUS))
         .hover(|s| s.bg(style::hover_overlay()))
         .active(|s| s.bg(style::pressed_overlay()))
         .child(icon_svg(data, 16., color))
@@ -868,14 +873,14 @@ fn favicon_box(tab: Option<&TabState>, active: bool, folded: bool, size: f32) ->
     let loading = tab.is_some_and(|t| t.loading);
     let fg = tab_fg(active);
     let icon: AnyElement = match tab.and_then(|t| t.favicon.clone()) {
-        Some(image) => img(image).size(px(size)).into_any_element(),
+        Some(image) => img(image).size(scaled_px(size)).into_any_element(),
         None => icon_svg(icon::WEB, size, fg)
             .opacity(0.8)
             .into_any_element(),
     };
     div()
         .relative()
-        .size(px(size))
+        .size(scaled_px(size))
         .child(
             div()
                 .size_full()
@@ -891,9 +896,9 @@ fn spinner(fg: Rgba) -> Div {
     let place = |svg: Svg| svg.absolute().top_0().left_0();
     div()
         .absolute()
-        .right(px(-4.))
-        .bottom(px(-4.))
-        .size(px(12.))
+        .right(scaled_px(-4.))
+        .bottom(scaled_px(-4.))
+        .size(scaled_px(12.))
         .child(place(icon_svg(
             icon::SPINNER_TRACK,
             12.,
@@ -930,11 +935,11 @@ fn pinned_audio_badge(tab: &TabState) -> Div {
         .absolute()
         .top_0()
         .right_0()
-        .size(px(16.))
+        .size(scaled_px(16.))
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(style::RADIUS - 1.0))
+        .rounded(scaled_px(style::RADIUS - 1.0))
         .bg(style::frame_bg())
         .border_1()
         .border_color(rgb(0x7a7a7a))
@@ -959,10 +964,10 @@ fn level_line(level: usize, depth: usize) -> Div {
     let x = (level - depth) as f32 * style::INDENT - style::INDENT / 2.0;
     div()
         .absolute()
-        .left(px(x))
-        .top(px(-(4.0 + style::MARGIN)))
-        .w(px(1.))
-        .h(px(style::TAB_HEIGHT + style::MARGIN))
+        .left(scaled_px(x))
+        .top(scaled_px(-(4.0 + style::MARGIN)))
+        .w(scaled_px(1.))
+        .h(scaled_px(style::TAB_HEIGHT + style::MARGIN))
         .bg(style::indent_line())
 }
 
@@ -970,10 +975,10 @@ fn level_line(level: usize, depth: usize) -> Div {
 fn drop_line(level: usize, top: Pixels) -> Div {
     div()
         .absolute()
-        .left(px(level as f32 * style::INDENT))
+        .left(scaled_px(level as f32 * style::INDENT))
         .right_0()
         .top(top)
-        .h(px(style::MARGIN))
-        .rounded(px(1.))
+        .h(scaled_px(style::MARGIN))
+        .rounded(scaled_px(1.))
         .bg(style::accent())
 }

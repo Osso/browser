@@ -5,14 +5,42 @@
 //! `sidebar/bar.pinned-tabs.styl`, `sidebar/panel.tabs.styl`). Colours are
 //! Sidebery's dark fallbacks, used when the Firefox theme gives none.
 
+use std::sync::OnceLock;
+
 use gpui_kit::{Hsla, Pixels, Rgba, px, rgb, rgba};
+
+const DEFAULT_TEXT_SCALE: f64 = 1.0;
+static DESKTOP_TEXT_SCALE: OnceLock<f64> = OnceLock::new();
+
+pub fn initialize_text_scale(factor: f64) {
+    DESKTOP_TEXT_SCALE
+        .set(factor)
+        .expect("desktop text scale is set once at startup");
+}
+
+pub fn text_scale() -> f64 {
+    DESKTOP_TEXT_SCALE
+        .get()
+        .copied()
+        .unwrap_or(DEFAULT_TEXT_SCALE)
+}
+
+/// Chrome lengths are logical pixels; the compositor applies output scale.
+pub fn scaled_px(base: f32) -> Pixels {
+    px(base * text_scale() as f32)
+}
+
+/// GPUI uses a 16 px base rem for built-in control sizes and fonts.
+pub fn rem_size() -> Pixels {
+    scaled_px(16.0)
+}
 
 /// Root font size for font size "s" (`services/styles.fg.ts`).
 const ROOT_FONT: f32 = 15.5;
 
 /// Sidebery's `rem(n)`: n/16 of the root font size.
 fn rem(n: f32) -> Pixels {
-    px(n / 16.0 * ROOT_FONT)
+    scaled_px(n / 16.0 * ROOT_FONT)
 }
 
 pub fn tab_font() -> Pixels {
@@ -24,8 +52,8 @@ pub fn count_font() -> Pixels {
     rem(9.0)
 }
 
-// Measured in Firefox with the user's profile on the 13/12 private seat.
-pub const SIDEBAR_WIDTH: f32 = 207.0;
+// The Firefox sidebar is 14 em at an 11 pt system font size.
+pub const SIDEBAR_WIDTH: f32 = 205.5;
 pub const SIDEBAR_TOP: f32 = 2.0;
 
 // vars.styl, density "default".
@@ -61,6 +89,8 @@ pub const NAV_CONTROL_SPACER: f32 = 4.0;
 
 // panel.tabs.styl
 pub const NEW_TAB_BUTTON: f32 = 30.0;
+pub const HISTORY_FILTER_HEIGHT: f32 = 30.0;
+pub const AUDIO_ICON_SIZE: f32 = 12.0;
 
 /// Pixels the pointer moves left per tree level when dropping
 /// (`drag-and-drop.fg.ts`: `(clientX - startX) / 12`).
@@ -167,18 +197,23 @@ pub mod icon {
     pub const TRASH: &[u8] = include_bytes!("../../assets/icons/trash.svg");
 }
 
-// Firefox's compact toolbar has adjacent targets with smaller hover plates.
-pub const TOOLBAR_HEIGHT: f32 = 36.0;
+// Firefox's live toolbar has adjacent targets with smaller hover plates.
+pub const TOOLBAR_HEIGHT: f32 = 40.0;
 pub const TOOLBAR_PADDING: f32 = 8.0;
-pub const TOOLBAR_NAV_SLOT: f32 = 32.0;
-pub const TOOLBAR_NAV_PLATE: f32 = 28.0;
+pub const TOOLBAR_NAV_SLOT: f32 = 36.0;
+pub const TOOLBAR_NAV_PLATE: f32 = 32.0;
 pub const TOOLBAR_NAV_ICON: f32 = 16.0;
 pub const TOOLBAR_ADDRESS_GAP: f32 = 6.0;
-pub const ADDRESS_HEIGHT: f32 = 28.0;
+pub const ADDRESS_HEIGHT: f32 = 32.0;
+pub const ADDRESS_ICON: f32 = 20.0;
+pub const ADDRESS_ICON_GAP: f32 = 8.0;
+pub const SUGGESTION_OFFSET: f32 = 3.0;
+pub const SUGGESTION_PADDING: f32 = 4.0;
 
 // Balance Firefox's asymmetric insets with the page frame's uniform gap.
 pub const PAGE_GAP: f32 = 1.0;
 pub const PAGE_BORDER: f32 = 1.0;
+pub const PAGE_RADIUS: f32 = 13.0;
 pub const PAGE_BORDER_COLOR: u32 = 0x14367b;
 
 pub fn address_bg() -> Rgba {

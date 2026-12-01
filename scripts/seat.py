@@ -19,9 +19,11 @@ import threading
 import time
 from pathlib import Path
 
+from layout import ROOT, TEXT_SCALE
+
 # Built by `cargo build --example vpointer`.
-DEFAULT_TARGET = Path(__file__).resolve().parent.parent / "target"
-VPOINTER = Path(os.environ.get("CARGO_TARGET_DIR", DEFAULT_TARGET)) / "debug/examples/vpointer"
+TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
+VPOINTER = TARGET.resolve() / "debug/examples/vpointer"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
@@ -105,6 +107,12 @@ animations {{
 """
 
 
+def write_text_scale(config_home: Path):
+    settings = config_home / "glib-2.0/settings"
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text(f"[org/gnome/desktop/interface]\ntext-scaling-factor={TEXT_SCALE}\n")
+
+
 class Seat:
     """`scale` runs the app inside a nested niri with that output scale,
     since cage's headless output is always scale 1."""
@@ -127,10 +135,12 @@ class Seat:
             XDG_DATA_HOME=str(out / "data"),
             XDG_CONFIG_HOME=str(out / "config"),
             XDG_CACHE_HOME=str(out / "cache"),
+            GSETTINGS_BACKEND="keyfile",
         )
         if renderer == "pixman":
             base["VK_DRIVER_FILES"] = "/usr/share/vulkan/icd.d/lvp_icd.json"
         base.update(env or {})
+        write_text_scale(Path(base["XDG_CONFIG_HOME"]))
         # Append mode: the nested niri's app wrapper appends to the same file.
         (out / "app.log").write_text("")
         self.log = open(out / "app.log", "a")

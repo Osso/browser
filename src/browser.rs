@@ -23,7 +23,7 @@ mod config_page;
 mod history_panel;
 mod logins;
 mod sidebar;
-mod style;
+pub(crate) mod style;
 mod toolbar;
 
 use crate::Profile;
@@ -976,12 +976,12 @@ impl Browser {
                 div()
                     .flex_1()
                     .min_h_0()
-                    .m(px(style::PAGE_GAP))
+                    .m(style::scaled_px(style::PAGE_GAP))
                     .relative()
                     .child(
                         div()
                             .size_full()
-                            .border(px(style::PAGE_BORDER))
+                            .border(style::scaled_px(style::PAGE_BORDER))
                             .border_color(rgb(style::PAGE_BORDER_COLOR))
                             .child(content),
                     )
@@ -989,7 +989,7 @@ impl Browser {
                         this.children(self.page.read(cx).corner_overlay(
                             style::frame_bg(),
                             rgb(style::PAGE_BORDER_COLOR),
-                            px(style::PAGE_BORDER),
+                            style::scaled_px(style::PAGE_BORDER),
                         ))
                     }),
             )
@@ -1006,7 +1006,11 @@ impl Browser {
             .bg(style::toolbar_bg())
             .text_color(style::toolbar_fg())
             .child("Search:")
-            .child(div().w(px(110.)).child(format!("[{}]", engine.name)))
+            .child(
+                div()
+                    .w(style::scaled_px(110.))
+                    .child(format!("[{}]", engine.name)),
+            )
             .child(div().flex_1().child(Input::new(&self.search_input)))
             .child(
                 Button::new("execute-search")

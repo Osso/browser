@@ -1,10 +1,10 @@
-"""Scale-1 browser geometry for the default 1280×720 private seat.
+"""Browser geometry in the default scale-1 output of the 1280×720 private seat.
 
-Read the shared Rust style tokens at import time. Values not exposed as
-style tokens mirror the small layout offsets in toolbar.rs, sidebar.rs,
-history_panel.rs and config_page.rs. Fixture positions are page-local.
+BROWSER_SEAT_TEXT_SCALE sets the GNOME text factor, not the output scale.
+Values not exposed as Rust style tokens mirror the local control offsets.
 """
 
+import os
 import re
 from pathlib import Path
 
@@ -23,9 +23,15 @@ def style_constants():
     return values
 
 
-# Seat clicks and screenshot crops use integer pixels at scale 1. Keep the
-# precision of the Rust arithmetic until all expressions have been evaluated.
-STYLE = {name: round(value) for name, value in style_constants().items()}
+TEXT_SCALE = float(os.environ.get("BROWSER_SEAT_TEXT_SCALE", "1.0"))
+
+
+def seat_px(base):
+    return round(base * TEXT_SCALE)
+
+
+# Keep the precision of the Rust arithmetic until all expressions are evaluated.
+STYLE = {name: seat_px(value) for name, value in style_constants().items()}
 SIDEBAR_WIDTH = STYLE["SIDEBAR_WIDTH"]
 TOOLBAR_HEIGHT = STYLE["TOOLBAR_HEIGHT"]
 ADDRESS_HEIGHT = STYLE["ADDRESS_HEIGHT"]
@@ -46,7 +52,7 @@ PAGE_ORIGIN = (PAGE_X, PAGE_Y)
 
 
 def page_point(x, y):
-    return PAGE_X + x, PAGE_Y + y
+    return PAGE_X + seat_px(x), PAGE_Y + seat_px(y)
 
 
 def page_crop(left, top, right, bottom):
@@ -68,8 +74,9 @@ ADDRESS_LEFT = SIDEBAR_WIDTH + TOOLBAR_PADDING + 3 * TOOLBAR_NAV_SLOT + STYLE["T
 ADDRESS_RIGHT = SCREEN_WIDTH - TOOLBAR_PADDING
 ADDRESS_TOP = (TOOLBAR_HEIGHT - ADDRESS_HEIGHT) // 2
 ADDRESS_BOTTOM = ADDRESS_TOP + ADDRESS_HEIGHT
-# Security icon 20px, followed by an 8px gap. Include one pixel before the text.
-ADDRESS_TEXT_LEFT = ADDRESS_LEFT + STYLE["ADDRESS_PADDING"] + 20 + 8 - 1
+# Include one pixel before the text.
+ADDRESS_TEXT_LEFT = (ADDRESS_LEFT + STYLE["ADDRESS_PADDING"]
+                     + STYLE["ADDRESS_ICON"] + STYLE["ADDRESS_ICON_GAP"] - 1)
 # OCR only the text-bearing interior; the focused capsule edge looks like ')'.
 ADDRESS_REGION = (ADDRESS_TEXT_LEFT, ADDRESS_TOP + 2,
                   ADDRESS_RIGHT - STYLE["ADDRESS_RADIUS"], ADDRESS_BOTTOM - 2)
@@ -97,9 +104,10 @@ def bookmark_popup(anchor, *, editor=False):
     y = min(anchor[1], SCREEN_HEIGHT - BOOKMARK_POPUP_MAX_HEIGHT)
     height = 225 if editor else 205
     return x + 5, y + 5, x + width - 5, y + height
-# Dropdown offset +3px, then 1px border and 4px padding before its rows.
-SUGGESTION_TOP = ADDRESS_BOTTOM + 3
-SUGGESTION_ROWS_TOP = SUGGESTION_TOP + 5
+
+
+SUGGESTION_TOP = ADDRESS_BOTTOM + STYLE["SUGGESTION_OFFSET"]
+SUGGESTION_ROWS_TOP = SUGGESTION_TOP + 1 + STYLE["SUGGESTION_PADDING"]
 
 
 def suggestion_crop(index, width=385):
@@ -143,17 +151,16 @@ REDDIT_NEW_TAB = (SIDEBAR_WIDTH // 2, TAB_LIST_TOP + STYLE["NEW_TAB_BUTTON"] // 
 TAB_LIST_REGION = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, TAB_LIST_TOP + 5 * TAB_PITCH)
 TWO_TAB_REGION = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, TAB_LIST_TOP + 2 * TAB_PITCH)
 
-# History panel's fixed 30px filter and bottom clear-history row.
-HISTORY_FILTER_HEIGHT = 30
+HISTORY_FILTER_HEIGHT = STYLE["HISTORY_FILTER_HEIGHT"]
 HISTORY_FILTER = (SIDEBAR_WIDTH // 2, TAB_LIST_TOP + HISTORY_FILTER_HEIGHT // 2)
-HISTORY_SIDEBAR = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, TAB_LIST_TOP + 264)
+HISTORY_SIDEBAR = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, TAB_LIST_TOP + seat_px(264))
 HISTORY_ROWS = (0, TAB_LIST_TOP + HISTORY_FILTER_HEIGHT + 2 * MARGIN,
                 SIDEBAR_WIDTH, HISTORY_SIDEBAR[3])
-HISTORY_CLEAR = (0, SCREEN_HEIGHT - TAB_HEIGHT - 10, SIDEBAR_WIDTH, SCREEN_HEIGHT)
+HISTORY_CLEAR = (0, SCREEN_HEIGHT - TAB_HEIGHT - seat_px(10), SIDEBAR_WIDTH, SCREEN_HEIGHT)
 HISTORY_CLEAR_CLICK = (SIDEBAR_WIDTH // 2, SCREEN_HEIGHT - TAB_HEIGHT // 2 - MARGIN)
 
-# Audio button icon is 12px, centered within the styled button on row one.
-AUDIO_ICON_SIZE = 12
+# The audio icon is centered within the styled button on row one.
+AUDIO_ICON_SIZE = STYLE["AUDIO_ICON_SIZE"]
 AUDIO_BADGE_CLICK = (MARGIN + STYLE["TAB_PADDING"] + STYLE["FAVICON"] + STYLE["FAV_MARGIN"]
                      + STYLE["AUDIO_BUTTON"] // 2, FIRST_TAB_ROW[1])
 AUDIO_BADGE = tuple(value + sign * AUDIO_ICON_SIZE // 2
@@ -164,24 +171,25 @@ AUDIO_BACKGROUND = (AUDIO_BADGE[0] - 2, AUDIO_BADGE[1] - 2)
 PROBE_FIELD = page_point(222, 268)
 PROBE_LINK = page_point(102, 330)
 PROBE_FIELD_TEXT = page_crop(22, 254, 424, 283)
-PROBE_MARKER_START = (SCREEN_WIDTH - PAGE_INSET - 120, PAGE_Y + 40)
-PROBE_MARKER_END = (SCREEN_WIDTH - PAGE_INSET - 41, PAGE_Y + 119)
+PROBE_MARKER_START = (SCREEN_WIDTH - PAGE_INSET - seat_px(120), PAGE_Y + seat_px(40))
+PROBE_MARKER_END = (SCREEN_WIDTH - PAGE_INSET - seat_px(41), PAGE_Y + seat_px(119))
 PAGE_MIDDLE = (PAGE_X + (SCREEN_WIDTH - PAGE_X) // 2, 500)
 SIDEBAR_EMPTY = (FIRST_TAB_ROW[0], 500)
 SIDEBAR_HOVER = (FIRST_TAB_ROW[0], 300)
 
 CONFIG_FILTER = page_point(240, 32)
-CONFIG_ROW_ACTION = (SCREEN_WIDTH - 43, PAGE_Y + 165)
+CONFIG_ROW_ACTION = (SCREEN_WIDTH - seat_px(43), PAGE_Y + seat_px(165))
 # Page padding, table border and row padding; name and value share the
 # remaining width 3:2 after three gaps and the fixed type/action columns.
-CONFIG_CELL_INSET = 16 + 1 + 12
-CONFIG_CELL_GAP = 12
+CONFIG_CELL_INSET = seat_px(16 + 12) + 1
+CONFIG_CELL_GAP = seat_px(12)
 CONFIG_FLEX_WIDTH = (SCREEN_WIDTH - PAGE_X - PAGE_INSET - 2 * CONFIG_CELL_INSET
-                     - 3 * CONFIG_CELL_GAP - 82 - 88)
+                     - 3 * CONFIG_CELL_GAP - seat_px(82 + 88))
 CONFIG_VALUE_LEFT = PAGE_X + CONFIG_CELL_INSET + CONFIG_FLEX_WIDTH * 3 // 5 + CONFIG_CELL_GAP
-CONFIG_VALUE_EDIT = (CONFIG_VALUE_LEFT + 37, CONFIG_ROW_ACTION[1])
-CONFIG_GOOGLE_CHOICE = (CONFIG_VALUE_LEFT + 44, CONFIG_ROW_ACTION[1])
-CONFIG_WIKIPEDIA_CHOICE = (CONFIG_VALUE_LEFT + 168, CONFIG_ROW_ACTION[1])
-CONFIG_NAME_ROWS = (PAGE_X + 16, PAGE_Y + 137, CONFIG_VALUE_LEFT - 5, SCREEN_HEIGHT - 20)
-CONFIG_VALUE_REGION = (CONFIG_VALUE_LEFT - 1, PAGE_Y + 137, CONFIG_VALUE_LEFT + 314, PAGE_Y + 194)
+CONFIG_VALUE_EDIT = (CONFIG_VALUE_LEFT + seat_px(37), CONFIG_ROW_ACTION[1])
+CONFIG_GOOGLE_CHOICE = (CONFIG_VALUE_LEFT + seat_px(44), CONFIG_ROW_ACTION[1])
+CONFIG_WIKIPEDIA_CHOICE = (CONFIG_VALUE_LEFT + seat_px(168), CONFIG_ROW_ACTION[1])
+CONFIG_NAME_ROWS = (PAGE_X + seat_px(16), PAGE_Y + seat_px(137), CONFIG_VALUE_LEFT - 5, SCREEN_HEIGHT - 20)
+CONFIG_VALUE_REGION = (CONFIG_VALUE_LEFT - 1, PAGE_Y + seat_px(137),
+                       CONFIG_VALUE_LEFT + seat_px(314), PAGE_Y + seat_px(194))
 CONFIG_ERROR_REGION = page_crop(16, 137, 480, 230)

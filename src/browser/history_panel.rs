@@ -12,7 +12,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::style::{self, icon};
+use super::style::{self, icon, scaled_px};
 use crate::history::{Day, History, Visit};
 
 const SECONDS_PER_DAY: i64 = 86_400;
@@ -91,7 +91,7 @@ fn format_time(timestamp_ms: i64, offset_seconds: i32) -> String {
 fn panel_icon(data: &'static [u8]) -> Svg {
     svg()
         .data(data)
-        .size(px(style::FAVICON))
+        .size(scaled_px(style::FAVICON))
         .flex_none()
         .text_color(style::frame_fg())
 }
@@ -111,11 +111,11 @@ fn panel_row(id: impl Into<ElementId>) -> Stateful<Div> {
     h_flex()
         .id(id)
         .w_full()
-        .h(px(style::TAB_HEIGHT))
+        .h(scaled_px(style::TAB_HEIGHT))
         .flex_none()
-        .px(px(6.))
-        .gap(px(5.))
-        .rounded(px(style::RADIUS))
+        .px(scaled_px(6.))
+        .gap(scaled_px(5.))
+        .rounded(scaled_px(style::RADIUS))
         .cursor_pointer()
         .hover(|row| row.bg(style::hover_overlay()))
         .active(|row| row.bg(style::pressed_overlay()))
@@ -179,12 +179,12 @@ impl HistoryPanel {
     fn render_filter(&self, window: &Window, cx: &App) -> Input {
         let focused = self.filter.read(cx).focus_handle(cx).is_focused(window);
         Input::new(&self.filter)
-            .h(px(30.))
+            .h(scaled_px(style::HISTORY_FILTER_HEIGHT))
             .flex_none()
-            .rounded(px(style::RADIUS))
+            .rounded(scaled_px(style::RADIUS))
             .bg(style::toolbar_bg())
             .text_color(style::toolbar_fg())
-            .text_size(px(14.))
+            .text_size(scaled_px(14.))
             .border_1()
             .border_color(style::toolbar_bg())
             .focus_bordered(false)
@@ -194,7 +194,7 @@ impl HistoryPanel {
             .aria_label("Filter history")
             .prefix(
                 h_flex()
-                    .w(px(28.))
+                    .w(scaled_px(28.))
                     .justify_center()
                     .child(panel_icon(icon::SEARCH).text_color(rgb(FILTER_ICON_COLOR))),
             )
@@ -206,7 +206,7 @@ impl HistoryPanel {
         v_flex()
             .id(("history-day", key as usize))
             .flex_none()
-            .gap(px(style::MARGIN))
+            .gap(scaled_px(style::MARGIN))
             .child(self.render_day_header(day, key, filtering, expanded, cx))
             .when(expanded, |group| {
                 group.children(
@@ -239,7 +239,7 @@ impl HistoryPanel {
             .child(
                 div()
                     .text_color(style::toolbar_fg())
-                    .text_size(px(11.625))
+                    .text_size(scaled_px(11.625))
                     .child(day.visits.len().to_string()),
             )
             .child(expand_icon(expanded))
@@ -254,9 +254,9 @@ impl HistoryPanel {
         let left_url = visit.url.clone();
         let middle_url = visit.url.clone();
         panel_row(("history-visit", index))
-            .pl(px(7.))
-            .pr(px(5.))
-            .gap(px(6.))
+            .pl(scaled_px(7.))
+            .pr(scaled_px(5.))
+            .gap(scaled_px(6.))
             .child(panel_icon(icon::WEB).text_color(rgb(VISIT_ICON_COLOR)))
             .child(render_visit_label(visit))
             .child(render_visit_time(visit))
@@ -278,11 +278,11 @@ impl HistoryPanel {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .gap(px(style::MARGIN))
+            .gap(scaled_px(style::MARGIN))
             .when(self.days.is_empty(), |list| {
                 list.child(
                     div()
-                        .p(px(8.))
+                        .p(scaled_px(8.))
                         .text_color(style::dim_fg())
                         .child("No history"),
                 )
@@ -306,12 +306,17 @@ impl HistoryPanel {
             .border_t_1()
             .border_color(style::indent_line())
             .when_some(self.clear_error.clone(), |panel, error| {
-                panel.child(div().p(px(4.)).text_size(style::tab_font()).child(error))
+                panel.child(
+                    div()
+                        .p(scaled_px(4.))
+                        .text_size(style::tab_font())
+                        .child(error),
+                )
             })
             .child(
                 panel_row("clear-history")
                     .justify_center()
-                    .text_size(px(13.))
+                    .text_size(scaled_px(13.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(color)
                     .child(panel_icon(icon::TRASH).text_color(color))
@@ -339,7 +344,7 @@ fn render_visit_label(visit: &Visit) -> Div {
         .flex_1()
         .min_w_0()
         .truncate()
-        .text_size(px(13.56))
+        .text_size(scaled_px(13.56))
         .child(title.clone())
 }
 
@@ -350,7 +355,7 @@ fn render_visit_time(visit: &Visit) -> Div {
     div()
         .flex_none()
         .text_color(rgb(VISIT_TIME_COLOR))
-        .text_size(px(11.))
+        .text_size(scaled_px(11.))
         .text_align(TextAlign::Right)
         .child(time)
 }
@@ -359,11 +364,11 @@ impl Render for HistoryPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let filtering = !self.filter.read(cx).value().is_empty();
         v_flex()
-            .w(px(style::SIDEBAR_WIDTH))
+            .w(scaled_px(style::SIDEBAR_WIDTH))
             .flex_1()
             .min_h_0()
-            .p(px(style::MARGIN))
-            .gap(px(style::MARGIN))
+            .p(scaled_px(style::MARGIN))
+            .gap(scaled_px(style::MARGIN))
             .bg(style::frame_bg())
             .text_color(style::frame_fg())
             .text_size(style::tab_font())

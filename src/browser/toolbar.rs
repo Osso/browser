@@ -11,7 +11,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::bookmarks_panel::{bookmark_star_svg, bookmarkable_url};
-use super::style;
+use super::style::{self, scaled_px};
 use crate::history::{History, Visit};
 use crate::prefs::Prefs;
 use crate::settings::{AddressTarget, Settings};
@@ -295,8 +295,8 @@ impl Toolbar {
             .flex()
             .items_center()
             .justify_center()
-            .size(px(style::TOOLBAR_NAV_PLATE))
-            .rounded(px(style::TOOLBAR_NAV_PLATE / 2.0))
+            .size(scaled_px(style::TOOLBAR_NAV_PLATE))
+            .rounded(scaled_px(style::TOOLBAR_NAV_PLATE / 2.0))
             .child(toolbar_icon(icon, style::TOOLBAR_NAV_ICON, color))
             .when(enabled, |plate| {
                 plate.group_hover("toolbar-nav", |s| s.bg(style::hover_overlay()))
@@ -305,7 +305,7 @@ impl Toolbar {
             .id(id)
             .group("toolbar-nav")
             .flex_none()
-            .w(px(style::TOOLBAR_NAV_SLOT))
+            .w(scaled_px(style::TOOLBAR_NAV_SLOT))
             .h_full()
             .flex()
             .items_center()
@@ -369,15 +369,15 @@ impl Toolbar {
         deferred(
             div()
                 .absolute()
-                .top(px(style::ADDRESS_HEIGHT + 3.0))
+                .top(scaled_px(style::ADDRESS_HEIGHT + style::SUGGESTION_OFFSET))
                 .left_0()
                 .right_0()
                 .bg(style::frame_bg())
-                .rounded(px(8.))
+                .rounded(scaled_px(8.))
                 .border_1()
                 .border_color(style::indent_line())
                 .shadow_lg()
-                .p_1()
+                .p(scaled_px(style::SUGGESTION_PADDING))
                 .occlude()
                 .capture_any_mouse_down(|_, window, _| window.prevent_default())
                 .children(rows),
@@ -415,8 +415,12 @@ impl Toolbar {
             .h_full()
             .min_w_0()
             .items_center()
-            .gap_2()
-            .child(toolbar_icon(icon, 20., rgb(style::SECURITY_ICON_FG)));
+            .gap(scaled_px(style::ADDRESS_ICON_GAP))
+            .child(toolbar_icon(
+                icon,
+                style::ADDRESS_ICON,
+                rgb(style::SECURITY_ICON_FG),
+            ));
         let address = if focused {
             address.child(self.render_address_input())
         } else {
@@ -442,8 +446,8 @@ impl Toolbar {
             .accessibility_label("Enpass logins")
             .tooltip("Enpass logins")
             .track_focus(&self.login_focus)
-            .h(px(style::ADDRESS_HEIGHT - 4.))
-            .w(px(style::ADDRESS_HEIGHT - 2.))
+            .h(scaled_px(style::ADDRESS_HEIGHT - 4.))
+            .w(scaled_px(style::ADDRESS_HEIGHT - 2.))
             .text_color(rgb(style::SECURITY_ICON_FG))
             .on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::ToggleLogins)))
     }
@@ -456,12 +460,12 @@ impl Toolbar {
         };
         let icon = svg()
             .data(&bookmark_star_svg(self.bookmarked))
-            .size(px(style::NAV_ICON))
+            .size(scaled_px(style::NAV_ICON))
             .flex_none()
             .text_color(color);
         Button::new("bookmark-page")
             .ghost()
-            .size(px(style::ADDRESS_HEIGHT - 2.))
+            .size(scaled_px(style::ADDRESS_HEIGHT - 2.))
             .p_0()
             .accessibility_label(label)
             .tooltip(label)
@@ -473,7 +477,7 @@ impl Toolbar {
         Input::new(&self.input)
             .appearance(false)
             .text_color(style::toolbar_fg())
-            .text_size(px(style::ADDRESS_FONT))
+            .text_size(scaled_px(style::ADDRESS_FONT))
             .h_full()
             .flex_1()
             .min_w_0()
@@ -486,7 +490,7 @@ impl Toolbar {
             .relative()
             .flex_1()
             .min_w_0()
-            .ml(px(style::TOOLBAR_ADDRESS_GAP));
+            .ml(scaled_px(style::TOOLBAR_ADDRESS_GAP));
         Self::bind_suggestion_keys(field, cx)
             .child(self.render_address_field(focused, cx))
             .when(focused && !self.suggestions.is_empty(), |field| {
@@ -519,21 +523,21 @@ fn address_field_frame(focused: bool) -> Stateful<Div> {
         .id("address-field")
         .flex()
         .items_center()
-        .h(px(style::ADDRESS_HEIGHT))
-        .rounded(px(style::ADDRESS_RADIUS))
+        .h(scaled_px(style::ADDRESS_HEIGHT))
+        .rounded(scaled_px(style::ADDRESS_RADIUS))
         .bg(rgb(style::ADDRESS_FIELD_BG))
-        .text_size(px(style::ADDRESS_FONT))
+        .text_size(scaled_px(style::ADDRESS_FONT))
         .font_weight(FontWeight::NORMAL)
         // Reserve the same content rectangle in both border states.
         .border_1()
         .border_color(rgb(style::ADDRESS_BORDER))
-        .px(px(style::ADDRESS_PADDING - 1.))
-        .py(px(1.))
+        .px(scaled_px(style::ADDRESS_PADDING - 1.))
+        .py(scaled_px(1.))
         .when(focused, |field| {
             field
                 .border_2()
                 .border_color(style::accent())
-                .px(px(style::ADDRESS_PADDING - 2.))
+                .px(scaled_px(style::ADDRESS_PADDING - 2.))
                 .py_0()
         })
         .gap_2()
@@ -544,13 +548,13 @@ fn suggestion_row(index: usize, row: &Suggestion, selected: bool) -> Stateful<Di
         .id(("address-suggestion", index))
         .flex()
         .items_center()
-        .h(px(style::SUGGESTION_HEIGHT))
+        .h(scaled_px(style::SUGGESTION_HEIGHT))
         .px_2()
         .gap_2()
-        .rounded(px(style::RADIUS))
+        .rounded(scaled_px(style::RADIUS))
         .border_1()
         .border_color(rgba(0x00000000))
-        .text_size(px(14.))
+        .text_size(scaled_px(14.))
         .text_color(style::toolbar_fg())
         .cursor_pointer();
     let frame = if selected {
@@ -564,7 +568,7 @@ fn suggestion_row(index: usize, row: &Suggestion, selected: bool) -> Stateful<Di
         .child(toolbar_icon(row.icon, 18., rgb(style::ADDRESS_DETAIL_FG)))
         .child(div().min_w_0().truncate().child(row.title.clone()))
         .when_some(row.detail.clone(), |s, detail| {
-            s.child(dimmed_truncated_text(detail).text_size(px(12.)))
+            s.child(dimmed_truncated_text(detail).text_size(scaled_px(12.)))
         })
 }
 
@@ -579,7 +583,7 @@ fn dimmed_truncated_text(text: String) -> Div {
 fn toolbar_icon(icon: &'static [u8], size: f32, color: Rgba) -> impl IntoElement {
     svg()
         .data(icon)
-        .size(px(size))
+        .size(scaled_px(size))
         .flex_shrink_0()
         .text_color(color)
 }
@@ -590,12 +594,12 @@ impl Render for Toolbar {
             .flex()
             .items_center()
             .w_full()
-            .h(px(style::TOOLBAR_HEIGHT))
+            .h(scaled_px(style::TOOLBAR_HEIGHT))
             .flex_shrink_0()
-            .px(px(style::TOOLBAR_PADDING))
+            .px(scaled_px(style::TOOLBAR_PADDING))
             .bg(rgb(style::PAGE_TOOLBAR_BG))
             .text_color(style::toolbar_fg())
-            .text_size(px(14.))
+            .text_size(scaled_px(14.))
             .children(self.render_navigation_buttons(cx))
             .child(self.render_address(window, cx))
     }

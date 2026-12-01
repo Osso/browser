@@ -11,7 +11,7 @@ use gpui_kit::component::{Selectable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::style;
+use super::style::{self, scaled_px};
 use crate::prefs::{PrefKind, PrefRow, PrefValue, Prefs};
 
 const CHECKBOX_BORDER: u32 = 0x777777;
@@ -197,11 +197,11 @@ impl ConfigPage {
             .flex()
             .items_center()
             .gap_2()
-            .text_size(px(14.))
+            .text_size(scaled_px(14.))
             .text_color(style::frame_fg())
             .border_1()
             .border_color(rgba(TRANSPARENT))
-            .rounded(px(4.))
+            .rounded(scaled_px(4.))
             .focus_visible(|checkbox| checkbox.border_color(style::accent()))
             .child(checkbox_mark(self.modified_only))
             .child(label)
@@ -215,7 +215,7 @@ impl ConfigPage {
         v_flex()
             .id(name)
             .flex_none()
-            .min_h(px(48.))
+            .min_h(scaled_px(48.))
             .border_b_1()
             .border_color(style::indent_line())
             .px_3()
@@ -387,10 +387,10 @@ fn config_input(
     let focused = state.read(cx).focus_handle(cx).is_focused(window);
     Input::new(state)
         .aria_label(label)
-        .h(px(32.))
-        .rounded(px(6.))
+        .h(scaled_px(32.))
+        .rounded(scaled_px(6.))
         .bg(style::address_bg())
-        .text_size(px(14.))
+        .text_size(scaled_px(14.))
         .text_color(style::toolbar_fg())
         .border_1()
         .border_color(style::indent_line())
@@ -402,12 +402,12 @@ fn config_input(
 
 fn checkbox_mark(checked: bool) -> Div {
     div()
-        .size(px(16.))
+        .size(scaled_px(16.))
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(3.))
+        .rounded(scaled_px(3.))
         .border_1()
         .border_color(rgb(CHECKBOX_BORDER))
         .bg(style::toolbar_bg())
@@ -417,7 +417,7 @@ fn checkbox_mark(checked: bool) -> Div {
                 .child(
                     svg()
                         .path("icons/check.svg")
-                        .size(px(12.))
+                        .size(scaled_px(12.))
                         .text_color(style::address_bg()),
                 )
         })
@@ -430,10 +430,10 @@ fn action_button(id: &'static str, glyph: Svg, label: &'static str, cx: &App) ->
         .active(style::pressed_overlay().into());
     Button::new(id)
         .custom(appearance)
-        .size(px(28.))
+        .size(scaled_px(28.))
         .p_0()
-        .rounded(px(style::RADIUS))
-        .child(glyph.size(px(16.)).text_color(style::frame_fg()))
+        .rounded(scaled_px(style::RADIUS))
+        .child(glyph.size(scaled_px(16.)).text_color(style::frame_fg()))
         .accessibility_label(label)
         .tooltip(label)
 }
@@ -448,17 +448,17 @@ fn value_cell() -> Div {
 
 fn render_name(row: &PrefRow) -> impl IntoElement {
     name_cell()
-        .gap(px(2.))
+        .gap(scaled_px(2.))
         .child(
             div()
-                .text_size(px(14.))
+                .text_size(scaled_px(14.))
                 .when(row.modified, |name| name.font_weight(FontWeight::SEMIBOLD))
                 .child(row.name),
         )
         .child(
             div()
-                .text_size(px(12.))
-                .line_height(px(17.))
+                .text_size(scaled_px(12.))
+                .line_height(scaled_px(17.))
                 .text_color(rgb(DESCRIPTION_COLOR))
                 .child(row.description),
         )
@@ -466,24 +466,28 @@ fn render_name(row: &PrefRow) -> impl IntoElement {
 
 fn type_cell() -> Div {
     div()
-        .w(px(82.))
+        .w(scaled_px(82.))
         .flex_shrink_0()
         .text_color(style::frame_fg())
 }
 
 fn actions_cell() -> Div {
-    h_flex().w(px(88.)).flex_shrink_0().justify_end().gap_1()
+    h_flex()
+        .w(scaled_px(88.))
+        .flex_shrink_0()
+        .justify_end()
+        .gap_1()
 }
 
 fn render_header() -> impl IntoElement {
     h_flex()
         .px_3()
-        .h(px(34.))
+        .h(scaled_px(34.))
         .items_center()
         .flex_none()
         .gap_3()
         .bg(style::toolbar_bg())
-        .text_size(px(13.))
+        .text_size(scaled_px(13.))
         .font_weight(FontWeight::SEMIBOLD)
         .child(name_cell().child("Preference name"))
         .child(value_cell().child("Value"))
@@ -501,7 +505,7 @@ impl Render for ConfigPage {
             .gap_4()
             .bg(style::frame_bg())
             .text_color(style::toolbar_fg())
-            .text_size(px(14.))
+            .text_size(scaled_px(14.))
             .key_context("ConfigPage")
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &Escape, window, cx| this.cancel_edit(window, cx)))

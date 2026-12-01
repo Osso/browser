@@ -13,6 +13,7 @@ use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui_kit::*;
 use raw_window_handle::{HasDisplayHandle as _, RawDisplayHandle, RawWindowHandle};
 
+use crate::browser::style::{PAGE_RADIUS, scaled_px};
 use crate::engine::{Command, Engine, PageCursor, TabId};
 use crate::input::{self, PageInput};
 use crate::presenter::WaylandObject;
@@ -107,7 +108,7 @@ impl Page {
             .absolute()
             .top_0()
             .left_0()
-            .size(px(PAGE_RADIUS)),
+            .size(scaled_px(PAGE_RADIUS)),
         )
     }
 
@@ -299,9 +300,6 @@ impl Page {
     }
 }
 
-/// Firefox's page arc fits a 14 physical pixel radius at 13/12 scale.
-const PAGE_RADIUS: f32 = 13.0;
-
 /// Paint only the corner outside the native content's inner arc, then mask
 /// the outer arc with the frame colour. Deferred menus paint after this layer.
 fn paint_corner(
@@ -313,7 +311,7 @@ fn paint_corner(
 ) {
     for (inset, color) in [(width, border), (px(0.), frame)] {
         let mut path = PathBuilder::fill();
-        let radius = px(PAGE_RADIUS);
+        let radius = scaled_px(PAGE_RADIUS);
         let arc_radius = radius - inset;
         path.move_to(origin);
         path.line_to(origin + point(radius, px(0.)));
@@ -340,7 +338,7 @@ fn corner_input_width(radius: f32, row: u32) -> u32 {
 }
 
 fn block_corner_input(window: &mut Window, origin: Point<Pixels>, border_width: Pixels) {
-    let radius = PAGE_RADIUS - f32::from(border_width);
+    let radius = f32::from(scaled_px(PAGE_RADIUS) - border_width);
     let inner = origin + point(border_width, border_width);
     for row in 0..radius.ceil() as u32 {
         let width = corner_input_width(radius, row);

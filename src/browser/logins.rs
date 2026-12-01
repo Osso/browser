@@ -3,7 +3,8 @@
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::*;
 
-use super::{Browser, style};
+use super::Browser;
+use super::style::{self, scaled_px};
 use crate::engine::{Command, LoginFillOutcome, TabId};
 use crate::enpass::{LoginAccount, LoginList};
 
@@ -184,11 +185,11 @@ impl Browser {
                     .id("enpass-popup")
                     .track_focus(&self.logins.focus)
                     .absolute()
-                    .top(px(style::TOOLBAR_HEIGHT))
+                    .top(scaled_px(style::TOOLBAR_HEIGHT))
                     .right_2()
-                    .w(px(POPUP_WIDTH))
+                    .w(scaled_px(POPUP_WIDTH))
                     .max_w_full()
-                    .rounded(px(POPUP_RADIUS))
+                    .rounded(scaled_px(POPUP_RADIUS))
                     .border_1()
                     .border_color(style::indent_line())
                     .bg(style::frame_bg())
@@ -219,7 +220,7 @@ fn render_content(popup: &Popup, cx: &mut Context<Browser>) -> AnyElement {
             return div()
                 .id("enpass-accounts")
                 .overflow_y_scroll()
-                .max_h(px(ACCOUNT_LIST_HEIGHT))
+                .max_h(scaled_px(ACCOUNT_LIST_HEIGHT))
                 .children(
                     accounts
                         .iter()
@@ -249,8 +250,8 @@ fn render_account(
         .ghost()
         .accessibility_label(format!("{}, {}", account.title, account.username))
         .w_full()
-        .h(px(ACCOUNT_ROW_HEIGHT))
-        .px(px(ACCOUNT_ROW_PADDING))
+        .h(scaled_px(ACCOUNT_ROW_HEIGHT))
+        .px(scaled_px(ACCOUNT_ROW_PADDING))
         .cursor_pointer()
         .child(render_account_text(account))
         .on_click(

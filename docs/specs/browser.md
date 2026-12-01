@@ -17,7 +17,7 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [ ] WebKit runs on its own thread; a frame import blocks only that thread
 - [ ] Only the active web tab's view is mapped and its surface visible
 - [x] Internal pages hide web content; returning to a web tab restores the page at its content bounds (`config_check.py`: `config-covers-web-surface`, `switch-to-web-restores-page-at-x260-y44`, before the Firefox inset)
-- [ ] The page frame has a 2 logical px inset and a 1 px blue border (`#14367b`). The native web page's upper-left corner has a 16 px radius, with no square page pixels outside the arc
+- [ ] The page frame has a blue border (`#14367b`) and a rounded upper-left corner, with no square page pixels outside the arc
 - [x] The corner input mask blocks only pixels outside the inner arc (`page.rs`: `corner_input_blocks_only_pixels_outside_the_inner_arc`; geometry unit test, not a seat test)
 - [ ] An engine or surface failure is shown in the window, not silently ignored
 - [x] WebGL and WebGL2 are available (`gpu_check.py`)
@@ -37,11 +37,16 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [ ] The page gets keyboard focus after a click on it
 - [ ] The cursor is a pointing hand over links and an I-beam over editable content (`cursor_check.py` screenshots, checked by eye)
 
+### Appearance
+
+- [ ] At startup, the GNOME desktop text factor scales the chrome's fonts and dimensions, including the sidebar, toolbar, popups, history, `about:config` and page frame. If the setting schema is unavailable, use 1.0. Apply the Wayland output scale separately.
+- [ ] Use the same factor for the initial full-page zoom of web tabs, including tabs opened by a page or moved to another panel.
+- [ ] At GNOME text factor 1.35 and Wayland output scale 13/12, aim for a 300 physical px sidebar, 47 px tab pitch, 58 px toolbar and 47 px address field, as measured in the live Firefox reference.
+
 ### Sidebar and panels
 
 - [ ] Four panels, in order: Tabs, Reddit, Youtube, Globalcomix. Panels organize tabs independently of containers
-- [ ] The dark sidebar matches the Firefox/Sidebery reference: 276 logical px wide, with a 46 px high navigation bar and no sidebar separator border
-- [ ] Navigation buttons and pinned tiles share a grid: 40 px squares, 22 px icons, 4 px gaps and a 5 px left inset. Ordinary tree rows keep the default Sidebery density. The history and settings controls are on the right; search remains available via Ctrl+F
+- [ ] The dark Sidebery-style sidebar has no separator border. Navigation buttons and pinned tiles share a grid; ordinary tree rows keep the default Sidebery density. The history and settings controls are on the right; search remains available via Ctrl+F
 - [x] The active panel has the lighter `#444444` background; an inactive pinned tab has no tile background and shows its panel-colour underline (`sidebar_check.py`: `ctrl_t`, `pin`)
 - [x] The nav bar displays tab counts, hides empty panels by default, lets the user select a hidden panel and switches panels by wheel (`sidebar_check.py`: `move_panel`, `wheel`)
 - [x] The hidden-panels popup occludes the rows below and dismisses on outside mouse-down, including on the native page (one-off popup seat probe, 2026-11-30; no tracked regression test)
@@ -96,7 +101,7 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 
 ### Address bar and search
 
-- [ ] The 44 px Vivaldi-style toolbar has outline navigation icons, a rounded dark address field with matching shield/lock icons, highlighted host and no Go button
+- [ ] The toolbar has outline navigation icons, a rounded dark address field with matching shield/lock icons, a highlighted host and no Go button
 - [x] Back and forward controls reflect navigation availability; buttons and Alt+Left/Right navigate history, and reload refreshes the active page (`toolbar_check.py`: `fresh-tab-buttons-disabled`, `two-pages-enable-back`, `back-button-enables-forward`, `forward-button`, `alt-left`, `alt-right`, `reload-button`)
 - [ ] Reload becomes Stop while loading; Stop cancels the active load
 - [x] The address follows the active tab URL; Enter loads the typed target (`smoke.py`: "clicking a link navigates and updates the URL bar", "clicking a tab row switches page and URL"; `toolbar_check.py`: `https-default`)
@@ -192,7 +197,7 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - `scripts/smoke.py` — private seat (cage + nested niri); integrated shell, page input, basic navigation, settings and ephemeral session sharing across panels
 - `scripts/links_check.py` — private seat; engine link routing, open/close events and favicon event
 - `scripts/sidebar_check.py` — private seat; 10/10 passed on 2026-11-30 after the Firefox sidebar and rounded-corner changes (`/tmp/rounded-sidebar/results.json`). Uses favicon pixels for indentation, pinned appearance and panel-icon colours to locate buttons, with OCR for titles and counts. `ctrl_t` checks the active panel fill; `pin` checks pinned tile appearance
-- `scripts/layout.py` — shared scale-1 seat coordinates and OCR regions derived from `src/browser/style.rs` constants and local control offsets (test support, not a test)
+- `scripts/layout.py` — shared seat coordinates and OCR regions derived from style tokens, local control offsets and `BROWSER_SEAT_TEXT_SCALE` (default 1.0)
 - One-off popup probe (`/tmp/popup-dismiss-probe-dqp8skks/results.json`, 2026-11-30, untracked) — hidden-panel selection, popup dismissal on sidebar/page mouse-down, toggle mouse-down and Escape
 - `scripts/history_check.py` — private seat; visit titles, local time, filtering, navigation, suggestions, persistence, clear and disabled history
 - `scripts/config_check.py` — private seat; editor, preference validation and persistence, ITP, internal-page visibility and focus
