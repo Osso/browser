@@ -23,6 +23,18 @@ from layout import (
 import seat as private_seat
 
 PAGE = page_crop(0, 0, 650, 340)
+CONTAINERS = '''[[container]]
+id = "zed"
+name = "Zebra"
+color = "green"
+icon = "fingerprint"
+
+[[container]]
+id = "alpha"
+name = "Alpha"
+color = "blue"
+icon = "fingerprint"
+'''
 
 
 def bookmark_popup(anchor, *, editor=False):
@@ -192,6 +204,25 @@ def check_edit(checks, seat, panel, cedar):
     return checks.check(seat, "edit saves the title and URL and clears the old star", edited, action=edit)
 
 
+def check_container_order(checks, seat, panel, title, expected):
+    anchor = point_for(seat, panel, BOOKMARK_ROWS, title)
+    bounds = bookmark_popup(anchor)
+    checks.check(seat, f"{title} offers Open in", popup_text(bounds, "open in"),
+                 action=lambda: seat.click(*anchor, button="right"))
+    destinations = checks.check(seat, f"{title} offers named containers",
+                                popup_text(bounds, "new tab", "container"),
+                                action=lambda: seat.click(*bookmark_menu_item(bounds, 0)))
+
+    def in_order(image):
+        text = region(image, bounds)
+        first, second = (text.find(name) for name in expected)
+        return 0 <= first < second, text
+
+    checks.check(seat, f"bookmark container order is {' then '.join(expected)}", in_order,
+                 action=lambda: click_word(seat, destinations, bounds, "Container"))
+    seat.key("Escape")
+
+
 def check_first_seat(checks, seat, birch, cedar):
     checks.check(seat, "fixture opens with an outline star", lambda image: (
         page_text("landing two")(image)[0] and star_color(image) == 0, f"star pixels={star_color(image)}"),
@@ -209,6 +240,7 @@ def check_first_seat(checks, seat, birch, cedar):
     panel = checks.check(seat, "Bookmarks panel lists the saved page and Firefox roots",
                          panel_text("bookmarks toolbar", "bookmarks menu", "other bookmarks", "birch grove"),
                          action=lambda: seat.click(*BOOKMARKS_BUTTON))
+    check_container_order(checks, seat, panel, "Birch", ("zebra", "alpha"))
     check_open(checks, seat, panel, birch, cedar)
     moved = check_folder(checks, seat, panel)
     revised = check_edit(checks, seat, moved, cedar)
@@ -531,6 +563,9 @@ def main():
     alpine = f"{base}/history-alpine.html"
     icon_url = f"{base}/links.html"
     checks = BookmarkChecks()
+    config = out / "config/browser"
+    config.mkdir(parents=True)
+    (config / "containers.toml").write_text(CONTAINERS)
     try:
         with private_seat.Seat(app, out, scale=1.0, env=env) as seat:
             checks.check(seat, "browser opens", panel_text("new tab"), timeout=25)
@@ -538,11 +573,15 @@ def main():
         before = snapshot_path(seat).read_bytes()
         (out / "before-restart.json").write_bytes(before)
         (out / "first-app.log").write_text(read_log(seat))
+        prefs = config / "prefs.toml"
+        existing = prefs.read_text() if prefs.exists() else ""
+        prefs.write_text('"containers.sort_by_name" = true\n' + existing)
         with private_seat.Seat(app, out, scale=1.0, env=env) as seat:
             checks.check(seat, "restarted browser restores the active page", page_text("landing two"), timeout=25)
             check_restart(checks, seat, before, cedar)
             panel = check_cached_icon(checks, seat, icon_url, birch)
             panel = check_creation_and_sort(checks, seat, panel, cedar)
+            check_container_order(checks, seat, panel, "Aardvark", ("alpha", "zebra"))
             check_open_in_panel(checks, seat, panel, cedar)
         round_trip = out / "round-trip"
         seed_tab_branch(round_trip, birch, cedar, alpine)
