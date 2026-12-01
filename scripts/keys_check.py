@@ -276,10 +276,20 @@ def check_window_picker(binary, out):
     print("PASS window-picker-shortcut: moved Atlas without reloading", flush=True)
 
 
+def run_panel_histories(binary, out, base):
+    run_case(binary, out / "panel-histories", base, panel_histories, {
+        **PANEL_OPTIONS,
+        "shortcuts.switch_to_panel_3": "alt-shift-d",
+        "shortcuts.switch_to_prev_panel": "alt-shift-v",
+        "tabs.activate_after_closing": "next",
+    }, THREE_TAB_PANELS)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
     parser.add_argument("--binary", type=Path, default=TARGET / "debug/browser")
+    parser.add_argument("--case", choices=("panel-histories",))
     args = parser.parse_args()
     out = args.out.resolve()
     if out.exists() and any(out.iterdir()):
@@ -288,6 +298,9 @@ def main():
     base = f"http://127.0.0.1:{server.server_address[1]}"
     binary = args.binary.resolve()
     try:
+        if args.case == "panel-histories":
+            run_panel_histories(binary, out, base)
+            return
         run_case(binary, out / "shortcut-menus", base, shortcut_menus, {
             "shortcuts.menu": "alt-shift-m",
             "tabs.askNewBookmarkPlace": False,
@@ -317,12 +330,7 @@ def main():
             "shortcuts.loop_panels_forwards": "alt-shift-f",
             "shortcuts.sel_next_panel": "alt-shift-n",
         }, PANEL_FIXTURE + "hidden = true\n")
-        run_case(binary, out / "panel-histories", base, panel_histories, {
-            **PANEL_OPTIONS,
-            "shortcuts.switch_to_panel_3": "alt-shift-d",
-            "shortcuts.switch_to_prev_panel": "alt-shift-v",
-            "tabs.activate_after_closing": "next",
-        }, THREE_TAB_PANELS)
+        run_panel_histories(binary, out, base)
         run_case(binary, out / "panel-local-pins", base, panel_local_pins, {
             "tabs.pinned_position": "panel",
             "tabs.pinned_list": True,

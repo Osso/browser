@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use crate::engine::TabId;
 
 mod commands;
@@ -634,7 +632,12 @@ fn ancestor_at_level(rows: &[Row], from: usize, level: usize) -> Option<TabId> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::collections::HashSet;
+
+    use super::{
+        CloseChildren, ClosePolicy, CloseWarning, Drop, Expansion, Placement, Row, Successor,
+        TabId, TabNavigation, TabSelection, TabTree, Zone, drop_target,
+    };
 
     fn tree() -> TabTree {
         let mut tree = TabTree::new();

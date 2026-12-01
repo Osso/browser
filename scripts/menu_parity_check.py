@@ -1,11 +1,13 @@
 """Check default menu order, separators, preferences, and settings in the private seat."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
 import re
 from threading import Thread
+import time
 import tomllib
 
 from bookmarks_check import bookmark_popup
@@ -24,7 +26,8 @@ REFERENCE_PANEL = panel_nav_slot(1, 5)
 BOOKMARK_ANCHOR = (SIDEBAR_WIDTH // 2, 280)
 PAGE = (PAGE_X + 16, PAGE_Y + 16, 950, 400)
 SIDEBAR = (0, 34, SIDEBAR_WIDTH, 430)
-SIDEBAR_NAME = (10, 85, SIDEBAR_WIDTH - 18, 53)
+SIDEBAR_NAME = (10, 95, SIDEBAR_WIDTH - 18, 23)
+TABS_EDITOR_NAME = (10, 72, SIDEBAR_WIDTH - 18, 24)
 SETTINGS_WINDOW = (SIDEBAR_WIDTH, 50, SCREEN_WIDTH - SIDEBAR_WIDTH, SCREEN_HEIGHT - 50)
 PANEL_PREFS = PREFS + '''"sidebar.nav_layout" = "panels settings history"
 "tabs.pinned_position" = "panel"
@@ -158,10 +161,9 @@ def check_tab_defaults(probe, prefs):
         (panel for panel in tomllib.loads(prefs.read_text())["panel_layout"]["panels"]
          if panel["id"] == 0 and panel["name"] == "Updated Tabs"), None))
     probe.context(PANEL_TABS, "Panel settings")
-    probe.modified_click_at(probe.menu_item("Panel settings"), "alt")
-    probe.no_menu("Panel settings")
+    choose_alt(probe, "Panel settings")
     require(window_ids(probe) == source, "Alt-click must keep the settings inline")
-    probe.text_at("Updated Tabs", SIDEBAR_NAME, psm=7)
+    probe.text_at("Updated Tabs", TABS_EDITOR_NAME, psm=7)
     probe.seat.key("Escape")
     check_first_selected_site(probe)
     check_move_panel_pin(probe)
@@ -206,6 +208,16 @@ def check_history_icons(probe):
     return x
 
 
+def choose_alt(probe, label):
+    probe.seat.move(*probe.menu_item(label))
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        key = pool.submit(probe.seat.run, "wtype", "-M", "alt", "-s", "950", "-m", "alt")
+        time.sleep(.4)
+        probe.seat._pointer("click left")
+        key.result()
+    probe.no_menu(label)
+
+
 def window_ids(probe):
     return {window["id"] for window in browser_windows(probe.seat)}
 
@@ -222,11 +234,11 @@ def check_inline_tab_settings(probe):
     source = window_ids(probe)
     probe.context(PANEL_TABS, "Settings in sidebar")
     probe.choose("Settings in sidebar")
-    probe.text_at("Project Tabs", SIDEBAR_NAME, psm=7)
+    probe.text_at("Project Tabs", TABS_EDITOR_NAME, psm=7)
     require(window_ids(probe) == source, "Settings in sidebar must not create a window")
     probe.seat.key("Escape")
     probe.context(PANEL_TABS, "Settings in sidebar")
-    probe.modified_click_at(probe.menu_item("Settings in sidebar"), "alt")
+    choose_alt(probe, "Settings in sidebar")
     wait_settings_window(probe, source)
     probe.text_at("Project Tabs", SETTINGS_WINDOW)
     probe.press_text("Cancel", SETTINGS_WINDOW)

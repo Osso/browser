@@ -724,13 +724,18 @@ def deferred_page_link_case(probe):
     probe.navigate_url(probe.server.url("Atlas") + "#deferred")
     probe.page("Atlas document")
     probe.session("empty")
+    probe.context(probe.row("Atlas"))
+    probe.submenu("Move to")
+    probe.choose("Reddit", depth=1)
+    probe.rows("Atlas")
     link = probe.wait("link-to-birch", lambda image: next(iter(
-        text_positions(image, "Open Birch", (PAGE_X, PAGE_Y, 600, 400))), None))
+        text_positions(image, "Open Birch", (PAGE_X + 225, PAGE_Y + 185, 180, 60), psm=7)), None))
+    before = probe.server.count("Birch")
     probe.seat.click(*link, button="middle")
     probe.page("Atlas document")
     probe.activate("Birch")
     probe.session("empty")
-    require(probe.server.count("Birch") == 1, "page link made more than one initial request")
+    require(probe.server.count("Birch") == before + 1, "page link made more than one initial request")
 
 
 def set_birch_container(probe, label, container):
@@ -1090,7 +1095,7 @@ def run_case(out, binary, server, case):
         prefs += f'"menu.tab_layout" = \'{json.dumps(layout)}\'\n'
     if case == "deferred_page_link":
         prefs += ('"tabs.reopen_new_tab_in_container" = true\n'
-                  '"panels.tabs.default_container" = "work"\n')
+                  '"panels.reddit.default_container" = "work"\n')
     if case == "copy_in_container":
         prefs += '"menu.tab_layout" = \'["open_copy","close"]\'\n'
     if case == "close_unloaded_successor":
