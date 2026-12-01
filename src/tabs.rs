@@ -38,12 +38,14 @@ pub enum Placement {
     PanelStart,
     /// Insert at the end of the panel, top level.
     PanelEnd,
+    /// Insert before the opener as its sibling.
+    BeforeOpener(TabId),
     /// Insert after the opener's branch as its sibling.
     AfterOpenerBranch(TabId),
+    /// Insert immediately after the opener, before existing children.
+    FirstChildOf(TabId),
     /// Insert as the last child of a tab.
     LastChildOf(TabId),
-    /// The opener's first child.
-    FirstChildOf(TabId),
 }
 
 /// A visible unpinned tab row.
@@ -184,22 +186,30 @@ impl TabTree {
         let (parent, index) = match placement {
             Placement::PanelStart => (None, self.panel_start(panel)),
             Placement::PanelEnd => (None, self.panel_end(panel)),
-            Placement::FirstChildOf(opener) => self.first_child_placement(opener, panel),
-            Placement::AfterOpenerBranch(opener) | Placement::LastChildOf(opener) => {
-                self.eligible_opener(opener, panel).map_or_else(
-                    || (None, self.panel_start(panel)),
-                    |node| {
-                        let parent = if matches!(placement, Placement::LastChildOf(_)) {
-                            Some(opener)
-                        } else {
-                            node.parent
-                        };
-                        (parent, self.branch_end_index(opener))
-                    },
-                )
-            }
+            Placement::BeforeOpener(opener)
+            | Placement::AfterOpenerBranch(opener)
+            | Placement::FirstChildOf(opener)
+            | Placement::LastChildOf(opener) => self.relative_position(panel, opener, placement),
         };
         self.nodes.insert(index, Node::new(id, panel, parent));
+    }
+
+    fn relative_position(
+        &self,
+        panel: PanelId,
+        opener: TabId,
+        placement: Placement,
+    ) -> (Option<TabId>, usize) {
+        let Some(node) = self.eligible_opener(opener, panel) else {
+            return (None, self.panel_start(panel));
+        };
+        match placement {
+            Placement::BeforeOpener(_) => (node.parent, self.index(opener).unwrap()),
+            Placement::AfterOpenerBranch(_) => (node.parent, self.branch_end_index(opener)),
+            Placement::FirstChildOf(_) => (Some(opener), self.index(opener).unwrap() + 1),
+            Placement::LastChildOf(_) => (Some(opener), self.branch_end_index(opener)),
+            Placement::PanelStart | Placement::PanelEnd => unreachable!("not a relative placement"),
+        }
     }
 
     fn eligible_opener(&self, id: TabId, panel: PanelId) -> Option<&Node> {
@@ -857,6 +867,22 @@ mod tests {
         assert_eq!(tree.branch(1), [1, 99, 3, 4]);
         assert_eq!(closed.take(5).unwrap().url, "https://first.example");
         assert!(closed.is_empty());
+    }
+
+    #[test]
+    fn new_first_child_and_before_sibling_preserve_preorder() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::LastChildOf(2));
+        tree.insert(4, 0, Placement::FirstChildOf(1));
+        tree.insert(5, 0, Placement::BeforeOpener(2));
+        assert_eq!(tree.branch(1), [1, 4, 5, 2, 3]);
+        assert_eq!(tree.branch(2), [2, 3]);
+        assert_eq!(
+            tree.rows(0).iter().map(|row| row.level).collect::<Vec<_>>(),
+            [0, 1, 1, 1, 2]
+        );
     }
 
     #[test]

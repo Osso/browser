@@ -607,12 +607,32 @@ impl Browser {
         self.engine.send(Command::SetTrackingPrevention(enabled));
     }
 
-    /// Where new tabs from the button and Ctrl+T go (`tabs.new_tab_position`).
     fn new_tab_placement(&self) -> Placement {
-        match self.prefs.borrow().str("tabs.new_tab_position") {
-            "end" => Placement::PanelEnd,
-            _ => Placement::PanelStart,
-        }
+        crate::settings::TabSettings(&self.prefs.borrow()).new_tab(
+            &self.tree,
+            self.active_panel,
+            self.active,
+            false,
+        )
+    }
+
+    fn open_new_tab_button(
+        &mut self,
+        url: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let placement = self.new_tab_button_placement();
+        self.open_tab(self.active_panel, placement, url, window, cx);
+    }
+
+    fn new_tab_button_placement(&self) -> Placement {
+        crate::settings::TabSettings(&self.prefs.borrow()).new_tab(
+            &self.tree,
+            self.active_panel,
+            self.active,
+            true,
+        )
     }
 
     /// Creates the tab's page surface and records it in the tree.
@@ -689,9 +709,7 @@ impl Browser {
         Some(id)
     }
 
-    /// A tab the page opened (link in a new tab, `window.open`): it goes
-    /// after the opener's branch, at the opener's level (Sidebery
-    /// `moveNewTabParent = sibling`).
+    /// Attach the surface for a tab opened by a page, without stealing focus for a background open.
     fn adopt_tab(
         &mut self,
         id: TabId,
@@ -700,11 +718,12 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let panel = self.tree.panel(opener).unwrap_or(self.active_panel);
-        let placement = match self.prefs.borrow().str("tabs.opened_from_page") {
-            "child" => Placement::LastChildOf(opener),
-            _ => Placement::AfterOpenerBranch(opener),
-        };
+        let (panel, placement) = crate::settings::TabSettings(&self.prefs.borrow()).page_opened(
+            &self.tree,
+            self.active_panel,
+            self.active,
+            opener,
+        );
         let Some(surface) = self.add_tab(id, panel, placement, window, cx) else {
             return;
         };

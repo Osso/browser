@@ -58,17 +58,6 @@ impl TabTree {
         false
     }
 
-    pub(super) fn first_child_placement(
-        &self,
-        opener: TabId,
-        panel: PanelId,
-    ) -> (Option<TabId>, usize) {
-        self.eligible_opener(opener, panel).map_or_else(
-            || (None, self.panel_start(panel)),
-            |_| (Some(opener), self.index(opener).expect("valid opener") + 1),
-        )
-    }
-
     pub fn ordered_unpinned(&self, panel: Option<PanelId>, visible_only: bool) -> Vec<TabId> {
         let includes_panel = |candidate| panel.is_none_or(|panel| candidate == panel);
         if visible_only {

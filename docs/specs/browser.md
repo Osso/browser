@@ -130,8 +130,8 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI event wiring.
 
 - [x] Placement supports new top-level tabs at the panel start, page-opened siblings after the opener's whole branch, and insertion as the last child (`tabs.rs`: `insert_placement_rules_keep_branch_order`)
-- [x] By default Ctrl+T creates a top-level tab at the panel start, middle-click on the new-tab button creates an active child, and middle-click on a page link opens an inactive sibling after the opener's branch (`sidebar_check.py`: `ctrl_t`, `middle_plus`, `middle_link`)
-- [ ] A left-click on the new-tab button uses panel-start placement; other page-opened tabs use sibling placement
+- [ ] By default Ctrl+T and a left-click on the new-tab button append top-level tabs. A middle-click on the button creates an active last child. A page-opened tab goes after the opener's existing children as the last child and preserves the requested foreground or background state.
+- [ ] `about:config` offers separate placement for the new-tab button, other new tabs, page opens, and pinned openers. The active pinned tab has a separate start/end rule for each relative button or general placement.
 - [x] Closing a folded parent with branch-close enabled removes its whole branch; closing an unfolded parent outdents its children (`tabs.rs`: `remove_folded_branch_and_outdent_unfolded_children`; `sidebar_check.py`: `close_parents`)
 - [x] After close, selection prefers the next visible tab in the same panel, skipping folded descendants (`tabs.rs`: `next_active_stays_in_panel_and_skips_folded_descendants`)
 - [x] Folding hides descendants; rows report depth and descendant count (`tabs.rs`: `rows_hide_folded_descendants_and_report_branch_lengths`)

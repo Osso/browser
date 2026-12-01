@@ -50,8 +50,7 @@ impl PrefValueRef {
 }
 
 const SEARCH_ENGINES: &[&str] = &["b", "g", "y", "a", "d", "w"];
-const TAB_POSITIONS: &[&str] = &["start", "end"];
-const OPENED_FROM_PAGE: &[&str] = &["sibling", "child"];
+mod tab_prefs;
 // Same order as the sidebar panels.
 pub const PANEL_CONTAINER_PREFS: [&str; 4] = [
     "panels.tabs.default_container",
@@ -261,24 +260,6 @@ static PREFS: &[PrefEntry] = &[
         default: PrefValueRef::Bool(false),
         description: "Show screenshots of active pages in the window picker.",
     },
-    PrefEntry {
-        name: "tabs.close_folded_branch",
-        kind: PrefKind::Bool,
-        default: PrefValueRef::Bool(true),
-        description: "Close a folded tab's branch when its parent tab is closed.",
-    },
-    PrefEntry {
-        name: "tabs.new_tab_position",
-        kind: PrefKind::Choice(TAB_POSITIONS),
-        default: PrefValueRef::Str("start"),
-        description: "Position for new tabs that do not have an opener tab.",
-    },
-    PrefEntry {
-        name: "tabs.opened_from_page",
-        kind: PrefKind::Choice(OPENED_FROM_PAGE),
-        default: PrefValueRef::Str("sibling"),
-        description: "Place tabs opened from a page after its branch or as its last child.",
-    },
 ];
 
 #[derive(Clone, Debug)]
@@ -463,6 +444,7 @@ fn entries() -> impl Iterator<Item = &'static PrefEntry> {
         .chain(mouse::ENTRIES)
         .chain(shortcuts::ENTRIES)
         .chain(appearance::ENTRIES)
+        .chain(tab_prefs::TAB_PREFS)
 }
 
 fn find_pref(name: &str) -> Option<&'static PrefEntry> {
@@ -952,7 +934,7 @@ mod tests {
         assert!(rows[0].modified);
         assert_eq!(rows[1].kind, PrefKind::Int { min: 0, max: 20 });
         assert!(!rows[1].modified);
-        let choices = prefs.rows("tabs.new_tab_position");
+        let choices = prefs.rows("tabs.move_new_tab_pin");
         assert_eq!(choices[0].kind, PrefKind::Choice(&["start", "end"]));
     }
 

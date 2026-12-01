@@ -4,6 +4,9 @@ use std::time::Duration;
 
 use crate::prefs::Prefs;
 
+mod tab_settings;
+pub use tab_settings::TabSettings;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SearchBarMode {
     Dynamic,

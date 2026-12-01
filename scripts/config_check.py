@@ -160,8 +160,8 @@ def filtered(image, name, value=None):
         "sidebar.hide_empty_panels",
         "sidebar.wheel_switches_panels",
         "tabs.close_folded_branch",
-        "tabs.new_tab_position",
-        "tabs.opened_from_page",
+        "tabs.move_new_tab",
+        "tabs.move_new_tab_parent",
     )
     ok = (
         name in text

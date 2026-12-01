@@ -609,7 +609,7 @@ impl Browser {
                         if event.modifiers().control {
                             this.open_plus_child(None, window, cx);
                         } else {
-                            this.new_tab(&super::NewTab, window, cx);
+                            this.open_new_tab_button(None, window, cx);
                         }
                     }))
                     .on_mouse_down(
@@ -673,7 +673,7 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let placement = self.new_tab_placement();
+        let placement = self.new_tab_button_placement();
         let Some(container) = shortcut.container.clone() else {
             self.open_tab(panel, placement, shortcut.url.clone(), window, cx);
             return;

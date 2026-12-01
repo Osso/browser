@@ -631,7 +631,7 @@ mod tests {
         assert!(visible_rows(&prefs, "", true).is_empty());
         prefs.toggle("history.enabled").unwrap();
         prefs
-            .set("tabs.new_tab_position", PrefValue::Str("end".into()))
+            .set("tabs.move_new_tab", PrefValue::Str("start".into()))
             .unwrap();
         let names = |filter, modified_only| {
             visible_rows(&prefs, filter, modified_only)
@@ -648,10 +648,7 @@ mod tests {
             ]
         );
         assert_eq!(names("HISTORY", true), ["history.enabled"]);
-        assert_eq!(
-            names("", true),
-            ["history.enabled", "tabs.new_tab_position"]
-        );
+        assert_eq!(names("", true), ["history.enabled", "tabs.move_new_tab"]);
         assert!(names("sidebar", true).is_empty());
         prefs.reset("history.enabled").unwrap();
         assert!(visible_rows(&prefs, "history", true).is_empty());
