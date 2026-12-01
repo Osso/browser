@@ -240,6 +240,17 @@ impl Browser {
         }
     }
 
+    pub(super) fn previous_panel_tab(&self, closing: TabId) -> Option<TabId> {
+        let panel = self.commands.previous_panel?;
+        if self.tree.panel(closing) == Some(panel) {
+            return None;
+        }
+        self.panel_tabs
+            .get(&panel)
+            .copied()
+            .filter(|&id| self.tree.panel(id) == Some(panel))
+    }
+
     pub(super) fn forget_panel_commands(&mut self, panel: PanelId) {
         if self.commands.previous_panel == Some(panel) {
             self.commands.previous_panel = None;

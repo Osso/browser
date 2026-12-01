@@ -41,7 +41,6 @@ pub enum CloseWarning {
 #[derive(Debug)]
 pub struct ClosePlan {
     pub doomed: Vec<TabId>,
-    pub successor: Option<TabId>,
     hidden: bool,
     removed: Range<usize>,
     branch_end: usize,
@@ -84,7 +83,6 @@ impl TabTree {
                 .iter()
                 .map(|node| node.id)
                 .collect(),
-            successor: self.close_successor(&removed, policy, |_| true),
             hidden: self.nodes[removed.clone()]
                 .iter()
                 .any(|node| self.is_hidden(node.id)),
@@ -141,12 +139,17 @@ impl TabTree {
         active: TabId,
         doomed: &HashSet<TabId>,
         policy: ClosePolicy,
-        eligible: impl Fn(TabId) -> bool + Copy,
+        loaded: impl Fn(TabId) -> bool,
+        previous_panel_tab: Option<TabId>,
     ) -> Option<TabId> {
         let index = self.index(active)?;
-        self.close_successor(&(index..index + 1), policy, |id| {
-            !doomed.contains(&id) && eligible(id)
-        })
+        self.close_successor(
+            &(index..index + 1),
+            policy,
+            |id| !doomed.contains(&id),
+            loaded,
+            previous_panel_tab,
+        )
     }
 
     pub fn ordered_close_ids(&self, doomed: &HashSet<TabId>) -> Vec<TabId> {
@@ -161,22 +164,33 @@ impl TabTree {
         &self,
         removed: &Range<usize>,
         policy: ClosePolicy,
-        available: impl Fn(TabId) -> bool + Copy,
+        available: impl Fn(TabId) -> bool,
+        loaded: impl Fn(TabId) -> bool,
+        previous_panel_tab: Option<TabId>,
     ) -> Option<TabId> {
         if matches!(policy.successor, Successor::Native) {
             return self
                 .adjacent(removed, false)
-                .find(|node| available(node.id))
-                .map(|node| node.id);
+                .find(|(node, _)| available(node.id))
+                .map(|(node, _)| node.id);
         }
         let closing = &self.nodes[removed.start];
         if matches!(policy.successor, Successor::RecentlyActive) {
-            let history = self.recent_successor(removed, closing.panel, policy, available);
+            let eligible = |id| available(id) && loaded(id);
+            let history = self.recent_successor(removed, closing.panel, policy, eligible);
             if history.is_some() {
                 return history;
             }
         }
-        self.directional_successor(removed, policy, closing, available)
+        let previous_panel_tab = previous_panel_tab.filter(|&id| available(id) && loaded(id));
+        let candidates = self.adjacent(removed, prefers_previous(policy));
+        self.directional_successor(
+            candidates.filter(|(node, _)| available(node.id)),
+            policy,
+            closing,
+            loaded,
+            previous_panel_tab,
+        )
     }
 
     fn recent_successor(
@@ -200,33 +214,65 @@ impl TabTree {
             .map(|node| node.id)
     }
 
-    fn directional_successor(
+    fn directional_successor<'a>(
         &self,
-        removed: &Range<usize>,
+        candidates: impl Iterator<Item = (&'a Node, bool)>,
         policy: ClosePolicy,
         closing: &Node,
-        available: impl Fn(TabId) -> bool,
+        loaded: impl Fn(TabId) -> bool,
+        previous_panel_tab: Option<TabId>,
     ) -> Option<TabId> {
-        let backwards = matches!(policy.successor, Successor::Previous);
-        let candidates = || {
-            self.adjacent(removed, backwards)
-                .filter(|node| available(node.id))
+        let candidates: Vec<_> = candidates.collect();
+        let visible = || {
+            candidates.iter().filter_map(|&(node, backwards)| {
+                ((!backwards && policy.include_hidden) || !self.is_hidden(node.id)).then_some(node)
+            })
         };
-        let eligible = || candidates().filter(|node| self.selectable(node, policy));
-        let branch = self.branch_successor(eligible(), closing, policy);
-        let same_kind = eligible().find(|node| {
-            node.pinned == closing.pinned
-                && (node.panel == closing.panel || (closing.pinned && !policy.stay_in_panel))
-        });
-        let same_panel = || eligible().find(|node| node.panel == closing.panel);
-        let hidden_in_panel = || candidates().find(|node| node.panel == closing.panel);
-        branch
-            .or(same_kind)
-            .or_else(same_panel)
-            .or_else(|| policy.stay_in_panel.then(hidden_in_panel).flatten())
-            .or_else(|| eligible().next())
-            .or_else(|| candidates().next())
+        let ready = || visible().filter(|node| loaded(node.id));
+        let local = self.local_successor(ready(), closing, policy);
+        let local_fallback = || {
+            self.local_successor(visible(), closing, policy)
+                .or_else(|| {
+                    candidates
+                        .iter()
+                        .map(|&(node, _)| node)
+                        .find(|node| node.panel == closing.panel)
+                })
+        };
+        local
+            .or_else(|| {
+                if policy.stay_in_panel {
+                    local_fallback()
+                } else {
+                    None
+                }
+            })
             .map(|node| node.id)
+            .or(previous_panel_tab)
+            .or_else(|| ready().next().map(|node| node.id))
+            .or_else(|| visible().next().map(|node| node.id))
+            .or_else(|| candidates.first().map(|(node, _)| node.id))
+    }
+
+    fn local_successor<'a>(
+        &self,
+        candidates: impl Iterator<Item = &'a Node> + Clone,
+        closing: &Node,
+        policy: ClosePolicy,
+    ) -> Option<&'a Node> {
+        self.branch_successor(candidates.clone(), closing, policy)
+            .or_else(|| {
+                candidates.clone().find(|node| {
+                    node.pinned == closing.pinned
+                        && (node.panel == closing.panel
+                            || (closing.pinned && !policy.stay_in_panel))
+                })
+            })
+            .or_else(|| {
+                candidates
+                    .into_iter()
+                    .find(|node| node.panel == closing.panel)
+            })
     }
 
     fn branch_successor<'a>(
@@ -236,7 +282,7 @@ impl TabTree {
         policy: ClosePolicy,
     ) -> Option<&'a Node> {
         let parent = closing.parent?;
-        if !matches!(policy.successor, Successor::Next) {
+        if self.flat || !matches!(policy.successor, Successor::Next) {
             return None;
         }
         candidates.find(|node| {
@@ -244,19 +290,31 @@ impl TabTree {
         })
     }
 
-    fn adjacent(&self, removed: &Range<usize>, backwards: bool) -> impl Iterator<Item = &Node> {
-        let after = &self.nodes[removed.end..];
-        let before = &self.nodes[..removed.start];
-        let before_first = backwards.then(|| before.iter().rev());
-        let before_last = (!backwards).then(|| before.iter().rev());
-        before_first
+    fn adjacent(
+        &self,
+        removed: &Range<usize>,
+        backwards: bool,
+    ) -> impl Iterator<Item = (&Node, bool)> {
+        let after = self.nodes[removed.end..].iter().map(|node| (node, false));
+        let before = || {
+            self.nodes[..removed.start]
+                .iter()
+                .rev()
+                .map(|node| (node, true))
+        };
+        backwards
+            .then(before)
             .into_iter()
             .flatten()
             .chain(after)
-            .chain(before_last.into_iter().flatten())
+            .chain((!backwards).then(before).into_iter().flatten())
     }
 
     fn selectable(&self, node: &Node, policy: ClosePolicy) -> bool {
         policy.include_hidden || !self.is_hidden(node.id)
     }
+}
+
+fn prefers_previous(policy: ClosePolicy) -> bool {
+    matches!(policy.successor, Successor::Previous)
 }

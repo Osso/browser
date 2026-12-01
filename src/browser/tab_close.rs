@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use gpui_kit::component::button::Button;
 
 use super::*;
-use crate::tabs::{CloseChildren, ClosePlan, ClosePolicy, CloseWarning};
+use crate::tabs::{CloseChildren, ClosePlan, ClosePolicy, CloseWarning, Successor};
 
 pub(super) struct PendingClose {
     roots: Vec<TabId>,
@@ -182,27 +182,42 @@ impl Browser {
         if !pending.doomed.contains(&self.active) {
             return None;
         }
-        let anchor = match pending.roots.as_slice() {
-            [id] => *id,
-            _ => self.active,
-        };
-        let skip_unloaded = self
+        let linked = (!matches!(policy.successor, Successor::Native))
+            .then(|| self.linked_close_successor(pending, policy))
+            .flatten();
+        let prefer_loaded = self
             .prefs
             .borrow()
             .bool("tabs.activate_after_closing_no_discarded");
-        if skip_unloaded && !matches!(policy.successor, crate::tabs::Successor::Native) {
-            let loaded = self
-                .tree
-                .close_successor_for(anchor, &pending.doomed, policy, |id| !self.is_unloaded(id));
-            if loaded.is_some() {
-                return loaded;
-            }
-        }
-        if let [id] = pending.roots.as_slice() {
-            return self.tree.plan_close(*id, policy)?.successor;
-        }
-        self.tree
-            .close_successor_for(anchor, &pending.doomed, policy, |_| true)
+        linked.or_else(|| {
+            self.tree.close_successor_for(
+                self.active,
+                &pending.doomed,
+                policy,
+                |id| !prefer_loaded || !self.is_unloaded(id),
+                self.previous_panel_tab(self.active)
+                    .filter(|&id| !self.is_unloaded(id)),
+            )
+        })
+    }
+
+    fn linked_close_successor(&self, pending: &PendingClose, policy: ClosePolicy) -> Option<TabId> {
+        let active = self.active;
+        self.pinned_groups
+            .iter()
+            .filter_map(|(&(pin, panel), &group)| {
+                if group == active && self.tree.is_pinned(pin) {
+                    Some(pin)
+                } else if pin == active
+                    && panel == self.active_panel
+                    && matches!(policy.successor, Successor::Next | Successor::Previous)
+                {
+                    Some(group)
+                } else {
+                    None
+                }
+            })
+            .find(|id| !pending.doomed.contains(id))
     }
 
     fn remove_close_roots(
@@ -223,7 +238,7 @@ impl Browser {
 
     fn should_group_close(&self, id: TabId, plan: &ClosePlan, pointer: bool) -> bool {
         let prefs = self.prefs.borrow();
-        let group_enabled = prefs.bool("tabs.auto_group_on_close");
+        let group_enabled = prefs.bool("tabs.tree") && prefs.bool("tabs.auto_group_on_close");
         let allowed_source = pointer || !prefs.bool("tabs.auto_group_on_close_mouse_only");
         let allowed_depth =
             self.tree.parent(id).is_none() || !prefs.bool("tabs.auto_group_on_close_root_only");

@@ -961,6 +961,16 @@ mod tests {
         assert_eq!(tree.branch(2), [2, 3, 4]);
     }
 
+    fn close_successor(tree: &TabTree, id: TabId, policy: ClosePolicy) -> Option<TabId> {
+        let doomed = tree
+            .plan_close(id, policy)
+            .unwrap()
+            .doomed
+            .into_iter()
+            .collect();
+        tree.close_successor_for(id, &doomed, policy, |_| true, None)
+    }
+
     #[test]
     fn close_succession_uses_direction_and_optional_global_activation_history() {
         let mut tree = tree();
@@ -969,7 +979,7 @@ mod tests {
         tree.activate(1, 5, Expansion::default(), false);
         tree.activate(10, 1, Expansion::default(), false);
         tree.activate(5, 10, Expansion::default(), false);
-        let successor = |policy| tree.plan_close(5, policy).unwrap().successor;
+        let successor = |policy| close_successor(&tree, 5, policy);
         let recent = ClosePolicy {
             successor: Successor::RecentlyActive,
             ..ClosePolicy::default()
@@ -1014,13 +1024,49 @@ mod tests {
         let doomed = HashSet::from([4, 5]);
         let policy = ClosePolicy::default();
         assert_eq!(
-            tree.close_successor_for(5, &doomed, policy, |_| true),
+            tree.close_successor_for(5, &doomed, policy, |_| true, None),
             Some(6)
         );
         assert_eq!(
-            tree.close_successor_for(5, &doomed, policy, |id| id != 6),
+            tree.close_successor_for(5, &doomed, policy, |id| id != 6, None),
             Some(7)
         );
+    }
+
+    #[test]
+    fn close_stays_with_an_unloaded_tab_before_using_the_previous_panel() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::PanelEnd);
+        tree.insert(3, 1, Placement::PanelEnd);
+        tree.insert(4, 1, Placement::PanelEnd);
+        let doomed = HashSet::from([1]);
+        let choose = |stay_in_panel| {
+            tree.close_successor_for(
+                1,
+                &doomed,
+                ClosePolicy {
+                    stay_in_panel,
+                    ..ClosePolicy::default()
+                },
+                |id| id != 2,
+                Some(4),
+            )
+        };
+        assert_eq!(choose(true), Some(2));
+        assert_eq!(choose(false), Some(4));
+    }
+
+    #[test]
+    fn previous_close_prefers_visible_tabs_even_when_hidden_tabs_are_allowed() {
+        let mut tree = tree();
+        tree.fold(1);
+        let policy = ClosePolicy {
+            successor: Successor::Previous,
+            include_hidden: true,
+            ..ClosePolicy::default()
+        };
+        assert_eq!(close_successor(&tree, 5, policy), Some(1));
     }
 
     #[test]
@@ -1032,7 +1078,7 @@ mod tests {
             children: CloseChildren::None,
             ..ClosePolicy::default()
         };
-        let after_root = |policy| tree.plan_close(1, policy).unwrap().successor;
+        let after_root = |policy| close_successor(&tree, 1, policy);
         assert_eq!(after_root(policy), Some(5));
         assert_eq!(
             after_root(ClosePolicy {
@@ -1043,17 +1089,16 @@ mod tests {
         );
         let end = tree.plan_close(5, policy).unwrap();
         tree.remove(end);
-        assert_eq!(tree.plan_close(1, policy).unwrap().successor, Some(10));
+        assert_eq!(close_successor(&tree, 1, policy), Some(10));
         assert_eq!(
-            tree.plan_close(
+            close_successor(
+                &tree,
                 1,
                 ClosePolicy {
                     stay_in_panel: true,
                     ..policy
                 }
-            )
-            .unwrap()
-            .successor,
+            ),
             Some(2)
         );
     }
@@ -1142,14 +1187,12 @@ mod tests {
         folded.fold(1);
         let plan = folded.plan_close(1, ClosePolicy::default()).unwrap();
         assert_eq!(plan.doomed, vec![1, 2, 3, 4]);
-        assert_eq!(plan.successor, Some(5));
         assert_eq!(folded.remove(plan), vec![1, 2, 3, 4]);
         assert_eq!(ids(&folded), vec![5]);
 
         let mut unfolded = tree();
         let plan = unfolded.plan_close(1, ClosePolicy::default()).unwrap();
         assert_eq!(plan.doomed, vec![1]);
-        assert_eq!(plan.successor, Some(2));
         assert_eq!(unfolded.remove(plan), vec![1]);
         assert_eq!(ids(&unfolded), vec![2, 3, 4, 5]);
         assert_eq!(
@@ -1176,7 +1219,6 @@ mod tests {
             )
             .unwrap();
         assert_eq!(plan.doomed, vec![1]);
-        assert_eq!(plan.successor, Some(5));
         assert_eq!(tree.remove(plan), vec![1]);
         assert_eq!(
             tree.rows(0)
@@ -1192,43 +1234,22 @@ mod tests {
         let mut tree = tree();
         tree.fold(1);
         tree.insert(10, 1, Placement::PanelStart);
+        assert_eq!(close_successor(&tree, 1, ClosePolicy::default()), Some(5));
         assert_eq!(
-            tree.plan_close(1, ClosePolicy::default())
-                .unwrap()
-                .successor,
-            Some(5)
-        );
-        assert_eq!(
-            tree.plan_close(
+            close_successor(
+                &tree,
                 1,
                 ClosePolicy {
                     children: CloseChildren::None,
                     ..ClosePolicy::default()
                 }
-            )
-            .unwrap()
-            .successor,
+            ),
             Some(5)
         );
-        assert_eq!(
-            tree.plan_close(5, ClosePolicy::default())
-                .unwrap()
-                .successor,
-            Some(1)
-        );
-        assert_eq!(
-            tree.plan_close(10, ClosePolicy::default())
-                .unwrap()
-                .successor,
-            Some(5)
-        );
+        assert_eq!(close_successor(&tree, 5, ClosePolicy::default()), Some(1));
+        assert_eq!(close_successor(&tree, 10, ClosePolicy::default()), Some(5));
         tree.fold(2);
-        assert_eq!(
-            tree.plan_close(2, ClosePolicy::default())
-                .unwrap()
-                .successor,
-            Some(1)
-        );
+        assert_eq!(close_successor(&tree, 2, ClosePolicy::default()), Some(1));
     }
 
     #[test]
@@ -1236,32 +1257,12 @@ mod tests {
         let mut tree = tree();
         tree.insert(6, 1, Placement::PanelEnd);
         tree.set_pinned(1, true);
-        assert_eq!(
-            tree.plan_close(1, ClosePolicy::default())
-                .unwrap()
-                .successor,
-            Some(2)
-        );
+        assert_eq!(close_successor(&tree, 1, ClosePolicy::default()), Some(2));
         tree.set_pinned(6, true);
         tree.set_pinned(5, true);
-        assert_eq!(
-            tree.plan_close(1, ClosePolicy::default())
-                .unwrap()
-                .successor,
-            Some(6)
-        );
-        assert_eq!(
-            tree.plan_close(6, ClosePolicy::default())
-                .unwrap()
-                .successor,
-            Some(5)
-        );
-        assert_eq!(
-            tree.plan_close(5, ClosePolicy::default())
-                .unwrap()
-                .successor,
-            Some(6)
-        );
+        assert_eq!(close_successor(&tree, 1, ClosePolicy::default()), Some(6));
+        assert_eq!(close_successor(&tree, 6, ClosePolicy::default()), Some(5));
+        assert_eq!(close_successor(&tree, 5, ClosePolicy::default()), Some(6));
     }
 
     #[test]
