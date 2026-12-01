@@ -41,12 +41,25 @@ class Smoke:
         self.results = []
         self.n = 0
 
+    def capture(self, name):
+        self.n += 1
+        self.image = self.seat.screenshot(f"{self.n:02d}-{name}")
+
     def look(self, name: str, wait=1.5) -> str:
         time.sleep(wait)
-        self.n += 1
+        self.capture(name)
         # Lower-cased: OCR mixes up the case of letters like W/w.
-        self.image = self.seat.screenshot(f"{self.n:02d}-{name}")
         return self.seat.text(self.image).lower()
+
+    def wait_for(self, label, observe, timeout=8):
+        deadline = time.monotonic() + timeout
+        while True:
+            time.sleep(0.25)
+            self.capture(label)
+            ok, seen = observe()
+            if ok or time.monotonic() >= deadline:
+                self.check(label, ok, seen)
+                return
 
     def region(self, bounds, psm=6) -> str:
         # The full-screen OCR misses small, dim text in the dark chrome.
@@ -209,14 +222,7 @@ def run(seat: Seat, fixtures: str) -> list:
     address = s.address()
     s.check("escape reverts the address to the current page", "input.html#linked" in address, address)
 
-    seat.click(*SETTINGS_BUTTON)
-    text = s.look("config")
-    s.check("settings opens about:config in a new tab", "about:config" in s.address() and "preference name" in text and "input probe" in s.tabs(), text)
-    filter_config(seat, "search.default_engine")
-    s.look("config-filtered")
-    # Full-screen OCR drops the dot in the 13px page text; read the page crop.
-    text = s.region((PAGE_X, PAGE_Y, SCREEN_WIDTH, SCREEN_HEIGHT))
-    s.check("about:config filters by preference name", "search.default_engine" in text and "history.enabled" not in text, text)
+    check_config_filter(s)
     seat.click(*CONFIG_ROW_ACTION)
     s.look("config-engine-choices")
     seat.click(*CONFIG_WIKIPEDIA_CHOICE)
@@ -237,6 +243,24 @@ def run(seat: Seat, fixtures: str) -> list:
 
     check_shared_session(s, fixtures)
     return s.results
+
+
+def check_config_filter(s: Smoke):
+    bounds = (PAGE_X, PAGE_Y, SCREEN_WIDTH, SCREEN_HEIGHT)
+
+    def config_open():
+        text, address, tabs = s.region(bounds), s.address(), s.tabs()
+        ready = "about:config" in address and "preference name" in text and "input probe" in tabs
+        return ready, f"{address}\n{tabs}\n{text}"
+
+    def config_filtered():
+        text = s.region(bounds)
+        return "search.default_engine" in text and "history.enabled" not in text, text
+
+    s.seat.click(*SETTINGS_BUTTON)
+    s.wait_for("settings opens about:config in a new tab", config_open)
+    filter_config(s.seat, "search.default_engine")
+    s.wait_for("about:config filters by preference name", config_filtered)
 
 
 def check_shared_session(s: Smoke, fixtures: str):

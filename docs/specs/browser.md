@@ -133,6 +133,8 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] By default Ctrl+T and a left-click on the new-tab button append top-level tabs. A middle-click on the button creates an active last child. A middle-click on a page link opens a background last child after existing children (`tree_check.py`: `ctrl_t`, `default_button_appends`, `middle_link`; `sidebar_check.py`: `middle_plus`).
 - [ ] `about:config` offers separate placement for the new-tab button, other new tabs, page opens, and pinned openers. The active pinned tab has a separate start/end rule for each relative button or general placement.
 - [x] By default, closing a folded parent requires confirmation if it includes hidden tabs. Cancel preserves the branch; confirmation removes it. Closing an expanded parent lifts its child branches (`tree_check.py`: `folded_warning`; `sidebar_check.py`: `close_parents`).
+- [x] Confirmed removal of a panel closes its tabs without a second warning (`panels_check.py`).
+- [x] With the default loaded-only policy, switching to a panel of unopened restored tabs does not load its last tab. Selecting its row loads it (`session_check.py`).
 - [x] The model supports all, folded-only, and no-child removal; first-child promotion; and any, hidden-only, and no-warning modes (`tabs.rs`: removal, promotion and warning tests).
 - [x] With auto grouping enabled, closing an expanded parent can replace it with a named group that keeps its children (`tree_check.py`: `group_on_close`).
 - [ ] Preferences can restrict auto grouping to root tabs or closes from a tab row.
@@ -338,7 +340,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - `src/browser/appearance.rs`, `src/browser/tab_preview.rs`, `src/browser/tab_adornments.rs`, `src/browser/copy_tabs.rs` — appearance and tab-state unit tests
 - `scripts/panels_check.py` — private seat for panel creation, editor, order, restart, move, removal, keep-nonempty, and optional nav controls.
 - `scripts/tree_check.py` — private seat; opening defaults, fold and close rules, groups, drag hover, panel drops, and sticky ancestor selection
-- `scripts/sidebar_check.py` — private seat; 10/10 passed on 2026-11-30 after the Firefox sidebar and rounded-corner changes (`/tmp/rounded-sidebar/results.json`). Uses favicon pixels for indentation, pinned appearance and panel-icon colours to locate buttons, with OCR for titles and counts. `ctrl_t` checks the active panel fill; `pin` checks pinned tile appearance
+- `scripts/sidebar_check.py` — 11 private-seat cases for tab creation, tree moves, folds, close, pinning, panel navigation, and navigation from an empty panel. Uses favicon and panel-icon colors for geometry and OCR for titles and counts.
 - `scripts/layout.py` — shared seat coordinates and OCR regions derived from style tokens, local control offsets and `BROWSER_SEAT_TEXT_SCALE` (default 1.0)
 - One-off popup probe (`/tmp/popup-dismiss-probe-dqp8skks/results.json`, 2026-11-30, untracked) — hidden-panel selection, popup dismissal on sidebar/page mouse-down, toggle mouse-down and Escape
 - `scripts/history_check.py` — private seat; visit titles, local time, filtering, navigation, suggestions, persistence, clear and disabled history
