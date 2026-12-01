@@ -121,7 +121,7 @@ impl Browser {
             0.
         };
         let bar = if embedded_bar {
-            style::NEW_TAB_BUTTON + appearance.margin
+            self.new_tab_bar_height() + appearance.margin
         } else {
             0.
         };

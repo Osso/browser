@@ -29,6 +29,17 @@ impl Render for ShortcutPreview {
 }
 
 impl Browser {
+    pub(super) fn new_tab_bar_height(&self) -> f32 {
+        let panel = self.panel(self.active_panel);
+        let breaks = panel
+            .new_tab_buttons
+            .iter()
+            .filter(|button| button.is_separator())
+            .count();
+        let height_after_break = style::NEW_TAB_BUTTON + 2. * style::MARGIN;
+        style::NEW_TAB_BUTTON + breaks as f32 * height_after_break
+    }
+
     pub(super) fn render_new_tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let panel = self.panel(self.active_panel);
         h_flex()
