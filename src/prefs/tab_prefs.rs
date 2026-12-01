@@ -59,6 +59,17 @@ const fn milliseconds(name: &'static str, description: &'static str) -> PrefEntr
 }
 
 pub(super) static TAB_PREFS: &[PrefEntry] = &[
+    PrefEntry {
+        name: "tabs.reload_limit",
+        kind: PrefKind::Int { min: 1, max: 256 },
+        default: PrefValueRef::Int(5),
+        description: "Maximum number of simultaneous tab reloads per window.",
+    },
+    toggle(
+        "tabs.reload_limit_notice",
+        true,
+        "Show a stoppable progress notice when reloading tabs in batches.",
+    ),
     toggle(
         "tabs.pinned_no_unload",
         false,

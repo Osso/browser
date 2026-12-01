@@ -37,11 +37,12 @@ enum NoticeAction {
     RestoreBookmarks(DeletedBookmarks),
     Select(TabId),
     CancelFaviconClear(Arc<AtomicBool>),
+    StopReload,
 }
 
 impl NoticeAction {
     fn in_progress(&self) -> bool {
-        matches!(self, Self::CancelFaviconClear(_))
+        matches!(self, Self::CancelFaviconClear(_) | Self::StopReload)
     }
 }
 
@@ -143,6 +144,17 @@ impl Browser {
         self.dismiss_sidebar_notice(id, cx);
     }
 
+    pub(super) fn show_reload_progress(&mut self, detail: String, cx: &mut Context<Self>) -> usize {
+        self.enqueue_sidebar_notice("Reloading tabs".into(), detail, NoticeAction::StopReload, cx)
+    }
+
+    pub(super) fn update_reload_progress(&mut self, id: usize, detail: String, cx: &mut Context<Self>) {
+        if let Some(notice) = self.sidebar_notices.items.iter_mut().find(|notice| notice.id == id) {
+            notice.detail = detail;
+            cx.notify();
+        }
+    }
+
     fn enqueue_sidebar_notice(
         &mut self,
         title: String,
@@ -201,7 +213,7 @@ impl Browser {
         }
     }
 
-    fn dismiss_sidebar_notice(&mut self, id: usize, cx: &mut Context<Self>) {
+    pub(super) fn dismiss_sidebar_notice(&mut self, id: usize, cx: &mut Context<Self>) {
         if self.take_sidebar_notice(id).is_some() {
             self.set_sidebar_notice_hover(id, false, cx);
             cx.notify();
@@ -233,6 +245,7 @@ impl Browser {
             }
             NoticeAction::Select(_) => (),
             NoticeAction::CancelFaviconClear(cancel) => cancel.store(true, Ordering::Relaxed),
+            NoticeAction::StopReload => self.stop_queued_reloads(),
         }
         cx.notify();
     }
@@ -317,6 +330,7 @@ impl Browser {
             }
             NoticeAction::Select(_) => None,
             NoticeAction::CancelFaviconClear(_) => Some("Cancel"),
+            NoticeAction::StopReload => Some("Stop"),
         };
         h_flex()
             .justify_end()

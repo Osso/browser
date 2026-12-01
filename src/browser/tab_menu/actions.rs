@@ -213,19 +213,6 @@ impl Browser {
         }
     }
 
-    pub(super) fn reload_tabs(
-        &mut self,
-        ids: &[TabId],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        for &id in ids {
-            if !self.is_internal_tab(id) && !self.wake_tab(id, window, cx) {
-                self.engine.send(Command::Reload(id));
-            }
-        }
-    }
-
     fn copy_tabs(&self, ids: &[TabId], field: CopyField, cx: &mut Context<Self>) {
         let template = match field {
             CopyField::Url => URLS,

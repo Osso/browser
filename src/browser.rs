@@ -42,6 +42,7 @@ mod tab_lifecycle;
 mod tab_media;
 mod tab_menu;
 mod tab_preview;
+mod tab_reload;
 mod tab_shortcuts;
 mod toolbar;
 mod window_picker;
@@ -188,6 +189,7 @@ pub struct Browser {
     group_focus: FocusHandle,
     group_draft: Option<GroupDraft>,
     fold_unloads: HashMap<TabId, Task<()>>,
+    tab_reload: tab_reload::ReloadQueue,
     closed_tabs: ClosedTabs,
     tabs: HashMap<TabId, TabState>,
     active: TabId,
@@ -260,6 +262,7 @@ impl Browser {
             group_focus: cx.focus_handle(),
             group_draft: None,
             fold_unloads: HashMap::new(),
+            tab_reload: tab_reload::ReloadQueue::default(),
             closed_tabs: ClosedTabs::default(),
             tabs: HashMap::new(),
             active: 0,
@@ -390,6 +393,7 @@ impl Browser {
             Event::Unloaded(tab) => {
                 self.finish_unload(tab);
                 self.update_tab(tab, TabState::clear_media_playback);
+                self.skip_retired_reload(tab, window, cx);
             }
             Event::Failed(message) => self.engine_error = Some(message),
         }
@@ -425,6 +429,7 @@ impl Browser {
 
     fn forget_closed_tab(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
         self.page.update(cx, |page, _| page.forget_tab(tab, window));
+        self.skip_retired_reload(tab, window, cx);
     }
 
     fn update_loading(
@@ -440,6 +445,7 @@ impl Browser {
             }
             state.loading = loading;
         });
+        self.observe_reload_loading(tab, loading, window, cx);
         if !loading {
             self.record_visit(tab, cx);
         }
