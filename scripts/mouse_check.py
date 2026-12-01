@@ -193,6 +193,23 @@ def tree_shortcuts(check):
     check.expect_rows("Atlas", "Cedar", label="rebound-search-filters-tab-rows")
 
 
+def retarget_folded_branch(check):
+    seat = check.seat
+    check.start("Atlas")
+    seat.key("j", ("alt", "shift"))
+    check.navigate("Birch")
+    _, rows = check.expect_rows("Atlas", "Birch", label="child-exists-before-retarget")
+    check.select("Atlas", rows)
+    seat.key("f", ("alt", "shift"))
+    _, rows = check.expect_rows("Atlas", label="child-is-hidden-before-retarget")
+    seat.key("Down", ("alt",))  # Select the folded row without activating another tab.
+    seat.click(SIDEBAR_WIDTH - STYLE["NEW_TAB_BUTTON"] // 2,
+               rows["Atlas"][1] + STYLE["TAB_HEIGHT"] + MARGIN, button="middle")
+    check.page("Cedar")
+    seat.key("g", ("alt", "shift"))
+    check.wait("hidden-child-also-changed-to-cedar", lambda image: duplicate_visible(image, "Cedar"))
+
+
 def modifier_selection_and_sweep(check):
     seat = check.seat
     check.start("Atlas")
@@ -412,6 +429,19 @@ def main():
         run_case(args.binary.resolve(), out / "restart", base, lambda check, _: restarted(check))
         run_case(args.binary.resolve(), out / "tree-shortcuts", base, lambda check, _: tree_shortcuts(check), TREE_CHORDS)
         run_case(args.binary.resolve(), out / "selection-sweep", base, lambda check, _: modifier_selection_and_sweep(check))
+        run_case(args.binary.resolve(), out / "retarget-folded-branch", base,
+                 lambda check, _: retarget_folded_branch(check), {
+                     **TREE_CHORDS,
+                     "mouse.newTabMiddleClickAction": "reopen",
+                 }, f'''
+[panel_layout]
+next_id = 1
+
+[[panel_layout.panels]]
+id = 0
+name = "Tabs"
+new_tab_buttons = [{{ url = "{base}/sidebar-cedar.html" }}]
+''')
         run_case(args.binary.resolve(), out / "panel-shortcut-targets", base, lambda check, _: panel_shortcut_targets(check), {
             "shortcuts.switch_to_panel_1": "alt-shift-u",
             "shortcuts.switch_to_panel_2": "alt-shift-y",
