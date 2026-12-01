@@ -139,6 +139,19 @@ def typography_case(probe):
         return None
 
     probe.wait("wraps-words-into-more-than-one-title-line", several_lines)
+    short = (seat_px(27), TAB_LIST_TOP, SIDEBAR_WIDTH - seat_px(60), 4 * TAB_PITCH)
+    probe.seat.key("t", CTRL)
+    probe.navigate_url(probe.url("Cedar"))
+    probe.page("Cedar document")
+
+    def compact_short_row(image):
+        cedar = text_positions(image, "Cedar", short)
+        paper = text_positions(image, "Paper", short)
+        return cedar and paper and abs(paper[0][1] - cedar[0][1] - TAB_PITCH) <= 3 or None
+
+    probe.wait("short-title-uses-one-row", compact_short_row)
+    probe.seat.key("w", CTRL)
+    probe.wait("long-title-visible-again", several_lines)
     target, icon_area = close_button_probe()
     image = probe.seat.screenshot("persistent-close-without-hover")
     require(close_icon_visible(image, icon_area), "close icon was not visible without hovering")
@@ -168,8 +181,9 @@ def hidden_close_case(probe):
     probe.locate("Atlas")
 
 
-def start_media(probe):
-    url = f"http://127.0.0.1:{probe.server.server_port}/appearance-media.html"
+def start_media(probe, *, in_frame=False):
+    name = "appearance-media-frame" if in_frame else "appearance-media"
+    url = f"http://127.0.0.1:{probe.server.server_port}/{name}.html"
     probe.navigate_url(url)
     media_status(probe, "ready")
     start = probe.wait("start-media", lambda image: next(iter(text_positions(image, "Start tone", (PAGE_X, PAGE_Y, 450, 180))), None))
@@ -201,6 +215,16 @@ def media_case(probe):
     media_status(probe, "paused", "panel-pause")
     probe.seat.click(*badge)
     media_status(probe, "playing", "row-resumes-panel-pause")
+
+
+def framed_media_case(probe):
+    start_media(probe, in_frame=True)
+    x = MARGIN + STYLE["TAB_PADDING"] + STYLE["FAVICON"] + STYLE["FAV_MARGIN"] + STYLE["AUDIO_BUTTON"] // 2
+    badge = (x, tab_row(0)[1])
+    probe.seat.click(*badge, button="middle")
+    media_status(probe, "paused", "same-origin-frame-paused")
+    probe.seat.click(*badge)
+    media_status(probe, "playing", "same-origin-frame-resumed")
 
 
 def pinned_media_case(probe):
@@ -416,6 +440,7 @@ CASES = {
     "typography": (typography_case, {"sidebar.font_size": "xxl", "tabs.title_lines_max": 3,
                                       "tabs.close_button": "always"}),
     "media": (media_case, {}),
+    "framed-media": (framed_media_case, {}),
     "pinned-media": (pinned_media_case, {}),
     "bookmark-unread": (bookmark_unread_case, {"tabs.unread_mark": True}),
     "history-unread": (history_unread_case, {"tabs.unread_mark": True}),

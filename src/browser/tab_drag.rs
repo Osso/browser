@@ -100,7 +100,11 @@ impl Browser {
             .iter()
             .flat_map(|&id| self.tree.branch(id))
             .collect();
-        self.move_tabs_to_new_window(&ids, window, cx);
+        if event.modifiers.control {
+            self.copy_tabs_to_new_window(&ids, cx);
+        } else {
+            self.move_tabs_to_new_window(&ids, window, cx);
+        }
     }
 
     fn can_tear_off(&self, drag: &TabDrag) -> bool {

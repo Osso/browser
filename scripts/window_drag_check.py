@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from threading import Thread
 import time
 from unittest.mock import patch
@@ -74,6 +75,26 @@ def check_outside(probe):
     require(window_id(probe, "Atlas") == first, "the unrelated window changed")
 
 
+def check_copy_outside(probe):
+    probe.navigate("Atlas")
+    source = window_id(probe, "Atlas")
+    start = sidebar_text(probe, "Atlas")
+    begin_drag(probe, start)
+    probe.seat.move(SIDEBAR_WIDTH + 85, 320)
+    time.sleep(.4)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        ctrl = pool.submit(probe.seat.run, "wtype", "-M", "ctrl", "-s", "750", "-m", "ctrl")
+        time.sleep(.25)
+        probe.seat._pointer("up left")
+        ctrl.result()
+    windows = wait_for("Ctrl-release did not make a second Atlas window", lambda: [
+        window for window in browser_windows(probe.seat) if "Atlas" in (window["title"] or "")
+    ] if len(browser_windows(probe.seat)) == 2 else None)
+    require(len(windows) == 2 and source in {window["id"] for window in windows},
+            "Ctrl-release did not keep the original loaded tab")
+    probe.page("Atlas document")
+
+
 def check_platform_handoff(probe):
     source, destination = side_by_side(probe)
     start = sidebar_text(probe, "Atlas")
@@ -124,9 +145,10 @@ def run_case(binary, profile, case, server):
         check = check_hover
     else:
         config.mkdir(parents=True)
-        mode = "win" if case == "outside-win" else "data"
+        mode = "data" if case == "handoff-probe" else "win"
         (config / "prefs.toml").write_text(f'"tabs.dnd_outside" = "{mode}"\n')
-        check = check_outside if mode == "win" else check_platform_handoff
+        check = {"outside-win": check_outside, "outside-copy": check_copy_outside,
+                 "handoff-probe": check_platform_handoff}[case]
 
     def checks(probe):
         check(probe)
@@ -143,7 +165,7 @@ def main():
     selected = set(sys.argv[2:])
     target = Path(os.environ["CARGO_TARGET_DIR"]).resolve() / "debug"
     seat.VPOINTER = target / "examples/vpointer"
-    for case in ("outside-win", "handoff-probe", "linked-hover"):
+    for case in ("outside-win", "outside-copy", "handoff-probe", "linked-hover"):
         if selected and case not in selected:
             continue
         with DocumentServer() as server:

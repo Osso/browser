@@ -193,7 +193,7 @@ pub enum Event {
     Opened {
         tab: TabId,
         opener: TabId,
-        background: bool,
+        background_url: Option<String>,
     },
     ContainerChanged {
         tab: TabId,
@@ -1344,8 +1344,7 @@ impl OpenHooks {
         &self,
         source: &WebView,
         opener: TabId,
-        background: bool,
-        url: Option<String>,
+        background_url: Option<String>,
     ) -> WebView {
         let tab = self.tab_ids.fetch_add(1, Ordering::Relaxed);
         let web_view = WebView::builder()
@@ -1361,12 +1360,9 @@ impl OpenHooks {
             Event::Opened {
                 tab,
                 opener,
-                background,
+                background_url,
             },
         );
-        if let Some(url) = url {
-            web_view.load_uri(&url);
-        }
         web_view
     }
 
@@ -1613,7 +1609,7 @@ fn connect_open_signals(tab: TabId, web_view: &WebView, hooks: OpenHooks) {
             action.mouse_button(),
             action.modifiers()
         );
-        create_hooks.open_related(source, tab, false, None)
+        create_hooks.open_related(source, tab, None)
     });
     web_view.connect_decide_policy(move |source, decision, decision_type| {
         intercept_background_link(source, tab, decision, decision_type, &hooks)
@@ -1653,7 +1649,7 @@ fn intercept_background_link(
         return false;
     };
     decision.ignore();
-    hooks.open_related(source, opener, true, Some(url.into()));
+    hooks.open_related(source, opener, Some(url.into()));
     true
 }
 
@@ -1686,6 +1682,16 @@ fn send_event(events: &UnboundedSender<Event>, event: Event) {
         }
         Event::SessionHistory { tab, .. } => {
             log::debug!("webkit event: SessionHistory {{ tab: {tab} }}")
+        }
+        Event::Opened {
+            tab,
+            opener,
+            background_url,
+        } => {
+            let background = background_url.is_some();
+            log::debug!(
+                "webkit event: Opened {{ tab: {tab}, opener: {opener}, background: {background} }}"
+            );
         }
         _ => log::debug!("webkit event: {event:?}"),
     }

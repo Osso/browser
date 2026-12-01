@@ -10,7 +10,9 @@
 <p>Load {{load}} — Session {{session}}</p>
 <button id="poke" onclick="this.textContent = 'Document clicked'">Poke document</button>
 <button id="metadata" hidden>Change titles</button>
+<a id="deferred" href="/document/Birch" hidden>Open Birch</a>
 <script>
+  if (location.hash === '#deferred') document.getElementById('deferred').hidden = false;
   if (location.hash === '#metadata') {
     const button = document.getElementById('metadata');
     button.hidden = false;

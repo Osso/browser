@@ -720,6 +720,19 @@ def audio_case(probe):
     probe.retired(offset, [])
 
 
+def deferred_page_link_case(probe):
+    probe.navigate_url(probe.server.url("Atlas") + "#deferred")
+    probe.page("Atlas document")
+    probe.session("empty")
+    link = probe.wait("link-to-birch", lambda image: next(iter(
+        text_positions(image, "Open Birch", (PAGE_X, PAGE_Y, 600, 400))), None))
+    probe.seat.click(*link, button="middle")
+    probe.page("Atlas document")
+    probe.activate("Birch")
+    probe.session("empty")
+    require(probe.server.count("Birch") == 1, "page link made more than one initial request")
+
+
 def set_birch_container(probe, label, container):
     offset = len(probe.engine_log())
     before = probe.server.count("Birch")
@@ -1054,7 +1067,8 @@ CASES = {"rows": rows_case, "tree": tree_case, "unload": unload_case,
          "selected_drag": selected_drag_case, "branch_close": branch_close_case, "reload_limit": reload_limit_case,
          "close_unloaded_successor": close_unloaded_successor_case,
          "tear_off": tear_off_case, "folded_unload": folded_unload_case,
-         "move_active": move_active_case, "scale": scale_case}
+         "move_active": move_active_case, "scale": scale_case,
+         "deferred_page_link": deferred_page_link_case}
 
 
 def run_case(out, binary, server, case):
@@ -1074,6 +1088,9 @@ def run_case(out, binary, server, case):
     if case == "visual_editor":
         layout = ["edit_layout", "duplicate", "pin", "close"]
         prefs += f'"menu.tab_layout" = \'{json.dumps(layout)}\'\n'
+    if case == "deferred_page_link":
+        prefs += ('"tabs.reopen_new_tab_in_container" = true\n'
+                  '"panels.tabs.default_container" = "work"\n')
     if case == "copy_in_container":
         prefs += '"menu.tab_layout" = \'["open_copy","close"]\'\n'
     if case == "close_unloaded_successor":
@@ -1092,7 +1109,7 @@ def run_case(out, binary, server, case):
         prefs += ('"tabs.discard_folded" = true\n"tabs.discard_folded_delay" = 250\n'
                   '"tabs.discard_folded_delay_unit" = "ms"\n')
     (config / "prefs.toml").write_text(prefs)
-    if case in {"containers", "copy_in_container"}:
+    if case in {"containers", "copy_in_container", "deferred_page_link"}:
         (config / "containers.toml").write_text(CONTAINER_PROFILE)
     env = {"RUST_LOG": "browser=debug", "XDG_CACHE_HOME": str(case_out / "cache")}
     with seat.Seat([str(binary)], case_out, scale=1, env=env) as private:

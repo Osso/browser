@@ -478,7 +478,7 @@ impl Browser {
             .group("tab-row")
             .relative()
             .flex_none()
-            .h(scaled_px(appearance.row_height()))
+            .min_h(scaled_px(appearance.first_line_height()))
             .pl(scaled_px(row.level as f32 * style::INDENT))
             .when(self.prefs.borrow().bool("tabs.level_dots"), |row_el| {
                 row_el
@@ -490,7 +490,7 @@ impl Browser {
             })
             .when_some(marker.zip(marker_level), |this, (zone, level)| match zone {
                 Zone::Before => this.child(drop_line(level, scaled_px(-appearance.margin))),
-                Zone::After => this.child(drop_line(level, scaled_px(appearance.row_height()))),
+                Zone::After => this.child(drop_line(level, px(0.)).top_full()),
                 Zone::Inside => this,
             })
             .map(|this| self.register_tab_interactions(this, id, cx))
@@ -551,7 +551,8 @@ impl Browser {
         let body = self
             .tab_plate(id, tab, active)
             .id(("tab-result", id as usize))
-            .size_full()
+            .w_full()
+            .min_h(scaled_px(self.sidebar_appearance.first_line_height()))
             .when(self.selection.contains(id), |body| {
                 body.child(selection_outline(active))
             })
@@ -645,27 +646,30 @@ impl Browser {
             style::FAVICON - 1.0 + style::FAV_MARGIN + style::TAB_PADDING
         };
         let appearance = &self.sidebar_appearance;
-        let title = div()
-            .absolute()
-            .top(scaled_px(
-                style::TAB_PADDING + style::TITLE_PADDING + appearance.height_delta / 2.0,
-            ))
-            .left(scaled_px(
-                style::TAB_PADDING + style::FAV_MARGIN + title_indent,
-            ))
-            .right(scaled_px(style::TAB_PADDING * 2.0));
+        let top = style::TAB_PADDING + style::TITLE_PADDING + appearance.height_delta / 2.0;
+        let left = style::TAB_PADDING + style::FAV_MARGIN + title_indent;
+        let bottom = (appearance.first_line_height() - top - style::TITLE_LINE).max(0.);
+        let title =
+            appearance
+                .title_style(div().min_w_0())
+                .map(|title| match self.render_title_edit(id) {
+                    Some(input) => title.child(input),
+                    None => title
+                        .when(self.is_unloaded(id), |title| {
+                            title.opacity(style::UNLOADED_TITLE_OPACITY)
+                        })
+                        .child(appearance.title_text(
+                            tab.map_or_else(SharedString::default, |tab| {
+                                tab.display_title().clone()
+                            }),
+                        )),
+                });
         appearance
-            .title_style(appearance.close_title_space(title))
-            .map(|title| match self.render_title_edit(id) {
-                Some(input) => title.child(input),
-                None => title
-                    .when(self.is_unloaded(id), |title| {
-                        title.opacity(style::UNLOADED_TITLE_OPACITY)
-                    })
-                    .child(appearance.title_text(
-                        tab.map_or_else(SharedString::default, |tab| tab.display_title().clone()),
-                    )),
-            })
+            .reserve_close_title_padding(div().pr(scaled_px(style::TAB_PADDING * 2.)))
+            .pt(scaled_px(top))
+            .pl(scaled_px(left))
+            .pb(scaled_px(bottom))
+            .child(title)
     }
 
     /// The favicon; on a parent it also folds and unfolds the branch.
@@ -1085,8 +1089,8 @@ fn level_line(appearance: &SidebarAppearance, level: usize, depth: usize) -> Div
         .absolute()
         .left(scaled_px(x))
         .top(scaled_px(-(4.0 + appearance.margin)))
+        .bottom(scaled_px(4.))
         .w(scaled_px(1.))
-        .h(scaled_px(appearance.row_height() + appearance.margin))
         .bg(appearance.indent_line())
 }
 

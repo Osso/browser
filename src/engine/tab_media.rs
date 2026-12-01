@@ -1,4 +1,4 @@
-//! Pause and resume media elements that were playing in the top document.
+//! Pause and resume media elements in the main document and its same-origin frames.
 
 use wpe_webkit::{WebView, WebViewExt as _};
 
@@ -7,7 +7,15 @@ const WORLD: &str = "browser-media";
 // on the media element survives between clicks, but not across documents.
 const CHANGE_PLAYBACK: &str = r#"
 const marker = 'data-browser-paused-media';
-const elements = [...document.querySelectorAll('audio, video')];
+const documents = [document];
+const elements = [];
+for (const source of documents) {
+    elements.push(...source.querySelectorAll('audio, video'));
+    for (const frame of source.querySelectorAll('iframe, frame')) {
+        // WebKit returns null for cross-origin and sandboxed documents.
+        if (frame.contentDocument) documents.push(frame.contentDocument);
+    }
+}
 if (pause) {
     const playing = elements.filter(media => !media.paused && !media.ended);
     for (const media of playing) {

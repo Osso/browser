@@ -64,7 +64,7 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 
 - [x] The tab sidebar supports Compact density and a light Plain theme (`appearance_check.py`: `chrome`).
 - [ ] Set the sidebar font size independently of the browser toolbar. Use Sidebery’s seven sizes and default to medium.
-- [x] Tab titles default to one line. Support word wrapping and character wrapping that preserves Unicode graphemes (`appearance_check.py`: `typography`; `appearance.rs`: typography tests).
+- [x] Tab titles default to one line. Support word wrapping and character wrapping that preserves Unicode graphemes. Expand each row only for the lines it uses, up to the configured limit (`appearance_check.py`: `typography`; `appearance.rs`: typography tests).
 - [x] Tab close controls support Always and None in addition to default Hover (`appearance_check.py`: `typography`, `close-hidden`).
 - [x] When an enabled popup preview cannot appear on the page, use inline mode by default. Inline mode can show the title without a snapshot (`appearance_check.py`: `preview-without-image`).
 - [ ] Include the URL in inline captions when enabled.
@@ -195,7 +195,7 @@ See the [Wave 3 coverage matrix](../wiki/systems/sidebar-input-wave-3.md) for pr
 - [x] A panel can request a container override for a branch dropped on its button or among its rows. No override is the default. Reordering global pins keeps their original containers (`panels_check.py`: `check_row_drop_container`).
 - [ ] The new-tab bar is visible after the tabs by default. Preferences can hide it or fix it at the bottom of the sidebar. Drag shortcuts to reorder them or drop a web tab on the bar to save its URL and container. Alternate click applies a shortcut to the selected tabs instead of opening a new tab.
 - [x] A separator starts a row of wider shortcuts. The editor accepts native space-separated entries or a Sidebery JSON list of URL and container-name parts (`panel_manager/shortcuts.rs`: parser tests; `panels_check.py`: `check_shortcut_rows`).
-- [ ] When `tabs.reopen_new_tab_in_container` is on, ordinary blank tabs start without a container, then use the panel container for their first HTTP(S) navigation. The setting is off by default. Explicitly chosen containers are not deferred.
+- [ ] When `tabs.reopen_new_tab_in_container` is on, ordinary blank tabs start without a container, then use the panel container for their first HTTP(S) navigation. Middle-click and Ctrl-click links from a no-container opener also use the destination panel container for their initial GET. The setting is off by default. Explicitly chosen containers are not deferred. Related script-opened windows retain the opener's WebKit session.
 - [ ] Navigation panel badges show unread changes and media state. Audio controls can mute, pause or resume top-document media, or select a tab. The global media control can also pause or resume playback.
 
 ### Tab tree and drag and drop
@@ -233,7 +233,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] Dropping on a panel button moves the whole branch to the destination's end by default, or to its start by preference (`tabs.rs`: `dropping_on_a_panel_uses_its_requested_edge_and_preserves_the_branch`; `tree_check.py`: `panel_drop_start`).
 - [x] Hover over a hidden-panels button to reveal its drop targets. Hover over a visible panel button to switch panels. It does not move the branch until the pointer releases over a drop target (`tree_check.py`: `hover_switches_panel`, `hidden_panel_drop`).
 - [x] Hover over a bookmarks panel button or the linked bookmarks launcher to open the associated folder during a drag (`window_drag_check.py`: `linked-hover`).
-- [x] A tab drag released outside the source window tears off the branch into a new window after the configured minimum delay (350 ms by default). Data mode does not tear off the branch (`window_drag_check.py`: `outside-win`, `handoff-probe`).
+- [x] A tab drag released outside the source window tears off the branch into a new window after the configured minimum delay (350 ms by default). Ctrl-release copies instead of moving. Data mode does not tear off the branch (`window_drag_check.py`: `outside-win`, `outside-copy`, `handoff-probe`).
 - [ ] Data mode exports tab URLs. External link and text drops and same-process cross-window drag and drop need a platform drag transport that carries non-file payloads. In the headless niri seat, an app-global payload alone cannot deliver a stationary release to the destination (`window_drag_check.py`: `handoff-probe`).
 
 ### Tab menu and selection
@@ -264,7 +264,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [ ] Panel settings opens a separate window for that panel. The optional Settings in sidebar item opens the inline editor. Alt-click exchanges the two destinations.
 - [x] A pin in the top or panel title list supports the same title editing as a regular tab. Audio badges on pinned tiles support mute and pause or resume (`tab_menu_check.py`: `pinned_title`; `appearance_check.py`: `pinned-media`).
 - [x] The tab menu can add named copy templates, paste tabs, and clear cookies for the registrable domain in the tab's current session (`tab_menu_check.py`: `custom_layout`).
-- [x] Both tab menus can add Paste tabs. They accept indented headings with links, omit empty headings, and treat one plain-text item as a search (`tab_menu/paste.rs`: clipboard tests).
+- [x] Both tab menus can add Paste tabs. They accept indented headings with bare, HTML, and Markdown links, including non-HTTP schemes. Omit empty headings and treat one plain-text item as a search (`tab_menu/paste.rs`: clipboard tests).
 - [ ] The tab menu can add Unload other tabs, Close duplicates, Close descendants, Close branch, Close tabs above, Close tabs below and Close other tabs.
 - [x] Reopen in can create a named container and reopen the tab in that container (`tab_menu_check.py`: `containers`).
 - [x] Duplicate copies the tab's WebKit Back and Forward entries (`tab_menu_check.py`: `undo_history`).
@@ -378,6 +378,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] In browsing mode, consecutive visits with the same title in one day can expand from a single row. The tooltip shows the title and URL; the row shows the favicon when available. Click the favicon to filter to the exact host (`recent_check.py`).
 - [x] Ctrl-click selects visits. Drag a selection to a tab panel or a tab-tree position to open background tabs (`recent_check.py`).
 - [ ] The History menu opens only the first selected visit.
+- [x] The History menu shows action icons by default. Turn off `menu.show_icons` to remove both the icons and their gutters (`menu_parity_check.py`: History menu labels).
 - [x] Delete sites keeps the active filter, matches the selected URL's scheme-and-site prefix, and can cancel before it commits. Deletions survive reopening the store (`recent_check.py`, `history.rs`).
 - [ ] Delete visits removes only the selected visit IDs and also keeps the filter.
 - [x] History selects the next 50 visits from a 205,000-visit timeline. Deleting an imported visit preserves the distinct microsecond timestamps of retained visits (`history.rs`).

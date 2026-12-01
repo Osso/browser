@@ -5,10 +5,13 @@ use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::{Direction, HistoryPanel, HistoryPanelEvent, OpenMode, panel_row, style};
+use super::{Direction, HistoryPanel, HistoryPanelEvent, OpenMode, panel_icon, panel_row, style};
+use crate::browser::style::icon;
 use crate::history::Visit;
 
 const MENU_WIDTH: f32 = 164.;
+const BADGE_SIZE: f32 = 9.;
+const COPY_BADGE: &[u8] = include_bytes!("../../../assets/icons/copy-badge.svg");
 
 #[derive(Clone, Copy)]
 pub(super) struct HistoryMenu {
@@ -23,6 +26,24 @@ enum Action {
     CopyTitles,
     DeleteVisits,
     DeleteSites,
+}
+
+impl Action {
+    fn icon(self) -> (&'static [u8], Option<&'static [u8]>) {
+        match self {
+            Self::Open => (include_bytes!("../../../assets/icons/reopen.svg"), None),
+            Self::CopyUrls => (
+                include_bytes!("../../../assets/icons/link.svg"),
+                Some(COPY_BADGE),
+            ),
+            Self::CopyTitles => (
+                include_bytes!("../../../assets/icons/title.svg"),
+                Some(COPY_BADGE),
+            ),
+            Self::DeleteVisits => (icon::CLOCK, Some(icon::CLOSE)),
+            Self::DeleteSites => (icon::WEB, Some(icon::CLOSE)),
+        }
+    }
 }
 
 const ITEMS: [(Action, &str); 5] = [
@@ -100,6 +121,7 @@ impl HistoryPanel {
             .x
             .min(scaled_px(style::SIDEBAR_WIDTH - MENU_WIDTH));
         let bottom = (window.viewport_size().height - menu.anchor.y - height).max(px(0.));
+        let show_icons = self.prefs.borrow().bool("menu.show_icons");
         v_flex()
             .id("history-context-menu")
             .absolute()
@@ -114,14 +136,9 @@ impl HistoryPanel {
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.dismiss_menu(cx);
             }))
-            .children(
-                ITEMS
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, (action, label))| {
-                        menu_item(index, action, label, menu.selected == Some(index), cx)
-                    }),
-            )
+            .children(ITEMS.into_iter().enumerate().map(|(index, item)| {
+                menu_item(index, item, menu.selected == Some(index), show_icons, cx)
+            }))
     }
 
     fn apply_menu_action(&mut self, action: Action, cx: &mut Context<Self>) {
@@ -166,13 +183,14 @@ impl HistoryPanel {
 
 fn menu_item(
     index: usize,
-    action: Action,
-    label: &'static str,
+    (action, label): (Action, &'static str),
     selected: bool,
+    show_icons: bool,
     cx: &mut Context<HistoryPanel>,
 ) -> Stateful<Div> {
     panel_row(label)
         .when(selected, |row| row.bg(style::hover_overlay()))
+        .children(show_icons.then(|| menu_icon(action)))
         .child(label)
         .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
             if *hovered && let Some(menu) = &mut this.menu {
@@ -181,6 +199,23 @@ fn menu_item(
             }
         }))
         .on_click(cx.listener(move |this, _, _, cx| this.apply_menu_action(action, cx)))
+}
+
+fn menu_icon(action: Action) -> Div {
+    let (icon, badge) = action.icon();
+    div()
+        .relative()
+        .size(scaled_px(style::FAVICON))
+        .flex_none()
+        .child(panel_icon(icon))
+        .children(badge.map(|badge| {
+            div()
+                .absolute()
+                .right_0()
+                .bottom_0()
+                .bg(style::toolbar_bg())
+                .child(panel_icon(badge).size(scaled_px(BADGE_SIZE)))
+        }))
 }
 
 fn copy_lines(lines: impl Iterator<Item = String>, cx: &App) {

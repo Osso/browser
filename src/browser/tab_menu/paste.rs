@@ -10,9 +10,13 @@ use crate::engine::TabId;
 use crate::settings::Settings;
 use crate::tabs::{PanelId, Placement, TabPosition};
 
+const CLIPBOARD_URL: &str = r"(?-u:[0-9A-Za-z-]{1,63}:[\w.~:?#@!%$&'()*+,;=-]*(?:[/;:,@]+[\w.~:?#@!%$&'()*+,;=-]+)+|about:[\w-]+)";
+
 static LINKS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"<a\s+href="(?P<html_url>https?://[^"]+)">(?P<html_title>[^<]*)</a>|\[(?P<md_title>[^\]]*)\]\((?P<md_url>https?://[^)\s]+)\)|(?P<url>https?://[^\s<>]+)"#)
-        .expect("valid clipboard link expression")
+    Regex::new(&format!(
+        r#"href="(?P<html_url>{CLIPBOARD_URL})"[^>]*>(?P<html_title>.*?)</a>|\[(?P<md_title>.*?)\]\((?P<md_url>{CLIPBOARD_URL})\)|(?P<url>{CLIPBOARD_URL})"#
+    ))
+    .expect("valid clipboard link expression")
 });
 
 struct PastedTab {
@@ -158,13 +162,23 @@ fn link_from_capture(parts: regex::Captures<'_>, indent: usize) -> Option<Pasted
     let title = label
         .map(|value| value.as_str())
         .filter(|s| !s.is_empty())
-        .unwrap_or(&url)
-        .to_owned();
+        .map(str::to_owned)
+        .unwrap_or_else(|| clipboard_link_title(&url));
     Some(PastedTab {
         url: Some(url),
         title,
         indent,
     })
+}
+
+fn clipboard_link_title(url: &str) -> String {
+    if url.starts_with("file:")
+        && let Some((_, file)) = url.rsplit_once('/')
+        && let Ok(name) = urlencoding::decode(file)
+    {
+        return name.into_owned();
+    }
+    url.to_owned()
 }
 
 fn remove_empty_headings(items: Vec<PastedTab>) -> Vec<PastedTab> {
@@ -182,6 +196,35 @@ fn remove_empty_headings(items: Vec<PastedTab>) -> Vec<PastedTab> {
 #[cfg(test)]
 mod tests {
     use super::{read_clipboard_tabs, remove_empty_headings, trim_ancestors};
+
+    #[test]
+    fn clipboard_keeps_non_http_links_and_their_titles() {
+        let text = r#"file:///tmp/Field%20Notes.txt
+  <a href="ftp://example.org/notes" target="_blank">Archive</a>
+  [Mail](mailto:reports@example.org)
+about:config data:text/plain,Hello"#;
+        let items = read_clipboard_tabs(text);
+        let parsed: Vec<_> = items
+            .iter()
+            .map(|item| {
+                (
+                    item.title.as_str(),
+                    item.url.as_deref().unwrap(),
+                    item.indent,
+                )
+            })
+            .collect();
+        assert_eq!(
+            parsed,
+            [
+                ("Field Notes.txt", "file:///tmp/Field%20Notes.txt", 0),
+                ("Archive", "ftp://example.org/notes", 2),
+                ("Mail", "mailto:reports@example.org", 2),
+                ("about:config", "about:config", 0),
+                ("data:text/plain,Hello", "data:text/plain,Hello", 0),
+            ]
+        );
+    }
 
     #[test]
     fn clipboard_keeps_headings_above_links_and_drops_empty_folders() {

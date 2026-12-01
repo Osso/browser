@@ -95,6 +95,19 @@ impl Browser {
         }
     }
 
+    pub(super) fn copy_tabs_to_new_window(&mut self, ids: &[TabId], cx: &mut Context<Self>) {
+        let start = if self.private {
+            StartWindow::PrivateEmpty
+        } else {
+            StartWindow::Empty
+        };
+        let result = browser_app::open_browser_window(start, cx)
+            .and_then(|target| self.copy_tabs_to_window(ids, &target, cx));
+        if let Err(error) = result {
+            self.report_window_error(error, cx);
+        }
+    }
+
     fn copy_tabs_to_window(
         &self,
         ids: &[TabId],

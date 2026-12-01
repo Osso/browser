@@ -399,8 +399,8 @@ impl Browser {
             Event::Opened {
                 tab,
                 opener,
-                background,
-            } => self.adopt_tab(tab, opener, background, window, cx),
+                background_url,
+            } => self.adopt_tab(tab, opener, background_url, window, cx),
             Event::ContainerChanged { tab, container } => {
                 self.update_session_container(tab, container, cx);
                 self.route_tab_to_panel(tab, window, cx);
@@ -804,7 +804,7 @@ impl Browser {
         &mut self,
         id: TabId,
         opener: TabId,
-        background: bool,
+        background_url: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -823,12 +823,24 @@ impl Browser {
             tab: id,
             surface,
         });
-        if background {
+        if let Some(url) = background_url {
+            let destination = self.background_link_container(opener, panel);
+            self.update_tab(id, |state| state.first_request_container = destination);
+            self.load_tab_url(id, &url, window, cx);
             self.mark_background_tab_opened(id);
         } else {
             self.select_tab(id, window, cx);
         }
         self.scroll_to_new_tab(id);
+    }
+
+    fn background_link_container(&self, opener: TabId, panel: PanelId) -> Option<ContainerId> {
+        let opener_in_default = self.tabs.get(&opener)?.container.is_none();
+        let deferred = self.prefs.borrow().bool("tabs.reopen_new_tab_in_container");
+        if !opener_in_default || !deferred {
+            return None;
+        }
+        self.panel_default_container(panel)
     }
 
     fn new_tab(&mut self, _: &NewTab, window: &mut Window, cx: &mut Context<Self>) {

@@ -10,20 +10,27 @@ import tomllib
 
 from bookmarks_check import bookmark_popup
 from layout import (BOOKMARK_MENU_ROW_HEIGHT, MENU_ROW_HEIGHT, MENU_WIDTH, PAGE_X, PAGE_Y,
-                    PANEL_TABS, SCREEN_HEIGHT, SCREEN_WIDTH, SIDEBAR_WIDTH, STYLE, panel_nav_slot)
+                    HISTORY_ROWS, PANEL_TABS, SCREEN_HEIGHT, SCREEN_WIDTH, SIDEBAR_WIDTH,
+                    STYLE, panel_nav_slot)
 from panels_check import PREFS, Panels, prepare_profile
 from seat import Seat
 from sidebar_check import require, words
 from tab_menu_check import CTRL, DocumentServer, menu_crop, text_positions
-from windows_check import browser_windows, focus, wait_for
+from windows_check import browser_windows, close, focus, wait_for
 
-BOOKMARK_PANEL = panel_nav_slot(2, 4)
+BOOKMARK_PANEL = panel_nav_slot(2, 5)
+HISTORY_PANEL = panel_nav_slot(4, 5)
+REFERENCE_PANEL = panel_nav_slot(1, 5)
 BOOKMARK_ANCHOR = (SIDEBAR_WIDTH // 2, 280)
 PAGE = (PAGE_X + 16, PAGE_Y + 16, 950, 400)
 SIDEBAR = (0, 34, SIDEBAR_WIDTH, 430)
-SIDEBAR_NAME = (10, 95, SIDEBAR_WIDTH - 18, 23)
+SIDEBAR_NAME = (10, 85, SIDEBAR_WIDTH - 18, 53)
 SETTINGS_WINDOW = (SIDEBAR_WIDTH, 50, SCREEN_WIDTH - SIDEBAR_WIDTH, SCREEN_HEIGHT - 50)
-PANEL_PREFS = PREFS + '''"sidebar.nav_layout" = "panels settings"
+PANEL_PREFS = PREFS + '''"sidebar.nav_layout" = "panels settings history"
+"tabs.pinned_position" = "panel"
+"tabs.pinned_list" = true
+"mouse.ctrlSelAct" = false
+"tabs.move_new_tab" = "end"
 [panel_layout]
 next_id = 3
 [[panel_layout.panels]]
@@ -145,6 +152,7 @@ def check_tab_defaults(probe, prefs):
     probe.seat.type("Updated Tabs")
     probe.seat.key("Return")
     wait_for("save closed the settings window", lambda: window_ids(probe) == source or None)
+    focus(probe.seat, next(iter(source)))
     probe.page("Atlas document")
     probe.wait("saved-tabs-settings", lambda _: next(
         (panel for panel in tomllib.loads(prefs.read_text())["panel_layout"]["panels"]
@@ -155,6 +163,47 @@ def check_tab_defaults(probe, prefs):
     require(window_ids(probe) == source, "Alt-click must keep the settings inline")
     probe.text_at("Updated Tabs", SIDEBAR_NAME, psm=7)
     probe.seat.key("Escape")
+    check_first_selected_site(probe)
+    check_move_panel_pin(probe)
+
+
+def check_first_selected_site(probe):
+    probe.seat.key("t", CTRL)
+    probe.navigate_url(probe.server.url("Birch").replace("127.0.0.1", "localhost"))
+    probe.page("Birch document")
+    probe.rows("Atlas", "Birch")
+    probe.modified_click("Birch", "ctrl")
+    probe.modified_click("Atlas", "ctrl")
+    probe.selected("Birch", True)
+    probe.selected("Atlas", True)
+    probe.context(probe.row("Atlas"), "Site settings")
+    probe.choose("Site settings")
+    probe.text_at("localhost", SIDEBAR)
+    probe.seat.key("Escape")
+    probe.seat.key("Escape")
+
+
+def check_move_panel_pin(probe):
+    probe.context(probe.row("Atlas"))
+    probe.choose("Pin")
+    probe.context(probe.row("Atlas"))
+    probe.submenu("Move to")
+    probe.choose("Reference", depth=1)
+    probe.rows("Birch")
+    probe.seat.click(*REFERENCE_PANEL)
+    probe.context(probe.row("Atlas"), "Unpin")
+    probe.seat.key("Escape")
+    probe.seat.click(*PANEL_TABS)
+
+
+def check_history_icons(probe):
+    probe.seat.click(*HISTORY_PANEL)
+    point = probe.text_at("Atlas", HISTORY_ROWS)
+    probe.seat.click(*point, button="right")
+    x, _ = probe.text_at("Copy titles", (0, point[1], SIDEBAR_WIDTH, 140))
+    probe.seat.key("Escape")
+    probe.seat.click(*PANEL_TABS)
+    return x
 
 
 def window_ids(probe):
@@ -299,10 +348,15 @@ def run_case(binary, server, profile, *, custom=False, icons=True):
                 check_order(probe, "stored-tab-layout", tab_layout(probe),
                             ["Close", "Open copy in window", "Reopen in"], MENU_ROW_HEIGHT)
                 probe.seat.key("Escape")
+                destination = next(window for window in window_ids(probe) if window != source)
+                close(seat, destination)
+                wait_for("copy destination window did not close", lambda: window_ids(probe) == {source} or None)
+                focus(seat, source)
                 check_inline_tab_settings(probe)
+            history_x = check_history_icons(probe)
             bookmark_x = check_bookmark_open_in(probe, custom=custom)
             panel_x = check_bookmark_panel(probe, prefs, custom=custom)
-            return bookmark_x, panel_x
+            return bookmark_x, panel_x, history_x
         finally:
             (profile / "observations.json").write_text(json.dumps(probe.observations, indent=2) + "\n")
 
@@ -317,7 +371,7 @@ def main():
         try:
             shown = run_case(binary, server, args.out.resolve() / "default")
             hidden = run_case(binary, server, args.out.resolve() / "custom", custom=True, icons=False)
-            for menu, with_icon, without_icon in zip(("bookmark", "bookmark panel"), shown, hidden):
+            for menu, with_icon, without_icon in zip(("bookmark", "bookmark panel", "history"), shown, hidden):
                 require(with_icon - without_icon >= STYLE["ICON"],
                         f"{menu} menu icon did not clear: {with_icon=} {without_icon=}")
         finally:

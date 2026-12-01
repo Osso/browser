@@ -97,11 +97,11 @@ impl SidebarAppearance {
         }
     }
 
-    pub fn close_title_space(&self, title: Div) -> Div {
+    pub fn reserve_close_title_padding(&self, title: Div) -> Div {
         let space = style::scaled_px(self.first_line_height());
         match self.typography.close {
-            CloseButton::Always => title.right(space),
-            CloseButton::Hover => title.group_hover("tab-row", |s| s.right(space)),
+            CloseButton::Always => title.pr(space),
+            CloseButton::Hover => title.group_hover("tab-row", |s| s.pr(space)),
             CloseButton::None => title,
         }
     }
