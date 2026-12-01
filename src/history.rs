@@ -12,6 +12,7 @@
 pub mod access;
 
 use serde::{Deserialize, Serialize};
+use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
@@ -48,15 +49,84 @@ pub struct Record {
     pub kind: Option<String>,
 }
 
-struct RankedVisit<'a> {
+/// Firefox samples the 10 most recent visits of a URL for its frecency.
+const FRECENCY_SAMPLE: usize = 10;
+
+/// Per-URL visit statistics for address-bar ranking, kept up to date as
+/// visits are recorded so a keystroke scans URLs, not every visit.
+struct UrlStats {
     count: usize,
-    first_match: usize,
-    latest: &'a Visit,
+    first_seen: usize,
+    /// Index of the URL's latest visit in `History::visits`.
+    latest: usize,
+    recent_ms: Vec<i64>,
+    /// Lower-case `host/path` without scheme or `www.`, then the title.
+    haystack: String,
+}
+
+impl UrlStats {
+    fn new(index: usize) -> Self {
+        Self {
+            count: 0,
+            first_seen: index,
+            latest: index,
+            recent_ms: Vec::with_capacity(FRECENCY_SAMPLE),
+            haystack: String::new(),
+        }
+    }
+
+    /// `latest_ms` is the time of the current latest visit, if any.
+    fn add(&mut self, index: usize, at_ms: i64, latest_ms: Option<i64>) {
+        self.count += 1;
+        if latest_ms.is_none_or(|latest| at_ms >= latest) {
+            self.latest = index;
+        }
+        if self.recent_ms.len() == FRECENCY_SAMPLE {
+            self.recent_ms.remove(0);
+        }
+        self.recent_ms.push(at_ms);
+    }
+
+    /// Firefox matches every typed word against the URL or the title.
+    fn matches(&self, words: &[&str]) -> bool {
+        words.iter().all(|word| self.haystack.contains(word))
+    }
+
+    /// Firefox frecency without transition bonuses: the visit count times
+    /// the average age points of the sampled recent visits.
+    fn frecency(&self, now_ms: i64) -> u64 {
+        let points: u64 = self
+            .recent_ms
+            .iter()
+            .map(|&at| age_points(now_ms - at))
+            .sum();
+        (self.count as u64 * points).div_ceil(self.recent_ms.len().max(1) as u64)
+    }
+}
+
+/// Firefox's default frecency buckets: 4, 14, 31 and 90 days.
+fn age_points(age_ms: i64) -> u64 {
+    const DAY_MS: i64 = 86_400_000;
+    match age_ms / DAY_MS {
+        ..=4 => 100,
+        5..=14 => 70,
+        15..=31 => 50,
+        32..=90 => 30,
+        _ => 10,
+    }
+}
+
+/// Address-bar results: an optional autofilled origin, then ranked visits.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Suggestions {
+    pub autofill: Option<String>,
+    pub visits: Vec<Visit>,
 }
 
 pub struct History {
     path: PathBuf,
     visits: Vec<Visit>,
+    urls: HashMap<String, UrlStats>,
     _access: File,
 }
 
@@ -80,12 +150,19 @@ impl History {
             log::warn!("{error}; skipped");
             Ok(())
         })?;
-        let visits = records.into_iter().map(Visit::from).collect();
-        Ok(Self {
+        let mut history = Self {
             path,
-            visits,
+            visits: Vec::new(),
+            urls: HashMap::new(),
             _access: access,
-        })
+        };
+        for record in records {
+            history.push_visit(Visit::from(record));
+        }
+        for stats in history.urls.values_mut() {
+            stats.haystack = suggestion_haystack(&history.visits[stats.latest]);
+        }
+        Ok(history)
     }
 
     pub fn record_visit(&mut self, url: &str, title: &str, at: SystemTime) -> Result<(), String> {
@@ -108,12 +185,37 @@ impl History {
             kind: None,
         };
         self.append_record(&record)?;
-        self.visits.push(Visit {
+        self.push_visit(Visit {
             timestamp_ms,
             url: url.to_owned(),
             title: title.to_owned(),
         });
+        self.refresh_haystack(self.visits.len() - 1);
         Ok(())
+    }
+
+    fn push_visit(&mut self, visit: Visit) {
+        let index = self.visits.len();
+        if !self.urls.contains_key(&visit.url) {
+            self.urls.insert(visit.url.clone(), UrlStats::new(index));
+        }
+        let stats = self.urls.get_mut(&visit.url).expect("inserted above");
+        let latest_ms = self
+            .visits
+            .get(stats.latest)
+            .map(|latest| latest.timestamp_ms);
+        stats.add(index, visit.timestamp_ms, latest_ms);
+        self.visits.push(visit);
+    }
+
+    fn refresh_haystack(&mut self, index: usize) {
+        let visit = &self.visits[index];
+        let Some(stats) = self.urls.get_mut(&visit.url) else {
+            return;
+        };
+        if stats.latest == index {
+            stats.haystack = suggestion_haystack(visit);
+        }
     }
 
     /// Updates a finished visit only. Titles reported during navigation
@@ -126,7 +228,7 @@ impl History {
     }
 
     fn update_latest_title(&mut self, url: &str, title: &str) -> Result<(), String> {
-        let Some(index) = self.visits.iter().rposition(|visit| visit.url == url) else {
+        let Some(index) = self.urls.get(url).map(|stats| stats.latest) else {
             return Ok(());
         };
         if self.visits[index].title == title {
@@ -142,6 +244,7 @@ impl History {
         };
         self.append_record(&record)?;
         self.visits[index].title = title.to_owned();
+        self.refresh_haystack(index);
         Ok(())
     }
 
@@ -186,38 +289,72 @@ impl History {
         File::create(&self.path)
             .map_err(|error| format!("truncate history file {}: {error}", self.path.display()))?;
         self.visits.clear();
+        self.urls.clear();
         Ok(())
     }
 
-    pub fn suggestions(&self, prefix: &str, limit: usize) -> Vec<Visit> {
-        let needle = prefix.to_lowercase();
-        let mut by_url: HashMap<&str, RankedVisit<'_>> = HashMap::new();
-        for (index, visit) in self.visits.iter().enumerate() {
-            if !matches_suggestion(visit, &needle) {
+    /// Firefox-style results for typed text: the origin of the most frecent
+    /// visited host that starts with the text, then matching URLs by frecency.
+    pub fn suggestions(&self, typed: &str, limit: usize, now: SystemTime) -> Suggestions {
+        let now_ms = signed_timestamp_ms(now);
+        let needle = typed.to_lowercase();
+        let words: Vec<&str> = needle.split_whitespace().collect();
+        let autofill = self.autofill_origin(&needle, now_ms);
+        // Plain integer keys: sorting must not chase pointers into `visits`.
+        let mut ranked: Vec<(Reverse<u64>, Reverse<i64>, usize, usize)> = self
+            .urls
+            .values()
+            .filter(|url| url.matches(&words))
+            .filter(|url| autofill.as_deref() != Some(self.visits[url.latest].url.as_str()))
+            .map(|url| {
+                let latest_ms = self.visits[url.latest].timestamp_ms;
+                (
+                    Reverse(url.frecency(now_ms)),
+                    Reverse(latest_ms),
+                    url.first_seen,
+                    url.latest,
+                )
+            })
+            .collect();
+        if ranked.len() > limit {
+            ranked.select_nth_unstable(limit);
+            ranked.truncate(limit);
+        }
+        ranked.sort_unstable();
+        let visits = ranked
+            .into_iter()
+            .map(|(.., latest)| self.visits[latest].clone())
+            .collect();
+        Suggestions { autofill, visits }
+    }
+
+    /// Firefox autofills only a host prefix: one word with no path or spaces.
+    /// The host with the highest total frecency wins; its most frecent origin
+    /// (scheme and port) is the target.
+    fn autofill_origin(&self, needle: &str, now_ms: i64) -> Option<String> {
+        if needle.is_empty() || needle.contains(char::is_whitespace) || needle.contains('/') {
+            return None;
+        }
+        let mut hosts: HashMap<&str, (u64, u64, &str)> = HashMap::new();
+        for url in self.urls.values() {
+            // The haystack starts with the host without `www.`.
+            if !url.haystack.starts_with(needle) {
                 continue;
             }
-            let rank = by_url.entry(&visit.url).or_insert(RankedVisit {
-                count: 0,
-                first_match: index,
-                latest: visit,
-            });
-            rank.count += 1;
-            if visit.timestamp_ms >= rank.latest.timestamp_ms {
-                rank.latest = visit;
+            let Some((origin, host)) = origin_and_host(&self.visits[url.latest].url) else {
+                continue;
+            };
+            let score = url.frecency(now_ms);
+            let entry = hosts.entry(host).or_insert((0, 0, origin));
+            entry.0 += score;
+            if score > entry.1 {
+                (entry.1, entry.2) = (score, origin);
             }
         }
-        let mut ranked: Vec<_> = by_url.into_values().collect();
-        ranked.sort_by(|a, b| {
-            b.count
-                .cmp(&a.count)
-                .then_with(|| b.latest.timestamp_ms.cmp(&a.latest.timestamp_ms))
-                .then_with(|| a.first_match.cmp(&b.first_match))
-        });
-        ranked
+        let (_, (_, _, origin)) = hosts
             .into_iter()
-            .take(limit)
-            .map(|rank| rank.latest.clone())
-            .collect()
+            .max_by(|(a_host, a), (b_host, b)| a.0.cmp(&b.0).then_with(|| b_host.cmp(a_host)))?;
+        Some(format!("{origin}/"))
     }
 
     fn append_record(&self, record: &Record) -> Result<(), String> {
@@ -303,7 +440,16 @@ fn can_merge_visit(last: &Visit, url: &str, timestamp_ms: i64) -> bool {
         && timestamp_ms - last.timestamp_ms <= MERGE_WINDOW_MS
 }
 
-fn matches_suggestion(visit: &Visit, needle: &str) -> bool {
+/// Split `scheme://host[:port]/...` into the origin and the lower-case host.
+fn origin_and_host(url: &str) -> Option<(&str, &str)> {
+    let (scheme, rest) = url.split_once("://")?;
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..end];
+    let host = authority.split(':').next().unwrap_or(authority);
+    (!host.is_empty()).then(|| (&url[..scheme.len() + 3 + end], host))
+}
+
+fn suggestion_haystack(visit: &Visit) -> String {
     let scheme_free_url = visit
         .url
         .split_once("://")
@@ -311,7 +457,11 @@ fn matches_suggestion(visit: &Visit, needle: &str) -> bool {
     let normalized = scheme_free_url
         .strip_prefix("www.")
         .unwrap_or(scheme_free_url);
-    normalized.to_lowercase().contains(needle) || visit.title.to_lowercase().contains(needle)
+    format!(
+        "{}\n{}",
+        normalized.to_lowercase(),
+        visit.title.to_lowercase()
+    )
 }
 
 fn timestamp_ms(time: SystemTime) -> Result<i64, String> {
@@ -703,16 +853,101 @@ mod tests {
         history
             .record_visit("https://new.test", "New", at(1_090_000))
             .unwrap();
-        let results = history.suggestions("alpha", 5);
+        let results = history.suggestions("alpha", 5, at(1_100_000)).visits;
         assert_eq!(
             results.iter().map(|v| v.url.as_str()).collect::<Vec<_>>(),
             ["https://www.alpha.test", "https://beta.test"]
         );
-        assert_eq!(history.suggestions("new", 0).len(), 0);
+        assert!(
+            history
+                .suggestions("new", 0, at(1_100_000))
+                .visits
+                .is_empty()
+        );
     }
 
     #[test]
-    fn suggestions_preserve_match_order_and_latest_title_on_ties() {
+    fn recent_visits_outrank_many_old_ones() {
+        const MINUTE_MS: u64 = 60_000;
+        const DAY_MS: u64 = 86_400_000;
+        let temp = TempHistory::new();
+        let mut history = temp.open();
+        for minute in 0..20 {
+            history
+                .record_visit("https://old.test/global", "Old", at(minute * MINUTE_MS))
+                .unwrap();
+        }
+        let now = 400 * DAY_MS;
+        for minute in 0..3 {
+            history
+                .record_visit(
+                    "https://new.test/global",
+                    "New",
+                    at(now - (10 - minute) * MINUTE_MS),
+                )
+                .unwrap();
+        }
+        let urls: Vec<_> = history
+            .suggestions("/global", 5, at(now))
+            .visits
+            .into_iter()
+            .map(|visit| visit.url)
+            .collect();
+        // 20 visits at 10 points (200) lose to 3 recent visits at 100 (300).
+        assert_eq!(urls, ["https://new.test/global", "https://old.test/global"]);
+    }
+
+    #[test]
+    fn autofill_picks_the_most_frecent_host_starting_with_the_text() {
+        let temp = TempHistory::new();
+        let mut history = temp.open();
+        // A busy page whose path mentions the word, on an unrelated host.
+        for minute in 0..50 {
+            history
+                .record_visit(
+                    "https://app.grafana.test/d/globalcomix-imgproxy?refresh=30s",
+                    "Grafana",
+                    at(minute * 60_000),
+                )
+                .unwrap();
+        }
+        for (url, minute) in [
+            ("https://www.globalcomix.test/read/1", 60),
+            ("https://www.globalcomix.test/", 61),
+            ("https://globalnews.test/", 62),
+            ("https://www.globalcomix.test/read/2", 63),
+        ] {
+            history
+                .record_visit(url, "Page", at(minute * 60_000))
+                .unwrap();
+        }
+        let now = at(64 * 60_000);
+        let results = history.suggestions("Global", 3, now);
+        assert_eq!(
+            results.autofill.as_deref(),
+            Some("https://www.globalcomix.test/")
+        );
+        assert!(
+            results
+                .visits
+                .iter()
+                .all(|visit| visit.url != "https://www.globalcomix.test/")
+        );
+        assert_eq!(
+            history.suggestions("globaln", 3, now).autofill.as_deref(),
+            Some("https://globalnews.test/")
+        );
+        // Each word matches the URL or title on its own, in any order.
+        let words = history.suggestions("imgproxy grafana", 3, now).visits;
+        assert_eq!(words.len(), 1);
+        assert!(words[0].url.contains("globalcomix-imgproxy"));
+        for typed in ["grafana test", "app.grafana.test/d", "comix", ""] {
+            assert_eq!(history.suggestions(typed, 3, now).autofill, None, "{typed}");
+        }
+    }
+
+    #[test]
+    fn suggestions_score_every_visit_and_show_the_latest_title() {
         let temp = TempHistory::new();
         let mut history = temp.open();
         let visits = [
@@ -727,12 +962,13 @@ mod tests {
         for (url, title, time) in visits {
             history.record_visit(url, title, at(time)).unwrap();
         }
-        let results = history.suggestions("match ", 2);
+        let results = history.suggestions("match ", 2, at(3)).visits;
         assert_eq!(
             results.iter().map(|v| v.title.as_str()).collect::<Vec<_>>(),
-            ["Match final B", "Match final A"]
+            // a.test has four visits, b.test three; both match by latest title.
+            ["Match final A", "Match final B"]
         );
-        assert!(history.suggestions("https://", 5).is_empty());
+        assert!(history.suggestions("https://", 5, at(3)).visits.is_empty());
     }
 
     #[test]

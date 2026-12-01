@@ -12,7 +12,7 @@ use gpui_kit::*;
 
 use super::bookmarks_panel::{bookmark_star_svg, bookmarkable_url};
 use super::style::{self, scaled_px};
-use crate::history::{History, Visit};
+use crate::history::{History, Suggestions};
 use crate::prefs::Prefs;
 use crate::settings::{AddressTarget, Settings};
 
@@ -51,11 +51,18 @@ fn split_display_url(url: &str) -> (&str, &str, &str) {
     (scheme, &address[..end], &address[end..])
 }
 
-fn build_suggestion_rows(settings: &Settings, text: &str, visits: Vec<Visit>) -> Vec<Suggestion> {
+/// Rows under the address field. Like Firefox, an autofilled origin comes
+/// first, so Enter visits it; the search or "Go to" row follows.
+fn build_suggestion_rows(settings: &Settings, text: &str, found: Suggestions) -> Vec<Suggestion> {
     if text.trim().is_empty() {
         return Vec::new();
     }
-    let (title, icon, url) = match settings.resolve_address(text) {
+    let target = settings.resolve_address(text);
+    let autofill = found
+        .autofill
+        .filter(|_| matches!(target, AddressTarget::Search { .. }))
+        .map(autofill_row);
+    let (title, icon, url) = match target {
         AddressTarget::Search { engine, query, url } => (
             format!("{} search: {query}", engine.name),
             style::icon::SEARCH,
@@ -69,13 +76,27 @@ fn build_suggestion_rows(settings: &Settings, text: &str, visits: Vec<Visit>) ->
         detail: None,
         url,
     };
-    let history = visits.into_iter().map(|visit| Suggestion {
+    let history = found.visits.into_iter().map(|visit| Suggestion {
         icon: style::icon::CLOCK,
         title: visit.title,
         detail: Some(visit.url.clone()),
         url: visit.url,
     });
-    std::iter::once(first).chain(history).collect()
+    autofill
+        .into_iter()
+        .chain(std::iter::once(first))
+        .chain(history)
+        .collect()
+}
+
+fn autofill_row(origin: String) -> Suggestion {
+    let (_, host, path) = split_display_url(&origin);
+    Suggestion {
+        icon: style::icon::WEB,
+        title: format!("{}{path}", host.strip_prefix("www.").unwrap_or(host)),
+        detail: None,
+        url: origin,
+    }
 }
 
 fn move_selection(selected: usize, count: usize, forward: bool) -> usize {
@@ -203,8 +224,11 @@ impl Toolbar {
             return;
         }
         let limit = self.prefs.borrow().int("history.suggestions") as usize;
-        let visits = self.history.borrow().suggestions(text.trim(), limit);
-        self.suggestions = build_suggestion_rows(&self.settings(), &text, visits);
+        let found =
+            self.history
+                .borrow()
+                .suggestions(text.trim(), limit, std::time::SystemTime::now());
+        self.suggestions = build_suggestion_rows(&self.settings(), &text, found);
         self.selected = 0;
     }
 
@@ -612,9 +636,41 @@ impl Render for Toolbar {
 #[cfg(test)]
 mod tests {
     use super::{
-        Settings, Suggestion, Visit, build_suggestion_rows, move_selection, split_display_url,
-        style,
+        Settings, Suggestion, Suggestions, build_suggestion_rows, move_selection,
+        split_display_url, style,
     };
+    use crate::history::Visit;
+
+    fn none() -> Suggestions {
+        Suggestions {
+            autofill: None,
+            visits: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn autofilled_origin_comes_before_the_search_row() {
+        let found = Suggestions {
+            autofill: Some("https://www.globalcomix.com/".into()),
+            visits: Vec::new(),
+        };
+        let rows = build_suggestion_rows(&Settings::default(), "global", found);
+        let urls: Vec<_> = rows.iter().map(|row| row.url.as_str()).collect();
+        assert_eq!(
+            urls,
+            [
+                "https://www.globalcomix.com/",
+                "https://search.brave.com/search?q=global"
+            ]
+        );
+        assert_eq!(rows[0].title, "globalcomix.com/");
+        let typed_url = Suggestions {
+            autofill: Some("https://example.com/".into()),
+            visits: Vec::new(),
+        };
+        let rows = build_suggestion_rows(&Settings::default(), "example.com", typed_url);
+        assert_eq!(rows.len(), 1, "a typed URL is not replaced by autofill");
+    }
 
     #[test]
     fn display_separates_scheme_host_port_and_tail() {
@@ -643,18 +699,21 @@ mod tests {
         let rows = build_suggestion_rows(
             &Settings::default(),
             "a desk lamp",
-            vec![
-                Visit {
-                    title: "Lamp review".into(),
-                    url: "https://example.com/review".into(),
-                    timestamp_ms: 10,
-                },
-                Visit {
-                    title: "Lamp shop".into(),
-                    url: "https://example.com/shop".into(),
-                    timestamp_ms: 20,
-                },
-            ],
+            Suggestions {
+                autofill: None,
+                visits: vec![
+                    Visit {
+                        title: "Lamp review".into(),
+                        url: "https://example.com/review".into(),
+                        timestamp_ms: 10,
+                    },
+                    Visit {
+                        title: "Lamp shop".into(),
+                        url: "https://example.com/shop".into(),
+                        timestamp_ms: 20,
+                    },
+                ],
+            },
         );
         assert_eq!(
             rows,
@@ -722,14 +781,14 @@ mod tests {
                 style::icon::WEB,
             ),
         ] {
-            let rows = build_suggestion_rows(&settings, text, Vec::new());
+            let rows = build_suggestion_rows(&settings, text, none());
             assert_eq!(rows.len(), 1, "{text}");
             assert_eq!(rows[0].title, title, "{text}");
             assert_eq!(rows[0].url, target, "{text}");
             assert_eq!(rows[0].icon, icon, "{text}");
             assert_eq!(rows[0].url, settings.address_url(text));
         }
-        assert!(build_suggestion_rows(&settings, "  ", Vec::new()).is_empty());
+        assert!(build_suggestion_rows(&settings, "  ", none()).is_empty());
     }
 
     #[test]
