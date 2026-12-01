@@ -1,0 +1,241 @@
+"""Check bookmarks with a private cage + nested niri seat and an empty profile.
+
+From scripts/: python bookmarks_check.py OUT_DIR [--target-dir CARGO_TARGET_DIR]
+Build with: cargo build --bin browser --example vpointer
+"""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import tempfile
+
+from PIL import Image
+
+from history_check import Checks, click_word, enlarged_crop, navigate, read_log, region, tab_for_url
+from layout import (
+    BOOKMARK_POPUP, BOOKMARK_ROWS, BOOKMARK_STAR, BOOKMARK_STAR_POPUP,
+    BOOKMARK_STAR_REGION, BOOKMARKS_BUTTON, ROOT, page_crop,
+)
+import seat as private_seat
+
+PAGE = page_crop(0, 0, 650, 340)
+
+
+class BookmarkChecks(Checks):
+    def check(self, seat, name, observe, *, action=None, timeout=10):
+        image = super().check(seat, name, observe, action=action, timeout=timeout)
+        assert self.results[-1]["ok"], f"{name}: {image}"
+        return image
+
+
+def point_for(seat, image, bounds, word):
+    with tempfile.TemporaryDirectory() as temp:
+        crop = Path(temp) / "crop.png"
+        enlarged_crop(image, bounds).save(crop)
+        point = seat.find_text(crop, word)
+    assert point is not None, f"OCR did not locate {word!r} in {image}"
+    return bounds[0] + point[0] // 3, bounds[1] + point[1] // 3
+
+
+def snapshot_path(seat):
+    return seat.out / "data/browser/bookmarks.json"
+
+
+def snapshot(seat):
+    path = snapshot_path(seat)
+    return json.loads(path.read_text())["nodes"] if path.exists() else []
+
+
+def node(seat, title):
+    return next((row for row in snapshot(seat) if row["title"] == title), {})
+
+
+def panel_text(*wanted, absent=()):
+    def observe(image):
+        text = region(image, BOOKMARK_ROWS)
+        return all(label in text for label in wanted) and not any(label in text for label in absent), text
+    return observe
+
+
+def popup_text(*wanted, bounds=BOOKMARK_POPUP, absent=()):
+    def observe(image):
+        text = region(image, bounds)
+        return all(label in text for label in wanted) and not any(label in text for label in absent), text
+    return observe
+
+
+def page_text(marker):
+    def observe(image):
+        text = region(image, PAGE)
+        return marker in text, text
+    return observe
+
+
+def star_color(image):
+    with Image.open(image) as screenshot:
+        pixels = screenshot.convert("RGB").crop(BOOKMARK_STAR_REGION)
+        return sum(r < 120 and g > 165 and b > 210 for r, g, b in pixels.getdata())
+
+
+def verify_bookmarked(seat, birch):
+    def observe(image):
+        entry = node(seat, "Birch Grove")
+        other = node(seat, "Other Bookmarks")
+        filled = star_color(image)
+        ok = entry.get("url") == birch and entry.get("parent") == other.get("id") and filled >= 16
+        return ok, f"entry={entry}; filled star pixels={filled}"
+    return observe
+
+
+def opens_tab(seat, target, marker, old, offset):
+    def observe(image):
+        text = region(image, PAGE)
+        new = tab_for_url(seat, target, offset)
+        return new is not None and new != old and marker in text, f"old={old} new={new}; {text}"
+    return observe
+
+
+def check_open(checks, seat, panel, birch, cedar):
+    old = tab_for_url(seat, birch)
+    navigate(seat, cedar)
+    checks.check(seat, "different page is visible", page_text("landing three"))
+    offset = len(read_log(seat))
+    checks.check(seat, "middle-click loads a new background tab", opens_tab(seat, birch, "landing three", old, offset),
+                 action=lambda: click_word(seat, panel, BOOKMARK_ROWS, "Birch", button="middle"))
+    offset = len(read_log(seat))
+    checks.check(seat, "left-click loads a foreground tab", opens_tab(seat, birch, "landing two", old, offset),
+                 action=lambda: click_word(seat, panel, BOOKMARK_ROWS, "Birch"))
+
+
+def check_folder(checks, seat, panel):
+    menu = checks.check(seat, "folder context menu offers Create folder", popup_text("create folder"),
+                        action=lambda: click_word(seat, panel, BOOKMARK_ROWS, "Other", button="right"))
+    checks.check(seat, "folder editor shows its title field", popup_text("create folder", "title", "save"),
+                 action=lambda: click_word(seat, menu, BOOKMARK_POPUP, "folder"))
+
+    def save_folder():
+        seat.type("Research")
+        seat.key("Return")
+
+    created = checks.check(seat, "create folder updates the tree", panel_text("research", "birch grove"),
+                           action=save_folder)
+    source = point_for(seat, created, BOOKMARK_ROWS, "Birch")
+    target = point_for(seat, created, BOOKMARK_ROWS, "Research")
+
+    def moved(image):
+        entry, folder = node(seat, "Birch Grove"), node(seat, "Research")
+        text = region(image, BOOKMARK_ROWS)
+        return bool(entry and folder and entry["parent"] == folder["id"] and "birch grove" in text), f"{entry}; {folder}; {text}"
+
+    moved_image = checks.check(seat, "drag moves the bookmark into the folder", moved,
+                               action=lambda: seat.drag(source, target))
+    folded = checks.check(seat, "fold hides the child", panel_text("research", absent=("birch grove",)),
+                          action=lambda: click_word(seat, moved_image, BOOKMARK_ROWS, "Research"))
+    return checks.check(seat, "unfold restores the child", panel_text("research", "birch grove"),
+                        action=lambda: click_word(seat, folded, BOOKMARK_ROWS, "Research"))
+
+
+def check_edit(checks, seat, panel, cedar):
+    menu = checks.check(seat, "bookmark menu offers Edit and Delete", popup_text("edit", "delete"),
+                        action=lambda: click_word(seat, panel, BOOKMARK_ROWS, "Birch", button="right"))
+    checks.check(seat, "edit bookmark shows title and URL", popup_text("edit bookmark", "title", "url", "save"),
+                 action=lambda: click_word(seat, menu, BOOKMARK_POPUP, "Edit"))
+
+    def edit():
+        seat.type("Revised")
+        seat.key("Tab")
+        seat.key("a", ("ctrl",))
+        seat.type(cedar)
+        seat.key("Return")
+
+    def edited(image):
+        entry = node(seat, "Revised")
+        text = region(image, BOOKMARK_ROWS)
+        filled = star_color(image)
+        ok = entry.get("url") == cedar and "revised" in text and "birch grove" not in text and filled == 0
+        return ok, f"{entry}; old URL star pixels={filled}; {text}"
+
+    return checks.check(seat, "edit saves the title and URL and clears the old star", edited, action=edit)
+
+
+def check_first_seat(checks, seat, birch, cedar):
+    checks.check(seat, "fixture opens with an outline star", lambda image: (
+        page_text("landing two")(image)[0] and star_color(image) == 0, f"star pixels={star_color(image)}"),
+        action=lambda: navigate(seat, birch))
+    checks.check(seat, "Ctrl+D saves the current URL and fills the star", verify_bookmarked(seat, birch),
+                 action=lambda: seat.key("d", ("ctrl",)))
+    checks.check(seat, "filled toolbar star opens the editor",
+                 popup_text("edit bookmark", "title", "url", bounds=BOOKMARK_STAR_POPUP),
+                 action=lambda: seat.click(*BOOKMARK_STAR))
+    checks.check(seat, "Escape dismisses the editor",
+                 popup_text(bounds=BOOKMARK_STAR_POPUP, absent=("edit bookmark", "save")),
+                 action=lambda: seat.key("Escape"))
+    panel = checks.check(seat, "Bookmarks panel lists the saved page and Firefox roots",
+                         panel_text("bookmarks toolbar", "bookmarks menu", "other bookmarks", "birch grove"),
+                         action=lambda: seat.click(*BOOKMARKS_BUTTON))
+    check_open(checks, seat, panel, birch, cedar)
+    moved = check_folder(checks, seat, panel)
+    check_edit(checks, seat, moved, cedar)
+
+
+def check_restart(checks, seat, before, cedar):
+    def restored(image):
+        text = region(image, BOOKMARK_ROWS)
+        entry, folder = node(seat, "Revised"), node(seat, "Research")
+        intact = snapshot_path(seat).read_bytes() == before and entry.get("parent") == folder.get("id")
+        return intact and entry.get("url") == cedar and "revised" in text and "research" in text, f"{entry}; {folder}; {text}"
+
+    panel = checks.check(seat, "restart restores the exact snapshot and nested row", restored,
+                         action=lambda: seat.click(*BOOKMARKS_BUTTON))
+    checks.check(seat, "the edited bookmark opens the new URL and fills the star", lambda image: (
+        page_text("landing three")(image)[0] and star_color(image) >= 16,
+        f"star pixels={star_color(image)}"), action=lambda: click_word(seat, panel, BOOKMARK_ROWS, "Revised"))
+    menu = checks.check(seat, "restored bookmark can be deleted", popup_text("delete"),
+                        action=lambda: click_word(seat, panel, BOOKMARK_ROWS, "Revised", button="right"))
+
+    def deleted(image):
+        text = region(image, BOOKMARK_ROWS)
+        ok = not node(seat, "Revised") and "revised" not in text and star_color(image) == 0
+        return ok, f"remaining nodes={snapshot(seat)}; star pixels={star_color(image)}; {text}"
+
+    checks.check(seat, "Delete removes the row from disk and clears the star", deleted,
+                 action=lambda: click_word(seat, menu, BOOKMARK_POPUP, "Delete"))
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--target-dir", type=Path, default=Path(os.getenv("CARGO_TARGET_DIR", ROOT / "target")))
+    args = parser.parse_args()
+    out = args.out.resolve()
+    if (out / "data").exists() or (out / "config").exists():
+        parser.error("OUT_DIR must have no existing browser profile")
+    target = args.target_dir.resolve() / "debug"
+    private_seat.VPOINTER = target / "examples/vpointer"
+    app = [str(target / "browser")]
+    env = {"RUST_LOG": "browser=debug,warn"}
+    server = private_seat.serve_fixtures()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    birch = f"{base}/history-birch.html"
+    cedar = f"{base}/history-cedar.html"
+    checks = BookmarkChecks()
+    try:
+        with private_seat.Seat(app, out, scale=1.0, env=env) as seat:
+            checks.check(seat, "browser opens", page_text("new tab"))
+            check_first_seat(checks, seat, birch, cedar)
+        before = snapshot_path(seat).read_bytes()
+        (out / "before-restart.json").write_bytes(before)
+        (out / "first-app.log").write_text(read_log(seat))
+        with private_seat.Seat(app, out, scale=1.0, env=env) as seat:
+            checks.check(seat, "restarted browser opens", page_text("new tab"))
+            check_restart(checks, seat, before, cedar)
+    finally:
+        server.shutdown()
+        server.server_close()
+        (out / "results.json").write_text(json.dumps(checks.results, indent=2))
+    print(f"{len(checks.results)}/{len(checks.results)} passed")
+
+
+if __name__ == "__main__":
+    main()

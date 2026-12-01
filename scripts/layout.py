@@ -74,6 +74,14 @@ ADDRESS_TEXT_LEFT = ADDRESS_LEFT + STYLE["ADDRESS_PADDING"] + 20 + 8 - 1
 ADDRESS_REGION = (ADDRESS_TEXT_LEFT, ADDRESS_TOP + 2,
                   ADDRESS_RIGHT - STYLE["ADDRESS_RADIUS"], ADDRESS_BOTTOM - 2)
 ADDRESS_CLICK = ((ADDRESS_LEFT + ADDRESS_RIGHT) // 2, TOOLBAR_CENTER_Y)
+STAR_SIZE = ADDRESS_HEIGHT - 2
+STAR_X = ADDRESS_RIGHT - STYLE["ADDRESS_PADDING"] - STAR_SIZE // 2
+BOOKMARK_STAR = (STAR_X, TOOLBAR_CENTER_Y)
+BOOKMARK_STAR_REGION = (STAR_X - STAR_SIZE // 2, ADDRESS_TOP,
+                        STAR_X + STAR_SIZE // 2, ADDRESS_BOTTOM)
+# The editor shifts left to fit the viewport when opened from the star.
+BOOKMARK_STAR_POPUP = (SCREEN_WIDTH - 320, TOOLBAR_CENTER_Y,
+                       SCREEN_WIDTH, TOOLBAR_CENTER_Y + 230)
 # Dropdown offset +3px, then 1px border and 4px padding before its rows.
 SUGGESTION_TOP = ADDRESS_BOTTOM + 3
 SUGGESTION_ROWS_TOP = SUGGESTION_TOP + 5
@@ -111,6 +119,10 @@ FIRST_TAB_ROW = tab_row(0)
 SECOND_TAB_ROW = tab_row(1)
 PANEL_TABS = sidebar_button(0)
 PANEL_REDDIT = sidebar_button(1)
+# Default empty profile: Tabs, hidden-panels toggle, then Bookmarks.
+BOOKMARKS_BUTTON = sidebar_button(2)
+BOOKMARK_ROWS = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, TAB_LIST_TOP + 10 * TAB_PITCH)
+BOOKMARK_POPUP = (0, TAB_LIST_TOP, 2 * SIDEBAR_WIDTH, TAB_LIST_TOP + 12 * TAB_PITCH)
 SETTINGS_BUTTON = sidebar_button(0, right=True)
 CLOCK = sidebar_button(1, right=True)
 REDDIT_NEW_TAB = (SIDEBAR_WIDTH // 2, TAB_LIST_TOP + STYLE["NEW_TAB_BUTTON"] // 2)

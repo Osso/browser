@@ -167,6 +167,7 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - `src/engine.rs` — favicon PNG conversion unit test
 - `src/bookmarks.rs` — root, edit, persistence, drag destination and sorting unit tests
 - `examples/import_bookmarks.rs` — import from a synthetic Places database
+- `scripts/bookmarks_check.py` — private seat; bookmark shortcut, star, panel, navigation, folder drag, edit, delete and restart
 - `src/page.rs` — corner input mask geometry unit test (passed 2026-11-30; `/tmp/enpass-browser-tests.log`)
 - `scripts/smoke.py` — private seat (cage + nested niri); integrated shell, page input, basic navigation, settings and panel cookie isolation; 41/41 passed on retry after the layout changes (2026-11-30)
 - `scripts/links_check.py` — private seat; engine link routing, open/close events and favicon event
