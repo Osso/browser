@@ -248,6 +248,9 @@ fn plan_containers<'a>(
         };
         ids.insert(identity.id.clone(), id);
     }
+    if &draft != current.as_ref() {
+        toml::to_string_pretty(&draft).context("Encode restored containers")?;
+    }
     Ok((draft, ids))
 }
 
@@ -313,6 +316,9 @@ fn plan_panels(
     let mut layout = prefs.borrow().panel_layout().clone();
     let ids = add_missing_panels(saved, containers, match_name, &mut layout)?;
     layout.validate().map_err(|error| anyhow!(error))?;
+    if &layout != prefs.borrow().panel_layout() {
+        toml::Value::try_from(&layout).context("Encode restored panel layout")?;
+    }
     Ok((layout, ids))
 }
 
@@ -348,6 +354,7 @@ fn add_missing_panels(
     let mut ids = HashMap::new();
     let mut used = HashSet::new();
     for panel in saved {
+        ensure!(i64::try_from(panel.id).is_ok(), "Invalid saved panel ID");
         let key = session_panel_key(panel.id);
         let draft = adapt_panel(panel.clone(), containers);
         let id = if match_name {

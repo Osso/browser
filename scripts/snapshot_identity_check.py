@@ -38,7 +38,8 @@ TABS = (("Atlas", "alpha", "ALPHA"), ("Cedar", "beta", "BETA"), ("Amber", None, 
 
 
 def ui_point(check, label, box=FULL_SCREEN):
-    _, point = check.wait(label, lambda image: next(iter(text_positions(image, label, box)), None))
+    name = label.lower().replace(" ", "-").replace("/", "-")
+    _, point = check.wait(name, lambda image: next(iter(text_positions(image, label, box)), None))
     return point
 
 
