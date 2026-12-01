@@ -1,6 +1,7 @@
 use super::{PrefEntry, PrefKind, PrefValueRef};
 
 const ENDS: &[&str] = &["start", "end"];
+const LIMITS: &[&str] = &["none", "1", "2", "3", "4", "5"];
 const NEW_TAB: &[&str] = &[
     "start",
     "end",
@@ -46,9 +47,127 @@ const fn choice(
 
 pub(super) static TAB_PREFS: &[PrefEntry] = &[
     toggle(
-        "tabs.close_folded_branch",
+        "tabs.tree",
         true,
-        "Close a folded tab's branch when its parent tab is closed.",
+        "Arrange tabs as a tree instead of a flat list.",
+    ),
+    choice(
+        "tabs.tree_limit",
+        LIMITS,
+        "none",
+        "Maximum tab indentation depth.",
+    ),
+    toggle(
+        "tabs.level_dots",
+        true,
+        "Mark each indentation level with a dot.",
+    ),
+    toggle(
+        "tabs.auto_fold",
+        false,
+        "Fold other branches of the same depth when a branch expands.",
+    ),
+    choice(
+        "tabs.auto_fold_except",
+        LIMITS,
+        "none",
+        "Keep this many recently used branches open alongside an expanded branch.",
+    ),
+    toggle(
+        "tabs.auto_expand",
+        false,
+        "Expand a folded parent when it becomes active from outside its branch.",
+    ),
+    toggle(
+        "tabs.auto_expand_on_new",
+        false,
+        "Expand folded ancestors when a new child opens.",
+    ),
+    toggle(
+        "tabs.sticky_ancestors",
+        false,
+        "Show off-screen ancestors of the active tab at the edge of the list.",
+    ),
+    choice(
+        "tabs.sticky_ancestors_limit",
+        LIMITS,
+        "3",
+        "Maximum number of sticky ancestors.",
+    ),
+    choice(
+        "tabs.sticky_ancestors_layout",
+        &["col", "row"],
+        "col",
+        "Stack sticky ancestors vertically or in one row.",
+    ),
+    choice(
+        "tabs.remove_children",
+        &["all", "folded", "none"],
+        "folded",
+        "Close children with their parent: all, folded branches only, or none.",
+    ),
+    choice(
+        "tabs.remove_outdent",
+        &["branch", "first_child"],
+        "branch",
+        "Lift every child branch or make the first child their parent.",
+    ),
+    toggle(
+        "tabs.auto_group_on_close",
+        false,
+        "Replace a closing expanded parent with a named group when its children stay open.",
+    ),
+    toggle(
+        "tabs.auto_group_on_close_root_only",
+        false,
+        "Only group the children of closing top-level tabs.",
+    ),
+    toggle(
+        "tabs.auto_group_on_close_mouse_only",
+        false,
+        "Only group when the close originates from the tab row.",
+    ),
+    toggle(
+        "tabs.ignore_folded_parent",
+        false,
+        "Apply opener placement to the parent of a folded opener.",
+    ),
+    choice(
+        "tabs.warn_on_multi_close",
+        &["any", "collapsed", "none"],
+        "collapsed",
+        "Confirm closes of multiple tabs: any, those containing hidden descendants, or none.",
+    ),
+    choice(
+        "tabs.activate_after_closing",
+        &["prev_act", "next", "prev", "none"],
+        "next",
+        "Select the previously active, next, or previous tab after close; none uses native adjacent selection.",
+    ),
+    toggle(
+        "tabs.activate_after_closing_stay_in_panel",
+        false,
+        "Prefer a hidden tab in the current panel over leaving the panel.",
+    ),
+    toggle(
+        "tabs.activate_after_closing_global",
+        false,
+        "Use all panels for previously active close selection.",
+    ),
+    toggle(
+        "tabs.activate_after_closing_no_folded",
+        true,
+        "Skip folded descendants when finding the next active tab.",
+    ),
+    toggle(
+        "tabs.activate_last_on_panel_switch",
+        true,
+        "Restore the last active tab when switching panels.",
+    ),
+    toggle(
+        "tabs.auto_scroll_to_new_tab",
+        true,
+        "Scroll to a new tab in the visible panel.",
     ),
     choice(
         "tabs.move_new_tab_pin",

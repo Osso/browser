@@ -1,6 +1,8 @@
 use crate::engine::TabId;
 use crate::prefs::Prefs;
-use crate::tabs::{PanelId, Placement, TabTree};
+use crate::tabs::{
+    CloseChildren, ClosePolicy, CloseWarning, Expansion, PanelId, Placement, Successor, TabTree,
+};
 
 pub struct TabSettings<'a>(pub &'a Prefs);
 
@@ -38,10 +40,62 @@ impl TabSettings<'_> {
         opener: TabId,
     ) -> (PanelId, Placement) {
         let panel = self.opener_panel(tree, opener, active_panel);
-        let placement = self
-            .opener_placement(tree, panel, opener)
+        let opener = if tree.is_folded(opener) && self.0.bool("tabs.ignore_folded_parent") {
+            tree.parent(opener)
+        } else {
+            Some(opener)
+        };
+        let placement = opener
+            .and_then(|opener| self.opener_placement(tree, panel, opener))
             .unwrap_or_else(|| self.new_tab(tree, panel, active, false));
         (panel, placement)
+    }
+
+    pub fn depth_limit(&self) -> Option<usize> {
+        if !self.0.bool("tabs.tree") {
+            return Some(0);
+        }
+        self.0.str("tabs.tree_limit").parse().ok()
+    }
+
+    pub fn expansion(&self) -> Expansion {
+        Expansion {
+            auto_fold: self.0.bool("tabs.auto_fold"),
+            keep_recent: self.0.str("tabs.auto_fold_except").parse().unwrap_or(0),
+        }
+    }
+
+    pub fn close_policy(&self) -> ClosePolicy {
+        let children = match self.0.str("tabs.remove_children") {
+            "all" => CloseChildren::All,
+            "folded" => CloseChildren::Folded,
+            "none" => CloseChildren::None,
+            _ => unreachable!("invalid child close policy"),
+        };
+        let successor = match self.0.str("tabs.activate_after_closing") {
+            "next" => Successor::Next,
+            "prev" => Successor::Previous,
+            "prev_act" => Successor::RecentlyActive,
+            "none" => Successor::Native,
+            _ => unreachable!("invalid close successor"),
+        };
+        ClosePolicy {
+            children,
+            promote_first_child: self.0.str("tabs.remove_outdent") == "first_child",
+            successor,
+            stay_in_panel: self.0.bool("tabs.activate_after_closing_stay_in_panel"),
+            global_history: self.0.bool("tabs.activate_after_closing_global"),
+            include_hidden: !self.0.bool("tabs.activate_after_closing_no_folded"),
+        }
+    }
+
+    pub fn close_warning(&self) -> CloseWarning {
+        match self.0.str("tabs.warn_on_multi_close") {
+            "any" => CloseWarning::Any,
+            "collapsed" => CloseWarning::Hidden,
+            "none" => CloseWarning::None,
+            _ => unreachable!("invalid multi-close warning"),
+        }
     }
 
     fn opener_panel(&self, tree: &TabTree, opener: TabId, active_panel: PanelId) -> PanelId {

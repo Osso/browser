@@ -135,6 +135,7 @@ impl Browser {
                     }))
                 },
             )
+            .children(self.render_tab_close_warning(cx))
             .when(self.sidebar_search_visible(), |this| {
                 this.child(self.render_sidebar_search(cx))
             })
@@ -322,7 +323,9 @@ impl Browser {
             .flex_none()
             .h(scaled_px(appearance.row_height()))
             .pl(scaled_px(row.level as f32 * style::INDENT))
-            .children((0..row.level).map(|depth| level_line(appearance, row.level, depth)))
+            .when(self.prefs.borrow().bool("tabs.level_dots"), |row_el| {
+                row_el.children((0..row.level).map(|depth| level_line(appearance, row.level, depth)))
+            })
             .child(self.render_tab_body(row, active, tab, marker == Some(Zone::Inside), cx))
             .when(swept || self.mouse.preselected == Some(id), |this| {
                 this.border_1().border_color(style::accent())

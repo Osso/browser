@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::ops::Range;
 
 use crate::engine::TabId;
 
@@ -12,6 +11,11 @@ pub(crate) use session_nodes::SessionNode;
 
 mod window_state;
 
+mod closing;
+mod policy;
+pub use closing::{CloseChildren, ClosePlan, ClosePolicy, CloseWarning, Successor};
+pub use policy::Expansion;
+
 /// Identifies a tab panel.
 pub type PanelId = usize;
 
@@ -19,6 +23,9 @@ pub type PanelId = usize;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TabTree {
     nodes: Vec<Node>,
+    recent_tabs: Vec<TabId>,
+    activity: u64,
+    depth_limit: Option<usize>,
 }
 
 /// One tab's tree and display state.
@@ -29,6 +36,7 @@ struct Node {
     parent: Option<TabId>,
     pinned: bool,
     folded: bool,
+    last_used: u64,
 }
 
 /// Selects where a new tab enters the display order.
@@ -63,15 +71,6 @@ pub struct Row {
     pub folded: bool,
     /// Number of descendants, including hidden descendants.
     pub branch_len: usize,
-}
-
-/// A close decision for the tree in its current state.
-#[derive(Debug)]
-pub struct ClosePlan {
-    pub doomed: Vec<TabId>,
-    pub successor: Option<TabId>,
-    removed: Range<usize>,
-    branch_end: usize,
 }
 
 /// A destination position for a branch move.
@@ -175,7 +174,12 @@ impl TabTree {
 
     /// Creates an empty tree.
     pub fn new() -> Self {
-        Self { nodes: Vec::new() }
+        Self {
+            nodes: Vec::new(),
+            recent_tabs: Vec::new(),
+            activity: 0,
+            depth_limit: None,
+        }
     }
 
     /// Inserts a tab at the requested placement.
@@ -192,6 +196,7 @@ impl TabTree {
             | Placement::LastChildOf(opener) => self.relative_position(panel, opener, placement),
         };
         self.nodes.insert(index, Node::new(id, panel, parent));
+        self.enforce_depth_limit();
     }
 
     fn relative_position(
@@ -216,82 +221,6 @@ impl TabTree {
         let index = self.index(id)?;
         let node = &self.nodes[index];
         (node.panel == panel && !node.pinned).then_some(node)
-    }
-
-    /// Plans removal and the next visible tab before changing the tree.
-    /// A folded parent takes its branch with it when `close_folded_branch`
-    /// is set (Sidebery `rmChildTabs = folded`).
-    pub fn plan_close(&self, id: TabId, close_folded_branch: bool) -> Option<ClosePlan> {
-        let index = self.index(id)?;
-        let node = &self.nodes[index];
-        let branch_end = if node.pinned {
-            index + 1
-        } else {
-            self.branch_end_index(id)
-        };
-        let end = if node.folded && close_folded_branch {
-            branch_end
-        } else {
-            index + 1
-        };
-        let successor = if node.pinned {
-            self.next_pinned_after_close(index)
-        } else {
-            self.next_unpinned_after_close(index, end, node.panel)
-        };
-        Some(ClosePlan {
-            doomed: self.nodes[index..end].iter().map(|node| node.id).collect(),
-            successor,
-            removed: index..end,
-            branch_end,
-        })
-    }
-
-    /// Applies a plan immediately, without intervening changes to the tree.
-    /// Surviving children move up one level.
-    pub fn remove(&mut self, plan: ClosePlan) -> Vec<TabId> {
-        if plan.removed.end < plan.branch_end {
-            self.reparent_direct_children(plan.removed.start, plan.branch_end);
-        }
-        self.nodes.drain(plan.removed);
-        plan.doomed
-    }
-
-    fn next_unpinned_after_close(&self, index: usize, end: usize, panel: PanelId) -> Option<TabId> {
-        let visible = self.visible_unpinned();
-        visible
-            .iter()
-            .find(|(candidate_index, candidate)| {
-                *candidate_index >= end && candidate.panel == panel
-            })
-            .or_else(|| {
-                visible.iter().rev().find(|(candidate_index, candidate)| {
-                    *candidate_index < index && candidate.panel == panel
-                })
-            })
-            .map(|(_, candidate)| candidate.id)
-    }
-
-    fn next_pinned_after_close(&self, index: usize) -> Option<TabId> {
-        self.nodes[index + 1..]
-            .iter()
-            .find(|candidate| candidate.pinned)
-            .or_else(|| {
-                self.nodes[..index]
-                    .iter()
-                    .rev()
-                    .find(|candidate| candidate.pinned)
-            })
-            .map(|candidate| candidate.id)
-    }
-
-    /// Toggles folding when the tab has at least one child.
-    pub fn toggle_fold(&mut self, id: TabId) {
-        if self.is_parent(id) {
-            if let Some(index) = self.index(id) {
-                self.nodes[index].folded = !self.nodes[index].folded;
-            }
-        }
     }
 
     /// Returns the tab's panel.
@@ -372,12 +301,14 @@ impl TabTree {
         }
         if pinned {
             let end = self.branch_end_index(id);
+            let parent = self.nodes[index].parent;
             self.reparent_direct_children(index, end);
             let mut moved = self.nodes.remove(index);
             moved.parent = None;
             moved.pinned = true;
             let pin_end = self.nodes.iter().take_while(|entry| entry.pinned).count();
             self.nodes.insert(pin_end, moved);
+            self.clear_empty_fold(parent);
         } else {
             let mut moved = self.nodes.remove(index);
             moved.pinned = false;
@@ -426,7 +357,10 @@ impl TabTree {
         if !self.validate_drop(drop, &ids) {
             return false;
         }
+        let parent = self.nodes[index].parent;
         self.relocate_branch(index..end, drop);
+        self.enforce_depth_limit();
+        self.clear_empty_fold(parent);
         true
     }
 
@@ -578,6 +512,7 @@ impl Node {
             parent,
             pinned: false,
             folded: false,
+            last_used: 0,
         }
     }
 }
@@ -718,7 +653,7 @@ mod tests {
     fn selection_toggles_and_ranges_only_over_visible_rows_in_scope() {
         let mut tree = tree();
         tree.insert(6, 1, Placement::PanelStart);
-        tree.toggle_fold(2);
+        tree.fold(2);
         let mut selection = TabSelection::default();
         selection.select_range(&tree, 1, 5);
         for id in [1, 2, 4, 5] {
@@ -752,7 +687,7 @@ mod tests {
     #[test]
     fn closing_a_selection_excludes_covered_tabs_and_chooses_a_survivor() {
         let mut tree = tree();
-        tree.toggle_fold(2);
+        tree.fold(2);
         let (targets, doomed) = tree.close_targets(&[2, 3, 4], true);
         assert_eq!(targets, [2, 4]);
         assert_eq!(doomed, HashSet::from([2, 3, 4]));
@@ -794,7 +729,7 @@ mod tests {
         tree.insert(6, 1, Placement::PanelStart);
         tree.insert(7, 1, Placement::PanelStart);
         tree.set_pinned(6, true);
-        tree.toggle_fold(2);
+        tree.fold(2);
         assert_eq!(tree.navigate(0, 6, Number(3)), Some(2));
         assert_eq!(tree.navigate(0, 6, Number(8)), None);
         assert_eq!(tree.navigate(0, 6, Last), Some(5));
@@ -807,7 +742,7 @@ mod tests {
     fn unload_successor_skips_the_selection_and_folded_descendants() {
         let mut tree = tree();
         tree.insert(6, 1, Placement::PanelStart);
-        tree.toggle_fold(2);
+        tree.fold(2);
         assert_eq!(tree.successor(1, 0, |id| ![1, 2].contains(&id)), Some(4));
         assert_eq!(tree.successor(5, 0, |id| id != 5), Some(4));
         assert_eq!(tree.successor(5, 0, |id| id >= 5), Some(6));
@@ -829,7 +764,7 @@ mod tests {
     #[test]
     fn flatten_nested_branch_preserves_its_parent_and_frees_folded_rows() {
         let mut tree = tree();
-        tree.toggle_fold(2);
+        tree.fold(2);
         tree.flatten(&[2]);
         assert_eq!(tree.branch(2), [2]);
         assert_eq!(tree.branch(1), [1, 2, 3, 4]);
@@ -853,7 +788,7 @@ mod tests {
                     position: tree.position(id).unwrap(),
                 },
             );
-            let plan = tree.plan_close(id, false).unwrap();
+            let plan = tree.plan_close(id, ClosePolicy { children: CloseChildren::None, ..ClosePolicy::default() }).unwrap();
             tree.remove(plan);
         }
         let (id, latest) = closed.pop().unwrap();
@@ -867,6 +802,179 @@ mod tests {
         assert_eq!(tree.branch(1), [1, 99, 3, 4]);
         assert_eq!(closed.take(5).unwrap().url, "https://first.example");
         assert!(closed.is_empty());
+    }
+
+    #[test]
+    fn opening_a_branch_folds_peers_but_keeps_the_most_recent_open() {
+        let mut tree = tree();
+        tree.insert(6, 0, Placement::LastChildOf(5));
+        tree.insert(7, 0, Placement::PanelEnd);
+        tree.insert(8, 0, Placement::LastChildOf(7));
+        tree.insert(9, 1, Placement::PanelEnd);
+        tree.insert(10, 1, Placement::LastChildOf(9));
+        tree.fold(7);
+        tree.activate(6, 1, Expansion::default(), false);
+        tree.expand(
+            7,
+            Expansion {
+                auto_fold: true,
+                keep_recent: 1,
+            },
+        );
+        assert!(tree.is_hidden(2));
+        assert!(!tree.is_hidden(6));
+        assert!(!tree.is_hidden(8));
+        assert!(!tree.is_hidden(10));
+    }
+
+    #[test]
+    fn activation_reveals_hidden_ancestors_and_expands_parent_only_from_outside() {
+        let mut tree = tree();
+        tree.fold(1);
+        tree.fold(2);
+        assert!(tree.is_hidden(3));
+        tree.activate(3, 5, Expansion::default(), false);
+        assert!(!tree.is_hidden(3));
+        tree.fold(1);
+        tree.activate(1, 3, Expansion::default(), true);
+        assert!(tree.is_folded(1));
+        tree.activate(1, 5, Expansion::default(), true);
+        assert!(!tree.is_folded(1));
+    }
+
+    #[test]
+    fn depth_limit_flattens_deep_children_on_insert_and_branch_move() {
+        let mut tree = tree();
+        tree.set_depth_limit(Some(1));
+        assert_eq!(tree.parent(3), Some(1));
+        tree.insert(6, 0, Placement::LastChildOf(3));
+        assert_eq!(tree.parent(6), Some(1));
+        tree.insert(7, 0, Placement::LastChildOf(5));
+        assert!(tree.move_branch(
+            5,
+            Drop {
+                panel: 0,
+                parent: Some(1),
+                before: None
+            }
+        ));
+        assert_eq!(tree.branch(1), [1, 2, 3, 6, 4, 5, 7]);
+        assert_eq!(tree.parent(7), Some(1));
+    }
+
+    #[test]
+    fn all_children_close_and_warning_policies_distinguish_visible_from_hidden() {
+        let mut tree = tree();
+        let policy = ClosePolicy {
+            children: CloseChildren::All,
+            ..ClosePolicy::default()
+        };
+        let plan = tree.plan_close(1, policy).unwrap();
+        assert_eq!(plan.doomed, [1, 2, 3, 4]);
+        assert!(plan.requires_confirmation(CloseWarning::Any));
+        assert!(!plan.requires_confirmation(CloseWarning::Hidden));
+        tree.fold(2);
+        let plan = tree.plan_close(1, policy).unwrap();
+        assert!(plan.requires_confirmation(CloseWarning::Hidden));
+        assert!(!plan.requires_confirmation(CloseWarning::None));
+    }
+
+    #[test]
+    fn promotion_and_group_replacement_preserve_child_branches() {
+        let mut tree = tree();
+        tree.replace_parent(1, 9);
+        assert_eq!(tree.branch(9), [9, 2, 3, 4]);
+        assert_eq!(tree.parent(2), Some(9));
+        let policy = ClosePolicy {
+            promote_first_child: true,
+            ..ClosePolicy::default()
+        };
+        let plan = tree.plan_close(9, policy).unwrap();
+        tree.remove(plan);
+        assert_eq!(tree.rows(0).first().unwrap().id, 2);
+        assert_eq!(tree.parent(2), None);
+        assert_eq!(tree.parent(4), Some(2));
+        assert_eq!(tree.branch(2), [2, 3, 4]);
+    }
+
+    #[test]
+    fn close_succession_uses_direction_and_optional_global_activation_history() {
+        let mut tree = tree();
+        tree.insert(10, 1, Placement::PanelEnd);
+        tree.insert(11, 0, Placement::PanelEnd);
+        tree.activate(1, 5, Expansion::default(), false);
+        tree.activate(10, 1, Expansion::default(), false);
+        tree.activate(5, 10, Expansion::default(), false);
+        let successor = |policy| tree.plan_close(5, policy).unwrap().successor;
+        let recent = ClosePolicy {
+            successor: Successor::RecentlyActive,
+            ..ClosePolicy::default()
+        };
+        assert_eq!(successor(recent), Some(1));
+        assert_eq!(
+            successor(ClosePolicy {
+                global_history: true,
+                ..recent
+            }),
+            Some(10)
+        );
+        assert_eq!(
+            successor(ClosePolicy {
+                global_history: true,
+                stay_in_panel: true,
+                ..recent
+            }),
+            Some(1)
+        );
+        assert_eq!(
+            successor(ClosePolicy {
+                successor: Successor::Previous,
+                ..recent
+            }),
+            Some(4)
+        );
+        assert_eq!(
+            successor(ClosePolicy {
+                successor: Successor::Native,
+                ..recent
+            }),
+            Some(11)
+        );
+    }
+
+    #[test]
+    fn skip_hidden_can_include_folded_children_or_keep_selection_in_panel() {
+        let mut tree = tree();
+        tree.fold(1);
+        tree.insert(10, 1, Placement::PanelEnd);
+        let policy = ClosePolicy {
+            children: CloseChildren::None,
+            ..ClosePolicy::default()
+        };
+        let after_root = |policy| tree.plan_close(1, policy).unwrap().successor;
+        assert_eq!(after_root(policy), Some(5));
+        assert_eq!(
+            after_root(ClosePolicy {
+                include_hidden: true,
+                ..policy
+            }),
+            Some(2)
+        );
+        let end = tree.plan_close(5, policy).unwrap();
+        tree.remove(end);
+        assert_eq!(tree.plan_close(1, policy).unwrap().successor, Some(10));
+        assert_eq!(
+            tree.plan_close(
+                1,
+                ClosePolicy {
+                    stay_in_panel: true,
+                    ..policy
+                }
+            )
+            .unwrap()
+            .successor,
+            Some(2)
+        );
     }
 
     #[test]
@@ -931,15 +1039,15 @@ mod tests {
     #[test]
     fn remove_folded_branch_and_outdent_unfolded_children() {
         let mut folded = tree();
-        folded.toggle_fold(1);
-        let plan = folded.plan_close(1, true).unwrap();
+        folded.fold(1);
+        let plan = folded.plan_close(1, ClosePolicy::default()).unwrap();
         assert_eq!(plan.doomed, vec![1, 2, 3, 4]);
         assert_eq!(plan.successor, Some(5));
         assert_eq!(folded.remove(plan), vec![1, 2, 3, 4]);
         assert_eq!(ids(&folded), vec![5]);
 
         let mut unfolded = tree();
-        let plan = unfolded.plan_close(1, true).unwrap();
+        let plan = unfolded.plan_close(1, ClosePolicy::default()).unwrap();
         assert_eq!(plan.doomed, vec![1]);
         assert_eq!(plan.successor, Some(2));
         assert_eq!(unfolded.remove(plan), vec![1]);
@@ -957,8 +1065,16 @@ mod tests {
     #[test]
     fn remove_folded_parent_without_closing_children() {
         let mut tree = tree();
-        tree.toggle_fold(1);
-        let plan = tree.plan_close(1, false).unwrap();
+        tree.fold(1);
+        let plan = tree
+            .plan_close(
+                1,
+                ClosePolicy {
+                    children: CloseChildren::None,
+                    ..ClosePolicy::default()
+                },
+            )
+            .unwrap();
         assert_eq!(plan.doomed, vec![1]);
         assert_eq!(plan.successor, Some(5));
         assert_eq!(tree.remove(plan), vec![1]);
@@ -974,14 +1090,45 @@ mod tests {
     #[test]
     fn next_active_stays_in_panel_and_skips_folded_descendants() {
         let mut tree = tree();
-        tree.toggle_fold(1);
+        tree.fold(1);
         tree.insert(10, 1, Placement::PanelStart);
-        assert_eq!(tree.plan_close(1, true).unwrap().successor, Some(5));
-        assert_eq!(tree.plan_close(1, false).unwrap().successor, Some(5));
-        assert_eq!(tree.plan_close(5, true).unwrap().successor, Some(1));
-        assert_eq!(tree.plan_close(10, true).unwrap().successor, None);
-        tree.toggle_fold(2);
-        assert_eq!(tree.plan_close(2, true).unwrap().successor, Some(5));
+        assert_eq!(
+            tree.plan_close(1, ClosePolicy::default())
+                .unwrap()
+                .successor,
+            Some(5)
+        );
+        assert_eq!(
+            tree.plan_close(
+                1,
+                ClosePolicy {
+                    children: CloseChildren::None,
+                    ..ClosePolicy::default()
+                }
+            )
+            .unwrap()
+            .successor,
+            Some(5)
+        );
+        assert_eq!(
+            tree.plan_close(5, ClosePolicy::default())
+                .unwrap()
+                .successor,
+            Some(1)
+        );
+        assert_eq!(
+            tree.plan_close(10, ClosePolicy::default())
+                .unwrap()
+                .successor,
+            Some(5)
+        );
+        tree.fold(2);
+        assert_eq!(
+            tree.plan_close(2, ClosePolicy::default())
+                .unwrap()
+                .successor,
+            Some(1)
+        );
     }
 
     #[test]
@@ -989,12 +1136,32 @@ mod tests {
         let mut tree = tree();
         tree.insert(6, 1, Placement::PanelEnd);
         tree.set_pinned(1, true);
-        assert_eq!(tree.plan_close(1, true).unwrap().successor, None);
+        assert_eq!(
+            tree.plan_close(1, ClosePolicy::default())
+                .unwrap()
+                .successor,
+            Some(2)
+        );
         tree.set_pinned(6, true);
         tree.set_pinned(5, true);
-        assert_eq!(tree.plan_close(1, true).unwrap().successor, Some(6));
-        assert_eq!(tree.plan_close(6, true).unwrap().successor, Some(5));
-        assert_eq!(tree.plan_close(5, true).unwrap().successor, Some(6));
+        assert_eq!(
+            tree.plan_close(1, ClosePolicy::default())
+                .unwrap()
+                .successor,
+            Some(6)
+        );
+        assert_eq!(
+            tree.plan_close(6, ClosePolicy::default())
+                .unwrap()
+                .successor,
+            Some(5)
+        );
+        assert_eq!(
+            tree.plan_close(5, ClosePolicy::default())
+                .unwrap()
+                .successor,
+            Some(6)
+        );
     }
 
     #[test]
@@ -1031,7 +1198,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![(1, 0, 3), (2, 1, 1), (3, 2, 0), (4, 1, 0), (5, 0, 0)]
         );
-        tree.toggle_fold(1);
+        tree.fold(1);
         assert_eq!(
             tree.rows(0).iter().map(|row| row.id).collect::<Vec<_>>(),
             vec![1, 5]
@@ -1041,8 +1208,8 @@ mod tests {
     #[test]
     fn rows_keep_nested_folds_and_other_panels_separate() {
         let mut tree = tree();
-        tree.toggle_fold(2);
-        tree.toggle_fold(1);
+        tree.fold(2);
+        tree.fold(1);
         tree.set_pinned(5, true);
         tree.insert(6, 1, Placement::PanelEnd);
         assert_eq!(
@@ -1060,7 +1227,7 @@ mod tests {
             tree.rows(1).iter().map(|row| row.id).collect::<Vec<_>>(),
             vec![6]
         );
-        tree.toggle_fold(1);
+        tree.expand(1, Expansion::default());
         assert_eq!(
             tree.rows(0).iter().map(|row| row.id).collect::<Vec<_>>(),
             vec![1, 2, 4]

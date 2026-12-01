@@ -29,8 +29,10 @@ mod previous_session;
 mod sidebar;
 mod sidebar_notices;
 mod sidebar_search;
+mod sticky_tabs;
 pub(crate) mod style;
 mod tab_adornments;
+mod tab_close;
 mod tab_lifecycle;
 mod tab_menu;
 mod tab_preview;
@@ -46,6 +48,7 @@ use crate::engine::{Command, Engine, Event, PageCursor, TabId};
 use crate::history::History;
 use crate::page::Page;
 use crate::prefs::Prefs;
+use crate::settings::{Settings, TabSettings};
 use crate::tabs::{self, ClosedTabs, PanelId, Placement, Row, TabSelection, TabTree, Zone};
 pub(crate) use bookmarks_panel::BookmarkStore;
 use bookmarks_panel::BookmarksPanel;
@@ -56,6 +59,7 @@ use panel_manager::PanelPopup;
 use panel_nav::NavPopups;
 use sidebar::DropMarker;
 use sidebar_search::SidebarSearch;
+use tab_close::PendingClose;
 use tab_lifecycle::ViewLifecycle;
 use tab_menu::{GROUP_URL, TabMenu, TitleEdit};
 use toolbar::{Toolbar, ToolbarEvent};
@@ -180,6 +184,8 @@ pub struct Browser {
     active_panel: PanelId,
     /// Each panel's last active tab, restored when switching to the panel.
     panel_tabs: HashMap<PanelId, TabId>,
+    pending_close: Option<PendingClose>,
+    tab_list_scroll: ScrollHandle,
     hidden_panels_open: bool,
     manually_hidden_panels: HashSet<PanelId>,
     panel_popup: Option<PanelPopup>,
@@ -247,6 +253,8 @@ impl Browser {
             active: 0,
             active_panel,
             panel_tabs: HashMap::new(),
+            pending_close: None,
+            tab_list_scroll: ScrollHandle::new(),
             hidden_panels_open: false,
             manually_hidden_panels: HashSet::new(),
             panel_popup: None,
@@ -275,6 +283,7 @@ impl Browser {
             window_controls: WindowControls::new(window, cx),
             _subscriptions: Vec::new(),
         };
+        browser.apply_tree_limit();
         browser.start_window(start, window, cx);
         browser
     }
@@ -596,10 +605,19 @@ impl Browser {
                     .for_each(|tab| tab.adornments.unread = false);
             }
             "session.restore" => self.session_changed(cx),
+            "tabs.tree" | "tabs.tree_limit" => {
+                self.apply_tree_limit();
+                self.session_changed(cx);
+            }
             _ => (),
         }
         browser_app::refresh_preferences(cx);
         cx.notify();
+    }
+
+    fn apply_tree_limit(&mut self) {
+        let limit = TabSettings(&self.prefs.borrow()).depth_limit();
+        self.tree.set_depth_limit(limit);
     }
 
     fn apply_tracking_prevention(&self) {
@@ -608,12 +626,11 @@ impl Browser {
     }
 
     fn new_tab_placement(&self) -> Placement {
-        crate::settings::TabSettings(&self.prefs.borrow()).new_tab(
-            &self.tree,
-            self.active_panel,
-            self.active,
-            false,
-        )
+        self.new_tab_placement_in(self.active_panel)
+    }
+
+    fn new_tab_placement_in(&self, panel: PanelId) -> Placement {
+        TabSettings(&self.prefs.borrow()).new_tab(&self.tree, panel, self.active, false)
     }
 
     fn open_new_tab_button(
@@ -627,7 +644,7 @@ impl Browser {
     }
 
     fn new_tab_button_placement(&self) -> Placement {
-        crate::settings::TabSettings(&self.prefs.borrow()).new_tab(
+        TabSettings(&self.prefs.borrow()).new_tab(
             &self.tree,
             self.active_panel,
             self.active,
@@ -653,6 +670,11 @@ impl Browser {
             }
         };
         self.tree.insert(id, panel, placement);
+        let prefs = self.prefs.borrow();
+        if prefs.bool("tabs.auto_expand_on_new") {
+            self.tree
+                .reveal_ancestors(id, TabSettings(&prefs).expansion());
+        }
         self.tabs.insert(
             id,
             TabState {
@@ -676,6 +698,7 @@ impl Browser {
             return;
         };
         self.select_tab(id, window, cx);
+        self.scroll_to_new_tab(id);
         match url {
             Some(url) => self.load(url, window, cx),
             None => self
@@ -718,7 +741,7 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (panel, placement) = crate::settings::TabSettings(&self.prefs.borrow()).page_opened(
+        let (panel, placement) = TabSettings(&self.prefs.borrow()).page_opened(
             &self.tree,
             self.active_panel,
             self.active,
@@ -740,6 +763,7 @@ impl Browser {
         if !background {
             self.select_tab(id, window, cx);
         }
+        self.scroll_to_new_tab(id);
     }
 
     fn new_tab(&mut self, _: &NewTab, window: &mut Window, cx: &mut Context<Self>) {
@@ -804,20 +828,6 @@ impl Browser {
         cx.notify();
     }
 
-    /// Closes a tab, and its branch when folded. The last tab stays open.
-    fn close_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
-        let close_branch = self.prefs.borrow().bool("tabs.close_folded_branch");
-        let Some(plan) = self.tree.plan_close(id, close_branch) else {
-            return;
-        };
-        let next = plan.successor;
-        let labels = self.closed_notice_labels(plan.doomed.iter().copied());
-        self.retire_closed_tabs(plan, cx);
-        self.show_close_notice(labels, cx);
-        self.activate_after_close(next, window, cx);
-        self.fill_empty_panels(window, cx);
-    }
-
     fn retire_closed_tabs(&mut self, plan: tabs::ClosePlan, cx: &mut Context<Self>) {
         if plan.doomed.len() >= self.tabs.len() {
             return;
@@ -861,6 +871,7 @@ impl Browser {
         });
         if switched {
             self.close_logins(cx);
+            self.update_tree_activation(id, cx.has_active_drag());
         }
         self.remember_activation(id);
         self.active = id;
@@ -876,8 +887,11 @@ impl Browser {
         cx.notify();
     }
 
-    fn is_config_tab(&self, id: TabId) -> bool {
-        self.tabs.get(&id).is_some_and(|tab| tab.url == CONFIG_URL)
+    fn update_tree_activation(&mut self, id: TabId, dragging: bool) {
+        let prefs = self.prefs.borrow();
+        let expand = prefs.bool("tabs.auto_expand") && !dragging;
+        let expansion = TabSettings(&prefs).expansion();
+        self.tree.activate(id, self.active, expansion, expand);
     }
 
     fn is_internal_tab(&self, id: TabId) -> bool {
@@ -894,6 +908,14 @@ impl Browser {
         self.active_panel = panel;
         self.sidebar_view = SidebarView::Tabs;
         self.sidebar_panel_changed(from, window, cx);
+        let restore = self
+            .prefs
+            .borrow()
+            .bool("tabs.activate_last_on_panel_switch");
+        if !restore {
+            cx.notify();
+            return;
+        }
         let last = self
             .panel_tabs
             .get(&panel)
@@ -908,7 +930,12 @@ impl Browser {
     }
 
     fn toggle_fold(&mut self, id: TabId, cx: &mut Context<Self>) {
-        self.tree.toggle_fold(id);
+        if self.tree.is_folded(id) {
+            let expansion = TabSettings(&self.prefs.borrow()).expansion();
+            self.tree.expand(id, expansion);
+        } else {
+            self.tree.fold(id);
+        }
         self.session_changed(cx);
         cx.notify();
     }
@@ -1042,6 +1069,9 @@ impl Browser {
     /// Escape closes an open panel and gives the keyboard back to the page;
     /// otherwise it goes on to the page.
     fn hide_overlays(&mut self, _: &HideOverlays, window: &mut Window, cx: &mut Context<Self>) {
+        if self.cancel_tab_close(cx) {
+            return;
+        }
         if self.close_panel_popup(window, cx) || self.close_nav_popups(window, cx) {
             return;
         }

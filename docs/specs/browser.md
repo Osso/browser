@@ -132,8 +132,13 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - [x] Placement supports new top-level tabs at the panel start, page-opened siblings after the opener's whole branch, and insertion as the last child (`tabs.rs`: `insert_placement_rules_keep_branch_order`)
 - [ ] By default Ctrl+T and a left-click on the new-tab button append top-level tabs. A middle-click on the button creates an active last child. A page-opened tab goes after the opener's existing children as the last child and preserves the requested foreground or background state.
 - [ ] `about:config` offers separate placement for the new-tab button, other new tabs, page opens, and pinned openers. The active pinned tab has a separate start/end rule for each relative button or general placement.
-- [x] Closing a folded parent with branch-close enabled removes its whole branch; closing an unfolded parent outdents its children (`tabs.rs`: `remove_folded_branch_and_outdent_unfolded_children`; `sidebar_check.py`: `close_parents`)
-- [x] After close, selection prefers the next visible tab in the same panel, skipping folded descendants (`tabs.rs`: `next_active_stays_in_panel_and_skips_folded_descendants`)
+- [ ] By default, closing a folded parent closes its branch and requires confirmation when it includes hidden tabs. Closing an expanded parent lifts its child branches. Preferences control removal, first-child promotion and warning policy.
+- [ ] Closing an expanded parent can replace it with a named group that keeps its children. Preferences can restrict grouping to root tabs or closes from the tab row.
+- [ ] The default close successor is a visible tab in the same branch or panel, with the next tab preferred. The user can choose the previous tab, activation history, or native adjacency, and control the history scope, panel preference and eligibility of hidden tabs.
+- [ ] Expanding a branch can fold peer branches and keep a configured number of recent branches open. Selecting a tab reveals its ancestors; optional settings expand a selected folded parent or reveal a new background child.
+- [ ] By default the tree has no depth limit and shows level marks. Preferences can cap depth, flatten the list, or hide the marks without changing indentation.
+- [ ] Switching panels restores the last active tab by default. The user can switch the visible panel without changing the current page.
+- [ ] The list can reveal new tabs and show off-screen ancestors of the active tab. The user can limit the number of sticky ancestors or arrange them in a row.
 - [x] Folding hides descendants; rows report depth and descendant count (`tabs.rs`: `rows_hide_folded_descendants_and_report_branch_lengths`)
 - [x] Pinning outdents children and removes the pinned tab from the tree; unpinning places it at the panel start (`tabs.rs`: `pinning_outdents_children_and_unpinning_starts_panel`)
 - [x] Branch moves support before, inside and after positions, and moving to another panel while preserving descendants (`tabs.rs`: `move_branch_before_inside_after_and_across_panels`)
@@ -286,6 +291,9 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - `src/tabs.rs`, `src/tabs/menu.rs` — tab tree, selection, saved tab positions, sorting and drop-target rules
 - `src/browser/tab_menu.rs`, `src/browser/tab_menu/` — menu overlay, tab commands and panel commands
 - `src/browser/tab_lifecycle.rs`, `src/browser/tab_shortcuts.rs` — discarded tab transitions and keyboard navigation
+- `src/tabs/closing.rs` and `src/tabs/policy.rs` — close, successor, expansion and depth rules
+- `src/browser/tab_close.rs` and `src/browser/sticky_tabs.rs` — close confirmations, group pages, tab reveal and sticky ancestors
+- `src/prefs/tab_prefs.rs` and `src/settings/tab_settings.rs` — tab preference declarations and policy values
 - `src/browser/toolbar.rs` — address field, navigation controls and suggestion dropdown
 - `src/browser/panel_commands.rs` — omnibox panel suggestions and actions
 - `assets/icons/toolbar-*.svg` — browser-drawn outline icons; see `assets/icons/LICENSE-sidebery` for attribution of the other icons

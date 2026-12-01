@@ -1,0 +1,112 @@
+use super::*;
+
+#[derive(Clone, Copy)]
+enum Edge {
+    Top,
+    Bottom,
+}
+
+impl Browser {
+    pub(super) fn scroll_to_new_tab(&self, id: TabId) {
+        if self.sidebar_view != SidebarView::Tabs
+            || !self.prefs.borrow().bool("tabs.auto_scroll_to_new_tab")
+        {
+            return;
+        }
+        let rows = self.tree.rows(self.active_panel);
+        if let Some(index) = rows.iter().position(|row| row.id == id) {
+            self.tab_list_scroll.scroll_to_item(index);
+        }
+    }
+
+    pub(super) fn render_sticky_ancestors(&self, rows: &[Row], cx: &mut Context<Self>) -> Vec<Div> {
+        let prefs = self.prefs.borrow();
+        if !prefs.bool("tabs.sticky_ancestors")
+            || self.tree.panel(self.active) != Some(self.active_panel)
+        {
+            return Vec::new();
+        }
+        let limit = prefs
+            .str("tabs.sticky_ancestors_limit")
+            .parse()
+            .unwrap_or(usize::MAX);
+        let row_layout = prefs.str("tabs.sticky_ancestors_layout") == "row";
+        let (top, bottom) = self.sticky_rows(rows, limit);
+        [(Edge::Top, top), (Edge::Bottom, bottom)]
+            .into_iter()
+            .filter(|(_, ancestors)| !ancestors.is_empty())
+            .map(|(edge, ancestors)| self.render_sticky_edge(edge, &ancestors, row_layout, cx))
+            .collect()
+    }
+
+    fn sticky_rows(&self, rows: &[Row], limit: usize) -> (Vec<TabId>, Vec<TabId>) {
+        let mut ancestors: Vec<_> = self.tree.ancestors(self.active).take(limit).collect();
+        ancestors.reverse();
+        let viewport = self.tab_list_scroll.bounds();
+        let offset = self.tab_list_scroll.offset().y;
+        let above = |index| {
+            self.tab_list_scroll
+                .bounds_for_item(index)
+                .is_some_and(|row| row.top() + offset < viewport.top())
+        };
+        let below = |index| {
+            self.tab_list_scroll
+                .bounds_for_item(index)
+                .is_some_and(|row| row.bottom() + offset > viewport.bottom())
+        };
+        let indexed = ancestors.into_iter().filter_map(|id| {
+            rows.iter()
+                .position(|row| row.id == id)
+                .map(|index| (id, index))
+        });
+        let top = indexed
+            .clone()
+            .filter(|(_, index)| above(*index))
+            .map(|(id, _)| id)
+            .collect();
+        let bottom = indexed
+            .filter(|(_, index)| below(*index))
+            .map(|(id, _)| id)
+            .collect();
+        (top, bottom)
+    }
+
+    fn render_sticky_edge(
+        &self,
+        edge: Edge,
+        ids: &[TabId],
+        row_layout: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        div()
+            .absolute()
+            .left(px(style::MARGIN))
+            .right(px(style::MARGIN))
+            .map(|stack| match edge {
+                Edge::Top => stack.top_0(),
+                Edge::Bottom => stack.bottom_0(),
+            })
+            .flex()
+            .when(!row_layout, |stack| stack.flex_col())
+            .bg(style::toolbar_bg())
+            .shadow_md()
+            .children(ids.iter().filter_map(|id| self.render_sticky_tab(*id, cx)))
+    }
+
+    fn render_sticky_tab(&self, id: TabId, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let tab = self.tabs.get(&id)?;
+        Some(
+            div()
+                .id(("sticky-ancestor", id as usize))
+                .flex_1()
+                .min_w_0()
+                .h(px(style::TAB_HEIGHT))
+                .px(px(style::TAB_PADDING))
+                .truncate()
+                .line_height(px(style::TAB_HEIGHT))
+                .hover(|tab| tab.bg(style::hover_overlay()))
+                .child(tab.title.clone())
+                .on_click(cx.listener(move |this, _, window, cx| this.select_tab(id, window, cx))),
+        )
+    }
+}

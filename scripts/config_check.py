@@ -159,7 +159,7 @@ def filtered(image, name, value=None):
         "history.enabled",
         "sidebar.hide_empty_panels",
         "sidebar.wheel_switches_panels",
-        "tabs.close_folded_branch",
+        "tabs.remove_children",
         "tabs.move_new_tab",
         "tabs.move_new_tab_parent",
     )

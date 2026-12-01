@@ -334,13 +334,15 @@ impl Browser {
         else {
             return;
         };
-        let placement = self.new_tab_placement();
         match target {
             BookmarkOpen::Foreground(panel) => {
+                let placement = self.new_tab_placement_in(panel);
                 self.open_tab(panel, placement, Some(url), window, cx)
             }
             BookmarkOpen::Background => {
+                let placement = self.new_tab_placement();
                 if let Some(tab) = self.create_web_tab(self.active_panel, placement, window, cx) {
+                    self.scroll_to_new_tab(tab);
                     self.engine.send(Command::Load { tab, url });
                     cx.notify();
                 }
