@@ -141,11 +141,10 @@ impl NavPlan {
             self.hidden.push(Entry::Control(NavControl::History));
         }
         let recent = Entry::Control(NavControl::RecentlyClosed);
-        let show_recent = prefs.bool("sidebar.subpanel_recently_closed");
-        let displayed = self.visible.contains(&recent);
-        if show_recent && !displayed {
-            self.hidden.push(recent);
+        if !prefs.bool("sidebar.subpanel_recently_closed") || self.visible.contains(&recent) {
+            return;
         }
+        self.hidden.push(recent);
     }
 
     pub(super) fn limit_inline(&mut self) {

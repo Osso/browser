@@ -39,9 +39,12 @@ fn expand_panels(text: &str, registered: &[PanelId]) -> Vec<String> {
         if token == "panels" {
             tokens.extend(missing.by_ref());
         }
-        if nav_panel_id(token).is_none_or(|id| registered.contains(&id)) {
-            tokens.push(token.to_owned());
+        if let Some(id) = nav_panel_id(token) {
+            if !registered.contains(&id) {
+                continue;
+            }
         }
+        tokens.push(token.to_owned());
     }
     tokens
 }
@@ -109,10 +112,7 @@ impl Browser {
 
     fn reorder_nav_items(&self, source: &str, target: &str, cx: &mut Context<Self>) {
         let mut prefs = self.prefs.borrow_mut();
-        let layout = prefs.panel_layout();
-        let tabs = layout.panels().iter().map(|panel| panel.id);
-        let auxiliary = layout.auxiliary_panels().iter().map(|panel| panel.id);
-        let registered: Vec<_> = tabs.chain(auxiliary).collect();
+        let registered = prefs.panel_layout().expanded_nav_ids();
         let mut tokens = expand_panels(prefs.str("sidebar.nav_layout"), &registered);
         insert_default_token(&mut tokens, target);
         let Some(updated) = reorder(tokens, source, target) else {
