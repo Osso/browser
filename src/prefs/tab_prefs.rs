@@ -59,6 +59,17 @@ const fn milliseconds(name: &'static str, description: &'static str) -> PrefEntr
 }
 
 pub(super) static TAB_PREFS: &[PrefEntry] = &[
+    choice(
+        "tabs.group_layout",
+        &["grid", "list"],
+        "grid",
+        "Display group-page tabs in a grid or a vertical list.",
+    ),
+    toggle(
+        "tabs.show_new_group_config",
+        true,
+        "Ask for a title and confirmation when grouping tabs.",
+    ),
     toggle(
         "tabs.dnd_activate",
         true,

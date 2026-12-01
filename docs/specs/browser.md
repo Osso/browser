@@ -205,6 +205,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [ ] The right button on a tab's close control closes the full branch, with the configured warning policy.
 - [ ] **Edit menu layout** opens the tab or tab-panel layout preference. It must accept reordered action IDs, dividers, and named menus with their own ordered items. Removing an ID hides it; adding it again restores it. Reset restores the default layout. Hide unavailable entries and icons by preference; container names and patterns can hide destinations without deleting their containers.
 - [ ] Both tab menus offer optional Paste tabs. The tab menu can also add named copy templates, unload other tabs, close duplicates, and close descendants, a branch, tabs above, tabs below, or other tabs.
+- [ ] Creating a group asks for a title by default. Cancel leaves the tree unchanged; Create groups the selected branches. The **Don't ask again** option applies after Create. Group pages use a grid by default and offer a list layout (`tab_menu_check.py`: `tree`).
 - [x] Set color marks a tab row (`tab_menu_check.py`: `rows`).
 - [ ] Set color marks a pinned tile; the seat probe checks the regular row mark only.
 - [x] Unload dims the title and favicon but keeps the row or tile. If the active tab is targeted, a visible successor activates first; the last available tab stays active. Selecting a discarded tab creates a new view in its session, requests the page again, and restores back/forward history (`tab_menu_check.py`: `unload`, `audio`).

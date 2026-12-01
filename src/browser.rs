@@ -37,6 +37,7 @@ pub(crate) mod style;
 mod tab_adornments;
 mod tab_close;
 mod tab_drag;
+mod tab_group;
 mod tab_lifecycle;
 mod tab_media;
 mod tab_menu;
@@ -67,6 +68,7 @@ use sidebar::DropMarker;
 use sidebar_search::SidebarSearch;
 use tab_close::PendingClose;
 use tab_drag::DragHover;
+use tab_group::GroupDraft;
 use tab_lifecycle::ViewLifecycle;
 use tab_menu::{GROUP_URL, TabMenu, TitleEdit};
 use toolbar::{Toolbar, ToolbarEvent};
@@ -184,6 +186,7 @@ pub struct Browser {
     tab_menu: Option<TabMenu>,
     title_edit: Option<TitleEdit>,
     group_focus: FocusHandle,
+    group_draft: Option<GroupDraft>,
     closed_tabs: ClosedTabs,
     tabs: HashMap<TabId, TabState>,
     active: TabId,
@@ -254,6 +257,7 @@ impl Browser {
             tab_menu: None,
             title_edit: None,
             group_focus: cx.focus_handle(),
+            group_draft: None,
             closed_tabs: ClosedTabs::default(),
             tabs: HashMap::new(),
             active: 0,
@@ -1074,7 +1078,7 @@ impl Browser {
     /// Escape closes an open panel and gives the keyboard back to the page;
     /// otherwise it goes on to the page.
     fn hide_overlays(&mut self, _: &HideOverlays, window: &mut Window, cx: &mut Context<Self>) {
-        if self.cancel_tab_close(cx) {
+        if self.cancel_group_config(window, cx) || self.cancel_tab_close(cx) {
             return;
         }
         if self.close_panel_popup(window, cx) || self.close_nav_popups(window, cx) {
@@ -1162,6 +1166,7 @@ impl Render for Browser {
             .children(self.render_logins(cx))
             .children(self.render_bookmark_popup(window, cx))
             .children(self.render_tab_menu(window, cx))
+            .children(self.render_group_config(cx))
             .children(self.render_window_picker(window, cx))
     }
 }

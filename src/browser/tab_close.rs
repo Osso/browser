@@ -225,7 +225,7 @@ impl Browser {
         let allowed_source = pointer || !prefs.bool("tabs.auto_group_on_close_mouse_only");
         let allowed_depth =
             self.tree.parent(id).is_none() || !prefs.bool("tabs.auto_group_on_close_root_only");
-        let is_group = self.tabs.get(&id).is_some_and(|tab| tab.url == GROUP_URL);
+        let is_group = self.is_tab_group(id);
         let expanded_parent = plan.leaves_children() && !self.tree.is_folded(id);
         group_enabled && expanded_parent && allowed_source && allowed_depth && !is_group
     }

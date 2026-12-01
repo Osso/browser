@@ -1,11 +1,10 @@
+use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{Sizable as _, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{Action, CopyField};
 use crate::browser::copy_tabs::{TITLES, URLS};
-use crate::browser::{Browser, TabState, is_internal_url, style};
+use crate::browser::{Browser, TabState, is_internal_url};
 use crate::containers::ContainerId;
 use crate::engine::{Command, TabId};
 use crate::tabs::{Drop, Placement, TabPosition};
@@ -295,10 +294,11 @@ impl Browser {
         )
     }
 
-    pub(in crate::browser) fn group_tabs(
+    pub(in crate::browser) fn create_tab_group(
         &mut self,
         ids: &[TabId],
         activate: bool,
+        title: Option<SharedString>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -322,70 +322,11 @@ impl Browser {
             self.tree.move_branch(id, target);
         }
         self.load_tab_url(group, GROUP_URL, window, cx);
+        self.update_tab(group, |state| state.custom_title = title);
         if activate {
             self.select_tab(group, window, cx);
         }
         self.selection.clear();
-    }
-
-    pub(in crate::browser) fn render_group_page(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let vars = super::super::appearance::variables::StyleVariables::read(
-            self.prefs.borrow().str("sidebar.group_style_variables"),
-        );
-        v_flex()
-            .id("tab-group-page")
-            .track_focus(&self.group_focus)
-            .size_full()
-            .overflow_y_scroll()
-            .bg(vars.frame_bg.unwrap_or_else(style::frame_bg))
-            .text_color(vars.frame_fg.unwrap_or_else(style::toolbar_fg))
-            .p_6()
-            .gap_2()
-            .child(
-                div()
-                    .text_xl()
-                    .when_some(vars.toolbar_bg, |title, bg| title.bg(bg))
-                    .when_some(vars.toolbar_fg, |title, fg| title.text_color(fg))
-                    .child("Tab group"),
-            )
-            .children(
-                self.tabs
-                    .get(&self.active)
-                    .filter(|tab| tab.display_title().as_ref() != "Tab group")
-                    .map(|tab| tab.display_title().clone()),
-            )
-            .children(
-                self.tree
-                    .children(self.active)
-                    .filter_map(|id| self.render_group_child(id, &vars, cx)),
-            )
-    }
-
-    fn render_group_child(
-        &self,
-        id: TabId,
-        vars: &super::super::appearance::variables::StyleVariables,
-        cx: &mut Context<Self>,
-    ) -> Option<Stateful<Div>> {
-        let state = self.tabs.get(&id)?;
-        let hover_bg = vars.active_bg.unwrap_or_else(style::hover_overlay);
-        let hover_fg = vars.active_fg;
-        Some(
-            div()
-                .id(("group-child", id as usize))
-                .px_3()
-                .py_2()
-                .rounded(px(style::RADIUS))
-                .child(state.display_title().clone())
-                .hover(move |row| {
-                    let row = row.bg(hover_bg);
-                    match hover_fg {
-                        Some(fg) => row.text_color(fg),
-                        None => row,
-                    }
-                })
-                .on_click(cx.listener(move |this, _, window, cx| this.select_tab(id, window, cx))),
-        )
     }
 
     pub(in crate::browser) fn load_tab_url(
