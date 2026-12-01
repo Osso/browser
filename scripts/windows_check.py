@@ -15,9 +15,10 @@ import seat
 from layout import (BOOKMARKS_BUTTON, BOOKMARK_ROWS, DOCUMENT_CROP, MENU_WIDTH,
                     WINDOW_PICKER_REGION, WINDOW_PREVIEW_HEIGHT)
 from sidebar_check import pixels, require, words
-from tab_menu_check import CTRL, DocumentServer, Probe, menu_crop, text_positions
+from tab_menu_check import CONTAINER_PROFILE, CTRL, DocumentServer, Probe, menu_crop, text_positions
 
-PREFS = '''"windows.mark_window" = true
+PREFS = '''"panels.tabs.default_container" = "work"
+"windows.mark_window" = true
 "windows.title_prefix" = "Seat %PN: "
 "windows.picker_previews" = true
 '''
@@ -188,6 +189,7 @@ def check_restored(probe):
     focus(private, ids[expected_title("Atlas")])
     probe.page("Atlas document")
     probe.rows("Atlas")
+    probe.session("present")
     close(private, ids[expected_title("Atlas")])
     expect_exit(probe)
 
@@ -213,6 +215,7 @@ def main():
     config = first / "config/browser"
     config.mkdir(parents=True, exist_ok=True)
     (config / "prefs.toml").write_text(PREFS)
+    (config / "containers.toml").write_text(CONTAINER_PROFILE)
     with DocumentServer() as server:
         Thread(target=server.serve_forever, daemon=True).start()
         try:

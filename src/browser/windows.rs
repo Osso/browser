@@ -1,6 +1,6 @@
 //! Window lifecycle, live tab transfers and per-window session snapshots.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context as _, Result};
 use gpui_kit::*;
@@ -59,13 +59,10 @@ impl Transfer {
 }
 
 fn find_successor(browser: &Browser, ids: &[TabId], active: TabId) -> Option<TabId> {
-    let mut remaining = browser.tree.clone();
-    for &tab in ids.iter().filter(|&&tab| tab != active) {
-        if let Some(plan) = remaining.plan_close(tab, false) {
-            remaining.remove(plan);
-        }
-    }
-    remaining.plan_close(active, false)?.successor
+    let selected: HashSet<_> = ids.iter().copied().collect();
+    browser
+        .tree
+        .successor(active, browser.active_panel, |id| !selected.contains(&id))
 }
 
 impl Browser {

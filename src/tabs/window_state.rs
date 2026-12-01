@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::engine::TabId;
 
@@ -11,49 +11,59 @@ impl TabTree {
 
     /// Sidebery includes hidden descendants when a folded tab is selected.
     pub fn window_move_ids(&self, ids: &[TabId]) -> Vec<TabId> {
-        let mut selected: HashSet<_> = ids.iter().copied().collect();
-        let folded = self
-            .nodes
+        let selected: HashSet<_> = ids.iter().copied().collect();
+        let mut folded_branch = HashSet::new();
+        self.nodes
             .iter()
-            .filter(|node| node.folded && ids.contains(&node.id));
-        for node in folded {
-            selected.extend(self.branch(node.id));
-        }
-        self.ids().filter(|id| selected.contains(id)).collect()
+            .filter_map(|node| {
+                let explicit = selected.contains(&node.id);
+                let hidden = node
+                    .parent
+                    .is_some_and(|parent| folded_branch.contains(&parent));
+                if hidden || (explicit && node.folded) {
+                    folded_branch.insert(node.id);
+                }
+                (explicit || hidden).then_some(node.id)
+            })
+            .collect()
     }
 
     /// Detach these exact tabs, preserving internal links in the moved set.
     pub fn detach_tabs(&mut self, ids: &[TabId]) -> Self {
         let selected: HashSet<_> = ids.iter().copied().collect();
-        let mut moved = Self {
-            nodes: self
-                .nodes
-                .iter()
-                .filter(|node| selected.contains(&node.id))
-                .cloned()
-                .collect(),
-        };
-        for node in &mut moved.nodes {
-            node.parent = node.parent.filter(|id| selected.contains(id));
-        }
-        for &id in ids {
-            if let Some(plan) = self.plan_close(id, false) {
-                self.remove(plan);
+        let mut moved = Self::new();
+        let mut promotions = HashMap::new();
+        self.nodes.retain_mut(|node| {
+            let surviving_parent = node
+                .parent
+                .and_then(|parent| promotions.get(&parent).copied().unwrap_or(Some(parent)));
+            if selected.contains(&node.id) {
+                promotions.insert(node.id, surviving_parent);
+                let mut incoming = node.clone();
+                incoming.parent = node.parent.filter(|parent| selected.contains(parent));
+                moved.nodes.push(incoming);
+                return false;
             }
-        }
+            node.parent = surviving_parent;
+            true
+        });
         self.unfold_leaves();
         moved.unfold_leaves();
         moved
     }
 
     pub fn append_tabs(&mut self, incoming: Self) {
-        for node in incoming.nodes {
-            let index = if node.pinned {
-                self.nodes.iter().take_while(|node| node.pinned).count()
-            } else {
-                self.panel_end(node.panel)
-            };
-            self.nodes.insert(index, node);
+        let pins = self.nodes.iter().take_while(|node| node.pinned).count();
+        let (pinned, unpinned): (Vec<_>, Vec<_>) =
+            incoming.nodes.into_iter().partition(|node| node.pinned);
+        self.nodes.splice(pins..pins, pinned);
+        let mut panels = BTreeMap::<_, Vec<_>>::new();
+        for node in unpinned {
+            panels.entry(node.panel).or_default().push(node);
+        }
+        for (panel, nodes) in panels {
+            let end = self.panel_end(panel);
+            self.nodes.splice(end..end, nodes);
         }
     }
 
