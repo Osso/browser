@@ -62,7 +62,7 @@ enum Row {
 }
 
 #[derive(Clone)]
-enum Action {
+pub(super) enum Action {
     Undo,
     Mute(bool),
     Reload,
@@ -86,13 +86,13 @@ enum Action {
 }
 
 #[derive(Clone, Copy)]
-enum CopyField {
+pub(super) enum CopyField {
     Url,
     Title,
 }
 
 #[derive(Clone, Copy)]
-enum SortKey {
+pub(super) enum SortKey {
     Title,
     Url,
     AccessTime,

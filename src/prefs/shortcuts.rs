@@ -12,7 +12,7 @@ macro_rules! shortcuts {
 }
 
 shortcuts! {
-    ("_execute_sidebar_action", "ctrl-e", " execute sidebar action"),
+    ("_execute_sidebar_action", "ctrl-e", "Toggle the sidebar"),
     ("loop_panels_forwards", "", "Loop panels forwards"),
     ("loop_panels_backwards", "", "Loop panels backwards"),
     ("next_panel", "alt-.", "Next panel"),
@@ -84,6 +84,55 @@ shortcuts! {
     ("copy_url", "", "Copy url"),
     ("copy_tmplt_0", "", "Copy tmplt 0"),
     ("copy_tmplt_1", "", "Copy tmplt 1"),
+    ("activate", "alt-space", "Activate"),
+    ("reset_selection", "alt-r", "Reset selection"),
+    ("rm_tab_on_panel", "", "Rm tab on panel"),
+    ("rm_tabs_above_in_panel", "", "Rm tabs above in panel"),
+    ("rm_tabs_below_in_panel", "", "Rm tabs below in panel"),
+    ("rm_tabs_other_in_panel", "", "Rm tabs other in panel"),
+    ("sel_next_panel", "", "Sel next panel"),
+    ("sel_prev_panel", "", "Sel prev panel"),
+    ("select_all", "", "Select all"),
+    ("up", "alt-up", "Up"),
+    ("down", "alt-down", "Down"),
+    ("up_shift", "alt-shift-up", "Up shift"),
+    ("down_shift", "alt-shift-down", "Down shift"),
+    ("sel_tabs_branch", "", "Sel tabs branch"),
+    ("sel_child_tabs", "", "Sel child tabs"),
+    ("lock_selection", "", "Lock selection"),
+    ("menu", "", "Menu"),
+    ("unload_tabs", "", "Unload tabs"),
+    ("unload_all_tabs_in_panel", "", "Unload all tabs in panel"),
+    ("unload_other_tabs_in_panel", "", "Unload other tabs in panel"),
+    ("unload_folded_tabs_in_panel", "", "Unload folded tabs in panel"),
+    ("unload_all_tabs_in_inact_panels", "", "Unload all tabs in inact panels"),
+    ("move_tab_to_active", "", "Move tab to active"),
+    ("switch_to_tab_0", "", "Switch to tab 0"),
+    ("switch_to_tab_1", "", "Switch to tab 1"),
+    ("switch_to_tab_2", "", "Switch to tab 2"),
+    ("switch_to_tab_3", "", "Switch to tab 3"),
+    ("switch_to_tab_4", "", "Switch to tab 4"),
+    ("switch_to_tab_5", "", "Switch to tab 5"),
+    ("switch_to_tab_6", "", "Switch to tab 6"),
+    ("switch_to_tab_7", "", "Switch to tab 7"),
+    ("switch_to_tab_8", "", "Switch to tab 8"),
+    ("switch_to_tab_9", "", "Switch to tab 9"),
+    ("switch_to_last_tab", "", "Switch to last tab"),
+    ("switch_to_next_tab", "", "Switch to next tab"),
+    ("switch_to_prev_tab", "", "Switch to prev tab"),
+    ("group_tabs", "", "Group tabs"),
+    ("group_tabs_act", "", "Group tabs act"),
+    ("flatten_tabs", "", "Flatten tabs"),
+    ("edit_title", "", "Edit title"),
+    ("sort_tabs_by_title_asc", "", "Sort tabs by title asc"),
+    ("sort_tabs_by_title_des", "", "Sort tabs by title des"),
+    ("sort_tabs_by_url_asc", "", "Sort tabs by url asc"),
+    ("sort_tabs_by_url_des", "", "Sort tabs by url des"),
+    ("sort_tabs_by_time_asc", "", "Sort tabs by time asc"),
+    ("sort_tabs_by_time_des", "", "Sort tabs by time des"),
+    ("copy_tmplt_2", "", "Copy tmplt 2"),
+    ("copy_tmplt_3", "", "Copy tmplt 3"),
+    ("copy_tmplt_4", "", "Copy tmplt 4"),
 }
 
 use super::PrefValue;
@@ -110,6 +159,16 @@ const RESERVED: &[&str] = &[
     "ctrl-w",
     "ctrl-tab",
     "ctrl-shift-tab",
+    "ctrl-shift-t",
+    "ctrl-1",
+    "ctrl-2",
+    "ctrl-3",
+    "ctrl-4",
+    "ctrl-5",
+    "ctrl-6",
+    "ctrl-7",
+    "ctrl-8",
+    "ctrl-9",
     "ctrl-pageup",
     "ctrl-pagedown",
     "enter",
@@ -126,7 +185,10 @@ pub(super) fn normalize_chord(text: &str) -> Result<String, String> {
         return Err("Enter a single shortcut, for example Alt+Shift+K.".into());
     }
     let chord = shortcut_for_event(&stroke);
-    if RESERVED.contains(&chord.as_str()) || (chord == stroke.key && !function_key(&chord)) {
+    let mods = stroke.modifiers;
+    let has_shortcut_modifier = mods.control || mods.alt || mods.platform || mods.function;
+    if RESERVED.contains(&chord.as_str()) || (!has_shortcut_modifier && !function_key(&stroke.key))
+    {
         return Err("Use a shortcut that does not conflict with typing or a browser key.".into());
     }
     Ok(chord)

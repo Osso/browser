@@ -25,7 +25,7 @@ impl TabState {
 }
 
 impl Browser {
-    pub(super) fn apply_tab_action(
+    pub(in crate::browser) fn apply_tab_action(
         &mut self,
         action: Action,
         ids: &[TabId],
@@ -47,7 +47,7 @@ impl Browser {
             Action::Unload => self.unload_tabs(ids, window, cx),
             Action::Copy(field) => self.copy_tabs(ids, field, cx),
             Action::EditTitle => self.start_title_edit(ids, window, cx),
-            Action::Group => self.group_tabs(ids, window, cx),
+            Action::Group => self.group_tabs(ids, true, window, cx),
             Action::Flatten => self.tree.flatten(ids),
             Action::Close => self.close_menu_tabs(ids, window, cx),
             Action::SelectAll(panel) => self.select_all_panel_tabs(panel, window, cx),
@@ -208,7 +208,7 @@ impl Browser {
         cx.write_to_clipboard(ClipboardItem::new_string(lines.join("\n")));
     }
 
-    pub(super) fn close_menu_tabs(
+    pub(in crate::browser) fn close_menu_tabs(
         &mut self,
         ids: &[TabId],
         window: &mut Window,
@@ -218,7 +218,7 @@ impl Browser {
         self.close_tab_targets(ids, close_branches, window, cx);
     }
 
-    pub(super) fn close_tab_targets(
+    pub(in crate::browser) fn close_tab_targets(
         &mut self,
         ids: &[TabId],
         close_branches: bool,
@@ -292,7 +292,13 @@ impl Browser {
         )
     }
 
-    fn group_tabs(&mut self, ids: &[TabId], window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::browser) fn group_tabs(
+        &mut self,
+        ids: &[TabId],
+        activate: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let roots = self.tree.branch_roots(ids);
         let Some(&first) = roots.first() else { return };
         let Some(position) = self.tree.position(first) else {
@@ -313,7 +319,9 @@ impl Browser {
             self.tree.move_branch(id, target);
         }
         self.load_tab_url(group, GROUP_URL, window, cx);
-        self.select_tab(group, window, cx);
+        if activate {
+            self.select_tab(group, window, cx);
+        }
         self.selection.clear();
     }
 

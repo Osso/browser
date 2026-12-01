@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::*;
 
 use super::style::{self, scaled_px};
-use super::tab_menu::Target;
+use super::tab_menu::{Action, Target};
 use super::{Browser, SidebarView};
 use crate::engine::{Command, TabId};
 use crate::prefs::Prefs;
@@ -139,6 +139,7 @@ struct TabWheel {
     global: bool,
     cyclic: bool,
     visible: bool,
+    skip_unloaded: bool,
     pinned: Option<bool>,
     preselect: bool,
     start_on_active: bool,
@@ -157,6 +158,7 @@ impl TabWheel {
             global: global ^ modifiers.shift,
             cyclic: prefs.bool("mouse.scrollThroughTabsCyclic") ^ modifiers.control,
             visible: prefs.bool("mouse.scrollThroughVisibleTabs"),
+            skip_unloaded: prefs.bool("mouse.scrollThroughTabsSkipDiscarded"),
             pinned: prefs
                 .bool("mouse.scrollThroughTabsGlobPinIsolate")
                 .then_some(pinned_bar),
@@ -313,7 +315,9 @@ impl Browser {
         let Some(policy) = TabWheel::read(&prefs, input.zone, event.modifiers) else {
             return;
         };
-        if input.zone == WheelZone::Tabs && self.scroll_area_contains(&prefs, event.position.x) {
+        let regular_scroll =
+            input.zone == WheelZone::Tabs && self.scroll_area_contains(&prefs, event.position.x);
+        if regular_scroll || (!policy.preselect && !self.selected_tabs().is_empty()) {
             return;
         }
         let threshold = WheelThreshold::read(&prefs, false);
@@ -355,11 +359,37 @@ impl Browser {
         if policy.pinned != Some(true) {
             ids.extend(self.tree.ordered_unpinned(panel, policy.visible));
         }
+        if policy.skip_unloaded {
+            ids.retain(|&id| !self.is_unloaded(id));
+        }
         if policy.preselect {
             self.preselect_tab(&ids, &policy, direction, now, cx);
         } else if let Some(id) = next_tab(&ids, self.active, direction, policy.cyclic) {
             self.reveal_and_activate(id, window, cx);
         }
+    }
+
+    pub(super) fn cycle_active_tabs(
+        &mut self,
+        direction: Direction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let prefs = self.prefs.borrow();
+        let policy = TabWheel {
+            global: prefs.str("mouse.scrollThroughTabs") == "global",
+            cyclic: prefs.bool("mouse.scrollThroughTabsCyclic"),
+            visible: prefs.bool("mouse.scrollThroughVisibleTabs"),
+            skip_unloaded: prefs.bool("mouse.scrollThroughTabsSkipDiscarded"),
+            pinned: prefs
+                .bool("mouse.scrollThroughTabsGlobPinIsolate")
+                .then_some(false),
+            preselect: false,
+            start_on_active: false,
+            preselect_delay: Duration::ZERO,
+        };
+        drop(prefs);
+        self.advance_tab_wheel(policy, direction, Instant::now(), window, cx);
     }
 
     fn preselect_tab(
@@ -554,10 +584,9 @@ impl Browser {
         self.mouse.preselected = None;
         let prefs = self.prefs.borrow();
         let flip = tab == self.active && prefs.bool("mouse.tabsSecondClickActPrev");
-        let panel_only = prefs.bool("mouse.tabsSecondClickActPrevPanelOnly");
         drop(prefs);
         if flip {
-            self.flip_tab(panel_only, window, cx);
+            self.flip_tab(window, cx);
         } else {
             self.click_tab(tab, Modifiers::none(), window, cx);
         }
@@ -570,20 +599,19 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.tree.is_pinned(tab) || !plain_click(event.modifiers) {
-            return;
-        }
         let prefs = self.prefs.borrow();
-        let action = prefs.str("mouse.tabMiddleClick").to_owned();
-        let sweep = action == "close" && prefs.bool("mouse.multipleMiddleClose");
+        let pinned = self.tree.is_pinned(tab);
+        let action = middle_action(&prefs, event.modifiers, pinned).to_owned();
+        let sweep = action == "close" && !pinned && prefs.bool("mouse.multipleMiddleClose");
         drop(prefs);
         if sweep {
             self.mouse.range = Some(CloseRange {
                 start: tab,
                 end: tab,
             });
+            cx.notify();
         } else {
-            self.run_mouse_tab_action(tab, &action, window, cx);
+            self.run_middle_action(tab, &action, window, cx);
         }
     }
 
@@ -613,10 +641,9 @@ impl Browser {
     pub(super) fn finish_close_range(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let doomed = self.ranged_tabs();
         self.mouse.range = None;
-        for tab in doomed.into_iter().rev() {
-            self.close_tab(tab, window, cx);
+        if !doomed.is_empty() {
+            self.close_menu_tabs(&doomed, window, cx);
         }
-        cx.notify();
     }
 
     pub(super) fn run_mouse_tab_action(
@@ -631,8 +658,13 @@ impl Browser {
         }
         match action {
             "close" => self.close_tab(tab, window, cx),
-            "reload" => self.engine.send(Command::Reload(tab)),
-            "duplicate" => self.duplicate_tab(tab, false, window, cx),
+            "reload" => self.apply_tab_action(Action::Reload, &[tab], window, cx),
+            "discard_or_close" if self.is_unloaded(tab) => self.close_tab(tab, window, cx),
+            "discard" | "discard_or_close" => self.unload_tabs(&[tab], window, cx),
+            "duplicate" if !self.tree.is_pinned(tab) => self.duplicate_tab(tab, false, window, cx),
+            "duplicate" => self.apply_tab_action(Action::Duplicate, &[tab], window, cx),
+            "edit_title" => self.apply_tab_action(Action::EditTitle, &[tab], window, cx),
+            "unpin" => self.apply_tab_action(Action::Pin(false), &[tab], window, cx),
             "dup_child" => self.duplicate_tab(tab, true, window, cx),
             "pin" => self.toggle_pin(tab, cx),
             "mute" => self.toggle_mute(tab, cx),
@@ -647,6 +679,27 @@ impl Browser {
         }
     }
 
+    fn run_middle_action(
+        &mut self,
+        tab: TabId,
+        action: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut ids = self.selected_tabs();
+        self.selection.clear();
+        if !ids.contains(&tab) {
+            ids.push(tab);
+        }
+        match action {
+            "close" => self.close_menu_tabs(&ids, window, cx),
+            "discard_or_close" if self.is_unloaded(tab) => self.close_menu_tabs(&ids, window, cx),
+            "discard" | "discard_or_close" => self.unload_tabs(&ids, window, cx),
+            _ => self.run_mouse_tab_action(tab, action, window, cx),
+        }
+        cx.notify();
+    }
+
     pub(super) fn empty_panel_click(
         &mut self,
         click: PanelClick,
@@ -658,10 +711,22 @@ impl Browser {
         match action.as_str() {
             "prev" => self.step_panel(Direction::Previous, false, false, window, cx),
             "next" => self.step_panel(Direction::Next, false, false, window, cx),
-            "expand" => self.set_command_fold(self.active, false, cx),
+            "expand" => self.toggle_active_branch(cx),
             "parent" => self.activate_parent(window, cx),
             "collapse" => self.fold_inactive_branches(cx),
-            "rm_act_tab" => self.close_tab(self.active, window, cx),
+            "rm_act_tab"
+                if !self.tree.is_pinned(self.active)
+                    && self.tree.panel(self.active) == Some(self.active_panel) =>
+            {
+                self.close_tab(self.active, window, cx)
+            }
+            "undo" => self.undo_close(window, cx),
+            "menu" => self.open_tab_menu(
+                Target::Panel(self.active_panel),
+                window.mouse_position(),
+                window,
+                cx,
+            ),
             "tab" => self.open_panel_tab(
                 self.active_panel,
                 position.expect("tab action has position"),
@@ -669,6 +734,17 @@ impl Browser {
                 cx,
             ),
             _ => {}
+        }
+    }
+
+    fn toggle_active_branch(&mut self, cx: &mut Context<Self>) {
+        let tab = if self.tree.is_parent(self.active) {
+            Some(self.active)
+        } else {
+            self.tree.parent(self.active)
+        };
+        if let Some(tab) = tab {
+            self.toggle_fold(tab, cx);
         }
     }
 
@@ -721,13 +797,36 @@ impl Browser {
                 }
             }
             "rm_all" => {
-                let ids = self.tree.ordered_unpinned(Some(panel), false);
-                for id in ids.into_iter().rev() {
-                    self.close_tab(id, window, cx);
-                }
+                self.close_tab_targets(&self.tree.panel_tab_ids(panel, false), false, window, cx)
+            }
+            "rm_rmp" => {
+                self.close_panel_duplicates(&self.tree.panel_tab_ids(panel, false), window, cx)
+            }
+            "discard" => self.unload_tabs(&self.tree.panel_tab_ids(panel, true), window, cx),
+            "bookmark" | "bkm_rmp" => {
+                self.bookmark_panel_tabs(panel, action == "bkm_rmp", window, cx)
             }
             "hide" => self.hide_tab_panel(panel, window, cx),
             _ => {}
+        }
+    }
+
+    fn bookmark_panel_tabs(
+        &mut self,
+        panel: PanelId,
+        close: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ids = self.tree.panel_tab_ids(panel, false);
+        self.bookmark_tabs(&ids, window, cx);
+        let saved = |id: &TabId| {
+            self.tabs
+                .get(id)
+                .is_some_and(|tab| self.bookmarks.tree.contains_url(&tab.url))
+        };
+        if close && ids.iter().all(saved) {
+            self.close_tab_targets(&ids, false, window, cx);
         }
     }
 
@@ -778,6 +877,21 @@ impl Browser {
             self.engine.send(Command::SetContainer(active, container));
         }
     }
+}
+
+fn middle_action(prefs: &Prefs, modifiers: Modifiers, pinned: bool) -> &str {
+    let ctrl = prefs.str("mouse.tabMiddleClickCtrl");
+    let shift = prefs.str("mouse.tabMiddleClickShift");
+    if modifiers.control && ctrl != "none" {
+        return ctrl;
+    }
+    if modifiers.shift && shift != "none" {
+        return shift;
+    }
+    if pinned {
+        return prefs.str("mouse.tabPinnedMiddleClick");
+    }
+    prefs.str("mouse.tabMiddleClick")
 }
 
 fn plain_click(modifiers: Modifiers) -> bool {

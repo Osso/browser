@@ -1,4 +1,4 @@
-use super::{Drop, PanelId, TabId, TabTree};
+use super::{Drop, PanelId, TabId, TabSelection, TabTree};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction {
@@ -38,7 +38,26 @@ pub enum TreeMove {
     End,
 }
 
+impl TabSelection {
+    pub fn select_for_command(&mut self, id: TabId) {
+        self.selected.insert(id);
+        self.anchor = Some(id);
+    }
+}
+
 impl TabTree {
+    pub fn is_hidden_by_fold(&self, id: TabId) -> bool {
+        let mut ancestor = self.parent(id);
+        while let Some(index) = ancestor.and_then(|id| self.index(id)) {
+            let node = &self.nodes[index];
+            if node.folded {
+                return true;
+            }
+            ancestor = node.parent;
+        }
+        false
+    }
+
     pub(super) fn first_child_placement(
         &self,
         opener: TabId,
@@ -179,45 +198,6 @@ impl TabTree {
         self.nodes.swap(index, target);
         true
     }
-
-    pub fn sort_panel_by<K: Ord>(&mut self, panel: PanelId, mut key: impl FnMut(TabId) -> K) {
-        let mut parents = vec![None];
-        parents.extend(
-            self.ordered_unpinned(Some(panel), false)
-                .into_iter()
-                .map(Some),
-        );
-        for parent in parents {
-            self.sort_siblings(panel, parent, &mut key);
-        }
-    }
-
-    fn sort_siblings<K: Ord>(
-        &mut self,
-        panel: PanelId,
-        parent: Option<TabId>,
-        key: &mut impl FnMut(TabId) -> K,
-    ) {
-        let mut siblings: Vec<_> = self
-            .nodes
-            .iter()
-            .filter(|node| !node.pinned && node.panel == panel && node.parent == parent)
-            .map(|node| node.id)
-            .collect();
-        siblings.sort_by_cached_key(|&id| key(id));
-        let mut before = None;
-        for id in siblings.into_iter().rev() {
-            self.move_branch(
-                id,
-                Drop {
-                    panel,
-                    parent,
-                    before,
-                },
-            );
-            before = Some(id);
-        }
-    }
 }
 
 fn same_siblings(left: &super::Node, right: &super::Node) -> bool {
@@ -254,7 +234,7 @@ mod tests {
         tree.insert(4, 0, Placement::LastChildOf(2));
         tree.insert(1, 0, Placement::PanelEnd);
         tree.insert(3, 0, Placement::LastChildOf(1));
-        tree.sort_panel_by(0, |id| id);
+        tree.sort_branches(&[2, 4, 1, 3], |left, right| left.cmp(&right));
         tree.fold_inactive(0, 4);
         assert_eq!(tree.ordered_unpinned(Some(0), true), [1, 2, 4]);
         assert_eq!(tree.ordered_unpinned(Some(0), false), [1, 3, 2, 4]);

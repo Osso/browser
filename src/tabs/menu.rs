@@ -249,7 +249,7 @@ impl TabTree {
         false
     }
 
-    fn parent(&self, id: TabId) -> Option<TabId> {
+    pub fn parent(&self, id: TabId) -> Option<TabId> {
         self.index(id).and_then(|index| self.nodes[index].parent)
     }
 

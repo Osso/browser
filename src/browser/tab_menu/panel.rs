@@ -96,7 +96,7 @@ impl Browser {
         self.selection.select_panel(&self.tree, panel);
     }
 
-    pub(super) fn close_panel_duplicates(
+    pub(in crate::browser) fn close_panel_duplicates(
         &mut self,
         ids: &[TabId],
         window: &mut Window,
@@ -118,7 +118,7 @@ impl Browser {
             .collect()
     }
 
-    pub(super) fn hide_nav_panel(
+    pub(in crate::browser) fn hide_nav_panel(
         &mut self,
         panel: PanelId,
         window: &mut Window,

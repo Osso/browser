@@ -565,6 +565,37 @@ mod tests {
     }
 
     #[test]
+    fn shortcut_edits_validate_persist_and_reset() {
+        let temp = TempDir::new();
+        let path = temp.prefs_path();
+        let mut prefs = Prefs::load(&path).unwrap();
+        let next = "shortcuts.next_panel";
+        let fold = "shortcuts.fold_branch";
+        assert_eq!(prefs.command_for_chord("alt-."), Some("next_panel"));
+        assert!(
+            prefs
+                .set(fold, PrefValue::Str("Alt+Period".into()))
+                .is_err()
+        );
+        assert!(prefs.set(fold, PrefValue::Str("alt-frog".into())).is_err());
+        assert!(prefs.set(fold, PrefValue::Str("Shift+Z".into())).is_err());
+        assert!(prefs.set(fold, PrefValue::Str("Ctrl+3".into())).is_err());
+        assert!(!path.exists());
+        prefs.set(next, PrefValue::Str("".into())).unwrap();
+        prefs
+            .set(fold, PrefValue::Str("Alt+Period".into()))
+            .unwrap();
+        let mut prefs = Prefs::load(&path).unwrap();
+        assert_eq!(prefs.command_for_chord("alt-."), Some("fold_branch"));
+        assert!(prefs.reset(next).is_err());
+        prefs.reset(fold).unwrap();
+        prefs.reset(next).unwrap();
+        let prefs = Prefs::load(&path).unwrap();
+        assert_eq!(prefs.command_for_chord("alt-."), Some("next_panel"));
+        assert!(!prefs.is_modified(next));
+    }
+
+    #[test]
     fn panel_defaults_are_independent_and_optional() {
         let temp = TempDir::new();
         let path = temp.prefs_path();

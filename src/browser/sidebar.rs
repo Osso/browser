@@ -1,6 +1,8 @@
 //! The Sidebery-style sidebar: panel nav bar, pinned tabs, the active
 //! panel's tab tree, the new-tab bar, and tab drag and drop.
 
+use std::time::Duration;
+
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -275,6 +277,9 @@ impl Browser {
             PANELS[panel].color.rgb(),
             active,
         )
+        .when(self.commands.selected_panel == Some(panel), |button| {
+            button.border_1().border_color(style::accent())
+        })
         .child(
             div()
                 .absolute()
@@ -494,7 +499,9 @@ impl Browser {
         } else if modifiers.shift {
             self.selection.select_range(&self.tree, self.active, id);
         } else {
-            self.selection.clear();
+            if !self.commands.selection_locked {
+                self.selection.clear();
+            }
             if !self.tree.is_pinned(id) {
                 self.finish_tab_search_switch(id, window, cx);
             }

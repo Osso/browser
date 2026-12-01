@@ -69,7 +69,7 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [ ] Tab wheel cycling can include multiple panels, wrap, restrict cycling to visible rows or a pinned region, reserve space for ordinary scrolling, and preselect a tab until the pointer leaves the sidebar.
 - [ ] By default a tab activates on release, middle-click closes an unpinned tab, a blank-panel double-click or middle-click opens a tab, and middle-click on the new-tab button opens a child. The user can change these actions and configure holds, repeat activation, and middle-button sweep closing.
 - [ ] `about:config` lists sidebar shortcuts in a Shortcuts section. A user can assign, clear, or reset a chord. Invalid or duplicate chords do not change the persisted binding. A saved chord takes effect without a restart.
-- [ ] On Linux, Ctrl+E toggles the sidebar, Alt+Period/Comma switches panels, Ctrl+Space opens a tab in the active panel, and Ctrl+Shift+Space opens a sibling after the active branch. Other in-scope commands are unbound by default.
+- [ ] On Linux, Ctrl+E toggles the sidebar, Alt+Period/Comma switches panels, Ctrl+Space opens a tab in the active panel, and Ctrl+Shift+Space opens a sibling after the active branch. Alt+Up/Down selects tabs (Shift extends the range), Alt+Space activates the selection, and Alt+R clears it. Other Sidebery commands are unbound by default.
 - [ ] Commands can loop panels, move and fold branches, open first and last children, traverse tab activation history, and copy tab titles and URLs.
 
 ### Containers
@@ -238,6 +238,9 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - `examples/features.rs` — lists WebKit runtime features and their state
 
 ## Tests asserting this spec
+
+- `scripts/mouse_check.py` — private seat; default panel shortcuts, empty-panel clicks, rebinding across restarts, wheel preselection, right hold, and middle-button sweep.
+- `src/browser/{commands,mouse}.rs`, `src/tabs/commands.rs`, `src/prefs.rs` tests — activation history, wheel timing, branch moves, shortcut validation, and persistence.
 
 - `src/input.rs`, `src/tabs.rs`, `src/settings.rs`, `src/history.rs`, `src/prefs.rs` — unit tests cited above
 - `src/browser/toolbar.rs`, `src/browser/history_panel.rs`, `src/browser/config_page.rs` — component unit tests; do not prove integrated UI behavior

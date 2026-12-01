@@ -1,15 +1,17 @@
 //! Rebindable Sidebery commands and the window state shared with mouse actions.
 
-use std::cmp::Reverse;
 use std::collections::HashMap;
 
 use gpui_kit::*;
 
-use super::{Browser, CONFIG_URL, PANELS, SidebarView};
+use super::tab_menu::{Action, CopyField, SortKey, Target};
+use super::{Browser, PANELS, SidebarView};
 use crate::containers::ContainerId;
 use crate::engine::{Command, TabId};
 use crate::prefs::shortcut_for_event;
 use crate::tabs::{Direction, PanelId, Placement, TreeMove};
+
+mod selection;
 
 #[derive(Default)]
 struct Timeline {
@@ -55,8 +57,9 @@ pub(super) struct CommandState {
     previous_panel: Option<PanelId>,
     activation: Timeline,
     panel_activation: HashMap<PanelId, Timeline>,
-    activation_serial: u64,
-    last_activation: HashMap<TabId, u64>,
+    pub(super) selected_panel: Option<PanelId>,
+    pub(super) selection_locked: bool,
+    selection_cursor: Option<TabId>,
 }
 
 impl Default for CommandState {
@@ -67,8 +70,9 @@ impl Default for CommandState {
             previous_panel: None,
             activation: Timeline::default(),
             panel_activation: HashMap::new(),
-            activation_serial: 0,
-            last_activation: HashMap::new(),
+            selected_panel: None,
+            selection_locked: false,
+            selection_cursor: None,
         }
     }
 }
@@ -128,12 +132,11 @@ impl Browser {
     }
 
     fn run_tab_command(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let tab = self.active;
         let panel = self.active_panel;
         match command {
-            "fold_branch" => self.set_command_fold(tab, true, cx),
-            "expand_branch" => self.set_command_fold(tab, false, cx),
-            "toggle_branch" => self.toggle_fold(tab, cx),
+            "fold_branch" | "expand_branch" | "toggle_branch" => {
+                self.change_branch_folds(command, cx)
+            }
             "fold_inact_branches" => self.fold_inactive_branches(cx),
             "activate_prev_active_tab" => {
                 self.step_activation(Direction::Previous, false, window, cx)
@@ -145,14 +148,22 @@ impl Browser {
             "activate_panel_next_active_tab" => {
                 self.step_activation(Direction::Next, true, window, cx)
             }
-            "activate_prev_active_tab_c" => self.flip_tab(false, window, cx),
+            "activate_prev_active_tab_c" => self.flip_tab(window, cx),
             "switch_to_parent_tab" => self.activate_parent(window, cx),
             "scroll_to_active_panel_top" => self.scroll_panel(Direction::Previous, cx),
             "scroll_to_active_panel_bottom" => self.scroll_panel(Direction::Next, cx),
-            "duplicate_tabs" => self.duplicate_tab(tab, false, window, cx),
-            "pin_tabs" => self.toggle_pin(tab, cx),
+            "activate" => self.activate_sidebar_selection(window, cx),
+            "reset_selection" => self.reset_sidebar_selection(cx),
             "hide_act_panel" => self.hide_tab_panel(panel, window, cx),
             "open_panel_config" => self.open_panel_config(window, cx),
+            "up" => self.step_selection(Direction::Previous, false, cx),
+            "down" => self.step_selection(Direction::Next, false, cx),
+            "up_shift" => self.step_selection(Direction::Previous, true, cx),
+            "down_shift" => self.step_selection(Direction::Next, true, cx),
+            "sel_prev_panel" => self.step_panel_selection(Direction::Previous, cx),
+            "sel_next_panel" => self.step_panel_selection(Direction::Next, cx),
+            "lock_selection" => self.commands.selection_locked = !self.commands.selection_locked,
+            "menu" => self.open_shortcut_menu(window, cx),
             _ => self.run_tab_management(command, window, cx),
         }
     }
@@ -167,27 +178,40 @@ impl Browser {
             "move_tabs_to_panel_end" => TreeMove::End,
             _ => return self.run_command_family(command, window, cx),
         };
-        if self.tree.reposition(self.active, movement) {
-            self.tree.reveal(self.active);
-            self.finish_tab_move(self.active, window, cx);
+        let targets = self.command_targets();
+        let mut roots = self.tree.branch_roots(&targets);
+        if matches!(movement, TreeMove::Down | TreeMove::Start) {
+            roots.reverse();
+        }
+        for tab in roots {
+            self.reposition_command_tab(tab, movement, window, cx);
+        }
+    }
+
+    fn reposition_command_tab(
+        &mut self,
+        tab: TabId,
+        movement: TreeMove,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.tree.reposition(tab, movement) {
+            self.tree.reveal(tab);
+            self.finish_tab_move(tab, window, cx);
         }
     }
 
     fn run_command_family(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(panel) = index_suffix(command, "switch_to_panel_") {
-            if panel < PANELS.len() {
-                self.select_panel(panel, window, cx);
-            }
-        } else if let Some(panel) = index_suffix(command, "move_tabs_to_panel_") {
-            if panel < PANELS.len() {
-                self.move_tab_to_panel(self.active, panel, window, cx);
-            }
+        if let Some(panel) = panel_suffix(command, "switch_to_panel_") {
+            self.select_panel(panel, window, cx);
+        } else if let Some(panel) = panel_suffix(command, "move_tabs_to_panel_") {
+            self.apply_selected_tab_action(Action::Move(panel), window, cx);
         } else if let Some(index) = index_suffix(command, "switch_to_unpinned_tab_") {
-            self.activate_numbered_tab(index, window, cx);
-        } else if let Some(sort) = command.strip_prefix("sort_panel_tabs_by_") {
-            self.sort_tab_panel(sort, cx);
+            self.activate_numbered_tab(index, false, window, cx);
+        } else if let Some(index) = index_suffix(command, "switch_to_tab_") {
+            self.activate_numbered_tab(index, true, window, cx);
         } else {
-            self.copy_tab(command, cx);
+            self.run_selected_tab_command(command, window, cx);
         }
     }
 
@@ -326,8 +350,14 @@ impl Browser {
         self.open_related_tab(id, placement, Some(tab.url.clone()), window, cx);
     }
 
-    pub(super) fn set_command_fold(&mut self, id: TabId, folded: bool, cx: &mut Context<Self>) {
-        self.tree.set_folded(id, folded);
+    fn change_branch_folds(&mut self, command: &str, cx: &mut Context<Self>) {
+        for tab in self.command_targets() {
+            match command {
+                "fold_branch" => self.tree.set_folded(tab, true),
+                "expand_branch" => self.tree.set_folded(tab, false),
+                _ => self.tree.toggle_fold(tab),
+            }
+        }
         cx.notify();
     }
 
@@ -345,10 +375,6 @@ impl Browser {
                 .or_default()
                 .record(id);
         }
-        self.commands.activation_serial += 1;
-        self.commands
-            .last_activation
-            .insert(id, self.commands.activation_serial);
     }
 
     pub(super) fn step_activation(
@@ -377,15 +403,15 @@ impl Browser {
         }
     }
 
-    pub(super) fn flip_tab(
-        &mut self,
-        panel_only: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn flip_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let prefs = self.prefs.borrow();
+        let panel_only = prefs.bool("mouse.tabsSecondClickActPrevPanelOnly");
+        let skip_unloaded = prefs.bool("mouse.tabsSecondClickActPrevNoUnload");
+        drop(prefs);
         let next = self.commands.activation.flip(self.active, |id| {
-            self.tabs.contains_key(&id)
-                && (!panel_only || self.tree.panel(id) == Some(self.active_panel))
+            let in_scope = !panel_only || self.tree.panel(id) == Some(self.active_panel);
+            let loaded = !skip_unloaded || !self.is_unloaded(id);
+            self.tabs.contains_key(&id) && in_scope && loaded
         });
         if let Some(next) = next {
             self.reveal_and_activate(next, window, cx);
@@ -393,7 +419,7 @@ impl Browser {
     }
 
     pub(super) fn activate_parent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(parent) = self.tree.parent(self.active) {
+        if let Some(parent) = self.tree.parent(self.command_targets()[0]) {
             self.reveal_and_activate(parent, window, cx);
         }
     }
@@ -409,8 +435,14 @@ impl Browser {
         self.scroll_to_tab(id, cx);
     }
 
-    fn activate_numbered_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let ids = self.tree.ordered_unpinned(Some(self.active_panel), true);
+    fn activate_numbered_tab(
+        &mut self,
+        index: usize,
+        include_pinned: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ids = self.visible_tab_ids(include_pinned);
         if let Some(&id) = ids.get(index) {
             self.reveal_and_activate(id, window, cx);
         }
@@ -448,61 +480,208 @@ impl Browser {
             .update(cx, |config, cx| config.filter_to(key, window, cx));
     }
 
-    fn sort_tab_panel(&mut self, sort: &str, cx: &mut Context<Self>) {
-        let Some((field, order)) = sort.rsplit_once('_') else {
-            return;
+    fn run_selected_tab_command(
+        &mut self,
+        command: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let action = match command {
+            "copy_title" => Action::Copy(CopyField::Title),
+            "copy_url" => Action::Copy(CopyField::Url),
+            "duplicate_tabs" => Action::Duplicate,
+            "pin_tabs" => Action::Pin(!self.tree.is_pinned(self.command_targets()[0])),
+            "edit_title" => Action::EditTitle,
+            "flatten_tabs" => Action::Flatten,
+            "rm_tab_on_panel" => Action::Close,
+            "unload_tabs" => Action::Unload,
+            "select_all" => Action::SelectAll(self.active_panel),
+            _ => return self.run_extra_command(command, window, cx),
         };
-        let tabs = &self.tabs;
-        let last = &self.commands.last_activation;
-        let key = |id| match field {
-            "title" => tabs
-                .get(&id)
-                .map(|tab| tab.title.to_lowercase())
-                .unwrap_or_default(),
-            "url" => tabs
-                .get(&id)
-                .map(|tab| tab.url.to_lowercase())
-                .unwrap_or_default(),
-            _ => format!("{:020}", last.get(&id).copied().unwrap_or_default()),
-        };
-        if order == "des" {
-            self.tree
-                .sort_panel_by(self.active_panel, |id| Reverse(key(id)));
-        } else {
-            self.tree.sort_panel_by(self.active_panel, key);
-        }
+        self.apply_selected_tab_action(action, window, cx);
+    }
+
+    fn apply_selected_tab_action(
+        &mut self,
+        action: Action,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tabs = self.command_targets();
+        self.apply_tab_action(action, &tabs, window, cx);
         cx.notify();
     }
 
-    fn copy_tab(&self, command: &str, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.get(&self.active) else {
+    fn run_extra_command(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let targets = self.command_targets();
+        match command {
+            "group_tabs" | "group_tabs_act" => {
+                self.group_tabs(&targets, command == "group_tabs_act", window, cx)
+            }
+            "sel_tabs_branch" => self.select_descendants(true, cx),
+            "sel_child_tabs" => self.select_descendants(false, cx),
+            "move_tab_to_active" => self.move_selection_to_active(window, cx),
+            "switch_to_last_tab" => self.activate_last_visible(window, cx),
+            "switch_to_next_tab" => self.cycle_active_tabs(Direction::Next, window, cx),
+            "switch_to_prev_tab" => self.cycle_active_tabs(Direction::Previous, window, cx),
+            _ => self.run_scoped_command(command, window, cx),
+        }
+    }
+
+    fn run_scoped_command(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(index) = index_suffix(command, "copy_tmplt_") {
+            self.copy_with_template(index, cx);
+        } else if let Some(sort) = command.strip_prefix("sort_panel_tabs_by_") {
+            let ids = self.tree.panel_tab_ids(self.active_panel, false);
+            self.sort_command(sort, &ids, window, cx);
+        } else if let Some(sort) = command.strip_prefix("sort_tabs_by_") {
+            let ids = self.command_targets();
+            self.sort_command(sort, &ids, window, cx);
+        } else {
+            self.run_close_or_unload(command, window, cx);
+        }
+    }
+
+    fn sort_command(
+        &mut self,
+        sort: &str,
+        ids: &[TabId],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((field, order)) = sort.rsplit_once('_') else {
             return;
         };
-        let value = match command {
-            "copy_title" => tab.title.to_string(),
-            "copy_url" => tab.url.clone(),
-            "copy_tmplt_0" => format!(
-                "<a href=\"{}\">{}</a>",
-                escape_html(&tab.url),
-                escape_html(&tab.title)
-            ),
-            "copy_tmplt_1" => format!("[{}]({})", tab.title, tab.url),
+        let key = match field {
+            "title" => SortKey::Title,
+            "url" => SortKey::Url,
+            "time" => SortKey::AccessTime,
             _ => return,
         };
-        cx.write_to_clipboard(ClipboardItem::new_string(value));
+        self.apply_tab_action(Action::Sort(key, order == "des"), ids, window, cx);
+        cx.notify();
     }
+
+    fn copy_with_template(&self, index: usize, cx: &mut Context<Self>) {
+        let prefs = self.prefs.borrow();
+        let templates = prefs.str("keybindings.copyTemplates").replace("\\n", "\n");
+        let Some(template) = find_template(&templates, index) else {
+            return;
+        };
+        let ids = self.command_targets();
+        let text = ids
+            .iter()
+            .filter_map(|id| self.tabs.get(id))
+            .map(|tab| expand_template(template, tab))
+            .collect::<Vec<_>>()
+            .join("\n");
+        if !text.is_empty() {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
+    fn move_selection_to_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(panel) = self.tree.panel(self.active) else {
+            return;
+        };
+        if self.tree.is_pinned(self.active) {
+            return;
+        }
+        let target = crate::tabs::Drop {
+            panel,
+            parent: Some(self.active),
+            before: self.tree.children(self.active).next(),
+        };
+        let ids = self.selected_tabs();
+        for id in self.tree.branch_roots(&ids) {
+            self.tree.move_branch(id, target);
+        }
+        self.tree.set_folded(self.active, false);
+        self.selection.clear();
+        self.finish_tab_move(self.active, window, cx);
+    }
+
+    fn activate_last_visible(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(&id) = self.visible_tab_ids(true).last() {
+            self.reveal_and_activate(id, window, cx);
+        }
+    }
+
+    fn run_close_or_unload(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let panel = self.active_panel;
+        let ids = self.tree.panel_tab_ids(panel, false);
+        let targets = match command {
+            "rm_tabs_above_in_panel" => tabs_on_side(ids, self.active, Direction::Previous),
+            "rm_tabs_below_in_panel" => tabs_on_side(ids, self.active, Direction::Next),
+            "rm_tabs_other_in_panel" => ids.into_iter().filter(|&id| id != self.active).collect(),
+            _ => return self.run_unload_command(command, window, cx),
+        };
+        self.close_tab_targets(&targets, false, window, cx);
+    }
+
+    fn run_unload_command(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let panel = self.active_panel;
+        let targets = match command {
+            "unload_all_tabs_in_panel" => self.tree.panel_tab_ids(panel, true),
+            "unload_other_tabs_in_panel" => self
+                .tree
+                .panel_tab_ids(panel, true)
+                .into_iter()
+                .filter(|&id| id != self.active)
+                .collect(),
+            "unload_folded_tabs_in_panel" => self
+                .tree
+                .ordered_unpinned(Some(panel), false)
+                .into_iter()
+                .filter(|&id| self.tree.is_hidden_by_fold(id))
+                .collect(),
+            "unload_all_tabs_in_inact_panels" => self
+                .tree
+                .ordered_unpinned(None, false)
+                .into_iter()
+                .filter(|&id| self.tree.panel(id) != Some(panel))
+                .collect(),
+            _ => return,
+        };
+        self.unload_tabs(&targets, window, cx);
+        cx.notify();
+    }
+}
+
+fn panel_suffix(command: &str, prefix: &str) -> Option<PanelId> {
+    index_suffix(command, prefix).filter(|&panel| panel < PANELS.len())
 }
 
 fn index_suffix(command: &str, prefix: &str) -> Option<usize> {
     command.strip_prefix(prefix)?.parse().ok()
 }
 
-fn escape_html(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('"', "&quot;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
+fn tabs_on_side(ids: Vec<TabId>, active: TabId, direction: Direction) -> Vec<TabId> {
+    let Some(index) = ids.iter().position(|&tab| tab == active) else {
+        return Vec::new();
+    };
+    match direction {
+        Direction::Previous => ids[..index].to_vec(),
+        Direction::Next => ids[index + 1..].to_vec(),
+    }
+}
+
+fn find_template(templates: &str, index: usize) -> Option<&str> {
+    templates
+        .lines()
+        .filter_map(|line| {
+            let (label, template) = line.trim().split_once(':')?;
+            (!label.is_empty() && !template.is_empty()).then_some(template)
+        })
+        .nth(index)
+}
+
+fn expand_template(template: &str, tab: &super::TabState) -> String {
+    template
+        .replace("%B", "")
+        .replace("%CT", tab.display_title())
+        .replace("%T", &tab.title)
+        .replace("%U", &tab.url)
 }
 
 #[cfg(test)]

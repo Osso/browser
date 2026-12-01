@@ -413,6 +413,10 @@ CASES = [ctrl_t, middle_link, middle_plus, folding, dragging, move_panel, pin,
 
 def run_case(case, binary, base, out):
     out.mkdir(parents=True)
+    if case is wheel:
+        path = out / "config/browser/prefs.toml"
+        path.parent.mkdir(parents=True)
+        path.write_text('"sidebar.wheel_switches_panels" = true\n')
     result = {"step": case.__name__, "ok": False, "evidence": str(out)}
     try:
         with Seat([binary], out, env={"RUST_LOG": "browser=debug,warn"}, scale=1.0) as seat:

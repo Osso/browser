@@ -41,6 +41,57 @@ const fn choice(
 }
 
 pub(super) static ENTRIES: &[PrefEntry] = &[
+    toggle(
+        "keybindings.selectActiveTabFirst",
+        true,
+        "Select the active tab on the first keyboard selection step.",
+    ),
+    toggle(
+        "keybindings.selectCyclic",
+        false,
+        "Wrap keyboard selection around the ends of the tab list.",
+    ),
+    PrefEntry {
+        name: "keybindings.copyTemplates",
+        kind: PrefKind::String,
+        default: PrefValueRef::Str("HTML:%B<a href=\"%U\">%CT</a>\nMarkdown:%B[%CT](%U)"),
+        description: "Named clipboard templates. Separate entries with a newline or \\n. Use %U for URL, %T for title, and %CT for displayed title.",
+    },
+    toggle(
+        "mouse.scrollThroughTabsSkipDiscarded",
+        true,
+        "Skip unloaded tabs when cycling with the wheel.",
+    ),
+    toggle(
+        "mouse.tabsSecondClickActPrevNoUnload",
+        true,
+        "Skip unloaded tabs when clicking the active tab to go back.",
+    ),
+    choice(
+        "mouse.tabPinnedMiddleClick",
+        "discard",
+        &[
+            "close",
+            "discard",
+            "discard_or_close",
+            "duplicate",
+            "unpin",
+            "none",
+        ],
+        "Action for middle-clicking a pinned tab.",
+    ),
+    choice(
+        "mouse.tabMiddleClickCtrl",
+        "discard",
+        MODIFIER_MIDDLE,
+        "Action for Ctrl+middle-click on a tab.",
+    ),
+    choice(
+        "mouse.tabMiddleClickShift",
+        "duplicate",
+        MODIFIER_MIDDLE,
+        "Action for Shift+middle-click on a tab.",
+    ),
     choice(
         "mouse.hScrollAction",
         "none",
@@ -158,6 +209,7 @@ pub(super) static ENTRIES: &[PrefEntry] = &[
             "new_after",
             "new_child",
             "close",
+            "edit_title",
             "none",
         ],
         "Action for double-clicking a tab.",
@@ -197,13 +249,20 @@ pub(super) static ENTRIES: &[PrefEntry] = &[
     choice(
         "mouse.tabMiddleClick",
         "close",
-        &["close", "duplicate", "dup_child", "none"],
+        &[
+            "close",
+            "discard",
+            "discard_or_close",
+            "duplicate",
+            "dup_child",
+            "none",
+        ],
         "Action for middle-clicking an unpinned tab.",
     ),
     choice(
         "mouse.tabCloseMiddleClick",
         "close",
-        &["close"],
+        &["close", "discard", "discard_or_close"],
         "Action for middle-clicking the close button.",
     ),
     choice(
@@ -221,7 +280,7 @@ pub(super) static ENTRIES: &[PrefEntry] = &[
     choice(
         "mouse.tabsPanelDoubleClickAction",
         "tab",
-        &["collapse", "tab", "none"],
+        &["collapse", "tab", "undo", "none"],
         "Action for double-clicking empty space in the tabs panel.",
     ),
     choice(
@@ -239,7 +298,7 @@ pub(super) static ENTRIES: &[PrefEntry] = &[
     choice(
         "mouse.tabsPanelMiddleClickAction",
         "tab",
-        &["rm_act_tab", "tab", "none"],
+        &["rm_act_tab", "tab", "undo", "none"],
         "Action for middle-clicking empty space in the tabs panel.",
     ),
     choice(
@@ -252,7 +311,7 @@ pub(super) static ENTRIES: &[PrefEntry] = &[
         "mouse.newTabMiddleClickAction",
         "new_child",
         &["new_child", "reopen"],
-        "Middle-click the new-tab button to open a child or reopen the active URL.",
+        "Middle-click the new-tab button to open a child or apply the button URL or container to the active tab.",
     ),
     choice(
         "mouse.navActTabsPanelLeftClickAction",
@@ -269,8 +328,17 @@ pub(super) static ENTRIES: &[PrefEntry] = &[
     choice(
         "mouse.navTabsPanelMidClickAction",
         "discard",
-        &["rm_act_tab", "rm_all", "hide", "discard", "none"],
-        "Action for middle-clicking a tab panel button. Discard requires tab unloading.",
+        &[
+            "rm_act_tab",
+            "rm_all",
+            "rm_rmp",
+            "discard",
+            "hide",
+            "bookmark",
+            "bkm_rmp",
+            "none",
+        ],
+        "Action for middle-clicking a tab panel button.",
     ),
     toggle(
         "keybindings.loopPanelsIgnoreHidden",
@@ -285,8 +353,19 @@ pub(super) static ENTRIES: &[PrefEntry] = &[
     ),
 ];
 
+const MODIFIER_MIDDLE: &[&str] = &[
+    "discard",
+    "discard_or_close",
+    "duplicate",
+    "dup_child",
+    "edit_title",
+    "none",
+];
+
 const LONG_ACTIONS: &[&str] = &[
     "reload",
+    "discard",
+    "edit_title",
     "duplicate",
     "dup_child",
     "pin",
