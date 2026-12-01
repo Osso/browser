@@ -509,6 +509,21 @@ impl Prefs {
         Ok(())
     }
 
+    pub(crate) fn clear_panel_container(&mut self, id: &str) -> Result<(), String> {
+        let mut layout = self.panel_layout.clone();
+        layout.clear_container(id);
+        let mut values = self.modified.clone();
+        for key in PANEL_CONTAINER_PREFS {
+            if self.str(key) == id {
+                values.remove(key);
+            }
+        }
+        write_preferences(&self.path, &values, &layout)?;
+        self.modified = values;
+        self.panel_layout = layout;
+        Ok(())
+    }
+
     pub fn save_panel_definition(&mut self, mut panel: Panel) -> Result<(), String> {
         if self.panel_layout.find(panel.id).is_none() {
             return Err("This panel no longer exists.".into());

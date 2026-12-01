@@ -141,7 +141,12 @@ impl Browser {
         else {
             return;
         };
-        match self.update_container_editor(&mut editor, remove, cx) {
+        let result = if remove {
+            self.remove_container_from_editor(&mut editor, window, cx)
+        } else {
+            self.save_container_from_editor(&editor, cx).map(Some)
+        };
+        match result {
             Ok(Some(id)) => self.apply_container_launch(editor.launch, id, window, cx),
             Ok(None) => {
                 self.panel_popup = Some(PanelPopup::Identities(IdentityPopup::Edit(editor)))
@@ -173,63 +178,77 @@ impl Browser {
         }
     }
 
-    fn update_container_editor(
+    fn save_container_from_editor(
+        &mut self,
+        editor: &ContainerEditor,
+        cx: &mut Context<Self>,
+    ) -> Result<ContainerId, String> {
+        let mut config = (*self.containers).clone();
+        let id = config.edit(editor.read_inputs(cx))?;
+        self.persist_containers(config, cx)?;
+        Ok(id)
+    }
+
+    fn remove_container_from_editor(
         &mut self,
         editor: &mut ContainerEditor,
-        remove: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Option<ContainerId>, String> {
+        if !editor.confirm_remove {
+            editor.confirm_remove = true;
+            editor.error = None;
+            return Ok(None);
+        }
+        let id = editor.draft.id.clone();
         let mut config = (*self.containers).clone();
-        let id = if remove {
-            if self.container_is_used(&editor.draft.id, cx) {
-                return Err(
-                    "Close its tabs and remove it from panel defaults and shortcuts first.".into(),
-                );
-            }
-            if !editor.confirm_remove {
-                editor.confirm_remove = true;
-                return Ok(None);
-            }
-            config.remove(&editor.draft.id);
-            editor.draft.id.clone()
-        } else {
-            config.edit(editor.read_inputs(cx))?
-        };
-        self.persist_containers(config, cx)?;
+        config.remove(&id);
+        self.save_removed_container(&config, &id)?;
+        let config = self.publish_containers(config, cx);
+        self.close_removed_container_tabs(&id, window, cx);
+        let removed = id.clone();
+        browser_app::update_other_windows(
+            self.window_controls.id,
+            cx,
+            move |browser, window, cx| {
+                browser.set_containers(config.clone(), cx);
+                browser.close_removed_container_tabs(&removed, window, cx);
+            },
+        );
         Ok(Some(id))
     }
 
-    fn container_is_used(&self, id: &str, cx: &App) -> bool {
-        if self.tab_uses_container(id) || self.panel_uses_container(id) {
-            return true;
+    fn save_removed_container(&self, config: &Containers, id: &str) -> Result<(), String> {
+        let path = Prefs::default_path().with_file_name("containers.toml");
+        config.save(&path)?;
+        let cleared = self.prefs.borrow_mut().clear_panel_container(id);
+        if let Err(error) = cleared {
+            self.containers.save(&path).map_err(|rollback| {
+                format!("Clear panel references: {error}; restore containers: {rollback}")
+            })?;
+            return Err(error);
         }
-        browser_app::windows(cx)
-            .into_iter()
-            .filter(|window| window.id() != self.window_controls.id)
-            .filter_map(|window| window.entity())
-            .any(|browser| browser.read(cx).tab_uses_container(id))
+        Ok(())
     }
 
-    fn tab_uses_container(&self, id: &str) -> bool {
-        self.tabs
-            .values()
-            .any(|tab| tab.container.as_deref() == Some(id))
-    }
-
-    fn panel_uses_container(&self, id: &str) -> bool {
-        let prefs = self.prefs.borrow();
-        let legacy = crate::prefs::PANEL_CONTAINER_PREFS
+    fn close_removed_container_tabs(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ids: Vec<_> = self
+            .tabs
             .iter()
-            .any(|key| prefs.str(key) == id);
-        legacy
-            || prefs.panel_layout().panels().iter().any(|panel| {
-                panel.default_container.as_deref() == Some(id)
-                    || panel.drop_container.as_deref() == Some(id)
-                    || panel
-                        .new_tab_buttons
-                        .iter()
-                        .any(|button| button.container.as_deref() == Some(id))
-            })
+            .filter_map(|(&tab, state)| (state.container.as_deref() == Some(id)).then_some(tab))
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        if ids.len() == self.tabs.len() {
+            self.open_explicit_container_tab(self.active_panel, None, window, cx);
+        }
+        self.close_tabs_for_removed_panel(&ids, window, cx);
     }
 
     fn persist_containers(
@@ -238,14 +257,23 @@ impl Browser {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         config.save(&Prefs::default_path().with_file_name("containers.toml"))?;
-        let config = Arc::new(config);
-        self.engine.send(Command::UpdateContainers(config.clone()));
-        browser_app::update_profile_containers(config.clone(), cx);
-        self.set_containers(config.clone(), cx);
+        let config = self.publish_containers(config, cx);
         browser_app::update_other_windows(self.window_controls.id, cx, move |browser, _, cx| {
             browser.set_containers(config.clone(), cx);
         });
         Ok(())
+    }
+
+    fn publish_containers(
+        &mut self,
+        config: Containers,
+        cx: &mut Context<Self>,
+    ) -> Arc<Containers> {
+        let config = Arc::new(config);
+        self.engine.send(Command::UpdateContainers(config.clone()));
+        browser_app::update_profile_containers(config.clone(), cx);
+        self.set_containers(config.clone(), cx);
+        config
     }
 
     fn set_containers(&mut self, config: Arc<Containers>, cx: &mut Context<Self>) {
@@ -546,6 +574,11 @@ impl ContainerEditor {
             .child(Input::new(&self.proxy).small())
             .child(field_label("User agent (optional)"))
             .child(Input::new(&self.agent).small())
+            .when(self.confirm_remove, |editor| {
+                editor.child(
+                    "This closes its tabs and clears panel references. Site data stays on disk.",
+                )
+            })
             .children(self.error.as_deref().map(error_text))
             .child(self.buttons(new, cx))
     }

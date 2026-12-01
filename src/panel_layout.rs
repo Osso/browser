@@ -167,6 +167,32 @@ pub struct Panel {
     pub bookmark_view: Option<BookmarkViewSettings>,
 }
 
+impl Panel {
+    fn clear_container(&mut self, id: &str) {
+        clear_container_slot(&mut self.default_container, id);
+        clear_container_slot(&mut self.drop_container, id);
+        self.move_rules.retain_mut(|rule| {
+            if !clear_container_slot(&mut rule.container, id) {
+                return true;
+            }
+            rule.disabled = true;
+            !rule.url.is_empty()
+        });
+        self.new_tab_buttons.retain_mut(|shortcut| {
+            let removed = clear_container_slot(&mut shortcut.container, id);
+            !removed || shortcut.url.is_some()
+        });
+    }
+}
+
+fn clear_container_slot(slot: &mut Option<String>, id: &str) -> bool {
+    if slot.as_deref() != Some(id) {
+        return false;
+    }
+    *slot = None;
+    true
+}
+
 impl Default for Panel {
     fn default() -> Self {
         Self {
@@ -348,6 +374,12 @@ fn legacy_panel(
 }
 
 impl PanelLayout {
+    pub(crate) fn clear_container(&mut self, id: &str) {
+        for panel in &mut self.panels {
+            panel.clear_container(id);
+        }
+    }
+
     pub fn panels(&self) -> &[Panel] {
         &self.panels
     }
@@ -576,7 +608,7 @@ impl PanelLayout {
 #[cfg(test)]
 mod tests {
     use super::{
-        AuxiliaryPanel, AuxiliaryPanelKind, ContainerColor, CustomPanelIcon, MoveRule, Panel,
+        AuxiliaryPanel, AuxiliaryPanelKind, ContainerColor, CustomPanelIcon, MoveRule, NewTabButton, Panel,
         PanelIcon, PanelLayout,
     };
 
@@ -712,6 +744,50 @@ mod tests {
         assert_eq!(reloaded.route_tab(0, url, Some("work"), true), Some(broad));
         layout.reorder(other, broad);
         assert_eq!(layout.route_tab(0, url, None, true), Some(other));
+    }
+
+    #[test]
+    fn removing_a_container_keeps_url_shortcuts_and_disables_broadened_rules() {
+        let mut layout = PanelLayout::default();
+        let url = "https://work.example/";
+        let work = Some("work".to_owned());
+        let panel = layout.insert(Panel {
+            default_container: work.clone(),
+            drop_container: Some("other".into()),
+            move_rules: vec![
+                MoveRule {
+                    container: work.clone(),
+                    ..MoveRule::default()
+                },
+                MoveRule {
+                    container: work.clone(),
+                    url: url.into(),
+                    ..MoveRule::default()
+                },
+            ],
+            new_tab_buttons: vec![
+                NewTabButton {
+                    container: work.clone(),
+                    ..NewTabButton::default()
+                },
+                NewTabButton {
+                    container: work,
+                    url: Some(url.into()),
+                },
+            ],
+            ..Panel::default()
+        });
+        layout.clear_container("work");
+        let saved = layout.find(panel).unwrap();
+        assert_eq!(saved.default_container, None);
+        assert_eq!(saved.drop_container.as_deref(), Some("other"));
+        assert_eq!(saved.new_tab_buttons.len(), 1);
+        let shortcut = &saved.new_tab_buttons[0];
+        assert_eq!(shortcut.url.as_deref(), Some(url));
+        assert_eq!(shortcut.container, None);
+        assert_eq!(saved.move_rules.len(), 1);
+        assert_eq!(saved.move_rules[0].container, None);
+        assert_eq!(layout.route_tab(0, url, None, true), None);
     }
 
     #[test]
