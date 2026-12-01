@@ -11,7 +11,7 @@ from pathlib import Path
 from threading import Thread
 import tomllib
 
-from layout import (DOCUMENT_CROP, NAV_HEIGHT, SCREEN_HEIGHT, SIDEBAR_TOP, SIDEBAR_WIDTH,
+from layout import (DOCUMENT_CROP, NAV_HEIGHT, SCREEN_HEIGHT, SCREEN_WIDTH, SIDEBAR_TOP, SIDEBAR_WIDTH,
                     STYLE, TAB_LIST_TOP, TAB_PITCH, panel_nav_slot, seat_px)
 from seat import Seat, write_text_scale
 from sidebar_check import PARK, pixels, require
@@ -271,8 +271,9 @@ def check_site_route_and_group(probe, profile):
     probe.press_text("Cancel")
     probe.context(probe.row("Atlas"), "Group")
     probe.choose("Group")
-    probe.text_at("New tab group", DOCUMENT_CROP)
-    probe.press_text("Create", DOCUMENT_CROP)
+    group_modal = (SCREEN_WIDTH // 2 - 180, SCREEN_HEIGHT // 2 - 120, 360, 240)
+    probe.text_at("New tab group", group_modal)
+    probe.press_text("Create", group_modal)
     probe.row("Tab group")
     probe.navigate("Birch", new=True)
     probe.navigate_url("= Tab group")
