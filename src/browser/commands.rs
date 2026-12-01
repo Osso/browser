@@ -149,7 +149,7 @@ impl Browser {
     ) {
         match command {
             "activate" => self.activate_sidebar_selection(window, cx),
-            "reset_selection" => self.reset_sidebar_selection(cx),
+            "reset_selection" => self.reset_selection_or_search(window, cx),
             "up" => self.step_selection(Direction::Previous, false, cx),
             "down" => self.step_selection(Direction::Next, false, cx),
             "up_shift" => self.step_selection(Direction::Previous, true, cx),

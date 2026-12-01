@@ -202,27 +202,32 @@ def modifier_selection_and_sweep(check):
     count_box = (SIDEBAR_WIDTH - STYLE["TAB_HEIGHT"] - MARGIN,
                  SCREEN_HEIGHT - STYLE["TAB_HEIGHT"], SIDEBAR_WIDTH, SCREEN_HEIGHT)
 
-    def two_selected(image):
-        text = region_text(image, count_box)
-        check.observe(image, selection_count=text)
-        return text if text.strip() == "2" else None
+    def selected_count(expected):
+        def find(image):
+            text = region_text(image, count_box)
+            check.observe(image, selection_count=text)
+            return text if text.strip() == str(expected) else None
+        return find
 
     x = SIDEBAR_WIDTH * 2 // 3
     seat.click(x, rows["Atlas"][1])
     check.page("Atlas")
+    seat.key("Down", ("alt",))
+    check.wait("a-single-selected-row-has-a-count", selected_count(1))
+    seat.key("r", ("alt",))
     with ThreadPoolExecutor(max_workers=1) as pool:
         held = pool.submit(seat.run, "wtype", "-M", "ctrl", "-s", "700", "-m", "ctrl")
         time.sleep(0.25)
         seat.click(x, rows["Birch"][1])
         held.result()
-    check.wait("ctrl-click-includes-active-row", two_selected)
+    check.wait("ctrl-click-includes-active-row", selected_count(2))
     check.page("Atlas")
     seat.key("r", ("alt",))
     order = sorted(rows, key=lambda title: rows[title][1])
     press(seat, "right", (x, rows[order[0]][1]))
     try:
         seat.move(x, rows[order[1]][1])
-        check.wait("right-sweep-shows-selected-count", two_selected)
+        check.wait("right-sweep-shows-selected-count", selected_count(2))
     finally:
         seat._pointer("up right")
     menu_box = (x, 0, x + SIDEBAR_WIDTH, SCREEN_HEIGHT)

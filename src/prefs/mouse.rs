@@ -54,7 +54,7 @@ pub(super) static ENTRIES: &[PrefEntry] = &[
     toggle(
         "sidebar.selection_count",
         true,
-        "Show the number of selected sidebar items when more than one is selected.",
+        "Show the number of selected sidebar items.",
     ),
     toggle(
         "mouse.autoMenuMultiSel",

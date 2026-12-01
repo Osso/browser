@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::HashSet;
 
 impl Browser {
     pub(super) fn select_modified_tab(
@@ -172,6 +173,7 @@ fn toggle_visible_tab(
     tab: TabId,
     seed: bool,
 ) -> Vec<TabId> {
+    let selected: HashSet<_> = selected.iter().copied().collect();
     let initially_empty = selected.is_empty();
     scope
         .iter()

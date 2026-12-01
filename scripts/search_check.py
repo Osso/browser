@@ -408,9 +408,9 @@ def check_keyed_bookmark_search(checks, seat):
     seat.click(*SIDEBAR_SEARCH_CLICK)
     checks.check(seat, "alternate bookmark shortcut previews the second named root", warm,
                  action=lambda: seat.key("b", CTRL))
-    checks.check(seat, "Escape restores the original named bookmark root",
+    checks.check(seat, "Alt+R restores the original named bookmark root when nothing is selected",
                  panel_text(("arctic orchid",), ("pacific orchid",), TAB_LIST_REGION),
-                 action=lambda: seat.key("Escape"))
+                 action=lambda: seat.key("r", ("alt",)))
     seat.key("p", alt_shift)
     checks.check(seat, "bookmark subpanel shortcut opens the tab panel's linked folder",
                  panel_text(("cold folder", "arctic orchid"), ("pacific orchid",), TAB_LIST_REGION),

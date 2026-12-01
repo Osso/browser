@@ -32,11 +32,14 @@ impl Browser {
     }
 
     fn all_panel_selection_ids(&self) -> Vec<TabId> {
-        let mut ids = self.visible_tab_ids(true);
-        if self.sidebar_search.needle().is_none() {
-            ids.retain(|&tab| self.tree.is_pinned(tab));
-            ids.extend(self.numbered_tab_ids());
+        if self.sidebar_search.needle().is_some() {
+            return self.visible_tab_ids(true);
         }
+        if !matches!(self.sidebar_destination(), Destination::Tabs(_)) {
+            return Vec::new();
+        }
+        let mut ids = self.tree.pinned();
+        ids.extend(self.numbered_tab_ids());
         ids
     }
 
@@ -200,6 +203,18 @@ impl Browser {
         }
     }
 
+    pub(super) fn reset_selection_or_search(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let selected = self.selection_count(cx) != 0 || self.selected_destination().is_some();
+        self.reset_sidebar_selection(cx);
+        if !selected && self.sidebar_search_has_query(cx) {
+            self.clear_sidebar_search(window, cx);
+        }
+    }
+
     pub(in crate::browser) fn reset_sidebar_selection(&mut self, cx: &mut Context<Self>) {
         self.clear_panel_selection();
         self.commands.selection_cursor = None;
@@ -275,12 +290,8 @@ impl Browser {
         if !self.prefs.borrow().bool("sidebar.selection_count") {
             return None;
         }
-        let count = match self.sidebar_destination() {
-            Destination::Bookmarks => self.selected_bookmark_ids().len(),
-            Destination::History => self.history_panel.read(cx).selected_visit_count(),
-            Destination::Tabs(_) => self.selected_tabs().len().max(self.ranged_tabs().len()),
-        };
-        (count > 1).then(|| {
+        let count = self.selection_count(cx);
+        (count != 0).then(|| {
             div()
                 .absolute()
                 .bottom(scaled_px(style::MARGIN))
@@ -292,6 +303,14 @@ impl Browser {
                 .text_size(style::count_font())
                 .child(count.to_string())
         })
+    }
+
+    fn selection_count(&self, cx: &App) -> usize {
+        match self.sidebar_destination() {
+            Destination::Bookmarks => self.selected_bookmark_ids().len(),
+            Destination::History => self.history_panel.read(cx).selected_visit_count(),
+            Destination::Tabs(_) => self.selected_tabs().len().max(self.ranged_tabs().len()),
+        }
     }
 }
 
