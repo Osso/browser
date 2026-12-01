@@ -200,6 +200,8 @@ pub struct Browser {
     tab_updates: tab_updates::TabUpdates,
     closed_tabs: ClosedTabs,
     tabs: HashMap<TabId, TabState>,
+    /// Only favicon events from this window's tabs populate this cache.
+    shortcut_icons: HashMap<String, Arc<Image>>,
     active: TabId,
     active_panel: PanelId,
     /// Each panel's last active tab, restored when switching to the panel.
@@ -281,6 +283,7 @@ impl Browser {
             tab_updates: tab_updates::TabUpdates::default(),
             closed_tabs: ClosedTabs::default(),
             tabs: HashMap::new(),
+            shortcut_icons: HashMap::new(),
             active: 0,
             active_panel,
             panel_tabs: HashMap::new(),
@@ -386,7 +389,7 @@ impl Browser {
                 requested,
                 result,
             } => self.finish_tab_playback(tab, requested, result),
-            Event::Favicon { tab, png } => self.update_favicon(tab, png, cx),
+            Event::Favicon { tab, uri, png } => self.update_favicon(tab, uri, png, cx),
             Event::SessionHistory { tab, url, history } => {
                 self.update_session_history(tab, &url, history, cx);
             }
@@ -440,17 +443,26 @@ impl Browser {
         });
     }
 
-    fn update_favicon(&mut self, tab: TabId, png: Option<Arc<Vec<u8>>>, cx: &mut Context<Self>) {
+    fn update_favicon(
+        &mut self,
+        tab: TabId,
+        uri: Option<String>,
+        png: Option<Arc<Vec<u8>>>,
+        cx: &mut Context<Self>,
+    ) {
         let cached = self.cache_session_icon(tab, png.as_deref().map(Vec::as_slice));
+        let image = png.map(|png| Arc::new(Image::from_bytes(ImageFormat::Png, png.to_vec())));
         self.update_tab(tab, |state| {
-            if png.is_none() && state.retain_favicon_for.is_some() {
+            if image.is_none() && state.retain_favicon_for.is_some() {
                 return;
             }
             state.retain_favicon_for = None;
             state.cached_favicon = cached;
-            state.favicon =
-                png.map(|png| Arc::new(Image::from_bytes(ImageFormat::Png, png.to_vec())));
+            state.favicon = image.clone();
         });
+        if let (Some(uri), Some(image)) = (uri, image) {
+            self.remember_shortcut_icon(&uri, image);
+        }
         self.remember_tab_bookmark_icon(tab);
         self.session_changed(cx);
         self.remember_tab_history_icon(tab, cx);
