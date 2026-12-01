@@ -101,16 +101,16 @@ class Panels(Probe):
         self.context(button, "Panel settings")
         self.choose(action)
 
-    def create_group_for(self, title, name="Tab group"):
+    def create_group_for(self, title, name):
         self.context(self.row(title), "Group")
         self.choose("Group")
         group_modal = (SCREEN_WIDTH // 2 - 180, SCREEN_HEIGHT // 2 - 120, 360, 240)
         self.text_at("New tab group", group_modal)
-        if name != "Tab group":
-            self.seat.type(name)
+        self.seat.key("a", CTRL)
+        self.seat.type(name)
         create_button = (SCREEN_WIDTH // 2 + 79, SCREEN_HEIGHT // 2 + 50, 64, 27)
         self.seat.click(*self.text_at("Create", create_button, psm=7))
-        self.page("Tab group")
+        self.text_at(name, ROWS)
 
 
 def read_panels(path):
@@ -288,9 +288,9 @@ def check_site_route_and_group(probe, profile):
     probe.navigate("Cedar", new=True)
     probe.row("Cedar")
     probe.seat.click(*probe.nav_color(REDDIT_COLOR))
-    probe.create_group_for("Atlas")
+    probe.create_group_for("Atlas", "Reference Group")
     probe.navigate("Birch", new=True)
-    probe.navigate_url("= Tab group")
+    probe.navigate_url("= Reference Group")
     probe.seat.run("niri", "msg", "action", "close-window")
     probe.wait("clean-browser-exit", lambda _: True if "app exit status 0" in probe.engine_log() else None)
 
