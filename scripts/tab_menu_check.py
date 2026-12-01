@@ -20,7 +20,7 @@ import time
 import seat
 from layout import (DOCUMENT_CROP, DOCUMENT_SESSION_CROP, FIRST_PINNED_TILE, GROUP_CROP, MENU_BG, MENU_RIM,
                     MENU_ROW_HEIGHT, MENU_WIDTH, PAGE_MIDDLE, PAGE_X, PAGE_Y, PANEL_TABS, SCREEN_HEIGHT,
-                    SECOND_PINNED_TILE, SIDEBAR_WIDTH, TAB_LIST_TOP, TAB_PITCH,
+                    SCREEN_WIDTH, SECOND_PINNED_TILE, SIDEBAR_WIDTH, TAB_LIST_TOP, TAB_PITCH,
                     TAB_TITLE_STRIP, TEXT_SCALE, bookmark_popup, menu_tool, seat_px, sidebar_button)
 from sidebar_check import pixels, require, words
 
@@ -385,7 +385,7 @@ def tree_case(probe):
     probe.modified_click("Birch", "ctrl")
     probe.context(probe.row("Atlas"))
     probe.choose("Group")
-    group_modal = (PAGE_MIDDLE[0] - 155, PAGE_MIDDLE[1] - 140, 410, 280)
+    group_modal = (SCREEN_WIDTH // 2 - 180, SCREEN_HEIGHT // 2 - 120, 360, 240)
     probe.wait("new-tab-group-cancel", lambda image: next(iter(text_positions(image, "New tab group", group_modal)), None))
     probe.seat.key("Escape")
     probe.rows("Atlas", "Birch", "Cedar")
@@ -396,8 +396,10 @@ def tree_case(probe):
     probe.seat.key("Return")
     probe.page("Tab group")
     probe.wait("new-group-custom-title", lambda image: next(iter(text_positions(image, "Reading group", GROUP_CROP)), None))
-    for child in ("Atlas", "Birch"):
-        probe.wait(f"group-child-{child}", lambda image: next(iter(text_positions(image, child, GROUP_CROP)), None))
+    group_grid = (GROUP_CROP[0], GROUP_CROP[1], GROUP_CROP[2] * 3, GROUP_CROP[3])
+    tiles = [probe.wait(f"group-child-{child}", lambda image: next(iter(text_positions(image, child, group_grid)), None))
+             for child in ("Atlas", "Birch")]
+    require(tiles[0][0] < tiles[1][0] and abs(tiles[0][1] - tiles[1][1]) <= 2, f"group grid: {tiles}")
     probe.context(probe.row("Cedar"))
     probe.submenu("Move to")
     probe.submenu("Panel", depth=1)

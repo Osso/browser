@@ -111,23 +111,27 @@ impl Browser {
         true
     }
 
-    pub(super) fn render_group_config(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    pub(super) fn render_group_config(&self, cx: &mut Context<Self>) -> Option<Deferred> {
         let draft = self.group_draft.as_ref()?;
-        Some(
+        let backdrop = div()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .bg(rgba(0x00000060))
+            .on_any_mouse_down(cx.listener(|this, _, window, cx| {
+                this.cancel_group_config(window, cx);
+                cx.stop_propagation();
+            }));
+        Some(deferred(
             div()
                 .absolute()
                 .inset_0()
-                .occlude()
-                .bg(rgba(0x00000060))
                 .flex()
                 .items_center()
                 .justify_center()
-                .on_any_mouse_down(cx.listener(|this, _, window, cx| {
-                    this.cancel_group_config(window, cx);
-                    cx.stop_propagation();
-                }))
+                .child(backdrop)
                 .child(self.group_config_card(draft, cx)),
-        )
+        ))
     }
 
     fn group_config_card(&self, draft: &GroupDraft, cx: &mut Context<Self>) -> Stateful<Div> {
