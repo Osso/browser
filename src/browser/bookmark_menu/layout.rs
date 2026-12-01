@@ -187,10 +187,15 @@ fn resolve_open_action(
     Some(match key {
         "new_tab" => ("New tab", Action::Open(BookmarkOpen::Foreground(panel))),
         "open_window" => ("New window", Action::Open(BookmarkOpen::Window)),
-        "open_private" => ("Open in private window", Action::Open(BookmarkOpen::PrivateWindow)),
+        "open_private" => (
+            "Open in private window",
+            Action::Open(BookmarkOpen::PrivateWindow),
+        ),
         "open_panel" => ("Panel  ›", Action::Menu(MenuPage::Panels(path))),
         "new_panel" => ("New panel", Action::OpenInNewPanel),
-        "open_container" if !available.private => ("Container  ›", Action::Menu(MenuPage::Containers(path))),
+        "open_container" if !available.private => {
+            ("Container  ›", Action::Menu(MenuPage::Containers(path)))
+        }
         "copy_urls" => ("Copy URLs", Action::Copy("%B%U")),
         "copy_titles" => ("Copy titles", Action::Copy("%B%CT")),
         "copy_templates" => (

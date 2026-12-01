@@ -106,6 +106,9 @@ impl Browser {
         bookmark: &TabBookmark,
         panel_container: &Option<ContainerId>,
     ) -> Option<ContainerId> {
+        if self.private {
+            return None;
+        }
         let Some(details) = &bookmark.details else {
             return panel_container.clone();
         };

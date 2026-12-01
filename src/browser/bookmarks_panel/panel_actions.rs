@@ -409,9 +409,22 @@ impl Browser {
             linked_bookmark_folder: Some(root),
             ..Panel::default()
         };
-        if let Err(error) = self.create_tabs_from_bookmark_folder(panel, root, window, cx) {
-            self.show_bookmark_error(error, window, cx);
-        }
+        let id = match self.insert_bookmark_tabs_panel(panel, cx) {
+            Ok(id) => id,
+            Err(error) => {
+                self.show_bookmark_error(error, window, cx);
+                return;
+            }
+        };
+        let ids = self.folder_bookmarks_to_open(root);
+        let tabs = self.bookmark_tab_plan(&ids);
+        let destination = OpenTabs {
+            panel: id,
+            placement: Placement::PanelStart,
+            activate: false,
+            container: None,
+        };
+        self.open_bookmark_tabs(&tabs, destination, window, cx);
     }
 
     pub(in crate::browser) fn convert_bookmarks_panel_to_tabs(

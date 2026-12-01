@@ -430,12 +430,13 @@ impl Browser {
         })
         .map(|button| self.bind_nav_control_drag(button, control, label, cx))
         .when(control == NavControl::Bookmarks, |button| {
-            self.bind_bookmark_nav_hover(button, None, cx).on_mouse_down(
-                MouseButton::Middle,
-                cx.listener(|this, _, window, cx| {
-                    this.convert_middle_clicked_bookmarks(None, window, cx);
-                }),
-            )
+            self.bind_bookmark_nav_hover(button, None, cx)
+                .on_mouse_down(
+                    MouseButton::Middle,
+                    cx.listener(|this, _, window, cx| {
+                        this.convert_middle_clicked_bookmarks(None, window, cx);
+                    }),
+                )
         })
         .when(control == NavControl::Remute, |control| {
             control
@@ -563,12 +564,14 @@ impl Browser {
             }
         }));
         if panel.kind == AuxiliaryPanelKind::Bookmarks {
-            let button = self.bind_bookmark_nav_hover(button, Some(id), cx).on_mouse_down(
-                MouseButton::Middle,
-                cx.listener(move |this, _, window, cx| {
-                    this.convert_middle_clicked_bookmarks(Some(id), window, cx);
-                }),
-            );
+            let button = self
+                .bind_bookmark_nav_hover(button, Some(id), cx)
+                .on_mouse_down(
+                    MouseButton::Middle,
+                    cx.listener(move |this, _, window, cx| {
+                        this.convert_middle_clicked_bookmarks(Some(id), window, cx);
+                    }),
+                );
             self.register_bookmark_panel_drop(button, panel.root, cx)
         } else {
             button

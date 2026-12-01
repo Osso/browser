@@ -150,11 +150,13 @@ impl Browser {
         match action {
             Action::EditLayout => self.edit_menu_layout(BOOKMARK_PANEL_LAYOUT, window, cx),
             Action::Collapse => self.collapse_bookmark_folders(cx),
-            Action::Paste => self.paste_bookmarks(
-                Drop::Inside(self.bookmarks_view_root().unwrap_or(OTHER)),
-                window,
-                cx,
-            ),
+            Action::Paste => {
+                let root = match id {
+                    Some(id) => self.auxiliary_panel(id).and_then(|panel| panel.root),
+                    None => self.bookmarks_view_root(),
+                };
+                self.paste_bookmarks(Drop::Inside(root.unwrap_or(OTHER)), window, cx);
+            }
             Action::Unload => self.unload_auxiliary_bookmark_view(id, window, cx),
             Action::Settings | Action::SidebarSettings if id.is_none() => {
                 self.create_auxiliary_panel_popup(AuxiliaryPanelKind::Bookmarks, window, cx)
