@@ -1,10 +1,12 @@
 use anyhow::Result;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
-use super::{BookmarkPopup, View, destination_folder, now, popup_actions, popup_heading};
-use crate::bookmarks::{BookmarkId, Bookmarks, Drop, Kind, Node};
+use super::{BookmarkPopup, View, now, popup_actions, popup_heading};
+use crate::bookmarks::{BookmarkId, Bookmarks, Drop, Kind, Node, OTHER};
+use crate::browser::style::scaled_px;
 use crate::browser::{Browser, SidebarView};
 
 #[derive(Clone, Copy)]
@@ -12,6 +14,7 @@ pub(super) enum EditTarget {
     Insert {
         parent: BookmarkId,
         after: Option<BookmarkId>,
+        first: bool,
     },
     Edit(BookmarkId),
 }
@@ -22,6 +25,7 @@ pub(super) struct Editor {
     title: Entity<InputState>,
     url: Option<Entity<InputState>>,
     error: Option<String>,
+    choosing_folder: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -86,6 +90,7 @@ impl Browser {
             title,
             url,
             error: None,
+            choosing_folder: false,
             _subscriptions: subscriptions,
         }
     }
@@ -98,7 +103,9 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let target = insertion_target(node);
+        let expanded = !self.bookmark_folder_folded(node.id);
+        let children = self.bookmarks.tree.children(node.id);
+        let target = insertion_target(node, kind, expanded, &children);
         if kind == Kind::Separator {
             self.apply_bookmark_operation(
                 |tree| save_entry(tree, target, kind, String::new(), None, now()),
@@ -155,11 +162,27 @@ impl Browser {
     }
 }
 
-fn insertion_target(node: &Node) -> EditTarget {
-    let after = (node.kind != Kind::Folder).then_some(node.id);
+fn insertion_target(node: &Node, kind: Kind, expanded: bool, children: &[&Node]) -> EditTarget {
+    let inside = node.kind == Kind::Folder && (expanded || node.parent.is_none());
+    if !inside {
+        return EditTarget::Insert {
+            parent: node.parent.unwrap_or(OTHER),
+            after: Some(node.id),
+            first: false,
+        };
+    }
+    let after = (kind == Kind::Folder)
+        .then(|| {
+            children
+                .iter()
+                .rfind(|child| child.kind == Kind::Folder)
+                .map(|child| child.id)
+        })
+        .flatten();
     EditTarget::Insert {
-        parent: destination_folder(node),
+        parent: node.id,
         after,
+        first: kind == Kind::Folder && after.is_none(),
     }
 }
 
@@ -173,17 +196,24 @@ fn save_entry(
 ) -> Result<()> {
     match target {
         EditTarget::Edit(id) => tree.edit(id, title, url),
-        EditTarget::Insert { parent, after } => {
+        EditTarget::Insert {
+            parent,
+            after,
+            first,
+        } => {
+            let before = first
+                .then(|| tree.children(parent).first().map(|node| node.id))
+                .flatten();
             let id = tree.insert(parent, kind, title, url, added)?;
-            if let Some(anchor) = after {
-                tree.move_to(id, Drop::After(anchor))?;
+            if let Some(target) = after.map(Drop::After).or_else(|| before.map(Drop::Before)) {
+                tree.move_to(id, target)?;
             }
             Ok(())
         }
     }
 }
 
-pub(super) fn render_editor(editor: &Editor, cx: &mut Context<Browser>) -> Div {
+pub(super) fn render_editor(editor: &Editor, browser: &Browser, cx: &mut Context<Browser>) -> Div {
     let heading = match (editor.target, editor.kind) {
         (EditTarget::Edit(_), Kind::Folder) => "Edit folder",
         (EditTarget::Edit(_), _) => "Edit bookmark",
@@ -196,6 +226,7 @@ pub(super) fn render_editor(editor: &Editor, cx: &mut Context<Browser>) -> Div {
         .child(popup_heading(heading))
         .child(editor_field("Title", &editor.title))
         .children(editor.url.as_ref().map(|url| editor_field("URL", url)))
+        .children(render_editor_location(editor, browser, cx))
         .children(
             editor
                 .error
@@ -203,6 +234,72 @@ pub(super) fn render_editor(editor: &Editor, cx: &mut Context<Browser>) -> Div {
                 .map(|message| div().text_sm().child(message.clone())),
         )
         .child(popup_actions("Save", cx, Browser::save_editor))
+}
+
+fn render_editor_location(
+    editor: &Editor,
+    browser: &Browser,
+    cx: &mut Context<Browser>,
+) -> Option<Div> {
+    let EditTarget::Insert { parent, .. } = editor.target else {
+        return None;
+    };
+    let label = browser
+        .bookmarks
+        .tree
+        .node(parent)
+        .map_or("Choose folder", |node| node.title.as_str());
+    let toggle = Button::new("create-bookmark-location")
+        .ghost()
+        .child(format!("Location: {label}"))
+        .on_click(cx.listener(|this, _, _, cx| {
+            if let Some(editor) = active_editor(this) {
+                editor.choosing_folder = !editor.choosing_folder;
+                cx.notify();
+            }
+        }));
+    let picker = editor
+        .choosing_folder
+        .then(|| render_editor_folders(browser, cx));
+    Some(v_flex().child(toggle).children(picker))
+}
+
+fn active_editor(browser: &mut Browser) -> Option<&mut Editor> {
+    let View::Editor(editor) = &mut browser.bookmarks.popup.as_mut()?.view else {
+        return None;
+    };
+    Some(editor)
+}
+
+fn render_editor_folders(browser: &Browser, cx: &mut Context<Browser>) -> Stateful<Div> {
+    v_flex()
+        .id("create-bookmark-location-list")
+        .max_h(scaled_px(84.))
+        .overflow_y_scroll()
+        .children(
+            browser
+                .bookmarks
+                .tree
+                .folders(&[])
+                .into_iter()
+                .map(|(node, depth)| {
+                    let id = node.id;
+                    Button::new(("create-bookmark-folder", id as usize))
+                        .ghost()
+                        .child(format!("{}{}", "  ".repeat(depth), node.title))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(editor) = active_editor(this) {
+                                editor.target = EditTarget::Insert {
+                                    parent: id,
+                                    after: None,
+                                    first: true,
+                                };
+                                editor.choosing_folder = false;
+                                cx.notify();
+                            }
+                        }))
+                }),
+        )
 }
 
 fn new_editor_input(
@@ -223,4 +320,42 @@ fn editor_field(label: &'static str, input: &Entity<InputState>) -> Div {
         .text_sm()
         .child(label)
         .child(Input::new(input))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{insertion_target, save_entry};
+    use crate::bookmarks::{Bookmarks, Kind, OTHER};
+
+    #[test]
+    fn folded_folder_places_separator_beside_it_and_open_folder_places_new_folder_first() {
+        let mut tree = Bookmarks::default();
+        let folder = tree
+            .insert(OTHER, Kind::Folder, "Reference".into(), None, 1)
+            .unwrap();
+        tree.insert(
+            folder,
+            Kind::Bookmark,
+            "Manual".into(),
+            Some("https://example.org/manual".into()),
+            2,
+        )
+        .unwrap();
+        let closed = insertion_target(tree.node(folder).unwrap(), Kind::Separator, false, &[]);
+        save_entry(&mut tree, closed, Kind::Separator, String::new(), None, 3).unwrap();
+        let open = insertion_target(
+            tree.node(folder).unwrap(),
+            Kind::Folder,
+            true,
+            &tree.children(folder),
+        );
+        save_entry(&mut tree, open, Kind::Folder, "Drafts".into(), None, 4).unwrap();
+        assert_eq!(tree.children(OTHER)[1].kind, Kind::Separator);
+        let titles: Vec<_> = tree
+            .children(folder)
+            .into_iter()
+            .map(|node| node.title.as_str())
+            .collect();
+        assert_eq!(titles, ["Drafts", "Manual"]);
+    }
 }

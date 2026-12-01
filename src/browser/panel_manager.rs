@@ -30,6 +30,7 @@ pub(super) enum PanelPopup {
 #[derive(Clone)]
 enum EditTarget {
     Create(Vec<TabId>),
+    RestoreBookmarks(crate::bookmarks::BookmarkId),
     Existing,
 }
 
@@ -165,6 +166,16 @@ impl Browser {
             .expect("an unused name exists")
     }
 
+    pub(super) fn create_tab_panel_from_bookmarks_popup(
+        &mut self,
+        panel: Panel,
+        root: crate::bookmarks::BookmarkId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_panel_editor(EditTarget::RestoreBookmarks(root), panel, window, cx);
+    }
+
     pub(super) fn edit_panel_popup(
         &mut self,
         id: PanelId,
@@ -238,6 +249,10 @@ impl Browser {
                 let id = layout.insert(panel);
                 self.prefs.borrow_mut().save_panel_layout(layout)?;
                 self.finish_panel_creation(id, &tabs, window, cx);
+            }
+            EditTarget::RestoreBookmarks(root) => {
+                self.create_tabs_from_bookmark_folder(panel, root, window, cx)
+                    .map_err(|error| error.to_string())?;
             }
             EditTarget::Existing => self.prefs.borrow_mut().save_panel_definition(panel)?,
         }

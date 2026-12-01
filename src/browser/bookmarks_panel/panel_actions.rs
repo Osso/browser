@@ -367,13 +367,32 @@ impl Browser {
             root,
             false,
         );
-        match self.save_auxiliary_panel(panel, cx) {
-            Ok(id) => self.select_auxiliary_panel(id, window, cx),
-            Err(error) => self.show_bookmark_error(error, window, cx),
-        }
+        self.show_auxiliary_editor(panel, window, cx);
     }
 
     pub(in crate::browser) fn open_folder_as_tabs_panel(
+        &mut self,
+        root: BookmarkId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(folder) = self
+            .bookmarks
+            .tree
+            .node(root)
+            .filter(|node| node.kind == Kind::Folder)
+        else {
+            return;
+        };
+        let panel = Panel {
+            name: folder.title.clone(),
+            linked_bookmark_folder: Some(root),
+            ..Panel::default()
+        };
+        self.create_tab_panel_from_bookmarks_popup(panel, root, window, cx);
+    }
+
+    pub(in crate::browser) fn open_bookmark_folder_directly_as_tabs(
         &mut self,
         root: BookmarkId,
         window: &mut Window,
@@ -440,7 +459,7 @@ impl Browser {
         Ok(destination)
     }
 
-    fn create_tabs_from_bookmark_folder(
+    pub(in crate::browser) fn create_tabs_from_bookmark_folder(
         &mut self,
         panel: Panel,
         root: BookmarkId,

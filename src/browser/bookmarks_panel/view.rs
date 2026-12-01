@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use gpui_kit::component::h_flex;
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
 use super::{Browser, Click};
@@ -115,7 +115,7 @@ impl Browser {
         &self,
         rows: &[(&Node, usize, bool)],
         cx: &mut Context<Self>,
-    ) -> Option<Stateful<Div>> {
+    ) -> Option<Div> {
         if self.bookmarks_recent_view()
             || self.sidebar_search.needle().is_some()
             || !self
@@ -126,10 +126,9 @@ impl Browser {
             return None;
         }
         let (top, _) = self.bookmarks.scroll.logical_scroll_top();
-        let (index, node) = sticky_ancestor(rows, top)?;
-        Some(
-            h_flex()
-                .id("sticky-bookmark-folder")
+        let ancestors = sticky_ancestors(rows, top);
+        (!ancestors.is_empty()).then(|| {
+            v_flex()
                 .absolute()
                 .top_0()
                 .left_0()
@@ -137,16 +136,30 @@ impl Browser {
                 .bg(style::frame_bg())
                 .shadow_md()
                 .occlude()
-                .gap_1()
-                .h(scaled_px(style::TAB_HEIGHT))
-                .px(scaled_px(style::TAB_PADDING))
-                .child(self.render_bookmark_icon(node))
-                .child(div().truncate().child(node.title.clone()))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.scroll_to_bookmark_row(index);
-                    cx.notify();
-                })),
-        )
+                .children(ancestors.into_iter().map(|(index, node, depth)| {
+                    self.render_sticky_bookmark_row(index, node, depth, cx)
+                }))
+        })
+    }
+
+    fn render_sticky_bookmark_row(
+        &self,
+        index: usize,
+        node: &Node,
+        depth: usize,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        h_flex()
+            .id(("sticky-bookmark-folder", node.id as usize))
+            .gap_1()
+            .h(scaled_px(style::TAB_HEIGHT))
+            .pl(scaled_px(style::TAB_PADDING + depth as f32 * style::INDENT))
+            .child(self.render_bookmark_icon(node))
+            .child(div().truncate().child(node.title.clone()))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.scroll_to_bookmark_row(index);
+                cx.notify();
+            }))
     }
 
     pub(super) fn middle_click_bookmark(
@@ -187,26 +200,35 @@ impl Browser {
     }
 }
 
-fn sticky_ancestor<'a>(
+fn sticky_ancestors<'a>(
     rows: &[(&'a Node, usize, bool)],
     first_visible: usize,
-) -> Option<(usize, &'a Node)> {
-    let &(first, _, _) = rows.get(first_visible)?;
-    let parent = first.parent?;
-    rows[..first_visible]
-        .iter()
-        .enumerate()
-        .rev()
-        .find_map(|(index, (node, _, _))| (node.id == parent).then_some((index, *node)))
+) -> Vec<(usize, &'a Node, usize)> {
+    let Some((first, _, _)) = rows.get(first_visible) else {
+        return Vec::new();
+    };
+    let mut parent = first.parent;
+    let mut ancestors = Vec::new();
+    for (index, &(node, depth, _)) in rows[..first_visible].iter().enumerate().rev() {
+        if parent == Some(node.id) {
+            ancestors.push((index, node, depth));
+            parent = node.parent;
+        }
+        if parent.is_none() {
+            break;
+        }
+    }
+    ancestors.reverse();
+    ancestors
 }
 
 #[cfg(test)]
 mod tests {
-    use super::sticky_ancestor;
+    use super::sticky_ancestors;
     use crate::bookmarks::{Bookmarks, Kind, OTHER};
 
     #[test]
-    fn sticky_folder_is_the_first_visible_rows_scrolled_out_parent() {
+    fn sticky_stack_lists_only_scrolled_out_ancestors_from_root_to_leaf() {
         let mut bookmarks = Bookmarks::default();
         let folder = bookmarks
             .insert(OTHER, Kind::Folder, "Reading".into(), None, 1)
@@ -225,10 +247,11 @@ mod tests {
             (bookmarks.node(folder).unwrap(), 1, false),
             (bookmarks.node(page).unwrap(), 2, false),
         ];
-        assert!(sticky_ancestor(&rows, 0).is_none());
-        assert_eq!(
-            sticky_ancestor(&rows, 2).map(|(index, node)| (index, node.id)),
-            Some((1, folder))
-        );
+        assert!(sticky_ancestors(&rows, 0).is_empty());
+        let stack = sticky_ancestors(&rows, 2)
+            .into_iter()
+            .map(|(index, node, depth)| (index, node.id, depth))
+            .collect::<Vec<_>>();
+        assert_eq!(stack, [(0, OTHER, 0), (1, folder, 1)]);
     }
 }

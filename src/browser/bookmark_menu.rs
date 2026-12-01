@@ -71,6 +71,7 @@ enum Action {
     OpenInNewPanel,
     OpenAsBookmarksPanel,
     OpenAsTabsPanel,
+    OpenAsTabsPanelDirectly,
     EditLayout,
     Collapse,
     Delete,
@@ -174,7 +175,8 @@ impl Browser {
             Action::Open(_)
             | Action::OpenInNewPanel
             | Action::OpenAsBookmarksPanel
-            | Action::OpenAsTabsPanel => {
+            | Action::OpenAsTabsPanel
+            | Action::OpenAsTabsPanelDirectly => {
                 self.apply_bookmark_open_action(id, action, window, cx);
             }
             Action::EditLayout => {
@@ -232,6 +234,9 @@ impl Browser {
             Action::OpenInNewPanel => self.open_bookmarks_in_new_tab_panel(&ids, window, cx),
             Action::OpenAsBookmarksPanel => self.open_folder_as_bookmarks_panel(id, window, cx),
             Action::OpenAsTabsPanel => self.open_folder_as_tabs_panel(id, window, cx),
+            Action::OpenAsTabsPanelDirectly => {
+                self.open_bookmark_folder_directly_as_tabs(id, window, cx)
+            }
             _ => unreachable!("not a bookmark opening action"),
         }
     }
@@ -422,7 +427,7 @@ impl Browser {
     fn render_bookmark_popup_body(&self, view: &View, cx: &mut Context<Self>) -> AnyElement {
         match view {
             View::Menu { id, page } => self.render_bookmark_menu(*id, *page, cx),
-            View::Editor(editor) => render_editor(editor, cx).into_any_element(),
+            View::Editor(editor) => render_editor(editor, self, cx).into_any_element(),
             View::FolderPicker(picker) => self.render_folder_picker(picker, cx).into_any_element(),
             View::UnusedBookmarks(confirm) => {
                 self.render_unused_bookmarks(confirm, cx).into_any_element()
@@ -551,14 +556,6 @@ fn bookmark_paste_target(node: &Node) -> Drop {
         Drop::Inside(node.id)
     } else {
         Drop::After(node.id)
-    }
-}
-
-fn destination_folder(node: &Node) -> BookmarkId {
-    if node.kind == Kind::Folder {
-        node.id
-    } else {
-        node.parent.unwrap_or(node.id)
     }
 }
 

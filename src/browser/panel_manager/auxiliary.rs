@@ -96,7 +96,7 @@ impl Browser {
         }
     }
 
-    fn show_auxiliary_editor(
+    pub(in crate::browser) fn show_auxiliary_editor(
         &mut self,
         panel: AuxiliaryPanel,
         window: &mut Window,

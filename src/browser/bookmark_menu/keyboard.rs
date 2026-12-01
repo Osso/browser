@@ -20,7 +20,7 @@ impl Choice {
         match self {
             Self::Bookmark(id, action) => {
                 let alt_create = matches!(action, Action::OpenInNewPanel) && alt;
-                let action = if alt_create { Action::OpenAsTabsPanel } else { action };
+                let action = if alt_create { Action::OpenAsTabsPanelDirectly } else { action };
                 browser.apply_bookmark_menu_action(id, action, window, cx)
             }
             Self::Auxiliary(id, action) => {

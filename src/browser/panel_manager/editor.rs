@@ -119,7 +119,7 @@ impl Browser {
     }
 
     fn render_panel_editor(&self, editor: &Editor, cx: &mut Context<Self>) -> impl IntoElement {
-        let creating = matches!(editor.target, EditTarget::Create(_));
+        let creating = !matches!(editor.target, EditTarget::Existing);
         v_flex()
             .gap_1()
             .child(heading(if creating {
