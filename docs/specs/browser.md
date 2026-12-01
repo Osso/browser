@@ -256,8 +256,8 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] **Edit menu layout** opens a visual editor for the tab or tabs-panel menu. It can reorder and disable actions, restore disabled actions, add separators, and create or rename submenus. Save applies the draft. Reset reloads the default layout (`config_menu_editor.rs`: `editing_a_menu_groups_reorders_disables_and_restores_actions`).
 - [ ] Hide unavailable context-menu entries and icons by preference. Container names and patterns can hide destinations without deleting their containers.
 - [x] Open copy in container is available through the tab menu editor and is off by default. Omit the first selected tab’s container from the destinations (`tab_menu_check.py`: `copy_in_container`). Open copy in window is also off by default and available in the editor.
-- [ ] Move to lists the window destinations, a separator, then the individual panels and New panel. Reopen in separates the window rows from the container rows. Site settings follows Group, Flatten, and a separator, before Close.
-- [ ] The tabs-panel menu orders Panel settings, Hide panel, and Remove panel together, without separators. Panel settings opens a full settings tab for that panel. Alt-click opens the sidebar editor.
+- [x] Move to lists the window destinations, a separator, then the individual panels and New panel. Reopen in separates the window rows from the container rows. Site settings follows Group, Flatten, and a separator, before Close (`menu_parity_check.py`: default tab menus).
+- [x] The tabs-panel menu orders Panel settings, Hide panel, and Remove panel together, without separators. Panel settings opens a full settings tab for that panel. Alt-click opens the sidebar editor (`menu_parity_check.py`: panel settings; `panels_check.py`: panel editor).
 - [x] A pin in the top or panel title list supports the same title editing as a regular tab. Audio badges on pinned tiles support mute and pause or resume (`tab_menu_check.py`: `pinned_title`; `appearance_check.py`: `pinned-media`).
 - [x] The tab menu can add named copy templates, paste tabs, and clear cookies for the registrable domain in the tab's current session (`tab_menu_check.py`: `custom_layout`).
 - [x] Both tab menus can add Paste tabs. They accept indented headings with links, omit empty headings, and treat one plain-text item as a search (`tab_menu/paste.rs`: clipboard tests).
@@ -400,9 +400,9 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] The launcher uses the active tab panel's linked folder, and a rooted Bookmark panel can switch between a tree and date-ordered recent view without including other roots (`bookmarks_check.py`: `the bookmark subpanel opens the active tab panel's linked folder`, `recent view groups child pages by month and keeps the linked root`).
 - [ ] Bookmark panel menus expose collapse, configuration, hide, remove, and an opt-in paste action. Dropping a tab branch onto a bookmark folder copies it without moving the source tabs.
 - [x] The shared menu layout editor edits both bookmark context menus. Named template copy, paste, and Settings in sidebar are off by default and can be added in the editor (`bookmark_layout_check.py`).
-- [ ] Bookmark Open in orders the window choices, a separator, Panel and New panel, a separator, then Container. New tab is off by default and remains in the editor. New defaults do not replace stored custom layouts.
-- [ ] Bookmark and bookmarks-panel context menus respect `menu.show_disabled` and `menu.show_icons`. Inactive rows cannot be selected or run.
-- [ ] In the bookmarks-panel menu, Panel settings opens a full settings tab. Settings in sidebar opens the inline editor. Alt-click exchanges the two destinations.
+- [x] Bookmark Open in orders the window choices, a separator, Panel and New panel, a separator, then Container. New tab is off by default and remains in the editor. New defaults do not replace stored custom layouts (`menu_parity_check.py` and `bookmark_layout_check.py`).
+- [x] Bookmark and bookmarks-panel context menus respect `menu.show_disabled` and `menu.show_icons`. Inactive rows cannot be selected or run (`menu_parity_check.py`: inactive actions and icon space).
+- [x] In the bookmarks-panel menu, Panel settings opens a full settings tab. Settings in sidebar opens the inline editor. Alt-click exchanges the two destinations (`menu_parity_check.py`: bookmarks-panel settings).
 - [x] Paste accepts plain URLs, Markdown, and HTML links and restores their indented folder hierarchy (`bookmark_menu/clipboard.rs`).
 
 ### Preferences and tracking prevention
