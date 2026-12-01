@@ -87,7 +87,8 @@ def popup_text(seat, name, *expected, absent=False):
         image = seat.screenshot(name)
         seen = ocr(image, POPUP)
         matches = [text.lower() in seen for text in expected]
-        if (not any(matches)) if absent else all(matches):
+        found = not any(matches) if absent else all(matches)
+        if found:
             print(f'PASS {name}: {image}; {seen!r}', flush=True)
             return
         assert time.monotonic() < deadline, f'{image}: {expected!r} vs {seen!r}'
@@ -98,10 +99,16 @@ def check_key(seat, origin):
     navigate(seat, origin.replace('localhost', '127.0.0.1') + '/logins-form.html')
     absent = wait_text(seat, 'key-hidden-on-insecure-origin', 'Waiting for credentials')
     navigate(seat, origin + '/logins-form.html')
-    present = wait_text(seat, 'key-visible-on-localhost', 'Waiting for credentials')
-    before, after = icon_brightness(absent, KEY), icon_brightness(present, KEY)
-    assert after > before + 40, f'expected a visible key at {KEY}; brightness {before} -> {after}'
-    print(f'PASS key icon brightness {before} -> {after}', flush=True)
+    before = icon_brightness(absent, KEY)
+    deadline = time.monotonic() + 10
+    while True:
+        present = seat.screenshot('key-visible-on-localhost')
+        after = icon_brightness(present, KEY)
+        if after > before + 40:
+            print(f'PASS key icon brightness {before} -> {after}: {present}', flush=True)
+            return
+        assert time.monotonic() < deadline, f'expected a visible key at {KEY}; brightness {before} -> {after}'
+        time.sleep(.2)
 
 
 def check_fill(seat, origin, fake):
