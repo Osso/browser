@@ -297,22 +297,20 @@ impl Browser {
         cx.refresh_windows();
     }
 
-    pub(super) fn apply_new_tab_shortcut(
+    pub(in crate::browser) fn apply_new_tab_shortcut(
         &mut self,
         panel: PanelId,
         shortcut: &NewTabButton,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut tabs = self.selected_tabs();
-        if tabs.is_empty() {
-            tabs.push(self.active);
-        }
-        for tab in tabs {
-            if self.tree.panel(tab) != Some(panel) || self.is_internal_tab(tab) {
-                continue;
+        let mut tabs = self.command_targets();
+        tabs.retain(|&tab| self.tree.panel(tab) == Some(panel));
+        self.reset_sidebar_selection(cx);
+        for tab in self.tree.window_move_ids(&tabs) {
+            if !self.is_internal_tab(tab) {
+                self.apply_shortcut_to_tab(tab, shortcut, window, cx);
             }
-            self.apply_shortcut_to_tab(tab, shortcut, window, cx);
         }
     }
 

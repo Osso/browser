@@ -9,6 +9,7 @@ use super::sidebar_search::Destination;
 use super::style::scaled_px;
 use super::tab_menu::{Action, Target};
 use crate::engine::{Command, TabId};
+use crate::panel_layout::NewTabButton;
 use crate::prefs::Prefs;
 use crate::tabs::{Direction, PanelId, Placement};
 
@@ -508,7 +509,12 @@ impl Browser {
     ) {
         let reopen = self.prefs.borrow().str("mouse.newTabMiddleClickAction") == "reopen";
         if reopen {
-            self.reopen_plus_targets(home, window, cx);
+            let panel = self.active_panel;
+            let shortcut = NewTabButton {
+                url: home.map(str::to_owned),
+                container: Some(self.panel_default_container(panel).unwrap_or_default()),
+            };
+            self.apply_new_tab_shortcut(panel, &shortcut, window, cx);
         } else {
             self.open_plus_child(home, window, cx);
         }
@@ -532,41 +538,6 @@ impl Browser {
             );
         } else {
             self.open_new_tab_button(home.map(str::to_owned), window, cx);
-        }
-    }
-
-    fn reopen_plus_targets(
-        &mut self,
-        home: Option<&str>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let ids = self.command_targets();
-        let panel = self.active_panel;
-        self.reset_sidebar_selection(cx);
-        if ids.iter().any(|&id| self.tree.panel(id) != Some(panel)) {
-            return;
-        }
-        for id in self.tree.window_move_ids(&ids) {
-            self.apply_new_tab_button(id, home, window, cx);
-        }
-    }
-
-    fn apply_new_tab_button(
-        &mut self,
-        tab: TabId,
-        home: Option<&str>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(url) = home {
-            self.load_tab_url(tab, url, window, cx);
-        } else if !self.is_internal_tab(tab) {
-            let container = self.panel_default_container(self.active_panel);
-            if !self.set_unopened_container(tab, container.clone(), cx) {
-                self.engine.send(Command::SetContainer(tab, container));
-            }
-            self.wake_tab(tab, window, cx);
         }
     }
 }
