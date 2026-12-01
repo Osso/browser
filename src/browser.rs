@@ -200,6 +200,7 @@ pub struct Browser {
     tab_updates: tab_updates::TabUpdates,
     closed_tabs: ClosedTabs,
     tabs: HashMap<TabId, TabState>,
+    /// Only favicon events from this window's tabs populate this cache.
     shortcut_icons: HashMap<String, Arc<Image>>,
     active: TabId,
     active_panel: PanelId,
@@ -452,7 +453,7 @@ impl Browser {
         let cached = self.cache_session_icon(tab, png.as_deref().map(Vec::as_slice));
         let image = png.map(|png| Arc::new(Image::from_bytes(ImageFormat::Png, png.to_vec())));
         self.update_tab(tab, |state| {
-            if png.is_none() && state.retain_favicon_for.is_some() {
+            if image.is_none() && state.retain_favicon_for.is_some() {
                 return;
             }
             state.retain_favicon_for = None;

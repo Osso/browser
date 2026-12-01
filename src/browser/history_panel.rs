@@ -153,7 +153,7 @@ fn panel_row(id: impl Into<ElementId>) -> Stateful<Div> {
 
 impl HistoryPanel {
     fn configured_text_size(&self, medium_size: f32) -> Pixels {
-        configured_text_size(&self.prefs.borrow(), medium_size)
+        sidebar_text_size(&self.prefs.borrow(), medium_size)
     }
 
     pub fn new(history: Rc<RefCell<History>>, prefs: Rc<RefCell<Prefs>>) -> Self {
@@ -528,7 +528,7 @@ fn append_days(current: &mut Vec<Day>, incoming: Vec<Day>) {
     current.extend(days);
 }
 
-fn configured_text_size(prefs: &Prefs, medium_size: f32) -> Pixels {
+fn sidebar_text_size(prefs: &Prefs, medium_size: f32) -> Pixels {
     let root = style::sidebar_root_font(prefs.str("sidebar.font_size"));
     style::sidebar_text_size(root, medium_size)
 }
@@ -539,7 +539,7 @@ pub(super) fn render_time(timestamp: i64, prefs: &Prefs) -> Div {
     div()
         .flex_none()
         .text_color(rgb(VISIT_TIME_COLOR))
-        .text_size(configured_text_size(prefs, 11.))
+        .text_size(sidebar_text_size(prefs, 11.))
         .text_align(TextAlign::Right)
         .child(time)
 }
