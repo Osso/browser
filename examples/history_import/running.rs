@@ -17,7 +17,7 @@ pub fn refuse_running_browser(output: &Path) -> Result<()> {
         let pid = process.file_name().unwrap_or_default().as_encoded_bytes();
         if pid.iter().all(u8::is_ascii_digit) && uses_history_file(&process, output)? {
             bail!(
-                "browser PID {} is using {}; close it before importing",
+                "browser PID {} is using {}; close the browser before importing",
                 String::from_utf8_lossy(pid),
                 output.display()
             );
