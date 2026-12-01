@@ -69,9 +69,9 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 | Measurement (physical px) | Live Firefox | Private browser seat |
 |---|---:|---:|
 | Sidebar width, excluding the window border | 297 | 297 |
-| Toolbar height, excluding window decoration | 58 | 59 |
-| Address field height | 47 | 48 |
-| Unpinned tab pitch (no pinned rows in the seat check) | 47 | 47 |
+| Toolbar height, excluding window decoration | 58 | 58 |
+| Visible address field height | 47 | 47 |
+| Unpinned tab pitch (no pinned rows in the seat check) | 47 | 48 |
 | Unpinned tab pitch below two pinned rows | 47 | 48 |
 | Navigation icon pitch, mean across the first four panels | 46.7 | 45.7 |
 | Pinned icon horizontal pitch, mean across sampled columns | 46.8 | 48.0 |
@@ -80,9 +80,9 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 | Tab label cap height | 16 | 16 |
 | Address text cap or digit height | 17 | 17 |
 
-**VERIFIED:** The Firefox address height uses the visible field rim; the seat check uses the rim and fill. The horizontal pinned icon measurement does not measure vertical pitch between pinned rows. The comparison did not measure the page corner radius. These are size measurements, not evidence of control alignment or pixel-perfect parity.
+**VERIFIED:** The Firefox address height uses the visible field rim. The seat measures the visible rim and fill; counting a fringe that differs from the toolbar by one RGB level gives 48 px instead of 47. At text factor 1.0 on the same output the toolbar and field remain 43 and 35 px. The horizontal pinned icon measurement does not measure vertical pitch between pinned rows. The comparison did not measure the page corner radius. These are size measurements, not evidence of control alignment or pixel-perfect parity.
 
-Local evidence (not tracked): `/tmp/firefox-sizes-live/measurements.md`, `pixel-measurements.log` and `compare.png` in the same directory.
+Local evidence (not tracked): `/tmp/firefox-sizes-live/measurements.md`, `pixel-measurements.log` and `compare.png` in the same directory; `/tmp/browser-chrome-size-deltas-kloagacr/measurements.md` for the newer toolbar, field and tab-pitch comparison.
 
 - [x] The tab sidebar supports Compact density and a light Plain theme (`appearance_check.py`: `chrome`).
 - [ ] Set the sidebar font size independently of the browser toolbar. Use Sidebery’s seven sizes and default to medium.

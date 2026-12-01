@@ -281,7 +281,8 @@ pub mod menu {
 }
 
 // Firefox's live toolbar has adjacent targets with smaller hover plates.
-pub const TOOLBAR_HEIGHT: f32 = 40.0;
+// At text factor 1.35 and output scale 13/12, 40.0 rounds up to 59 physical pixels.
+pub const TOOLBAR_HEIGHT: f32 = 39.9;
 pub const TOOLBAR_PADDING: f32 = 8.0;
 pub const TOOLBAR_NAV_SLOT: f32 = 36.0;
 pub const TOOLBAR_NAV_PLATE: f32 = 32.0;

@@ -70,8 +70,8 @@ def navigate(seat, url):
     seat.key("Return")
 
 
-def assert_near(label, actual, expected):
-    assert abs(actual - expected) <= 2, f"{label}: {actual} px, expected {expected} ±2 px"
+def assert_near(label, actual, expected, tolerance=2):
+    assert abs(actual - expected) <= tolerance, f"{label}: {actual} px, expected {expected} ±{tolerance} px"
     print(f"PASS {label}: {actual} physical px (target {expected})", flush=True)
 
 
@@ -80,7 +80,10 @@ def measure_chrome(image):
     assert toolbar, "Toolbar background not visible"
     sidebar, top, _, bottom = toolbar
     field_x = image.width - 140
-    field_rows = [y for y in range(top, bottom) if image.getpixel((field_x, y)) != (57, 56, 60)]
+    # Count the visible rim and fill, not the one-level antialias fringe below them.
+    background = (57, 56, 60)
+    field_rows = [y for y in range(top, bottom)
+                  if max(abs(a - b) for a, b in zip(image.getpixel((field_x, y)), background)) >= 8]
     assert field_rows, "Address field not visible"
     return {"sidebar": sidebar, "toolbar": bottom - top, "address": field_rows[-1] - field_rows[0] + 1}
 
@@ -117,7 +120,8 @@ def capture(seat, url):
     image, child = wait_for_pixels(seat, "child", MARKERS["child"])
     chrome["tab_pitch"] = measure_tab_pitch(image)
     for label, pixels in chrome.items():
-        assert_near(label, pixels, EXPECTED[TEXT_SCALE][label])
+        assert_near(label, pixels, EXPECTED[TEXT_SCALE][label],
+                    tolerance=0 if label in ('toolbar', 'address') else 2)
     replacement = capture_replacement(seat, url)
     markers = {"main page": main, "page-opened tab": child, "container replacement": replacement}
     for label, box in markers.items():
