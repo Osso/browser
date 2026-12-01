@@ -20,7 +20,7 @@ from private_windows_check import window_id
 from seat import TARGET, Seat
 from sidebar_check import command, require
 from tab_menu_check import DocumentServer, Probe, menu_crop, text_positions
-from windows_check import expect_exit
+from windows_check import expect_exit, focus
 
 # The active tab and the inactive source start with different assignments.
 AMBER, OCEAN = "Amber", "Ocean"
@@ -299,8 +299,19 @@ def check_identity(probe, session):
     probe.seat.key("Escape")
 
     probe.seat.key("p", ("ctrl", "shift"))
-    probe.navigate("Birch")
-    probe.observations["private-window-id"] = window_id(probe, "Birch", private=True)
+    private = window_id(probe, "New Tab", private=True)
+    focus(probe.seat, private)
+    # Paste the whole fixture URL after the new window takes focus.
+    probe.seat.run("wl-copy", probe.server.url("Birch"))
+    probe.seat.key("l", ("ctrl",))
+    probe.seat.key("v", ("ctrl",))
+    probe.seat.key("Return")
+    probe.page("Birch document")
+    require(
+        window_id(probe, "Birch", private=True) == private,
+        "Birch did not open in the private window",
+    )
+    probe.observations["private-window-id"] = private
     open_tab_menu(probe, "Birch")
     check_no_header(probe, "private-web-tab-no-header")
     probe.seat.key("Escape")
