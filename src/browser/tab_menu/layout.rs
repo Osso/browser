@@ -92,6 +92,7 @@ fn prepare_menu_rows(rows: &mut Vec<Row>, show_disabled: bool, show_icons: bool)
                 item.color = None;
             }
             match &mut item.entry {
+                Entry::Info => true,
                 Entry::Run(action) => show_disabled || action.is_some(),
                 Entry::Submenu(menu) => {
                     prepare_menu_rows(&mut menu.rows, show_disabled, show_icons);

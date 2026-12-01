@@ -1,6 +1,7 @@
 //! Sidebar context menus, positioned in the browser's composition overlay.
 
 mod actions;
+mod containers;
 mod keyboard;
 mod layout;
 mod operations;
@@ -62,10 +63,12 @@ struct Tool {
 struct Item {
     label: SharedString,
     color: Option<u32>,
+    icon: Option<(crate::panel_layout::PanelIcon, Rgba)>,
     entry: Entry,
 }
 
 enum Entry {
+    Info,
     Run(Option<Action>),
     Submenu(Menu),
 }
@@ -165,6 +168,7 @@ impl Row {
         Self::Item(Item {
             label: label.into(),
             color: None,
+            icon: None,
             entry: Entry::Run(action),
         })
     }
@@ -177,6 +181,7 @@ impl Row {
         Self::Item(Item {
             label: label.into(),
             color: None,
+            icon: None,
             entry: Entry::Submenu(menu),
         })
     }
@@ -264,7 +269,11 @@ impl Browser {
         let state = self.tabs.get(&first)?;
         let tools = tab_tools(!self.closed_tabs.is_empty(), state.muted);
         let rows = self.tab_menu_rows(ids, first, state, cx);
-        Some(self.build_tab_context_menu(TAB_LAYOUT, tools, rows))
+        let mut menu = self.build_tab_context_menu(TAB_LAYOUT, tools, rows);
+        if let Some(header) = self.current_container_row(ids) {
+            menu.rows.insert(0, header);
+        }
+        Some(menu)
     }
 
     fn tab_menu_rows(
@@ -295,7 +304,7 @@ impl Browser {
                 Row::conditional("Close", self.tabs.len() > 1, Action::Close),
             ),
         ];
-        rows.push(("reopen", self.reopen_submenu(ids, &state.container, cx)));
+        rows.push(("reopen", self.reopen_submenu(ids, cx)));
         rows.extend(self.site_menu_rows(ids, first, &state.url, cx));
         let can_edit_title = !pinned || self.pinned_titles_visible();
         rows.extend(tab_operations(
@@ -330,7 +339,7 @@ impl Browser {
         rows
     }
 
-    fn reopen_submenu(&self, ids: &[TabId], source: &Option<ContainerId>, cx: &App) -> Row {
+    fn reopen_submenu(&self, ids: &[TabId], cx: &App) -> Row {
         let (new, existing) = if self.private {
             ("New normal window", "Reopen in normal window")
         } else {
@@ -346,41 +355,17 @@ impl Browser {
         ];
         if !self.private && ids.iter().any(|&id| !self.is_internal_tab(id)) {
             rows.push(Row::Separator);
-            rows.extend(self.reopen_container_rows(source));
+            rows.extend(self.container_destinations(ids, Action::SetContainer));
+            rows.push(Row::action("New container…", Action::ReopenInNewContainer));
         }
         Row::submenu("Reopen in", rows)
     }
 
-    fn reopen_container_rows(
-        &self,
-        source: &Option<ContainerId>,
-    ) -> impl Iterator<Item = Row> + '_ {
-        self.container_destinations(source, Action::SetContainer)
-            .chain(std::iter::once(Row::action(
-                "New container…",
-                Action::ReopenInNewContainer,
-            )))
-    }
-
     fn open_copy_submenu(&self, ids: &[TabId]) -> Row {
-        let source = &self.tabs[&ids[0]].container;
-        let choices = self.container_destinations(source, Action::CopyInContainer);
-        Row::submenu("Open copy in container", choices.collect())
-    }
-
-    fn container_destinations(
-        &self,
-        source: &Option<ContainerId>,
-        action: fn(Option<ContainerId>) -> Action,
-    ) -> impl Iterator<Item = Row> + '_ {
-        let source = source.clone();
-        let named = self
-            .menu_containers()
-            .map(|entry| (entry.name.clone(), Some(entry.id.clone())));
-        let destinations = std::iter::once(("No container".into(), None)).chain(named);
-        destinations
-            .filter(move |(_, destination)| *destination != source)
-            .map(move |(label, destination)| Row::action(label, action(destination)))
+        Row::submenu(
+            "Open copy in container",
+            self.container_destinations(ids, Action::CopyInContainer),
+        )
     }
 
     pub(super) fn menu_containers(&self) -> impl Iterator<Item = &Container> {
@@ -645,6 +630,7 @@ fn color_submenu(used: Option<Option<u32>>) -> Row {
             Row::Item(Item {
                 label: label.into(),
                 color,
+                icon: None,
                 entry: Entry::Run(Some(Action::Color(color))),
             })
         })
@@ -817,7 +803,7 @@ fn render_row(
     let Row::Item(item) = row else {
         return separator().into_any_element();
     };
-    let selectable = !matches!(item.entry, Entry::Run(None));
+    let selectable = !matches!(item.entry, Entry::Run(None) | Entry::Info);
     h_flex()
         .id(("tab-menu-item", index))
         .flex_none()
@@ -825,8 +811,11 @@ fn render_row(
         .px(scaled_px(theme::INNER * 2.))
         .rounded(scaled_px(theme::ROW_RADIUS))
         .gap(scaled_px(theme::INNER * 2.))
+        .when_some(item.icon, |row, (icon, color)| {
+            row.child(super::sidebar::icon_svg(icon.asset(), theme::ICON, color).flex_none())
+        })
         .child(item.label.clone())
-        .hover(|row| row.bg(theme::hover()))
+        .when(selectable, |row| row.hover(|row| row.bg(theme::hover())))
         .when(selected, |row| row.bg(theme::hover()))
         .when_some(item.color, |row, color| {
             row.child(div().size(scaled_px(8.)).rounded_full().bg(rgb(color)))
@@ -846,6 +835,7 @@ fn register_menu_item(
     cx: &mut Context<Browser>,
 ) -> Stateful<Div> {
     match entry {
+        Entry::Info => row,
         Entry::Submenu(_) => row.child(div().flex_1()).child("›").on_click(
             cx.listener(move |this, _, _, cx| this.highlight_menu_row(depth, Some(index), cx)),
         ),
