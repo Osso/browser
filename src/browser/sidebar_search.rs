@@ -441,6 +441,7 @@ impl Browser {
         });
         self.sync_history_search(cx);
         if self.sidebar_destination() == Destination::Bookmarks {
+            self.ensure_bookmarks_loaded(cx);
             self.request_bookmark_icons();
         }
         cx.notify();

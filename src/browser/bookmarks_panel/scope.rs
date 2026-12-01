@@ -7,6 +7,8 @@ use gpui_kit::*;
 use super::Browser;
 use crate::bookmarks::{BookmarkId, Kind, Node};
 use crate::browser::SidebarView;
+use crate::browser::commands::PanelShortcutTarget;
+use crate::browser::sidebar_search::Destination;
 use crate::browser::style::{self, scaled_px};
 use crate::panel_layout::{AuxiliaryPanel, AuxiliaryPanelKind};
 use crate::tabs::PanelId;
@@ -73,6 +75,14 @@ impl Browser {
     }
 
     pub(in crate::browser) fn current_bookmarks_auxiliary(&self) -> Option<AuxiliaryPanel> {
+        if let Some(preview) = self.sidebar_search.preview {
+            return match preview {
+                PanelShortcutTarget::Auxiliary(id, AuxiliaryPanelKind::Bookmarks) => {
+                    self.auxiliary_panel(id)
+                }
+                _ => None,
+            };
+        }
         if self.sidebar_view != SidebarView::Bookmarks || self.bookmarks.subpanel.is_some() {
             return None;
         }
@@ -91,17 +101,28 @@ impl Browser {
     }
 
     pub(in crate::browser) fn bookmarks_view_root(&self) -> Option<BookmarkId> {
-        let configured = if let Some(subpanel) = &self.bookmarks.subpanel {
-            subpanel.path[subpanel.depth]
-        } else {
-            self.current_bookmarks_auxiliary()
-                .and_then(|panel| panel.root)
-        }?;
+        let configured = self.configured_bookmarks_root()?;
         self.bookmarks
             .tree
             .node(configured)
             .filter(|node| node.kind == Kind::Folder)
             .map(|node| node.id)
+    }
+
+    fn configured_bookmarks_root(&self) -> Option<BookmarkId> {
+        let preview = self.sidebar_search.preview;
+        if preview == Some(PanelShortcutTarget::View(Destination::Bookmarks))
+            && self.sidebar_view == SidebarView::Tabs
+        {
+            return self.panel(self.active_panel).linked_bookmark_folder;
+        }
+        if preview.is_none()
+            && let Some(subpanel) = &self.bookmarks.subpanel
+        {
+            return subpanel.path[subpanel.depth];
+        }
+        self.current_bookmarks_auxiliary()
+            .and_then(|panel| panel.root)
     }
 
     pub(super) fn bookmarks_recent_view(&self) -> bool {

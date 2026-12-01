@@ -41,6 +41,9 @@ impl Browser {
     }
 
     pub(in crate::browser) fn selected_tabs(&self) -> Vec<TabId> {
+        if self.selection.is_empty() {
+            return Vec::new();
+        }
         let mut ids = self.all_panel_selection_ids();
         ids.retain(|&id| self.selection.contains(id));
         ids
@@ -269,13 +272,15 @@ impl Browser {
     }
 
     pub(in crate::browser) fn render_selection_count(&self, cx: &App) -> Option<Div> {
+        if !self.prefs.borrow().bool("sidebar.selection_count") {
+            return None;
+        }
         let count = match self.sidebar_destination() {
             Destination::Bookmarks => self.selected_bookmark_ids().len(),
             Destination::History => self.history_panel.read(cx).selected_visit_count(),
             Destination::Tabs(_) => self.selected_tabs().len().max(self.ranged_tabs().len()),
         };
-        let show = self.prefs.borrow().bool("sidebar.selection_count");
-        (show && count > 1).then(|| {
+        (count > 1).then(|| {
             div()
                 .absolute()
                 .bottom(scaled_px(style::MARGIN))

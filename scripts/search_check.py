@@ -261,8 +261,7 @@ def check_address_commands(checks, seat):
 def configured_profile(out):
     prefs = out / "config/browser/prefs.toml"
     prefs.parent.mkdir(parents=True)
-    prefs.write_text('''"tabs.askNewBookmarkPlace" = false
-"tabs.move_new_tab" = "start"
+    prefs.write_text('''"tabs.move_new_tab" = "start"
 "search.bar_mode" = "static"
 "search.tab_switch" = true
 "search.panel_switch" = "any"
@@ -417,7 +416,7 @@ def check_keyed_bookmark_search(checks, seat):
                  panel_text(("cold folder", "arctic orchid"), ("pacific orchid",), TAB_LIST_REGION),
                  action=lambda: seat.key("b", alt_shift))
     checks.check(seat, "a second subpanel shortcut walks toward the root without closing",
-                 panel_text(("arctic orchid", "pacific orchid"), bounds=TAB_LIST_REGION),
+                 panel_text(("other bookmarks", "cold folder", "warm folder"), bounds=TAB_LIST_REGION),
                  action=lambda: seat.key("b", alt_shift))
 
 

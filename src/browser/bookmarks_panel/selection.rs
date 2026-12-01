@@ -1,9 +1,10 @@
 use std::collections::{HashMap, HashSet};
 
-use gpui_kit::Context;
+use gpui_kit::{Context, ScrollHandle};
 
 use super::{Browser, VisualRow};
 use crate::bookmarks::{BookmarkId, Bookmarks, Kind, Node};
+use crate::browser::copy_tabs::{CopyValues, substitute};
 
 #[derive(Default)]
 pub(super) struct BookmarkSelection {
@@ -36,6 +37,9 @@ impl BookmarkSelection {
 
 impl Browser {
     pub(in crate::browser) fn selected_bookmark_ids(&self) -> Vec<BookmarkId> {
+        if self.bookmarks.selection.ids.is_empty() {
+            return Vec::new();
+        }
         self.visible_bookmark_rows()
             .into_iter()
             .map(|(_, id)| id)
@@ -50,7 +54,9 @@ impl Browser {
             .into_iter()
             .enumerate()
             .filter_map(|(index, row)| match row {
-                VisualRow::Entry(node, _, matched) if node.parent.is_some() && (!filtering || matched) => {
+                VisualRow::Entry(node, _, matched)
+                    if select_bookmark_row(node, filtering, matched) =>
+                {
                     Some((index, node.id))
                 }
                 _ => None,
@@ -86,10 +92,14 @@ impl Browser {
     }
 
     pub(in crate::browser) fn scroll_to_bookmark_row(&self, index: usize) {
+        self.bookmark_scroll_handle().scroll_to_item(index);
+    }
+
+    pub(in crate::browser) fn bookmark_scroll_handle(&self) -> &ScrollHandle {
         if self.sidebar_search.needle().is_some() {
-            self.sidebar_search.scroll.scroll_to_item(index);
+            &self.sidebar_search.scroll
         } else {
-            self.bookmarks.scroll.scroll_to_item(index);
+            &self.bookmarks.scroll
         }
     }
 
@@ -123,6 +133,11 @@ impl Browser {
     }
 }
 
+fn select_bookmark_row(node: &Node, filtering: bool, matched: bool) -> bool {
+    let selectable = node.parent.is_some() && node.kind != Kind::Separator;
+    selectable && (!filtering || matched)
+}
+
 struct BookmarkCopy<'a> {
     template: &'a str,
     bullet: &'a str,
@@ -148,7 +163,7 @@ fn format_bookmarks(tree: &Bookmarks, ids: &[BookmarkId], format: BookmarkCopy<'
         .map(|node| {
             let depth = copied_bookmark_depth(tree, node.parent, &depths);
             depths.insert(node.id, depth);
-            format.indent.repeat(depth) + &substitute(format.template, node, bullet)
+            format.indent.repeat(depth) + &format_bookmark_line(format.template, node, bullet)
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -168,30 +183,13 @@ fn copied_bookmark_depth(
     0
 }
 
-fn substitute(mut template: &str, node: &Node, bullet: &str) -> String {
-    let mut output = String::new();
-    while let Some((prefix, suffix)) = template.split_once('%') {
-        output.push_str(prefix);
-        let (rest, value) = token(suffix, node, bullet);
-        output.push_str(value);
-        template = rest;
-    }
-    output + template
-}
-
-fn token<'a, 'b>(suffix: &'a str, node: &'b Node, bullet: &'b str) -> (&'a str, &'b str) {
-    let tokens = [
-        ("CT", node.title.as_str()),
-        ("T", node.title.as_str()),
-        ("U", node.url.as_deref().unwrap_or_default()),
-        ("B", bullet),
-    ];
-    for (token, value) in tokens {
-        if let Some(rest) = suffix.strip_prefix(token) {
-            return (rest, value);
-        }
-    }
-    (suffix, "%")
+fn format_bookmark_line(template: &str, node: &Node, bullet: &str) -> String {
+    let values = CopyValues {
+        url: node.url.as_deref().unwrap_or_default(),
+        title: &node.title,
+        custom_title: None,
+    };
+    substitute(template, bullet, values)
 }
 
 #[cfg(test)]
@@ -254,7 +252,7 @@ mod tests {
             added: 10,
         };
         assert_eq!(
-            substitute("%B[%CT](%U) %X", &node, "- "),
+            format_bookmark_line("%B[%CT](%U) %X", &node, "- "),
             "- [Two %U](https://example.test/%20) %X"
         );
     }

@@ -154,6 +154,15 @@ impl Browser {
         scroll.set_offset(point(px(0.), y));
     }
 
+    pub(super) fn open_bookmarks_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.current_panel_target() {
+            PanelShortcutTarget::View(Destination::Tabs(_) | Destination::Bookmarks) => {
+                self.open_bookmarks_subpanel(window, cx);
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn open_panel_config(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let target = self
             .selected_destination()

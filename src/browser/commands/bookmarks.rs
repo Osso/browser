@@ -1,6 +1,7 @@
 use gpui_kit::*;
 
 use super::{Browser, Direction};
+use crate::browser::bookmarks_panel::BookmarkOpen;
 
 impl Browser {
     pub(in crate::browser) fn step_bookmark_selection(
@@ -68,6 +69,18 @@ impl Browser {
     ) {
         let ids = self.selected_bookmark_ids();
         let Some(&id) = ids.first() else { return };
+        if ids.len() > 1 {
+            self.replace_bookmark_selection(&[], None, cx);
+            let default = self.panel_default_container(self.active_panel);
+            let container = default.and_then(|id| {
+                self.containers
+                    .entries()
+                    .iter()
+                    .position(|entry| entry.id == id)
+            });
+            self.open_bookmark_set(&ids, BookmarkOpen::Container(container), window, cx);
+            return;
+        }
         let Some(kind) = self.bookmarks.tree.node(id).map(|node| node.kind) else {
             return;
         };

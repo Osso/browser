@@ -45,6 +45,9 @@ impl HistoryPanel {
     }
 
     pub(in crate::browser) fn selected_visit_count(&self) -> usize {
+        if self.selection.is_empty() {
+            return 0;
+        }
         self.visit_rows
             .iter()
             .filter_map(|&row| self.visit_at_row(row))

@@ -322,6 +322,7 @@ impl Browser {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
         self.close_bookmark_popup(window, cx);
+        self.finish_search_menu_action(super::SidebarView::Bookmarks, window, cx);
     }
 
     fn copy_bookmark_template(

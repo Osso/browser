@@ -118,12 +118,7 @@ impl Browser {
             "loop_panels_forwards" => self.loop_panels(Direction::Next, window, cx),
             "loop_panels_backwards" => self.loop_panels(Direction::Previous, window, cx),
             "switch_to_prev_panel" => self.switch_to_previous_panel(window, cx),
-            "open_bookmarks_sub_panel" => {
-                let enabled = self.prefs.borrow().bool("sidebar.subpanel_bookmarks");
-                if enabled && self.sidebar_destination() != Destination::History {
-                    self.toggle_sidebar_view(SidebarView::Bookmarks, window, cx);
-                }
-            }
+            "open_bookmarks_sub_panel" => self.open_bookmarks_shortcut(window, cx),
             "search" => self.open_sidebar_search(window, cx),
             "new_tab_on_panel" => self.open_panel_tab(
                 self.active_panel,
