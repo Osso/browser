@@ -52,11 +52,13 @@ class RangeHandler(http.server.SimpleHTTPRequestHandler):
         return io.BytesIO(body)
 
 
-def serve_fixtures(directory: Path = FIXTURES) -> http.server.ThreadingHTTPServer:
+def serve_fixtures(
+    directory: Path = FIXTURES, *, handler=RangeHandler
+) -> http.server.ThreadingHTTPServer:
     """Serves `directory` (default scripts/fixtures) on a free localhost port
     until shutdown()."""
-    handler = functools.partial(RangeHandler, directory=str(directory))
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    factory = functools.partial(handler, directory=str(directory))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), factory)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
 

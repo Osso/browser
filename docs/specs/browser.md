@@ -328,7 +328,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 
 - [ ] The toolbar has outline navigation icons, a rounded dark address field with matching shield/lock icons, a highlighted host and no Go button
 - [x] Back and forward controls reflect navigation availability; buttons and Alt+Left/Right navigate history, and reload refreshes the active page (`toolbar_check.py`: `fresh-tab-buttons-disabled`, `two-pages-enable-back`, `back-button-enables-forward`, `forward-button`, `alt-left`, `alt-right`, `reload-button`)
-- [ ] Reload becomes Stop while loading; Stop cancels the active load
+- [x] Reload becomes Stop while the active page loads. Stop cancels the load. Reload returns when the load stops or finishes (`toolbar_check.py`: `reload-icon-becomes-stop`).
 - [x] The address follows the active tab URL; Enter loads the typed target (`smoke.py`: "clicking a link navigates and updates the URL bar", "clicking a tab row switches page and URL"; `toolbar_check.py`: `https-default`)
 - [x] Ctrl+L focuses the address after switching from `about:config` to a web tab (`config_check.py`: `ctrl-l-focuses-address-after-tab-switch`)
 - [x] A shortcut followed by a space searches its engine: `b` Brave, `g` Google, `y` YouTube, `a` Amazon, `d` DuckDuckGo, `w` Wikipedia. A standalone shortcut is ordinary text; unprefixed search uses Brave by default and respects the selected default engine (`settings.rs` tests: `shortcut_prefix_selects_engine_and_strips_prefix`, `unknown_prefix_uses_default_engine_with_whole_query`, `single_word_is_never_a_shortcut`, `address_bar_searches_with_shortcuts_and_loads_urls`)
@@ -561,7 +561,6 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 
 - [ ] Add a tracked regression test for hidden-panels popup dismissal; the one-off seat probe passed
 - [ ] Add automated visual coverage for the complete Firefox sidebar and rounded page frame, including native-page input at the corner
-- [ ] Reload → Stop icon and Stop action: no slow fixture (`toolbar_check.py`: `reload-icon-becomes-stop` skipped)
 - [ ] Actual audio output in the private seat: only WebKit audio/mute events and sidebar badges are verified
 - [ ] WebGPU remains off; see [GPU features](../wiki/systems/engine.md#gpu-features-and-video)
 - [ ] At fractional scales WebKit floors the buffer size and niri rounds the destination; see [scale](../wiki/systems/engine.md#scale)

@@ -2,6 +2,7 @@
 
 Build: cargo build --release --bins && cargo build --bins --examples
 Run: python scripts/toolbar_check.py OUT_DIR [--binary PATH]
+The Stop/Reload check uses rsvg-convert to compare the two rendered icons.
 Use a fresh OUT_DIR for each run. Screenshots, log and results stay there.
 """
 
@@ -11,16 +12,127 @@ import json
 import re
 import subprocess
 import tempfile
+import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from PIL import Image, ImageOps
 
-from layout import (ROOT, BACK, FORWARD, RELOAD, ADDRESS_REGION, SEARCH_ROW,
-                    HISTORY_ROW, SIDEBAR_EMPTY, page_crop)
-from seat import Seat, serve_fixtures
+from layout import (
+    ADDRESS_REGION,
+    BACK,
+    FORWARD,
+    HISTORY_ROW,
+    RELOAD,
+    ROOT,
+    SEARCH_ROW,
+    SIDEBAR_EMPTY,
+    STYLE,
+    page_crop,
+)
+from seat import RangeHandler, Seat, serve_fixtures
 
 PAGE_HEADING = page_crop(2, 5, 540, 100)
+LOADING_EVENT = re.compile(r"Loading \{ tab: (\d+), loading: (true|false) \}")
+ICON_SIZE = STYLE["TOOLBAR_NAV_ICON"]
+
+
+class DelayedPage:
+    """Hold the main HTTP response until the test finishes or abandons it."""
+
+    def __init__(self, name):
+        self.path = f"/toolbar-delayed-{name}.html"
+        self.arrived = threading.Event()
+        self.unblock = threading.Event()
+        self.done = threading.Event()
+        self.duplicate = threading.Event()
+        self.lock = threading.Lock()
+        self.body = None
+
+    def respond(self, handler):
+        with self.lock:
+            if self.arrived.is_set():
+                self.duplicate.set()
+                return
+            self.arrived.set()
+        try:
+            if not self.unblock.wait(timeout=45) or self.body is None:
+                return
+            handler.connection.settimeout(2)
+            handler.send_response(200)
+            handler.send_header("Content-Type", "text/html; charset=utf-8")
+            handler.send_header("Content-Length", str(len(self.body)))
+            handler.end_headers()
+            handler.wfile.write(self.body)
+        finally:
+            self.done.set()
+
+    def finish(self):
+        self.body = b"<!doctype html><title>Delayed Fixture</title><h1>DELAYED FIXTURE READY</h1>"
+        self.unblock.set()
+
+    def assert_pending(self):
+        if not self.arrived.is_set() or self.unblock.is_set() or self.done.is_set():
+            raise AssertionError(
+                f"{self.path}: expected the server to still hold the response"
+            )
+        if self.duplicate.is_set():
+            raise AssertionError(f"{self.path}: unexpected second request")
+
+
+@contextmanager
+def toolbar_server(directory, *pages):
+    delayed = {page.path: page for page in pages}
+
+    class ToolbarHandler(RangeHandler):
+        def do_GET(self):
+            if self.path in delayed:
+                delayed[self.path].respond(self)
+            else:
+                super().do_GET()
+
+    server = serve_fixtures(directory, handler=ToolbarHandler)
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        for page in pages:
+            page.unblock.set()
+        server.shutdown()
+        server.server_close()
+        for page in pages:
+            if page.arrived.is_set() and not page.done.wait(timeout=3):
+                raise RuntimeError(f"{page.path}: fixture handler did not exit")
+
+
+def toolbar_mask(name):
+    svg = ROOT / "assets/icons" / f"toolbar-{name}.svg"
+    png = subprocess.run(
+        ["rsvg-convert", "-w", str(ICON_SIZE), "-h", str(ICON_SIZE), str(svg)],
+        capture_output=True,
+        check=True,
+        timeout=5,
+    ).stdout
+    with Image.open(io.BytesIO(png)) as image:
+        return [v / 255 for v in image.convert("RGBA").getchannel("A").tobytes()]
+
+
+def toolbar_icon_errors(image, masks):
+    x, y = RELOAD
+    left, top = x - ICON_SIZE // 2, y - ICON_SIZE // 2
+    with Image.open(image) as source:
+        gray = source.convert("L")
+        background = gray.getpixel((left - 2, top - 2))
+        samples = gray.crop((left, top, left + ICON_SIZE, top + ICON_SIZE)).tobytes()
+    # Compare shape rather than color or brightness alone.
+    contrast = max(samples) - background
+    if contrast < 80:
+        return dict.fromkeys(masks, 1.0)
+    actual = [max(0, value - background) / contrast for value in samples]
+    return {
+        name: round(sum(abs(a - b) for a, b in zip(actual, mask)) / len(mask), 3)
+        for name, mask in masks.items()
+    }
 
 
 def ocr(image: Path, bounds, psm=6):
@@ -85,10 +197,6 @@ class ToolbarCheck:
             result["screenshot"] = str(self.image)
         self.results.append(result)
         print(f"{result['status']} {name}: {result['seen']}", flush=True)
-
-    def skip(self, name, reason):
-        self.results.append({"check": name, "status": "SKIP", "seen": reason})
-        print(f"SKIP {name}: {reason}", flush=True)
 
     def wait(self, probe, timeout=10):
         deadline = time.monotonic() + timeout
@@ -171,6 +279,69 @@ class ToolbarCheck:
         after = self.page_heading("load count 2")
         return f"{before}; {after}"
 
+    def loading_icon(self, tab, offset, name, phase, masks):
+        expected = "true" if name == "stop" else "false"
+
+        def probe():
+            events = [
+                loading
+                for event_tab, loading in LOADING_EVENT.findall(self.log()[offset:])
+                if event_tab == tab
+            ]
+            image = self.seat.screenshot(f"{self.label}-{phase}")
+            errors = toolbar_icon_errors(image, masks)
+            best, other = sorted(errors, key=errors.get)
+            matches = (
+                best == name
+                and errors[best] < 0.15
+                and errors[other] - errors[best] > 0.04
+            )
+            return (
+                events[-1:] == [expected] and matches,
+                f"{phase}: tab {tab} loading events={events}, expected {name}, icon errors={errors}",
+            )
+
+        return self.wait(probe)
+
+    def start_delayed(self, page, phase, masks):
+        offset = len(self.log())
+        url = self.base + page.path
+        event = self.location(url, lambda: self.navigate(url))
+        tab = re.search(r"tab: (\d+)", event).group(1)
+        if not page.arrived.wait(timeout=10):
+            raise AssertionError(f"{page.path}: server did not receive the request")
+        seen = self.loading_icon(tab, offset, "stop", phase, masks)
+        page.assert_pending()
+        return tab, seen
+
+    def reload_icon_becomes_stop(self, finishing, stopping):
+        self.seat.move(*SIDEBAR_EMPTY)
+        masks = {name: toolbar_mask(name) for name in ("stop", "reload")}
+        tab, before_finish = self.start_delayed(finishing, "finishing-stop", masks)
+        offset = len(self.log())
+        finishing.finish()
+        heading = self.page_heading("delayed fixture ready")
+        after_finish = self.loading_icon(
+            tab, offset, "reload", "finished-reload", masks
+        )
+
+        tab, before_stop = self.start_delayed(stopping, "stopping-stop", masks)
+        offset = len(self.log())
+        self.seat.click(*RELOAD)
+        self.seat.move(*SIDEBAR_EMPTY)
+        after_stop = self.loading_icon(tab, offset, "reload", "stopped-reload", masks)
+        stopping.assert_pending()
+        return "; ".join(
+            (
+                before_finish,
+                heading,
+                after_finish,
+                before_stop,
+                after_stop,
+                "server still held the stopped response",
+            )
+        )
+
     def history_suggestions(self, name):
         url = self.fixture_url(name)
         history = self.seat.out / "data/browser/history.jsonl"
@@ -237,7 +408,7 @@ class ToolbarCheck:
         matches = re.findall(r'Title \{ tab: (\d+), title: "Reopen Fixture" \}', self.log())
         return (True, matches[-1]) if matches else (False, "no Reopen Fixture title event")
 
-    def run(self):
+    def run(self, finishing, stopping):
         self.check("fresh-tab-buttons-disabled", lambda: self.nav_buttons(False, False))
         self.check("two-pages-enable-back", self.two_pages)
         self.check("back-button-enables-forward", lambda: self.travel(
@@ -249,7 +420,10 @@ class ToolbarCheck:
         self.check("alt-right", lambda: self.travel(
             "beta", lambda: self.seat.key("Right", ("alt",)), True, False))
         self.check("reload-button", self.reload)
-        self.skip("reload-icon-becomes-stop", "seat.serve_fixtures has no delayed endpoint")
+        self.check(
+            "reload-icon-becomes-stop",
+            lambda: self.reload_icon_becomes_stop(finishing, stopping),
+        )
         self.check("history-alpha-suggestion", lambda: self.history_suggestions("alpha"))
         self.check("history-down-enter", lambda: self.history_selection("alpha", "Down"))
         self.check("history-beta-suggestion", lambda: self.history_suggestions("beta"))
@@ -278,19 +452,20 @@ def main():
     config.mkdir(parents=True)
     (config / "prefs.toml").write_text('"omnibox.reopen_in_container_prefix" = "qa"\n')
     (config / "containers.toml").write_text('[[container]]\nid="seat-work"\nname="Seat Work"\ncolor="blue"\nicon="fingerprint"\n')
+    finishing, stopping = DelayedPage("finish"), DelayedPage("stop")
     with tempfile.TemporaryDirectory(prefix="toolbar-fixtures-") as directory:
         fixtures(Path(directory))
-        server = serve_fixtures(Path(directory))
-        base = f"http://127.0.0.1:{server.server_address[1]}"
-        try:
-            with Seat([args.binary], out, env={"RUST_LOG": "browser=debug,warn"}, scale=1.0) as seat:
+        with toolbar_server(Path(directory), finishing, stopping) as base:
+            with Seat(
+                [args.binary], out, env={"RUST_LOG": "browser=debug,warn"}, scale=1.0
+            ) as seat:
                 seat.wait_for_window("browser")
-                results = ToolbarCheck(seat, base).run()
-        finally:
-            server.shutdown()
-            server.server_close()
+                results = ToolbarCheck(seat, base).run(finishing, stopping)
     (out / "results.json").write_text(json.dumps(results, indent=2) + "\n")
-    counts = {status: sum(r["status"] == status for r in results) for status in ("PASS", "FAIL", "SKIP")}
+    counts = {
+        status: sum(r["status"] == status for r in results)
+        for status in ("PASS", "FAIL", "SKIP")
+    }
     print(f"{counts['PASS']} passed, {counts['FAIL']} failed, {counts['SKIP']} skipped")
     raise SystemExit(1 if counts["FAIL"] else 0)
 
