@@ -129,7 +129,7 @@ impl Browser {
         self.selection.clear();
     }
 
-    fn reopen_menu_tabs(
+    pub(in crate::browser) fn reopen_menu_tabs(
         &mut self,
         ids: &[TabId],
         container: Option<ContainerId>,

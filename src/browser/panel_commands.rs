@@ -1,43 +1,71 @@
-//! Native equivalents of Sidebery's address-field panel commands.
+//! Commands offered after `=` in the address field.
 
 use gpui_kit::{Context, Window};
 
-use super::{Browser, SidebarView};
-use crate::panel_layout::Panel;
+use super::{Browser, GROUP_URL, SidebarView};
+use crate::containers::ContainerId;
+use crate::engine::TabId;
+use crate::panel_layout::PanelIcon;
 use crate::prefs::Prefs;
-use crate::tabs::PanelId;
+use crate::tabs::{Drop, PanelId};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum PanelAction {
-    Move,
-    Switch,
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) enum PanelCommand {
+    Move(PanelId),
+    Switch(PanelId),
+    Reopen(Option<ContainerId>),
+    MoveToGroup(TabId),
 }
 
-impl PanelAction {
-    fn preferences(self) -> (&'static str, &'static str) {
-        match self {
-            Self::Move => ("omnibox.move_to_panel", "omnibox.move_to_panel_prefix"),
-            Self::Switch => ("omnibox.switch_to_panel", "omnibox.switch_to_panel_prefix"),
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Move => "Move tab to panel",
-            Self::Switch => "Switch to panel",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct PanelCommand {
-    pub(super) panel: PanelId,
-    pub(super) action: PanelAction,
+pub(super) struct CommandTarget {
+    pub command: PanelCommand,
+    pub name: String,
+    pub icon: &'static [u8],
 }
 
 impl PanelCommand {
-    pub(super) fn title(self, panel: &Panel) -> String {
-        format!("{}: {}", self.action.label(), panel.name)
+    fn properties(&self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::Move(_) => (
+                "omnibox.move_to_panel",
+                "omnibox.move_to_panel_prefix",
+                "Move tab to panel",
+            ),
+            Self::Switch(_) => (
+                "omnibox.switch_to_panel",
+                "omnibox.switch_to_panel_prefix",
+                "Switch to panel",
+            ),
+            Self::Reopen(_) => (
+                "omnibox.reopen_in_container",
+                "omnibox.reopen_in_container_prefix",
+                "Reopen tab in container",
+            ),
+            Self::MoveToGroup(_) => (
+                "omnibox.move_to_group",
+                "omnibox.move_to_group_prefix",
+                "Move tab to group",
+            ),
+        }
+    }
+}
+
+impl CommandTarget {
+    pub(super) fn title(&self) -> String {
+        let (_, _, verb) = self.command.properties();
+        format!("{verb}: {}", self.name)
+    }
+
+    fn rank(&self, query: &str, prefs: &Prefs) -> Option<(bool, u8)> {
+        let (enabled, prefix, _) = self.command.properties();
+        if !prefs.bool(enabled) {
+            return None;
+        }
+        let prefix = prefs.str(prefix).trim().to_lowercase();
+        let stripped = query.strip_prefix(&prefix).filter(|_| !prefix.is_empty());
+        let needle = stripped.map_or(query, str::trim_start);
+        let rank = match_rank(&self.name.to_lowercase(), needle)?;
+        Some((stripped.is_some(), rank))
     }
 }
 
@@ -45,53 +73,41 @@ pub(super) fn panel_command_query(input: &str) -> Option<&str> {
     input.trim_start().strip_prefix('=').map(str::trim)
 }
 
-pub(super) fn suggest_panel_commands(query: &str, prefs: &Prefs) -> Vec<PanelCommand> {
+pub(super) fn suggest_panel_commands(
+    query: &str,
+    prefs: &Prefs,
+    additional: &[CommandTarget],
+) -> Vec<(PanelCommand, String, &'static [u8])> {
     if query.is_empty() {
         return Vec::new();
     }
     let query = query.to_lowercase();
-    let actions = [PanelAction::Move, PanelAction::Switch];
-    let mut matches = Vec::new();
-    for action in actions {
-        let (enabled, prefix) = action.preferences();
-        if !prefs.bool(enabled) {
-            continue;
-        }
-        let prefix = prefs.str(prefix).trim().to_lowercase();
-        matches.extend(match_panel_action(
-            action,
-            &query,
-            &prefix,
-            prefs.panel_layout().panels(),
-        ));
-    }
+    let panel_targets = panel_targets(prefs);
+    let mut matches: Vec<_> = panel_targets
+        .iter()
+        .chain(additional)
+        .filter_map(|target| Some((target.rank(&query, prefs)?, target)))
+        .collect();
     matches.sort_by_key(|&(priority, _)| std::cmp::Reverse(priority));
-    matches.into_iter().map(|(_, command)| command).collect()
+    matches
+        .into_iter()
+        .map(|(_, target)| (target.command.clone(), target.title(), target.icon))
+        .collect()
 }
 
-fn match_panel_action(
-    action: PanelAction,
-    query: &str,
-    prefix: &str,
-    panels: &[Panel],
-) -> Vec<((bool, u8), PanelCommand)> {
-    let prefixed = !prefix.is_empty() && query.starts_with(prefix);
-    let needle = if prefixed {
-        query[prefix.len()..].trim_start()
-    } else {
-        query
-    };
-    panels
+fn panel_targets(prefs: &Prefs) -> Vec<CommandTarget> {
+    prefs
+        .panel_layout()
+        .panels()
         .iter()
-        .filter_map(|panel| {
-            let rank = match_rank(&panel.name.to_lowercase(), needle)?;
-            Some((
-                (prefixed, rank),
-                PanelCommand {
-                    action,
-                    panel: panel.id,
-                },
-            ))
+        .flat_map(|panel| {
+            [PanelCommand::Move(panel.id), PanelCommand::Switch(panel.id)].map(|command| {
+                CommandTarget {
+                    command,
+                    name: panel.name.clone(),
+                    icon: panel.icon.asset(),
+                }
+            })
         })
         .collect()
 }
@@ -114,18 +130,65 @@ fn match_rank(name: &str, needle: &str) -> Option<u8> {
 }
 
 impl Browser {
+    pub(super) fn additional_address_targets(&self) -> Vec<CommandTarget> {
+        let groups = self
+            .tree
+            .ids()
+            .filter_map(|id| self.address_group_target(id));
+        let current = self
+            .tabs
+            .get(&self.active)
+            .and_then(|tab| tab.container.as_ref());
+        let containers = self
+            .containers
+            .entries()
+            .iter()
+            .filter(|item| Some(&item.id) != current);
+        let containers = containers.map(|item| CommandTarget {
+            command: PanelCommand::Reopen(Some(item.id.clone())),
+            name: item.name.clone(),
+            icon: PanelIcon::Fingerprint.asset(),
+        });
+        let temporary = current.is_some().then(|| CommandTarget {
+            command: PanelCommand::Reopen(None),
+            name: "No container".into(),
+            icon: PanelIcon::Fingerprint.asset(),
+        });
+        groups.chain(containers).chain(temporary).collect()
+    }
+
+    fn address_group_target(&self, id: TabId) -> Option<CommandTarget> {
+        let state = self.tabs.get(&id)?;
+        let in_own_branch = self.tree.branch(self.active).contains(&id);
+        if state.url != GROUP_URL || in_own_branch || self.tree.parent_tab(self.active) == Some(id)
+        {
+            return None;
+        }
+        Some(CommandTarget {
+            command: PanelCommand::MoveToGroup(id),
+            name: state.display_title().to_string(),
+            icon: PanelIcon::Tabs.asset(),
+        })
+    }
+
     pub(super) fn apply_panel_command(
         &mut self,
-        command: PanelCommand,
+        command: &PanelCommand,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.panel_exists(command.panel) {
-            return;
-        }
-        match command.action {
-            PanelAction::Switch => self.select_panel(command.panel, window, cx),
-            PanelAction::Move => self.move_active_tab_by_address(command.panel, window, cx),
+        match command {
+            PanelCommand::Switch(panel) if self.panel_exists(*panel) => {
+                self.select_panel(*panel, window, cx)
+            }
+            PanelCommand::Move(panel) if self.panel_exists(*panel) => {
+                self.move_active_tab_by_address(*panel, window, cx)
+            }
+            PanelCommand::Reopen(container) => {
+                self.reopen_menu_tabs(&[self.active], container.clone(), window, cx)
+            }
+            PanelCommand::MoveToGroup(group) => self.move_active_to_group(*group, window, cx),
+            _ => return,
         }
         self.focus_content(window, cx);
     }
@@ -136,10 +199,30 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let from = self.sidebar_destination();
-        if !self.tree.move_single_tab_to_panel_end(self.active, panel) {
+        if self.tree.move_single_tab_to_panel_end(self.active, panel) {
+            self.finish_address_move(window, cx);
+        }
+    }
+
+    fn move_active_to_group(&mut self, group: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.address_group_target(group).is_none() {
             return;
         }
+        let Some(panel) = self.tree.panel(group) else {
+            return;
+        };
+        let drop = Drop {
+            panel,
+            parent: Some(group),
+            before: None,
+        };
+        if self.tree.move_branch(self.active, drop) {
+            self.finish_address_move(window, cx);
+        }
+    }
+
+    fn finish_address_move(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let from = self.sidebar_destination();
         self.sidebar_view = SidebarView::Tabs;
         self.selection.clear();
         self.select_tab(self.active, window, cx);
@@ -154,58 +237,54 @@ mod tests {
     use crate::prefs::PrefValue;
 
     #[test]
-    fn empty_prefixes_offer_both_panel_actions_only_in_command_mode() {
+    fn default_prefixes_match_case_insensitive_panel_container_and_group_names() {
         let dir = tempfile::tempdir().unwrap();
         let prefs = Prefs::load(dir.path().join("prefs.toml")).unwrap();
-        assert_eq!(prefs.str("omnibox.switch_to_panel_prefix"), "");
-        assert_eq!(prefs.str("omnibox.move_to_panel_prefix"), "");
-        assert_eq!(panel_command_query("red"), None);
-        let query = panel_command_query("  = RdDt ").unwrap();
-        let titles: Vec<_> = suggest_panel_commands(query, &prefs)
+        let extra = [
+            CommandTarget {
+                command: PanelCommand::Reopen(Some("work".into())),
+                name: "Work".into(),
+                icon: b"",
+            },
+            CommandTarget {
+                command: PanelCommand::MoveToGroup(51),
+                name: "Work notes".into(),
+                icon: b"",
+            },
+        ];
+        let query = panel_command_query("  = WoRK ").unwrap();
+        let titles: Vec<_> = suggest_panel_commands(query, &prefs, &extra)
             .into_iter()
-            .map(|command| command.title(prefs.panel_layout().find(command.panel).unwrap()))
+            .map(|(_, title, _)| title)
             .collect();
         assert_eq!(
             titles,
-            ["Move tab to panel: Reddit", "Switch to panel: Reddit"]
+            [
+                "Reopen tab in container: Work",
+                "Move tab to group: Work notes"
+            ]
         );
-        assert!(suggest_panel_commands("nonexistent", &prefs).is_empty());
+        assert_eq!(panel_command_query("work"), None);
     }
 
     #[test]
-    fn custom_prefixes_distinguish_actions_and_toggles_remove_them() {
+    fn command_toggles_and_prefixes_disambiguate_same_named_destinations() {
         let dir = tempfile::tempdir().unwrap();
         let mut prefs = Prefs::load(dir.path().join("prefs.toml")).unwrap();
+        let command = PanelCommand::MoveToGroup(52);
+        let extra = [CommandTarget {
+            command: command.clone(),
+            name: "Reddit".into(),
+            icon: b"",
+        }];
         prefs
-            .set(
-                "omnibox.switch_to_panel_prefix",
-                PrefValue::Str("sw".into()),
-            )
+            .set("omnibox.move_to_group_prefix", PrefValue::Str("gg".into()))
             .unwrap();
+        let results = suggest_panel_commands("gg reddit", &prefs, &extra);
+        assert_eq!(results[0].0, command);
         prefs
-            .set("omnibox.move_to_panel_prefix", PrefValue::Str("mv".into()))
+            .set("omnibox.move_to_group", PrefValue::Bool(false))
             .unwrap();
-        assert_eq!(
-            suggest_panel_commands("sw you", &prefs),
-            [PanelCommand {
-                panel: 2,
-                action: PanelAction::Switch
-            }]
-        );
-        assert_eq!(
-            suggest_panel_commands("mvYou", &prefs),
-            [PanelCommand {
-                panel: 2,
-                action: PanelAction::Move
-            }]
-        );
-        prefs
-            .set("omnibox.switch_to_panel", PrefValue::Bool(false))
-            .unwrap();
-        assert!(suggest_panel_commands("sw you", &prefs).is_empty());
-        prefs
-            .set("omnibox.move_to_panel", PrefValue::Bool(false))
-            .unwrap();
-        assert!(suggest_panel_commands("youtube", &prefs).is_empty());
+        assert!(suggest_panel_commands("gg reddit", &prefs, &extra).is_empty());
     }
 }

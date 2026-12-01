@@ -11,7 +11,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::bookmarks_panel::{bookmark_star_svg, bookmarkable_url};
-use super::panel_commands::{PanelCommand, panel_command_query, suggest_panel_commands};
+use super::panel_commands::{
+    CommandTarget, PanelCommand, panel_command_query, suggest_panel_commands,
+};
 use super::style::{self, scaled_px};
 use crate::history::{History, Suggestions};
 use crate::prefs::Prefs;
@@ -107,17 +109,14 @@ fn autofill_row(origin: String) -> Suggestion {
     }
 }
 
-fn build_panel_suggestions(query: &str, prefs: &Prefs) -> Vec<Suggestion> {
-    suggest_panel_commands(query, prefs)
+fn build_panel_suggestions(query: &str, prefs: &Prefs, extra: &[CommandTarget]) -> Vec<Suggestion> {
+    suggest_panel_commands(query, prefs, extra)
         .into_iter()
-        .filter_map(|command| {
-            let panel = prefs.panel_layout().find(command.panel)?;
-            Some(Suggestion {
-                icon: panel.icon.asset(),
-                title: command.title(panel),
-                detail: None,
-                target: SuggestionTarget::Panel(command),
-            })
+        .map(|(command, title, icon)| Suggestion {
+            icon,
+            title,
+            detail: None,
+            target: SuggestionTarget::Panel(command),
         })
         .collect()
 }
@@ -148,6 +147,7 @@ pub struct Toolbar {
     login_eligible: bool,
     login_focus: FocusHandle,
     suggestions: Vec<Suggestion>,
+    command_targets: Vec<CommandTarget>,
     selected: usize,
     _input_subscription: Subscription,
 }
@@ -175,6 +175,7 @@ impl Toolbar {
             login_eligible: false,
             login_focus: cx.focus_handle(),
             suggestions: Vec::new(),
+            command_targets: Vec::new(),
             selected: 0,
             _input_subscription: subscription,
         }
@@ -240,6 +241,10 @@ impl Toolbar {
         Settings::from_prefs(&self.prefs.borrow())
     }
 
+    pub(super) fn set_address_targets(&mut self, targets: Vec<CommandTarget>) {
+        self.command_targets = targets;
+    }
+
     fn refresh_suggestions(&mut self, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value();
         if text.trim().is_empty() {
@@ -247,7 +252,7 @@ impl Toolbar {
             return;
         }
         self.suggestions = if let Some(query) = panel_command_query(&text) {
-            build_panel_suggestions(query, &self.prefs.borrow())
+            build_panel_suggestions(query, &self.prefs.borrow(), &self.command_targets)
         } else {
             self.navigation_suggestions(&text)
         };

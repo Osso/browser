@@ -80,6 +80,15 @@ const fn panel_container_pref(name: &'static str) -> PrefEntry {
 #[path = "browser/appearance_prefs.rs"]
 mod appearance;
 
+const fn string_pref(name: &'static str, description: &'static str) -> PrefEntry {
+    PrefEntry {
+        name,
+        kind: PrefKind::String,
+        default: PrefValueRef::Str(""),
+        description,
+    }
+}
+
 const fn sidebar_bool(name: &'static str, default: bool, description: &'static str) -> PrefEntry {
     PrefEntry {
         name,
@@ -175,6 +184,24 @@ static PREFS: &[PrefEntry] = &[
         default: PrefValueRef::Str(""),
         description: "Optional prefix after the equals sign for Move tab to panel queries.",
     },
+    sidebar_bool(
+        "omnibox.reopen_in_container",
+        true,
+        "Offer Reopen tab in container commands after the equals sign.",
+    ),
+    string_pref(
+        "omnibox.reopen_in_container_prefix",
+        "Optional prefix for Reopen tab in container commands.",
+    ),
+    sidebar_bool(
+        "omnibox.move_to_group",
+        true,
+        "Offer Move tab to group commands after the equals sign.",
+    ),
+    string_pref(
+        "omnibox.move_to_group_prefix",
+        "Optional prefix for Move tab to group commands.",
+    ),
     PrefEntry {
         name: "privacy.tracking_prevention",
         kind: PrefKind::Bool,

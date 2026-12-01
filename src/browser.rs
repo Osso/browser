@@ -525,7 +525,9 @@ impl Browser {
             state.can_forward,
         );
         let login_eligible = state.login_eligible && crate::enpass::origin_of(&url).is_some();
+        let command_targets = self.additional_address_targets();
         self.toolbar.update(cx, |toolbar, cx| {
+            toolbar.set_address_targets(command_targets);
             toolbar.set_login_eligible(login_eligible);
             toolbar.set_page(&url, loading, back, forward, window, cx)
         });
@@ -541,7 +543,7 @@ impl Browser {
     ) {
         match event {
             ToolbarEvent::Navigate(url) => self.navigate_from_address(url.clone(), window, cx),
-            ToolbarEvent::PanelCommand(command) => self.apply_panel_command(*command, window, cx),
+            ToolbarEvent::PanelCommand(command) => self.apply_panel_command(command, window, cx),
             ToolbarEvent::Back => self.go_back(),
             ToolbarEvent::Forward => self.go_forward(),
             ToolbarEvent::Reload => self.reload(),
