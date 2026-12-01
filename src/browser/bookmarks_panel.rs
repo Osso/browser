@@ -71,6 +71,7 @@ pub(super) struct BookmarksPanel {
     pub(super) tree: Rc<Bookmarks>,
     store: Entity<BookmarkStore>,
     folded: HashSet<BookmarkId>,
+    scroll: ScrollHandle,
     search_expanded: HashSet<BookmarkId>,
     icons: HashMap<String, Arc<Image>>,
     queried: HashSet<String>,
@@ -85,6 +86,7 @@ impl BookmarksPanel {
             tree: store.read(cx).tree.clone(),
             store,
             folded: HashSet::new(),
+            scroll: ScrollHandle::new(),
             search_expanded: HashSet::new(),
             icons: HashMap::new(),
             queried: HashSet::new(),
@@ -400,8 +402,10 @@ impl Browser {
         let rows =
             v_flex()
                 .id(("bookmarks-list", usize::from(filtering)))
-                .when(filtering, |list| {
-                    list.track_scroll(&self.sidebar_search.scroll)
+                .track_scroll(if filtering {
+                    &self.sidebar_search.scroll
+                } else {
+                    &self.bookmarks.scroll
                 })
                 .flex_1()
                 .min_h_0()
@@ -426,6 +430,16 @@ impl Browser {
                 .err()
                 .map(|message| div().p_2().child(message.clone())),
         )
+    }
+
+    pub(super) fn scroll_bookmarks_to_edge(&self, cx: &mut Context<Self>) {
+        let handle = &self.bookmarks.scroll;
+        if handle.offset().y < px(0.) {
+            handle.set_offset(point(px(0.), px(0.)));
+        } else {
+            handle.set_offset(point(px(0.), -handle.max_offset().y));
+        }
+        cx.notify();
     }
 
     fn render_bookmark_row(

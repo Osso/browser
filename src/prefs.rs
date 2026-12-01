@@ -289,6 +289,40 @@ static PREFS: &[PrefEntry] = &[
         default: PrefValueRef::Bool(true),
         description: "Hide sidebar panels that have no tabs.",
     },
+    PrefEntry {
+        name: "sidebar.nav_mode",
+        kind: PrefKind::Choice(&["horizontal", "vertical", "hidden"]),
+        default: PrefValueRef::Str("horizontal"),
+        description: "Position of the panel navigation bar.",
+    },
+    PrefEntry {
+        name: "sidebar.nav_side",
+        kind: PrefKind::Choice(&["left", "right"]),
+        default: PrefValueRef::Str("left"),
+        description: "Side of the sidebar used by vertical panel navigation.",
+    },
+    PrefEntry {
+        name: "sidebar.active_bookmarks_click",
+        kind: PrefKind::Choice(&["none", "scroll"]),
+        default: PrefValueRef::Str("none"),
+        description: "Action for clicking the active Bookmarks panel again.",
+    },
+    sidebar_bool(
+        "sidebar.hide_unloaded_panels",
+        false,
+        "Move panels that contain only unloaded tabs to the hidden panels picker.",
+    ),
+    sidebar_bool(
+        "tabs.show_new_tab_buttons",
+        true,
+        "Show the sidebar new-tab button and shortcuts.",
+    ),
+    PrefEntry {
+        name: "tabs.new_tab_bar_position",
+        kind: PrefKind::Choice(&["after_tabs", "bottom"]),
+        default: PrefValueRef::Str("after_tabs"),
+        description: "Place the new-tab bar after the tabs or at the bottom of the sidebar.",
+    },
     sidebar_bool(
         "sidebar.nav_inline",
         true,

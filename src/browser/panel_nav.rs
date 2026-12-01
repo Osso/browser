@@ -1,5 +1,7 @@
 //! Sidebar nav layout, panel drag reordering, and optional launcher buttons.
 
+mod audio;
+mod order;
 mod popups;
 
 use gpui_kit::component::tooltip::Tooltip;
@@ -15,7 +17,7 @@ use super::style::{self, icon, scaled_px};
 use super::tab_adornments::urgent_dot;
 use super::tab_menu::Target;
 use super::{Browser, SidebarView, ToggleSearch};
-use crate::panel_layout::{NavControl, NavItem, nav_items};
+use crate::panel_layout::{AuxiliaryPanelKind, NavControl, NavItem, nav_items};
 use crate::tabs::PanelId;
 
 const BOOKMARKS: &[u8] = super::bookmarks_panel::BOOKMARKS_NAV;
@@ -33,6 +35,7 @@ struct DraggedPanel(PanelId);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Entry {
     Panel(PanelId),
+    Auxiliary(PanelId),
     Control(NavControl),
     Spacer,
     Delimiter,
@@ -45,14 +48,42 @@ struct NavPlan {
     hidden: Vec<Entry>,
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum NavMode {
+    Inline,
+    Wrap,
+    Left,
+    Right,
+    Hidden,
+}
+
 impl Browser {
-    pub(super) fn render_sidebar_nav(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let inline = self.prefs.borrow().bool("sidebar.nav_inline");
+    pub(super) fn nav_mode(&self) -> NavMode {
+        let prefs = self.prefs.borrow();
+        match prefs.str("sidebar.nav_mode") {
+            "hidden" => NavMode::Hidden,
+            "vertical" if prefs.str("sidebar.nav_side") == "right" => NavMode::Right,
+            "vertical" => NavMode::Left,
+            _ if prefs.bool("sidebar.nav_inline") => NavMode::Inline,
+            _ => NavMode::Wrap,
+        }
+    }
+
+    pub(super) fn render_sidebar_nav(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let mode = self.nav_mode();
+        let inline = mode == NavMode::Inline;
         let nav = self.plan_nav(inline);
         let width = nav_button_width(nav.visible.len(), inline);
         nav_bar_frame(&self.sidebar_appearance)
-            .when(!inline, |bar| {
+            .when(mode == NavMode::Wrap, |bar| {
                 bar.flex_wrap().h_auto().min_h(scaled_px(style::NAV_HEIGHT))
+            })
+            .when(matches!(mode, NavMode::Left | NavMode::Right), |bar| {
+                bar.flex_col()
+                    .h_full()
+                    .w(scaled_px(style::NAV_HEIGHT))
+                    .py_1()
+                    .mb_0()
             })
             .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
                 this.sidebar_scroll(WheelZone::Navigation, event, window, cx);
@@ -63,13 +94,12 @@ impl Browser {
                     .map(|entry| self.render_nav_entry(entry, width, cx)),
             )
             .when(self.hidden_panels_open, |bar| {
-                bar.child(deferred(self.render_nav_picker(nav.hidden, cx)))
+                bar.child(deferred(self.render_nav_picker(nav.hidden, mode, cx)))
             })
     }
 
     pub(super) fn visible_nav_panels(&self) -> Vec<PanelId> {
-        let inline = self.prefs.borrow().bool("sidebar.nav_inline");
-        self.plan_nav(inline)
+        self.plan_nav(self.nav_mode() == NavMode::Inline)
             .visible
             .into_iter()
             .filter_map(|entry| match entry {
@@ -83,15 +113,20 @@ impl Browser {
         let prefs = self.prefs.borrow();
         let panels = prefs.panel_layout().panels();
         let hide_empty = prefs.bool("sidebar.hide_empty_panels");
+        let hide_unloaded = prefs.bool("sidebar.hide_unloaded_panels");
         let items =
             nav_items(prefs.str("sidebar.nav_layout")).expect("validated navigation layout");
         let mut plan = NavPlan::default();
         for item in items {
             match item {
-                NavItem::Panels => plan.add_panels(panels.iter().map(|panel| panel.id), |panel| {
-                    let empty = self.tree.count(panel) == 0;
-                    self.manually_hidden_panels.contains(&panel) || (hide_empty && empty)
-                }),
+                NavItem::Panels => {
+                    plan.add_panels(panels.iter().map(|panel| panel.id), |id| {
+                        self.is_nav_panel_hidden(id, hide_empty, hide_unloaded)
+                    });
+                    for panel in prefs.panel_layout().auxiliary_panels() {
+                        plan.add_entry(Entry::Auxiliary(panel.id), panel.hidden);
+                    }
+                }
                 NavItem::Control(NavControl::Search)
                     if prefs.str("search.bar_mode") != "dynamic" => {}
                 NavItem::Control(control) => plan.visible.push(Entry::Control(control)),
@@ -108,9 +143,21 @@ impl Browser {
         plan
     }
 
+    fn is_nav_panel_hidden(&self, panel: PanelId, hide_empty: bool, hide_unloaded: bool) -> bool {
+        if self.manually_hidden_panels.contains(&panel) {
+            return true;
+        }
+        let tabs = self.tree.panel_tab_ids(panel, true);
+        if tabs.is_empty() {
+            return hide_empty;
+        }
+        hide_unloaded && tabs.iter().all(|&id| self.is_unloaded(id))
+    }
+
     fn render_nav_entry(&self, entry: Entry, width: f32, cx: &mut Context<Self>) -> AnyElement {
         let button = match entry {
             Entry::Panel(panel) => self.render_nav_panel(panel, false, cx),
+            Entry::Auxiliary(id) => self.render_auxiliary_nav(id, false, cx),
             Entry::Control(control) => self.render_nav_control(control, false, cx),
             Entry::Picker => self.render_picker_toggle(cx),
             Entry::Spacer => return div().flex_1().into_any_element(),
@@ -142,6 +189,7 @@ impl Browser {
             picker,
         );
         let count = self.nav_panel_count(id);
+        let updates = self.panel_update_count(id);
         button
             .when(self.commands.selected_panel == Some(id), |button| {
                 button.border_1().border_color(style::accent())
@@ -149,11 +197,27 @@ impl Browser {
             .when_some(count, |button, count| {
                 button.child(count_badge(count, picker, appearance.frame_fg()))
             })
+            .when(
+                updates != 0 && self.prefs.borrow().bool("sidebar.nav_counts"),
+                |button| {
+                    button.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .top_0()
+                            .text_size(scaled_px(style::NAV_COUNT_FONT))
+                            .text_color(style::accent())
+                            .child(updates.to_string()),
+                    )
+                },
+            )
+            .children(self.render_panel_audio(id, cx))
             .when(self.panel_has_urgent_badge(id), |button| {
                 button.child(urgent_dot())
             })
             .map(|button| self.bind_panel_drag(button, id, label, cx))
             .map(|button| self.register_panel_transfer(button, id, cx))
+            .map(|button| self.bind_nav_control_drop(button, "panels", cx))
             .map(|button| self.bind_panel_button(button, id, picker, cx))
     }
 
@@ -269,9 +333,15 @@ impl Browser {
         }))
     }
 
-    fn render_nav_picker(&self, hidden: Vec<Entry>, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn render_nav_picker(
+        &self,
+        hidden: Vec<Entry>,
+        mode: NavMode,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let button = |entry, cx: &mut Context<Self>| match entry {
             Entry::Panel(id) => self.render_nav_panel(id, true, cx),
+            Entry::Auxiliary(id) => self.render_auxiliary_nav(id, true, cx),
             Entry::Control(control) => self.render_nav_control(control, true, cx),
             Entry::Picker | Entry::Spacer | Entry::Delimiter => {
                 unreachable!("only buttons overflow")
@@ -280,8 +350,11 @@ impl Browser {
         v_flex()
             .id("hidden-panels")
             .absolute()
-            .top_full()
-            .left(scaled_px(style::MARGIN))
+            .when(matches!(mode, NavMode::Inline | NavMode::Wrap), |picker| {
+                picker.top_full().left(scaled_px(style::MARGIN))
+            })
+            .when(mode == NavMode::Left, |picker| picker.top_0().left_full())
+            .when(mode == NavMode::Right, |picker| picker.top_0().right_full())
             .w(scaled_px(style::SIDEBAR_WIDTH - 2. * style::MARGIN))
             .max_h(scaled_px(style::NAV_PICKER_MAX_HEIGHT))
             .overflow_y_scroll()
@@ -295,7 +368,8 @@ impl Browser {
                 let nav_top = scaled_px(style::SIDEBAR_TOP);
                 let inside_nav = event.position.x < scaled_px(style::SIDEBAR_WIDTH)
                     && event.position.y < nav_top + scaled_px(style::NAV_HEIGHT);
-                if !inside_nav {
+                let vertical = matches!(this.nav_mode(), NavMode::Left | NavMode::Right);
+                if vertical || !inside_nav {
                     this.hidden_panels_open = false;
                     cx.notify();
                 }
@@ -319,11 +393,25 @@ impl Browser {
             active,
             picker,
         )
-        .when(control == NavControl::Remute, |control| {
-            control.on_mouse_up(
+        .when(control == NavControl::AddPanel, |button| {
+            button.on_mouse_up(
                 MouseButton::Right,
-                cx.listener(|this, _, window, cx| this.select_audible_tab(window, cx)),
+                cx.listener(|this, event: &MouseUpEvent, window, cx| {
+                    this.open_tab_menu(Target::AddPanel, event.position, window, cx);
+                }),
             )
+        })
+        .map(|button| self.bind_nav_control_drag(button, control, label, cx))
+        .when(control == NavControl::Remute, |control| {
+            control
+                .on_mouse_up(
+                    MouseButton::Middle,
+                    cx.listener(|this, _, _, cx| this.toggle_nav_audio(None, cx)),
+                )
+                .on_mouse_up(
+                    MouseButton::Right,
+                    cx.listener(|this, _, window, cx| this.select_audible_tab(window, cx)),
+                )
         })
         .on_click(cx.listener(move |this, _, window, cx| {
             this.hidden_panels_open = false;
@@ -375,9 +463,67 @@ impl Browser {
             NavControl::Remute => self.remute_audio_tabs(cx),
             NavControl::Collapse => self.tree.collapse_inactive(self.active_panel, self.active),
             NavControl::Expand => self.tree.expand_panel(self.active_panel),
-            NavControl::Bookmarks => self.toggle_sidebar_view(SidebarView::Bookmarks, window, cx),
+            NavControl::Bookmarks => self.select_bookmarks_launcher(window, cx),
             NavControl::History => self.toggle_history(window, cx),
             NavControl::RecentlyClosed => self.toggle_recently_closed(window, cx),
+        }
+    }
+
+    fn select_bookmarks_launcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sidebar_destination() == Destination::Bookmarks
+            && self.active_auxiliary_panel().is_none()
+        {
+            self.bookmarks_reclick(cx);
+            return;
+        }
+        self.active_auxiliary = None;
+        self.show_sidebar_view(SidebarView::Bookmarks, window, cx);
+    }
+
+    fn render_auxiliary_nav(
+        &self,
+        id: PanelId,
+        picker: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let panel = self
+            .auxiliary_panel(id)
+            .expect("registered auxiliary panel");
+        let active = self
+            .active_auxiliary_panel()
+            .is_some_and(|current| current.id == id);
+        let color = self.sidebar_appearance.marker_color(panel.color);
+        nav_item_button(
+            &self.sidebar_appearance,
+            ("aux-nav", id),
+            panel.icon.asset(),
+            color,
+            panel.name.into(),
+            active,
+            picker,
+        )
+        .on_mouse_up(
+            MouseButton::Right,
+            cx.listener(move |this, event: &MouseUpEvent, window, cx| {
+                this.open_tab_menu(Target::Auxiliary(id), event.position, window, cx);
+            }),
+        )
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.hidden_panels_open = false;
+            if picker {
+                this.set_auxiliary_panel_hidden(id, false, cx);
+            }
+            if active && panel.kind == AuxiliaryPanelKind::Bookmarks {
+                this.bookmarks_reclick(cx);
+            } else {
+                this.select_auxiliary_panel(id, window, cx);
+            }
+        }))
+    }
+
+    fn bookmarks_reclick(&self, cx: &mut Context<Self>) {
+        if self.prefs.borrow().str("sidebar.active_bookmarks_click") == "scroll" {
+            self.scroll_bookmarks_to_edge(cx);
         }
     }
 
@@ -420,12 +566,15 @@ impl Browser {
 impl NavPlan {
     fn add_panels(&mut self, ids: impl Iterator<Item = PanelId>, hide: impl Fn(PanelId) -> bool) {
         for id in ids {
-            let destination = if hide(id) {
-                &mut self.hidden
-            } else {
-                &mut self.visible
-            };
-            destination.push(Entry::Panel(id));
+            self.add_entry(Entry::Panel(id), hide(id));
+        }
+    }
+
+    fn add_entry(&mut self, entry: Entry, hidden: bool) {
+        if hidden {
+            self.hidden.push(entry);
+        } else {
+            self.visible.push(entry);
         }
     }
 
@@ -441,13 +590,17 @@ impl NavPlan {
         ];
         let launchers = shortcuts
             .into_iter()
-            .filter(|(key, _)| prefs.bool(key))
+            .filter(|(key, control)| {
+                prefs.bool(key) && !self.visible.contains(&Entry::Control(*control))
+            })
             .map(|(_, control)| Entry::Control(control));
+        let launchers: Vec<_> = launchers.collect();
         self.visible.splice(position..position, launchers);
         if prefs.bool("sidebar.subpanel_history") && prefs.bool("sidebar.history_subpanel") {
             self.hidden.push(Entry::Control(NavControl::History));
         }
-        if prefs.bool("sidebar.subpanel_recently_closed") {
+        let recent = Entry::Control(NavControl::RecentlyClosed);
+        if prefs.bool("sidebar.subpanel_recently_closed") && !self.visible.contains(&recent) {
             self.hidden.push(Entry::Control(NavControl::RecentlyClosed));
         }
     }

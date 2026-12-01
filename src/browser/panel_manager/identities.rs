@@ -495,7 +495,7 @@ impl ContainerEditor {
     }
 }
 
-fn next_color(current: ContainerColor) -> ContainerColor {
+pub(super) fn next_color(current: ContainerColor) -> ContainerColor {
     let colors = [
         ContainerColor::Blue,
         ContainerColor::Turquoise,

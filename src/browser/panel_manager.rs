@@ -1,5 +1,6 @@
 //! Panel editor, removal prompt, and runtime policy for editable tab panels.
 
+mod auxiliary;
 mod editor;
 mod identities;
 
@@ -18,6 +19,7 @@ use crate::tabs::{PanelId, Placement};
 
 pub(super) enum PanelPopup {
     Edit(editor::Editor),
+    Auxiliary(auxiliary::AuxiliaryEditor),
     Identities(identities::IdentityPopup),
     Remove {
         panel: PanelId,

@@ -131,6 +131,7 @@ struct TabState {
     loading: bool,
     playing: bool,
     muted: bool,
+    media_paused: bool,
     favicon: Option<Arc<Image>>,
     cached_favicon: Option<PathBuf>,
     session_history: Option<String>,
@@ -200,6 +201,7 @@ pub struct Browser {
     commands: commands::CommandState,
     mouse: mouse::SidebarMouse,
     sidebar_view: SidebarView,
+    active_auxiliary: Option<PanelId>,
     sidebar_appearance: appearance::SidebarAppearance,
     tab_hover: tab_preview::TabHover,
     tab_badges: tab_adornments::BadgeRules,
@@ -266,6 +268,7 @@ impl Browser {
             commands: commands::CommandState::default(),
             mouse: mouse::SidebarMouse::default(),
             sidebar_view: SidebarView::Tabs,
+            active_auxiliary: None,
             sidebar_appearance,
             tab_hover: tab_preview::TabHover::default(),
             tab_badges,
@@ -455,6 +458,7 @@ impl Browser {
             }
             if changed {
                 state.adornments.clear_title_idle();
+                state.media_paused = false;
                 state.cached_favicon = None;
                 state.session_history = None;
             }
@@ -795,6 +799,7 @@ impl Browser {
         } else {
             view
         };
+        self.active_auxiliary = None;
         self.show_sidebar_view(target, window, cx);
     }
 

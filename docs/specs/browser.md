@@ -128,6 +128,14 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [x] A container tab shows a 3 px container-color bar at the right of its row, or a short underline when pinned (`containers_check.py`)
 - [ ] `Command::SetContainer(tab, container)` reopens the current URL without moving the tab. A site assignment takes precedence over a manual change
 
+### Panel navigation and routing
+
+- [ ] The navigation bar supports a single row with overflow, wrapping, a left or right vertical strip, and hidden mode. Empty or explicitly hidden panels remain reachable in the picker, as do unload-only panels if `sidebar.hide_unloaded_panels` is enabled.
+- [ ] The Add panel menu creates named Bookmarks or History panel instances. Their settings, icon, color and hidden state persist.
+- [ ] A panel may route tabs by URL, container and tree depth, and route unmatched web pages to a chosen panel. Automatic moves follow the active tab by default. A panel can request a container override for a branch dropped on its button.
+- [ ] The new-tab bar is visible after the tabs by default. Preferences can hide it or fix it at the bottom of the sidebar.
+- [ ] Navigation panel badges show unread changes and media state. Audio controls can mute, pause or resume top-document media, or select a tab. The global media control can also pause or resume playback.
+
 ### Tab tree and drag and drop
 
 The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py` exercise the window on an isolated seat.

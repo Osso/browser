@@ -60,7 +60,11 @@ impl Browser {
             Action::NewInContainer(_)
             | Action::CreateContainer
             | Action::ManageContainers
-            | Action::ManageShortcuts => unreachable!("new-tab menu action"),
+            | Action::ManageShortcuts
+            | Action::CreateAuxiliary(_)
+            | Action::EditAuxiliary
+            | Action::HideAuxiliary
+            | Action::RemoveAuxiliary => unreachable!("not a tab menu action"),
             Action::Color(color) => self.color_tabs(ids, color),
             Action::Sort(key, reverse) => self.sort_tabs(ids, key, reverse),
             Action::Pin(pinned) => {

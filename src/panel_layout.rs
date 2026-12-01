@@ -113,6 +113,9 @@ fn nav_item(token: &str) -> Result<NavItem, String> {
         "remute_audio_tabs" => NavControl::Remute,
         "collapse" => NavControl::Collapse,
         "expand" => NavControl::Expand,
+        "bookmarks" => NavControl::Bookmarks,
+        "history" => NavControl::History,
+        "recently_closed" => NavControl::RecentlyClosed,
         token if token.starts_with("sp-") => return Ok(NavItem::Spacer),
         token if token.starts_with("sd-") => return Ok(NavItem::Delimiter),
         _ => return Err(format!("Unknown navigation item {token:?}")),
@@ -413,6 +416,33 @@ impl PanelLayout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn move_rules_prefer_matches_and_exclude_nonmatching_web_pages() {
+        let mut layout = PanelLayout::default();
+        let notes = layout.insert(Panel {
+            name: "Notes".into(),
+            move_rules: vec![MoveRule {
+                url: r"/^https:\/\/notes\.example\//".into(),
+                container: Some("work".into()),
+                top_level_only: true,
+            }],
+            move_excluded_to: Some(0),
+            ..Panel::default()
+        });
+        let url = "https://notes.example/work";
+        assert_eq!(layout.route_tab(0, url, Some("work"), true), Some(notes));
+        assert_eq!(layout.route_tab(0, url, Some("work"), false), None);
+        assert_eq!(layout.route_tab(0, url, None, true), None);
+        assert_eq!(
+            layout.route_tab(notes, "https://elsewhere.example/", Some("work"), true),
+            Some(0)
+        );
+        assert_eq!(
+            layout.route_tab(notes, "about:blank", Some("work"), true),
+            None
+        );
+    }
 
     #[test]
     fn panel_layout_orders_stable_ids_and_never_reuses_a_removed_id() {

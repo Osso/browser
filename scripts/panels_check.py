@@ -50,10 +50,13 @@ class Panels(Probe):
         self.seat.click(*self.text_at(label, region))
 
     def submit_editor(self):
-        _, shortcuts_y = self.text_at("New-tab shortcuts")
-        left = SIDEBAR_WIDTH * 3 // 5
-        footer = (left, shortcuts_y + seat_px(60), SIDEBAR_WIDTH - left, seat_px(43))
-        self.seat.click(*self.select_chip(ACCENT, footer))
+        def locate(image):
+            for label in ("Create", "Save"):
+                positions = text_positions(image, label, EDITOR, psm=11)
+                if positions:
+                    return positions[-1]
+            return None
+        self.seat.click(*self.wait("panel-editor-submit", locate))
 
     def select_chip(self, color, region):
         def locate(image):

@@ -9,6 +9,7 @@ use gpui_kit::*;
 
 use super::appearance::SidebarAppearance;
 use super::mouse::{self, WheelZone};
+use super::panel_nav::NavMode;
 use super::sidebar_search::{Destination, ResultKey, result_style};
 use super::style::{self, icon, scaled_px};
 use super::tab_adornments::{badge_mark, color_layer, unread_mark, urgent_dot};
@@ -117,7 +118,19 @@ impl Browser {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let appearance = &self.sidebar_appearance;
-        let inline = self.inline_hover_id(window.viewport_size());
+        let mode = self.nav_mode();
+        let contents = self.render_sidebar_contents(window, cx);
+        let body = match mode {
+            NavMode::Left => h_flex()
+                .h_full()
+                .child(self.render_sidebar_nav(cx))
+                .child(contents),
+            NavMode::Right => h_flex()
+                .h_full()
+                .child(contents)
+                .child(self.render_sidebar_nav(cx)),
+            _ => h_flex().h_full().child(contents),
+        };
         v_flex_full()
             .w(scaled_px(style::SIDEBAR_WIDTH))
             .pt(scaled_px(style::SIDEBAR_TOP))
@@ -133,7 +146,21 @@ impl Browser {
                 }
             }))
             .when_some(appearance.font.clone(), |this, font| this.font_family(font))
-            .child(self.render_sidebar_nav(cx))
+            .child(body)
+            .children(self.render_sidebar_notices(cx))
+            .children(self.render_recent_nav_popup(cx))
+            .children(self.render_panel_popup(cx))
+    }
+
+    fn render_sidebar_contents(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let inline = self.inline_hover_id(window.viewport_size());
+        let horizontal = matches!(self.nav_mode(), NavMode::Inline | NavMode::Wrap);
+        v_flex_full()
+            .flex_1()
+            .min_w_0()
+            .when(horizontal, |sidebar| {
+                sidebar.child(self.render_sidebar_nav(cx))
+            })
             .when(
                 !matches!(self.sidebar_destination(), Destination::Tabs(_)),
                 |sidebar| {
@@ -158,9 +185,6 @@ impl Browser {
                 Destination::History => this.child(self.history_panel.clone()),
                 Destination::Bookmarks => this.child(self.render_bookmarks_panel(cx)),
             })
-            .children(self.render_sidebar_notices(cx))
-            .children(self.render_recent_nav_popup(cx))
-            .children(self.render_panel_popup(cx))
     }
 
     pub(super) fn update_nav_drag_hover(

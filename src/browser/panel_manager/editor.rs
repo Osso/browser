@@ -9,7 +9,7 @@ use crate::browser::appearance::SidebarAppearance;
 use crate::browser::sidebar::icon_svg;
 use crate::browser::style::{self, container_color, scaled_px};
 use crate::containers::{ContainerColor, Containers};
-use crate::panel_layout::{NewTabButton, Panel, PanelIcon};
+use crate::panel_layout::{MoveRule, NewTabButton, Panel, PanelIcon};
 use crate::tabs::PanelId;
 
 const COLORS: &[ContainerColor] = &[
@@ -29,6 +29,8 @@ pub(in crate::browser) struct Editor {
     draft: Panel,
     name: Entity<InputState>,
     shortcuts: Entity<InputState>,
+    rules: Entity<InputState>,
+    routing_open: bool,
     error: Option<String>,
     _enter: Subscription,
 }
@@ -55,6 +57,15 @@ impl Browser {
             input.focus(window, cx);
             input.select_all(window, cx);
         });
+        let rules =
+            cx.new(|cx| InputState::new(window, cx).placeholder("URL pattern or container:id"));
+        let value = draft
+            .move_rules
+            .iter()
+            .map(format_rule)
+            .collect::<Vec<_>>()
+            .join(" ");
+        rules.update(cx, |input, cx| input.set_value(value, window, cx));
         let enter = cx.subscribe_in(&name, window, |this, _, event, window, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
                 this.save_panel_editor(window, cx);
@@ -66,6 +77,8 @@ impl Browser {
             draft,
             name,
             shortcuts,
+            rules,
+            routing_open: false,
             error: None,
             _enter: enter,
         }));
@@ -96,17 +109,15 @@ impl Browser {
     }
 
     fn cycle_panel_container(&mut self, cx: &mut Context<Self>) {
-        let Some(PanelPopup::Edit(editor)) = &mut self.panel_popup else {
-            return;
-        };
-        let containers = self.containers.entries();
-        let current = editor.draft.default_container.as_deref();
-        let next = match current {
-            None => containers.first(),
-            Some(id) => containers.iter().skip_while(|item| item.id != id).nth(1),
-        };
-        editor.draft.default_container = next.map(|item| item.id.clone());
-        cx.notify();
+        let ids: Vec<_> = self
+            .ordered_containers()
+            .into_iter()
+            .map(|item| item.id.clone())
+            .collect();
+        self.update_panel_draft(cx, |panel| {
+            panel.default_container =
+                super::identities::next_item(&ids, panel.default_container.as_ref()).cloned()
+        });
     }
 
     pub(in crate::browser) fn render_panel_popup(
@@ -116,6 +127,9 @@ impl Browser {
         let popup = self.panel_popup.as_ref()?;
         let content = match popup {
             PanelPopup::Edit(editor) => self.render_panel_editor(editor, cx).into_any_element(),
+            PanelPopup::Auxiliary(editor) => {
+                self.render_auxiliary_editor(editor, cx).into_any_element()
+            }
             PanelPopup::Identities(popup) => self.render_identity_popup(popup, cx),
             PanelPopup::Remove { panel, error } => self
                 .render_panel_removal(*panel, error.as_deref(), cx)
@@ -168,6 +182,21 @@ impl Browser {
             .child(Input::new(&editor.shortcuts).small())
             .child(field_label("Separate entries with spaces."))
             .children(editor.error.as_deref().map(error_text))
+            .child(
+                popup_button("panel-routing", "Routing and drop rules").on_click(cx.listener(
+                    |this, _, _, cx| {
+                        if let Some(PanelPopup::Edit(editor)) = &mut this.panel_popup {
+                            editor.routing_open = !editor.routing_open;
+                            cx.notify();
+                        }
+                    },
+                )),
+            )
+            .children(
+                editor
+                    .routing_open
+                    .then(|| self.render_routing_editor(editor, cx)),
+            )
             .child(editor_footer(creating, cx))
     }
 
@@ -179,6 +208,61 @@ impl Browser {
             .map_or("No container", |item| item.name.as_str());
         popup_button("panel-container", name.to_owned())
             .on_click(cx.listener(|this, _, _, cx| this.cycle_panel_container(cx)))
+    }
+
+    fn render_routing_editor(&self, editor: &Editor, cx: &mut Context<Self>) -> Div {
+        let drop = match editor.draft.drop_container.as_deref() {
+            None => "Keep the original container",
+            Some("") => "No container",
+            Some(id) => self
+                .containers
+                .find(id)
+                .map_or("Unknown container", |entry| entry.name.as_str()),
+        };
+        let excluded = editor
+            .draft
+            .move_excluded_to
+            .map_or_else(|| "Stay in panel".into(), |id| self.panel(id).name.clone());
+        v_flex()
+            .gap_1()
+            .child(field_label("Container for dropped tabs"))
+            .child(
+                popup_button("drop-container", drop.to_owned())
+                    .on_click(cx.listener(|this, _, _, cx| this.cycle_drop_container(cx))),
+            )
+            .child(field_label("Move rules (space-separated)"))
+            .child(Input::new(&editor.rules).small())
+            .child(field_label(
+                "URL, /regexp/, or container:id. Prefix top: for roots.",
+            ))
+            .child(field_label("If no rule matches"))
+            .child(
+                popup_button("excluded-panel", excluded)
+                    .on_click(cx.listener(|this, _, _, cx| this.cycle_excluded_panel(cx))),
+            )
+    }
+
+    fn cycle_drop_container(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<_> = std::iter::once(String::new())
+            .chain(
+                self.ordered_containers()
+                    .into_iter()
+                    .map(|item| item.id.clone()),
+            )
+            .collect();
+        self.update_panel_draft(cx, |panel| {
+            panel.drop_container =
+                super::identities::next_item(&ids, panel.drop_container.as_ref()).cloned()
+        });
+    }
+
+    fn cycle_excluded_panel(&mut self, cx: &mut Context<Self>) {
+        let ids = self.panel_ids();
+        self.update_panel_draft(cx, |panel| {
+            let choices: Vec<_> = ids.into_iter().filter(|&id| id != panel.id).collect();
+            panel.move_excluded_to =
+                super::identities::next_item(&choices, panel.move_excluded_to.as_ref()).copied();
+        });
     }
 
     fn render_panel_removal(
@@ -258,13 +342,44 @@ impl Editor {
             .split_whitespace()
             .map(|entry| parse_shortcut(entry, containers))
             .collect::<Result<_, _>>()?;
-        let default_container = self.draft.default_container.clone();
+        let move_rules = self
+            .rules
+            .read(cx)
+            .value()
+            .split_whitespace()
+            .map(parse_rule)
+            .collect();
         Ok(Panel {
             name: name.into(),
             new_tab_buttons,
-            default_container,
+            move_rules,
             ..self.draft.clone()
         })
+    }
+}
+
+fn parse_rule(text: &str) -> MoveRule {
+    let top_only = text.strip_prefix("top:");
+    let text = top_only.unwrap_or(text);
+    let (container, url) = if let Some(tail) = text.strip_prefix("container:") {
+        let (id, url) = tail.split_once('@').unwrap_or((tail, ""));
+        (Some(id.to_owned()), url)
+    } else {
+        (None, text)
+    };
+    MoveRule {
+        url: url.into(),
+        container,
+        top_level_only: top_only.is_some(),
+    }
+}
+
+fn format_rule(rule: &MoveRule) -> String {
+    let top = if rule.top_level_only { "top:" } else { "" };
+    match rule.container.as_deref() {
+        Some(id) if rule.url.is_empty() => format!("{top}container:{id}"),
+        Some(id) => format!("{top}container:{id}@{}", rule.url),
+        None => format!("{top}{}", rule.url),
     }
 }
 

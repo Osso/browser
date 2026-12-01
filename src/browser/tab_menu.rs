@@ -32,6 +32,8 @@ pub(super) enum Target {
     Tab(TabId),
     Panel(PanelId),
     NewTab(PanelId),
+    Auxiliary(PanelId),
+    AddPanel,
 }
 
 struct Menu {
@@ -81,6 +83,10 @@ pub(super) enum Action {
     CreateContainer,
     ManageContainers,
     ManageShortcuts,
+    CreateAuxiliary(crate::panel_layout::AuxiliaryPanelKind),
+    EditAuxiliary,
+    HideAuxiliary,
+    RemoveAuxiliary,
     Color(Option<u32>),
     Sort(SortKey, bool),
     Pin(bool),
@@ -185,6 +191,8 @@ impl Browser {
             }
             Target::Panel(panel) => self.panel_menu_entries(panel),
             Target::NewTab(panel) => self.new_tab_menu_entries(panel),
+            Target::Auxiliary(_) => self.auxiliary_menu_entries(),
+            Target::AddPanel => self.add_panel_menu_entries(),
         };
         let viewport = window.viewport_size();
         let backdrop = div()
@@ -358,6 +366,56 @@ impl Browser {
         }
     }
 
+    fn auxiliary_menu_entries(&self) -> Menu {
+        Menu {
+            tools: Vec::new(),
+            rows: vec![
+                Row::action("Panel settings", Action::EditAuxiliary),
+                Row::action("Hide panel", Action::HideAuxiliary),
+                Row::action("Remove panel", Action::RemoveAuxiliary),
+            ],
+        }
+    }
+
+    fn add_panel_menu_entries(&self) -> Menu {
+        use crate::panel_layout::AuxiliaryPanelKind;
+        Menu {
+            tools: Vec::new(),
+            rows: vec![
+                Row::action("New tab panel", Action::NewPanel),
+                Row::action(
+                    "New bookmarks panel",
+                    Action::CreateAuxiliary(AuxiliaryPanelKind::Bookmarks),
+                ),
+                Row::action(
+                    "New history panel",
+                    Action::CreateAuxiliary(AuxiliaryPanelKind::History),
+                ),
+            ],
+        }
+    }
+
+    fn run_auxiliary_action(
+        &mut self,
+        id: PanelId,
+        action: Action,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            Action::EditAuxiliary => self.edit_auxiliary_panel_popup(id, window, cx),
+            Action::RemoveAuxiliary => self.remove_auxiliary_panel(id, window, cx),
+            Action::HideAuxiliary => {
+                self.set_auxiliary_panel_hidden(id, true, cx);
+                if self.active_auxiliary == Some(id) {
+                    self.active_auxiliary = None;
+                    self.show_sidebar_view(super::SidebarView::Tabs, window, cx);
+                }
+            }
+            _ => unreachable!("not an auxiliary panel action"),
+        }
+    }
+
     fn run_menu_action(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         let Some(menu) = self.tab_menu.take() else {
             return;
@@ -370,6 +428,14 @@ impl Browser {
             }
             Target::Panel(panel) => self.run_panel_action(panel, action, window, cx),
             Target::NewTab(panel) => self.run_new_tab_action(panel, action, window, cx),
+            Target::Auxiliary(panel) => self.run_auxiliary_action(panel, action, window, cx),
+            Target::AddPanel => match action {
+                Action::NewPanel => self.create_panel_popup(Vec::new(), window, cx),
+                Action::CreateAuxiliary(kind) => {
+                    self.create_auxiliary_panel_popup(kind, window, cx)
+                }
+                _ => unreachable!("not a create panel action"),
+            },
         }
         cx.notify();
     }

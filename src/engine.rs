@@ -28,6 +28,7 @@ use wpe_webkit::{
 mod session_history;
 mod sessions;
 mod tab_containers;
+mod tab_media;
 mod tab_unload;
 pub use tab_unload::RestoredView;
 use tab_unload::UnloadedTab;
@@ -77,6 +78,7 @@ pub enum Command {
     /// Reopens the current URL without moving or renumbering the tab.
     SetContainer(TabId, Option<ContainerId>),
     UpdateContainers(Arc<Containers>),
+    SetMediaPaused(TabId, bool),
     Back(TabId),
     Forward(TabId),
     Reload(TabId),
@@ -1063,6 +1065,9 @@ impl EngineState {
                 self.with_tab(tab, |t| t.web_view.set_is_muted(muted))
             }
             Command::Load { tab, url } => self.with_tab(tab, |t| t.web_view.load_uri(&url)),
+            Command::SetMediaPaused(tab, paused) => {
+                self.with_tab(tab, |t| tab_media::set_media_paused(&t.web_view, paused))
+            }
             Command::Input { tab, input } => self.send_tab_input(tab, input),
             Command::Focus { tab, focused } => self.with_tab(tab, |t| match focused {
                 true => t.view.focus_in(),

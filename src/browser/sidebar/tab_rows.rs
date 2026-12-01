@@ -14,6 +14,7 @@ struct VisibleRows {
     rows: Vec<Row>,
     swept: Vec<TabId>,
     inline: Option<TabId>,
+    embedded_bar: bool,
 }
 
 impl Browser {
@@ -33,11 +34,16 @@ impl Browser {
         } else {
             &self.sidebar_search.tab_list
         };
-        let footer_count = if show_actions { 2 } else { 0 };
+        let prefs = self.prefs.borrow();
+        let show_bar = show_actions && prefs.bool("tabs.show_new_tab_buttons");
+        let fixed_bar = show_bar && prefs.str("tabs.new_tab_bar_position") == "bottom";
+        drop(prefs);
+        let embedded_bar = show_bar && !fixed_bar;
+        let footer_count = usize::from(show_actions) + usize::from(embedded_bar);
         let row_pitch =
             scaled_px(self.sidebar_appearance.row_height() + self.sidebar_appearance.margin);
         resize_tab_list(state, rows.len() + footer_count, row_pitch);
-        let height = self.tab_list_height(&rows, inline, show_actions);
+        let height = self.tab_list_height(&rows, inline, show_actions, embedded_bar);
         let sticky = if show_actions {
             self.render_sticky_ancestors(&rows, cx)
         } else {
@@ -47,6 +53,7 @@ impl Browser {
             rows,
             swept: self.ranged_tabs(),
             inline,
+            embedded_bar,
         };
         let render =
             cx.processor(move |this, index, _, cx| this.render_list_item(&visible, index, cx));
@@ -65,18 +72,39 @@ impl Browser {
             .when(show_actions, |sidebar| {
                 sidebar.child(self.render_tab_list_end("tab-list-tail", None, cx).flex_1())
             })
+            .when(fixed_bar, |sidebar| {
+                let margin = scaled_px(self.sidebar_appearance.margin);
+                sidebar.child(
+                    div()
+                        .flex_none()
+                        .pb(margin)
+                        .child(self.render_new_tab_bar(cx)),
+                )
+            })
             .children(sticky)
             .child(self.sidebar_appearance.scrollbar(state))
     }
 
-    fn tab_list_height(&self, rows: &[Row], inline: Option<TabId>, show_actions: bool) -> Pixels {
+    fn tab_list_height(
+        &self,
+        rows: &[Row],
+        inline: Option<TabId>,
+        show_actions: bool,
+        embedded_bar: bool,
+    ) -> Pixels {
         let appearance = &self.sidebar_appearance;
         let row_pitch = appearance.row_height() + appearance.margin;
         let footer = if show_actions {
-            style::NEW_TAB_BUTTON + appearance.margin + TAB_LIST_END_HEIGHT
+            TAB_LIST_END_HEIGHT
         } else {
             0.
         };
+        let bar = if embedded_bar {
+            style::NEW_TAB_BUTTON + appearance.margin
+        } else {
+            0.
+        };
+        let footer = footer + bar;
         let height = scaled_px(rows.len() as f32 * row_pitch + footer);
         let visible_preview = inline.filter(|&id| rows.iter().any(|row| row.id == id));
         let preview = visible_preview.and_then(|id| self.inline_hover_height(id));
@@ -105,7 +133,7 @@ impl Browser {
                 .children(preview)
                 .into_any_element();
         }
-        if index == visible.rows.len() {
+        if visible.embedded_bar && index == visible.rows.len() {
             return div()
                 .pb(margin)
                 .child(self.render_new_tab_bar(cx))

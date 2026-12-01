@@ -122,11 +122,14 @@ impl Browser {
     }
 
     pub(super) fn window_title(&self) -> String {
-        let panel = match self.sidebar_view {
-            SidebarView::Tabs => self.panel(self.active_panel).name.clone(),
-            SidebarView::Bookmarks => "Bookmarks".into(),
-            SidebarView::History => "History".into(),
-        };
+        let panel = self.active_auxiliary_panel().map_or_else(
+            || match self.sidebar_view {
+                SidebarView::Tabs => self.panel(self.active_panel).name.clone(),
+                SidebarView::Bookmarks => "Bookmarks".into(),
+                SidebarView::History => "History".into(),
+            },
+            |panel| panel.name,
+        );
         let page = self
             .tabs
             .get(&self.active)
