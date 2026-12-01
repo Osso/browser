@@ -494,6 +494,7 @@ def seed_single_panel(profile):
 
 
 def check_single_panel_conversion(checks, seat):
+    checks.check(seat, "the single-panel browser opens", panel_text("new tab"), timeout=25)
     left, top = PANEL_TABS
     bounds = (left + 3, top + 3, left + MENU_WIDTH - 3, top + 490)
     menu = checks.check(seat, "the last Tabs panel offers conversion", popup_text(bounds, "convert to bookmarks"),
