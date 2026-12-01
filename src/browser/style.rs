@@ -33,7 +33,7 @@ pub const MARGIN: f32 = 2.0;
 pub const RADIUS: f32 = 5.0;
 
 // tab.styl
-pub const TAB_PADDING: f32 = 2.0;
+pub const TAB_PADDING: f32 = 2.5;
 pub const TITLE_LINE: f32 = 20.0;
 pub const TITLE_PADDING: f32 = 3.0;
 /// Row height: padding, title line and title padding (`--tabs-min-height`).
@@ -47,7 +47,8 @@ pub const AUDIO_BUTTON: f32 = 22.0;
 pub const PINNED_SIZE: f32 = 30.0;
 pub const PINNED_FAVICON: f32 = FAVICON;
 pub const PINNED_STRIPE: f32 = FAVICON;
-pub const GRID_GAP: f32 = MARGIN;
+// One extra logical pixel counters GPUI's per-cell rounding at 13/12.
+pub const GRID_GAP: f32 = 3.0;
 pub const GRID_INSET: f32 = MARGIN;
 
 // bar.navigation.styl
