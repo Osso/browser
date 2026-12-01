@@ -456,8 +456,10 @@ container = "work"
 def check_temporary_history_panel(probe):
     probe.navigate("Atlas")
     probe.seat.click(*panel_nav_slot(1, 4))
-    probe.text_at("Today", ROWS)
-    probe.text_at("Atlas", ROWS)
+    header = (0, TAB_LIST_TOP, SIDEBAR_WIDTH // 2, TAB_PITCH)
+    visit = (0, TAB_LIST_TOP + TAB_PITCH, SIDEBAR_WIDTH * 2 // 3, TAB_PITCH)
+    probe.text_at("Today", header, psm=7)
+    probe.text_at("Atlas", visit, psm=7)
     probe.seat.move(*PARK)
 
     def back_at_tabs(image):
