@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use gpui_kit::{Context, Window};
 
-use super::{Browser, TabState, ViewLifecycle};
+use super::{Browser, GROUP_URL, TabState, ViewLifecycle};
 use crate::browser_app;
 use crate::containers::{ContainerId, Containers};
 use crate::engine::{Engine, TabId};
@@ -80,6 +80,10 @@ impl Browser {
             parent: node.parent,
             pinned: node.pinned,
             folded: node.folded,
+            linked_pin: self
+                .pinned_groups
+                .iter()
+                .find_map(|(&(pin, _), &group)| (group == node.id).then_some(pin)),
             container: tab.container.clone(),
             custom_title: tab.custom_title.as_ref().map(ToString::to_string),
             color: tab.color,
@@ -150,6 +154,7 @@ impl Browser {
         panels: &RestorePanelIds,
     ) {
         let mut nodes = Vec::with_capacity(tabs.len());
+        let mut links = Vec::new();
         for saved in tabs {
             let id = ids[&saved.id];
             let Entry::Vacant(slot) = self.tabs.entry(id) else {
@@ -157,9 +162,15 @@ impl Browser {
             };
             let panel = panels.tab_panel(&saved.panel);
             nodes.push(restored_node(&saved, ids, id, panel));
+            if saved.url == GROUP_URL
+                && let Some(pin) = saved.linked_pin
+            {
+                links.push((pin, saved.id));
+            }
             slot.insert(restore_tab(saved, &self.containers, &self.session_path));
         }
         self.tree = TabTree::from_session(nodes);
+        self.pinned_groups = restore_pinned_group_links(&self.tree, ids, links);
         self.apply_tree_limit();
     }
 
@@ -266,6 +277,21 @@ fn restored_node(
     }
 }
 
+fn restore_pinned_group_links(
+    tree: &TabTree,
+    ids: &HashMap<TabId, TabId>,
+    saved_links: Vec<(TabId, TabId)>,
+) -> HashMap<(TabId, PanelId), TabId> {
+    saved_links
+        .into_iter()
+        .filter_map(|(saved_pin, saved_group)| {
+            let (&pin, &group) = (ids.get(&saved_pin)?, ids.get(&saved_group)?);
+            let panel = tree.panel(group)?;
+            (tree.is_pinned(pin) && !tree.is_pinned(group)).then_some(((pin, panel), group))
+        })
+        .collect()
+}
+
 fn restore_tab(mut saved: TabSession, containers: &Containers, path: &Path) -> TabState {
     if let Some(id) = saved
         .container
@@ -299,7 +325,24 @@ fn favicon_key(path: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{RestorePanelIds, session_panel_key};
+    use std::collections::HashMap;
+
+    use super::{RestorePanelIds, restore_pinned_group_links, session_panel_key};
+    use crate::tabs::{Placement, TabTree};
+
+    #[test]
+    fn restores_group_links_with_the_new_ids_and_group_panel() {
+        let mut tree = TabTree::new();
+        tree.insert(40, 7, Placement::PanelStart);
+        tree.set_pinned(40, true);
+        tree.insert(41, 12, Placement::PanelEnd);
+        tree.insert(42, 13, Placement::PanelEnd);
+        let ids = HashMap::from([(1, 40), (2, 41), (3, 42)]);
+        assert_eq!(
+            restore_pinned_group_links(&tree, &ids, vec![(1, 2), (4, 3), (3, 2)]),
+            HashMap::from([((40, 12), 41)])
+        );
+    }
 
     #[test]
     fn session_panel_ids_survive_reordering_and_never_restore_into_a_deleted_panel() {

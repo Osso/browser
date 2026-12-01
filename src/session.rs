@@ -42,6 +42,8 @@ pub struct TabSession {
     pub pinned: bool,
     #[serde(default)]
     pub folded: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linked_pin: Option<TabId>,
     pub container: Option<String>,
     pub custom_title: Option<String>,
     pub color: Option<u32>,
@@ -132,6 +134,7 @@ mod tests {
             parent: Some(11),
             pinned: false,
             folded: false,
+            linked_pin: Some(9),
             container: Some("study".into()),
             custom_title: Some("Read later".into()),
             color: Some(CUSTOM_COLOR),
