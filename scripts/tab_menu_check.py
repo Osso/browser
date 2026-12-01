@@ -19,7 +19,7 @@ import time
 
 import seat
 from layout import (DOCUMENT_CROP, DOCUMENT_SESSION_CROP, FIRST_PINNED_TILE, GROUP_CROP, MENU_BG, MENU_RIM,
-                    MENU_ROW_HEIGHT, MENU_WIDTH, PAGE_X, PAGE_Y, PANEL_TABS, SCREEN_HEIGHT,
+                    MENU_ROW_HEIGHT, MENU_WIDTH, PAGE_MIDDLE, PAGE_X, PAGE_Y, PANEL_TABS, SCREEN_HEIGHT,
                     SECOND_PINNED_TILE, SIDEBAR_WIDTH, TAB_LIST_TOP, TAB_PITCH,
                     TAB_TITLE_STRIP, TEXT_SCALE, menu_tool, seat_px, sidebar_button)
 from sidebar_check import pixels, require, words
@@ -480,6 +480,7 @@ def check_multi_unload_close(probe):
     probe.context(probe.row("Cedar"))
     probe.tool(0)
     probe.rows("Birch", "Cedar")
+    probe.seat.move(*PAGE_MIDDLE)
     probe.page("Birch document")
     probe.session("present")
 
