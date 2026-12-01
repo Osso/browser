@@ -128,6 +128,7 @@ def capture_before_restart(profile, out, server):
         private.wait_for_window("browser")
         probe = SessionProbe(private, server)
         create_tree(probe)
+        probe.activate("Atlas")
         private.key("n", CTRL)
         focus(private, window_id(probe, "New Tab"))
         probe.navigate("Spruce")
