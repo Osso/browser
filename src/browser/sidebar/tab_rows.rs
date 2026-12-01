@@ -34,7 +34,9 @@ impl Browser {
             &self.sidebar_search.tab_list
         };
         let footer_count = if show_actions { 2 } else { 0 };
-        resize_tab_list(state, rows.len() + footer_count);
+        let row_pitch =
+            scaled_px(self.sidebar_appearance.row_height() + self.sidebar_appearance.margin);
+        resize_tab_list(state, rows.len() + footer_count, row_pitch);
         let height = self.tab_list_height(&rows, inline, show_actions);
         let visible = VisibleRows {
             rows,
@@ -89,6 +91,8 @@ impl Browser {
                 .filter(|&id| id == row.id)
                 .and_then(|id| self.render_inline_hover(id));
             return v_flex()
+                .w_full()
+                .items_stretch()
                 .gap(margin)
                 .pb(margin)
                 .child(self.render_tab_row(&visible.rows, index, *row, in_sweep, cx))
@@ -137,11 +141,12 @@ impl Browser {
     }
 }
 
-fn resize_tab_list(state: &ListState, count: usize) {
+fn resize_tab_list(state: &ListState, count: usize, row_pitch: Pixels) {
     let previous = state.item_count();
     if previous != count {
         let shared = previous.min(count);
         state.splice(shared..previous, count - shared);
+        state.clone().with_uniform_item_height(row_pitch);
     }
 }
 
