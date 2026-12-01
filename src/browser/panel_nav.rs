@@ -12,6 +12,7 @@ use super::mouse::WheelZone;
 use super::sidebar::{DraggedTab, nav_bar_frame, nav_button};
 use super::sidebar_search::Destination;
 use super::style::{self, icon, scaled_px};
+use super::tab_adornments::urgent_dot;
 use super::tab_menu::Target;
 use super::{Browser, SidebarView, ToggleSearch};
 use crate::panel_layout::{NavControl, NavItem, nav_items};
@@ -147,6 +148,9 @@ impl Browser {
             })
             .when_some(count, |button, count| {
                 button.child(count_badge(count, picker, appearance.frame_fg()))
+            })
+            .when(self.panel_has_urgent_badge(id), |button| {
+                button.child(urgent_dot())
             })
             .on_drag(DraggedPanel(id), panel_drag_preview(label, appearance))
             .drag_over::<DraggedPanel>(|style, _, _, _| {

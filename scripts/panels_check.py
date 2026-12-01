@@ -15,7 +15,7 @@ from layout import (DOCUMENT_CROP, NAV_HEIGHT, SCREEN_HEIGHT, SIDEBAR_TOP, SIDEB
                     STYLE, TAB_LIST_TOP, TAB_PITCH, panel_nav_slot, seat_px)
 from seat import Seat, write_text_scale
 from sidebar_check import pixels, require
-from tab_menu_check import CTRL, CONTAINER_PROFILE, DocumentServer, Probe, new_child, text_positions
+from tab_menu_check import CTRL, CONTAINER_PROFILE, DocumentServer, Probe, text_positions
 
 MAIN_COLOR = (55, 173, 255)
 REDDIT_COLOR = (192, 113, 252)
@@ -29,7 +29,8 @@ PREFS = '''"sidebar.hide_empty_panels" = false
 "sidebar.subpanel_history" = false
 "sidebar.subpanel_recently_closed" = false
 '''
-NAV_PREFS = PREFS.replace('"sidebar.hide_empty_panels" = false\n', '') + '''
+NAV_PREFS = PREFS.replace('"sidebar.hide_empty_panels" = false\n', '').replace(
+    '"sidebar.subpanel_recently_closed" = false\n', '') + '''
 "sidebar.nav_layout" = "panels search collapse expand remute_audio_tabs"
 '''
 
@@ -186,7 +187,9 @@ def check_nav_controls(probe):
     probe.text_at("Reddit", ROWS)
     probe.seat.key("Escape")
     probe.navigate("Atlas")
-    new_child(probe, "Atlas", "Birch")
+    _, atlas_y = probe.row("Atlas")
+    probe.modified_click_at((SIDEBAR_WIDTH // 2, atlas_y + TAB_PITCH), "ctrl")
+    probe.navigate("Birch")
     probe.navigate("Cedar", new=True)
     probe.seat.click(*collapse)
     probe.rows("Cedar", "Atlas")
@@ -208,6 +211,13 @@ def check_nav_controls(probe):
     offset = len(probe.engine_log())
     probe.seat.click(*remute)
     probe.audio(offset, (True, False))
+    probe.seat.click(*probe.text_at("Audio Probe", ROWS), button="middle")
+    probe.rows("Atlas", "Birch")
+    probe.seat.click(*picker)
+    probe.press_text("Recently closed", ROWS)
+    _, header_y = probe.text_at("Recently closed", ROWS)
+    probe.seat.click(SIDEBAR_WIDTH // 2, header_y + seat_px(27))
+    probe.page("Audio ready")
 
 
 def prepare_profile(profile, preferences=PREFS):
@@ -252,7 +262,7 @@ def main():
         run_seat(binary, server, out / "nav", profile, check_nav_controls)
         server.shutdown()
     results = ["create/configure/rename/reorder", "restart", "new-panel menu/move-to-new/remove",
-               "hidden panel picker/search/collapse/expand/remute"]
+               "hidden picker/search/collapse/expand/remute/recently closed"]
     out.joinpath("results.json").write_text(json.dumps({"passed": results}, indent=2) + "\n")
     print(f"PASS: {', '.join(results)}. Evidence: {out}")
 
