@@ -32,11 +32,12 @@ PANEL_OPTIONS = {
 }
 
 
-def sidebar_has(check, label, *terms):
+def sidebar_has(check, label, *terms, absent=()):
     def observe(image):
         text = region_text(image, SIDEBAR)
         check.observe(image, sidebar=text)
-        return text if all(term in text for term in terms) else None
+        present = all(term in text for term in terms)
+        return text if present and not any(term in text for term in absent) else None
 
     return check.wait(label, observe)
 
@@ -146,6 +147,11 @@ def shortcut_menus(check, _):
     sidebar_has(check, "bookmark-context-menu-open", "copy titles")
     choose_menu_row(seat, 6)
     require(seat.run("wl-paste", "--no-newline") == "Atlas", "bookmark menu did not copy Atlas")
+    seat.click(*SIDEBAR_EMPTY, button="right")
+    sidebar_has(check, "bookmark-panel-context-menu-open", "collapse all folders")
+    seat.move(*PAGE_MIDDLE)
+    choose_menu_row(seat, 1)
+    sidebar_has(check, "keyboard-action-collapses-bookmark-folders", "other bookmarks", absent=("atlas",))
 
     seat.click(*CLOCK)
     sidebar_has(check, "history-visit-visible", "atlas")

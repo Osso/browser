@@ -718,6 +718,11 @@ mod tests {
         assert_eq!(tree.parent_tab(4), Some(2));
         assert_eq!(tree.parent_tab(3), Some(2));
         assert_eq!(link_after_tab(&tree, 1, 3), None);
+
+        let placement = link_after_tab(&tree, 0, 1).unwrap();
+        tree.insert(5, 0, placement);
+        assert_eq!(tree.ordered_unpinned(Some(0), false), [1, 2, 4, 3, 5]);
+        assert_eq!(tree.parent_tab(5), None);
     }
 
     #[test]
