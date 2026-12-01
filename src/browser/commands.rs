@@ -512,10 +512,10 @@ impl Browser {
             self.copy_with_template(index, cx);
         } else if let Some(sort) = command.strip_prefix("sort_panel_tabs_by_") {
             let ids = self.tree.panel_tab_ids(self.active_panel, false);
-            self.sort_command(sort, &ids, window, cx);
+            self.sort_command(sort, &ids, Action::SortTree, window, cx);
         } else if let Some(sort) = command.strip_prefix("sort_tabs_by_") {
             let ids = self.command_targets();
-            self.sort_command(sort, &ids, window, cx);
+            self.sort_command(sort, &ids, Action::Sort, window, cx);
         } else {
             self.run_close_or_unload(command, window, cx);
         }
@@ -525,6 +525,7 @@ impl Browser {
         &mut self,
         sort: &str,
         ids: &[TabId],
+        action: fn(SortKey, bool) -> Action,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -537,7 +538,7 @@ impl Browser {
             "time" => SortKey::AccessTime,
             _ => return,
         };
-        self.apply_tab_action(Action::Sort(key, order == "des"), ids, window, cx);
+        self.apply_tab_action(action(key, order == "des"), ids, window, cx);
         cx.notify();
     }
 

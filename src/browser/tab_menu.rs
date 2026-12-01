@@ -2,6 +2,10 @@
 
 mod actions;
 mod panel;
+mod sorting;
+
+pub(super) use sorting::SortKey;
+use sorting::sort_submenu;
 
 use std::borrow::Cow;
 
@@ -93,6 +97,7 @@ pub(super) enum Action {
     RemoveAuxiliary,
     Color(Option<u32>),
     Sort(SortKey, bool),
+    SortTree(SortKey, bool),
     Pin(bool),
     Duplicate,
     Unload,
@@ -113,11 +118,13 @@ pub(super) enum CopyField {
     Title,
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum SortKey {
-    Title,
-    Url,
-    AccessTime,
+impl Action {
+    fn for_menu_click(&self, modifiers: Modifiers) -> Self {
+        match self {
+            Self::Sort(key, reverse) if modifiers.alt => Self::SortTree(*key, *reverse),
+            action => action.clone(),
+        }
+    }
 }
 
 impl Row {
@@ -266,7 +273,12 @@ impl Browser {
         ));
         rows.extend([
             color_submenu((ids.len() == 1).then_some(color)),
-            sort_submenu("Sort", true),
+            sort_submenu("Sort", true, false),
+            sort_submenu(
+                "Sort tree",
+                ids.len() > 1 || ids.iter().any(|&id| self.tree.is_parent(id)),
+                true,
+            ),
             Row::Separator,
         ]);
         rows.extend(tab_operations(pinned, ids.len(), self.can_unload(ids)));
@@ -563,27 +575,6 @@ fn color_submenu(used: Option<Option<u32>>) -> Row {
     Row::submenu("Set color", rows)
 }
 
-fn sort_submenu(label: &'static str, enabled: bool) -> Row {
-    if !enabled {
-        return Row::conditional(label, false, Action::Sort(SortKey::Title, false));
-    }
-    use SortKey::*;
-    let directions = [
-        ("Title (A–Z)", Title, false),
-        ("Title (Z–A)", Title, true),
-        ("URL (A–Z)", Url, false),
-        ("URL (Z–A)", Url, true),
-        ("Access time (oldest)", AccessTime, false),
-        ("Access time (newest)", AccessTime, true),
-    ];
-    Row::submenu(
-        label,
-        directions
-            .map(|(label, key, reverse)| Row::action(label, Action::Sort(key, reverse)))
-            .into(),
-    )
-}
-
 fn submenu_position(parent: Point<Pixels>, offset: Pixels, width: Pixels) -> Point<Pixels> {
     let menu_width = scaled_px(theme::WIDTH);
     let right = parent.x + menu_width;
@@ -781,8 +772,8 @@ fn register_menu_item(
         Entry::Run(None) => row.opacity(theme::DISABLED),
         Entry::Run(Some(action)) => {
             let action = action.clone();
-            row.on_click(cx.listener(move |this, _, window, cx| {
-                this.run_menu_action(action.clone(), window, cx)
+            row.on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                this.run_menu_action(action.for_menu_click(event.modifiers()), window, cx)
             }))
         }
     }

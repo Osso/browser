@@ -1,0 +1,194 @@
+use std::cmp::Ordering;
+use std::collections::HashMap;
+
+use icu_collator::preferences::CollationNumericOrdering;
+use icu_collator::{Collator, CollatorBorrowed, CollatorPreferences};
+use icu_locale_core::Locale;
+use url::Url;
+
+use super::{Action, Browser, Row};
+use crate::browser::tab_menu::GROUP_URL;
+use crate::engine::TabId;
+
+#[derive(Clone, Copy)]
+pub(in crate::browser) enum SortKey {
+    Title,
+    Url,
+    AccessTime,
+}
+
+pub(super) fn sort_submenu(label: &'static str, enabled: bool, tree: bool) -> Row {
+    let directions = [
+        ("Title (A–Z)", SortKey::Title, false),
+        ("Title (Z–A)", SortKey::Title, true),
+        ("URL (A–Z)", SortKey::Url, false),
+        ("URL (Z–A)", SortKey::Url, true),
+        ("Access time (oldest)", SortKey::AccessTime, false),
+        ("Access time (newest)", SortKey::AccessTime, true),
+    ];
+    let rows = directions.map(|(label, key, reverse)| {
+        let action = if tree {
+            Action::SortTree(key, reverse)
+        } else {
+            Action::Sort(key, reverse)
+        };
+        Row::conditional(label, enabled, action)
+    });
+    Row::submenu(label, rows.into())
+}
+
+impl Browser {
+    pub(super) fn sort_tabs(
+        &mut self,
+        ids: &[TabId],
+        key: SortKey,
+        reverse: bool,
+        recursive: bool,
+    ) {
+        let collator = match locale_collator(read_collation_locale()) {
+            Ok(collator) => collator,
+            Err(error) => {
+                self.engine_error = Some(format!("initialize tab sorting locale: {error}"));
+                return;
+            }
+        };
+        let groups_first = self.prefs.borrow().bool("tabs.sort_groups_first");
+        let urls = self.sortable_urls(key);
+        let compare = |left: TabId, right: TabId| {
+            let (a, b) = (&self.tabs[&left], &self.tabs[&right]);
+            let groups = group_order(a.url == GROUP_URL, b.url == GROUP_URL, groups_first);
+            groups.then_with(|| {
+                let order = match key {
+                    SortKey::Title => collator.compare(a.display_title(), b.display_title()),
+                    SortKey::Url => collator.compare(&urls[&left], &urls[&right]),
+                    SortKey::AccessTime => a.accessed.cmp(&b.accessed),
+                };
+                if reverse { order.reverse() } else { order }
+            })
+        };
+        if recursive {
+            self.tree.sort_subtrees(ids, compare);
+        } else {
+            self.tree.sort_branches(ids, compare);
+        }
+    }
+
+    fn sortable_urls(&self, key: SortKey) -> HashMap<TabId, String> {
+        if !matches!(key, SortKey::Url) {
+            return HashMap::new();
+        }
+        self.tabs
+            .iter()
+            .map(|(&id, tab)| (id, sortable_url(&tab.url)))
+            .collect()
+    }
+}
+
+fn group_order(left: bool, right: bool, groups_first: bool) -> Ordering {
+    if groups_first {
+        right.cmp(&left)
+    } else {
+        Ordering::Equal
+    }
+}
+
+fn read_collation_locale() -> Option<Locale> {
+    ["LC_ALL", "LC_COLLATE", "LANG"]
+        .into_iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .find(|value| !value.is_empty())
+        .and_then(|value| parse_locale(&value))
+}
+
+fn parse_locale(value: &str) -> Option<Locale> {
+    let base = value.split(['.', '@']).next()?;
+    base.replace('_', "-").parse().ok()
+}
+
+fn locale_collator(
+    locale: Option<Locale>,
+) -> Result<CollatorBorrowed<'static>, impl std::fmt::Display> {
+    let mut preferences = locale.map(CollatorPreferences::from).unwrap_or_default();
+    preferences.numeric_ordering = Some(CollationNumericOrdering::True);
+    Collator::try_new(preferences, Default::default())
+}
+
+fn sortable_url(input: &str) -> String {
+    let Ok(url) = Url::parse(input) else {
+        return input.to_owned();
+    };
+    let host = url.host_str().unwrap_or_default();
+    let reversed = host.rsplit('.').collect::<Vec<_>>().join(".");
+    let authority = url.scheme().len() + "://".len();
+    let path = input
+        .get(authority..)
+        .and_then(|from_host| from_host.find('/'));
+    match path {
+        Some(index) => reversed + &input[authority + index..],
+        None => reversed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cmp::Ordering;
+
+    use super::{group_order, locale_collator, parse_locale, sortable_url};
+    use crate::tabs::{Placement, TabTree};
+
+    #[test]
+    fn tree_sort_orders_folded_descendants_numerically_without_moving_other_roots() {
+        let panel = 0;
+        let mut tree = TabTree::new();
+        tree.insert(1, panel, Placement::PanelEnd);
+        tree.insert(2, panel, Placement::LastChildOf(1));
+        tree.insert(3, panel, Placement::LastChildOf(1));
+        tree.insert(4, panel, Placement::LastChildOf(2));
+        tree.insert(5, panel, Placement::LastChildOf(2));
+        tree.insert(6, panel, Placement::PanelEnd);
+        tree.fold(1);
+        let labels = [
+            "Root 10", "Item 10", "Item 2", "Page 10", "Page 3", "Root 2",
+        ];
+        let collator = locale_collator(parse_locale("en_US.UTF-8")).unwrap();
+        let compare = |a, b| collator.compare(labels[a as usize - 1], labels[b as usize - 1]);
+        tree.sort_branches(&[1], compare);
+        assert_eq!(tree.ordered_ids().collect::<Vec<_>>(), [6, 1, 2, 4, 5, 3]);
+        tree.sort_subtrees(&[1], compare);
+        assert_eq!(tree.ordered_ids().collect::<Vec<_>>(), [6, 1, 3, 2, 5, 4]);
+        assert_eq!(
+            tree.rows(panel)
+                .iter()
+                .map(|row| row.id)
+                .collect::<Vec<_>>(),
+            [6, 1]
+        );
+    }
+
+    #[test]
+    fn url_sort_groups_by_reversed_host_then_sorts_paths_numerically() {
+        let collator = locale_collator(parse_locale("en_US.UTF-8")).unwrap();
+        let mut urls = [
+            "https://a.example.org/2",
+            "https://b.example.com/10",
+            "https://b.example.com/2",
+        ];
+        urls.sort_by(|a, b| collator.compare(&sortable_url(a), &sortable_url(b)));
+        assert_eq!(
+            urls,
+            [
+                "https://b.example.com/2",
+                "https://b.example.com/10",
+                "https://a.example.org/2"
+            ]
+        );
+        assert_eq!(group_order(true, false, true), Ordering::Less);
+    }
+
+    #[test]
+    fn numeric_collation_uses_the_selected_locale() {
+        let collator = locale_collator(parse_locale("sv_SE.UTF-8")).unwrap();
+        assert_eq!(collator.compare("Ämne 2", "Ämne 10"), Ordering::Less);
+        assert_eq!(collator.compare("Zebra", "Ämne"), Ordering::Less);
+    }
+}

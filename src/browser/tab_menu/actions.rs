@@ -1,11 +1,9 @@
-use std::cmp::Ordering;
-
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Sizable as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::{Action, CopyField, SortKey};
+use super::{Action, CopyField};
 use crate::browser::copy_tabs::{TITLES, URLS};
 use crate::browser::{Browser, TabState, is_internal_url, style};
 use crate::containers::ContainerId;
@@ -81,7 +79,8 @@ impl Browser {
             | Action::HideAuxiliary
             | Action::RemoveAuxiliary => unreachable!("not a tab menu action"),
             Action::Color(color) => self.color_tabs(ids, color),
-            Action::Sort(key, reverse) => self.sort_tabs(ids, key, reverse),
+            Action::Sort(key, reverse) => self.sort_tabs(ids, key, reverse, false),
+            Action::SortTree(key, reverse) => self.sort_tabs(ids, key, reverse, true),
             Action::Pin(pinned) => {
                 self.pin_tabs(ids, pinned);
                 self.fill_empty_panels(window, cx);
@@ -196,14 +195,6 @@ impl Browser {
         for &id in ids {
             self.update_tab(id, |state| state.color = color);
         }
-    }
-
-    fn sort_tabs(&mut self, ids: &[TabId], key: SortKey, reverse: bool) {
-        let tabs = &self.tabs;
-        let groups_first = self.prefs.borrow().bool("tabs.sort_groups_first");
-        self.tree.sort_branches(ids, |left, right| {
-            compare_tabs(&tabs[&left], &tabs[&right], key, reverse, groups_first)
-        });
     }
 
     pub(in crate::browser) fn mute_tabs(
@@ -428,26 +419,4 @@ impl Browser {
         };
         self.engine.send(request);
     }
-}
-
-fn compare_tabs(
-    left: &TabState,
-    right: &TabState,
-    key: SortKey,
-    reverse: bool,
-    groups_first: bool,
-) -> Ordering {
-    let group_order = (right.url == GROUP_URL).cmp(&(left.url == GROUP_URL));
-    if groups_first && group_order != Ordering::Equal {
-        return group_order;
-    }
-    let order = match key {
-        SortKey::Title => left
-            .display_title()
-            .to_lowercase()
-            .cmp(&right.display_title().to_lowercase()),
-        SortKey::Url => left.url.cmp(&right.url),
-        SortKey::AccessTime => left.accessed.cmp(&right.accessed),
-    };
-    if reverse { order.reverse() } else { order }
 }

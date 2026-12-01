@@ -15,7 +15,7 @@ impl Browser {
         let tools = self.panel_menu_tools(&regular, &all);
         let has_tabs = !regular.is_empty();
         let rows = vec![
-            sort_submenu("Sort all", regular.len() > 1),
+            sort_submenu("Sort all", regular.len() > 1, true),
             Row::Separator,
             Row::conditional("Select all tabs", has_tabs, Action::SelectAll(panel)),
             Row::conditional(

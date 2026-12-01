@@ -8,6 +8,9 @@ env_logger = "0.11"
 futures = "0.3"
 gio = "0.22"
 glib = "0.22"
+# Tab sorting uses the desktop locale's numeric Unicode collation.
+icu_collator = "2.3"
+icu_locale_core = "2.3"
 # gpui-fast: window composition, so pages present DMA-BUFs on a native subsurface.
 gpui-kit = { version = "0.11", features = ["gpui-fast"] }
 anyhow = "1"

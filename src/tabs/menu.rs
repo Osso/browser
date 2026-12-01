@@ -322,7 +322,35 @@ impl TabTree {
 
     /// Sorts each selected sibling set, carrying whole subtrees and leaving other slots alone.
     pub fn sort_branches(&mut self, ids: &[TabId], compare: impl Fn(TabId, TabId) -> Ordering) {
-        let slots = self.sort_slots(ids);
+        let visible: Vec<_> = ids
+            .iter()
+            .copied()
+            .filter(|id| !self.is_hidden(*id))
+            .collect();
+        let peers = match visible.as_slice() {
+            [id] => self.index(*id).map(|index| sibling_key(&self.nodes[index])),
+            _ => None,
+        };
+        self.apply_branch_sort(&visible, peers, compare);
+    }
+
+    /// Sorts only the chosen branches and all of their descendants, including folded rows.
+    pub fn sort_subtrees(&mut self, ids: &[TabId], compare: impl Fn(TabId, TabId) -> Ordering) {
+        let included: Vec<_> = self
+            .branch_roots(ids)
+            .into_iter()
+            .flat_map(|id| self.branch(id))
+            .collect();
+        self.apply_branch_sort(&included, None, compare);
+    }
+
+    fn apply_branch_sort(
+        &mut self,
+        ids: &[TabId],
+        peers: Option<Siblings>,
+        compare: impl Fn(TabId, TabId) -> Ordering,
+    ) {
+        let slots = self.sort_slots(ids, peers);
         let mut order = HashMap::new();
         for siblings in slots.into_values() {
             let mut sorted = siblings.clone();
@@ -335,12 +363,8 @@ impl TabTree {
         self.nodes = nodes;
     }
 
-    fn sort_slots(&self, ids: &[TabId]) -> HashMap<Siblings, Vec<TabId>> {
+    fn sort_slots(&self, ids: &[TabId], peers: Option<Siblings>) -> HashMap<Siblings, Vec<TabId>> {
         let selected: HashSet<_> = ids.iter().copied().collect();
-        let peers = match ids {
-            [id] => self.index(*id).map(|i| sibling_key(&self.nodes[i])),
-            _ => None,
-        };
         let mut slots: HashMap<Siblings, Vec<TabId>> = HashMap::new();
         for node in &self.nodes {
             let key = sibling_key(node);
