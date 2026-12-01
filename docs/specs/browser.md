@@ -69,7 +69,7 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [x] Drag a panel button onto another panel button to reorder the panels. Reordering and renaming do not change a panel's ID or its tabs (`panels_check.py`, `panel_layout.rs`).
 - [x] **Remove panel** asks whether to close its tabs or move them to a remaining panel. Leave at least one panel. Moving tabs preserves their branch and pinned state (`panels_check.py`, `tabs/menu.rs`).
 - [x] Save panel definitions and order in `prefs.toml`; restore them at startup (`panels_check.py`, `prefs.rs`).
-- [ ] Restore tabs into their saved panel identities after renaming and reordering panels. Keep the original session keys. If a saved panel was removed, restore its tabs in the active remaining panel (`previous_session.rs`, `panels_check.py`).
+- [x] Restore tabs into their saved panel identities after renaming and reordering panels. Keep the original session keys. If a saved panel was removed, restore its tabs in the active remaining panel (`previous_session.rs`, `panels_check.py`).
 - [x] A keep-nonempty panel replaces its last closed regular tab with a blank one in its default container (`panels_check.py`).
 - [x] Configured search, remute audio, collapse and expand controls perform their respective actions (`panels_check.py`).
 - [ ] `sidebar.nav_layout` defaults to `panels add_tp sp-0 settings`. Inline mode puts overflow in the hidden-panels picker; non-inline mode shows spacers and delimiters and wraps.

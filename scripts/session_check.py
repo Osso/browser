@@ -17,10 +17,9 @@ from PIL import Image
 
 import seat
 from containers_check import ORANGE, wait_for_exit
-from layout import (DOCUMENT_CROP, FIRST_PINNED_TILE, GRID_GAP, GRID_INSET, MARGIN, NAV_BUTTON,
-                    NAV_HEIGHT, PANEL_REDDIT, PANEL_TABS, PINNED_ROW_SHIFT,
+from layout import (DOCUMENT_CROP, FIRST_PINNED_TILE, MARGIN, PINNED_ROW_SHIFT,
                     SCREEN_HEIGHT, SIDEBAR_WIDTH, STYLE, TAB_LIST_TOP, TAB_PITCH,
-                    sidebar_button, tab_row)
+                    panel_nav_count_box, panel_nav_slot, tab_row)
 from sidebar_check import digit, pixels, require, words
 from tab_menu_check import (BLUE, CONTAINER_PROFILE, CTRL, TITLES, DocumentServer,
                             Probe, new_child, text_positions)
@@ -37,6 +36,8 @@ START_WRAPPER = (
     "os.execv(sys.argv[1], sys.argv[1:])"
 )
 PREFS = '[sidebar]\nhide_empty_panels = false\n'
+# Four panels, the picker, Add Panel, and Settings.
+NAV_SLOTS = 7
 
 
 class SessionProbe(Probe):
@@ -126,9 +127,9 @@ def populate(binary, out, profile, server):
         private.wait_for_window("browser")
         probe = SessionProbe(private, server)
         create_tree(probe)
-        private.click(*sidebar_button(2))
+        private.click(*panel_nav_slot(2, NAV_SLOTS))
         probe.navigate("Spruce", new=True)
-        private.click(*PANEL_REDDIT)
+        private.click(*panel_nav_slot(1, NAV_SLOTS))
         probe.navigate("Birch", new=True)
         probe.navigate("Amber", new=True)
         probe.rows("Amber", "Birch")
@@ -172,10 +173,8 @@ def assert_initial_sidebar(probe, before):
     probe.page("Birch document")
     probe.rows("Amber", "Birch")
     image = probe.seat.screenshot("restored-panel-counts-and-pin")
-    width = NAV_BUTTON // 2 + MARGIN
     for index, expected in enumerate(("2", "2", "1")):
-        right = GRID_INSET + index * (NAV_BUTTON + GRID_GAP) + NAV_BUTTON
-        require(digit(image, (right - width, 0, width, NAV_HEIGHT // 2)) == expected,
+        require(digit(image, panel_nav_count_box(index, NAV_SLOTS)) == expected,
                 f"panel {index} did not show {expected} in its count")
     x, y = FIRST_PINNED_TILE
     icon = pixels(image, (x - 5, y - 5, 11, 11))
@@ -189,7 +188,7 @@ def assert_initial_sidebar(probe, before):
 
 
 def unfold_saved_tree(probe):
-    probe.seat.click(*PANEL_TABS)
+    probe.seat.click(*panel_nav_slot(0, NAV_SLOTS))
     probe.page("Atlas document")
     probe.rows("Atlas")
     x = MARGIN + STYLE["TAB_PADDING"] + STYLE["FAV_MARGIN"] + STYLE["FAVICON"] // 2
