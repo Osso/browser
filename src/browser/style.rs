@@ -209,6 +209,9 @@ pub const ADDRESS_ICON: f32 = 20.0;
 pub const ADDRESS_ICON_GAP: f32 = 8.0;
 pub const SUGGESTION_OFFSET: f32 = 3.0;
 pub const SUGGESTION_PADDING: f32 = 4.0;
+pub const SUGGESTION_ICON: f32 = 18.0;
+pub const SUGGESTION_ROW_PADDING: f32 = 8.0;
+pub const SUGGESTION_ICON_GAP: f32 = 8.0;
 
 // Balance Firefox's asymmetric insets with the page frame's uniform gap.
 pub const PAGE_GAP: f32 = 1.0;

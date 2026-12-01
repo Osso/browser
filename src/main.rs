@@ -16,6 +16,7 @@ mod wpe_display;
 use std::sync::Arc;
 
 use gio::prelude::SettingsExt as _;
+use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::*;
 
 fn main() {
@@ -67,7 +68,8 @@ fn load_profile() -> Profile {
 
 fn initialize_app(cx: &mut App) {
     gpui_kit::init(cx);
-    gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+    Theme::change(ThemeMode::Dark, None, cx);
+    Theme::global_mut(cx).font_size = browser::style::rem_size();
     browser::bind_keys(cx);
     cx.on_window_closed(|cx, _| {
         if cx.windows().is_empty() {
@@ -96,7 +98,6 @@ fn browser_window_options(cx: &App) -> WindowOptions {
 fn open_browser_window(profile: Profile, cx: &mut App) {
     let options = browser_window_options(cx);
     if let Err(error) = gpui_kit::open_window(options, cx, |window, cx| {
-        window.set_rem_size(browser::style::rem_size());
         let display =
             page::wayland_display(window).unwrap_or_else(|error| exit(&format!("{error:#}")));
         let (engine, events) = engine::Engine::start(profile.containers.clone(), display);

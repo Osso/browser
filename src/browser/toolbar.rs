@@ -549,8 +549,8 @@ fn suggestion_row(index: usize, row: &Suggestion, selected: bool) -> Stateful<Di
         .flex()
         .items_center()
         .h(scaled_px(style::SUGGESTION_HEIGHT))
-        .px_2()
-        .gap_2()
+        .px(scaled_px(style::SUGGESTION_ROW_PADDING))
+        .gap(scaled_px(style::SUGGESTION_ICON_GAP))
         .rounded(scaled_px(style::RADIUS))
         .border_1()
         .border_color(rgba(0x00000000))
@@ -565,7 +565,11 @@ fn suggestion_row(index: usize, row: &Suggestion, selected: bool) -> Stateful<Di
         frame.hover(|s| s.bg(style::hover_overlay()))
     };
     frame
-        .child(toolbar_icon(row.icon, 18., rgb(style::ADDRESS_DETAIL_FG)))
+        .child(toolbar_icon(
+            row.icon,
+            style::SUGGESTION_ICON,
+            rgb(style::ADDRESS_DETAIL_FG),
+        ))
         .child(div().min_w_0().truncate().child(row.title.clone()))
         .when_some(row.detail.clone(), |s, detail| {
             s.child(dimmed_truncated_text(detail).text_size(scaled_px(12.)))

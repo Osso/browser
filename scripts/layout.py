@@ -110,10 +110,16 @@ SUGGESTION_TOP = ADDRESS_BOTTOM + STYLE["SUGGESTION_OFFSET"]
 SUGGESTION_ROWS_TOP = SUGGESTION_TOP + 1 + STYLE["SUGGESTION_PADDING"]
 
 
+SUGGESTION_TEXT_LEFT = (ADDRESS_LEFT + 2 + STYLE["SUGGESTION_PADDING"]
+                        + STYLE["SUGGESTION_ROW_PADDING"] + STYLE["SUGGESTION_ICON"]
+                        + STYLE["SUGGESTION_ICON_GAP"] - 2)
+
+
 def suggestion_crop(index, width=385):
     top = SUGGESTION_ROWS_TOP + index * SUGGESTION_HEIGHT
-    return (ADDRESS_TEXT_LEFT, top + 2,
-            min(ADDRESS_TEXT_LEFT + width, ADDRESS_RIGHT), top + SUGGESTION_HEIGHT - 2)
+    return (SUGGESTION_TEXT_LEFT, top + 2,
+            min(SUGGESTION_TEXT_LEFT + seat_px(width), ADDRESS_RIGHT),
+            top + SUGGESTION_HEIGHT - 2)
 
 
 SEARCH_ROW = suggestion_crop(0)
