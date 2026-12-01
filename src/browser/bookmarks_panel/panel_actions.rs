@@ -472,11 +472,10 @@ impl Browser {
         };
         match self.insert_bookmark_tabs_panel(panel, cx) {
             Ok(panel) => {
-                self.select_panel(panel, window, cx);
                 let destination = OpenTabs {
                     panel,
                     placement: Placement::PanelStart,
-                    activate: true,
+                    activate: false,
                     container: None,
                 };
                 self.open_bookmark_tabs(&tabs, destination, window, cx);

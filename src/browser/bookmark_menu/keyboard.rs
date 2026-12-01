@@ -2,21 +2,25 @@ use std::cell::RefCell;
 
 use gpui_kit::component::Selectable as _;
 use gpui_kit::component::button::Button;
-use gpui_kit::{Context, ScrollHandle, SharedString, Window};
+use gpui_kit::component::v_flex;
+use gpui_kit::*;
 
-use super::{Action, BookmarkId, Browser, PanelId, View, auxiliary, menu_button};
+use super::layout::{MenuRow, bookmark_menu_divider};
+use super::{Action, BookmarkId, Browser, POPUP_MAX_HEIGHT, PanelId, View, auxiliary, menu_button, scaled_px};
 use crate::tabs::Direction;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) enum Choice {
     Bookmark(BookmarkId, Action),
     Auxiliary(Option<PanelId>, auxiliary::Action),
 }
 
 impl Choice {
-    fn activate(self, browser: &mut Browser, window: &mut Window, cx: &mut Context<Browser>) {
+    fn activate(self, browser: &mut Browser, alt: bool, window: &mut Window, cx: &mut Context<Browser>) {
         match self {
             Self::Bookmark(id, action) => {
+                let alt_create = matches!(action, Action::OpenInNewPanel) && alt;
+                let action = if alt_create { Action::OpenAsTabsPanel } else { action };
                 browser.apply_bookmark_menu_action(id, action, window, cx)
             }
             Self::Auxiliary(id, action) => {
@@ -28,17 +32,38 @@ impl Choice {
 
 #[derive(Default)]
 pub(super) struct BookmarkMenuKeyboard {
-    choices: RefCell<Vec<Choice>>,
+    choices: RefCell<Vec<(usize, Choice)>>,
     selected: Option<usize>,
-    pub(super) scroll: ScrollHandle,
+    scroll: ScrollHandle,
 }
 
 impl BookmarkMenuKeyboard {
-    pub(super) fn register(&self, choices: impl Iterator<Item = Choice>) {
-        *self.choices.borrow_mut() = choices.collect();
+    pub(super) fn render_rows(&self, id: &'static str, rows: impl IntoIterator<Item = MenuRow<Choice>>, cx: &mut Context<Browser>) -> AnyElement {
+        let rows: Vec<_> = rows.into_iter().collect();
+        self.register_rows(&rows);
+        let mut action_index = 0;
+        let elements = rows.into_iter().map(|row| match row {
+            MenuRow::Divider => bookmark_menu_divider(),
+            MenuRow::Item(label, choice) => {
+                let button = self.button(action_index, label, choice, cx);
+                action_index += 1;
+                button.into_any_element()
+            }
+        });
+        v_flex().id(id).max_h(scaled_px(POPUP_MAX_HEIGHT - 10.)).overflow_y_scroll()
+            .track_scroll(&self.scroll).children(elements).into_any_element()
     }
 
-    pub(super) fn button(
+    fn register_rows(&self, rows: &[MenuRow<Choice>]) {
+        *self.choices.borrow_mut() = rows.iter().enumerate().filter_map(|(index, row)| {
+            match row {
+                MenuRow::Item(_, choice) => Some((index, choice.clone())),
+                MenuRow::Divider => None,
+            }
+        }).collect();
+    }
+
+    fn button(
         &self,
         index: usize,
         label: impl Into<SharedString>,
@@ -52,8 +77,8 @@ impl BookmarkMenuKeyboard {
                     this.select_bookmark_menu_item(index, cx);
                 }
             }))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                choice.activate(this, window, cx);
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                choice.clone().activate(this, event.modifiers().alt, window, cx);
             }))
     }
 }
@@ -87,7 +112,8 @@ impl Browser {
             None => direction.edge(count),
         };
         if let Some(index) = keyboard.selected {
-            keyboard.scroll.scroll_to_item(index);
+            let row = keyboard.choices.borrow()[index].0;
+            keyboard.scroll.scroll_to_item(row);
         }
         cx.notify();
         true
@@ -104,12 +130,11 @@ impl Browser {
         if !popup.view.is_context_menu() {
             return false;
         }
-        let action = popup
-            .keyboard
-            .selected
-            .and_then(|index| popup.keyboard.choices.borrow().get(index).copied());
+        let action = popup.keyboard.selected.and_then(|index| {
+            popup.keyboard.choices.borrow().get(index).map(|(_, choice)| choice.clone())
+        });
         if let Some(choice) = action {
-            choice.activate(self, window, cx);
+            choice.activate(self, false, window, cx);
         }
         true
     }
@@ -128,6 +153,6 @@ impl Browser {
 
 impl View {
     fn is_context_menu(&self) -> bool {
-        matches!(self, Self::Menu { .. } | Self::AuxiliaryMenu(_))
+        matches!(self, Self::Menu { .. } | Self::AuxiliaryMenu(..))
     }
 }

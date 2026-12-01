@@ -9,6 +9,7 @@ use super::Browser;
 use super::bookmarks_panel::BookmarkOpen;
 use super::style::{self, scaled_px};
 use crate::bookmarks::{BookmarkId, Bookmarks, Drop, Kind, Node, Sort};
+use crate::prefs::menu::BOOKMARK_LAYOUT;
 use crate::tabs::PanelId;
 
 use super::copy_tabs::named_templates;
@@ -19,10 +20,12 @@ use clipboard::parse_bookmark_clipboard;
 mod edit_entry;
 mod folder_picker;
 mod keyboard;
+mod layout;
 use edit_entry::{EditTarget, Editor, render_editor};
 pub(super) use folder_picker::FolderAction;
 use folder_picker::{FolderPicker, UnusedBookmarks};
 use keyboard::{BookmarkMenuKeyboard, Choice};
+use layout::{MenuPath, MenuRow};
 
 const MENU_WIDTH: f32 = 218.;
 const EDITOR_WIDTH: f32 = 320.;
@@ -40,23 +43,21 @@ enum View {
     Editor(Editor),
     FolderPicker(FolderPicker),
     UnusedBookmarks(UnusedBookmarks),
-    AuxiliaryMenu(Option<PanelId>),
+    AuxiliaryMenu(Option<PanelId>, MenuPath),
     ConfirmDelete(Vec<BookmarkId>),
     Error(String),
 }
 
 #[derive(Clone, Copy)]
 enum MenuPage {
-    Main,
-    Open,
-    Panels,
-    Containers,
-    Move,
-    Templates,
-    Sort,
+    Layout(MenuPath),
+    Panels(MenuPath),
+    Containers(MenuPath),
+    Move(MenuPath),
+    Templates(MenuPath),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Action {
     Menu(MenuPage),
     Open(BookmarkOpen),
@@ -70,25 +71,10 @@ enum Action {
     OpenInNewPanel,
     OpenAsBookmarksPanel,
     OpenAsTabsPanel,
+    EditLayout,
     Collapse,
     Delete,
 }
-
-type MenuItem = (&'static str, Action);
-
-const CREATE_ITEMS: [MenuItem; 3] = [
-    ("Create bookmark", Action::Create(Kind::Bookmark)),
-    ("Create folder", Action::Create(Kind::Folder)),
-    ("Create separator", Action::Create(Kind::Separator)),
-];
-const SORT_ITEMS: [MenuItem; 6] = [
-    ("Title A–Z", Action::Sort(Sort::Title, false)),
-    ("Title Z–A", Action::Sort(Sort::Title, true)),
-    ("URL A–Z", Action::Sort(Sort::Url, false)),
-    ("URL Z–A", Action::Sort(Sort::Url, true)),
-    ("Oldest first", Action::Sort(Sort::Added, false)),
-    ("Newest first", Action::Sort(Sort::Added, true)),
-];
 
 impl Browser {
     pub(super) fn bookmark_from_toolbar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -120,7 +106,7 @@ impl Browser {
             origin,
             View::Menu {
                 id,
-                page: MenuPage::Main,
+                page: MenuPage::Layout(MenuPath::default()),
             },
             window,
             cx,
@@ -150,11 +136,7 @@ impl Browser {
     ) {
         self.close_logins(cx);
         self.bookmarks.focus.focus(window, cx);
-        self.bookmarks.popup = Some(BookmarkPopup {
-            origin,
-            view,
-            keyboard: BookmarkMenuKeyboard::default(),
-        });
+        self.bookmarks.popup = Some(BookmarkPopup { origin, view, keyboard: BookmarkMenuKeyboard::default() });
         cx.notify();
     }
 
@@ -194,6 +176,10 @@ impl Browser {
             | Action::OpenAsBookmarksPanel
             | Action::OpenAsTabsPanel => {
                 self.apply_bookmark_open_action(id, action, window, cx);
+            }
+            Action::EditLayout => {
+                self.close_bookmark_popup(window, cx);
+                self.edit_menu_layout(BOOKMARK_LAYOUT, window, cx);
             }
             Action::Sort(by, descending) => {
                 self.sort_bookmark_selection(id, by, descending, window, cx)
@@ -386,7 +372,7 @@ impl Browser {
     ) -> Option<Deferred> {
         let popup = self.bookmarks.popup.as_ref()?;
         let width = scaled_px(match popup.view {
-            View::Menu { .. } | View::AuxiliaryMenu(_) => MENU_WIDTH,
+            View::Menu { .. } | View::AuxiliaryMenu(..) => MENU_WIDTH,
             _ => EDITOR_WIDTH,
         });
         let viewport = window.viewport_size();
@@ -441,7 +427,9 @@ impl Browser {
             View::UnusedBookmarks(confirm) => {
                 self.render_unused_bookmarks(confirm, cx).into_any_element()
             }
-            View::AuxiliaryMenu(panel) => self.render_auxiliary_bookmark_menu(*panel, cx),
+            View::AuxiliaryMenu(panel, path) => {
+                self.render_auxiliary_bookmark_menu(*panel, *path, cx)
+            }
             View::ConfirmDelete(ids) => render_delete_prompt(ids.clone(), cx).into_any_element(),
             View::Error(message) => render_bookmark_error(message, cx).into_any_element(),
         }
@@ -457,59 +445,43 @@ impl Browser {
             return div().into_any_element();
         };
         match page {
-            MenuPage::Panels => self.render_panel_destinations(id, cx),
-            MenuPage::Containers => self.render_bookmark_containers(id, cx),
-            MenuPage::Move => self.render_move_destinations(id, cx),
-            MenuPage::Templates => self.render_copy_templates(id, cx),
-            _ => self.render_main_bookmark_menu(node, page, cx),
+            MenuPage::Panels(path) => self.render_panel_destinations(id, path, cx),
+            MenuPage::Containers(path) => self.render_bookmark_containers(node, path, cx),
+            MenuPage::Move(path) => self.render_move_destinations(id, path, cx),
+            MenuPage::Templates(path) => self.render_copy_templates(id, path, cx),
+            MenuPage::Layout(path) => {
+                let rows = self.bookmark_layout_rows(node, path);
+                render_bookmark_rows(self.bookmark_menu_keyboard(), id, rows, cx)
+            }
         }
     }
 
-    fn render_main_bookmark_menu(
+    fn render_move_destinations(
         &self,
-        node: &Node,
-        page: MenuPage,
+        id: BookmarkId,
+        path: MenuPath,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let prefs = self.prefs.borrow();
-        let items = match page {
-            MenuPage::Main => main_items(
-                node,
-                self.bookmark_menu_selection(node.id).len(),
-                prefs.bool("bookmarks.menuCopyTemplates"),
-                prefs.bool("bookmarks.menuPaste"),
-                self.sidebar_search.needle().is_some(),
-            ),
-            MenuPage::Open => open_items(self.active_panel, self.private),
-            MenuPage::Sort => back_to("‹ Sort", MenuPage::Main)
-                .chain(SORT_ITEMS)
-                .collect(),
-            _ => unreachable!("submenu rendered separately"),
-        };
-        render_menu_items(self.bookmark_menu_keyboard(), node.id, items, cx)
-    }
-
-    fn render_move_destinations(&self, id: BookmarkId, cx: &mut Context<Self>) -> AnyElement {
         let ids = self.bookmark_menu_selection(id);
         let folders = self.bookmarks.tree.folders(&ids);
-        let back = ("‹ Move to".to_owned(), Action::Menu(MenuPage::Main));
+        let back = ("‹ Move to".to_owned(), Action::Menu(MenuPage::Layout(path)));
         let items = folders.into_iter().map(|(node, depth)| {
             (
                 format!("{}{}", "  ".repeat(depth), node.title),
                 Action::Move(node.id),
             )
         });
-        render_menu_items(
-            self.bookmark_menu_keyboard(),
-            id,
-            std::iter::once(back).chain(items),
-            cx,
-        )
+        render_menu_items(self.bookmark_menu_keyboard(), id, std::iter::once(back).chain(items), cx)
     }
 
-    fn render_copy_templates(&self, id: BookmarkId, cx: &mut Context<Self>) -> AnyElement {
+    fn render_copy_templates(
+        &self,
+        id: BookmarkId,
+        path: MenuPath,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let prefs = self.prefs.borrow();
-        let back = ("‹ Copy with template", Action::Menu(MenuPage::Main));
+        let back = ("‹ Copy with template", Action::Menu(MenuPage::Layout(path)));
         let items = named_templates(prefs.str("sidebar.copy_templates"))
             .enumerate()
             .map(|(index, (name, _))| (name.to_owned(), Action::CopyTemplate(index)));
@@ -521,26 +493,34 @@ impl Browser {
         )
     }
 
-    fn render_bookmark_containers(&self, id: BookmarkId, cx: &mut Context<Self>) -> AnyElement {
-        let mut containers: Vec<_> = self.containers.entries().iter().enumerate().collect();
-        containers.sort_by_key(|(_, container)| container.name.to_lowercase());
-        let entries = [
-            ("‹ Container".to_owned(), Action::Menu(MenuPage::Open)),
+    fn render_bookmark_containers(
+        &self,
+        node: &Node,
+        path: MenuPath,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let back = (
+            "‹ Container".to_owned(),
+            Action::Menu(MenuPage::Layout(path)),
+        );
+        let show_default =
+            node.kind == Kind::Folder || self.bookmark_menu_selection(node.id).len() > 1;
+        let default = show_default.then(|| {
             (
                 "Default container".to_owned(),
                 Action::Open(BookmarkOpen::Container(None)),
-            ),
-        ];
-        let named = containers.into_iter().map(|(index, container)| {
+            )
+        });
+        let named = self.menu_containers().map(|container| {
             (
                 container.name.clone(),
-                Action::Open(BookmarkOpen::Container(Some(index))),
+                Action::Open(BookmarkOpen::Container(Some(container.id.clone()))),
             )
         });
         render_menu_items(
             self.bookmark_menu_keyboard(),
-            id,
-            entries.into_iter().chain(named),
+            node.id,
+            std::iter::once(back).chain(default).chain(named),
             cx,
         )
     }
@@ -548,41 +528,21 @@ impl Browser {
     fn render_panel_destinations(
         &self,
         bookmark: BookmarkId,
+        path: MenuPath,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let panels = self.panel_ids().into_iter().map(|panel| {
             (
                 self.panel(panel).name.clone(),
-                Action::Open(BookmarkOpen::Foreground(panel)),
+                Action::Open(BookmarkOpen::Background(panel)),
             )
         });
-        let back = ("‹ Panel".to_owned(), Action::Menu(MenuPage::Open));
-        let items: Vec<_> = std::iter::once(back).chain(panels).collect();
-        let keyboard = self.bookmark_menu_keyboard();
-        keyboard.register(
-            items
-                .iter()
-                .map(|(_, action)| Choice::Bookmark(bookmark, *action)),
-        );
-        v_flex()
-            .children(
-                items
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, (label, action))| {
-                        keyboard.button(index, label, Choice::Bookmark(bookmark, action), cx)
-                    }),
-            )
-            .into_any_element()
+        let back = ("‹ Panel".to_owned(), Action::Menu(MenuPage::Layout(path)));
+        render_menu_items(self.bookmark_menu_keyboard(), bookmark, std::iter::once(back).chain(panels), cx)
     }
 
     fn bookmark_menu_keyboard(&self) -> &BookmarkMenuKeyboard {
-        &self
-            .bookmarks
-            .popup
-            .as_ref()
-            .expect("bookmark menu is open")
-            .keyboard
+        &self.bookmarks.popup.as_ref().expect("bookmark menu is open").keyboard
     }
 }
 
@@ -606,94 +566,30 @@ fn now() -> i64 {
     chrono::Utc::now().timestamp_micros()
 }
 
-fn main_items(
-    node: &Node,
-    count: usize,
-    templates: bool,
-    paste: bool,
-    searching: bool,
-) -> Vec<MenuItem> {
-    let mut items = Vec::new();
-    if node.parent.is_some() && node.kind != Kind::Separator && count == 1 {
-        items.push(("Edit", Action::Edit));
-    }
-    if node.parent.is_some() {
-        items.push(("Delete", Action::Delete));
-        items.push(("Move to  ›", Action::Menu(MenuPage::Move)));
-    }
-    if node.kind != Kind::Separator || count > 1 {
-        items.push(("Open in  ›", Action::Menu(MenuPage::Open)));
-        items.push(("Copy URLs", Action::Copy("%B%U")));
-        items.push(("Copy titles", Action::Copy("%B%CT")));
-        if templates {
-            items.push(("Copy with template  ›", Action::Menu(MenuPage::Templates)));
-        }
-    }
-    if !searching && (count > 1 || node.kind == Kind::Folder) {
-        items.push(("Sort  ›", Action::Menu(MenuPage::Sort)));
-    }
-    if count == 1 {
-        items.extend(CREATE_ITEMS);
-        if node.kind == Kind::Folder {
-            items.push(("Open as bookmarks panel", Action::OpenAsBookmarksPanel));
-            items.push(("Open as tabs panel", Action::OpenAsTabsPanel));
-        }
-    }
-    if node.parent.is_none() {
-        items.push(("Collapse all folders", Action::Collapse));
-    }
-    if paste {
-        items.push(("Paste bookmarks", Action::Paste));
-    }
-    items
-}
-
 fn render_menu_items<L: Into<SharedString>>(
     keyboard: &BookmarkMenuKeyboard,
     id: BookmarkId,
     items: impl IntoIterator<Item = (L, Action)>,
     cx: &mut Context<Browser>,
 ) -> AnyElement {
-    let items: Vec<_> = items.into_iter().collect();
-    keyboard.register(
+    render_bookmark_rows(
+        keyboard,
+        id,
         items
-            .iter()
-            .map(|(_, action)| Choice::Bookmark(id, *action)),
-    );
-    v_flex()
-        .id("bookmark-menu-rows")
-        .max_h(scaled_px(POPUP_MAX_HEIGHT - 10.))
-        .overflow_y_scroll()
-        .track_scroll(&keyboard.scroll)
-        .children(
-            items
-                .into_iter()
-                .enumerate()
-                .map(|(index, (label, action))| {
-                    keyboard.button(index, label, Choice::Bookmark(id, action), cx)
-                }),
-        )
-        .into_any_element()
+            .into_iter()
+            .map(|(label, action)| MenuRow::Item(label.into(), action)),
+        cx,
+    )
 }
 
-fn back_to(label: &'static str, page: MenuPage) -> impl Iterator<Item = MenuItem> {
-    std::iter::once((label, Action::Menu(page)))
-}
-
-fn open_items(current: usize, private: bool) -> Vec<MenuItem> {
-    back_to("‹ Open in", MenuPage::Main)
-        .chain([
-            ("New tab", Action::Open(BookmarkOpen::Foreground(current))),
-            ("Panel  ›", Action::Menu(MenuPage::Panels)),
-            ("New window", Action::Open(BookmarkOpen::Window)),
-            (
-                "Open in private window",
-                Action::Open(BookmarkOpen::PrivateWindow),
-            ),
-            ("New panel", Action::OpenInNewPanel),
-        ])
-        .chain((!private).then_some(("Container  ›", Action::Menu(MenuPage::Containers))))
-        .collect()
+fn render_bookmark_rows(
+    keyboard: &BookmarkMenuKeyboard,
+    id: BookmarkId,
+    rows: impl IntoIterator<Item = MenuRow<Action>>,
+    cx: &mut Context<Browser>,
+) -> AnyElement {
+    let choices = rows.into_iter().map(|row| row.map(|action| Choice::Bookmark(id, action)));
+    keyboard.render_rows("bookmark-menu-rows", choices, cx)
 }
 
 fn bookmark_backdrop(cx: &mut Context<Browser>) -> Stateful<Div> {

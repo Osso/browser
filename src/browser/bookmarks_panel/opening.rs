@@ -57,14 +57,15 @@ impl Browser {
             BookmarkOpen::PrivateWindow => {
                 self.open_bookmark_window(tabs, StartWindow::PrivateEmpty, window, cx)
             }
-            BookmarkOpen::Foreground(panel) => {
+            BookmarkOpen::Foreground(panel) | BookmarkOpen::Background(panel) => {
+                let activate = matches!(target, BookmarkOpen::Foreground(_));
                 let container = self.panel_default_container(panel);
                 self.open_bookmark_tabs(
                     &tabs,
                     OpenTabs {
                         panel,
                         placement: self.new_tab_placement_in(panel),
-                        activate: true,
+                        activate,
                         container,
                     },
                     window,
@@ -72,11 +73,8 @@ impl Browser {
                 )
                 .is_some()
             }
-            BookmarkOpen::Container(index) => {
-                let container = index
-                    .and_then(|index| self.containers.entries().get(index))
-                    .map(|entry| entry.id.clone());
-                self.open_bookmark_tabs(
+            BookmarkOpen::Container(container) => self
+                .open_bookmark_tabs(
                     &tabs,
                     OpenTabs {
                         panel: self.active_panel,
@@ -87,8 +85,7 @@ impl Browser {
                     window,
                     cx,
                 )
-                .is_some()
-            }
+                .is_some(),
         };
         if opened {
             self.remove_opened_bookmarks(ids, false, window, cx);

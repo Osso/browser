@@ -362,7 +362,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] A bookmark click reuses the active tab by default. A middle-click opens a background tab by default (`bookmarks_check.py`: `left-click reuses the active tab`, `middle-click loads a new background tab`).
 - [ ] New-tab activation and placement, reuse of an already open bookmark tab, and automatic removal are configurable.
 - [x] Open in can send a bookmark to an existing tabs panel (`bookmarks_check.py`: `Open in Reddit loads the chosen URL`).
-- [ ] Open in accepts a selected set or folder and can target a new tab panel, new window, or named container.
+- [ ] Open in accepts a selected set or folder and can target a new tab panel, a new window, or a named container. Opening into an existing or new tab panel does not activate the new tabs.
 - [ ] The tree can fold all folders or close unrelated folders while opening a branch. Folder counts and sticky open folders are on by default; highlighting open bookmarks is off.
 - [x] The context menu creates folders, edits bookmark titles and URLs, and deletes items.
 - [x] The context menu creates bookmarks and separators.
@@ -379,6 +379,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [ ] A bookmark folder can open as a new Bookmark panel or Tab panel. When enabled on a rooted Bookmark panel, auto-convert opens the clicked page in the converted Tabs panel.
 - [x] The launcher uses the active tab panel's linked folder, and a rooted Bookmark panel can switch between a tree and date-ordered recent view without including other roots (`bookmarks_check.py`: `the bookmark subpanel opens the active tab panel's linked folder`, `recent view groups child pages by month and keeps the linked root`).
 - [ ] Bookmark panel menus expose collapse, configuration, hide, remove, and an opt-in paste action. Dropping a tab branch onto a bookmark folder copies it without moving the source tabs.
+- [ ] The shared menu layout editor edits both bookmark context menus. Add, remove, or order entries in the menu or a named submenu. Named template copy, paste, and Settings in sidebar are off by default.
 
 ### Preferences and tracking prevention
 

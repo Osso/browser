@@ -210,12 +210,13 @@ fn bookmark_matches(node: &Node, needle: &str) -> bool {
     node.parent.is_some() && matches_text(needle, &node.title, node.url.as_deref().unwrap_or(""))
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) enum BookmarkOpen {
     Foreground(PanelId),
+    Background(PanelId),
     Window,
     PrivateWindow,
-    Container(Option<usize>),
+    Container(Option<crate::containers::ContainerId>),
 }
 
 pub(super) fn bookmarkable_url(url: &str) -> bool {

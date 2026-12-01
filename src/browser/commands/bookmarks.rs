@@ -89,13 +89,7 @@ impl Browser {
         let Some(&id) = ids.first() else { return };
         if ids.len() > 1 {
             self.replace_bookmark_selection(&[], None, cx);
-            let default = self.panel_default_container(self.active_panel);
-            let container = default.and_then(|id| {
-                self.containers
-                    .entries()
-                    .iter()
-                    .position(|entry| entry.id == id)
-            });
+            let container = self.panel_default_container(self.active_panel);
             self.open_bookmark_set(&ids, BookmarkOpen::Container(container), window, cx);
             return;
         }

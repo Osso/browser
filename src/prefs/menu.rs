@@ -9,6 +9,54 @@ pub(crate) const TAB_LAYOUT: &str = "menu.tab_layout";
 pub(crate) const PANEL_LAYOUT: &str = "menu.tab_panel_layout";
 pub(crate) const IGNORE_CONTAINERS: &str = "menu.ignore_containers";
 
+pub(crate) const BOOKMARK_LAYOUT: &str = "menu.bookmark_layout";
+pub(crate) const BOOKMARK_PANEL_LAYOUT: &str = "menu.bookmark_panel_layout";
+pub(crate) const BOOKMARK_DEFAULT: &str = r#"[{"name":"Open in","items":["new_tab","open_panel","open_window","open_private","new_panel","open_container"]},{"name":"Sort","items":["name_asc","name_desc","url_asc","url_desc","time_asc","time_desc"]},"-","create_bookmark","create_folder","create_separator","-","as_bookmarks","as_tabs","collapse","-","copy_urls","copy_titles","move","edit","delete","edit_layout"]"#;
+pub(crate) const BOOKMARK_PANEL_DEFAULT: &str = r#"["collapse","switch_view","convert_tabs","choose_root","all_folders","auto_convert","-","unload","settings","hide","remove","edit_layout"]"#;
+const BOOKMARK_ACTIONS: &[&str] = &[
+    "new_tab",
+    "open_panel",
+    "open_window",
+    "open_private",
+    "new_panel",
+    "open_container",
+    "name_asc",
+    "name_desc",
+    "url_asc",
+    "url_desc",
+    "time_asc",
+    "time_desc",
+    "create_bookmark",
+    "create_folder",
+    "create_separator",
+    "as_bookmarks",
+    "as_tabs",
+    "collapse",
+    "copy_urls",
+    "copy_titles",
+    "move",
+    "edit",
+    "delete",
+    "copy_templates",
+    "paste",
+    "edit_layout",
+];
+const BOOKMARK_PANEL_ACTIONS: &[&str] = &[
+    "collapse",
+    "switch_view",
+    "convert_tabs",
+    "choose_root",
+    "all_folders",
+    "auto_convert",
+    "unload",
+    "settings",
+    "sidebar_settings",
+    "hide",
+    "remove",
+    "paste",
+    "edit_layout",
+];
+
 const TAB_DEFAULT: &str = r#"["tools","move","reopen","site_settings","color","sort_all","-","pin","duplicate","unload","copy_urls","copy_titles","edit_title","-","group","flatten","-","close","edit_layout"]"#;
 const PANEL_DEFAULT: &str = r#"["tools","sort","-","select_all","collapse","dedupe","close","-","save_bookmarks","restore_bookmarks","convert_bookmarks","-","hide","-","settings","link_bookmarks","unlink_bookmarks","new_panel","remove_panel","edit_layout"]"#;
 const TAB_ACTIONS: &[&str] = &[
@@ -97,6 +145,16 @@ pub(super) static ENTRIES: &[PrefEntry] = &[
         PANEL_DEFAULT,
         "Tab-panel menu: reorder IDs, use '-' for a divider, or add {\"name\":\"More\",\"items\":[\"paste\"]}. Optional ID: paste. Reset restores defaults.",
     ),
+    string(
+        BOOKMARK_LAYOUT,
+        BOOKMARK_DEFAULT,
+        "Bookmark context menu layout.",
+    ),
+    string(
+        BOOKMARK_PANEL_LAYOUT,
+        BOOKMARK_PANEL_DEFAULT,
+        "Bookmark-panel context menu layout.",
+    ),
 ];
 
 const fn string(name: &'static str, default: &'static str, description: &'static str) -> PrefEntry {
@@ -135,6 +193,16 @@ pub(crate) fn menu_layout_kind(pref: &str) -> Option<MenuLayoutKind> {
             label: "Tabs panel menu",
             actions: PANEL_ACTIONS,
             default: PANEL_DEFAULT,
+        }),
+        BOOKMARK_LAYOUT => Some(MenuLayoutKind {
+            label: "Bookmark menu",
+            actions: BOOKMARK_ACTIONS,
+            default: BOOKMARK_DEFAULT,
+        }),
+        BOOKMARK_PANEL_LAYOUT => Some(MenuLayoutKind {
+            label: "Bookmarks panel menu",
+            actions: BOOKMARK_PANEL_ACTIONS,
+            default: BOOKMARK_PANEL_DEFAULT,
         }),
         _ => None,
     }
