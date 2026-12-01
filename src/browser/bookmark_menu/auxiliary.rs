@@ -157,13 +157,9 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let panel = self
-            .prefs
-            .borrow()
-            .panel_layout()
-            .find_auxiliary(id)
-            .cloned();
-        let Some(panel) = panel else { return };
+        let Some(panel) = self.auxiliary_panel(id) else {
+            return;
+        };
         match action {
             Action::SwitchView => {
                 self.change_auxiliary_panel(panel, |panel| panel.recent = !panel.recent, window, cx)
@@ -187,15 +183,22 @@ impl Browser {
                 }
             }
             Action::Settings => self.edit_auxiliary_panel_popup(id, window, cx),
-            Action::Hide => {
-                self.set_auxiliary_panel_hidden(id, true, cx);
-                if self.active_auxiliary == Some(id) {
-                    self.active_auxiliary = None;
-                    self.show_sidebar_view(SidebarView::Tabs, window, cx);
-                }
-            }
+            Action::Hide => self.hide_auxiliary_bookmark_panel(id, window, cx),
             Action::Remove => self.remove_auxiliary_panel(id, window, cx),
             _ => unreachable!("not an action for a configured panel"),
+        }
+    }
+
+    fn hide_auxiliary_bookmark_panel(
+        &mut self,
+        id: PanelId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_auxiliary_panel_hidden(id, true, cx);
+        if self.active_auxiliary == Some(id) {
+            self.active_auxiliary = None;
+            self.show_sidebar_view(SidebarView::Tabs, window, cx);
         }
     }
 

@@ -197,14 +197,7 @@ impl Browser {
             }
             Action::Copy(template) => self.copy_bookmark_menu(id, template, window, cx),
             Action::CopyTemplate(index) => self.copy_bookmark_template(id, index, window, cx),
-            Action::Move(folder) => {
-                let ids = self.bookmark_menu_selection(id);
-                self.apply_bookmark_operation(
-                    |tree| tree.move_selected(&ids, Drop::Inside(folder)),
-                    window,
-                    cx,
-                );
-            }
+            Action::Move(folder) => self.move_bookmark_selection(id, folder, window, cx),
             Action::Paste => self.paste_bookmarks(bookmark_paste_target(&node), window, cx),
             Action::Collapse => {
                 self.close_bookmark_popup(window, cx);
@@ -214,6 +207,21 @@ impl Browser {
                 self.request_delete_bookmarks(self.bookmark_menu_selection(id), origin, window, cx)
             }
         }
+    }
+
+    fn move_bookmark_selection(
+        &mut self,
+        row: BookmarkId,
+        folder: BookmarkId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ids = self.bookmark_menu_selection(row);
+        self.apply_bookmark_operation(
+            |tree| tree.move_selected(&ids, Drop::Inside(folder)),
+            window,
+            cx,
+        );
     }
 
     fn apply_bookmark_open_action(

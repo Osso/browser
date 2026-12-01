@@ -26,7 +26,7 @@ pub(super) struct Editor {
 }
 
 impl Browser {
-    pub(super) fn edit_bookmark_row(
+    pub(in crate::browser) fn edit_bookmark_row(
         &mut self,
         id: BookmarkId,
         window: &mut Window,

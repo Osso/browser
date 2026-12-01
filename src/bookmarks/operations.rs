@@ -175,6 +175,7 @@ impl Bookmarks {
     }
 
     pub fn folders(&self, hide_inside: &[BookmarkId]) -> Vec<(&Node, usize)> {
+        let excluded: HashSet<_> = hide_inside.iter().copied().collect();
         let children = self.child_lists();
         let mut result = Vec::new();
         let mut stack: Vec<_> = ROOTS
@@ -184,7 +185,7 @@ impl Bookmarks {
             .map(|root| (root, 0))
             .collect();
         while let Some((node, depth)) = stack.pop() {
-            if node.kind != Kind::Folder || hide_inside.contains(&node.id) {
+            if node.kind != Kind::Folder || excluded.contains(&node.id) {
                 continue;
             }
             result.push((node, depth));

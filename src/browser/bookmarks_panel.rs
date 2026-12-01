@@ -278,30 +278,6 @@ impl Browser {
         Ok(result)
     }
 
-    pub(super) fn bookmark_folder_folded(&self, id: BookmarkId) -> bool {
-        let key = self.bookmarks_view_key();
-        self.bookmarks.folds.get(&key).map_or_else(
-            || self.default_bookmark_folds(),
-            |state| state.is_folded(id),
-        )
-    }
-
-    fn default_bookmark_folds(&self) -> bool {
-        self.bookmarks_view_root().is_some()
-    }
-
-    fn bookmark_folds_mut(&mut self) -> &mut BookmarkFolds {
-        let key = self.bookmarks_view_key();
-        let collapsed = self.default_bookmark_folds();
-        self.bookmarks
-            .folds
-            .entry(key)
-            .or_insert_with(|| BookmarkFolds {
-                collapsed,
-                exceptions: HashSet::new(),
-            })
-    }
-
     pub(super) fn sync_shared_bookmarks(&mut self, cx: &mut Context<Self>) {
         self.bookmarks.sync_tree(cx);
         self.refresh_bookmark_star(cx);
