@@ -41,6 +41,8 @@ enum ContainerLaunch {
 pub(in crate::browser) struct SiteEditor {
     tab: TabId,
     host: String,
+    url_pattern: Entity<InputState>,
+    saved_pattern: Option<String>,
     container: Option<ContainerId>,
     panel: Option<PanelId>,
     top_level_only: bool,
@@ -309,11 +311,21 @@ impl Browser {
             .rules()
             .find(|(_, site)| *site == host)
             .map(|(id, _)| id.clone());
-        let placement = self.known_site_placement(&host);
-        let (panel, top_level_only) = placement.map_or((None, false), |(id, top)| (Some(id), top));
+        let default = host_rule(&host);
+        let placement = self.known_site_placement(uri.as_str(), &default);
+        let (panel, top_level_only, saved_pattern) = match placement {
+            Some((id, rule)) => (Some(id), rule.top_level_only, Some(rule.url)),
+            None => (None, false, None),
+        };
+        let pattern = saved_pattern
+            .as_deref()
+            .filter(|pattern| *pattern != default);
+        let url_pattern = input(pattern.unwrap_or_default(), window, cx);
         self.panel_popup = Some(PanelPopup::Identities(IdentityPopup::Site(SiteEditor {
             tab,
             host,
+            url_pattern,
+            saved_pattern,
             container,
             panel,
             top_level_only,
@@ -323,12 +335,14 @@ impl Browser {
         cx.notify();
     }
 
-    fn known_site_placement(&self, host: &str) -> Option<(PanelId, bool)> {
+    fn known_site_placement(&self, url: &str, default: &str) -> Option<(PanelId, MoveRule)> {
         let prefs = self.prefs.borrow();
-        let pattern = host_rule(host);
         prefs.panel_layout().panels().iter().find_map(|panel| {
-            let rule = panel.move_rules.iter().find(|rule| rule.url == pattern)?;
-            Some((panel.id, rule.top_level_only))
+            let rule = panel.move_rules.iter().find(|rule| {
+                let url_only = rule.container.is_none() && !rule.disabled;
+                url_only && (rule.url == default || rule.matches(url, None, true))
+            })?;
+            Some((panel.id, rule.clone()))
         })
     }
 
@@ -338,7 +352,7 @@ impl Browser {
             return;
         };
         let result = if move_rule {
-            self.save_site_panel_rule(&editor)
+            self.save_site_panel_rule(&mut editor, cx)
         } else {
             let mut config = (*self.containers).clone();
             config
@@ -368,11 +382,20 @@ impl Browser {
         }
     }
 
-    fn save_site_panel_rule(&self, editor: &SiteEditor) -> Result<(), String> {
+    fn save_site_panel_rule(&self, editor: &mut SiteEditor, cx: &App) -> Result<(), String> {
         let mut layout = self.panel_layout();
-        let pattern = host_rule(&editor.host);
+        let draft = editor.url_pattern.read(cx).value();
+        let pattern = draft.trim();
+        let pattern = if pattern.is_empty() {
+            host_rule(&editor.host)
+        } else {
+            pattern.into()
+        };
         for mut panel in layout.panels().to_vec() {
-            panel.move_rules.retain(|rule| rule.url != pattern);
+            panel.move_rules.retain(|rule| {
+                let edited = editor.saved_pattern.as_deref() == Some(rule.url.as_str());
+                rule.container.is_some() || (!edited && rule.url != pattern)
+            });
             if editor.panel == Some(panel.id) {
                 panel.move_rules.push(MoveRule {
                     url: pattern.clone(),
@@ -382,7 +405,9 @@ impl Browser {
             }
             layout.update(panel);
         }
-        self.prefs.borrow_mut().save_panel_layout(layout)
+        self.prefs.borrow_mut().save_panel_layout(layout)?;
+        editor.saved_pattern = editor.panel.map(|_| pattern);
+        Ok(())
     }
 
     pub(super) fn render_identity_popup(
@@ -447,6 +472,11 @@ impl Browser {
                     cx.listener(|this, _, window, cx| this.save_site_rule(false, window, cx)),
                 ),
             )
+            .child(field_label("Move URL pattern"))
+            .child(Input::new(&editor.url_pattern).small())
+            .child(field_label(
+                "Text or /regexp/. Leave blank to match this host.",
+            ))
             .child(field_label("Move matching tabs to"))
             .child(
                 popup_button("site-panel", panel.to_owned())
