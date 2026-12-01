@@ -180,8 +180,8 @@ fn stop_window_views(id: WindowId, cx: &App) {
 
 fn save_before_quit(cx: &mut App) {
     session_store::write_open_windows(cx);
-    for window in windows(cx) {
-        stop_window_views(window.id(), cx);
+    if let Some(engine) = &cx.global::<BrowserApp>().engine {
+        engine.shutdown();
     }
 }
 

@@ -64,10 +64,7 @@ impl Engine {
 
     fn call<T>(&self, command: impl FnOnce(mpsc::Sender<T>) -> Command) -> Result<T, String> {
         let (reply, result) = mpsc::channel();
-        let sender = self.commands.as_ref().ok_or("WebKit engine stopped")?;
-        sender
-            .unbounded_send(command(reply))
-            .map_err(|_| "WebKit engine stopped")?;
+        self.try_send(command(reply))?;
         result
             .recv()
             .map_err(|_| "WebKit engine stopped before replying".into())

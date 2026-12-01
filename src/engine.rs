@@ -21,8 +21,8 @@ use gpui_kit::WindowId;
 use wpe_platform::{DisplayExt as _, ViewExt as _};
 use wpe_webkit::{
     NavigationPolicyDecision, NavigationType, PolicyDecisionExt as _, PolicyDecisionType,
-    UserContentInjectedFrames, UserContentManager, UserScript, UserScriptInjectionTime, WebView,
-    WebViewExt as _,
+    UserContentInjectedFrames, UserContentManager, UserScript, UserScriptInjectionTime, WebContext,
+    WebView, WebViewExt as _,
 };
 
 mod session_history;
@@ -232,8 +232,8 @@ pub enum LoginFillOutcome {
 /// Handle to the engine thread. Dropping it stops the thread and waits for
 /// it, so no frame reaches a surface after GPUI drops it.
 pub struct Engine {
-    commands: Option<UnboundedSender<Command>>,
-    thread: Option<std::thread::JoinHandle<()>>,
+    commands: RefCell<Option<UnboundedSender<Command>>>,
+    thread: RefCell<Option<std::thread::JoinHandle<()>>>,
     tab_ids: Arc<AtomicU64>,
 }
 
@@ -252,8 +252,8 @@ impl Engine {
             .spawn(move || run_engine(containers, display, command_rx, events, engine_tab_ids))
             .expect("spawn webkit thread");
         let engine = Self {
-            commands: Some(commands),
-            thread: Some(thread),
+            commands: RefCell::new(Some(commands)),
+            thread: RefCell::new(Some(thread)),
             tab_ids,
         };
         (engine, event_rx)
@@ -267,24 +267,33 @@ impl Engine {
     pub fn send(&self, command: Command) {
         // The thread only exits once this handle is dropped, or after it has
         // reported `Event::Failed`.
-        let sent = self
-            .commands
-            .as_ref()
-            .map(|commands| commands.unbounded_send(command));
-        if !matches!(sent, Some(Ok(()))) {
-            log::error!("webkit thread is gone; command dropped");
+        if let Err(error) = self.try_send(command) {
+            log::error!("{error}; command dropped");
+        }
+    }
+
+    fn try_send(&self, command: Command) -> Result<(), String> {
+        let commands = self.commands.borrow();
+        let sender = commands.as_ref().ok_or("WebKit engine stopped")?;
+        sender
+            .unbounded_send(command)
+            .map_err(|_| "WebKit engine stopped".into())
+    }
+
+    /// Release WebKit before GPUI drops its display and the process exits.
+    pub(crate) fn shutdown(&self) {
+        self.commands.borrow_mut().take();
+        if let Some(thread) = self.thread.borrow_mut().take()
+            && thread.join().is_err()
+        {
+            log::error!("webkit thread panicked");
         }
     }
 }
 
 impl Drop for Engine {
     fn drop(&mut self) {
-        self.commands.take();
-        if let Some(thread) = self.thread.take()
-            && thread.join().is_err()
-        {
-            log::error!("webkit thread panicked");
-        }
+        self.shutdown();
     }
 }
 
@@ -910,6 +919,7 @@ impl EngineTab {
 
 struct EngineState {
     display: wpe_platform::Display,
+    web_context: WebContext,
     presenter: Rc<RefCell<Presenter>>,
     keycodes: Keycodes,
     sessions: Sessions,
@@ -937,6 +947,9 @@ impl EngineState {
         Ok(Self {
             keycodes: Keycodes::new(&display),
             display,
+            // The default context disposes its process pool from libc's exit
+            // handlers, which run on GPUI's thread instead of WebKit's.
+            web_context: WebContext::new(),
             presenter,
             sessions,
             containers,
@@ -1130,6 +1143,7 @@ impl EngineState {
             .ok_or_else(|| format!("unknown container {container:?}"))?;
         let web_view = WebView::builder()
             .display(&self.display)
+            .web_context(&self.web_context)
             .network_session(&session.network)
             .user_content_manager(&session_content_manager(session))
             .build();
