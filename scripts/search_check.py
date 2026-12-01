@@ -65,7 +65,7 @@ def page_text(heading):
 
 def accent_pixels(image, bounds):
     with Image.open(image) as source:
-        pixels = source.convert("RGB").crop(bounds).getdata()
+        pixels = source.convert("RGB").crop(bounds).get_flattened_data()
         return sum(1 for red, green, blue in pixels if red < 130 and green > 155 and blue > 205)
 
 
