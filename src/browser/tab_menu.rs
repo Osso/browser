@@ -24,7 +24,7 @@ use gpui_kit::*;
 use super::Browser;
 use super::bookmarks_panel::bookmark_star_svg;
 use super::style::{self, menu as theme, scaled_px};
-use crate::containers::ContainerId;
+use crate::containers::{Container, ContainerId};
 use crate::engine::TabId;
 use crate::prefs::menu::{IGNORE_CONTAINERS, TAB_LAYOUT, parse_container_rules};
 use crate::tabs::PanelId;
@@ -92,6 +92,7 @@ pub(super) enum Action {
     MoveToNewWindow,
     ChooseWindow,
     SetContainer(Option<ContainerId>),
+    ReopenInNewContainer,
     CopyInContainer(Option<ContainerId>),
     ConfigureSite,
     NewInContainer(Option<ContainerId>),
@@ -308,23 +309,18 @@ impl Browser {
     }
 
     fn container_submenu(&self, ids: &[TabId]) -> Option<Row> {
-        let containers = self.ordered_containers();
-        if containers.is_empty() || ids.iter().all(|&id| self.is_internal_tab(id)) {
+        if ids.iter().all(|&id| self.is_internal_tab(id)) {
             return None;
         }
-        let ignore = parse_container_rules(self.prefs.borrow().str(IGNORE_CONTAINERS))
-            .expect("container ignore preference is validated");
-        let containers = containers
-            .iter()
-            .filter(|container| !ignore.iter().any(|rule| rule.matches(&container.name)));
         let mut rows = vec![self.container_destination(ids, "No container".into(), None)];
-        rows.extend(containers.map(|container| {
+        rows.extend(self.menu_containers().map(|container| {
             self.container_destination(
                 ids,
                 container.name.clone().into(),
                 Some(container.id.clone()),
             )
         }));
+        rows.push(Row::action("New container…", Action::ReopenInNewContainer));
         Some(Row::submenu("Reopen in", rows))
     }
 
@@ -342,18 +338,16 @@ impl Browser {
     }
 
     fn open_copy_submenu(&self) -> Row {
-        let choices = self.container_choice_rows(Action::CopyInContainer);
+        let choices = container_choices(self.menu_containers(), Action::CopyInContainer);
         Row::submenu("Open copy in container", choices)
     }
 
-    fn container_choice_rows(&self, action: fn(Option<ContainerId>) -> Action) -> Vec<Row> {
-        let mut rows = vec![Row::action("No container", action(None))];
-        rows.extend(
-            self.ordered_containers()
-                .into_iter()
-                .map(|entry| Row::action(entry.name.clone(), action(Some(entry.id.clone())))),
-        );
-        rows
+    fn menu_containers(&self) -> impl Iterator<Item = &Container> {
+        let ignore = parse_container_rules(self.prefs.borrow().str(IGNORE_CONTAINERS))
+            .expect("container ignore preference is validated");
+        self.ordered_containers()
+            .into_iter()
+            .filter(move |container| !ignore.iter().any(|rule| rule.matches(&container.name)))
     }
 
     pub(super) fn open_new_tab_menu(
@@ -367,7 +361,7 @@ impl Browser {
     }
 
     fn new_tab_menu_entries(&self, _panel: PanelId) -> Menu {
-        let mut rows = self.container_choice_rows(Action::NewInContainer);
+        let mut rows = container_choices(self.ordered_containers(), Action::NewInContainer);
         rows.extend([
             Row::action("New container", Action::CreateContainer),
             Row::Separator,
@@ -587,6 +581,17 @@ impl Browser {
             Row::action("New panel", Action::MoveToNewPanel),
         ]
     }
+}
+
+fn container_choices<'a>(
+    containers: impl IntoIterator<Item = &'a Container>,
+    action: fn(Option<ContainerId>) -> Action,
+) -> Vec<Row> {
+    let default = Row::action("No container", action(None));
+    let named = containers
+        .into_iter()
+        .map(|entry| Row::action(entry.name.clone(), action(Some(entry.id.clone()))));
+    std::iter::once(default).chain(named).collect()
 }
 
 fn color_submenu(used: Option<Option<u32>>) -> Row {

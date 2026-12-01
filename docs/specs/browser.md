@@ -213,7 +213,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] A panel context menu can undo a close, mute audible tabs, reload or unload tabs, sort, select all tabs, collapse inactive branches, close duplicate URLs, and close tabs. Hide panel removes its nav button without closing its tabs; the overflow list can show it again (`tab_menu_check.py`: `panel`, `audio`).
 - [x] Add to bookmarks saves the selected tabs in display order and prompts for a folder by default (`tab_menu_check.py`: `bookmark-selection`). It retains nested tab structure unless disabled (`bookmarks/operations.rs`: round-trip test).
 - [x] Reopen in lists named containers and No container. It reloads the same tab in the chosen session without moving it, including when the tab is unloaded (`tab_menu_check.py`: `containers`).
-- [ ] Site assignments take priority over a manual choice in Reopen in; the seat probe tests an unassigned site.
+- [ ] **Reopen in → New container** uses the container editor. Saving reopens the selected tabs in the new container; cancel leaves the tabs unchanged. Site assignments take priority over a manual destination.
 - [x] The context menu width and row pitch follow the GNOME text scale (`tab_menu_check.py`: `scale` at 1.0 and 1.35).
 - Move to another window is not available from this menu. The built-in panels cannot be created or removed.
 

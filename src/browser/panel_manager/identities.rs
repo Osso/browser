@@ -27,9 +27,15 @@ pub(in crate::browser) struct ContainerEditor {
     sites: Entity<InputState>,
     proxy: Entity<InputState>,
     agent: Entity<InputState>,
-    launch: Option<PanelId>,
+    launch: ContainerLaunch,
     confirm_remove: bool,
     error: Option<String>,
+}
+
+enum ContainerLaunch {
+    List,
+    NewTab(PanelId),
+    Reopen(Vec<TabId>),
 }
 
 pub(in crate::browser) struct SiteEditor {
@@ -79,6 +85,31 @@ impl Browser {
             },
             None => Container::draft(),
         };
+        let launch = launch.map_or(ContainerLaunch::List, ContainerLaunch::NewTab);
+        self.open_container_editor(draft, launch, window, cx);
+    }
+
+    pub(in crate::browser) fn edit_container_for_reopen(
+        &mut self,
+        ids: &[TabId],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_container_editor(
+            Container::draft(),
+            ContainerLaunch::Reopen(ids.to_vec()),
+            window,
+            cx,
+        );
+    }
+
+    fn open_container_editor(
+        &mut self,
+        draft: Container,
+        launch: ContainerLaunch,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let editor = ContainerEditor::new(draft, launch, window, cx);
         self.panel_popup = Some(PanelPopup::Identities(IdentityPopup::Edit(editor)));
         cx.notify();
@@ -111,10 +142,7 @@ impl Browser {
             return;
         };
         match self.update_container_editor(&mut editor, remove, cx) {
-            Ok(Some(id)) => match editor.launch {
-                Some(panel) => self.open_explicit_container_tab(panel, Some(id), window, cx),
-                None => self.show_container_list(window, cx),
-            },
+            Ok(Some(id)) => self.apply_container_launch(editor.launch, id, window, cx),
             Ok(None) => {
                 self.panel_popup = Some(PanelPopup::Identities(IdentityPopup::Edit(editor)))
             }
@@ -124,6 +152,25 @@ impl Browser {
             }
         }
         cx.notify();
+    }
+
+    fn apply_container_launch(
+        &mut self,
+        launch: ContainerLaunch,
+        id: ContainerId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match launch {
+            ContainerLaunch::List => self.show_container_list(window, cx),
+            ContainerLaunch::NewTab(panel) => {
+                self.open_explicit_container_tab(panel, Some(id), window, cx)
+            }
+            ContainerLaunch::Reopen(ids) => {
+                self.reopen_menu_tabs(&ids, Some(id), window, cx);
+                self.focus_content(window, cx);
+            }
+        }
     }
 
     fn update_container_editor(
@@ -440,7 +487,7 @@ fn host_rule(host: &str) -> String {
 impl ContainerEditor {
     fn new(
         draft: Container,
-        launch: Option<PanelId>,
+        launch: ContainerLaunch,
         window: &mut Window,
         cx: &mut Context<Browser>,
     ) -> Self {
