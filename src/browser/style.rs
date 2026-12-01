@@ -24,7 +24,9 @@ pub fn count_font() -> Pixels {
     rem(9.0)
 }
 
-pub const SIDEBAR_WIDTH: f32 = 276.0;
+// Measured in Firefox with the user's profile on the 13/12 private seat.
+pub const SIDEBAR_WIDTH: f32 = 207.0;
+pub const SIDEBAR_TOP: f32 = 2.0;
 
 // vars.styl, density "default".
 pub const MARGIN: f32 = 2.0;
@@ -42,20 +44,18 @@ pub const FAVICON: f32 = 16.0;
 pub const FAV_MARGIN: f32 = (TITLE_LINE - FAVICON + TITLE_PADDING * 2.0) / 2.0;
 pub const CLOSE_MARGIN: f32 = 2.0;
 pub const AUDIO_BUTTON: f32 = 22.0;
-// The reference has a 47px grid pitch at 13/12 monitor scale.
-// Keep the ordinary tab rows at Sidebery's default density.
-pub const PINNED_SIZE: f32 = 40.0;
-pub const PINNED_FAVICON: f32 = 22.0;
-pub const PINNED_STRIPE: f32 = 22.0;
-pub const GRID_GAP: f32 = 4.0;
-pub const GRID_INSET: f32 = 5.0;
+pub const PINNED_SIZE: f32 = 30.0;
+pub const PINNED_FAVICON: f32 = FAVICON;
+pub const PINNED_STRIPE: f32 = FAVICON;
+pub const GRID_GAP: f32 = MARGIN;
+pub const GRID_INSET: f32 = MARGIN;
 
-// bar.navigation.styl, scaled to the user's reference.
-pub const NAV_BUTTON: f32 = PINNED_SIZE;
-pub const NAV_HEIGHT: f32 = 46.0;
-pub const NAV_ICON: f32 = 22.0;
-pub const NAV_COUNT_FONT: f32 = 12.0;
-pub const NAV_COUNT_LINE: f32 = 13.0;
+// bar.navigation.styl
+pub const NAV_BUTTON: f32 = 30.0;
+pub const NAV_HEIGHT: f32 = NAV_BUTTON + MARGIN * 2.0;
+pub const NAV_ICON: f32 = 16.0;
+pub const NAV_COUNT_FONT: f32 = 10.0;
+pub const NAV_COUNT_LINE: f32 = 11.0;
 pub const NAV_CONTROL_SPACER: f32 = 4.0;
 
 // panel.tabs.styl
@@ -166,13 +166,17 @@ pub mod icon {
     pub const TRASH: &[u8] = include_bytes!("../../assets/icons/trash.svg");
 }
 
-// Toolbar, after Vivaldi's dark toolbar (user screenshot): a toolbar the
-// colour of Sidebery's nav bar holding a darker, rounded address field.
-pub const TOOLBAR_HEIGHT: f32 = 44.0;
-pub const ADDRESS_HEIGHT: f32 = 34.0;
+// Firefox's compact toolbar has adjacent targets with smaller hover plates.
+pub const TOOLBAR_HEIGHT: f32 = 36.0;
+pub const TOOLBAR_PADDING: f32 = 8.0;
+pub const TOOLBAR_NAV_SLOT: f32 = 32.0;
+pub const TOOLBAR_NAV_PLATE: f32 = 28.0;
+pub const TOOLBAR_NAV_ICON: f32 = 16.0;
+pub const TOOLBAR_ADDRESS_GAP: f32 = 6.0;
+pub const ADDRESS_HEIGHT: f32 = 28.0;
 
-// Firefox's web content is separated from the chrome by an inset and edge.
-pub const PAGE_GAP: f32 = 2.0;
+// Firefox's web content begins one border pixel from the chrome.
+pub const PAGE_GAP: f32 = 0.0;
 pub const PAGE_BORDER: f32 = 1.0;
 pub const PAGE_BORDER_COLOR: u32 = 0x14367b;
 
@@ -186,9 +190,9 @@ pub fn dim_fg() -> Rgba {
 }
 
 // Page toolbar tokens must not change the Sidebery navigation bar.
-pub const ADDRESS_RADIUS: f32 = 9.0;
+pub const ADDRESS_RADIUS: f32 = ADDRESS_HEIGHT / 2.0;
 pub const ADDRESS_PADDING: f32 = 10.0;
-pub const ADDRESS_FONT: f32 = 16.0;
+pub const ADDRESS_FONT: f32 = 15.4;
 pub const SUGGESTION_HEIGHT: f32 = 32.0;
 pub const PAGE_TOOLBAR_BG: u32 = 0x39383c;
 pub const ADDRESS_FIELD_BG: u32 = 0x202020;

@@ -8,6 +8,7 @@ use crate::engine::{Command, LoginFillOutcome, TabId};
 use crate::enpass::{LoginAccount, LoginList};
 
 const POPUP_WIDTH: f32 = 308.;
+const POPUP_RADIUS: f32 = 9.;
 const ACCOUNT_ROW_HEIGHT: f32 = 48.;
 const ACCOUNT_ROW_PADDING: f32 = 7.;
 const ACCOUNT_LIST_HEIGHT: f32 = ACCOUNT_ROW_HEIGHT * 5.5;
@@ -187,7 +188,7 @@ impl Browser {
                     .right_2()
                     .w(px(POPUP_WIDTH))
                     .max_w_full()
-                    .rounded(px(style::ADDRESS_RADIUS))
+                    .rounded(px(POPUP_RADIUS))
                     .border_1()
                     .border_color(style::indent_line())
                     .bg(style::frame_bg())

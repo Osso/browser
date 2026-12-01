@@ -115,6 +115,7 @@ impl Browser {
     pub(super) fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex_full()
             .w(px(style::SIDEBAR_WIDTH))
+            .pt(px(style::SIDEBAR_TOP))
             .flex_none()
             .relative()
             .bg(style::frame_bg())
@@ -238,7 +239,7 @@ impl Browser {
         v_flex()
             .id("hidden-panels")
             .absolute()
-            .top(px(style::NAV_HEIGHT))
+            .top(px(style::SIDEBAR_TOP + style::NAV_HEIGHT))
             .left(px(style::MARGIN))
             .p(px(style::MARGIN))
             .gap(px(style::MARGIN))

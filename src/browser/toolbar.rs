@@ -280,18 +280,29 @@ impl Toolbar {
         } else {
             rgb(style::NAV_DISABLED_FG)
         };
-        div()
-            .id(id)
+        let plate = div()
             .flex()
             .items_center()
             .justify_center()
-            .size(px(style::ADDRESS_HEIGHT))
-            .rounded(px(style::RADIUS))
-            .child(toolbar_icon(icon, 22., color))
+            .size(px(style::TOOLBAR_NAV_PLATE))
+            .rounded(px(style::TOOLBAR_NAV_PLATE / 2.0))
+            .child(toolbar_icon(icon, style::TOOLBAR_NAV_ICON, color))
+            .when(enabled, |plate| {
+                plate.group_hover("toolbar-nav", |s| s.bg(style::hover_overlay()))
+            });
+        div()
+            .id(id)
+            .group("toolbar-nav")
+            .flex_none()
+            .w(px(style::TOOLBAR_NAV_SLOT))
+            .h_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(plate)
             .when(enabled, |button| {
                 button
                     .cursor_pointer()
-                    .hover(|s| s.bg(style::hover_overlay()))
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(event())))
             })
     }
@@ -436,7 +447,12 @@ impl Toolbar {
 
     fn render_address(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let focused = self.is_address_focused(window, cx);
-        Self::bind_suggestion_keys(div().relative().flex_1().min_w_0(), cx)
+        let field = div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .ml(px(style::TOOLBAR_ADDRESS_GAP));
+        Self::bind_suggestion_keys(field, cx)
             .child(self.render_address_field(focused, cx))
             .when(focused && !self.suggestions.is_empty(), |field| {
                 field.child(self.render_suggestions(cx))
@@ -541,8 +557,7 @@ impl Render for Toolbar {
             .w_full()
             .h(px(style::TOOLBAR_HEIGHT))
             .flex_shrink_0()
-            .px_2()
-            .gap(px(6.))
+            .px(px(style::TOOLBAR_PADDING))
             .bg(rgb(style::PAGE_TOOLBAR_BG))
             .text_color(style::toolbar_fg())
             .text_size(px(14.))

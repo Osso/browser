@@ -15,7 +15,7 @@ from pathlib import Path
 from seat import Seat, serve_fixtures
 from layout import (SIDEBAR_WIDTH as SIDEBAR, TAB_HEIGHT as ROW,
                     TAB_PITCH as PITCH, NAV_BUTTON, NAV_HEIGHT, GRID_GAP,
-                    GRID_INSET, PINNED_SIZE, TAB_LIST_TOP)
+                    GRID_INSET, PINNED_SIZE, SIDEBAR_TOP, TAB_LIST_TOP)
 
 ROOT = Path(__file__).resolve().parent.parent
 TITLES = {"Atlas", "Birch", "Cedar", "Delta", "Ember", "Maple"}
@@ -233,7 +233,7 @@ def ctrl_t(c):
     c.add("Birch")
     image, rows = c.expect_rows("Birch", "Atlas")
     c.indent(image, rows, "Birch", "Atlas", 0)
-    active_fill = (GRID_INSET + 7, (NAV_HEIGHT - NAV_BUTTON) // 2 + 7, 1, 1)
+    active_fill = (GRID_INSET + 7, SIDEBAR_TOP + (NAV_HEIGHT - NAV_BUTTON) // 2 + 7, 1, 1)
     require(pixels(image, active_fill) == [(68, 68, 68)],
             "active panel does not have the reference's lighter fill")
 
