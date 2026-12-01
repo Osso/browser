@@ -109,8 +109,7 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [x] The active panel has the lighter `#444444` background; an inactive pinned tab has no tile background and shows its panel-colour underline (`sidebar_check.py`: `ctrl_t`, `pin`)
 - [x] The nav bar displays tab counts, hides empty panels by default and lets the user select a hidden panel (`sidebar_check.py`: `move_panel`).
 - [x] When the active Tabs panel is filtered, show its match count in place of its total (`panels_check.py`: `check_nav_controls`).
-- [ ] Named Bookmarks also show their total or filtered count. Hide zero counts and do not filter inactive panel counts.
-- [ ] The active Bookmark tree counts each matching folder or link once, excluding descendants of a matching folder even when expanded. Recent view counts matching links only.
+- [x] Named Bookmarks show totals, or the active panel's filtered count. Hide zero counts. A matching folder counts once, not its descendants, even when expanded. Recent view counts matching links only (`bookmark_copy_count_check.py`; `bookmarks_panel.rs`: search count test).
 - [x] The Remute launcher pauses and resumes same-origin frame playback on middle-click. For the panel audio badge, middle-click pauses and left-click resumes (`panels_check.py`: `check_framed_media`).
 - [ ] The launcher resumes only when exactly one tab is paused and no tab is audible. Exclude global pins from a panel's audio scope.
 - [x] The hidden-panels popup occludes the rows below and dismisses on outside mouse-down, including on the native page (one-off popup seat probe, 2026-11-30; no tracked regression test)
@@ -420,7 +419,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [ ] Ctrl-click toggles bookmark selection and Shift-click extends it through visible rows. The context menu can copy URLs or titles in tree order, move selected branches to a folder, and delete the selection as one operation. The warning and undo controls use the Sidebery defaults. Named template copy and URL paste entries are off by default.
 - [x] Undo restores deleted bookmark IDs, branch structure and sibling positions without discarding later bookmark changes (`bookmarks/operations.rs`: reversible batch test; `bookmarks_check.py`: `Undo restores the same bookmark and folder position`).
 - [x] A drag moves an item into a folder. The store supports sibling reordering and rejects moving a folder into its own branch.
-- [ ] Hold Ctrl when dropping a local bookmark or folder to copy the selection instead of moving it. Copies retain the subtree and its order and have new persistent IDs. Dragging external links into bookmarks is not supported.
+- [x] Hold Ctrl when releasing a local bookmark drag to copy the selection instead of moving it. The copies retain subtree order and have new persistent IDs (`bookmark_copy_count_check.py`; `bookmarks/operations.rs`: copy test).
 - [ ] A bookmark selection can open as background tabs by drag to a tab panel. Hover the tab-panel button to expose its tab-tree drop targets.
 - [x] Ctrl+D and the outline star use the folder picker by default. Its default location is Other Bookmarks. The filled address-field star opens the editor (`bookmarks_check.py`: `save asks for a bookmark folder`, `filled toolbar star opens the editor`).
 - [x] The bookmark format saves a parent page, folder-only groups, and ordered child pages, and decodes them to the same tab tree. Turning off tree saving produces a flat list of pages (`bookmarks/operations.rs`: round-trip test).
@@ -529,6 +528,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - `src/bookmarks.rs` — root, edit, persistence, drag destination and sorting unit tests
 - `examples/import_bookmarks.rs` — import from a synthetic Places database
 - `scripts/bookmarks_check.py` — private seat; bookmark shortcut, star, panel, navigation, folder drag, edit, delete and restart
+- `scripts/bookmark_copy_count_check.py` — private seat; named Bookmark search badge, Ctrl-drop of a link and folder, and restart
 - `src/page.rs` — corner input mask geometry unit test (passed 2026-11-30; `/tmp/enpass-browser-tests.log`)
 - `scripts/smoke.py` — private seat (cage + nested niri); integrated shell, page input, basic navigation, settings and ephemeral session sharing across panels
 - `scripts/links_check.py` — private seat; engine link routing, open/close events and favicon event
@@ -569,6 +569,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [ ] The [W2b panel coverage matrix](../wiki/systems/panel-coverage.md) lists panel and navigation differences from Sidebery.
 - [ ] The [W2e coverage matrix](../wiki/systems/sidebar-input-coverage.md) lists native differences and unverified settings and commands.
 - [ ] Bookmark result multi-select and History result menus are not available in sidebar search.
+- [ ] Importing links dragged from outside the browser into the Bookmark panel is not supported.
 - [ ] Mouse parity rows 252, 260, and 261 cannot query Firefox's first-party-domain key. Rows 277, 281, 284, and 287 keep top-level tab branches contiguous. See [Sidebery parity](../sidebery-parity.md).
 - [ ] The sidebar has no custom CSS or style-variable editor.
 - [ ] The [tab-operation coverage matrix](../wiki/systems/tab-operation-coverage.md) records outstanding Sidebery menu and tab-operation differences.
