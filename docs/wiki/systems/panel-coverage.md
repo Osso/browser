@@ -29,7 +29,7 @@ This table reconciles the 52 rows in the Panels, Panel configuration, Panel temp
 | Nav layout | `create_snapshot` nav button | EXCLUDED | VERIFIED: snapshots were excluded from this scope. |
 | Nav layout | `remute_audio_tabs` nav button | PARTIAL | VERIFIED: the seat proves mute and unmute. Right-click selects an audible tab; the Sidebery middle-click pause/resume action is absent. |
 | Nav layout | `collapse` / `expand` nav buttons | PARTIAL | VERIFIED: the seat folds inactive tab branches and expands all tab branches. This does not implement bulk Bookmark folder actions. |
-| Nav layout | Hidden-panels picker | PARTIAL | VERIFIED: it lists empty, manually hidden, and inline-overflowed items. Manual hide is not saved and the sidebar width is fixed. |
+| Nav layout | Hidden-panels picker | PARTIAL | VERIFIED: it lists empty, manually hidden, and inline-overflowed items. Session save preserves manual hide; the sidebar width is fixed. |
 | Nav layout | Reorder nav items and panels by drag | PARTIAL | VERIFIED: dragging panels changes saved order and retains IDs. Static nav controls move via the layout preference, not by drag. |
 | Nav layout | Panel icon, label, selected state and counts | MATCHED | VERIFIED: saved icons/colors render with labels, selected state and optional counts. |
 | Nav layout | Panel update and filtered count indicators | PARTIAL | VERIFIED: it shows urgent dots and filtered counts. There is no separate panel update badge. |

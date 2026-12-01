@@ -146,15 +146,23 @@ impl Browser {
         true
     }
 
-    pub(super) fn reorder_panels(&self, source: PanelId, target: PanelId, cx: &mut Context<Self>) {
+    pub(super) fn reorder_panels(
+        &mut self,
+        source: PanelId,
+        target: PanelId,
+        cx: &mut Context<Self>,
+    ) {
         if source == target {
             return;
         }
         let mut layout = self.panel_layout();
         layout.reorder(source, target);
-        if let Err(error) = self.prefs.borrow_mut().save_panel_layout(layout) {
+        let saved = self.prefs.borrow_mut().save_panel_layout(layout);
+        if let Err(error) = saved {
             log::error!("reorder panels: {error}");
+            return;
         }
+        self.session_changed(cx);
         cx.notify();
     }
 
@@ -225,6 +233,7 @@ impl Browser {
             self.clear_sidebar_search(window, cx);
         }
         self.finish_panel_removal(panel, move_to, next, &tabs, window, cx);
+        self.session_changed(cx);
         Ok(())
     }
 

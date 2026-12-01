@@ -139,11 +139,17 @@ def configure_and_reorder(probe, prefs):
     probe.seat.drag(research, reddit)
     probe.wait_layout(prefs, "saved-order", lambda panels:
                       [p["name"] for p in panels][:3] == ["Tabs", "Reference", "Reddit"])
-    require(probe.nav_color(GREEN)[0] < probe.nav_color(REDDIT_COLOR)[0], "nav drag did not change rendered order")
+    reference = probe.nav_color(GREEN)
+    require(reference[0] < probe.nav_color(REDDIT_COLOR)[0], "nav drag did not change rendered order")
+    probe.seat.click(*reference)
+    probe.navigate("Atlas")
+    probe.seat.run("niri", "msg", "action", "close-window")
+    probe.wait("clean-browser-exit", lambda _: True if "app exit status 0" in probe.engine_log() else None)
     return saved["id"]
 
 
 def check_restart(probe, prefs, panel_id):
+    probe.page("Atlas document")
     reference = probe.nav_color(GREEN)
     require(reference[0] < probe.nav_color(REDDIT_COLOR)[0], "restart lost panel order")
     probe.open_panel_menu(reference, "Panel settings")
@@ -152,8 +158,7 @@ def check_restart(probe, prefs, panel_id):
     panel = require_panel(prefs, "Reference")
     require(panel["id"] == panel_id and panel["new_tab_buttons"] == [{"url": probe.server.url("Atlas")}], panel)
     probe.press_text("Cancel")
-    probe.seat.click(*reference)
-    probe.text_at("New Tab", ROWS)
+    probe.text_at("Atlas", ROWS)
     probe.select_chip(ORANGE, ROWS)
 
 

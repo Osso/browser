@@ -4,7 +4,6 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::{Context, Window};
 
-use super::sidebar::PANELS;
 use super::{Browser, TabState, ViewLifecycle};
 use crate::containers::{ContainerId, Containers};
 use crate::engine::{Engine, TabId};
@@ -12,6 +11,28 @@ use crate::session::{self, PanelSession, SessionFile, TabSession, WindowSession}
 use crate::tabs::{PanelId, SessionNode, TabTree};
 
 const SAVE_DELAY: Duration = Duration::from_millis(1500);
+const ORIGINAL_PANEL_KEYS: &[&str] = &["tabs", "reddit", "youtube", "globalcomix"];
+
+struct RestorePanelIds {
+    by_key: HashMap<String, PanelId>,
+    active: PanelId,
+}
+
+impl RestorePanelIds {
+    fn new(ids: Vec<PanelId>, active_key: &str) -> Self {
+        let first = ids[0];
+        let by_key: HashMap<_, _> = ids
+            .into_iter()
+            .map(|id| (session_panel_key(id), id))
+            .collect();
+        let active = by_key.get(active_key).copied().unwrap_or(first);
+        Self { by_key, active }
+    }
+
+    fn tab_panel(&self, key: &str) -> PanelId {
+        self.by_key.get(key).copied().unwrap_or(self.active)
+    }
+}
 
 impl Browser {
     pub(super) fn register_session_hooks(&self, cx: &Context<Self>) {
@@ -52,9 +73,11 @@ impl Browser {
 
     pub fn session_snapshot(&self) -> WindowSession {
         WindowSession {
-            active_panel: PANELS[self.active_panel].id.into(),
+            active_panel: session_panel_key(self.active_panel),
             active_tab: self.tabs.contains_key(&self.active).then_some(self.active),
-            panels: (0..PANELS.len())
+            panels: self
+                .panel_ids()
+                .into_iter()
                 .map(|panel| self.snapshot_panel(panel))
                 .collect(),
             tabs: self
@@ -73,9 +96,9 @@ impl Browser {
             .filter(|&id| self.tree.panel(id) == Some(panel) && !self.tree.is_pinned(id))
             .or_else(|| self.tree.rows(panel).first().map(|row| row.id));
         PanelSession {
-            id: PANELS[panel].id.into(),
+            id: session_panel_key(panel),
             active_tab,
-            hidden: self.manually_hidden_panels[panel],
+            hidden: self.manually_hidden_panels.contains(&panel),
         }
     }
 
@@ -83,7 +106,7 @@ impl Browser {
         let tab = &self.tabs[&node.id];
         TabSession {
             id: node.id,
-            panel: PANELS[node.panel].id.into(),
+            panel: session_panel_key(node.panel),
             parent: node.parent,
             pinned: node.pinned,
             folded: node.folded,
@@ -105,9 +128,10 @@ impl Browser {
     ) {
         let started = Instant::now();
         let ids = allocate_restored_ids(&self.engine, &saved.tabs);
-        self.active_panel = find_panel(&saved.active_panel).unwrap_or_default();
-        self.restore_tabs(saved.tabs, &ids);
-        self.restore_panels(saved.panels, &ids);
+        let panels = RestorePanelIds::new(self.panel_ids(), &saved.active_panel);
+        self.active_panel = panels.active;
+        self.restore_tabs(saved.tabs, &ids, &panels);
+        self.restore_panels(saved.panels, &ids, &panels);
         let active = saved.active_tab.and_then(|id| ids.get(&id).copied());
         let active = active.or_else(|| self.panel_tabs.get(&self.active_panel).copied());
         let active = active.or_else(|| self.tree.session_nodes().next().map(|node| node.id));
@@ -149,25 +173,38 @@ impl Browser {
         cx.notify();
     }
 
-    fn restore_tabs(&mut self, tabs: Vec<TabSession>, ids: &HashMap<TabId, TabId>) {
+    fn restore_tabs(
+        &mut self,
+        tabs: Vec<TabSession>,
+        ids: &HashMap<TabId, TabId>,
+        panels: &RestorePanelIds,
+    ) {
         let mut nodes = Vec::with_capacity(tabs.len());
         for saved in tabs {
             let id = ids[&saved.id];
             let Entry::Vacant(slot) = self.tabs.entry(id) else {
                 continue;
             };
-            nodes.push(restored_node(&saved, ids, id));
+            let panel = panels.tab_panel(&saved.panel);
+            nodes.push(restored_node(&saved, ids, id, panel));
             slot.insert(restore_tab(saved, &self.containers, &self.session_path));
         }
         self.tree = TabTree::from_session(nodes);
     }
 
-    fn restore_panels(&mut self, panels: Vec<PanelSession>, ids: &HashMap<TabId, TabId>) {
+    fn restore_panels(
+        &mut self,
+        panels: Vec<PanelSession>,
+        ids: &HashMap<TabId, TabId>,
+        panel_ids: &RestorePanelIds,
+    ) {
         for saved in panels {
-            let Some(panel) = find_panel(&saved.id) else {
+            let Some(&panel) = panel_ids.by_key.get(&saved.id) else {
                 continue;
             };
-            self.manually_hidden_panels[panel] = saved.hidden;
+            if saved.hidden {
+                self.manually_hidden_panels.insert(panel);
+            }
             let active = saved.active_tab.and_then(|id| ids.get(&id).copied());
             if let Some(id) =
                 active.filter(|&id| self.tree.panel(id) == Some(panel) && !self.tree.is_pinned(id))
@@ -226,8 +263,11 @@ impl Browser {
     }
 }
 
-fn find_panel(id: &str) -> Option<PanelId> {
-    PANELS.iter().position(|panel| panel.id == id)
+fn session_panel_key(id: PanelId) -> String {
+    match ORIGINAL_PANEL_KEYS.get(id) {
+        Some(key) => (*key).to_owned(),
+        None => format!("panel-{id}"),
+    }
 }
 
 fn allocate_restored_ids(engine: &Engine, tabs: &[TabSession]) -> HashMap<TabId, TabId> {
@@ -239,10 +279,15 @@ fn allocate_restored_ids(engine: &Engine, tabs: &[TabSession]) -> HashMap<TabId,
     ids
 }
 
-fn restored_node(saved: &TabSession, ids: &HashMap<TabId, TabId>, id: TabId) -> SessionNode {
+fn restored_node(
+    saved: &TabSession,
+    ids: &HashMap<TabId, TabId>,
+    id: TabId,
+    panel: PanelId,
+) -> SessionNode {
     SessionNode {
         id,
-        panel: find_panel(&saved.panel).unwrap_or_default(),
+        panel,
         parent: saved.parent.and_then(|parent| ids.get(&parent).copied()),
         pinned: saved.pinned,
         folded: saved.folded,
@@ -278,4 +323,22 @@ fn restore_tab(mut saved: TabSession, containers: &Containers, path: &Path) -> T
 
 fn favicon_key(path: &Path) -> Option<String> {
     path.file_stem()?.to_str().map(str::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RestorePanelIds, session_panel_key};
+
+    #[test]
+    fn session_panel_ids_survive_reordering_and_never_restore_into_a_deleted_panel() {
+        assert_eq!(session_panel_key(0), "tabs");
+        assert_eq!(session_panel_key(1), "reddit");
+        let saved = session_panel_key(17);
+        let reordered = RestorePanelIds::new(vec![2, 1, 17], &saved);
+        assert_eq!(reordered.active, 17);
+        assert_eq!(reordered.tab_panel("reddit"), 1);
+        let removed = RestorePanelIds::new(vec![2, 1], &saved);
+        assert_eq!(removed.active, 2);
+        assert_eq!(removed.tab_panel(&saved), 2);
+    }
 }

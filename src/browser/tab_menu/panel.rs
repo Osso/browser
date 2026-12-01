@@ -139,6 +139,7 @@ impl Browser {
         if self.active_panel == panel {
             self.select_panel(next, window, cx);
         }
+        self.session_changed(cx);
     }
 
     fn nearest_unhidden_panel(&self, panel: PanelId) -> Option<PanelId> {
