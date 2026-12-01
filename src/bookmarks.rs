@@ -524,7 +524,25 @@ mod tests {
         );
         tree.sort(OTHER, Sort::Url, true);
         assert_eq!(tree.children(OTHER)[0].id, zulu);
-        tree.sort(OTHER, Sort::Added, false);
-        assert_eq!(tree.children(OTHER)[2].id, divider);
+    }
+
+    #[test]
+    fn sorting_by_added_time_keeps_original_timestamps() {
+        let mut tree = Bookmarks::default();
+        let newer = tree
+            .insert(MENU, Kind::Folder, "Newer".into(), None, 800)
+            .unwrap();
+        let older = tree
+            .insert(MENU, Kind::Folder, "Older".into(), None, 200)
+            .unwrap();
+        tree.sort(MENU, Sort::Added, false);
+        let ordered: Vec<_> = tree
+            .children(MENU)
+            .iter()
+            .map(|node| (node.id, node.added))
+            .collect();
+        assert_eq!(ordered, [(older, 200), (newer, 800)]);
+        tree.sort(MENU, Sort::Added, true);
+        assert_eq!(tree.children(MENU)[0].id, newer);
     }
 }

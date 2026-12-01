@@ -227,7 +227,7 @@ def check_cached_icon(checks, seat, icon_url, birch):
                  action=lambda: navigate(seat, icon_url))
     checks.check(seat, "save favicon page without opening the bookmarks panel",
                  lambda _: (node(seat, "Link probe").get("url") == icon_url, str(snapshot(seat))),
-                 action=lambda: seat.key("d", ("ctrl",)))
+                 action=lambda: seat.click(*BOOKMARK_STAR))
     checks.check(seat, "navigate away before querying the favicon database", page_text("landing two"),
                  action=lambda: navigate(seat, birch))
     offset = len(read_log(seat))
@@ -276,8 +276,8 @@ def check_creation_and_sort(checks, seat, panel, cedar):
     first_sort_row = point_for(seat, sort, bounds, "Title")
     panel = checks.check(seat, "sorting changes visible and persisted sibling order", sorted_by_title,
                          action=lambda: seat.click(*first_sort_row))
-    seat.click(*anchor, button="right")
-    menu = seat.screenshot("separator-menu")
+    menu = checks.check(seat, "sorted folder still offers Create separator", popup_text(bounds, "create separator"),
+                        action=lambda: seat.click(*anchor, button="right"))
 
     def separator(_):
         rows = [entry for entry in snapshot(seat) if entry["kind"] == "separator"]

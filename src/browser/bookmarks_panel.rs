@@ -545,3 +545,25 @@ fn paint_drop_marker(row: Stateful<Div>, id: BookmarkId, marker: Option<Drop>) -
             .border_color(style::accent()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bulk_bookmark_tabs_preserves_order_and_skips_existing_urls() {
+        let atlas = "https://example.org/atlas";
+        let birch = "https://example.org/birch";
+        let pages = [("Atlas", atlas), ("Duplicate", atlas), ("Birch", birch)];
+        let pages = pages.map(|(title, url)| (title.to_owned(), url.to_owned()));
+        let mut tree = Bookmarks::default();
+        insert_pages(&mut tree, pages.to_vec(), 42).unwrap();
+        insert_pages(&mut tree, pages.to_vec(), 43).unwrap();
+        let children = tree.children(OTHER);
+        let saved: Vec<_> = children
+            .iter()
+            .map(|node| (node.title.as_str(), node.added))
+            .collect();
+        assert_eq!(saved, [("Atlas", 42), ("Birch", 42)]);
+    }
+}
