@@ -3,7 +3,7 @@ use gpui_kit::{Context, Window};
 
 use super::Browser;
 use super::opening::OpenTabs;
-use crate::bookmarks::{BookmarkId, Kind, OTHER};
+use crate::bookmarks::{BookmarkFolds, BookmarkId, BookmarkViewKey, Kind, OTHER};
 use crate::browser::bookmark_menu::FolderAction;
 use crate::containers::ContainerColor;
 use crate::panel_layout::{AuxiliaryPanel, AuxiliaryPanelKind, Panel, PanelIcon};
@@ -13,15 +13,93 @@ use crate::tabs::{PanelId, Placement};
 pub(in crate::browser) struct SaveBookmarkPanel {
     pub panel: PanelId,
     pub convert: bool,
+    pub hide: bool,
 }
 
 impl Browser {
+    pub(in crate::browser) fn convert_middle_clicked_tabs_panel(
+        &mut self,
+        panel: PanelId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let hide = match self.prefs.borrow().str("mouse.navTabsPanelMidClickAction") {
+            "convert" => false,
+            "conv_hide" => true,
+            _ => return false,
+        };
+        self.start_save_bookmark_panel(
+            SaveBookmarkPanel {
+                panel,
+                convert: true,
+                hide,
+            },
+            window,
+            cx,
+        );
+        true
+    }
+
+    pub(in crate::browser) fn convert_middle_clicked_bookmarks(
+        &mut self,
+        id: Option<PanelId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .prefs
+            .borrow()
+            .str("mouse.navBookmarksPanelMidClickAction")
+            != "convert"
+        {
+            return;
+        }
+        self.ensure_bookmarks_loaded(cx);
+        self.hidden_panels_open = false;
+        let result = match id.and_then(|id| self.auxiliary_panel(id)) {
+            Some(panel) => self.convert_bookmarks_panel_to_tabs(panel, true, window, cx),
+            None => self.open_launcher_folder_as_tabs(window, cx),
+        };
+        if let Err(error) = result {
+            self.show_bookmark_error(error, window, cx);
+        }
+    }
+
+    fn open_launcher_folder_as_tabs(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<PanelId> {
+        let root = self
+            .linked_bookmark_folder(self.active_panel)
+            .unwrap_or(OTHER);
+        let folder = self
+            .bookmarks
+            .tree
+            .node(root)
+            .ok_or_else(|| anyhow!("bookmark folder no longer exists"))?;
+        let panel = Panel {
+            name: folder.title.clone(),
+            linked_bookmark_folder: Some(root),
+            ..Panel::default()
+        };
+        self.create_tabs_from_bookmark_folder(panel, root, window, cx)
+    }
+
     pub(in crate::browser) fn start_save_bookmark_panel(
         &mut self,
         request: SaveBookmarkPanel,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if request.convert && self.panel_ids().len() <= 1 {
+            self.show_bookmark_error(
+                anyhow!("The last tab panel cannot be converted."),
+                window,
+                cx,
+            );
+            return;
+        }
         self.ensure_bookmarks_loaded(cx);
         if self.linked_bookmark_folder(request.panel).is_some() {
             self.save_bookmark_panel(request, OTHER, window, cx);
@@ -60,10 +138,30 @@ impl Browser {
         let (folder, unused) = self.save_bookmark_change(
             |tree| {
                 let folder = match linked {
-                    Some(folder) => folder,
+                    Some(folder) => {
+                        if tree.node(folder).is_some_and(|node| node.parent.is_some()) {
+                            tree.edit(folder, title, None)?;
+                        }
+                        folder
+                    }
                     None => tree.insert(parent, Kind::Folder, title, None, added)?,
                 };
                 let unused = tree.refresh_saved(folder, &entries, added)?;
+                let exceptions = tree
+                    .ordered_selection(&[folder], true)
+                    .into_iter()
+                    .filter_map(|node| {
+                        let open = node.kind == Kind::Folder
+                            && node.tab.as_ref().is_some_and(|tab| !tab.folded);
+                        open.then_some(node.id)
+                    })
+                    .collect();
+                let folds = BookmarkFolds {
+                    collapsed: true,
+                    exceptions,
+                };
+                tree.set_folds(BookmarkViewKey::Panel(panel), folds.clone());
+                tree.set_folds(BookmarkViewKey::Subpanel(panel), folds);
                 Ok((folder, unused))
             },
             cx,
@@ -161,7 +259,8 @@ impl Browser {
             return;
         }
         if request.convert
-            && let Err(error) = self.convert_saved_panel(request.panel, folder, window, cx)
+            && let Err(error) =
+                self.convert_saved_panel(request.panel, folder, request.hide, window, cx)
         {
             self.show_bookmark_error(error, window, cx);
         }
@@ -171,26 +270,28 @@ impl Browser {
         &mut self,
         source: PanelId,
         root: BookmarkId,
+        hide: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
-        ensure!(
-            self.panel_ids().len() > 1,
-            "cannot convert the last tabs panel"
-        );
         let panel = self.panel(source).clone();
         let icon = if panel.icon == PanelIcon::Tabs {
             PanelIcon::Books
         } else {
             panel.icon
         };
-        let destination = self.save_auxiliary_panel(
-            bookmarks_panel_definition(panel.name, icon, panel.color, root, true),
-            cx,
-        )?;
-        self.remove_panel(source, None, window, cx)
-            .map_err(|error| anyhow!(error))?;
-        self.select_auxiliary_panel(destination, window, cx);
+        let mut bookmarks = bookmarks_panel_definition(panel.name, icon, panel.color, root, true);
+        bookmarks.hidden = hide;
+        let was_active = self.active_panel == source;
+        let mut layout = self.prefs.borrow().panel_layout().clone();
+        layout
+            .replace_tabs_with_bookmarks(source, bookmarks)
+            .map_err(anyhow::Error::msg)?;
+        self.remove_panel_with_layout(source, None, layout, window, cx)
+            .map_err(anyhow::Error::msg)?;
+        if was_active && !hide {
+            self.select_auxiliary_panel(source, window, cx);
+        }
         Ok(())
     }
 
@@ -310,25 +411,32 @@ impl Browser {
             self.bookmarks.tree.node(root).is_some(),
             "bookmark root folder no longer exists"
         );
-        let icon = if source.icon == PanelIcon::Books {
+        let mut panel = source.source_tabs.unwrap_or_default();
+        panel.id = source.id;
+        panel.name = source.name;
+        panel.color = source.color;
+        panel.linked_bookmark_folder = Some(root);
+        panel.icon = if source.icon == PanelIcon::Books {
             PanelIcon::Tabs
         } else {
             source.icon
         };
-        let panel = Panel {
-            name: source.name,
-            icon,
-            color: source.color,
-            linked_bookmark_folder: Some(root),
-            ..Panel::default()
-        };
-        let destination = if open {
-            self.create_tabs_from_bookmark_folder(panel, root, window, cx)?
+        let destination = panel.id;
+        let mut layout = self.prefs.borrow().panel_layout().clone();
+        layout
+            .replace_bookmarks_with_tabs(panel)
+            .map_err(anyhow::Error::msg)?;
+        self.prefs
+            .borrow_mut()
+            .save_panel_layout(layout)
+            .map_err(anyhow::Error::msg)?;
+        self.manually_hidden_panels.remove(&destination);
+        if open && !self.folder_bookmarks_to_open(root).is_empty() {
+            self.restore_bookmark_panel_tabs(destination, root, window, cx)?;
         } else {
-            self.insert_bookmark_tabs_panel(panel, cx)?
-        };
-        self.remove_auxiliary_panel(source.id, window, cx);
-        self.select_panel(destination, window, cx);
+            self.select_panel(destination, window, cx);
+        }
+        cx.refresh_windows();
         Ok(destination)
     }
 
@@ -406,5 +514,7 @@ fn bookmarks_panel_definition(
         recent: false,
         auto_convert,
         hidden: false,
+        source_tabs: None,
+        source_nav_index: None,
     }
 }

@@ -271,6 +271,10 @@ pub struct AuxiliaryPanel {
     pub auto_convert: bool,
     #[serde(default)]
     pub hidden: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_tabs: Option<Panel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_nav_index: Option<usize>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -355,6 +359,64 @@ impl PanelLayout {
         let id = panel.id;
         self.auxiliary.push(panel);
         id
+    }
+
+    pub fn expanded_nav_ids(&self) -> Vec<PanelId> {
+        let mut ids: Vec<_> = self.panels.iter().map(|panel| panel.id).collect();
+        ids.extend(
+            self.auxiliary
+                .iter()
+                .filter(|panel| panel.source_nav_index.is_none())
+                .map(|panel| panel.id),
+        );
+        let mut converted: Vec<_> = self
+            .auxiliary
+            .iter()
+            .filter_map(|panel| Some((panel.source_nav_index?, panel.id)))
+            .collect();
+        converted.sort_unstable();
+        for (index, id) in converted {
+            ids.insert(index.min(ids.len()), id);
+        }
+        ids
+    }
+
+    pub fn replace_tabs_with_bookmarks(
+        &mut self,
+        id: PanelId,
+        mut bookmarks: AuxiliaryPanel,
+    ) -> Result<(), String> {
+        if self.panels.len() <= 1 {
+            return Err("The last tab panel cannot be converted.".into());
+        }
+        let index = self.index(id).ok_or("Tab panel does not exist.")?;
+        bookmarks.source_nav_index = self
+            .expanded_nav_ids()
+            .iter()
+            .position(|&entry| entry == id);
+        bookmarks.id = id;
+        bookmarks.source_tabs = Some(self.panels.remove(index));
+        self.auxiliary.push(bookmarks);
+        Ok(())
+    }
+
+    pub fn replace_bookmarks_with_tabs(&mut self, mut tabs: Panel) -> Result<(), String> {
+        let id = tabs.id;
+        let index = self
+            .auxiliary
+            .iter()
+            .position(|panel| panel.id == id)
+            .ok_or("Bookmark panel does not exist.")?;
+        let nav = self.expanded_nav_ids();
+        let tabs_before = nav
+            .iter()
+            .take_while(|&&entry| entry != id)
+            .filter(|&&entry| self.find(entry).is_some())
+            .count();
+        let previous = self.auxiliary.remove(index);
+        tabs.id = previous.id;
+        self.panels.insert(tabs_before, tabs);
+        Ok(())
     }
 
     pub fn remove_auxiliary(&mut self, id: PanelId) {
@@ -463,7 +525,42 @@ impl PanelLayout {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        AuxiliaryPanel, AuxiliaryPanelKind, ContainerColor, CustomPanelIcon, MoveRule, Panel,
+        PanelIcon, PanelLayout,
+    };
+
+    #[test]
+    fn conversion_keeps_panel_identity_position_and_tab_settings_through_reload() {
+        let mut layout = PanelLayout::default();
+        let before = layout.expanded_nav_ids();
+        let original = layout.find(1).unwrap().clone();
+        let bookmarks = AuxiliaryPanel {
+            id: usize::MAX,
+            kind: AuxiliaryPanelKind::Bookmarks,
+            name: "Reading".into(),
+            icon: PanelIcon::Books,
+            color: ContainerColor::Purple,
+            root: Some(3),
+            recent: false,
+            auto_convert: true,
+            hidden: true,
+            source_tabs: None,
+            source_nav_index: None,
+        };
+        layout.replace_tabs_with_bookmarks(1, bookmarks).unwrap();
+        assert_eq!(layout.expanded_nav_ids(), before);
+        let mut layout: PanelLayout = toml::from_str(&toml::to_string(&layout).unwrap()).unwrap();
+        let stored = layout.find_auxiliary(1).unwrap();
+        assert!(stored.hidden);
+        assert_eq!(stored.source_tabs.as_ref(), Some(&original));
+        layout
+            .replace_bookmarks_with_tabs(original.clone())
+            .unwrap();
+        assert_eq!(layout.expanded_nav_ids(), before);
+        assert_eq!(layout.find(1), Some(&original));
+        assert!(layout.find_auxiliary(1).is_none());
+    }
 
     #[test]
     fn custom_panel_icons_round_trip_text_and_absolute_paths() {

@@ -351,9 +351,17 @@ pub(super) static ENTRIES: &[PrefEntry] = &[
             "hide",
             "bookmark",
             "bkm_rmp",
+            "convert",
+            "conv_hide",
             "none",
         ],
         "Action for middle-clicking a tab panel button.",
+    ),
+    choice(
+        "mouse.navBookmarksPanelMidClickAction",
+        "none",
+        &["convert", "none"],
+        "Action for middle-clicking a Bookmarks panel button.",
     ),
     toggle(
         "keybindings.loopPanelsIgnoreHidden",

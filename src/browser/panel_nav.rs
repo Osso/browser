@@ -121,7 +121,7 @@ impl Browser {
 
     fn plan_nav(&self, inline: bool) -> NavPlan {
         let prefs = self.prefs.borrow();
-        let panels = prefs.panel_layout().panels();
+        let layout = prefs.panel_layout();
         let hide_empty = prefs.bool("sidebar.hide_empty_panels");
         let hide_unloaded = prefs.bool("sidebar.hide_unloaded_panels");
         let items =
@@ -130,11 +130,13 @@ impl Browser {
         for item in items {
             match item {
                 NavItem::Panels => {
-                    plan.add_panels(panels.iter().map(|panel| panel.id), |id| {
-                        self.is_nav_panel_hidden(id, hide_empty, hide_unloaded)
-                    });
-                    for panel in prefs.panel_layout().auxiliary_panels() {
-                        plan.add_entry(Entry::Auxiliary(panel.id), panel.hidden);
+                    for id in layout.expanded_nav_ids() {
+                        if let Some(panel) = layout.find_auxiliary(id) {
+                            plan.add_entry(Entry::Auxiliary(id), panel.hidden);
+                        } else {
+                            let hidden = self.is_nav_panel_hidden(id, hide_empty, hide_unloaded);
+                            plan.add_entry(Entry::Panel(id), hidden);
+                        }
                     }
                 }
                 NavItem::Control(NavControl::Search)
@@ -294,7 +296,9 @@ impl Browser {
                 button.on_mouse_down(
                     MouseButton::Middle,
                     cx.listener(move |this, _, window, cx| {
-                        this.panel_button_middle(panel, window, cx)
+                        if !this.convert_middle_clicked_tabs_panel(panel, window, cx) {
+                            this.panel_button_middle(panel, window, cx);
+                        }
                     }),
                 )
             })
@@ -425,7 +429,12 @@ impl Browser {
         })
         .map(|button| self.bind_nav_control_drag(button, control, label, cx))
         .when(control == NavControl::Bookmarks, |button| {
-            self.bind_bookmark_nav_hover(button, None, cx)
+            self.bind_bookmark_nav_hover(button, None, cx).on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(|this, _, window, cx| {
+                    this.convert_middle_clicked_bookmarks(None, window, cx);
+                }),
+            )
         })
         .when(control == NavControl::Remute, |control| {
             control
@@ -553,7 +562,12 @@ impl Browser {
             }
         }));
         if panel.kind == AuxiliaryPanelKind::Bookmarks {
-            let button = self.bind_bookmark_nav_hover(button, Some(id), cx);
+            let button = self.bind_bookmark_nav_hover(button, Some(id), cx).on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(move |this, _, window, cx| {
+                    this.convert_middle_clicked_bookmarks(Some(id), window, cx);
+                }),
+            );
             self.register_bookmark_panel_drop(button, panel.root, cx)
         } else {
             button
@@ -614,12 +628,6 @@ impl Browser {
 }
 
 impl NavPlan {
-    fn add_panels(&mut self, ids: impl Iterator<Item = PanelId>, hide: impl Fn(PanelId) -> bool) {
-        for id in ids {
-            self.add_entry(Entry::Panel(id), hide(id));
-        }
-    }
-
     fn add_entry(&mut self, entry: Entry, hidden: bool) {
         self.configured_panels.push(entry);
         if hidden {

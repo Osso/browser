@@ -274,6 +274,19 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
+        let mut layout = self.panel_layout();
+        layout.remove(panel);
+        self.remove_panel_with_layout(panel, move_to, layout, window, cx)
+    }
+
+    pub(super) fn remove_panel_with_layout(
+        &mut self,
+        panel: PanelId,
+        move_to: Option<PanelId>,
+        layout: PanelLayout,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
         let replacement = self
             .panel_ids()
             .into_iter()
@@ -285,8 +298,6 @@ impl Browser {
             self.create_web_tab(next, Placement::PanelStart, window, cx)
                 .ok_or("Could not open a tab in the remaining panel.")?;
         }
-        let mut layout = self.panel_layout();
-        layout.remove(panel);
         self.prefs.borrow_mut().save_panel_layout(layout)?;
         if self.sidebar_destination() == Destination::Tabs(panel) {
             self.clear_sidebar_search(window, cx);

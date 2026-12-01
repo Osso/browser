@@ -38,7 +38,11 @@ impl Browser {
             Action::Reload => self.reload_tabs(ids, window, cx),
             Action::Bookmark => self.bookmark_tabs(ids, window, cx),
             Action::SavePanelBookmarks(panel, convert) => self.start_save_bookmark_panel(
-                super::super::bookmarks_panel::SaveBookmarkPanel { panel, convert },
+                super::super::bookmarks_panel::SaveBookmarkPanel {
+                    panel,
+                    convert,
+                    hide: false,
+                },
                 window,
                 cx,
             ),

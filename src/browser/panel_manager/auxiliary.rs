@@ -79,6 +79,8 @@ impl Browser {
             recent: false,
             auto_convert: false,
             hidden: false,
+            source_tabs: None,
+            source_nav_index: None,
         };
         self.show_auxiliary_editor(panel, window, cx);
     }

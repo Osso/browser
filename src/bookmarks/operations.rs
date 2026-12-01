@@ -469,9 +469,9 @@ fn restore_link(node: &Node, parent: Option<u64>) -> Option<TabBookmark> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        BookmarkId, Bookmarks, Drop, Kind, OTHER, SavedBookmark, TabBookmark, TabBookmarkDetails,
-    };
+    use std::collections::{HashMap, HashSet};
+
+    use super::{Bookmarks, Drop, Kind, OTHER, SavedBookmark, TabBookmark, TabBookmarkDetails};
 
     fn page(id: u64, parent: Option<u64>, title: &str) -> TabBookmark {
         TabBookmark {
