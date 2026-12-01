@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
-use super::{Drop, Node, PanelId, TabId, TabSelection, TabTree};
+use super::{ClosePolicy, Drop, Node, PanelId, TabId, TabSelection, TabTree};
 use crate::containers::ContainerId;
 
 #[derive(Clone, Copy)]
@@ -281,13 +281,13 @@ impl TabTree {
     pub fn close_targets(
         &self,
         ids: &[TabId],
-        close_branches: bool,
+        policy: ClosePolicy,
     ) -> (Vec<TabId>, HashSet<TabId>) {
         let mut doomed = HashSet::new();
         let mut roots = Vec::new();
         for &id in ids {
             if let Some(plan) = self
-                .plan_close(id, close_branches)
+                .plan_close(id, policy)
                 .filter(|_| !doomed.contains(&id))
             {
                 doomed.extend(plan.doomed);
@@ -315,10 +315,6 @@ impl TabTree {
             ancestor = self.parent(parent);
         }
         false
-    }
-
-    pub fn parent(&self, id: TabId) -> Option<TabId> {
-        self.index(id).and_then(|index| self.nodes[index].parent)
     }
 
     pub fn children(&self, id: TabId) -> impl Iterator<Item = TabId> + '_ {

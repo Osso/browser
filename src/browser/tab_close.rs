@@ -1,18 +1,18 @@
-use super::*;
-use crate::settings::TabSettings;
-use crate::tabs::ClosePlan;
+use std::collections::HashSet;
 
-pub(super) const GROUP_URL: &str = "about:tab-group";
+use super::*;
+use crate::tabs::{CloseChildren, ClosePlan, ClosePolicy, CloseWarning};
 
 pub(super) struct PendingClose {
-    root: TabId,
-    doomed: Vec<TabId>,
+    roots: Vec<TabId>,
+    doomed: HashSet<TabId>,
+    children: Option<CloseChildren>,
     pointer: bool,
 }
 
 impl Browser {
     pub(super) fn close_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
-        self.request_tab_close(id, false, window, cx);
+        self.request_tab_close(&[id], None, false, window, cx);
     }
 
     pub(super) fn close_tab_from_pointer(
@@ -21,59 +21,158 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.request_tab_close(id, true, window, cx);
+        self.request_tab_close(&[id], None, true, window, cx);
+    }
+
+    pub(super) fn close_menu_tabs(
+        &mut self,
+        ids: &[TabId],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.request_tab_close(ids, None, false, window, cx);
+    }
+
+    pub(super) fn close_tabs_without_children(
+        &mut self,
+        ids: &[TabId],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.request_tab_close(ids, Some(CloseChildren::None), false, window, cx);
     }
 
     fn request_tab_close(
         &mut self,
-        id: TabId,
+        ids: &[TabId],
+        children: Option<CloseChildren>,
         pointer: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(plan) = self.plan_tab_close(id) else {
+        let policy = self.tab_close_policy(children);
+        let (roots, doomed) = self.tree.close_targets(ids, policy);
+        if doomed.is_empty() || doomed.len() >= self.tabs.len() {
             return;
+        }
+        let pending = PendingClose {
+            roots,
+            doomed,
+            children,
+            pointer,
         };
-        let warning = TabSettings(&self.prefs.borrow()).close_warning();
-        if plan.requires_confirmation(warning) {
-            self.pending_close = Some(PendingClose {
-                root: id,
-                doomed: plan.doomed,
-                pointer,
-            });
+        self.pending_close = None;
+        if self.warn_before_close(&pending, policy) {
+            self.pending_close = Some(pending);
             cx.notify();
             return;
         }
-        self.pending_close = None;
-        self.apply_tab_close(id, plan, pointer, window, cx);
+        self.apply_tab_close(pending, policy, window, cx);
     }
 
-    fn plan_tab_close(&self, id: TabId) -> Option<ClosePlan> {
-        let policy = TabSettings(&self.prefs.borrow()).close_policy();
-        let plan = self.tree.plan_close(id, policy)?;
-        (plan.doomed.len() < self.tabs.len()).then_some(plan)
+    fn tab_close_policy(&self, children: Option<CloseChildren>) -> ClosePolicy {
+        let mut policy = TabSettings(&self.prefs.borrow()).close_policy();
+        if let Some(children) = children {
+            policy.children = children;
+        }
+        policy
+    }
+
+    fn warn_before_close(&self, pending: &PendingClose, policy: ClosePolicy) -> bool {
+        let warning = TabSettings(&self.prefs.borrow()).close_warning();
+        if let [root] = pending.roots.as_slice() {
+            return self
+                .tree
+                .plan_close(*root, policy)
+                .is_some_and(|plan| plan.requires_confirmation(warning));
+        }
+        match warning {
+            CloseWarning::Any => true,
+            CloseWarning::Hidden => pending.doomed.iter().any(|id| self.tree.is_hidden(*id)),
+            CloseWarning::None => false,
+        }
     }
 
     fn apply_tab_close(
         &mut self,
-        id: TabId,
-        plan: ClosePlan,
-        pointer: bool,
+        pending: PendingClose,
+        policy: ClosePolicy,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.should_group_close(id, &plan, pointer) {
+        if let Some(id) = self.parent_to_group(&pending, policy) {
             self.replace_closed_parent_with_group(id, window, cx);
             return;
         }
-        let next = plan.successor;
-        for tab in self.tree.remove(plan) {
-            self.remove_tab_surface(tab, cx);
-        }
-        if let Some(next) = next.filter(|_| !self.tabs.contains_key(&self.active)) {
+        let next = self.successor_for_pending_close(&pending, policy);
+        let ordered = self.tree.ordered_close_ids(&pending.doomed);
+        self.remember_closed_tabs(&ordered);
+        self.remove_close_roots(pending.roots, policy, cx);
+        if let Some(next) = next {
             self.select_tab(next, window, cx);
         }
+        self.fill_empty_panels(window, cx);
+        self.session_changed(cx);
         cx.notify();
+    }
+
+    fn parent_to_group(&self, pending: &PendingClose, policy: ClosePolicy) -> Option<TabId> {
+        let [id] = pending.roots.as_slice() else {
+            return None;
+        };
+        if pending.children.is_some() {
+            return None;
+        }
+        let plan = self.tree.plan_close(*id, policy)?;
+        self.should_group_close(*id, &plan, pending.pointer)
+            .then_some(*id)
+    }
+
+    fn successor_for_pending_close(
+        &self,
+        pending: &PendingClose,
+        policy: ClosePolicy,
+    ) -> Option<TabId> {
+        if !pending.doomed.contains(&self.active) {
+            return None;
+        }
+        let anchor = match pending.roots.as_slice() {
+            [id] => *id,
+            _ => self.active,
+        };
+        let skip_unloaded = self
+            .prefs
+            .borrow()
+            .bool("tabs.activate_after_closing_no_discarded");
+        if skip_unloaded && !matches!(policy.successor, crate::tabs::Successor::Native) {
+            let loaded = self
+                .tree
+                .close_successor_for(anchor, &pending.doomed, policy, |id| !self.is_unloaded(id));
+            if loaded.is_some() {
+                return loaded;
+            }
+        }
+        if let [id] = pending.roots.as_slice() {
+            return self.tree.plan_close(*id, policy)?.successor;
+        }
+        self.tree
+            .close_successor_for(anchor, &pending.doomed, policy, |_| true)
+    }
+
+    fn remove_close_roots(
+        &mut self,
+        roots: Vec<TabId>,
+        policy: ClosePolicy,
+        cx: &mut Context<Self>,
+    ) {
+        for id in roots.into_iter().rev() {
+            if let Some(plan) = self.tree.plan_close(id, policy) {
+                let closed = self.tree.remove(plan);
+                for tab in closed {
+                    self.remove_tab_surface(tab, cx);
+                }
+            }
+        }
     }
 
     fn should_group_close(&self, id: TabId, plan: &ClosePlan, pointer: bool) -> bool {
@@ -107,6 +206,7 @@ impl Browser {
         if self.active == id {
             self.select_tab(group, window, cx);
         }
+        self.session_changed(cx);
         cx.notify();
     }
 
@@ -117,7 +217,8 @@ impl Browser {
         surface: crate::presenter::WaylandObject,
         cx: &mut Context<Self>,
     ) {
-        let title = self.tabs[&id].title.clone();
+        let title = self.tabs[&id].display_title().clone();
+        self.remember_closed_tabs(&[id]);
         self.tabs.insert(
             group,
             TabState {
@@ -139,6 +240,7 @@ impl Browser {
     }
 
     fn remove_tab_surface(&mut self, id: TabId, cx: &mut Context<Self>) {
+        self.selection.forget(id);
         self.tabs.remove(&id);
         self.panel_tabs.retain(|_, tab| *tab != id);
         self.engine.send(Command::Close(id));
@@ -150,11 +252,10 @@ impl Browser {
             return;
         };
         cx.notify();
-        let Some(plan) = self.plan_tab_close(pending.root) else {
-            return;
-        };
-        if plan.doomed == pending.doomed {
-            self.apply_tab_close(pending.root, plan, pending.pointer, window, cx);
+        let policy = self.tab_close_policy(pending.children);
+        let (_, doomed) = self.tree.close_targets(&pending.roots, policy);
+        if doomed == pending.doomed && doomed.len() < self.tabs.len() {
+            self.apply_tab_close(pending, policy, window, cx);
         }
     }
 
@@ -192,37 +293,5 @@ impl Browser {
                         ),
                 ),
         )
-    }
-
-    pub(super) fn render_tab_group(&self, cx: &mut Context<Self>) -> Div {
-        let title = self.tabs[&self.active].title.clone();
-        let ids = self.tree.branch(self.active);
-        v_flex()
-            .size_full()
-            .overflow_hidden()
-            .p_4()
-            .gap_2()
-            .child(div().text_xl().child(title))
-            .child("Tab group")
-            .child(self.render_group_members(&ids[1..], cx))
-    }
-
-    fn render_group_members(&self, ids: &[TabId], cx: &mut Context<Self>) -> Stateful<Div> {
-        v_flex()
-            .id("group-tabs")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .children(ids.iter().filter_map(|id| {
-                let id = *id;
-                let title = self.tabs.get(&id)?.title.clone();
-                Some(
-                    Button::new(("group-member", id as usize))
-                        .label(title)
-                        .on_click(
-                            cx.listener(move |this, _, window, cx| this.select_tab(id, window, cx)),
-                        ),
-                )
-            }))
     }
 }

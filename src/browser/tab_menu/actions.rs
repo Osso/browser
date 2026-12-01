@@ -275,40 +275,6 @@ impl Browser {
         }
     }
 
-    pub(in crate::browser) fn close_menu_tabs(
-        &mut self,
-        ids: &[TabId],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let close_branches = self.prefs.borrow().bool("tabs.close_folded_branch");
-        self.close_tab_targets(ids, close_branches, window, cx);
-    }
-
-    pub(in crate::browser) fn close_tab_targets(
-        &mut self,
-        ids: &[TabId],
-        close_branches: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (roots, doomed) = self.tree.close_targets(ids, close_branches);
-        let labels =
-            self.closed_notice_labels(self.tree.ordered_ids().filter(|id| doomed.contains(id)));
-        let successor = self
-            .tree
-            .successor(self.active, self.active_panel, |id| !doomed.contains(&id));
-        for id in roots.into_iter().rev() {
-            if let Some(plan) = self.tree.plan_close(id, close_branches) {
-                self.retire_closed_tabs(plan, cx);
-            }
-        }
-        self.selection.clear();
-        self.show_close_notice(labels, cx);
-        self.activate_after_close(successor, window, cx);
-        self.fill_empty_panels(window, cx);
-    }
-
     fn start_title_edit(&mut self, ids: &[TabId], window: &mut Window, cx: &mut Context<Self>) {
         let Some((&tab, rest)) = ids.split_first() else {
             return;
@@ -408,6 +374,12 @@ impl Browser {
             .p_6()
             .gap_2()
             .child(div().text_xl().child("Tab group"))
+            .children(
+                self.tabs
+                    .get(&self.active)
+                    .filter(|tab| tab.display_title().as_ref() != "Tab group")
+                    .map(|tab| tab.display_title().clone()),
+            )
             .children(
                 self.tree
                     .children(self.active)

@@ -418,7 +418,7 @@ impl Browser {
             self.clear_drag_hover();
             return;
         }
-        let pointer = position.x < px(style::DRAG_POINTER_WIDTH);
+        let pointer = position.x < scaled_px(style::DRAG_POINTER_WIDTH);
         self.update_drag_hover(HoverTarget::Tab { id, pointer }, event.bounds, window, cx);
     }
 

@@ -7,7 +7,7 @@ Build the browser and vpointer into CARGO_TARGET_DIR. Run from scripts/:
 from contextlib import contextmanager
 import time
 
-from layout import SCREEN_HEIGHT, STYLE
+from layout import SCREEN_HEIGHT, STYLE, TAB_LIST_TOP, TAB_HEIGHT
 from sidebar_check import (GRID_GAP, NAV_BUTTON, NAV_HEIGHT, PARK, PITCH, REDDIT,
                            SIDEBAR, TABS, ctrl_t, main, middle_link, panel_button,
                            require, words)
@@ -113,6 +113,8 @@ def held_drag(c, title, rows):
     try:
         c.seat.move(185, y)
         time.sleep(0.3)
+        c.seat.move(*PARK)
+        time.sleep(0.15)
         yield c.rows(c.snap("held-drag"))
     finally:
         c.seat.move(*PARK)
@@ -133,6 +135,8 @@ def drag_hover(c):
         c.page("Atlas")
         c.expect_rows("Atlas", "Birch", label="title-hover-keeps-branch-folded")
         c.seat.move(STYLE["DRAG_POINTER_WIDTH"] // 2, y)
+        time.sleep(1.0)
+        c.seat.move(*PARK)
         c.expect_rows("Atlas", "Cedar", "Birch", label="indent-hover-expanded-branch")
     c.expect_rows("Atlas", "Cedar", "Birch", label="cancelled-drag-keeps-order")
 
@@ -164,10 +168,17 @@ def sticky_ancestor(c):
     c.select("Cedar", rows)
     c.seat.move(SIDEBAR // 2, SCREEN_HEIGHT // 2)
     c.seat.scroll(30)
-    image, rows = c.expect_rows("Atlas", label="sticky-atlas-with-cedar-offscreen")
-    max_sticky_y = NAV_HEIGHT + PITCH + NAV_BUTTON + GRID_GAP
-    require(rows["Atlas"][1] < max_sticky_y, f"ancestor not at the top in {image.name}")
+    def sticky(image):
+        heading = words(image, (0, TAB_LIST_TOP, SIDEBAR, TAB_HEIGHT - 3), factor=4, psm=7)
+        c.observe(image, sticky_words=heading)
+        rows = c.rows(image)
+        has_ancestor = any(word == "Atlas" for word, _, _ in heading)
+        return True if has_ancestor and "Cedar" not in rows else None
+
+    c.wait("sticky-atlas-with-cedar-offscreen", sticky)
     c.page("Cedar")
+    c.seat.click(SIDEBAR // 2, TAB_LIST_TOP + TAB_HEIGHT // 2)
+    c.page("Atlas")
 
 
 CASES = [

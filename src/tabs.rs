@@ -698,7 +698,7 @@ mod tests {
     fn closing_a_selection_excludes_covered_tabs_and_chooses_a_survivor() {
         let mut tree = tree();
         tree.fold(2);
-        let (targets, doomed) = tree.close_targets(&[2, 3, 4], true);
+        let (targets, doomed) = tree.close_targets(&[2, 3, 4], ClosePolicy::default());
         assert_eq!(targets, [2, 4]);
         assert_eq!(doomed, HashSet::from([2, 3, 4]));
         assert_eq!(tree.successor(2, 0, |id| !doomed.contains(&id)), Some(5));
@@ -798,7 +798,15 @@ mod tests {
                     position: tree.position(id).unwrap(),
                 },
             );
-            let plan = tree.plan_close(id, ClosePolicy { children: CloseChildren::None, ..ClosePolicy::default() }).unwrap();
+            let plan = tree
+                .plan_close(
+                    id,
+                    ClosePolicy {
+                        children: CloseChildren::None,
+                        ..ClosePolicy::default()
+                    },
+                )
+                .unwrap();
             tree.remove(plan);
         }
         let (id, latest) = closed.pop().unwrap();
@@ -949,6 +957,23 @@ mod tests {
                 ..recent
             }),
             Some(11)
+        );
+    }
+
+    #[test]
+    fn close_successor_excludes_the_batch_and_prefers_eligible_loaded_tabs() {
+        let mut tree = tree();
+        tree.insert(6, 0, Placement::PanelEnd);
+        tree.insert(7, 0, Placement::PanelEnd);
+        let doomed = HashSet::from([4, 5]);
+        let policy = ClosePolicy::default();
+        assert_eq!(
+            tree.close_successor_for(5, &doomed, policy, |_| true),
+            Some(6)
+        );
+        assert_eq!(
+            tree.close_successor_for(5, &doomed, policy, |id| id != 6),
+            Some(7)
         );
     }
 

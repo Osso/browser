@@ -210,6 +210,16 @@ pub(super) static TAB_PREFS: &[PrefEntry] = &[
         "Skip folded descendants when finding the next active tab.",
     ),
     toggle(
+        "tabs.activate_after_closing_no_discarded",
+        true,
+        "Prefer loaded tabs for close succession when any are available.",
+    ),
+    toggle(
+        "tabs.activate_last_on_panel_switch_loaded_only",
+        true,
+        "Restore a loaded tab, without waking unloaded tabs, when switching panels.",
+    ),
+    toggle(
         "tabs.activate_last_on_panel_switch",
         true,
         "Restore the last active tab when switching panels.",

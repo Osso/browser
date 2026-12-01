@@ -825,37 +825,6 @@ impl Browser {
         cx.notify();
     }
 
-    fn retire_closed_tabs(&mut self, plan: tabs::ClosePlan, cx: &mut Context<Self>) {
-        if plan.doomed.len() >= self.tabs.len() {
-            return;
-        }
-        self.remember_closed_tabs(&plan.doomed);
-        for tab in self.tree.remove(plan) {
-            self.selection.forget(tab);
-            self.tabs.remove(&tab);
-            self.engine.send(Command::Close(tab));
-            self.page.update(cx, |page, _| page.remove_tab(tab));
-        }
-        self.session_changed(cx);
-    }
-
-    fn activate_after_close(
-        &mut self,
-        next: Option<TabId>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.tabs.contains_key(&self.active) {
-            let next = next
-                .filter(|id| self.tabs.contains_key(id))
-                .or_else(|| self.tabs.keys().copied().min());
-            if let Some(next) = next {
-                self.select_tab(next, window, cx);
-            }
-        }
-        cx.notify();
-    }
-
     fn select_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         self.clear_tab_hover();
         let switched = self.active != id;
@@ -905,25 +874,33 @@ impl Browser {
         self.active_panel = panel;
         self.sidebar_view = SidebarView::Tabs;
         self.sidebar_panel_changed(from, window, cx);
-        let restore = self
-            .prefs
-            .borrow()
-            .bool("tabs.activate_last_on_panel_switch");
-        if !restore {
-            cx.notify();
-            return;
-        }
-        let last = self
-            .panel_tabs
-            .get(&panel)
-            .copied()
-            .filter(|tab| self.tree.panel(*tab) == Some(panel) && !self.tree.is_pinned(*tab))
-            .or_else(|| self.tree.rows(panel).first().map(|row| row.id));
-        if let Some(tab) = last {
+        if let Some(tab) = self.panel_resume_tab(panel) {
             self.select_tab(tab, window, cx);
         }
         self.session_changed(cx);
         cx.notify();
+    }
+
+    fn panel_resume_tab(&self, panel: PanelId) -> Option<TabId> {
+        let prefs = self.prefs.borrow();
+        if !prefs.bool("tabs.activate_last_on_panel_switch") {
+            return None;
+        }
+        let loaded_only = prefs.bool("tabs.activate_last_on_panel_switch_loaded_only");
+        let eligible = |id| !loaded_only || !self.is_unloaded(id);
+        let last = self
+            .panel_tabs
+            .get(&panel)
+            .copied()
+            .filter(|id| self.tree.panel(*id) == Some(panel) && !self.tree.is_pinned(*id))
+            .filter(|id| eligible(*id));
+        last.or_else(|| {
+            self.tree
+                .rows(panel)
+                .into_iter()
+                .find(|row| eligible(row.id))
+                .map(|row| row.id)
+        })
     }
 
     fn toggle_fold(&mut self, id: TabId, cx: &mut Context<Self>) {

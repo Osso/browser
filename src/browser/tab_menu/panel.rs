@@ -82,7 +82,7 @@ impl Browser {
             ids.retain(|id| self.is_audible(*id));
         }
         if matches!(action, Action::Close) {
-            self.close_tab_targets(&ids, false, window, cx);
+            self.close_tabs_without_children(&ids, window, cx);
             return;
         }
         self.apply_tab_action(action, &ids, window, cx);
@@ -111,7 +111,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         let duplicates = self.find_panel_duplicates(ids);
-        self.close_tab_targets(&duplicates, false, window, cx);
+        self.close_tabs_without_children(&duplicates, window, cx);
     }
 
     fn find_panel_duplicates(&self, ids: &[TabId]) -> Vec<TabId> {

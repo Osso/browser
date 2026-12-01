@@ -1,4 +1,5 @@
 use super::*;
+use style::scaled_px;
 
 #[derive(Clone, Copy)]
 enum Edge {
@@ -80,8 +81,8 @@ impl Browser {
     ) -> Div {
         div()
             .absolute()
-            .left(px(style::MARGIN))
-            .right(px(style::MARGIN))
+            .left(scaled_px(style::MARGIN))
+            .right(scaled_px(style::MARGIN))
             .map(|stack| match edge {
                 Edge::Top => stack.top_0(),
                 Edge::Bottom => stack.bottom_0(),
@@ -100,12 +101,12 @@ impl Browser {
                 .id(("sticky-ancestor", id as usize))
                 .flex_1()
                 .min_w_0()
-                .h(px(style::TAB_HEIGHT))
-                .px(px(style::TAB_PADDING))
+                .h(scaled_px(style::TAB_HEIGHT))
+                .px(scaled_px(style::TAB_PADDING))
                 .truncate()
-                .line_height(px(style::TAB_HEIGHT))
+                .line_height(scaled_px(style::TAB_HEIGHT))
                 .hover(|tab| tab.bg(style::hover_overlay()))
-                .child(tab.title.clone())
+                .child(tab.display_title().clone())
                 .on_click(cx.listener(move |this, _, window, cx| this.select_tab(id, window, cx))),
         )
     }

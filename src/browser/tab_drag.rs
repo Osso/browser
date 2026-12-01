@@ -41,7 +41,7 @@ impl Browser {
         if outside_hover {
             self.drag_hover = None;
         }
-        if event.event.position.x >= px(style::SIDEBAR_WIDTH) {
+        if event.event.position.x >= style::scaled_px(style::SIDEBAR_WIDTH) {
             self.set_drop_marker(None, cx);
         }
     }

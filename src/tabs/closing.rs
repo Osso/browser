@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::ops::Range;
 
 use super::{Node, PanelId, TabId, TabTree};
@@ -83,7 +84,7 @@ impl TabTree {
                 .iter()
                 .map(|node| node.id)
                 .collect(),
-            successor: self.close_successor(&removed, policy),
+            successor: self.close_successor(&removed, policy, |_| true),
             hidden: self.nodes[removed.clone()]
                 .iter()
                 .any(|node| self.is_hidden(node.id)),
@@ -135,18 +136,47 @@ impl TabTree {
         }
     }
 
-    fn close_successor(&self, removed: &Range<usize>, policy: ClosePolicy) -> Option<TabId> {
+    pub fn close_successor_for(
+        &self,
+        active: TabId,
+        doomed: &HashSet<TabId>,
+        policy: ClosePolicy,
+        eligible: impl Fn(TabId) -> bool + Copy,
+    ) -> Option<TabId> {
+        let index = self.index(active)?;
+        self.close_successor(&(index..index + 1), policy, |id| {
+            !doomed.contains(&id) && eligible(id)
+        })
+    }
+
+    pub fn ordered_close_ids(&self, doomed: &HashSet<TabId>) -> Vec<TabId> {
+        self.nodes
+            .iter()
+            .filter(|node| doomed.contains(&node.id))
+            .map(|node| node.id)
+            .collect()
+    }
+
+    fn close_successor(
+        &self,
+        removed: &Range<usize>,
+        policy: ClosePolicy,
+        available: impl Fn(TabId) -> bool + Copy,
+    ) -> Option<TabId> {
         if matches!(policy.successor, Successor::Native) {
-            return self.adjacent(removed, false).next().map(|node| node.id);
+            return self
+                .adjacent(removed, false)
+                .find(|node| available(node.id))
+                .map(|node| node.id);
         }
         let closing = &self.nodes[removed.start];
         if matches!(policy.successor, Successor::RecentlyActive) {
-            let history = self.recent_successor(removed, closing.panel, policy);
+            let history = self.recent_successor(removed, closing.panel, policy, available);
             if history.is_some() {
                 return history;
             }
         }
-        self.directional_successor(removed, policy, closing)
+        self.directional_successor(removed, policy, closing, available)
     }
 
     fn recent_successor(
@@ -154,6 +184,7 @@ impl TabTree {
         removed: &Range<usize>,
         panel: PanelId,
         policy: ClosePolicy,
+        available: impl Fn(TabId) -> bool,
     ) -> Option<TabId> {
         let candidates = self
             .recent_tabs
@@ -164,7 +195,8 @@ impl TabTree {
         candidates
             .filter(|index| !removed.contains(index))
             .map(|index| &self.nodes[index])
-            .find(|node| (global || node.panel == panel) && self.selectable(node, policy))
+            .filter(|node| global || node.panel == panel)
+            .find(|node| available(node.id) && self.selectable(node, policy))
             .map(|node| node.id)
     }
 
@@ -173,9 +205,13 @@ impl TabTree {
         removed: &Range<usize>,
         policy: ClosePolicy,
         closing: &Node,
+        available: impl Fn(TabId) -> bool,
     ) -> Option<TabId> {
         let backwards = matches!(policy.successor, Successor::Previous);
-        let candidates = || self.adjacent(removed, backwards);
+        let candidates = || {
+            self.adjacent(removed, backwards)
+                .filter(|node| available(node.id))
+        };
         let eligible = || candidates().filter(|node| self.selectable(node, policy));
         let branch = self.branch_successor(eligible(), closing, policy);
         let same_kind = eligible().find(|node| {
@@ -203,14 +239,9 @@ impl TabTree {
         if !matches!(policy.successor, Successor::Next) {
             return None;
         }
-        if let Some(candidate) =
-            candidates.find(|node| self.ancestors(node.id).any(|ancestor| ancestor == parent))
-        {
-            return Some(candidate);
-        }
-        self.nodes
-            .iter()
-            .find(|node| node.id == parent && self.selectable(node, policy))
+        candidates.find(|node| {
+            node.id == parent || self.ancestors(node.id).any(|ancestor| ancestor == parent)
+        })
     }
 
     fn adjacent(&self, removed: &Range<usize>, backwards: bool) -> impl Iterator<Item = &Node> {
