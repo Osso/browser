@@ -12,14 +12,15 @@ const MAX_STICKY_ANCESTORS: usize = 16;
 
 impl Browser {
     pub(super) fn scroll_to_new_tab(&self, id: TabId) {
-        if self.sidebar_view != SidebarView::Tabs
-            || !self.prefs.borrow().bool("tabs.auto_scroll_to_new_tab")
-        {
+        let list_shown =
+            self.sidebar_view == SidebarView::Tabs && !self.sidebar_is_previewing_or_filtering();
+        let reveal_new_tab = self.prefs.borrow().bool("tabs.auto_scroll_to_new_tab");
+        if !list_shown || !reveal_new_tab {
             return;
         }
         let rows = self.tree.rows(self.active_panel);
         if let Some(index) = rows.iter().position(|row| row.id == id) {
-            self.tab_list_scroll.scroll_to_item(index);
+            self.commands.scroll.scroll_to_item(index);
         }
     }
 
@@ -60,15 +61,15 @@ impl Browser {
     }
 
     fn sticky_rows(&self, rows: &[Row], tabs: Vec<TabId>) -> (Vec<TabId>, Vec<TabId>) {
-        let viewport = self.tab_list_scroll.bounds();
-        let offset = self.tab_list_scroll.offset().y;
+        let viewport = self.commands.scroll.bounds();
+        let offset = self.commands.scroll.offset().y;
         let above = |index| {
-            self.tab_list_scroll
+            self.commands.scroll
                 .bounds_for_item(index)
                 .is_some_and(|row| row.top() + offset < viewport.top())
         };
         let below = |index| {
-            self.tab_list_scroll
+            self.commands.scroll
                 .bounds_for_item(index)
                 .is_some_and(|row| row.bottom() + offset > viewport.bottom())
         };

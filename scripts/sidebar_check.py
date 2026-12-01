@@ -1,6 +1,6 @@
 """Exercise the Sidebery sidebar using a private scale-1 Wayland seat.
 
-Build: cargo build --release --bins && cargo build --bins --examples
+Build: cargo build --bin browser --example vpointer
 Run: python scripts/sidebar_check.py OUT_DIR [--binary PATH]
 Each numbered case starts with fresh browser data and preserves screenshots,
 OCR observations and app.log. No external pages or host input are needed.

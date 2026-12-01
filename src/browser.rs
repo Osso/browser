@@ -183,7 +183,6 @@ pub struct Browser {
     /// Each panel's last active tab, restored when switching to the panel.
     panel_tabs: HashMap<PanelId, TabId>,
     pending_close: Option<PendingClose>,
-    tab_list_scroll: ScrollHandle,
     hidden_panels_open: bool,
     manually_hidden_panels: HashSet<PanelId>,
     panel_popup: Option<PanelPopup>,
@@ -251,7 +250,6 @@ impl Browser {
             active_panel,
             panel_tabs: HashMap::new(),
             pending_close: None,
-            tab_list_scroll: ScrollHandle::new(),
             hidden_panels_open: false,
             manually_hidden_panels: HashSet::new(),
             panel_popup: None,
