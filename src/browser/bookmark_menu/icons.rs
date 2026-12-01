@@ -39,8 +39,6 @@ impl MenuPage {
     fn icon(self) -> Option<&'static [u8]> {
         Some(match self {
             Self::Layout(_) => return None,
-            Self::Panels(_) => TABS,
-            Self::Containers(_) => CONTAINER,
             Self::Move(_) => FOLDER,
             Self::Templates(_) => TEMPLATE,
         })

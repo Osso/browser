@@ -52,8 +52,6 @@ enum View {
 #[derive(Clone, Copy)]
 enum MenuPage {
     Layout(MenuPath),
-    Panels(MenuPath),
-    Containers(MenuPath),
     Move(MenuPath),
     Templates(MenuPath),
 }
@@ -461,8 +459,6 @@ impl Browser {
             return div().into_any_element();
         };
         match page {
-            MenuPage::Panels(path) => self.render_panel_destinations(id, path, cx),
-            MenuPage::Containers(path) => self.render_bookmark_containers(node, path, cx),
             MenuPage::Move(path) => self.render_move_destinations(id, path, cx),
             MenuPage::Templates(path) => self.render_copy_templates(id, path, cx),
             MenuPage::Layout(path) => {
@@ -502,53 +498,6 @@ impl Browser {
             .enumerate()
             .map(|(index, (name, _))| (name, Action::CopyTemplate(index)));
         self.render_bookmark_menu_items(id, std::iter::once(back).chain(items), cx)
-    }
-
-    fn render_bookmark_containers(
-        &self,
-        node: &Node,
-        path: MenuPath,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let back = (
-            "‹ Container".to_owned(),
-            Action::Menu(MenuPage::Layout(path)),
-        );
-        let show_default =
-            node.kind == Kind::Folder || self.bookmark_menu_selection(node.id).len() > 1;
-        let default = show_default.then(|| {
-            (
-                "Default container".to_owned(),
-                Action::Open(BookmarkOpen::Container(None)),
-            )
-        });
-        let named = self.menu_containers().map(|container| {
-            (
-                container.name.clone(),
-                Action::Open(BookmarkOpen::Container(Some(container.id.clone()))),
-            )
-        });
-        self.render_bookmark_menu_items(
-            node.id,
-            std::iter::once(back).chain(default).chain(named),
-            cx,
-        )
-    }
-
-    fn render_panel_destinations(
-        &self,
-        bookmark: BookmarkId,
-        path: MenuPath,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let panels = self.panel_ids().into_iter().map(|panel| {
-            (
-                self.panel(panel).name.clone(),
-                Action::Open(BookmarkOpen::Background(panel)),
-            )
-        });
-        let back = ("‹ Panel".to_owned(), Action::Menu(MenuPage::Layout(path)));
-        self.render_bookmark_menu_items(bookmark, std::iter::once(back).chain(panels), cx)
     }
 
     fn render_bookmark_menu_items<L: Into<SharedString>>(

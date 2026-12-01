@@ -108,6 +108,10 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [ ] The dark Sidebery-style sidebar has no separator border. Navigation buttons and pinned tiles share a grid; ordinary tree rows keep the default Sidebery density. The history and settings controls are on the right; search remains available via Ctrl+F
 - [x] The active panel has the lighter `#444444` background; an inactive pinned tab has no tile background and shows its panel-colour underline (`sidebar_check.py`: `ctrl_t`, `pin`)
 - [x] The nav bar displays tab counts, hides empty panels by default and lets the user select a hidden panel (`sidebar_check.py`: `move_panel`).
+- [x] When the active Tabs panel is filtered, show its match count in place of its total (`panels_check.py`: `check_nav_controls`).
+- [ ] Named Bookmarks also show their total or filtered count. Hide zero counts and do not filter inactive panel counts.
+- [x] The Remute launcher pauses and resumes same-origin frame playback on middle-click. For the panel audio badge, middle-click pauses and left-click resumes (`panels_check.py`: `check_framed_media`).
+- [ ] The launcher resumes only when exactly one tab is paused and no tab is audible. Exclude global pins from a panel's audio scope.
 - [x] The hidden-panels popup occludes the rows below and dismisses on outside mouse-down, including on the native page (one-off popup seat probe, 2026-11-30; no tracked regression test)
 - [x] Switching between Tabs and Reddit restores the Tabs panel's last active tab (`smoke.py`: "switching panels restores the Tabs panel's last tab")
 - [ ] Tab rows show the favicon, title, tree indent and guides, loading indicator, audio/mute control and active highlight
@@ -316,13 +320,19 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [ ] The optional `create_snapshot` navigation button saves on left-click and opens the viewer on middle-click.
 - [x] Save each snapshot as inspectable JSON under `$XDG_DATA_HOME/browser/snapshots/`. Capture normal windows, tab panels, URLs, pins, tree links and folds, and named container identities. Never capture private-window tabs or write snapshots to `session.json` (`snapshots_check.py`: capture and restart; `snapshot_store_export_and_remove_never_replace_session`).
 - [x] Automatic capture is off by default. An enabled interval uses minutes by default; hours and days are also available. The retention limit defaults to unlimited. A nonzero count, size in KiB, or age in days removes older snapshots and always keeps the latest one (`snapshots_check.py`: interval; `snapshot_retention_keeps_latest_even_if_it_alone_exceeds_the_limit`).
+- [x] After the startup wait, wait one full interval before the first automatic capture (`snapshots_check.py`: first capture timestamp).
 - [ ] Skip an automatic capture when its saved state is unchanged.
 - [x] Notify normal windows by default when a snapshot is saved (`snapshots_check.py`: capture notice).
 - [ ] The notice opens the viewer. Users can turn off notices.
 - [x] List saved snapshots and show their windows, panels, and indented tab trees. Restore all saved windows after restart. Match or recreate named containers for normal windows. Open selected tabs in a private window without named containers (`snapshots_check.py`: restart and selected tab restore).
+- [x] Expand and collapse snapshot windows, panels, and tab branches. Keep the saved branch fold as the initial viewer state (`snapshots_check.py`: `check_folds`; `saved_snapshots/viewer/tree.rs`: nested branch test).
+- [x] Activate the first restored tab when restoring a whole window (`snapshots_check.py`: `restore_after_restart`).
 - [ ] Restore one saved window or a saved panel. Restore missing tab panels. Open selected tabs in the current panel or in a new normal window.
+- [x] Automatic export can reuse a fixed path. Normalize separators and replace the old export if the path already exists. Manual export does not overwrite a file (`snapshots/tests.rs`: automatic collision test).
 - [x] Remove individual snapshots. Import and export native snapshot JSON. Automatic export is off by default; when enabled, the default is JSON under Downloads at `Sidebery/snapshot-%Y.%M.%D-%h.%m.%s.json` (`snapshots_check.py`: file operations and automatic export).
-- [ ] Export or copy Markdown. Use window and panel headings by default; the full-tree option indents them as list entries.
+- [x] Import Sidebery's exported snapshot JSON, including its tab tree, global and panel-local pins, private-window markers, and named identities (`snapshots_check.py`: Sidebery import; `snapshots/tests.rs`: scoped pin and tree fixture).
+- [x] Markdown uses window, global-pin, and panel headings by default. The full-tree option indents them as list entries (`snapshots/tests.rs`).
+- [ ] Export Markdown or copy it to the clipboard.
 
 ### Address bar and search
 
@@ -383,7 +393,9 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [ ] Delete visits removes only the selected visit IDs and also keeps the filter.
 - [x] History selects the next 50 visits from a 205,000-visit timeline. Deleting an imported visit preserves the distinct microsecond timestamps of retained visits (`history.rs`).
 - [x] Mouse preferences select current tab, new tab, or delete-visit actions, and set activation and placement for new tabs (`history_panel/visit_rows.rs`: `history_mouse_defaults_and_overrides_choose_the_expected_action`).
-- [ ] `sidebar.history_subpanel` also shows the History launcher in the hidden menu when `sidebar.subpanel_history` is enabled. `history.title_update_interval_ms` controls the title refresh interval (default 1,100 ms).
+- [ ] `sidebar.history_subpanel` also shows the History launcher in the hidden menu when `sidebar.subpanel_history` is enabled.
+- [x] Refresh changed titles on a fixed cadence while History is visible (default 1,100 ms; `history_panel.rs`: title tick test). The profile history index can persist the new title before the view updates.
+- [ ] A zero title interval refreshes immediately.
 - [x] Clearing history requires confirmation and empties the panel and file (`history_check.py`: `first Clear history click requests confirmation without erasing`, `second Clear history click empties panel and file`)
 - [x] `import_history` merges eligible HTTP(S) visits from a Firefox Places copy at their original times without losing existing visits or adding duplicates; it refuses to replace history in use (`examples/import_history.rs`, `scripts/history_import_check.py`).
 
@@ -419,9 +431,9 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] The launcher uses the active tab panel's linked folder, and a rooted Bookmark panel can switch between a tree and date-ordered recent view without including other roots (`bookmarks_check.py`: `the bookmark subpanel opens the active tab panel's linked folder`, `recent view groups child pages by month and keeps the linked root`).
 - [ ] Bookmark panel menus expose collapse, configuration, hide, remove, and an opt-in paste action. Dropping a tab branch onto a bookmark folder copies it without moving the source tabs.
 - [x] The shared menu layout editor edits both bookmark context menus. Named template copy, paste, and Settings in sidebar are off by default and can be added in the editor (`bookmark_layout_check.py`).
-- [x] Bookmark Open in orders the window choices, a separator, Panel and New panel, a separator, then Container. New tab is off by default and remains in the editor. New defaults do not replace stored custom layouts (`menu_parity_check.py` and `bookmark_layout_check.py`).
+- [x] Bookmark Open in lists the window choices, then named tab-panel choices and New panel, then named container choices. Separate the groups with dividers and do not require another submenu to pick a destination. New tab is off by default and remains in the editor. New defaults do not replace stored custom layouts (`menu_parity_check.py` and `bookmark_layout_check.py`).
 - [x] Bookmark and bookmarks-panel context menus respect `menu.show_disabled` and `menu.show_icons`. Inactive rows cannot be selected or run (`menu_parity_check.py`: inactive actions and icon space).
-- [x] In the bookmarks-panel menu, Panel settings opens a full settings tab. Settings in sidebar opens the inline editor. Alt-click exchanges the two destinations (`menu_parity_check.py`: bookmarks-panel settings).
+- [x] In the bookmarks-panel menu, **Panel settings** opens a separate window for that panel without changing the active tab. The optional **Settings in sidebar** item opens the inline editor. Alt-click exchanges the two destinations (`menu_parity_check.py`: bookmark panel settings, window save and cancel, and inline open).
 - [x] Paste accepts plain URLs, Markdown, and HTML links and restores their indented folder hierarchy (`bookmark_menu/clipboard.rs`).
 
 ### Preferences and tracking prevention

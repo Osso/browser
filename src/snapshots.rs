@@ -2,11 +2,12 @@
 
 mod export;
 mod selection;
+mod sidebery;
 mod store;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::time::Duration;
 
 use anyhow::{Result, ensure};
@@ -34,6 +35,12 @@ pub(crate) struct Snapshot {
     pub(crate) panels: Vec<Panel>,
     pub(crate) containers: Vec<Identity>,
     pub(crate) windows: Vec<WindowSession>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) global_pins: BTreeSet<TabKey>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) private_windows: BTreeSet<usize>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) sidebery_import: bool,
 }
 
 #[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -86,6 +93,9 @@ impl Snapshot {
             panels,
             containers,
             windows,
+            global_pins: BTreeSet::new(),
+            private_windows: BTreeSet::new(),
+            sidebery_import: false,
         };
         snapshot.discard_profile_data();
         snapshot
@@ -125,6 +135,8 @@ impl Snapshot {
         self.windows == previous.windows
             && self.panels == previous.panels
             && self.containers == previous.containers
+            && self.global_pins == previous.global_pins
+            && self.private_windows == previous.private_windows
     }
 }
 

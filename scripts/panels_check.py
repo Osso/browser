@@ -241,11 +241,15 @@ def check_nav_controls(probe):
     probe.rows("Atlas", "Cedar")
     probe.seat.click(*expand)
     probe.rows("Atlas", "Birch", "Cedar")
+    count = (seat_px(22), SIDEBAR_TOP, seat_px(11), seat_px(15))
+    probe.text_at("3", count, psm=10)
     probe.seat.click(*search)
     probe.seat.type("Birch")
     probe.rows("Atlas", "Birch")
+    probe.text_at("1", count, psm=10)
     probe.seat.click(*search)
     probe.rows("Atlas", "Birch", "Cedar")
+    probe.text_at("3", count, psm=10)
     probe.navigate_url(f"http://127.0.0.1:{probe.server.server_port}/audio.html")
     probe.page("Audio ready")
     # The engine logs the event before the browser view consumes it. Wait for
@@ -271,6 +275,27 @@ def check_nav_controls(probe):
     _, header_y = probe.text_at("Recently closed", (0, TAB_LIST_TOP, SIDEBAR_WIDTH, TAB_PITCH))
     probe.seat.click(SIDEBAR_WIDTH // 2, header_y + seat_px(27))
     probe.page("Audio ready")
+    check_framed_media(probe, badge, remute)
+
+
+def check_framed_media(probe, badge, remute):
+    url = f"http://127.0.0.1:{probe.server.server_port}/appearance-media-frame.html"
+    probe.navigate_url(url)
+    probe.page("Media ready")
+    quiet = pixels(probe.seat.screenshot("quiet-media-frame"), badge)
+    probe.press_text("Start tone", DOCUMENT_CROP)
+    probe.page("Media playing")
+    probe.wait("framed-panel-audio-badge", lambda image: pixels(image, badge) != quiet or None)
+    x, y, width, height = badge
+    position = (x + width // 2, y + height // 2)
+    probe.seat.click(*position, button="middle")
+    probe.page("Media paused")
+    probe.seat.click(*position)
+    probe.page("Media playing")
+    probe.seat.click(*remute, button="middle")
+    probe.page("Media paused")
+    probe.seat.click(*remute, button="middle")
+    probe.page("Media playing")
 
 
 def check_site_route_and_group(probe, profile):

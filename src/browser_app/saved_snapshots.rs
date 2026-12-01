@@ -3,6 +3,7 @@
 mod restore;
 mod viewer;
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -11,7 +12,8 @@ use chrono::Utc;
 use gpui_kit::*;
 
 use super::{BrowserApp, windows};
-use crate::snapshots::{self, Limit, Snapshot, Store};
+use crate::session::WindowSession;
+use crate::snapshots::{self, Limit, Snapshot, Store, TabKey};
 
 pub(super) struct ViewerWindow {
     handle: AnyWindowHandle,
@@ -89,20 +91,33 @@ fn collect_normal_windows(automatic: bool, cx: &App) -> Option<Snapshot> {
         return None;
     }
     let profile = &cx.global::<BrowserApp>().profile;
-    let panels = profile.prefs.borrow().panel_layout().panels().to_vec();
+    let prefs = profile.prefs.borrow();
+    let panels = prefs.panel_layout().panels().to_vec();
     let containers = profile
         .containers
         .entries()
         .iter()
         .map(Into::into)
         .collect();
-    Some(Snapshot::new(
-        Utc::now(),
-        automatic,
-        panels,
-        containers,
-        saved,
-    ))
+    let mut snapshot = Snapshot::new(Utc::now(), automatic, panels, containers, saved);
+    if prefs.str("tabs.pinned_position") != "panel" {
+        snapshot.global_pins = pinned_tab_keys(&snapshot.windows);
+    }
+    Some(snapshot)
+}
+
+fn pinned_tab_keys(windows: &[WindowSession]) -> BTreeSet<TabKey> {
+    windows
+        .iter()
+        .enumerate()
+        .flat_map(|(index, window)| {
+            window
+                .tabs
+                .iter()
+                .filter(|tab| tab.pinned)
+                .map(move |tab| TabKey(index, tab.id))
+        })
+        .collect()
 }
 
 fn is_redundant(snapshot: &Snapshot, store: &Store) -> Result<bool> {
@@ -154,15 +169,23 @@ pub(crate) fn schedule(cx: &mut App) {
     let task = cx.spawn(async move |cx| {
         loop {
             executor.timer(delay).await;
-            cx.update(|cx| {
-                if let Err(error) = capture(true, cx) {
-                    log::error!("Automatic snapshot: {error:#}");
-                }
-            });
+            cx.update(capture_automatically);
             delay = interval;
         }
     });
     cx.global_mut::<BrowserApp>().snapshot_timer = Some(task);
+}
+
+fn capture_automatically(cx: &mut App) {
+    if let Err(error) = capture(true, cx) {
+        log::error!("Automatic snapshot: {error:#}");
+    }
+}
+
+fn first_capture_delay(interval: Duration, elapsed: Duration) -> Duration {
+    const MIN_DELAY: Duration = Duration::from_secs(60);
+    let startup = interval.saturating_sub(elapsed).max(MIN_DELAY);
+    startup + interval
 }
 
 fn first_delay(interval: Duration, cx: &App) -> Duration {
@@ -170,13 +193,26 @@ fn first_delay(interval: Duration, cx: &App) -> Duration {
         Ok(entries) => entries,
         Err(error) => {
             log::error!("Schedule snapshots: {error:#}");
-            return interval;
+            return first_capture_delay(interval, Duration::ZERO);
         }
     };
     let elapsed = entries
         .first()
         .and_then(|last| (Utc::now() - last.created).to_std().ok());
-    interval
-        .saturating_sub(elapsed.unwrap_or_default())
-        .max(Duration::from_secs(60))
+    first_capture_delay(interval, elapsed.unwrap_or_default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::first_capture_delay;
+    use std::time::Duration;
+
+    #[test]
+    fn the_first_capture_follows_the_startup_wait_and_one_full_interval() {
+        let interval = Duration::from_secs(300);
+        let first = |elapsed| first_capture_delay(interval, Duration::from_secs(elapsed));
+        assert_eq!(first(0), Duration::from_secs(600));
+        assert_eq!(first(90), Duration::from_secs(510));
+        assert_eq!(first(900), Duration::from_secs(360));
+    }
 }

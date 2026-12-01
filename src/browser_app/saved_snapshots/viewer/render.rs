@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::Local;
 use gpui_kit::component::button::Button;
@@ -7,10 +7,12 @@ use gpui_kit::component::{ActiveTheme as _, Selectable as _, Sizable as _, h_fle
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::Viewer;
 use super::restore::Destination;
-use crate::session::{PanelSession, TabSession, WindowSession, session_panel_key};
+use super::{TreeFolds, Viewer, toggle};
+use crate::session::{TabId, TabSession, WindowSession, session_panel_key};
 use crate::snapshots::{Format, Snapshot, TabKey, tab_depths};
+
+const GLOBAL_PINS: &str = "global-pins";
 
 impl Render for Viewer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -204,78 +206,91 @@ impl Viewer {
             .iter()
             .map(|panel| (session_panel_key(panel.id), panel.name.as_str()))
             .collect();
+        let defaults = TreeFolds::default();
+        let folds = self.folds().unwrap_or(&defaults);
         v_flex()
             .id("snapshot-tree")
             .gap_4()
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .children(
-                snapshot
-                    .windows
-                    .iter()
-                    .enumerate()
-                    .map(|(index, saved)| self.render_window(index, saved, &names, cx)),
-            )
+            .children(snapshot.windows.iter().enumerate().map(|(index, saved)| {
+                self.render_window(index, saved, snapshot, &names, folds, cx)
+            }))
     }
 
     fn render_window(
         &self,
         index: usize,
         saved: &WindowSession,
+        snapshot: &Snapshot,
         names: &HashMap<String, &str>,
+        folds: &TreeFolds,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let depths = tab_depths(saved);
-        let mut tabs_by_panel: HashMap<&str, Vec<&TabSession>> = HashMap::new();
-        for tab in &saved.tabs {
-            tabs_by_panel.entry(&tab.panel).or_default().push(tab);
-        }
+        let folded = folds.windows.contains(&index);
         v_flex()
             .id(("saved-window", index))
             .gap_2()
             .border_t_1()
             .border_color(cx.theme().border)
             .pt_2()
-            .child(render_window_header(index, cx))
-            .children(saved.panels.iter().map(|panel| {
-                let name = names.get(&panel.id).copied().unwrap_or(&panel.id);
-                let tabs = tabs_by_panel
-                    .get(panel.id.as_str())
-                    .map_or(&[][..], Vec::as_slice);
-                self.render_panel(index, panel, name, tabs, &depths, cx)
-            }))
+            .child(render_window_header(
+                index,
+                folded,
+                snapshot.private_windows.contains(&index),
+                cx,
+            ))
+            .when(!folded, |column| {
+                let rows = WindowRows::new(index, saved, folds, snapshot);
+                let panels = std::iter::once((GLOBAL_PINS, "Global pinned tabs")).chain(
+                    saved.panels.iter().map(|panel| {
+                        let name = names.get(&panel.id).copied().unwrap_or(&panel.id);
+                        (panel.id.as_str(), name)
+                    }),
+                );
+                let visible = panels.filter(|(key, _)| rows.tabs_by_panel.contains_key(key));
+                column.children(visible.map(|(key, name)| self.render_panel(key, name, &rows, cx)))
+            })
     }
 
     fn render_panel(
         &self,
-        index: usize,
-        panel: &PanelSession,
+        panel: &str,
         name: &str,
-        tabs: &[&TabSession],
-        depths: &HashMap<u64, usize>,
+        rows: &WindowRows<'_>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let key = SharedString::from(panel.id.clone());
+        let key = SharedString::from(panel.to_owned());
+        let folded = rows.folds.panels.contains(&(rows.index, panel.to_owned()));
+        let tabs = &rows.tabs_by_panel[panel];
         v_flex()
             .id(key.clone())
             .pl_3()
             .gap_1()
             .min_w_0()
-            .child(render_panel_heading(index, key, name, tabs.len(), cx))
-            .children(
-                tabs.iter()
-                    .map(|tab| self.render_tab(TabKey(index, tab.id), tab, depths[&tab.id], cx)),
-            )
+            .child(render_panel_heading(
+                rows.index,
+                key,
+                name,
+                tabs.len(),
+                folded,
+                cx,
+            ))
+            .when(!folded, |column| {
+                let visible = tabs.iter().filter(|tab| rows.visible.contains(&tab.id));
+                column.children(visible.map(|tab| self.render_tab(tab, rows, cx)))
+            })
     }
 
     fn render_tab(
         &self,
-        key: TabKey,
         tab: &TabSession,
-        depth: usize,
+        rows: &WindowRows<'_>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let key = TabKey(rows.index, tab.id);
+        let depth = rows.depths[&tab.id];
         let selected = self.tabs.contains(&key);
         let label = if selected { "Selected" } else { "Select" };
         let space = px(12.) * depth.min(12) as f32;
@@ -290,21 +305,88 @@ impl Viewer {
                     .selected(selected)
                     .on_click(cx.listener(move |viewer, _, _, cx| viewer.toggle_tab(key, cx))),
             )
-            .child(render_tab_label(tab, cx))
+            .when(rows.parents.contains(&tab.id), |row| {
+                let folded = rows.folds.branch_folded(key, tab);
+                let label = if folded {
+                    "Expand branch"
+                } else {
+                    "Collapse branch"
+                };
+                row.child(button(label).on_click(cx.listener(move |viewer, _, _, cx| {
+                    viewer.change_folds(|folds| folds.toggle_branch(key), cx);
+                })))
+            })
+            .child(render_tab_label(
+                tab,
+                rows.folds.branch_folded(key, tab),
+                cx,
+            ))
     }
 }
 
-fn render_window_header(index: usize, cx: &mut Context<Viewer>) -> Div {
+struct WindowRows<'a> {
+    index: usize,
+    folds: &'a TreeFolds,
+    depths: HashMap<TabId, usize>,
+    tabs_by_panel: HashMap<&'a str, Vec<&'a TabSession>>,
+    parents: HashSet<TabId>,
+    visible: HashSet<TabId>,
+}
+
+impl<'a> WindowRows<'a> {
+    fn new(
+        index: usize,
+        saved: &'a WindowSession,
+        folds: &'a TreeFolds,
+        snapshot: &Snapshot,
+    ) -> Self {
+        let mut tabs_by_panel: HashMap<&str, Vec<&TabSession>> = HashMap::new();
+        for tab in &saved.tabs {
+            let global = snapshot.global_pins.contains(&TabKey(index, tab.id));
+            let panel = if global { GLOBAL_PINS } else { &tab.panel };
+            tabs_by_panel.entry(panel).or_default().push(tab);
+        }
+        Self {
+            index,
+            folds,
+            depths: tab_depths(saved),
+            tabs_by_panel,
+            parents: saved.tabs.iter().filter_map(|tab| tab.parent).collect(),
+            visible: folds.visible_tabs(index, saved),
+        }
+    }
+}
+
+fn render_window_header(
+    index: usize,
+    folded: bool,
+    private: bool,
+    cx: &mut Context<Viewer>,
+) -> Div {
+    let label = if folded {
+        "Expand window"
+    } else {
+        "Collapse window"
+    };
+    let title = if private { "Private window" } else { "Window" };
+    let alternate = if private {
+        "Open as normal"
+    } else {
+        "Open as private"
+    };
     h_flex()
         .gap_2()
         .items_center()
         .flex_wrap()
-        .child(heading(format!("Window {}", index + 1)))
+        .child(heading(format!("{title} {}", index + 1)))
+        .child(button(label).on_click(cx.listener(move |viewer, _, _, cx| {
+            viewer.change_folds(|folds| toggle(&mut folds.windows, index), cx);
+        })))
         .child(button("Open window").on_click(
-            cx.listener(move |viewer, _, _, cx| viewer.open_windows(Some(index), false, cx)),
+            cx.listener(move |viewer, _, _, cx| viewer.open_windows(Some(index), private, cx)),
         ))
-        .child(button("Open as private").on_click(
-            cx.listener(move |viewer, _, _, cx| viewer.open_windows(Some(index), true, cx)),
+        .child(button(alternate).on_click(
+            cx.listener(move |viewer, _, _, cx| viewer.open_windows(Some(index), !private, cx)),
         ))
 }
 
@@ -313,9 +395,17 @@ fn render_panel_heading(
     key: SharedString,
     name: &str,
     tabs: usize,
+    folded: bool,
     cx: &mut Context<Viewer>,
 ) -> Div {
     let count = count_label(tabs, "tab", "tabs");
+    let label = if folded {
+        "Expand panel"
+    } else {
+        "Collapse panel"
+    };
+    let fold_key = (index, key.to_string());
+    let can_open = key.as_ref() != GLOBAL_PINS;
     h_flex()
         .gap_2()
         .items_center()
@@ -326,6 +416,11 @@ fn render_panel_heading(
                 .child(format!("{name} · {count}")),
         )
         .when(tabs > 0, |row| {
+            row.child(button(label).on_click(cx.listener(move |viewer, _, _, cx| {
+                viewer.change_folds(|folds| toggle(&mut folds.panels, fold_key.clone()), cx);
+            })))
+        })
+        .when(can_open, |row| {
             row.child(
                 button("Open panel").on_click(
                     cx.listener(move |viewer, _, _, cx| viewer.open_panel(index, &key, cx)),
@@ -334,12 +429,12 @@ fn render_panel_heading(
         })
 }
 
-fn render_tab_label(tab: &TabSession, cx: &App) -> Div {
+fn render_tab_label(tab: &TabSession, folded: bool, cx: &App) -> Div {
     let title = tab.custom_title.as_deref().unwrap_or(&tab.title);
     let title = if title.is_empty() { &tab.url } else { title };
     let marker = if tab.pinned {
         "Pinned · "
-    } else if tab.folded {
+    } else if folded {
         "Folded · "
     } else {
         ""

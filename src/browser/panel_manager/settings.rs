@@ -20,14 +20,6 @@ pub(in crate::browser) enum PanelSettingsTarget {
 }
 
 impl PanelSettingsTarget {
-    fn url(&self) -> String {
-        match self {
-            Self::Tabs(id) => format!("{PREFIX}tabs/{id}"),
-            Self::Auxiliary(id) => format!("{PREFIX}auxiliary/{id}"),
-            Self::NewBookmarks => format!("{PREFIX}new-bookmarks"),
-        }
-    }
-
     fn from_url(url: &str) -> Option<Self> {
         let path = url.strip_prefix(PREFIX)?;
         if path == "new-bookmarks" {
@@ -63,16 +55,6 @@ impl FormLocation {
 }
 
 impl Browser {
-    pub(in crate::browser) fn open_panel_settings(
-        &mut self,
-        target: PanelSettingsTarget,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let url = Some(target.url());
-        self.open_tab(self.active_panel, self.new_tab_placement(), url, window, cx);
-    }
-
     pub(in crate::browser) fn ensure_panel_settings_form(
         &mut self,
         window: &mut Window,

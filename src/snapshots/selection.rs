@@ -2,7 +2,9 @@ use std::collections::{HashMap, HashSet};
 
 use crate::session::{TabId, TabSession, WindowSession};
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(
+    Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, serde::Deserialize, serde::Serialize,
+)]
 pub(crate) struct TabKey(pub(crate) usize, pub(crate) TabId);
 
 pub(crate) fn tab_depths(window: &WindowSession) -> HashMap<TabId, usize> {
