@@ -440,16 +440,26 @@ impl TabTree {
         true
     }
 
-    /// Moves a tab branch to the end of another panel as a top-level tab.
-    pub fn move_to_panel_end(&mut self, id: TabId, panel: PanelId) {
-        let _ = self.move_branch(
+    /// Moves a tab branch to the requested edge of a panel as a top-level tab.
+    pub fn move_to_panel(&mut self, id: TabId, panel: PanelId, start: bool) {
+        let before = start.then(|| self.first_other_root(id, panel)).flatten();
+        self.move_branch(
             id,
             Drop {
                 panel,
                 parent: None,
-                before: None,
+                before,
             },
         );
+    }
+
+    fn first_other_root(&self, id: TabId, panel: PanelId) -> Option<TabId> {
+        self.nodes
+            .iter()
+            .find(|node| {
+                node.id != id && node.panel == panel && node.parent.is_none() && !node.pinned
+            })
+            .map(|node| node.id)
     }
 
     fn index(&self, id: TabId) -> Option<usize> {
@@ -975,6 +985,25 @@ mod tests {
             .successor,
             Some(2)
         );
+    }
+
+    #[test]
+    fn dropping_on_a_panel_uses_its_requested_edge_and_preserves_the_branch() {
+        let mut tree = tree();
+        tree.insert(6, 1, Placement::PanelEnd);
+        tree.insert(7, 1, Placement::LastChildOf(6));
+        tree.move_to_panel(1, 1, true);
+        assert_eq!(
+            tree.rows(1).iter().map(|row| row.id).collect::<Vec<_>>(),
+            [1, 2, 3, 4, 6, 7]
+        );
+        tree.move_to_panel(1, 1, false);
+        assert_eq!(
+            tree.rows(1).iter().map(|row| row.id).collect::<Vec<_>>(),
+            [6, 7, 1, 2, 3, 4]
+        );
+        assert_eq!(tree.branch(1), [1, 2, 3, 4]);
+        assert_eq!(tree.rows(0).first().unwrap().id, 5);
     }
 
     #[test]

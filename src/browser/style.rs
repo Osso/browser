@@ -109,6 +109,9 @@ pub const PREVIEW_EDGE: f32 = 6.0;
 /// (`drag-and-drop.fg.ts`: `(clientX - startX) / 12`).
 pub const DROP_LEVEL_STEP: f32 = 12.0;
 
+/// Width of the left-side drag marker region.
+pub const DRAG_POINTER_WIDTH: f32 = 32.0;
+
 pub fn frame_bg() -> Rgba {
     rgb(0x282828)
 }

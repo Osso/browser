@@ -144,7 +144,8 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - [x] Branch moves support before, inside and after positions, and moving to another panel while preserving descendants (`tabs.rs`: `move_branch_before_inside_after_and_across_panels`)
 - [x] Drop targets resolve tree depth, sibling/child positions and panel end, including the gap before a first child (`tabs.rs`: `drop_target_resolves_first_child_sibling_outdent_end_and_inside`, `drop_before_a_row_uses_the_gap_above_it`)
 - [x] Dragging into a row nests the tab; dragging out or above another row outdents or reorders it. Dropping a single tab on another panel button removes it from the source, appends it to the destination and updates its count (`sidebar_check.py`: `dragging`, `move_panel`)
-- [ ] Dragging uses the middle half of a row for inside drops and horizontal pointer offset in 12 px steps for depth; a marker shows the destination. A cross-panel drop moves the whole branch. Hovering inside a row for 750 ms activates it
+- [ ] Dragging uses the middle half of a row for inside drops and shows the tree destination. By default, hovering in the row for 750 ms activates it; hovering in its indent-side drop region for 750 ms toggles its branch. Both actions have separate enable, delay and modifier preferences.
+- [ ] Dropping on a panel button moves the whole branch to the destination's end by default, or to its start by preference. Hover can reveal hidden panels or switch to a destination panel before dropping.
 
 ### Tab menu and selection
 
@@ -293,6 +294,7 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - `src/browser/tab_lifecycle.rs`, `src/browser/tab_shortcuts.rs` — discarded tab transitions and keyboard navigation
 - `src/tabs/closing.rs` and `src/tabs/policy.rs` — close, successor, expansion and depth rules
 - `src/browser/tab_close.rs` and `src/browser/sticky_tabs.rs` — close confirmations, group pages, tab reveal and sticky ancestors
+- `src/browser/tab_drag.rs` — drag hover actions and timing
 - `src/prefs/tab_prefs.rs` and `src/settings/tab_settings.rs` — tab preference declarations and policy values
 - `src/browser/toolbar.rs` — address field, navigation controls and suggestion dropdown
 - `src/browser/panel_commands.rs` — omnibox panel suggestions and actions

@@ -1,6 +1,7 @@
 use super::{PrefEntry, PrefKind, PrefValueRef};
 
 const ENDS: &[&str] = &["start", "end"];
+const MODIFIERS: &[&str] = &["none", "alt", "shift", "ctrl"];
 const LIMITS: &[&str] = &["none", "1", "2", "3", "4", "5"];
 const NEW_TAB: &[&str] = &[
     "start",
@@ -45,7 +46,56 @@ const fn choice(
     }
 }
 
+const fn milliseconds(name: &'static str, description: &'static str) -> PrefEntry {
+    PrefEntry {
+        name,
+        kind: PrefKind::Int {
+            min: 0,
+            max: i64::MAX,
+        },
+        default: PrefValueRef::Int(750),
+        description,
+    }
+}
+
 pub(super) static TAB_PREFS: &[PrefEntry] = &[
+    toggle(
+        "tabs.dnd_activate",
+        true,
+        "Activate the tab under a drag after a delay.",
+    ),
+    milliseconds(
+        "tabs.dnd_activate_delay",
+        "Milliseconds before drag hover activates a tab.",
+    ),
+    choice(
+        "tabs.dnd_activate_modifier",
+        MODIFIERS,
+        "none",
+        "Modifier that skips the drag activation delay.",
+    ),
+    choice(
+        "tabs.dnd_expand",
+        &["pointer", "hover", "none"],
+        "pointer",
+        "Toggle branches while dragging on the indent side, anywhere inside the row, or never.",
+    ),
+    milliseconds(
+        "tabs.dnd_expand_delay",
+        "Milliseconds before drag hover toggles a branch.",
+    ),
+    choice(
+        "tabs.dnd_expand_modifier",
+        MODIFIERS,
+        "none",
+        "Modifier that skips the drag expansion delay.",
+    ),
+    choice(
+        "tabs.dnd_tab_to_panel_position",
+        ENDS,
+        "end",
+        "Place drops on panel buttons at the panel's start or end.",
+    ),
     toggle(
         "tabs.tree",
         true,

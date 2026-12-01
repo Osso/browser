@@ -6,8 +6,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Instant;
 use std::time::SystemTime;
-use std::time::{Duration, Instant};
 
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -33,6 +33,7 @@ mod sticky_tabs;
 pub(crate) mod style;
 mod tab_adornments;
 mod tab_close;
+mod tab_drag;
 mod tab_lifecycle;
 mod tab_menu;
 mod tab_preview;
@@ -60,6 +61,7 @@ use panel_nav::NavPopups;
 use sidebar::DropMarker;
 use sidebar_search::SidebarSearch;
 use tab_close::PendingClose;
+use tab_drag::DragHover;
 use tab_lifecycle::ViewLifecycle;
 use tab_menu::{GROUP_URL, TabMenu, TitleEdit};
 use toolbar::{Toolbar, ToolbarEvent};
@@ -111,10 +113,6 @@ const CONFIG_URL: &str = "about:config";
 fn is_internal_url(url: &str) -> bool {
     matches!(url, CONFIG_URL | GROUP_URL)
 }
-
-/// How long a dragged tab hovers over another before that one activates
-/// (Sidebery `dndTabActDelay`).
-const DRAG_ACTIVATE_DELAY: Duration = Duration::from_millis(750);
 
 /// What the sidebar shows for each tab, from the engine's events.
 #[derive(Default)]
@@ -192,8 +190,7 @@ pub struct Browser {
     nav_popups: NavPopups,
     /// Where the dragged tab would land, while a drag is over the sidebar.
     drop_marker: Option<DropMarker>,
-    /// The tab a drag hovers inside; it activates after a delay.
-    hover_target: Option<TabId>,
+    drag_hover: Option<DragHover>,
     /// Pointer x of the last press in the sidebar: a drag starts there.
     press_x: Pixels,
     commands: commands::CommandState,
@@ -260,7 +257,7 @@ impl Browser {
             panel_popup: None,
             nav_popups: NavPopups::default(),
             drop_marker: None,
-            hover_target: None,
+            drag_hover: None,
             press_x: px(0.),
             commands: commands::CommandState::default(),
             mouse: mouse::SidebarMouse::default(),
@@ -954,7 +951,7 @@ impl Browser {
         cx.notify();
     }
 
-    /// Moves a tab's branch to the end of another panel without changing its containers.
+    /// Moves a tab branch to the configured edge of a panel, preserving containers.
     fn move_tab_to_panel(
         &mut self,
         id: TabId,
@@ -963,7 +960,10 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         self.drop_marker = None;
-        self.tree.move_to_panel_end(id, panel);
+        self.clear_drag_hover();
+        self.hidden_panels_open = false;
+        let start = self.prefs.borrow().str("tabs.dnd_tab_to_panel_position") == "start";
+        self.tree.move_to_panel(id, panel, start);
         self.finish_tab_move(id, window, cx);
     }
 
@@ -979,7 +979,7 @@ impl Browser {
     /// Drops a dragged tab at the current marker.
     fn drop_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         let marker = self.drop_marker.take();
-        self.hover_target = None;
+        self.clear_drag_hover();
         match marker {
             Some(DropMarker::Pinned) => self.tree.set_pinned(id, true),
             Some(_) => {
@@ -996,24 +996,8 @@ impl Browser {
     fn set_drop_marker(&mut self, marker: Option<DropMarker>, cx: &mut Context<Self>) {
         if self.drop_marker != marker {
             self.drop_marker = marker;
-            self.hover_target = None;
             cx.notify();
         }
-    }
-
-    /// Activates the tab a drag rests inside, after a delay (Sidebery
-    /// `dndTabAct`).
-    fn activate_after_hover(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
-        self.hover_target = Some(id);
-        cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(DRAG_ACTIVATE_DELAY).await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                if this.hover_target == Some(id) && cx.has_active_drag() {
-                    this.select_tab(id, window, cx);
-                }
-            });
-        })
-        .detach();
     }
 
     /// Where a drop at the current marker would put a tab.
@@ -1024,10 +1008,13 @@ impl Browser {
     fn marker_drop_for(&self, marker: Option<DropMarker>, rows: &[Row]) -> Option<tabs::Drop> {
         match marker? {
             DropMarker::Row {
-                row,
+                target,
                 zone,
                 level_offset,
-            } => Some(tabs::drop_target(rows, row, zone, level_offset)),
+            } => {
+                let row = rows.iter().position(|row| row.id == target)?;
+                Some(tabs::drop_target(rows, row, zone, level_offset))
+            }
             DropMarker::End { level_offset } if !rows.is_empty() => Some(tabs::drop_target(
                 rows,
                 rows.len() - 1,
@@ -1116,6 +1103,10 @@ impl Render for Browser {
             .key_context("Browser")
             .capture_key_down(cx.listener(Self::dispatch_shortcut))
             .map(|root| mouse::register_window(root, cx))
+            .on_drag_move(cx.listener(|this, event, _, cx| this.track_tab_drag(event, cx)))
+            .on_modifiers_changed(
+                cx.listener(|this, _, window, cx| this.update_drag_modifiers(window, cx)),
+            )
             .on_action(cx.listener(Self::new_tab))
             .on_action(cx.listener(Self::new_window_action))
             .on_action(cx.listener(|_, _: &QuitBrowser, _, cx| cx.quit()))
@@ -1148,7 +1139,7 @@ impl Browser {
     fn clear_finished_drag(&mut self, cx: &Context<Self>) {
         if !cx.has_active_drag() {
             self.drop_marker = None;
-            self.hover_target = None;
+            self.clear_drag_hover();
             self.bookmarks.clear_marker();
         }
     }

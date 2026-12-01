@@ -95,7 +95,7 @@ impl Browser {
                 .items_stretch()
                 .gap(margin)
                 .pb(margin)
-                .child(self.render_tab_row(&visible.rows, index, *row, in_sweep, cx))
+                .child(self.render_tab_row(&visible.rows, *row, in_sweep, cx))
                 .children(preview)
                 .into_any_element();
         }
@@ -131,6 +131,7 @@ impl Browser {
                 cx.listener(|this, event: &DragMoveEvent<DraggedTab>, _, cx| {
                     if event.bounds.contains(&event.event.position) {
                         let level_offset = this.level_offset(event.event.position.x);
+                        this.clear_drag_hover();
                         this.set_drop_marker(Some(DropMarker::End { level_offset }), cx);
                     }
                 }),

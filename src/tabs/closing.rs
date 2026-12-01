@@ -194,7 +194,7 @@ impl TabTree {
     }
 
     fn branch_successor<'a>(
-        &self,
+        &'a self,
         mut candidates: impl Iterator<Item = &'a Node>,
         closing: &Node,
         policy: ClosePolicy,
@@ -208,7 +208,9 @@ impl TabTree {
         {
             return Some(candidate);
         }
-        self.nodes.iter().find(|node| node.id == parent)
+        self.nodes
+            .iter()
+            .find(|node| node.id == parent && self.selectable(node, policy))
     }
 
     fn adjacent(&self, removed: &Range<usize>, backwards: bool) -> impl Iterator<Item = &Node> {

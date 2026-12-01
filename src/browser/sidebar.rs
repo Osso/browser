@@ -12,6 +12,7 @@ use super::mouse::{self, WheelZone};
 use super::sidebar_search::{Destination, ResultKey, result_style};
 use super::style::{self, icon, scaled_px};
 use super::tab_adornments::{badge_mark, color_layer, unread_mark, urgent_dot};
+use super::tab_drag::HoverTarget;
 use super::{Browser, TabState};
 use crate::engine::TabId;
 use crate::panel_layout::NewTabButton;
@@ -26,7 +27,7 @@ pub struct DraggedTab(pub TabId);
 pub enum DropMarker {
     /// Relative to a visible row of the active panel.
     Row {
-        row: usize,
+        target: TabId,
         zone: Zone,
         level_offset: i32,
     },
@@ -156,6 +157,37 @@ impl Browser {
             .children(self.render_panel_popup(cx))
     }
 
+    fn register_panel_drop_target(
+        &self,
+        button: Stateful<Div>,
+        panel: PanelId,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        button
+            .drag_over::<DraggedTab>(|style, _, _, _| {
+                style.border_1().border_color(style::accent())
+            })
+            .on_drag_move(cx.listener(move |this, event, window, cx| {
+                this.update_nav_drag_hover(event, HoverTarget::Panel(panel), window, cx);
+            }))
+            .on_drop(cx.listener(move |this, dragged: &DraggedTab, window, cx| {
+                this.move_tab_to_panel(dragged.0, panel, window, cx);
+            }))
+    }
+
+    pub(super) fn update_nav_drag_hover(
+        &mut self,
+        event: &DragMoveEvent<DraggedTab>,
+        target: HoverTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.bounds.contains(&event.event.position) {
+            self.set_drop_marker(None, cx);
+            self.update_drag_hover(target, event.bounds, window, cx);
+        }
+    }
+
     fn render_pinned_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let pinned = self.tree.pinned();
         let dragging = cx.has_active_drag();
@@ -229,6 +261,18 @@ impl Browser {
             })
             .children(self.render_tab_adornments(id, tab, true))
             .map(|this| self.register_tab_interactions(this, id, cx))
+            .on_drag_move(cx.listener(
+                move |this, event: &DragMoveEvent<DraggedTab>, window, cx| {
+                    if event.bounds.contains(&event.event.position) && event.drag(cx).0 != id {
+                        this.update_drag_hover(
+                            HoverTarget::Tab { id, pointer: false },
+                            event.bounds,
+                            window,
+                            cx,
+                        );
+                    }
+                },
+            ))
     }
 
     pub(super) fn tab_container_color(&self, tab: Option<&TabState>) -> Option<Rgba> {
@@ -305,7 +349,6 @@ impl Browser {
     fn render_tab_row(
         &self,
         rows: &[Row],
-        index: usize,
         row: Row,
         swept: bool,
         cx: &mut Context<Self>,
@@ -313,7 +356,7 @@ impl Browser {
         let id = row.id;
         let active = id == self.active;
         let tab = self.tabs.get(&id);
-        let marker = self.row_marker(index);
+        let marker = self.row_marker(id);
         let marker_level = marker.and_then(|_| self.marker_level(rows));
         let appearance = &self.sidebar_appearance;
         div()
@@ -338,7 +381,7 @@ impl Browser {
             .map(|this| self.register_tab_interactions(this, id, cx))
             .on_drag_move(cx.listener(
                 move |this, event: &DragMoveEvent<DraggedTab>, window, cx| {
-                    this.update_row_drag_marker(index, id, event, window, cx);
+                    this.update_row_drag_marker(id, event, window, cx);
                 },
             ))
             .on_drop(cx.listener(|this, dragged: &DraggedTab, window, cx| {
@@ -348,30 +391,35 @@ impl Browser {
 
     fn update_row_drag_marker(
         &mut self,
-        index: usize,
         id: TabId,
         event: &DragMoveEvent<DraggedTab>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let position = event.event.position;
-        if !event.bounds.contains(&position) {
+        let over_row =
+            event.bounds.contains(&position) && self.commands.scroll.viewport_bounds().contains(&position);
+        if !over_row || self.hidden_panels_open {
             return;
         }
         let zone = zone_at(event.bounds, position.y);
         let level_offset = self.level_offset(position.x);
-        let marker = DropMarker::Row {
-            row: index,
-            zone,
-            level_offset,
-        };
-        if self.drop_marker == Some(marker) {
+        self.set_drop_marker(
+            Some(DropMarker::Row {
+                target: id,
+                zone,
+                level_offset,
+            }),
+            cx,
+        );
+        let dragged = event.drag(cx).0;
+        let own_branch = id == dragged || self.tree.ancestors(id).any(|parent| parent == dragged);
+        if zone != Zone::Inside || own_branch {
+            self.clear_drag_hover();
             return;
         }
-        self.set_drop_marker(Some(marker), cx);
-        if zone == Zone::Inside {
-            self.activate_after_hover(id, window, cx);
-        }
+        let pointer = position.x < px(style::DRAG_POINTER_WIDTH);
+        self.update_drag_hover(HoverTarget::Tab { id, pointer }, event.bounds, window, cx);
     }
 
     fn render_tab_body(
@@ -712,10 +760,10 @@ impl Browser {
         ((x - self.press_x) / scaled_px(style::DROP_LEVEL_STEP)) as i32
     }
 
-    /// The marker's zone if it points at row `index`.
-    fn row_marker(&self, index: usize) -> Option<Zone> {
+    /// The marker's zone if it points at this tab.
+    fn row_marker(&self, id: TabId) -> Option<Zone> {
         match self.drop_marker {
-            Some(DropMarker::Row { row, zone, .. }) if row == index => Some(zone),
+            Some(DropMarker::Row { target, zone, .. }) if target == id => Some(zone),
             _ => None,
         }
     }
