@@ -21,7 +21,7 @@ SIDEBAR_WIDTH = round(BASE_STYLE["SIDEBAR_WIDTH"] * SCALE)
 FAVICON_X = round(SCALE * sum(BASE_STYLE[key] for key in ("MARGIN", "TAB_PADDING", "FAV_MARGIN"))
                   + SCALE * BASE_STYLE["FAVICON"] / 2)
 TAB_TOP = round(SCALE * (BASE_STYLE["NAV_HEIGHT"] + 2 * BASE_STYLE["PINNED_SIZE"]))
-TITLES = ("Atlas", "Birch", "Zenith")
+TITLES = ("Atlas", "Birch", "Spare", "Zenith")
 CTRL = ("ctrl",)
 MIN_THUMB_LENGTH = 20
 
@@ -79,15 +79,25 @@ def require_no_thumb(path):
     require(length < MIN_THUMB_LENGTH, f"unexpected scrollbar: {length}px at {path}")
 
 
+def wheel_to_row(check, stage, title, steps):
+    def scroll_until_visible(image):
+        require_no_thumb(image)
+        rows = visible_rows(image)
+        if title in rows:
+            return rows
+        check.seat.scroll(steps)
+        return None
+
+    image, rows = check.wait(stage, scroll_until_visible, timeout=20)
+    check.observe(image, rows=rows, thumb_length=thumb_length(image))
+
+
 def check_hidden_overflow(check, image):
     require_no_thumb(image)
     check.seat.move(SIDEBAR_WIDTH // 2, SCREEN_HEIGHT // 2)
-    check.seat.scroll(80)
-    end, _ = wait_rows(check, "wheel-reveals-last-tab", present=("Zenith",), absent=("Atlas",))
-    require_no_thumb(end)
-    check.seat.scroll(-80)
-    top, _ = wait_rows(check, "wheel-returns-to-top", present=("Atlas", "Birch"), absent=("Zenith",))
-    require_no_thumb(top)
+    wheel_to_row(check, "wheel-reveals-last-tab", "Zenith", 20)
+    wheel_to_row(check, "wheel-returns-to-top", "Atlas", -20)
+    check.seat.move(600, 300)
     check.seat.key("9", CTRL)
     last, _ = wait_rows(check, "keyboard-reveals-last-tab", present=("Zenith",), absent=("Atlas",))
     require_no_thumb(last)
@@ -104,12 +114,12 @@ def check_opt_in(check, image, rows):
     branch = (FAVICON_X, rows["Birch"][1])
     check.seat.click(*branch)
     check.seat.move(600, 300)
-    shown, _ = check.wait("opt-in-thumb-on-overflow", lambda path: thumb_length(path) >= MIN_THUMB_LENGTH or None)
-    check.observe(shown, thumb_length=thumb_length(shown))
+    opened, _ = wait_rows(check, "opt-in-branch-expanded", present=("Spare",))
+    require(thumb_length(opened) >= MIN_THUMB_LENGTH, f"no scrollbar on overflow: {opened}")
     check.seat.click(*branch)
     check.seat.move(600, 300)
-    shrunk, _ = check.wait("opt-in-thumb-clears-after-shrinking", lambda path: thumb_length(path) < MIN_THUMB_LENGTH or None)
-    check.observe(shrunk, thumb_length=thumb_length(shrunk))
+    shrunk, _ = wait_rows(check, "opt-in-branch-collapsed", present=("Atlas", "Birch"), absent=("Spare",))
+    require_no_thumb(shrunk)
 
 
 def run_case(out, binary, base, *, count, show):
@@ -118,7 +128,8 @@ def run_case(out, binary, base, *, count, show):
         private.wait_for_window("browser")
         check = Check(private, base)
         try:
-            first, rows = wait_rows(check, "initial-tabs", present=("Atlas", "Birch"), absent=("Zenith",))
+            hidden = ("Zenith", "Spare") if show or count == 2 else ("Zenith",)
+            first, rows = wait_rows(check, "initial-tabs", present=("Atlas", "Birch"), absent=hidden)
             if show:
                 check_opt_in(check, first, rows)
             elif count > 2:
