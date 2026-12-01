@@ -351,7 +351,7 @@ impl Browser {
                     .child(favicon_box(tab, active, false, style::PINNED_FAVICON)),
             )
             .child(pinned_stripe(
-                self.container_color(tab)
+                self.tab_container_color(tab)
                     .unwrap_or_else(|| PANELS[panel].color.rgb()),
             ))
             .when_some(tab.filter(|t| t.playing || t.muted), |this, tab| {
@@ -360,7 +360,7 @@ impl Browser {
             .map(|this| self.register_tab_interactions(this, id, cx))
     }
 
-    fn container_color(&self, tab: Option<&TabState>) -> Option<Rgba> {
+    fn tab_container_color(&self, tab: Option<&TabState>) -> Option<Rgba> {
         let id = tab?.container.as_ref()?;
         let container = self.containers.find(id)?;
         Some(container_color(container.color))
@@ -520,13 +520,16 @@ impl Browser {
             })
             .child(self.render_tab_title(tab, audible))
             .child(self.render_close_button(id, cx))
-            .when_some(self.container_color(tab), |this, color| {
-                this.child(tab_stripe(color, 3.))
-            })
-            .when(
-                row.panel != 0 && self.container_color(tab).is_none(),
-                |this| this.child(tab_stripe(PANELS[row.panel].color.rgb(), 2.)),
-            )
+            .children(self.tab_indicator(tab, row.panel))
+    }
+
+    fn tab_indicator(&self, tab: Option<&TabState>, panel: PanelId) -> Option<Div> {
+        const CONTAINER_WIDTH: f32 = 3.;
+        const PANEL_WIDTH: f32 = 2.;
+        if let Some(color) = self.tab_container_color(tab) {
+            return Some(tab_stripe(color, CONTAINER_WIDTH));
+        }
+        (panel != 0).then(|| tab_stripe(PANELS[panel].color.rgb(), PANEL_WIDTH))
     }
 
     fn render_tab_title(&self, tab: Option<&TabState>, audible: bool) -> Div {
@@ -738,15 +741,24 @@ impl Browser {
 }
 
 fn container_color(color: ContainerColor) -> Rgba {
+    // Sidebery's palette for a dark toolbar.
+    const BLUE: u32 = 0x37adff;
+    const TURQUOISE: u32 = 0x00c79a;
+    const GREEN: u32 = 0x51cd00;
+    const YELLOW: u32 = 0xffcb00;
+    const ORANGE: u32 = 0xff9f00;
+    const RED: u32 = 0xff613d;
+    const PINK: u32 = 0xff4bda;
+    const PURPLE: u32 = 0xc071fc;
     match color {
-        ContainerColor::Blue => rgb(0x37adff),
-        ContainerColor::Turquoise => rgb(0x00c79a),
-        ContainerColor::Green => rgb(0x51cd00),
-        ContainerColor::Yellow => rgb(0xffcb00),
-        ContainerColor::Orange => rgb(0xff9f00),
-        ContainerColor::Red => rgb(0xff613d),
-        ContainerColor::Pink => rgb(0xff4bda),
-        ContainerColor::Purple => rgb(0xc071fc),
+        ContainerColor::Blue => rgb(BLUE),
+        ContainerColor::Turquoise => rgb(TURQUOISE),
+        ContainerColor::Green => rgb(GREEN),
+        ContainerColor::Yellow => rgb(YELLOW),
+        ContainerColor::Orange => rgb(ORANGE),
+        ContainerColor::Red => rgb(RED),
+        ContainerColor::Pink => rgb(PINK),
+        ContainerColor::Purple => rgb(PURPLE),
         ContainerColor::Toolbar => style::toolbar_fg(),
     }
 }

@@ -159,6 +159,7 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - `src/main.rs` — opens the window, starts the engine on GPUI's Wayland display
 - `src/engine.rs` — WebKit thread: web views, input dispatch, tab lifecycle and container changes
 - `src/engine/sessions.rs` — shared ephemeral session, named session storage and site filters
+- `src/engine/tab_containers.rs` — same-tab view replacement for site routing and manual container changes
 - `src/containers.rs` — container file, validation and most-specific host rules
 - `src/wpe_display.rs` — `WPEDisplay` / `WPEView` subclasses that route `render_buffer` to the presenter
 - `src/presenter.rs` — DMA-BUF import, attach/commit, frame callbacks and buffer release
@@ -195,6 +196,7 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - One-off popup probe (`/tmp/popup-dismiss-probe-dqp8skks/results.json`, 2026-11-30, untracked) — hidden-panel selection, popup dismissal on sidebar/page mouse-down, toggle mouse-down and Escape
 - `scripts/history_check.py` — private seat; visit titles, local time, filtering, navigation, suggestions, persistence, clear and disabled history
 - `scripts/config_check.py` — private seat; editor, preference validation and persistence, ITP, internal-page visibility and focus
+- `scripts/containers_check.py` — private seat; cookie and localStorage isolation and restart persistence, top-frame routing, tab identity, color marks, ITP and panel defaults
 - `scripts/toolbar_check.py` — private seat; navigation, reload, history selection, Escape and address resolution
 - `scripts/audio_check.py` — private seat; playback state, badge and mute/unmute
 - `examples/cookie_sessions.rs` — two ephemeral sessions do not share cookies (headless WebKit)

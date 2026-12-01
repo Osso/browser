@@ -8,6 +8,7 @@ OCR observations, HTTP requests and app logs in OUT.
 import argparse
 import json
 import os
+import re
 import time
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -22,7 +23,8 @@ from sidebar_check import Check, pixels, require, words
 
 ORANGE = (255, 159, 0)
 GREEN = (81, 205, 0)
-PAGE_TEXT = (PAGE_X + 20, PAGE_Y + 22, 540, 150)
+PAGE_TEXT = (PAGE_X + 20, PAGE_Y + 22, 420, 150)
+RECEIPT_TEXT = (PAGE_X + 444, PAGE_Y + 23, 160, 50)
 PROBE = (FIXTURES / "containers.html").read_bytes()
 CONFIG = """[[container]]
 id = "alpha"
@@ -75,6 +77,12 @@ def fixture_server(out):
                 self.send_error(404)
                 return
             requests.record(self.path, self.headers)
+            query = parse_qs(urlsplit(self.path).query)
+            if redirect := query.get("redirect"):
+                self.send_response(302)
+                self.send_header("Location", redirect[0])
+                self.end_headers()
+                return
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
@@ -100,22 +108,28 @@ class ContainersCheck(Check):
     def __init__(self, seat, requests):
         super().__init__(seat, None)
         self.requests = requests
+        self.receipt = 100
 
     def go(self, title, value, *, assigned=False, **query):
-        url = self.requests.probe(title, assigned=assigned, **query)
+        self.receipt += 1
+        url = self.requests.probe(title, assigned=assigned, receipt=self.receipt, **query)
         self.seat.key("l", ("ctrl",))
         time.sleep(0.2)
         self.seat.type(url)
         self.seat.key("Return")
-        return self.storage(value)
+        return self.storage(value, receipt=self.receipt)
 
-    def storage(self, value):
+    def storage(self, value, *, receipt=None):
         expected = f"COOKIE {value} STORAGE {value}"
 
         def match(image):
             text = " ".join(word for word, *_ in words(image, PAGE_TEXT, factor=1, psm=6))
-            self.observe(image, storage=text)
-            return text if expected in text else None
+            seen_receipt = None if receipt is None else " ".join(
+                word for word, *_ in words(image, RECEIPT_TEXT, factor=1, psm=7)
+            )
+            self.observe(image, storage=text, receipt=seen_receipt)
+            receipt_matches = receipt is None or seen_receipt == f"LOAD {receipt}"
+            return text if expected in text and receipt_matches else None
 
         return self.wait(f"storage-{value.lower()}", match)[0]
 
@@ -150,6 +164,11 @@ def route_from_shared(check):
     require(after["Cedar"] == before["Birch"], f"child row moved: {before} -> {after}")
     check.mark(image, after["Cedar"], ORANGE, 3)
     check.requests.expect_one("route")
+    log = logcheck(check.seat.out)
+    child = re.search(r'Title \{ tab: (\d+), title: "Birch" \}', log).group(1)
+    require(f'Title {{ tab: {child}, title: "Cedar" }}' in log and
+            f'ContainerChanged {{ tab: {child}, container: Some("alpha") }}' in log,
+            f"routing replaced child tab ID {child}; see app.log")
     check.go("Cedar", "EMPTY")
 
 
@@ -186,6 +205,19 @@ def check_isolation(check):
     image, rows = check.expect_rows("Ember", "Delta", label="popup-site-overrides-opener")
     check.mark(image, rows["Delta"], ORANGE, 3)
     check.requests.expect_one("assigned-popup", cookie="identity=ALPHA")
+
+
+def check_redirect(check):
+    _, rows = check.expect_rows("Ember", "Delta")
+    check.seat.click(135, rows["Ember"][1])
+    check.storage("BETA")
+    to = check.requests.probe("Ember", assigned=True, tag="redirect-destination",
+                              receipt=check.receipt + 1)
+    check.go("Ember", "ALPHA", redirect=to, tag="redirect-origin")
+    image, rows = check.expect_rows("Ember", "Delta", label="redirect-routes-current-tab")
+    check.mark(image, rows["Ember"], ORANGE, 3)
+    check.requests.expect_one("redirect-origin", cookie="identity=BETA")
+    check.requests.expect_one("redirect-destination", cookie="identity=ALPHA")
 
 
 def restart_and_read(check):
@@ -251,7 +283,7 @@ def main():
     profile = out / "profile"
     write_first_profile(profile)
     with fixture_server(out) as requests:
-        actions = (route_from_shared, check_open_and_pin, check_isolation)
+        actions = (route_from_shared, check_open_and_pin, check_isolation, check_redirect)
         run_seat(args.binary, out / "01-write", profile, requests, actions, itp="true")
         prefs = profile / "config/browser/prefs.toml"
         prefs.write_text(PREFS + '"privacy.tracking_prevention" = false\n')

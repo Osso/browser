@@ -25,6 +25,7 @@ use wpe_webkit::{
 };
 
 mod sessions;
+mod tab_containers;
 
 use crate::containers::{ContainerId, Containers};
 use crate::enpass;
@@ -32,6 +33,7 @@ use crate::input::PageInput;
 use crate::presenter::{self, Presenter, WaylandObject};
 use crate::wpe_display;
 use sessions::{Session, Sessions};
+use tab_containers::SiteRoute;
 
 pub type TabId = u64;
 
@@ -323,21 +325,29 @@ async fn run_commands(
                 return;
             }
         };
-    loop {
-        futures::select_biased! {
-            route = pending_routes.next().fuse() => {
-                if let Some(route) = route {
-                    state.route_tab(route);
-                }
-            }
-            command = commands.next().fuse() => match command {
-                Some(command) => state.handle(command),
-                None => break,
-            }
+    while let Some(input) = next_engine_input(&mut commands, &mut pending_routes).await {
+        match input {
+            EngineInput::Command(command) => state.handle(command),
+            EngineInput::SiteRoute(route) => state.route_tab(route),
         }
     }
     state.close_all();
     main_loop.quit();
+}
+
+enum EngineInput {
+    Command(Command),
+    SiteRoute(SiteRoute),
+}
+
+async fn next_engine_input(
+    commands: &mut UnboundedReceiver<Command>,
+    routes: &mut UnboundedReceiver<SiteRoute>,
+) -> Option<EngineInput> {
+    futures::select_biased! {
+        route = routes.next().fuse() => route.map(EngineInput::SiteRoute),
+        command = commands.next().fuse() => command.map(EngineInput::Command),
+    }
 }
 
 fn report_failure(events: &UnboundedSender<Event>, message: String) {
@@ -1017,76 +1027,6 @@ impl EngineState {
         self.register_attached_tab(tab, engine_tab, surface);
     }
 
-    fn set_container(&mut self, tab: TabId, container: Option<ContainerId>) {
-        let Some(current) = self.tabs.get(&tab) else {
-            log::warn!("webkit engine: cannot reopen missing tab {tab}");
-            return;
-        };
-        let url = current.web_view.uri().map(String::from);
-        let required = url.as_deref().and_then(|url| self.containers.assigned(url));
-        let container = required.cloned().or(container);
-        self.reopen(tab, container, url);
-    }
-
-    fn route_tab(&mut self, route: SiteRoute) {
-        let Some(source) = route.source.upgrade() else {
-            return;
-        };
-        let tab = route.tab;
-        if let Some(pending) = self.pending.borrow_mut().get_mut(&tab) {
-            if pending.web_view == source {
-                pending.route_after_attach = Some(route);
-            }
-            return;
-        }
-        if self
-            .tabs
-            .get(&tab)
-            .is_some_and(|current| current.web_view == source)
-        {
-            self.reopen(tab, Some(route.container), Some(route.url));
-        }
-    }
-
-    fn reopen(&mut self, tab: TabId, container: Option<ContainerId>, url: Option<String>) {
-        let Some(current) = self
-            .tabs
-            .get(&tab)
-            .filter(|current| current.container != container)
-        else {
-            return;
-        };
-        let Some(surface) = current.surface else {
-            report_failure(&self.events, format!("reopened tab {tab} has no surface"));
-            return;
-        };
-        let Ok((web_view, view)) = self.build_view(container.as_ref()) else {
-            return;
-        };
-        web_view.set_is_muted(current.web_view.is_muted());
-        let focused = current.view.has_focus();
-        if let Err(error) = self.transition_presenter(&current.view, &view, surface) {
-            report_failure(&self.events, format!("reopened tab {tab} surface: {error}"));
-            self.close(tab);
-            return;
-        }
-        self.install_replacement_tab(tab, &web_view, &view, container, surface);
-        self.show_replacement_view(tab, &view, focused);
-        if let Some(url) = url {
-            web_view.load_uri(&url);
-        }
-    }
-
-    fn show_replacement_view(&self, tab: TabId, view: &wpe_platform::View, focused: bool) {
-        if self.active != Some(tab) {
-            return;
-        }
-        view.map();
-        if focused {
-            view.focus_in();
-        }
-    }
-
     fn build_view(
         &self,
         container: Option<&ContainerId>,
@@ -1112,35 +1052,6 @@ impl EngineState {
         Ok((web_view, view))
     }
 
-    fn transition_presenter(
-        &self,
-        previous_view: &wpe_platform::View,
-        view: &wpe_platform::View,
-        surface: WaylandObject,
-    ) -> Result<(), String> {
-        let finished = self.presenter.borrow_mut().finish_frame(previous_view);
-        if let Some(notify) = finished {
-            notify.send();
-        }
-        previous_view.unmap();
-        self.presenter.borrow_mut().remove(previous_view);
-        self.presenter.borrow_mut().add(view, surface)
-    }
-
-    fn install_replacement_tab(
-        &mut self,
-        tab: TabId,
-        web_view: &WebView,
-        view: &wpe_platform::View,
-        container: Option<ContainerId>,
-        surface: WaylandObject,
-    ) {
-        let engine_tab = self.connect_tab(tab, web_view.clone(), view.clone(), container);
-        if let Some(previous) = self.register_attached_tab(tab, engine_tab, surface) {
-            previous.close();
-        }
-    }
-
     fn connect_tab(
         &self,
         tab: TabId,
@@ -1160,7 +1071,6 @@ impl EngineState {
         self.resize_view(&engine_tab.view);
         engine_tab.view.unmap();
         engine_tab.surface = Some(surface);
-        let route = engine_tab.route_after_attach.take();
         send_event(
             &self.events,
             Event::ContainerChanged {
@@ -1168,11 +1078,7 @@ impl EngineState {
                 container: engine_tab.container.clone(),
             },
         );
-        let previous = self.tabs.insert(tab, engine_tab);
-        if let Some(route) = route {
-            self.route_tab(route);
-        }
-        previous
+        self.tabs.insert(tab, engine_tab)
     }
 
     fn close(&mut self, tab: TabId) {
@@ -1212,7 +1118,7 @@ impl EngineState {
     }
 
     fn attach(&mut self, tab: TabId, surface: WaylandObject) {
-        let Some(engine_tab) = self.pending.borrow_mut().remove(&tab) else {
+        let Some(mut engine_tab) = self.pending.borrow_mut().remove(&tab) else {
             log::warn!("webkit engine: no pending tab {tab} to attach");
             return;
         };
@@ -1223,7 +1129,11 @@ impl EngineState {
             send_event(&self.events, Event::Closed(tab));
             return;
         }
+        let route = engine_tab.route_after_attach.take();
         self.register_attached_tab(tab, engine_tab, surface);
+        if let Some(route) = route {
+            self.route_tab(route);
+        }
     }
 
     fn open_hooks(&self, container: Option<ContainerId>) -> OpenHooks {
@@ -1259,17 +1169,6 @@ fn session_content_manager(session: &Session) -> UserContentManager {
     let manager = enpass_content_manager();
     session.add_site_filter(&manager);
     manager
-}
-
-// WPE 2.54 exposes this through load-failed as WebKitPolicyError 104,
-// but omits the content-blocker case from the public enum.
-const BLOCKED_BY_CONTENT_FILTER: wpe_webkit::PolicyError = wpe_webkit::PolicyError::__Unknown(104);
-
-struct SiteRoute {
-    tab: TabId,
-    source: glib::WeakRef<WebView>,
-    container: ContainerId,
-    url: String,
 }
 
 #[derive(Clone)]
@@ -1341,42 +1240,6 @@ impl OpenHooks {
             passkeys,
             passkey_router: self.passkey_router.clone(),
         }
-    }
-
-    fn connect_site_routes(&self, tab: TabId, web_view: &WebView) {
-        let hooks = self.clone();
-        web_view.connect_load_failed(move |source, _, url, error| {
-            hooks.queue_site_route(tab, source, url, error)
-        });
-    }
-
-    fn queue_site_route(
-        &self,
-        tab: TabId,
-        source: &WebView,
-        url: &str,
-        error: &glib::Error,
-    ) -> bool {
-        if !error.matches(BLOCKED_BY_CONTENT_FILTER) {
-            return false;
-        }
-        let Some(container) = self
-            .containers
-            .assigned(url)
-            .filter(|id| Some(*id) != self.container.as_ref())
-        else {
-            return false;
-        };
-        let route = SiteRoute {
-            tab,
-            source: source.downgrade(),
-            container: container.clone(),
-            url: url.into(),
-        };
-        if self.routes.unbounded_send(route).is_err() {
-            log::warn!("webkit engine: cannot route tab {tab}; engine stopped");
-        }
-        true
     }
 }
 

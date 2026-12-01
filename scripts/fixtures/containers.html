@@ -5,13 +5,18 @@
   body { margin: 36px; font: bold 34px sans-serif; }
   iframe { display: none; }
   a { display: block; }
+  #receipt { position: absolute; top: 30px; left: 450px; font-size: 21px; }
 </style>
 <div id="cookie"></div>
 <div id="storage"></div>
+<div id="receipt"></div>
 <a id="destination" target="_blank">Open destination</a>
 <script>
   const query = new URLSearchParams(location.search);
   document.title = query.get('title') || 'Storage Probe';
+  if (query.has('receipt')) {
+    document.querySelector('#receipt').textContent = `LOAD ${query.get('receipt')}`;
+  }
   if (query.has('set')) {
     const value = query.get('set');
     document.cookie = `identity=${value}; Path=/; Max-Age=3600; SameSite=Lax`;
