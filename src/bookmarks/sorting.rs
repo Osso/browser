@@ -1,0 +1,219 @@
+use std::cmp::Ordering;
+use std::collections::{HashMap, HashSet};
+
+use icu_collator::{Collator, CollatorBorrowed, CollatorPreferences};
+use icu_locale_core::Locale;
+
+use super::{BookmarkId, Bookmarks, Kind, Node, Sort};
+
+impl Bookmarks {
+    pub fn sort_selected(
+        &mut self,
+        ids: &[BookmarkId],
+        expanded: impl Fn(BookmarkId) -> bool,
+        by: Sort,
+        descending: bool,
+    ) -> anyhow::Result<()> {
+        let collator = Collator::try_new(read_collation_preferences(), Default::default())?;
+        let orders = self.sorted_bookmark_orders(
+            ids,
+            expanded,
+            |left, right| compare_bookmarks(&collator, left, right, by, descending),
+            by,
+        );
+        for (parent, order) in orders {
+            self.set_order(parent, &order);
+        }
+        Ok(())
+    }
+
+    fn sorted_bookmark_orders(
+        &self,
+        ids: &[BookmarkId],
+        expanded: impl Fn(BookmarkId) -> bool,
+        compare: impl Fn(&Node, &Node) -> Ordering,
+        by: Sort,
+    ) -> Vec<(BookmarkId, Vec<BookmarkId>)> {
+        let children = self.child_lists();
+        let mut groups = selected_groups(self, ids, expanded, &children, by);
+        groups.retain(|_, nodes| nodes.len() > 1);
+        groups
+            .into_iter()
+            .map(|(parent, nodes)| {
+                let order = sorted_siblings(&children[&parent], nodes, &compare);
+                (parent, order)
+            })
+            .collect()
+    }
+}
+
+fn selected_groups<'a>(
+    tree: &'a Bookmarks,
+    ids: &[BookmarkId],
+    expanded: impl Fn(BookmarkId) -> bool,
+    children: &HashMap<BookmarkId, Vec<&'a Node>>,
+    by: Sort,
+) -> HashMap<BookmarkId, Vec<&'a Node>> {
+    let mut groups: HashMap<_, Vec<_>> = HashMap::new();
+    let mut seen = HashSet::new();
+    let mut todo: Vec<_> = ids.iter().filter_map(|id| tree.node(*id)).collect();
+    while let Some(node) = todo.pop() {
+        if !seen.insert(node.id) {
+            continue;
+        }
+        if expanded(node.id)
+            && let Some(descendants) = children.get(&node.id)
+        {
+            todo.extend(descendants.iter().copied());
+        }
+        let sortable = node.kind != Kind::Separator && (by != Sort::Url || node.url.is_some());
+        if sortable && let Some(parent) = node.parent {
+            groups.entry(parent).or_default().push(node);
+        }
+    }
+    groups
+}
+
+fn sorted_siblings(
+    siblings: &[&Node],
+    mut selected: Vec<&Node>,
+    compare: impl Fn(&Node, &Node) -> Ordering,
+) -> Vec<BookmarkId> {
+    let start = selected
+        .iter()
+        .map(|node| node.index)
+        .min()
+        .expect("nonempty group");
+    let ids: HashSet<_> = selected.iter().map(|node| node.id).collect();
+    selected.sort_by(|left, right| compare(left, right).then(left.index.cmp(&right.index)));
+    let mut order: Vec<_> = siblings
+        .iter()
+        .filter_map(|node| (!ids.contains(&node.id)).then_some(node.id))
+        .collect();
+    order.splice(start..start, selected.into_iter().map(|node| node.id));
+    order
+}
+
+fn compare_bookmarks(
+    collator: &CollatorBorrowed<'_>,
+    left: &Node,
+    right: &Node,
+    by: Sort,
+    descending: bool,
+) -> Ordering {
+    let folders_first = (right.kind == Kind::Folder).cmp(&(left.kind == Kind::Folder));
+    folders_first.then_with(|| {
+        let (a, b) = if descending {
+            (right, left)
+        } else {
+            (left, right)
+        };
+        match by {
+            Sort::Title => collator.compare(&a.title, &b.title),
+            Sort::Url => collator.compare(link_without_scheme(a), link_without_scheme(b)),
+            Sort::Added => a.added.cmp(&b.added),
+        }
+    })
+}
+
+fn link_without_scheme(node: &Node) -> &str {
+    let url = node.url.as_deref().unwrap_or_default();
+    url.split_once("://").map_or(url, |(_, link)| link)
+}
+
+fn read_collation_preferences() -> CollatorPreferences {
+    let locale = ["LC_ALL", "LC_COLLATE", "LANG"]
+        .into_iter()
+        .filter_map(|key| std::env::var(key).ok())
+        .find(|value| !value.is_empty());
+    let parsed = locale.and_then(|value| {
+        value
+            .split(['.', '@'])
+            .next()?
+            .replace('_', "-")
+            .parse::<Locale>()
+            .ok()
+    });
+    parsed.map(CollatorPreferences::from).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{BookmarkId, Bookmarks, Kind, OTHER, Sort};
+
+    fn ids(tree: &Bookmarks, folder: BookmarkId) -> Vec<BookmarkId> {
+        tree.children(folder)
+            .into_iter()
+            .map(|node| node.id)
+            .collect()
+    }
+
+    fn link(tree: &mut Bookmarks, parent: BookmarkId, title: &str, url: &str) -> BookmarkId {
+        tree.insert(parent, Kind::Bookmark, title.into(), Some(url.into()), 10)
+            .unwrap()
+    }
+
+    #[test]
+    fn selected_siblings_compact_at_first_position_and_only_open_descendants_sort() {
+        let mut tree = Bookmarks::default();
+        let open = tree
+            .insert(OTHER, Kind::Folder, "Open".into(), None, 999)
+            .unwrap();
+        let zulu = link(&mut tree, OTHER, "Zulu", "https://z.example");
+        let separator = tree
+            .insert(OTHER, Kind::Separator, String::new(), None, 0)
+            .unwrap();
+        let alpha = link(&mut tree, OTHER, "Alpha", "http://a.example");
+        let closed = tree
+            .insert(open, Kind::Folder, "Closed".into(), None, 20)
+            .unwrap();
+        let open_z = link(&mut tree, open, "Zulu", "https://z.example");
+        let open_a = link(&mut tree, open, "Alpha", "http://a.example");
+        let closed_z = link(&mut tree, closed, "Zulu", "https://z.example");
+        let closed_a = link(&mut tree, closed, "Alpha", "http://a.example");
+        tree.sort_selected(
+            &[zulu, alpha, open, open_z],
+            |id| id == open,
+            Sort::Title,
+            false,
+        )
+        .unwrap();
+        assert_eq!(ids(&tree, OTHER), [open, alpha, zulu, separator]);
+        assert_eq!(ids(&tree, open), [closed, open_a, open_z]);
+        assert_eq!(ids(&tree, closed), [closed_z, closed_a]);
+    }
+
+    #[test]
+    fn link_sort_excludes_folders_and_compares_without_scheme() {
+        let mut tree = Bookmarks::default();
+        let zulu = link(&mut tree, OTHER, "Zulu", "http://z.example");
+        let folder = tree
+            .insert(OTHER, Kind::Folder, "Folder".into(), None, 0)
+            .unwrap();
+        let alpha = link(&mut tree, OTHER, "Alpha", "https://a.example");
+        tree.sort_selected(&[OTHER], |id| id == OTHER, Sort::Url, false)
+            .unwrap();
+        assert_eq!(ids(&tree, OTHER), [alpha, zulu, folder]);
+        tree.sort_selected(&[OTHER], |id| id == OTHER, Sort::Url, true)
+            .unwrap();
+        assert_eq!(ids(&tree, OTHER), [zulu, alpha, folder]);
+    }
+
+    #[test]
+    fn date_sort_keeps_folders_ahead_of_links_in_both_directions() {
+        let mut tree = Bookmarks::default();
+        let page = link(&mut tree, OTHER, "Page", "https://p.example");
+        let newer = tree
+            .insert(OTHER, Kind::Folder, "Newer".into(), None, 800)
+            .unwrap();
+        let older = tree
+            .insert(OTHER, Kind::Folder, "Older".into(), None, 200)
+            .unwrap();
+        tree.sort_selected(&[OTHER], |id| id == OTHER, Sort::Added, false)
+            .unwrap();
+        assert_eq!(ids(&tree, OTHER), [older, newer, page]);
+        tree.sort_selected(&[OTHER], |id| id == OTHER, Sort::Added, true)
+            .unwrap();
+        assert_eq!(ids(&tree, OTHER), [newer, older, page]);
+    }
+}

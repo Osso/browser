@@ -356,6 +356,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] The browser stores folders, bookmarks and separators with stable IDs, parent IDs, sibling order and time added. The store starts with Bookmarks Toolbar, Bookmarks Menu and Other Bookmarks, and commits whole snapshots atomically to `$XDG_DATA_HOME/browser/bookmarks.json` (default `~/.local/share/browser/bookmarks.json`).
 - [x] An opt-in example imports a supplied copy of Firefox `places.sqlite`, retaining its hierarchy, order, titles, URLs and times. It never discovers a Firefox profile and refuses to overwrite an existing browser bookmark file. The example requires `sqlite3`.
 - [x] The Bookmarks nav button opens a tree panel. Folder clicks fold or unfold the tree.
+- [ ] Each bookmark view keeps its folder fold state across restarts (`bookmarks/folding.rs`).
 - [x] A bookmark row shows a favicon recovered from the WebKit database when available (`bookmarks_check.py`: `sidebar paints a favicon recovered from the WebKit database`).
 - [ ] A bookmark row without a favicon shows a globe (seen in seat screenshots; not asserted by the script).
 - [x] A bookmark click reuses the active tab by default. A middle-click opens a background tab by default (`bookmarks_check.py`: `left-click reuses the active tab`, `middle-click loads a new background tab`).
@@ -364,7 +365,8 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [ ] Open in accepts a selected set or folder and can target a new tab panel, new window, or named container.
 - [ ] The tree can fold all folders or close unrelated folders while opening a branch. Folder counts and sticky open folders are on by default; highlighting open bookmarks is off.
 - [x] The context menu creates folders, edits bookmark titles and URLs, and deletes items.
-- [x] The context menu creates bookmarks and separators, sorts by title and offers URL and time sorting. The store tests assert URL and time sort order.
+- [x] The context menu creates bookmarks and separators.
+- [ ] The Sort menu sorts selected siblings and expanded descendants by title, URL, or time, in either direction. Name and time keep folders first. URL sort uses the part after the scheme and does not select folder rows (`bookmarks/sorting.rs`).
 - [ ] Ctrl-click toggles bookmark selection and Shift-click extends it through visible rows. The context menu can copy URLs or titles in tree order, move selected branches to a folder, and delete the selection as one operation. The warning and undo controls use the Sidebery defaults. Named template copy and URL paste entries are off by default.
 - [x] Undo restores deleted bookmark IDs, branch structure and sibling positions without discarding later bookmark changes (`bookmarks/operations.rs`: reversible batch test; `bookmarks_check.py`: `Undo restores the same bookmark and folder position`).
 - [x] A drag moves an item into a folder. The store supports sibling reordering and rejects moving a folder into its own branch.

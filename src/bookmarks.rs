@@ -1,6 +1,5 @@
 //! The bookmark tree and its on-disk snapshot.
 
-use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -11,9 +10,14 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use anyhow::{Context as _, Result, ensure};
 use serde::{Deserialize, Serialize};
 
+#[path = "bookmarks/folding.rs"]
+mod folding;
+pub use folding::{BookmarkFolds, BookmarkViewKey};
 #[path = "bookmarks/operations.rs"]
 mod operations;
 pub use operations::{DeletedBookmarks, SavedBookmark, TabBookmark};
+#[path = "bookmarks/sorting.rs"]
+mod sorting;
 
 pub type BookmarkId = u64;
 pub const TOOLBAR: BookmarkId = 1;
@@ -63,6 +67,8 @@ pub enum Drop {
 pub struct Bookmarks {
     next_id: BookmarkId,
     nodes: Vec<Node>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    folds: Vec<folding::ViewFolds>,
 }
 
 impl Default for Bookmarks {
@@ -83,6 +89,7 @@ impl Default for Bookmarks {
         Self {
             next_id: OTHER + 1,
             nodes,
+            folds: Vec::new(),
         }
     }
 }
@@ -249,16 +256,6 @@ impl Bookmarks {
         self.parent(id).is_ok() && self.drop_parent(id, target).is_ok()
     }
 
-    pub fn sort(&mut self, parent: BookmarkId, by: Sort, descending: bool) {
-        let mut children = self.children(parent);
-        // Keep separators in place and sort each group between them.
-        for section in children.split_mut(|node| node.kind == Kind::Separator) {
-            section.sort_by(|a, b| sort_nodes(a, b, by, descending));
-        }
-        let order: Vec<_> = children.iter().map(|node| node.id).collect();
-        self.set_order(parent, &order);
-    }
-
     fn parent(&self, id: BookmarkId) -> Result<BookmarkId> {
         self.node(id)
             .and_then(|node| node.parent)
@@ -396,15 +393,6 @@ fn validate_content(kind: Kind, title: &str, url: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-fn sort_nodes(a: &Node, b: &Node, by: Sort, descending: bool) -> Ordering {
-    let order = match by {
-        Sort::Title => a.title.to_lowercase().cmp(&b.title.to_lowercase()),
-        Sort::Url => a.url.cmp(&b.url),
-        Sort::Added => a.added.cmp(&b.added),
-    };
-    if descending { order.reverse() } else { order }
-}
-
 fn create_snapshot_temp(folder: &Path) -> Result<(PathBuf, File)> {
     static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
     let pid = std::process::id();
@@ -442,7 +430,9 @@ fn remove_snapshot_temp(path: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::fs;
+
+    use super::{BookmarkId, Bookmarks, Drop, Kind, OTHER, ROOTS};
 
     fn folder(tree: &mut Bookmarks, parent: BookmarkId, title: &str) -> BookmarkId {
         tree.insert(parent, Kind::Folder, title.into(), None, 123)
@@ -505,48 +495,5 @@ mod tests {
         assert!(tree.node(child).is_none());
         assert_eq!(tree.node(second).unwrap().index, 0);
         assert!(tree.delete(OTHER).is_err());
-    }
-
-    #[test]
-    fn sorting_preserves_separators_and_reindexes_siblings() {
-        let mut tree = Bookmarks::default();
-        let zulu = link(&mut tree, "Zulu", "https://example.org/z");
-        let atlas = link(&mut tree, "atlas", "https://example.org/a");
-        let divider = tree
-            .insert(OTHER, Kind::Separator, String::new(), None, 700)
-            .unwrap();
-        let birch = link(&mut tree, "Birch", "https://example.org/b");
-        tree.sort(OTHER, Sort::Title, false);
-        let children = tree.children(OTHER);
-        let ids: Vec<_> = children.iter().map(|node| node.id).collect();
-        assert_eq!(ids, [atlas, zulu, divider, birch]);
-        assert!(
-            children
-                .iter()
-                .enumerate()
-                .all(|(index, node)| node.index == index)
-        );
-        tree.sort(OTHER, Sort::Url, true);
-        assert_eq!(tree.children(OTHER)[0].id, zulu);
-    }
-
-    #[test]
-    fn sorting_by_added_time_keeps_original_timestamps() {
-        let mut tree = Bookmarks::default();
-        let newer = tree
-            .insert(MENU, Kind::Folder, "Newer".into(), None, 800)
-            .unwrap();
-        let older = tree
-            .insert(MENU, Kind::Folder, "Older".into(), None, 200)
-            .unwrap();
-        tree.sort(MENU, Sort::Added, false);
-        let ordered: Vec<_> = tree
-            .children(MENU)
-            .iter()
-            .map(|node| (node.id, node.added))
-            .collect();
-        assert_eq!(ordered, [(older, 200), (newer, 800)]);
-        tree.sort(MENU, Sort::Added, true);
-        assert_eq!(tree.children(MENU)[0].id, newer);
     }
 }

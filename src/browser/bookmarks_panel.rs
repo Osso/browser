@@ -17,7 +17,10 @@ use super::sidebar_search::{
 };
 use super::style::{self, scaled_px};
 use super::{BookmarkCurrent, Browser};
-use crate::bookmarks::{BookmarkId, Bookmarks, Drop, Kind, Node, OTHER, ROOTS, SavedBookmark};
+use crate::bookmarks::{
+    BookmarkFolds, BookmarkId, BookmarkViewKey, Bookmarks, Drop, Kind, Node, OTHER, ROOTS,
+    SavedBookmark,
+};
 use crate::engine::{Command, TabId};
 use crate::tabs::PanelId;
 
@@ -29,7 +32,7 @@ mod scope;
 mod selection;
 mod view;
 use opening::Click;
-use scope::{BookmarkFolds, BookmarkSubpanel, BookmarkViewKey};
+use scope::BookmarkSubpanel;
 use selection::BookmarkSelection;
 use view::{BookmarkRowFlags, VisualRow};
 
@@ -100,7 +103,6 @@ impl BookmarkStore {
 pub(super) struct BookmarksPanel {
     pub(super) tree: Rc<Bookmarks>,
     store: Entity<BookmarkStore>,
-    folds: HashMap<BookmarkViewKey, BookmarkFolds>,
     month_overrides: HashSet<(BookmarkViewKey, i32)>,
     subpanel: Option<BookmarkSubpanel>,
     search_expanded: HashSet<BookmarkId>,
@@ -118,7 +120,6 @@ impl BookmarksPanel {
         Self {
             tree: store.read(cx).tree.clone(),
             store,
-            folds: HashMap::new(),
             month_overrides: HashSet::new(),
             subpanel: None,
             search_expanded: HashSet::new(),
@@ -140,9 +141,6 @@ impl BookmarksPanel {
         self.tree = self.store.read(cx).tree.clone();
         self.icons.retain(|url, _| self.tree.contains_url(url));
         self.queried.retain(|url| self.tree.contains_url(url));
-        for folds in self.folds.values_mut() {
-            folds.exceptions.retain(|id| self.tree.node(*id).is_some());
-        }
         self.selection.retain_existing(&self.tree);
     }
 
@@ -406,17 +404,18 @@ impl Browser {
         let auto_close = self.prefs.borrow().bool("bookmarks.autoCloseBookmarks");
         let opens_nonempty =
             self.bookmark_folder_folded(id) && !self.bookmarks.tree.children(id).is_empty();
-        if auto_close && opens_nonempty {
+        let folds = if auto_close && opens_nonempty {
             let exceptions = self.bookmarks.tree.folder_path(id).into_iter().collect();
-            *self.bookmark_folds_mut() = BookmarkFolds {
+            BookmarkFolds {
                 collapsed: true,
                 exceptions,
-            };
+            }
         } else {
-            self.bookmark_folds_mut().toggle(id);
-        }
-        self.request_bookmark_icons();
-        cx.notify();
+            let mut folds = self.bookmark_folds();
+            folds.toggle(id);
+            folds
+        };
+        self.persist_bookmark_folds(folds, cx);
     }
 
     fn click_bookmark_row(
@@ -613,12 +612,13 @@ impl Browser {
     }
 
     fn set_bookmark_folders_folded(&mut self, collapsed: bool, cx: &mut Context<Self>) {
-        *self.bookmark_folds_mut() = BookmarkFolds {
-            collapsed,
-            exceptions: HashSet::new(),
-        };
-        self.request_bookmark_icons();
-        cx.notify();
+        self.persist_bookmark_folds(
+            BookmarkFolds {
+                collapsed,
+                exceptions: Default::default(),
+            },
+            cx,
+        );
     }
 
     fn render_bookmark_row_content(

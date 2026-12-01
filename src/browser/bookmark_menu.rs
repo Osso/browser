@@ -196,7 +196,7 @@ impl Browser {
                 self.apply_bookmark_open_action(id, action, window, cx);
             }
             Action::Sort(by, descending) => {
-                self.sort_bookmark_folder(&node, by, descending, window, cx)
+                self.sort_bookmark_selection(id, by, descending, window, cx)
             }
             Action::Create(kind) => self.create_bookmark_at(&node, kind, origin, window, cx),
             Action::Edit => {
@@ -250,20 +250,18 @@ impl Browser {
         }
     }
 
-    fn sort_bookmark_folder(
+    fn sort_bookmark_selection(
         &mut self,
-        node: &Node,
+        row: BookmarkId,
         by: Sort,
         descending: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let folder = destination_folder(node);
+        let ids = self.bookmark_menu_selection(row);
+        let folds = self.bookmark_folds();
         self.apply_bookmark_operation(
-            |tree| {
-                tree.sort(folder, by, descending);
-                Ok(())
-            },
+            |tree| tree.sort_selected(&ids, |id| !folds.is_folded(id), by, descending),
             window,
             cx,
         );
@@ -480,6 +478,7 @@ impl Browser {
                 self.bookmark_menu_selection(node.id).len(),
                 prefs.bool("bookmarks.menuCopyTemplates"),
                 prefs.bool("bookmarks.menuPaste"),
+                self.sidebar_search.needle().is_some(),
             ),
             MenuPage::Open => open_items(self.active_panel, self.private),
             MenuPage::Sort => back_to("‹ Sort", MenuPage::Main)
@@ -607,7 +606,13 @@ fn now() -> i64 {
     chrono::Utc::now().timestamp_micros()
 }
 
-fn main_items(node: &Node, count: usize, templates: bool, paste: bool) -> Vec<MenuItem> {
+fn main_items(
+    node: &Node,
+    count: usize,
+    templates: bool,
+    paste: bool,
+    searching: bool,
+) -> Vec<MenuItem> {
     let mut items = Vec::new();
     if node.parent.is_some() && node.kind != Kind::Separator && count == 1 {
         items.push(("Edit", Action::Edit));
@@ -624,8 +629,10 @@ fn main_items(node: &Node, count: usize, templates: bool, paste: bool) -> Vec<Me
             items.push(("Copy with template  ›", Action::Menu(MenuPage::Templates)));
         }
     }
-    if count == 1 {
+    if !searching && (count > 1 || node.kind == Kind::Folder) {
         items.push(("Sort  ›", Action::Menu(MenuPage::Sort)));
+    }
+    if count == 1 {
         items.extend(CREATE_ITEMS);
         if node.kind == Kind::Folder {
             items.push(("Open as bookmarks panel", Action::OpenAsBookmarksPanel));

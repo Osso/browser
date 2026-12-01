@@ -1,41 +1,15 @@
-use std::collections::HashSet;
-
 use chrono::{Datelike, Local, TimeZone as _};
 use gpui_kit::component::h_flex;
 use gpui_kit::*;
 
 use super::Browser;
-use crate::bookmarks::{BookmarkId, Kind, Node};
+use crate::bookmarks::{BookmarkFolds, BookmarkId, BookmarkViewKey, Kind, Node};
 use crate::browser::SidebarView;
 use crate::browser::commands::PanelShortcutTarget;
 use crate::browser::sidebar_search::Destination;
 use crate::browser::style::{self, scaled_px};
 use crate::panel_layout::{AuxiliaryPanel, AuxiliaryPanelKind};
 use crate::tabs::PanelId;
-
-#[derive(Clone, Copy, Hash, Eq, PartialEq)]
-pub(super) enum BookmarkViewKey {
-    All,
-    Panel(PanelId),
-    Subpanel(PanelId),
-}
-
-pub(super) struct BookmarkFolds {
-    pub collapsed: bool,
-    pub exceptions: HashSet<BookmarkId>,
-}
-
-impl BookmarkFolds {
-    pub(super) fn is_folded(&self, id: BookmarkId) -> bool {
-        self.collapsed != self.exceptions.contains(&id)
-    }
-
-    pub(super) fn toggle(&mut self, id: BookmarkId) {
-        if !self.exceptions.remove(&id) {
-            self.exceptions.insert(id);
-        }
-    }
-}
 
 pub(super) struct BookmarkSubpanel {
     host: PanelId,
@@ -52,7 +26,7 @@ pub(super) struct BookmarkMonth<'a> {
 impl Browser {
     pub(in crate::browser) fn bookmark_folder_folded(&self, id: BookmarkId) -> bool {
         let key = self.bookmarks_view_key();
-        self.bookmarks.folds.get(&key).map_or_else(
+        self.bookmarks.tree.folds(key).map_or_else(
             || self.default_bookmark_folds(),
             |state| state.is_folded(id),
         )
@@ -62,16 +36,29 @@ impl Browser {
         self.bookmarks_view_root().is_some()
     }
 
-    pub(super) fn bookmark_folds_mut(&mut self) -> &mut BookmarkFolds {
+    pub(in crate::browser) fn bookmark_folds(&self) -> BookmarkFolds {
         let key = self.bookmarks_view_key();
-        let collapsed = self.default_bookmark_folds();
         self.bookmarks
-            .folds
-            .entry(key)
-            .or_insert_with(|| BookmarkFolds {
-                collapsed,
-                exceptions: HashSet::new(),
+            .tree
+            .folds(key)
+            .cloned()
+            .unwrap_or_else(|| BookmarkFolds {
+                collapsed: self.default_bookmark_folds(),
+                exceptions: Default::default(),
             })
+    }
+
+    pub(super) fn persist_bookmark_folds(&mut self, folds: BookmarkFolds, cx: &mut Context<Self>) {
+        let key = self.bookmarks_view_key();
+        if let Err(error) = self.save_bookmark_change(
+            |tree| {
+                tree.set_folds(key, folds);
+                Ok(())
+            },
+            cx,
+        ) {
+            log::error!("save bookmark folder state: {error:#}");
+        }
     }
 
     pub(in crate::browser) fn current_bookmarks_auxiliary(&self) -> Option<AuxiliaryPanel> {
@@ -223,7 +210,6 @@ impl Browser {
     }
 
     pub(in crate::browser) fn unload_bookmark_view(&mut self) {
-        self.bookmarks.folds.clear();
         self.bookmarks.month_overrides.clear();
         self.bookmarks.search_expanded.clear();
         self.bookmarks.icons.clear();
