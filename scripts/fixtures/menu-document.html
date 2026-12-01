@@ -9,3 +9,15 @@
 <h1>{{title}} document</h1>
 <p>Load {{load}} — Session {{session}}</p>
 <button id="poke" onclick="this.textContent = 'Document clicked'">Poke document</button>
+<button id="metadata" hidden>Change titles</button>
+<script>
+  if (location.hash === '#metadata') {
+    const button = document.getElementById('metadata');
+    button.hidden = false;
+    button.addEventListener('click', () => {
+      document.title = 'Birch';
+      setTimeout(() => document.title = 'Cedar', 300);
+      setTimeout(() => document.title = 'Delta', 1500);
+    });
+  }
+</script>

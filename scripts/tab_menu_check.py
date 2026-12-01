@@ -785,6 +785,21 @@ def custom_layout_case(probe):
     probe.session("empty")
 
 
+def metadata_batch_case(probe):
+    probe.navigate_url(probe.server.url("Atlas") + "#metadata")
+    probe.page("Atlas document")
+    # Let the navigation's initial metadata batch finish before the first change.
+    time.sleep(2.5)
+    area = (PAGE_X, PAGE_Y, SCREEN_WIDTH - PAGE_X, 300)
+    button = probe.wait("change-document-titles", lambda image: next(iter(text_positions(image, "Change titles", area)), None))
+    start = time.monotonic()
+    probe.seat.click(*button)
+    row_has = lambda image, title: next((entry for entry in probe.row_words(image) if entry[0] == title), None)
+    probe.wait("first-title-is-immediate", lambda image: row_has(image, "Birch"), timeout=1.25)
+    remaining = 3.2 - (time.monotonic() - start)
+    probe.wait("last-title-applies-at-original-deadline", lambda image: row_has(image, "Delta"), timeout=remaining)
+
+
 def visual_editor_case(probe):
     probe.navigate("Atlas")
     probe.navigate("Birch", new=True)
@@ -972,6 +987,7 @@ CASES = {"rows": rows_case, "tree": tree_case, "unload": unload_case,
          "shortcuts": shortcut_case, "panel": panel_case, "audio": audio_case,
          "containers": containers_case, "undo_history": undo_history_case,
          "custom_layout": custom_layout_case, "visual_editor": visual_editor_case,
+         "metadata_batch": metadata_batch_case,
          "pinned_slots": pinned_slots_case, "pinned_title": pinned_title_case,
          "group_batch_close": group_batch_close_case,
          "selected_drag": selected_drag_case, "branch_close": branch_close_case, "reload_limit": reload_limit_case,
@@ -996,6 +1012,8 @@ def run_case(out, binary, server, case):
     if case == "visual_editor":
         layout = ["edit_layout", "duplicate", "pin", "close"]
         prefs += f'"menu.tab_layout" = \'{json.dumps(layout)}\'\n'
+    if case == "metadata_batch":
+        prefs += '"tabs.update_delay" = 2400\n'
     if case == "pinned_title":
         prefs += '"tabs.pinned_list" = true\n'
     if case == "group_batch_close":

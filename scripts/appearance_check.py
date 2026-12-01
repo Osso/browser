@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 import seat
-from layout import (APPEARANCE_FIXTURE_LINK, BOOKMARKS_BUTTON, CLOCK, MARGIN, NOTICE_REGION, PAGE_MIDDLE,
+from layout import (APPEARANCE_FIXTURE_LINK, BOOKMARKS_BUTTON, CLOCK, FIRST_PINNED_TILE, MARGIN, NOTICE_REGION, PAGE_MIDDLE,
                     PAGE_X, PAGE_Y, PANEL_TABS,
                     PREVIEW_PROBE_X, SCREEN_HEIGHT, SIDEBAR_WIDTH, STYLE,
                     TAB_HEIGHT, TAB_LIST_TOP, TAB_PITCH, seat_px, tab_row,
@@ -165,7 +165,7 @@ def hidden_close_case(probe):
     probe.locate("Atlas")
 
 
-def media_case(probe):
+def start_media(probe):
     url = f"http://127.0.0.1:{probe.server.server_port}/appearance-media.html"
     probe.navigate_url(url)
     media_status(probe, "ready")
@@ -174,6 +174,10 @@ def media_case(probe):
     probe.seat.click(*start)
     media_status(probe, "playing")
     probe.audio(offset, (True, False))
+
+
+def media_case(probe):
+    start_media(probe)
     audio_x = MARGIN + STYLE["TAB_PADDING"] + STYLE["FAVICON"] + STYLE["FAV_MARGIN"] + STYLE["AUDIO_BUTTON"] // 2
     badge = (audio_x, tab_row(0)[1])
     for muted in (True, False):
@@ -194,6 +198,20 @@ def media_case(probe):
     media_status(probe, "paused", "panel-pause")
     probe.seat.click(*badge)
     media_status(probe, "playing", "row-resumes-panel-pause")
+
+
+def pinned_media_case(probe):
+    start_media(probe)
+    probe.context(probe.locate("Media"), first="Pin")
+    probe.choose("Pin")
+    badge = (FIRST_PINNED_TILE[0] + seat_px(8), FIRST_PINNED_TILE[1] - seat_px(7))
+    offset = len(probe.engine_log())
+    probe.seat.click(*badge)
+    probe.audio(offset, (True, True))
+    probe.seat.click(*badge, button="middle")
+    media_status(probe, "paused", "pinned-badge-pause")
+    probe.seat.click(*badge)
+    media_status(probe, "playing", "pinned-badge-resume")
 
 
 def media_status(probe, state, step="initial"):
@@ -394,6 +412,7 @@ CASES = {
     "typography": (typography_case, {"sidebar.font_size": "xxl", "tabs.title_lines_max": 3,
                                       "tabs.close_button": "always"}),
     "media": (media_case, {}),
+    "pinned-media": (pinned_media_case, {}),
     "bookmark-unread": (bookmark_unread_case, {"tabs.unread_mark": True}),
     "history-unread": (history_unread_case, {"tabs.unread_mark": True}),
     "adornments": (adornment_case, {
