@@ -1,0 +1,47 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Login fixture</title>
+<style>
+  body { font: 20px system-ui; margin: 32px; }
+  label { display: block; margin: 12px 0; }
+  .transparent { opacity: 0; }
+</style>
+<h1>Login fixture</h1>
+<form id="login">
+  <input class="transparent" type="password" aria-label="Decoy password" id="decoy">
+  <label>Username <input id="username" type="email" autocomplete="username"></label>
+  <label>Password <input id="password" type="password" autocomplete="current-password"></label>
+</form>
+<iframe hidden srcdoc='<input id="child-pass" type="password">'></iframe>
+<p id="proof">Waiting for credentials</p>
+<script>
+  const form = document.querySelector('#login');
+  const username = document.querySelector('#username');
+  const password = document.querySelector('#password');
+  const decoy = document.querySelector('#decoy');
+  const proof = document.querySelector('#proof');
+  const frame = document.querySelector('iframe');
+  const events = [];
+  let setterCalls = 0;
+  let bridgeEvents = 0;
+  const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+  Object.defineProperty(HTMLInputElement.prototype, 'value', {
+    ...descriptor,
+    set(value) { setterCalls++; descriptor.set.call(this, value); },
+  });
+  for (const type of ['input', 'change']) form.addEventListener(type, record);
+  document.addEventListener('enpass-gui-webauthn-reply', () => bridgeEvents++);
+
+  function record(event) {
+    events.push(`${event.target.id}:${event.type}`);
+    if (events.length < 4) return;
+    const expected = 'username:input,username:change,password:input,password:change';
+    const valuesMatch = username.value === 'test-rp-user' && password.value === 'test-rp-password';
+    const fieldsOnly = !decoy.value && !frame.contentDocument.querySelector('input').value;
+    const isolated = !setterCalls && !bridgeEvents && !('data' in event) &&
+      !globalThis.__enpassDocument && !globalThis.fillLogin && !window.webkit?.messageHandlers?.enpass;
+    proof.textContent = events.join() === expected && valuesMatch && fieldsOnly && isolated
+      ? 'Verified credential fill and isolated delivery'
+      : 'Credential isolation check failed';
+  }
+</script>

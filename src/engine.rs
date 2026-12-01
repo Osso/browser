@@ -54,6 +54,19 @@ pub enum Command {
     Forward(TabId),
     Reload(TabId),
     Stop(TabId),
+    QueryLogins {
+        tab: TabId,
+        query: u64,
+    },
+    FillLogin {
+        tab: TabId,
+        query: u64,
+        id: String,
+    },
+    CancelLogins {
+        tab: TabId,
+        query: u64,
+    },
     SetMuted {
         tab: TabId,
         muted: bool,
@@ -131,10 +144,32 @@ pub enum Event {
         tab: TabId,
         cursor: PageCursor,
     },
+    LoginEligibility {
+        tab: TabId,
+        eligible: bool,
+    },
+    Logins {
+        tab: TabId,
+        query: u64,
+        result: enpass::LoginList,
+    },
+    LoginFillFinished {
+        tab: TabId,
+        query: u64,
+        outcome: LoginFillOutcome,
+    },
     /// The engine no longer touches the tab's surface.
     Closed(TabId),
     /// The engine could not start or hit an unrecoverable error.
     Failed(String),
+}
+
+#[derive(Debug)]
+pub enum LoginFillOutcome {
+    Filled,
+    Denied,
+    NoField,
+    Unavailable,
 }
 
 /// Handle to the engine thread. Dropping it stops the thread and waits for
@@ -373,14 +408,27 @@ struct PendingPasskey {
     _slot: PasskeySlot,
 }
 
+struct LoginOperation {
+    query: u64,
+    approving: bool,
+    task: glib::JoinHandle<()>,
+}
+
 #[derive(Default)]
 struct ViewPasskeys {
     committed_origin: Option<String>,
     document_id: Option<String>,
     pending: Option<PendingPasskey>,
+    logins: Option<LoginOperation>,
 }
 
 impl ViewPasskeys {
+    fn cancel_logins(&mut self) {
+        if let Some(operation) = self.logins.take() {
+            operation.task.abort();
+        }
+    }
+
     fn cancel(&mut self) {
         if let Some(pending) = self.pending.take() {
             pending.task.abort();
@@ -393,6 +441,7 @@ impl ViewPasskeys {
             router.borrow_mut().remove(&id);
         }
         self.committed_origin = None;
+        self.cancel_logins();
         self.cancel();
     }
 
@@ -405,6 +454,7 @@ impl ViewPasskeys {
 
 impl Drop for ViewPasskeys {
     fn drop(&mut self) {
+        self.cancel_logins();
         self.cancel();
     }
 }
@@ -446,17 +496,25 @@ fn bind_passkey_document(view: &WebView, state: &ViewPasskeyState, router: &Pass
     );
 }
 
-fn connect_enpass(web_view: &WebView, router: &PasskeyRouter) -> ViewPasskeyState {
+fn connect_enpass(
+    tab: TabId,
+    web_view: &WebView,
+    router: &PasskeyRouter,
+    events: &UnboundedSender<Event>,
+) -> ViewPasskeyState {
     let state = ViewPasskeyState::default();
     let navigation = state.clone();
     let documents = router.clone();
+    let events = events.clone();
     web_view.connect_load_changed(move |view, event| {
         use wpe_webkit::LoadEvent;
         match event {
             LoadEvent::Started => navigation.borrow_mut().invalidate_document(&documents),
             LoadEvent::Committed => bind_passkey_document(view, &navigation, &documents),
-            _ => (),
+            _ => return,
         }
+        let eligible = navigation.borrow().committed_origin.is_some();
+        send_event(&events, Event::LoginEligibility { tab, eligible });
     });
     connect_passkey_messages(web_view, router);
     state
@@ -611,6 +669,61 @@ fn passkey_reply(result: anyhow::Result<enpass::Reply>, client_data: &str) -> se
     }
 }
 
+const LOGIN_FILL_SCRIPT: &str = include_str!("../assets/enpass/fill.js");
+
+async fn request_login_fill(
+    view: glib::WeakRef<WebView>,
+    origin: String,
+    document_id: String,
+    id: String,
+) -> LoginFillOutcome {
+    let credentials = match enpass::request_password(&origin, &id).await {
+        Ok(Some(enpass::PasswordReply::Password(credentials))) => credentials,
+        Ok(Some(enpass::PasswordReply::Denied)) => return LoginFillOutcome::Denied,
+        Ok(Some(enpass::PasswordReply::Error) | None) => return LoginFillOutcome::Unavailable,
+        Err(error) => {
+            log::warn!("Enpass password request: {error:#}");
+            return LoginFillOutcome::Unavailable;
+        }
+    };
+    let Some(view) = view.upgrade() else {
+        return LoginFillOutcome::Unavailable;
+    };
+    let current_origin = view.uri().as_deref().and_then(enpass::origin_of);
+    if current_origin.as_ref() != Some(&origin) {
+        return LoginFillOutcome::Unavailable;
+    }
+    evaluate_login_fill(&view, &origin, &document_id, credentials).await
+}
+
+async fn evaluate_login_fill(
+    view: &WebView,
+    origin: &str,
+    document_id: &str,
+    credentials: enpass::LoginPassword,
+) -> LoginFillOutcome {
+    let evaluation = {
+        let args = serde_json::to_string(&(
+            origin,
+            document_id,
+            credentials.username,
+            credentials.password,
+        ))
+        .expect("serializing strings cannot fail");
+        let source = format!("{LOGIN_FILL_SCRIPT}(...{args})");
+        view.evaluate_javascript_future(&source, Some(ENPASS_WORLD), None)
+    };
+    match evaluation.await {
+        Ok(value) if value.to_boolean() => LoginFillOutcome::Filled,
+        Ok(_) => LoginFillOutcome::NoField,
+        Err(_) => {
+            // JavaScript errors can include the source, which contains the password.
+            log::debug!("Enpass fill script failed");
+            LoginFillOutcome::Unavailable
+        }
+    }
+}
+
 struct EngineTab {
     web_view: WebView,
     view: wpe_platform::View,
@@ -621,6 +734,68 @@ struct EngineTab {
 }
 
 impl EngineTab {
+    fn query_logins(&self, tab: TabId, query: u64, events: UnboundedSender<Event>) {
+        let mut state = self.passkeys.borrow_mut();
+        state.cancel_logins();
+        let Some(origin) = state.committed_origin.clone() else {
+            send_event(
+                &events,
+                Event::Logins {
+                    tab,
+                    query,
+                    result: enpass::LoginList::Unavailable,
+                },
+            );
+            return;
+        };
+        let task = glib::MainContext::ref_thread_default().spawn_local(async move {
+            let result = enpass::query_logins(&origin).await;
+            send_event(&events, Event::Logins { tab, query, result });
+        });
+        state.logins = Some(LoginOperation {
+            query,
+            approving: false,
+            task,
+        });
+    }
+
+    fn fill_login(&self, tab: TabId, query: u64, id: String, events: UnboundedSender<Event>) {
+        let mut state = self.passkeys.borrow_mut();
+        let (Some(origin), Some(document_id)) =
+            (state.committed_origin.clone(), state.document_id.clone())
+        else {
+            return;
+        };
+        let Some(operation) = state
+            .logins
+            .as_mut()
+            .filter(|op| op.query == query && !op.approving)
+        else {
+            return;
+        };
+        operation.approving = true;
+        operation.task.abort();
+        let view = self.web_view.downgrade();
+        operation.task = glib::MainContext::ref_thread_default().spawn_local(async move {
+            let outcome = request_login_fill(view, origin, document_id, id).await;
+            send_event(
+                &events,
+                Event::LoginFillFinished {
+                    tab,
+                    query,
+                    outcome,
+                },
+            );
+        });
+    }
+
+    fn cancel_logins(&self, query: u64) {
+        let mut state = self.passkeys.borrow_mut();
+        if state.logins.as_ref().is_some_and(|op| op.query == query) {
+            state.cancel_logins();
+        }
+    }
+
     fn close(self) {
         // try_close emits the same signal as window.close(). This view is
         // already retired, so it must not request another tab-level close.
@@ -724,6 +899,17 @@ impl EngineState {
             Command::Forward(tab) => self.with_tab(tab, |t| t.web_view.go_forward()),
             Command::Reload(tab) => self.with_tab(tab, |t| t.web_view.reload()),
             Command::Stop(tab) => self.with_tab(tab, |t| t.web_view.stop_loading()),
+            Command::QueryLogins { tab, query } => {
+                self.with_tab(tab, |t| t.query_logins(tab, query, self.events.clone()));
+            }
+            Command::FillLogin { tab, query, id } => {
+                self.with_tab(tab, |t| t.fill_login(tab, query, id, self.events.clone()));
+            }
+            Command::CancelLogins { tab, query } => {
+                if let Some(engine_tab) = self.tabs.get(&tab) {
+                    engine_tab.cancel_logins(query);
+                }
+            }
             Command::SetMuted { tab, muted } => {
                 self.with_tab(tab, |t| t.web_view.set_is_muted(muted))
             }
@@ -855,7 +1041,7 @@ impl EngineState {
 
     fn connect_tab(&self, tab: TabId, web_view: WebView, view: wpe_platform::View) -> EngineTab {
         let close_handler = connect_signals(tab, &web_view, &self.events, self.open_hooks());
-        let passkeys = connect_enpass(&web_view, &self.passkey_router);
+        let passkeys = connect_enpass(tab, &web_view, &self.passkey_router, &self.events);
         EngineTab {
             web_view,
             view,
@@ -1004,7 +1190,7 @@ impl OpenHooks {
             .add_pending(&view)
             .map_err(|error| format!("opened tab {tab}: {error}"))?;
         let close_handler = connect_signals(tab, web_view, &self.events, self.clone());
-        let passkeys = connect_enpass(web_view, &self.passkey_router);
+        let passkeys = connect_enpass(tab, web_view, &self.passkey_router, &self.events);
         self.pending.borrow_mut().insert(
             tab,
             EngineTab {

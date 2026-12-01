@@ -3,7 +3,9 @@
 
 use std::{cell::RefCell, rc::Rc};
 
+use gpui_kit::assets::IconName;
 use gpui_kit::base::input::{Escape, MoveDown, MoveUp};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -27,6 +29,7 @@ pub enum ToolbarEvent {
     Forward,
     Reload,
     Stop,
+    ToggleLogins,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -95,6 +98,8 @@ pub struct Toolbar {
     loading: bool,
     can_back: bool,
     can_forward: bool,
+    login_eligible: bool,
+    login_focus: FocusHandle,
     suggestions: Vec<Suggestion>,
     selected: usize,
     _input_subscription: Subscription,
@@ -119,6 +124,8 @@ impl Toolbar {
             loading: false,
             can_back: false,
             can_forward: false,
+            login_eligible: false,
+            login_focus: cx.focus_handle(),
             suggestions: Vec::new(),
             selected: 0,
             _input_subscription: subscription,
@@ -146,6 +153,14 @@ impl Toolbar {
             self.close_suggestions();
         }
         cx.notify();
+    }
+
+    pub fn set_login_eligible(&mut self, eligible: bool) {
+        self.login_eligible = eligible;
+    }
+
+    pub fn focus_login_key(&self, window: &mut Window, cx: &mut App) {
+        self.login_focus.focus(window, cx);
     }
 
     /// Focuses the address field and selects its complete contents.
@@ -371,18 +386,41 @@ impl Toolbar {
         } else {
             SHIELD_ICON
         };
-        let field = address_field_frame(focused).child(toolbar_icon(
-            icon,
-            20.,
-            rgb(style::SECURITY_ICON_FG),
-        ));
-        if focused {
-            return field.child(self.render_address_input());
-        }
-        field
-            .cursor_text()
-            .on_click(cx.listener(|this, _, window, cx| this.focus_address(window, cx)))
-            .child(self.render_display())
+        let address = div()
+            .id("address-text")
+            .flex()
+            .flex_1()
+            .h_full()
+            .min_w_0()
+            .items_center()
+            .gap_2()
+            .child(toolbar_icon(icon, 20., rgb(style::SECURITY_ICON_FG)));
+        let address = if focused {
+            address.child(self.render_address_input())
+        } else {
+            address
+                .cursor_text()
+                .on_click(cx.listener(|this, _, window, cx| this.focus_address(window, cx)))
+                .child(self.render_display())
+        };
+        address_field_frame(focused)
+            .child(address)
+            .when(self.login_eligible, |field| {
+                field.child(self.render_login_key(cx))
+            })
+    }
+
+    fn render_login_key(&self, cx: &mut Context<Self>) -> Button {
+        Button::new("enpass-logins")
+            .ghost()
+            .icon(IconName::Key)
+            .accessibility_label("Enpass logins")
+            .tooltip("Enpass logins")
+            .track_focus(&self.login_focus)
+            .h(px(style::ADDRESS_HEIGHT - 4.))
+            .w(px(style::ADDRESS_HEIGHT - 2.))
+            .text_color(rgb(style::SECURITY_ICON_FG))
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::ToggleLogins)))
     }
 
     fn render_address_input(&self) -> impl IntoElement {

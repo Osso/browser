@@ -19,6 +19,7 @@ use gpui_kit::*;
 
 mod config_page;
 mod history_panel;
+mod logins;
 mod sidebar;
 mod style;
 mod toolbar;
@@ -31,6 +32,7 @@ use crate::settings::Settings;
 use crate::tabs::{self, PanelId, Placement, Row, TabTree, Zone};
 use config_page::{ConfigEvent, ConfigPage};
 use history_panel::{HistoryPanel, HistoryPanelEvent};
+use logins::Logins;
 use sidebar::{DropMarker, PANELS};
 use toolbar::{Toolbar, ToolbarEvent};
 
@@ -87,6 +89,7 @@ struct TabState {
     favicon: Option<Arc<Image>>,
     can_back: bool,
     can_forward: bool,
+    login_eligible: bool,
 }
 
 /// What the sidebar shows below the nav bar.
@@ -143,6 +146,7 @@ pub struct Browser {
     prefs: Rc<RefCell<Prefs>>,
     history: Rc<RefCell<History>>,
     toolbar: Entity<Toolbar>,
+    logins: Logins,
     history_panel: Entity<HistoryPanel>,
     config_page: Entity<ConfigPage>,
     search_visible: bool,
@@ -187,6 +191,7 @@ impl Browser {
             prefs,
             history,
             toolbar,
+            logins: Logins::new(cx),
             history_panel,
             config_page,
             search_visible: false,
@@ -273,6 +278,17 @@ impl Browser {
                 can_forward,
             } => self.update_navigation(tab, can_back, can_forward, window, cx),
             Event::Cursor { tab, cursor } => self.update_page_cursor(tab, cursor, cx),
+            Event::LoginEligibility { tab, eligible } => {
+                self.update_login_eligibility(tab, eligible, window, cx)
+            }
+            Event::Logins { tab, query, result } => {
+                self.logins.receive_accounts(tab, query, result)
+            }
+            Event::LoginFillFinished {
+                tab,
+                query,
+                outcome,
+            } => self.finish_login_fill(tab, query, outcome, window, cx),
             Event::Closed(tab) => self.forget_closed_tab(tab, window, cx),
             Event::Failed(message) => self.engine_error = Some(message),
         }
@@ -394,7 +410,9 @@ impl Browser {
             state.can_back,
             state.can_forward,
         );
+        let login_eligible = state.login_eligible && crate::enpass::origin_of(&url).is_some();
         self.toolbar.update(cx, |toolbar, cx| {
+            toolbar.set_login_eligible(login_eligible);
             toolbar.set_page(&url, loading, back, forward, window, cx)
         });
     }
@@ -412,6 +430,7 @@ impl Browser {
             ToolbarEvent::Forward => self.go_forward(),
             ToolbarEvent::Reload => self.reload(),
             ToolbarEvent::Stop => self.engine.send(Command::Stop(self.active)),
+            ToolbarEvent::ToggleLogins => self.toggle_logins(window, cx),
         }
     }
 
@@ -615,6 +634,9 @@ impl Browser {
 
     fn select_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         let switched = self.active != id;
+        if switched {
+            self.close_logins(cx);
+        }
         self.active = id;
         if !self.tree.is_pinned(id)
             && let Some(panel) = self.tree.panel(id)
@@ -785,6 +807,7 @@ impl Browser {
 
     /// Loads `url` in the active tab; about:config is drawn by the browser.
     fn load(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_logins(cx);
         let tab = self.active;
         let internal = is_config_url(&url);
         if internal {
@@ -836,6 +859,10 @@ impl Browser {
     /// Escape closes an open panel and gives the keyboard back to the page;
     /// otherwise it goes on to the page.
     fn hide_overlays(&mut self, _: &HideOverlays, window: &mut Window, cx: &mut Context<Self>) {
+        if self.close_logins(cx) {
+            self.toolbar.read(cx).focus_login_key(window, cx);
+            return;
+        }
         if !self.search_visible && !self.hidden_panels_open {
             cx.propagate();
             return;
@@ -886,6 +913,7 @@ impl Render for Browser {
             .text_color(cx.theme().foreground)
             .child(self.render_sidebar(cx))
             .child(self.render_page_column(cx))
+            .children(self.render_logins(cx))
     }
 }
 

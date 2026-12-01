@@ -1,4 +1,5 @@
-//! Enpass's one-request-per-connection passkey sign-in protocol.
+//! Enpass's one-request-per-connection browser sign-in protocol.
+use std::fmt;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
@@ -182,6 +183,75 @@ pub enum Reply {
     },
 }
 
+#[derive(Clone, Deserialize)]
+pub struct LoginAccount {
+    pub id: String,
+    pub title: String,
+    pub username: String,
+}
+
+pub enum LoginList {
+    Accounts(Vec<LoginAccount>),
+    Locked,
+    Unavailable,
+}
+
+impl fmt::Debug for LoginList {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Accounts(accounts) => f.debug_tuple("Accounts").field(&accounts.len()).finish(),
+            Self::Locked => f.write_str("Locked"),
+            Self::Unavailable => f.write_str("Unavailable"),
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum LoginRequest<'a> {
+    Logins { origin: &'a str },
+    Password { origin: &'a str, id: &'a str },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum LoginsReply {
+    Logins { accounts: Vec<LoginAccount> },
+    Locked,
+    Error,
+}
+
+// Deliberately not Debug; only the WebKit engine sees this reply.
+#[derive(Deserialize)]
+pub struct LoginPassword {
+    pub username: String,
+    pub password: String,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum PasswordReply {
+    Password(LoginPassword),
+    Denied,
+    Error,
+}
+
+pub async fn query_logins(origin: &str) -> LoginList {
+    match request(&LoginRequest::Logins { origin }).await {
+        Ok(Some(LoginsReply::Logins { accounts })) => LoginList::Accounts(accounts),
+        Ok(Some(LoginsReply::Locked)) => LoginList::Locked,
+        Ok(Some(LoginsReply::Error) | None) => LoginList::Unavailable,
+        Err(error) => {
+            log::warn!("Enpass account query: {error:#}");
+            LoginList::Unavailable
+        }
+    }
+}
+
+pub async fn request_password(origin: &str, id: &str) -> Result<Option<PasswordReply>> {
+    request(&LoginRequest::Password { origin, id }).await
+}
+
 fn encode_frame(value: &impl Serialize) -> Result<Vec<u8>> {
     let body = serde_json::to_vec(value).context("encode Enpass JSON")?;
     ensure!(body.len() <= MAX_FRAME_SIZE, "Enpass frame exceeds 1 MiB");
@@ -213,7 +283,7 @@ where
     Ok(buffer)
 }
 
-async fn read_reply(input: &gio::InputStream) -> Result<Reply> {
+async fn read_reply<T: serde::de::DeserializeOwned>(input: &gio::InputStream) -> Result<T> {
     let header = read_exact(input, [0; 4])
         .await
         .context("read Enpass reply length")?;
@@ -221,7 +291,14 @@ async fn read_reply(input: &gio::InputStream) -> Result<Reply> {
     let body = read_exact(input, vec![0; length])
         .await
         .context("read Enpass reply body")?;
-    serde_json::from_slice(&body).context("decode Enpass reply JSON")
+    // A decoder error can include bytes from the reply, including a password.
+    serde_json::from_slice(&body).map_err(|error| {
+        anyhow::anyhow!(
+            "invalid Enpass reply JSON at {}:{}",
+            error.line(),
+            error.column()
+        )
+    })
 }
 
 async fn write_frame(output: &gio::OutputStream, frame: Vec<u8>) -> Result<()> {
@@ -252,16 +329,23 @@ impl Drop for CloseOnDrop {
 
 /// Run on the engine's GLib main context. Dropping this future cancels the
 /// request (including an outstanding approval prompt).
-pub async fn request_assertion(request: &Request) -> Result<Reply> {
-    let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR") else {
-        log::debug!("Enpass socket unavailable: XDG_RUNTIME_DIR is not set");
-        return Ok(Reply::NoCredential);
-    };
-    let path = PathBuf::from(runtime_dir).join(SOCKET_NAME);
-    request_at(&path, request).await
+pub async fn request_assertion(assertion: &Request) -> Result<Reply> {
+    Ok(request(assertion).await?.unwrap_or(Reply::NoCredential))
 }
 
-async fn request_at(path: &Path, request: &Request) -> Result<Reply> {
+async fn request<T: serde::de::DeserializeOwned>(value: &impl Serialize) -> Result<Option<T>> {
+    let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR") else {
+        log::debug!("Enpass socket unavailable: XDG_RUNTIME_DIR is not set");
+        return Ok(None);
+    };
+    let path = PathBuf::from(runtime_dir).join(SOCKET_NAME);
+    request_at(&path, value).await
+}
+
+async fn request_at<T: serde::de::DeserializeOwned>(
+    path: &Path,
+    request: &impl Serialize,
+) -> Result<Option<T>> {
     let frame = encode_frame(request)?;
     let client = gio::SocketClient::new();
     client.set_enable_proxy(false);
@@ -270,11 +354,11 @@ async fn request_at(path: &Path, request: &Request) -> Result<Reply> {
         Ok(connection) => CloseOnDrop(connection),
         Err(error) => {
             log::debug!("Enpass socket unavailable: {error}");
-            return Ok(Reply::NoCredential);
+            return Ok(None);
         }
     };
     write_frame(&connection.0.output_stream(), frame).await?;
-    read_reply(&connection.0.input_stream()).await
+    read_reply(&connection.0.input_stream()).await.map(Some)
 }
 
 #[cfg(test)]
@@ -530,7 +614,88 @@ mod tests {
         });
         let result = glib::MainContext::new().block_on(request_at(&path, &fixture_request()));
         server.join().unwrap();
-        result
+        result.map(|reply: Option<Reply>| reply.expect("connected to test socket"))
+    }
+
+    #[test]
+    fn encodes_login_requests() {
+        let origin = "http://localhost:8181";
+        for (request, expected) in [
+            (
+                LoginRequest::Logins { origin },
+                serde_json::json!({"type":"logins", "origin":origin}),
+            ),
+            (
+                LoginRequest::Password {
+                    origin,
+                    id: "account-2",
+                },
+                serde_json::json!({"type":"password", "origin":origin, "id":"account-2"}),
+            ),
+        ] {
+            let frame = encode_frame(&request).unwrap();
+            assert_eq!(
+                frame_length(frame[..4].try_into().unwrap()).unwrap(),
+                frame.len() - 4
+            );
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&frame[4..]).unwrap(),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn decodes_login_list_without_exposing_metadata_in_debug() {
+        let reply = serde_json::from_str::<LoginsReply>(
+            r#"{"type":"logins","accounts":[{"id":"one","title":"Home","username":"alex@test"}]}"#,
+        )
+        .unwrap();
+        let LoginsReply::Logins { accounts } = reply else {
+            panic!("expected accounts")
+        };
+        assert_eq!(accounts.len(), 1);
+        assert_eq!(
+            (
+                &*accounts[0].id,
+                &*accounts[0].title,
+                &*accounts[0].username
+            ),
+            ("one", "Home", "alex@test")
+        );
+        assert_eq!(
+            format!("{:?}", LoginList::Accounts(accounts)),
+            "Accounts(1)"
+        );
+        assert!(matches!(
+            serde_json::from_str(r#"{"type":"locked"}"#).unwrap(),
+            LoginsReply::Locked
+        ));
+        assert!(matches!(
+            serde_json::from_str(r#"{"type":"error","message":"bad origin"}"#).unwrap(),
+            LoginsReply::Error
+        ));
+    }
+
+    #[test]
+    fn decodes_password_terminal_replies() {
+        let reply = serde_json::from_str::<PasswordReply>(
+            r#"{"type":"password","username":"test-user","password":"test-password"}"#,
+        )
+        .unwrap();
+        let PasswordReply::Password(credentials) = reply else {
+            panic!("expected credentials")
+        };
+        assert_eq!(credentials.username, "test-user");
+        assert_eq!(credentials.password, "test-password");
+        assert!(matches!(
+            serde_json::from_str(r#"{"type":"denied"}"#).unwrap(),
+            PasswordReply::Denied
+        ));
+        assert!(matches!(
+            serde_json::from_str(r#"{"type":"error","message":"unknown id"}"#).unwrap(),
+            PasswordReply::Error
+        ));
     }
 
     #[test]
@@ -558,9 +723,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(SOCKET_NAME);
         let reply = glib::MainContext::new()
-            .block_on(request_at(&path, &fixture_request()))
+            .block_on(request_at::<Reply>(&path, &fixture_request()))
             .unwrap();
-        assert_eq!(reply, Reply::NoCredential);
+        assert_eq!(reply, None);
     }
 
     #[test]
@@ -577,7 +742,7 @@ mod tests {
         });
         glib::MainContext::new().block_on(async {
             let request = fixture_request();
-            let pending = Box::pin(request_at(&path, &request));
+            let pending = Box::pin(request_at::<Reply>(&path, &request));
             let ready = Box::pin(wait);
             match futures::future::select(pending, ready).await {
                 futures::future::Either::Left(_) => panic!("request completed before cancellation"),
