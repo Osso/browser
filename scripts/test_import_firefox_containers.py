@@ -1,12 +1,12 @@
 import json
 import os
-from pathlib import Path
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import tomllib
 import unittest
+from pathlib import Path
 
 SCRIPT = Path(__file__).with_name("import_firefox_containers.py")
 UUID = "c8531cc4-7b8f-4a85-b7bf-19ce725d0245"
@@ -64,34 +64,34 @@ class ImportFirefoxContainersTest(unittest.TestCase):
             f'user_pref("extensions.webextensions.uuids", {prefs});\n', encoding="utf-8"
         )
         identities = [
-            dict(
-                userContextId=8,
-                name="Góogle",
-                public=True,
-                color="orange",
-                icon="fingerprint",
-            ),
-            dict(
-                userContextId=15,
-                name="Google",
-                public=True,
-                color="purple",
-                icon="circle",
-            ),
-            dict(
-                userContextId=20,
-                l10nId="user-context-personal",
-                public=True,
-                color="blue",
-                icon="briefcase",
-            ),
-            dict(
-                userContextId=99,
-                name="Private",
-                public=False,
-                color="toolbar",
-                icon="circle",
-            ),
+            {
+                "userContextId": 8,
+                "name": "Góogle",
+                "public": True,
+                "color": "orange",
+                "icon": "fingerprint",
+            },
+            {
+                "userContextId": 15,
+                "name": "Google",
+                "public": True,
+                "color": "purple",
+                "icon": "circle",
+            },
+            {
+                "userContextId": 20,
+                "l10nId": "user-context-personal",
+                "public": True,
+                "color": "gray",
+                "icon": "briefcase",
+            },
+            {
+                "userContextId": 99,
+                "name": "Private",
+                "public": False,
+                "color": "toolbar",
+                "icon": "circle",
+            },
         ]
         (self.profile / "containers.json").write_text(
             json.dumps({"identities": identities}), encoding="utf-8"
@@ -114,6 +114,7 @@ class ImportFirefoxContainersTest(unittest.TestCase):
             [sys.executable, SCRIPT, "--profile", self.profile, *args],
             env={**os.environ, "XDG_CONFIG_HOME": str(self.config)},
             capture_output=True,
+            check=False,
             text=True,
             timeout=10,
         )
@@ -137,27 +138,27 @@ class ImportFirefoxContainersTest(unittest.TestCase):
         self.assertEqual(
             entries,
             [
-                dict(
-                    id="google",
-                    name="Góogle",
-                    color="orange",
-                    icon="fingerprint",
-                    sites=["redacted.example", "split.example"],
-                ),
-                dict(
-                    id="google-2",
-                    name="Google",
-                    color="purple",
-                    icon="circle",
-                    sites=["bücher.語.example", "www.split.example"],
-                ),
-                dict(
-                    id="user-context-personal",
-                    name="user-context-personal",
-                    color="blue",
-                    icon="briefcase",
-                    sites=[],
-                ),
+                {
+                    "id": "google",
+                    "name": "Góogle",
+                    "color": "orange",
+                    "icon": "fingerprint",
+                    "sites": ["redacted.example", "split.example"],
+                },
+                {
+                    "id": "google-2",
+                    "name": "Google",
+                    "color": "purple",
+                    "icon": "circle",
+                    "sites": ["bücher.語.example", "www.split.example"],
+                },
+                {
+                    "id": "user-context-personal",
+                    "name": "user-context-personal",
+                    "color": "toolbar",
+                    "icon": "briefcase",
+                    "sites": [],
+                },
             ],
         )
         for entry in entries:

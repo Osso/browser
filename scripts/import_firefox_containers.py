@@ -2,12 +2,9 @@
 """Import Firefox Multi-Account Containers and site assignments, not session data."""
 
 import argparse
-from collections import Counter, defaultdict
-from contextlib import closing
 import io
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import sqlite3
@@ -15,6 +12,9 @@ import struct
 import sys
 import tempfile
 import unicodedata
+from collections import Counter, defaultdict
+from contextlib import closing
+from pathlib import Path
 from uuid import UUID
 
 PROFILE = Path.home() / ".mozilla/firefox/mki81f0c.default"
@@ -257,13 +257,14 @@ def make_entries(public, sites):
             suffix += 1
         used.add(identifier)
         entries.append(
-            dict(
-                id=identifier,
-                name=name,
-                color=item["color"],
-                icon=item["icon"],
-                sites=sorted(sites[context_id]),
-            )
+            {
+                "id": identifier,
+                "name": name,
+                # The browser config uses toolbar for the neutral Firefox color.
+                "color": "toolbar" if item["color"] == "gray" else item["color"],
+                "icon": item["icon"],
+                "sites": sorted(sites[context_id]),
+            }
         )
     return entries
 
