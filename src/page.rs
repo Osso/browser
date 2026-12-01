@@ -212,10 +212,13 @@ impl Page {
         };
         let visible = visible && !self.covered;
         let shown = surface.platform_surface().and_then(|platform| {
+            platform.set_visible(visible)?;
             if visible {
+                // Showing a new slot reapplies the compositor's cached bounds.
+                // Write the current page bounds after that, before Recommit.
                 platform.set_bounds(self.device_bounds)?;
             }
-            platform.set_visible(visible)
+            Ok(())
         });
         match shown {
             // gpui-fast recreates the wl_subsurface each time a surface is
