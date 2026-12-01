@@ -8,7 +8,8 @@ use gpui_kit::*;
 use super::window_picker::WindowPicker;
 use super::{Browser, NewWindow, SidebarView, TabState, is_internal_url};
 use crate::browser_app::{self, BrowserWindow, StartWindow};
-use crate::engine::{Event, TabId};
+use crate::containers::ContainerId;
+use crate::engine::{Command, Event, TabId};
 use crate::presenter::WaylandObject;
 use crate::session::WindowSession;
 use crate::tabs::{Placement, TabTree};
@@ -66,6 +67,20 @@ fn find_successor(browser: &Browser, ids: &[TabId], active: TabId) -> Option<Tab
 }
 
 impl Browser {
+    pub(super) fn queue_view_open(
+        &self,
+        tab: TabId,
+        container: Option<ContainerId>,
+        surface: WaylandObject,
+    ) {
+        self.engine.send(Command::Open {
+            window: self.window_controls.id,
+            tab,
+            container,
+            surface,
+        });
+    }
+
     pub(super) fn start_window(
         &mut self,
         start: StartWindow,

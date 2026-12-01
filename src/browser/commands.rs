@@ -361,11 +361,7 @@ impl Browser {
         let Some(surface) = self.add_tab(id, panel, placement, window, cx) else {
             return;
         };
-        self.engine.send(Command::Open {
-            tab: id,
-            container,
-            surface,
-        });
+        self.queue_view_open(id, container, surface);
         self.tree.reveal(id);
         self.select_tab(id, window, cx);
         if let Some(url) = url.filter(|url| !url.is_empty()) {

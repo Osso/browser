@@ -162,12 +162,7 @@ impl Browser {
         let surface = self.add_tab(id, position.panel, Placement::PanelEnd, window, cx)?;
         self.tree.place_tab(id, position);
         self.update_tab(id, |state| state.container = container.clone());
-        self.engine.send(Command::Open {
-            window: self.window_controls.id,
-            tab: id,
-            container,
-            surface,
-        });
+        self.queue_view_open(id, container, surface);
         Some(id)
     }
 

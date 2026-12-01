@@ -685,12 +685,7 @@ impl Browser {
     ) -> Option<TabId> {
         let id = self.engine.allocate_tab_id();
         let surface = self.add_tab(id, panel, placement, window, cx)?;
-        self.engine.send(Command::Open {
-            window: self.window_controls.id,
-            tab: id,
-            container,
-            surface,
-        });
+        self.queue_view_open(id, container, surface);
         Some(id)
     }
 
