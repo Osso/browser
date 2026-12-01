@@ -135,6 +135,7 @@ Local evidence (not tracked): `/tmp/firefox-sizes-live/measurements.md`, `pixel-
 - [x] When the active Tabs panel is filtered, show its match count in place of its total (`panels_check.py`: `check_nav_controls`).
 - [x] Named Bookmarks show totals, or the active panel's filtered count. Hide zero counts. A matching folder counts once, not its descendants, even when expanded. Recent view counts matching links only (`bookmark_copy_count_check.py`; `bookmarks_panel.rs`: search count test).
 - [x] The Remute launcher pauses and resumes same-origin frame playback on middle-click. For the panel audio badge, middle-click pauses and left-click resumes (`panels_check.py`: `check_framed_media`).
+- [x] Right-click the panel audio badge to activate its first media tab. If it is already active, return to the most recent other tab that still exists in the same window, including tabs in other panels and unloaded tabs, regardless of the plain active-tab click preferences (`panel_audio_history_check.py`).
 - [ ] The launcher resumes only when exactly one tab is paused and no tab is audible. Exclude global pins from a panel's audio scope.
 - [x] The hidden-panels popup occludes the rows below and dismisses on outside mouse-down, including on the native page (one-off popup seat probe, 2026-11-30; no tracked regression test)
 - [x] Switching between Tabs and Reddit restores the Tabs panel's last active tab (`smoke.py`: "switching panels restores the Tabs panel's last tab")

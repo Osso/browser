@@ -445,6 +445,12 @@ impl Browser {
         }
     }
 
+    pub(super) fn previous_window_activation(&self) -> Option<TabId> {
+        self.commands
+            .activation
+            .flip(self.active, |id| self.tabs.contains_key(&id))
+    }
+
     pub(super) fn flip_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let prefs = self.prefs.borrow();
         let panel_only = prefs.bool("mouse.tabsSecondClickActPrevPanelOnly");

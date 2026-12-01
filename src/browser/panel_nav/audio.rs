@@ -133,10 +133,10 @@ impl Browser {
     fn jump_to_panel_audio(&mut self, panel: PanelId, window: &mut Window, cx: &mut Context<Self>) {
         let tabs = self.nav_audio_tabs(Some(panel));
         let Some(&tab) = tabs.first() else { return };
-        if tab == self.active {
-            self.flip_tab(window, cx);
-        } else {
+        if tab != self.active {
             self.select_tab(tab, window, cx);
+        } else if let Some(previous) = self.previous_window_activation() {
+            self.reveal_and_activate(previous, window, cx);
         }
     }
 
