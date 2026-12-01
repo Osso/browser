@@ -1,6 +1,7 @@
 //! Panel editor, removal prompt, and runtime policy for editable tab panels.
 
 mod editor;
+mod identities;
 
 use std::cell::Ref;
 
@@ -17,6 +18,7 @@ use crate::tabs::{PanelId, Placement};
 
 pub(super) enum PanelPopup {
     Edit(editor::Editor),
+    Identities(identities::IdentityPopup),
     Remove {
         panel: PanelId,
         error: Option<String>,
@@ -65,6 +67,67 @@ impl Browser {
             return None;
         }
         Some(id.to_owned())
+    }
+
+    pub(super) fn route_tab_to_panel(
+        &mut self,
+        id: TabId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(destination) = self.routed_panel(id) else {
+            return;
+        };
+        if !self.tree.move_single_tab_to_panel_end(id, destination) {
+            return;
+        }
+        self.panel_tabs.retain(|_, tab| *tab != id);
+        self.panel_tabs.insert(destination, id);
+        let follow = id == self.active && self.prefs.borrow().bool("tabs.follow_automatic_move");
+        if follow {
+            let from = self.sidebar_destination();
+            self.sidebar_view = super::SidebarView::Tabs;
+            self.remember_panel(destination);
+            self.active_panel = destination;
+            self.sidebar_panel_changed(from, window, cx);
+        }
+        self.fill_empty_panels(window, cx);
+        self.session_changed(cx);
+        cx.notify();
+    }
+
+    fn routed_panel(&self, id: TabId) -> Option<PanelId> {
+        let tab = self.tabs.get(&id)?;
+        if self.tree.is_pinned(id) || tab.url.is_empty() || self.is_internal_tab(id) {
+            return None;
+        }
+        let current = self.tree.panel(id)?;
+        let top_level = self.tree.parent_tab(id).is_none();
+        self.prefs.borrow().panel_layout().route_tab(
+            current,
+            &tab.url,
+            tab.container.as_deref(),
+            top_level,
+        )
+    }
+
+    pub(super) fn drop_tab_on_panel(
+        &mut self,
+        tab: TabId,
+        panel: PanelId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let container = self.panel(panel).drop_container.clone();
+        let from = self.tree.panel(tab);
+        let branch = self.tree.branch(tab);
+        self.move_tab_to_panel(tab, panel, window, cx);
+        if from != Some(panel) {
+            if let Some(container) = container {
+                let destination = (!container.is_empty()).then_some(container);
+                self.reopen_menu_tabs(&branch, destination, window, cx);
+            }
+        }
     }
 
     pub(super) fn follow_active_tab(&mut self, id: TabId) {

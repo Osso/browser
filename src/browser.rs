@@ -349,6 +349,7 @@ impl Browser {
             } => self.adopt_tab(tab, opener, background, window, cx),
             Event::ContainerChanged { tab, container } => {
                 self.update_session_container(tab, container, cx);
+                self.route_tab_to_panel(tab, window, cx);
             }
             Event::CloseRequested(tab) => self.close_tab(tab, window, cx),
             Event::Navigation {
@@ -460,6 +461,7 @@ impl Browser {
             state.url = uri;
         });
         if changed {
+            self.route_tab_to_panel(tab, window, cx);
             self.notify_matching_badge(tab, cx);
             self.session_changed(cx);
         }
@@ -710,6 +712,7 @@ impl Browser {
     ) -> Option<TabId> {
         let id = self.engine.allocate_tab_id();
         let surface = self.add_tab(id, panel, placement, window, cx)?;
+        self.update_tab(id, |state| state.container = container.clone());
         self.queue_view_open(id, container, surface);
         Some(id)
     }

@@ -1,0 +1,513 @@
+//! Native container and current-site editors.
+
+use std::sync::Arc;
+
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::{Sizable as _, h_flex, v_flex};
+use gpui_kit::*;
+
+use super::editor::{cancel_button, error_text, field_label, heading, popup_button};
+use super::{Browser, PanelPopup};
+use crate::browser_app;
+use crate::containers::{Container, ContainerColor, ContainerId, Containers};
+use crate::engine::{Command, TabId};
+use crate::panel_layout::MoveRule;
+use crate::prefs::Prefs;
+use crate::tabs::PanelId;
+
+pub(in crate::browser) enum IdentityPopup {
+    List,
+    Edit(ContainerEditor),
+    Site(SiteEditor),
+}
+
+pub(in crate::browser) struct ContainerEditor {
+    draft: Container,
+    name: Entity<InputState>,
+    sites: Entity<InputState>,
+    proxy: Entity<InputState>,
+    agent: Entity<InputState>,
+    launch: Option<PanelId>,
+    confirm_remove: bool,
+    error: Option<String>,
+}
+
+pub(in crate::browser) struct SiteEditor {
+    host: String,
+    container: Option<ContainerId>,
+    panel: Option<PanelId>,
+    error: Option<String>,
+}
+
+fn input(value: &str, window: &mut Window, cx: &mut Context<Browser>) -> Entity<InputState> {
+    let state = cx.new(|cx| InputState::new(window, cx));
+    state.update(cx, |input, cx| {
+        input.set_value(value.to_owned(), window, cx)
+    });
+    state
+}
+
+impl Browser {
+    pub(in crate::browser) fn ordered_containers(&self) -> Vec<&Container> {
+        self.containers
+            .ordered(self.prefs.borrow().bool("containers.sort_by_name"))
+    }
+
+    pub(in crate::browser) fn show_container_list(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.panel_popup = Some(PanelPopup::Identities(IdentityPopup::List));
+        self.focus_content(window, cx);
+        cx.notify();
+    }
+
+    pub(in crate::browser) fn edit_container(
+        &mut self,
+        id: Option<&str>,
+        launch: Option<PanelId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let draft = match id {
+            Some(id) => match self.containers.find(id) {
+                Some(entry) => entry.clone(),
+                None => return,
+            },
+            None => Container::draft(),
+        };
+        let editor = ContainerEditor::new(draft, launch, window, cx);
+        self.panel_popup = Some(PanelPopup::Identities(IdentityPopup::Edit(editor)));
+        cx.notify();
+    }
+
+    pub(in crate::browser) fn open_explicit_container_tab(
+        &mut self,
+        panel: PanelId,
+        container: Option<ContainerId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let placement = self.new_tab_placement();
+        let Some(tab) = self.create_web_tab_in(panel, placement, container, window, cx) else {
+            return;
+        };
+        self.select_tab(tab, window, cx);
+        self.focus_address(&crate::browser::FocusAddress, window, cx);
+    }
+
+    fn commit_container_editor(
+        &mut self,
+        remove: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(PanelPopup::Identities(IdentityPopup::Edit(mut editor))) = self.panel_popup.take()
+        else {
+            return;
+        };
+        match self.update_container_editor(&mut editor, remove, cx) {
+            Ok(Some(id)) => match editor.launch {
+                Some(panel) => self.open_explicit_container_tab(panel, Some(id), window, cx),
+                None => self.show_container_list(window, cx),
+            },
+            Ok(None) => {
+                self.panel_popup = Some(PanelPopup::Identities(IdentityPopup::Edit(editor)))
+            }
+            Err(error) => {
+                editor.error = Some(error);
+                self.panel_popup = Some(PanelPopup::Identities(IdentityPopup::Edit(editor)));
+            }
+        }
+        cx.notify();
+    }
+
+    fn update_container_editor(
+        &mut self,
+        editor: &mut ContainerEditor,
+        remove: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<Option<ContainerId>, String> {
+        let mut config = (*self.containers).clone();
+        let id = if remove {
+            if self.container_is_used(&editor.draft.id, cx) {
+                return Err(
+                    "Close its tabs and remove it from panel defaults and shortcuts first.".into(),
+                );
+            }
+            if !editor.confirm_remove {
+                editor.confirm_remove = true;
+                return Ok(None);
+            }
+            config.remove(&editor.draft.id);
+            editor.draft.id.clone()
+        } else {
+            config.edit(editor.read_inputs(cx))?
+        };
+        self.persist_containers(config, cx)?;
+        Ok(Some(id))
+    }
+
+    fn container_is_used(&self, id: &str, cx: &App) -> bool {
+        if self.tab_uses_container(id) || self.panel_uses_container(id) {
+            return true;
+        }
+        browser_app::windows(cx)
+            .into_iter()
+            .filter(|window| window.id() != self.window_controls.id)
+            .filter_map(|window| window.entity())
+            .any(|browser| browser.read(cx).tab_uses_container(id))
+    }
+
+    fn tab_uses_container(&self, id: &str) -> bool {
+        self.tabs
+            .values()
+            .any(|tab| tab.container.as_deref() == Some(id))
+    }
+
+    fn panel_uses_container(&self, id: &str) -> bool {
+        let prefs = self.prefs.borrow();
+        let legacy = crate::prefs::PANEL_CONTAINER_PREFS
+            .iter()
+            .any(|key| prefs.str(key) == id);
+        legacy
+            || prefs.panel_layout().panels().iter().any(|panel| {
+                panel.default_container.as_deref() == Some(id)
+                    || panel.drop_container.as_deref() == Some(id)
+                    || panel
+                        .new_tab_buttons
+                        .iter()
+                        .any(|button| button.container.as_deref() == Some(id))
+            })
+    }
+
+    fn persist_containers(
+        &mut self,
+        config: Containers,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        config.save(&Prefs::default_path().with_file_name("containers.toml"))?;
+        let config = Arc::new(config);
+        self.engine.send(Command::UpdateContainers(config.clone()));
+        browser_app::update_profile_containers(config.clone(), cx);
+        self.set_containers(config.clone(), cx);
+        browser_app::update_other_windows(self.window_controls.id, cx, move |browser, _, cx| {
+            browser.set_containers(config.clone(), cx);
+        });
+        Ok(())
+    }
+
+    fn set_containers(&mut self, config: Arc<Containers>, cx: &mut Context<Self>) {
+        self.containers = config;
+        let targets = self.additional_address_targets();
+        self.toolbar
+            .update(cx, |toolbar, _| toolbar.set_address_targets(targets));
+        cx.notify();
+    }
+
+    pub(in crate::browser) fn open_site_editor(
+        &mut self,
+        tab: TabId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(uri) = self
+            .tabs
+            .get(&tab)
+            .and_then(|tab| url::Url::parse(&tab.url).ok())
+        else {
+            return;
+        };
+        let Some(host) = uri
+            .host_str()
+            .filter(|_| matches!(uri.scheme(), "http" | "https"))
+        else {
+            return;
+        };
+        let host = host.trim_end_matches('.').to_owned();
+        let container = self
+            .containers
+            .rules()
+            .find(|(_, site)| *site == host)
+            .map(|(id, _)| id.clone());
+        let prefs = self.prefs.borrow();
+        let pattern = host_rule(&host);
+        let panel = prefs
+            .panel_layout()
+            .panels()
+            .iter()
+            .find(|panel| panel.move_rules.iter().any(|rule| rule.url == pattern))
+            .map(|panel| panel.id);
+        drop(prefs);
+        self.panel_popup = Some(PanelPopup::Identities(IdentityPopup::Site(SiteEditor {
+            host,
+            container,
+            panel,
+            error: None,
+        })));
+        self.focus_content(window, cx);
+        cx.notify();
+    }
+
+    fn save_site_rule(&mut self, move_rule: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(PanelPopup::Identities(IdentityPopup::Site(mut editor))) = self.panel_popup.take()
+        else {
+            return;
+        };
+        let result = if move_rule {
+            self.save_site_panel_rule(&editor)
+        } else {
+            let mut config = (*self.containers).clone();
+            config
+                .set_site(&editor.host, editor.container.as_deref())
+                .and_then(|_| self.persist_containers(config, cx))
+        };
+        editor.error = result.err();
+        self.panel_popup = Some(PanelPopup::Identities(IdentityPopup::Site(editor)));
+        self.focus_content(window, cx);
+        cx.notify();
+    }
+
+    fn save_site_panel_rule(&self, editor: &SiteEditor) -> Result<(), String> {
+        let mut layout = self.panel_layout();
+        let pattern = host_rule(&editor.host);
+        for mut panel in layout.panels().to_vec() {
+            panel.move_rules.retain(|rule| rule.url != pattern);
+            if editor.panel == Some(panel.id) {
+                panel.move_rules.push(MoveRule {
+                    url: pattern.clone(),
+                    ..MoveRule::default()
+                });
+            }
+            layout.update(panel);
+        }
+        self.prefs.borrow_mut().save_panel_layout(layout)
+    }
+
+    pub(super) fn render_identity_popup(
+        &self,
+        popup: &IdentityPopup,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        match popup {
+            IdentityPopup::List => self.render_container_list(cx).into_any_element(),
+            IdentityPopup::Edit(editor) => editor.render(cx).into_any_element(),
+            IdentityPopup::Site(editor) => self.render_site_editor(editor, cx).into_any_element(),
+        }
+    }
+
+    fn render_container_list(&self, cx: &mut Context<Self>) -> Div {
+        v_flex()
+            .gap_1()
+            .child(heading("Manage containers"))
+            .children(
+                self.ordered_containers()
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, entry)| {
+                        let id = entry.id.clone();
+                        popup_button(("edit-container", index), entry.name.clone())
+                            .child(crate::browser::sidebar::icon_svg(
+                                crate::panel_layout::PanelIcon::Fingerprint.asset(),
+                                16.,
+                                self.sidebar_appearance.marker_color(entry.color),
+                            ))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.edit_container(Some(&id), None, window, cx)
+                            }))
+                    }),
+            )
+            .child(popup_button("new-container", "New container").on_click(
+                cx.listener(|this, _, window, cx| this.edit_container(None, None, window, cx)),
+            ))
+            .child(cancel_button(cx))
+    }
+
+    fn render_site_editor(&self, editor: &SiteEditor, cx: &mut Context<Self>) -> Div {
+        let entry = editor
+            .container
+            .as_deref()
+            .and_then(|id| self.containers.find(id));
+        let container = entry.map_or("No reopen rule", |entry| entry.name.as_str());
+        let panel = editor
+            .panel
+            .map_or_else(|| "No move rule".into(), |id| self.panel(id).name.clone());
+        v_flex()
+            .gap_1()
+            .child(heading("Site settings"))
+            .child(editor.host.clone())
+            .child(field_label("Reopen matching pages in"))
+            .child(
+                popup_button("site-container", container.to_owned())
+                    .on_click(cx.listener(|this, _, _, cx| this.cycle_site_container(cx))),
+            )
+            .child(
+                popup_button("save-site-reopen", "Save reopen rule").on_click(
+                    cx.listener(|this, _, window, cx| this.save_site_rule(false, window, cx)),
+                ),
+            )
+            .child(field_label("Move matching tabs to"))
+            .child(
+                popup_button("site-panel", panel)
+                    .on_click(cx.listener(|this, _, _, cx| this.cycle_site_panel(cx))),
+            )
+            .child(
+                popup_button("save-site-move", "Save panel rule").on_click(
+                    cx.listener(|this, _, window, cx| this.save_site_rule(true, window, cx)),
+                ),
+            )
+            .children(editor.error.as_deref().map(error_text))
+            .child(cancel_button(cx))
+    }
+
+    fn cycle_site_panel(&mut self, cx: &mut Context<Self>) {
+        let panels = self.panel_ids();
+        if let Some(PanelPopup::Identities(IdentityPopup::Site(editor))) = &mut self.panel_popup {
+            editor.panel = next_item(&panels, editor.panel.as_ref()).copied();
+            cx.notify();
+        }
+    }
+
+    fn cycle_site_container(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<_> = self
+            .ordered_containers()
+            .iter()
+            .map(|item| item.id.clone())
+            .collect();
+        if let Some(PanelPopup::Identities(IdentityPopup::Site(editor))) = &mut self.panel_popup {
+            editor.container = next_item(&ids, editor.container.as_ref()).cloned();
+            cx.notify();
+        }
+    }
+}
+
+pub(super) fn next_item<'a, T: PartialEq>(items: &'a [T], current: Option<&T>) -> Option<&'a T> {
+    match current.and_then(|id| items.iter().position(|item| item == id)) {
+        Some(index) => items.get(index + 1),
+        None => items.first(),
+    }
+}
+
+fn host_rule(host: &str) -> String {
+    let host = regex::escape(host);
+    format!(r"/(?i)^https?://([^/@]*@)?([a-z0-9_-]+\.)*{host}\.?[:/]/")
+}
+
+impl ContainerEditor {
+    fn new(
+        draft: Container,
+        launch: Option<PanelId>,
+        window: &mut Window,
+        cx: &mut Context<Browser>,
+    ) -> Self {
+        let name = input(&draft.name, window, cx);
+        name.update(cx, |input, cx| input.focus(window, cx));
+        Self {
+            name,
+            sites: input(&draft.sites.join(" "), window, cx),
+            proxy: input(draft.proxy.as_deref().unwrap_or_default(), window, cx),
+            agent: input(&draft.user_agent, window, cx),
+            draft,
+            launch,
+            confirm_remove: false,
+            error: None,
+        }
+    }
+
+    fn read_inputs(&self, cx: &App) -> Container {
+        let proxy = self.proxy.read(cx).value();
+        let proxy = proxy.trim();
+        Container {
+            name: self.name.read(cx).value().trim().into(),
+            sites: self
+                .sites
+                .read(cx)
+                .value()
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect(),
+            proxy: (!proxy.is_empty()).then(|| proxy.to_owned()),
+            user_agent: self.agent.read(cx).value().trim().to_owned(),
+            ..self.draft.clone()
+        }
+    }
+
+    fn render(&self, cx: &mut Context<Browser>) -> Div {
+        let new = self.draft.id.is_empty();
+        v_flex()
+            .gap_1()
+            .child(heading(if new {
+                "New container"
+            } else {
+                "Edit container"
+            }))
+            .child(field_label("Container name"))
+            .child(Input::new(&self.name).small())
+            .child(self.color_button(cx))
+            .child(field_label("Site hosts (space-separated)"))
+            .child(Input::new(&self.sites).small())
+            .child(field_label("Proxy URL (empty for direct)"))
+            .child(Input::new(&self.proxy).small())
+            .child(field_label("User agent (optional)"))
+            .child(Input::new(&self.agent).small())
+            .children(self.error.as_deref().map(error_text))
+            .child(self.buttons(new, cx))
+    }
+
+    fn color_button(&self, cx: &mut Context<Browser>) -> Stateful<Div> {
+        popup_button("container-color", format!("Color: {:?}", self.draft.color)).on_click(
+            cx.listener(|this, _, _, cx| {
+                if let Some(PanelPopup::Identities(IdentityPopup::Edit(editor))) =
+                    &mut this.panel_popup
+                {
+                    editor.draft.color = next_color(editor.draft.color);
+                    cx.notify();
+                }
+            }),
+        )
+    }
+
+    fn buttons(&self, new: bool, cx: &mut Context<Browser>) -> Div {
+        let remove = if self.confirm_remove {
+            "Confirm remove"
+        } else {
+            "Remove"
+        };
+        h_flex()
+            .flex_wrap()
+            .gap_1()
+            .child(cancel_button(cx))
+            .child(
+                popup_button("commit-container", if new { "Create" } else { "Save" }).on_click(
+                    cx.listener(|this, _, window, cx| {
+                        this.commit_container_editor(false, window, cx)
+                    }),
+                ),
+            )
+            .children((!new).then(|| {
+                popup_button("remove-container", remove).on_click(
+                    cx.listener(|this, _, window, cx| {
+                        this.commit_container_editor(true, window, cx)
+                    }),
+                )
+            }))
+    }
+}
+
+fn next_color(current: ContainerColor) -> ContainerColor {
+    let colors = [
+        ContainerColor::Blue,
+        ContainerColor::Turquoise,
+        ContainerColor::Green,
+        ContainerColor::Yellow,
+        ContainerColor::Orange,
+        ContainerColor::Red,
+        ContainerColor::Pink,
+        ContainerColor::Purple,
+        ContainerColor::Toolbar,
+    ];
+    next_item(&colors, Some(&current))
+        .copied()
+        .unwrap_or(ContainerColor::Blue)
+}

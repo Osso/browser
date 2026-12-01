@@ -1,10 +1,12 @@
 //! Same-tab view replacement for site routing and manual container changes.
 
+use std::sync::Arc;
+
 use glib::object::ObjectExt as _;
 use wpe_platform::ViewExt as _;
 use wpe_webkit::{WebView, WebViewExt as _};
 
-use crate::containers::ContainerId;
+use crate::containers::{ContainerId, Containers};
 use crate::presenter::WaylandObject;
 
 use super::{EngineState, OpenHooks, TabId, report_failure};
@@ -21,9 +23,51 @@ pub(super) struct SiteRoute {
 }
 
 impl EngineState {
+    pub(super) async fn update_containers(
+        &mut self,
+        config: Arc<Containers>,
+    ) -> Result<(), String> {
+        let itp = self
+            .sessions
+            .find(None)
+            .is_some_and(|session| session.network.is_itp_enabled());
+        self.sessions.reconfigure(&config).await?;
+        self.containers.replace(config);
+        self.set_tracking_prevention(itp);
+        for tab in self.tabs.values().chain(self.pending.borrow().values()) {
+            self.refresh_tab_container_settings(&tab.web_view, tab.container.as_ref());
+        }
+        Ok(())
+    }
+
+    fn refresh_tab_container_settings(&self, view: &WebView, container: Option<&ContainerId>) {
+        if let Some(manager) = view.user_content_manager() {
+            manager.remove_all_filters();
+            if let Some(session) = self.sessions.find(container) {
+                session.add_site_filter(&manager);
+            }
+        }
+        self.apply_container_user_agent(view, container);
+    }
+
+    pub(super) fn apply_container_user_agent(
+        &self,
+        view: &WebView,
+        container: Option<&ContainerId>,
+    ) {
+        let config = self.containers.borrow();
+        let entry = container.and_then(|id| config.find(id));
+        let user_agent = entry
+            .map(|entry| entry.user_agent.as_str())
+            .filter(|agent| !agent.is_empty());
+        if let Some(settings) = view.settings() {
+            settings.set_user_agent(user_agent);
+        }
+    }
+
     pub(super) fn set_container(&mut self, tab: TabId, container: Option<ContainerId>) {
         if let Some(saved) = self.unloaded.get_mut(&tab) {
-            saved.change_container(&self.containers, container);
+            saved.change_container(&self.containers.borrow(), container);
             return;
         }
         let Some(current) = self.tabs.get(&tab) else {
@@ -31,8 +75,10 @@ impl EngineState {
             return;
         };
         let url = current.web_view.uri().map(String::from);
-        let required = url.as_deref().and_then(|url| self.containers.assigned(url));
-        let container = required.cloned().or(container);
+        let required = url
+            .as_deref()
+            .and_then(|url| self.containers.borrow().assigned(url).cloned());
+        let container = required.or(container);
         self.reopen(tab, container, url);
     }
 
@@ -136,8 +182,8 @@ impl OpenHooks {
         if !error.matches(BLOCKED_BY_CONTENT_FILTER) {
             return false;
         }
-        let Some(container) = self
-            .containers
+        let config = self.containers.borrow();
+        let Some(container) = config
             .assigned(url)
             .filter(|id| Some(*id) != self.container.as_ref())
         else {

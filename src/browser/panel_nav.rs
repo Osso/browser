@@ -199,7 +199,7 @@ impl Browser {
                 },
             ))
             .on_drop(cx.listener(move |this, dragged: &DraggedTab, window, cx| {
-                this.move_tab_to_panel(dragged.0, panel, window, cx)
+                this.drop_tab_on_panel(dragged.0, panel, window, cx)
             }))
             .on_mouse_up(
                 MouseButton::Right,

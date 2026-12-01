@@ -202,6 +202,21 @@ static PREFS: &[PrefEntry] = &[
         "omnibox.move_to_group_prefix",
         "Optional prefix for Move tab to group commands.",
     ),
+    sidebar_bool(
+        "containers.sort_by_name",
+        false,
+        "Sort container choices alphabetically instead of in creation order.",
+    ),
+    sidebar_bool(
+        "tabs.follow_automatic_move",
+        true,
+        "Switch to the destination panel when a rule moves the active tab.",
+    ),
+    sidebar_bool(
+        "menu.open_copy_in_container",
+        false,
+        "Show the Open copy in container submenu for web tabs.",
+    ),
     PrefEntry {
         name: "privacy.tracking_prevention",
         kind: PrefKind::Bool,

@@ -49,6 +49,18 @@ impl Browser {
             Action::SetContainer(destination) => {
                 self.reopen_menu_tabs(ids, destination, window, cx)
             }
+            Action::CopyInContainer(destination) => {
+                self.copy_tabs_to_container(ids, destination, window, cx)
+            }
+            Action::ConfigureSite => {
+                if let Some(&id) = ids.first() {
+                    self.open_site_editor(id, window, cx);
+                }
+            }
+            Action::NewInContainer(_)
+            | Action::CreateContainer
+            | Action::ManageContainers
+            | Action::ManageShortcuts => unreachable!("new-tab menu action"),
             Action::Color(color) => self.color_tabs(ids, color),
             Action::Sort(key, reverse) => self.sort_tabs(ids, key, reverse),
             Action::Pin(pinned) => {
@@ -145,6 +157,38 @@ impl Browser {
                     .send(Command::SetContainer(tab, container.clone()));
             }
             self.wake_tab(tab, window, cx);
+        }
+    }
+
+    fn copy_tabs_to_container(
+        &mut self,
+        ids: &[TabId],
+        container: Option<ContainerId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut last = None;
+        for &id in ids {
+            if self.is_internal_tab(id) {
+                continue;
+            }
+            let Some(panel) = self.tree.panel(id) else {
+                continue;
+            };
+            let url = self.tabs[&id].url.clone();
+            if let Some(copy) = self.create_web_tab_in(
+                panel,
+                Placement::AfterOpenerBranch(id),
+                container.clone(),
+                window,
+                cx,
+            ) {
+                self.load_tab_url(copy, &url, window, cx);
+                last = Some(copy);
+            }
+        }
+        if let Some(copy) = last {
+            self.select_tab(copy, window, cx);
         }
     }
 

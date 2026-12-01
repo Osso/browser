@@ -31,6 +31,7 @@ pub(super) struct TabMenu {
 pub(super) enum Target {
     Tab(TabId),
     Panel(PanelId),
+    NewTab(PanelId),
 }
 
 struct Menu {
@@ -74,6 +75,12 @@ pub(super) enum Action {
     MoveToNewWindow,
     ChooseWindow,
     SetContainer(Option<ContainerId>),
+    CopyInContainer(Option<ContainerId>),
+    ConfigureSite,
+    NewInContainer(Option<ContainerId>),
+    CreateContainer,
+    ManageContainers,
+    ManageShortcuts,
     Color(Option<u32>),
     Sort(SortKey, bool),
     Pin(bool),
@@ -177,6 +184,7 @@ impl Browser {
                 self.tab_menu_entries(&self.selection.menu_targets(&self.tree, tab), cx)?
             }
             Target::Panel(panel) => self.panel_menu_entries(panel),
+            Target::NewTab(panel) => self.new_tab_menu_entries(panel),
         };
         let viewport = window.viewport_size();
         let backdrop = div()
@@ -232,6 +240,18 @@ impl Browser {
         let panel_move = (!pinned).then_some(panel);
         let mut rows = vec![self.move_submenu(panel_move, self.other_windows_available(cx))];
         rows.extend(self.container_submenu(ids));
+        if self.prefs.borrow().bool("menu.open_copy_in_container") {
+            rows.push(self.open_copy_submenu());
+        }
+        let site = ids.len() == 1
+            && self.tabs.get(&ids[0]).is_some_and(|tab| {
+                tab.url.starts_with("https://") || tab.url.starts_with("http://")
+            });
+        rows.push(Row::conditional(
+            "Site settings",
+            site,
+            Action::ConfigureSite,
+        ));
         rows.extend([
             color_submenu((ids.len() == 1).then_some(color)),
             sort_submenu("Sort", true),
@@ -253,7 +273,7 @@ impl Browser {
     }
 
     fn container_submenu(&self, ids: &[TabId]) -> Option<Row> {
-        let containers = self.containers.entries();
+        let containers = self.ordered_containers();
         if containers.is_empty() || ids.iter().all(|&id| self.is_internal_tab(id)) {
             return None;
         }
@@ -281,6 +301,63 @@ impl Browser {
         Row::conditional(label, enabled, Action::SetContainer(destination))
     }
 
+    fn open_copy_submenu(&self) -> Row {
+        let choices = self.container_choice_rows(Action::CopyInContainer);
+        Row::submenu("Open copy in container", choices)
+    }
+
+    fn container_choice_rows(&self, action: fn(Option<ContainerId>) -> Action) -> Vec<Row> {
+        let mut rows = vec![Row::action("No container", action(None))];
+        rows.extend(
+            self.ordered_containers()
+                .into_iter()
+                .map(|entry| Row::action(entry.name.clone(), action(Some(entry.id.clone())))),
+        );
+        rows
+    }
+
+    pub(super) fn open_new_tab_menu(
+        &mut self,
+        panel: PanelId,
+        origin: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_tab_menu(Target::NewTab(panel), origin, window, cx);
+    }
+
+    fn new_tab_menu_entries(&self, _panel: PanelId) -> Menu {
+        let mut rows = self.container_choice_rows(Action::NewInContainer);
+        rows.extend([
+            Row::action("New container", Action::CreateContainer),
+            Row::Separator,
+            Row::action("Manage shortcuts", Action::ManageShortcuts),
+            Row::action("Manage containers", Action::ManageContainers),
+        ]);
+        Menu {
+            tools: Vec::new(),
+            rows,
+        }
+    }
+
+    fn run_new_tab_action(
+        &mut self,
+        panel: PanelId,
+        action: Action,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            Action::NewInContainer(container) => {
+                self.open_explicit_container_tab(panel, container, window, cx)
+            }
+            Action::CreateContainer => self.edit_container(None, Some(panel), window, cx),
+            Action::ManageContainers => self.show_container_list(window, cx),
+            Action::ManageShortcuts => self.edit_panel_popup(panel, window, cx),
+            _ => unreachable!("not a new-tab menu action"),
+        }
+    }
+
     fn run_menu_action(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         let Some(menu) = self.tab_menu.take() else {
             return;
@@ -292,6 +369,7 @@ impl Browser {
                 self.apply_tab_action(action, &ids, window, cx);
             }
             Target::Panel(panel) => self.run_panel_action(panel, action, window, cx),
+            Target::NewTab(panel) => self.run_new_tab_action(panel, action, window, cx),
         }
         cx.notify();
     }

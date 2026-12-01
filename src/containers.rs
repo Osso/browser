@@ -24,25 +24,31 @@ pub enum ContainerColor {
     Toolbar,
 }
 
-#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Container {
     pub id: ContainerId,
     pub name: String,
     pub color: ContainerColor,
     pub icon: String,
-    #[serde(default)]
-    sites: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sites: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub user_agent: String,
 }
 
-#[derive(Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Containers {
     #[serde(default, rename = "container", skip_serializing_if = "Vec::is_empty")]
     entries: Vec<Container>,
+    #[serde(default)]
+    next_id: u64,
 }
 
-const TEMPLATE: &str = "# Edit this file and restart the browser to apply changes.\n\
+const TEMPLATE: &str = "# Use Manage containers in the new-tab menu to edit these settings.\n\
 # [[container]]\n\
 # id = \"google\"\n\
 # name = \"Google\"\n\
@@ -70,21 +76,91 @@ impl Containers {
             fs::create_dir_all(directory)
                 .map_err(|error| format!("create {}: {error}", directory.display()))?;
         }
-        fs::write(path, format!("{TEMPLATE}\n{text}"))
-            .map_err(|error| format!("write {}: {error}", path.display()))
+        use std::io::Write as _;
+        let directory = path
+            .parent()
+            .ok_or("container file has no parent directory")?;
+        let mut file = tempfile::NamedTempFile::new_in(directory)
+            .map_err(|error| format!("create temporary container file: {error}"))?;
+        write!(file, "{TEMPLATE}\n{text}")
+            .map_err(|error| format!("write {}: {error}", path.display()))?;
+        file.persist(path)
+            .map_err(|error| format!("replace {}: {error}", path.display()))?;
+        Ok(())
     }
 
     fn parse(text: &str) -> Result<Self, String> {
         let mut config: Self = toml::from_str(text).map_err(|error| error.to_string())?;
+        config.validate()?;
+        Ok(config)
+    }
+
+    fn validate(&mut self) -> Result<(), String> {
         let mut ids = HashSet::new();
         let mut sites = HashSet::new();
-        for entry in &mut config.entries {
+        for entry in &mut self.entries {
             if !valid_id(&entry.id) || !ids.insert(entry.id.clone()) {
                 return Err(format!("invalid or duplicate container id {:?}", entry.id));
             }
+            if entry.name.trim().is_empty() {
+                return Err("Enter a container name.".into());
+            }
+            validate_proxy(entry.proxy.as_deref())?;
             normalize_sites(&mut entry.sites, &mut sites)?;
         }
-        Ok(config)
+        Ok(())
+    }
+
+    pub fn edit(&mut self, mut entry: Container) -> Result<ContainerId, String> {
+        if let Some(existing) = self
+            .entries
+            .iter_mut()
+            .find(|existing| existing.id == entry.id)
+        {
+            *existing = entry.clone();
+        } else {
+            loop {
+                self.next_id = self
+                    .next_id
+                    .checked_add(1)
+                    .ok_or("No container IDs remain")?;
+                entry.id = format!("identity-{}", self.next_id);
+                if self.find(&entry.id).is_none() {
+                    break;
+                }
+            }
+            self.entries.push(entry.clone());
+        }
+        self.validate()?;
+        Ok(entry.id)
+    }
+
+    pub fn remove(&mut self, id: &str) {
+        self.entries.retain(|entry| entry.id != id);
+    }
+
+    pub fn set_site(&mut self, host: &str, container: Option<&str>) -> Result<(), String> {
+        let site = normalize_site(host).ok_or("Enter a valid host name.")?;
+        for entry in &mut self.entries {
+            entry.sites.retain(|rule| rule != &site);
+        }
+        if let Some(id) = container {
+            let entry = self
+                .entries
+                .iter_mut()
+                .find(|entry| entry.id == id)
+                .ok_or("Unknown container.")?;
+            entry.sites.push(site);
+        }
+        Ok(())
+    }
+
+    pub fn ordered(&self, sort: bool) -> Vec<&Container> {
+        let mut entries: Vec<_> = self.entries.iter().collect();
+        if sort {
+            entries.sort_by_cached_key(|entry| entry.name.to_lowercase());
+        }
+        entries
     }
 
     pub fn entries(&self) -> &[Container] {
@@ -114,6 +190,33 @@ impl Containers {
             .iter()
             .flat_map(|entry| entry.sites.iter().map(|site| (&entry.id, site.as_str())))
     }
+}
+
+impl Container {
+    pub fn draft() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            color: ContainerColor::Blue,
+            icon: "fingerprint".into(),
+            sites: Vec::new(),
+            proxy: None,
+            user_agent: String::new(),
+        }
+    }
+}
+
+fn validate_proxy(proxy: Option<&str>) -> Result<(), String> {
+    let Some(proxy) = proxy else { return Ok(()) };
+    let url = Url::parse(proxy).map_err(|_| "Enter an HTTP or SOCKS5 proxy URL.")?;
+    let supported = matches!(url.scheme(), "http" | "https" | "socks5" | "socks5h");
+    if !supported || url.host().is_none() || url.port_or_known_default().is_none() {
+        return Err("Enter an HTTP or SOCKS5 proxy URL with a host and port.".into());
+    }
+    if !matches!(url.path(), "" | "/") || url.query().is_some() || url.fragment().is_some() {
+        return Err("A proxy URL cannot include a path, query or fragment.".into());
+    }
+    Ok(())
 }
 
 fn valid_id(id: &str) -> bool {
@@ -202,6 +305,35 @@ sites = ["ACCOUNTS.GOOGLE.COM.", "127.0.0.1"]
         let config = Containers::parse(CONFIG).unwrap();
         config.save(&path).unwrap();
         assert_eq!(Containers::load_or_create(&path).unwrap(), config);
+    }
+
+    #[test]
+    fn edited_containers_keep_ids_across_reload_and_retired_ids_are_not_reused() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("containers.toml");
+        let mut config = Containers::default();
+        let mut entry = Container::draft();
+        entry.name = "Zulu".into();
+        entry.proxy = Some("http://127.0.0.1:5080".into());
+        let first = config.edit(entry).unwrap();
+        let mut entry = Container::draft();
+        entry.name = "Alpha".into();
+        let second = config.edit(entry).unwrap();
+        config.set_site("EXAMPLE.ORG.", Some(&first)).unwrap();
+        config.set_site("example.org", Some(&second)).unwrap();
+        assert_eq!(
+            config.assigned("https://docs.example.org/").unwrap(),
+            &second
+        );
+        assert_eq!(config.ordered(true)[0].id, second);
+        assert_eq!(config.ordered(false)[0].id, first);
+        config.remove(&first);
+        config.save(&path).unwrap();
+        let mut reopened = Containers::load_or_create(&path).unwrap();
+        assert_eq!(reopened, config);
+        let mut entry = Container::draft();
+        entry.name = "Replacement".into();
+        assert_ne!(reopened.edit(entry).unwrap(), first);
     }
 
     #[test]

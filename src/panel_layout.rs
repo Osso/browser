@@ -136,6 +136,10 @@ pub struct Panel {
     pub color: ContainerColor,
     // The four original panels store their container in the scalar preferences.
     pub default_container: Option<String>,
+    /// Empty means no override; an empty ID explicitly selects the temporary session.
+    pub drop_container: Option<String>,
+    pub move_rules: Vec<MoveRule>,
+    pub move_excluded_to: Option<PanelId>,
     pub locked_panel: bool,
     pub skip_on_switching: bool,
     pub no_empty: bool,
@@ -151,6 +155,9 @@ impl Default for Panel {
             icon: PanelIcon::Tabs,
             color: ContainerColor::Toolbar,
             default_container: None,
+            drop_container: None,
+            move_rules: Vec::new(),
+            move_excluded_to: None,
             locked_panel: false,
             skip_on_switching: false,
             no_empty: false,
@@ -158,6 +165,40 @@ impl Default for Panel {
             linked_bookmark_folder: None,
         }
     }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default)]
+pub struct MoveRule {
+    pub url: String,
+    pub container: Option<String>,
+    pub top_level_only: bool,
+}
+
+impl MoveRule {
+    pub fn matches(&self, url: &str, container: Option<&str>, top_level: bool) -> bool {
+        if self.top_level_only && !top_level {
+            return false;
+        }
+        if let Some(assigned) = self.container.as_deref() {
+            if assigned != container.unwrap_or("") {
+                return false;
+            }
+        }
+        if self.url.is_empty() {
+            return self.container.is_some();
+        }
+        match rule_regex(&self.url) {
+            Some(Ok(pattern)) => pattern.is_match(url),
+            Some(Err(_)) => false,
+            None => url.contains(&self.url),
+        }
+    }
+}
+
+fn rule_regex(pattern: &str) -> Option<Result<regex::Regex, regex::Error>> {
+    let pattern = pattern.strip_prefix('/')?.strip_suffix('/')?;
+    Some(regex::Regex::new(pattern))
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -288,8 +329,14 @@ impl PanelLayout {
     }
 
     pub fn remove(&mut self, id: PanelId) {
-        if self.panels.len() > 1 {
-            self.panels.retain(|panel| panel.id != id);
+        if self.panels.len() <= 1 {
+            return;
+        }
+        self.panels.retain(|panel| panel.id != id);
+        for panel in &mut self.panels {
+            if panel.move_excluded_to == Some(id) {
+                panel.move_excluded_to = None;
+            }
         }
     }
 
@@ -306,6 +353,31 @@ impl PanelLayout {
         self.panels.iter().position(|panel| panel.id == id)
     }
 
+    pub fn route_tab(
+        &self,
+        current: PanelId,
+        url: &str,
+        container: Option<&str>,
+        top_level: bool,
+    ) -> Option<PanelId> {
+        let route = self.panels.iter().find(|panel| {
+            panel
+                .move_rules
+                .iter()
+                .any(|rule| rule.matches(url, container, top_level))
+        });
+        if let Some(panel) = route {
+            return (panel.id != current).then_some(panel.id);
+        }
+        let panel = self.find(current)?;
+        if panel.move_rules.is_empty()
+            || !(url.starts_with("https://") || url.starts_with("http://"))
+        {
+            return None;
+        }
+        panel.move_excluded_to.filter(|&id| id != current)
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         let mut ids = HashSet::new();
         for panel in &self.panels {
@@ -314,6 +386,13 @@ impl PanelLayout {
                     "invalid tab panel {:?} (ID {})",
                     panel.name, panel.id
                 ));
+            }
+        }
+        for panel in &self.panels {
+            for rule in &panel.move_rules {
+                if let Some(Err(error)) = rule_regex(&rule.url) {
+                    return Err(format!("Invalid URL rule for {}: {error}", panel.name));
+                }
             }
         }
         for panel in &self.auxiliary {

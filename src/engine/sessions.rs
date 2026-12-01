@@ -7,11 +7,11 @@ use std::path::{Path, PathBuf};
 
 use serde_json::json;
 use wpe_webkit::{
-    CookiePersistentStorage, NetworkSession, UserContentFilter, UserContentFilterStore,
-    UserContentManager,
+    CookiePersistentStorage, NetworkProxyMode, NetworkProxySettings, NetworkSession,
+    NetworkSessionExtManual as _, UserContentFilter, UserContentFilterStore, UserContentManager,
 };
 
-use crate::containers::{ContainerId, Containers};
+use crate::containers::{Container, ContainerId, Containers};
 
 pub(super) struct Session {
     pub network: NetworkSession,
@@ -41,19 +41,43 @@ pub(super) struct Sessions {
 
 impl Sessions {
     pub async fn open(containers: &Containers) -> Result<Self, String> {
+        let mut sessions = Self {
+            shared: Session::new(NetworkSession::new_ephemeral(), None)?,
+            named: HashMap::new(),
+        };
+        sessions.reconfigure(containers).await?;
+        Ok(sessions)
+    }
+
+    pub async fn reconfigure(&mut self, containers: &Containers) -> Result<(), String> {
         let cache = xdg_root("XDG_CACHE_HOME", ".cache")?;
         let data = xdg_root("XDG_DATA_HOME", ".local/share")?;
         let filters = UserContentFilterStore::new(path_str(&cache.join("site-rules"))?);
-        let shared_filter = compile_filter(&filters, containers, None).await?;
-        let shared = Session::new(NetworkSession::new_ephemeral(), shared_filter)?;
+        let shared = compile_filter(&filters, containers, None).await?;
         let mut named = HashMap::new();
-        for container in containers.entries() {
-            let id = &container.id;
-            let network = open_persistent_session(&data, &cache, id)?;
-            let filter = compile_filter(&filters, containers, Some(id)).await?;
-            named.insert(id.clone(), Session::new(network, filter)?);
+        for entry in containers.entries() {
+            let filter = compile_filter(&filters, containers, Some(&entry.id)).await?;
+            let network = self.network_for(&data, &cache, &entry.id)?;
+            named.insert(entry.id.clone(), Session::new(network, filter)?);
         }
-        Ok(Self { shared, named })
+        for entry in containers.entries() {
+            apply_proxy(&named[&entry.id].network, entry);
+        }
+        self.shared.filter = shared;
+        self.named = named;
+        Ok(())
+    }
+
+    fn network_for(
+        &self,
+        data: &Path,
+        cache: &Path,
+        id: &ContainerId,
+    ) -> Result<NetworkSession, String> {
+        if let Some(session) = self.named.get(id) {
+            return Ok(session.network.clone());
+        }
+        open_persistent_session(data, cache, id)
     }
 
     pub fn find(&self, id: Option<&ContainerId>) -> Option<&Session> {
@@ -68,6 +92,15 @@ impl Sessions {
             .chain(self.named.values())
             .map(|session| &session.network)
     }
+}
+
+fn apply_proxy(session: &NetworkSession, entry: &Container) {
+    let Some(proxy) = entry.proxy.as_deref() else {
+        session.set_proxy_settings(NetworkProxyMode::NoProxy, None);
+        return;
+    };
+    let mut settings = NetworkProxySettings::new(Some(proxy), &[]);
+    session.set_proxy_settings(NetworkProxyMode::Custom, Some(&mut settings));
 }
 
 fn open_persistent_session(data: &Path, cache: &Path, id: &str) -> Result<NetworkSession, String> {

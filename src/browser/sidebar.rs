@@ -656,6 +656,13 @@ impl Browser {
             .child(
                 new_tab_button("new-tab", icon::PLUS, self.sidebar_appearance.frame_fg())
                     .flex_1()
+                    .on_mouse_up(
+                        MouseButton::Right,
+                        cx.listener(|this, event: &MouseUpEvent, window, cx| {
+                            this.open_new_tab_menu(this.active_panel, event.position, window, cx);
+                            cx.stop_propagation();
+                        }),
+                    )
                     .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
                         if event.modifiers().control {
                             this.open_plus_child(None, window, cx);

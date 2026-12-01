@@ -116,6 +116,7 @@ impl Browser {
         let popup = self.panel_popup.as_ref()?;
         let content = match popup {
             PanelPopup::Edit(editor) => self.render_panel_editor(editor, cx).into_any_element(),
+            PanelPopup::Identities(popup) => self.render_identity_popup(popup, cx),
             PanelPopup::Remove { panel, error } => self
                 .render_panel_removal(*panel, error.as_deref(), cx)
                 .into_any_element(),
@@ -430,7 +431,7 @@ fn editor_footer(creating: bool, cx: &mut Context<Browser>) -> Div {
         )
 }
 
-fn cancel_button(cx: &mut Context<Browser>) -> Stateful<Div> {
+pub(super) fn cancel_button(cx: &mut Context<Browser>) -> Stateful<Div> {
     popup_button("cancel-panel-popup", "Cancel").on_click(cx.listener(|this, _, window, cx| {
         this.close_panel_popup(window, cx);
     }))
@@ -448,7 +449,10 @@ fn panel_popup_frame(content: AnyElement, appearance: &SidebarAppearance) -> Sta
         .child(div().flex_none().child(content))
 }
 
-fn popup_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
+pub(super) fn popup_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+) -> Stateful<Div> {
     div()
         .id(id)
         .px_2()
@@ -459,15 +463,15 @@ fn popup_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Sta
         .child(label.into())
 }
 
-fn heading(label: &'static str) -> Div {
+pub(super) fn heading(label: &'static str) -> Div {
     div().font_weight(FontWeight::SEMIBOLD).child(label)
 }
 
-fn field_label(label: &'static str) -> Div {
+pub(super) fn field_label(label: &'static str) -> Div {
     div().text_size(scaled_px(12.)).child(label)
 }
 
-fn error_text(error: &str) -> Div {
+pub(super) fn error_text(error: &str) -> Div {
     div()
         .text_color(container_color(ContainerColor::Red))
         .child(error.to_owned())

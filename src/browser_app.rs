@@ -129,6 +129,13 @@ fn shared_engine(window: &Window, cx: &mut App) -> Rc<Engine> {
     engine
 }
 
+pub(crate) fn update_profile_containers(
+    containers: std::sync::Arc<crate::containers::Containers>,
+    cx: &mut App,
+) {
+    cx.global_mut::<BrowserApp>().profile.containers = containers;
+}
+
 pub(crate) fn windows(cx: &App) -> Vec<BrowserWindow> {
     cx.global::<BrowserApp>()
         .windows

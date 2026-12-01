@@ -76,6 +76,7 @@ pub enum Command {
     },
     /// Reopens the current URL without moving or renumbering the tab.
     SetContainer(TabId, Option<ContainerId>),
+    UpdateContainers(Arc<Containers>),
     Back(TabId),
     Forward(TabId),
     Reload(TabId),
@@ -380,6 +381,11 @@ async fn run_commands(
         };
     while let Some(input) = next_engine_input(&mut commands, &mut pending_routes).await {
         match input {
+            EngineInput::Command(Command::UpdateContainers(config)) => {
+                if let Err(error) = state.update_containers(config).await {
+                    report_failure(&events, error);
+                }
+            }
             EngineInput::Command(command) => state.handle(command),
             EngineInput::SiteRoute(route) => state.route_tab(route),
         }
@@ -923,7 +929,7 @@ struct EngineState {
     presenter: Rc<RefCell<Presenter>>,
     keycodes: Keycodes,
     sessions: Sessions,
-    containers: Arc<Containers>,
+    containers: Rc<RefCell<Arc<Containers>>>,
     routes: UnboundedSender<SiteRoute>,
     tabs: HashMap<TabId, EngineTab>,
     unloaded: HashMap<TabId, UnloadedTab>,
@@ -952,7 +958,7 @@ impl EngineState {
             web_context: WebContext::new(),
             presenter,
             sessions,
-            containers,
+            containers: Rc::new(RefCell::new(containers)),
             routes,
             tabs: HashMap::new(),
             unloaded: HashMap::new(),
@@ -1070,6 +1076,7 @@ impl EngineState {
             | Command::CloseWindow(..)
             | Command::MoveTabs { .. }
             | Command::SetContainer(..)
+            | Command::UpdateContainers(..)
             | Command::Activate(..)
             | Command::Resize { .. }
             | Command::Recommit(_)
@@ -1147,6 +1154,7 @@ impl EngineState {
             .network_session(&session.network)
             .user_content_manager(&session_content_manager(session))
             .build();
+        self.apply_container_user_agent(&web_view, container);
         let view = web_view.wpe_view().ok_or("WebView has no WPEView")?;
         Ok((web_view, view))
     }
@@ -1249,7 +1257,7 @@ fn session_content_manager(session: &Session) -> UserContentManager {
 #[derive(Clone)]
 struct OpenHooks {
     container: Option<ContainerId>,
-    containers: Arc<Containers>,
+    containers: Rc<RefCell<Arc<Containers>>>,
     routes: UnboundedSender<SiteRoute>,
     events: UnboundedSender<Event>,
     tab_ids: Arc<AtomicU64>,

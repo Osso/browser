@@ -140,9 +140,8 @@ impl Browser {
             .get(&self.active)
             .and_then(|tab| tab.container.as_ref());
         let containers = self
-            .containers
-            .entries()
-            .iter()
+            .ordered_containers()
+            .into_iter()
             .filter(|item| Some(&item.id) != current);
         let containers = containers.map(|item| CommandTarget {
             command: PanelCommand::Reopen(Some(item.id.clone())),
