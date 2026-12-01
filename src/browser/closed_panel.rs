@@ -69,6 +69,19 @@ impl Browser {
     }
 
     pub(super) fn undo_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.restore_newest_close(RestoreScope::Entry, window, cx);
+    }
+
+    pub(super) fn undo_close_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.restore_newest_close(RestoreScope::Tab, window, cx);
+    }
+
+    fn restore_newest_close(
+        &mut self,
+        scope: RestoreScope,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let newest = self
             .closed_tabs
             .list()
@@ -78,7 +91,7 @@ impl Browser {
             return;
         };
         let options = RestoreOptions {
-            scope: RestoreScope::Entry,
+            scope,
             activate: true,
             target: None,
         };

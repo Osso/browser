@@ -489,6 +489,11 @@ def check_multi_unload_close(probe):
     probe.seat.move(*PAGE_MIDDLE)
     probe.page("Birch document")
     probe.session("present")
+    probe.context(probe.row("Cedar"))
+    probe.tool(0)
+    probe.rows("Birch", "Atlas", "Cedar")
+    probe.seat.move(*PAGE_MIDDLE)
+    probe.page("Atlas document")
 
 
 def shortcut_case(probe):

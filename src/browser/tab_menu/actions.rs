@@ -34,7 +34,7 @@ impl Browser {
     ) {
         self.focus_content(window, cx);
         match action {
-            Action::Undo => self.undo_close(window, cx),
+            Action::Undo => self.undo_close_tab(window, cx),
             Action::Mute(muted) => self.mute_tabs(ids, muted, cx),
             Action::Reload => self.reload_tabs(ids, window, cx),
             Action::Bookmark => self.bookmark_tabs(ids, window, cx),
