@@ -211,7 +211,8 @@ def address_shortcut(image, probe):
     # The shortcut opens the URL suggestion. Its larger text excludes the
     # selected address field's highlight, which OCR can read as punctuation.
     suggestion = region_text(image, SEARCH_ROW, psm=7)
-    return f"go to {probe}" in suggestion, suggestion
+    _, label, url = suggestion.partition("go to ")
+    return bool(label) and "".join(url.split()) == probe, suggestion
 
 
 def enter_query(seat):
