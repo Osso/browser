@@ -478,7 +478,6 @@ impl Browser {
         .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
             this.extend_close_range(id, event, cx)
         }))
-        .on_drag(DraggedTab(id), self.drag_preview(id))
         .when(!self.sidebar_is_previewing_or_filtering(), |tab| {
             tab.on_drag(DraggedTab(id), self.drag_preview(id))
         })
