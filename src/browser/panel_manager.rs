@@ -6,7 +6,8 @@ use std::cell::Ref;
 
 use gpui_kit::*;
 
-use super::{Browser, SidebarView};
+use super::Browser;
+use super::sidebar_search::Destination;
 use crate::containers::ContainerId;
 use crate::engine::TabId;
 use crate::panel_layout::{Panel, PanelLayout};
@@ -187,9 +188,8 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.sidebar_view = SidebarView::Tabs;
-        self.active_panel = panel;
         if tabs.is_empty() {
+            self.select_panel(panel, window, cx);
             self.open_tab(panel, Placement::PanelStart, None, window, cx);
             return;
         }
@@ -220,6 +220,9 @@ impl Browser {
         let mut layout = self.panel_layout();
         layout.remove(panel);
         self.prefs.borrow_mut().save_panel_layout(layout)?;
+        if self.sidebar_destination() == Destination::Tabs(panel) {
+            self.clear_sidebar_search(window, cx);
+        }
         self.finish_panel_removal(panel, move_to, next, &tabs, window, cx);
         Ok(())
     }

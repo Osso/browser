@@ -13,7 +13,7 @@ use super::sidebar_search::{Destination, ResultKey, result_style};
 use super::style::{self, container_color, icon, scaled_px};
 use super::tab_adornments::{badge_mark, color_layer, unread_mark, urgent_dot};
 use super::tab_menu::Target;
-use super::{Browser, SidebarView, TabState};
+use super::{Browser, TabState};
 use crate::engine::TabId;
 use crate::panel_layout::NewTabButton;
 use crate::tabs::{PanelId, Row, Zone};

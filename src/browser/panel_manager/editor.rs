@@ -125,20 +125,13 @@ impl Browser {
                 .inset_0()
                 .occlude()
                 .child(
-                    v_flex()
-                        .id("panel-popup")
+                    div()
                         .absolute()
                         .top(scaled_px(style::SIDEBAR_TOP + style::NAV_HEIGHT))
+                        .bottom(scaled_px(style::MARGIN))
                         .left(scaled_px(style::MARGIN))
                         .right(scaled_px(style::MARGIN))
-                        .max_h_full()
-                        .overflow_y_scroll()
-                        .p_2()
-                        .gap_1()
-                        .rounded(scaled_px(style::RADIUS))
-                        .bg(style::toolbar_bg())
-                        .shadow_lg()
-                        .child(content),
+                        .child(panel_popup_frame(content)),
                 )
                 .into_any_element(),
         )
@@ -419,6 +412,18 @@ fn cancel_button(cx: &mut Context<Browser>) -> Stateful<Div> {
     popup_button("cancel-panel-popup", "Cancel").on_click(cx.listener(|this, _, window, cx| {
         this.close_panel_popup(window, cx);
     }))
+}
+
+fn panel_popup_frame(content: AnyElement) -> Stateful<Div> {
+    v_flex()
+        .id("panel-popup")
+        .max_h_full()
+        .overflow_y_scroll()
+        .p_2()
+        .rounded(scaled_px(style::RADIUS))
+        .bg(style::toolbar_bg())
+        .shadow_lg()
+        .child(div().flex_none().child(content))
 }
 
 fn popup_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {

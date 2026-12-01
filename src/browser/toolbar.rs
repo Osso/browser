@@ -110,11 +110,14 @@ fn autofill_row(origin: String) -> Suggestion {
 fn build_panel_suggestions(query: &str, prefs: &Prefs) -> Vec<Suggestion> {
     suggest_panel_commands(query, prefs)
         .into_iter()
-        .map(|command| Suggestion {
-            icon: style::icon::TABS,
-            title: command.title(),
-            detail: None,
-            target: SuggestionTarget::Panel(command),
+        .filter_map(|command| {
+            let panel = prefs.panel_layout().find(command.panel)?;
+            Some(Suggestion {
+                icon: panel.icon.asset(),
+                title: command.title(panel),
+                detail: None,
+                target: SuggestionTarget::Panel(command),
+            })
         })
         .collect()
 }

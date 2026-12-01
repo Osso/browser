@@ -9,11 +9,11 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::bookmarks_panel::BookmarkOpen;
-use super::sidebar::PANELS;
 use super::style::scaled_px;
 use super::{Browser, SidebarView, ToggleSearch, style};
 use crate::bookmarks::{BookmarkId, Kind};
 use crate::engine::TabId;
+use crate::panel_layout::Panel;
 use crate::settings::{SearchBarMode, SearchPanelSwitch, SidebarSearchSettings};
 use crate::tabs::{PanelId, Row};
 
@@ -61,11 +61,10 @@ fn is_cjk(character: char) -> bool {
     matches!(character, '\u{3040}'..='\u{312f}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{ac00}'..='\u{d7a3}')
 }
 
-fn named_panel(needle: &str) -> Option<Destination> {
-    let tab_panels = PANELS
+fn named_panel(needle: &str, panels: &[Panel]) -> Option<Destination> {
+    let tab_panels = panels
         .iter()
-        .enumerate()
-        .map(|(index, panel)| (panel.name, Destination::Tabs(index)));
+        .map(|panel| (panel.name.as_str(), Destination::Tabs(panel.id)));
     let other_panels = [
         ("Bookmarks", Destination::Bookmarks),
         ("History", Destination::History),
@@ -363,7 +362,10 @@ impl Browser {
             return;
         }
         match &query {
-            Query::Panel(name) => self.sidebar_search.preview = named_panel(name),
+            Query::Panel(name) => {
+                let prefs = self.prefs.borrow();
+                self.sidebar_search.preview = named_panel(name, prefs.panel_layout().panels());
+            }
             Query::Empty => self.sidebar_search.preview = None,
             Query::Items(_) if matches!(self.sidebar_search.query, Query::Panel(_)) => {
                 self.sidebar_search.preview = None;
@@ -561,7 +563,9 @@ impl Browser {
         let Some(needle) = self.sidebar_search.needle() else {
             return;
         };
-        let next = (0..PANELS.len())
+        let next = self
+            .panel_ids()
+            .into_iter()
             .filter(|panel| *panel != active)
             .find(|panel| !self.searched_tab_rows(*panel, needle).is_empty());
         if let Some(panel) = next {

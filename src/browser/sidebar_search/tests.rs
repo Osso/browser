@@ -41,9 +41,17 @@ fn filters_folded_tab_trees_without_changing_the_fold() {
 #[test]
 fn parses_panel_queries_without_filtering_panel_contents() {
     assert_eq!(Query::parse(". yOuT"), Query::Panel("yout".into()));
-    assert_eq!(named_panel("yout"), Some(Destination::Tabs(2)));
-    assert_eq!(named_panel("hist"), Some(Destination::History));
-    assert_eq!(named_panel("missing"), None);
+    let mut layout = crate::panel_layout::PanelLayout::default();
+    let id = layout.insert(Panel {
+        name: "Reference".into(),
+        ..Panel::default()
+    });
+    layout.reorder(id, 0);
+    let panels = layout.panels();
+    assert_eq!(named_panel("refer", panels), Some(Destination::Tabs(id)));
+    assert_eq!(named_panel("yout", panels), Some(Destination::Tabs(2)));
+    assert_eq!(named_panel("hist", panels), Some(Destination::History));
+    assert_eq!(named_panel("missing", panels), None);
     assert_eq!(Query::parse("r"), Query::Empty);
     assert_eq!(Query::parse("猫"), Query::Items("猫".into()));
 }

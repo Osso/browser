@@ -8,9 +8,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::sidebar::{DraggedTab, nav_bar_frame, nav_button};
+use super::sidebar_search::Destination;
 use super::style::{self, container_color, icon, scaled_px};
 use super::tab_menu::Target;
-use super::{Browser, SidebarView};
+use super::{Browser, ToggleSearch};
 use crate::panel_layout::{NavControl, NavItem, nav_items};
 use crate::tabs::PanelId;
 
@@ -76,6 +77,8 @@ impl Browser {
                     let empty = self.tree.count(panel) == 0;
                     self.manually_hidden_panels.contains(&panel) || (hide_empty && empty)
                 }),
+                NavItem::Control(NavControl::Search)
+                    if prefs.str("search.bar_mode") != "dynamic" => {}
                 NavItem::Control(control) => plan.visible.push(Entry::Control(control)),
                 NavItem::Spacer if !inline => plan.visible.push(Entry::Spacer),
                 NavItem::Delimiter if !inline => plan.visible.push(Entry::Delimiter),
@@ -111,7 +114,7 @@ impl Browser {
     fn render_nav_panel(&self, id: PanelId, picker: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let panel = self.panel(id);
         let color = container_color(panel.color);
-        let active = self.active_panel == id && self.sidebar_view == SidebarView::Tabs;
+        let active = self.sidebar_destination() == Destination::Tabs(id);
         let label = SharedString::from(panel.name.clone());
         let button = nav_item_button(
             ("panel", id),
@@ -121,7 +124,7 @@ impl Browser {
             active,
             picker,
         );
-        let count = self.nav_panel_count(id, cx);
+        let count = self.nav_panel_count(id);
         button
             .when_some(count, |button, count| {
                 button.child(count_badge(count, picker))
@@ -163,20 +166,19 @@ impl Browser {
             }))
     }
 
-    fn nav_panel_count(&self, panel: PanelId, cx: &App) -> Option<String> {
+    fn nav_panel_count(&self, panel: PanelId) -> Option<String> {
         if !self.prefs.borrow().bool("sidebar.nav_counts") {
             return None;
         }
         let count = self.tree.count(panel);
-        let query = self.nav_search_query(cx);
-        if query.is_empty() {
+        let Some(query) = self.sidebar_search.needle() else {
             return (count != 0).then(|| count.to_string());
-        }
+        };
         let matches = self
             .tree
             .panel_tab_ids(panel, false)
             .into_iter()
-            .filter(|&id| self.nav_search_matches(id, &query))
+            .filter(|&id| self.tab_matches_search(id, query))
             .count();
         (count != 0).then(|| format!("{matches}/{count}"))
     }
@@ -261,7 +263,7 @@ impl Browser {
         match control {
             NavControl::AddPanel => ("New panel", ADD_PANEL, false),
             NavControl::Settings => ("Settings", icon::SETTINGS, false),
-            NavControl::Search => ("Search tabs", icon::SEARCH, self.nav_popups.search_open()),
+            NavControl::Search => ("Search tabs", icon::SEARCH, self.sidebar_search_visible()),
             NavControl::Remute => (
                 "Remute audio tabs",
                 if self.tabs.values().any(|tab| tab.muted) {
@@ -276,12 +278,12 @@ impl Browser {
             NavControl::Bookmarks => (
                 "Bookmarks",
                 BOOKMARKS,
-                self.sidebar_view == SidebarView::Bookmarks,
+                self.sidebar_destination() == Destination::Bookmarks,
             ),
             NavControl::History => (
                 "History",
                 icon::CLOCK,
-                self.sidebar_view == SidebarView::History,
+                self.sidebar_destination() == Destination::History,
             ),
             NavControl::RecentlyClosed => ("Recently closed", RECENT, self.nav_popups.recent_open),
         }
@@ -296,7 +298,7 @@ impl Browser {
         match control {
             NavControl::AddPanel => self.create_panel_popup(Vec::new(), window, cx),
             NavControl::Settings => self.open_config(window, cx),
-            NavControl::Search => self.toggle_nav_search(window, cx),
+            NavControl::Search => self.toggle_sidebar_search(&ToggleSearch, window, cx),
             NavControl::Remute => self.remute_audio_tabs(cx),
             NavControl::Collapse => self.tree.collapse_inactive(self.active_panel, self.active),
             NavControl::Expand => self.tree.expand_panel(self.active_panel),

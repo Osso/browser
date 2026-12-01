@@ -2,8 +2,8 @@
 
 use gpui_kit::{Context, Window};
 
-use super::sidebar::PANELS;
 use super::{Browser, SidebarView};
+use crate::panel_layout::Panel;
 use crate::prefs::Prefs;
 use crate::tabs::PanelId;
 
@@ -36,8 +36,8 @@ pub(super) struct PanelCommand {
 }
 
 impl PanelCommand {
-    pub(super) fn title(self) -> String {
-        format!("{}: {}", self.action.label(), PANELS[self.panel].name)
+    pub(super) fn title(self, panel: &Panel) -> String {
+        format!("{}: {}", self.action.label(), panel.name)
     }
 }
 
@@ -58,7 +58,12 @@ pub(super) fn suggest_panel_commands(query: &str, prefs: &Prefs) -> Vec<PanelCom
             continue;
         }
         let prefix = prefs.str(prefix).trim().to_lowercase();
-        matches.extend(match_panel_action(action, &query, &prefix));
+        matches.extend(match_panel_action(
+            action,
+            &query,
+            &prefix,
+            prefs.panel_layout().panels(),
+        ));
     }
     matches.sort_by_key(|&(priority, _)| std::cmp::Reverse(priority));
     matches.into_iter().map(|(_, command)| command).collect()
@@ -68,6 +73,7 @@ fn match_panel_action(
     action: PanelAction,
     query: &str,
     prefix: &str,
+    panels: &[Panel],
 ) -> Vec<((bool, u8), PanelCommand)> {
     let prefixed = !prefix.is_empty() && query.starts_with(prefix);
     let needle = if prefixed {
@@ -75,12 +81,17 @@ fn match_panel_action(
     } else {
         query
     };
-    PANELS
+    panels
         .iter()
-        .enumerate()
-        .filter_map(|(panel, spec)| {
-            let rank = match_rank(&spec.name.to_lowercase(), needle)?;
-            Some(((prefixed, rank), PanelCommand { action, panel }))
+        .filter_map(|panel| {
+            let rank = match_rank(&panel.name.to_lowercase(), needle)?;
+            Some((
+                (prefixed, rank),
+                PanelCommand {
+                    action,
+                    panel: panel.id,
+                },
+            ))
         })
         .collect()
 }
@@ -109,6 +120,9 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.panel_exists(command.panel) {
+            return;
+        }
         match command.action {
             PanelAction::Switch => self.select_panel(command.panel, window, cx),
             PanelAction::Move => self.move_active_tab_by_address(command.panel, window, cx),
@@ -130,6 +144,7 @@ impl Browser {
         self.selection.clear();
         self.select_tab(self.active, window, cx);
         self.sidebar_panel_changed(from, window, cx);
+        self.fill_empty_panels(window, cx);
     }
 }
 
@@ -148,7 +163,7 @@ mod tests {
         let query = panel_command_query("  = RdDt ").unwrap();
         let titles: Vec<_> = suggest_panel_commands(query, &prefs)
             .into_iter()
-            .map(PanelCommand::title)
+            .map(|command| command.title(prefs.panel_layout().find(command.panel).unwrap()))
             .collect();
         assert_eq!(
             titles,
