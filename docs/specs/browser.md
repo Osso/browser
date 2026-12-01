@@ -97,6 +97,7 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [x] Drag a panel button onto another panel button to reorder the panels. Reordering and renaming do not change a panel's ID or its tabs (`panels_check.py`, `panel_layout.rs`).
 - [x] **Remove panel** asks whether to close its tabs or move them to a remaining panel. Leave at least one panel. Moving tabs preserves their branch and pinned state (`panels_check.py`, `tabs/menu.rs`).
 - [x] Save panel definitions and order in `prefs.toml`; restore them at startup (`panels_check.py`, `prefs.rs`).
+- [x] Restore a pinned opener’s link to its automatic group in each panel. New children reuse the restored group (`previous_session.rs`: `restores_group_links_with_the_new_ids_and_group_panel`).
 - [x] Restore tabs into their saved panel identities after renaming and reordering panels. Keep the original session keys. If a saved panel was removed, restore its tabs in the active remaining panel (`previous_session.rs`, `panels_check.py`).
 - [x] A keep-nonempty panel replaces its last closed regular tab with a blank one in its default container (`panels_check.py`).
 - [x] Configured search, remute audio, collapse and expand controls perform their respective actions (`panels_check.py`).
@@ -134,7 +135,7 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [x] The same-type search policy keeps the query when switching named bookmark panels, but searches only the target folder. The linked bookmark shortcut opens the current tab panel's subpanel and moves up its folder path until the top level, where the shortcut closes it (`search_check.py`: named bookmark roots and linked bookmark subpanel).
 - [x] Numbered tab shortcuts include folded descendants and exclude global pinned tiles. Numbered panel shortcuts can target distinct tab, bookmark and History panels. The panel-settings shortcut opens the editor for the current or selected stable panel ID (`mouse_check.py`: tree, pinned duplicate, and panel shortcut targets).
 - [x] Named-template shortcuts use the same clipboard formatting settings as the tab and bookmark menus and honor the current selection. Title and URL shortcuts also use these format settings (`search_check.py`: named bookmark template; `bookmarks_panel/selection.rs`: copy format unit tests).
-- [x] Rebindable Duplicate and pointer duplication copy the source tab's back/forward history into a distinct tab in the same container. The optional cookie-clear gesture removes matching host cookie records from that tab's session, not cookies for unrelated hosts (`mouse_check.py`: duplicate history, pinned duplicate, and clear site cookie).
+- [x] Rebindable Duplicate and pointer duplication copy the source tab's back/forward history into a distinct tab in the same container. The optional cookie-clear gesture removes cookie records for the tab’s registrable domain from that tab's session, not cookies for unrelated domains (`mouse_check.py`: duplicate history, pinned duplicate, and clear site cookie).
 - [x] Configured vertical wheel switching in a filtered tab view uses only matching unpinned tabs and any shown pins. Switching stays disabled by default (`search_check.py`: filtered wheel switching).
 - [x] Middle-click on a new-tab button can apply its URL or container to the selection and its folded branches instead of opening a child (`mouse_check.py`: retarget folded branch).
 - [x] Move shortcuts carry selected branches as a block across visible rows. Indent keeps adjacent selected siblings at the same depth. Outdent preserves sibling order and does not detach descendants (`commands/tree.rs`: movement unit tests).
@@ -226,7 +227,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [ ] Hide unavailable context-menu entries and icons by preference. Container names and patterns can hide destinations without deleting their containers.
 - [ ] Open copy in container is available through the tab menu editor and is off by default. Omit the first selected tab’s container from the destinations.
 - [ ] A pin in the top or panel title list supports the same title editing as a regular tab. Audio badges on pinned tiles support mute and pause or resume.
-- [x] The tab menu can add named copy templates, paste tabs, and clear exact-host cookies from the tab's current session (`tab_menu_check.py`: `custom_layout`).
+- [x] The tab menu can add named copy templates, paste tabs, and clear cookies for the registrable domain in the tab's current session (`tab_menu_check.py`: `custom_layout`).
 - [x] Both tab menus can add Paste tabs. They accept indented headings with links, omit empty headings, and treat one plain-text item as a search (`tab_menu/paste.rs`: clipboard tests).
 - [ ] The tab menu can add Unload other tabs, Close duplicates, Close descendants, Close branch, Close tabs above, Close tabs below and Close other tabs.
 - [x] Reopen in can create a named container and reopen the tab in that container (`tab_menu_check.py`: `containers`).

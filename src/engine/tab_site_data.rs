@@ -11,7 +11,7 @@ impl EngineState {
         let Some((url, session, private)) = self.cookie_site(tab) else {
             return;
         };
-        let Some(host) = cookie_host(&url) else {
+        let Some(domain) = cookie_domain(&url) else {
             return;
         };
         let Some(manager) = session.website_data_manager() else {
@@ -20,7 +20,7 @@ impl EngineState {
         let scope = if private {
             format!("private tab {tab}")
         } else {
-            host.clone()
+            domain.clone()
         };
         let events = self.events.clone();
         glib::MainContext::ref_thread_default().spawn_local(async move {
@@ -36,7 +36,7 @@ impl EngineState {
                 .filter(|record| {
                     record
                         .name()
-                        .is_some_and(|name| name.eq_ignore_ascii_case(&host))
+                        .is_some_and(|name| matches_cookie_domain(&name, &domain))
                 })
                 .collect();
             if site.is_empty() {
@@ -72,25 +72,41 @@ impl EngineState {
     }
 }
 
-fn cookie_host(url: &str) -> Option<String> {
+fn cookie_domain(url: &str) -> Option<String> {
     let url = url::Url::parse(url).ok()?;
     if !matches!(url.scheme(), "http" | "https") {
         return None;
     }
-    url.host_str().map(str::to_owned)
+    let host = url.host_str()?.trim_end_matches('.');
+    let base = soup3::tld_get_base_domain(host);
+    Some(base.as_deref().unwrap_or(host).to_owned())
+}
+
+fn matches_cookie_domain(name: &str, domain: &str) -> bool {
+    let name = name.trim_matches('.').to_ascii_lowercase();
+    name == domain
+        || name
+            .strip_suffix(domain)
+            .is_some_and(|prefix| prefix.ends_with('.'))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::cookie_host;
+    use super::{cookie_domain, matches_cookie_domain};
 
     #[test]
-    fn cookie_site_uses_the_exact_http_host_not_the_url_or_parent_domain() {
+    fn cookie_site_matches_sibling_hosts_under_the_registrable_domain() {
+        let domain = cookie_domain("https://shop.example.co.uk:8080/log-in?next=/").unwrap();
+        assert_eq!(domain, "example.co.uk");
+        assert!(matches_cookie_domain(".example.co.uk", &domain));
+        assert!(matches_cookie_domain("account.example.co.uk", &domain));
+        assert!(!matches_cookie_domain("other-example.co.uk", &domain));
+        assert!(!matches_cookie_domain("co.uk", &domain));
         assert_eq!(
-            cookie_host("https://shop.example.test:8080/log-in?next=/"),
-            Some("shop.example.test".into())
+            cookie_domain("http://127.0.0.1:9000"),
+            Some("127.0.0.1".into())
         );
-        assert_eq!(cookie_host("file:///tmp/page.html"), None);
-        assert_eq!(cookie_host("about:config"), None);
+        assert_eq!(cookie_domain("file:///tmp/page.html"), None);
+        assert_eq!(cookie_domain("about:config"), None);
     }
 }
