@@ -238,22 +238,32 @@ impl AuxiliaryEditor {
     fn behavior_flags(&self, cx: &mut Context<Browser>) -> Div {
         v_flex()
             .gap_1()
-            .child(self.flag("Lock panel", |panel| &mut panel.locked_panel, cx))
-            .child(self.flag("Temporary panel", |panel| &mut panel.temporary, cx))
-            .child(self.flag(
+            .child(Self::flag(
+                "Lock panel",
+                self.panel.locked_panel,
+                |panel| &mut panel.locked_panel,
+                cx,
+            ))
+            .child(Self::flag(
+                "Temporary panel",
+                self.panel.temporary,
+                |panel| &mut panel.temporary,
+                cx,
+            ))
+            .child(Self::flag(
                 "Skip when cycling",
+                self.panel.skip_on_switching,
                 |panel| &mut panel.skip_on_switching,
                 cx,
             ))
     }
 
     fn flag(
-        &self,
         label: &'static str,
+        on: bool,
         access: fn(&mut AuxiliaryPanel) -> &mut bool,
         cx: &mut Context<Browser>,
     ) -> Stateful<Div> {
-        let on = *access(&mut self.panel.clone());
         let state = if on { "On" } else { "Off" };
         popup_button(label, format!("{label}: {state}")).on_click(cx.listener(
             move |browser, _, _, cx| {

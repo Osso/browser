@@ -33,6 +33,7 @@ fn expand_panels(text: &str, registered: &[PanelId]) -> Vec<String> {
     let explicit: HashSet<_> = text.split_whitespace().filter_map(nav_panel_id).collect();
     let missing = registered.iter().filter(|id| !explicit.contains(id));
     let mut missing = missing.map(|&id| panel_token(id));
+    let registered: HashSet<_> = registered.iter().copied().collect();
     let mut tokens = Vec::new();
     for token in text.split_whitespace() {
         if token == "panels" {

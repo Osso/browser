@@ -142,7 +142,9 @@ impl NavPlan {
             self.hidden.push(Entry::Control(NavControl::History));
         }
         let recent = Entry::Control(NavControl::RecentlyClosed);
-        if prefs.bool("sidebar.subpanel_recently_closed") && !self.visible.contains(&recent) {
+        let show_recent = prefs.bool("sidebar.subpanel_recently_closed");
+        let displayed = self.visible.contains(&recent);
+        if show_recent && !displayed {
             self.hidden.push(recent);
         }
     }
