@@ -19,7 +19,7 @@ from PIL import Image, ImageOps
 from layout import (
     HISTORY_SIDEBAR as SIDEBAR, SIDEBAR_SEARCH_CLICK,
     HISTORY_ROWS as ROWS, HISTORY_SEARCH_ROWS, HISTORY_CLEAR as CLEAR, HISTORY_CLEAR_CLICK,
-    ALPINE_RENAME, SUGGESTIONS, TOP_HISTORY_BUTTON, TOP_HISTORY_PREF, page_crop,
+    ALPINE_RENAME, SIDEBAR_WIDTH, SUGGESTIONS, TOP_HISTORY_BUTTON, TOP_HISTORY_PREF, page_crop, seat_px,
 )
 from seat import TARGET, Seat, serve_fixtures
 
@@ -160,21 +160,28 @@ def panel_contains(*titles):
     return observe
 
 
+def history_row_time(image, title):
+    try:
+        _, y = word_point(image, ROWS, title.split()[0])
+    except RuntimeError:
+        return None
+    bounds = (SIDEBAR_WIDTH - seat_px(36), y - seat_px(10),
+              SIDEBAR_WIDTH - seat_px(3), y + seat_px(10))
+    return region(image, bounds, psm=7)
+
+
 def panel_times(seat, base):
     def observe(image):
         text = region(image, SIDEBAR)
-        lines = text.splitlines()
         visits = {r["url"]: r for r in visit_records(seat.out)}
         expected = {}
         for name, title, _ in PAGES:
             if url(base, name) in visits:
                 local = datetime.fromtimestamp(visits[url(base, name)]["t"] / 1000)
                 expected[title.lower()] = local.strftime("%H:%M")
-        ok = "today" in text and len(expected) == len(PAGES) and all(
-            any(title in line and clock in line for line in lines)
-            for title, clock in expected.items()
-        )
-        return ok, f"expected local times: {expected}\n{text}"
+        actual = {title: history_row_time(image, title) for title in expected if title in text}
+        ok = "today" in text and len(expected) == len(PAGES) and actual == expected
+        return ok, f"expected local times: {expected}; observed: {actual}\n{text}"
     return observe
 
 

@@ -10,7 +10,7 @@ import time
 from unittest.mock import patch
 
 import seat
-from layout import BOOKMARK_ROWS, SCREEN_WIDTH, SIDEBAR_WIDTH, panel_nav_slot
+from layout import BOOKMARK_ROWS, SCREEN_WIDTH, SIDEBAR_WIDTH, TAB_LIST_TOP, TAB_PITCH, panel_nav_slot
 from private_windows_check import window_id
 from search_check import keyed_bookmarks_profile
 from sidebar_check import require
@@ -126,7 +126,10 @@ def check_hover(probe):
     sidebar_text(probe, "Arctic Orchid")
     probe.seat._pointer("up left")
     probe.seat.click(*panel_nav_slot(0, 4))
-    begin_drag(probe, sidebar_text(probe, "Atlas"))
+    # After the drop, Bookmarks also contains Atlas until Tabs repaints.
+    first_tab = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, TAB_PITCH)
+    source = probe.wait("tabs-ready-before-named-hover", lambda image: find_text(image, "Atlas", first_tab))
+    begin_drag(probe, source)
     probe.seat.move(*panel_nav_slot(2, 4))
     sidebar_text(probe, "Pacific Orchid")
     probe.seat._pointer("up left")
