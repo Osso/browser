@@ -268,7 +268,8 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] Hover over a hidden-panels button to reveal its drop targets. Hover over a visible panel button to switch panels. It does not move the branch until the pointer releases over a drop target (`tree_check.py`: `hover_switches_panel`, `hidden_panel_drop`).
 - [x] Hover over a bookmarks panel button or the linked bookmarks launcher to open the associated folder during a drag (`window_drag_check.py`: `linked-hover`).
 - [x] A tab drag released outside the source window tears off the branch into a new window after the configured minimum delay (350 ms by default). Ctrl-release copies instead of moving. Data mode does not tear off the branch (`window_drag_check.py`: `outside-win`, `outside-copy`, `handoff-probe`).
-- [ ] Data mode exports tab URLs. External link and text drops and same-process cross-window drag and drop need a platform drag transport that carries non-file payloads. In the headless niri seat, an app-global payload alone cannot deliver a stationary release to the destination (`window_drag_check.py`: `handoff-probe`).
+- [ ] Move tabs and bookmarks by dragging onto another already-open browser window. In the private Niri seat, a stationary release reaches only the source window (`window_drag_check.py`: `handoff-probe`). This is distinct from a working tear-off into a new window.
+- By request, external web-link/text drops into the sidebar and dragging a tab out to another app as a URL are not required.
 
 ### Tab menu and selection
 
@@ -285,7 +286,6 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] Dragging a selected tab carries the other selected branches in display order. The drag preview shows the tab count and indents descendants (`tab_menu_check.py`: `selected_drag`).
 - [ ] Dropping into one of the dragged branches leaves the order unchanged.
 - [x] Releasing a dragged tab over the source window's page tears the branch off into a new window after at least 350 ms by default. A short drag does not open a new window (`tab_menu_check.py`: `tear_off`).
-- [ ] Data mode cancels a source-page drop; it does not export tab data.
 - [x] Dropping a tab on either side of a pinned tile inserts it there. A pinned tab can change slots. Pinning a parent leaves its unpinned descendants in the regular list (`tab_menu_check.py`: `pinned_slots`; `tabs/pinned.rs`: positional pin drop test).
 - [x] The right button on a tab's close control closes the full branch instead of opening the tab menu (`tab_menu_check.py`: `branch_close`).
 - [ ] Right-click branch close applies the configured multi-tab warning policy.
