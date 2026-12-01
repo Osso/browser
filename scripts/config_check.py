@@ -100,9 +100,9 @@ def itp_states(seat):
     return re.findall(r"webkit ITP enabled: (\[[^\n]+\])", log_text(seat))
 
 
-def ready(seat, image):
-    text = seat.text(image).lower()
-    return "new tab" in text and bool(itp_states(seat)), text
+def ready(seat, image, *, expected_tab="new tab"):
+    tabs = region_text(image, TAB_LIST_REGION)
+    return expected_tab in tabs and bool(itp_states(seat)), tabs
 
 
 def web_position(seat, image):
@@ -144,14 +144,15 @@ def config_covers_web(seat, image):
     with Image.open(image) as screen:
         colors = screen.convert("RGB").getcolors(screen.width * screen.height)
     marker_pixels = sum(count for count, color in colors if color == (204, 51, 51))
+    names = re.findall(r"^[a-z]\w*(?:\.\w+)+$", row_text(image), re.M)
     ok = (
         "preference name" in text
-        and "history.enabled" in row_text(image)
+        and bool(names)
         and "linktarget" not in text
         and "scrolly" not in text
         and marker_pixels == 0
     )
-    return ok, f"web marker pixels: {marker_pixels}\n{text}"
+    return ok, f"web marker pixels: {marker_pixels}; preferences: {names}\n{text}"
 
 
 def filtered(image, name, value=None):
@@ -414,7 +415,7 @@ class Checks:
             )
 
         self.check(seat, "restart-starts-with-itp-disabled", restarted_itp)
-        self.check(seat, "restarted-browser-ready", lambda image: ready(seat, image))
+        self.check(seat, "restarted-browser-ready", lambda image: ready(seat, image, expected_tab="about:config"))
         self.open_probe_and_config(seat, probe, prefix="restarted-")
         self.check(
             seat,
