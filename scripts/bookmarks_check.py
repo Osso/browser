@@ -131,9 +131,11 @@ def check_folder(checks, seat, panel):
     def moved(image):
         entry, folder = node(seat, "Birch Grove"), node(seat, "Research")
         text = region(image, BOOKMARK_ROWS)
-        still_dragging = text.count("birch grove") != 1 or "research" not in text
+        folder_position = text.find("research")
+        bookmark_position = text.find("birch grove")
+        frame_updated = 0 <= folder_position < bookmark_position and text.count("birch grove") == 1
         correct_parent = entry and folder and entry["parent"] == folder["id"]
-        return bool(correct_parent and not still_dragging), f"{entry}; {folder}; {text}"
+        return bool(correct_parent and frame_updated), f"{entry}; {folder}; {text}"
 
     moved_image = checks.check(seat, "drag moves the bookmark into the folder", moved,
                                action=lambda: seat.drag(source, target))

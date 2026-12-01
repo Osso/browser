@@ -1,0 +1,109 @@
+use super::{
+    Destination, Direction, Query, keep_query, matches_text, named_panel, next_result,
+    retain_matches_and_ancestors,
+};
+use crate::prefs::{PrefValue, Prefs};
+use crate::settings::{SearchBarMode, SearchPanelSwitch, SearchShortcut, SidebarSearchSettings};
+use crate::tabs::{Placement, TabTree};
+use std::time::Duration;
+
+#[test]
+fn filters_folded_tab_trees_without_changing_the_fold() {
+    let mut tree = TabTree::new();
+    tree.insert(1, 0, Placement::PanelStart);
+    tree.insert(2, 0, Placement::LastChildOf(1));
+    tree.insert(3, 0, Placement::LastChildOf(1));
+    tree.insert(4, 0, Placement::PanelEnd);
+    tree.insert(5, 1, Placement::PanelStart);
+    tree.toggle_fold(1);
+    let rows = retain_matches_and_ancestors(
+        tree.unfolded_rows(0),
+        |row| row.level,
+        |row| {
+            let (title, url) = match row.id {
+                2 => ("Winter", "https://example.test/ORCHARD"),
+                3 => ("Unrelated Child", "https://example.test/"),
+                4 => ("Orchard Notes", "https://notes.test/"),
+                _ => ("Parent", ""),
+            };
+            matches_text("orchard", title, url)
+        },
+    );
+    let shown = rows.iter().map(|row| row.id).collect::<Vec<_>>();
+    assert_eq!(shown, [1, 2, 4]);
+    assert_eq!(
+        tree.rows(0).iter().map(|row| row.id).collect::<Vec<_>>(),
+        [1, 4]
+    );
+    assert!(tree.rows(0)[0].folded);
+}
+
+#[test]
+fn parses_panel_queries_without_filtering_panel_contents() {
+    assert_eq!(Query::parse(". yOuT"), Query::Panel("yout".into()));
+    assert_eq!(named_panel("yout"), Some(Destination::Tabs(2)));
+    assert_eq!(named_panel("hist"), Some(Destination::History));
+    assert_eq!(named_panel("missing"), None);
+    assert_eq!(Query::parse("r"), Query::Empty);
+    assert_eq!(Query::parse("猫"), Query::Items("猫".into()));
+}
+
+#[test]
+fn chooses_results_in_display_order_without_wrapping() {
+    assert_eq!(next_result(None, 3, Direction::Next), Some(0));
+    assert_eq!(next_result(None, 3, Direction::Previous), Some(2));
+    assert_eq!(next_result(Some(1), 3, Direction::Next), Some(2));
+    assert_eq!(next_result(Some(1), 3, Direction::Previous), Some(0));
+    assert_eq!(next_result(Some(2), 3, Direction::Next), None);
+    assert_eq!(next_result(Some(0), 3, Direction::Previous), None);
+    assert_eq!(next_result(None, 0, Direction::Next), None);
+}
+
+#[test]
+fn reads_sidebery_defaults_and_changed_search_preferences() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut prefs = Prefs::load(dir.path().join("prefs.toml")).unwrap();
+    let defaults = SidebarSearchSettings::from_prefs(&prefs);
+    assert_eq!(defaults.bar_mode, SearchBarMode::Dynamic);
+    assert_eq!(defaults.input_timeout, Duration::from_millis(300));
+    assert!(!defaults.keep_on_tab_switch);
+    assert!(keep_query(
+        defaults.panel_switch,
+        Destination::Tabs(0),
+        Destination::Tabs(1)
+    ));
+    assert!(!keep_query(
+        defaults.panel_switch,
+        Destination::Tabs(0),
+        Destination::History
+    ));
+    assert!(SearchShortcut::parse(prefs.str("search.history_shortcut")).is_none());
+    assert!(SearchShortcut::parse(prefs.str("search.bookmarks_shortcut")).is_none());
+    assert!(!prefs.bool("search.menu_trigger"));
+    prefs
+        .set("search.bar_mode", PrefValue::Str("static".into()))
+        .unwrap();
+    prefs
+        .set("search.panel_switch", PrefValue::Str("any".into()))
+        .unwrap();
+    prefs
+        .set("search.input_timeout", PrefValue::Int(0))
+        .unwrap();
+    prefs
+        .set("search.tab_switch", PrefValue::Bool(true))
+        .unwrap();
+    let settings = SidebarSearchSettings::from_prefs(&prefs);
+    assert_eq!(settings.bar_mode, SearchBarMode::Static);
+    assert!(settings.input_timeout.is_zero());
+    assert!(settings.keep_on_tab_switch);
+    assert!(keep_query(
+        settings.panel_switch,
+        Destination::Bookmarks,
+        Destination::History
+    ));
+    assert!(!keep_query(
+        SearchPanelSwitch::None,
+        Destination::Tabs(0),
+        Destination::Tabs(1)
+    ));
+}

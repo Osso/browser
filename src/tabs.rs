@@ -136,6 +136,19 @@ impl TabSelection {
     }
 }
 
+fn close_row_branches(rows: &mut [Row], ancestors: &mut Vec<usize>, parent: Option<TabId>) {
+    let end = rows.len();
+    while let Some(&index) = ancestors.last() {
+        let row = &mut rows[index];
+        if Some(row.id) == parent {
+            break;
+        }
+        row.branch_len = end - index - 1;
+        row.is_parent = row.branch_len > 0;
+        ancestors.pop();
+    }
+}
+
 impl TabTree {
     fn selection_scope(&self, id: TabId) -> Vec<TabId> {
         if self.is_pinned(id) {
@@ -278,15 +291,44 @@ impl TabTree {
         self.visible_unpinned()
             .into_iter()
             .filter(|(_, node)| node.panel == panel)
-            .map(|(index, node)| Row {
-                panel: node.panel,
-                id: node.id,
-                level: self.level(node.id),
-                is_parent: self.is_parent(node.id),
-                folded: node.folded,
-                branch_len: self.branch_end_index(node.id) - index - 1,
-            })
+            .map(|(index, node)| self.row(index, node))
             .collect()
+    }
+
+    /// Returns all unpinned rows in a panel without applying its folds.
+    pub fn unfolded_rows(&self, panel: PanelId) -> Vec<Row> {
+        let nodes = self
+            .nodes
+            .iter()
+            .filter(|node| !node.pinned && node.panel == panel);
+        let mut rows: Vec<Row> = Vec::new();
+        let mut ancestors: Vec<usize> = Vec::new();
+        for node in nodes {
+            close_row_branches(&mut rows, &mut ancestors, node.parent);
+            let level = ancestors.len();
+            ancestors.push(rows.len());
+            rows.push(Row {
+                panel,
+                id: node.id,
+                level,
+                is_parent: false,
+                folded: node.folded,
+                branch_len: 0,
+            });
+        }
+        close_row_branches(&mut rows, &mut ancestors, None);
+        rows
+    }
+
+    fn row(&self, index: usize, node: &Node) -> Row {
+        Row {
+            panel: node.panel,
+            id: node.id,
+            level: self.level(node.id),
+            is_parent: self.is_parent(node.id),
+            folded: node.folded,
+            branch_len: self.branch_end_index(node.id) - index - 1,
+        }
     }
 
     /// Returns pinned tab identifiers in global display order.
@@ -420,6 +462,24 @@ impl TabTree {
             node.panel = drop.panel;
         }
         self.nodes.splice(insert_at..insert_at, moving);
+    }
+
+    /// Moves only this tab, promoting its children in the source panel.
+    pub fn move_single_tab_to_panel_end(&mut self, id: TabId, panel: PanelId) -> bool {
+        let Some(index) = self.index(id) else {
+            return false;
+        };
+        if self.nodes[index].panel == panel {
+            return false;
+        }
+        if !self.nodes[index].pinned {
+            let end = self.branch_end_index(id);
+            self.reparent_direct_children(index, end);
+        }
+        self.nodes.remove(index);
+        let destination = self.panel_end(panel);
+        self.nodes.insert(destination, Node::new(id, panel, None));
+        true
     }
 
     /// Moves a tab branch to the end of another panel as a top-level tab.
@@ -891,6 +951,30 @@ mod tests {
         assert_eq!(tree.plan_close(1, true).unwrap().successor, Some(6));
         assert_eq!(tree.plan_close(6, true).unwrap().successor, Some(5));
         assert_eq!(tree.plan_close(5, true).unwrap().successor, Some(6));
+    }
+
+    #[test]
+    fn moving_one_tab_keeps_its_children_in_the_source_panel() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelStart);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::LastChildOf(2));
+        tree.insert(4, 1, Placement::PanelStart);
+        tree.toggle_fold(1);
+        assert!(tree.move_single_tab_to_panel_end(1, 1));
+        let placement = |tree: &TabTree, panel| {
+            tree.rows(panel)
+                .iter()
+                .map(|row| (row.id, row.level))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(placement(&tree, 0), [(2, 0), (3, 1)]);
+        assert_eq!(placement(&tree, 1), [(4, 0), (1, 0)]);
+        assert!(!tree.move_single_tab_to_panel_end(1, 1));
+        tree.set_pinned(1, true);
+        assert!(tree.move_single_tab_to_panel_end(1, 0));
+        assert!(!tree.is_pinned(1));
+        assert_eq!(placement(&tree, 0), [(2, 0), (3, 1), (1, 0)]);
     }
 
     #[test]

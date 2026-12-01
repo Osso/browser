@@ -133,7 +133,21 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - [x] Search suggestions name the resolved engine, including a changed default (`config_check.py`: `plain-query-suggests-google`, `plain-query-navigates-to-google`; `smoke.py`: "address suggestions name the engine for the y prefix", "an unprefixed query uses the default engine (Brave)")
 - [x] Typed-target suggestions use `Go to <url>` for navigation or `<Engine> search: <query>` for search, and resolve to the same target as direct entry (`toolbar.rs`: `typed_navigation_matches_the_address_resolver`)
 - [ ] The configured history suggestion limit applies
-- [ ] Ctrl+F opens the search bar, which names the engine for the current query; Escape dismisses the overlay and gives focus back to the page
+
+- [x] An address query beginning with `=` offers Move tab to panel and Switch to panel suggestions for tab panels. Both actions are enabled by default with empty prefixes. `about:config` can disable either action or give it a preferred prefix. Switch changes the visible panel; Move moves only the active tab, leaves its descendants in the source panel, and shows the destination panel (`panel_commands.rs`, `tabs.rs`, `search_check.py`).
+- [ ] Unmatched `=` queries do not navigate.
+
+### Sidebar search
+
+- [x] Ctrl+F opens and focuses the dynamic sidebar search bar; Escape clears it. `search.bar_mode` defaults to `dynamic`; `static` always shows the bar and `none` disables it (`search_check.py`).
+- [x] The bar applies `search.input_timeout` (300 ms by default; 0 for immediate results) and filters by title or URL without navigation. Tab matches are highlighted and counted; other rows are hidden except ancestors. Matching descendants under a folded parent are visible without altering the fold (`sidebar_search/tests.rs`, `search_check.py`).
+- [x] Down and Up select results in display order without wrapping; Enter activates the selection or first result. Tab activation ends search unless `search.tab_switch` is enabled (`sidebar_search/tests.rs`, `search_check.py`).
+- [ ] When no tab in the current panel matches, Enter can switch to another tab panel with matches.
+- [x] A `. name` query previews the first panel whose name contains the text, without filtering that panel or activating its page. Escape restores the original sidebar view; Enter confirms the preview. `search.panel_switch` controls query retention on manual switches and defaults to `same_type` (`sidebar_search/tests.rs`, `search_check.py`).
+- [x] In Bookmarks and History, the same bar filters by title or URL. Enter opens the selected link or visit in a new tab. Configurable alternate-panel shortcuts start unset and temporarily show Bookmarks or History without ending the search (`sidebar_search/tests.rs`, `search_check.py`, `history_check.py`).
+- [x] Ctrl+Shift+A selects the matching tab rows, not the ancestors kept for context. Shift+F10 opens the tab result menu. Its actions clear search unless `search.menu_trigger` is enabled, which is off by default (`search_check.py`).
+- [ ] The context-menu key opens the tab or bookmark result menu. Shift+F10 also opens the bookmark result menu, whose actions follow `search.menu_trigger`.
+- [x] History search includes all matching visits in a 205,000-visit import and can jump to the last result (`history_search_scale_check.py`).
 
 ### History
 
@@ -193,10 +207,12 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - `src/input.rs` — GPUI input to WPE keysyms, buttons, modifiers and scroll deltas
 - `src/browser.rs` — window shell, tab lifecycle, navigation and UI coordination
 - `src/browser/sidebar.rs`, `src/browser/style.rs` — panel and tab rendering, drag and drop, style constants
+- `src/browser/sidebar_search.rs`, `src/browser/sidebar_search/keys.rs` — shared sidebar query, temporary panel selection and keyboard results
 - `src/tabs.rs`, `src/tabs/menu.rs` — tab tree, selection, saved tab positions, sorting and drop-target rules
 - `src/browser/tab_menu.rs`, `src/browser/tab_menu/` — menu overlay, tab commands and panel commands
 - `src/browser/tab_lifecycle.rs`, `src/browser/tab_shortcuts.rs` — discarded tab transitions and keyboard navigation
 - `src/browser/toolbar.rs` — address field, navigation controls and suggestion dropdown
+- `src/browser/panel_commands.rs` — omnibox panel suggestions and actions
 - `assets/icons/toolbar-*.svg` — browser-drawn outline icons; see `assets/icons/LICENSE-sidebery` for attribution of the other icons
 - `src/settings.rs` — search engines and address resolution
 - `src/history.rs`, `src/browser/history_panel.rs` — history store and sidebar history view
@@ -224,6 +240,10 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - `scripts/layout.py` — shared seat coordinates and OCR regions derived from style tokens, local control offsets and `BROWSER_SEAT_TEXT_SCALE` (default 1.0)
 - One-off popup probe (`/tmp/popup-dismiss-probe-dqp8skks/results.json`, 2026-11-30, untracked) — hidden-panel selection, popup dismissal on sidebar/page mouse-down, toggle mouse-down and Escape
 - `scripts/history_check.py` — private seat; visit titles, local time, filtering, navigation, suggestions, persistence, clear and disabled history
+- `scripts/history_search_scale_check.py` — private seat; 205,000 imported visits, broad query, count and last-result navigation
+- `scripts/search_check.py` — private seat; shared sidebar search and panel actions
+- `src/browser/sidebar_search/tests.rs` — unit tests for query parsing, preferences, tree filtering and result order
+- `src/browser/panel_commands.rs` — unit tests for omnibox command matching and preferences
 - `scripts/config_check.py` — private seat; editor, preference validation and persistence, ITP, internal-page visibility and focus
 - `scripts/containers_check.py` — private seat; cookie and localStorage isolation and restart persistence, top-frame routing, tab identity, color marks, ITP and panel defaults
 - `scripts/toolbar_check.py` — private seat; navigation, reload, history selection, Escape and address resolution
@@ -237,6 +257,9 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 
 ## Known gaps (current cycle)
 
+- [ ] Bookmark result multi-select and History result menus are not available in sidebar search.
+- [ ] The navigation layout has no optional Search button. Ctrl+F opens sidebar search.
+
 - [ ] Add a tracked regression test for hidden-panels popup dismissal; the one-off seat probe passed
 - [ ] Add automated visual coverage for the complete Firefox sidebar and rounded page frame, including native-page input at the corner
 - [ ] Reload → Stop icon and Stop action: no slow fixture (`toolbar_check.py`: `reload-icon-becomes-stop` skipped)
@@ -248,6 +271,6 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 
 - WebGPU: needs a WebKit build with a WebGPU backend
 - Downloads: not in the current scope
-- Sidebar panel search and tab snapshots: outside the tab and panel menu scope
+- Tab snapshots are out of scope.
 - Automatic Firefox bookmark profile discovery or import: the example accepts an explicit copy of the database only
 - X11 sessions: pages are presented on Wayland subsurfaces

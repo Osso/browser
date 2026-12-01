@@ -561,7 +561,11 @@ mod tests {
         };
         assert_eq!(
             names("HISTORY", false),
-            ["history.enabled", "history.suggestions"]
+            [
+                "history.enabled",
+                "history.suggestions",
+                "search.history_shortcut"
+            ]
         );
         assert_eq!(names("HISTORY", true), ["history.enabled"]);
         assert_eq!(

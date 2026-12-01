@@ -55,6 +55,7 @@ pub fn count_font() -> Pixels {
 // The live Firefox sidebar spans 297 physical pixels, excluding the window border.
 pub const SIDEBAR_WIDTH: f32 = 203.0;
 pub const SIDEBAR_TOP: f32 = 2.0;
+pub const SIDEBAR_SEARCH_HEIGHT: f32 = 34.0;
 
 // vars.styl, density "default".
 pub const MARGIN: f32 = 2.0;
@@ -91,7 +92,6 @@ pub const NAV_CONTROL_SPACER: f32 = 4.0;
 
 // panel.tabs.styl
 pub const NEW_TAB_BUTTON: f32 = 30.0;
-pub const HISTORY_FILTER_HEIGHT: f32 = 30.0;
 pub const AUDIO_ICON_SIZE: f32 = 12.0;
 
 /// Pixels the pointer moves left per tree level when dropping

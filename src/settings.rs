@@ -1,6 +1,76 @@
 //! Search engines, URL entry parsing and other shell logic without UI.
 
+use std::time::Duration;
+
 use crate::prefs::Prefs;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchBarMode {
+    Dynamic,
+    Static,
+    None,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchPanelSwitch {
+    SameType,
+    Any,
+    None,
+}
+
+pub struct SidebarSearchSettings {
+    pub bar_mode: SearchBarMode,
+    pub panel_switch: SearchPanelSwitch,
+    pub keep_on_tab_switch: bool,
+    pub input_timeout: Duration,
+}
+
+impl SidebarSearchSettings {
+    pub fn from_prefs(prefs: &Prefs) -> Self {
+        let bar_mode = match prefs.str("search.bar_mode") {
+            "dynamic" => SearchBarMode::Dynamic,
+            "static" => SearchBarMode::Static,
+            "none" => SearchBarMode::None,
+            _ => unreachable!("preferences validate the search bar mode"),
+        };
+        let panel_switch = match prefs.str("search.panel_switch") {
+            "same_type" => SearchPanelSwitch::SameType,
+            "any" => SearchPanelSwitch::Any,
+            "none" => SearchPanelSwitch::None,
+            _ => unreachable!("preferences validate the search panel switch mode"),
+        };
+        Self {
+            bar_mode,
+            panel_switch,
+            keep_on_tab_switch: prefs.bool("search.tab_switch"),
+            input_timeout: Duration::from_millis(prefs.int("search.input_timeout") as u64),
+        }
+    }
+}
+
+#[derive(Default, PartialEq, Eq)]
+pub struct SearchShortcut<'a> {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub meta: bool,
+    pub key: &'a str,
+}
+
+impl<'a> SearchShortcut<'a> {
+    pub fn parse(value: &'a str) -> Option<Self> {
+        let mut shortcut = Self::default();
+        for part in value.split('+').map(str::trim) {
+            match part.to_ascii_lowercase().as_str() {
+                "ctrl" => shortcut.ctrl = true,
+                "alt" => shortcut.alt = true,
+                "meta" | "win" | "cmd" => shortcut.meta = true,
+                _ if part.chars().count() == 1 && shortcut.key.is_empty() => shortcut.key = part,
+                _ => return None,
+            }
+        }
+        (!shortcut.key.is_empty()).then_some(shortcut)
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SearchEngine {
@@ -83,18 +153,6 @@ impl Settings {
             .position(|engine| engine.shortcut == shortcut)
             .expect("preferences validate the search engine shortcut");
         Self { default_engine }
-    }
-
-    /// Splits a `"<shortcut> <query>"` prefix off `query`; without a known
-    /// shortcut the whole trimmed query goes to the default engine.
-    pub fn resolve_engine<'q>(&self, query: &'q str) -> (&'static SearchEngine, &'q str) {
-        let query = query.trim();
-        shortcut_search(query).unwrap_or_else(|| (&SEARCH_ENGINES[self.default_engine], query))
-    }
-
-    pub fn search_url(&self, query: &str) -> String {
-        let (engine, query) = self.resolve_engine(query);
-        engine.search_url(query)
     }
 }
 
@@ -184,10 +242,6 @@ mod tests {
                 settings.address_url("desk lamp"),
                 engine.search_url("desk lamp")
             );
-            assert_eq!(
-                settings.search_url("desk lamp"),
-                engine.search_url("desk lamp")
-            );
         }
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -196,11 +250,11 @@ mod tests {
     fn shortcut_prefix_selects_engine_and_strips_prefix() {
         let settings = Settings::default();
         assert_eq!(
-            settings.search_url("g rust traits"),
+            settings.address_url("g rust traits"),
             "https://www.google.com/search?q=rust%20traits"
         );
         assert_eq!(
-            settings.search_url("w Paris"),
+            settings.address_url("w Paris"),
             "https://en.wikipedia.org/wiki/Special:Search?search=Paris"
         );
     }
@@ -209,7 +263,7 @@ mod tests {
     fn unknown_prefix_uses_default_engine_with_whole_query() {
         let settings = Settings { default_engine: 4 };
         assert_eq!(
-            settings.search_url("  x marks the spot "),
+            settings.address_url("  x marks the spot "),
             "https://duckduckgo.com/?q=x%20marks%20the%20spot"
         );
     }
@@ -217,9 +271,10 @@ mod tests {
     #[test]
     fn single_word_is_never_a_shortcut() {
         let settings = Settings::default();
-        let (engine, query) = settings.resolve_engine("g");
-        assert_eq!(engine.name, "Brave");
-        assert_eq!(query, "g");
+        assert_eq!(
+            settings.address_url("g"),
+            "https://search.brave.com/search?q=g"
+        );
     }
 
     #[test]

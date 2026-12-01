@@ -262,27 +262,7 @@ impl History {
             })
             .collect();
         visits.sort_by_key(|visit| std::cmp::Reverse(visit.timestamp_ms));
-        let mut days: Vec<Day> = Vec::new();
-        for visit in visits {
-            let day = local_day(visit.timestamp_ms, offset_at(visit.timestamp_ms));
-            let label = match now_day - day {
-                0 => "Today".to_owned(),
-                1 => "Yesterday".to_owned(),
-                _ => format_day(day),
-            };
-            if days.last().is_none_or(|group| group.date_key != day) {
-                days.push(Day {
-                    date_key: day,
-                    label,
-                    visits: Vec::new(),
-                });
-            }
-            days.last_mut()
-                .expect("group was just created")
-                .visits
-                .push(visit.clone());
-        }
-        days
+        group_visits_by_day(visits, now_day, offset_at)
     }
 
     pub fn clear(&mut self) -> Result<(), String> {
@@ -428,6 +408,37 @@ fn apply_history_record(visits: &mut Vec<Record>, record: Record) -> Result<(), 
         kind => return Err(format!("unknown record kind {kind:?}")),
     }
     Ok(())
+}
+
+fn group_visits_by_day(
+    visits: Vec<&Visit>,
+    now_day: i64,
+    offset_at: impl Fn(i64) -> i32,
+) -> Vec<Day> {
+    let mut days: Vec<Day> = Vec::new();
+    for visit in visits {
+        let day = local_day(visit.timestamp_ms, offset_at(visit.timestamp_ms));
+        if days.last().is_none_or(|group| group.date_key != day) {
+            days.push(Day {
+                date_key: day,
+                label: day_label(day, now_day),
+                visits: Vec::new(),
+            });
+        }
+        days.last_mut()
+            .expect("group exists")
+            .visits
+            .push(visit.clone());
+    }
+    days
+}
+
+fn day_label(day: i64, now_day: i64) -> String {
+    match now_day - day {
+        0 => "Today".to_owned(),
+        1 => "Yesterday".to_owned(),
+        _ => format_day(day),
+    }
 }
 
 fn is_recordable_url(url: &str) -> bool {

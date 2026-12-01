@@ -18,8 +18,8 @@ import time
 from PIL import Image, ImageOps
 
 from layout import (
-    ROOT, CLOCK, HISTORY_FILTER as FILTER, HISTORY_SIDEBAR as SIDEBAR,
-    HISTORY_ROWS as ROWS, HISTORY_CLEAR as CLEAR, HISTORY_CLEAR_CLICK,
+    ROOT, CLOCK, HISTORY_SIDEBAR as SIDEBAR, SIDEBAR_SEARCH_CLICK,
+    HISTORY_ROWS as ROWS, HISTORY_SEARCH_ROWS, HISTORY_CLEAR as CLEAR, HISTORY_CLEAR_CLICK,
     SUGGESTIONS, PAGE_X, SCREEN_WIDTH, page_crop,
 )
 from seat import Seat, serve_fixtures
@@ -231,11 +231,11 @@ def check_panel(checks, seat, base):
                  action=lambda: seat.click(*CLOCK))
 
     def filtered(image):
-        text = region(image, ROWS)
+        text = region(image, HISTORY_SEARCH_ROWS)
         return "birch grove" in text and "alpine" not in text and "cedar" not in text, text
 
     def set_filter():
-        seat.click(*FILTER)
+        seat.key("f", ("ctrl",))
         seat.type("Birch")
 
     image = checks.check(seat, "filter retains only matching visit", filtered, action=set_filter)
@@ -248,7 +248,7 @@ def check_panel(checks, seat, base):
         return "landing two" in text and existing is not None and tab == existing, f"active tab before={existing}, after={tab}\n{text}"
 
     checks.check(seat, "left-click loads the visit in the active tab", opened,
-                 action=lambda: click_word(seat, image, ROWS, "Birch"))
+                 action=lambda: click_word(seat, image, HISTORY_SEARCH_ROWS, "Birch"))
 
     def revisit_titles(image):
         text = region(image, ROWS)
@@ -259,7 +259,7 @@ def check_panel(checks, seat, base):
     checks.check(seat, "both Birch visits retain their titles in the open history panel", revisit_titles)
 
     def clear_filter():
-        seat.click(*FILTER)
+        seat.click(*SIDEBAR_SEARCH_CLICK)
         seat.key("a", ("ctrl",))
         seat.key("BackSpace")
 

@@ -8,6 +8,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::bookmarks_panel::BOOKMARKS_NAV;
+use super::sidebar_search::{Destination, ResultKey, result_style};
 use super::style::{self, PanelColor, icon, scaled_px};
 use super::tab_menu::Target;
 use super::{Browser, SidebarView, TabState};
@@ -146,12 +147,15 @@ impl Browser {
             .text_color(style::frame_fg())
             .text_size(style::tab_font())
             .child(self.render_nav_bar(cx))
-            .map(|this| match self.sidebar_view {
-                SidebarView::Tabs => this
+            .when(self.sidebar_search_visible(), |this| {
+                this.child(self.render_sidebar_search(cx))
+            })
+            .map(|this| match self.sidebar_destination() {
+                Destination::Tabs(panel) => this
                     .child(self.render_pinned_bar(cx))
-                    .child(self.render_tab_list(cx)),
-                SidebarView::History => this.child(self.history_panel.clone()),
-                SidebarView::Bookmarks => this.child(self.render_bookmarks_panel(cx)),
+                    .child(self.render_tab_list(panel, cx)),
+                Destination::History => this.child(self.history_panel.clone()),
+                Destination::Bookmarks => this.child(self.render_bookmarks_panel(cx)),
             })
             .when(self.hidden_panels_open, |this| {
                 this.child(self.render_hidden_panels(cx))
@@ -164,6 +168,7 @@ impl Browser {
             return false;
         }
         panel == self.active_panel
+            || self.sidebar_destination() == Destination::Tabs(panel)
             || self.tree.count(panel) > 0
             || !self.prefs.borrow().bool("sidebar.hide_empty_panels")
     }
@@ -219,16 +224,18 @@ impl Browser {
             "bookmarks",
             BOOKMARKS_NAV,
             style::toolbar_fg(),
-            self.sidebar_view == SidebarView::Bookmarks,
+            self.sidebar_destination() == Destination::Bookmarks,
         )
         .tooltip(|window, cx| {
             gpui_kit::component::tooltip::Tooltip::new("Bookmarks").build(window, cx)
         })
-        .on_click(cx.listener(|this, _, _, cx| this.toggle_bookmarks(cx)))
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.toggle_sidebar_view(SidebarView::Bookmarks, window, cx)
+        }))
     }
 
     fn render_history_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let active = self.sidebar_view == SidebarView::History;
+        let active = self.sidebar_destination() == Destination::History;
         nav_button(
             "history",
             icon::CLOCK,
@@ -239,7 +246,7 @@ impl Browser {
             },
             active,
         )
-        .on_click(cx.listener(|this, _, _, cx| this.toggle_history(cx)))
+        .on_click(cx.listener(|this, _, window, cx| this.toggle_history(window, cx)))
     }
 
     fn render_settings_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -248,12 +255,20 @@ impl Browser {
     }
 
     fn render_panel_button(&self, panel: PanelId, cx: &mut Context<Self>) -> Stateful<Div> {
-        let count = self.tree.count(panel);
+        let active = self.sidebar_destination() == Destination::Tabs(panel);
+        let count = if let Some(needle) = self.sidebar_search.needle().filter(|_| active) {
+            self.searched_tab_rows(panel, needle)
+                .iter()
+                .filter(|row| self.tab_matches_search(row.id, needle))
+                .count()
+        } else {
+            self.tree.count(panel)
+        };
         nav_button(
             ("panel", panel),
             PANELS[panel].icon,
             PANELS[panel].color.rgb(),
-            panel == self.active_panel && self.sidebar_view == SidebarView::Tabs,
+            active,
         )
         .child(
             div()
@@ -431,7 +446,9 @@ impl Browser {
                 this.open_tab_menu(Target::Tab(id), event.position, window, cx);
             }),
         )
-        .on_drag(DraggedTab(id), self.drag_preview(id))
+        .when(!self.sidebar_is_previewing_or_filtering(), |tab| {
+            tab.on_drag(DraggedTab(id), self.drag_preview(id))
+        })
     }
 
     fn click_tab(
@@ -447,17 +464,25 @@ impl Browser {
             self.selection.select_range(&self.tree, self.active, id);
         } else {
             self.selection.clear();
+            if !self.tree.is_pinned(id) {
+                self.finish_tab_search_switch(id, window, cx);
+            }
             self.select_tab(id, window, cx);
         }
         cx.notify();
     }
 
-    fn render_tab_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let rows = self.tree.rows(self.active_panel);
-        let end_marked = matches!(self.drop_marker, Some(DropMarker::End { .. }));
-        let end_level = end_marked.then(|| self.marker_level(&rows)).flatten();
+    fn render_tab_list(&self, panel: PanelId, cx: &mut Context<Self>) -> impl IntoElement {
+        let needle = self.sidebar_search.needle();
+        let rows = match needle {
+            Some(needle) => self.searched_tab_rows(panel, needle),
+            None => self.tree.rows(panel),
+        };
         v_flex()
-            .id("tab-list")
+            .id(("tab-list", usize::from(needle.is_some())))
+            .when(needle.is_some(), |list| {
+                list.track_scroll(&self.sidebar_search.scroll)
+            })
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
@@ -468,28 +493,34 @@ impl Browser {
                     .enumerate()
                     .map(|(index, row)| self.render_tab_row(&rows, index, *row, cx)),
             )
-            .child(self.render_new_tab_bar(cx))
-            .child(
-                div()
-                    .id("tab-list-end")
-                    .relative()
-                    .flex_1()
-                    .min_h(scaled_px(64.))
-                    .when_some(end_level, |this, level| {
-                        this.child(drop_line(level, scaled_px(-style::MARGIN)))
-                    })
-                    .on_drag_move(
-                        cx.listener(|this, event: &DragMoveEvent<DraggedTab>, _, cx| {
-                            if event.bounds.contains(&event.event.position) {
-                                let level_offset = this.level_offset(event.event.position.x);
-                                this.set_drop_marker(Some(DropMarker::End { level_offset }), cx);
-                            }
-                        }),
-                    )
-                    .on_drop(cx.listener(|this, dragged: &DraggedTab, window, cx| {
-                        this.drop_tab(dragged.0, window, cx)
-                    })),
+            .when(!self.sidebar_is_previewing_or_filtering(), |list| {
+                list.child(self.render_new_tab_bar(cx))
+                    .child(self.render_tab_list_end(&rows, cx))
+            })
+    }
+
+    fn render_tab_list_end(&self, rows: &[Row], cx: &mut Context<Self>) -> Stateful<Div> {
+        let end_marked = matches!(self.drop_marker, Some(DropMarker::End { .. }));
+        let end_level = end_marked.then(|| self.marker_level(rows)).flatten();
+        div()
+            .id("tab-list-end")
+            .relative()
+            .flex_1()
+            .min_h(scaled_px(64.))
+            .when_some(end_level, |this, level| {
+                this.child(drop_line(level, scaled_px(-style::MARGIN)))
+            })
+            .on_drag_move(
+                cx.listener(|this, event: &DragMoveEvent<DraggedTab>, _, cx| {
+                    if event.bounds.contains(&event.event.position) {
+                        let level_offset = this.level_offset(event.event.position.x);
+                        this.set_drop_marker(Some(DropMarker::End { level_offset }), cx);
+                    }
+                }),
             )
+            .on_drop(cx.listener(|this, dragged: &DraggedTab, window, cx| {
+                this.drop_tab(dragged.0, window, cx)
+            }))
     }
 
     fn render_tab_row(
@@ -567,7 +598,11 @@ impl Browser {
     ) -> impl IntoElement {
         let id = row.id;
         let audible = tab.is_some_and(|t| t.playing || t.muted);
-        div()
+        let needle = self.sidebar_search.needle();
+        let matched = needle.is_some_and(|needle| self.tab_matches_search(id, needle));
+        let selected = self.sidebar_search.selected(&ResultKey::Tab(id));
+        let body = div()
+            .id(("tab-result", id as usize))
             .relative()
             .size_full()
             .rounded(scaled_px(style::RADIUS))
@@ -592,7 +627,8 @@ impl Browser {
                 body.child(tab_color_mark(color))
             })
             .child(self.render_close_button(id, cx))
-            .children(self.tab_indicator(tab, row.panel))
+            .children(self.tab_indicator(tab, row.panel));
+        result_style(body, matched, selected)
     }
 
     fn tab_indicator(&self, tab: Option<&TabState>, panel: PanelId) -> Option<Div> {
@@ -642,6 +678,8 @@ impl Browser {
     ) -> impl IntoElement {
         let id = row.id;
         let offset = style::TAB_PADDING + style::FAV_MARGIN;
+        let filtering = self.sidebar_search.needle().is_some();
+        let folded = row.folded && !filtering;
         div()
             .id(("favicon", id as usize))
             .absolute()
@@ -649,8 +687,8 @@ impl Browser {
             .left(scaled_px(offset))
             .size(scaled_px(style::FAVICON))
             .group("favicon")
-            .child(favicon_box(tab, active, row.folded, style::FAVICON))
-            .when(row.is_parent, |this| {
+            .child(favicon_box(tab, active, folded, style::FAVICON))
+            .when(row.is_parent && !filtering, |this| {
                 this.child(fold_icon(row.folded, active))
                     .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                         let modifiers = event.modifiers();
@@ -660,16 +698,8 @@ impl Browser {
                         }
                     }))
             })
-            .when(row.folded && row.branch_len > 0, |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .right(scaled_px(-2.))
-                        .bottom(scaled_px(-6.))
-                        .text_size(style::count_font())
-                        .line_height(scaled_px(10.))
-                        .child(row.branch_len.to_string()),
-                )
+            .when(folded && row.branch_len > 0, |this| {
+                this.child(render_folded_count(row.branch_len))
             })
     }
 
@@ -826,6 +856,16 @@ impl Browser {
             self.select_panel(panel, window, cx);
         }
     }
+}
+
+fn render_folded_count(branch_len: usize) -> Div {
+    div()
+        .absolute()
+        .right(scaled_px(-2.))
+        .bottom(scaled_px(-6.))
+        .text_size(style::count_font())
+        .line_height(scaled_px(10.))
+        .child(branch_len.to_string())
 }
 
 fn container_color(color: ContainerColor) -> Rgba {
