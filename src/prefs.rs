@@ -97,6 +97,48 @@ static PREFS: &[PrefEntry] = &[
         description: "Search-engine shortcut used for searches without an explicit shortcut.",
     },
     PrefEntry {
+        name: "search.bar_mode",
+        kind: PrefKind::Choice(&["dynamic", "static", "none"]),
+        default: PrefValueRef::Str("dynamic"),
+        description: "Sidebar search bar: show on Ctrl+F, always show, or disable.",
+    },
+    PrefEntry {
+        name: "search.panel_switch",
+        kind: PrefKind::Choice(&["same_type", "any", "none"]),
+        default: PrefValueRef::Str("same_type"),
+        description: "Keep the sidebar query when switching to same-type panels, any panel, or no other panel.",
+    },
+    PrefEntry {
+        name: "search.tab_switch",
+        kind: PrefKind::Bool,
+        default: PrefValueRef::Bool(false),
+        description: "Keep searching after activating a tab result.",
+    },
+    PrefEntry {
+        name: "search.input_timeout",
+        kind: PrefKind::Int { min: 0, max: 1500 },
+        default: PrefValueRef::Int(300),
+        description: "Milliseconds to wait after typing before updating sidebar results; 0 updates immediately.",
+    },
+    PrefEntry {
+        name: "search.bookmarks_shortcut",
+        kind: PrefKind::String,
+        default: PrefValueRef::Str(""),
+        description: "While searching, switch to or from Bookmarks (for example Ctrl+B); empty disables the shortcut.",
+    },
+    PrefEntry {
+        name: "search.history_shortcut",
+        kind: PrefKind::String,
+        default: PrefValueRef::Str(""),
+        description: "While searching, switch to or from History (for example Ctrl+H); empty disables the shortcut.",
+    },
+    PrefEntry {
+        name: "search.menu_trigger",
+        kind: PrefKind::Bool,
+        default: PrefValueRef::Bool(false),
+        description: "Keep searching after a bookmark result menu action.",
+    },
+    PrefEntry {
         name: "sidebar.hide_empty_panels",
         kind: PrefKind::Bool,
         default: PrefValueRef::Bool(true),

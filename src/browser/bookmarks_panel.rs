@@ -11,8 +11,11 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::bookmark_menu::BookmarkPopup;
+use super::sidebar_search::{
+    Destination, ResultKey, matches_text, result_style, retain_matches_and_ancestors,
+};
 use super::style::{self, scaled_px};
-use super::{BookmarkCurrent, Browser, SidebarView};
+use super::{BookmarkCurrent, Browser};
 use crate::bookmarks::{BookmarkId, Bookmarks, Drop, Kind, Node, OTHER, ROOTS};
 use crate::engine::{Command, TabId};
 use crate::tabs::PanelId;
@@ -31,6 +34,7 @@ pub(super) struct BookmarksPanel {
     path: Option<PathBuf>,
     error: Option<String>,
     folded: HashSet<BookmarkId>,
+    search_expanded: HashSet<BookmarkId>,
     icons: HashMap<String, Arc<Image>>,
     queried: HashSet<String>,
     marker: Option<Drop>,
@@ -54,6 +58,7 @@ impl BookmarksPanel {
             path,
             error,
             folded: HashSet::new(),
+            search_expanded: HashSet::new(),
             icons: HashMap::new(),
             queried: HashSet::new(),
             marker: None,
@@ -80,6 +85,10 @@ impl BookmarksPanel {
     }
 
     fn rows(&self) -> Vec<(&Node, usize)> {
+        self.walk_rows(|id| !self.folded.contains(&id))
+    }
+
+    fn walk_rows(&self, expanded: impl Fn(BookmarkId) -> bool) -> Vec<(&Node, usize)> {
         let children = self.tree.child_lists();
         let roots = ROOTS.iter().rev().filter_map(|&(id, _)| self.tree.node(id));
         let mut pending: Vec<_> = roots.map(|root| (root, 0)).collect();
@@ -87,7 +96,7 @@ impl BookmarksPanel {
         while let Some((node, depth)) = pending.pop() {
             rows.push((node, depth));
             if let Some(list) = children.get(&node.id)
-                && !self.folded.contains(&node.id)
+                && expanded(node.id)
             {
                 pending.extend(list.iter().rev().map(|&child| (child, depth + 1)));
             }
@@ -95,9 +104,53 @@ impl BookmarksPanel {
         rows
     }
 
+    fn filtered_rows(&self, needle: &str) -> Vec<(&Node, usize, bool)> {
+        let mut expanded_depth = None;
+        let rows = self
+            .walk_rows(|_| true)
+            .into_iter()
+            .map(|(node, depth)| {
+                if expanded_depth.is_some_and(|parent_depth| depth <= parent_depth) {
+                    expanded_depth = None;
+                }
+                let matched = node.kind != Kind::Separator
+                    && (expanded_depth.is_some() || bookmark_matches(node, needle));
+                if expanded_depth.is_none() && self.search_expanded.contains(&node.id) {
+                    expanded_depth = Some(depth);
+                }
+                (node, depth, matched)
+            })
+            .collect();
+        retain_matches_and_ancestors(rows, |(_, depth, _)| *depth, |(_, _, matched)| *matched)
+    }
+
+    pub(super) fn search_results(&self, needle: &str) -> Vec<(usize, ResultKey)> {
+        self.filtered_rows(needle)
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, (node, _, matched))| {
+                matched.then_some((index, ResultKey::Bookmark(node.id)))
+            })
+            .collect()
+    }
+
+    pub(super) fn reset_search_folders(&mut self) {
+        self.search_expanded.clear();
+    }
+
+    pub(super) fn toggle_search_folder(&mut self, id: BookmarkId) {
+        if !self.search_expanded.remove(&id) {
+            self.search_expanded.insert(id);
+        }
+    }
+
     pub(super) fn clear_marker(&mut self) {
         self.marker = None;
     }
+}
+
+fn bookmark_matches(node: &Node, needle: &str) -> bool {
+    node.parent.is_some() && matches_text(needle, &node.title, node.url.as_deref().unwrap_or(""))
 }
 
 #[derive(Clone, Copy)]
@@ -130,16 +183,6 @@ pub(super) fn bookmarkable_url(url: &str) -> bool {
 }
 
 impl Browser {
-    pub(super) fn toggle_bookmarks(&mut self, cx: &mut Context<Self>) {
-        self.sidebar_view = if self.sidebar_view == SidebarView::Bookmarks {
-            SidebarView::Tabs
-        } else {
-            SidebarView::Bookmarks
-        };
-        self.request_bookmark_icons();
-        cx.notify();
-    }
-
     pub(super) fn bookmark_current_action(
         &mut self,
         _: &BookmarkCurrent,
@@ -197,16 +240,15 @@ impl Browser {
             .update(cx, |toolbar, cx| toolbar.set_bookmarked(bookmarked, cx));
     }
 
-    fn request_bookmark_icons(&mut self) {
-        if self.sidebar_view != SidebarView::Bookmarks {
+    pub(super) fn request_bookmark_icons(&mut self) {
+        if self.sidebar_destination() != Destination::Bookmarks {
             return;
         }
         self.remember_open_tab_icons();
         let urls: Vec<_> = self
-            .bookmarks
-            .rows()
+            .bookmark_rows_for_display()
             .iter()
-            .filter_map(|(node, _)| node.url.clone())
+            .filter_map(|(node, _, _)| node.url.clone())
             .collect();
         let fresh: Vec<_> = urls
             .into_iter()
@@ -283,6 +325,18 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(needle) = self.sidebar_search.needle() {
+            let key = ResultKey::Bookmark(id);
+            if self
+                .bookmarks
+                .search_results(needle)
+                .iter()
+                .any(|(_, result)| *result == key)
+            {
+                self.activate_bookmark_search_result(id, window, cx);
+            }
+            return;
+        }
         match kind {
             Kind::Folder => {
                 if !self.bookmarks.folded.remove(&id) {
@@ -298,38 +352,52 @@ impl Browser {
         }
     }
 
+    fn bookmark_rows_for_display(&self) -> Vec<(&Node, usize, bool)> {
+        if let Some(needle) = self.sidebar_search.needle() {
+            return self.bookmarks.filtered_rows(needle);
+        }
+        self.bookmarks
+            .rows()
+            .into_iter()
+            .map(|(node, depth)| (node, depth, false))
+            .collect()
+    }
+
     pub(super) fn render_bookmarks_panel(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        v_flex()
-            .id("bookmarks-list")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .px(scaled_px(style::MARGIN))
-            .gap(scaled_px(style::MARGIN))
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                    this.open_bookmark_menu(OTHER, event.position, window, cx);
-                }),
-            )
-            .children(
-                self.bookmarks
-                    .error
-                    .as_ref()
-                    .map(|message| div().p_2().child(message.clone())),
-            )
-            .children(
-                self.bookmarks
-                    .rows()
-                    .into_iter()
-                    .map(|(node, depth)| self.render_bookmark_row(node, depth, cx)),
-            )
+        let filtering = self.sidebar_search.needle().is_some();
+        let rows =
+            v_flex()
+                .id(("bookmarks-list", usize::from(filtering)))
+                .when(filtering, |list| {
+                    list.track_scroll(&self.sidebar_search.scroll)
+                })
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .px(scaled_px(style::MARGIN))
+                .gap(scaled_px(style::MARGIN))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                        this.open_bookmark_menu(OTHER, event.position, window, cx);
+                    }),
+                )
+                .children(self.bookmark_rows_for_display().into_iter().map(
+                    |(node, depth, matched)| self.render_bookmark_row(node, depth, matched, cx),
+                ));
+        rows.children(
+            self.bookmarks
+                .error
+                .as_ref()
+                .map(|message| div().p_2().child(message.clone())),
+        )
     }
 
     fn render_bookmark_row(
         &self,
         node: &Node,
         depth: usize,
+        matched: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let id = node.id;
@@ -344,7 +412,7 @@ impl Browser {
             .pl(scaled_px(depth as f32 * style::INDENT + style::TAB_PADDING))
             .pr_1()
             .hover(|row| row.bg(style::hover_overlay()))
-            .child(self.render_bookmark_row_content(node))
+            .child(self.render_bookmark_row_content(node, matched))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
@@ -355,7 +423,11 @@ impl Browser {
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.activate_bookmark_row(id, kind, window, cx)
             }));
-        let row = self.register_bookmark_drag(row, node, cx);
+        let selected = self.sidebar_search.selected(&ResultKey::Bookmark(id));
+        let row = result_style(row, matched, selected);
+        let row = row.when(!self.sidebar_is_previewing_or_filtering(), |row| {
+            self.register_bookmark_drag(row, node, cx)
+        });
         row.when(kind == Kind::Bookmark, |row| {
             row.cursor_pointer().on_mouse_down(
                 MouseButton::Middle,
@@ -366,7 +438,7 @@ impl Browser {
         })
     }
 
-    fn render_bookmark_row_content(&self, node: &Node) -> AnyElement {
+    fn render_bookmark_row_content(&self, node: &Node, matched: bool) -> AnyElement {
         if node.kind == Kind::Separator {
             return div()
                 .w_full()
@@ -382,18 +454,23 @@ impl Browser {
         h_flex()
             .min_w_0()
             .gap_1()
-            .child(self.render_bookmark_twisty(node))
+            .child(self.render_bookmark_twisty(node, matched))
             .child(self.render_bookmark_icon(node))
             .child(div().truncate().child(title.to_owned()))
             .into_any_element()
     }
 
-    fn render_bookmark_twisty(&self, node: &Node) -> Div {
+    fn render_bookmark_twisty(&self, node: &Node, matched: bool) -> Div {
         div()
             .size(scaled_px(style::INDENT))
             .flex_none()
             .when(node.kind == Kind::Folder, |slot| {
-                let icon = if self.bookmarks.folded.contains(&node.id) {
+                let folded = if self.sidebar_search.needle().is_some() {
+                    matched && !self.bookmarks.search_expanded.contains(&node.id)
+                } else {
+                    self.bookmarks.folded.contains(&node.id)
+                };
+                let icon = if folded {
                     IconName::ChevronRight
                 } else {
                     IconName::ChevronDown

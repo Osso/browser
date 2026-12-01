@@ -136,6 +136,19 @@ impl TabSelection {
     }
 }
 
+fn close_row_branches(rows: &mut [Row], ancestors: &mut Vec<usize>, parent: Option<TabId>) {
+    let end = rows.len();
+    while let Some(&index) = ancestors.last() {
+        let row = &mut rows[index];
+        if Some(row.id) == parent {
+            break;
+        }
+        row.branch_len = end - index - 1;
+        row.is_parent = row.branch_len > 0;
+        ancestors.pop();
+    }
+}
+
 impl TabTree {
     fn selection_scope(&self, id: TabId) -> Vec<TabId> {
         if self.is_pinned(id) {
@@ -278,15 +291,44 @@ impl TabTree {
         self.visible_unpinned()
             .into_iter()
             .filter(|(_, node)| node.panel == panel)
-            .map(|(index, node)| Row {
-                panel: node.panel,
-                id: node.id,
-                level: self.level(node.id),
-                is_parent: self.is_parent(node.id),
-                folded: node.folded,
-                branch_len: self.branch_end_index(node.id) - index - 1,
-            })
+            .map(|(index, node)| self.row(index, node))
             .collect()
+    }
+
+    /// Returns all unpinned rows in a panel without applying its folds.
+    pub fn unfolded_rows(&self, panel: PanelId) -> Vec<Row> {
+        let nodes = self
+            .nodes
+            .iter()
+            .filter(|node| !node.pinned && node.panel == panel);
+        let mut rows: Vec<Row> = Vec::new();
+        let mut ancestors: Vec<usize> = Vec::new();
+        for node in nodes {
+            close_row_branches(&mut rows, &mut ancestors, node.parent);
+            let level = ancestors.len();
+            ancestors.push(rows.len());
+            rows.push(Row {
+                panel,
+                id: node.id,
+                level,
+                is_parent: false,
+                folded: node.folded,
+                branch_len: 0,
+            });
+        }
+        close_row_branches(&mut rows, &mut ancestors, None);
+        rows
+    }
+
+    fn row(&self, index: usize, node: &Node) -> Row {
+        Row {
+            panel: node.panel,
+            id: node.id,
+            level: self.level(node.id),
+            is_parent: self.is_parent(node.id),
+            folded: node.folded,
+            branch_len: self.branch_end_index(node.id) - index - 1,
+        }
     }
 
     /// Returns pinned tab identifiers in global display order.

@@ -10,9 +10,6 @@ use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
-use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -23,6 +20,7 @@ mod config_page;
 mod history_panel;
 mod logins;
 mod sidebar;
+mod sidebar_search;
 pub(crate) mod style;
 mod tab_lifecycle;
 mod tab_menu;
@@ -35,13 +33,13 @@ use crate::engine::{Command, Engine, Event, PageCursor, TabId};
 use crate::history::History;
 use crate::page::Page;
 use crate::prefs::{PANEL_CONTAINER_PREFS, Prefs};
-use crate::settings::Settings;
 use crate::tabs::{self, ClosedTabs, PanelId, Placement, Row, TabSelection, TabTree, Zone};
 use bookmarks_panel::BookmarksPanel;
 use config_page::{ConfigEvent, ConfigPage};
 use history_panel::{HistoryPanel, HistoryPanelEvent};
 use logins::Logins;
 use sidebar::{DropMarker, PANELS};
+use sidebar_search::SidebarSearch;
 use tab_lifecycle::ViewLifecycle;
 use tab_menu::{GROUP_URL, TabMenu, TitleEdit};
 use toolbar::{Toolbar, ToolbarEvent};
@@ -107,7 +105,7 @@ struct TabState {
 }
 
 /// What the sidebar shows below the nav bar.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SidebarView {
     Tabs,
     Bookmarks,
@@ -118,7 +116,7 @@ struct BrowserControls {
     toolbar: Entity<Toolbar>,
     history_panel: Entity<HistoryPanel>,
     config_page: Entity<ConfigPage>,
-    search_input: Entity<InputState>,
+    sidebar_search: SidebarSearch,
 }
 
 impl BrowserControls {
@@ -130,12 +128,9 @@ impl BrowserControls {
     ) -> Self {
         Self {
             toolbar: cx.new(|cx| Toolbar::new(history.clone(), prefs.clone(), window, cx)),
-            history_panel: cx.new(|cx| HistoryPanel::new(history.clone(), window, cx)),
+            history_panel: cx.new(|_| HistoryPanel::new(history.clone())),
             config_page: cx.new(|cx| ConfigPage::new(prefs.clone(), window, cx)),
-            search_input: cx.new(|cx| {
-                InputState::new(window, cx)
-                    .placeholder("Type to search (prefix: g=Google, y=YouTube, a=Amazon...)")
-            }),
+            sidebar_search: SidebarSearch::new(window, cx),
         }
     }
 }
@@ -172,8 +167,7 @@ pub struct Browser {
     bookmarks: BookmarksPanel,
     history_panel: Entity<HistoryPanel>,
     config_page: Entity<ConfigPage>,
-    search_visible: bool,
-    search_input: Entity<InputState>,
+    sidebar_search: SidebarSearch,
     engine_error: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
@@ -194,7 +188,7 @@ impl Browser {
             toolbar,
             history_panel,
             config_page,
-            search_input,
+            sidebar_search,
         } = BrowserControls::new(&history, &prefs, window, cx);
         let mut browser = Self {
             engine,
@@ -224,8 +218,7 @@ impl Browser {
             bookmarks: BookmarksPanel::load(cx),
             history_panel,
             config_page,
-            search_visible: false,
-            search_input,
+            sidebar_search,
             engine_error: None,
             _subscriptions: Vec::new(),
         };
@@ -251,13 +244,9 @@ impl Browser {
             cx.subscribe_in(&self.history_panel, window, Self::on_history_event),
             cx.subscribe_in(&self.config_page, window, Self::on_config_event),
             cx.subscribe_in(
-                &self.search_input,
+                &self.sidebar_search.input,
                 window,
-                |this, _, event: &InputEvent, window, cx| match event {
-                    InputEvent::PressEnter { .. } => this.execute_search(window, cx),
-                    InputEvent::Change => cx.notify(),
-                    _ => {}
-                },
+                Self::on_sidebar_search_input,
             ),
         ];
     }
@@ -512,10 +501,11 @@ impl Browser {
         &mut self,
         _: &Entity<ConfigPage>,
         event: &ConfigEvent,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let ConfigEvent::Changed(name) = event;
+        self.sidebar_search_pref_changed(name, window, cx);
         if name == "privacy.tracking_prevention" {
             self.apply_tracking_prevention();
         }
@@ -533,11 +523,6 @@ impl Browser {
             "end" => Placement::PanelEnd,
             _ => Placement::PanelStart,
         }
-    }
-
-    /// The default engine and shortcuts from the prefs.
-    fn settings(&self) -> Settings {
-        Settings::from_prefs(&self.prefs.borrow())
     }
 
     /// Creates the tab's page surface and records it in the tree.
@@ -675,13 +660,37 @@ impl Browser {
         self.open_tab(self.active_panel, placement, url, window, cx);
     }
 
-    fn toggle_history(&mut self, cx: &mut Context<Self>) {
-        self.sidebar_view = match self.sidebar_view {
-            SidebarView::Tabs | SidebarView::Bookmarks => SidebarView::History,
-            SidebarView::History => SidebarView::Tabs,
+    fn toggle_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_sidebar_view(SidebarView::History, window, cx);
+    }
+
+    fn toggle_sidebar_view(
+        &mut self,
+        view: SidebarView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target = if self.sidebar_destination().view() == view {
+            SidebarView::Tabs
+        } else {
+            view
         };
-        if self.sidebar_view == SidebarView::History {
-            self.history_panel.update(cx, |panel, cx| panel.refresh(cx));
+        self.show_sidebar_view(target, window, cx);
+    }
+
+    fn show_sidebar_view(
+        &mut self,
+        view: SidebarView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let from = self.sidebar_destination();
+        self.sidebar_view = view;
+        self.sidebar_panel_changed(from, window, cx);
+        match view {
+            SidebarView::History => self.history_panel.update(cx, |panel, cx| panel.refresh(cx)),
+            SidebarView::Bookmarks => self.request_bookmark_icons(),
+            SidebarView::Tabs => {}
         }
         cx.notify();
     }
@@ -771,9 +780,11 @@ impl Browser {
     /// Shows a panel and activates its last active tab (Sidebery
     /// `activateLastTabOnPanelSwitching`).
     fn select_panel(&mut self, panel: PanelId, window: &mut Window, cx: &mut Context<Self>) {
+        let from = self.sidebar_destination();
         self.selection.clear();
         self.active_panel = panel;
         self.sidebar_view = SidebarView::Tabs;
+        self.sidebar_panel_changed(from, window, cx);
         let last = self
             .panel_tabs
             .get(&panel)
@@ -915,27 +926,6 @@ impl Browser {
             .map_or("", |tab| tab.url.as_str())
     }
 
-    fn execute_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let query = self.search_input.read(cx).value();
-        if query.trim().is_empty() {
-            return;
-        }
-        let url = self.settings().search_url(&query);
-        self.search_input
-            .update(cx, |input, cx| input.set_value("", window, cx));
-        self.search_visible = false;
-        self.load(url, window, cx);
-    }
-
-    fn toggle_search(&mut self, _: &ToggleSearch, window: &mut Window, cx: &mut Context<Self>) {
-        self.search_visible = !self.search_visible;
-        if self.search_visible {
-            self.search_input
-                .update(cx, |input, cx| input.focus(window, cx));
-        }
-        cx.notify();
-    }
-
     /// Escape closes an open panel and gives the keyboard back to the page;
     /// otherwise it goes on to the page.
     fn hide_overlays(&mut self, _: &HideOverlays, window: &mut Window, cx: &mut Context<Self>) {
@@ -957,14 +947,15 @@ impl Browser {
             cx.notify();
             return;
         }
-        if !self.search_visible && !self.hidden_panels_open {
+        if self.hidden_panels_open {
+            self.hidden_panels_open = false;
+            self.focus_content(window, cx);
+            cx.notify();
+        } else if self.sidebar_search_has_query(cx) {
+            self.clear_sidebar_search(window, cx);
+        } else {
             cx.propagate();
-            return;
         }
-        self.search_visible = false;
-        self.hidden_panels_open = false;
-        self.page.update(cx, |page, cx| page.focus(window, cx));
-        cx.notify();
     }
 }
 
@@ -996,7 +987,7 @@ impl Render for Browser {
             .id("browser")
             .key_context("Browser")
             .on_action(cx.listener(Self::new_tab))
-            .on_action(cx.listener(Self::toggle_search))
+            .on_action(cx.listener(Self::toggle_sidebar_search))
             .on_action(cx.listener(Self::hide_overlays))
             .on_action(cx.listener(Self::focus_address))
             .on_action(cx.listener(Self::bookmark_current_action))
@@ -1037,9 +1028,6 @@ impl Browser {
             .h_full()
             .min_w_0()
             .child(self.toolbar.clone())
-            .when(self.search_visible, |this| {
-                this.child(self.render_search_bar(cx))
-            })
             .when_some(self.engine_error.clone(), |this, error| {
                 this.child(
                     div()
@@ -1069,38 +1057,6 @@ impl Browser {
                             style::scaled_px(style::PAGE_BORDER),
                         ))
                     }),
-            )
-    }
-
-    fn render_search_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let query = self.search_input.read(cx).value();
-        let settings = self.settings();
-        let (engine, _) = settings.resolve_engine(&query);
-        h_flex()
-            .gap_2()
-            .px_2()
-            .py_1()
-            .bg(style::toolbar_bg())
-            .text_color(style::toolbar_fg())
-            .child("Search:")
-            .child(
-                div()
-                    .w(style::scaled_px(110.))
-                    .child(format!("[{}]", engine.name)),
-            )
-            .child(div().flex_1().child(Input::new(&self.search_input)))
-            .child(
-                Button::new("execute-search")
-                    .label("Search")
-                    .on_click(cx.listener(|this, _, window, cx| this.execute_search(window, cx))),
-            )
-            .child(
-                Button::new("hide-search")
-                    .ghost()
-                    .icon(IconName::X)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.hide_overlays(&HideOverlays, window, cx)
-                    })),
             )
     }
 }
