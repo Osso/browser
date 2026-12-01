@@ -1555,6 +1555,9 @@ fn send_event(events: &UnboundedSender<Event>, event: Event) {
             let size = pixels.as_ref().map(|(_, width, height)| (width, height));
             log::debug!("webkit snapshot: tab={tab}, request={request}, size={size:?}");
         }
+        Event::SessionHistory { tab, .. } => {
+            log::debug!("webkit event: SessionHistory {{ tab: {tab} }}")
+        }
         _ => log::debug!("webkit event: {event:?}"),
     }
     if events.unbounded_send(event).is_err() {

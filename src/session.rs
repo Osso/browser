@@ -124,6 +124,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("browser/session.json");
         assert_eq!(SessionFile::read(&path)?, None);
+        const CUSTOM_COLOR: u32 = 0x00aabb;
         let panel = "research".to_owned();
         let tab = TabSession {
             id: 12,
@@ -133,7 +134,7 @@ mod tests {
             folded: false,
             container: Some("study".into()),
             custom_title: Some("Read later".into()),
-            color: Some(0x00aabb),
+            color: Some(CUSTOM_COLOR),
             url: "https://example.org/research".into(),
             title: "Research notes".into(),
             favicon_key: Some(cache_favicon(&path, b"icon contents")?),
