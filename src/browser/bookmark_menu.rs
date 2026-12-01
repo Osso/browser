@@ -137,7 +137,11 @@ impl Browser {
     ) {
         self.close_logins(cx);
         self.bookmarks.focus.focus(window, cx);
-        self.bookmarks.popup = Some(BookmarkPopup { origin, view, keyboard: BookmarkMenuKeyboard::default() });
+        self.bookmarks.popup = Some(BookmarkPopup {
+            origin,
+            view,
+            keyboard: BookmarkMenuKeyboard::default(),
+        });
         cx.notify();
     }
 
@@ -475,7 +479,12 @@ impl Browser {
                 Action::Move(node.id),
             )
         });
-        render_menu_items(self.bookmark_menu_keyboard(), id, std::iter::once(back).chain(items), cx)
+        render_menu_items(
+            self.bookmark_menu_keyboard(),
+            id,
+            std::iter::once(back).chain(items),
+            cx,
+        )
     }
 
     fn render_copy_templates(
@@ -542,11 +551,21 @@ impl Browser {
             )
         });
         let back = ("‹ Panel".to_owned(), Action::Menu(MenuPage::Layout(path)));
-        render_menu_items(self.bookmark_menu_keyboard(), bookmark, std::iter::once(back).chain(panels), cx)
+        render_menu_items(
+            self.bookmark_menu_keyboard(),
+            bookmark,
+            std::iter::once(back).chain(panels),
+            cx,
+        )
     }
 
     fn bookmark_menu_keyboard(&self) -> &BookmarkMenuKeyboard {
-        &self.bookmarks.popup.as_ref().expect("bookmark menu is open").keyboard
+        &self
+            .bookmarks
+            .popup
+            .as_ref()
+            .expect("bookmark menu is open")
+            .keyboard
     }
 }
 
@@ -584,7 +603,9 @@ fn render_bookmark_rows(
     rows: impl IntoIterator<Item = MenuRow<Action>>,
     cx: &mut Context<Browser>,
 ) -> AnyElement {
-    let choices = rows.into_iter().map(|row| row.map(|action| Choice::Bookmark(id, action)));
+    let choices = rows
+        .into_iter()
+        .map(|row| row.map(|action| Choice::Bookmark(id, action)));
     keyboard.render_rows("bookmark-menu-rows", choices, cx)
 }
 

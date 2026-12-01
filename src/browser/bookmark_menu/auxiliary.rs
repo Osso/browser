@@ -129,8 +129,11 @@ impl Browser {
         let items = layout_rows(&entries, path, Action::Submenu, |id| {
             bookmark_panel_action(id, panel)
         });
-        let choices = items.into_iter().map(|row| row.map(|action| Choice::Auxiliary(id, action)));
-        self.bookmark_menu_keyboard().render_rows("auxiliary-bookmark-menu-rows", choices, cx)
+        let choices = items
+            .into_iter()
+            .map(|row| row.map(|action| Choice::Auxiliary(id, action)));
+        self.bookmark_menu_keyboard()
+            .render_rows("auxiliary-bookmark-menu-rows", choices, cx)
     }
 
     pub(super) fn run_auxiliary_bookmark_menu(

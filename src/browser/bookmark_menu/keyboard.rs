@@ -6,7 +6,9 @@ use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
 use super::layout::{MenuRow, bookmark_menu_divider};
-use super::{Action, BookmarkId, Browser, POPUP_MAX_HEIGHT, PanelId, View, auxiliary, menu_button, scaled_px};
+use super::{
+    Action, BookmarkId, Browser, POPUP_MAX_HEIGHT, PanelId, View, auxiliary, menu_button, scaled_px,
+};
 use crate::tabs::Direction;
 
 #[derive(Clone)]
@@ -16,11 +18,21 @@ pub(super) enum Choice {
 }
 
 impl Choice {
-    fn activate(self, browser: &mut Browser, alt: bool, window: &mut Window, cx: &mut Context<Browser>) {
+    fn activate(
+        self,
+        browser: &mut Browser,
+        alt: bool,
+        window: &mut Window,
+        cx: &mut Context<Browser>,
+    ) {
         match self {
             Self::Bookmark(id, action) => {
                 let alt_create = matches!(action, Action::OpenInNewPanel) && alt;
-                let action = if alt_create { Action::OpenAsTabsPanelDirectly } else { action };
+                let action = if alt_create {
+                    Action::OpenAsTabsPanelDirectly
+                } else {
+                    action
+                };
                 browser.apply_bookmark_menu_action(id, action, window, cx)
             }
             Self::Auxiliary(id, action) => {
@@ -38,7 +50,12 @@ pub(super) struct BookmarkMenuKeyboard {
 }
 
 impl BookmarkMenuKeyboard {
-    pub(super) fn render_rows(&self, id: &'static str, rows: impl IntoIterator<Item = MenuRow<Choice>>, cx: &mut Context<Browser>) -> AnyElement {
+    pub(super) fn render_rows(
+        &self,
+        id: &'static str,
+        rows: impl IntoIterator<Item = MenuRow<Choice>>,
+        cx: &mut Context<Browser>,
+    ) -> AnyElement {
         let rows: Vec<_> = rows.into_iter().collect();
         self.register_rows(&rows);
         let mut action_index = 0;
@@ -50,17 +67,24 @@ impl BookmarkMenuKeyboard {
                 button.into_any_element()
             }
         });
-        v_flex().id(id).max_h(scaled_px(POPUP_MAX_HEIGHT - 10.)).overflow_y_scroll()
-            .track_scroll(&self.scroll).children(elements).into_any_element()
+        v_flex()
+            .id(id)
+            .max_h(scaled_px(POPUP_MAX_HEIGHT - 10.))
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .children(elements)
+            .into_any_element()
     }
 
     fn register_rows(&self, rows: &[MenuRow<Choice>]) {
-        *self.choices.borrow_mut() = rows.iter().enumerate().filter_map(|(index, row)| {
-            match row {
+        *self.choices.borrow_mut() = rows
+            .iter()
+            .enumerate()
+            .filter_map(|(index, row)| match row {
                 MenuRow::Item(_, choice) => Some((index, choice.clone())),
                 MenuRow::Divider => None,
-            }
-        }).collect();
+            })
+            .collect();
     }
 
     fn button(
@@ -78,7 +102,9 @@ impl BookmarkMenuKeyboard {
                 }
             }))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                choice.clone().activate(this, event.modifiers().alt, window, cx);
+                choice
+                    .clone()
+                    .activate(this, event.modifiers().alt, window, cx);
             }))
     }
 }
@@ -131,7 +157,12 @@ impl Browser {
             return false;
         }
         let action = popup.keyboard.selected.and_then(|index| {
-            popup.keyboard.choices.borrow().get(index).map(|(_, choice)| choice.clone())
+            popup
+                .keyboard
+                .choices
+                .borrow()
+                .get(index)
+                .map(|(_, choice)| choice.clone())
         });
         if let Some(choice) = action {
             choice.activate(self, false, window, cx);

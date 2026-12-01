@@ -7,7 +7,7 @@ from pathlib import Path
 import tomllib
 
 from bookmarks_check import BookmarkChecks, bookmark_popup, panel_text, point_for, popup_text
-from layout import BOOKMARK_ROWS, BOOKMARKS_BUTTON, ROOT, SCREEN_HEIGHT, SIDEBAR_WIDTH, seat_px
+from layout import BOOKMARK_ROWS, BOOKMARKS_BUTTON, PAGE_MIDDLE, ROOT, SCREEN_HEIGHT, SIDEBAR_WIDTH, seat_px
 from seat import Seat
 from tab_menu_check import text_positions
 
@@ -72,9 +72,11 @@ def save_layout(checks, seat, prefs, key, original, required):
 
 def open_editor(checks, seat, anchor):
     bounds = bookmark_popup(anchor)
-    image = checks.check(seat, "bookmark context menu links to Edit menu layout",
-                         popup_text(bounds, "edit menu layout"), action=lambda: seat.click(*anchor, button="right"))
-    seat.click(*point_for(seat, image, bounds, "layout"))
+    checks.check(seat, "bookmark context menu links to Edit menu layout",
+                 popup_text(bounds, "edit menu layout"), action=lambda: seat.click(*anchor, button="right"))
+    seat.move(*PAGE_MIDDLE)
+    seat.key("Down", ("alt",))
+    seat.key("space", ("alt",))
 
 
 def install_bookmark_actions(checks, seat, prefs):
