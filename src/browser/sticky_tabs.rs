@@ -27,6 +27,7 @@ impl Browser {
     pub(super) fn render_sticky_ancestors(
         &self,
         rows: &[Row],
+        inline_preview: Option<TabId>,
         cx: &mut Context<Self>,
     ) -> Vec<Stateful<Div>> {
         if self.tree.panel(self.active) != Some(self.active_panel) {
@@ -34,7 +35,8 @@ impl Browser {
         }
         let candidates = self.sticky_candidates();
         let row_layout = self.prefs.borrow().str("tabs.sticky_ancestors_layout") == "row";
-        let (top, bottom) = self.sticky_rows(rows, candidates);
+        let preview = inline_preview.and_then(|id| rows.iter().position(|row| row.id == id));
+        let (top, bottom) = self.sticky_rows(rows, candidates, preview);
         [(Edge::Top, top), (Edge::Bottom, bottom)]
             .into_iter()
             .filter(|(_, ancestors)| !ancestors.is_empty())
@@ -60,7 +62,12 @@ impl Browser {
         tabs
     }
 
-    fn sticky_rows(&self, rows: &[Row], tabs: Vec<TabId>) -> (Vec<TabId>, Vec<TabId>) {
+    fn sticky_rows(
+        &self,
+        rows: &[Row],
+        tabs: Vec<TabId>,
+        preview: Option<usize>,
+    ) -> (Vec<TabId>, Vec<TabId>) {
         let viewport = self.commands.scroll.bounds();
         let offset = self.commands.scroll.offset().y;
         let above = |index| {
@@ -76,9 +83,10 @@ impl Browser {
                 .is_some_and(|row| row.bottom() + offset > viewport.bottom())
         };
         let indexed = tabs.into_iter().filter_map(|id| {
-            rows.iter()
-                .position(|row| row.id == id)
-                .map(|index| (id, index))
+            rows.iter().position(|row| row.id == id).map(|index| {
+                let added = usize::from(preview.is_some_and(|preview| preview < index));
+                (id, index + added)
+            })
         });
         let top = indexed
             .clone()

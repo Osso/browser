@@ -26,6 +26,16 @@ def click_link(c):
     c.seat.click(*link, button="middle")
 
 
+def default_button_appends(c):
+    c.start()
+    c.add("Birch")
+    _, rows = c.expect_rows("Atlas", "Birch")
+    c.seat.click(SIDEBAR // 2, rows["Birch"][1] + PITCH)
+    c.navigate("Cedar")
+    image, rows = c.expect_rows("Atlas", "Birch", "Cedar")
+    c.indent(image, rows, "Cedar", "Atlas", 0)
+
+
 def button_placement(c):
     c.start()
     c.add("Birch")
@@ -197,6 +207,7 @@ def sticky_ancestor(c):
     c.child("Atlas", "Cedar", rows)
     for _ in range(SCREEN_HEIGHT // PITCH + 5):
         c.seat.key("t", ("ctrl",))
+    c.expect_rows(label="new-tab-revealed-at-end")
     c.seat.move(SIDEBAR // 2, SCREEN_HEIGHT // 2)
     c.seat.scroll(-30)
     _, rows = c.expect_rows("Atlas", "Cedar", label="top-of-long-list")
@@ -219,6 +230,7 @@ def sticky_ancestor(c):
 CASES = [
     (ctrl_t, ""),
     (middle_link, ""),
+    (default_button_appends, ""),
     (button_placement, settings(move_new_tab_button="start")),
     (folded_warning, ""),
     (auto_fold_and_expand, settings(auto_fold=True, auto_expand=True)),

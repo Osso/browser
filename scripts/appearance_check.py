@@ -190,10 +190,10 @@ def close_and_restore_case(probe):
     probe.add_child("Ember", 4)
     fold(probe, "Birch")
     delta = fold(probe, "Delta")
-    probe.seat.click(*delta, button="middle")
+    close_folded_branch(probe, delta)
     first, = probe.notice("Undo")
-    birch = tab_row(0)
-    probe.seat.click(*birch, button="middle")
+    _, y = probe.locate("Birch")
+    close_folded_branch(probe, (SIDEBAR_WIDTH // 2, y))
     undo, _ = probe.notice("Undo", count=2)
     require(undo[1] < first[1], "older notice did not move above the new notice")
     probe.seat.click(*undo)
@@ -205,6 +205,13 @@ def close_and_restore_case(probe):
     image = probe.seat.screenshot("restored-group-rows")
     rows = {word for word, _, _ in words(image, TAB_REGION)}
     require(not ({"Birch", "Cedar"} & rows), "undo of an older group restored another close")
+
+
+def close_folded_branch(probe, point):
+    probe.seat.click(*point, button="middle")
+    warning = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, 2 * TAB_PITCH)
+    confirm = probe.wait("confirm-folded-close", lambda image: next(iter(text_positions(image, "Close tabs", warning)), None))
+    probe.seat.click(*confirm)
 
 
 CASES = {
@@ -228,6 +235,8 @@ CASES = {
 
 def run_case(out, binary, server, case):
     check, prefs = CASES[case]
+    # The pixel probes use reverse creation order as fixture geometry.
+    prefs = {"tabs.move_new_tab": "start", **prefs}
     config = out / "config/browser"
     config.mkdir(parents=True, exist_ok=True)
     entries = [f"{json.dumps(key)} = {json.dumps(value)}" for key, value in prefs.items()]
