@@ -8,6 +8,14 @@ use crate::browser::{Browser, SidebarView};
 use crate::panel_layout::AuxiliaryPanelKind;
 use crate::tabs::PanelId;
 
+fn auto_convert_label(enabled: bool) -> &'static str {
+    if enabled {
+        "Disable auto-convert"
+    } else {
+        "Enable auto-convert"
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Action {
     Collapse,
@@ -109,13 +117,8 @@ impl Browser {
             if panel.root.is_some() {
                 items.push(("Use all bookmark folders", Action::AllFolders));
                 items.push(("Convert to tabs panel", Action::Convert));
+                items.push((auto_convert_label(panel.auto_convert), Action::AutoConvert));
             }
-            let auto = if panel.auto_convert {
-                "Disable auto-convert"
-            } else {
-                "Enable auto-convert"
-            };
-            items.push((auto, Action::AutoConvert));
         }
         if paste {
             items.push(("Paste bookmarks", Action::Paste));
@@ -210,7 +213,17 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         if let Some(panel) = self.auxiliary_panel(id) {
-            self.change_auxiliary_panel(panel, |panel| panel.root = root, window, cx);
+            self.change_auxiliary_panel(
+                panel,
+                |panel| {
+                    panel.root = root;
+                    if root.is_none() {
+                        panel.auto_convert = false;
+                    }
+                },
+                window,
+                cx,
+            );
         }
     }
 

@@ -164,13 +164,13 @@ impl Bookmarks {
     }
 
     pub fn recent(&self, root: Option<BookmarkId>) -> Vec<&Node> {
-        let mut rows: Vec<_> = self
-            .nodes
-            .iter()
-            .filter(|node| node.kind == Kind::Bookmark)
-            .filter(|node| root.is_none_or(|root| self.ancestors_include(node.id, root)))
-            .collect();
-        rows.sort_by_key(|node| std::cmp::Reverse((node.added, node.id)));
+        let roots = root.map_or_else(
+            || ROOTS.iter().map(|&(id, _)| id).collect(),
+            |root| vec![root],
+        );
+        let mut rows = self.ordered_selection(&roots, true);
+        rows.retain(|node| node.kind == Kind::Bookmark);
+        rows.sort_by_key(|node| std::cmp::Reverse(node.added));
         rows
     }
 
@@ -555,7 +555,7 @@ mod tests {
             .iter()
             .map(|node| node.title.as_str())
             .collect();
-        assert_eq!(recent, ["second", "third", "first"]);
+        assert_eq!(recent, ["second", "first", "third"]);
         assert_eq!(tree.folder_counts()[&folder], 3);
         assert_eq!(tree.folder_counts()[&OTHER], 4);
         let open = tree.open_rows(&HashSet::from(["https://example.test/third"]));

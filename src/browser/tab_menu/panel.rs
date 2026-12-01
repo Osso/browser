@@ -32,7 +32,7 @@ impl Browser {
             Row::Separator,
             Row::conditional(
                 "Save panel in bookmarks",
-                has_tabs,
+                !all.is_empty(),
                 Action::SavePanelBookmarks(panel, false),
             ),
             Row::action(

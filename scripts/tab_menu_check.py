@@ -21,7 +21,7 @@ import seat
 from layout import (DOCUMENT_CROP, DOCUMENT_SESSION_CROP, FIRST_PINNED_TILE, GROUP_CROP, MENU_BG, MENU_RIM,
                     MENU_ROW_HEIGHT, MENU_WIDTH, PAGE_MIDDLE, PAGE_X, PAGE_Y, PANEL_TABS, SCREEN_HEIGHT,
                     SECOND_PINNED_TILE, SIDEBAR_WIDTH, TAB_LIST_TOP, TAB_PITCH,
-                    TAB_TITLE_STRIP, TEXT_SCALE, menu_tool, seat_px, sidebar_button)
+                    TAB_TITLE_STRIP, TEXT_SCALE, bookmark_popup, menu_tool, seat_px, sidebar_button)
 from sidebar_check import pixels, require, words
 
 TITLES = {"Atlas", "Birch", "Cedar", "Delta", "Amber"}
@@ -296,7 +296,13 @@ def check_selection_clipboard(probe):
 
 def bookmark_selection(probe):
     probe.context(probe.row("Atlas"))
+    anchor = menu_tool(probe.anchor, 3, 4)
     probe.tool(3)
+    left, top, right, bottom = bookmark_popup(anchor, editor=True)
+    bounds = (left, top, right - left, bottom - top)
+    probe.wait("bookmark-folder-picker", lambda image: next(iter(
+        text_positions(image, "Save tabs as bookmarks", bounds, psm=6)), None))
+    probe.seat.key("Return")
     path = probe.seat.out / "data/browser/bookmarks.json"
     def bookmarks(_):
         if not path.is_file():
