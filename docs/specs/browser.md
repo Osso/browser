@@ -111,6 +111,15 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - [x] Search filters panel visits and clearing the filter restores them; left-click opens in the current tab and middle-click opens a new tab (`history_check.py`: `filter retains only matching visit`, `clearing filter restores all visit titles`, `left-click loads the visit in the active tab`, `middle-click loads the visit in a new tab`, `both old and new tabs remain in the tab list`)
 - [x] Clearing history requires confirmation and empties the panel and file (`history_check.py`: `first Clear history click requests confirmation without erasing`, `second Clear history click empties panel and file`)
 
+### Bookmarks
+
+- [ ] The browser stores folders, bookmarks and separators with stable IDs, parent IDs, sibling order and time added. The store starts with Bookmarks Toolbar, Bookmarks Menu and Other Bookmarks, and commits whole snapshots atomically to `$XDG_DATA_HOME/browser/bookmarks.json` (default `~/.local/share/browser/bookmarks.json`).
+- [ ] An opt-in example imports a supplied copy of Firefox `places.sqlite`, retaining its hierarchy, order, titles, URLs and times. It never discovers a Firefox profile and refuses to overwrite an existing browser bookmark file. The example requires `sqlite3`.
+- [ ] The Bookmarks nav button opens a tree panel. Folder clicks fold or unfold the tree, and bookmark rows show a WebKit favicon when available or a globe otherwise.
+- [ ] A bookmark click opens a foreground tab in the active tab panel; a middle-click opens a background tab there. Open in lets the user select another tab panel.
+- [ ] The bookmark menu creates bookmarks, folders and separators; edits titles and URLs; sorts by title, URL or time added; and deletes items. A drag reorders siblings or moves items into folders without permitting a folder to enter its own branch.
+- [ ] Ctrl+D and the address-field star bookmark the current tab in Other Bookmarks. The star is filled while the URL is in the tree. The tab menu can use `Browser::bookmark_tabs` to save several tabs.
+
 ### Preferences and tracking prevention
 
 - [x] Preferences have registered typed defaults, validate choice and integer ranges, persist only changed values in TOML across restart and remove changes on reset. Unknown or incorrectly typed stored keys are ignored (`prefs.rs`: `defaults_are_available_without_a_file`, `set_persists_only_modified_values_and_reload_restores_them`, `reset_removes_preference_from_file`, `rejects_invalid_choice_and_integer_range`, `ignores_unknown_keys_and_wrongly_typed_values`)
@@ -126,6 +135,7 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 ## How it works
 
 - [Engine and page presentation](../wiki/systems/engine.md)
+- [Bookmarks](../wiki/systems/bookmarks.md)
 
 ## Implementation inventory
 
@@ -142,6 +152,8 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - `assets/icons/toolbar-*.svg` — browser-drawn outline icons; see `assets/icons/LICENSE-sidebery` for attribution of the other icons
 - `src/settings.rs` — search engines and address resolution
 - `src/history.rs`, `src/browser/history_panel.rs` — history store and sidebar history view
+- `src/bookmarks.rs` — bookmark tree and atomic JSON store
+- `examples/import_bookmarks.rs` — copy-only Firefox Places importer
 - `src/prefs.rs`, `src/browser/config_page.rs` — preference store and internal editor
 - `src/stats.rs` — presented frame rate and per-commit cost logging
 - `examples/wpe_headless.rs` — headless load-and-dump proof
@@ -152,6 +164,8 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - `src/input.rs`, `src/tabs.rs`, `src/settings.rs`, `src/history.rs`, `src/prefs.rs` — unit tests cited above
 - `src/browser/toolbar.rs`, `src/browser/history_panel.rs`, `src/browser/config_page.rs` — component unit tests; do not prove integrated UI behavior
 - `src/engine.rs` — favicon PNG conversion unit test
+- `src/bookmarks.rs` — root, edit, persistence, drag destination and sorting unit tests
+- `examples/import_bookmarks.rs` — import from a synthetic Places database
 - `src/page.rs` — corner input mask geometry unit test (passed 2026-11-30; `/tmp/enpass-browser-tests.log`)
 - `scripts/smoke.py` — private seat (cage + nested niri); integrated shell, page input, basic navigation, settings and panel cookie isolation; 41/41 passed on retry after the layout changes (2026-11-30)
 - `scripts/links_check.py` — private seat; engine link routing, open/close events and favicon event

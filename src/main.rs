@@ -1,3 +1,4 @@
+pub mod bookmarks;
 mod browser;
 mod engine;
 mod enpass;
