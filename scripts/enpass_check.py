@@ -237,7 +237,6 @@ def abort_request_tab(seat, index, name):
     seat.click(*tab_row(index))
     page = wait_text(seat, name + '-pending', 'Waiting for approval')
     click_word(seat, page, 'Abort')
-    wait_text(seat, name + '-aborted', 'AbortError')
 
 
 def check_browser_cap(seat, fixture_url, second_url):
@@ -252,9 +251,14 @@ def check_browser_cap(seat, fixture_url, second_url):
     # appear after cancelling the first, proving that both slots were in use.
     abort_request_tab(seat, 2, 'cap-first')
     wait_prompt(seat, 'cap-second-prompt', second_url)
+    # The second prompt takes focus immediately after the first aborts.
+    focus(seat, 'browser')
+    wait_text(seat, 'cap-first-aborted', 'AbortError')
     abort_request_tab(seat, 1, 'cap-second')
     focus(seat, 'enpass-gui')
     wait_text(seat, 'cap-no-third-prompt', 'No item selected')
+    focus(seat, 'browser')
+    wait_text(seat, 'cap-second-aborted', 'AbortError')
 
     # Retrying the rejected third tab now succeeds in reaching the app.
     focus(seat, 'browser')
@@ -265,6 +269,8 @@ def check_browser_cap(seat, fixture_url, second_url):
     abort_request_tab(seat, 0, 'cap-retry')
     focus(seat, 'enpass-gui')
     wait_text(seat, 'cap-retry-prompt-closed', 'No item selected')
+    focus(seat, 'browser')
+    wait_text(seat, 'cap-retry-aborted', 'AbortError')
 
 
 def main():
