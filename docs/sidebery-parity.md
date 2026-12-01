@@ -10,8 +10,8 @@ Status of every user-facing Sidebery feature in this browser at master `dda4141`
 
 | Status | Rows | Meaning |
 | --- | ---: | --- |
-| MATCHED | 437 | Behaviour and default match. |
-| PARTIAL | 106 | Shipped, with the stated gap. |
+| MATCHED | 436 | Behaviour and default match. |
+| PARTIAL | 107 | Shipped, with the stated gap. |
 | MISSING | 1 | Not implemented: row 50. |
 | BLOCKED | 6 | The native WPE/GPUI platform cannot do it as specified: rows 27, 70, 71, 72, 73, 79. |
 | EXCLUDED | 44 | Out of scope: WebExtensions, Firefox-only APIs, cloud sync, profile transfer. |
@@ -110,7 +110,7 @@ Status of every user-facing Sidebery feature in this browser at master `dda4141`
 | 99 | Tabs | `switchPanelAfterSwitchingTab` | `'always'` | MATCHED | `src/prefs/tab_prefs.rs:80-85`; `src/browser/tab_visibility.rs:31-74`; `src/browser/tab_visibility.rs:86-110` | VERIFIED: Immediate, pointer-leave or never; immediate by default. Unit `mouse_leave_policy_defers_only_while_the_pointer_is_in_the_sidebar`. | `defaults/settings.ts:89`. |
 | 100 | Tabs | `scrollPanelAfterSwitchingTab` | `'always'` | MATCHED | `src/prefs/tab_prefs.rs:86-91`; `src/browser/tab_visibility.rs:31-83`; `src/browser/tab_visibility.rs:91-110` | VERIFIED: Regular-row reveal follows immediate, pointer-leave or never, with immediate default. Unit `mouse_leave_policy_defers_only_while_the_pointer_is_in_the_sidebar`. | `defaults/settings.ts:90`. |
 | 101 | Tabs | `tabRmBtn` | `'hover'` | MATCHED | `src/browser/appearance_prefs.rs:104-110`; `src/browser/appearance.rs:92-104`; `src/browser/appearance.rs:204-217`; `src/browser/sidebar.rs:723-747` | VERIFIED: Hover is the default; always and never also work. Seats `appearance_check.py::typography_case` and `hidden_close_case`. | `defaults/settings.ts:91`. |
-| 102 | Tabs | `activateAfterClosing` | `'next'` | MATCHED | `src/browser/tab_close.rs:187`; `src/browser/commands.rs:243`; `src/tabs/closing.rs:217` | VERIFIED: Next remains the default. Linked groups and pins are preferred when eligible; use the previous panel’s last eligible loaded tab before unrelated tabs. | `defaults/settings.ts:92`. |
+| 102 | Tabs | `activateAfterClosing` | `'next'` | PARTIAL | `src/browser/tab_close.rs:167-186`; `src/browser/commands.rs:236-263`; `src/tabs/closing.rs:241-254`; Seat: `scripts/keys_check.py::panel_histories` | VERIFIED: After Research → named History → Research, native close fallback still selects the last eligible tab in the earlier Tabs panel. INFERRED: Sidebery records Research when leaving it for History, skips that fallback when closing in Research, and scans to the adjacent Queue panel instead. | `defaults/settings.ts:92`; `services/sidebar.fg.ts:1204-1244`; `services/tabs.fg.ts:2302-2369`. |
 | 103 | Tabs | `activateAfterClosingStayInPanel` | `false` | MATCHED | `src/tabs/closing.rs:217`; `src/tabs.rs:1037`; `scripts/tab_menu_check.py:937` | VERIFIED: Stay-in-panel tries unloaded local candidates before crossing panels. The default still prefers loaded tabs when there is no local restriction. | `defaults/settings.ts:93`. |
 | 104 | Tabs | `activateAfterClosingGlobal` | `false` | MATCHED | `src/prefs/tab_prefs.rs:321-325`; `src/settings/tab_settings.rs:82-89`; `src/tabs/closing.rs:178-202` | VERIFIED: Previously-active lookup is panel-local by default and can use cross-panel activation history. Unit `close_succession_uses_direction_and_optional_global_activation_history`. | `defaults/settings.ts:94`. |
 | 105 | Tabs | `activateAfterClosingNoFolded` | `true` | MATCHED | `src/tabs/closing.rs:217`; `src/tabs.rs:1061` | VERIFIED: The default skips folded rows. A backward scan gives visible candidates priority even when folded rows are allowed. | `defaults/settings.ts:95`. |
