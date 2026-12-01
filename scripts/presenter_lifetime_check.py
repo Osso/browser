@@ -7,6 +7,7 @@ import argparse
 import os
 import re
 import time
+from itertools import pairwise
 from pathlib import Path
 
 from seat import Seat, seat_processes, serve_fixtures
@@ -92,7 +93,7 @@ def measure_registries(startup: str, churn_log: str) -> dict[str, bool]:
     startup_registries = len(REGISTRY.findall(startup))
     churn_registries = len(REGISTRY.findall(churn_log))
     configures = TOPLEVEL_SIZE.findall(churn_log)
-    resizes = sum(current != previous for previous, current in zip(configures, configures[1:]))
+    resizes = sum(current != previous for previous, current in pairwise(configures))
     print(f"{startup_registries} registry requests at startup, {churn_registries} during "
           f"{resizes} size changes ({CYCLES} churn cycles)")
     return {
