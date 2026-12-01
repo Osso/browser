@@ -58,7 +58,7 @@ impl Browser {
 }
 
 impl NavPlan {
-    fn build(
+    pub(super) fn build(
         prefs: &Prefs,
         items: Vec<NavItem>,
         mode: NavMode,

@@ -76,7 +76,9 @@ impl Browser {
 
 #[cfg(test)]
 mod tests {
-    use super::{Entry, NavPlan};
+    use super::{Entry, NavMode, NavPlan};
+    use crate::panel_layout::{AuxiliaryPanel, AuxiliaryPanelKind, Panel, nav_items};
+    use crate::prefs::Prefs;
 
     #[test]
     fn numbering_uses_configured_mixed_order_even_when_a_panel_is_hidden() {
@@ -89,6 +91,58 @@ mod tests {
         assert_eq!(plan.numbered_panel(1), Some(Entry::Auxiliary(6)));
         assert_eq!(plan.numbered_panel(2), Some(Entry::Panel(37)));
         assert_eq!(plan.numbered_panel(3), None);
+    }
+
+    #[test]
+    fn all_ten_numbers_follow_saved_mixed_order_after_reload() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("prefs.toml");
+        let mut prefs = Prefs::load(&path).unwrap();
+        let mut layout = prefs.panel_layout().clone();
+        let mut archive = AuxiliaryPanel::new(AuxiliaryPanelKind::Bookmarks);
+        archive.name = "Archive".into();
+        archive.hidden = true;
+        assert_eq!(layout.save_auxiliary(archive), 4);
+        for id in 5..=9 {
+            let panel = Panel {
+                name: format!("Sample {id}"),
+                ..Panel::default()
+            };
+            assert_eq!(layout.insert(panel), id);
+        }
+        prefs.save_panel_layout(layout).unwrap();
+        let tokens = "panel-8 sp-0 panel-4 panel-2 hdn panel-1 panel-9 sd-0 panel-5 panel-6 panel-7 panel-0 panel-3 panels settings";
+        prefs.save_nav_order(tokens.into()).unwrap();
+        let saved = Prefs::load(path).unwrap();
+        let parsed = nav_items(saved.str("sidebar.nav_layout")).unwrap();
+        let mut plan = NavPlan::build(&saved, parsed, NavMode::Wrap, |id| id == 9);
+        plan.insert_picker();
+        use Entry::{Auxiliary, Panel as TabPanel};
+        let ordered = [
+            TabPanel(8),
+            Auxiliary(4),
+            TabPanel(2),
+            TabPanel(1),
+            TabPanel(9),
+            TabPanel(5),
+            TabPanel(6),
+            TabPanel(7),
+            TabPanel(0),
+            TabPanel(3),
+        ];
+        assert_eq!(
+            std::array::from_fn::<_, 10, _>(|index| plan.numbered_panel(index)),
+            ordered.map(Some)
+        );
+        let traversed = plan.keyboard_order(false);
+        assert_eq!(
+            traversed[1..4],
+            [
+                (TabPanel(2), None),
+                (Auxiliary(4), Some(0)),
+                (TabPanel(9), Some(1))
+            ]
+        );
     }
 
     #[test]
