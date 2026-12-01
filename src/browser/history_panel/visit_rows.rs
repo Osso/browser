@@ -55,8 +55,8 @@ impl HistoryPanel {
             .gap(scaled_px(6.))
             .when(selected, |row| row.bg(style::active_bg()))
             .child(self.render_favicon(visit, cx))
-            .child(visit_label(visit))
-            .child(render_time(visit.timestamp_ms))
+            .child(visit_label(visit, self.configured_text_size(13.56)))
+            .child(render_time(visit.timestamp_ms).text_size(self.configured_text_size(11.)))
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             .map(|row| self.register_visit_interactions(row, visit, cx))
     }
@@ -222,12 +222,12 @@ fn displayed_title(visit: &Visit) -> &str {
     }
 }
 
-fn visit_label(visit: &Visit) -> Div {
+fn visit_label(visit: &Visit, font_size: Pixels) -> Div {
     div()
         .flex_1()
         .min_w_0()
         .truncate()
-        .text_size(scaled_px(13.56))
+        .text_size(font_size)
         .child(displayed_title(visit).to_owned())
 }
 

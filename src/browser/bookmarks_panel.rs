@@ -652,7 +652,7 @@ impl Browser {
             .children(flags.count.map(|count| {
                 div()
                     .flex_none()
-                    .text_size(style::tab_font() * 0.84)
+                    .text_size(self.sidebar_appearance.tab_font() * 0.84)
                     .child(count.to_string())
             }))
             .into_any_element()

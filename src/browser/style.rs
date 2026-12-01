@@ -62,7 +62,11 @@ pub(super) fn sidebar_root_font(size: &str) -> f32 {
 }
 
 pub(super) fn sidebar_tab_font(root: f32) -> Pixels {
-    scaled_px(15. / 16. * root)
+    sidebar_text_size(root, 15.)
+}
+
+pub(super) fn sidebar_text_size(root: f32, medium_size: f32) -> Pixels {
+    scaled_px(medium_size / 16. * root)
 }
 
 /// Folded-branch child counts.

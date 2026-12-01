@@ -151,6 +151,14 @@ fn panel_row(id: impl Into<ElementId>) -> Stateful<Div> {
 }
 
 impl HistoryPanel {
+    fn configured_text_size(&self, medium_size: f32) -> Pixels {
+        let prefs = self.prefs.borrow();
+        style::sidebar_text_size(
+            style::sidebar_root_font(prefs.str("sidebar.font_size")),
+            medium_size,
+        )
+    }
+
     pub fn new(history: Rc<RefCell<History>>, prefs: Rc<RefCell<Prefs>>) -> Self {
         Self {
             history,
@@ -383,7 +391,7 @@ impl HistoryPanel {
             .child(
                 div()
                     .flex_1()
-                    .text_size(style::tab_font())
+                    .text_size(self.configured_text_size(15.))
                     .font_weight(FontWeight::BOLD)
                     .when(expanded, |title| title.text_color(style::active_fg()))
                     .child(day.label.clone()),
@@ -391,7 +399,7 @@ impl HistoryPanel {
             .child(
                 div()
                     .text_color(style::toolbar_fg())
-                    .text_size(scaled_px(11.625))
+                    .text_size(self.configured_text_size(11.625))
                     .child(day.total_visits.unwrap_or(day.visits.len()).to_string()),
             )
             .child(expand_icon(expanded))
@@ -479,14 +487,14 @@ impl HistoryPanel {
                 panel.child(
                     div()
                         .p(scaled_px(4.))
-                        .text_size(style::tab_font())
+                        .text_size(self.configured_text_size(15.))
                         .child(error),
                 )
             })
             .child(
                 panel_row("clear-history")
                     .justify_center()
-                    .text_size(scaled_px(13.))
+                    .text_size(self.configured_text_size(13.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(color)
                     .child(panel_icon(icon::TRASH).text_color(color))
@@ -540,7 +548,7 @@ impl Render for HistoryPanel {
             .gap(scaled_px(style::MARGIN))
             .bg(style::frame_bg())
             .text_color(style::frame_fg())
-            .text_size(style::tab_font())
+            .text_size(self.configured_text_size(15.))
             .when(self.rows.is_empty(), |panel| {
                 panel.child(Self::render_empty_history())
             })
