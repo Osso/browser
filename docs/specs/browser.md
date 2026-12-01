@@ -242,12 +242,12 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] Search filters panel visits and clearing the filter restores them. By default left-click opens in the current tab and middle-click opens a new background tab. Closing History returns focus to the current page (`history_check.py`).
 - [x] The History button and the hidden-panels menu can both open History (`history_check.py`, `recent_check.py`).
 - [x] Click a day header to toggle that day; Alt-click applies its new state to all loaded days. Scrolling to the bottom adds the next batch of visits (`history_panel.rs`, `recent_check.py`).
-- [x] Consecutive visits with the same title in one day can expand from a single row. Click a favicon to filter to that exact host (`recent_check.py`).
-- [x] Ctrl-click selects visits. Drag the selection to a tab panel to open new tabs (`recent_check.py`).
+- [x] In browsing mode, consecutive visits with the same title in one day can expand from a single row. The tooltip shows the title and URL; the row shows the favicon when available. Click the favicon to filter to the exact host (`recent_check.py`).
+- [x] Ctrl-click selects visits. Drag a selection to a tab panel or a tab-tree position to open background tabs (`recent_check.py`).
 - [x] The context menu opens the selection in new tabs, copies URLs or titles, deletes selected visits, or deletes all visits to the selected hosts. Deletions survive reopening the store (`recent_check.py`, `history.rs`).
 - [x] History selects the next 50 visits from a 205,000-visit timeline. Deleting an imported visit preserves the distinct microsecond timestamps of retained visits (`history.rs`).
 - [x] Mouse preferences select current tab, new tab, or delete-visit actions, and set activation and placement for new tabs (`history_panel/visit_rows.rs`: `history_mouse_defaults_and_overrides_choose_the_expected_action`).
-- [ ] Visit tooltips show title and URL. Drag to a tab-tree position. `sidebar.history_subpanel` controls the hidden-menu entry, and `history.title_update_interval_ms` controls the title refresh interval (default 1,100 ms).
+- [ ] `sidebar.history_subpanel` controls the hidden-menu entry, and `history.title_update_interval_ms` controls the title refresh interval (default 1,100 ms).
 - [x] Clearing history requires confirmation and empties the panel and file (`history_check.py`: `first Clear history click requests confirmation without erasing`, `second Clear history click empties panel and file`)
 - [x] `import_history` merges eligible HTTP(S) visits from a Firefox Places copy at their original times without losing existing visits or adding duplicates; it refuses to replace history in use (`examples/import_history.rs`, `scripts/history_import_check.py`).
 
