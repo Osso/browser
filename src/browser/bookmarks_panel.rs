@@ -548,7 +548,8 @@ fn paint_drop_marker(row: Stateful<Div>, id: BookmarkId, marker: Option<Drop>) -
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::insert_pages;
+    use crate::bookmarks::{Bookmarks, OTHER};
 
     #[test]
     fn bulk_bookmark_tabs_preserves_order_and_skips_existing_urls() {
