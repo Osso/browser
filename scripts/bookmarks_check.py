@@ -377,14 +377,12 @@ def check_open_in_panel(checks, seat, panel, cedar):
     bounds = bookmark_popup(anchor)
     seat.click(*anchor, button="right")
     checks.check(seat, "bookmark offers Open in", popup_text(bounds, "open in"))
-    destinations = checks.check(seat, "Open in offers panels, windows, and named containers",
-                                popup_text(bounds, "panel", "new window", "container"),
+    destinations = checks.check(seat, "Open in lists named tab panels next to window actions",
+                                popup_text(bounds, "new window", "reddit", "youtube", "globalcomix"),
                                 action=lambda: seat.click(*bookmark_menu_item(bounds, 0)))
-    panels = checks.check(seat, "Panel submenu lists actual tab panels", popup_text(bounds, "tabs", "reddit", "youtube", "globalcomix"),
-                          action=lambda: click_word(seat, destinations, bounds, "Panel"))
     offset = len(read_log(seat))
     checks.check(seat, "Open in Reddit loads the URL without replacing the active page", opens_tab(seat, cedar, "landing two", None, offset),
-                 action=lambda: click_word(seat, panels, bounds, "Reddit"))
+                 action=lambda: click_word(seat, destinations, bounds, "Reddit"))
     checks.check(seat, "the opened tab is in Reddit", panel_text("cedar meadow", absent=("bookmarks toolbar",)),
                  action=lambda: seat.click(*PANEL_REDDIT))
 

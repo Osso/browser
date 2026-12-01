@@ -94,35 +94,54 @@ pub(super) fn layout_rows<A>(
     resolve: impl Fn(&str) -> Option<MenuItem<A>>,
     show_disabled: bool,
 ) -> Vec<MenuRow<A>> {
+    layout_rows_expanding(
+        entries,
+        path,
+        submenu,
+        |key| resolve(key).into_iter().collect(),
+        show_disabled,
+    )
+}
+
+fn layout_rows_expanding<A>(
+    entries: &[LayoutEntry],
+    path: MenuPath,
+    submenu: impl Fn(MenuPath) -> A,
+    resolve: impl Fn(&str) -> Vec<MenuItem<A>>,
+    show_disabled: bool,
+) -> Vec<MenuRow<A>> {
     let Some((items, title)) = path.find(entries) else {
         return Vec::new();
     };
-    let visible = |key: &str| resolve(key).filter(|item| show_disabled || item.action.is_some());
+    let visible = |key: &str| {
+        resolve(key)
+            .into_iter()
+            .filter(|item| show_disabled || item.action.is_some())
+    };
     let back = (!path.is_root())
         .then(|| MenuRow::Item(MenuItem::new(format!("‹ {title}"), submenu(path.parent()))));
     let rows = items
         .iter()
         .enumerate()
-        .filter_map(|(index, entry)| match entry {
-            LayoutEntry::Action(key) if key == "-" => Some(MenuRow::Divider),
-            LayoutEntry::Action(key) => visible(key).map(MenuRow::Item),
-            LayoutEntry::Submenu { name, items } if has_available_action(items, &visible) => {
-                Some(MenuRow::Item(MenuItem::new(
+        .flat_map(|(index, entry)| match entry {
+            LayoutEntry::Action(key) if key == "-" => vec![MenuRow::Divider],
+            LayoutEntry::Action(key) => visible(key).map(MenuRow::Item).collect(),
+            LayoutEntry::Submenu { name, items }
+                if has_available_action(items, &|key| visible(key).next().is_some()) =>
+            {
+                vec![MenuRow::Item(MenuItem::new(
                     format!("{name}  ›"),
                     submenu(path.child(index)),
-                )))
+                ))]
             }
-            LayoutEntry::Submenu { .. } => None,
+            LayoutEntry::Submenu { .. } => vec![],
         });
     back.into_iter().chain(trim_dividers(rows)).collect()
 }
 
-fn has_available_action<A>(
-    items: &[LayoutEntry],
-    resolve: &impl Fn(&str) -> Option<MenuItem<A>>,
-) -> bool {
+fn has_available_action(items: &[LayoutEntry], resolve: &impl Fn(&str) -> bool) -> bool {
     items.iter().any(|entry| match entry {
-        LayoutEntry::Action(key) => resolve(key).is_some(),
+        LayoutEntry::Action(key) => key != "-" && resolve(key),
         LayoutEntry::Submenu { items, .. } => has_available_action(items, resolve),
     })
 }
@@ -189,13 +208,65 @@ impl Browser {
             root: node.parent.is_none(),
             private: self.private,
         };
-        layout_rows(
+        layout_rows_expanding(
             &entries,
             path,
             |path| Action::Menu(MenuPage::Layout(path)),
-            |key| find_bookmark_action(key, &available, self.active_panel, path),
+            |key| self.resolve_bookmark_items(key, &available, ids.len(), path),
             prefs.bool("menu.show_disabled"),
         )
+    }
+
+    fn resolve_bookmark_items(
+        &self,
+        key: &str,
+        available: &Availability,
+        count: usize,
+        path: MenuPath,
+    ) -> Vec<MenuItem<Action>> {
+        match key {
+            "open_panel" => self.bookmark_panel_destinations(available.open),
+            "open_container" => self.bookmark_container_destinations(available, count),
+            _ => find_bookmark_action(key, available, self.active_panel, path)
+                .into_iter()
+                .collect(),
+        }
+    }
+
+    fn bookmark_panel_destinations(&self, open: bool) -> Vec<MenuItem<Action>> {
+        self.panel_ids()
+            .into_iter()
+            .map(|id| {
+                let panel = self.panel(id);
+                Action::Open(BookmarkOpen::Background(id))
+                    .row(format!("Open in {}", panel.name))
+                    .with_icon(Some(panel.icon.asset()))
+                    .enabled(open)
+            })
+            .collect()
+    }
+
+    fn bookmark_container_destinations(
+        &self,
+        available: &Availability,
+        count: usize,
+    ) -> Vec<MenuItem<Action>> {
+        let default = (available.folder || count > 1).then(|| {
+            Action::Open(BookmarkOpen::Container(None))
+                .row("Open in default container")
+                .enabled(available.open)
+        });
+        let named = self
+            .menu_containers()
+            .filter(|_| !available.private)
+            .map(|container| {
+                let icon = crate::panel_layout::PanelIcon::container_icon(&container.icon);
+                Action::Open(BookmarkOpen::Container(Some(container.id.clone())))
+                    .row(format!("Open in {}", container.name))
+                    .with_icon(Some(icon.asset()))
+                    .enabled(available.open)
+            });
+        default.into_iter().chain(named).collect()
     }
 }
 
@@ -224,11 +295,7 @@ fn resolve_open_action(
             "Open in private window",
             Action::Open(BookmarkOpen::PrivateWindow),
         ),
-        "open_panel" => ("Panel  ›", Action::Menu(MenuPage::Panels(path))),
         "new_panel" => ("New panel", Action::OpenInNewPanel),
-        "open_container" if !available.private => {
-            ("Container  ›", Action::Menu(MenuPage::Containers(path)))
-        }
         "copy_urls" => ("Copy URLs", Action::Copy("%B%U")),
         "copy_titles" => ("Copy titles", Action::Copy("%B%CT")),
         "copy_templates" => (

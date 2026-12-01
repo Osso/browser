@@ -282,15 +282,17 @@ def check_bookmark_open_in(probe, *, custom):
     anchor = probe.text_at("Research Leaf", SIDEBAR)
     probe.seat.click(*anchor, button="right")
     click_bookmark_item(probe, anchor, "Open in")
-    labels = ["New window", "Open in private window", "Panel", "New panel", "Container"]
+    windows = ["New window", "Open in private window"]
+    panels = ["Open in Project Tabs", "Open in Reference"]
+    labels = [*windows, *panels, "New panel", "Open in Work"]
     pitch = BOOKMARK_MENU_ROW_HEIGHT
     if custom:
-        old_labels = ["New tab", "Panel", *labels[:2], *labels[3:]]
+        old_labels = ["New tab", *panels, *windows, "New panel", "Open in Work"]
         check_order(probe, "stored-bookmark-open-in", lambda _: bookmark_rect(anchor), old_labels, pitch)
     else:
         divider = 9  # bookmark menu uses a 1px rule with a 4px margin above and below
         check_order(probe, "default-bookmark-open-in", lambda _: bookmark_rect(anchor, skip_icon=True), labels, pitch,
-                    (0, divider, 0, divider), absent=("New tab",))
+                    (0, divider, 0, 0, divider), absent=("New tab", "Panel", "Container"))
     x, _ = probe.text_at("New window", bookmark_rect(anchor))
     probe.observations["bookmark-open-label-x"] = x
     probe.seat.key("Escape")
