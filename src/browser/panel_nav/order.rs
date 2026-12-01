@@ -93,7 +93,7 @@ impl Browser {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::reorder;
 
     #[test]
     fn moving_static_controls_preserves_the_other_nav_tokens() {

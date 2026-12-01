@@ -354,7 +354,7 @@ fn shortcut_destination(source: usize, target: Option<usize>, len: usize) -> Opt
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::shortcut_destination;
 
     #[test]
     fn moving_a_shortcut_onto_the_plus_moves_it_to_the_end() {
