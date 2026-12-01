@@ -39,6 +39,7 @@ impl Browser {
             Action::Reload => self.reload_tabs(ids),
             Action::Bookmark => self.bookmark_tabs(ids, window, cx),
             Action::Move(panel) => self.move_menu_tabs(ids, panel, window, cx),
+            Action::SetContainer(destination) => self.reopen_menu_tabs(ids, destination),
             Action::Color(color) => self.color_tabs(ids, color),
             Action::Sort(key, reverse) => self.sort_tabs(ids, key, reverse),
             Action::Pin(pinned) => self.pin_tabs(ids, pinned),
@@ -155,6 +156,17 @@ impl Browser {
             self.move_tab_to_panel(id, panel, window, cx);
         }
         self.selection.clear();
+    }
+
+    fn reopen_menu_tabs(&mut self, ids: &[TabId], container: Option<ContainerId>) {
+        for &tab in ids {
+            if self.is_internal_tab(tab) {
+                continue;
+            }
+            self.engine
+                .send(Command::SetContainer(tab, container.clone()));
+            self.wake_tab(tab);
+        }
     }
 
     fn color_tabs(&mut self, ids: &[TabId], color: Option<u32>) {

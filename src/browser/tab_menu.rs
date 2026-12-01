@@ -15,6 +15,7 @@ use super::Browser;
 use super::bookmarks_panel::bookmark_star_svg;
 use super::sidebar::PANELS;
 use super::style::{self, menu as theme};
+use crate::containers::ContainerId;
 use crate::engine::TabId;
 use crate::tabs::PanelId;
 
@@ -45,7 +46,7 @@ struct Tool {
 }
 
 struct Item {
-    label: &'static str,
+    label: SharedString,
     color: Option<u32>,
     entry: Entry,
 }
@@ -60,13 +61,14 @@ enum Row {
     Separator,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Action {
     Undo,
     Mute(bool),
     Reload,
     Bookmark,
     Move(PanelId),
+    SetContainer(Option<ContainerId>),
     Color(Option<u32>),
     Sort(SortKey, bool),
     Pin(bool),
@@ -97,13 +99,13 @@ enum SortKey {
 }
 
 impl Row {
-    fn action(label: &'static str, action: Action) -> Self {
+    fn action(label: impl Into<SharedString>, action: Action) -> Self {
         Self::conditional(label, true, action)
     }
 
-    fn conditional(label: &'static str, enabled: bool, action: Action) -> Self {
+    fn conditional(label: impl Into<SharedString>, enabled: bool, action: Action) -> Self {
         Self::Item(Item {
-            label,
+            label: label.into(),
             color: None,
             entry: Entry::Run(enabled.then_some(action)),
         })
@@ -115,7 +117,7 @@ impl Row {
             rows,
         };
         Self::Item(Item {
-            label,
+            label: label.into(),
             color: None,
             entry: Entry::Submenu(menu),
         })
@@ -224,8 +226,7 @@ impl Browser {
         if !pinned {
             rows.push(move_submenu(self.tree.panel(first)?));
         }
-        // Reopen in hook: build destinations from self.containers.entries(); dispatch
-        // Command::SetContainer(tab, Some(id.clone())) for each target (None for default).
+        rows.extend(self.container_submenu(ids));
         rows.extend([
             color_submenu((ids.len() == 1).then_some(color)),
             sort_submenu("Sort", true),
@@ -244,6 +245,35 @@ impl Browser {
             Row::conditional("Close", self.tabs.len() > 1, Action::Close),
         ]);
         Some(rows)
+    }
+
+    fn container_submenu(&self, ids: &[TabId]) -> Option<Row> {
+        let containers = self.containers.entries();
+        if containers.is_empty() || ids.iter().all(|&id| self.is_internal_tab(id)) {
+            return None;
+        }
+        let mut rows = vec![self.container_destination(ids, "No container".into(), None)];
+        rows.extend(containers.iter().map(|container| {
+            self.container_destination(
+                ids,
+                container.name.clone().into(),
+                Some(container.id.clone()),
+            )
+        }));
+        Some(Row::submenu("Reopen in", rows))
+    }
+
+    fn container_destination(
+        &self,
+        ids: &[TabId],
+        label: SharedString,
+        destination: Option<ContainerId>,
+    ) -> Row {
+        let enabled = ids
+            .iter()
+            .filter_map(|id| self.tabs.get(id))
+            .any(|state| state.container != destination);
+        Row::conditional(label, enabled, Action::SetContainer(destination))
     }
 
     fn run_menu_action(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
@@ -351,7 +381,7 @@ fn color_submenu(used: Option<Option<u32>>) -> Row {
     let rows = colors
         .map(|(label, color)| {
             Row::Item(Item {
-                label,
+                label: label.into(),
                 color,
                 entry: Entry::Run(Some(Action::Color(color))),
             })
@@ -482,7 +512,7 @@ impl Tool {
     }
 
     fn render(&self, index: usize, cx: &mut Context<Browser>) -> Button {
-        let action = self.action;
+        let action = self.action.clone();
         Button::new(("tab-tool", index))
             .ghost()
             .with_size(ComponentSize::Small)
@@ -498,11 +528,9 @@ impl Tool {
                     .text_color(style::frame_fg()),
             )
             .when_some(action, |button, action| {
-                button.on_click(
-                    cx.listener(move |this, _, window, cx| {
-                        this.run_menu_action(action, window, cx)
-                    }),
-                )
+                button.on_click(cx.listener(move |this, _, window, cx| {
+                    this.run_menu_action(action.clone(), window, cx)
+                }))
             })
     }
 }
@@ -553,7 +581,7 @@ fn render_row(
         .px(px(theme::INNER * 2.))
         .rounded(px(theme::ROW_RADIUS))
         .gap(px(theme::INNER * 2.))
-        .child(item.label)
+        .child(item.label.clone())
         .hover(|row| row.bg(theme::hover()))
         .when(selected, |row| row.bg(theme::hover()))
         .when_some(item.color, |row, color| {
@@ -573,13 +601,16 @@ fn register_menu_item(
     index: usize,
     cx: &mut Context<Browser>,
 ) -> Stateful<Div> {
-    match *entry {
+    match entry {
         Entry::Submenu(_) => row.child(div().flex_1()).child("›").on_click(
             cx.listener(move |this, _, _, cx| this.highlight_menu_row(depth, Some(index), cx)),
         ),
         Entry::Run(None) => row.opacity(theme::DISABLED),
-        Entry::Run(Some(action)) => row.on_click(
-            cx.listener(move |this, _, window, cx| this.run_menu_action(action, window, cx)),
-        ),
+        Entry::Run(Some(action)) => {
+            let action = action.clone();
+            row.on_click(cx.listener(move |this, _, window, cx| {
+                this.run_menu_action(action.clone(), window, cx)
+            }))
+        }
     }
 }

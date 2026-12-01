@@ -736,7 +736,7 @@ impl Browser {
 
     fn select_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         let switched = self.active != id;
-        self.close_tab_menu(cx);
+        let menu_closed = self.close_tab_menu(cx);
         self.title_edit = None;
         self.wake_tab(id);
         self.update_tab(id, |state| state.accessed = Some(Instant::now()));
@@ -753,7 +753,7 @@ impl Browser {
         let covered = self.is_internal_tab(id);
         self.page
             .update(cx, |page, cx| page.activate(id, covered, cx));
-        if switched {
+        if switched || menu_closed {
             self.focus_content(window, cx);
         }
         self.sync_toolbar(id, window, cx);

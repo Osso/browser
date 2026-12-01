@@ -157,6 +157,7 @@ FIRST_PINNED_TILE = (GRID_INSET + PINNED_SIZE // 2, TAB_LIST_TOP + PINNED_SIZE /
 # Exclude the icons, the selected row border, and the mostly empty list tail.
 TAB_TITLE_STRIP = (27, TAB_LIST_TOP + 4, SIDEBAR_WIDTH // 3 + 1, 3 * TAB_PITCH)
 DOCUMENT_CROP = (PAGE_X + 4, PAGE_Y + 4, SCREEN_WIDTH - PAGE_X - 8, 270)
+DOCUMENT_SESSION_CROP = (PAGE_X + 30, PAGE_Y + 130, 600, 52)
 GROUP_CROP = (PAGE_X + 14, PAGE_Y + 14, 140, 160)
 
 

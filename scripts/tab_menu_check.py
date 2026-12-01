@@ -18,7 +18,7 @@ from threading import Lock, Thread
 import time
 
 import seat
-from layout import (DOCUMENT_CROP, FIRST_PINNED_TILE, GROUP_CROP, MENU_BG, MENU_RIM,
+from layout import (DOCUMENT_CROP, DOCUMENT_SESSION_CROP, FIRST_PINNED_TILE, GROUP_CROP, MENU_BG, MENU_RIM,
                     MENU_WIDTH, PAGE_X, PAGE_Y, PANEL_TABS, SCREEN_HEIGHT, SIDEBAR_WIDTH,
                     TAB_LIST_TOP, TAB_PITCH, TAB_TITLE_STRIP, menu_tool, sidebar_button)
 from sidebar_check import pixels, require, words
@@ -28,6 +28,12 @@ SELECTED = (71, 207, 255)
 BLUE = (55, 173, 255)
 RETIRED = re.compile(r"tab (\d+) unloaded: retired WebKit view and presenter target")
 CTRL = ("ctrl",)
+CONTAINER_PROFILE = '''[[container]]
+id = "work"
+name = "Work"
+color = "orange"
+icon = "briefcase"
+'''
 
 
 class DocumentServer(ThreadingHTTPServer):
@@ -98,6 +104,10 @@ class Probe:
             text = " ".join(word for word, _, _ in seen).lower()
             return text if heading.lower() in text else None
         return self.wait(f"page-{heading.replace(' ', '-').lower()}", visible)
+
+    def session(self, value):
+        text = f"Session {value}"
+        self.wait(f"session-{value}", lambda image: next(iter(text_positions(image, text, DOCUMENT_SESSION_CROP, psm=7)), None))
 
     def row_words(self, image):
         left, top, width, height = TAB_TITLE_STRIP
@@ -314,7 +324,7 @@ def check_rename_color_duplicate(probe):
     probe.rows("Birch", "Amber", "Cedar")
     probe.expect_load("Cedar", count)
     probe.activate("Cedar")
-    probe.page("Session present")
+    probe.session("present")
     probe.context(probe.row("Amber"))
     probe.choose("Edit title")
     probe.seat.key("a", CTRL)
@@ -365,7 +375,7 @@ def tree_case(probe):
     probe.seat.click(*sidebar_button(1))
     probe.rows("Cedar")
     probe.page("Cedar document")
-    probe.page("Session empty")
+    probe.session("present")
 
 
 def check_sort_orders(probe):
@@ -456,7 +466,7 @@ def check_multi_unload_close(probe):
     probe.tool(0)
     probe.rows("Birch", "Cedar")
     probe.page("Birch document")
-    probe.page("Session present")
+    probe.session("present")
 
 
 def shortcut_case(probe):
@@ -572,14 +582,52 @@ def audio_case(probe):
     probe.audio(offset, (True, True))
 
 
+def set_birch_container(probe, label, container):
+    offset = len(probe.engine_log())
+    before = probe.server.count("Birch")
+    probe.context(probe.row("Birch"))
+    probe.submenu("Reopen in")
+    probe.choose(label, depth=1)
+    expected = f"ContainerChanged {{ tab: 1, container: {container} }}"
+    probe.wait(f"reopen-{label}-{before}", lambda _: expected if expected in probe.engine_log()[offset:] else None)
+    probe.expect_load("Birch", before)
+    return before
+
+
+def containers_case(probe):
+    probe.navigate("Atlas")
+    probe.navigate("Birch", new=True)
+    probe.session("present")
+    set_birch_container(probe, "Work", 'Some("work")')
+    probe.session("empty")
+    probe.rows("Birch", "Atlas")
+    set_birch_container(probe, "No container", "None")
+    probe.session("present")
+    offset = len(probe.engine_log())
+    probe.context(probe.row("Birch"))
+    probe.choose("Unload")
+    probe.retired(offset, [1])
+    before = set_birch_container(probe, "Work", 'Some("work")')
+    probe.page("Atlas document")
+    probe.activate("Birch")
+    probe.session("empty")
+    require(probe.server.count("Birch") == before + 1, "reopening an unloaded tab requested Birch more than once")
+
+
 CASES = {"rows": rows_case, "tree": tree_case, "unload": unload_case,
-         "shortcuts": shortcut_case, "panel": panel_case, "audio": audio_case}
+         "shortcuts": shortcut_case, "panel": panel_case, "audio": audio_case,
+         "containers": containers_case}
 
 
 def run_case(out, binary, server, case):
     case_out = out / case
     case_out.mkdir(parents=True, exist_ok=True)
-    with seat.Seat([str(binary)], case_out, scale=1, env={"RUST_LOG": "browser=debug"}) as private:
+    if case == "containers":
+        config = case_out / "config/browser"
+        config.mkdir(parents=True, exist_ok=True)
+        (config / "containers.toml").write_text(CONTAINER_PROFILE)
+    env = {"RUST_LOG": "browser=debug", "XDG_CACHE_HOME": str(case_out / "cache")}
+    with seat.Seat([str(binary)], case_out, scale=1, env=env) as private:
         probe = Probe(private, server)
         try:
             probe.wait("startup", lambda image: next(iter(text_positions(image, "New Tab", (0, TAB_LIST_TOP, SIDEBAR_WIDTH, 45))), None))
