@@ -21,7 +21,7 @@ FIRST, LAST = NAMES[0], NAMES[-1]
 TABS = {1: ("Atlas", "ff99ee"), 13: ("Bottom", "99eeff")}
 INTERNAL_TAB = "Controls"
 ANCHOR_X = 100
-SIDEBAR = (0, 55, 100, 620)
+SIDEBAR = (0, 55, 155, 620)
 ROOT_MENU = (ANCHOR_X, 0, 276, 720)
 SUBMENU = (376, 0, 300, 720)
 
