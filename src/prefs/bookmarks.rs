@@ -16,6 +16,11 @@ const fn choice(
 
 pub(super) static ENTRIES: &[PrefEntry] = &[
     sidebar_bool(
+        "bookmarks.dnd_move_bookmarks",
+        false,
+        "Move rather than copy bookmarks between browser windows.",
+    ),
+    sidebar_bool(
         "tabs.askNewBookmarkPlace",
         true,
         "Choose the folder before saving tabs as bookmarks.",

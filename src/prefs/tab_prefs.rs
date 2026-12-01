@@ -59,11 +59,16 @@ const fn milliseconds(name: &'static str, description: &'static str) -> PrefEntr
 }
 
 pub(super) static TAB_PREFS: &[PrefEntry] = &[
+    toggle(
+        "tabs.dnd_move_tabs",
+        false,
+        "Move rather than copy tabs between browser windows.",
+    ),
     choice(
         "tabs.dnd_outside",
         &["win", "data"],
         "win",
-        "Move tabs dropped over the browser page into a new window. Data mode leaves the source window unchanged.",
+        "Tear off tabs dropped outside a sidebar. Data mode does not tear off tabs.",
     ),
     PrefEntry {
         name: "tabs.dnd_outside_delay",

@@ -86,6 +86,20 @@ fn encode_tabs(
         .collect()
 }
 
+fn copy_bookmark_tree(node: &Node, children: &HashMap<BookmarkId, Vec<&Node>>) -> SavedBookmark {
+    SavedBookmark {
+        kind: node.kind,
+        title: node.title.clone(),
+        url: node.url.clone(),
+        children: children
+            .get(&node.id)
+            .into_iter()
+            .flatten()
+            .map(|child| copy_bookmark_tree(child, children))
+            .collect(),
+    }
+}
+
 impl Bookmarks {
     /// Walk the selected branches in tree order, even when an ancestor and child are both selected.
     pub fn ordered_selection(&self, ids: &[BookmarkId], descendants: bool) -> Vec<&Node> {
@@ -114,6 +128,17 @@ impl Bookmarks {
             );
         }
         ordered
+    }
+
+    pub fn copy_selected(&self, ids: &[BookmarkId]) -> Vec<SavedBookmark> {
+        let ordered = self.ordered_selection(ids, true);
+        let selected: HashSet<_> = ordered.iter().map(|node| node.id).collect();
+        let children = self.child_lists();
+        ordered
+            .into_iter()
+            .filter(|node| node.parent.is_some_and(|id| !selected.contains(&id)))
+            .map(|node| copy_bookmark_tree(node, &children))
+            .collect()
     }
 
     pub fn folder_path(&self, folder: BookmarkId) -> Vec<BookmarkId> {

@@ -15,6 +15,7 @@ use super::sidebar_search::{Destination, ResultKey, result_style};
 use super::style::{self, icon, scaled_px};
 use super::tab_adornments::{badge_mark, color_layer, unread_mark, urgent_dot};
 use super::tab_drag::HoverTarget;
+use super::window_drag::{self, DropDestination};
 use super::{Browser, TabState};
 use crate::engine::TabId;
 use crate::tabs::{PanelId, PinSlot, Row, Zone};
@@ -491,6 +492,30 @@ impl Browser {
                 this.drop_tab(dragged, window, cx)
             }))
             .map(|row| self.register_row_transfer(row, id, cx))
+            .when(!self.sidebar_is_previewing_or_filtering(), |row| {
+                row.child(window_drag::drop_area(
+                    cx,
+                    move |browser, position, bounds| {
+                        if !browser
+                            .commands
+                            .scroll
+                            .viewport_bounds()
+                            .contains(&position)
+                        {
+                            return None;
+                        }
+                        let marker = DropMarker::Row {
+                            target: id,
+                            zone: zone_at(bounds, position.y),
+                            level_offset: 0,
+                        };
+                        let rows = browser.tree.rows(browser.active_panel);
+                        browser
+                            .marker_drop_for(Some(marker), &rows)
+                            .map(DropDestination::Tabs)
+                    },
+                ))
+            })
     }
 
     fn update_row_drag_marker(

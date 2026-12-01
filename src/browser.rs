@@ -48,6 +48,7 @@ mod tab_shortcuts;
 mod tab_updates;
 mod tab_visibility;
 mod toolbar;
+mod window_drag;
 mod window_picker;
 mod windows;
 
@@ -213,6 +214,7 @@ pub struct Browser {
     sidebar_transfer_drag: bool,
     drag_hover: Option<DragHover>,
     tab_drag: Option<tab_drag::TabDrag>,
+    bookmark_drag: Option<Vec<crate::bookmarks::BookmarkId>>,
     /// Pointer x of the last press in the sidebar: a drag starts there.
     press_x: Pixels,
     commands: commands::CommandState,
@@ -290,6 +292,7 @@ impl Browser {
             sidebar_transfer_drag: false,
             drag_hover: None,
             tab_drag: None,
+            bookmark_drag: None,
             press_x: px(0.),
             commands: commands::CommandState::default(),
             mouse: mouse::SidebarMouse::default(),
@@ -1185,7 +1188,8 @@ impl Render for Browser {
             .capture_key_down(cx.listener(Self::dispatch_shortcut))
             .map(|root| mouse::register_window(root, cx))
             .on_drag_move(cx.listener(|this, event, _, cx| this.track_tab_drag(event, cx)))
-            .child(tab_drag::capture_tear_off(cx))
+            .child(tab_drag::capture_drag_release(cx))
+            .capture_any_mouse_down(|_, _, cx| window_drag::cancel_release(cx))
             .on_modifiers_changed(
                 cx.listener(|this, _, window, cx| this.update_drag_modifiers(window, cx)),
             )
@@ -1224,6 +1228,7 @@ impl Browser {
         if !cx.has_active_drag() {
             self.sidebar_transfer_drag = false;
             self.tab_drag = None;
+            self.bookmark_drag = None;
             self.drop_marker = None;
             self.clear_drag_hover();
             self.bookmarks.clear_marker();

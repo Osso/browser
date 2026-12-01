@@ -195,6 +195,14 @@ impl Browser {
                 this.drop_tab(dragged, window, cx)
             }))
             .map(|end| self.register_end_transfer(end, cx))
+            .child(super::window_drag::drop_area(cx, |browser, _, _| {
+                let target = crate::tabs::Drop {
+                    panel: browser.active_panel,
+                    parent: None,
+                    before: None,
+                };
+                Some(super::DropDestination::Tabs(target))
+            }))
     }
 }
 

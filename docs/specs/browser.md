@@ -195,6 +195,9 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] Drag hover activates the tab from its body and toggles its branch from the indent-side drop region by default. Both delays are 750 ms. The configured modifier skips its own delay, and releasing it does not repeat the branch toggle (`tree_check.py`: `drag_hover`, `drag_modifier`; `tab_drag.rs`: modifier delay test).
 - [x] Dropping on a panel button moves the whole branch to the destination's end by default, or to its start by preference (`tabs.rs`: `dropping_on_a_panel_uses_its_requested_edge_and_preserves_the_branch`; `tree_check.py`: `panel_drop_start`).
 - [x] Hover over a hidden-panels button to reveal its drop targets. Hover over a visible panel button to switch panels. It does not move the branch until the pointer releases over a drop target (`tree_check.py`: `hover_switches_panel`, `hidden_panel_drop`).
+- [ ] Hover over a bookmarks panel or linked bookmarks subpanel to open it while dragging a tab or bookmark.
+- [ ] Drop a branch or bookmarks in a second window of the same kind in the same process. The default copies; the move preferences move instead. Tab drops retain branch order and container identity in normal windows.
+- [ ] A tab dropped outside a sidebar after 350 ms tears off to a new window by default. Data mode leaves it in the source window. It does not export to a different application.
 
 ### Tab menu and selection
 
@@ -439,6 +442,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - `scripts/links_check.py` — private seat; engine link routing, open/close events and favicon event
 - `scripts/windows_check.py` — private seat; window creation and closure, window picker, live tab moves and per-window restore
 - `scripts/private_windows_check.py` — private seat; cookie isolation, private chrome, history, closed tabs, session restore, and opposite-window menu actions
+- `scripts/window_drag_check.py` — private seat; hold and release across Wayland windows, tab branch and bookmark copies and moves, and outside tear-off modes
 - `src/session.rs` — session file round trip and atomic replacement failure
 - `scripts/session_check.py` — private seat; process restart, lazy navigation, Back, and 4,000-tab startup and scrolling
 - `scripts/tab_menu_check.py` — private seat; tab and panel actions, selection, clipboard, keyboard shortcuts, and unloaded view restoration with a per-request document fixture

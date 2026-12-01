@@ -9,7 +9,7 @@ use gpui_kit::*;
 use super::{Browser, NewPrivateWindow, TabState, ViewLifecycle, style};
 use crate::browser_app::{self, BrowserWindow, StartWindow};
 use crate::engine::TabId;
-use crate::tabs::{SessionNode, TabTree};
+use crate::tabs::{Drop, SessionNode, TabTree};
 
 pub(super) fn private_badge() -> Div {
     h_flex()
@@ -85,18 +85,40 @@ impl Browser {
         let ids = self.tree.window_move_ids(ids);
         let mut remaining = self.tree.clone();
         let incoming = remaining.detach_tabs(&ids);
-        let tabs = incoming.session_nodes().map(|node| self.reopen_tab(node));
+        let tabs = incoming
+            .session_nodes()
+            .map(|node| self.snapshot_window_tab(node, false));
         let active = self.active;
         destination.update(cx, |target, window, cx| {
-            target.receive_reopened_tabs(tabs, active, window, cx)
+            target.receive_reopened_tabs(tabs, active, None, window, cx)
         })?;
         self.remove_reopened_originals(&ids, remaining, window, cx);
         Ok(())
     }
 
-    fn reopen_tab(&self, node: SessionNode) -> (SessionNode, TabState) {
+    pub(super) fn copy_dropped_tabs(
+        &self,
+        incoming: &TabTree,
+        destination: &BrowserWindow,
+        drop: Drop,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        let tabs = incoming
+            .session_nodes()
+            .map(|node| self.snapshot_window_tab(node, !self.private));
+        destination.update(cx, |target, window, cx| {
+            target.receive_reopened_tabs(tabs, self.active, Some(drop), window, cx)
+        })
+    }
+
+    fn snapshot_window_tab(
+        &self,
+        node: SessionNode,
+        preserve_container: bool,
+    ) -> (SessionNode, TabState) {
         let source = &self.tabs[&node.id];
         let state = TabState {
+            container: source.container.clone().filter(|_| preserve_container),
             title: source.title.clone(),
             custom_title: source.custom_title.clone(),
             color: source.color,
@@ -111,6 +133,7 @@ impl Browser {
         &mut self,
         tabs: impl Iterator<Item = (SessionNode, TabState)>,
         source_active: TabId,
+        target: Option<Drop>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -127,7 +150,7 @@ impl Browser {
             .collect();
         let active = ids.get(&source_active).copied();
         let active = active.or_else(|| nodes.first().map(|node| node.id));
-        self.tree.append_tabs(TabTree::from_session(nodes));
+        self.append_window_tabs(TabTree::from_session(nodes), target);
         if let Some(id) = active {
             self.select_tab(id, window, cx);
             self.scroll_to_new_tab(id);
@@ -138,7 +161,7 @@ impl Browser {
         cx.notify();
     }
 
-    fn remove_reopened_originals(
+    pub(super) fn remove_reopened_originals(
         &mut self,
         ids: &[TabId],
         remaining: TabTree,
