@@ -83,6 +83,12 @@ BOOKMARK_STAR_REGION = (STAR_X - STAR_SIZE // 2, ADDRESS_TOP,
 BOOKMARK_MENU_WIDTH = 218
 BOOKMARK_EDITOR_WIDTH = 320
 BOOKMARK_POPUP_MAX_HEIGHT = 302
+BOOKMARK_MENU_ROW_HEIGHT = 29
+
+
+def bookmark_menu_item(bounds, index):
+    left, top, right, _ = bounds
+    return (left + right) // 2, top + index * BOOKMARK_MENU_ROW_HEIGHT + BOOKMARK_MENU_ROW_HEIGHT // 2
 
 
 def bookmark_popup(anchor, *, editor=False):

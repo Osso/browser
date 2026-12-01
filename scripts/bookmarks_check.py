@@ -15,7 +15,7 @@ from PIL import Image
 from history_check import Checks, click_word, enlarged_crop, navigate, read_log, region, tab_for_url
 from layout import (
     BOOKMARK_ROWS, BOOKMARK_STAR, BOOKMARK_STAR_REGION, BOOKMARKS_BUTTON,
-    PANEL_REDDIT, PANEL_TABS, ROOT, bookmark_popup, page_crop,
+    PANEL_REDDIT, PANEL_TABS, ROOT, bookmark_menu_item, bookmark_popup, page_crop,
 )
 import seat as private_seat
 
@@ -61,7 +61,9 @@ def panel_text(*wanted, absent=()):
 def popup_text(bounds, *wanted, absent=()):
     def observe(image):
         text = region(image, bounds)
-        return all(label in text for label in wanted) and not any(label in text for label in absent), text
+        compact = "".join(text.split())
+        has = lambda label: "".join(label.split()) in compact
+        return all(map(has, wanted)) and not any(map(has, absent)), text
     return observe
 
 
@@ -294,11 +296,11 @@ def check_open_in_panel(checks, seat, panel, cedar):
     anchor = point_for(seat, panel, BOOKMARK_ROWS, "Aardvark")
     bounds = bookmark_popup(anchor)
     seat.click(*anchor, button="right")
-    menu = checks.check(seat, "bookmark offers Open in", popup_text(bounds, "open in"))
-    sub = checks.check(seat, "Open in offers New tab and Panel", popup_text(bounds, "new tab", "panel"),
-                       action=lambda: click_word(seat, menu, bounds, "Open"))
+    checks.check(seat, "bookmark offers Open in", popup_text(bounds, "open in"))
+    checks.check(seat, "Open in offers New tab and Panel", popup_text(bounds, "new tab", "panel"),
+                 action=lambda: seat.click(*bookmark_menu_item(bounds, 0)))
     panels = checks.check(seat, "Panel submenu lists actual tab panels", popup_text(bounds, "tabs", "reddit", "youtube", "globalcomix"),
-                          action=lambda: click_word(seat, sub, bounds, "Panel"))
+                          action=lambda: seat.click(*bookmark_menu_item(bounds, 2)))
     offset = len(read_log(seat))
     checks.check(seat, "Open in Reddit loads the chosen URL", opens_tab(seat, cedar, "landing three", None, offset),
                  action=lambda: click_word(seat, panels, bounds, "Reddit"))
