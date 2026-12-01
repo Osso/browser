@@ -220,7 +220,8 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] Dropping a tab on either side of a pinned tile inserts it there. A pinned tab can change slots. Pinning a parent leaves its unpinned descendants in the regular list (`tab_menu_check.py`: `pinned_slots`; `tabs/pinned.rs`: positional pin drop test).
 - [x] The right button on a tab's close control closes the full branch instead of opening the tab menu (`tab_menu_check.py`: `branch_close`).
 - [ ] Right-click branch close applies the configured multi-tab warning policy.
-- [ ] **Edit menu layout** opens the tab or tab-panel layout preference. It must accept reordered action IDs, dividers, and named menus with their own ordered items. Removing an ID hides it; adding it again restores it. Reset restores the default layout. Hide unavailable entries and icons by preference; container names and patterns can hide destinations without deleting their containers.
+- [x] **Edit menu layout** opens a visual editor for the tab or tabs-panel menu. It can reorder and disable actions, restore disabled actions, add separators, and create or rename submenus. Save applies the draft. Reset reloads the default layout (`config_menu_editor.rs`: `editing_a_menu_groups_reorders_disables_and_restores_actions`).
+- [ ] Hide unavailable context-menu entries and icons by preference. Container names and patterns can hide destinations without deleting their containers.
 - [x] The tab menu can add named copy templates, paste tabs, and clear exact-host cookies from the tab's current session (`tab_menu_check.py`: `custom_layout`).
 - [ ] The tab-panel menu can add Paste tabs. The tab menu can add Unload other tabs, Close duplicates, Close descendants, Close branch, Close tabs above, Close tabs below and Close other tabs.
 - [x] Reopen in can create a named container and reopen the tab in that container (`tab_menu_check.py`: `containers`).

@@ -364,7 +364,7 @@ impl Browser {
         Row::submenu("Open copy in container", choices)
     }
 
-    fn menu_containers(&self) -> impl Iterator<Item = &Container> {
+    pub(super) fn menu_containers(&self) -> impl Iterator<Item = &Container> {
         let ignore = parse_container_rules(self.prefs.borrow().str(IGNORE_CONTAINERS))
             .expect("container ignore preference is validated");
         self.ordered_containers()

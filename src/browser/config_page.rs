@@ -19,6 +19,10 @@ pub(super) mod storage;
 #[path = "config_utilities.rs"]
 mod utilities;
 
+#[path = "config_menu_editor.rs"]
+mod menu_editor;
+
+use menu_editor::MenuEditor;
 use utilities::{ConfigUtilities, Utility};
 
 const CHECKBOX_BORDER: u32 = 0x777777;
@@ -38,13 +42,9 @@ struct Edit {
 
 impl Edit {
     fn multiline(self) -> bool {
-        matches!(
-            self.name,
-            "sidebar.copy_templates"
-                | "tabs.badge_rules"
-                | crate::prefs::menu::TAB_LAYOUT
-                | crate::prefs::menu::PANEL_LAYOUT
-        ) || self.style_variables()
+        matches!(self.name, "sidebar.copy_templates" | "tabs.badge_rules")
+            || crate::prefs::menu::menu_layout_kind(self.name).is_some()
+            || self.style_variables()
     }
 
     fn style_variables(self) -> bool {
@@ -61,6 +61,7 @@ pub struct ConfigPage {
     editor: Entity<InputState>,
     multiline_editor: Entity<TextareaState>,
     utilities: ConfigUtilities,
+    menu_editor: Option<MenuEditor>,
     focus: FocusHandle,
     modified_only: bool,
     edit: Option<Edit>,
@@ -122,6 +123,7 @@ impl ConfigPage {
             editor,
             multiline_editor,
             utilities,
+            menu_editor: None,
             focus: cx.focus_handle(),
             modified_only: false,
             edit: None,
@@ -132,26 +134,6 @@ impl ConfigPage {
 
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search.update(cx, |input, cx| input.focus(window, cx));
-    }
-
-    pub(super) fn edit_menu_preference(
-        &mut self,
-        name: &'static str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let value = self.prefs.borrow().str(name).to_owned();
-        self.search
-            .update(cx, |input, cx| input.set_value(name, window, cx));
-        self.begin_edit(
-            Edit {
-                name,
-                kind: PrefKind::String,
-            },
-            &value,
-            window,
-            cx,
-        );
     }
 
     fn begin_edit(&mut self, edit: Edit, value: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -166,6 +148,11 @@ impl ConfigPage {
     }
 
     fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.menu_editor.take().is_some() {
+            self.focus(window, cx);
+            cx.notify();
+            return;
+        }
         let Some(edit) = self.edit.take() else {
             if self.utilities.view != Utility::Preferences {
                 self.select_utility(Utility::Preferences, window, cx);
@@ -423,20 +410,26 @@ impl ConfigPage {
         let name = row.name;
         let modified = row.modified;
         let primary = self.render_primary_action(row, active_edit, cx);
-        actions_cell().child(primary).when(modified, |cell| {
-            cell.child(
-                action_button(
-                    "reset",
-                    svg().data(style::icon::RELOAD),
-                    "Reset to default",
-                    cx,
-                )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    cx.stop_propagation();
-                    this.reset(name, window, cx);
-                })),
+        actions_cell()
+            .child(primary)
+            .when(
+                crate::prefs::menu::menu_layout_kind(name).is_some(),
+                |cell| cell.child(self.menu_editor_button(name, cx)),
             )
-        })
+            .when(modified, |cell| {
+                cell.child(
+                    action_button(
+                        "reset",
+                        svg().data(style::icon::RELOAD),
+                        "Reset to default",
+                        cx,
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.reset(name, window, cx);
+                    })),
+                )
+            })
     }
 
     fn render_rows(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -640,10 +633,15 @@ impl Render for ConfigPage {
             .key_context("ConfigPage")
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &Escape, window, cx| this.cancel_edit(window, cx)))
-            .child(self.render_controls(window, cx))
-            .map(|page| match self.utilities.view {
-                Utility::Preferences => page.child(self.render_table(window, cx)),
-                _ => page.child(self.render_utility(window, cx)),
+            .map(|page| {
+                if let Some(editor) = &self.menu_editor {
+                    return page.child(editor.render(window, cx));
+                }
+                page.child(self.render_controls(window, cx))
+                    .map(|page| match self.utilities.view {
+                        Utility::Preferences => page.child(self.render_table(window, cx)),
+                        _ => page.child(self.render_utility(window, cx)),
+                    })
             })
     }
 }

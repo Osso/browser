@@ -102,7 +102,7 @@ impl Browser {
         (!rows.is_empty()).then(|| Row::submenu("Copy with template", rows))
     }
 
-    pub(super) fn edit_menu_layout(
+    pub(in crate::browser) fn edit_menu_layout(
         &mut self,
         pref: &'static str,
         window: &mut Window,

@@ -764,6 +764,27 @@ def custom_layout_case(probe):
     probe.session("empty")
 
 
+def visual_editor_case(probe):
+    probe.navigate("Atlas")
+    probe.navigate("Birch", new=True)
+    probe.context(probe.row("Atlas"), first="Edit menu layout")
+    probe.choose("Edit menu layout")
+    region = (PAGE_X, PAGE_Y, SCREEN_WIDTH - PAGE_X, SCREEN_HEIGHT - PAGE_Y)
+
+    def click(label):
+        at = probe.wait(f"editor-{label}", lambda image: next(iter(text_positions(image, label, region)), None))
+        probe.seat.click(*at)
+
+    click("duplicate")
+    click("Remove")
+    click("Save layout")
+    probe.activate("Atlas")
+    probe.context(probe.row("Atlas"), first="Close")
+    image = probe.seat.screenshot("edited-tab-menu")
+    bounds = menu_crop(image, probe.anchor[0])
+    require(bounds and not text_positions(image, "Duplicate", bounds, psm=6), "removed action is still in the live menu")
+
+
 def pinned_slots_case(probe):
     probe.navigate("Atlas")
     probe.navigate("Birch", new=True)
@@ -914,7 +935,8 @@ def reload_limit_case(probe):
 CASES = {"rows": rows_case, "tree": tree_case, "unload": unload_case,
          "shortcuts": shortcut_case, "panel": panel_case, "audio": audio_case,
          "containers": containers_case, "undo_history": undo_history_case,
-         "custom_layout": custom_layout_case, "pinned_slots": pinned_slots_case,
+         "custom_layout": custom_layout_case, "visual_editor": visual_editor_case,
+         "pinned_slots": pinned_slots_case,
          "selected_drag": selected_drag_case, "branch_close": branch_close_case, "reload_limit": reload_limit_case,
          "tear_off": tear_off_case, "folded_unload": folded_unload_case,
          "move_active": move_active_case, "scale": scale_case}
@@ -934,6 +956,9 @@ def run_case(out, binary, server, case):
         layout = ["duplicate", {"name": "Actions", "items": ["copy_templates", "close_descendants"]},
                   "-", "paste", "clear_site_data", "pin", "unload", "close", "edit_layout"]
         prefs += f'"menu.tab_layout" = \'{json.dumps(layout)}\'\n"menu.show_disabled" = false\n'
+    if case == "visual_editor":
+        layout = ["edit_layout", "duplicate", "pin", "close"]
+        prefs += f'"menu.tab_layout" = \'{json.dumps(layout)}\'\n'
     if case == "reload_limit":
         prefs += '"tabs.reload_limit" = 1\n'
     if case == "tear_off":

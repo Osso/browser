@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use regex::Regex;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::{PrefEntry, PrefKind, PrefValueRef, sidebar_bool};
 
@@ -11,7 +11,7 @@ pub(crate) const IGNORE_CONTAINERS: &str = "menu.ignore_containers";
 
 const TAB_DEFAULT: &str = r#"["tools","move","reopen","open_copy","site_settings","color","sort_all","-","pin","duplicate","unload","copy_urls","copy_titles","edit_title","-","group","flatten","-","close","edit_layout"]"#;
 const PANEL_DEFAULT: &str = r#"["tools","sort","-","select_all","collapse","dedupe","close","-","save_bookmarks","restore_bookmarks","convert_bookmarks","-","hide","-","settings","link_bookmarks","unlink_bookmarks","new_panel","remove_panel","edit_layout"]"#;
-const TOOL_ACTIONS: &[&str] = &[
+const TAB_ACTIONS: &[&str] = &[
     "tools",
     "undo",
     "mute",
@@ -19,8 +19,6 @@ const TOOL_ACTIONS: &[&str] = &[
     "unload",
     "edit_layout",
     "paste",
-];
-const TAB_ACTIONS: &[&str] = &[
     "move",
     "reopen",
     "open_copy",
@@ -49,6 +47,13 @@ const TAB_ACTIONS: &[&str] = &[
     "close_others",
 ];
 const PANEL_ACTIONS: &[&str] = &[
+    "tools",
+    "undo",
+    "mute",
+    "reload",
+    "unload",
+    "edit_layout",
+    "paste",
     "sort",
     "select_all",
     "collapse",
@@ -70,17 +75,17 @@ pub(super) static ENTRIES: &[PrefEntry] = &[
     sidebar_bool(
         "menu.show_disabled",
         true,
-        "Show unavailable tab and tab-panel menu actions.",
+        "Show unavailable context menu actions.",
     ),
     sidebar_bool(
         "menu.show_icons",
         true,
-        "Show icons and color swatches in tab and tab-panel menus.",
+        "Show icons and color swatches in context menus.",
     ),
     string(
         IGNORE_CONTAINERS,
         "",
-        "Hide named containers in tab menus: comma-separated names or /regex/ patterns.",
+        "Hide named containers in context menus: comma-separated names or /regex/ patterns.",
     ),
     string(
         TAB_LAYOUT,
@@ -103,7 +108,7 @@ const fn string(name: &'static str, default: &'static str, description: &'static
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub(crate) enum LayoutEntry {
     Action(String),
@@ -113,15 +118,33 @@ pub(crate) enum LayoutEntry {
     },
 }
 
+pub(crate) struct MenuLayoutKind {
+    pub label: &'static str,
+    pub actions: &'static [&'static str],
+    pub default: &'static str,
+}
+
+pub(crate) fn menu_layout_kind(pref: &str) -> Option<MenuLayoutKind> {
+    match pref {
+        TAB_LAYOUT => Some(MenuLayoutKind {
+            label: "Tab menu",
+            actions: TAB_ACTIONS,
+            default: TAB_DEFAULT,
+        }),
+        PANEL_LAYOUT => Some(MenuLayoutKind {
+            label: "Tabs panel menu",
+            actions: PANEL_ACTIONS,
+            default: PANEL_DEFAULT,
+        }),
+        _ => None,
+    }
+}
+
 pub(crate) fn read_layout(pref: &str, input: &str) -> Result<Vec<LayoutEntry>, String> {
-    let actions = if pref == TAB_LAYOUT {
-        TAB_ACTIONS
-    } else {
-        PANEL_ACTIONS
-    };
+    let kind = menu_layout_kind(pref).ok_or_else(|| format!("Unknown menu layout: {pref}"))?;
     let entries = serde_json::from_str::<Vec<LayoutEntry>>(input)
         .map_err(|error| format!("Invalid menu layout: {error}"))?;
-    validate_entries(&entries, actions, &mut HashSet::new(), 0)?;
+    validate_entries(&entries, kind.actions, &mut HashSet::new(), 0)?;
     Ok(entries)
 }
 
@@ -157,7 +180,7 @@ fn validate_action<'a>(
     if key == "-" {
         return Ok(());
     }
-    if !actions.contains(&key) && !TOOL_ACTIONS.contains(&key) {
+    if !actions.contains(&key) {
         return Err(format!("Unknown menu action: {key}"));
     }
     if key == "tools" && depth > 0 {

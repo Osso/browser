@@ -680,7 +680,7 @@ fn validate_value(pref: &PrefEntry, value: &PrefValue) -> Result<(), String> {
             nav_items(value).map(|_| ())
         }
         (PrefKind::String, PrefValue::Str(value))
-            if matches!(pref.name, menu::TAB_LAYOUT | menu::PANEL_LAYOUT) =>
+            if menu::menu_layout_kind(pref.name).is_some() =>
         {
             menu::read_layout(pref.name, value).map(|_| ())
         }
