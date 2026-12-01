@@ -142,9 +142,11 @@ def chrome_case(probe):
             return first
         return None
     probe.wait("light-plain-compact", profile)
-    for _ in range(14):
+    # Nested niri's winit output is 1280×720, independent of the outer seat's mode.
+    overflow_rows = (SCREEN_HEIGHT - TAB_LIST_TOP) // (TAB_PITCH - seat_px(3)) + 4
+    for _ in range(overflow_rows):
         probe.seat.key("t", CTRL)
-    height = probe.seat.size[1]
+    height = SCREEN_HEIGHT
     thumb_y = TAB_LIST_TOP + seat_px(34)
     area = (0, thumb_y, 1, 1)
     thumb = [(170, 170, 170)]
@@ -152,6 +154,8 @@ def chrome_case(probe):
     probe.seat.drag((seat_px(5), thumb_y), (seat_px(5), height - seat_px(30)))
     probe.seat.move(SIDEBAR_WIDTH // 2, thumb_y)
     probe.wait("scrollbar-thumb-drags", lambda image: True if pixels(image, area) != thumb else None)
+    viewport = (seat_px(29), TAB_LIST_TOP, SIDEBAR_WIDTH // 2, height - TAB_LIST_TOP)
+    probe.wait("scrollbar-reveals-bottom-tab", lambda image: next(iter(text_positions(image, "Atlas", viewport, psm=6)), None))
 
 
 def toolbar_copy_case(probe):
@@ -226,8 +230,7 @@ def run_case(out, binary, server, case):
     config.mkdir(parents=True, exist_ok=True)
     entries = [f"{json.dumps(key)} = {json.dumps(value)}" for key, value in prefs.items()]
     (config / "prefs.toml").write_text("\n".join(entries) + "\n")
-    height = 320 if case == "chrome" else SCREEN_HEIGHT
-    with seat.Seat([str(binary)], out, height=height, scale=1, env={"RUST_LOG": "browser=debug"}) as private:
+    with seat.Seat([str(binary)], out, height=SCREEN_HEIGHT, scale=1, env={"RUST_LOG": "browser=debug"}) as private:
         probe = Probe(private, server)
         try:
             probe.wait("startup", lambda image: next(iter(text_positions(image, "New Tab", TAB_REGION)), None), timeout=20)
