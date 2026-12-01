@@ -123,6 +123,7 @@ impl Browser {
 
     fn select_restored_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         self.active = id;
+        self.remember_activation(id);
         self.update_tab(id, |tab| tab.accessed = Some(Instant::now()));
         self.sync_toolbar(id, window, cx);
         let browser = cx.weak_entity();
