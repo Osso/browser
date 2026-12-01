@@ -14,9 +14,11 @@ use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+mod appearance;
 mod bookmark_menu;
 mod bookmarks_panel;
 mod config_page;
+mod copy_tabs;
 mod history_panel;
 mod logins;
 mod panel_commands;
@@ -25,6 +27,7 @@ mod sidebar_search;
 pub(crate) mod style;
 mod tab_lifecycle;
 mod tab_menu;
+mod tab_preview;
 mod tab_shortcuts;
 mod toolbar;
 
@@ -55,7 +58,14 @@ actions!(
         BookmarkCurrent,
         GoBack,
         GoForward,
-        Reload
+        Reload,
+        CopyTabUrl,
+        CopyTabTitle,
+        CopyTabTemplate0,
+        CopyTabTemplate1,
+        CopyTabTemplate2,
+        CopyTabTemplate3,
+        CopyTabTemplate4
     ]
 );
 
@@ -160,6 +170,9 @@ pub struct Browser {
     press_x: Pixels,
     wheel_switched: Instant,
     sidebar_view: SidebarView,
+    sidebar_appearance: appearance::SidebarAppearance,
+    tab_scroll: ScrollHandle,
+    tab_hover: tab_preview::TabHover,
     prefs: Rc<RefCell<Prefs>>,
     history: Rc<RefCell<History>>,
     containers: Arc<Containers>,
@@ -191,6 +204,8 @@ impl Browser {
             config_page,
             sidebar_search,
         } = BrowserControls::new(&history, &prefs, window, cx);
+        let sidebar_appearance =
+            appearance::SidebarAppearance::read(&prefs.borrow(), window.appearance());
         let mut browser = Self {
             engine,
             page,
@@ -211,6 +226,9 @@ impl Browser {
             press_x: px(0.),
             wheel_switched: Instant::now(),
             sidebar_view: SidebarView::Tabs,
+            sidebar_appearance,
+            tab_scroll: ScrollHandle::new(),
+            tab_hover: tab_preview::TabHover::default(),
             prefs,
             history,
             containers: profile.containers,
@@ -294,6 +312,11 @@ impl Browser {
             } => self.update_audio(tab, playing, muted),
             Event::Favicon { tab, png } => self.update_favicon(tab, png),
             Event::BookmarkIcon { url, png } => self.receive_bookmark_icon(url, png),
+            Event::TabSnapshot {
+                tab,
+                request,
+                pixels,
+            } => self.receive_tab_snapshot(tab, request, pixels),
             Event::Opened {
                 tab,
                 opener,
@@ -986,6 +1009,8 @@ async fn receive_events(
 impl Render for Browser {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.clear_finished_drag(cx);
+        self.sidebar_appearance =
+            appearance::SidebarAppearance::read(&self.prefs.borrow(), window.appearance());
         h_flex()
             .id("browser")
             .key_context("Browser")
@@ -998,11 +1023,13 @@ impl Render for Browser {
             .on_action(cx.listener(|this, _: &GoForward, _, _| this.go_forward()))
             .on_action(cx.listener(|this, _: &Reload, _, _| this.reload()))
             .map(|root| tab_shortcuts::register(root, cx))
+            .map(|root| self.register_copy_actions(root, cx))
             .size_full()
             .bg(style::frame_bg())
             .text_color(cx.theme().foreground)
-            .child(self.render_sidebar(cx))
+            .child(self.render_sidebar(window, cx))
             .child(self.render_page_column(cx))
+            .children(self.render_tab_hover(window))
             .children(self.render_logins(cx))
             .children(self.render_bookmark_popup(window, cx))
             .children(self.render_tab_menu(window, cx))

@@ -276,6 +276,14 @@ impl TabTree {
         self.index(id).map(|index| self.nodes[index].panel)
     }
 
+    pub fn parent_tab(&self, id: TabId) -> Option<TabId> {
+        self.nodes[self.index(id)?].parent
+    }
+
+    pub fn ordered_ids(&self) -> impl Iterator<Item = TabId> + '_ {
+        self.nodes.iter().map(|node| node.id)
+    }
+
     /// Returns whether the tab is pinned.
     pub fn is_pinned(&self, id: TabId) -> bool {
         self.index(id).is_some_and(|index| self.nodes[index].pinned)

@@ -45,6 +45,12 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [x] Preserve that initial page zoom when WebKit replaces a view during a container change (`chrome_scale_check.py`: `container replacement`).
 - [x] At factor 1.35 and output scale 13/12, match the live Firefox sizes within 2 physical px: 297 px sidebar, 47 px tab pitch, 58 px toolbar and 47 px address field (`chrome_scale_check.py`).
 
+- [ ] Offer sidebar font family, density, Proton/Plain theme, dark/light/system/browser color scheme, and animation controls in `about:config`. Keep Proton, default density and browser colors by default.
+- [ ] The scrolling tab list offers a plain scrollbar by default (thin, right), with width and side controls and an optional fading overlay scrollbar.
+- [ ] On hover, show the tab title and the configured URL and container details after the tooltip delay (100 ms by default). Eager updates bypass that delay.
+- [ ] When enabled, show the hovered tab's WebKit snapshot with configurable delay, caption, size, position, crop and pointer following. The default preview mode is a popup, with inline fallback; previews are off by default. A snapshot from an earlier hover must not replace the current preview.
+- [ ] Format selected tab URLs, titles or named templates in display order. Apply the configured bullet for multiple tabs and indent only under copied ancestors.
+
 ### Sidebar and panels
 
 - [ ] Four panels, in order: Tabs, Reddit, Youtube, Globalcomix. Panels organize tabs independently of containers

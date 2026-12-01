@@ -1,0 +1,191 @@
+use std::collections::{HashMap, HashSet};
+
+use gpui_kit::{ClipboardItem, Context, Div, InteractiveElement, Stateful};
+
+use super::{
+    Browser, CopyTabTemplate0, CopyTabTemplate1, CopyTabTemplate2, CopyTabTemplate3,
+    CopyTabTemplate4, CopyTabTitle, CopyTabUrl,
+};
+use crate::engine::TabId;
+use crate::tabs::TabTree;
+
+pub(super) const URLS: &str = "%B%U";
+pub(super) const TITLES: &str = "%B%CT";
+
+pub(super) fn named_templates(settings: &str) -> impl Iterator<Item = (&str, &str)> {
+    settings.lines().filter_map(|line| {
+        let (name, template) = line.split_once(':')?;
+        let name = name.trim();
+        (!name.is_empty() && !template.is_empty()).then_some((name, template))
+    })
+}
+
+impl Browser {
+    /// Format selected tabs for the tab menu; pass `URLS`, `TITLES`, or a
+    /// format from `named_templates`. Does not change the clipboard.
+    pub(super) fn format_copy(&self, tabs: &[TabId], template: &str) -> String {
+        let prefs = self.prefs.borrow();
+        format_selection(
+            &self.tree,
+            tabs,
+            template,
+            prefs.str("sidebar.copy_tree_indent"),
+            prefs.str("sidebar.copy_multi_bullet"),
+            |id| {
+                self.tabs.get(&id).map(|tab| CopyValues {
+                    url: &tab.url,
+                    title: &tab.title,
+                    custom_title: tab.custom_title.as_deref(),
+                })
+            },
+        )
+    }
+
+    fn copy_active_tab(&self, template: &str, cx: &mut Context<Self>) {
+        let text = self.format_copy(&[self.active], template);
+        if !text.is_empty() {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
+    fn copy_active_template(&self, index: usize, cx: &mut Context<Self>) {
+        let prefs = self.prefs.borrow();
+        if let Some((_, template)) = named_templates(prefs.str("sidebar.copy_templates")).nth(index)
+        {
+            self.copy_active_tab(template, cx);
+        }
+    }
+
+    pub(super) fn register_copy_actions(
+        &self,
+        root: Stateful<Div>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        root.on_action(cx.listener(|this, _: &CopyTabUrl, _, cx| this.copy_active_tab(URLS, cx)))
+            .on_action(
+                cx.listener(|this, _: &CopyTabTitle, _, cx| this.copy_active_tab(TITLES, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &CopyTabTemplate0, _, cx| this.copy_active_template(0, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &CopyTabTemplate1, _, cx| this.copy_active_template(1, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &CopyTabTemplate2, _, cx| this.copy_active_template(2, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &CopyTabTemplate3, _, cx| this.copy_active_template(3, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &CopyTabTemplate4, _, cx| this.copy_active_template(4, cx)),
+            )
+    }
+}
+
+struct CopyValues<'a> {
+    url: &'a str,
+    title: &'a str,
+    custom_title: Option<&'a str>,
+}
+
+fn format_selection<'a>(
+    tree: &TabTree,
+    ids: &[TabId],
+    template: &str,
+    indent: &str,
+    multi_bullet: &str,
+    values: impl Fn(TabId) -> Option<CopyValues<'a>>,
+) -> String {
+    let selected: HashSet<_> = ids.iter().copied().collect();
+    let tabs: Vec<_> = tree
+        .ordered_ids()
+        .filter(|id| selected.contains(id))
+        .filter_map(|id| Some((id, values(id)?)))
+        .collect();
+    let bullet = if tabs.len() > 1 { multi_bullet } else { "" };
+    let mut depths = HashMap::new();
+    tabs.into_iter()
+        .map(|(id, values)| {
+            let depth = copy_depth(tree, &depths, id);
+            depths.insert(id, depth);
+            indent.repeat(depth) + &substitute(template, bullet, values)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn copy_depth(tree: &TabTree, depths: &HashMap<TabId, usize>, id: TabId) -> usize {
+    let mut parent = tree.parent_tab(id);
+    while let Some(id) = parent {
+        if let Some(depth) = depths.get(&id) {
+            return depth + 1;
+        }
+        parent = tree.parent_tab(id);
+    }
+    0
+}
+
+fn substitute(mut template: &str, bullet: &str, values: CopyValues<'_>) -> String {
+    let tokens = [
+        ("CT", values.custom_title.unwrap_or(values.title)),
+        ("T", values.title),
+        ("U", values.url),
+        ("B", bullet),
+    ];
+    let mut result = String::new();
+    while let Some((prefix, suffix)) = template.split_once('%') {
+        result.push_str(prefix);
+        template = append_token(&mut result, suffix, &tokens);
+    }
+    result + template
+}
+
+fn append_token<'a>(result: &mut String, suffix: &'a str, tokens: &[(&str, &str)]) -> &'a str {
+    for (token, value) in tokens {
+        if let Some(rest) = suffix.strip_prefix(token) {
+            result.push_str(value);
+            return rest;
+        }
+    }
+    result.push('%');
+    suffix
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tabs::Placement;
+
+    #[test]
+    fn copies_selected_ancestors_in_tree_order_with_literal_values() {
+        let mut tree = TabTree::new();
+        tree.insert(12, 0, Placement::PanelEnd);
+        tree.insert(43, 0, Placement::LastChildOf(12));
+        tree.insert(88, 0, Placement::LastChildOf(43));
+        let values = |id| {
+            Some(match id {
+                12 => CopyValues {
+                    url: "https://example.com/%20",
+                    title: "Root",
+                    custom_title: Some("Root %U"),
+                },
+                _ => CopyValues {
+                    url: "https://example.com/child",
+                    title: "Child",
+                    custom_title: None,
+                },
+            })
+        };
+        let settings = "Markdown:%B[%CT](%U)\nTitles:%B%T";
+        let (_, template) = named_templates(settings).next().unwrap();
+        assert_eq!(
+            format_selection(&tree, &[88, 12], template, "  ", "- ", values),
+            "- [Root %U](https://example.com/%20)\n  - [Child](https://example.com/child)"
+        );
+        assert_eq!(
+            format_selection(&tree, &[88], TITLES, "  ", "- ", values),
+            "Child"
+        );
+    }
+}

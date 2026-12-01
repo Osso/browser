@@ -1,0 +1,179 @@
+//! Sidebery density, palette, animation and scrollbar settings for the sidebar.
+
+use std::time::Duration;
+
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode, ScrollbarPlacement};
+use gpui_kit::{Rgba, ScrollHandle, SharedString, WindowAppearance, px, rgb, rgba};
+
+use super::style;
+use crate::prefs::Prefs;
+
+#[derive(Clone)]
+pub(super) struct SidebarAppearance {
+    pub font: Option<SharedString>,
+    pub dark: bool,
+    pub plain: bool,
+    pub margin: f32,
+    pub radius: f32,
+    pub height_delta: f32,
+    pub animation: Option<Duration>,
+    scrollbar: ScrollbarAppearance,
+}
+
+impl SidebarAppearance {
+    pub fn read(prefs: &Prefs, system: WindowAppearance) -> Self {
+        let plain = prefs.str("sidebar.theme") == "plain";
+        let (margin, radius, height_delta) = density(prefs.str("sidebar.density"), plain);
+        let font = prefs.str("sidebar.font_family").trim();
+        Self {
+            font: (!font.is_empty()).then(|| SharedString::from(font.to_owned())),
+            dark: is_dark(prefs.str("sidebar.color_scheme"), system),
+            plain,
+            margin,
+            radius,
+            height_delta,
+            animation: animation_duration(prefs),
+            scrollbar: ScrollbarAppearance::read(prefs),
+        }
+    }
+
+    pub fn row_height(&self) -> f32 {
+        style::TAB_HEIGHT + self.height_delta
+    }
+
+    pub fn frame_bg(&self) -> Rgba {
+        self.palette(style::frame_bg(), 0xeaeaea)
+    }
+
+    pub fn frame_fg(&self) -> Rgba {
+        self.palette(style::frame_fg(), 0x222222)
+    }
+
+    pub fn toolbar_bg(&self) -> Rgba {
+        self.palette(style::toolbar_bg(), 0xfafafa)
+    }
+
+    pub fn toolbar_fg(&self) -> Rgba {
+        self.palette(style::toolbar_fg(), 0x111111)
+    }
+
+    pub fn active_bg(&self) -> Rgba {
+        self.palette(style::active_bg(), 0xffffff)
+    }
+
+    pub fn tab_fg(&self, active: bool) -> Rgba {
+        if active {
+            self.palette(style::active_fg(), 0x000000)
+        } else {
+            self.frame_fg()
+        }
+    }
+
+    pub fn hover_overlay(&self) -> Rgba {
+        if self.dark {
+            style::hover_overlay()
+        } else {
+            rgba(0x00000012)
+        }
+    }
+
+    pub fn indent_line(&self) -> Rgba {
+        self.palette(style::indent_line(), 0xcccccc)
+    }
+
+    fn palette(&self, dark: Rgba, light: u32) -> Rgba {
+        if self.dark { dark } else { rgb(light) }
+    }
+
+    pub fn scrollbar(&self, handle: &ScrollHandle) -> Scrollbar {
+        self.scrollbar.render(handle, self)
+    }
+}
+
+fn density(setting: &str, plain: bool) -> (f32, f32, f32) {
+    match (setting, plain) {
+        ("compact", _) => (1., 2., -2.),
+        ("loose", true) => (3., 5., 2.),
+        ("loose", false) => (3., 7., 2.),
+        (_, true) => (style::MARGIN, 3., 0.),
+        _ => (style::MARGIN, style::RADIUS, 0.),
+    }
+}
+
+fn is_dark(setting: &str, system: WindowAppearance) -> bool {
+    match setting {
+        "light" => false,
+        "sys" => matches!(
+            system,
+            WindowAppearance::Dark | WindowAppearance::VibrantDark
+        ),
+        // Firefox theme mode uses the browser's own chrome palette, which is dark.
+        _ => true,
+    }
+}
+
+fn animation_duration(prefs: &Prefs) -> Option<Duration> {
+    let millis = match prefs.str("sidebar.animation_speed") {
+        "fast" => 100,
+        "slow" => 300,
+        _ => 180,
+    };
+    prefs
+        .bool("sidebar.animations")
+        .then(|| Duration::from_millis(millis))
+}
+
+#[derive(Clone, Copy)]
+struct ScrollbarAppearance {
+    plain: bool,
+    thin: bool,
+    left: bool,
+}
+
+impl ScrollbarAppearance {
+    fn read(prefs: &Prefs) -> Self {
+        Self {
+            plain: prefs.bool("sidebar.native_scrollbars"),
+            thin: prefs.bool("sidebar.native_scrollbars_thin"),
+            left: prefs.bool("sidebar.native_scrollbars_left"),
+        }
+    }
+
+    fn render(&self, handle: &ScrollHandle, appearance: &SidebarAppearance) -> Scrollbar {
+        if !self.plain {
+            return Scrollbar::vertical(handle).mode(ScrollbarMode::Scrolling);
+        }
+        let width = style::scaled_px(if self.thin { 6. } else { 12. });
+        let placement = if self.left {
+            ScrollbarPlacement::BottomLeft
+        } else {
+            ScrollbarPlacement::BottomRight
+        };
+        let tint = if appearance.dark {
+            rgba(0xffffff46)
+        } else {
+            rgba(0x00000046)
+        };
+        Scrollbar::vertical(handle)
+            .placement(placement)
+            .mode(ScrollbarMode::Always)
+            .styles(|styles| {
+                styles
+                    .track(|track| track.width(width))
+                    .thumb(|thumb| thumb.bg(tint).width(width).inset(px(0.)).radius(px(0.)))
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn browser_palette_remains_dark_but_system_mode_tracks_system() {
+        assert!(is_dark("ff", WindowAppearance::Light));
+        assert!(!is_dark("sys", WindowAppearance::Light));
+        assert!(is_dark("sys", WindowAppearance::Dark));
+        assert!(!is_dark("light", WindowAppearance::Dark));
+    }
+}

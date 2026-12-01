@@ -90,6 +90,11 @@ pub enum Command {
     /// WebKit Intelligent Tracking Prevention on every session.
     SetTrackingPrevention(bool),
     BookmarkIcons(Vec<String>),
+    TabSnapshot {
+        tab: TabId,
+        request: u64,
+        crop: u8,
+    },
     Load {
         tab: TabId,
         url: String,
@@ -137,6 +142,11 @@ pub enum Event {
     BookmarkIcon {
         url: String,
         png: Arc<Vec<u8>>,
+    },
+    TabSnapshot {
+        tab: TabId,
+        request: u64,
+        pixels: Option<(Vec<u8>, u32, u32)>,
     },
     Opened {
         tab: TabId,
@@ -970,6 +980,9 @@ impl EngineState {
             Command::Forward(tab) => self.with_tab(tab, |t| t.web_view.go_forward()),
             Command::Reload(tab) => self.with_tab(tab, |t| t.web_view.reload()),
             Command::Stop(tab) => self.with_tab(tab, |t| t.web_view.stop_loading()),
+            Command::TabSnapshot { tab, request, crop } => self.with_tab(tab, |t| {
+                request_tab_snapshot(&t.web_view, tab, request, crop, self.events.clone());
+            }),
             Command::QueryLogins { tab, query } => {
                 self.with_tab(tab, |t| t.query_logins(tab, query, self.events.clone()));
             }
@@ -1549,6 +1562,67 @@ fn encode_favicon(icons: &wpe_webkit::ImageList) -> Option<Arc<Vec<u8>>> {
             None
         }
     }
+}
+
+fn request_tab_snapshot(
+    view: &WebView,
+    tab: TabId,
+    request: u64,
+    crop: u8,
+    events: UnboundedSender<Event>,
+) {
+    view.snapshot(
+        wpe_webkit::SnapshotRegion::Visible,
+        wpe_webkit::SnapshotOptions::empty(),
+        None::<&gio::Cancellable>,
+        move |result| {
+            let pixels = result
+                .map_err(|error| error.to_string())
+                .and_then(|image| encode_tab_snapshot(&image, crop))
+                .map_err(|error| log::debug!("snapshot of tab {tab}: {error}"))
+                .ok();
+            send_event(
+                &events,
+                Event::TabSnapshot {
+                    tab,
+                    request,
+                    pixels,
+                },
+            );
+        },
+    );
+}
+
+fn encode_tab_snapshot(image: &wpe_webkit::Image, crop: u8) -> Result<(Vec<u8>, u32, u32), String> {
+    const MAX_WIDTH: u32 = 800;
+    let (layout, source) = validate_favicon_layout(image)?;
+    let visible_width = layout.width * u32::from(100 - crop.min(99)) / 100;
+    let width = visible_width.max(1).min(MAX_WIDTH);
+    let height = (layout.height * width / visible_width.max(1)).clamp(1, MAX_WIDTH);
+    let rgba = sample_snapshot(&layout, &source, (visible_width.max(1), width, height));
+    let png = encode_rgba_png(width, height, &rgba)?;
+    Ok((png, width, height))
+}
+
+fn sample_snapshot(layout: &FaviconLayout, source: &[u8], size: (u32, u32, u32)) -> Vec<u8> {
+    let (visible_width, width, height) = size;
+    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        let row = (y * layout.height / height) as usize * layout.stride;
+        for x in 0..width {
+            let start = row + (x * visible_width / width) as usize * 4;
+            let [b, g, r, a] = source[start..start + 4]
+                .try_into()
+                .expect("four pixel channels");
+            rgba.extend_from_slice(&[
+                unpremultiply(r, a),
+                unpremultiply(g, a),
+                unpremultiply(b, a),
+                a,
+            ]);
+        }
+    }
+    rgba
 }
 
 fn favicon_to_png(image: &wpe_webkit::Image) -> Result<Vec<u8>, String> {
