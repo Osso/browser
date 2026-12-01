@@ -11,11 +11,11 @@ from pathlib import Path
 from threading import Thread
 import tomllib
 
-from layout import (NAV_HEIGHT, SCREEN_HEIGHT, SIDEBAR_TOP, SIDEBAR_WIDTH, STYLE,
-                    TAB_LIST_TOP, TAB_PITCH, panel_nav_slot, seat_px)
+from layout import (DOCUMENT_CROP, NAV_HEIGHT, SCREEN_HEIGHT, SIDEBAR_TOP, SIDEBAR_WIDTH,
+                    STYLE, TAB_LIST_TOP, TAB_PITCH, panel_nav_slot, seat_px)
 from seat import Seat, write_text_scale
 from sidebar_check import pixels, require
-from tab_menu_check import CTRL, CONTAINER_PROFILE, DocumentServer, Probe, text_positions
+from tab_menu_check import CTRL, CONTAINER_PROFILE, DocumentServer, Probe, new_child, text_positions
 
 MAIN_COLOR = (55, 173, 255)
 REDDIT_COLOR = (192, 113, 252)
@@ -28,6 +28,9 @@ PREFS = '''"sidebar.hide_empty_panels" = false
 "sidebar.subpanel_bookmarks" = false
 "sidebar.subpanel_history" = false
 "sidebar.subpanel_recently_closed" = false
+'''
+NAV_PREFS = PREFS.replace('"sidebar.hide_empty_panels" = false\n', '') + '''
+"sidebar.nav_layout" = "panels search collapse expand remute_audio_tabs"
 '''
 
 
@@ -169,13 +172,43 @@ def create_and_remove(probe, prefs):
                       bool(panels) and all(panel["name"] != "Transfer" for panel in panels))
 
 
-def prepare_profile(profile):
+def check_nav_controls(probe):
+    picker, search, collapse, expand, remute = (panel_nav_slot(index, 6) for index in range(1, 6))
+    probe.seat.click(*picker)
+    probe.text_at("Reddit", ROWS)
+    probe.seat.key("Escape")
+    probe.navigate("Atlas")
+    new_child(probe, "Atlas", "Birch")
+    probe.navigate("Cedar", new=True)
+    probe.seat.click(*collapse)
+    probe.rows("Cedar", "Atlas")
+    probe.seat.click(*expand)
+    probe.rows("Cedar", "Atlas", "Birch")
+    probe.seat.click(*search)
+    probe.seat.type("Birch")
+    probe.rows("Atlas", "Birch")
+    probe.seat.click(*search)
+    probe.rows("Cedar", "Atlas", "Birch")
+    probe.navigate_url(f"http://127.0.0.1:{probe.server.server_port}/audio.html")
+    probe.page("Audio ready")
+    offset = len(probe.engine_log())
+    probe.press_text("Start tone", DOCUMENT_CROP)
+    probe.audio(offset, (True, False))
+    offset = len(probe.engine_log())
+    probe.seat.click(*remute)
+    probe.audio(offset, (True, True))
+    offset = len(probe.engine_log())
+    probe.seat.click(*remute)
+    probe.audio(offset, (True, False))
+
+
+def prepare_profile(profile, preferences=PREFS):
     config = profile / "config"
     config.joinpath("browser").mkdir(parents=True)
     write_text_scale(config)
     config.joinpath("browser/containers.toml").write_text(CONTAINER_PROFILE)
     prefs = config / "browser/prefs.toml"
-    prefs.write_text(PREFS)
+    prefs.write_text(preferences)
     return prefs
 
 
@@ -206,8 +239,12 @@ def main():
         profile = out / "transfers"
         prefs = prepare_profile(profile)
         run_seat(binary, server, out / "remove", profile, lambda probe: create_and_remove(probe, prefs))
+        profile = out / "navigation"
+        prepare_profile(profile, NAV_PREFS)
+        run_seat(binary, server, out / "nav", profile, check_nav_controls)
         server.shutdown()
-    results = ["create/configure/rename/reorder", "restart", "new-panel menu/move-to-new/remove"]
+    results = ["create/configure/rename/reorder", "restart", "new-panel menu/move-to-new/remove",
+               "hidden panel picker/search/collapse/expand/remute"]
     out.joinpath("results.json").write_text(json.dumps({"passed": results}, indent=2) + "\n")
     print(f"PASS: {', '.join(results)}. Evidence: {out}")
 

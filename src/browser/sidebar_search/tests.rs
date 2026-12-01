@@ -2,6 +2,7 @@ use super::{
     Destination, Direction, Query, keep_query, matches_text, named_panel, next_result,
     retain_matches_and_ancestors,
 };
+use crate::panel_layout::{Panel, PanelLayout};
 use crate::prefs::{PrefValue, Prefs};
 use crate::settings::{SearchBarMode, SearchPanelSwitch, SearchShortcut, SidebarSearchSettings};
 use crate::tabs::{Placement, TabTree};
@@ -41,7 +42,7 @@ fn filters_folded_tab_trees_without_changing_the_fold() {
 #[test]
 fn parses_panel_queries_without_filtering_panel_contents() {
     assert_eq!(Query::parse(". yOuT"), Query::Panel("yout".into()));
-    let mut layout = crate::panel_layout::PanelLayout::default();
+    let mut layout = PanelLayout::default();
     let id = layout.insert(Panel {
         name: "Reference".into(),
         ..Panel::default()

@@ -183,8 +183,8 @@ def menu_tool(anchor, index, count):
     return x, anchor[1] + MENU_INSET + MENU_TOOL_HEIGHT // 2
 PANEL_TABS = sidebar_button(0)
 PANEL_REDDIT = sidebar_button(1)
-# Default empty profile: Tabs, hidden-panels toggle, then Bookmarks.
-BOOKMARKS_BUTTON = sidebar_button(2)
+# Default empty profile: Tabs, hidden-panel picker, Add Panel, then Bookmarks.
+BOOKMARKS_BUTTON = panel_nav_slot(3, 6)
 BOOKMARK_ROWS = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, TAB_LIST_TOP + 10 * TAB_PITCH)
 SETTINGS_BUTTON = sidebar_button(0, right=True)
 CLOCK = sidebar_button(1, right=True)
