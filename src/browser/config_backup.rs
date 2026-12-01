@@ -230,7 +230,9 @@ impl RestoredAssets {
         if let Some(icons) = self.favicons {
             restore_favicons(session, icons)?;
         }
-        if let Some(config) = self.containers {
+        if let Some(mut config) = self.containers {
+            let current = load_containers(preferences)?;
+            config.preserve_generated_ids(&current);
             config.save(&preferences.with_file_name("containers.toml"))?;
         }
         Ok(())
@@ -327,15 +329,33 @@ mod tests {
             .export_backup(&[MENUS, CONTAINERS, FAVICONS], &session)
             .unwrap();
 
-        Containers::default().save(&container_path).unwrap();
+        let retired = containers
+            .edit(Container {
+                name: "Retired".into(),
+                ..Container::draft()
+            })
+            .unwrap();
+        containers.remove(&retired);
+        containers.remove(&id);
+        containers.save(&container_path).unwrap();
         prefs.reset("menu.show_disabled").unwrap();
         prefs.set("tabs.preview", PrefValue::Bool(true)).unwrap();
         std::fs::remove_file(&icon_path).unwrap();
         prefs
             .restore_backup(&backup, &[CONTAINERS], &session)
             .unwrap();
-        let saved = Containers::load_or_create(&container_path).unwrap();
+        let mut saved = Containers::load_or_create(&container_path).unwrap();
         assert_eq!(saved.find(&id).unwrap().name, "Work");
+        let new_id = saved
+            .edit(Container {
+                name: "New".into(),
+                ..Container::draft()
+            })
+            .unwrap();
+        assert_ne!(
+            new_id, retired,
+            "restoring the backup must not reuse retired storage"
+        );
         assert!(prefs.bool("menu.show_disabled"));
         assert!(!icon_path.exists());
 

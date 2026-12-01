@@ -139,6 +139,10 @@ impl Containers {
         self.entries.retain(|entry| entry.id != id);
     }
 
+    pub(crate) fn preserve_generated_ids(&mut self, current: &Self) {
+        self.next_id = self.next_id.max(current.next_id);
+    }
+
     pub fn set_site(&mut self, host: &str, container: Option<&str>) -> Result<(), String> {
         let site = normalize_site(host).ok_or("Enter a valid host name.")?;
         for entry in &mut self.entries {
