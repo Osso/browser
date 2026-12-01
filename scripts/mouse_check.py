@@ -31,6 +31,7 @@ TREE_CHORDS = {
     "shortcuts.fold_branch": "alt-shift-f",
     "shortcuts.expand_branch": "alt-shift-g",
     "shortcuts.move_tabs_up": "alt-shift-m",
+    "shortcuts.search": "alt-shift-s",
 }
 
 
@@ -179,6 +180,9 @@ def tree_shortcuts(check):
     check.wait("sidebar-toggle-hides-rows", lambda image: matching_rows(check, image))
     seat.key("e", ("ctrl",))
     check.expect_rows("Atlas", "Cedar", "Birch", "Delta", label="sidebar-toggle-restores-rows")
+    press_key("s")
+    seat.type("edar")
+    check.expect_rows("Atlas", "Cedar", label="rebound-search-filters-tab-rows")
 
 
 def horizontal_panels(check):

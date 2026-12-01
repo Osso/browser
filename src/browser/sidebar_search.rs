@@ -238,12 +238,18 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.sidebar_search_settings().bar_mode == SearchBarMode::Dynamic
+            && self.sidebar_search.dynamic_open
+        {
+            self.clear_sidebar_search(window, cx);
+            return;
+        }
+        self.start_sidebar_search(window, cx);
+    }
+
+    pub(super) fn start_sidebar_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.sidebar_search_settings().bar_mode {
             SearchBarMode::None => return,
-            SearchBarMode::Dynamic if self.sidebar_search.dynamic_open => {
-                self.clear_sidebar_search(window, cx);
-                return;
-            }
             SearchBarMode::Dynamic => self.sidebar_search.dynamic_open = true,
             SearchBarMode::Static => {}
         }

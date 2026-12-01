@@ -20,6 +20,7 @@ pub(in crate::browser) enum WheelZone {
     Navigation,
     Tabs,
     Pinned,
+    OtherPanel,
 }
 
 #[derive(Default)]
@@ -186,7 +187,7 @@ impl Browser {
             self.scroll_horizontal(input, now, window, cx);
         } else if zone == WheelZone::Navigation {
             self.scroll_navigation(input, now, window, cx);
-        } else {
+        } else if zone != WheelZone::OtherPanel && !self.sidebar_is_previewing_or_filtering() {
             self.scroll_tabs(input, event, now, window, cx);
         }
     }

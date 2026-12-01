@@ -4,9 +4,10 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::*;
 
+use super::Browser;
+use super::sidebar_search::Destination;
 use super::style::scaled_px;
 use super::tab_menu::{Action, Target};
-use super::{Browser, SidebarView};
 use crate::engine::{Command, TabId};
 use crate::prefs::Prefs;
 use crate::tabs::{Direction, PanelId, Placement};
@@ -463,7 +464,8 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.active_panel != panel || self.sidebar_view != SidebarView::Tabs {
+        let active_view = self.sidebar_destination() == Destination::Tabs(panel);
+        if !active_view || self.sidebar_is_previewing_or_filtering() {
             self.select_panel(panel, window, cx);
             return;
         }

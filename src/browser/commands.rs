@@ -43,7 +43,7 @@ impl Timeline {
     }
 
     fn flip(&self, active: TabId, valid: impl Fn(TabId) -> bool) -> Option<TabId> {
-        self.entries[..self.cursor.min(self.entries.len())]
+        self.entries
             .iter()
             .rev()
             .copied()
@@ -100,7 +100,10 @@ impl Browser {
             "loop_panels_forwards" => self.loop_panels(Direction::Next, window, cx),
             "loop_panels_backwards" => self.loop_panels(Direction::Previous, window, cx),
             "switch_to_prev_panel" => self.switch_to_previous_panel(window, cx),
-            "open_bookmarks_sub_panel" => self.toggle_bookmarks(cx),
+            "open_bookmarks_sub_panel" => {
+                self.toggle_sidebar_view(SidebarView::Bookmarks, window, cx)
+            }
+            "search" => self.open_sidebar_search(window, cx),
             "new_tab_on_panel" => self.open_panel_tab(
                 self.active_panel,
                 "keybindings.kbNewTabInPanelPos",
@@ -215,6 +218,12 @@ impl Browser {
         } else {
             self.run_selected_tab_command(command, window, cx);
         }
+    }
+
+    fn open_sidebar_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.commands.sidebar_open = true;
+        self.start_sidebar_search(window, cx);
+        cx.notify();
     }
 
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
@@ -703,6 +712,7 @@ mod tests {
         }
         let valid = |tab| tab != 30;
         assert_eq!(history.step(Direction::Previous, valid), Some(20));
+        assert_eq!(history.flip(20, valid), Some(40));
         history.record(20);
         assert_eq!(history.step(Direction::Next, valid), Some(40));
         assert_eq!(history.flip(40, valid), Some(20));

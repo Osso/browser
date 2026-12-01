@@ -154,6 +154,14 @@ impl Browser {
                 }
             }))
             .child(self.render_nav_bar(cx))
+            .when(
+                !matches!(self.sidebar_destination(), Destination::Tabs(_)),
+                |sidebar| {
+                    sidebar.on_scroll(cx.listener(|this, event, window, cx| {
+                        this.sidebar_scroll(WheelZone::OtherPanel, event, window, cx);
+                    }))
+                },
+            )
             .when(self.sidebar_search_visible(), |this| {
                 this.child(self.render_sidebar_search(cx))
             })
@@ -280,18 +288,7 @@ impl Browser {
         .when(self.commands.selected_panel == Some(panel), |button| {
             button.border_1().border_color(style::accent())
         })
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .right_0()
-                .text_size(scaled_px(style::NAV_COUNT_FONT))
-                .line_height(scaled_px(style::NAV_COUNT_LINE))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(style::frame_fg())
-                .when(count == 0, |this| this.opacity(0.5))
-                .child(count.to_string()),
-        )
+        .child(nav_tab_count(count))
         .drag_over::<DraggedTab>(|style, _, _, _| style.border_1().border_color(style::accent()))
         .on_drop(cx.listener(move |this, dragged: &DraggedTab, window, cx| {
             this.move_tab_to_panel(dragged.0, panel, window, cx)
@@ -950,6 +947,19 @@ fn nav_bar_frame() -> Stateful<Div> {
         .mb(scaled_px(style::MARGIN))
         .bg(style::toolbar_bg())
         .text_color(style::toolbar_fg())
+}
+
+fn nav_tab_count(count: usize) -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .right_0()
+        .text_size(scaled_px(style::NAV_COUNT_FONT))
+        .line_height(scaled_px(style::NAV_COUNT_LINE))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(style::frame_fg())
+        .when(count == 0, |this| this.opacity(0.5))
+        .child(count.to_string())
 }
 
 fn nav_button_widths(panel_buttons: usize) -> (f32, f32) {
