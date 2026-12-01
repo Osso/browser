@@ -1,7 +1,7 @@
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
-use super::{FolderAction, POPUP_MAX_HEIGHT, View, menu_button};
+use super::{Choice, FolderAction, POPUP_MAX_HEIGHT, View};
 use crate::bookmarks::{BookmarkId, Drop, OTHER};
 use crate::browser::sidebar_search::Destination;
 use crate::browser::style::scaled_px;
@@ -18,7 +18,7 @@ fn auto_convert_label(enabled: bool) -> &'static str {
 }
 
 #[derive(Clone, Copy)]
-enum Action {
+pub(super) enum Action {
     Collapse,
     SwitchView,
     Convert,
@@ -76,20 +76,23 @@ impl Browser {
             items.push(("Hide panel", Action::Hide));
             items.push(("Remove panel", Action::Remove));
         }
+        let keyboard = self.bookmark_menu_keyboard();
+        keyboard.register(
+            items
+                .iter()
+                .map(|(_, action)| Choice::Auxiliary(id, *action)),
+        );
         v_flex()
             .id("auxiliary-bookmark-menu-rows")
             .max_h(scaled_px(POPUP_MAX_HEIGHT - 10.))
             .overflow_y_scroll()
+            .track_scroll(&keyboard.scroll)
             .children(
                 items
                     .into_iter()
                     .enumerate()
                     .map(|(index, (label, action))| {
-                        menu_button(index, label).on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                this.run_auxiliary_bookmark_menu(id, action, window, cx);
-                            },
-                        ))
+                        keyboard.button(index, label, Choice::Auxiliary(id, action), cx)
                     }),
             )
             .into_any_element()
@@ -127,7 +130,7 @@ impl Browser {
         items
     }
 
-    fn run_auxiliary_bookmark_menu(
+    pub(super) fn run_auxiliary_bookmark_menu(
         &mut self,
         id: Option<PanelId>,
         action: Action,

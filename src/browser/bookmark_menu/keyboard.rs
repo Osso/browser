@@ -4,27 +4,45 @@ use gpui_kit::component::Selectable as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::{Context, ScrollHandle, SharedString, Window};
 
-use super::{Action, BookmarkId, Browser, View, menu_button};
+use super::{Action, BookmarkId, Browser, PanelId, View, auxiliary, menu_button};
 use crate::tabs::Direction;
+
+#[derive(Clone, Copy)]
+pub(super) enum Choice {
+    Bookmark(BookmarkId, Action),
+    Auxiliary(Option<PanelId>, auxiliary::Action),
+}
+
+impl Choice {
+    fn activate(self, browser: &mut Browser, window: &mut Window, cx: &mut Context<Browser>) {
+        match self {
+            Self::Bookmark(id, action) => {
+                browser.apply_bookmark_menu_action(id, action, window, cx)
+            }
+            Self::Auxiliary(id, action) => {
+                browser.run_auxiliary_bookmark_menu(id, action, window, cx)
+            }
+        }
+    }
+}
 
 #[derive(Default)]
 pub(super) struct BookmarkMenuKeyboard {
-    choices: RefCell<Vec<Action>>,
+    choices: RefCell<Vec<Choice>>,
     selected: Option<usize>,
     pub(super) scroll: ScrollHandle,
 }
 
 impl BookmarkMenuKeyboard {
-    pub(super) fn register(&self, choices: impl Iterator<Item = Action>) {
+    pub(super) fn register(&self, choices: impl Iterator<Item = Choice>) {
         *self.choices.borrow_mut() = choices.collect();
     }
 
     pub(super) fn button(
         &self,
-        id: BookmarkId,
         index: usize,
         label: impl Into<SharedString>,
-        action: Action,
+        choice: Choice,
         cx: &mut Context<Browser>,
     ) -> Button {
         menu_button(index, label)
@@ -35,7 +53,7 @@ impl BookmarkMenuKeyboard {
                 }
             }))
             .on_click(cx.listener(move |this, _, window, cx| {
-                this.apply_bookmark_menu_action(id, action, window, cx);
+                choice.activate(this, window, cx);
             }))
     }
 }
@@ -59,8 +77,8 @@ impl Browser {
         let Some(popup) = self.bookmarks.popup.as_mut() else {
             return false;
         };
-        if !matches!(popup.view, View::Menu { .. }) {
-            return matches!(popup.view, View::AuxiliaryMenu(_));
+        if !popup.view.is_context_menu() {
+            return false;
         }
         let keyboard = &mut popup.keyboard;
         let count = keyboard.choices.borrow().len();
@@ -83,15 +101,15 @@ impl Browser {
         let Some(popup) = self.bookmarks.popup.as_ref() else {
             return false;
         };
-        let View::Menu { id, .. } = popup.view else {
-            return matches!(popup.view, View::AuxiliaryMenu(_));
-        };
+        if !popup.view.is_context_menu() {
+            return false;
+        }
         let action = popup
             .keyboard
             .selected
             .and_then(|index| popup.keyboard.choices.borrow().get(index).copied());
-        if let Some(action) = action {
-            self.apply_bookmark_menu_action(id, action, window, cx);
+        if let Some(choice) = action {
+            choice.activate(self, window, cx);
         }
         true
     }
@@ -104,7 +122,12 @@ impl Browser {
         let Some(popup) = self.bookmarks.popup.as_ref() else {
             return false;
         };
-        let is_menu = matches!(popup.view, View::Menu { .. } | View::AuxiliaryMenu(_));
-        is_menu && self.close_bookmark_popup(window, cx)
+        popup.view.is_context_menu() && self.close_bookmark_popup(window, cx)
+    }
+}
+
+impl View {
+    fn is_context_menu(&self) -> bool {
+        matches!(self, Self::Menu { .. } | Self::AuxiliaryMenu(_))
     }
 }

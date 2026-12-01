@@ -5,6 +5,7 @@ Run from scripts/: python keys_check.py OUT after building bins and examples.
 
 import argparse
 from pathlib import Path
+from threading import Thread
 
 from config_check import region_text
 from layout import BOOKMARKS_BUTTON, CLOCK, PAGE_MIDDLE, SCREEN_HEIGHT, SIDEBAR_EMPTY, SIDEBAR_TOP, SIDEBAR_WIDTH
@@ -12,6 +13,10 @@ from mouse_check import PANEL_FIXTURE, double_click, run_case
 from recent_check import paging_fixture
 from seat import TARGET, serve_fixtures
 from sidebar_check import require
+from windows_check import (
+    DocumentServer, PREFS as WINDOW_PREFS, expect_windows, expected_title, focus,
+    open_destination_picker, run_seat as run_window_seat,
+)
 
 ALT = ("alt",)
 CHORD = ("alt", "shift")
@@ -162,6 +167,39 @@ def choose_menu_row(seat, position):
     seat.key("space", ALT)
 
 
+def window_picker_shortcut(probe):
+    seat = probe.seat
+    control = ("ctrl",)
+    probe.navigate("Atlas")
+    probe.navigate("Cedar", new=True)
+    probe.activate("Atlas")
+    source = expect_windows(seat, "Atlas")[expected_title("Atlas")]
+    seat.key("n", control)
+    expect_windows(seat, "Atlas", "New Tab")
+    probe.navigate("Birch")
+    destination = expect_windows(seat, "Atlas", "Birch")[expected_title("Birch")]
+    focus(seat, source)
+    open_destination_picker(probe, "Atlas", "Birch")
+    choose_menu_row(seat, 1)
+    expect_windows(seat, "Cedar", "Atlas")
+    focus(seat, destination)
+    probe.rows("Birch", "Atlas")
+    require(probe.server.count("Atlas") == 1, "the picker reloaded Atlas instead of moving it")
+
+
+def check_window_picker(binary, out):
+    config = out / "config/browser"
+    config.mkdir(parents=True)
+    (config / "prefs.toml").write_text(WINDOW_PREFS)
+    with DocumentServer() as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            run_window_seat(binary, out, server, out, window_picker_shortcut)
+        finally:
+            server.shutdown()
+    print("PASS window-picker-shortcut: moved Atlas without reloading", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
@@ -211,6 +249,7 @@ def main():
             "shortcuts.switch_to_unpinned_tab_0": "alt-shift-s",
             "shortcuts.rm_tabs_other_in_panel": "alt-shift-o",
         })
+        check_window_picker(binary, out / "window-picker-shortcut")
     finally:
         server.shutdown()
         server.server_close()

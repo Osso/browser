@@ -22,7 +22,7 @@ mod keyboard;
 use edit_entry::{EditTarget, Editor, render_editor};
 pub(super) use folder_picker::FolderAction;
 use folder_picker::{FolderPicker, UnusedBookmarks};
-use keyboard::BookmarkMenuKeyboard;
+use keyboard::{BookmarkMenuKeyboard, Choice};
 
 const MENU_WIDTH: f32 = 218.;
 const EDITOR_WIDTH: f32 = 320.;
@@ -560,14 +560,18 @@ impl Browser {
         let back = ("‹ Panel".to_owned(), Action::Menu(MenuPage::Open));
         let items: Vec<_> = std::iter::once(back).chain(panels).collect();
         let keyboard = self.bookmark_menu_keyboard();
-        keyboard.register(items.iter().map(|(_, action)| *action));
+        keyboard.register(
+            items
+                .iter()
+                .map(|(_, action)| Choice::Bookmark(bookmark, *action)),
+        );
         v_flex()
             .children(
                 items
                     .into_iter()
                     .enumerate()
                     .map(|(index, (label, action))| {
-                        keyboard.button(bookmark, index, label, action, cx)
+                        keyboard.button(index, label, Choice::Bookmark(bookmark, action), cx)
                     }),
             )
             .into_any_element()
@@ -644,7 +648,11 @@ fn render_menu_items<L: Into<SharedString>>(
     cx: &mut Context<Browser>,
 ) -> AnyElement {
     let items: Vec<_> = items.into_iter().collect();
-    keyboard.register(items.iter().map(|(_, action)| *action));
+    keyboard.register(
+        items
+            .iter()
+            .map(|(_, action)| Choice::Bookmark(id, *action)),
+    );
     v_flex()
         .id("bookmark-menu-rows")
         .max_h(scaled_px(POPUP_MAX_HEIGHT - 10.))
@@ -654,7 +662,9 @@ fn render_menu_items<L: Into<SharedString>>(
             items
                 .into_iter()
                 .enumerate()
-                .map(|(index, (label, action))| keyboard.button(id, index, label, action, cx)),
+                .map(|(index, (label, action))| {
+                    keyboard.button(index, label, Choice::Bookmark(id, action), cx)
+                }),
         )
         .into_any_element()
 }

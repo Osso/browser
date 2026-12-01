@@ -2,6 +2,7 @@
 
 use crate::browser::style::scaled_px;
 use gpui_kit::component::v_flex;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{Direction, HistoryPanel, HistoryPanelEvent, OpenMode, panel_row, style};

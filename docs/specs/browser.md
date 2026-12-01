@@ -135,18 +135,19 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [x] The same-type search policy keeps the query when switching named bookmark panels, but searches only the target folder. The linked bookmark shortcut opens the current tab panel's subpanel and moves up its folder path until the top level, where the shortcut closes it (`search_check.py`: named bookmark roots and linked bookmark subpanel).
 - [x] Numbered tab shortcuts include folded descendants and begin with panel-local pins, but exclude global pins. The unpinned-only commands skip all pins (`commands/selection.rs`; `mouse_check.py`). Numbered panel shortcuts use configured panel order regardless of hidden state. The panel-settings shortcut opens the editor for the current or selected stable panel ID (`panel_nav/keyboard.rs`; `mouse_check.py`).
 - [x] Panel step and selection shortcuts visit hidden entries at the picker, or after visible entries in inline mode, and reveal the picker when they land on a hidden entry. Panel loops can skip hidden entries (`keys_check.py`: panel navigation).
-- [ ] The previous-panel shortcut can return to a named Bookmarks or History panel.
+- [x] The previous-panel shortcut can return to a named Bookmarks or History panel (`mouse_check.py`: named History).
 - [x] Close-above, close-below, and close-other shortcuts do nothing unless the displayed panel contains the active unpinned tab. They do not close tabs while Bookmarks or History is shown (`commands/scopes.rs`; `keys_check.py`: close scopes).
 - [ ] The dedicated panel-close command closes the active tab if there is no selection, including in Bookmarks and History. A bookmark selection is handled as bookmarks, not as tabs.
 - [ ] Select All includes panel-local pins and folded bookmark descendants. Branch selection includes each selected branch; selecting children expands the first selected parent. Fold commands apply to selected bookmark folders.
 - [x] Lock Selection can retain selected bookmarks when the normal selection changes. History and navigation selections do not support locking (`bookmarks_panel/selection.rs`: bookmark-lock test).
-- [ ] When an empty-panel click or the new-tab-in-panel shortcut uses the **New tab button** position, it follows the main New Tab button's separate placement setting.
+- [x] When an empty-panel click or the new-tab-in-panel shortcut uses the **New tab button** position, it follows the main New Tab button's separate placement setting (`keys_check.py`: button placement).
 - [ ] After-position bookmark and History clicks insert on the next row for a nested branch. A top-level branch remains contiguous; do not split it to insert a sibling above its descendants.
 - [x] A pinned opener's new-group-tab shortcut opens the new tab as the next pin in the same container (`keys_check.py`: panel-local pins; `mouse_check.py`: regular opener).
 - [x] Wheel isolation applies only to global pins. Wheel preselection advances from an existing selection before it uses the active tab (`mouse/wheel.rs`: scope and preselection tests).
-- [ ] Activate targets an open window picker or tab context menu before sidebar rows. Reset closes the tab or History menu before it clears selection, clears search, or closes the linked bookmark subpanel and sidebar popups.
+- [ ] Activate targets an open window picker or a focused tab, bookmark-row, or History menu item before sidebar rows. Reset closes context menus before it clears selection, clears search, or closes the linked bookmark subpanel and sidebar popups.
 - [ ] Unload Other Tabs uses the selected tabs' panel and preserves the selection. Unload Inactive Panels skips the shown tab panel (or the active tab's panel in auxiliary views) and includes panel-local pins.
-- [ ] Hide Panel acts on the selected navigation item, or the shown named panel when there is no navigation selection. Scroll to Bottom reaches the oldest History records, not only loaded pages.
+- [ ] Hide Panel acts on the selected navigation item, or the shown named panel when there is no navigation selection.
+- [x] Scroll to Bottom reaches the oldest History records, not only loaded pages (`keys_check.py`: History bottom).
 - [x] Group shortcuts derive the title from the grouped tabs and do not display the optional menu dialog (`commands/group.rs`: title derivation test).
 - [x] Named-template shortcuts use the same clipboard formatting settings as the tab and bookmark menus and honor the current selection. Title and URL shortcuts also use these format settings (`search_check.py`: named bookmark template; `bookmarks_panel/selection.rs`: copy format unit tests).
 - [x] Rebindable Duplicate and pointer duplication copy the source tab's back/forward history into a distinct tab in the same container. The optional cookie-clear gesture removes cookie records for the tab’s registrable domain from that tab's session, not cookies for unrelated domains (`mouse_check.py`: duplicate history, pinned duplicate, and clear site cookie).
@@ -454,7 +455,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 ## Tests asserting this spec
 
 - `scripts/mouse_check.py` — private seat; default panel shortcuts, empty-panel clicks, rebinding across restarts, wheel preselection, right hold, and middle-button sweep.
-- `scripts/keys_check.py` — private seat; auxiliary close guards, hidden picker navigation, and numbered panel-local pins.
+- `scripts/keys_check.py` — private seat; auxiliary close guards, hidden picker navigation, numbered panel-local pins, new-tab button placement, History bottom, and keyboard menus.
 - `src/browser/{commands,mouse}.rs`, `src/tabs/commands.rs`, `src/prefs.rs` tests — activation history, wheel timing, branch moves, shortcut validation, and persistence.
 
 - `src/input.rs`, `src/tabs.rs`, `src/settings.rs`, `src/history.rs`, `src/prefs.rs` — unit tests cited above
