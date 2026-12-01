@@ -114,16 +114,19 @@ pub(super) fn retain_matches_and_ancestors<T>(
 pub(super) enum ResultKey {
     Tab(TabId),
     Bookmark(BookmarkId),
-    Visit { url: String, timestamp_ms: i64 },
 }
 
 #[derive(Clone, Copy)]
-enum Direction {
+pub(super) enum Direction {
     Previous,
     Next,
 }
 
-fn next_result(selected: Option<usize>, count: usize, direction: Direction) -> Option<usize> {
+pub(super) fn next_result(
+    selected: Option<usize>,
+    count: usize,
+    direction: Direction,
+) -> Option<usize> {
     match (direction, selected) {
         (Direction::Next, index) => Some(index.map_or(0, |index| index + 1)).filter(|i| *i < count),
         (Direction::Previous, Some(index)) => index.checked_sub(1),
@@ -302,6 +305,7 @@ impl Browser {
         let to = self.current_destination();
         let was_preview = self.sidebar_search.preview.take().is_some();
         if (from == to && !was_preview) || !self.sidebar_search_has_query(cx) {
+            self.sync_history_search(cx);
             return;
         }
         let mode = self.sidebar_search_settings().panel_switch;
@@ -363,19 +367,28 @@ impl Browser {
         self.selection.clear();
         self.bookmarks.reset_search_folders();
         self.sidebar_search.scroll.set_offset(point(px(0.), px(0.)));
-        let needle = (self.sidebar_destination() == Destination::History)
-            .then(|| self.sidebar_search.needle())
-            .flatten();
-        self.history_panel.update(cx, |history, cx| {
-            history.set_query(needle.unwrap_or(""), cx)
-        });
+        self.sync_history_search(cx);
         if self.sidebar_destination() == Destination::Bookmarks {
             self.request_bookmark_icons();
         }
         cx.notify();
     }
 
-    fn search_results(&self, cx: &App) -> Vec<(usize, ResultKey)> {
+    fn sync_history_search(&self, cx: &mut Context<Self>) {
+        let query = (self.sidebar_destination() == Destination::History)
+            .then(|| self.sidebar_search.needle().unwrap_or(""));
+        self.history_panel
+            .update(cx, |history, cx| history.set_visible_query(query, cx));
+    }
+
+    fn search_result_count(&self, cx: &App) -> usize {
+        if self.sidebar_destination() == Destination::History {
+            return self.history_panel.read(cx).result_count();
+        }
+        self.search_results().len()
+    }
+
+    fn search_results(&self) -> Vec<(usize, ResultKey)> {
         let Some(needle) = self.sidebar_search.needle() else {
             return Vec::new();
         };
@@ -388,7 +401,7 @@ impl Browser {
                 .map(|(index, row)| (index, ResultKey::Tab(row.id)))
                 .collect(),
             Destination::Bookmarks => self.bookmarks.search_results(needle),
-            Destination::History => self.history_panel.read(cx).search_results(),
+            Destination::History => Vec::new(),
         }
     }
 
@@ -404,7 +417,12 @@ impl Browser {
         cx.stop_propagation();
         self.sidebar_search.pending = None;
         self.apply_sidebar_query(cx);
-        let results = self.search_results(cx);
+        if self.sidebar_destination() == Destination::History {
+            self.history_panel
+                .update(cx, |history, cx| history.select_relative(direction, cx));
+            return;
+        }
+        let results = self.search_results();
         let current = results
             .iter()
             .position(|(_, key)| self.sidebar_search.selected(key));
@@ -420,13 +438,7 @@ impl Browser {
     ) {
         self.selection.clear();
         self.sidebar_search.selected = Some(key.clone());
-        if self.sidebar_destination() == Destination::History {
-            self.history_panel.update(cx, |history, cx| {
-                history.select_result(*index, key.clone(), cx)
-            });
-        } else {
-            self.sidebar_search.scroll.scroll_to_item(*index);
-        }
+        self.sidebar_search.scroll.scroll_to_item(*index);
         cx.notify();
     }
 
@@ -440,7 +452,11 @@ impl Browser {
             }
             return;
         }
-        let results = self.search_results(cx);
+        if self.sidebar_destination() == Destination::History {
+            self.open_history_search_result(window, cx);
+            return;
+        }
+        let results = self.search_results();
         let result = results
             .iter()
             .find(|(_, key)| self.sidebar_search.selected(key))
@@ -456,12 +472,16 @@ impl Browser {
         match key {
             ResultKey::Tab(tab) => self.activate_tab_search_result(*tab, window, cx),
             ResultKey::Bookmark(id) => self.activate_bookmark_search_result(*id, window, cx),
-            ResultKey::Visit { url, .. } => {
-                self.clear_sidebar_search(window, cx);
-                let placement = self.new_tab_placement();
-                self.open_tab(self.active_panel, placement, Some(url.clone()), window, cx);
-            }
         }
+    }
+
+    fn open_history_search_result(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(url) = self.history_panel.read(cx).selected_url() else {
+            return;
+        };
+        self.clear_sidebar_search(window, cx);
+        let placement = self.new_tab_placement();
+        self.open_tab(self.active_panel, placement, Some(url), window, cx);
     }
 
     pub(super) fn activate_tab_search_result(
@@ -578,7 +598,7 @@ impl Browser {
         let count = self
             .sidebar_search
             .needle()
-            .map(|_| self.search_results(cx).len());
+            .map(|_| self.search_result_count(cx));
         Self::bind_search_bar_keys(h_flex().id("sidebar-search"), cx)
             .flex_none()
             .px(scaled_px(style::MARGIN))

@@ -147,6 +147,7 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - [x] In Bookmarks and History, the same bar filters by title or URL. Enter opens the selected link or visit in a new tab. Configurable alternate-panel shortcuts start unset and temporarily show Bookmarks or History without ending the search (`sidebar_search/tests.rs`, `search_check.py`, `history_check.py`).
 - [x] Ctrl+Shift+A selects the matching tab rows, not the ancestors kept for context. Shift+F10 opens the tab result menu. Its actions clear search unless `search.menu_trigger` is enabled, which is off by default (`search_check.py`).
 - [ ] The context-menu key opens the tab or bookmark result menu. Shift+F10 also opens the bookmark result menu, whose actions follow `search.menu_trigger`.
+- [ ] History search includes all matching visits in a 205,000-visit import and can jump to the last result. The hidden History panel does not build its list.
 
 ### History
 
@@ -239,6 +240,7 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - `scripts/layout.py` — shared seat coordinates and OCR regions derived from style tokens, local control offsets and `BROWSER_SEAT_TEXT_SCALE` (default 1.0)
 - One-off popup probe (`/tmp/popup-dismiss-probe-dqp8skks/results.json`, 2026-11-30, untracked) — hidden-panel selection, popup dismissal on sidebar/page mouse-down, toggle mouse-down and Escape
 - `scripts/history_check.py` — private seat; visit titles, local time, filtering, navigation, suggestions, persistence, clear and disabled history
+- `scripts/history_search_scale_check.py` — private seat; 205,000 imported visits, broad query, count and last-result navigation
 - `scripts/search_check.py` — private seat; shared sidebar search and panel actions
 - `src/browser/sidebar_search/tests.rs` — unit tests for query parsing, preferences, tree filtering and result order
 - `src/browser/panel_commands.rs` — unit tests for omnibox command matching and preferences

@@ -438,7 +438,9 @@ impl Browser {
         }
         let result = write(&mut self.history.borrow_mut());
         match result {
-            Ok(()) => self.history_panel.update(cx, |panel, cx| panel.refresh(cx)),
+            Ok(()) => self
+                .history_panel
+                .update(cx, |panel, cx| panel.refresh_if_visible(cx)),
             Err(error) => log::error!("history: {error}"),
         }
     }
@@ -690,10 +692,8 @@ impl Browser {
         let from = self.sidebar_destination();
         self.sidebar_view = view;
         self.sidebar_panel_changed(from, window, cx);
-        match view {
-            SidebarView::History => self.history_panel.update(cx, |panel, cx| panel.refresh(cx)),
-            SidebarView::Bookmarks => self.request_bookmark_icons(),
-            SidebarView::Tabs => {}
+        if view == SidebarView::Bookmarks {
+            self.request_bookmark_icons();
         }
         cx.notify();
     }

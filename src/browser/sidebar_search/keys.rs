@@ -57,7 +57,7 @@ impl Browser {
     }
 
     fn open_search_result_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let results = self.search_results(cx);
+        let results = self.search_results();
         let chosen = results
             .iter()
             .find(|(_, key)| self.sidebar_search.selected(key));
@@ -72,7 +72,6 @@ impl Browser {
         match key {
             ResultKey::Tab(id) => self.open_tab_menu(Target::Tab(*id), origin, window, cx),
             ResultKey::Bookmark(id) => self.open_bookmark_menu(*id, origin, window, cx),
-            ResultKey::Visit { .. } => cx.propagate(),
         }
     }
 
@@ -80,7 +79,7 @@ impl Browser {
         self.sidebar_search.pending = None;
         self.apply_sidebar_query(cx);
         let matched: Vec<_> = self
-            .search_results(cx)
+            .search_results()
             .into_iter()
             .filter_map(|(_, key)| match key {
                 ResultKey::Tab(id) => Some(id),
