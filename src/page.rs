@@ -299,8 +299,8 @@ impl Page {
     }
 }
 
-/// The reference arc spans roughly 17 physical pixels at 13/12 scale.
-const PAGE_RADIUS: f32 = 16.0;
+/// Firefox's page arc fits a 14 physical pixel radius at 13/12 scale.
+const PAGE_RADIUS: f32 = 13.0;
 
 /// Paint only the corner outside the native content's inner arc, then mask
 /// the outer arc with the frame colour. Deferred menus paint after this layer.
