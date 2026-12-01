@@ -63,13 +63,15 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 
 ### Sidebar and panels
 
-- [ ] Start with four tab panels, in order: Tabs, Reddit, Youtube, Globalcomix. Keep their original IDs and existing default-container preferences.
-- [ ] The nav Add Panel button and a panel's **New panel** action open the editor. Set the name, built-in Sidebery icon, color, default container, cycling exclusion, automatic-switch lock, keep-nonempty flag, and new-tab shortcuts there. The name can be changed in **Panel settings**.
-- [ ] **Move to → New panel** creates a panel and moves the selected tabs and their branches there. Do not open an extra blank tab.
-- [ ] Drag a panel button onto another panel button to reorder the panels. Reordering and renaming do not change a panel's ID or its tabs.
-- [ ] **Remove panel** asks whether to close its tabs or move them to a remaining panel. Leave at least one panel. Moving tabs preserves their branch and pinned state.
-- [ ] Save panel definitions and order in `prefs.toml`; restore them at startup.
-- [ ] `sidebar.nav_layout` defaults to `panels add_tp sp-0 settings`. It accepts search, remute audio, collapse, expand, spacers, and delimiters. Inline mode puts overflow in the hidden-panels picker; non-inline mode shows spacers and delimiters and wraps.
+- [x] Start with four tab panels, in order: Tabs, Reddit, Youtube, Globalcomix. Keep their original IDs and existing default-container preferences (`prefs.rs`, `panel_layout.rs`).
+- [x] The nav Add Panel button and a panel's **New panel** action open the editor. Set the name, built-in Sidebery icon, color, default container, cycling exclusion, automatic-switch lock, keep-nonempty flag, and new-tab shortcuts there. The name can be changed in **Panel settings** (`panels_check.py`).
+- [x] **Move to → New panel** creates a panel and moves the selected tabs and their branches there. Do not open an extra blank tab (`panels_check.py`, `tabs/menu.rs`).
+- [x] Drag a panel button onto another panel button to reorder the panels. Reordering and renaming do not change a panel's ID or its tabs (`panels_check.py`, `panel_layout.rs`).
+- [x] **Remove panel** asks whether to close its tabs or move them to a remaining panel. Leave at least one panel. Moving tabs preserves their branch and pinned state (`panels_check.py`, `tabs/menu.rs`).
+- [x] Save panel definitions and order in `prefs.toml`; restore them at startup (`panels_check.py`, `prefs.rs`).
+- [x] A keep-nonempty panel replaces its last closed regular tab with a blank one in its default container (`panels_check.py`).
+- [x] Configured search, remute audio, collapse and expand controls perform their respective actions (`panels_check.py`).
+- [ ] `sidebar.nav_layout` defaults to `panels add_tp sp-0 settings`. Inline mode puts overflow in the hidden-panels picker; non-inline mode shows spacers and delimiters and wraps.
 - [ ] Show nonzero counts by default. Empty-panel visibility and empty-panel cycling exclusion are separate options. The picker can select hidden panels. Preferences control the Bookmarks, History, and Recently closed launchers.
 - [ ] New-tab shortcuts accept a full URL, `container:<id>`, or `container:<id>@<URL>`; separate shortcuts with spaces. Ctrl-click on the main plus opens a child.
 - [ ] The dark Sidebery-style sidebar has no separator border. Navigation buttons and pinned tiles share a grid; ordinary tree rows keep the default Sidebery density. The history and settings controls are on the right; search remains available via Ctrl+F
@@ -301,6 +303,7 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - `scripts/tab_menu_check.py` — private seat; tab and panel actions, selection, clipboard, keyboard shortcuts, and unloaded view restoration with a per-request document fixture
 - `scripts/appearance_check.py` — private seat; popup and inline snapshots from an inactive WebKit tab, unread markers, badge rules, tab-menu clipboard formatting, and the multi-close notification stack
 - `src/browser/appearance.rs`, `src/browser/tab_preview.rs`, `src/browser/tab_adornments.rs`, `src/browser/copy_tabs.rs` — appearance and tab-state unit tests
+- `scripts/panels_check.py` — private seat for panel creation, editor, order, restart, move, removal, keep-nonempty, and optional nav controls.
 - `scripts/sidebar_check.py` — private seat; 10/10 passed on 2026-11-30 after the Firefox sidebar and rounded-corner changes (`/tmp/rounded-sidebar/results.json`). Uses favicon pixels for indentation, pinned appearance and panel-icon colours to locate buttons, with OCR for titles and counts. `ctrl_t` checks the active panel fill; `pin` checks pinned tile appearance
 - `scripts/layout.py` — shared seat coordinates and OCR regions derived from style tokens, local control offsets and `BROWSER_SEAT_TEXT_SCALE` (default 1.0)
 - One-off popup probe (`/tmp/popup-dismiss-probe-dqp8skks/results.json`, 2026-11-30, untracked) — hidden-panel selection, popup dismissal on sidebar/page mouse-down, toggle mouse-down and Escape
@@ -324,7 +327,6 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 
 - [ ] The [W2e coverage matrix](../wiki/systems/sidebar-input-coverage.md) lists native differences and unverified settings and commands.
 - [ ] Bookmark result multi-select and History result menus are not available in sidebar search.
-- [ ] The navigation layout has no optional Search button. Ctrl+F opens sidebar search.
 - [ ] The sidebar has no custom CSS or style-variable editor.
 - [ ] Bulk tab reload has no progress notification or configurable reload-limit notification.
 - [ ] Named copy templates have no menu chooser. The tab menu uses the formatter for Copy URLs and Copy titles.
