@@ -10,7 +10,7 @@ use gpui_kit::*;
 use super::appearance::SidebarAppearance;
 use super::mouse::{self, WheelZone};
 use super::sidebar_search::{Destination, ResultKey, result_style};
-use super::style::{self, container_color, icon, scaled_px};
+use super::style::{self, icon, scaled_px};
 use super::tab_adornments::{badge_mark, color_layer, unread_mark, urgent_dot};
 use super::tab_menu::Target;
 use super::{Browser, TabState};
@@ -212,10 +212,12 @@ impl Browser {
                 this.border_1().border_color(style::accent())
             })
             .child(pinned_favicon(appearance, tab, active))
-            .child(pinned_stripe(
-                self.tab_container_color(tab)
-                    .unwrap_or_else(|| container_color(self.panel(panel).color)),
-            ))
+            .child(pinned_stripe(self.tab_container_color(tab).unwrap_or_else(
+                || {
+                    self.sidebar_appearance
+                        .marker_color(self.panel(panel).color)
+                },
+            )))
             .when_some(tab.and_then(|tab| tab.color), |tile, color| {
                 tile.child(tab_color_mark(color))
             })
@@ -232,7 +234,7 @@ impl Browser {
     pub(super) fn tab_container_color(&self, tab: Option<&TabState>) -> Option<Rgba> {
         let id = tab?.container.as_ref()?;
         let container = self.containers.find(id)?;
-        Some(container_color(container.color))
+        Some(self.sidebar_appearance.marker_color(container.color))
     }
 
     fn register_tab_interactions(
@@ -459,7 +461,13 @@ impl Browser {
         if let Some(color) = self.tab_container_color(tab) {
             return Some(tab_stripe(color, CONTAINER_WIDTH));
         }
-        (panel != 0).then(|| tab_stripe(container_color(self.panel(panel).color), PANEL_WIDTH))
+        (panel != 0).then(|| {
+            tab_stripe(
+                self.sidebar_appearance
+                    .marker_color(self.panel(panel).color),
+                PANEL_WIDTH,
+            )
+        })
     }
 
     fn render_tab_title(&self, id: TabId, tab: Option<&TabState>, audible: bool) -> Div {
@@ -642,7 +650,7 @@ impl Browser {
         new_tab_button(
             ("new-tab-shortcut", index),
             panel.icon.asset(),
-            container_color(panel.color),
+            self.sidebar_appearance.marker_color(panel.color),
         )
         .w(scaled_px(style::NEW_TAB_BUTTON))
         .tooltip(move |window, cx| {

@@ -7,10 +7,11 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::appearance::SidebarAppearance;
 use super::mouse::WheelZone;
 use super::sidebar::{DraggedTab, nav_bar_frame, nav_button};
 use super::sidebar_search::Destination;
-use super::style::{self, container_color, icon, scaled_px};
+use super::style::{self, icon, scaled_px};
 use super::tab_menu::Target;
 use super::{Browser, SidebarView, ToggleSearch};
 use crate::panel_layout::{NavControl, NavItem, nav_items};
@@ -48,7 +49,7 @@ impl Browser {
         let inline = self.prefs.borrow().bool("sidebar.nav_inline");
         let nav = self.plan_nav(inline);
         let width = nav_button_width(nav.visible.len(), inline);
-        nav_bar_frame()
+        nav_bar_frame(&self.sidebar_appearance)
             .when(!inline, |bar| {
                 bar.flex_wrap().h_auto().min_h(scaled_px(style::NAV_HEIGHT))
             })
@@ -117,7 +118,7 @@ impl Browser {
                     .w(scaled_px(style::NAV_CONTROL_SPACER))
                     .h(scaled_px(style::NAV_ICON))
                     .border_l_1()
-                    .border_color(style::indent_line())
+                    .border_color(self.sidebar_appearance.indent_line())
                     .into_any_element();
             }
         };
@@ -126,10 +127,12 @@ impl Browser {
 
     fn render_nav_panel(&self, id: PanelId, picker: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let panel = self.panel(id);
-        let color = container_color(panel.color);
+        let appearance = &self.sidebar_appearance;
+        let color = appearance.marker_color(panel.color);
         let active = self.sidebar_destination() == Destination::Tabs(id);
         let label = SharedString::from(panel.name.clone());
         let button = nav_item_button(
+            appearance,
             ("panel", id),
             panel.icon.asset(),
             color,
@@ -143,9 +146,9 @@ impl Browser {
                 button.border_1().border_color(style::accent())
             })
             .when_some(count, |button, count| {
-                button.child(count_badge(count, picker))
+                button.child(count_badge(count, picker, appearance.frame_fg()))
             })
-            .on_drag(DraggedPanel(id), panel_drag_preview(label))
+            .on_drag(DraggedPanel(id), panel_drag_preview(label, appearance))
             .drag_over::<DraggedPanel>(|style, _, _, _| {
                 style.border_1().border_color(style::accent())
             })
@@ -214,9 +217,10 @@ impl Browser {
 
     fn render_picker_toggle(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         nav_button(
+            &self.sidebar_appearance,
             "hidden-panels",
             icon::EXPAND,
-            style::toolbar_fg(),
+            self.sidebar_appearance.toolbar_fg(),
             self.hidden_panels_open,
         )
         .tooltip(|window, cx| Tooltip::new("Hidden panels").build(window, cx))
@@ -245,7 +249,7 @@ impl Browser {
             .p(scaled_px(style::MARGIN))
             .gap(scaled_px(style::MARGIN))
             .rounded(scaled_px(style::RADIUS))
-            .bg(style::toolbar_bg())
+            .bg(self.sidebar_appearance.toolbar_bg())
             .shadow_lg()
             .occlude()
             .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
@@ -268,9 +272,10 @@ impl Browser {
     ) -> Stateful<Div> {
         let (label, asset, active) = self.nav_control_content(control);
         nav_item_button(
+            &self.sidebar_appearance,
             ("nav-control", control as usize),
             asset,
-            style::toolbar_fg(),
+            self.sidebar_appearance.toolbar_fg(),
             label.into(),
             active,
             picker,
@@ -449,7 +454,7 @@ impl NavPlan {
     }
 }
 
-fn count_badge(count: String, picker: bool) -> Div {
+fn count_badge(count: String, picker: bool, color: Rgba) -> Div {
     div()
         .absolute()
         .top_0()
@@ -457,11 +462,12 @@ fn count_badge(count: String, picker: bool) -> Div {
         .text_size(scaled_px(style::NAV_COUNT_FONT))
         .line_height(scaled_px(style::NAV_COUNT_LINE))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(style::frame_fg())
+        .text_color(color)
         .child(count)
 }
 
 fn nav_item_button(
+    appearance: &SidebarAppearance,
     id: impl Into<ElementId>,
     asset: &'static [u8],
     color: Rgba,
@@ -470,25 +476,38 @@ fn nav_item_button(
     picker: bool,
 ) -> Stateful<Div> {
     if picker {
-        return nav_button(id, asset, color, active)
+        return nav_button(appearance, id, asset, color, active)
             .w_full()
             .justify_start()
             .pl_2()
             .gap_2()
             .child(div().min_w_0().truncate().text_color(color).child(label));
     }
-    nav_button(id, asset, color, active)
+    nav_button(appearance, id, asset, color, active)
         .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
 }
 
 fn panel_drag_preview(
     label: SharedString,
+    appearance: &SidebarAppearance,
 ) -> impl Fn(&DraggedPanel, Point<Pixels>, &mut Window, &mut App) -> Entity<PanelDragPreview> + 'static
 {
-    move |_, _, _, cx| cx.new(|_| PanelDragPreview(label.clone()))
+    let background = appearance.toolbar_bg();
+    let foreground = appearance.toolbar_fg();
+    move |_, _, _, cx| {
+        cx.new(|_| PanelDragPreview {
+            label: label.clone(),
+            background,
+            foreground,
+        })
+    }
 }
 
-struct PanelDragPreview(SharedString);
+struct PanelDragPreview {
+    label: SharedString,
+    background: Rgba,
+    foreground: Rgba,
+}
 
 impl Render for PanelDragPreview {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -496,9 +515,9 @@ impl Render for PanelDragPreview {
             .px_2()
             .py_1()
             .rounded(scaled_px(style::RADIUS))
-            .bg(style::toolbar_bg())
-            .text_color(style::toolbar_fg())
-            .child(self.0.clone())
+            .bg(self.background)
+            .text_color(self.foreground)
+            .child(self.label.clone())
     }
 }
 

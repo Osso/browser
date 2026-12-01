@@ -6,6 +6,7 @@ use gpui_kit::component::scroll::{Scrollbar, ScrollbarHandle, ScrollbarMode, Scr
 use gpui_kit::{Rgba, SharedString, WindowAppearance, px, rgb, rgba};
 
 use super::style;
+use crate::containers::ContainerColor;
 use crate::prefs::Prefs;
 
 const LIGHT_FRAME_BG: u32 = 0xeaeaea;
@@ -65,6 +66,13 @@ impl SidebarAppearance {
 
     pub fn toolbar_fg(&self) -> Rgba {
         self.palette(style::toolbar_fg(), LIGHT_TOOLBAR_FG)
+    }
+
+    pub fn marker_color(&self, color: ContainerColor) -> Rgba {
+        match color {
+            ContainerColor::Toolbar => self.toolbar_fg(),
+            _ => style::container_color(color),
+        }
     }
 
     pub fn active_bg(&self) -> Rgba {

@@ -5,6 +5,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{Browser, EditTarget, PanelPopup};
+use crate::browser::appearance::SidebarAppearance;
 use crate::browser::sidebar::icon_svg;
 use crate::browser::style::{self, container_color, scaled_px};
 use crate::containers::{ContainerColor, Containers};
@@ -131,7 +132,7 @@ impl Browser {
                         .bottom(scaled_px(style::MARGIN))
                         .left(scaled_px(style::MARGIN))
                         .right(scaled_px(style::MARGIN))
-                        .child(panel_popup_frame(content)),
+                        .child(panel_popup_frame(content, &self.sidebar_appearance)),
                 )
                 .into_any_element(),
         )
@@ -154,9 +155,17 @@ impl Browser {
             }))
             .child(Input::new(&editor.name).small())
             .child(field_label("Icon"))
-            .child(render_icon_picker(&editor.draft, cx))
+            .child(render_icon_picker(
+                &editor.draft,
+                &self.sidebar_appearance,
+                cx,
+            ))
             .child(field_label("Color"))
-            .child(render_color_picker(editor.draft.color, cx))
+            .child(render_color_picker(
+                editor.draft.color,
+                &self.sidebar_appearance,
+                cx,
+            ))
             .child(field_label("Default container"))
             .child(
                 popup_button("panel-container", container_name.to_owned())
@@ -286,7 +295,11 @@ fn format_shortcut(button: &NewTabButton) -> String {
     }
 }
 
-fn render_icon_picker(panel: &Panel, cx: &mut Context<Browser>) -> Div {
+fn render_icon_picker(
+    panel: &Panel,
+    appearance: &SidebarAppearance,
+    cx: &mut Context<Browser>,
+) -> Div {
     h_flex()
         .flex_wrap()
         .gap_1()
@@ -297,7 +310,11 @@ fn render_icon_picker(panel: &Panel, cx: &mut Context<Browser>) -> Div {
                 .enumerate()
                 .map(|(index, icon)| {
                     choice(("panel-icon", index), panel.icon == icon, icon.label())
-                        .child(icon_svg(icon.asset(), 15., container_color(panel.color)))
+                        .child(icon_svg(
+                            icon.asset(),
+                            15.,
+                            appearance.marker_color(panel.color),
+                        ))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.update_panel_draft(cx, |panel| panel.icon = icon)
                         }))
@@ -305,7 +322,11 @@ fn render_icon_picker(panel: &Panel, cx: &mut Context<Browser>) -> Div {
         )
 }
 
-fn render_color_picker(current: ContainerColor, cx: &mut Context<Browser>) -> Div {
+fn render_color_picker(
+    current: ContainerColor,
+    appearance: &SidebarAppearance,
+    cx: &mut Context<Browser>,
+) -> Div {
     h_flex()
         .flex_wrap()
         .gap_1()
@@ -319,7 +340,7 @@ fn render_color_picker(current: ContainerColor, cx: &mut Context<Browser>) -> Di
                 div()
                     .size(scaled_px(11.))
                     .rounded_full()
-                    .bg(container_color(color)),
+                    .bg(appearance.marker_color(color)),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.update_panel_draft(cx, |panel| panel.color = color)
@@ -414,14 +435,14 @@ fn cancel_button(cx: &mut Context<Browser>) -> Stateful<Div> {
     }))
 }
 
-fn panel_popup_frame(content: AnyElement) -> Stateful<Div> {
+fn panel_popup_frame(content: AnyElement, appearance: &SidebarAppearance) -> Stateful<Div> {
     v_flex()
         .id("panel-popup")
         .max_h_full()
         .overflow_y_scroll()
         .p_2()
         .rounded(scaled_px(style::RADIUS))
-        .bg(style::toolbar_bg())
+        .bg(appearance.toolbar_bg())
         .shadow_lg()
         .child(div().flex_none().child(content))
 }
@@ -438,10 +459,7 @@ fn popup_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Sta
 }
 
 fn heading(label: &'static str) -> Div {
-    div()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(style::active_fg())
-        .child(label)
+    div().font_weight(FontWeight::SEMIBOLD).child(label)
 }
 
 fn field_label(label: &'static str) -> Div {

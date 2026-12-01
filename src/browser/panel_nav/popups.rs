@@ -44,7 +44,7 @@ impl Browser {
                 .p_2()
                 .rounded(scaled_px(style::RADIUS))
                 .shadow_lg()
-                .bg(style::toolbar_bg())
+                .bg(self.sidebar_appearance.toolbar_bg())
                 .occlude()
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                     this.nav_popups.recent_open = false;
@@ -56,16 +56,16 @@ impl Browser {
                         .child("Recently closed"),
                 )
                 .when(entries.is_empty(), |list| list.child("No closed tabs"))
-                .children(entries.into_iter().rev().map(|(index, closed)| {
+                .children(entries.into_iter().rev().map(|(id, closed)| {
                     let label = if closed.url.is_empty() {
                         "New Tab"
                     } else {
                         &closed.url
                     };
-                    result_button(("nav-closed-tab", index), label.to_owned()).on_click(
+                    result_button(("nav-closed-tab", id as usize), label.to_owned()).on_click(
                         cx.listener(move |this, _, window, cx| {
                             this.nav_popups.recent_open = false;
-                            this.restore_closed_at(index, window, cx);
+                            this.restore_closed_tabs(&[id], window, cx);
                             cx.notify();
                         }),
                     )
