@@ -452,15 +452,7 @@ impl Menu {
             .p(px(theme::OUTER))
             .occlude()
             .when(!self.tools.is_empty(), |menu| {
-                menu.child(
-                    h_flex().h(px(theme::TOOLS)).children(
-                        self.tools
-                            .iter()
-                            .enumerate()
-                            .map(|(index, tool)| tool.render(index, cx)),
-                    ),
-                )
-                .child(separator())
+                menu.child(self.render_tools(cx)).child(separator())
             })
             .children(
                 self.rows
@@ -468,6 +460,15 @@ impl Menu {
                     .enumerate()
                     .map(|(index, row)| render_row(row, depth, index, selected == Some(index), cx)),
             )
+    }
+
+    fn render_tools(&self, cx: &mut Context<Browser>) -> impl IntoElement {
+        h_flex().h(px(theme::TOOLS)).children(
+            self.tools
+                .iter()
+                .enumerate()
+                .map(|(index, tool)| tool.render(index, cx)),
+        )
     }
 }
 
@@ -508,7 +509,8 @@ impl Tool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Action, Menu, Row, submenu_position, tab_tools};
+    use gpui_kit::{point, px, size};
 
     #[test]
     fn tab_menu_stays_inside_the_window_at_bottom_right() {
@@ -560,18 +562,24 @@ fn render_row(
         .on_mouse_move(cx.listener(move |this, _, _, cx| {
             this.highlight_menu_row(depth, submenu.then_some(index), cx)
         }))
-        .map(|row| match item.entry {
-            Entry::Submenu(_) => {
-                row.child(div().flex_1())
-                    .child("›")
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.highlight_menu_row(depth, Some(index), cx)
-                    }))
-            }
-            Entry::Run(None) => row.opacity(theme::DISABLED),
-            Entry::Run(Some(action)) => row.on_click(
-                cx.listener(move |this, _, window, cx| this.run_menu_action(action, window, cx)),
-            ),
-        })
+        .map(|row| register_menu_item(row, &item.entry, depth, index, cx))
         .into_any_element()
+}
+
+fn register_menu_item(
+    row: Stateful<Div>,
+    entry: &Entry,
+    depth: usize,
+    index: usize,
+    cx: &mut Context<Browser>,
+) -> Stateful<Div> {
+    match *entry {
+        Entry::Submenu(_) => row.child(div().flex_1()).child("›").on_click(
+            cx.listener(move |this, _, _, cx| this.highlight_menu_row(depth, Some(index), cx)),
+        ),
+        Entry::Run(None) => row.opacity(theme::DISABLED),
+        Entry::Run(Some(action)) => row.on_click(
+            cx.listener(move |this, _, window, cx| this.run_menu_action(action, window, cx)),
+        ),
+    }
 }
