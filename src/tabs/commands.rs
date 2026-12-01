@@ -1,4 +1,4 @@
-use super::{Drop, PanelId, TabId, TabSelection, TabTree};
+use super::{Drop, Expansion, PanelId, TabId, TabSelection, TabTree};
 
 mod move_items;
 
@@ -50,6 +50,21 @@ impl TabSelection {
 impl TabTree {
     pub fn is_flat(&self) -> bool {
         self.flat
+    }
+
+    pub fn expand_command_branch(&mut self, id: TabId, expansion: Expansion) {
+        let mut path = vec![id];
+        let mut current = id;
+        while self.is_hidden(current) {
+            let Some(parent) = self.parent(current) else {
+                break;
+            };
+            path.push(parent);
+            current = parent;
+        }
+        for branch in path.into_iter().rev() {
+            self.expand(branch, expansion);
+        }
     }
 
     pub fn is_hidden_by_fold(&self, id: TabId) -> bool {
@@ -193,8 +208,31 @@ fn same_siblings(left: &super::Node, right: &super::Node) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{TabTree, TreeMove};
+    use super::{Expansion, TabTree, TreeMove};
     use crate::tabs::Placement;
+
+    #[test]
+    fn command_expansion_opens_hidden_ancestors_and_auto_folds_other_branches() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::LastChildOf(2));
+        tree.insert(4, 0, Placement::LastChildOf(3));
+        tree.insert(5, 0, Placement::PanelEnd);
+        tree.insert(6, 0, Placement::LastChildOf(5));
+        tree.fold(1);
+        tree.fold(3);
+        tree.expand_command_branch(
+            3,
+            Expansion {
+                auto_fold: true,
+                keep_recent: 0,
+            },
+        );
+        assert_eq!(tree.ordered_unpinned(Some(0), true), [1, 2, 3, 4, 5]);
+        assert!(!tree.is_folded(3));
+        assert!(tree.is_folded(5));
+    }
 
     #[test]
     fn flatten_selected_branches_to_the_shallowest_targets_parent() {

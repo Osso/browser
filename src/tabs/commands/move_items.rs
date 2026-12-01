@@ -180,7 +180,7 @@ mod tests {
         tree.insert(20, 2, Placement::PanelEnd);
         tree.fold(11);
         let ids = tree.command_move_ids(&[10, 11]);
-        assert_eq!(tree.move_numbered_command_tabs(&ids, 1, false), []);
+        assert!(tree.move_numbered_command_tabs(&ids, 1, false).is_empty());
         assert_eq!(
             tree.move_numbered_command_tabs(&ids, 2, false),
             [10, 11, 12]

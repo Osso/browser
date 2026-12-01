@@ -344,7 +344,7 @@ def pinned_duplicate_and_numbered_target(check):
     check.page("Atlas")
 
 
-def clear_site_cookie(check):
+def clear_site_cookie(check, gesture=None):
     seat = check.seat
     current = f"{check.base}/input-cookie.html"
     other = current.replace("127.0.0.1", "localhost")
@@ -364,7 +364,12 @@ def clear_site_cookie(check):
     check.wait("current-host-has-cookie", see("cookie present"))
     navigate(current)
     check.wait("current-host-keeps-cookie", see("cookie present"))
-    double_click(seat, tab_row(0))
+    if gesture:
+        press(seat, gesture, tab_row(0))
+        time.sleep(0.35)
+        seat._pointer(f"up {gesture}")
+    else:
+        double_click(seat, tab_row(0))
     check.wait("cookie-clear-completes", lambda _: True if "Cleared cookies for 127.0.0.1" in (seat.out / "app.log").read_text() else None)
     seat.click(*RELOAD)
     check.wait("current-host-cookie-is-gone", see("cookie absent"))
@@ -465,6 +470,12 @@ new_tab_buttons = [{{ url = "{base}/sidebar-cedar.html" }}]
         run_case(args.binary.resolve(), out / "clear-site-cookie", base, lambda check, _: clear_site_cookie(check), {
             "mouse.tabDoubleClick": "clear_cookies",
         })
+        for button in ("left", "right"):
+            run_case(args.binary.resolve(), out / f"clear-site-cookie-long-{button}", base,
+                     lambda check, _, gesture=button: clear_site_cookie(check, gesture), {
+                         f"mouse.tabLong{button.title()}Click": "clear_cookies",
+                         "mouse.longClickDelay": 200,
+                     })
         run_case(args.binary.resolve(), out / "horizontal-panels", base, lambda check, _: horizontal_panels(check), {
             "sidebar.hide_empty_panels": False,
             "mouse.hScrollAction": "switch_panels",

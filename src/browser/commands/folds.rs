@@ -55,8 +55,7 @@ impl Browser {
     fn expand_command_tab(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
         let previous = self.folded_before_policy_change();
         let expansion = TabSettings(&self.prefs.borrow()).expansion();
-        self.tree.reveal_ancestors(tab, expansion);
-        self.tree.expand(tab, expansion);
+        self.tree.expand_command_branch(tab, expansion);
         self.finish_command_fold(previous, window, cx);
     }
 

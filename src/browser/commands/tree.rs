@@ -31,9 +31,8 @@ impl Browser {
             return;
         }
         let mut items = self.tree.command_move_ids(&selected);
-        if self.command_pins_are_local() {
-            items.retain(|&id| !self.tree.is_pinned(id));
-        }
+        let local_pins = self.command_pins_are_local();
+        items.retain(|&id| id != self.active && !(local_pins && self.tree.is_pinned(id)));
         let target = self.drop_beside_active(panel, &items);
         self.selection.clear();
         let moved = self.tree.move_command_items(&items, target);
