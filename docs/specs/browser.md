@@ -76,7 +76,7 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [x] The hovered tab's WebKit snapshot appears in popup or inline mode without activating that tab. Honor the hover delay and popup pointer following. Ignore snapshots from previous hovers (`appearance_check.py`: `popup`, `inline`; `tab_preview.rs`: `an_old_snapshot_cannot_replace_the_current_hover_even_for_the_same_tab`).
 - [ ] Provide preview captions, size, side, position offsets, right crop and inline fallback controls. Keep previews off by default, with popup mode selected.
 - [x] Format selected tab URLs, titles or named templates in display order. Apply the configured bullet for multiple tabs and indent only under copied ancestors. Use the same formatter for the tab menu's Copy URLs and Copy titles actions (`copy_tabs.rs`: `copies_selected_ancestors_in_tree_order_with_literal_values`; `appearance_check.py`: `copy`).
-- [x] When unread marks are enabled, mark background-created tabs until selected (`appearance_check.py`: `adornments`, `bookmark-unread`).
+- [x] When unread marks are enabled, mark background-created tabs until selected (`appearance_check.py`: `adornments`, `bookmark-unread`, `history-unread`).
 - [x] Badge rules can match URL, title and pinned state, and show a captured or fixed value. Downgrade urgent valued badges on selection and remove valueless badges when the tab is selected or unloaded. The default rule applies to an inactive title change after five seconds of inactivity (`tab_adornments.rs`: badge rule tests; `appearance_check.py`: `adornments`).
 - [x] When domain coloring is enabled, tint rows on the same domain consistently across paths (`tab_adornments.rs`: `paths_of_one_domain_share_a_color`; `appearance_check.py`: `adornments`).
 - [ ] Offer optional branch tints by domain or root URL and individual tinting by container. Keep both automatic coloring modes off by default; inherit the closest custom ancestor color by default.
@@ -186,7 +186,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] Expanding a branch can fold peer branches and keep a configured number of recent branches open. Selecting a tab reveals its ancestors; optional settings expand a selected folded parent or reveal a new background child (`tabs.rs`: expansion tests; `tree_check.py`: `auto_fold_and_expand`, `background_expands_parent`).
 - [x] The model defaults to unlimited depth. A configured limit applies to new tabs, branch moves, and tabs moved into a window (`tabs.rs`: `depth_limit_flattens_deep_children_on_insert_and_branch_move`; `window_state.rs`: `window_move_respects_destination_tree_depth`).
 - [ ] Restoring a session and changing the tree depth in another window use the configured limit.
-- [x] Flat mode shows every tab at depth zero without removing stored parent links or folds. Turning tree mode back on restores those branches (`tabs.rs`: `flat_mode_shows_folded_descendants_and_restores_their_branch`).
+- [x] Flat mode shows every tab at depth zero without removing stored parent links or folds. Turning tree mode back on restores those branches (`tabs.rs`: `flat_mode_shows_folded_descendants_and_restores_their_branch`; `tab_menu_check.py`: `flat_toggle`).
 - [ ] A preference hides level marks without changing indentation.
 - [ ] Switching panels restores the last active loaded tab by default. The user can include unloaded tabs or switch the visible panel without changing the current page.
 - [x] A sticky ancestor remains visible when the active descendant and its ancestors scroll out of view. Selecting the sticky row activates the ancestor (`tree_check.py`: `sticky_ancestor`).
@@ -225,7 +225,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [ ] Right-click branch close applies the configured multi-tab warning policy.
 - [x] **Edit menu layout** opens a visual editor for the tab or tabs-panel menu. It can reorder and disable actions, restore disabled actions, add separators, and create or rename submenus. Save applies the draft. Reset reloads the default layout (`config_menu_editor.rs`: `editing_a_menu_groups_reorders_disables_and_restores_actions`).
 - [ ] Hide unavailable context-menu entries and icons by preference. Container names and patterns can hide destinations without deleting their containers.
-- [ ] Open copy in container is available through the tab menu editor and is off by default. Omit the first selected tab’s container from the destinations.
+- [x] Open copy in container is available through the tab menu editor and is off by default. Omit the first selected tab’s container from the destinations (`tab_menu_check.py`: `copy_in_container`).
 - [x] A pin in the top or panel title list supports the same title editing as a regular tab. Audio badges on pinned tiles support mute and pause or resume (`tab_menu_check.py`: `pinned_title`; `appearance_check.py`: `pinned-media`).
 - [x] The tab menu can add named copy templates, paste tabs, and clear cookies for the registrable domain in the tab's current session (`tab_menu_check.py`: `custom_layout`).
 - [x] Both tab menus can add Paste tabs. They accept indented headings with links, omit empty headings, and treat one plain-text item as a search (`tab_menu/paste.rs`: clipboard tests).
