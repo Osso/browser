@@ -503,7 +503,8 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 
 - `scripts/mouse_check.py` — private seat; default panel shortcuts, empty-panel clicks, rebinding across restarts, wheel preselection, right hold, and middle-button sweep.
 - `scripts/keys_check.py` — private seat; auxiliary close guards, hidden picker navigation, numbered panel-local pins, new-tab button placement, History bottom, and keyboard menus.
-- `src/browser/{commands,mouse}.rs`, `src/tabs/commands.rs`, `src/prefs.rs` tests — activation history, wheel timing, branch moves, shortcut validation, and persistence.
+- `src/browser/{commands,mouse}.rs`, `src/browser/commands/links.rs`, `src/tabs/commands.rs`, `src/tabs/commands/move_items.rs`, `src/prefs.rs` — activation history, mouse placement, branch moves, shortcut validation, and persistence.
+- `scripts/command_targets_check.py` and `scripts/command_edge_check.py` — private seats for command targeting, exact moves, folding, grouping, title edits, color inheritance, and Bookmark and History mouse placement.
 
 - `src/input.rs`, `src/tabs.rs`, `src/settings.rs`, `src/history.rs`, `src/prefs.rs` — unit tests cited above
 - `src/browser/toolbar.rs`, `src/browser/history_panel.rs`, `src/browser/config_page.rs` — component unit tests; do not prove integrated UI behavior
@@ -551,6 +552,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [ ] The [W2b panel coverage matrix](../wiki/systems/panel-coverage.md) lists panel and navigation differences from Sidebery.
 - [ ] The [W2e coverage matrix](../wiki/systems/sidebar-input-coverage.md) lists native differences and unverified settings and commands.
 - [ ] Bookmark result multi-select and History result menus are not available in sidebar search.
+- [ ] Mouse parity rows 252, 260, and 261 cannot query Firefox's first-party-domain key. Rows 277, 281, 284, and 287 keep top-level tab branches contiguous. See [Sidebery parity](../sidebery-parity.md).
 - [ ] The sidebar has no custom CSS or style-variable editor.
 - [ ] The [tab-operation coverage matrix](../wiki/systems/tab-operation-coverage.md) records outstanding Sidebery menu and tab-operation differences.
 
