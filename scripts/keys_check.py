@@ -140,13 +140,13 @@ def shortcut_menus(check, _):
     check.start("Atlas")
     seat.key("d", ("ctrl",))
     seat.click(*BOOKMARKS_BUTTON)
-    sidebar_has(check, "bookmark-saved-before-menu", "atlas")
+    sidebar_has(check, "bookmark-saved-before-menu", "other bookmarks", "atlas")
     seat.move(*PAGE_MIDDLE)
     seat.key("Down", ALT)
     seat.key("m", CHORD)
     sidebar_has(check, "bookmark-context-menu-open", "copy titles")
     choose_menu_row(seat, 6)
-    require(seat.run("wl-paste", "--no-newline") == "Atlas", "bookmark menu did not copy Atlas")
+    clipboard_becomes(check, "bookmark-menu-copies-title", "Atlas")
     seat.click(*SIDEBAR_EMPTY, button="right")
     sidebar_has(check, "bookmark-panel-context-menu-open", "collapse all folders")
     seat.move(*PAGE_MIDDLE)
@@ -164,7 +164,21 @@ def shortcut_menus(check, _):
     sidebar_has(check, "reset-closed-menu-but-kept-visit-selection", "copy urls")
     choose_menu_row(seat, 2)
     expected = f"{check.base}/sidebar-atlas.html"
-    require(seat.run("wl-paste", "--no-newline") == expected, "history menu copied the wrong URL")
+    clipboard_becomes(check, "history-menu-copies-url", expected)
+
+
+def clipboard_becomes(check, label, expected):
+    def observe(image):
+        try:
+            actual = check.seat.run("wl-paste", "--no-newline")
+        except RuntimeError as error:
+            if "Nothing is copied" not in str(error):
+                raise
+            actual = None
+        check.observe(image, clipboard=actual)
+        return actual if actual == expected else None
+
+    check.wait(label, observe)
 
 
 def choose_menu_row(seat, position):
