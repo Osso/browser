@@ -3,7 +3,11 @@
 use std::time::Duration;
 
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarHandle, ScrollbarMode, ScrollbarPlacement};
-use gpui_kit::{Rgba, SharedString, WindowAppearance, px, rgb, rgba};
+use gpui_kit::{Div, InteractiveElement, Pixels, Rgba, SharedString, Stateful, Styled};
+use gpui_kit::{WindowAppearance, px, rgb, rgba};
+
+#[path = "style_variables.rs"]
+pub(super) mod variables;
 
 use super::style;
 use crate::containers::ContainerColor;
@@ -28,6 +32,8 @@ pub(super) struct SidebarAppearance {
     pub radius: f32,
     pub height_delta: f32,
     pub animation: Option<Duration>,
+    typography: Typography,
+    variables: variables::StyleVariables,
     scrollbar: ScrollbarAppearance,
 }
 
@@ -44,28 +50,87 @@ impl SidebarAppearance {
             radius,
             height_delta,
             animation: animation_duration(prefs),
+            typography: Typography::read(prefs),
+            variables: variables::StyleVariables::read(prefs.str("sidebar.style_variables")),
             scrollbar: ScrollbarAppearance::read(prefs),
         }
     }
 
     pub fn row_height(&self) -> f32 {
+        self.first_line_height() + (self.typography.lines - 1) as f32 * style::TITLE_LINE
+    }
+
+    pub fn first_line_height(&self) -> f32 {
         style::TAB_HEIGHT + self.height_delta
     }
 
+    pub fn tab_font(&self) -> Pixels {
+        style::sidebar_tab_font(self.typography.root)
+    }
+
+    pub fn title_style(&self, title: Div) -> Div {
+        let title = title.line_height(style::scaled_px(style::TITLE_LINE));
+        if self.typography.lines == 1 {
+            return title.truncate();
+        }
+        title.overflow_hidden().line_clamp(self.typography.lines)
+    }
+
+    pub fn title_text(&self, title: SharedString) -> SharedString {
+        if self.typography.lines == 1 || !self.typography.break_characters {
+            return title;
+        }
+        let mut text = String::with_capacity(title.len());
+        let mut characters = title.chars().peekable();
+        while let Some(character) = characters.next() {
+            text.push(character);
+            let next_ascii = characters.peek().is_some_and(char::is_ascii);
+            if character.is_ascii() && next_ascii {
+                text.push('\u{200b}');
+            }
+        }
+        text.into()
+    }
+
+    pub fn close_button(&self, button: Stateful<Div>) -> Stateful<Div> {
+        match self.typography.close {
+            CloseButton::Always => button,
+            CloseButton::Hover => button.invisible().group_hover("tab-row", |s| s.visible()),
+            CloseButton::None => button.hidden(),
+        }
+    }
+
+    pub fn close_title_space(&self, title: Div) -> Div {
+        let space = style::scaled_px(self.first_line_height());
+        match self.typography.close {
+            CloseButton::Always => title.right(space),
+            CloseButton::Hover => title.group_hover("tab-row", |s| s.right(space)),
+            CloseButton::None => title,
+        }
+    }
+
     pub fn frame_bg(&self) -> Rgba {
-        self.palette(style::frame_bg(), LIGHT_FRAME_BG)
+        self.variables
+            .frame_bg
+            .unwrap_or_else(|| self.palette(style::frame_bg(), LIGHT_FRAME_BG))
     }
 
     pub fn frame_fg(&self) -> Rgba {
-        self.palette(style::frame_fg(), LIGHT_FRAME_FG)
+        self.variables
+            .frame_fg
+            .unwrap_or_else(|| self.palette(style::frame_fg(), LIGHT_FRAME_FG))
     }
 
     pub fn toolbar_bg(&self) -> Rgba {
-        self.palette(style::toolbar_bg(), LIGHT_TOOLBAR_BG)
+        self.variables
+            .toolbar_bg
+            .unwrap_or_else(|| self.palette(style::toolbar_bg(), LIGHT_TOOLBAR_BG))
     }
 
     pub fn toolbar_fg(&self) -> Rgba {
-        self.palette(style::toolbar_fg(), LIGHT_TOOLBAR_FG)
+        self.variables
+            .toolbar_fg
+            .unwrap_or_else(|| self.palette(style::toolbar_fg(), LIGHT_TOOLBAR_FG))
     }
 
     pub fn marker_color(&self, color: ContainerColor) -> Rgba {
@@ -76,12 +141,16 @@ impl SidebarAppearance {
     }
 
     pub fn active_bg(&self) -> Rgba {
-        self.palette(style::active_bg(), LIGHT_ACTIVE_BG)
+        self.variables
+            .active_bg
+            .unwrap_or_else(|| self.palette(style::active_bg(), LIGHT_ACTIVE_BG))
     }
 
     pub fn tab_fg(&self, active: bool) -> Rgba {
         if active {
-            self.palette(style::active_fg(), LIGHT_ACTIVE_FG)
+            self.variables
+                .active_fg
+                .unwrap_or_else(|| self.palette(style::active_fg(), LIGHT_ACTIVE_FG))
         } else {
             self.frame_fg()
         }
@@ -105,6 +174,34 @@ impl SidebarAppearance {
 
     pub fn scrollbar(&self, handle: &(impl ScrollbarHandle + Clone)) -> Scrollbar {
         self.scrollbar.render(handle, self)
+    }
+}
+
+struct Typography {
+    root: f32,
+    lines: usize,
+    break_characters: bool,
+    close: CloseButton,
+}
+
+enum CloseButton {
+    Always,
+    Hover,
+    None,
+}
+
+impl Typography {
+    fn read(prefs: &Prefs) -> Self {
+        Self {
+            root: style::sidebar_root_font(prefs.str("sidebar.font_size")),
+            lines: prefs.int("tabs.title_lines_max") as usize,
+            break_characters: prefs.str("tabs.title_lines_break") == "c",
+            close: match prefs.str("tabs.close_button") {
+                "always" => CloseButton::Always,
+                "none" => CloseButton::None,
+                _ => CloseButton::Hover,
+            },
+        }
     }
 }
 
@@ -189,6 +286,32 @@ impl ScrollbarAppearance {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sidebar_defaults_keep_one_line_and_use_sideberys_medium_font() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
+        let appearance = |prefs| SidebarAppearance::read(prefs, WindowAppearance::Dark);
+        let original = appearance(&prefs);
+        assert_eq!(original.row_height(), style::TAB_HEIGHT);
+        assert_eq!(original.tab_font(), style::scaled_px(15.));
+        prefs
+            .set("tabs.title_lines_max", crate::prefs::PrefValue::Int(3))
+            .unwrap();
+        prefs
+            .set(
+                "sidebar.font_size",
+                crate::prefs::PrefValue::Str("xxl".into()),
+            )
+            .unwrap();
+        let changed = appearance(&prefs);
+        assert_eq!(
+            changed.row_height(),
+            style::TAB_HEIGHT + 2. * style::TITLE_LINE
+        );
+        assert!(changed.tab_font() > original.tab_font());
+        assert_eq!(changed.first_line_height(), original.first_line_height());
+    }
 
     #[test]
     fn browser_palette_remains_dark_but_system_mode_tracks_system() {

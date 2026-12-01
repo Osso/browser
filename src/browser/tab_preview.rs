@@ -177,11 +177,13 @@ impl Browser {
     pub(super) fn render_tab_hover(&self, window: &Window) -> Option<impl IntoElement> {
         let (target, tab) = self.visible_hover()?;
         let prefs = self.prefs.borrow();
-        let settings = PopupSettings::read(&prefs, window.viewport_size());
+        let settings = self.popup_settings(&prefs, window.viewport_size());
         let display = target.display.as_ref()?;
         let (position, width, card) = match display {
             HoverDisplay::Tooltip => self.tooltip_card(tab, target.y, &prefs, settings.viewport),
-            HoverDisplay::Preview(snapshot) if settings.fits => {
+            HoverDisplay::Preview(snapshot)
+                if settings.fits && settings.content_visible(snapshot.as_ref()) =>
+            {
                 let panel = settings.geometry(target.y, snapshot.as_ref());
                 let card =
                     self.popup_preview(tab, snapshot.as_ref(), &settings, panel.image_height);
@@ -215,46 +217,47 @@ impl Browser {
 
     pub(super) fn inline_hover_id(&self, viewport: Size<Pixels>) -> Option<TabId> {
         let (target, _) = self.visible_hover()?;
-        let (prefs, display) = (self.prefs.borrow(), target.display.as_ref()?);
-        let is_inline = prefs.str("tabs.preview_mode") == "i";
-        let use_fallback = prefs.str("tabs.preview_popup_fallback") == "i";
-        let popup_fits = PopupSettings::read(&prefs, viewport).fits;
-        let shows_inline = is_inline || (use_fallback && !popup_fits);
-        (shows_inline && matches!(display, HoverDisplay::Preview(Some(_)))).then_some(target.id)
-    }
-
-    fn inline_preview(&self, id: TabId) -> Option<(&Snapshot, Pixels)> {
-        let (target, _) = self.visible_hover().filter(|(target, _)| target.id == id)?;
-        let HoverDisplay::Preview(Some(snapshot)) = target.display.as_ref()? else {
+        let HoverDisplay::Preview(snapshot) = target.display.as_ref()? else {
             return None;
         };
-        let configured = self.prefs.borrow().int("tabs.preview_inline_height");
-        let height = if configured > 0 {
-            scaled_px(configured as f32)
-        } else {
-            scaled_px(style::SIDEBAR_WIDTH * snapshot.aspect)
+        let prefs = self.prefs.borrow();
+        let settings = self.popup_settings(&prefs, viewport);
+        let use_inline = prefs.str("tabs.preview_mode") == "i"
+            || (!settings.fits && prefs.str("tabs.preview_popup_fallback") == "i");
+        (use_inline && settings.content_visible(snapshot.as_ref())).then_some(target.id)
+    }
+
+    fn popup_settings(&self, prefs: &Prefs, viewport: Size<Pixels>) -> PopupSettings {
+        let page_can_host = self.tabs.get(&self.active).is_some_and(|tab| {
+            url::Url::parse(&tab.url)
+                .is_ok_and(|url| matches!(url.scheme(), "http" | "https" | "file"))
+        });
+        PopupSettings::read(prefs, viewport, page_can_host)
+    }
+
+    fn inline_preview(&self, id: TabId) -> Option<InlinePreview<'_>> {
+        let (target, tab) = self.visible_hover().filter(|(target, _)| target.id == id)?;
+        let HoverDisplay::Preview(snapshot) = target.display.as_ref()? else {
+            return None;
         };
-        Some((snapshot, height))
+        Some(InlinePreview::read(
+            tab,
+            snapshot.as_ref(),
+            &self.prefs.borrow(),
+        ))
     }
 
     pub(super) fn inline_hover_height(&self, id: TabId) -> Option<Pixels> {
-        self.inline_preview(id).map(|(_, height)| height)
+        self.inline_preview(id).map(|preview| preview.height())
     }
 
-    pub(super) fn render_inline_hover(&self, id: TabId) -> Option<impl IntoElement> {
-        let (snapshot, height) = self.inline_preview(id)?;
-        Some(
-            div()
-                .flex_none()
-                .overflow_hidden()
-                .rounded(scaled_px(self.sidebar_appearance.radius))
-                .child(
-                    img(snapshot.image.clone())
-                        .w_full()
-                        .h(height)
-                        .object_fit(ObjectFit::Cover),
-                ),
-        )
+    pub(super) fn render_inline_hover(&self, id: TabId) -> Option<AnyElement> {
+        let preview = self.inline_preview(id)?;
+        let card = self
+            .hover_card()
+            .flex_none()
+            .child(preview.render_contents());
+        Some(self.animate_hover_card(card, "inline-preview"))
     }
 
     fn popup_preview(
@@ -280,14 +283,16 @@ impl Browser {
             .when(settings.url > 0, |card| {
                 card.child(caption(&tab.url, settings.url))
             });
+        self.animate_hover_card(card, "hover-preview")
+    }
+
+    fn animate_hover_card(&self, card: Div, id: &'static str) -> AnyElement {
         let Some(duration) = self.sidebar_appearance.animation else {
             return card.into_any_element();
         };
-        card.with_animation(
-            "hover-preview",
-            Animation::new(duration),
-            |card, progress| card.opacity(progress),
-        )
+        card.with_animation(id, Animation::new(duration), |card, progress| {
+            card.opacity(progress)
+        })
         .into_any_element()
     }
 
@@ -301,7 +306,7 @@ impl Browser {
             .border_color(appearance.indent_line())
             .bg(appearance.frame_bg())
             .text_color(appearance.frame_fg())
-            .text_size(style::tab_font())
+            .text_size(appearance.tab_font())
             .shadow_lg()
             .when_some(appearance.font.clone(), |card, font| card.font_family(font))
     }
@@ -331,6 +336,57 @@ impl Browser {
         let x = (scaled_px(style::SIDEBAR_WIDTH) + edge).min(viewport.width - width);
         let top = y.min((viewport.height - scaled_px(3. * CAPTION_LINE + EDGE)).max(px(0.)));
         (point(x, top), width, card.into_any_element())
+    }
+}
+
+struct InlinePreview<'a> {
+    tab: &'a TabState,
+    snapshot: Option<&'a Snapshot>,
+    image_height: Pixels,
+    title: usize,
+    url: usize,
+}
+
+impl<'a> InlinePreview<'a> {
+    fn read(tab: &'a TabState, snapshot: Option<&'a Snapshot>, prefs: &Prefs) -> Self {
+        let height_limit = prefs.int("tabs.preview_inline_height") as f32;
+        let image_height = snapshot.map_or(0., |snapshot| {
+            let aspect_height = style::SIDEBAR_WIDTH * snapshot.aspect;
+            if height_limit > 0. {
+                aspect_height.min(height_limit)
+            } else {
+                aspect_height
+            }
+        });
+        Self {
+            tab,
+            snapshot,
+            image_height: scaled_px(image_height),
+            title: prefs.int("tabs.preview_title") as usize,
+            url: prefs.int("tabs.preview_url") as usize,
+        }
+    }
+
+    fn height(&self) -> Pixels {
+        self.image_height + scaled_px(CAPTION_LINE * (self.title + self.url) as f32) + px(2.)
+    }
+
+    fn render_contents(&self) -> Div {
+        v_flex()
+            .when_some(self.snapshot, |card, snapshot| {
+                card.child(
+                    img(snapshot.image.clone())
+                        .w_full()
+                        .h(self.image_height)
+                        .object_fit(ObjectFit::Cover),
+                )
+            })
+            .when(self.title > 0, |card| {
+                card.child(caption(&self.tab.title, self.title))
+            })
+            .when(self.url > 0, |card| {
+                card.child(caption(&self.tab.url, self.url))
+            })
     }
 }
 
@@ -388,10 +444,12 @@ struct PopupGeometry {
 }
 
 impl PopupSettings {
-    fn read(prefs: &Prefs, viewport: Size<Pixels>) -> Self {
+    fn read(prefs: &Prefs, viewport: Size<Pixels>, page_can_host: bool) -> Self {
         let width = scaled_px(prefs.int("tabs.preview_popup_width") as f32);
         let page_left = scaled_px(style::SIDEBAR_WIDTH + EDGE);
-        let fits = prefs.str("tabs.preview_mode") == "p" && viewport.width - page_left >= width;
+        let fits = page_can_host
+            && prefs.str("tabs.preview_mode") == "p"
+            && viewport.width - page_left >= width;
         Self {
             viewport,
             width,
@@ -405,8 +463,14 @@ impl PopupSettings {
         }
     }
 
+    fn content_visible(&self, snapshot: Option<&Snapshot>) -> bool {
+        snapshot.is_some() || self.title > 0 || self.url > 0
+    }
+
     fn popup_without_fallback(&self, prefs: &Prefs) -> bool {
-        prefs.str("tabs.preview_mode") == "p" && prefs.str("tabs.preview_popup_fallback") == "n"
+        !self.fits
+            && prefs.str("tabs.preview_mode") == "p"
+            && prefs.str("tabs.preview_popup_fallback") == "n"
     }
 
     fn geometry(&self, y: Pixels, snapshot: Option<&Snapshot>) -> PopupGeometry {

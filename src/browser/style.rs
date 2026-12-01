@@ -49,6 +49,22 @@ pub fn tab_font() -> Pixels {
     rem(15.0)
 }
 
+pub(super) fn sidebar_root_font(size: &str) -> f32 {
+    match size {
+        "xxs" => 14.5,
+        "xs" => 15.,
+        "s" => 15.5,
+        "l" => 16.5,
+        "xl" => 17.,
+        "xxl" => 17.5,
+        _ => 16.,
+    }
+}
+
+pub(super) fn sidebar_tab_font(root: f32) -> Pixels {
+    scaled_px(15. / 16. * root)
+}
+
 /// Folded-branch child counts.
 pub fn count_font() -> Pixels {
     rem(9.0)

@@ -1109,8 +1109,10 @@ impl Browser {
 impl Render for Browser {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.clear_finished_drag(cx);
-        self.sidebar_appearance =
+        let appearance =
             appearance::SidebarAppearance::read(&self.prefs.borrow(), window.appearance());
+        self.resize_tab_rows(&appearance);
+        self.sidebar_appearance = appearance;
         self.sync_window(window);
         h_flex()
             .id("browser")

@@ -57,6 +57,8 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [x] At factor 1.35 and output scale 13/12, match the live Firefox sizes within 2 physical px: 297 px sidebar, 47 px tab pitch, 58 px toolbar and 47 px address field (`chrome_scale_check.py`).
 
 - [x] The tab sidebar supports Compact density and a light Plain theme (`appearance_check.py`: `chrome`).
+- [ ] Set the sidebar font size independently of the browser toolbar. Use Sidebery’s seven sizes and default to medium. Default to one title line with word wrapping when more lines are enabled. Set tab close buttons to Always, Hover (default), or None.
+- [ ] When an enabled popup preview cannot appear on the page, use inline mode by default. Inline mode can show the title and URL without a snapshot. With fallback disabled, show the normal tooltip instead.
 - [ ] Offer sidebar font family, density, Proton/Plain theme, dark/light/system/browser color scheme, and animation controls in `about:config`. Keep Proton, default density and browser colors by default.
 - [x] The plain scrollbar can move to the left and use the wider thumb. Dragging that thumb can reveal a tab below the viewport (`appearance_check.py`: `chrome`).
 - [ ] Keep a thin, right plain scrollbar by default; provide a fading overlay alternative.

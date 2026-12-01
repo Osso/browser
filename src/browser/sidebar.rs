@@ -138,7 +138,7 @@ impl Browser {
             .relative()
             .bg(appearance.frame_bg())
             .text_color(appearance.frame_fg())
-            .text_size(style::tab_font())
+            .text_size(appearance.tab_font())
             .id("sidebar")
             .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
                 if !hovered {
@@ -551,29 +551,27 @@ impl Browser {
         } else {
             style::FAVICON - 1.0 + style::FAV_MARGIN + style::TAB_PADDING
         };
-        div()
+        let appearance = &self.sidebar_appearance;
+        let title = div()
             .absolute()
             .top(scaled_px(
-                style::TAB_PADDING
-                    + style::TITLE_PADDING
-                    + self.sidebar_appearance.height_delta / 2.0,
+                style::TAB_PADDING + style::TITLE_PADDING + appearance.height_delta / 2.0,
             ))
             .left(scaled_px(
                 style::TAB_PADDING + style::FAV_MARGIN + title_indent,
             ))
-            .right(scaled_px(style::TAB_PADDING * 2.0))
-            .group_hover("tab-row", |s| s.right(scaled_px(style::TAB_HEIGHT)))
-            .line_height(scaled_px(style::TITLE_LINE))
-            .truncate()
+            .right(scaled_px(style::TAB_PADDING * 2.0));
+        appearance
+            .title_style(appearance.close_title_space(title))
             .map(|title| match self.render_title_edit(id) {
                 Some(input) => title.child(input),
                 None => title
                     .when(self.is_unloaded(id), |title| {
                         title.opacity(style::UNLOADED_TITLE_OPACITY)
                     })
-                    .child(
+                    .child(appearance.title_text(
                         tab.map_or_else(SharedString::default, |tab| tab.display_title().clone()),
-                    ),
+                    )),
             })
     }
 
@@ -647,8 +645,9 @@ impl Browser {
     }
 
     fn render_close_button(&self, id: TabId, cx: &mut Context<Self>) -> impl IntoElement {
-        let size = self.sidebar_appearance.row_height() - style::CLOSE_MARGIN * 2.0;
-        div()
+        let appearance = &self.sidebar_appearance;
+        let size = appearance.first_line_height() - style::CLOSE_MARGIN * 2.0;
+        let button = div()
             .id(("close", id as usize))
             .absolute()
             .top(scaled_px(style::CLOSE_MARGIN))
@@ -658,8 +657,6 @@ impl Browser {
             .items_center()
             .justify_center()
             .rounded(scaled_px(style::RADIUS - style::CLOSE_MARGIN))
-            .invisible()
-            .group_hover("tab-row", |s| s.visible())
             .hover(|s| s.bg(style::hover_overlay()))
             .child(
                 icon_svg(
@@ -669,7 +666,8 @@ impl Browser {
                 )
                 .opacity(0.7),
             )
-            .map(|button| mouse::register_close_button(button, id, cx))
+            .map(|button| appearance.close_button(button));
+        mouse::register_close_button(button, id, cx)
     }
 
     fn drag_preview(

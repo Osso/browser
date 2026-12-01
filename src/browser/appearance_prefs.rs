@@ -92,6 +92,36 @@ pub(super) const ENTRIES: &[PrefEntry] = &[
         "",
         "Sidebar font family. Empty uses the browser UI font.",
     ),
+    choice(
+        "sidebar.font_size",
+        "m",
+        &["xxs", "xs", "s", "m", "l", "xl", "xxl"],
+        "Sidebar font size, independent of the page and browser toolbar.",
+    ),
+    choice(
+        "tabs.close_button",
+        "hover",
+        &["always", "hover", "none"],
+        "When to show the close button on tabs with a title.",
+    ),
+    integer(
+        "tabs.title_lines_max",
+        1,
+        1,
+        12,
+        "Maximum lines for tab titles; pinned icons do not expand.",
+    ),
+    choice(
+        "tabs.title_lines_break",
+        "w",
+        &["w", "c"],
+        "Wrap multi-line titles at words (w) or characters (c).",
+    ),
+    text(
+        "sidebar.style_variables",
+        "",
+        "Native sidebar color variables. Edit and preview in Sidebar styles.",
+    ),
     boolean(
         "sidebar.animations",
         true,

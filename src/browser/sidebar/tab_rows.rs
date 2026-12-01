@@ -18,6 +18,22 @@ struct VisibleRows {
 }
 
 impl Browser {
+    pub(in crate::browser) fn resize_tab_rows(
+        &self,
+        appearance: &super::super::appearance::SidebarAppearance,
+    ) {
+        let previous = &self.sidebar_appearance;
+        let pitch = scaled_px(appearance.row_height() + appearance.margin);
+        if pitch == scaled_px(previous.row_height() + previous.margin) {
+            return;
+        }
+        for list in [&self.commands.scroll, &self.sidebar_search.tab_list] {
+            let top = list.logical_scroll_top();
+            list.reset_with_uniform_height(list.item_count(), pitch);
+            list.scroll_to(top);
+        }
+    }
+
     pub(super) fn render_tab_list(
         &self,
         panel: PanelId,
