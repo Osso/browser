@@ -14,8 +14,8 @@ from PIL import Image
 
 from config_check import Checks, filter_rows, prefs, region_text
 from layout import (
-    CONFIG_SHORTCUT_ACTION, CONFIG_SHORTCUT_EDIT, CONFIG_SHORTCUT_REGION, PAGE_MIDDLE,
-    MARGIN, SETTINGS_BUTTON, SIDEBAR_EMPTY, SIDEBAR_WIDTH, STYLE, TAB_LIST_REGION,
+    BACK, FORWARD, CONFIG_SHORTCUT_ACTION, CONFIG_SHORTCUT_EDIT, CONFIG_SHORTCUT_REGION, PAGE_MIDDLE,
+    MARGIN, RELOAD, SETTINGS_BUTTON, SIDEBAR_EMPTY, SIDEBAR_WIDTH, STYLE, TAB_LIST_REGION, page_crop, tab_row,
 )
 from seat import Seat, TARGET, serve_fixtures
 from sidebar_check import Check, TABS, panel_button, require
@@ -191,6 +191,52 @@ def tree_shortcuts(check):
     check.expect_rows("Atlas", "Cedar", label="rebound-search-filters-tab-rows")
 
 
+def duplicate_history(check):
+    seat = check.seat
+    check.start("Atlas")
+    check.navigate("Birch")
+    check.navigate("Cedar")
+    seat.click(*BACK)
+    check.page("Birch")
+    seat.key("d", ("alt", "shift"))
+    check.wait("duplicate-active", lambda image: duplicate_visible(image, "Birch"))
+    seat.click(*FORWARD)
+    check.page("Cedar")
+    seat.click(*BACK)
+    check.page("Birch")
+    seat.click(*BACK)
+    check.page("Atlas")
+    check.expect_rows("Birch", "Atlas", label="original-history-remains-on-separate-tab")
+
+
+def clear_site_cookie(check):
+    seat = check.seat
+    current = f"{check.base}/input-cookie.html"
+    other = current.replace("127.0.0.1", "localhost")
+    box = page_crop(0, 15, 450, 100)
+
+    def navigate(url):
+        seat.key("l", ("ctrl",))
+        seat.type(url)
+        seat.key("Return")
+
+    def see(message):
+        return lambda image: message if message in region_text(image, box) else None
+
+    navigate(other + "?set")
+    check.wait("unrelated-host-has-cookie", see("cookie present"))
+    navigate(current + "?set")
+    check.wait("current-host-has-cookie", see("cookie present"))
+    navigate(current)
+    check.wait("current-host-keeps-cookie", see("cookie present"))
+    double_click(seat, tab_row(0))
+    check.wait("cookie-clear-completes", lambda _: True if "Cleared cookies for 127.0.0.1" in (seat.out / "app.log").read_text() else None)
+    seat.click(*RELOAD)
+    check.wait("current-host-cookie-is-gone", see("cookie absent"))
+    navigate(other)
+    check.wait("unrelated-host-cookie-is-unchanged", see("cookie present"))
+
+
 def horizontal_panels(check):
     seat = check.seat
     check.start()
@@ -252,6 +298,12 @@ def main():
         (second / "prefs.toml").write_text(persisted)
         run_case(args.binary.resolve(), out / "restart", base, lambda check, _: restarted(check))
         run_case(args.binary.resolve(), out / "tree-shortcuts", base, lambda check, _: tree_shortcuts(check), TREE_CHORDS)
+        run_case(args.binary.resolve(), out / "duplicate-history", base, lambda check, _: duplicate_history(check), {
+            "shortcuts.duplicate_tabs": "alt-shift-d",
+        })
+        run_case(args.binary.resolve(), out / "clear-site-cookie", base, lambda check, _: clear_site_cookie(check), {
+            "mouse.tabDoubleClick": "clear_cookies",
+        })
         run_case(args.binary.resolve(), out / "horizontal-panels", base, lambda check, _: horizontal_panels(check), {
             "sidebar.hide_empty_panels": False,
             "mouse.hScrollAction": "switch_panels",

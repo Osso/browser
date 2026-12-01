@@ -382,7 +382,8 @@ impl Browser {
         let Some(tab) = target else { return };
         self.mouse.preselected = Some(tab);
         self.mouse.last_preselection = Some(now);
-        if !self.tree.is_pinned(tab)
+        if self.sidebar_search.needle().is_none()
+            && !self.tree.is_pinned(tab)
             && let Some(panel) = self.tree.panel(tab)
         {
             self.remember_panel(panel);
@@ -401,7 +402,7 @@ impl Browser {
         let target = self.mouse.preselected.take();
         self.mouse.last_preselection = None;
         if let Some(id) = target.filter(|id| self.tabs.contains_key(id)) {
-            self.reveal_and_activate(id, window, cx);
+            self.activate_wheel_tab(id, window, cx);
         }
     }
 }

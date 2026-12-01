@@ -117,6 +117,7 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [ ] Title, URL and named-template shortcuts use the same clipboard formatting settings as the tab and bookmark menus and honor the current selection. See the [command coverage](../wiki/systems/sidebar-input-coverage.md#key-commands).
 - [ ] Rebindable Duplicate and pointer duplication copy the source tab's back/forward history into a distinct tab in the same container. The optional cookie-clear gesture acts on the current site's cookie record in that tab's session, never on the whole session.
 - [ ] Configured vertical wheel switching in a filtered tab view uses only matching unpinned tabs and any shown pins. Switching stays disabled by default.
+- [ ] Move shortcuts carry selected branches as a block across visible rows. Indent keeps adjacent selected siblings at the same depth. Outdent preserves sibling order and does not detach descendants.
 
 ### Containers
 

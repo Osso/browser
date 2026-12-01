@@ -231,7 +231,8 @@ def check_address_commands(checks, seat):
 def configured_profile(out):
     prefs = out / "config/browser/prefs.toml"
     prefs.parent.mkdir(parents=True)
-    prefs.write_text('''"search.bar_mode" = "static"
+    prefs.write_text('''"tabs.askNewBookmarkPlace" = false
+"search.bar_mode" = "static"
 "search.tab_switch" = true
 "search.panel_switch" = "any"
 "search.menu_trigger" = true

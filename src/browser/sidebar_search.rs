@@ -217,6 +217,17 @@ impl Browser {
         self.sidebar_search.selected = None;
     }
 
+    pub(super) fn reveal_filtered_tab(&self, tab: TabId, cx: &mut Context<Self>) {
+        let index = self
+            .search_results()
+            .into_iter()
+            .find_map(|(index, key)| (key == ResultKey::Tab(tab)).then_some(index));
+        if let Some(index) = index {
+            super::sidebar::reveal_tab_list_item(&self.sidebar_search.tab_list, index);
+            cx.notify();
+        }
+    }
+
     pub(super) fn search_tab_ids(&self) -> Vec<TabId> {
         self.search_results()
             .into_iter()

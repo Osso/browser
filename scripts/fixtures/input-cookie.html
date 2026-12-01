@@ -1,0 +1,6 @@
+<!doctype html><meta charset="utf-8"><title>Cookie Probe</title><h1 id="status"></h1>
+<script>
+if (location.search === "?set") document.cookie = "input_probe=present; Path=/";
+document.querySelector("#status").textContent = document.cookie.includes("input_probe=present")
+  ? "COOKIE PRESENT" : "COOKIE ABSENT";
+</script>

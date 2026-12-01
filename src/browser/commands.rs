@@ -16,6 +16,7 @@ use crate::tabs::{Direction, PanelId, Placement, TreeMove};
 mod bookmarks;
 mod duplicate;
 mod selection;
+mod tree;
 
 #[derive(Default)]
 struct Timeline {
@@ -201,27 +202,7 @@ impl Browser {
             "move_tabs_to_panel_end" => TreeMove::End,
             _ => return self.run_command_family(command, window, cx),
         };
-        let targets = self.command_targets();
-        let mut roots = self.tree.branch_roots(&targets);
-        if matches!(movement, TreeMove::Down | TreeMove::Start) {
-            roots.reverse();
-        }
-        for tab in roots {
-            self.reposition_command_tab(tab, movement, window, cx);
-        }
-    }
-
-    fn reposition_command_tab(
-        &mut self,
-        tab: TabId,
-        movement: TreeMove,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.tree.reposition(tab, movement) {
-            self.tree.reveal(tab);
-            self.finish_tab_move(tab, window, cx);
-        }
+        self.move_command_selection(movement, window, cx);
     }
 
     fn run_command_family(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -492,6 +473,10 @@ impl Browser {
     }
 
     pub(super) fn scroll_to_tab(&self, id: TabId, cx: &mut Context<Self>) {
+        if self.sidebar_search.needle().is_some() {
+            self.reveal_filtered_tab(id, cx);
+            return;
+        }
         if let Some(index) = self
             .tree
             .rows(self.active_panel)
