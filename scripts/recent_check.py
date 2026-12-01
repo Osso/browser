@@ -23,7 +23,7 @@ from history_check import (
 )
 from layout import (
     CLOCK, FIRST_TAB_ROW, HIDDEN_PANELS_BUTTON, HISTORY_DAYS,
-    HISTORY_FAVICON_X, HISTORY_SEARCH_ROWS, SIDEBAR_SEARCH_CLICK, HIDDEN_PANELS_ROWS, PANEL_TABS, RECENT_ROWS,
+    HISTORY_FAVICON_X, HISTORY_SEARCH_ROWS, SIDEBAR_SEARCH_CLICK, SIDEBAR_SEARCH_REGION, HIDDEN_PANELS_ROWS, PANEL_TABS, RECENT_ROWS,
     ROOT, SCREEN_HEIGHT, SIDEBAR_WIDTH, STYLE, TAB_LIST_REGION, TAB_LIST_TOP, TAB_PITCH,
     panel_nav_slot, seat_px, tab_row,
 )
@@ -280,7 +280,12 @@ def check_prefix_delete_keeps_search(checks, seat):
                  action=filter_reference)
     history_menu_action(checks, seat, "Reference", "Delete sites", "sites", count_title(seat, "Reference", 0),
                         visits_region=HISTORY_SEARCH_ROWS)
-    checks.check(seat, "Delete sites retains the query and displays no matching visits", contains(search_area, "Reference", "No history", absent=("Cedar Meadow",)))
+    def query_retained(image):
+        query = region(image, SIDEBAR_SEARCH_REGION, psm=7)
+        rows = region(image, HISTORY_SEARCH_ROWS)
+        return "reference" in query and "no history" in rows and "cedar meadow" not in rows, f"{query!r}; {rows!r}"
+
+    checks.check(seat, "Delete sites retains the query and displays no matching visits", query_retained)
     seat.key("Escape")
 
 
