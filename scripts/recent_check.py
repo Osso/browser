@@ -91,7 +91,8 @@ def check_single(checks, seat, base):
 
     def listed(image):
         text = region(image, RECENT_ROWS)
-        time_bounds = (SIDEBAR_WIDTH - 48, RECENT_ROWS[1] + STYLE["TAB_HEIGHT"], SIDEBAR_WIDTH - 6, RECENT_ROWS[1] + 2 * STYLE["TAB_HEIGHT"] + 12)
+        time_bounds = (SIDEBAR_WIDTH - 45, RECENT_ROWS[1] + seat_px(43),
+                       SIDEBAR_WIDTH - 4, RECENT_ROWS[1] + seat_px(65))
         clock = region(image, time_bounds, psm=7)
         matched = "recently closed" in text and "birch grove" in text and bool(re.search(r"\d\d:\d\d", clock))
         if not matched:
@@ -270,6 +271,7 @@ def check_menu(checks, seat, base):
 
 def check_prefix_delete_keeps_search(checks, seat):
     def filter_reference():
+        seat.key("Escape")
         seat.key("f", ("ctrl",))
         seat.type("Reference")
 
