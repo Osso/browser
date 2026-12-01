@@ -40,7 +40,7 @@ impl Browser {
                 Action::RestorePanelBookmarks(panel),
             ),
             Row::conditional(
-                "Convert to bookmarks panel",
+                "Convert to bookmarks",
                 self.panel_ids().len() > 1,
                 Action::SavePanelBookmarks(panel, true),
             ),

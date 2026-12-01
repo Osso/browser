@@ -1,9 +1,9 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use gpui_kit::Context;
 
 use super::{Browser, VisualRow};
-use crate::bookmarks::{BookmarkId, Kind, Node};
+use crate::bookmarks::{BookmarkId, Bookmarks, Kind, Node};
 
 #[derive(Default)]
 pub(super) struct BookmarkSelection {
@@ -61,21 +61,12 @@ impl Browser {
         template: &str,
     ) -> String {
         let prefs = self.prefs.borrow();
-        let nodes = self.bookmarks.tree.ordered_selection(ids, true);
-        let links: Vec<_> = nodes
-            .into_iter()
-            .filter(|node| node.kind == Kind::Bookmark)
-            .collect();
-        let bullet = if links.len() > 1 {
-            prefs.str("sidebar.copy_multi_bullet")
-        } else {
-            ""
+        let format = BookmarkCopy {
+            template,
+            bullet: prefs.str("sidebar.copy_multi_bullet"),
+            indent: prefs.str("sidebar.copy_tree_indent"),
         };
-        links
-            .into_iter()
-            .map(|node| substitute(template, node, bullet))
-            .collect::<Vec<_>>()
-            .join("\n")
+        format_bookmarks(&self.bookmarks.tree, ids, format)
     }
 
     pub(in crate::browser) fn replace_bookmark_selection(
@@ -129,6 +120,51 @@ impl Browser {
     }
 }
 
+struct BookmarkCopy<'a> {
+    template: &'a str,
+    bullet: &'a str,
+    indent: &'a str,
+}
+
+fn format_bookmarks(tree: &Bookmarks, ids: &[BookmarkId], format: BookmarkCopy<'_>) -> String {
+    let needs_url = format.template.contains("%U");
+    let needs_title = format.template.contains("%T") || format.template.contains("%CT");
+    let nodes = tree.ordered_selection(ids, true);
+    let visible: Vec<_> = nodes
+        .into_iter()
+        .filter(|node| {
+            node.kind != Kind::Separator
+                && (!needs_url || node.url.is_some())
+                && (!needs_title || !node.title.is_empty())
+        })
+        .collect();
+    let bullet = if visible.len() > 1 { format.bullet } else { "" };
+    let mut depths = HashMap::new();
+    visible
+        .into_iter()
+        .map(|node| {
+            let depth = copied_bookmark_depth(tree, node.parent, &depths);
+            depths.insert(node.id, depth);
+            format.indent.repeat(depth) + &substitute(format.template, node, bullet)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn copied_bookmark_depth(
+    tree: &Bookmarks,
+    mut parent: Option<BookmarkId>,
+    depths: &HashMap<BookmarkId, usize>,
+) -> usize {
+    while let Some(id) = parent {
+        if let Some(depth) = depths.get(&id) {
+            return depth + 1;
+        }
+        parent = tree.node(id).and_then(|node| node.parent);
+    }
+    0
+}
+
 fn substitute(mut template: &str, node: &Node, bullet: &str) -> String {
     let mut output = String::new();
     while let Some((prefix, suffix)) = template.split_once('%') {
@@ -167,6 +203,40 @@ mod tests {
         assert_eq!(selection.ids, HashSet::from([12, 16, 18]));
         assert_eq!(selection.extend(16, &[(1, 12), (4, 16), (7, 18)]), Some(4));
         assert_eq!(selection.ids, HashSet::from([12, 16]));
+    }
+
+    #[test]
+    fn copy_titles_includes_folder_labels_but_copy_urls_only_includes_links() {
+        let mut tree = Bookmarks::default();
+        let folder = tree
+            .insert(3, Kind::Folder, "Sources".into(), None, 1)
+            .unwrap();
+        tree.insert(
+            folder,
+            Kind::Bookmark,
+            "Chapter".into(),
+            Some("https://example.test/chapter".into()),
+            2,
+        )
+        .unwrap();
+        let title = BookmarkCopy {
+            template: "%B%CT",
+            bullet: "- ",
+            indent: "  ",
+        };
+        assert_eq!(
+            format_bookmarks(&tree, &[folder], title),
+            "- Sources\n  - Chapter"
+        );
+        let url = BookmarkCopy {
+            template: "%B%U",
+            bullet: "- ",
+            indent: "  ",
+        };
+        assert_eq!(
+            format_bookmarks(&tree, &[folder], url),
+            "https://example.test/chapter"
+        );
     }
 
     #[test]

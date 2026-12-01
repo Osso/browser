@@ -497,7 +497,7 @@ impl Browser {
             .active_auxiliary_panel()
             .is_some_and(|current| current.id == id);
         let color = self.sidebar_appearance.marker_color(panel.color);
-        nav_item_button(
+        let button = nav_item_button(
             &self.sidebar_appearance,
             ("aux-nav", id),
             icon_svg(panel.icon.asset(), style::NAV_ICON, color).into_any_element(),
@@ -526,7 +526,12 @@ impl Browser {
             } else {
                 this.select_auxiliary_panel(id, window, cx);
             }
-        }))
+        }));
+        if panel.kind == AuxiliaryPanelKind::Bookmarks {
+            self.register_bookmark_panel_drop(button, panel.root, cx)
+        } else {
+            button
+        }
     }
 
     fn bookmarks_reclick(&self, cx: &mut Context<Self>) {

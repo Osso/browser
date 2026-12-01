@@ -378,7 +378,7 @@ def save_tab_panel_branch(checks, seat, birch, cedar):
     left, top = PANEL_TABS
     bounds = (left + 3, top + 3, left + MENU_WIDTH - 3, top + 490)
     menu = checks.check(seat, "tab panel menu offers save, restore, and convert",
-                         popup_text(bounds, "save panel in bookmarks", "restore from bookmarks", "convert to bookmarks panel"),
+                         popup_text(bounds, "save panel in bookmarks", "restore from bookmarks", "convert to bookmarks"),
                          action=lambda: seat.click(*PANEL_TABS, button="right"))
     save = point_for(seat, menu, bounds, "Save")
     checks.check(seat, "saving an unlinked panel asks for its parent folder",
@@ -426,7 +426,7 @@ def check_panel_round_trip(checks, seat, birch, cedar):
                  panel_text("tabs", "birch grove", absent=("other bookmarks", "cedar meadow")),
                  action=lambda: seat.click(*BOOKMARKS_BUTTON))
     menu = checks.check(seat, "linked tab panel continues to offer conversion",
-                         popup_text(bounds, "convert to bookmarks panel"),
+                         popup_text(bounds, "convert to bookmarks"),
                          action=lambda: seat.click(*PANEL_TABS, button="right"))
 
     def converted(image):

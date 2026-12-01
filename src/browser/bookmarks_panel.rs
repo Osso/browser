@@ -12,7 +12,6 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::bookmark_menu::{BookmarkPopup, FolderAction};
-use super::sidebar::DraggedTab;
 use super::sidebar_search::{
     Destination, ResultKey, matches_text, result_style, retain_matches_and_ancestors,
 };
@@ -22,6 +21,7 @@ use crate::bookmarks::{BookmarkId, Bookmarks, Drop, Kind, Node, OTHER, ROOTS, Sa
 use crate::engine::{Command, TabId};
 use crate::tabs::PanelId;
 
+mod drag;
 mod opening;
 mod panel_actions;
 pub(super) use panel_actions::SaveBookmarkPanel;
@@ -214,25 +214,6 @@ fn bookmark_matches(node: &Node, needle: &str) -> bool {
 }
 
 #[derive(Clone, Copy)]
-struct DraggedBookmark(BookmarkId);
-
-struct BookmarkDragPreview(SharedString);
-
-impl Render for BookmarkDragPreview {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px_2()
-            .py_1()
-            .max_w(scaled_px(220.))
-            .truncate()
-            .rounded(scaled_px(style::RADIUS))
-            .bg(style::toolbar_bg())
-            .text_color(style::active_fg())
-            .child(self.0.clone())
-    }
-}
-
-#[derive(Clone, Copy)]
 pub(super) enum BookmarkOpen {
     Foreground(PanelId),
     Window,
@@ -409,12 +390,12 @@ impl Browser {
     ) {
         if let Some(needle) = self.sidebar_search.needle() {
             let key = ResultKey::Bookmark(id);
-            if self
+            let visible = self
                 .bookmark_search_results(needle)
                 .iter()
-                .any(|(_, result)| *result == key)
-            {
-                self.activate_bookmark_search_result(id, window, cx);
+                .any(|(_, result)| *result == key);
+            if visible {
+                self.click_bookmark_search_row(id, kind, window, cx);
             }
             return;
         }
@@ -422,6 +403,23 @@ impl Browser {
             Kind::Folder => self.toggle_bookmark_folder(id, cx),
             Kind::Bookmark => self.click_bookmark_link(id, Click::Left, window, cx),
             Kind::Separator => {}
+        }
+    }
+
+    fn click_bookmark_search_row(
+        &mut self,
+        id: BookmarkId,
+        kind: Kind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match kind {
+            Kind::Folder => self.activate_bookmark_search_result(id, window, cx),
+            Kind::Bookmark => {
+                self.clear_sidebar_search(window, cx);
+                self.click_bookmark_link(id, Click::Left, window, cx);
+            }
+            Kind::Separator => (),
         }
     }
 
@@ -719,160 +717,6 @@ impl Browser {
                 .size(size)
                 .text_color(style::frame_fg()),
         )
-    }
-
-    fn register_bookmark_drag(
-        &self,
-        row: Stateful<Div>,
-        node: &Node,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let id = node.id;
-        let folder = node.kind == Kind::Folder;
-        let root = node.parent.is_none();
-        let title: SharedString = node.title.clone().into();
-        row.when(!root, |row| {
-            row.on_drag(DraggedBookmark(id), move |_, _, _, cx| {
-                cx.new(|_| BookmarkDragPreview(title.clone()))
-            })
-        })
-        .map(|row| paint_drop_marker(row, id, self.bookmarks.marker))
-        .on_drag_move(
-            cx.listener(move |this, event: &DragMoveEvent<DraggedBookmark>, _, cx| {
-                let Some(target) =
-                    bookmark_drop_target(event.event.position, event.bounds, id, folder, root)
-                else {
-                    return;
-                };
-                this.mark_bookmark_drop(event.drag(cx).0, target, cx);
-            }),
-        )
-        .on_drop(
-            cx.listener(move |this, drag: &DraggedBookmark, window, cx| {
-                this.drop_bookmark(drag.0, id, window, cx);
-            }),
-        )
-        .on_drag_move(
-            cx.listener(move |this, event: &DragMoveEvent<DraggedTab>, _, cx| {
-                if let Some(target) =
-                    bookmark_drop_target(event.event.position, event.bounds, id, folder, root)
-                {
-                    this.set_bookmark_marker(Some(target), cx);
-                }
-            }),
-        )
-        .on_drop(cx.listener(move |this, drag: &DraggedTab, window, cx| {
-            this.drop_tab_on_bookmarks(drag.0, id, window, cx);
-        }))
-    }
-
-    fn mark_bookmark_drop(&mut self, id: BookmarkId, target: Drop, cx: &mut Context<Self>) {
-        let selected = self.bookmark_menu_selection(id);
-        let marker = selected
-            .iter()
-            .all(|&id| self.bookmarks.tree.can_drop(id, target))
-            .then_some(target);
-        self.set_bookmark_marker(marker, cx);
-    }
-
-    fn set_bookmark_marker(&mut self, marker: Option<Drop>, cx: &mut Context<Self>) {
-        if self.bookmarks.marker != marker {
-            self.bookmarks.marker = marker;
-            cx.notify();
-        }
-    }
-
-    fn drop_bookmark(
-        &mut self,
-        id: BookmarkId,
-        anchor: BookmarkId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(target) = self.bookmarks.marker.take() else {
-            return;
-        };
-        if drop_anchor(target) != anchor {
-            return;
-        }
-        let ids = self.bookmark_menu_selection(id);
-        if let Err(error) = self.save_bookmark_change(|tree| tree.move_selected(&ids, target), cx) {
-            self.show_bookmark_error(error, window, cx);
-        }
-    }
-
-    fn drop_tab_on_bookmarks(
-        &mut self,
-        tab: TabId,
-        anchor: BookmarkId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(target) = self
-            .bookmarks
-            .marker
-            .take()
-            .filter(|target| drop_anchor(*target) == anchor)
-        else {
-            return;
-        };
-        let entries = self.bookmark_entries(&self.tree.branch(tab));
-        if entries.is_empty() {
-            return;
-        }
-        let added = chrono::Utc::now().timestamp_micros();
-        if let Err(error) =
-            self.save_bookmark_change(|tree| tree.insert_saved_at(target, &entries, added), cx)
-        {
-            self.show_bookmark_error(error, window, cx);
-        }
-    }
-}
-
-fn bookmark_drop_target(
-    position: Point<Pixels>,
-    bounds: Bounds<Pixels>,
-    id: BookmarkId,
-    folder: bool,
-    root: bool,
-) -> Option<Drop> {
-    if !bounds.contains(&position) {
-        return None;
-    }
-    let fraction = (position.y - bounds.origin.y) / bounds.size.height;
-    let target = if root || (folder && (0.25..0.75).contains(&fraction)) {
-        Drop::Inside(id)
-    } else if fraction < 0.5 {
-        Drop::Before(id)
-    } else {
-        Drop::After(id)
-    };
-    Some(target)
-}
-
-fn drop_anchor(target: Drop) -> BookmarkId {
-    match target {
-        Drop::Before(id) | Drop::Inside(id) | Drop::After(id) => id,
-    }
-}
-
-fn paint_drop_marker(row: Stateful<Div>, id: BookmarkId, marker: Option<Drop>) -> Stateful<Div> {
-    let Some(marker) = marker.filter(|&target| drop_anchor(target) == id) else {
-        return row;
-    };
-    let line = div()
-        .absolute()
-        .left_0()
-        .right_0()
-        .h(scaled_px(1.))
-        .bg(style::accent());
-    match marker {
-        Drop::Before(_) => row.child(line.top_0()),
-        Drop::After(_) => row.child(line.bottom_0()),
-        Drop::Inside(_) => row
-            .bg(style::active_bg())
-            .border_1()
-            .border_color(style::accent()),
     }
 }
 

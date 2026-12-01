@@ -2,21 +2,23 @@
 
 use anyhow::Result;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
 use super::Browser;
 use super::bookmarks_panel::BookmarkOpen;
 use super::style::{self, scaled_px};
-use crate::bookmarks::{BookmarkId, Bookmarks, Drop, Kind, Node, SavedBookmark, Sort};
+use crate::bookmarks::{BookmarkId, Bookmarks, Drop, Kind, Node, Sort};
 use crate::tabs::PanelId;
 
-use super::bookmarks_panel::bookmarkable_url;
 use super::copy_tabs::named_templates;
 
 mod auxiliary;
+mod clipboard;
+use clipboard::parse_bookmark_clipboard;
+mod edit_entry;
 mod folder_picker;
+use edit_entry::{EditTarget, Editor, render_editor};
 pub(super) use folder_picker::FolderAction;
 use folder_picker::{FolderPicker, UnusedBookmarks};
 
@@ -84,24 +86,6 @@ const SORT_ITEMS: [MenuItem; 6] = [
     ("Oldest first", Action::Sort(Sort::Added, false)),
     ("Newest first", Action::Sort(Sort::Added, true)),
 ];
-
-#[derive(Clone, Copy)]
-enum EditTarget {
-    Insert {
-        parent: BookmarkId,
-        after: Option<BookmarkId>,
-    },
-    Edit(BookmarkId),
-}
-
-struct Editor {
-    target: EditTarget,
-    kind: Kind,
-    title: Entity<InputState>,
-    url: Option<Entity<InputState>>,
-    error: Option<String>,
-    _subscriptions: Vec<Subscription>,
-}
 
 impl Browser {
     pub(super) fn bookmark_from_toolbar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -198,11 +182,11 @@ impl Browser {
             Action::Menu(page) => {
                 self.show_bookmark_popup(origin, View::Menu { id, page }, window, cx)
             }
-            Action::Open(target) => {
-                let ids = self.bookmark_menu_selection(id);
-                self.close_bookmark_popup(window, cx);
-                self.finish_search_menu_action(super::SidebarView::Bookmarks, window, cx);
-                self.open_bookmark_set(&ids, target, window, cx);
+            Action::Open(_)
+            | Action::OpenInNewPanel
+            | Action::OpenAsBookmarksPanel
+            | Action::OpenAsTabsPanel => {
+                self.apply_bookmark_open_action(id, action, window, cx);
             }
             Action::Sort(by, descending) => {
                 self.sort_bookmark_folder(&node, by, descending, window, cx)
@@ -222,19 +206,6 @@ impl Browser {
                 );
             }
             Action::Paste => self.paste_bookmarks(bookmark_paste_target(&node), window, cx),
-            Action::OpenInNewPanel => {
-                let ids = self.bookmark_menu_selection(id);
-                self.close_bookmark_popup(window, cx);
-                self.open_bookmarks_in_new_tab_panel(&ids, window, cx);
-            }
-            Action::OpenAsBookmarksPanel => {
-                self.close_bookmark_popup(window, cx);
-                self.open_folder_as_bookmarks_panel(id, window, cx);
-            }
-            Action::OpenAsTabsPanel => {
-                self.close_bookmark_popup(window, cx);
-                self.open_folder_as_tabs_panel(id, window, cx);
-            }
             Action::Collapse => {
                 self.close_bookmark_popup(window, cx);
                 self.collapse_bookmark_folders(cx);
@@ -245,131 +216,22 @@ impl Browser {
         }
     }
 
-    pub(super) fn edit_bookmark_row(
+    fn apply_bookmark_open_action(
         &mut self,
         id: BookmarkId,
+        action: Action,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(node) = self.bookmarks.tree.node(id).cloned() {
-            self.open_bookmark_editor(
-                EditTarget::Edit(id),
-                &node,
-                window.mouse_position(),
-                window,
-                cx,
-            );
-        }
-    }
-
-    fn open_bookmark_editor(
-        &mut self,
-        target: EditTarget,
-        node: &Node,
-        origin: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let editor = self.create_editor(target, node, window, cx);
-        let title = editor.title.clone();
-        self.show_bookmark_popup(origin, View::Editor(editor), window, cx);
-        title.update(cx, |input, cx| {
-            input.focus(window, cx);
-            input.select_all(window, cx);
-        });
-    }
-
-    fn create_editor(
-        &self,
-        target: EditTarget,
-        node: &Node,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Editor {
-        let title = new_editor_input(&node.title, window, cx);
-        let url = (node.kind == Kind::Bookmark)
-            .then(|| new_editor_input(node.url.as_deref().unwrap_or_default(), window, cx));
-        let subscriptions = std::iter::once(&title)
-            .chain(url.iter())
-            .map(|input| {
-                cx.subscribe_in(input, window, |this, _, event, window, cx| {
-                    if matches!(event, InputEvent::PressEnter { .. }) {
-                        this.save_editor(window, cx);
-                    }
-                })
-            })
-            .collect();
-        Editor {
-            target,
-            kind: node.kind,
-            title,
-            url,
-            error: None,
-            _subscriptions: subscriptions,
-        }
-    }
-
-    fn create_bookmark_at(
-        &mut self,
-        node: &Node,
-        kind: Kind,
-        origin: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let target = insertion_target(node);
-        if kind == Kind::Separator {
-            self.apply_bookmark_operation(
-                |tree| save_entry(tree, target, kind, String::new(), None, now()),
-                window,
-                cx,
-            );
-            return;
-        }
-        let draft = Node {
-            kind,
-            title: String::new(),
-            url: None,
-            ..node.clone()
-        };
-        self.open_bookmark_editor(target, &draft, origin, window, cx);
-    }
-
-    fn save_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(BookmarkPopup {
-            view: View::Editor(editor),
-            ..
-        }) = self.bookmarks.popup.as_ref()
-        else {
-            return;
-        };
-        let target = editor.target;
-        let kind = editor.kind;
-        let title = editor.title.read(cx).value().trim().to_owned();
-        let url = editor
-            .url
-            .as_ref()
-            .map(|input| input.read(cx).value().trim().to_owned());
-        let added = now();
-        let result =
-            self.save_bookmark_change(|tree| save_entry(tree, target, kind, title, url, added), cx);
-        match result {
-            Ok(()) => {
-                self.close_bookmark_popup(window, cx);
-                self.finish_search_menu_action(super::SidebarView::Bookmarks, window, cx);
-            }
-            Err(error) => self.show_editor_error(error, cx),
-        }
-    }
-
-    fn show_editor_error(&mut self, error: anyhow::Error, cx: &mut Context<Self>) {
-        if let Some(BookmarkPopup {
-            view: View::Editor(editor),
-            ..
-        }) = self.bookmarks.popup.as_mut()
-        {
-            editor.error = Some(format!("{error:#}"));
-            cx.notify();
+        let ids = self.bookmark_menu_selection(id);
+        self.close_bookmark_popup(window, cx);
+        self.finish_search_menu_action(super::SidebarView::Bookmarks, window, cx);
+        match action {
+            Action::Open(target) => self.open_bookmark_set(&ids, target, window, cx),
+            Action::OpenInNewPanel => self.open_bookmarks_in_new_tab_panel(&ids, window, cx),
+            Action::OpenAsBookmarksPanel => self.open_folder_as_bookmarks_panel(id, window, cx),
+            Action::OpenAsTabsPanel => self.open_folder_as_tabs_panel(id, window, cx),
+            _ => unreachable!("not a bookmark opening action"),
         }
     }
 
@@ -697,36 +559,8 @@ fn destination_folder(node: &Node) -> BookmarkId {
     }
 }
 
-fn insertion_target(node: &Node) -> EditTarget {
-    let after = (node.kind != Kind::Folder).then_some(node.id);
-    EditTarget::Insert {
-        parent: destination_folder(node),
-        after,
-    }
-}
-
 fn now() -> i64 {
     chrono::Utc::now().timestamp_micros()
-}
-
-fn save_entry(
-    tree: &mut Bookmarks,
-    target: EditTarget,
-    kind: Kind,
-    title: String,
-    url: Option<String>,
-    added: i64,
-) -> Result<()> {
-    match target {
-        EditTarget::Edit(id) => tree.edit(id, title, url),
-        EditTarget::Insert { parent, after } => {
-            let id = tree.insert(parent, kind, title, url, added)?;
-            if let Some(anchor) = after {
-                tree.move_to(id, Drop::After(anchor))?;
-            }
-            Ok(())
-        }
-    }
 }
 
 fn main_items(node: &Node, count: usize, templates: bool, paste: bool) -> Vec<MenuItem> {
@@ -740,8 +574,8 @@ fn main_items(node: &Node, count: usize, templates: bool, paste: bool) -> Vec<Me
     }
     if node.kind != Kind::Separator || count > 1 {
         items.push(("Open in  ›", Action::Menu(MenuPage::Open)));
-        items.push(("Copy URLs", Action::Copy("%U")));
-        items.push(("Copy titles", Action::Copy("%T")));
+        items.push(("Copy URLs", Action::Copy("%B%U")));
+        items.push(("Copy titles", Action::Copy("%B%CT")));
         if templates {
             items.push(("Copy with template  ›", Action::Menu(MenuPage::Templates)));
         }
@@ -785,14 +619,6 @@ fn render_menu_items<L: Into<SharedString>>(
         .into_any_element()
 }
 
-fn parse_bookmark_clipboard(text: &str) -> Vec<SavedBookmark> {
-    text.lines()
-        .map(str::trim)
-        .filter(|line| bookmarkable_url(line))
-        .map(|url| SavedBookmark::link(url.into(), url.into()))
-        .collect()
-}
-
 fn back_to(label: &'static str, page: MenuPage) -> impl Iterator<Item = MenuItem> {
     std::iter::once((label, Action::Menu(page)))
 }
@@ -828,48 +654,6 @@ fn menu_button(index: usize, label: impl Into<SharedString>) -> Button {
         .px_2()
         .text_sm()
         .child(div().w_full().text_left().child(label.into()))
-}
-
-fn render_editor(editor: &Editor, cx: &mut Context<Browser>) -> Div {
-    let heading = match (editor.target, editor.kind) {
-        (EditTarget::Edit(_), Kind::Folder) => "Edit folder",
-        (EditTarget::Edit(_), _) => "Edit bookmark",
-        (_, Kind::Folder) => "Create folder",
-        _ => "Create bookmark",
-    };
-    v_flex()
-        .p_2()
-        .gap_2()
-        .child(popup_heading(heading))
-        .child(editor_field("Title", &editor.title))
-        .children(editor.url.as_ref().map(|url| editor_field("URL", url)))
-        .children(
-            editor
-                .error
-                .as_ref()
-                .map(|message| div().text_sm().child(message.clone())),
-        )
-        .child(popup_actions("Save", cx, Browser::save_editor))
-}
-
-fn new_editor_input(
-    value: &str,
-    window: &mut Window,
-    cx: &mut Context<Browser>,
-) -> Entity<InputState> {
-    cx.new(|cx| {
-        let mut input = InputState::new(window, cx);
-        input.set_value(value, window, cx);
-        input
-    })
-}
-
-fn editor_field(label: &'static str, input: &Entity<InputState>) -> Div {
-    v_flex()
-        .gap_1()
-        .text_sm()
-        .child(label)
-        .child(Input::new(input))
 }
 
 fn popup_heading(title: &'static str) -> Div {
