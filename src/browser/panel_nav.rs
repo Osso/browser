@@ -415,6 +415,14 @@ impl Browser {
                     cx.listener(|this, _, window, cx| this.select_audible_tab(window, cx)),
                 )
         })
+        .when(control == NavControl::CreateSnapshot, |button| {
+            button.on_mouse_up(
+                MouseButton::Middle,
+                cx.listener(|this, _, _, cx| {
+                    this.open_saved_snapshots(cx);
+                }),
+            )
+        })
         .on_click(cx.listener(move |this, _, window, cx| {
             this.hidden_panels_open = false;
             this.apply_nav_control(control, window, cx);
@@ -449,6 +457,11 @@ impl Browser {
                 self.sidebar_destination() == Destination::History,
             ),
             NavControl::RecentlyClosed => ("Recently closed", RECENT, self.nav_popups.recent_open),
+            NavControl::CreateSnapshot => (
+                "Create snapshot (middle-click to view)",
+                PanelIcon::Archive.asset(),
+                false,
+            ),
         }
     }
 
@@ -468,6 +481,7 @@ impl Browser {
             NavControl::Bookmarks => self.select_bookmarks_launcher(window, cx),
             NavControl::History => self.toggle_history(window, cx),
             NavControl::RecentlyClosed => self.toggle_recently_closed(window, cx),
+            NavControl::CreateSnapshot => self.create_saved_snapshot(cx),
         }
     }
 

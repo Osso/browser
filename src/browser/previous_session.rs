@@ -8,10 +8,16 @@ use super::{Browser, GROUP_URL, TabState, ViewLifecycle};
 use crate::browser_app;
 use crate::containers::{ContainerId, Containers};
 use crate::engine::{Engine, TabId};
-use crate::session::{self, PanelSession, TabSession, WindowSession};
+use crate::session::{self, PanelSession, TabSession, WindowSession, session_panel_key};
 use crate::tabs::{PanelId, SessionNode, TabTree};
 
-const ORIGINAL_PANEL_KEYS: &[&str] = &["tabs", "reddit", "youtube", "globalcomix"];
+type PinnedGroups = HashMap<(TabId, PanelId), TabId>;
+
+struct RestoredTabs {
+    states: HashMap<TabId, TabState>,
+    tree: TabTree,
+    links: PinnedGroups,
+}
 
 struct RestorePanelIds {
     by_key: HashMap<String, PanelId>,
@@ -104,7 +110,11 @@ impl Browser {
         let ids = allocate_restored_ids(&self.engine, &saved.tabs);
         let panels = RestorePanelIds::new(self.panel_ids(), &saved.active_panel);
         self.active_panel = panels.active;
-        self.restore_tabs(saved.tabs, &ids, &panels);
+        let restored = self.decode_restored_tabs(saved.tabs, &ids, &panels);
+        self.tabs = restored.states;
+        self.tree = restored.tree;
+        self.pinned_groups = restored.links;
+        self.apply_tree_limit();
         self.restore_panels(saved.panels, &ids, &panels);
         let active = saved.active_tab.and_then(|id| ids.get(&id).copied());
         let active = active.or_else(|| self.panel_tabs.get(&self.active_panel).copied());
@@ -147,17 +157,37 @@ impl Browser {
         cx.notify();
     }
 
-    fn restore_tabs(
+    pub(crate) fn append_snapshot_tabs(
         &mut self,
+        tabs: Vec<TabSession>,
+        panel: Option<PanelId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let panel = panel.unwrap_or(self.active_panel);
+        let panels = RestorePanelIds::new(vec![panel], &session_panel_key(panel));
+        let ids = allocate_restored_ids(&self.engine, &tabs);
+        let restored = self.decode_restored_tabs(tabs, &ids, &panels);
+        self.tree.append_tabs(restored.tree);
+        self.tabs.extend(restored.states);
+        self.pinned_groups.extend(restored.links);
+        self.apply_tree_limit();
+        self.select_panel(panel, window, cx);
+        cx.notify();
+    }
+
+    fn decode_restored_tabs(
+        &self,
         tabs: Vec<TabSession>,
         ids: &HashMap<TabId, TabId>,
         panels: &RestorePanelIds,
-    ) {
+    ) -> RestoredTabs {
+        let mut states = HashMap::with_capacity(tabs.len());
         let mut nodes = Vec::with_capacity(tabs.len());
         let mut links = Vec::new();
         for saved in tabs {
             let id = ids[&saved.id];
-            let Entry::Vacant(slot) = self.tabs.entry(id) else {
+            let Entry::Vacant(slot) = states.entry(id) else {
                 continue;
             };
             let panel = panels.tab_panel(&saved.panel);
@@ -169,9 +199,13 @@ impl Browser {
             }
             slot.insert(restore_tab(saved, &self.containers, &self.session_path));
         }
-        self.tree = TabTree::from_session(nodes);
-        self.pinned_groups = restore_pinned_group_links(&self.tree, ids, links);
-        self.apply_tree_limit();
+        let tree = TabTree::from_session(nodes);
+        let links = restore_pinned_group_links(&tree, ids, links);
+        RestoredTabs {
+            states,
+            tree,
+            links,
+        }
     }
 
     fn restore_panels(
@@ -243,13 +277,6 @@ impl Browser {
                 None
             }
         }
-    }
-}
-
-fn session_panel_key(id: PanelId) -> String {
-    match ORIGINAL_PANEL_KEYS.get(id) {
-        Some(key) => (*key).to_owned(),
-        None => format!("panel-{id}"),
     }
 }
 

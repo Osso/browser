@@ -13,6 +13,7 @@ use crate::engine::{Command, Engine, Event, TabId};
 use crate::session::WindowSession;
 use crate::{Profile, browser_window_options, exit, page};
 
+pub(crate) mod saved_snapshots;
 mod session_store;
 pub(crate) use session_store::schedule_session_write;
 
@@ -22,11 +23,15 @@ pub(crate) enum StartWindow {
     PrivateBlank,
     PrivateEmpty,
     Restore(WindowSession),
+    RestorePrivate(WindowSession),
 }
 
 impl StartWindow {
     pub(crate) fn is_private(&self) -> bool {
-        matches!(self, Self::PrivateBlank | Self::PrivateEmpty)
+        matches!(
+            self,
+            Self::PrivateBlank | Self::PrivateEmpty | Self::RestorePrivate(_)
+        )
     }
 }
 
@@ -68,6 +73,8 @@ struct BrowserApp {
     engine: Option<Rc<Engine>>,
     windows: BTreeMap<u64, BrowserWindow>,
     session_save: Option<Task<()>>,
+    snapshot_timer: Option<Task<()>>,
+    snapshot_viewer: Option<saved_snapshots::ViewerWindow>,
 }
 
 impl Global for BrowserApp {}
@@ -85,9 +92,13 @@ pub(crate) fn start(profile: Profile, cx: &mut App) -> Result<()> {
         engine: None,
         windows: BTreeMap::new(),
         session_save: None,
+        snapshot_timer: None,
+        snapshot_viewer: None,
     });
     subscribe_lifecycle(cx);
-    open_session(saved, cx)
+    open_session(saved, cx)?;
+    saved_snapshots::schedule(cx);
+    Ok(())
 }
 
 fn open_session(saved: Vec<WindowSession>, cx: &mut App) -> Result<()> {

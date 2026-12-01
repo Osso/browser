@@ -11,12 +11,19 @@ use sha2::{Digest, Sha256};
 
 pub type TabId = u64;
 
+pub(crate) fn session_panel_key(id: crate::tabs::PanelId) -> String {
+    const ORIGINAL_PANEL_KEYS: &[&str] = &["tabs", "reddit", "youtube", "globalcomix"];
+    ORIGINAL_PANEL_KEYS
+        .get(id)
+        .map_or_else(|| format!("panel-{id}"), |key| (*key).to_owned())
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionFile {
     pub windows: Vec<WindowSession>,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WindowSession {
     pub active_panel: String,
     pub active_tab: Option<TabId>,
@@ -25,7 +32,7 @@ pub struct WindowSession {
     pub tabs: Vec<TabSession>,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PanelSession {
     pub id: String,
     pub active_tab: Option<TabId>,
@@ -33,7 +40,7 @@ pub struct PanelSession {
     pub hidden: bool,
 }
 
-#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TabSession {
     pub id: TabId,
     pub panel: String,

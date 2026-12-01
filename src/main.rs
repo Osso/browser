@@ -13,6 +13,7 @@ mod prefs;
 mod presenter;
 mod session;
 mod settings;
+mod snapshots;
 mod stats;
 mod tabs;
 mod wpe_display;

@@ -1,0 +1,182 @@
+//! Browser-wide snapshot capture and scheduling.
+
+mod restore;
+mod viewer;
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use anyhow::{Context as _, Result};
+use chrono::Utc;
+use gpui_kit::*;
+
+use super::{BrowserApp, windows};
+use crate::snapshots::{self, Limit, Snapshot, Store};
+
+pub(super) struct ViewerWindow {
+    handle: AnyWindowHandle,
+    view: WeakEntity<viewer::Viewer>,
+}
+
+pub(crate) fn open_viewer(source: WindowId, cx: &mut App) -> Result<()> {
+    if let Some(viewer) = cx.global::<BrowserApp>().snapshot_viewer.as_ref()
+        && let Some(view) = viewer.view.upgrade()
+    {
+        let activated = viewer.handle.update(cx, |_, window, cx| {
+            view.update(cx, |viewer, cx| viewer.reopen(source, cx));
+            window.activate_window();
+        });
+        if activated.is_ok() {
+            return Ok(());
+        }
+    }
+    let mut options = crate::browser_window_options(cx);
+    options.titlebar.as_mut().expect("browser titlebar").title = Some("Saved snapshots".into());
+    let (handle, view) = gpui_kit::open_window(options, cx, |window, cx| {
+        cx.new(|cx| viewer::Viewer::new(source, window, cx))
+    })
+    .context("Open saved snapshots")?;
+    cx.global_mut::<BrowserApp>().snapshot_viewer = Some(ViewerWindow {
+        handle,
+        view: view.downgrade(),
+    });
+    Ok(())
+}
+
+pub(super) fn store(cx: &App) -> Store {
+    Store::beside_session(&cx.global::<BrowserApp>().profile.session_path)
+}
+
+pub(crate) fn capture(automatic: bool, cx: &mut App) -> Result<Option<PathBuf>> {
+    let Some(snapshot) = collect_normal_windows(automatic, cx) else {
+        return Ok(None);
+    };
+    let store = store(cx);
+    if automatic && is_redundant(&snapshot, &store)? {
+        return Ok(None);
+    }
+    let path = store.write(&snapshot)?;
+    log::info!("Saved snapshot (automatic={automatic}): {}", path.display());
+    notify_viewer(path.clone(), cx);
+    notify_sidebars(cx);
+    finish_capture(&snapshot, &store, cx)?;
+    Ok(Some(path))
+}
+
+fn finish_capture(snapshot: &Snapshot, store: &Store, cx: &App) -> Result<()> {
+    let prefs = cx.global::<BrowserApp>().profile.prefs.borrow();
+    let prune = store
+        .prune(Limit::read(&prefs), snapshot.created)
+        .context("Snapshot saved; retention failed");
+    let export = if prefs.bool("snapshots.auto_export") {
+        snapshots::export_auto(snapshot, &prefs).context("Snapshot saved; automatic export failed")
+    } else {
+        Ok(())
+    };
+    prune.and(export)
+}
+
+fn collect_normal_windows(automatic: bool, cx: &App) -> Option<Snapshot> {
+    let normal = windows(cx)
+        .into_iter()
+        .filter(|window| !window.is_private());
+    let saved: Vec<_> = normal
+        .filter_map(|window| window.entity())
+        .map(|browser| browser.read(cx).session_snapshot())
+        .filter(|window| !window.tabs.is_empty())
+        .collect();
+    if saved.is_empty() {
+        return None;
+    }
+    let profile = &cx.global::<BrowserApp>().profile;
+    let panels = profile.prefs.borrow().panel_layout().panels().to_vec();
+    let containers = profile
+        .containers
+        .entries()
+        .iter()
+        .map(Into::into)
+        .collect();
+    Some(Snapshot::new(
+        Utc::now(),
+        automatic,
+        panels,
+        containers,
+        saved,
+    ))
+}
+
+fn is_redundant(snapshot: &Snapshot, store: &Store) -> Result<bool> {
+    let entries = store.list()?;
+    let Some(entry) = entries.first() else {
+        return Ok(false);
+    };
+    let previous = Store::read(&entry.path)?;
+    Ok(snapshot.same_content(&previous))
+}
+
+fn notify_sidebars(cx: &mut App) {
+    if !cx
+        .global::<BrowserApp>()
+        .profile
+        .prefs
+        .borrow()
+        .bool("snapshots.notify")
+    {
+        return;
+    }
+    let normal = windows(cx)
+        .into_iter()
+        .filter(|window| !window.is_private());
+    for browser in normal.filter_map(|window| window.entity()) {
+        browser.update(cx, |browser, cx| browser.show_snapshot_notice(cx));
+    }
+}
+
+fn notify_viewer(path: PathBuf, cx: &mut App) {
+    cx.defer(move |cx| {
+        let view = cx
+            .global::<BrowserApp>()
+            .snapshot_viewer
+            .as_ref()
+            .and_then(|viewer| viewer.view.upgrade());
+        if let Some(view) = view {
+            view.update(cx, |viewer, cx| viewer.refresh_after_capture(path, cx));
+        }
+    });
+}
+
+pub(crate) fn schedule(cx: &mut App) {
+    cx.global_mut::<BrowserApp>().snapshot_timer.take();
+    let interval = snapshots::interval(&cx.global::<BrowserApp>().profile.prefs.borrow());
+    let Some(interval) = interval else { return };
+    let mut delay = first_delay(interval, cx);
+    let executor = cx.background_executor().clone();
+    let task = cx.spawn(async move |cx| {
+        loop {
+            executor.timer(delay).await;
+            cx.update(|cx| {
+                if let Err(error) = capture(true, cx) {
+                    log::error!("Automatic snapshot: {error:#}");
+                }
+            });
+            delay = interval;
+        }
+    });
+    cx.global_mut::<BrowserApp>().snapshot_timer = Some(task);
+}
+
+fn first_delay(interval: Duration, cx: &App) -> Duration {
+    let entries = match store(cx).list() {
+        Ok(entries) => entries,
+        Err(error) => {
+            log::error!("Schedule snapshots: {error:#}");
+            return interval;
+        }
+    };
+    let elapsed = entries
+        .first()
+        .and_then(|last| (Utc::now() - last.created).to_std().ok());
+    interval
+        .saturating_sub(elapsed.unwrap_or_default())
+        .max(Duration::from_secs(60))
+}

@@ -278,7 +278,7 @@ impl Browser {
         config
     }
 
-    fn set_containers(&mut self, config: Arc<Containers>, cx: &mut Context<Self>) {
+    pub(crate) fn set_containers(&mut self, config: Arc<Containers>, cx: &mut Context<Self>) {
         self.containers = config;
         let targets = self.additional_address_targets();
         self.toolbar

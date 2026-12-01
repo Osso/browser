@@ -94,7 +94,9 @@ impl Browser {
                 self.open_tab(self.active_panel, Placement::PanelStart, None, window, cx)
             }
             StartWindow::Empty | StartWindow::PrivateEmpty => return,
-            StartWindow::Restore(saved) => self.restore_window(saved, window, cx),
+            StartWindow::Restore(saved) | StartWindow::RestorePrivate(saved) => {
+                self.restore_window(saved, window, cx)
+            }
         }
         self.fill_empty_panels(window, cx);
     }

@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub(crate) mod menu;
 mod mouse;
 mod shortcuts;
+mod snapshots;
 pub(crate) use shortcuts::shortcut_for_event;
 
 use crate::panel_layout::{DEFAULT_NAV_LAYOUT, Panel, PanelLayout, nav_items};
@@ -359,7 +360,7 @@ static PREFS: &[PrefEntry] = &[
         name: "sidebar.nav_layout",
         kind: PrefKind::String,
         default: PrefValueRef::Str(DEFAULT_NAV_LAYOUT),
-        description: "Space-separated navigation items: panels, add_tp, settings, search, remute_audio_tabs, collapse, expand, sp-0 (spacer) or sd-0 (delimiter).",
+        description: "Space-separated navigation items: panels, add_tp, settings, search, create_snapshot, remute_audio_tabs, collapse, expand, sp-0 (spacer) or sd-0 (delimiter).",
     },
     PrefEntry {
         name: "sidebar.wheel_switches_panels",
@@ -605,6 +606,7 @@ fn entries() -> impl Iterator<Item = &'static PrefEntry> {
         .chain(tab_prefs::TAB_PREFS)
         .chain(bookmarks::ENTRIES)
         .chain(menu::ENTRIES)
+        .chain(snapshots::ENTRIES)
 }
 
 fn find_pref(name: &str) -> Option<&'static PrefEntry> {

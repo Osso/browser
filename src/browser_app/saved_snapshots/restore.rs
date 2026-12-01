@@ -1,0 +1,282 @@
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use anyhow::{Context as _, Result, anyhow, ensure};
+use gpui_kit::{App, WindowId};
+
+use crate::browser_app::{BrowserApp, BrowserWindow, StartWindow, open_browser_window, windows};
+use crate::containers::Containers;
+use crate::engine::Command;
+use crate::panel_layout::PanelLayout;
+use crate::session::{PanelSession, TabSession, WindowSession, session_panel_key};
+use crate::snapshots::{Snapshot, TabKey, select_tabs};
+use crate::tabs::PanelId;
+
+#[derive(Clone, Copy)]
+pub(super) enum Destination {
+    NewWindow,
+    PrivateWindow,
+    SourcePanel,
+}
+
+pub(super) fn open_windows(
+    snapshot: &Snapshot,
+    index: Option<usize>,
+    private: bool,
+    cx: &mut App,
+) -> Result<()> {
+    let saved = match index {
+        Some(index) => std::slice::from_ref(
+            snapshot
+                .windows
+                .get(index)
+                .context("Snapshot window no longer exists")?,
+        ),
+        None => &snapshot.windows,
+    };
+    let containers = adapt_containers(snapshot, private, cx)?;
+    let panels = restore_panels(snapshot, &containers, cx)?;
+    for saved in saved {
+        let mut window = saved.clone();
+        remap_window(&mut window, &panels, &containers);
+        open_window(window, private, cx)?;
+    }
+    Ok(())
+}
+
+pub(super) fn open_panel(
+    snapshot: &Snapshot,
+    index: usize,
+    key: &str,
+    source: WindowId,
+    cx: &mut App,
+) -> Result<()> {
+    let target = source_window(source, cx)?;
+    let window = snapshot
+        .windows
+        .get(index)
+        .context("Snapshot window no longer exists")?;
+    let mut tabs: Vec<_> = window
+        .tabs
+        .iter()
+        .filter(|tab| tab.panel == key)
+        .cloned()
+        .collect();
+    ensure!(!tabs.is_empty(), "No tabs in this panel");
+    let containers = adapt_containers(snapshot, target.is_private(), cx)?;
+    remap_tab_containers(&mut tabs, &containers);
+    let panel = snapshot
+        .panels
+        .iter()
+        .find(|panel| session_panel_key(panel.id) == key);
+    let panel = panel
+        .map(|panel| restore_panels_from(std::slice::from_ref(panel), &containers, cx))
+        .transpose()?
+        .and_then(|panels| panels.get(key).copied());
+    append_tabs(target, tabs, panel, cx)
+}
+
+pub(super) fn open_selected(
+    snapshot: &Snapshot,
+    selected: &HashSet<TabKey>,
+    destination: Destination,
+    source: WindowId,
+    cx: &mut App,
+) -> Result<()> {
+    let mut tabs = select_tabs(&snapshot.windows, selected);
+    ensure!(!tabs.is_empty(), "Select at least one tab");
+    let target = matches!(destination, Destination::SourcePanel)
+        .then(|| source_window(source, cx))
+        .transpose()?;
+    let private = matches!(destination, Destination::PrivateWindow)
+        || target.as_ref().is_some_and(BrowserWindow::is_private);
+    let containers = adapt_containers(snapshot, private, cx)?;
+    remap_tab_containers(&mut tabs, &containers);
+    if let Some(target) = target {
+        return append_tabs(target, tabs, None, cx);
+    }
+    open_window(single_panel_window(tabs, cx), private, cx)
+}
+
+fn open_window(saved: WindowSession, private: bool, cx: &mut App) -> Result<()> {
+    let start = if private {
+        StartWindow::RestorePrivate(saved)
+    } else {
+        StartWindow::Restore(saved)
+    };
+    open_browser_window(start, cx)?;
+    Ok(())
+}
+
+fn source_window(source: WindowId, cx: &App) -> Result<BrowserWindow> {
+    windows(cx)
+        .into_iter()
+        .find(|window| window.id() == source)
+        .context("The browser window that opened this viewer is closed")
+}
+
+fn append_tabs(
+    target: BrowserWindow,
+    tabs: Vec<TabSession>,
+    panel: Option<PanelId>,
+    cx: &mut App,
+) -> Result<()> {
+    target.update(cx, |browser, window, cx| {
+        browser.append_snapshot_tabs(tabs, panel, window, cx);
+        window.activate_window();
+    })
+}
+
+fn single_panel_window(mut tabs: Vec<TabSession>, cx: &App) -> WindowSession {
+    let first = cx
+        .global::<BrowserApp>()
+        .profile
+        .prefs
+        .borrow()
+        .panel_layout()
+        .panels()[0]
+        .id;
+    let key = session_panel_key(first);
+    let active = tabs.first().map(|tab| tab.id);
+    for tab in &mut tabs {
+        tab.panel.clone_from(&key);
+    }
+    WindowSession {
+        active_panel: key.clone(),
+        active_tab: active,
+        panels: vec![PanelSession {
+            id: key,
+            active_tab: active,
+            hidden: false,
+        }],
+        tabs,
+    }
+}
+
+fn remap_window(
+    window: &mut WindowSession,
+    panels: &HashMap<String, PanelId>,
+    containers: &HashMap<String, String>,
+) {
+    let remap = |key: &mut String| {
+        if let Some(&id) = panels.get(key) {
+            *key = session_panel_key(id);
+        }
+    };
+    remap(&mut window.active_panel);
+    for panel in &mut window.panels {
+        remap(&mut panel.id);
+    }
+    for tab in &mut window.tabs {
+        remap(&mut tab.panel);
+    }
+    remap_tab_containers(&mut window.tabs, containers);
+}
+
+fn remap_tab_containers(tabs: &mut [TabSession], containers: &HashMap<String, String>) {
+    for tab in tabs {
+        tab.container = tab
+            .container
+            .as_ref()
+            .and_then(|id| containers.get(id))
+            .cloned();
+    }
+}
+
+fn adapt_containers(
+    snapshot: &Snapshot,
+    private: bool,
+    cx: &mut App,
+) -> Result<HashMap<String, String>> {
+    if private {
+        return Ok(HashMap::new());
+    }
+    let current = cx.global::<BrowserApp>().profile.containers.clone();
+    let mut draft = (*current).clone();
+    let mut ids = HashMap::new();
+    for identity in &snapshot.containers {
+        let local = draft.entries().iter().find(|entry| identity.matches(entry));
+        let id = match local {
+            Some(local) => local.id.clone(),
+            None => draft
+                .edit(identity.draft())
+                .map_err(|error| anyhow!(error))?,
+        };
+        ids.insert(identity.id.clone(), id);
+    }
+    if draft != *current {
+        publish_containers(draft, cx)?;
+    }
+    Ok(ids)
+}
+
+fn publish_containers(containers: Containers, cx: &mut App) -> Result<()> {
+    let app = cx.global::<BrowserApp>();
+    let path = app
+        .profile
+        .prefs
+        .borrow()
+        .local_path()
+        .with_file_name("containers.toml");
+    containers.save(&path).map_err(|error| anyhow!(error))?;
+    let config = Arc::new(containers);
+    if let Some(engine) = &app.engine {
+        engine.send(Command::UpdateContainers(config.clone()));
+    }
+    cx.global_mut::<BrowserApp>().profile.containers = config.clone();
+    for browser in windows(cx).iter().filter_map(BrowserWindow::entity) {
+        browser.update(cx, |browser, cx| browser.set_containers(config.clone(), cx));
+    }
+    Ok(())
+}
+
+fn restore_panels(
+    snapshot: &Snapshot,
+    containers: &HashMap<String, String>,
+    cx: &mut App,
+) -> Result<HashMap<String, PanelId>> {
+    restore_panels_from(&snapshot.panels, containers, cx)
+}
+
+fn restore_panels_from(
+    saved: &[crate::panel_layout::Panel],
+    containers: &HashMap<String, String>,
+    cx: &mut App,
+) -> Result<HashMap<String, PanelId>> {
+    let prefs = cx.global::<BrowserApp>().profile.prefs.clone();
+    let mut layout = prefs.borrow().panel_layout().clone();
+    let ids = add_missing_panels(saved, containers, &mut layout)?;
+    if &layout != prefs.borrow().panel_layout() {
+        prefs
+            .borrow_mut()
+            .save_panel_layout(layout)
+            .map_err(|error| anyhow!(error))?;
+        cx.refresh_windows();
+    }
+    Ok(ids)
+}
+
+fn add_missing_panels(
+    saved: &[crate::panel_layout::Panel],
+    containers: &HashMap<String, String>,
+    layout: &mut PanelLayout,
+) -> Result<HashMap<String, PanelId>> {
+    let mut ids = HashMap::new();
+    for panel in saved {
+        let key = session_panel_key(panel.id);
+        let draft = adapt_panel(panel.clone(), containers);
+        let id = layout
+            .restore_missing_panel(draft)
+            .map_err(|error| anyhow!(error))?;
+        ids.insert(key, id);
+    }
+    Ok(ids)
+}
+
+fn adapt_panel(
+    mut panel: crate::panel_layout::Panel,
+    ids: &HashMap<String, String>,
+) -> crate::panel_layout::Panel {
+    panel.default_container = panel.default_container.and_then(|id| ids.get(&id).cloned());
+    panel
+}

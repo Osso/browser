@@ -126,6 +126,8 @@ impl Browser {
             "loop_panels_backwards" => self.loop_panels(Direction::Previous, window, cx),
             "switch_to_prev_panel" => self.switch_to_previous_panel(window, cx),
             "open_bookmarks_sub_panel" => self.open_bookmarks_shortcut(window, cx),
+            "create_snapshot" => self.create_saved_snapshot(cx),
+            "open_snap_viewer" => self.open_saved_snapshots(cx),
             "search" => self.open_sidebar_search(window, cx),
             "new_tab_on_panel" => self.open_panel_tab(
                 self.active_panel,

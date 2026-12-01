@@ -85,6 +85,7 @@ pub enum NavControl {
     Bookmarks,
     History,
     RecentlyClosed,
+    CreateSnapshot,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,6 +131,7 @@ fn nav_item(index: usize, token: &str) -> Result<NavItem, String> {
         "bookmarks" => NavControl::Bookmarks,
         "history" => NavControl::History,
         "recently_closed" => NavControl::RecentlyClosed,
+        "create_snapshot" => NavControl::CreateSnapshot,
         token if token.starts_with("sp-") => return Ok(NavItem::Spacer(index)),
         token if token.starts_with("sd-") => return Ok(NavItem::Delimiter(index)),
         _ => {
@@ -539,13 +541,32 @@ impl PanelLayout {
         let id = self.next_id;
         self.next_id += 1;
         panel.id = id;
+        self.append_panel(panel);
+        id
+    }
+
+    pub(crate) fn restore_missing_panel(&mut self, panel: Panel) -> Result<PanelId, String> {
+        let id = panel.id;
+        if self.find(id).is_some() {
+            return Ok(id);
+        }
+        if self.find_auxiliary(id).is_some() {
+            return Ok(self.insert(panel));
+        }
+        let next = id.checked_add(1).ok_or("Invalid saved panel ID")?;
+        self.next_id = self.next_id.max(next);
+        self.append_panel(panel);
+        Ok(id)
+    }
+
+    fn append_panel(&mut self, panel: Panel) {
+        let id = panel.id;
         let last = self.panels.last().map(|panel| panel.id);
         self.panels.push(panel);
         if let Some(order) = &mut self.nav_order {
             let index = last.and_then(|last| order.iter().position(|&entry| entry == last));
             order.insert(index.map_or(0, |index| index + 1), id);
         }
-        id
     }
 
     pub fn remove(&mut self, id: PanelId) {

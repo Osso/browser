@@ -306,6 +306,15 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] Only the active tab in each restored window creates a WebView at startup. Other tabs show their saved labels and icons without visiting their URLs until activation. Activated tabs keep their back/forward history (`session_check.py`: startup request counts, one view with 4,000 tabs, Back and Forward).
 - [x] A 4,000-tab session shows its first frame within two seconds in the private test seat. The sidebar creates only the visible rows and a small buffer while scrolling (`session_check.py`: startup and wheel-to-painted-frame timing).
 
+### Saved snapshots
+
+- [ ] Create a snapshot from the viewer or a configured shortcut. The optional `create_snapshot` navigation button saves on left-click and opens the viewer on middle-click. Both snapshot shortcuts are unbound by default.
+- [ ] Save each snapshot as inspectable JSON under `$XDG_DATA_HOME/browser/snapshots/`. Capture normal windows, tab panels, URLs, pins, tree links and folds, and named container identities. Never capture private-window tabs or replace `session.json` with a snapshot.
+- [ ] Automatic capture is off by default. An enabled interval uses minutes by default and also accepts hours and days. Skip unchanged captures. Retention is unlimited by default; a nonzero count, size in KiB, or age in days removes older snapshots and always keeps the latest one.
+- [ ] Notify normal windows when a snapshot is saved unless the user turns off notices. The notice opens the viewer.
+- [ ] List saved snapshots and show their windows, panels, and indented tab trees. Open one or all windows, a saved panel, or selected tabs. Restore missing panels and match or recreate named containers for normal windows. Private restores do not use named containers.
+- [ ] Remove individual snapshots. Import native snapshot JSON, export JSON or Markdown to a local file, and copy Markdown. Automatic export is off by default; when enabled, the default is JSON under Downloads at `Sidebery/snapshot-%Y.%M.%D-%h.%m.%s.json`. Markdown uses window and panel headings by default; the full-tree option indents them as list entries.
+
 ### Address bar and search
 
 - [ ] The toolbar has outline navigation icons, a rounded dark address field with matching shield/lock icons, a highlighted host and no Go button
@@ -548,6 +557,5 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - WebGPU: needs a WebKit build with a WebGPU backend
 - Downloads: not in the current scope
 - Cross-profile transfer is out of scope. Native text and URL drops are unavailable; see the [tab-operation coverage matrix](../wiki/systems/tab-operation-coverage.md#native-transfer-limits-and-exclusions).
-- Saved tab-session snapshots are out of scope. This does not exclude hover previews of live WebKit views.
 - Automatic Firefox bookmark profile discovery or import: the example accepts an explicit copy of the database only
 - X11 sessions: pages are presented on Wayland subsurfaces
