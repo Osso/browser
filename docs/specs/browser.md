@@ -199,25 +199,37 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] When opened on a selected row, actions apply to the selection in display order. Otherwise they apply only to the clicked tab. Copy writes one URL or visible title per line. Inline editing retains a custom title across page navigation; an empty title clears the override (`tab_menu_check.py`: `rows`; `tabs.rs`: menu target test).
 - [x] Pin and unpin use the same placement as drag and drop. Duplicate opens a copy next to its original in the same session. Undo close restores the closed URL, panel, position, and session (`tab_menu_check.py`: `rows`, `unload`, `shortcuts`; `tabs.rs`: pinning and undo tests).
 - [x] Move to Panel changes panel membership without changing the container. Sort orders siblings by title, URL or access time in either direction without splitting subtrees. Group creates an `about:group` parent that lists its children. Flatten lifts descendants to the branch root's depth (`tab_menu_check.py`: `tree`; `tabs.rs`: sort and flatten tests).
-- [ ] Tab, tab-panel and shortcut sorting uses numeric ordering in the desktop locale. URL sorting compares domain parts from right to left, then the path. **Sort tree** and Alt-click on **Sort** include folded descendants. A tree sort of one branch does not reorder other roots. **Sort all** includes all regular tabs on the panel.
-- [ ] Undo close restores both directions of WebKit navigation history, including the position in that history at the time of close (`tab_menu_check.py`: `undo_history`).
+- [x] Tab sorting uses numeric title ordering in the desktop locale. URL sorting compares domain parts from right to left, then compares paths with numeric ordering (`tab_menu/sorting.rs`: locale and URL order tests).
+- [x] A tree sort includes folded descendants. Sorting one branch does not reorder other roots (`tab_menu/sorting.rs`: folded-descendant sort test).
+- [ ] Alt-click on **Sort** uses the same recursive mode as **Sort tree**. Tab shortcuts and **Sort all** use the same comparators; **Sort all** includes all regular tabs on the panel.
+- [x] Undo in either context menu restores one closed tab. Restore includes the saved Back and Forward entries and the current history position. The close notice and Ctrl+Shift+T restore the most recent close batch (`tab_menu_check.py`: `unload`, `undo_history`, `panel`; `appearance_check.py`: `notices`).
 - [ ] The pinned bar can appear above the tab list, inside a panel, or in a left or right column. Top and per-panel pins can show titles as a list. When enabled, tabs opened by a pinned tab are placed in a group linked to that opener in the current window.
-- [ ] Dragging a selected tab carries the other selected branches in display order. The drag preview shows the tab count and indents descendants. Dropping into one of those branches leaves the order unchanged.
-- [ ] Releasing a dragged tab over the source window's page tears the branch off into a new window after at least 350 ms by default. Short drags or Data mode leave the source window unchanged.
-- [ ] Dropping a tab on either side of a pinned tile inserts it there. A pinned tab can change slots. Pinning a parent leaves its unpinned descendants in the regular list.
-- [ ] The right button on a tab's close control closes the full branch, with the configured warning policy.
+- [x] Dragging a selected tab carries the other selected branches in display order. The drag preview shows the tab count and indents descendants (`tab_menu_check.py`: `selected_drag`).
+- [ ] Dropping into one of the dragged branches leaves the order unchanged.
+- [x] Releasing a dragged tab over the source window's page tears the branch off into a new window after at least 350 ms by default. A short drag does not open a new window (`tab_menu_check.py`: `tear_off`).
+- [ ] Data mode cancels a source-page drop; it does not export tab data.
+- [x] Dropping a tab on either side of a pinned tile inserts it there. A pinned tab can change slots. Pinning a parent leaves its unpinned descendants in the regular list (`tab_menu_check.py`: `pinned_slots`; `tabs/pinned.rs`: positional pin drop test).
+- [x] The right button on a tab's close control closes the full branch instead of opening the tab menu (`tab_menu_check.py`: `branch_close`).
+- [ ] Right-click branch close applies the configured multi-tab warning policy.
 - [ ] **Edit menu layout** opens the tab or tab-panel layout preference. It must accept reordered action IDs, dividers, and named menus with their own ordered items. Removing an ID hides it; adding it again restores it. Reset restores the default layout. Hide unavailable entries and icons by preference; container names and patterns can hide destinations without deleting their containers.
-- [ ] Both tab menus offer optional Paste tabs. The tab menu can also add named copy templates, clear cookies for a tab's site in its current WebKit session, unload other tabs, close duplicates, and close descendants, a branch, tabs above, tabs below, or other tabs.
-- [ ] Duplicate retains the copied branch's folded state and WebKit back/forward history.
+- [x] The tab menu can add named copy templates, paste tabs, and clear exact-host cookies from the tab's current session (`tab_menu_check.py`: `custom_layout`).
+- [ ] The tab-panel menu can add Paste tabs. The tab menu can add Unload other tabs, Close duplicates, Close descendants, Close branch, Close tabs above, Close tabs below and Close other tabs.
+- [x] Reopen in can create a named container and reopen the tab in that container (`tab_menu_check.py`: `containers`).
+- [x] Duplicate copies the tab's WebKit Back and Forward entries (`tab_menu_check.py`: `undo_history`).
+- [ ] Duplicate retains the copied branch's folded state.
 - [ ] Creating a group asks for a title by default. Cancel leaves the tree unchanged; Create groups the selected branches. The **Don't ask again** option applies after Create. Group pages use a grid by default and offer a list layout (`tab_menu_check.py`: `tree`).
-- [ ] Bulk reload allows at most five simultaneous reloads by default. Reload includes folded descendants. If the operation queues tabs, a notice displays progress and can stop pending reloads without interrupting those already started.
-- [ ] Activation can switch the sidebar to a tab's panel and reveal the row immediately, on pointer exit, or not at all. Moving the active tab leaves the current panel visible by default. Relative wheel and shortcut tab activation can be rate-limited without delaying a direct tab click.
+- [x] Bulk reload limits simultaneous reloads to the configured number, five by default. If the operation queues tabs, a notice displays progress and can stop pending reloads without interrupting those already started (`tab_menu_check.py`: `reload_limit`; `tab_reload.rs`: reload slot test).
+- [ ] Bulk reload includes folded descendants.
+- [x] Moving the active tab leaves the current panel visible by default (`tab_menu_check.py`: `move_active`).
+- [ ] Activation can switch the sidebar to a tab's panel and reveal the row immediately, on pointer exit, or not at all. Relative wheel activation can be rate-limited without delaying a direct tab click.
 - [ ] When added to the navigation bar, Collapse and Expand control the shown tab branches or bookmark folders. Neither button is in the default nav layout.
 - [ ] Tab title, icon and audio updates coalesce for 150 ms by default. A delay of zero applies them immediately. Navigation and reload progress do not wait for the metadata delay.
 - [x] Set color marks a tab row (`tab_menu_check.py`: `rows`).
 - [ ] Set color marks a pinned tile; the seat probe checks the regular row mark only.
 - [x] Unload dims the title and favicon but keeps the row or tile. If the active tab is targeted, a visible successor activates first; the last available tab stays active. Selecting a discarded tab creates a new view in its session, requests the page again, and restores back/forward history (`tab_menu_check.py`: `unload`, `audio`).
-- [ ] Pin protection can prevent bulk unload and can also prevent explicit Unload. By default, pinned tabs are not protected. Folded-branch unload is off by default; when enabled, it unloads inactive descendants after the configured delay, and expanding the branch cancels that unload.
+- [x] Pin protection can prevent bulk unload and can also prevent explicit Unload. By default, pinned tabs are not protected (`tab_lifecycle.rs`: pin protection test; `tab_menu_check.py`: `unload`).
+- [x] Folded-branch unload is off by default. When enabled, it unloads inactive descendants after the configured delay (`tab_menu_check.py`: `folded_unload`; `tab_lifecycle.rs`: delay unit test).
+- [ ] Expanding a branch cancels a pending unload for its descendants.
 - [x] Ctrl+W closes the active tab. Ctrl+Shift+T reopens the most recent closed tab. Ctrl+Tab / Ctrl+Shift+Tab and Ctrl+PgDn / Ctrl+PgUp cycle in visible order. Ctrl+1 through Ctrl+8 select the corresponding visible tab; Ctrl+9 selects the last. Shortcuts work when a web page has focus (`tab_menu_check.py`: `shortcuts`; `tabs.rs`: keyboard navigation test).
 - [x] A panel context menu can undo a close, mute audible tabs, reload or unload tabs, sort, select all tabs, collapse inactive branches, close duplicate URLs, and close tabs. Hide panel removes its nav button without closing its tabs; the overflow list can show it again (`tab_menu_check.py`: `panel`, `audio`).
 - [x] Add to bookmarks saves the selected tabs in display order and prompts for a folder by default (`tab_menu_check.py`: `bookmark-selection`). It retains nested tab structure unless disabled (`bookmarks/operations.rs`: round-trip test).
@@ -455,8 +467,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [ ] The [W2e coverage matrix](../wiki/systems/sidebar-input-coverage.md) lists native differences and unverified settings and commands.
 - [ ] Bookmark result multi-select and History result menus are not available in sidebar search.
 - [ ] The sidebar has no custom CSS or style-variable editor.
-- [ ] Bulk tab reload has no progress notification or configurable reload-limit notification.
-- [ ] Named copy templates have no menu chooser. The tab menu uses the formatter for Copy URLs and Copy titles.
+- [ ] The [tab-operation coverage matrix](../wiki/systems/tab-operation-coverage.md) records outstanding Sidebery menu and tab-operation differences.
 
 - [ ] Add a tracked regression test for hidden-panels popup dismissal; the one-off seat probe passed
 - [ ] Add automated visual coverage for the complete Firefox sidebar and rounded page frame, including native-page input at the corner
@@ -469,7 +480,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 
 - WebGPU: needs a WebKit build with a WebGPU backend
 - Downloads: not in the current scope
-- Cross-window drag and drop, tear-off, and reopening in a private window are not part of the window menu feature.
+- The window menu moves tabs between windows of the same profile. Cross-profile transfer is out of scope. Cross-window drag, native text and URL drop, and opposite-privacy reopen are unavailable; see the [tab-operation coverage matrix](../wiki/systems/tab-operation-coverage.md#native-transfer-limits-and-exclusions).
 - Saved tab-session snapshots are out of scope. This does not exclude hover previews of live WebKit views.
 - Automatic Firefox bookmark profile discovery or import: the example accepts an explicit copy of the database only
 - X11 sessions: pages are presented on Wayland subsurfaces
