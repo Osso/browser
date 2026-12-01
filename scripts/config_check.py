@@ -20,7 +20,7 @@ from PIL import Image, ImageOps
 from layout import (
     ROOT, SETTINGS_BUTTON, SECOND_TAB_ROW, CONFIG_FILTER, CONFIG_ROW_ACTION,
     CONFIG_GOOGLE_CHOICE, CONFIG_VALUE_EDIT, PAGE_MIDDLE, ADDRESS_REGION,
-    ADDRESS_CLICK, SEARCH_ROW, TWO_TAB_REGION, PAGE_X, PAGE_Y,
+    ADDRESS_CLICK, SEARCH_ROW, TWO_TAB_REGION, PAGE_X, PAGE_Y, PAGE_BORDER,
     CONFIG_NAME_ROWS, CONFIG_VALUE_REGION, CONFIG_ERROR_REGION,
     PROBE_MARKER_START, PROBE_MARKER_END,
 )
@@ -107,8 +107,11 @@ def web_position(seat, image):
         screen = screen.convert("RGB")
         # Sample the straight edges beyond the rounded top-left corner.
         edge_offset = 20
-        points = [(PAGE_X + edge_offset, PAGE_Y), (PAGE_X - 1, PAGE_Y + edge_offset),
-                  (PAGE_X + edge_offset, PAGE_Y - 1), PROBE_MARKER_START, PROBE_MARKER_END]
+        outside_border = PAGE_BORDER + 1
+        points = [(PAGE_X + edge_offset, PAGE_Y),
+                  (PAGE_X - outside_border, PAGE_Y + edge_offset),
+                  (PAGE_X + edge_offset, PAGE_Y - outside_border),
+                  PROBE_MARKER_START, PROBE_MARKER_END]
         colors = [screen.getpixel(point) for point in points]
     text = seat.text(image).lower()
     white, left, top, red_start, red_end = colors

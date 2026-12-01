@@ -176,8 +176,8 @@ pub const TOOLBAR_NAV_ICON: f32 = 16.0;
 pub const TOOLBAR_ADDRESS_GAP: f32 = 6.0;
 pub const ADDRESS_HEIGHT: f32 = 28.0;
 
-// Firefox's web content begins one border pixel from the chrome.
-pub const PAGE_GAP: f32 = 0.0;
+// Balance Firefox's asymmetric insets with the page frame's uniform gap.
+pub const PAGE_GAP: f32 = 1.0;
 pub const PAGE_BORDER: f32 = 1.0;
 pub const PAGE_BORDER_COLOR: u32 = 0x14367b;
 
