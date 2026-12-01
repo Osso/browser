@@ -144,13 +144,22 @@ def move_keeps_selected_panel(check, _):
 
 def session_window(check):
     path = check.seat.out / "data/browser/session.json"
-    if path.exists():
+    try:
         return json.loads(path.read_text())["windows"][0]
-    return {"tabs": [], "active_tab": None}
+    except FileNotFoundError:
+        return {"tabs": [], "active_tab": None}
 
 
 def tab_state(check, title):
     return next((tab for tab in session_window(check)["tabs"] if tab["title"] == title), None)
+
+
+def wait_for_tab_state(check, label, title, **expected):
+    def match(_):
+        tab = tab_state(check, title)
+        return tab if tab and all(tab[key] == value for key, value in expected.items()) else None
+
+    check.wait(label, match)
 
 
 def fold_active_descendant_and_edit_first_target(check, _):
@@ -158,13 +167,20 @@ def fold_active_descendant_and_edit_first_target(check, _):
     check.start("Atlas")
     seat.key("j", CHORD)
     check.navigate("Birch")
-    check.expect_rows("Atlas", "Birch", label="two-tabs-in-branch")
+    _, rows = check.expect_rows("Atlas", "Birch", label="two-tabs-in-branch")
     seat.key("q", CHORD)
     seat.key("f", CHORD)
     check.page("Atlas")
-    check.wait("command-folds-atlas", lambda _: tab_state(check, "Atlas")["folded"] or None)
+    wait_for_tab_state(check, "command-folds-atlas", "Atlas", folded=True)
     seat.key("g", CHORD)
-    check.wait("command-expands-atlas", lambda _: not tab_state(check, "Atlas")["folded"] or None)
+    wait_for_tab_state(check, "command-expands-atlas", "Atlas", folded=False)
+    check.select("Birch", rows)
+    seat.key("q", CHORD)
+    seat.key("k", CHORD)
+    wait_for_tab_state(check, "toggle-folds-atlas", "Atlas", folded=True)
+    check.page("Atlas")
+    seat.key("k", CHORD)
+    wait_for_tab_state(check, "toggle-expands-atlas", "Atlas", folded=False)
     seat.key("q", CHORD)
     seat.key("e", CHORD)
     seat.type("Edited Atlas")
@@ -174,6 +190,23 @@ def fold_active_descendant_and_edit_first_target(check, _):
         return titles if titles == {"Atlas": "Edited Atlas", "Birch": None} else None
 
     check.wait("enter-edits-only-first-target", only_atlas_changed)
+    seat.key("f", CHORD)
+    wait_for_tab_state(check, "folded-before-duplicate", "Atlas", folded=True)
+    seat.key("d", CHORD)
+    check.wait("duplicate-creates-only-a-copy-of-the-selected-root", duplicate_root_only(check))
+
+
+def duplicate_root_only(check):
+    def verify(_):
+        state = session_window(check)
+        atlases = [tab for tab in state["tabs"] if tab["title"] == "Atlas"]
+        birches = [tab for tab in state["tabs"] if tab["title"] == "Birch"]
+        if len(atlases) != 2 or len(birches) != 1:
+            return None
+        original = birches[0]["parent"]
+        return True if state["active_tab"] != original and atlases[1]["id"] == state["active_tab"] else None
+
+    return verify
 
 
 def numbered_move_leaves_visible_unselected_children(check, _):
@@ -187,7 +220,7 @@ def numbered_move_leaves_visible_unselected_children(check, _):
 
     def moved_parent(_):
         atlas, birch = tab_state(check, "Atlas"), tab_state(check, "Birch")
-        if atlas["panel"] == "panel-42" and birch["panel"] == "tabs" and birch["parent"] is None:
+        if atlas and birch and atlas["panel"] == "panel-42" and birch["panel"] == "tabs" and birch["parent"] is None:
             return True
         return None
 
@@ -202,11 +235,8 @@ def vertical_moves_preserve_branch_selection(check, _):
     _, rows = check.expect_rows("Atlas", "Birch", label="vertical-source")
     check.select("Atlas", rows)
     seat.key("m", CHORD)
-    seat.key("y", CHORD)
-    clipboard_becomes(check, "moved-branch-is-selected", "Atlas\nBirch")
-    check.wait("the-branch-is-pinned", lambda _: all(
-        tab_state(check, title)["pinned"] for title in ("Atlas", "Birch")
-    ) or None)
+    wait_for_tab_state(check, "atlas-is-pinned", "Atlas", pinned=True)
+    wait_for_tab_state(check, "birch-is-pinned", "Birch", pinned=True)
     seat.key("z", CHORD)
 
     def unpinned(_):
@@ -215,20 +245,22 @@ def vertical_moves_preserve_branch_selection(check, _):
         return state if state == [("Atlas", False), ("Birch", False)] else None
 
     check.wait("the-next-command-unpins-the-entire-selection", unpinned)
+    seat.key("y", CHORD)
+    clipboard_becomes(check, "moved-branch-is-selected", "Atlas\nBirch")
 
 
 def group_shortcuts_accept_flat_mode_and_pins(check, _):
     seat = check.seat
     check.start("Atlas")
     seat.key("p", CHORD)
-    check.wait("pinned-group-target", lambda _: tab_state(check, "Atlas")["pinned"] or None)
+    wait_for_tab_state(check, "pinned-group-target", "Atlas", pinned=True)
     seat.key("q", CHORD)
 
     def grouped_without_activation(_):
         state = session_window(check)
         groups = [tab for tab in state["tabs"] if tab["url"] == "about:group"]
         atlas = tab_state(check, "Atlas")
-        if len(groups) != 1 or state["active_tab"] != atlas["id"]:
+        if len(groups) != 1 or not atlas or state["active_tab"] != atlas["id"]:
             return None
         return groups if atlas["parent"] == groups[0]["id"] and not atlas["pinned"] else None
 
@@ -277,6 +309,7 @@ CASES = (
                                  "tabs.activate_last_on_panel_switch": False, "tabs.move_new_tab": "end"}),
     (fold_active_descendant_and_edit_first_target, {
         **TREE_CHORDS, "shortcuts.select_all": "alt-shift-q", "shortcuts.edit_title": "alt-shift-e",
+        "shortcuts.toggle_branch": "alt-shift-k", "shortcuts.duplicate_tabs": "alt-shift-d",
     }),
     (numbered_move_leaves_visible_unselected_children, {
         **TREE_CHORDS, "shortcuts.move_tabs_to_panel_1": "alt-shift-v",

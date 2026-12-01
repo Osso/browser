@@ -11,17 +11,32 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from PIL import Image
-
 from config_check import Checks, filter_rows, prefs, region_text
 from history_check import click_word
 from layout import (
-    BACK, FORWARD, CONFIG_SHORTCUT_ACTION, CONFIG_SHORTCUT_EDIT, CONFIG_SHORTCUT_REGION, PAGE_MIDDLE,
-    GRID_INSET, MARGIN, PINNED_SIZE, RELOAD, SCREEN_HEIGHT, SETTINGS_BUTTON, SIDEBAR_EMPTY, SIDEBAR_TOP, SIDEBAR_WIDTH, STYLE, TAB_LIST_REGION, page_crop, tab_row,
+    BACK,
+    CONFIG_SHORTCUT_ACTION,
+    CONFIG_SHORTCUT_EDIT,
+    CONFIG_SHORTCUT_REGION,
+    FORWARD,
+    GRID_INSET,
+    MARGIN,
+    PAGE_MIDDLE,
+    PINNED_SIZE,
+    RELOAD,
+    SCREEN_HEIGHT,
+    SETTINGS_BUTTON,
+    SIDEBAR_EMPTY,
+    SIDEBAR_TOP,
+    SIDEBAR_WIDTH,
+    STYLE,
+    TAB_LIST_REGION,
+    page_crop,
+    tab_row,
 )
-from seat import Seat, TARGET, serve_fixtures
-from sidebar_check import Check, TABS, digit, panel_button, require
-
+from PIL import Image
+from seat import TARGET, Seat, serve_fixtures
+from sidebar_check import TABS, Check, digit, panel_button, require
 
 SHORTCUT = "shortcuts.activate_prev_active_tab"
 NEW_CHORD = "alt-shift-k"

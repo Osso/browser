@@ -36,13 +36,14 @@ impl TabTree {
             .filter(|&id| !self.is_pinned(id))
             .collect();
         let mut moved = self.move_command_tabs_to_edge(&regular, panel, false);
-        for node in self
+        let selected: HashSet<_> = ids.iter().copied().collect();
+        let selected_pins = self
             .nodes
             .iter_mut()
-            .filter(|node| node.pinned && ids.contains(&node.id))
-        {
-            node.panel = panel;
-            moved.push(node.id);
+            .filter(|node| node.pinned && selected.contains(&node.id));
+        for pin in selected_pins {
+            pin.panel = panel;
+            moved.push(pin.id);
         }
         moved
     }

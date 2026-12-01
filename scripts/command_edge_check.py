@@ -4,7 +4,13 @@ import argparse
 import json
 from pathlib import Path
 
-from command_targets_check import COMMAND_PANELS, TARGET_KEYS, session_window, tab_state
+from command_targets_check import (
+    COMMAND_PANELS,
+    TARGET_KEYS,
+    session_window,
+    tab_state,
+    wait_for_tab_state,
+)
 from keys_check import CHORD, SIDEBAR, clipboard_becomes, sidebar_has
 from mouse_check import run_case
 from seat import TARGET, serve_fixtures
@@ -21,20 +27,20 @@ def write_profile_data(out, name, value):
 
 def seed_color_tree(out, base):
     color_tree = ((40, None, "Atlas"), (41, 40, "Birch"), (42, 40, "Cedar"), (43, 42, "Delta"))
-    tabs = [dict(id=id, parent=parent, panel="tabs", title=title, color=GROUP_COLORS[title],
-                 url=f"{base}/sidebar-{title.lower()}.html", pinned=False, folded=False)
+    tabs = [{"id": id, "parent": parent, "panel": "tabs", "title": title, "color": GROUP_COLORS[title],
+             "url": f"{base}/sidebar-{title.lower()}.html", "pinned": False, "folded": False}
             for id, parent, title in color_tree]
-    write_profile_data(out, "session.json", {"windows": [dict(active_panel="tabs", active_tab=42,
-                                                               panels=[], tabs=tabs)]})
+    window = {"active_panel": "tabs", "active_tab": 42, "panels": [], "tabs": tabs}
+    write_profile_data(out, "session.json", {"windows": [window]})
 
 
 def seed_links(out, base):
     roots = ("Bookmarks Toolbar", "Bookmarks Menu", "Other Bookmarks")
-    nodes = [dict(id=index + 1, kind="folder", title=title, parent=None, url=None,
-                  index=index, added=0) for index, title in enumerate(roots)]
+    nodes = [{"id": index + 1, "kind": "folder", "title": title, "parent": None,
+              "url": None, "index": index, "added": 0} for index, title in enumerate(roots)]
     for index, title in enumerate(("Cedar", "Maple")):
-        nodes.append(dict(id=10 + index, kind="bookmark", title=f"{title}Link", parent=3,
-                          url=f"{base}/sidebar-{title.lower()}.html", index=index, added=1))
+        nodes.append({"id": 10 + index, "kind": "bookmark", "title": f"{title} link", "parent": 3,
+                      "url": f"{base}/sidebar-{title.lower()}.html", "index": index, "added": 1})
     write_profile_data(out, "bookmarks.json", {"next_id": 12, "nodes": nodes})
 
 
@@ -42,7 +48,7 @@ def sidebar_row(check, title):
     def find(image):
         entries = words(image, SIDEBAR, factor=3, psm=6)
         check.observe(image, sidebar_words=entries)
-        return next(((x, y) for word, x, y in entries if word == title), None)
+        return next(((x, y) for word, x, y in entries if word.casefold() == title.casefold()), None)
 
     _, point = check.wait(f"find-{title}", find)
     return point
@@ -63,16 +69,16 @@ def mouse_after_pinned_active_appends_to_panel(check, _):
     _, rows = check.expect_rows("Birch", "Atlas")
     check.select("Atlas", rows)
     seat.key("p", CHORD)
-    check.wait("active-atlas-pinned", lambda _: tab_state(check, "Atlas")["pinned"] or None)
+    wait_for_tab_state(check, "active-atlas-pinned", "Atlas", pinned=True)
     seat.key("c", CHORD)
     seat.click(*sidebar_row(check, "Atlas"))
     wait_for_tab_order(check, ["sidebar-birch", "sidebar-atlas"])
     seat.click(*sidebar_row(check, "Birch"), button="middle")
     wait_for_tab_order(check, ["sidebar-birch", "sidebar-atlas", "sidebar-birch"])
     seat.key("d", CHORD)
-    seat.click(*sidebar_row(check, "CedarLink"))
+    seat.click(*sidebar_row(check, "Cedar"))
     wait_for_tab_order(check, ["sidebar-birch", "sidebar-atlas", "sidebar-birch", "sidebar-cedar"])
-    seat.click(*sidebar_row(check, "MapleLink"), button="middle")
+    seat.click(*sidebar_row(check, "Maple"), button="middle")
     wait_for_tab_order(check, ["sidebar-birch", "sidebar-atlas", "sidebar-birch", "sidebar-cedar", "sidebar-maple"])
     check.page("Atlas")
 
@@ -89,12 +95,13 @@ def auxiliary_selection_blocks_parent_shortcut(check, _):
     seat.key("y", CHORD)
     clipboard_becomes(check, "history-selection-keeps-child-active", "Birch")
     seat.key("d", CHORD)
-    sidebar_has(check, "bookmarks-ready", "cedarlink")
+    sidebar_has(check, "bookmarks-ready", "cedar link")
     seat.key("Down", ("alt",))
     seat.key("h", CHORD)
+    seat.key("y", CHORD)
+    clipboard_becomes(check, "bookmark-selection-survives-parent-shortcut", "Cedar link")
     check.page("Birch")
-    seat.key("r", ("alt",))
-    seat.key("h", CHORD)
+    seat.key("h", CHORD)  # Copy reset the selection, so the active tab is now eligible.
     check.page("Atlas")
 
 
@@ -105,16 +112,12 @@ def global_pin_unpins_into_first_panel_from_history(check, _):
     seat.key("space", ("ctrl",))
     check.navigate("Birch")
     seat.key("p", CHORD)
-    check.wait("research-pin", lambda _: tab_state(check, "Birch")["pinned"] or None)
+    wait_for_tab_state(check, "research-pin", "Birch", pinned=True)
     seat.key("c", CHORD)
     sidebar_has(check, "history-retains-research-as-last-tab-panel", "today", "birch")
     seat.key("z", CHORD)
 
-    def first_panel(_):
-        birch = tab_state(check, "Birch")
-        return birch if birch["panel"] == "tabs" and not birch["pinned"] else None
-
-    check.wait("global-pin-unpinned-into-first-tab-panel", first_panel)
+    wait_for_tab_state(check, "global-pin-unpinned-into-first-tab-panel", "Birch", panel="tabs", pinned=False)
 
 
 def inherit_color_when_indenting_and_outdenting(check, _):
@@ -123,9 +126,11 @@ def inherit_color_when_indenting_and_outdenting(check, _):
 
     def branch_color(parent):
         def verify(_):
-            root, child = (tab_state(check, title) for title in ("Cedar", "Delta"))
+            root, child, opener = (tab_state(check, title) for title in ("Cedar", "Delta", parent))
+            if not (root and child and opener):
+                return None
             expected = GROUP_COLORS[parent]
-            links = root["parent"] == tab_state(check, parent)["id"] and child["parent"] == root["id"]
+            links = root["parent"] == opener["id"] and child["parent"] == root["id"]
             return expected if links and (root["color"], child["color"]) == (expected, expected) else None
         return verify
 

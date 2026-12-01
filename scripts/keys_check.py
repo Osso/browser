@@ -9,16 +9,31 @@ from threading import Thread
 
 from config_check import region_text
 from layout import (
-    BOOKMARKS_BUTTON, CLOCK, PAGE_MIDDLE, SCREEN_HEIGHT, SIDEBAR_EMPTY, SIDEBAR_TOP,
-    SIDEBAR_WIDTH, bookmark_popup,
+    BOOKMARKS_BUTTON,
+    CLOCK,
+    PAGE_MIDDLE,
+    SCREEN_HEIGHT,
+    SIDEBAR_EMPTY,
+    SIDEBAR_TOP,
+    SIDEBAR_WIDTH,
+    bookmark_popup,
 )
 from mouse_check import PANEL_FIXTURE, double_click, run_case
 from recent_check import paging_fixture
 from seat import TARGET, serve_fixtures
 from sidebar_check import require
 from windows_check import (
-    DocumentServer, PREFS as WINDOW_PREFS, expect_windows, expected_title, focus,
-    open_destination_picker, run_seat as run_window_seat,
+    PREFS as WINDOW_PREFS,
+)
+from windows_check import (
+    DocumentServer,
+    expect_windows,
+    expected_title,
+    focus,
+    open_destination_picker,
+)
+from windows_check import (
+    run_seat as run_window_seat,
 )
 
 ALT = ("alt",)
@@ -94,7 +109,7 @@ def panel_navigation(check, _):
     check.page("Birch")
     seat.key("space", ALT)
     seat.key("i", CHORD)
-    sidebar_has(check, "activate-switches-to-selected-history-panel", "panel settings", "field notes")
+    check_named_history_settings(check, "activate-switches-to-selected-history-panel")
 
 
 def panel_histories(check, _):
@@ -114,13 +129,20 @@ def panel_histories(check, _):
     check.page("Birch")
     seat.key("v", CHORD)
     seat.key("i", CHORD)
-    sidebar_has(check, "previous-shown-target-is-named-history", "panel settings", "field notes")
+    check_named_history_settings(check, "previous-shown-target-is-named-history")
     seat.key("Escape")
     seat.key("v", CHORD)
     check.expect_rows("Birch", label="previous-shown-target-is-now-research")
     seat.key("w", ("ctrl",))
     check.page("Atlas")
     check.expect_rows("Atlas", label="close-falls-back-to-previous-tab-panel-not-adjacent-queue")
+
+
+def check_named_history_settings(check, label):
+    sidebar_has(check, f"{label}-visible", "panel settings")
+    check.seat.key("a", ("ctrl",))
+    check.seat.key("c", ("ctrl",))
+    clipboard_becomes(check, label, "Field Notes")
 
 
 def panel_local_pins(check, _):
@@ -178,7 +200,7 @@ def shortcut_menus(check, _):
     seat.key("Down", ALT)
     seat.key("m", CHORD)
     sidebar_has(check, "bookmark-context-menu-open", "copy titles")
-    choose_menu_row(seat, 6)
+    choose_menu_row(seat, 7)
     clipboard_becomes(check, "bookmark-menu-copies-title", "Atlas")
     seat.click(*SIDEBAR_EMPTY, button="right")
     sidebar_has(check, "bookmark-panel-context-menu-open", "collapse all folders",

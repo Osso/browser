@@ -337,12 +337,7 @@ impl TabTree {
         if self.flat {
             return;
         }
-        let Some(&first) = ids.first() else { return };
-        let roots = if ids.len() == 1 && !self.is_parent(first) {
-            vec![self.parent(first).unwrap_or(first)]
-        } else {
-            self.branch_roots(ids)
-        };
+        let roots = self.command_flatten_roots(ids);
         let Some(shallowest) = roots
             .iter()
             .copied()
@@ -371,6 +366,15 @@ impl TabTree {
         for id in emptied {
             self.clear_empty_fold(Some(id));
         }
+    }
+
+    fn command_flatten_roots(&self, ids: &[TabId]) -> Vec<TabId> {
+        if let [id] = ids
+            && !self.is_parent(*id)
+        {
+            return vec![self.parent(*id).unwrap_or(*id)];
+        }
+        self.branch_roots(ids)
     }
 
     pub fn flatten(&mut self, ids: &[TabId]) {
