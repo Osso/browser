@@ -14,6 +14,7 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
+import tomllib
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from layout import GRID_INSET, MARGIN, PAGE_X, PAGE_Y, PANEL_REDDIT, PINNED_SIZE, ROOT
@@ -108,9 +109,10 @@ def fixture_server(out):
 
 
 class ContainersCheck(Check):
-    def __init__(self, seat, requests):
+    def __init__(self, seat, requests, profile):
         super().__init__(seat, None)
         self.requests = requests
+        self.profile = profile
         self.receipt = 100
 
     def go(self, title, value, *, assigned=False, **query):
@@ -259,6 +261,37 @@ def check_live_container_edit(check):
     require('container: Some("identity-1")' in logcheck(seat.out), "new tab did not use the created identity")
 
 
+def check_live_container_removal(check):
+    seat = check.seat
+    config = check.profile / "config/browser"
+    data = check.profile / "data/browser/containers/identity-1/data"
+    route_file = config / "prefs.toml"
+    require(tomllib.loads(route_file.read_text())["panels.youtube.default_container"] == "identity-1",
+            "precondition: the panel still refers to the test container")
+    require(data.is_dir(), "the named WebKit session was not created")
+    check.expect_rows("Atlas", label="container-tab-before-removal")
+    menu = Probe(seat, None)
+    plus_y = TAB_LIST_TOP + 3 * TAB_PITCH + TAB_PITCH // 2
+    menu.context((8, plus_y), "Manage containers")
+    menu.choose("Manage containers")
+    sidebar = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, SCREEN_HEIGHT - TAB_LIST_TOP)
+
+    def label(text):
+        return menu.wait(text.replace(" ", "-"), lambda image: next(iter(text_positions(image, text, sidebar)), None))
+
+    seat.click(*label("Desk Test"))
+    seat.click(*label("Remove"))
+    label("Confirm remove")
+    require("identity-1" in (config / "containers.toml").read_text(), "removed without confirmation")
+    seat.click(*label("Confirm remove"))
+    label("Manage containers")
+    seat.click(*label("Cancel"))
+    menu.wait("container-tab-closed", lambda image: not text_positions(image, "Atlas", sidebar) or None)
+    require("identity-1" not in (config / "containers.toml").read_text(), "container definition survived")
+    require("panels.youtube.default_container" not in tomllib.loads(route_file.read_text()), "stale panel container preference")
+    require(data.is_dir(), "removal deleted the existing WebKit storage")
+
+
 def write_first_profile(profile):
     config = profile / "config/browser"
     config.mkdir(parents=True)
@@ -270,7 +303,7 @@ def run_seat(binary, out, profile, requests, actions, *, itp):
     env = {f"XDG_{key.upper()}_HOME": str(profile / key) for key in ("cache", "config", "data")}
     env["RUST_LOG"] = "browser=debug,warn"
     with Seat([str(binary)], out, env=env, scale=1.0) as seat:
-        check = ContainersCheck(seat, requests)
+        check = ContainersCheck(seat, requests, profile)
         try:
             seat.wait_for_window("browser")
             for action in actions:
@@ -317,7 +350,10 @@ def main():
         run_seat(args.binary, out / "02-read", profile, requests, (restart_and_read,), itp="false")
         edited = out / "edited-profile"
         write_first_profile(edited)
-        run_seat(args.binary, out / "03-edit", edited, requests, (check_live_container_edit,), itp="true")
+        prefs = edited / "config/browser/prefs.toml"
+        prefs.write_text(PREFS + '"panels.youtube.default_container" = "identity-1"\n')
+        run_seat(args.binary, out / "03-edit", edited, requests,
+                 (check_live_container_edit, check_live_container_removal), itp="true")
     for name in ("alpha", "beta"):
         root = profile / "data/browser/containers" / name / "data"
         require((root / "cookies.sqlite").is_file(), f"no cookie database in {root}")
