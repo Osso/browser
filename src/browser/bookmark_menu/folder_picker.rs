@@ -53,7 +53,7 @@ impl Browser {
         self.apply_bookmark_operation(|tree| tree.insert_saved(folder, entries, now()), window, cx);
     }
 
-    fn submit_bookmark_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn submit_bookmark_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(BookmarkPopup {
             view: View::FolderPicker(picker),
             ..

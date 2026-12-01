@@ -750,7 +750,10 @@ fn paint_drop_marker(row: Stateful<Div>, id: BookmarkId, marker: Option<Drop>) -
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::rc::Rc;
+
+    use super::BookmarkStore;
+    use crate::bookmarks::{Bookmarks, Kind, OTHER};
 
     #[test]
     fn deferred_load_reads_bookmarks_only_after_first_use() {

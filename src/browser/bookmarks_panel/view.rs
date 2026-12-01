@@ -136,8 +136,8 @@ fn sticky_ancestor<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::bookmarks::{Bookmarks, OTHER};
+    use super::sticky_ancestor;
+    use crate::bookmarks::{Bookmarks, Kind, OTHER};
 
     #[test]
     fn sticky_folder_is_the_first_visible_rows_scrolled_out_parent() {

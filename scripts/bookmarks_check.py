@@ -102,10 +102,9 @@ def opens_tab(seat, target, marker, old, offset):
 
 def check_save_picker(checks, seat, action, anchor=BOOKMARK_STAR):
     bounds = bookmark_popup(anchor, editor=True)
-    picker = checks.check(seat, "save asks for a bookmark folder",
-                          popup_text(bounds, "save tabs as bookmarks", "other bookmarks"), action=action)
-    buttons = (bounds[0], bounds[1] + 36, bounds[2], bounds[3])
-    click_word(seat, picker, buttons, "Save")
+    checks.check(seat, "save asks for a bookmark folder",
+                 popup_text(bounds, "save tabs as bookmarks", "other bookmarks"), action=action)
+    seat.key("Return")
 
 
 def check_open(checks, seat, panel, birch, cedar):

@@ -502,6 +502,18 @@ impl Browser {
         let panel = v_flex()
             .id("bookmark-popup")
             .track_focus(&self.bookmarks.focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                let enter = event.keystroke.key == "enter";
+                let picker = this
+                    .bookmarks
+                    .popup
+                    .as_ref()
+                    .is_some_and(|popup| matches!(popup.view, View::FolderPicker(_)));
+                if enter && picker {
+                    cx.stop_propagation();
+                    this.submit_bookmark_folder(window, cx);
+                }
+            }))
             .absolute()
             .top(y)
             .left(x)
