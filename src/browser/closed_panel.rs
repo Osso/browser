@@ -13,7 +13,7 @@ use super::sidebar::{DragPreview, SidebarTransfer};
 use super::style::{self, icon};
 use super::{Browser, SidebarView, TabState, is_internal_url};
 use crate::closed_tabs::{CloseEntry, ClosedTab, RestoreScope};
-use crate::engine::{Command, TabId};
+use crate::engine::{Command, RestoredView, TabId};
 use crate::presenter::WaylandObject;
 use crate::tabs::{Drop, Placement};
 
@@ -51,6 +51,7 @@ impl Browser {
                     url: state.url.clone(),
                     container: state.container.clone(),
                     favicon: state.favicon.clone(),
+                    history: state.session_history.clone(),
                 }
             })
             .collect();
@@ -217,13 +218,18 @@ impl Browser {
     }
 
     fn open_restored_page(&mut self, id: TabId, tab: &ClosedTab, surface: WaylandObject) {
-        self.queue_view_open(id, tab.container.clone(), surface);
-        if !tab.url.is_empty() && !is_internal_url(&tab.url) {
-            self.engine.send(Command::Load {
-                tab: id,
-                url: tab.url.clone(),
-            });
-        }
+        let url = (!tab.url.is_empty() && !is_internal_url(&tab.url)).then(|| tab.url.clone());
+        self.engine.send(Command::Wake {
+            tab: id,
+            url,
+            muted: false,
+            restored: Some(RestoredView {
+                window: self.window_controls.id,
+                surface,
+                container: tab.container.clone(),
+                history: tab.history.clone(),
+            }),
+        });
         self.tabs.insert(
             id,
             TabState {
@@ -231,6 +237,7 @@ impl Browser {
                 url: tab.url.clone(),
                 container: tab.container.clone(),
                 favicon: tab.favicon.clone(),
+                session_history: tab.history.clone(),
                 ..TabState::default()
             },
         );

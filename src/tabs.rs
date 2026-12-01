@@ -807,6 +807,7 @@ mod tests {
                     container,
                     title: "Tab".into(),
                     favicon: None,
+                    history: None,
                     position: tree.closed_position(id, &plan.doomed.iter().copied().collect()),
                 }],
             });

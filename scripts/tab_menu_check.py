@@ -509,6 +509,29 @@ def shortcut_case(probe):
     probe.page("Cedar document")
 
 
+def undo_history_case(probe):
+    probe.navigate("Atlas")
+    probe.navigate("Birch", new=True)
+    probe.navigate("Cedar")
+    probe.navigate("Delta")
+    offset = len(probe.engine_log())
+    probe.seat.key("Left", ("alt",))
+    probe.page("Cedar document")
+    probe.wait("session-snapshot-before-close", lambda _: "SessionHistory" if
+               "SessionHistory { tab: 1 }" in probe.engine_log()[offset:] else None)
+    probe.seat.key("w", CTRL)
+    probe.page("Atlas document")
+    probe.context(probe.row("Atlas"))
+    probe.tool(0)
+    probe.page("Cedar document")
+    probe.seat.key("Left", ("alt",))
+    probe.page("Birch document")
+    probe.seat.key("Right", ("alt",))
+    probe.page("Cedar document")
+    probe.seat.key("Right", ("alt",))
+    probe.page("Delta document")
+
+
 def panel_context(probe, at=PANEL_TABS):
     probe.context(at, first="Select all tabs")
 
@@ -667,7 +690,7 @@ def scale_case(probe):
 
 CASES = {"rows": rows_case, "tree": tree_case, "unload": unload_case,
          "shortcuts": shortcut_case, "panel": panel_case, "audio": audio_case,
-         "containers": containers_case, "scale": scale_case}
+         "containers": containers_case, "undo_history": undo_history_case, "scale": scale_case}
 
 
 def run_case(out, binary, server, case):

@@ -20,6 +20,7 @@ pub struct ClosedTab {
     pub url: String,
     pub container: Option<ContainerId>,
     pub favicon: Option<Arc<Image>>,
+    pub history: Option<String>,
 }
 
 pub struct CloseEntry {
@@ -93,7 +94,10 @@ impl ClosedTabs {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::collections::{HashMap, HashSet};
+
+    use super::{CloseEntry, ClosedTab, ClosedTabs, RestoreScope};
+    use crate::engine::TabId;
     use crate::tabs::{ClosePolicy, Placement, TabTree};
 
     #[test]
@@ -135,6 +139,7 @@ mod tests {
             url: format!("https://notes.test/{id}"),
             container: Some(format!("session-{id}")),
             favicon: None,
+            history: Some(format!("history-{id}")),
         }
     }
 
