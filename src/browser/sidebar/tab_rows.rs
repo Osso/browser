@@ -1,0 +1,177 @@
+use gpui_kit::component::v_flex;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use super::{
+    Browser, DraggedTab, DropMarker, PanelId, Row, TabId, WheelZone, drop_line, mouse, scaled_px,
+    style,
+};
+
+const TAB_LIST_END_HEIGHT: f32 = 64.;
+pub(crate) const TAB_LIST_OVERDRAW: f32 = 64.;
+
+struct VisibleRows {
+    rows: Vec<Row>,
+    swept: Vec<TabId>,
+    inline: Option<TabId>,
+}
+
+impl Browser {
+    pub(super) fn render_tab_list(
+        &self,
+        panel: PanelId,
+        inline: Option<TabId>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let rows = match self.sidebar_search.needle() {
+            Some(needle) => self.searched_tab_rows(panel, needle),
+            None => self.tree.rows(panel),
+        };
+        let show_actions = !self.sidebar_is_previewing_or_filtering();
+        let state = if show_actions {
+            &self.commands.scroll
+        } else {
+            &self.sidebar_search.tab_list
+        };
+        let footer_count = if show_actions { 2 } else { 0 };
+        resize_tab_list(state, rows.len() + footer_count);
+        let height = self.tab_list_height(&rows, inline, show_actions);
+        let visible = VisibleRows {
+            rows,
+            swept: self.ranged_tabs(),
+            inline,
+        };
+        let render =
+            cx.processor(move |this, index, _, cx| this.render_list_item(&visible, index, cx));
+        let list = list(state.clone(), render)
+            .flex_none()
+            .h(height)
+            .max_h_full();
+        v_flex()
+            .id("tab-list")
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .px(scaled_px(self.sidebar_appearance.margin))
+            .child(capture_tab_wheel(cx))
+            .child(list)
+            .when(show_actions, |sidebar| {
+                sidebar.child(self.render_tab_list_end("tab-list-tail", None, cx).flex_1())
+            })
+            .child(self.sidebar_appearance.scrollbar(state))
+    }
+
+    fn tab_list_height(&self, rows: &[Row], inline: Option<TabId>, show_actions: bool) -> Pixels {
+        let appearance = &self.sidebar_appearance;
+        let row_pitch = appearance.row_height() + appearance.margin;
+        let footer = if show_actions {
+            style::NEW_TAB_BUTTON + appearance.margin + TAB_LIST_END_HEIGHT
+        } else {
+            0.
+        };
+        let height = scaled_px(rows.len() as f32 * row_pitch + footer);
+        let visible_preview = inline.filter(|&id| rows.iter().any(|row| row.id == id));
+        let preview = visible_preview.and_then(|id| self.inline_hover_height(id));
+        height + preview.map_or(px(0.), |height| height + scaled_px(appearance.margin))
+    }
+
+    fn render_list_item(
+        &self,
+        visible: &VisibleRows,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let margin = scaled_px(self.sidebar_appearance.margin);
+        if let Some(row) = visible.rows.get(index) {
+            let in_sweep = visible.swept.contains(&row.id);
+            let preview = visible
+                .inline
+                .filter(|&id| id == row.id)
+                .and_then(|id| self.render_inline_hover(id));
+            return v_flex()
+                .gap(margin)
+                .pb(margin)
+                .child(self.render_tab_row(&visible.rows, index, *row, in_sweep, cx))
+                .children(preview)
+                .into_any_element();
+        }
+        if index == visible.rows.len() {
+            return div()
+                .pb(margin)
+                .child(self.render_new_tab_bar(cx))
+                .into_any_element();
+        }
+        let end_marked = matches!(self.drop_marker, Some(DropMarker::End { .. }));
+        let level = end_marked
+            .then(|| self.marker_level(&visible.rows))
+            .flatten();
+        self.render_tab_list_end("tab-list-end", level, cx)
+            .h(scaled_px(TAB_LIST_END_HEIGHT))
+            .into_any_element()
+    }
+
+    fn render_tab_list_end(
+        &self,
+        id: &'static str,
+        level: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        div()
+            .id(id)
+            .relative()
+            .map(|area| mouse::register_blank_panel(area, cx))
+            .when_some(level, |this, level| {
+                this.child(drop_line(level, scaled_px(-self.sidebar_appearance.margin)))
+            })
+            .on_drag_move(
+                cx.listener(|this, event: &DragMoveEvent<DraggedTab>, _, cx| {
+                    if event.bounds.contains(&event.event.position) {
+                        let level_offset = this.level_offset(event.event.position.x);
+                        this.set_drop_marker(Some(DropMarker::End { level_offset }), cx);
+                    }
+                }),
+            )
+            .on_drop(cx.listener(|this, dragged: &DraggedTab, window, cx| {
+                this.drop_tab(dragged.0, window, cx)
+            }))
+    }
+}
+
+fn resize_tab_list(state: &ListState, count: usize) {
+    let previous = state.item_count();
+    if previous != count {
+        let shared = previous.min(count);
+        state.splice(shared..previous, count - shared);
+    }
+}
+
+fn capture_tab_wheel(cx: &Context<Browser>) -> impl IntoElement {
+    let dispatch = cx.listener(|this, event: &ScrollEvent, window, cx| {
+        this.sidebar_scroll(WheelZone::Tabs, event, window, cx);
+    });
+    canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        move |_, hitbox, window, _| {
+            window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture && hitbox.should_handle_scroll(window) {
+                    dispatch(event, window, cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+pub(crate) fn reveal_tab_list_item(list: &ListState, index: usize) {
+    if list.bounds_for_item(index).is_some() {
+        list.scroll_to_reveal_item(index);
+    } else {
+        list.scroll_to(ListOffset {
+            item_ix: index,
+            offset_in_item: px(0.),
+        });
+    }
+}

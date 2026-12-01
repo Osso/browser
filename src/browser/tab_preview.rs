@@ -223,7 +223,7 @@ impl Browser {
         (shows_inline && matches!(display, HoverDisplay::Preview(Some(_)))).then_some(target.id)
     }
 
-    pub(super) fn render_inline_hover(&self, id: TabId) -> Option<impl IntoElement> {
+    fn inline_preview(&self, id: TabId) -> Option<(&Snapshot, Pixels)> {
         let (target, _) = self.visible_hover().filter(|(target, _)| target.id == id)?;
         let HoverDisplay::Preview(Some(snapshot)) = target.display.as_ref()? else {
             return None;
@@ -234,6 +234,15 @@ impl Browser {
         } else {
             scaled_px(style::SIDEBAR_WIDTH * snapshot.aspect)
         };
+        Some((snapshot, height))
+    }
+
+    pub(super) fn inline_hover_height(&self, id: TabId) -> Option<Pixels> {
+        self.inline_preview(id).map(|(_, height)| height)
+    }
+
+    pub(super) fn render_inline_hover(&self, id: TabId) -> Option<impl IntoElement> {
+        let (snapshot, height) = self.inline_preview(id)?;
         Some(
             div()
                 .flex_none()

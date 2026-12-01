@@ -479,7 +479,8 @@ impl Browser {
                 self.open_panel_tab(panel, "mouse.navActTabsPanelLeftClickTabPos", window, cx)
             }
             "scroll" => {
-                let direction = if self.commands.scroll.offset().y == px(0.) {
+                let direction = if self.commands.scroll.scroll_px_offset_for_scrollbar().y == px(0.)
+                {
                     Direction::Next
                 } else {
                     Direction::Previous

@@ -64,7 +64,11 @@ impl Browser {
         let Some((index, key)) = chosen.or_else(|| results.first()) else {
             return;
         };
-        let Some(bounds) = self.sidebar_search.scroll.bounds_for_item(*index) else {
+        let bounds = match key {
+            ResultKey::Tab(_) => self.sidebar_search.tab_list.bounds_for_item(*index),
+            ResultKey::Bookmark(_) => self.sidebar_search.scroll.bounds_for_item(*index),
+        };
+        let Some(bounds) = bounds else {
             return;
         };
         cx.stop_propagation();

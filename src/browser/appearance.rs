@@ -2,8 +2,8 @@
 
 use std::time::Duration;
 
-use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode, ScrollbarPlacement};
-use gpui_kit::{Rgba, ScrollHandle, SharedString, WindowAppearance, px, rgb, rgba};
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarHandle, ScrollbarMode, ScrollbarPlacement};
+use gpui_kit::{Rgba, SharedString, WindowAppearance, px, rgb, rgba};
 
 use super::style;
 use crate::prefs::Prefs;
@@ -95,7 +95,7 @@ impl SidebarAppearance {
         if self.dark { dark } else { rgb(light) }
     }
 
-    pub fn scrollbar(&self, handle: &ScrollHandle) -> Scrollbar {
+    pub fn scrollbar(&self, handle: &(impl ScrollbarHandle + Clone)) -> Scrollbar {
         self.scrollbar.render(handle, self)
     }
 }
@@ -148,7 +148,11 @@ impl ScrollbarAppearance {
         }
     }
 
-    fn render(&self, handle: &ScrollHandle, appearance: &SidebarAppearance) -> Scrollbar {
+    fn render(
+        &self,
+        handle: &(impl ScrollbarHandle + Clone),
+        appearance: &SidebarAppearance,
+    ) -> Scrollbar {
         if !self.plain {
             return Scrollbar::vertical(handle).mode(ScrollbarMode::Scrolling);
         }

@@ -277,10 +277,10 @@ impl Browser {
     fn scroll_area_contains(&self, prefs: &Prefs, x: Pixels) -> bool {
         let scroll = &self.commands.scroll;
         if prefs.bool("mouse.scrollThroughTabsExceptOverflow") {
-            return scroll.max_offset().y > px(0.);
+            return scroll.max_offset_for_scrollbar().y > px(0.);
         }
         let area = prefs.int("mouse.scrollThroughTabsScrollArea");
-        let bounds = scroll.bounds();
+        let bounds = scroll.viewport_bounds();
         match area.cmp(&0) {
             std::cmp::Ordering::Greater => x > bounds.right() - scaled_px(area as f32),
             std::cmp::Ordering::Less => x < bounds.left() + scaled_px(area.abs() as f32),

@@ -137,6 +137,7 @@ pub(super) fn next_result(
 pub(super) struct SidebarSearch {
     pub(super) input: Entity<InputState>,
     pub(super) scroll: ScrollHandle,
+    pub(super) tab_list: ListState,
     query: Query,
     preview: Option<Destination>,
     selected: Option<ResultKey>,
@@ -149,6 +150,11 @@ impl SidebarSearch {
         Self {
             input: cx.new(|cx| InputState::new(window, cx).placeholder("Search sidebar")),
             scroll: ScrollHandle::new(),
+            tab_list: ListState::new(
+                0,
+                ListAlignment::Top,
+                scaled_px(super::sidebar::TAB_LIST_OVERDRAW),
+            ),
             query: Query::Empty,
             preview: None,
             selected: None,
@@ -373,6 +379,10 @@ impl Browser {
         self.selection.clear();
         self.bookmarks.reset_search_folders();
         self.sidebar_search.scroll.set_offset(point(px(0.), px(0.)));
+        self.sidebar_search.tab_list.scroll_to(ListOffset {
+            item_ix: 0,
+            offset_in_item: px(0.),
+        });
         self.sync_history_search(cx);
         if self.sidebar_destination() == Destination::Bookmarks {
             self.request_bookmark_icons();
@@ -444,7 +454,12 @@ impl Browser {
     ) {
         self.selection.clear();
         self.sidebar_search.selected = Some(key.clone());
-        self.sidebar_search.scroll.scroll_to_item(*index);
+        match key {
+            ResultKey::Tab(_) => {
+                super::sidebar::reveal_tab_list_item(&self.sidebar_search.tab_list, *index)
+            }
+            ResultKey::Bookmark(_) => self.sidebar_search.scroll.scroll_to_item(*index),
+        }
         cx.notify();
     }
 

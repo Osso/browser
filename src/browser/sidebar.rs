@@ -144,7 +144,8 @@ fn icon_svg(data: &'static [u8], size: f32, color: impl Into<Hsla>) -> Svg {
         .text_color(color)
 }
 
-const TAB_LIST_END_HEIGHT: f32 = 64.;
+mod tab_rows;
+pub(super) use tab_rows::{TAB_LIST_OVERDRAW, reveal_tab_list_item};
 
 impl Browser {
     pub(super) fn render_sidebar(
@@ -541,93 +542,6 @@ impl Browser {
             self.select_tab(id, window, cx);
         }
         cx.notify();
-    }
-
-    fn render_tab_list(
-        &self,
-        panel: PanelId,
-        inline: Option<TabId>,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let needle = self.sidebar_search.needle();
-        let scroll = if needle.is_some() {
-            &self.sidebar_search.scroll
-        } else {
-            &self.commands.scroll
-        };
-        let rows = match needle {
-            Some(needle) => self.searched_tab_rows(panel, needle),
-            None => self.tree.rows(panel),
-        };
-        let list = self.render_tab_scroll_area(&rows, inline, scroll, needle.is_some(), cx);
-        div()
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .child(list)
-            .child(self.sidebar_appearance.scrollbar(scroll))
-    }
-
-    fn render_tab_scroll_area(
-        &self,
-        rows: &[Row],
-        inline: Option<TabId>,
-        scroll: &ScrollHandle,
-        filtered: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let margin = scaled_px(self.sidebar_appearance.margin);
-        let swept = self.ranged_tabs();
-        v_flex()
-            .id(("tab-list", usize::from(filtered)))
-            .size_full()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(scroll)
-            .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
-                this.sidebar_scroll(WheelZone::Tabs, event, window, cx);
-            }))
-            .px(margin)
-            .gap(margin)
-            .children(rows.iter().enumerate().flat_map(|(index, row)| {
-                let row_element = self
-                    .render_tab_row(rows, index, *row, swept.contains(&row.id), cx)
-                    .into_any_element();
-                let preview = inline
-                    .filter(|id| *id == row.id)
-                    .and_then(|id| self.render_inline_hover(id))
-                    .map(IntoElement::into_any_element);
-                std::iter::once(row_element).chain(preview)
-            }))
-            .when(!self.sidebar_is_previewing_or_filtering(), |list| {
-                list.child(self.render_new_tab_bar(cx))
-                    .child(self.render_tab_list_end(rows, cx))
-            })
-    }
-
-    fn render_tab_list_end(&self, rows: &[Row], cx: &mut Context<Self>) -> Stateful<Div> {
-        let end_marked = matches!(self.drop_marker, Some(DropMarker::End { .. }));
-        let end_level = end_marked.then(|| self.marker_level(rows)).flatten();
-        div()
-            .id("tab-list-end")
-            .relative()
-            .flex_1()
-            .min_h(scaled_px(64.))
-            .map(|area| mouse::register_blank_panel(area, cx))
-            .when_some(end_level, |this, level| {
-                this.child(drop_line(level, scaled_px(-self.sidebar_appearance.margin)))
-            })
-            .on_drag_move(
-                cx.listener(|this, event: &DragMoveEvent<DraggedTab>, _, cx| {
-                    if event.bounds.contains(&event.event.position) {
-                        let level_offset = this.level_offset(event.event.position.x);
-                        this.set_drop_marker(Some(DropMarker::End { level_offset }), cx);
-                    }
-                }),
-            )
-            .on_drop(cx.listener(|this, dragged: &DraggedTab, window, cx| {
-                this.drop_tab(dragged.0, window, cx)
-            }))
     }
 
     fn render_tab_row(

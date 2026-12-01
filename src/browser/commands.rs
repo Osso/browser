@@ -53,7 +53,7 @@ impl Timeline {
 
 pub(super) struct CommandState {
     pub(super) sidebar_open: bool,
-    pub(super) scroll: ScrollHandle,
+    pub(super) scroll: ListState,
     previous_panel: Option<PanelId>,
     activation: Timeline,
     panel_activation: HashMap<PanelId, Timeline>,
@@ -66,7 +66,11 @@ impl Default for CommandState {
     fn default() -> Self {
         Self {
             sidebar_open: true,
-            scroll: ScrollHandle::new(),
+            scroll: ListState::new(
+                0,
+                ListAlignment::Top,
+                super::style::scaled_px(super::sidebar::TAB_LIST_OVERDRAW),
+            ),
             previous_panel: None,
             activation: Timeline::default(),
             panel_activation: HashMap::new(),
@@ -234,7 +238,10 @@ impl Browser {
     pub(super) fn remember_panel(&mut self, panel: PanelId) {
         if self.active_panel != panel {
             self.commands.previous_panel = Some(self.active_panel);
-            self.commands.scroll.set_offset(point(px(0.), px(0.)));
+            self.commands.scroll.scroll_to(ListOffset {
+                item_ix: 0,
+                offset_in_item: px(0.),
+            });
         }
     }
 
@@ -374,11 +381,13 @@ impl Browser {
                 _ => self.tree.toggle_fold(tab),
             }
         }
+        self.session_changed(cx);
         cx.notify();
     }
 
     pub(super) fn fold_inactive_branches(&mut self, cx: &mut Context<Self>) {
         self.tree.fold_inactive(self.active_panel, self.active);
+        self.session_changed(cx);
         cx.notify();
     }
 
@@ -471,21 +480,25 @@ impl Browser {
             .iter()
             .position(|row| row.id == id)
         {
-            self.commands.scroll.scroll_to_item(index);
+            super::sidebar::reveal_tab_list_item(&self.commands.scroll, index);
             cx.notify();
         }
     }
 
     pub(super) fn scroll_panel(&self, direction: Direction, cx: &mut Context<Self>) {
         match direction {
-            Direction::Previous => self.commands.scroll.set_offset(point(px(0.), px(0.))),
-            Direction::Next => self.commands.scroll.scroll_to_bottom(),
+            Direction::Previous => self.commands.scroll.scroll_to(ListOffset {
+                item_ix: 0,
+                offset_in_item: px(0.),
+            }),
+            Direction::Next => self.commands.scroll.scroll_to_end(),
         }
         cx.notify();
     }
 
     pub(super) fn toggle_pin(&mut self, tab: TabId, cx: &mut Context<Self>) {
         self.tree.set_pinned(tab, !self.tree.is_pinned(tab));
+        self.session_changed(cx);
         cx.notify();
     }
 

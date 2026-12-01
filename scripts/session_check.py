@@ -151,8 +151,8 @@ def assert_initial_sidebar(probe, before):
                 f"panel {index} did not show both tabs in its count")
     x, y = FIRST_PINNED_TILE
     icon = pixels(image, (x - 5, y - 5, 11, 11))
-    require(any(g > r + 12 and g > b + 12 for r, g, b in icon),
-            "pinned row did not paint its cached green favicon")
+    require(any(r > g + 12 and b > g + 12 for r, g, b in icon),
+            "pinned row did not paint its cached magenta favicon")
     probe.context(FIRST_PINNED_TILE)
     probe.menu_item("Unpin")
     probe.seat.key("Escape")
