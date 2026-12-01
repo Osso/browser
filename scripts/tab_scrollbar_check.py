@@ -57,11 +57,15 @@ def thumb_length(path):
     # The default plain thumb is dark neutral gray and spans part of the right edge.
     # A continuous run excludes isolated dividers, edge pixels and text.
     with Image.open(path) as image:
-        column = SIDEBAR_WIDTH - round(5 * SCALE)
-        strip = image.crop((column, TAB_TOP, column + 1, SCREEN_HEIGHT - 5)).convert("RGB")
-        colors = (strip.getpixel((0, y)) for y in range(strip.height))
-        gray = (82 <= red <= 140 and red == green == blue for red, green, blue in colors)
-        return max((sum(1 for _ in run) for match, run in groupby(gray) if match), default=0)
+        left = SIDEBAR_WIDTH - round(10 * SCALE)
+        strip = image.crop((left, TAB_TOP, SIDEBAR_WIDTH, SCREEN_HEIGHT - 5)).convert("RGB")
+    return max(gray_run(strip, column) for column in range(strip.width))
+
+
+def gray_run(strip, column):
+    colors = (strip.getpixel((column, y)) for y in range(strip.height))
+    gray = (82 <= red <= 140 and red == green == blue for red, green, blue in colors)
+    return max((sum(1 for _ in run) for match, run in groupby(gray) if match), default=0)
 
 
 def wait_rows(check, stage, *, present, absent=()):
