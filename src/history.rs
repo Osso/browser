@@ -1,6 +1,7 @@
 //! Persistent browsing history stored as append-only JSON Lines.
 //!
 //! Visit records have the form `{"t": <unix ms>, "url": "...", "title": "..."}`.
+//! Imported visits can also have `t_us`, the original Unix time in microseconds.
 //! Title changes append `{"t": <unix ms>, "url": "...", "title": "...", "kind": "title"}`;
 //! readers fold each title record into the latest visit for its URL. Consecutive
 //! visits to the same URL within 30 seconds merge into one visit to avoid reload
@@ -12,7 +13,7 @@ pub mod access;
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};

@@ -105,10 +105,18 @@ fn import_history(source: &Path, output: &Path) -> Result<Counts> {
         output != source && output != places::wal_path(&source),
         "output must not replace Firefox Places or its WAL"
     );
-    let _lock = lock_history(&output, HistoryAccess::Import).map_err(anyhow::Error::msg)?;
     running::refuse_running_browser(&output)?;
+    let _lock = lock_history(&output, HistoryAccess::Import).map_err(anyhow::Error::msg)?;
     let existing = read_existing(&output)?;
     let rows = places::read_visits(&source)?;
+    merge_visits(&output, existing.as_deref(), rows)
+}
+
+fn merge_visits(
+    output: &Path,
+    existing: Option<&[Record]>,
+    rows: Vec<PlacesVisit>,
+) -> Result<Counts> {
     let mut counts = Counts {
         read: rows.len(),
         ..Counts::default()
@@ -117,13 +125,12 @@ fn import_history(source: &Path, output: &Path) -> Result<Counts> {
         .into_iter()
         .filter_map(|row| translate_visit(row, &mut counts))
         .collect();
-    let additions = deduplicate(existing.as_deref().unwrap_or_default(), &candidates);
+    let additions = deduplicate(existing.unwrap_or_default(), &candidates);
     counts.duplicate = candidates.len() - additions.len();
     counts.imported = additions.len();
     counts.date_range = imported_range(&additions);
     if existing.is_none() || !additions.is_empty() {
-        running::refuse_running_browser(&output)?;
-        write_merged(&output, existing.as_deref().unwrap_or_default(), &additions)?;
+        write_merged(output, existing.unwrap_or_default(), &additions)?;
     }
     Ok(counts)
 }
@@ -208,6 +215,7 @@ fn write_atomic(output: &Path, records: &[&Record]) -> Result<()> {
     let mut temp = tempfile::NamedTempFile::new_in(dir).context("create temporary history file")?;
     write_records(temp.as_file_mut(), records).context("write merged JSON Lines")?;
     temp.as_file().sync_all().context("sync merged history")?;
+    running::refuse_running_browser(output)?;
     temp.persist(output)
         .context("rename temporary history file")?;
     Ok(())

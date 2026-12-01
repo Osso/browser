@@ -145,7 +145,7 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - [ ] The integrated history panel shows newest-first, collapsible day groups with URLs, and groups visits across daylight-saving boundaries
 - [x] Search filters panel visits and clearing the filter restores them; left-click opens in the current tab and middle-click opens a new tab (`history_check.py`: `filter retains only matching visit`, `clearing filter restores all visit titles`, `left-click loads the visit in the active tab`, `middle-click loads the visit in a new tab`, `both old and new tabs remain in the tab list`)
 - [x] Clearing history requires confirmation and empties the panel and file (`history_check.py`: `first Clear history click requests confirmation without erasing`, `second Clear history click empties panel and file`)
-- [ ] `import_history` merges eligible HTTP(S) visits from a Firefox Places copy without losing existing visits or duplicating exact visits; it refuses to replace history in use (`examples/import_history.rs`, `scripts/history_import_check.py`).
+- [x] `import_history` merges eligible HTTP(S) visits from a Firefox Places copy at their original times without losing existing visits or adding duplicates; it refuses to replace history in use (`examples/import_history.rs`, `scripts/history_import_check.py`).
 
 ### Bookmarks
 
