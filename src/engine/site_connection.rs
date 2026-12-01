@@ -1,5 +1,7 @@
 //! Snapshot the main document's connection on the WebKit thread.
 
+use std::{cell::RefCell, rc::Rc};
+
 use futures::channel::mpsc::UnboundedSender;
 use gio::prelude::{ObjectExt as _, TlsCertificateExt as _};
 use url::{Origin, Url};
@@ -86,8 +88,8 @@ fn committed_connection(
     SiteConnection::Site(url.origin(), transport)
 }
 
-fn read_committed_connection(view: &WebView) -> SiteConnection {
-    let Some(url) = view.uri().and_then(|uri| Url::parse(&uri).ok()) else {
+fn read_committed_connection(view: &WebView, rejection: Option<RejectedLoad>) -> SiteConnection {
+    let Some(url) = view_url(view) else {
         return SiteConnection::Unavailable;
     };
     let tls = view
@@ -97,11 +99,21 @@ fn read_committed_connection(view: &WebView) -> SiteConnection {
     let strict_tls = view
         .network_session()
         .is_some_and(|session| session.tls_errors_policy() == TLSErrorsPolicy::Fail);
-    let http_response = url.scheme() == "http" && has_http_response(view, &url);
-    committed_connection(&url, tls, strict_tls, http_response)
+    let has_response = has_network_response(view, &url);
+    if tls.is_none()
+        && !has_response
+        && let Some(rejection) = rejection.filter(|error| error.url == url)
+    {
+        return rejection.connection();
+    }
+    committed_connection(&url, tls, strict_tls, has_response)
 }
 
-fn has_http_response(view: &WebView, url: &Url) -> bool {
+fn view_url(view: &WebView) -> Option<Url> {
+    Url::parse(&view.uri()?).ok()
+}
+
+fn has_network_response(view: &WebView, url: &Url) -> bool {
     let Some(response) = view
         .main_resource()
         .and_then(|resource| resource.response())
@@ -113,6 +125,26 @@ fn has_http_response(view: &WebView, url: &Url) -> bool {
             .uri()
             .and_then(|uri| Url::parse(&uri).ok())
             .is_some_and(|response_url| response_url.origin() == url.origin())
+}
+
+struct RejectedLoad {
+    url: Url,
+    cert: Certificate,
+    started_error_page: bool,
+}
+
+impl RejectedLoad {
+    fn connection(&self) -> SiteConnection {
+        SiteConnection::Site(self.url.origin(), Transport::Rejected(self.cert.clone()))
+    }
+
+    fn start_error_page(&mut self, url: Option<&Url>) -> bool {
+        if self.started_error_page || url != Some(&self.url) {
+            return false;
+        }
+        self.started_error_page = true;
+        true
+    }
 }
 
 pub(super) struct ConnectionSignals([glib::SignalHandlerId; 3]);
@@ -130,29 +162,61 @@ pub(super) fn connect_signals(
     view: &WebView,
     events: &UnboundedSender<Event>,
 ) -> ConnectionSignals {
+    let rejected_load = Rc::new(RefCell::new(None));
     let tx = events.clone();
+    let pending = rejected_load.clone();
     let load = view.connect_load_changed(move |view, event| {
-        let connection = match event {
-            LoadEvent::Started => SiteConnection::Unavailable,
-            LoadEvent::Committed => read_committed_connection(view),
-            _ => return,
-        };
-        publish(&tx, tab, connection);
+        if let Some(connection) = track_load(view, event, &mut pending.borrow_mut()) {
+            publish(&tx, tab, connection);
+        }
     });
     let tx = events.clone();
+    let pending = rejected_load.clone();
     let rejection = view.connect_load_failed_with_tls_errors(move |_, uri, cert, _| {
         if let Ok(url) = Url::parse(uri) {
-            let status = Transport::Rejected(Certificate::read(cert));
-            publish(&tx, tab, SiteConnection::Site(url.origin(), status));
+            let failure = RejectedLoad {
+                url,
+                cert: Certificate::read(cert),
+                started_error_page: false,
+            };
+            publish(&tx, tab, failure.connection());
+            pending.replace(Some(failure));
         }
-        false // Let WebKit handle the failure and show its normal error page.
+        false // Leave the stock WebKit error page in place.
     });
     let tx = events.clone();
     let terminated = view.connect_web_process_terminated(move |_, _| {
+        rejected_load.take();
         publish(&tx, tab, SiteConnection::Unavailable);
     });
     publish(events, tab, SiteConnection::Unavailable);
     ConnectionSignals([load, rejection, terminated])
+}
+
+fn track_load(
+    view: &WebView,
+    event: LoadEvent,
+    rejected_load: &mut Option<RejectedLoad>,
+) -> Option<SiteConnection> {
+    match event {
+        LoadEvent::Started => {
+            // WebKit loads its stock TLS error page as a new document at the
+            // failing URL. Keep its evidence only until that document commits.
+            let started_error_page = rejected_load
+                .as_mut()
+                .is_some_and(|error| error.start_error_page(view_url(view).as_ref()));
+            if !started_error_page {
+                *rejected_load = None;
+            }
+            Some(SiteConnection::Unavailable)
+        }
+        LoadEvent::Redirected => {
+            *rejected_load = None;
+            Some(SiteConnection::Unavailable)
+        }
+        LoadEvent::Committed => Some(read_committed_connection(view, rejected_load.take())),
+        _ => None,
+    }
 }
 
 fn publish(events: &UnboundedSender<Event>, tab: TabId, connection: SiteConnection) {
@@ -211,6 +275,25 @@ mod tests {
             committed_connection(&internal, None, true, false),
             SiteConnection::Internal
         );
+    }
+
+    #[test]
+    fn only_the_first_same_url_error_page_can_keep_a_failed_certificate() {
+        let url = Url::parse("https://localhost:8443/failed").unwrap();
+        let unrelated = Url::parse("https://localhost:8443/unrelated").unwrap();
+        let mut failed = RejectedLoad {
+            url: url.clone(),
+            cert: Certificate {
+                subject: None,
+                issuer: Some("CN=Fixture CA".into()),
+                valid_from: None,
+                valid_until: None,
+            },
+            started_error_page: false,
+        };
+        assert!(!failed.start_error_page(Some(&unrelated)));
+        assert!(failed.start_error_page(Some(&url)));
+        assert!(!failed.start_error_page(Some(&url)));
     }
 
     #[test]

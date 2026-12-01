@@ -29,7 +29,9 @@ UNAVAILABLE = "connection information is unavailable"
 INTERNAL = "this page does not use a site connection"
 BUTTON = (ADDRESS_LEFT + STYLE["ADDRESS_PADDING"] + STYLE["ADDRESS_ICON"] // 2,
           TOOLBAR_CENTER_Y)
-POPUP = (ADDRESS_LEFT, TOOLBAR_HEIGHT - 3, ADDRESS_LEFT + seat_px(370), seat_px(310))
+POPUP_X = ADDRESS_LEFT + STYLE["ADDRESS_PADDING"]
+POPUP = (POPUP_X + seat_px(8), TOOLBAR_HEIGHT + seat_px(10),
+         POPUP_X + seat_px(330), TOOLBAR_HEIGHT + seat_px(288))
 
 
 def make_certificate(directory):
@@ -89,7 +91,7 @@ def serve_page(directory, tls=None):
 class SiteCheck(ToolbarCheck):
     def popup(self, *expected, absent=()):
         def probe():
-            text = ocr(self.snapshot(), POPUP)
+            text = ocr(self.snapshot(), POPUP, psm=11)
             return (all(value in text for value in expected)
                     and not any(value in text for value in absent), text)
         return self.wait(probe)
@@ -110,11 +112,13 @@ class SiteCheck(ToolbarCheck):
 
     def keyboard(self):
         self.seat.key("Escape")
+        self.seat.key("l", ("ctrl",))
+        self.seat.key("Tab", ("shift",))
+        self.seat.screenshot("site-info-keyboard-focus")
         self.seat.key("space")
         self.popup(TITLE, VERIFIED)
         self.seat.key("Escape")
         self.popup(absent=(TITLE,))
-        self.seat.screenshot("site-info-keyboard-focus")
         self.seat.key("Return")
         return self.popup(TITLE, VERIFIED)
 
@@ -155,8 +159,9 @@ class SiteCheck(ToolbarCheck):
     def rejected(self, url):
         self.seat.key("Escape")
         self.location(url, lambda: self.navigate(url))
+        self.page_heading("unacceptable tls certificate")
         self.click_site()
-        return self.popup(TITLE, REJECTED, "127.0.0.1", absent=("tls ready", VERIFIED))
+        return self.popup(TITLE, REJECTED, "127.0.0.1", "private seat ca", absent=(VERIFIED,))
 
 
 def run_suite(binary, out, directory):
