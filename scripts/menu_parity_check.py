@@ -318,14 +318,14 @@ def check_bookmark_sort(probe, anchor):
     click_bookmark_item(probe, anchor, "Sort")
     click_bookmark_item(probe, anchor, "Newest first", skip_icon=True)
 
-    def sorted_leaves(image):
-        newer = text_positions(image, "Second Leaf", SIDEBAR)
-        older = text_positions(image, "Research Leaf", SIDEBAR)
-        if newer and older and newer[0][1] < older[0][1]:
-            return {"newer_y": newer[0][1], "older_y": older[0][1]}
-        return None
+    path = probe.seat.out / "data/browser/bookmarks.json"
 
-    probe.wait("bookmarks-newest-first", sorted_leaves)
+    def sorted_leaves():
+        nodes = json.loads(path.read_text())["nodes"]
+        indices = {node["title"]: node["index"] for node in nodes if node["parent"] == 3}
+        return indices if indices == {"Second Leaf": 0, "Research Leaf": 1} else None
+
+    probe.observations["bookmarks-newest-first"] = wait_for("bookmark sort did not persist", sorted_leaves)
     probe.seat.key("Escape")
 
 
