@@ -148,8 +148,10 @@ impl Browser {
             .filter(|&panel| self.panel_shown(panel))
             .collect();
         let hidden_exists = shown.len() < PANELS.len();
-        let width = nav_button_width(shown.len() + usize::from(hidden_exists) + 3);
-        let fit = |button: Stateful<Div>| button.w(scaled_px(width));
+        let panel_buttons = shown.len() + usize::from(hidden_exists);
+        let (panel_width, control_width) = nav_button_widths(panel_buttons);
+        let fit_panel = |button: Stateful<Div>| button.w(scaled_px(panel_width));
+        let fit_control = |button: Stateful<Div>| button.w(scaled_px(control_width));
         nav_bar_frame()
             .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
                 this.switch_panel_by_wheel(event, window, cx)
@@ -157,16 +159,16 @@ impl Browser {
             .children(
                 shown
                     .into_iter()
-                    .map(|panel| fit(self.render_panel_button(panel, cx))),
+                    .map(|panel| fit_panel(self.render_panel_button(panel, cx))),
             )
             .when(hidden_exists, |this| {
-                this.child(fit(self.render_hidden_panels_toggle(cx)))
+                this.child(fit_panel(self.render_hidden_panels_toggle(cx)))
             })
-            .child(fit(self.render_bookmarks_button(cx)))
+            .child(fit_control(self.render_bookmarks_button(cx)))
             .child(div().flex_1())
-            .child(fit(self.render_history_button(cx)))
+            .child(fit_control(self.render_history_button(cx)))
             .child(div().w(scaled_px(style::NAV_CONTROL_SPACER)).flex_none())
-            .child(fit(self.render_settings_button(cx)))
+            .child(fit_control(self.render_settings_button(cx)))
     }
 
     fn render_hidden_panels_toggle(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -805,12 +807,20 @@ fn nav_bar_frame() -> Stateful<Div> {
         .text_color(style::toolbar_fg())
 }
 
-fn nav_button_width(buttons: usize) -> f32 {
+fn nav_button_widths(panel_buttons: usize) -> (f32, f32) {
+    const CONTROLS: f32 = 3.0;
+    let panels = panel_buttons as f32;
     // The stretch and separator use two extra flex slots in the nav bar.
-    let gaps = (buttons + 1) as f32 * style::GRID_GAP;
+    let gaps = (panels + CONTROLS + 1.0) * style::GRID_GAP;
     let spacing = style::GRID_INSET + style::MARGIN + style::NAV_CONTROL_SPACER + gaps;
     let available = style::SIDEBAR_WIDTH - spacing;
-    style::NAV_BUTTON.min((available / buttons as f32).floor())
+    // Keep panel spacing close to Sidebery when the added bookmark button crowds it.
+    let min_control_width = style::NAV_ICON + style::MARGIN;
+    let panel_space = available - CONTROLS * min_control_width;
+    let panel_width = style::NAV_BUTTON.min((panel_space / panels).floor());
+    let control_space = available - panels * panel_width;
+    let control_width = style::NAV_BUTTON.min((control_space / CONTROLS).floor());
+    (panel_width, control_width)
 }
 
 fn nav_button(

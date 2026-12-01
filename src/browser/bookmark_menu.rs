@@ -7,7 +7,8 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
 use super::bookmarks_panel::BookmarkOpen;
-use super::{Browser, sidebar::PANELS, style};
+use super::style::{self, scaled_px};
+use super::{Browser, sidebar::PANELS};
 use crate::bookmarks::{BookmarkId, Bookmarks, Drop, Kind, Node, Sort};
 
 const MENU_WIDTH: f32 = 218.;
@@ -120,8 +121,8 @@ impl Browser {
     ) {
         log::error!("bookmarks: {error:#}");
         let origin = point(
-            px(style::MARGIN),
-            px(style::SIDEBAR_TOP + style::NAV_HEIGHT),
+            scaled_px(style::MARGIN),
+            scaled_px(style::SIDEBAR_TOP + style::NAV_HEIGHT),
         );
         self.show_bookmark_popup(origin, View::Error(format!("{error:#}")), window, cx);
     }
@@ -350,25 +351,25 @@ impl Browser {
         cx: &mut Context<Self>,
     ) -> Option<Deferred> {
         let popup = self.bookmarks.popup.as_ref()?;
-        let width = match popup.view {
+        let width = scaled_px(match popup.view {
             View::Menu { .. } => MENU_WIDTH,
             _ => EDITOR_WIDTH,
-        };
+        });
         let viewport = window.viewport_size();
-        let x = popup.origin.x.min((viewport.width - px(width)).max(px(0.)));
+        let x = popup.origin.x.min((viewport.width - width).max(px(0.)));
         let y = popup
             .origin
             .y
-            .min((viewport.height - px(POPUP_MAX_HEIGHT)).max(px(0.)));
+            .min((viewport.height - scaled_px(POPUP_MAX_HEIGHT)).max(px(0.)));
         let panel = v_flex()
             .id("bookmark-popup")
             .track_focus(&self.bookmarks.focus)
             .absolute()
             .top(y)
             .left(x)
-            .w(px(width))
+            .w(width)
             .max_w_full()
-            .rounded(px(style::RADIUS))
+            .rounded(scaled_px(style::RADIUS))
             .border_1()
             .border_color(style::indent_line())
             .bg(style::frame_bg())
@@ -521,7 +522,7 @@ fn menu_button(index: usize, label: &'static str) -> Button {
     Button::new(("bookmark-menu-item", index))
         .ghost()
         .w_full()
-        .h(px(MENU_ROW_HEIGHT))
+        .h(scaled_px(MENU_ROW_HEIGHT))
         .px_2()
         .text_sm()
         .child(div().w_full().text_left().child(label))

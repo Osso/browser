@@ -81,16 +81,16 @@ ADDRESS_TEXT_LEFT = (ADDRESS_LEFT + STYLE["ADDRESS_PADDING"]
 ADDRESS_REGION = (ADDRESS_TEXT_LEFT, ADDRESS_TOP + 2,
                   ADDRESS_RIGHT - STYLE["ADDRESS_RADIUS"], ADDRESS_BOTTOM - 2)
 ADDRESS_CLICK = ((ADDRESS_LEFT + ADDRESS_RIGHT) // 2, TOOLBAR_CENTER_Y)
-STAR_SIZE = ADDRESS_HEIGHT - 2
+STAR_SIZE = ADDRESS_HEIGHT - seat_px(2)
 STAR_X = ADDRESS_RIGHT - STYLE["ADDRESS_PADDING"] - STAR_SIZE // 2
 BOOKMARK_STAR = (STAR_X, TOOLBAR_CENTER_Y)
 BOOKMARK_STAR_REGION = (STAR_X - STAR_SIZE // 2, ADDRESS_TOP,
                         STAR_X + STAR_SIZE // 2, ADDRESS_BOTTOM)
 # Match the clamped popup at the mouse position (bookmark_menu.rs).
-BOOKMARK_MENU_WIDTH = 218
-BOOKMARK_EDITOR_WIDTH = 320
-BOOKMARK_POPUP_MAX_HEIGHT = 302
-BOOKMARK_MENU_ROW_HEIGHT = 29
+BOOKMARK_MENU_WIDTH = seat_px(218)
+BOOKMARK_EDITOR_WIDTH = seat_px(320)
+BOOKMARK_POPUP_MAX_HEIGHT = seat_px(302)
+BOOKMARK_MENU_ROW_HEIGHT = seat_px(29)
 
 
 def bookmark_menu_item(bounds, index):
@@ -102,8 +102,9 @@ def bookmark_popup(anchor, *, editor=False):
     width = BOOKMARK_EDITOR_WIDTH if editor else BOOKMARK_MENU_WIDTH
     x = min(anchor[0], SCREEN_WIDTH - width)
     y = min(anchor[1], SCREEN_HEIGHT - BOOKMARK_POPUP_MAX_HEIGHT)
-    height = 225 if editor else 205
-    return x + 5, y + 5, x + width - 5, y + height
+    height = seat_px(225 if editor else 205)
+    inset = seat_px(5)
+    return x + inset, y + inset, x + width - inset, y + height
 
 
 SUGGESTION_TOP = ADDRESS_BOTTOM + STYLE["SUGGESTION_OFFSET"]

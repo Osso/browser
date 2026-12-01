@@ -11,7 +11,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::bookmark_menu::BookmarkPopup;
-use super::{BookmarkCurrent, Browser, SidebarView, style};
+use super::style::{self, scaled_px};
+use super::{BookmarkCurrent, Browser, SidebarView};
 use crate::bookmarks::{BookmarkId, Bookmarks, Drop, Kind, Node, OTHER, ROOTS};
 use crate::engine::{Command, TabId};
 use crate::tabs::PanelId;
@@ -109,9 +110,9 @@ impl Render for BookmarkDragPreview {
         div()
             .px_2()
             .py_1()
-            .max_w(px(220.))
+            .max_w(scaled_px(220.))
             .truncate()
-            .rounded(px(style::RADIUS))
+            .rounded(scaled_px(style::RADIUS))
             .bg(style::toolbar_bg())
             .text_color(style::active_fg())
             .child(self.0.clone())
@@ -303,8 +304,8 @@ impl Browser {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .px(px(style::MARGIN))
-            .gap(px(style::MARGIN))
+            .px(scaled_px(style::MARGIN))
+            .gap(scaled_px(style::MARGIN))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
@@ -337,10 +338,10 @@ impl Browser {
             .id(("bookmark-row", id as usize))
             .relative()
             .flex_none()
-            .h(px(style::TAB_HEIGHT))
-            .rounded(px(style::RADIUS))
+            .h(scaled_px(style::TAB_HEIGHT))
+            .rounded(scaled_px(style::RADIUS))
             .gap_1()
-            .pl(px(depth as f32 * style::INDENT + style::TAB_PADDING))
+            .pl(scaled_px(depth as f32 * style::INDENT + style::TAB_PADDING))
             .pr_1()
             .hover(|row| row.bg(style::hover_overlay()))
             .child(self.render_bookmark_row_content(node))
@@ -369,7 +370,7 @@ impl Browser {
         if node.kind == Kind::Separator {
             return div()
                 .w_full()
-                .h(px(1.))
+                .h(scaled_px(1.))
                 .bg(style::indent_line())
                 .into_any_element();
         }
@@ -389,7 +390,7 @@ impl Browser {
 
     fn render_bookmark_twisty(&self, node: &Node) -> Div {
         div()
-            .size(px(style::INDENT))
+            .size(scaled_px(style::INDENT))
             .flex_none()
             .when(node.kind == Kind::Folder, |slot| {
                 let icon = if self.bookmarks.folded.contains(&node.id) {
@@ -400,14 +401,14 @@ impl Browser {
                 slot.child(
                     svg()
                         .path(icon.path())
-                        .size(px(style::INDENT))
+                        .size(scaled_px(style::INDENT))
                         .text_color(style::frame_fg()),
                 )
             })
     }
 
     fn render_bookmark_icon(&self, node: &Node) -> Div {
-        let size = px(style::FAVICON);
+        let size = scaled_px(style::FAVICON);
         let slot = div().size(size).flex_none();
         if node.kind == Kind::Folder {
             return slot.child(
@@ -534,7 +535,7 @@ fn paint_drop_marker(row: Stateful<Div>, id: BookmarkId, marker: Option<Drop>) -
         .absolute()
         .left_0()
         .right_0()
-        .h(px(1.))
+        .h(scaled_px(1.))
         .bg(style::accent());
     match marker {
         Drop::Before(_) => row.child(line.top_0()),
