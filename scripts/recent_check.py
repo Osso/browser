@@ -24,9 +24,11 @@ from history_check import (
 from layout import (
     CLOCK, FIRST_TAB_ROW, HIDDEN_PANELS_BUTTON, HISTORY_DAYS,
     HISTORY_FAVICON_X, SIDEBAR_SEARCH_CLICK, HIDDEN_PANELS_ROWS, PANEL_TABS, RECENT_ROWS,
-    ROOT, SIDEBAR_WIDTH, STYLE, TAB_LIST_REGION, seat_px, sidebar_button, tab_row,
+    ROOT, SIDEBAR_WIDTH, STYLE, TAB_LIST_REGION, TAB_LIST_TOP, TAB_PITCH,
+    panel_nav_slot, seat_px, tab_row,
 )
 from seat import FIXTURES, Seat, serve_fixtures
+from tab_menu_check import text_positions
 
 FAVICON_COLOR = (24, 229, 183)
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
@@ -89,7 +91,7 @@ def check_single(checks, seat, base):
         matched = "recently closed" in text and "birch grove" in text and bool(re.search(r"\d\d:\d\d", text))
         if not matched:
             return False, text
-        x = STYLE["MARGIN"] + seat_px(6) + STYLE["FAVICON"] // 2
+        x = 2 * STYLE["MARGIN"] + seat_px(6) + STYLE["FAVICON"] // 2
         _, y = word_point(image, RECENT_ROWS, "Birch")
         with Image.open(image) as screen:
             pixel = screen.convert("RGB").getpixel((x, y))
@@ -149,12 +151,25 @@ def visit_favicon_visible():
     return observe
 
 
+def close_folded(checks, seat):
+    warning = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, 2 * TAB_PITCH)
+
+    def has_confirm(image):
+        points = text_positions(image, "Close tabs", warning)
+        return bool(points), str(points)
+
+    image = checks.check(seat, "folded close asks before removing both tabs", has_confirm,
+                         action=lambda: seat.click(*FIRST_TAB_ROW, button="middle"))
+    confirm, = text_positions(image, "Close tabs", warning)
+    seat.click(*confirm)
+
+
 def check_branch(checks, seat, base):
     cedar, birch = (url(base, name) for name in ("cedar", "birch"))
     open_subpanel(seat, "Reddit")
     checks.check(seat, "Reddit panel keeps a sibling open", contains(PAGE, "landing one"),
                  action=lambda: new_page(seat, url(base, "alpine")))
-    open_reddit_recent = lambda: open_subpanel(seat, "Recently", sidebar_button(2))
+    open_reddit_recent = lambda: open_subpanel(seat, "Recently", panel_nav_slot(2, 7))
     checks.check(seat, "branch parent loads Cedar", contains(PAGE, "landing three"),
                  action=lambda: new_page(seat, cedar))
     checks.check(seat, "branch child loads Birch", contains(PAGE, "landing two"),
@@ -162,8 +177,8 @@ def check_branch(checks, seat, base):
     fold = (STYLE["MARGIN"] + STYLE["TAB_PADDING"] + STYLE["FAVICON"] // 2, FIRST_TAB_ROW[1])
     checks.check(seat, "folding hides the child", contains(TAB_LIST_REGION, "cedar", absent=("birch",)),
                  action=lambda: seat.click(*fold))
-    checks.check(seat, "closing folded parent removes its branch", contains(TAB_LIST_REGION, "alpine", absent=("cedar", "birch")),
-                 action=lambda: seat.click(*FIRST_TAB_ROW, button="middle"))
+    close_folded(checks, seat)
+    checks.check(seat, "closing folded parent removes its branch", contains(TAB_LIST_REGION, "alpine", absent=("cedar", "birch")))
     image = checks.check(seat, "closed branch exposes parent child and branch action", contains(RECENT_ROWS, "cedar", "birch", "branch"),
                          action=open_reddit_recent)
     offset = len(read_log(seat))
@@ -171,8 +186,8 @@ def check_branch(checks, seat, base):
                  action=lambda: click_word(seat, image, RECENT_ROWS, "Branch"))
     seat.key("Escape")
     checks.check(seat, "branch restores at its original Reddit position and stays folded", titles_in_order("Cedar Meadow", "Alpine", absent=("Birch",)))
-    checks.check(seat, "close the restored branch again", contains(TAB_LIST_REGION, "alpine", absent=("cedar", "birch")),
-                 action=lambda: seat.click(*FIRST_TAB_ROW, button="middle"))
+    close_folded(checks, seat)
+    checks.check(seat, "close the restored branch again", contains(TAB_LIST_REGION, "alpine", absent=("cedar", "birch")))
     image = checks.check(seat, "Recently closed lists the branch again", contains(RECENT_ROWS, "cedar", "birch"),
                          action=open_reddit_recent)
     offset = len(read_log(seat))
@@ -234,7 +249,7 @@ def check_menu(checks, seat, base):
     checks.check(seat, "delete site leaves the other host in the history file", count_title(seat, "Cedar Meadow", 1))
     history_menu_action(checks, seat, "Cedar", "Open", "Open", contains(PAGE, "landing three"))
     seat.click(*CLOCK)
-    image = checks.check(seat, "hidden menu opens History as a sidebar subpanel", contains(RECENT_ROWS, "Today", "Cedar Meadow"),
+    image = checks.check(seat, "hidden menu opens the History panel", contains(HISTORY_DAYS, "Today", "Cedar Meadow"),
                          action=lambda: open_subpanel(seat, "History"))
     check_history_row_drop(checks, seat, base, image)
 
@@ -243,7 +258,7 @@ def check_history_row_drop(checks, seat, base, image):
     cedar = url(base.replace("127.0.0.1", "localhost"), "cedar")
     offset = len(read_log(seat))
     checks.check(seat, "dropping on a tab row opens a new tab", opened_tabs(seat, [cedar], offset),
-                 action=lambda: seat.drag(word_point(image, RECENT_ROWS, "Cedar"), FIRST_TAB_ROW))
+                 action=lambda: seat.drag(word_point(image, HISTORY_DAYS, "Cedar"), FIRST_TAB_ROW))
     both = title_count(TAB_LIST_REGION, "Cedar Meadow", 2)
     image = checks.check(seat, "the new tab appears under its drop target", both)
 
@@ -358,7 +373,16 @@ def branch_container(profile):
     config = profile / "config/browser"
     config.mkdir(parents=True)
     (config / "containers.toml").write_text('[[container]]\nid="work"\nname="Work"\ncolor="orange"\nicon="briefcase"\n')
-    (config / "prefs.toml").write_text('"panels.reddit.default_container" = "work"\n')
+    (config / "prefs.toml").write_text('"panels.reddit.default_container" = "work"\n' + PLACEMENT_PREF)
+
+
+PLACEMENT_PREF = '"tabs.move_new_tab" = "start"\n'
+
+
+def close_fixture(profile):
+    config = profile / "config/browser"
+    config.mkdir(parents=True)
+    (config / "prefs.toml").write_text(PLACEMENT_PREF)
 
 
 def run_suite(out, app, fixtures):
@@ -369,6 +393,7 @@ def run_suite(out, app, fixtures):
     server = serve_fixtures(fixtures)
     base = f"http://127.0.0.1:{server.server_port}"
     try:
+        close_fixture(out / "closed")
         branch_container(out / "branch")
         history_fixture(out / "history", base)
         paging_fixture(out / "paging", base)

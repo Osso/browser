@@ -197,7 +197,7 @@ def close_and_restore_case(probe):
     undo, _ = probe.notice("Undo", count=2)
     require(undo[1] < first[1], "older notice did not move above the new notice")
     probe.seat.click(*undo)
-    probe.locate("Delta")
+    fold(probe, "Delta")
     probe.locate("Ember")
     dismiss, = probe.notice("Dismiss")
     probe.seat.click(*dismiss)
@@ -205,6 +205,18 @@ def close_and_restore_case(probe):
     image = probe.seat.screenshot("restored-group-rows")
     rows = {word for word, _, _ in words(image, TAB_REGION)}
     require(not ({"Birch", "Cedar"} & rows), "undo of an older group restored another close")
+    probe.seat.key("t", ("ctrl", "shift"))
+    fold(probe, "Birch")
+    cedar = probe.locate("Cedar")
+    probe.seat.click(*cedar, button="middle")
+    probe.wait("cedar-closed", lambda image: True if not text_positions(image, "Cedar", TAB_REGION) else None)
+    probe.context(probe.locate("Birch"))
+    probe.tool(0)
+    probe.locate("Cedar")
+    probe.seat.key("t", ("ctrl", "shift"))
+    time.sleep(.4)
+    image = probe.seat.screenshot("menu-undo-consumed-cedar")
+    require(len(text_positions(image, "Cedar", TAB_REGION)) == 1, "shortcut reopened a consumed row")
 
 
 def close_folded_branch(probe, point):
