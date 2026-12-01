@@ -1053,7 +1053,7 @@ impl Browser {
         } else {
             let rows = self.tree.rows(self.active_panel);
             if let Some(target) = self.marker_drop_for(marker, &rows) {
-                self.tree.move_branch_set(roots, target);
+                self.drop_branches_at_row(roots, target, window, cx);
             }
         }
         for &id in roots {

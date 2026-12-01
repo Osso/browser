@@ -124,16 +124,57 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let container = self.panel(panel).drop_container.clone();
         let from = self.tree.panel(tab);
-        let branch = self.tree.branch(tab);
         self.move_tab_to_panel(tab, panel, window, cx);
         if from != Some(panel) {
-            if let Some(container) = container {
-                let destination = (!container.is_empty()).then_some(container);
-                self.reopen_menu_tabs(&branch, destination, window, cx);
-            }
+            let branch = self.tree.branch(tab);
+            self.apply_drop_container(&branch, panel, window, cx);
         }
+    }
+
+    pub(super) fn drop_branches_at_row(
+        &mut self,
+        roots: &[TabId],
+        target: crate::tabs::Drop,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let branch: Vec<_> = roots.iter().flat_map(|&id| self.tree.branch(id)).collect();
+        let invalid = target
+            .parent
+            .into_iter()
+            .chain(target.before)
+            .any(|id| branch.contains(&id));
+        if invalid {
+            return;
+        }
+        self.tree.move_branch_set(roots, target);
+        self.apply_drop_container(&branch, target.panel, window, cx);
+    }
+
+    fn apply_drop_container(
+        &mut self,
+        branch: &[TabId],
+        panel: PanelId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(container) = self.panel(panel).drop_container else {
+            return;
+        };
+        let destination = (!container.is_empty()).then_some(container);
+        if destination
+            .as_deref()
+            .is_some_and(|id| self.containers.find(id).is_none())
+        {
+            return;
+        }
+        let changed: Vec<_> = branch
+            .iter()
+            .copied()
+            .filter(|id| self.tabs[id].container != destination)
+            .collect();
+        self.reopen_menu_tabs(&changed, destination, window, cx);
     }
 
     pub(super) fn fill_empty_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
