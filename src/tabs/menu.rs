@@ -257,6 +257,22 @@ impl TabTree {
         (roots, doomed)
     }
 
+    /// Moves selected roots in display order unless the target is in the dragged set.
+    pub fn move_branch_set(&mut self, roots: &[TabId], target: Drop) {
+        let carried: HashSet<_> = roots.iter().flat_map(|&id| self.branch(id)).collect();
+        let valid = target
+            .parent
+            .into_iter()
+            .chain(target.before)
+            .all(|id| !carried.contains(&id));
+        if !valid {
+            return;
+        }
+        for &id in roots {
+            self.move_branch(id, target);
+        }
+    }
+
     /// Returns selected branches, omitting any tab already carried by a selected ancestor.
     pub fn branch_roots(&self, ids: &[TabId]) -> Vec<TabId> {
         let selected: HashSet<_> = ids.iter().copied().collect();

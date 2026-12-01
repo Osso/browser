@@ -192,7 +192,7 @@ impl Browser {
                 }),
             )
             .on_drop(cx.listener(|this, dragged: &DraggedTab, window, cx| {
-                this.drop_tab(dragged.0, window, cx)
+                this.drop_tab(dragged, window, cx)
             }))
             .map(|end| self.register_end_transfer(end, cx))
     }

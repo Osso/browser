@@ -1,6 +1,7 @@
 //! The Sidebery-style sidebar: panel nav bar, pinned tabs, the active
 //! panel's tab tree, the new-tab bar, and tab drag and drop.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::component::h_flex;
@@ -19,8 +20,14 @@ use crate::engine::TabId;
 use crate::tabs::{PanelId, PinSlot, Row, Zone};
 
 /// The value carried while a tab is dragged.
-#[derive(Clone, Copy, Debug)]
-pub struct DraggedTab(pub TabId);
+#[derive(Clone, Debug)]
+pub struct DraggedTab(pub TabId, Arc<[TabId]>);
+
+impl DraggedTab {
+    pub(super) fn roots(&self) -> &[TabId] {
+        &self.1
+    }
+}
 
 #[derive(Clone)]
 pub(super) enum SidebarTransfer {
@@ -132,6 +139,7 @@ pub(super) fn icon_svg(data: &'static [u8], size: f32, color: impl Into<Hsla>) -
         .text_color(color)
 }
 
+mod drag_preview;
 mod new_tab;
 mod pinned;
 mod tab_rows;
@@ -278,7 +286,7 @@ impl Browser {
                 }),
             )
             .on_drop(cx.listener(|this, dragged: &DraggedTab, window, cx| {
-                this.drop_tab(dragged.0, window, cx)
+                this.drop_tab(dragged, window, cx)
             }))
     }
 
@@ -409,8 +417,11 @@ impl Browser {
             this.extend_close_range(id, event, cx)
         }))
         .when(!self.sidebar_is_previewing_or_filtering(), |tab| {
-            tab.on_drag(DraggedTab(id), self.drag_preview(id))
-                .map(|row| self.register_tab_hover(row, id, cx))
+            tab.on_drag(
+                self.tab_drag_payload(id),
+                drag_preview::render_drag_preview(cx),
+            )
+            .map(|row| self.register_tab_hover(row, id, cx))
         })
     }
 
@@ -477,7 +488,7 @@ impl Browser {
                 },
             ))
             .on_drop(cx.listener(|this, dragged: &DraggedTab, window, cx| {
-                this.drop_tab(dragged.0, window, cx)
+                this.drop_tab(dragged, window, cx)
             }))
             .map(|row| self.register_row_transfer(row, id, cx))
     }
@@ -753,19 +764,10 @@ impl Browser {
             )
     }
 
-    fn drag_preview(
-        &self,
-        id: TabId,
-    ) -> impl Fn(&DraggedTab, Point<Pixels>, &mut Window, &mut App) -> Entity<DragPreview> + 'static
-    {
-        let title = self
-            .tabs
-            .get(&id)
-            .map_or_else(SharedString::default, |t| t.display_title().clone());
-        move |_, _, _, cx| {
-            let title = title.clone();
-            cx.new(|_| DragPreview { title })
-        }
+    fn tab_drag_payload(&self, id: TabId) -> DraggedTab {
+        let selection = self.selection.menu_targets(&self.tree, id);
+        let roots = self.tree.branch_roots(&selection);
+        DraggedTab(id, roots.into())
     }
 
     /// Whole tree levels the pointer moved left of where the drag started.

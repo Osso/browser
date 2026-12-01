@@ -285,7 +285,9 @@ impl Browser {
                 },
             ))
             .on_drop(cx.listener(move |this, dragged: &DraggedTab, window, cx| {
-                this.drop_tab_on_panel(dragged.0, panel, window, cx)
+                for &tab in dragged.roots() {
+                    this.drop_tab_on_panel(tab, panel, window, cx);
+                }
             }))
             .on_mouse_up(
                 MouseButton::Right,

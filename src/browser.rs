@@ -66,7 +66,7 @@ use history_panel::HistoryPanel;
 use logins::Logins;
 use panel_manager::PanelPopup;
 use panel_nav::NavPopups;
-use sidebar::DropMarker;
+use sidebar::{DraggedTab, DropMarker};
 use sidebar_search::SidebarSearch;
 use tab_close::PendingClose;
 use tab_drag::DragHover;
@@ -1020,20 +1020,21 @@ impl Browser {
     }
 
     /// Drops a dragged tab at the current marker.
-    fn drop_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+    fn drop_tab(&mut self, dragged: &DraggedTab, window: &mut Window, cx: &mut Context<Self>) {
         let marker = self.drop_marker.take();
         self.clear_drag_hover();
-        match marker {
-            Some(DropMarker::Pinned(slot)) => self.tree.pin_at(&[id], slot),
-            Some(_) => {
-                let rows = self.tree.rows(self.active_panel);
-                if let Some(drop) = self.marker_drop_for(marker, &rows) {
-                    self.tree.move_branch(id, drop);
-                }
+        let roots = dragged.roots();
+        if let Some(DropMarker::Pinned(slot)) = marker {
+            self.tree.pin_at(roots, slot);
+        } else {
+            let rows = self.tree.rows(self.active_panel);
+            if let Some(target) = self.marker_drop_for(marker, &rows) {
+                self.tree.move_branch_set(roots, target);
             }
-            None => {}
         }
-        self.finish_tab_move(id, window, cx);
+        for &id in roots {
+            self.finish_tab_move(id, window, cx);
+        }
     }
 
     fn set_drop_marker(&mut self, marker: Option<DropMarker>, cx: &mut Context<Self>) {
