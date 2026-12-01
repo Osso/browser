@@ -284,6 +284,7 @@ def main():
         base = f"http://127.0.0.1:{server.server_address[1]}"
         try:
             with Seat([args.binary], out, env={"RUST_LOG": "browser=debug,warn"}, scale=1.0) as seat:
+                seat.wait_for_window("browser")
                 results = ToolbarCheck(seat, base).run()
         finally:
             server.shutdown()

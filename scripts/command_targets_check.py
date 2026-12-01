@@ -10,13 +10,13 @@ from layout import CONFIG_FILTER, CONFIG_ROW_ACTION, SETTINGS_BUTTON, STYLE
 from mouse_check import PANEL_FIXTURE, TREE_CHORDS, run_case
 from seat import TARGET, serve_fixtures
 
-
 TARGET_KEYS = {
     **PANEL_OPTIONS,
     "shortcuts.switch_to_panel_3": "alt-shift-d",
     "shortcuts.move_tabs_to_panel_1": "alt-shift-v",
     "shortcuts.copy_title": "alt-shift-y",
     "shortcuts.copy_url": "alt-shift-u",
+    "shortcuts.edit_title": "alt-shift-e",
     "shortcuts.search": "alt-shift-s",
 }
 MOVE_KEY = {"shortcuts.move_tab_to_active": "alt-shift-v"}
@@ -25,6 +25,8 @@ COMMAND_PANELS = PANEL_FIXTURE + '''
 id = 80
 kind = "bookmarks"
 name = "Reading List"
+icon = "books"
+color = "blue"
 '''
 
 
@@ -46,6 +48,13 @@ def copy_from_auxiliary_views(check, _):
     seat.key("u", CHORD)
     clipboard_becomes(check, "bookmarks-with-no-selection-copies-active-url",
                       f"{check.base}/sidebar-birch.html")
+    seat.key("c", CHORD)
+    sidebar_has(check, "history-visible-before-edit", "today")
+    seat.key("e", CHORD)
+    seat.type("Edited Birch")
+    seat.key("Return")
+    seat.key("y", CHORD)
+    clipboard_becomes(check, "history-edit-saves-title-on-active-tab", "Edited Birch")
 
 
 def copy_from_filtered_tabs(check, _):
