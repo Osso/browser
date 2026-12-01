@@ -90,6 +90,7 @@ pub(super) enum Action {
     MoveToNewPanel,
     NewPanel,
     EditPanel(PanelId),
+    EditPanelInSidebar(PanelId),
     RemovePanel(PanelId),
     MoveToNewWindow,
     ReopenInNewWindow,
@@ -141,6 +142,7 @@ impl Action {
     fn for_menu_click(&self, modifiers: Modifiers) -> Self {
         match self {
             Self::Sort(key, reverse) if modifiers.alt => Self::SortTree(*key, *reverse),
+            Self::EditPanel(panel) if modifiers.alt => Self::EditPanelInSidebar(*panel),
             Self::SavePanelBookmarks(panel, false) if modifiers.alt => {
                 Self::SavePanelBookmarksAt(*panel)
             }
@@ -291,7 +293,7 @@ impl Browser {
             ),
         ];
         rows.push(("reopen", self.reopen_submenu(ids, cx)));
-        rows.extend(self.site_menu_rows(ids));
+        rows.extend(self.site_menu_rows(ids, cx));
         let can_edit_title = !pinned || self.pinned_titles_visible();
         rows.extend(tab_operations(
             pinned,
@@ -303,7 +305,7 @@ impl Browser {
         rows
     }
 
-    fn site_menu_rows(&self, ids: &[TabId]) -> Vec<NamedRow> {
+    fn site_menu_rows(&self, ids: &[TabId], cx: &App) -> Vec<NamedRow> {
         let site = matches!(ids, [id] if self.tabs.get(id).is_some_and(|tab| {
             tab.url.starts_with("https://") || tab.url.starts_with("http://")
         }));
@@ -312,7 +314,17 @@ impl Browser {
             Row::conditional("Site settings", site, Action::ConfigureSite),
         )];
         if !self.private {
-            rows.push(("open_copy", self.open_copy_submenu(ids)));
+            rows.extend([
+                ("open_copy", self.open_copy_submenu(ids)),
+                (
+                    "copy_in_window",
+                    Row::conditional(
+                        "Open copy in window",
+                        self.other_windows_available(cx),
+                        Action::CopyInWindow,
+                    ),
+                ),
+            ]);
         }
         rows
     }
@@ -331,15 +343,9 @@ impl Browser {
                 Action::ReopenInWindow,
             ),
         ];
-        if !self.private {
-            rows.push(Row::conditional(
-                "Open copy in window",
-                self.other_windows_available(cx),
-                Action::CopyInWindow,
-            ));
-            if ids.iter().any(|&id| !self.is_internal_tab(id)) {
-                rows.extend(self.reopen_container_rows(ids));
-            }
+        if !self.private && ids.iter().any(|&id| !self.is_internal_tab(id)) {
+            rows.push(Row::Separator);
+            rows.extend(self.reopen_container_rows(ids));
         }
         Row::submenu("Reopen in", rows)
     }
@@ -603,28 +609,23 @@ fn tab_operations(
 
 impl Browser {
     fn move_submenu(&self, current: Option<PanelId>, has_other_window: bool) -> Row {
-        let mut rows = Vec::new();
-        if let Some(current) = current {
-            rows.extend(self.panel_move_rows(current));
-        }
-        rows.extend([
+        let mut rows = vec![
             Row::action("New window", Action::MoveToNewWindow),
             Row::conditional("Window…", has_other_window, Action::ChooseWindow),
-        ]);
+        ];
+        if let Some(current) = current {
+            rows.push(Row::Separator);
+            rows.extend(self.panel_move_rows(current));
+            rows.push(Row::action("New panel", Action::MoveToNewPanel));
+        }
         Row::submenu("Move to", rows)
     }
 
-    fn panel_move_rows(&self, current: PanelId) -> [Row; 2] {
-        let panels = self
-            .panel_ids()
+    fn panel_move_rows(&self, current: PanelId) -> impl Iterator<Item = Row> + '_ {
+        self.panel_ids()
             .into_iter()
-            .filter(|&panel| panel != current);
-        let targets =
-            panels.map(|panel| Row::action(self.panel(panel).name.clone(), Action::Move(panel)));
-        [
-            Row::submenu("Panel", targets.collect()),
-            Row::action("New panel", Action::MoveToNewPanel),
-        ]
+            .filter(move |&panel| panel != current)
+            .map(|panel| Row::action(self.panel(panel).name.clone(), Action::Move(panel)))
     }
 }
 

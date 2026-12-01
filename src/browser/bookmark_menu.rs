@@ -19,13 +19,14 @@ mod clipboard;
 use clipboard::parse_bookmark_clipboard;
 mod edit_entry;
 mod folder_picker;
+mod icons;
 mod keyboard;
 mod layout;
 use edit_entry::{EditTarget, Editor, render_editor};
 pub(super) use folder_picker::FolderAction;
 use folder_picker::{FolderPicker, UnusedBookmarks};
 use keyboard::{BookmarkMenuKeyboard, Choice};
-use layout::{MenuPath, MenuRow};
+use layout::{MenuItem, MenuPath, MenuRow};
 
 const MENU_WIDTH: f32 = 218.;
 const EDITOR_WIDTH: f32 = 320.;
@@ -75,6 +76,13 @@ enum Action {
     EditLayout,
     Collapse,
     Delete,
+}
+
+impl Action {
+    fn row(self, label: impl Into<SharedString>) -> MenuItem<Self> {
+        let icon = self.icon();
+        MenuItem::new(label, self).with_icon(icon)
+    }
 }
 
 impl Browser {
@@ -459,7 +467,7 @@ impl Browser {
             MenuPage::Templates(path) => self.render_copy_templates(id, path, cx),
             MenuPage::Layout(path) => {
                 let rows = self.bookmark_layout_rows(node, path);
-                render_bookmark_rows(self.bookmark_menu_keyboard(), id, rows, cx)
+                self.render_bookmark_rows(id, rows, cx)
             }
         }
     }
@@ -479,12 +487,7 @@ impl Browser {
                 Action::Move(node.id),
             )
         });
-        render_menu_items(
-            self.bookmark_menu_keyboard(),
-            id,
-            std::iter::once(back).chain(items),
-            cx,
-        )
+        self.render_bookmark_menu_items(id, std::iter::once(back).chain(items), cx)
     }
 
     fn render_copy_templates(
@@ -498,12 +501,7 @@ impl Browser {
         let items = named_templates(prefs.str("sidebar.copy_templates"))
             .enumerate()
             .map(|(index, (name, _))| (name.to_owned(), Action::CopyTemplate(index)));
-        render_menu_items(
-            self.bookmark_menu_keyboard(),
-            id,
-            std::iter::once((back.0.to_owned(), back.1)).chain(items),
-            cx,
-        )
+        self.render_bookmark_menu_items(id, std::iter::once(back).chain(items), cx)
     }
 
     fn render_bookmark_containers(
@@ -530,8 +528,7 @@ impl Browser {
                 Action::Open(BookmarkOpen::Container(Some(container.id.clone()))),
             )
         });
-        render_menu_items(
-            self.bookmark_menu_keyboard(),
+        self.render_bookmark_menu_items(
             node.id,
             std::iter::once(back).chain(default).chain(named),
             cx,
@@ -551,12 +548,33 @@ impl Browser {
             )
         });
         let back = ("‹ Panel".to_owned(), Action::Menu(MenuPage::Layout(path)));
-        render_menu_items(
-            self.bookmark_menu_keyboard(),
-            bookmark,
-            std::iter::once(back).chain(panels),
-            cx,
-        )
+        self.render_bookmark_menu_items(bookmark, std::iter::once(back).chain(panels), cx)
+    }
+
+    fn render_bookmark_menu_items<L: Into<SharedString>>(
+        &self,
+        id: BookmarkId,
+        items: impl IntoIterator<Item = (L, Action)>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let rows = items
+            .into_iter()
+            .map(|(label, action)| MenuRow::Item(action.row(label)));
+        self.render_bookmark_rows(id, rows, cx)
+    }
+
+    fn render_bookmark_rows(
+        &self,
+        id: BookmarkId,
+        rows: impl IntoIterator<Item = MenuRow<Action>>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let choices = rows
+            .into_iter()
+            .map(|row| row.map(|action| Choice::Bookmark(id, action)));
+        let show_icons = self.prefs.borrow().bool("menu.show_icons");
+        self.bookmark_menu_keyboard()
+            .render_rows("bookmark-menu-rows", choices, show_icons, cx)
     }
 
     fn bookmark_menu_keyboard(&self) -> &BookmarkMenuKeyboard {
@@ -581,34 +599,6 @@ fn now() -> i64 {
     chrono::Utc::now().timestamp_micros()
 }
 
-fn render_menu_items<L: Into<SharedString>>(
-    keyboard: &BookmarkMenuKeyboard,
-    id: BookmarkId,
-    items: impl IntoIterator<Item = (L, Action)>,
-    cx: &mut Context<Browser>,
-) -> AnyElement {
-    render_bookmark_rows(
-        keyboard,
-        id,
-        items
-            .into_iter()
-            .map(|(label, action)| MenuRow::Item(label.into(), action)),
-        cx,
-    )
-}
-
-fn render_bookmark_rows(
-    keyboard: &BookmarkMenuKeyboard,
-    id: BookmarkId,
-    rows: impl IntoIterator<Item = MenuRow<Action>>,
-    cx: &mut Context<Browser>,
-) -> AnyElement {
-    let choices = rows
-        .into_iter()
-        .map(|row| row.map(|action| Choice::Bookmark(id, action)));
-    keyboard.render_rows("bookmark-menu-rows", choices, cx)
-}
-
 fn bookmark_backdrop(cx: &mut Context<Browser>) -> Stateful<Div> {
     div()
         .id("bookmark-backdrop")
@@ -618,16 +608,6 @@ fn bookmark_backdrop(cx: &mut Context<Browser>) -> Stateful<Div> {
         .on_any_mouse_down(cx.listener(|this, _, window, cx| {
             this.close_bookmark_popup(window, cx);
         }))
-}
-
-fn menu_button(index: usize, label: impl Into<SharedString>) -> Button {
-    Button::new(("bookmark-menu-item", index))
-        .ghost()
-        .w_full()
-        .h(scaled_px(MENU_ROW_HEIGHT))
-        .px_2()
-        .text_sm()
-        .child(div().w_full().text_left().child(label.into()))
 }
 
 fn popup_heading(title: &'static str) -> Div {

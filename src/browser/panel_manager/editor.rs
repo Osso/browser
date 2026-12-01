@@ -46,13 +46,14 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         let editor = Editor::new(target, draft, window, cx);
+        editor.focus(window, cx);
         self.hidden_panels_open = false;
         self.panel_popup = Some(PanelPopup::Edit(editor));
         cx.notify();
     }
 
     fn save_panel_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(PanelPopup::Edit(mut editor)) = self.panel_popup.take() else {
+        let Some((place, PanelPopup::Edit(mut editor))) = self.take_panel_form() else {
             return;
         };
         let result = editor
@@ -60,15 +61,15 @@ impl Browser {
             .and_then(|panel| self.persist_panel_edit(editor.target.clone(), panel, window, cx));
         if let Err(error) = result {
             editor.error = Some(error);
-            self.panel_popup = Some(PanelPopup::Edit(editor));
+            self.restore_panel_form(place, PanelPopup::Edit(editor));
         } else if matches!(editor.target, EditTarget::Existing) {
-            self.focus_content(window, cx);
+            self.finish_panel_form(place, window, cx);
         }
         cx.notify();
     }
 
     fn update_panel_draft(&mut self, cx: &mut Context<Self>, update: impl FnOnce(&mut Panel)) {
-        if let Some(PanelPopup::Edit(editor)) = &mut self.panel_popup {
+        if let Some(PanelPopup::Edit(editor)) = self.panel_form_mut() {
             update(&mut editor.draft);
             cx.notify();
         }
@@ -119,7 +120,11 @@ impl Browser {
         )
     }
 
-    fn render_panel_editor(&self, editor: &Editor, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_panel_editor(
+        &self,
+        editor: &Editor,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let creating = !matches!(editor.target, EditTarget::Existing);
         v_flex()
             .gap_1()
@@ -162,7 +167,7 @@ impl Browser {
     fn routing_toggle(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         popup_button("panel-routing", "Routing and drop rules").on_click(cx.listener(
             |this, _, _, cx| {
-                if let Some(PanelPopup::Edit(editor)) = &mut this.panel_popup {
+                if let Some(PanelPopup::Edit(editor)) = this.panel_form_mut() {
                     editor.routing_open = !editor.routing_open;
                     cx.notify();
                 }
@@ -305,17 +310,13 @@ impl Browser {
 }
 
 impl Editor {
-    fn new(
+    pub(super) fn new(
         target: EditTarget,
         draft: Panel,
         window: &mut Window,
         cx: &mut Context<Browser>,
     ) -> Self {
         let name = editor_input("Panel name", draft.name.clone(), window, cx);
-        name.update(cx, |input, cx| {
-            input.focus(window, cx);
-            input.select_all(window, cx);
-        });
         let shortcuts = draft
             .new_tab_buttons
             .iter()
@@ -349,6 +350,13 @@ impl Editor {
             error: None,
             _enter: enter,
         }
+    }
+
+    pub(super) fn focus(&self, window: &mut Window, cx: &mut Context<Browser>) {
+        self.name.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.select_all(window, cx);
+        });
     }
 
     fn panel_from_inputs(&self, containers: &Containers, cx: &App) -> Result<Panel, String> {
@@ -542,13 +550,18 @@ fn editor_footer(creating: bool, cx: &mut Context<Browser>) -> Div {
     h_flex()
         .justify_end()
         .gap_1()
-        .child(cancel_button(cx))
+        .child(cancel_form_button(cx))
         .child(
             popup_button("save-panel", if creating { "Create" } else { "Save" })
                 .border_1()
                 .border_color(style::accent())
                 .on_click(cx.listener(|this, _, window, cx| this.save_panel_editor(window, cx))),
         )
+}
+
+pub(super) fn cancel_form_button(cx: &mut Context<Browser>) -> Stateful<Div> {
+    popup_button("cancel-panel-form", "Cancel")
+        .on_click(cx.listener(|this, _, window, cx| this.cancel_panel_form(window, cx)))
 }
 
 pub(super) fn cancel_button(cx: &mut Context<Browser>) -> Stateful<Div> {

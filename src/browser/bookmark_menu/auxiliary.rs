@@ -1,8 +1,10 @@
 use gpui_kit::*;
 
-use super::layout::{MenuPath, layout_rows};
+use super::icons;
+use super::layout::{MenuItem, MenuPath, layout_rows};
 use super::{Choice, FolderAction, View};
 use crate::bookmarks::{BookmarkId, Drop, OTHER};
+use crate::browser::panel_manager::PanelSettingsTarget;
 use crate::browser::sidebar_search::Destination;
 use crate::browser::{Browser, SidebarView};
 use crate::panel_layout::{AuxiliaryPanel, AuxiliaryPanelKind};
@@ -35,45 +37,54 @@ pub(super) enum Action {
     Paste,
 }
 
-fn bookmark_panel_action(
-    key: &str,
-    panel: Option<&AuxiliaryPanel>,
-) -> Option<(&'static str, Action)> {
-    Some(match key {
-        "collapse" if panel.is_none_or(|panel| !panel.recent) => {
-            ("Collapse all folders", Action::Collapse)
-        }
-        "unload" => ("Unload panel type", Action::Unload),
-        "settings" => ("Panel settings", Action::Settings),
-        "sidebar_settings" => ("Settings in sidebar", Action::SidebarSettings),
-        "paste" => ("Paste bookmarks", Action::Paste),
-        "edit_layout" => ("Edit menu layout", Action::EditLayout),
+fn bookmark_panel_action(key: &str, panel: Option<&AuxiliaryPanel>) -> Option<MenuItem<Action>> {
+    let item = match key {
+        "collapse" => Action::Collapse
+            .row("Collapse all folders", icons::COLLAPSE)
+            .enabled(panel.is_none_or(|panel| !panel.recent)),
+        "unload" => Action::Unload.row("Unload panel type", icons::UNLOAD),
+        "settings" => Action::Settings.row("Panel settings", icons::SETTINGS),
+        "sidebar_settings" => Action::SidebarSettings.row("Settings in sidebar", icons::SETTINGS),
+        "paste" => Action::Paste.row("Paste bookmarks", icons::CLIPBOARD),
+        "edit_layout" => Action::EditLayout.row("Edit menu layout", icons::SETTINGS),
         _ => return configured_bookmark_panel_action(key, panel?),
+    };
+    Some(item)
+}
+
+fn configured_bookmark_panel_action(key: &str, panel: &AuxiliaryPanel) -> Option<MenuItem<Action>> {
+    let rooted = panel.root.is_some();
+    Some(match key {
+        "switch_view" if panel.recent => Action::SwitchView.row("Switch to tree view", icons::TREE),
+        "switch_view" => Action::SwitchView.row("Switch to recent view", icons::CLOCK),
+        "choose_root" => Action::ChooseRoot.row("Choose root folder…", icons::FOLDER),
+        "all_folders" => Action::AllFolders
+            .row("Use all bookmark folders", icons::BOOKMARKS)
+            .enabled(rooted),
+        "auto_convert" => Action::AutoConvert
+            .row(auto_convert_label(panel.auto_convert), icons::RELOAD)
+            .enabled(rooted),
+        "convert_tabs" => Action::Convert
+            .row("Convert to tabs panel", icons::TABS)
+            .enabled(rooted),
+        "hide" => Action::Hide.row("Hide panel", icons::COLLAPSE),
+        "remove" => Action::Remove.row("Remove panel", icons::TRASH),
+        _ => return None,
     })
 }
 
-fn configured_bookmark_panel_action(
-    key: &str,
-    panel: &AuxiliaryPanel,
-) -> Option<(&'static str, Action)> {
-    let rooted = panel.root.is_some();
-    Some(match key {
-        "switch_view" => {
-            let label = if panel.recent {
-                "Switch to tree view"
-            } else {
-                "Switch to recent view"
-            };
-            (label, Action::SwitchView)
+impl Action {
+    pub(super) fn for_click(self, alt: bool) -> Self {
+        match self {
+            Self::Settings if alt => Self::SidebarSettings,
+            Self::SidebarSettings if alt => Self::Settings,
+            action => action,
         }
-        "choose_root" => ("Choose root folder…", Action::ChooseRoot),
-        "all_folders" if rooted => ("Use all bookmark folders", Action::AllFolders),
-        "auto_convert" if rooted => (auto_convert_label(panel.auto_convert), Action::AutoConvert),
-        "convert_tabs" if rooted => ("Convert to tabs panel", Action::Convert),
-        "hide" => ("Hide panel", Action::Hide),
-        "remove" => ("Remove panel", Action::Remove),
-        _ => return None,
-    })
+    }
+
+    fn row(self, label: &'static str, icon: &'static [u8]) -> MenuItem<Self> {
+        MenuItem::new(label, self).with_icon(Some(icon))
+    }
 }
 
 impl Browser {
@@ -126,14 +137,22 @@ impl Browser {
         if input == BOOKMARK_PANEL_DEFAULT && prefs.bool("bookmarks.menuPaste") {
             entries.push(LayoutEntry::Action("paste".into()));
         }
-        let items = layout_rows(&entries, path, Action::Submenu, |id| {
-            bookmark_panel_action(id, panel)
-        });
+        let items = layout_rows(
+            &entries,
+            path,
+            Action::Submenu,
+            |id| bookmark_panel_action(id, panel),
+            prefs.bool("menu.show_disabled"),
+        );
         let choices = items
             .into_iter()
             .map(|row| row.map(|action| Choice::Auxiliary(id, action)));
-        self.bookmark_menu_keyboard()
-            .render_rows("auxiliary-bookmark-menu-rows", choices, cx)
+        self.bookmark_menu_keyboard().render_rows(
+            "auxiliary-bookmark-menu-rows",
+            choices,
+            prefs.bool("menu.show_icons"),
+            cx,
+        )
     }
 
     pub(super) fn run_auxiliary_bookmark_menu(
@@ -161,7 +180,14 @@ impl Browser {
                 self.paste_bookmarks(Drop::Inside(root.unwrap_or(OTHER)), window, cx);
             }
             Action::Unload => self.unload_auxiliary_bookmark_view(id, window, cx),
-            Action::Settings | Action::SidebarSettings if id.is_none() => {
+            Action::Settings => {
+                let target = id.map_or(
+                    PanelSettingsTarget::NewBookmarks,
+                    PanelSettingsTarget::Auxiliary,
+                );
+                self.open_panel_settings(target, window, cx);
+            }
+            Action::SidebarSettings if id.is_none() => {
                 self.create_auxiliary_panel_popup(AuxiliaryPanelKind::Bookmarks, window, cx)
             }
             action => {
@@ -204,9 +230,7 @@ impl Browser {
                     self.show_bookmark_error(error, window, cx);
                 }
             }
-            Action::Settings | Action::SidebarSettings => {
-                self.edit_auxiliary_panel_popup(id, window, cx)
-            }
+            Action::SidebarSettings => self.edit_auxiliary_panel_popup(id, window, cx),
             Action::Hide => self.hide_auxiliary_bookmark_panel(id, window, cx),
             Action::Remove => self.remove_auxiliary_panel(id, window, cx),
             _ => unreachable!("not an action for a configured panel"),

@@ -1,0 +1,215 @@
+//! Native panel settings tabs use the same forms as the sidebar editors.
+
+use std::collections::HashMap;
+
+use gpui_kit::component::v_flex;
+use gpui_kit::*;
+
+use super::{Browser, EditTarget, PanelPopup, auxiliary::AuxiliaryEditor, editor::Editor};
+use crate::browser::{CONFIG_URL, style};
+use crate::engine::TabId;
+use crate::panel_layout::{AuxiliaryPanel, AuxiliaryPanelKind};
+use crate::tabs::PanelId;
+
+const PREFIX: &str = "about:panel-settings/";
+
+pub(in crate::browser) enum PanelSettingsTarget {
+    Tabs(PanelId),
+    Auxiliary(PanelId),
+    NewBookmarks,
+}
+
+impl PanelSettingsTarget {
+    fn url(&self) -> String {
+        match self {
+            Self::Tabs(id) => format!("{PREFIX}tabs/{id}"),
+            Self::Auxiliary(id) => format!("{PREFIX}auxiliary/{id}"),
+            Self::NewBookmarks => format!("{PREFIX}new-bookmarks"),
+        }
+    }
+
+    fn from_url(url: &str) -> Option<Self> {
+        let path = url.strip_prefix(PREFIX)?;
+        if path == "new-bookmarks" {
+            return Some(Self::NewBookmarks);
+        }
+        let (kind, id) = path.split_once('/')?;
+        let id = id.parse().ok()?;
+        match kind {
+            "tabs" => Some(Self::Tabs(id)),
+            "auxiliary" => Some(Self::Auxiliary(id)),
+            _ => None,
+        }
+    }
+}
+
+pub(in crate::browser) fn is_panel_settings_url(url: &str) -> bool {
+    PanelSettingsTarget::from_url(url).is_some()
+}
+
+pub(in crate::browser) type PanelSettings = HashMap<TabId, PanelPopup>;
+
+#[derive(Clone, Copy)]
+pub(super) enum FormLocation {
+    Sidebar,
+    Page(TabId),
+}
+
+impl Browser {
+    pub(in crate::browser) fn open_panel_settings(
+        &mut self,
+        target: PanelSettingsTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let url = Some(target.url());
+        self.open_tab(self.active_panel, self.new_tab_placement(), url, window, cx);
+    }
+
+    pub(in crate::browser) fn ensure_panel_settings_form(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(target) = PanelSettingsTarget::from_url(self.active_url()) else {
+            return;
+        };
+        if self.panel_settings.contains_key(&self.active) {
+            return;
+        }
+        let form = self.build_settings_form(target, window, cx);
+        self.panel_settings
+            .extend(form.map(|form| (self.active, form)));
+    }
+
+    fn build_settings_form(
+        &self,
+        target: PanelSettingsTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<PanelPopup> {
+        let panel = match target {
+            PanelSettingsTarget::Tabs(id) => {
+                let panel = self.panel_exists(id).then(|| self.panel_edit_draft(id))?;
+                return Some(PanelPopup::Edit(Editor::new(
+                    EditTarget::Existing,
+                    panel,
+                    window,
+                    cx,
+                )));
+            }
+            PanelSettingsTarget::Auxiliary(id) => self.auxiliary_panel(id)?,
+            PanelSettingsTarget::NewBookmarks => AuxiliaryPanel::new(AuxiliaryPanelKind::Bookmarks),
+        };
+        Some(PanelPopup::Auxiliary(AuxiliaryEditor::new(
+            panel, window, cx,
+        )))
+    }
+
+    pub(in crate::browser) fn focus_panel_settings(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.panel_settings.get(&self.active) {
+            Some(PanelPopup::Edit(editor)) => editor.focus(window, cx),
+            Some(PanelPopup::Auxiliary(editor)) => editor.focus(window, cx),
+            _ => {}
+        }
+    }
+
+    pub(in crate::browser) fn render_panel_settings_page(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let form = match self.panel_settings.get(&self.active) {
+            Some(PanelPopup::Edit(editor)) => {
+                self.render_panel_editor(editor, cx).into_any_element()
+            }
+            Some(PanelPopup::Auxiliary(editor)) => {
+                self.render_auxiliary_editor(editor, cx).into_any_element()
+            }
+            _ => div().child("Panel not found").into_any_element(),
+        };
+        v_flex()
+            .id("panel-settings-page")
+            .size_full()
+            .overflow_y_scroll()
+            .p_6()
+            .items_center()
+            .relative()
+            .bg(style::frame_bg())
+            .child(
+                div()
+                    .w_full()
+                    .max_w(style::scaled_px(560.))
+                    .flex_none()
+                    .child(form),
+            )
+            .children(self.panel_popup.is_some().then(|| {
+                div()
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .on_any_mouse_down(cx.listener(|this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.close_panel_popup(window, cx);
+                    }))
+            }))
+            .into_any_element()
+    }
+
+    fn panel_form_location(&self) -> FormLocation {
+        if self.panel_popup.is_some() {
+            FormLocation::Sidebar
+        } else {
+            FormLocation::Page(self.active)
+        }
+    }
+
+    pub(super) fn panel_form_mut(&mut self) -> Option<&mut PanelPopup> {
+        match self.panel_form_location() {
+            FormLocation::Sidebar => self.panel_popup.as_mut(),
+            FormLocation::Page(tab) => self.panel_settings.get_mut(&tab),
+        }
+    }
+
+    pub(super) fn take_panel_form(&mut self) -> Option<(FormLocation, PanelPopup)> {
+        let place = self.panel_form_location();
+        let form = match place {
+            FormLocation::Sidebar => self.panel_popup.take(),
+            FormLocation::Page(tab) => self.panel_settings.remove(&tab),
+        }?;
+        Some((place, form))
+    }
+
+    pub(super) fn restore_panel_form(&mut self, place: FormLocation, form: PanelPopup) {
+        match place {
+            FormLocation::Sidebar => self.panel_popup = Some(form),
+            FormLocation::Page(tab) => {
+                self.panel_settings.insert(tab, form);
+            }
+        }
+    }
+
+    pub(super) fn finish_panel_form(
+        &mut self,
+        place: FormLocation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match place {
+            FormLocation::Page(tab) if self.active == tab => {
+                self.load(CONFIG_URL.into(), window, cx)
+            }
+            _ => self.focus_content(window, cx),
+        }
+    }
+
+    pub(super) fn cancel_panel_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((place, _)) = self.take_panel_form() {
+            self.finish_panel_form(place, window, cx);
+            cx.notify();
+        }
+    }
+}

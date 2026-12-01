@@ -6,7 +6,7 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 
-use super::editor::{cancel_button, error_text, field_label, heading, popup_button};
+use super::editor::{cancel_form_button, error_text, field_label, heading, popup_button};
 use super::{Browser, PanelPopup};
 use crate::browser::SidebarView;
 use crate::panel_layout::{AuxiliaryPanel, AuxiliaryPanelKind, CustomPanelIcon, PanelIcon};
@@ -124,32 +124,14 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let name = cx.new(|cx| InputState::new(window, cx));
-        name.update(cx, |input, cx| {
-            input.set_value(panel.name.clone(), window, cx);
-            input.focus(window, cx);
-            input.select_all(window, cx);
-        });
-        let custom = panel
-            .custom_icon
-            .as_ref()
-            .map(CustomPanelIcon::editor_value);
-        let custom_icon =
-            cx.new(|cx| InputState::new(window, cx).placeholder("text:ABC or file:/path/to/icon"));
-        custom_icon.update(cx, |state, cx| {
-            state.set_value(custom.unwrap_or_default(), window, cx)
-        });
-        self.panel_popup = Some(PanelPopup::Auxiliary(AuxiliaryEditor {
-            panel,
-            name,
-            custom_icon,
-            error: None,
-        }));
+        let editor = AuxiliaryEditor::new(panel, window, cx);
+        editor.focus(window, cx);
+        self.panel_popup = Some(PanelPopup::Auxiliary(editor));
         cx.notify();
     }
 
     fn commit_auxiliary_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(PanelPopup::Auxiliary(mut editor)) = self.panel_popup.take() else {
+        let Some((place, PanelPopup::Auxiliary(mut editor))) = self.take_panel_form() else {
             return;
         };
         let result = editor.read_inputs(cx).and_then(|()| {
@@ -157,10 +139,13 @@ impl Browser {
                 .map_err(|error| error.to_string())
         });
         match result {
-            Ok(id) => self.select_auxiliary_panel(id, window, cx),
+            Ok(id) => {
+                self.finish_panel_form(place, window, cx);
+                self.select_auxiliary_panel(id, window, cx);
+            }
             Err(error) => {
                 editor.error = Some(error);
-                self.panel_popup = Some(PanelPopup::Auxiliary(editor));
+                self.restore_panel_form(place, PanelPopup::Auxiliary(editor));
             }
         }
         cx.notify();
@@ -220,7 +205,7 @@ impl Browser {
             .child(Input::new(&editor.custom_icon).small())
             .child(editor.behavior_flags(cx))
             .children(editor.error.as_deref().map(error_text))
-            .child(h_flex().gap_1().child(cancel_button(cx)).child(
+            .child(h_flex().gap_1().child(cancel_form_button(cx)).child(
                 popup_button("save-aux-panel", if creating { "Create" } else { "Save" }).on_click(
                     cx.listener(|this, _, window, cx| this.commit_auxiliary_editor(window, cx)),
                 ),
@@ -229,6 +214,39 @@ impl Browser {
 }
 
 impl AuxiliaryEditor {
+    pub(super) fn new(
+        panel: AuxiliaryPanel,
+        window: &mut Window,
+        cx: &mut Context<Browser>,
+    ) -> Self {
+        let name = cx.new(|cx| InputState::new(window, cx));
+        name.update(cx, |input, cx| {
+            input.set_value(panel.name.clone(), window, cx)
+        });
+        let custom = panel
+            .custom_icon
+            .as_ref()
+            .map(CustomPanelIcon::editor_value);
+        let custom_icon =
+            cx.new(|cx| InputState::new(window, cx).placeholder("text:ABC or file:/path/to/icon"));
+        custom_icon.update(cx, |state, cx| {
+            state.set_value(custom.unwrap_or_default(), window, cx)
+        });
+        Self {
+            panel,
+            name,
+            custom_icon,
+            error: None,
+        }
+    }
+
+    pub(super) fn focus(&self, window: &mut Window, cx: &mut Context<Browser>) {
+        self.name.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.select_all(window, cx);
+        });
+    }
+
     fn read_inputs(&mut self, cx: &App) -> Result<(), String> {
         self.panel.name = self.name.read(cx).value().trim().into();
         self.panel.custom_icon = CustomPanelIcon::parse(&self.custom_icon.read(cx).value())?;
@@ -267,7 +285,7 @@ impl AuxiliaryEditor {
         let state = if on { "On" } else { "Off" };
         popup_button(label, format!("{label}: {state}")).on_click(cx.listener(
             move |browser, _, _, cx| {
-                if let Some(PanelPopup::Auxiliary(editor)) = &mut browser.panel_popup {
+                if let Some(PanelPopup::Auxiliary(editor)) = browser.panel_form_mut() {
                     let choice = access(&mut editor.panel);
                     *choice = !*choice;
                     cx.notify();
@@ -282,7 +300,7 @@ impl AuxiliaryEditor {
             .child(
                 popup_button("aux-icon", format!("Icon: {}", self.panel.icon.label())).on_click(
                     cx.listener(|browser, _, _, cx| {
-                        if let Some(PanelPopup::Auxiliary(editor)) = &mut browser.panel_popup {
+                        if let Some(PanelPopup::Auxiliary(editor)) = browser.panel_form_mut() {
                             let next = super::identities::next_item(
                                 PanelIcon::ALL,
                                 Some(&editor.panel.icon),
@@ -296,7 +314,7 @@ impl AuxiliaryEditor {
             .child(
                 popup_button("aux-color", format!("Color: {:?}", self.panel.color)).on_click(
                     cx.listener(|browser, _, _, cx| {
-                        if let Some(PanelPopup::Auxiliary(editor)) = &mut browser.panel_popup {
+                        if let Some(PanelPopup::Auxiliary(editor)) = browser.panel_form_mut() {
                             editor.panel.color = super::identities::next_color(editor.panel.color);
                             cx.notify();
                         }

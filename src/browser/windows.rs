@@ -407,7 +407,10 @@ impl Browser {
             self.close_logins(cx);
         }
         ids.iter()
-            .filter_map(|id| self.tabs.remove(id).map(|state| (*id, state)))
+            .filter_map(|id| {
+                self.panel_settings.remove(id);
+                self.tabs.remove(id).map(|state| (*id, state))
+            })
             .collect()
     }
 

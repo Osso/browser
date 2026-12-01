@@ -69,7 +69,12 @@ impl Browser {
             Action::Move(panel) => self.move_menu_tabs(ids, panel, window, cx),
             Action::MoveToNewPanel => self.create_panel_popup(ids.to_vec(), window, cx),
             Action::NewPanel => self.create_panel_popup(Vec::new(), window, cx),
-            Action::EditPanel(panel) => self.edit_panel_popup(panel, window, cx),
+            Action::EditPanel(panel) => self.open_panel_settings(
+                super::super::panel_manager::PanelSettingsTarget::Tabs(panel),
+                window,
+                cx,
+            ),
+            Action::EditPanelInSidebar(panel) => self.edit_panel_popup(panel, window, cx),
             Action::RemovePanel(panel) => self.remove_panel_popup(panel, window, cx),
             Action::MoveToNewWindow => self.move_tabs_to_new_window(ids, window, cx),
             Action::ChooseWindow => self.open_window_picker(

@@ -66,7 +66,7 @@ use bookmarks_panel::BookmarksPanel;
 use config_page::{ConfigEvent, ConfigPage};
 use history_panel::HistoryPanel;
 use logins::Logins;
-use panel_manager::PanelPopup;
+use panel_manager::{PanelPopup, PanelSettings, is_panel_settings_url};
 use panel_nav::NavPopups;
 use sidebar::{DraggedTab, DropMarker};
 use sidebar_search::SidebarSearch;
@@ -124,7 +124,7 @@ pub fn bind_keys(cx: &mut App) {
 const CONFIG_URL: &str = "about:config";
 
 fn is_internal_url(url: &str) -> bool {
-    matches!(url, CONFIG_URL | GROUP_URL)
+    matches!(url, CONFIG_URL | GROUP_URL) || is_panel_settings_url(url)
 }
 
 /// What the sidebar shows for each tab, from the engine's events.
@@ -207,6 +207,7 @@ pub struct Browser {
     hidden_panels_open: bool,
     manually_hidden_panels: HashSet<PanelId>,
     panel_popup: Option<PanelPopup>,
+    panel_settings: PanelSettings,
     nav_popups: NavPopups,
     /// Where the dragged tab would land, while a drag is over the sidebar.
     drop_marker: Option<DropMarker>,
@@ -285,6 +286,7 @@ impl Browser {
             hidden_panels_open: false,
             manually_hidden_panels: HashSet::new(),
             panel_popup: None,
+            panel_settings: PanelSettings::new(),
             nav_popups: NavPopups::default(),
             drop_marker: None,
             sidebar_transfer_drag: false,
@@ -522,6 +524,7 @@ impl Browser {
             state.url = uri;
         });
         if changed {
+            self.panel_settings.remove(&tab);
             self.route_tab_to_panel(tab, window, cx);
             self.notify_matching_badge(tab, cx);
             self.session_changed(cx);
@@ -1106,12 +1109,16 @@ impl Browser {
         self.focus_content(window, cx);
     }
 
-    fn focus_content(&self, window: &mut Window, cx: &mut Context<Self>) {
+    fn focus_content(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.active_url() {
             CONFIG_URL => self
                 .config_page
                 .update(cx, |config, cx| config.focus(window, cx)),
             GROUP_URL => self.group_focus.focus(window, cx),
+            url if is_panel_settings_url(url) => {
+                self.ensure_panel_settings_form(window, cx);
+                self.focus_panel_settings(window, cx);
+            }
             _ => self.page.update(cx, |page, cx| page.focus(window, cx)),
         }
     }
@@ -1237,6 +1244,7 @@ impl Browser {
         let content = match self.active_url() {
             CONFIG_URL => self.config_page.clone().into_any_element(),
             GROUP_URL => self.render_group_page(cx).into_any_element(),
+            url if is_panel_settings_url(url) => self.render_panel_settings_page(cx),
             _ => self.page.clone().into_any_element(),
         };
         v_flex()

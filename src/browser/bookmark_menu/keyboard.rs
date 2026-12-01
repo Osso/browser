@@ -1,14 +1,18 @@
 use std::cell::RefCell;
 
+use gpui_kit::base::Disableable as _;
 use gpui_kit::component::Selectable as _;
-use gpui_kit::component::button::Button;
-use gpui_kit::component::v_flex;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::layout::{MenuRow, bookmark_menu_divider};
+use super::layout::{MenuItem, MenuRow, bookmark_menu_divider};
 use super::{
-    Action, BookmarkId, Browser, POPUP_MAX_HEIGHT, PanelId, View, auxiliary, menu_button, scaled_px,
+    Action, BookmarkId, Browser, MENU_ROW_HEIGHT, POPUP_MAX_HEIGHT, PanelId, View, auxiliary,
+    scaled_px, style,
 };
+use crate::browser::sidebar::icon_svg;
 use crate::tabs::Direction;
 
 #[derive(Clone)]
@@ -36,7 +40,7 @@ impl Choice {
                 browser.apply_bookmark_menu_action(id, action, window, cx)
             }
             Self::Auxiliary(id, action) => {
-                browser.run_auxiliary_bookmark_menu(id, action, window, cx)
+                browser.run_auxiliary_bookmark_menu(id, action.for_click(alt), window, cx)
             }
         }
     }
@@ -54,18 +58,14 @@ impl BookmarkMenuKeyboard {
         &self,
         id: &'static str,
         rows: impl IntoIterator<Item = MenuRow<Choice>>,
+        show_icons: bool,
         cx: &mut Context<Browser>,
     ) -> AnyElement {
         let rows: Vec<_> = rows.into_iter().collect();
         self.register_rows(&rows);
-        let mut action_index = 0;
-        let elements = rows.into_iter().map(|row| match row {
+        let elements = rows.into_iter().enumerate().map(|(index, row)| match row {
             MenuRow::Divider => bookmark_menu_divider(),
-            MenuRow::Item(label, choice) => {
-                let button = self.button(action_index, label, choice, cx);
-                action_index += 1;
-                button.into_any_element()
-            }
+            MenuRow::Item(item) => self.button(index, item, show_icons, cx).into_any_element(),
         });
         v_flex()
             .id(id)
@@ -81,7 +81,7 @@ impl BookmarkMenuKeyboard {
             .iter()
             .enumerate()
             .filter_map(|(index, row)| match row {
-                MenuRow::Item(_, choice) => Some((index, choice.clone())),
+                MenuRow::Item(item) => item.action.clone().map(|choice| (index, choice)),
                 MenuRow::Divider => None,
             })
             .collect();
@@ -90,23 +90,43 @@ impl BookmarkMenuKeyboard {
     fn button(
         &self,
         index: usize,
-        label: impl Into<SharedString>,
-        choice: Choice,
+        item: MenuItem<Choice>,
+        show_icons: bool,
         cx: &mut Context<Browser>,
     ) -> Button {
-        menu_button(index, label)
+        let icon = item.icon.filter(|_| show_icons);
+        let label = h_flex()
+            .w_full()
+            .gap_1()
+            .children(icon.map(|icon| icon_svg(icon, style::menu::ICON, style::frame_fg())))
+            .child(div().text_left().child(item.label));
+        Button::new(("bookmark-menu-item", index))
+            .ghost()
+            .w_full()
+            .h(scaled_px(MENU_ROW_HEIGHT))
+            .px_2()
+            .text_sm()
+            .disabled(item.action.is_none())
             .selected(self.selected == Some(index))
-            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                if *hovered {
-                    this.select_bookmark_menu_item(index, cx);
-                }
-            }))
-            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                choice
-                    .clone()
-                    .activate(this, event.modifiers().alt, window, cx);
-            }))
+            .child(label)
+            .when_some(item.action, |button, choice| {
+                bind_choice(button, index, choice, cx)
+            })
     }
+}
+
+fn bind_choice(button: Button, index: usize, choice: Choice, cx: &mut Context<Browser>) -> Button {
+    button
+        .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+            if *hovered {
+                this.select_bookmark_menu_item(index, cx);
+            }
+        }))
+        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+            choice
+                .clone()
+                .activate(this, event.modifiers().alt, window, cx);
+        }))
 }
 
 impl Browser {
@@ -132,13 +152,16 @@ impl Browser {
             return false;
         }
         let keyboard = &mut popup.keyboard;
-        let count = keyboard.choices.borrow().len();
-        keyboard.selected = match keyboard.selected {
-            Some(index) => direction.adjacent(index, count, true),
-            None => direction.edge(count),
+        let choices = keyboard.choices.borrow();
+        let current = choices
+            .iter()
+            .position(|(row, _)| Some(*row) == keyboard.selected);
+        let next = match current {
+            Some(index) => direction.adjacent(index, choices.len(), true),
+            None => direction.edge(choices.len()),
         };
-        if let Some(index) = keyboard.selected {
-            let row = keyboard.choices.borrow()[index].0;
+        keyboard.selected = next.map(|index| choices[index].0);
+        if let Some(row) = keyboard.selected {
             keyboard.scroll.scroll_to_item(row);
         }
         cx.notify();
@@ -161,7 +184,8 @@ impl Browser {
                 .keyboard
                 .choices
                 .borrow()
-                .get(index)
+                .iter()
+                .find(|(row, _)| *row == index)
                 .map(|(_, choice)| choice.clone())
         });
         if let Some(choice) = action {

@@ -41,15 +41,47 @@ impl MenuPath {
     }
 }
 
+pub(super) struct MenuItem<A> {
+    pub(super) label: SharedString,
+    pub(super) icon: Option<&'static [u8]>,
+    pub(super) action: Option<A>,
+}
+
+impl<A> MenuItem<A> {
+    pub(super) fn new(label: impl Into<SharedString>, action: A) -> Self {
+        Self {
+            label: label.into(),
+            icon: None,
+            action: Some(action),
+        }
+    }
+
+    pub(super) fn with_icon(mut self, icon: Option<&'static [u8]>) -> Self {
+        self.icon = icon;
+        self
+    }
+
+    pub(super) fn enabled(mut self, enabled: bool) -> Self {
+        if !enabled {
+            self.action = None;
+        }
+        self
+    }
+}
+
 pub(super) enum MenuRow<A> {
-    Item(SharedString, A),
+    Item(MenuItem<A>),
     Divider,
 }
 
 impl<A> MenuRow<A> {
     pub(super) fn map<B>(self, convert: impl FnOnce(A) -> B) -> MenuRow<B> {
         match self {
-            Self::Item(label, action) => MenuRow::Item(label, convert(action)),
+            Self::Item(item) => MenuRow::Item(MenuItem {
+                label: item.label,
+                icon: item.icon,
+                action: item.action.map(convert),
+            }),
             Self::Divider => MenuRow::Divider,
         }
     }
@@ -59,32 +91,35 @@ pub(super) fn layout_rows<A>(
     entries: &[LayoutEntry],
     path: MenuPath,
     submenu: impl Fn(MenuPath) -> A,
-    resolve: impl Fn(&str) -> Option<(&'static str, A)>,
+    resolve: impl Fn(&str) -> Option<MenuItem<A>>,
+    show_disabled: bool,
 ) -> Vec<MenuRow<A>> {
     let Some((items, title)) = path.find(entries) else {
         return Vec::new();
     };
+    let visible = |key: &str| resolve(key).filter(|item| show_disabled || item.action.is_some());
     let back = (!path.is_root())
-        .then(|| MenuRow::Item(format!("‹ {title}").into(), submenu(path.parent())));
+        .then(|| MenuRow::Item(MenuItem::new(format!("‹ {title}"), submenu(path.parent()))));
     let rows = items
         .iter()
         .enumerate()
         .filter_map(|(index, entry)| match entry {
             LayoutEntry::Action(key) if key == "-" => Some(MenuRow::Divider),
-            LayoutEntry::Action(key) => {
-                resolve(key).map(|(label, action)| MenuRow::Item(label.into(), action))
+            LayoutEntry::Action(key) => visible(key).map(MenuRow::Item),
+            LayoutEntry::Submenu { name, items } if has_available_action(items, &visible) => {
+                Some(MenuRow::Item(MenuItem::new(
+                    format!("{name}  ›"),
+                    submenu(path.child(index)),
+                )))
             }
-            LayoutEntry::Submenu { name, items } if has_available_action(items, &resolve) => Some(
-                MenuRow::Item(format!("{name}  ›").into(), submenu(path.child(index))),
-            ),
             LayoutEntry::Submenu { .. } => None,
         });
-    trim_dividers(back.into_iter().chain(rows))
+    back.into_iter().chain(trim_dividers(rows)).collect()
 }
 
 fn has_available_action<A>(
     items: &[LayoutEntry],
-    resolve: &impl Fn(&str) -> Option<(&'static str, A)>,
+    resolve: &impl Fn(&str) -> Option<MenuItem<A>>,
 ) -> bool {
     items.iter().any(|entry| match entry {
         LayoutEntry::Action(key) => resolve(key).is_some(),
@@ -159,6 +194,7 @@ impl Browser {
             path,
             |path| Action::Menu(MenuPage::Layout(path)),
             |key| find_bookmark_action(key, &available, self.active_panel, path),
+            prefs.bool("menu.show_disabled"),
         )
     }
 }
@@ -168,7 +204,7 @@ fn find_bookmark_action(
     available: &Availability,
     panel: usize,
     path: MenuPath,
-) -> Option<(&'static str, Action)> {
+) -> Option<MenuItem<Action>> {
     resolve_open_action(key, available, panel, path)
         .or_else(|| resolve_sort_action(key, available))
         .or_else(|| resolve_create_action(key, available))
@@ -180,11 +216,8 @@ fn resolve_open_action(
     available: &Availability,
     panel: usize,
     path: MenuPath,
-) -> Option<(&'static str, Action)> {
-    if !available.open {
-        return None;
-    }
-    Some(match key {
+) -> Option<MenuItem<Action>> {
+    let (label, action) = match key {
         "new_tab" => ("New tab", Action::Open(BookmarkOpen::Foreground(panel))),
         "open_window" => ("New window", Action::Open(BookmarkOpen::Window)),
         "open_private" => (
@@ -203,13 +236,11 @@ fn resolve_open_action(
             Action::Menu(MenuPage::Templates(path)),
         ),
         _ => return None,
-    })
+    };
+    Some(action.row(label).enabled(available.open))
 }
 
-fn resolve_sort_action(key: &str, available: &Availability) -> Option<(&'static str, Action)> {
-    if !available.sort {
-        return None;
-    }
+fn resolve_sort_action(key: &str, available: &Availability) -> Option<MenuItem<Action>> {
     let (label, sort, descending) = match key {
         "name_asc" => ("Title A–Z", Sort::Title, false),
         "name_desc" => ("Title Z–A", Sort::Title, true),
@@ -219,44 +250,50 @@ fn resolve_sort_action(key: &str, available: &Availability) -> Option<(&'static 
         "time_desc" => ("Newest first", Sort::Added, true),
         _ => return None,
     };
-    Some((label, Action::Sort(sort, descending)))
+    Some(
+        Action::Sort(sort, descending)
+            .row(label)
+            .enabled(available.sort),
+    )
 }
 
-fn resolve_create_action(key: &str, available: &Availability) -> Option<(&'static str, Action)> {
-    if !available.single {
-        return None;
-    }
-    Some(match key {
-        "create_bookmark" => ("Create bookmark", Action::Create(Kind::Bookmark)),
-        "create_folder" => ("Create folder", Action::Create(Kind::Folder)),
-        "create_separator" => ("Create separator", Action::Create(Kind::Separator)),
-        "as_bookmarks" if available.folder => {
-            ("Open as bookmarks panel", Action::OpenAsBookmarksPanel)
-        }
-        "as_tabs" if available.folder => ("Open as tabs panel", Action::OpenAsTabsPanel),
+fn resolve_create_action(key: &str, available: &Availability) -> Option<MenuItem<Action>> {
+    let item = match key {
+        "create_bookmark" => Action::Create(Kind::Bookmark).row("Create bookmark"),
+        "create_folder" => Action::Create(Kind::Folder).row("Create folder"),
+        "create_separator" => Action::Create(Kind::Separator).row("Create separator"),
+        "as_bookmarks" => Action::OpenAsBookmarksPanel
+            .row("Open as bookmarks panel")
+            .enabled(available.folder),
+        "as_tabs" => Action::OpenAsTabsPanel
+            .row("Open as tabs panel")
+            .enabled(available.folder),
         _ => return None,
-    })
+    };
+    Some(item.enabled(available.single))
 }
 
 fn resolve_bookmark_edit(
     key: &str,
     available: &Availability,
     path: MenuPath,
-) -> Option<(&'static str, Action)> {
+) -> Option<MenuItem<Action>> {
     Some(match key {
-        "edit" if available.editable => ("Edit", Action::Edit),
-        "delete" if !available.root => ("Delete", Action::Delete),
-        "move" if !available.root => ("Move to  ›", Action::Menu(MenuPage::Move(path))),
-        "collapse" if available.root => ("Collapse all folders", Action::Collapse),
-        "paste" => ("Paste bookmarks", Action::Paste),
-        "edit_layout" => ("Edit menu layout", Action::EditLayout),
+        "edit" => Action::Edit.row("Edit").enabled(available.editable),
+        "delete" => Action::Delete.row("Delete").enabled(!available.root),
+        "move" => Action::Menu(MenuPage::Move(path))
+            .row("Move to  ›")
+            .enabled(!available.root),
+        "collapse" if available.root => Action::Collapse.row("Collapse all folders"),
+        "paste" => Action::Paste.row("Paste bookmarks"),
+        "edit_layout" => Action::EditLayout.row("Edit menu layout"),
         _ => return None,
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{MenuPath, MenuRow, layout_rows};
+    use super::{MenuItem, MenuPath, MenuRow, layout_rows};
     use crate::prefs::menu::{BOOKMARK_LAYOUT, read_layout};
 
     #[test]
@@ -272,18 +309,19 @@ mod tests {
                 path,
                 |_| "submenu",
                 |key| match key {
-                    "edit" => Some(("Edit", "edit")),
-                    "copy_templates" => Some(("Copy templates", "copy")),
-                    "paste" => Some(("Paste bookmarks", "paste")),
+                    "edit" => Some(MenuItem::new("Edit", "edit")),
+                    "copy_templates" => Some(MenuItem::new("Copy templates", "copy")),
+                    "paste" => Some(MenuItem::new("Paste bookmarks", "paste")),
                     _ => None,
                 },
+                true,
             )
         };
         let actual = render(MenuPath::default().child(1));
         let labels: Vec<_> = actual
             .into_iter()
             .filter_map(|row| match row {
-                MenuRow::Item(label, _) => Some(label.to_string()),
+                MenuRow::Item(item) => Some(item.label.to_string()),
                 MenuRow::Divider => None,
             })
             .collect();

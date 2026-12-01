@@ -297,6 +297,7 @@ impl Browser {
         self.pinned_groups
             .retain(|&(opener, _), group| opener != id && *group != id);
         self.tabs.remove(&id);
+        self.panel_settings.remove(&id);
         self.panel_tabs.retain(|_, tab| *tab != id);
         self.engine.send(Command::Close(id));
         self.page.update(cx, |page, _| page.remove_tab(id));

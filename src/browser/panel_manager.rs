@@ -3,7 +3,10 @@
 mod auxiliary;
 mod editor;
 mod identities;
+mod settings;
 mod shortcuts;
+
+pub(super) use settings::{PanelSettings, PanelSettingsTarget, is_panel_settings_url};
 
 use std::cell::Ref;
 
@@ -224,9 +227,14 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let panel = self.panel_edit_draft(id);
+        self.open_panel_editor(EditTarget::Existing, panel, window, cx);
+    }
+
+    fn panel_edit_draft(&self, id: PanelId) -> Panel {
         let mut panel = self.panel(id).clone();
         panel.default_container = self.panel_default_container(id);
-        self.open_panel_editor(EditTarget::Existing, panel, window, cx);
+        panel
     }
 
     pub(super) fn remove_panel_popup(

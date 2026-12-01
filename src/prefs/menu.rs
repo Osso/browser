@@ -11,7 +11,7 @@ pub(crate) const IGNORE_CONTAINERS: &str = "menu.ignore_containers";
 
 pub(crate) const BOOKMARK_LAYOUT: &str = "menu.bookmark_layout";
 pub(crate) const BOOKMARK_PANEL_LAYOUT: &str = "menu.bookmark_panel_layout";
-pub(crate) const BOOKMARK_DEFAULT: &str = r#"[{"name":"Open in","items":["new_tab","open_panel","open_window","open_private","new_panel","open_container"]},{"name":"Sort","items":["name_asc","name_desc","url_asc","url_desc","time_asc","time_desc"]},"-","create_bookmark","create_folder","create_separator","-","as_bookmarks","as_tabs","collapse","-","copy_urls","copy_titles","move","edit","delete","edit_layout"]"#;
+pub(crate) const BOOKMARK_DEFAULT: &str = r#"[{"name":"Open in","items":["open_window","open_private","-","open_panel","new_panel","-","open_container"]},{"name":"Sort","items":["name_asc","name_desc","url_asc","url_desc","time_asc","time_desc"]},"-","create_bookmark","create_folder","create_separator","-","as_bookmarks","as_tabs","collapse","-","copy_urls","copy_titles","move","edit","delete","edit_layout"]"#;
 pub(crate) const BOOKMARK_PANEL_DEFAULT: &str = r#"["collapse","switch_view","convert_tabs","choose_root","all_folders","auto_convert","-","unload","settings","hide","remove","edit_layout"]"#;
 const BOOKMARK_ACTIONS: &[&str] = &[
     "new_tab",
@@ -57,8 +57,8 @@ const BOOKMARK_PANEL_ACTIONS: &[&str] = &[
     "edit_layout",
 ];
 
-const TAB_DEFAULT: &str = r#"["tools","move","reopen","site_settings","color","sort_all","-","pin","duplicate","unload","copy_urls","copy_titles","edit_title","-","group","flatten","-","close","edit_layout"]"#;
-const PANEL_DEFAULT: &str = r#"["tools","sort","-","select_all","collapse","dedupe","close","-","save_bookmarks","restore_bookmarks","convert_bookmarks","-","hide","-","settings","link_bookmarks","unlink_bookmarks","new_panel","remove_panel","edit_layout"]"#;
+const TAB_DEFAULT: &str = r#"["tools","move","reopen","color","sort_all","-","pin","duplicate","unload","copy_urls","copy_titles","edit_title","-","group","flatten","-","site_settings","close","edit_layout"]"#;
+const PANEL_DEFAULT: &str = r#"["tools","sort","-","select_all","collapse","dedupe","close","-","save_bookmarks","restore_bookmarks","convert_bookmarks","-","settings","hide","remove_panel","-","link_bookmarks","unlink_bookmarks","new_panel","edit_layout"]"#;
 const TAB_ACTIONS: &[&str] = &[
     "tools",
     "undo",
@@ -70,6 +70,7 @@ const TAB_ACTIONS: &[&str] = &[
     "move",
     "reopen",
     "open_copy",
+    "copy_in_window",
     "site_settings",
     "color",
     "sort",
@@ -138,7 +139,7 @@ pub(super) static ENTRIES: &[PrefEntry] = &[
     string(
         TAB_LAYOUT,
         TAB_DEFAULT,
-        "Tab menu: reorder IDs, use '-' for a divider, or add {\"name\":\"More\",\"items\":[\"paste\"]}. Optional IDs: open_copy, copy_templates, paste, clear_site_data, unload_others, dedupe, close_descendants, close_branch, close_above, close_below, close_others. Reset restores defaults.",
+        "Tab menu: reorder IDs, use '-' for a divider, or add {\"name\":\"More\",\"items\":[\"paste\"]}. Optional IDs: open_copy, copy_in_window, copy_templates, paste, clear_site_data, unload_others, dedupe, close_descendants, close_branch, close_above, close_below, close_others. Reset restores defaults.",
     ),
     string(
         PANEL_LAYOUT,
@@ -294,8 +295,10 @@ pub(crate) fn parse_container_rules(input: &str) -> Result<Vec<ContainerRule>, r
 #[cfg(test)]
 mod tests {
     use super::{
-        PANEL_DEFAULT, PANEL_LAYOUT, TAB_DEFAULT, TAB_LAYOUT, parse_container_rules, read_layout,
+        BOOKMARK_DEFAULT, BOOKMARK_LAYOUT, PANEL_DEFAULT, PANEL_LAYOUT, TAB_DEFAULT, TAB_LAYOUT,
+        parse_container_rules, read_layout,
     };
+    use crate::prefs::{PrefValue, Prefs};
 
     #[test]
     fn invalid_menu_layout_does_not_replace_the_defaults() {
@@ -310,6 +313,42 @@ mod tests {
         );
         assert!(read_layout(TAB_LAYOUT, r#"["pin",{"name":"Work","items":["pin"]}]"#).is_err());
         assert!(read_layout(PANEL_LAYOUT, r#"["pin"]"#).is_err());
+    }
+
+    #[test]
+    fn stored_menu_layouts_keep_their_order_until_reset() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("prefs.toml");
+        let custom = [
+            (
+                TAB_LAYOUT,
+                r#"["close","reopen","site_settings"]"#,
+                TAB_DEFAULT,
+            ),
+            (
+                PANEL_LAYOUT,
+                r#"["hide","-","settings","remove_panel"]"#,
+                PANEL_DEFAULT,
+            ),
+            (
+                BOOKMARK_LAYOUT,
+                r#"[{"name":"Open in","items":["new_tab","open_panel","open_window","open_private","new_panel","open_container"]}]"#,
+                BOOKMARK_DEFAULT,
+            ),
+        ];
+        let mut prefs = Prefs::load(&path).unwrap();
+        for (key, value, _) in custom {
+            prefs.set(key, PrefValue::Str(value.into())).unwrap();
+        }
+        let mut prefs = Prefs::load(&path).unwrap();
+        for (key, value, _) in custom {
+            assert_eq!(prefs.str(key), value);
+            prefs.reset(key).unwrap();
+        }
+        let prefs = Prefs::load(&path).unwrap();
+        for (key, _, default) in custom {
+            assert_eq!(prefs.str(key), default);
+        }
     }
 
     #[test]
