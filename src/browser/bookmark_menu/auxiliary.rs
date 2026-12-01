@@ -180,34 +180,38 @@ impl Browser {
                 self.paste_bookmarks(Drop::Inside(root.unwrap_or(OTHER)), window, cx);
             }
             Action::Unload => self.unload_auxiliary_bookmark_view(id, window, cx),
-            Action::Settings => {
-                let target = id.map_or(
-                    PanelSettingsTarget::NewBookmarks,
-                    PanelSettingsTarget::Auxiliary,
-                );
-                self.open_panel_settings(target, window, cx);
-            }
+            Action::Settings => self.open_bookmark_panel_settings(id, window, cx),
             Action::SidebarSettings if id.is_none() => {
                 self.create_auxiliary_panel_popup(AuxiliaryPanelKind::Bookmarks, window, cx)
             }
-            action => {
-                if let Some(id) = id {
-                    self.run_configured_auxiliary_menu(id, action, window, cx);
-                }
-            }
+            action => self.run_configured_auxiliary_menu(id, action, window, cx),
         }
+    }
+
+    fn open_bookmark_panel_settings(
+        &mut self,
+        id: Option<PanelId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target = id.map_or(
+            PanelSettingsTarget::NewBookmarks,
+            PanelSettingsTarget::Auxiliary,
+        );
+        self.open_panel_settings(target, window, cx);
     }
 
     fn run_configured_auxiliary_menu(
         &mut self,
-        id: PanelId,
+        id: Option<PanelId>,
         action: Action,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(panel) = self.auxiliary_panel(id) else {
+        let Some(panel) = id.and_then(|id| self.auxiliary_panel(id)) else {
             return;
         };
+        let id = panel.id;
         match action {
             Action::SwitchView => {
                 self.change_auxiliary_panel(panel, |panel| panel.recent = !panel.recent, window, cx)

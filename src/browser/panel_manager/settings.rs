@@ -146,16 +146,7 @@ impl Browser {
                     .flex_none()
                     .child(form),
             )
-            .children(self.panel_popup.is_some().then(|| {
-                div()
-                    .absolute()
-                    .inset_0()
-                    .occlude()
-                    .on_any_mouse_down(cx.listener(|this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.close_panel_popup(window, cx);
-                    }))
-            }))
+            .children(self.panel_popup.is_some().then(|| settings_backdrop(cx)))
             .into_any_element()
     }
 
@@ -212,4 +203,15 @@ impl Browser {
             cx.notify();
         }
     }
+}
+
+fn settings_backdrop(cx: &mut Context<Browser>) -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .occlude()
+        .on_any_mouse_down(cx.listener(|this, _, window, cx| {
+            cx.stop_propagation();
+            this.close_panel_popup(window, cx);
+        }))
 }
