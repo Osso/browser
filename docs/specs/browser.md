@@ -111,7 +111,7 @@ Local evidence (not tracked): `/tmp/firefox-sizes-live/measurements.md`, `pixel-
 - [ ] Show a progress notice while clearing local favicons. Its Cancel action stops the remaining work; it does not restore icons already deleted.
 - [x] Middle-click the tab audio badge to pause or play audio and video in the main document and same-origin frames. Left-click to mute or, if paused, resume (`appearance_check.py`: `media`, `framed-media`).
 - [ ] Show a distinct paused badge. Resume only the media elements that the browser badge paused.
-- [x] Badge rules can capture a value named `v` in alternative patterns (`tab_adornments.rs`: `a_badge_captures_the_value_from_either_alternative`). The native rule engine uses Rust regex syntax and does not support all JavaScript regex features.
+- [x] Badge rules can capture a value named `v` in alternative patterns (`tab_adornments.rs`: `a_badge_captures_the_value_from_either_alternative`). The native rule engine uses Rust regex syntax and does not support all JavaScript regex features. Badge foreground and background accept literal named, hex, RGB and HSL colors, including alpha (`style_variables.rs`: `literal_colors_share_one_rgba_representation`).
 - [ ] A matching badge notification can switch to its tab.
 
 ### Sidebar and panels

@@ -1,8 +1,7 @@
 //! Color declarations shared by the native sidebar and the Settings preview.
 
-use gpui_kit::{Rgba, rgb, rgba};
-
-const CHANNELS: [usize; 2] = [3, 4];
+use gpui_kit::{Rgba, rgba};
+use std::borrow::Cow;
 
 #[derive(Default)]
 pub(in crate::browser) struct StyleVariables {
@@ -55,28 +54,39 @@ impl StyleVariables {
 }
 
 pub(in crate::browser) fn parse_color(text: &str) -> Result<Rgba, String> {
-    let hex = text.strip_prefix('#').unwrap_or(text);
-    let expanded;
-    let hex = if CHANNELS.contains(&hex.len()) {
-        expanded = hex
-            .chars()
-            .flat_map(|digit| [digit, digit])
-            .collect::<String>();
-        expanded.as_str()
+    let text = text.trim();
+    let bare_hex =
+        matches!(text.len(), 3 | 4 | 6 | 8) && text.bytes().all(|b| b.is_ascii_hexdigit());
+    let literal = if bare_hex {
+        Cow::Owned(format!("#{text}"))
     } else {
-        hex
+        Cow::Borrowed(text)
     };
-    let parsed = u32::from_str_radix(hex, 16).map_err(|_| format!("Invalid color {text:?}."))?;
-    match hex.len() {
-        6 => Ok(rgb(parsed)),
-        8 => Ok(rgba(parsed)),
-        _ => Err(format!("Expected a hex color, got {text:?}.")),
-    }
+    let color = literal
+        .parse::<svgtypes::Color>()
+        .map_err(|_| format!("Invalid color {text:?}."))?;
+    Ok(rgba(u32::from_be_bytes([
+        color.red,
+        color.green,
+        color.blue,
+        color.alpha,
+    ])))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{StyleVariables, parse_color};
+    use gpui_kit::{rgb, rgba};
+
+    #[test]
+    fn literal_colors_share_one_rgba_representation() {
+        assert_eq!(parse_color("navy"), Ok(rgb(0x000080)));
+        assert_eq!(parse_color("hsl(120, 100%, 50%)"), Ok(rgb(0x00ff00)));
+        assert_eq!(parse_color("rgba(255, 0, 255, 0.5)"), Ok(rgba(0xff00ff80)));
+        assert_eq!(parse_color("fa03"), Ok(rgba(0xffaa0033)));
+        assert!(parse_color("#12zz").is_err());
+        assert!(parse_color("red trailing").is_err());
+    }
 
     #[test]
     fn declarations_apply_to_independent_surfaces_and_reset_to_defaults() {

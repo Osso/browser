@@ -261,7 +261,7 @@ impl ConfigPage {
             .child(utility_heading("Style variables"))
             .child(self.render_style_targets(cx))
             .child(self.render_style_actions(cx))
-            .child("Enter hex colors as CSS declarations. Native chrome supports the variables below, not CSS selectors.")
+            .child("Use a named color, hex, RGB, or HSL value. These variables style native controls; CSS selectors are not supported.")
             .child(div().font_family("monospace").text_color(style::dim_fg()).child(STYLE_EXAMPLE))
             .child(utility_editor(&self.utilities.text, "Color declarations"))
             .child(self.render_style_preview(window, cx))

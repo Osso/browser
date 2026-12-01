@@ -749,6 +749,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "soup3",
+ "svgtypes 0.16.2",
  "tempfile",
  "toml 0.8.23",
  "unicode-segmentation",
