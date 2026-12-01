@@ -5,6 +5,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use anyhow::Context as _;
 use gpui_kit::WindowId;
 use serde_json::json;
 use wpe_webkit::{
@@ -139,9 +140,29 @@ fn apply_proxy(session: &NetworkSession, entry: &Container) {
     session.set_proxy_settings(NetworkProxyMode::Custom, Some(&mut settings));
 }
 
+pub(crate) fn container_storage_exists(id: &str) -> anyhow::Result<bool> {
+    let data = xdg_root("XDG_DATA_HOME", ".local/share").map_err(anyhow::Error::msg)?;
+    let cache = xdg_root("XDG_CACHE_HOME", ".cache").map_err(anyhow::Error::msg)?;
+    for path in [container_path(&data, id), container_path(&cache, id)] {
+        match path.symlink_metadata() {
+            Ok(_) => return Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("Check container storage {}", path.display()));
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn container_path(root: &Path, id: &str) -> PathBuf {
+    root.join("containers").join(id)
+}
+
 fn open_persistent_session(data: &Path, cache: &Path, id: &str) -> Result<NetworkSession, String> {
-    let data = data.join("containers").join(id).join("data");
-    let cache = cache.join("containers").join(id);
+    let data = container_path(data, id).join("data");
+    let cache = container_path(cache, id);
     for path in [&data, &cache] {
         fs::create_dir_all(path).map_err(|error| format!("create {}: {error}", path.display()))?;
     }

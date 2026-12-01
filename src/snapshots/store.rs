@@ -4,12 +4,20 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
 use chrono::{DateTime, Utc};
+use serde::Serialize;
 
 use super::{Limit, Snapshot};
 
 const PREFIX: &str = "snapshot-";
 
 pub(crate) struct Store(PathBuf);
+
+#[derive(Serialize)]
+struct CapturedSnapshot<'a> {
+    capture_profile: &'a str,
+    #[serde(flatten)]
+    snapshot: &'a Snapshot,
+}
 
 pub(crate) struct Entry {
     pub(crate) path: PathBuf,
@@ -39,21 +47,61 @@ impl Store {
         Ok(entries)
     }
 
-    pub(crate) fn write(&self, snapshot: &Snapshot) -> Result<PathBuf> {
+    pub(crate) fn write_capture(&self, snapshot: &Snapshot) -> Result<PathBuf> {
+        let capture_profile = self.load_or_create_profile_id()?;
+        let capture = CapturedSnapshot {
+            capture_profile: &capture_profile,
+            snapshot,
+        };
+        self.write_bytes(snapshot.created, &serde_json::to_vec_pretty(&capture)?)
+    }
+
+    pub(crate) fn write_import(&self, snapshot: &Snapshot) -> Result<PathBuf> {
+        self.write_bytes(snapshot.created, &serde_json::to_vec_pretty(snapshot)?)
+    }
+
+    fn write_bytes(&self, created: DateTime<Utc>, bytes: &[u8]) -> Result<PathBuf> {
         let prefix = format!(
             "{PREFIX}{:019}-",
-            snapshot
-                .created
+            created
                 .timestamp_nanos_opt()
                 .context("Invalid snapshot date")?
         );
-        let path = write_unique(
-            &self.0,
-            &prefix,
-            "json",
-            &serde_json::to_vec_pretty(snapshot)?,
-        )?;
-        Ok(path)
+        write_unique(&self.0, &prefix, "json", bytes)
+    }
+
+    fn profile_id_path(&self) -> PathBuf {
+        self.0.with_file_name("snapshot-profile")
+    }
+
+    fn read_profile_id(&self) -> Result<Option<String>> {
+        let path = self.profile_id_path();
+        match fs::read_to_string(&path) {
+            Ok(id) => Ok(Some(id)),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error).with_context(|| format!("Read {}", path.display())),
+        }
+    }
+
+    fn load_or_create_profile_id(&self) -> Result<String> {
+        if let Some(id) = self.read_profile_id()? {
+            return Ok(id);
+        }
+        let path = self.profile_id_path();
+        let id = glib::uuid_string_random().to_string();
+        let result = write_new(&path, id.as_bytes());
+        if let Err(error) = result {
+            if error
+                .downcast_ref::<tempfile::PersistError>()
+                .is_some_and(|error| error.error.kind() == ErrorKind::AlreadyExists)
+            {
+                return self
+                    .read_profile_id()?
+                    .context("Snapshot profile ID disappeared");
+            }
+            return Err(error);
+        }
+        Ok(id)
     }
 
     pub(crate) fn prune(&self, limit: Limit, now: DateTime<Utc>) -> Result<()> {
@@ -76,17 +124,21 @@ impl Store {
                 serde_json::from_value::<super::sidebery::Export>(data)?.convert()?
             };
             snapshot.validate()?;
+            snapshot.capture_profile = None;
             snapshot.discard_profile_data();
             Ok(snapshot)
         };
         read().with_context(|| format!("Import snapshot {}", path.display()))
     }
 
-    pub(crate) fn read(path: &Path) -> Result<Snapshot> {
+    pub(crate) fn read(&self, path: &Path) -> Result<Snapshot> {
         let decode = || -> Result<Snapshot> {
             let mut snapshot: Snapshot =
                 serde_json::from_reader(BufReader::new(File::open(path)?))?;
             snapshot.validate()?;
+            if snapshot.is_local_capture() && snapshot.capture_profile != self.read_profile_id()? {
+                snapshot.capture_profile = None;
+            }
             snapshot.discard_profile_data();
             Ok(snapshot)
         };
