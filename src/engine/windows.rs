@@ -8,13 +8,7 @@ use wayland_client::protocol::wl_surface::WlSurface;
 use wpe_platform::{ToplevelExt as _, ViewExt as _};
 use wpe_webkit::{SnapshotOptions, SnapshotRegion, WebViewExt as _};
 
-use super::{
-    Command, Engine, EngineState, TabId, WaylandObject, encode_rgba_png, unpremultiply,
-    validate_favicon_layout,
-};
-
-const PREVIEW_MAX_WIDTH: usize = 480;
-const PREVIEW_MAX_HEIGHT: usize = 320;
+use super::{Command, Engine, EngineState, TabId, WaylandObject, encode_tab_snapshot};
 
 pub(super) struct WindowLayout {
     pub(super) active: Option<TabId>,
@@ -88,9 +82,9 @@ impl EngineState {
                 gio::Cancellable::NONE,
                 move |image| match image
                     .map_err(|error| error.to_string())
-                    .and_then(|image| encode_preview(&image))
+                    .and_then(|image| encode_tab_snapshot(&image, 0))
                 {
-                    Ok(png) => {
+                    Ok((png, _, _)) => {
                         let _ = reply.unbounded_send((id, png));
                     }
                     Err(error) => log::warn!("window preview for tab {id}: {error}"),
@@ -242,31 +236,4 @@ impl EngineState {
             destination.as_u64()
         );
     }
-}
-
-fn encode_preview(image: &wpe_webkit::Image) -> Result<Vec<u8>, String> {
-    let (layout, source) = validate_favicon_layout(image)?;
-    let sample = (layout.width as usize)
-        .div_ceil(PREVIEW_MAX_WIDTH)
-        .max((layout.height as usize).div_ceil(PREVIEW_MAX_HEIGHT))
-        .max(1);
-    let width = (layout.width as usize).div_ceil(sample);
-    let height = (layout.height as usize).div_ceil(sample);
-    let mut rgba = Vec::with_capacity(width * height * 4);
-    let rows = source
-        .chunks_exact(layout.stride)
-        .take(layout.height as usize)
-        .step_by(sample);
-    for row in rows {
-        for pixel in row[..layout.row_bytes].chunks_exact(4).step_by(sample) {
-            let alpha = pixel[3];
-            rgba.extend_from_slice(&[
-                unpremultiply(pixel[2], alpha),
-                unpremultiply(pixel[1], alpha),
-                unpremultiply(pixel[0], alpha),
-                alpha,
-            ]);
-        }
-    }
-    encode_rgba_png(width as u32, height as u32, &rgba)
 }

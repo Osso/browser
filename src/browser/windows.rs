@@ -153,6 +153,7 @@ impl Browser {
             | Event::Navigation { tab, .. }
             | Event::Cursor { tab, .. }
             | Event::LoginEligibility { tab, .. }
+            | Event::TabSnapshot { tab, .. }
             | Event::Logins { tab, .. }
             | Event::LoginFillFinished { tab, .. } => self.tabs.contains_key(tab),
             Event::Failed(_) | Event::BookmarkIcon { .. } => false,
