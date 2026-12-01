@@ -394,7 +394,7 @@ impl Browser {
         for mut panel in layout.panels().to_vec() {
             panel.move_rules.retain(|rule| {
                 let edited = editor.saved_pattern.as_deref() == Some(rule.url.as_str());
-                rule.container.is_some() || (!edited && rule.url != pattern)
+                rule.disabled || rule.container.is_some() || (!edited && rule.url != pattern)
             });
             if editor.panel == Some(panel.id) {
                 panel.move_rules.push(MoveRule {
