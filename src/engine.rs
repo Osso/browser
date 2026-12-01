@@ -1531,6 +1531,14 @@ fn send_event(events: &UnboundedSender<Event>, event: Event) {
         Event::BookmarkIcon { url, .. } => {
             log::debug!("webkit event: BookmarkIcon {{ url: {url:?} }}")
         }
+        Event::TabSnapshot {
+            tab,
+            request,
+            pixels,
+        } => {
+            let size = pixels.as_ref().map(|(_, width, height)| (width, height));
+            log::debug!("webkit snapshot: tab={tab}, request={request}, size={size:?}");
+        }
         _ => log::debug!("webkit event: {event:?}"),
     }
     if events.unbounded_send(event).is_err() {
@@ -1596,6 +1604,9 @@ fn request_tab_snapshot(
 fn encode_tab_snapshot(image: &wpe_webkit::Image, crop: u8) -> Result<(Vec<u8>, u32, u32), String> {
     const MAX_WIDTH: u32 = 800;
     let (layout, source) = validate_favicon_layout(image)?;
+    if layout.width == 0 || layout.height == 0 {
+        return Err("snapshot has no pixels".into());
+    }
     let visible_width = layout.width * u32::from(100 - crop.min(99)) / 100;
     let width = visible_width.max(1).min(MAX_WIDTH);
     let height = (layout.height * width / visible_width.max(1)).clamp(1, MAX_WIDTH);

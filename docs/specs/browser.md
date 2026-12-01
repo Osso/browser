@@ -49,7 +49,11 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [ ] The scrolling tab list offers a plain scrollbar by default (thin, right), with width and side controls and an optional fading overlay scrollbar.
 - [ ] On hover, show the tab title and the configured URL and container details after the tooltip delay (100 ms by default). Eager updates bypass that delay.
 - [ ] When enabled, show the hovered tab's WebKit snapshot with configurable delay, caption, size, position, crop and pointer following. The default preview mode is a popup, with inline fallback; previews are off by default. A snapshot from an earlier hover must not replace the current preview.
-- [ ] Format selected tab URLs, titles or named templates in display order. Apply the configured bullet for multiple tabs and indent only under copied ancestors.
+- [ ] Format selected tab URLs, titles or named templates in display order. Apply the configured bullet for multiple tabs and indent only under copied ancestors. Use the same formatter for the tab menu's Copy URLs and Copy titles actions.
+- [ ] When enabled, mark background-created tabs unread until selected. Keep unread markers off by default.
+- [ ] Match configurable tab badges against the URL, title, idle title changes and pinned state. Downgrade urgent badges to normal on selection or unload and remove valueless badges. The default rule marks inactive tabs after a title update at five seconds of inactivity.
+- [ ] Offer optional tab and branch tints by domain, container or root URL. Keep both automatic coloring modes off by default; inherit the closest custom ancestor color by default.
+- [ ] Stack dismissible sidebar notices. By default a close of multiple tabs together offers Undo for that group, not for the most recent unrelated close. A matching badge notification can switch to its tab.
 
 ### Sidebar and panels
 

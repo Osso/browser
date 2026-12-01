@@ -23,8 +23,10 @@ mod history_panel;
 mod logins;
 mod panel_commands;
 mod sidebar;
+mod sidebar_notices;
 mod sidebar_search;
 pub(crate) mod style;
+mod tab_adornments;
 mod tab_lifecycle;
 mod tab_menu;
 mod tab_preview;
@@ -102,6 +104,7 @@ struct TabState {
     custom_title: Option<SharedString>,
     color: Option<u32>,
     accessed: Option<Instant>,
+    adornments: tab_adornments::Adornments,
     url: String,
     container: Option<ContainerId>,
     loading: bool,
@@ -173,6 +176,8 @@ pub struct Browser {
     sidebar_appearance: appearance::SidebarAppearance,
     tab_scroll: ScrollHandle,
     tab_hover: tab_preview::TabHover,
+    tab_badges: tab_adornments::BadgeRules,
+    sidebar_notices: sidebar_notices::SidebarNotices,
     prefs: Rc<RefCell<Prefs>>,
     history: Rc<RefCell<History>>,
     containers: Arc<Containers>,
@@ -206,6 +211,7 @@ impl Browser {
         } = BrowserControls::new(&history, &prefs, window, cx);
         let sidebar_appearance =
             appearance::SidebarAppearance::read(&prefs.borrow(), window.appearance());
+        let tab_badges = tab_adornments::BadgeRules::read(&prefs.borrow());
         let mut browser = Self {
             engine,
             page,
@@ -229,6 +235,8 @@ impl Browser {
             sidebar_appearance,
             tab_scroll: ScrollHandle::new(),
             tab_hover: tab_preview::TabHover::default(),
+            tab_badges,
+            sidebar_notices: sidebar_notices::SidebarNotices::default(),
             prefs,
             history,
             containers: profile.containers,
@@ -433,7 +441,14 @@ impl Browser {
     }
 
     fn update_title(&mut self, tab: TabId, title: String, cx: &mut Context<Self>) {
+        let changed = self
+            .tabs
+            .get(&tab)
+            .is_some_and(|state| state.title.as_ref() != title);
         self.update_tab(tab, |state| state.title = title.clone().into());
+        if changed {
+            self.record_badge_title_update(tab, cx);
+        }
         if let Some(state) = self.tabs.get(&tab) {
             self.write_history(cx, |history| {
                 history.update_title(&state.url, &title, state.loading)
@@ -534,8 +549,17 @@ impl Browser {
     ) {
         let ConfigEvent::Changed(name) = event;
         self.sidebar_search_pref_changed(name, window, cx);
-        if name == "privacy.tracking_prevention" {
-            self.apply_tracking_prevention();
+        match name.as_str() {
+            "privacy.tracking_prevention" => self.apply_tracking_prevention(),
+            "tabs.badge" | "tabs.badge_rules" => {
+                self.tab_badges = tab_adornments::BadgeRules::read(&self.prefs.borrow())
+            }
+            "tabs.unread_mark" if !self.prefs.borrow().bool(name) => {
+                self.tabs
+                    .values_mut()
+                    .for_each(|tab| tab.adornments.unread = false);
+            }
+            _ => (),
         }
         cx.notify();
     }
@@ -654,6 +678,11 @@ impl Browser {
             return;
         };
         self.engine.send(Command::Attach { tab: id, surface });
+        let unread = background && self.prefs.borrow().bool("tabs.unread_mark");
+        self.update_tab(id, |tab| {
+            tab.adornments.unread = unread;
+            tab.accessed = Some(Instant::now());
+        });
         if !background {
             self.select_tab(id, window, cx);
         }
@@ -735,7 +764,9 @@ impl Browser {
             return;
         };
         let next = plan.successor;
+        let labels = self.closed_notice_labels(plan.doomed.iter().copied());
         self.retire_closed_tabs(plan, cx);
+        self.show_close_notice(labels, cx);
         self.activate_after_close(next, window, cx);
     }
 
@@ -770,11 +801,15 @@ impl Browser {
     }
 
     fn select_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        self.clear_tab_hover();
         let switched = self.active != id;
         let menu_closed = self.close_tab_menu(cx);
         self.title_edit = None;
         self.wake_tab(id);
-        self.update_tab(id, |state| state.accessed = Some(Instant::now()));
+        self.update_tab(id, |state| {
+            state.accessed = Some(Instant::now());
+            state.adornments.mark_read();
+        });
         if switched {
             self.close_logins(cx);
         }

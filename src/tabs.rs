@@ -829,15 +829,19 @@ mod tests {
             (5, "https://first.example", None),
             (2, "https://second.example", Some("work".into())),
         ] {
-            closed.push(ClosedTab {
-                url: url.into(),
-                container,
-                position: tree.position(id).unwrap(),
-            });
+            closed.push(
+                id,
+                ClosedTab {
+                    url: url.into(),
+                    container,
+                    position: tree.position(id).unwrap(),
+                },
+            );
             let plan = tree.plan_close(id, false).unwrap();
             tree.remove(plan);
         }
-        let latest = closed.pop().unwrap();
+        let (id, latest) = closed.pop().unwrap();
+        assert_eq!(id, 2);
         assert_eq!(
             (&*latest.url, latest.container.as_deref()),
             ("https://second.example", Some("work"))
@@ -845,7 +849,7 @@ mod tests {
         tree.insert(99, latest.position.panel, Placement::PanelEnd);
         tree.place_tab(99, latest.position);
         assert_eq!(tree.branch(1), [1, 99, 3, 4]);
-        assert_eq!(closed.pop().unwrap().url, "https://first.example");
+        assert_eq!(closed.take(5).unwrap().url, "https://first.example");
         assert!(closed.is_empty());
     }
 

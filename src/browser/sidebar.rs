@@ -11,6 +11,7 @@ use super::appearance::SidebarAppearance;
 use super::bookmarks_panel::BOOKMARKS_NAV;
 use super::sidebar_search::{Destination, ResultKey, result_style};
 use super::style::{self, PanelColor, icon, scaled_px};
+use super::tab_adornments::{badge_mark, color_layer, unread_mark};
 use super::tab_menu::Target;
 use super::{Browser, SidebarView, TabState};
 use crate::containers::ContainerColor;
@@ -170,6 +171,7 @@ impl Browser {
                 Destination::History => this.child(self.history_panel.clone()),
                 Destination::Bookmarks => this.child(self.render_bookmarks_panel(cx)),
             })
+            .children(self.render_sidebar_notices(cx))
             .when(self.hidden_panels_open, |this| {
                 this.child(self.render_hidden_panels(cx))
             })
@@ -418,6 +420,14 @@ impl Browser {
             .when(!active, |this| {
                 this.hover(|s| s.bg(appearance.hover_overlay()))
             })
+            .when_some(self.tab_color(id, tab), |tile, color| {
+                tile.child(color_layer(
+                    color,
+                    appearance.dark,
+                    active,
+                    appearance.radius,
+                ))
+            })
             .child(
                 div()
                     .absolute()
@@ -444,10 +454,11 @@ impl Browser {
             .when(self.selection.contains(id), |tile| {
                 tile.child(selection_outline(active))
             })
+            .children(self.render_tab_adornments(id, tab, true))
             .map(|this| self.register_tab_interactions(this, id, cx))
     }
 
-    fn tab_container_color(&self, tab: Option<&TabState>) -> Option<Rgba> {
+    pub(super) fn tab_container_color(&self, tab: Option<&TabState>) -> Option<Rgba> {
         let id = tab?.container.as_ref()?;
         let container = self.containers.find(id)?;
         Some(container_color(container.color))
@@ -683,6 +694,14 @@ impl Browser {
             .when(!active, |this| {
                 this.hover(|s| s.bg(appearance.hover_overlay()))
             })
+            .when_some(self.tab_color(id, tab), |body, color| {
+                body.child(color_layer(
+                    color,
+                    appearance.dark,
+                    active,
+                    appearance.radius,
+                ))
+            })
             .when(self.selection.contains(id), |body| {
                 body.child(selection_outline(active))
             })
@@ -697,9 +716,22 @@ impl Browser {
             .when_some(tab.and_then(|tab| tab.color), |body, color| {
                 body.child(tab_color_mark(color))
             })
+            .children(self.render_tab_adornments(id, tab, false))
             .child(self.render_close_button(id, cx))
             .children(self.tab_indicator(tab, row.panel));
         result_style(body, matched, selected)
+    }
+
+    fn render_tab_adornments(
+        &self,
+        id: TabId,
+        tab: Option<&TabState>,
+        pinned: bool,
+    ) -> impl Iterator<Item = Div> {
+        let unread = tab.is_some_and(|tab| tab.adornments.unread);
+        let unread = unread.then(|| unread_mark(self.sidebar_appearance.tab_fg(false)));
+        let badge = self.tab_badge(id).map(|badge| badge_mark(badge, pinned));
+        unread.into_iter().chain(badge)
     }
 
     fn tab_indicator(&self, tab: Option<&TabState>, panel: PanelId) -> Option<Div> {

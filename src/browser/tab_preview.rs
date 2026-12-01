@@ -148,7 +148,10 @@ impl Browser {
         let prefs = self.prefs.borrow();
         if !prefs.bool("tabs.preview") {
             target.display = Some(HoverDisplay::Tooltip);
-        } else if super::is_config_url(&tab.url) || tab.url.is_empty() {
+        } else if super::is_internal_url(&tab.url)
+            || tab.url.is_empty()
+            || tab.view == super::ViewLifecycle::Unloaded
+        {
             target.display = Some(HoverDisplay::Preview(None));
         } else {
             self.engine.send(Command::TabSnapshot {
@@ -199,10 +202,10 @@ impl Browser {
 
     fn visible_hover(&self) -> Option<(&HoverTarget, &TabState)> {
         let target = self.tab_hover.target.as_ref()?;
-        if self.sidebar_is_previewing_or_filtering()
-            || self.sidebar_view != SidebarView::Tabs
-            || self.hidden_panels_open
-        {
+        let tabs_visible =
+            self.sidebar_view == SidebarView::Tabs && !self.sidebar_is_previewing_or_filtering();
+        let menu_open = self.hidden_panels_open || self.tab_menu.is_some();
+        if !tabs_visible || menu_open || !self.selection.is_empty() {
             return None;
         }
         Some((target, self.tabs.get(&target.id)?))
@@ -342,10 +345,7 @@ fn hover_delay(prefs: &Prefs) -> Duration {
 fn tooltip_url(url: &str, mode: &str) -> String {
     match mode {
         "none" => String::new(),
-        "stripped" => url::Url::parse(url)
-            .ok()
-            .and_then(|url| url.host_str().map(str::to_owned))
-            .unwrap_or_else(|| url.to_owned()),
+        "stripped" => url.split('?').next().unwrap_or_default().to_owned(),
         _ => url.to_owned(),
     }
 }
@@ -432,10 +432,10 @@ mod tests {
     }
 
     #[test]
-    fn hidden_tooltip_urls_do_not_expose_paths_or_queries() {
+    fn stripped_tooltip_urls_omit_queries() {
         let url = "https://example.com/private?token=456";
         assert_eq!(tooltip_url(url, "full"), url);
-        assert_eq!(tooltip_url(url, "stripped"), "example.com");
+        assert_eq!(tooltip_url(url, "stripped"), "https://example.com/private");
         assert!(tooltip_url(url, "none").is_empty());
     }
 }

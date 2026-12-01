@@ -28,10 +28,17 @@ struct Edit {
     kind: PrefKind,
 }
 
+impl Edit {
+    fn multiline(self) -> bool {
+        matches!(self.name, "sidebar.copy_templates" | "tabs.badge_rules")
+    }
+}
+
 pub struct ConfigPage {
     prefs: Rc<RefCell<Prefs>>,
     search: Entity<InputState>,
     editor: Entity<InputState>,
+    multiline_editor: Entity<InputState>,
     focus: FocusHandle,
     modified_only: bool,
     edit: Option<Edit>,
@@ -72,6 +79,8 @@ impl ConfigPage {
         cx.bind_keys([KeyBinding::new("escape", Escape, Some("ConfigPage"))]);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search preference name"));
         let editor = cx.new(|cx| InputState::new(window, cx));
+        let multiline_editor =
+            cx.new(|cx| InputState::new(window, cx).rows(4).submit_on_enter(true));
         let subscriptions = vec![
             cx.subscribe_in(&search, window, |_, _, event: &InputEvent, _, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -87,11 +96,21 @@ impl ConfigPage {
                     }
                 },
             ),
+            cx.subscribe_in(
+                &multiline_editor,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::PressEnter { shift: false, .. }) {
+                        this.save_text(window, cx);
+                    }
+                },
+            ),
         ];
         Self {
             prefs,
             search,
             editor,
+            multiline_editor,
             focus: cx.focus_handle(),
             modified_only: false,
             edit: None,
@@ -110,7 +129,7 @@ impl ConfigPage {
         if matches!(edit.kind, PrefKind::Choice(_)) {
             self.focus.focus(window, cx);
         } else {
-            self.editor.update(cx, |input, cx| {
+            self.editor_for(edit).update(cx, |input, cx| {
                 input.set_value(value.to_owned(), window, cx);
                 input.focus(window, cx);
             });
@@ -130,8 +149,16 @@ impl ConfigPage {
 
     fn save_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(edit) = self.edit else { return };
-        let value = self.editor.read(cx).value();
+        let value = self.editor_for(edit).read(cx).value();
         self.save_value(edit, value.as_ref(), window, cx);
+    }
+
+    fn editor_for(&self, edit: Edit) -> &Entity<InputState> {
+        if edit.multiline() {
+            &self.multiline_editor
+        } else {
+            &self.editor
+        }
     }
 
     fn save_value(&mut self, edit: Edit, text: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -263,7 +290,10 @@ impl ConfigPage {
         };
         match edit.kind {
             PrefKind::Choice(choices) => cell.child(self.render_choices(row, edit, choices, cx)),
-            _ => cell.child(config_input(&self.editor, row.name, window, cx)),
+            _ => cell.child(
+                config_input(self.editor_for(edit), row.name, window, cx)
+                    .when(edit.multiline(), |input| input.h(scaled_px(88.))),
+            ),
         }
     }
 
