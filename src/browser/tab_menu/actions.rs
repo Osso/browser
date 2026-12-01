@@ -48,6 +48,10 @@ impl Browser {
             Action::Group => self.group_tabs(ids, window, cx),
             Action::Flatten => self.tree.flatten(ids),
             Action::Close => self.close_menu_tabs(ids, window, cx),
+            Action::SelectAll(panel) => self.select_all_panel_tabs(panel, window, cx),
+            Action::Collapse(panel) => self.tree.collapse_inactive(panel, self.active),
+            Action::CloseDuplicates => self.close_panel_duplicates(ids, window, cx),
+            Action::HidePanel(panel) => self.hide_nav_panel(panel, window, cx),
         }
     }
 

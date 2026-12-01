@@ -1,6 +1,7 @@
 //! Sidebar context menus, positioned in the browser's composition overlay.
 
 mod actions;
+mod panel;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Sizable as _, Size as ComponentSize, h_flex, v_flex};
@@ -18,8 +19,14 @@ pub(super) use actions::{GROUP_URL, TitleEdit};
 
 pub(super) struct TabMenu {
     anchor: Point<Pixels>,
-    target: TabId,
+    target: Target,
     trail: Vec<usize>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Target {
+    Tab(TabId),
+    Panel(PanelId),
 }
 
 struct Menu {
@@ -65,6 +72,10 @@ enum Action {
     Group,
     Flatten,
     Close,
+    SelectAll(PanelId),
+    Collapse(PanelId),
+    CloseDuplicates,
+    HidePanel(PanelId),
 }
 
 #[derive(Clone, Copy)]
@@ -116,14 +127,14 @@ impl Row {
 impl Browser {
     pub(super) fn open_tab_menu(
         &mut self,
-        tab: TabId,
+        target: Target,
         anchor: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
         self.close_logins(cx);
         self.hidden_panels_open = false;
         self.tab_menu = Some(TabMenu {
-            target: tab,
+            target,
             anchor,
             trail: Vec::new(),
         });
@@ -144,8 +155,12 @@ impl Browser {
         cx: &mut Context<Self>,
     ) -> Option<Deferred> {
         let popup = self.tab_menu.as_ref()?;
-        let ids = self.selection.menu_targets(&self.tree, popup.target);
-        let menu = self.tab_menu_entries(&ids)?;
+        let menu = match popup.target {
+            Target::Tab(tab) => {
+                self.tab_menu_entries(&self.selection.menu_targets(&self.tree, tab))?
+            }
+            Target::Panel(panel) => self.panel_menu_entries(panel),
+        };
         let viewport = window.viewport_size();
         let backdrop = div()
             .absolute()
@@ -217,7 +232,7 @@ impl Browser {
         // Dispatch each destination with the ordered `ids` from run_menu_action.
         rows.extend([
             color_submenu((ids.len() == 1).then_some(state.color)),
-            sort_submenu("Sort"),
+            sort_submenu("Sort", true),
             Row::Separator,
         ]);
         rows.extend(tab_operations(pinned, ids.len(), self.can_unload(ids)));
@@ -230,7 +245,7 @@ impl Browser {
         }
         rows.extend([
             Row::Separator,
-            Row::conditional("Close", ids.len() < self.tabs.len(), Action::Close),
+            Row::conditional("Close", self.tabs.len() > 1, Action::Close),
         ]);
         Some(Menu { tools, rows })
     }
@@ -239,8 +254,13 @@ impl Browser {
         let Some(menu) = self.tab_menu.take() else {
             return;
         };
-        let ids = self.selection.menu_targets(&self.tree, menu.target);
-        self.apply_tab_action(action, &ids, window, cx);
+        match menu.target {
+            Target::Tab(tab) => {
+                let ids = self.selection.menu_targets(&self.tree, tab);
+                self.apply_tab_action(action, &ids, window, cx);
+            }
+            Target::Panel(panel) => self.run_panel_action(panel, action, window, cx),
+        }
         cx.notify();
     }
 }
@@ -294,7 +314,10 @@ fn color_submenu(used: Option<Option<u32>>) -> Row {
     Row::submenu("Set color", rows)
 }
 
-fn sort_submenu(label: &'static str) -> Row {
+fn sort_submenu(label: &'static str, enabled: bool) -> Row {
+    if !enabled {
+        return Row::conditional(label, false, Action::Sort(SortKey::Title, false));
+    }
     use SortKey::*;
     let directions = [
         ("Title (A–Z)", Title, false),
@@ -376,7 +399,7 @@ impl Menu {
             .bg(style::frame_bg())
             .text_color(style::frame_fg())
             .text_size(theme::font())
-            .rounded(px(theme::RADIUS))
+            .rounded(px(theme::POPUP_RADIUS))
             .border_1()
             .border_color(style::hover_overlay())
             .shadow(theme::shadow())

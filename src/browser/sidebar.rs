@@ -9,6 +9,7 @@ use gpui_kit::*;
 
 use super::bookmarks_panel::BOOKMARKS_NAV;
 use super::style::{self, PanelColor, icon, scaled_px};
+use super::tab_menu::Target;
 use super::{Browser, SidebarView, TabState};
 use crate::containers::ContainerColor;
 use crate::engine::TabId;
@@ -159,6 +160,9 @@ impl Browser {
 
     /// Panels with tabs, plus the active one (Sidebery `hideEmptyPanels`).
     fn panel_shown(&self, panel: PanelId) -> bool {
+        if self.manually_hidden_panels[panel] {
+            return false;
+        }
         panel == self.active_panel
             || self.tree.count(panel) > 0
             || !self.prefs.borrow().bool("sidebar.hide_empty_panels")
@@ -267,6 +271,12 @@ impl Browser {
         .on_drop(cx.listener(move |this, dragged: &DraggedTab, window, cx| {
             this.move_tab_to_panel(dragged.0, panel, window, cx)
         }))
+        .on_mouse_up(
+            MouseButton::Right,
+            cx.listener(move |this, event: &MouseUpEvent, _, cx| {
+                this.open_tab_menu(Target::Panel(panel), event.position, cx);
+            }),
+        )
         .on_click(cx.listener(move |this, _, window, cx| this.select_panel(panel, window, cx)))
     }
 
@@ -307,6 +317,7 @@ impl Browser {
             .child(PANELS[panel].name)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.hidden_panels_open = false;
+                this.manually_hidden_panels[panel] = false;
                 this.select_panel(panel, window, cx)
             }))
     }
@@ -417,7 +428,7 @@ impl Browser {
         .on_mouse_up(
             MouseButton::Right,
             cx.listener(move |this, event: &MouseUpEvent, _, cx| {
-                this.open_tab_menu(id, event.position, cx);
+                this.open_tab_menu(Target::Tab(id), event.position, cx);
             }),
         )
         .on_drag(DraggedTab(id), self.drag_preview(id))

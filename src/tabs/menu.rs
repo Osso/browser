@@ -49,10 +49,19 @@ impl TabSelection {
         if !self.contains(clicked) {
             return vec![clicked];
         }
-        tree.selection_scope(clicked)
-            .into_iter()
-            .filter(|id| self.contains(*id))
-            .collect()
+        let ids = if tree.is_pinned(clicked) {
+            tree.pinned()
+        } else {
+            tree.panel(clicked)
+                .map_or_else(Vec::new, |panel| tree.panel_tab_ids(panel, false))
+        };
+        ids.into_iter().filter(|id| self.contains(*id)).collect()
+    }
+
+    pub fn select_panel(&mut self, tree: &TabTree, panel: PanelId) {
+        let ids = tree.panel_tab_ids(panel, false);
+        self.anchor = ids.first().copied();
+        self.selected = ids.into_iter().collect();
     }
 }
 
@@ -67,6 +76,36 @@ pub enum TabNavigation {
 type Siblings = (Option<PanelId>, Option<TabId>);
 
 impl TabTree {
+    pub fn panel_tab_ids(&self, panel: PanelId, include_pinned: bool) -> Vec<TabId> {
+        self.nodes
+            .iter()
+            .filter(|node| node.panel == panel && (include_pinned || !node.pinned))
+            .map(|node| node.id)
+            .collect()
+    }
+
+    pub fn collapse_inactive(&mut self, panel: PanelId, active: TabId) {
+        let parents: HashSet<_> = self.nodes.iter().filter_map(|node| node.parent).collect();
+        let active_branch = self.root_of(active);
+        let roots = self
+            .nodes
+            .iter_mut()
+            .filter(|node| node.panel == panel && node.parent.is_none());
+        for node in roots {
+            if node.id != active_branch && parents.contains(&node.id) {
+                node.folded = true;
+            }
+        }
+    }
+
+    fn root_of(&self, id: TabId) -> TabId {
+        let mut root = id;
+        while let Some(parent) = self.parent(root) {
+            root = parent;
+        }
+        root
+    }
+
     pub fn navigate(
         &self,
         panel: PanelId,

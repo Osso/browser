@@ -666,6 +666,34 @@ mod tests {
     }
 
     #[test]
+    fn panel_selection_includes_folded_descendants_and_excludes_pins() {
+        let mut tree = tree();
+        tree.insert(6, 1, Placement::PanelEnd);
+        tree.set_pinned(5, true);
+        tree.collapse_inactive(0, 6);
+        let mut selection = TabSelection::default();
+        selection.select_panel(&tree, 0);
+        assert_eq!(
+            tree.rows(0).iter().map(|row| row.id).collect::<Vec<_>>(),
+            [1]
+        );
+        assert_eq!(selection.menu_targets(&tree, 1), [1, 2, 3, 4]);
+        assert!(!selection.contains(5));
+        assert!(!selection.contains(6));
+    }
+
+    #[test]
+    fn collapse_inactive_preserves_the_active_tabs_ancestor_chain() {
+        let mut tree = tree();
+        tree.insert(6, 0, Placement::LastChildOf(5));
+        tree.collapse_inactive(0, 3);
+        assert_eq!(
+            tree.rows(0).iter().map(|row| row.id).collect::<Vec<_>>(),
+            [1, 2, 3, 4, 5]
+        );
+    }
+
+    #[test]
     fn keyboard_navigation_counts_pins_and_visible_rows_and_wraps_in_panel() {
         use TabNavigation::*;
         let mut tree = tree();

@@ -198,6 +198,7 @@ pub mod icon {
     pub const CLOCK: &[u8] = include_bytes!("../../assets/icons/clock.svg");
     pub const TRASH: &[u8] = include_bytes!("../../assets/icons/trash.svg");
     pub const TOOLBAR_BACK: &[u8] = include_bytes!("../../assets/icons/toolbar-back.svg");
+    pub const UNLOAD: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v8m-3-3 3 3 3-3M2.5 10v3.5h11V10"/></svg>"#;
 }
 
 pub mod menu {
@@ -208,7 +209,7 @@ pub mod menu {
     pub const TOOLS: f32 = 30.;
     pub const OUTER: f32 = 2.;
     pub const INNER: f32 = 4.;
-    pub const RADIUS: f32 = 6.;
+    pub const POPUP_RADIUS: f32 = 6.;
     pub const ROW_RADIUS: f32 = 4.;
     pub const DISABLED: f32 = 0.4;
     pub const ICON: f32 = 16.;

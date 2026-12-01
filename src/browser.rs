@@ -155,6 +155,7 @@ pub struct Browser {
     /// Each panel's last active tab, restored when switching to the panel.
     panel_tabs: HashMap<PanelId, TabId>,
     hidden_panels_open: bool,
+    manually_hidden_panels: [bool; PANELS.len()],
     /// Where the dragged tab would land, while a drag is over the sidebar.
     drop_marker: Option<DropMarker>,
     /// The tab a drag hovers inside; it activates after a delay.
@@ -209,6 +210,7 @@ impl Browser {
             active_panel: 0,
             panel_tabs: HashMap::new(),
             hidden_panels_open: false,
+            manually_hidden_panels: [false; PANELS.len()],
             drop_marker: None,
             hover_target: None,
             press_x: px(0.),
@@ -694,6 +696,16 @@ impl Browser {
     /// Closes a tab, and its branch when folded. The last tab stays open.
     fn close_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         let close_branch = self.prefs.borrow().bool("tabs.close_folded_branch");
+        self.close_tab_with_policy(id, close_branch, window, cx);
+    }
+
+    fn close_tab_with_policy(
+        &mut self,
+        id: TabId,
+        close_branch: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(plan) = self.tree.plan_close(id, close_branch) else {
             return;
         };
