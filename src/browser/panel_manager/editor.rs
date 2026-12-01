@@ -599,16 +599,17 @@ pub(super) fn error_text(error: &str) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{Containers, format_shortcut, parse_shortcut};
+    use super::{Containers, format_shortcut, parse_shortcuts};
 
     #[test]
     fn panel_shortcut_parses_a_plain_url_and_rejects_an_unknown_container() {
         let containers = Containers::default();
         let url = "https://example.com/?a=1@2";
-        let shortcut = parse_shortcut(url, &containers).unwrap();
-        assert_eq!(shortcut.url.as_deref(), Some(url));
-        assert_eq!(format_shortcut(&shortcut), url);
-        assert!(parse_shortcut("container:unknown@https://example.com/", &containers).is_err());
-        assert!(parse_shortcut("example.com", &containers).is_err());
+        let shortcuts = parse_shortcuts(url, &containers).unwrap();
+        assert_eq!(shortcuts.len(), 1);
+        assert_eq!(shortcuts[0].url.as_deref(), Some(url));
+        assert_eq!(format_shortcut(&shortcuts[0]), url);
+        assert!(parse_shortcuts("container:unknown@https://example.com/", &containers).is_err());
+        assert!(parse_shortcuts("example.com", &containers).is_err());
     }
 }
