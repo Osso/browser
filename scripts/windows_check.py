@@ -189,7 +189,9 @@ def check_restored(probe):
     focus(private, ids[expected_title("Atlas")])
     probe.page("Atlas document")
     probe.rows("Atlas")
-    probe.session("present")
+    restored_containers = [line for line in probe.engine_log().splitlines()
+                           if 'ContainerChanged' in line and 'container: Some("work")' in line]
+    require(len(restored_containers) == 2, "the restored windows lost their named container")
     close(private, ids[expected_title("Atlas")])
     expect_exit(probe)
 
