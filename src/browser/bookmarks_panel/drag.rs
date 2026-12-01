@@ -141,7 +141,18 @@ impl Browser {
         if drop_anchor(target) != anchor {
             return;
         }
-        if let Err(error) = self.save_bookmark_change(|tree| tree.move_selected(ids, target), cx) {
+        let copy = window.modifiers().control;
+        let result = self.save_bookmark_change(
+            |tree| {
+                if copy {
+                    tree.copy_selected(ids, target)
+                } else {
+                    tree.move_selected(ids, target)
+                }
+            },
+            cx,
+        );
+        if let Err(error) = result {
             self.show_bookmark_error(error, window, cx);
         }
     }

@@ -116,9 +116,13 @@ impl Browser {
         &self,
         root: Option<BookmarkId>,
         filter: Option<&str>,
+        recent: bool,
     ) -> usize {
         if let Some(needle) = filter {
-            return self.bookmark_search_results(needle).len();
+            let tree = &self.bookmarks.tree;
+            let root =
+                root.filter(|&id| tree.node(id).is_some_and(|node| node.kind == Kind::Folder));
+            return super::count_bookmark_search_results(tree, root, needle, recent);
         }
         let counts = self.bookmarks.tree.folder_counts();
         match root {
