@@ -419,7 +419,7 @@ impl PopupSettings {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{TabHover, px, tooltip_url};
 
     #[test]
     fn an_old_snapshot_cannot_replace_the_current_hover_even_for_the_same_tab() {

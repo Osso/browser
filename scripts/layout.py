@@ -147,6 +147,14 @@ def sidebar_button(index, *, right=False):
 
 FIRST_TAB_ROW = tab_row(0)
 SECOND_TAB_ROW = tab_row(1)
+APPEARANCE_FIXTURE_LINK = page_point(92, 140)
+PREVIEW_PROBE_X = SIDEBAR_WIDTH + seat_px(6 + 210)
+NOTICE_REGION = (0, SCREEN_HEIGHT - seat_px(175), SIDEBAR_WIDTH, seat_px(175))
+
+
+def unread_marker_region(index):
+    top = TAB_LIST_TOP + index * TAB_PITCH
+    return (MARGIN + seat_px(3), top + seat_px(2), seat_px(6), seat_px(6))
 MENU_BG = (40, 40, 40)
 MENU_RIM = (59, 59, 59)
 MENU_WIDTH = STYLE["WIDTH"]

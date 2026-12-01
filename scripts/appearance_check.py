@@ -1,0 +1,210 @@
+"""Check sidebar appearance in a private cage + nested niri seat.
+
+Run from scripts/: python appearance_check.py OUT [--case CASE]
+Build browser and vpointer into CARGO_TARGET_DIR first.
+"""
+
+import argparse
+import json
+import os
+import re
+import time
+from pathlib import Path
+
+import seat
+from layout import (APPEARANCE_FIXTURE_LINK, MARGIN, NOTICE_REGION, PAGE_MIDDLE,
+                    PREVIEW_PROBE_X, SCREEN_HEIGHT, SIDEBAR_WIDTH, STYLE,
+                    TAB_HEIGHT, TAB_LIST_TOP, TAB_PITCH, seat_px, tab_row,
+                    unread_marker_region)
+from sidebar_check import pixels, require, words
+from tab_menu_check import Probe as MenuProbe, text_positions
+
+CTRL = ("ctrl",)
+ATLAS = (35, 125, 85)
+BIRCH = (38, 52, 87)
+FRAME_TEXT = (204, 204, 204)
+BADGE_MAGENTA = (255, 0, 255)
+TAB_REGION = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, 6 * TAB_PITCH)
+SNAPSHOT_LOG = re.compile(r"webkit snapshot: tab=\d+, request=\d+, size=Some\(\(\d+, \d+\)\)")
+
+
+class Probe(MenuProbe):
+    def url(self, title):
+        return f"http://127.0.0.1:{self.server.server_port}/appearance.html?name={title}"
+
+    def open(self, title, *, new=False):
+        if new:
+            self.seat.key("t", CTRL)
+        self.navigate_url(self.url(title))
+        self.page(f"{title} document")
+        self.locate(title)
+
+    def locate(self, title):
+        def found(image):
+            entries = words(image, TAB_REGION, psm=11)
+            return next(((SIDEBAR_WIDTH // 2, y) for word, _, y in entries if word == title), None)
+        return tuple(self.wait(f"tab-{title.lower()}", found))
+
+    def row_color(self, index, color, *, expected=True):
+        area = unread_marker_region(index)
+        label = f"unread-{index}-{expected}"
+        return self.wait(label, lambda image: True if (color in pixels(image, area)) == expected else None)
+
+    def page_color(self, expected):
+        x, y = PAGE_MIDDLE
+        return self.wait(f"page-rgb-{expected[0]}", lambda image: (x, y) if pixels(image, (x, y, 1, 1)) == [expected] else None)
+
+    def notice(self, label, count=1):
+        def found(image):
+            entries = text_positions(image, label, NOTICE_REGION)
+            return entries if len(entries) == count else None
+        return self.wait(f"notice-{label.lower().replace(' ', '-')}-{count}", found)
+
+    def add_child(self, title, rows):
+        self.seat.click(*tab_row(rows), button="middle")
+        self.open(title)
+
+
+def preview_pixels(image, x, y):
+    strip = pixels(image, (x, y, 1, seat_px(170)))
+    return strip.index(ATLAS) if ATLAS in strip else None
+
+
+def preview_case(probe, *, inline=False):
+    probe.open("Atlas")
+    probe.open("Birch", new=True)
+    _, y = probe.locate("Atlas")
+    x = SIDEBAR_WIDTH - seat_px(20) if inline else PREVIEW_PROBE_X
+    anchor = (TAB_LIST_TOP + 2 * TAB_PITCH) if inline else y
+    probe.seat.move(SIDEBAR_WIDTH // 2, y)
+    early = probe.seat.screenshot("before-delay")
+    require(preview_pixels(early, x, anchor) is None, "preview appeared before the hover delay")
+    start = probe.wait("snapshot-from-inactive-tab", lambda image: preview_pixels(image, x, anchor))
+    probe.page_color(BIRCH)
+    require(SNAPSHOT_LOG.search(probe.engine_log()), "no pixel-bearing WebKit snapshot in the engine log")
+    if not inline:
+        step = seat_px(8)
+        probe.seat.move(SIDEBAR_WIDTH // 2, y + step)
+        probe.wait("snapshot-follows-pointer", lambda image: True if preview_pixels(image, x, anchor) == start + step else None)
+    probe.seat.move(*PAGE_MIDDLE)
+    probe.wait("preview-dismissed", lambda image: True if preview_pixels(image, x, anchor) is None else None)
+    probe.page_color(BIRCH)
+
+
+def adornment_case(probe):
+    probe.open("Atlas")
+    probe.seat.click(*APPEARANCE_FIXTURE_LINK, button="middle")
+    _, cedar_y = probe.locate("Cedar")
+    probe.page_color(ATLAS)
+    index = round((cedar_y - tab_row(0)[1]) / TAB_PITCH)
+    probe.row_color(index, FRAME_TEXT)
+    badge_region = (SIDEBAR_WIDTH - seat_px(38), cedar_y - TAB_HEIGHT // 2, seat_px(33), TAB_HEIGHT)
+    probe.wait("rule-colors-cedar-badge", lambda image: True if BADGE_MAGENTA in pixels(image, badge_region) else None)
+    probe.seat.click(SIDEBAR_WIDTH // 2, cedar_y)
+    probe.page("Cedar document")
+    probe.seat.move(*PAGE_MIDDLE)
+    probe.row_color(index, FRAME_TEXT, expected=False)
+
+
+def toolbar_copy_case(probe):
+    probe.open("Atlas")
+    probe.add_child("Birch", 1)
+    atlas = probe.locate("Atlas")
+    birch = probe.locate("Birch")
+    probe.modified_click_at(atlas, "ctrl")
+    probe.modified_click_at(birch, "ctrl")
+    probe.context(atlas)
+    probe.choose("Copy URLs")
+    probe.paste(f"- {probe.url('Atlas')}\n  - {probe.url('Birch')}")
+    probe.context(atlas)
+    probe.choose("Copy titles")
+    probe.paste("- Atlas\n  - Birch")
+
+
+def fold(probe, title):
+    _, y = probe.locate(title)
+    favicon_x = MARGIN + STYLE["TAB_PADDING"] + STYLE["FAV_MARGIN"] + STYLE["FAVICON"] // 2
+    probe.seat.click(favicon_x, y)
+    return SIDEBAR_WIDTH // 2, y
+
+
+def close_and_restore_case(probe):
+    probe.open("Atlas")
+    probe.open("Birch", new=True)
+    probe.add_child("Cedar", 2)
+    probe.open("Delta", new=True)
+    probe.add_child("Ember", 4)
+    fold(probe, "Birch")
+    delta = fold(probe, "Delta")
+    probe.seat.click(*delta, button="middle")
+    probe.seat.click(*probe.locate("Birch"), button="middle")
+    undo, _ = probe.notice("Undo", count=2)
+    probe.seat.click(*undo)
+    probe.locate("Delta")
+    probe.locate("Ember")
+    dismiss, = probe.notice("Dismiss")
+    probe.seat.click(*dismiss)
+    image = probe.seat.screenshot("dismissed-without-reopening")
+    require(not text_positions(image, "Undo", NOTICE_REGION), "the remaining notice was not dismissed")
+    rows = {word for word, _, _ in words(image, TAB_REGION)}
+    require(not ({"Birch", "Cedar"} & rows), "undo of an older group restored another close")
+
+
+CASES = {
+    "popup": (preview_case, {"tabs.preview": True, "tabs.preview_delay": 1200}),
+    "inline": (lambda probe: preview_case(probe, inline=True), {
+        "tabs.preview": True, "tabs.preview_delay": 1200, "tabs.preview_mode": "i",
+        "tabs.preview_inline_height": 110,
+    }),
+    "adornments": (adornment_case, {
+        "tabs.unread_mark": True, "tabs.colorize": True,
+        "tabs.badge_rules": "title:^Cedar$; value:42; urgent; bg:#ff00ff",
+    }),
+    "copy": (toolbar_copy_case, {"sidebar.copy_tree_indent": "  ", "sidebar.copy_multi_bullet": "- "}),
+    "notices": (close_and_restore_case, {}),
+}
+
+
+def run_case(out, binary, server, case):
+    check, prefs = CASES[case]
+    config = out / "config/browser"
+    config.mkdir(parents=True, exist_ok=True)
+    entries = [f"{json.dumps(key)} = {json.dumps(value)}" for key, value in prefs.items()]
+    (config / "prefs.toml").write_text("\n".join(entries) + "\n")
+    with seat.Seat([str(binary)], out, height=SCREEN_HEIGHT, scale=1, env={"RUST_LOG": "browser=debug"}) as private:
+        probe = Probe(private, server)
+        try:
+            probe.wait("startup", lambda image: next(iter(text_positions(image, "New Tab", TAB_REGION)), None))
+            check(probe)
+        finally:
+            (out / "observations.json").write_text(json.dumps(probe.observations, indent=2) + "\n")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--case", action="append", choices=CASES)
+    args = parser.parse_args()
+    target = Path(os.environ["CARGO_TARGET_DIR"]).resolve() / "debug"
+    binary = target / "browser"
+    require(binary.is_file() and seat.VPOINTER.is_file(), f"build browser and vpointer in {target}")
+    out = args.out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    results = {}
+    with seat.serve_fixtures() as server:
+        try:
+            for case in args.case or CASES:
+                try:
+                    run_case(out / case, binary, server, case)
+                    results[case] = "PASS"
+                except (AssertionError, RuntimeError) as error:
+                    results[case] = f"FAIL: {error}"
+                print(f"{case}: {results[case]}", flush=True)
+        finally:
+            server.shutdown()
+    (out / "results.json").write_text(json.dumps(results, indent=2) + "\n")
+    return not all(result == "PASS" for result in results.values())
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
