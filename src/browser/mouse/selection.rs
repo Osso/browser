@@ -15,12 +15,17 @@ impl Browser {
         if modifiers.control {
             let seed = self.prefs.borrow().bool("mouse.ctrlSelAct");
             let ids = toggle_visible_tab(&scope, &existing, self.active, tab, seed);
+            let anchor = (!ids.is_empty()).then_some(tab);
             self.selection.select_ids(ids);
-            self.commands.selection_anchor = Some(tab);
+            self.commands.selection_anchor = anchor;
         } else {
             let seed = self.prefs.borrow().bool("mouse.shiftSelAct");
             let active = if seed { self.active } else { tab };
-            let anchor = self.commands.selection_anchor.unwrap_or(active);
+            let anchor = self
+                .commands
+                .selection_anchor
+                .filter(|_| !existing.is_empty())
+                .unwrap_or(active);
             self.select_tab_range(&scope, anchor, tab);
         }
         self.clear_panel_selection();

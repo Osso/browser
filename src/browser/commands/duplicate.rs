@@ -1,5 +1,4 @@
 use super::*;
-use crate::tabs::TabPosition;
 
 impl Browser {
     pub(in crate::browser) fn duplicate_tabs(
@@ -14,7 +13,7 @@ impl Browser {
         } else {
             self.tree.window_move_ids(ids)
         };
-        let activate = sources.len() == 1;
+        let activate = matches!(sources.as_slice(), [source] if !self.is_unloaded(*source));
         for source in sources {
             self.duplicate_branch_row(source, &mut duplicates, window, cx);
         }
@@ -30,24 +29,35 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(position) = self.tree.position(source) else {
-            return;
+        let duplicate = if self.tree.is_pinned(source) {
+            let placement = self.duplicate_pinned_placement();
+            self.duplicate_at_placement(source, self.active_panel, placement, window, cx)
+        } else {
+            self.duplicate_at_sibling(source, duplicates, window, cx)
         };
-        let mut position = position.after();
-        position.remap_parent(duplicates);
-        if let Some(id) = self.duplicate_at(source, position, window, cx) {
+        if let Some(id) = duplicate {
             duplicates.insert(source, id);
         }
     }
 
-    fn duplicate_at(
+    fn duplicate_pinned_placement(&self) -> Placement {
+        if self.prefs.borrow().str("tabs.move_new_tab_pin") == "end" {
+            Placement::PanelEnd
+        } else {
+            Placement::PanelStart
+        }
+    }
+
+    fn duplicate_at_sibling(
         &mut self,
         source: TabId,
-        position: TabPosition,
+        duplicates: &HashMap<TabId, TabId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<TabId> {
         let container = self.tabs.get(&source)?.container.clone();
+        let mut position = self.tree.position(source)?.after();
+        position.remap_parent(duplicates);
         let id = self.open_menu_tab(position, container, window, cx)?;
         self.copy_tab_document(source, id, window, cx);
         Some(id)
@@ -92,14 +102,26 @@ impl Browser {
         let Some(panel) = self.tree.panel(source) else {
             return;
         };
-        let container = self.tabs.get(&source).and_then(|tab| tab.container.clone());
+        let position = Placement::LastChildOf(source);
+        let duplicate = self.duplicate_at_placement(source, panel, position, window, cx);
+        if let Some(id) = duplicate.filter(|_| !self.is_unloaded(source)) {
+            self.reveal_and_activate(id, window, cx);
+        }
+    }
+
+    fn duplicate_at_placement(
+        &mut self,
+        source: TabId,
+        panel: PanelId,
+        placement: Placement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<TabId> {
+        let container = self.tabs.get(&source)?.container.clone();
         let id = self.engine.allocate_tab_id();
-        let Some(surface) = self.add_tab(id, panel, Placement::LastChildOf(source), window, cx)
-        else {
-            return;
-        };
+        let surface = self.add_tab(id, panel, placement, window, cx)?;
         self.queue_view_open(id, container, surface);
         self.copy_tab_document(source, id, window, cx);
-        self.reveal_and_activate(id, window, cx);
+        Some(id)
     }
 }

@@ -158,6 +158,20 @@ def check_bookmarks_and_history(checks, seat, base):
                  action=lambda: seat.click(*BOOKMARKS_BUTTON))
     checks.check(seat, "Bookmarks filters by URL in the shared bar", panel_text(("cobalt branch", "other bookmarks"), ("quartz noise",)),
                  action=lambda: press_search(seat, "orchard-route"))
+    seat.key("Escape")
+    checks.check(seat, "both bookmarks match a host search", panel_text(("cobalt branch", "quartz noise")),
+                 action=lambda: press_search(seat, "127.0.0.1"))
+    seat.key("a", ("ctrl", "shift"))
+
+    def copied_bookmark_templates(_):
+        clipboard = seat.run("wl-paste", "--no-newline")
+        expected = {f"[Cobalt Branch]({base}/orchard-route.html)", f"[Quartz Noise]({base}/quartz.html)"}
+        return set(clipboard.splitlines()) == expected, clipboard
+
+    checks.check(seat, "the named bookmark template copies both matching links", copied_bookmark_templates,
+                 action=lambda: seat.key("j", ("alt", "shift")))
+    seat.key("Escape")
+    press_search(seat, "orchard-route")
     seat.key("Down")
     checks.check(seat, "Enter opens the bookmark result", page_text("COBALT LANDING"), action=lambda: seat.key("Return"))
     seat.click(*CLOCK)
@@ -325,7 +339,9 @@ def run_checks(checks, binary, out, base):
     # Keep the independent title match before Pine's retained ancestor in this fixture.
     preferences = out / "config/browser/prefs.toml"
     preferences.parent.mkdir(parents=True)
-    preferences.write_text('"tabs.move_new_tab" = "start"\n' + BOOKMARK_FIXTURE_PREF)
+    preferences.write_text('''"tabs.move_new_tab" = "start"
+"shortcuts.copy_tmplt_1" = "alt-shift-j"
+''' + BOOKMARK_FIXTURE_PREF)
     with start_browser(binary, out) as seat:
         seat.wait_for_window("browser")
         seed_tabs(checks, seat, base)

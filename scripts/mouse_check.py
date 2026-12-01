@@ -262,7 +262,7 @@ color = "toolbar"
 def panel_shortcut_targets(check):
     seat = check.seat
     check.start("Atlas")
-    editor_box = (0, 0, SIDEBAR_WIDTH + 370, 640)
+    editor_box = (0, 35, SIDEBAR_WIDTH, 400)
 
     def editor(name):
         def find(image):
