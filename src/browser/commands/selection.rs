@@ -146,14 +146,20 @@ impl Browser {
     }
 
     pub(super) fn step_panel_selection(&mut self, direction: Direction, cx: &mut Context<Self>) {
-        let panels = self.visible_nav_targets();
+        if self.nav_mode() == crate::browser::panel_nav::NavMode::Hidden {
+            return;
+        }
+        let panels: Vec<_> = self
+            .ordered_nav_targets()
+            .into_iter()
+            .map(|(target, _)| target)
+            .collect();
         let from = self
             .selected_destination()
             .unwrap_or_else(|| self.current_panel_target());
-        let Some(next) = adjacent_destination(&panels, from, direction, true) else {
-            return;
-        };
+        let next = adjacent_destination(&panels, from, direction, false).unwrap_or(from);
         self.reset_sidebar_selection(cx);
+        self.reveal_nav_target(next);
         match next {
             PanelShortcutTarget::View(Destination::Tabs(panel)) => {
                 self.commands.selected_panel = Some(panel)

@@ -22,7 +22,11 @@ impl Browser {
         if let Some(preview) = self.sidebar_search.preview {
             return preview;
         }
-        let shown = self.sidebar_destination();
+        self.shown_panel_target()
+    }
+
+    pub(in crate::browser) fn shown_panel_target(&self) -> PanelShortcutTarget {
+        let shown = self.current_destination();
         let Some(panel) = self.active_auxiliary_panel() else {
             return PanelShortcutTarget::View(shown);
         };
@@ -46,26 +50,6 @@ impl Browser {
         }
     }
 
-    pub(super) fn sidebar_destinations(&self) -> Vec<PanelShortcutTarget> {
-        let prefs = self.prefs.borrow();
-        let layout = prefs.panel_layout();
-        let tabs = layout
-            .panels()
-            .iter()
-            .map(|panel| PanelShortcutTarget::View(Destination::Tabs(panel.id)));
-        let auxiliary = layout
-            .auxiliary_panels()
-            .iter()
-            .map(|panel| PanelShortcutTarget::Auxiliary(panel.id, panel.kind));
-        let launchers = [
-            ("sidebar.subpanel_bookmarks", Destination::Bookmarks),
-            ("sidebar.subpanel_history", Destination::History),
-        ];
-        let launchers = launchers
-            .into_iter()
-            .filter_map(|(key, view)| prefs.bool(key).then_some(PanelShortcutTarget::View(view)));
-        tabs.chain(auxiliary).chain(launchers).collect()
-    }
     pub(in crate::browser) fn step_panel(
         &mut self,
         direction: Direction,
@@ -77,6 +61,7 @@ impl Browser {
         let current = self.current_panel_target();
         let panels = self.cycling_panels(shown_only, current);
         if let Some(next) = adjacent_destination(&panels, current, direction, cyclic) {
+            self.reveal_nav_target(next);
             self.activate_panel_target(next, window, cx);
         }
     }
@@ -87,14 +72,13 @@ impl Browser {
         current: PanelShortcutTarget,
     ) -> Vec<PanelShortcutTarget> {
         let skip_empty = self.prefs.borrow().bool("sidebar.skip_empty_panels");
-        let panels = if shown_only {
-            self.visible_nav_targets()
-        } else {
-            self.sidebar_destinations()
-        };
-        panels
+        self.ordered_nav_targets()
             .into_iter()
-            .filter(|&target| target == current || !self.skip_panel_on_switch(target, skip_empty))
+            .filter(|&(target, hidden)| {
+                let eligible = !self.skip_panel_on_switch(target, skip_empty);
+                target == current || (eligible && (!shown_only || hidden.is_none()))
+            })
+            .map(|(target, _)| target)
             .collect()
     }
 

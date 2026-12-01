@@ -301,6 +301,11 @@ def panel_shortcut_targets(check):
     seat.key("y", ("alt", "shift"))
     seat.key("i", ("alt", "shift"))
     check.wait("shortcut-opens-keyed-history-panel-settings", editor("field notes"))
+    seat.key("Escape")
+    seat.key("u", ("alt", "shift"))
+    seat.key("v", ("alt", "shift"))
+    seat.key("i", ("alt", "shift"))
+    check.wait("previous-panel-returns-to-named-history", editor("field notes"))
 
 
 def duplicate_history(check):
@@ -445,6 +450,7 @@ new_tab_buttons = [{{ url = "{base}/sidebar-cedar.html" }}]
         run_case(args.binary.resolve(), out / "panel-shortcut-targets", base, lambda check, _: panel_shortcut_targets(check), {
             "shortcuts.switch_to_panel_1": "alt-shift-u",
             "shortcuts.switch_to_panel_2": "alt-shift-y",
+            "shortcuts.switch_to_prev_panel": "alt-shift-v",
             "shortcuts.open_panel_config": "alt-shift-i",
         }, PANEL_FIXTURE)
         run_case(args.binary.resolve(), out / "duplicate-history", base, lambda check, _: duplicate_history(check), {

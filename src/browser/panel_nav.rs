@@ -1,6 +1,7 @@
 //! Sidebar nav layout, panel drag reordering, and optional launcher buttons.
 
 mod audio;
+mod keyboard;
 mod order;
 mod popups;
 
@@ -49,6 +50,7 @@ enum Entry {
 struct NavPlan {
     visible: Vec<Entry>,
     hidden: Vec<Entry>,
+    configured_panels: Vec<Entry>,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -99,14 +101,6 @@ impl Browser {
             .when(self.hidden_panels_open, |bar| {
                 bar.child(deferred(self.render_nav_picker(nav.hidden, mode, cx)))
             })
-    }
-
-    pub(super) fn visible_nav_targets(&self) -> Vec<PanelShortcutTarget> {
-        self.plan_nav(self.nav_mode() == NavMode::Inline)
-            .visible
-            .into_iter()
-            .filter_map(|entry| self.nav_target(entry))
-            .collect()
     }
 
     fn nav_target(&self, entry: Entry) -> Option<PanelShortcutTarget> {
@@ -382,6 +376,7 @@ impl Browser {
             .w(scaled_px(style::SIDEBAR_WIDTH - 2. * style::MARGIN))
             .max_h(scaled_px(style::NAV_PICKER_MAX_HEIGHT))
             .overflow_y_scroll()
+            .track_scroll(&self.commands.picker_scroll)
             .p(scaled_px(style::MARGIN))
             .gap(scaled_px(style::MARGIN))
             .rounded(scaled_px(style::RADIUS))
@@ -626,6 +621,7 @@ impl NavPlan {
     }
 
     fn add_entry(&mut self, entry: Entry, hidden: bool) {
+        self.configured_panels.push(entry);
         if hidden {
             self.hidden.push(entry);
         } else {
@@ -836,6 +832,7 @@ mod tests {
                 Control(Settings),
             ],
             hidden: vec![Control(RecentlyClosed)],
+            ..NavPlan::default()
         };
         plan.limit_inline();
         plan.insert_picker();

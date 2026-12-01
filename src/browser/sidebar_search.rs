@@ -200,7 +200,7 @@ impl Browser {
         SidebarSearchSettings::from_prefs(&self.prefs.borrow())
     }
 
-    fn current_destination(&self) -> Destination {
+    pub(super) fn current_destination(&self) -> Destination {
         match self.sidebar_view {
             SidebarView::Tabs => Destination::Tabs(self.active_panel),
             SidebarView::Bookmarks => Destination::Bookmarks,
@@ -366,6 +366,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         let to = self.current_destination();
+        self.remember_shown_panel(from);
         let was_preview = self.sidebar_search.preview.take().is_some();
         let same_tab_panel = from == to && matches!(to, Destination::Tabs(_));
         if (same_tab_panel && !was_preview) || !self.sidebar_search_has_query(cx) {

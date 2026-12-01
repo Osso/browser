@@ -62,7 +62,9 @@ impl Timeline {
 pub(super) struct CommandState {
     pub(super) sidebar_open: bool,
     pub(super) scroll: ListState,
-    previous_panel: Option<PanelId>,
+    pub(super) picker_scroll: ScrollHandle,
+    shown_panel: Option<PanelShortcutTarget>,
+    previous_panel: Option<PanelShortcutTarget>,
     activation: Timeline,
     panel_activation: HashMap<PanelId, Timeline>,
     pub(super) selected_panel: Option<PanelId>,
@@ -82,6 +84,8 @@ impl Default for CommandState {
                 ListAlignment::Top,
                 super::style::scaled_px(super::sidebar::TAB_LIST_OVERDRAW),
             ),
+            picker_scroll: ScrollHandle::new(),
+            shown_panel: None,
             previous_panel: None,
             activation: Timeline::default(),
             panel_activation: HashMap::new(),
@@ -205,7 +209,7 @@ impl Browser {
 
     fn run_command_family(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(index) = index_suffix(command, "switch_to_panel_") {
-            if let Some(&destination) = self.sidebar_destinations().get(index) {
+            if let Some(destination) = self.numbered_nav_target(index) {
                 self.activate_panel_target(destination, window, cx);
             }
         } else if let Some(panel) = self.numbered_panel(command, "move_tabs_to_panel_") {
@@ -232,7 +236,6 @@ impl Browser {
 
     pub(super) fn remember_panel(&mut self, panel: PanelId) {
         if self.active_panel != panel {
-            self.commands.previous_panel = Some(self.active_panel);
             self.commands.scroll.scroll_to(ListOffset {
                 item_ix: 0,
                 offset_in_item: px(0.),
@@ -257,7 +260,8 @@ impl Browser {
     }
 
     pub(super) fn forget_panel_commands(&mut self, panel: PanelId) {
-        if self.commands.previous_panel == Some(panel) {
+        if self.commands.previous_panel == Some(PanelShortcutTarget::View(Destination::Tabs(panel)))
+        {
             self.commands.previous_panel = None;
         }
         if self.commands.selected_panel == Some(panel) {
@@ -270,9 +274,28 @@ impl Browser {
         self.panel_ids().get(index).copied()
     }
 
+    pub(super) fn remember_shown_panel(&mut self, from: Destination) {
+        let target = self.shown_panel_target();
+        let previous = self.commands.shown_panel.replace(target);
+        let previous = previous.unwrap_or(PanelShortcutTarget::View(from));
+        if previous != target {
+            self.commands.previous_panel = Some(previous);
+        }
+    }
+
     fn switch_to_previous_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(panel) = self.commands.previous_panel {
-            self.select_panel(panel, window, cx);
+        let Some(target) = self.commands.previous_panel else {
+            return;
+        };
+        let exists = match target {
+            PanelShortcutTarget::View(Destination::Tabs(panel)) => {
+                self.panel_ids().contains(&panel)
+            }
+            PanelShortcutTarget::Auxiliary(panel, _) => self.auxiliary_panel(panel).is_some(),
+            PanelShortcutTarget::View(_) => true,
+        };
+        if exists && target != self.shown_panel_target() {
+            self.activate_panel_target(target, window, cx);
         }
     }
 
