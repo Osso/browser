@@ -208,8 +208,10 @@ fn hover_delay(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::prefs::PrefValue;
+    use super::hover_delay;
+    use crate::prefs::{PrefValue, Prefs};
+    use gpui_kit::Modifiers;
+    use std::time::Duration;
 
     #[test]
     fn a_configured_modifier_skips_only_its_own_drag_delay() {
