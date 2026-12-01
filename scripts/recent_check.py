@@ -23,7 +23,7 @@ from history_check import (
 )
 from layout import (
     CLOCK, FIRST_TAB_ROW, HIDDEN_PANELS_BUTTON, HISTORY_DAYS,
-    HISTORY_FAVICON_X, HISTORY_FILTER, HIDDEN_PANELS_ROWS, PANEL_TABS, RECENT_ROWS,
+    HISTORY_FAVICON_X, SIDEBAR_SEARCH_CLICK, HIDDEN_PANELS_ROWS, PANEL_TABS, RECENT_ROWS,
     ROOT, SIDEBAR_WIDTH, STYLE, TAB_LIST_REGION, seat_px, sidebar_button, tab_row,
 )
 from seat import FIXTURES, Seat, serve_fixtures
@@ -204,7 +204,7 @@ def check_domain_and_folding(checks, seat):
 
 
 def clear_history_filter(seat):
-    seat.click(*HISTORY_FILTER)
+    seat.click(*SIDEBAR_SEARCH_CLICK)
     seat.key("a", ("ctrl",))
     seat.key("BackSpace")
 
@@ -217,7 +217,7 @@ def check_menu(checks, seat, base):
     checks.check(seat, "delete site leaves the other host in the history file", count_title(seat, "Cedar Meadow", 1))
     history_menu_action(checks, seat, "Cedar", "Open", "Open", contains(PAGE, "landing three"))
     seat.click(*CLOCK)
-    checks.check(seat, "hidden menu opens History as a sidebar subpanel", contains(RECENT_ROWS, "Filter history", "Cedar Meadow"),
+    checks.check(seat, "hidden menu opens History as a sidebar subpanel", contains(RECENT_ROWS, "Today", "Cedar Meadow"),
                  action=lambda: open_subpanel(seat, "History"))
 
 
