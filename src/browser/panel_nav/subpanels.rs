@@ -52,6 +52,14 @@ impl Browser {
 }
 
 impl Browser {
+    pub(in crate::browser) fn sidebar_footer_height(&self) -> Pixels {
+        if footer_launchers(&self.prefs.borrow()).is_empty() {
+            px(0.)
+        } else {
+            scaled_px(style::NAV_HEIGHT)
+        }
+    }
+
     pub(in crate::browser) fn render_bottom_subpanel_bar(
         &self,
         cx: &mut Context<Self>,

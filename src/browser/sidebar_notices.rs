@@ -287,7 +287,7 @@ impl Browser {
         Some(
             v_flex()
                 .absolute()
-                .bottom(scaled_px(6.))
+                .bottom(self.sidebar_footer_height() + scaled_px(6.))
                 .left(scaled_px(5.))
                 .right(scaled_px(5.))
                 .gap(scaled_px(4.))
