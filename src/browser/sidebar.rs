@@ -190,7 +190,7 @@ impl Browser {
 
     fn render_pinned_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let pinned = self.tree.pinned();
-        let dragging = cx.has_active_drag();
+        let dragging = cx.has_active_drag() && !self.sidebar_transfer_drag;
         let marked = self.drop_marker == Some(DropMarker::Pinned);
         h_flex()
             .id("pinned-bar")

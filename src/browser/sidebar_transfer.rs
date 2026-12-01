@@ -17,6 +17,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         self.press_x = x;
+        self.sidebar_transfer_drag = true;
         if self.sidebar_search_has_query(cx) {
             self.clear_sidebar_search(window, cx);
         }

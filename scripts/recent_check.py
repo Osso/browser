@@ -244,10 +244,18 @@ def check_history_row_drop(checks, seat, base, image):
     offset = len(read_log(seat))
     checks.check(seat, "dropping on a tab row opens a new tab", opened_tabs(seat, [cedar], offset),
                  action=lambda: seat.drag(word_point(image, RECENT_ROWS, "Cedar"), FIRST_TAB_ROW))
-    checks.check(seat, "the new tab appears under its drop target", title_count(TAB_LIST_REGION, "Cedar Meadow", 2))
-    parent_favicon = (STYLE["MARGIN"] + STYLE["TAB_PADDING"] + STYLE["FAVICON"] // 2, FIRST_TAB_ROW[1])
+    both = title_count(TAB_LIST_REGION, "Cedar Meadow", 2)
+    image = checks.check(seat, "the new tab appears under its drop target", both)
+
+    def fold_parent():
+        shown, text = both(image)
+        if not shown:
+            raise RuntimeError(f"tab row did not have a visible child: {text}")
+        x = STYLE["MARGIN"] + STYLE["TAB_PADDING"] + STYLE["FAVICON"] // 2
+        seat.click(x, FIRST_TAB_ROW[1])
+
     checks.check(seat, "folding the drop target hides that child", title_count(TAB_LIST_REGION, "Cedar Meadow", 1),
-                 action=lambda: seat.click(*parent_favicon))
+                 action=fold_parent)
 
 
 def title_count(bounds, title, expected):

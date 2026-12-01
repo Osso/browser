@@ -199,6 +199,7 @@ pub struct Browser {
     nav_popups: NavPopups,
     /// Where the dragged tab would land, while a drag is over the sidebar.
     drop_marker: Option<DropMarker>,
+    sidebar_transfer_drag: bool,
     drag_hover: Option<DragHover>,
     /// Pointer x of the last press in the sidebar: a drag starts there.
     press_x: Pixels,
@@ -265,6 +266,7 @@ impl Browser {
             panel_popup: None,
             nav_popups: NavPopups::default(),
             drop_marker: None,
+            sidebar_transfer_drag: false,
             drag_hover: None,
             press_x: px(0.),
             commands: commands::CommandState::default(),
@@ -1129,6 +1131,7 @@ impl Browser {
     /// A drag that ended outside every drop target leaves no marker.
     fn clear_finished_drag(&mut self, cx: &Context<Self>) {
         if !cx.has_active_drag() {
+            self.sidebar_transfer_drag = false;
             self.drop_marker = None;
             self.clear_drag_hover();
             self.bookmarks.clear_marker();
