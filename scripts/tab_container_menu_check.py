@@ -6,16 +6,15 @@ OUT must not exist. The test uses its own profiles and local HTTP fixtures.
 """
 
 import argparse
+import json
 from collections import Counter
 from functools import cache
 from io import BytesIO
-import json
 from pathlib import Path
 from threading import Thread
 
-from PIL import Image
-
 from layout import MENU_ROW_HEIGHT, MENU_TOOL_HEIGHT, MENU_WIDTH, ROOT, seat_px
+from PIL import Image
 from private_windows_check import window_id
 from seat import TARGET, Seat
 from sidebar_check import command, require
