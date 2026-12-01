@@ -2,7 +2,6 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use super::{ClosePolicy, Drop, Node, PanelId, TabId, TabSelection, TabTree};
-use crate::containers::ContainerId;
 
 #[derive(Clone, Copy)]
 pub struct TabPosition {
@@ -10,39 +9,6 @@ pub struct TabPosition {
     parent: Option<TabId>,
     pinned: bool,
     index: usize,
-}
-
-#[derive(Clone)]
-pub struct ClosedTab {
-    pub url: String,
-    pub container: Option<ContainerId>,
-    pub position: TabPosition,
-}
-
-#[derive(Default)]
-pub struct ClosedTabs(Vec<(TabId, ClosedTab)>);
-
-impl ClosedTabs {
-    pub fn push(&mut self, id: TabId, tab: ClosedTab) {
-        self.0.push((id, tab));
-    }
-
-    pub fn entries(&self) -> impl DoubleEndedIterator<Item = (TabId, &ClosedTab)> {
-        self.0.iter().map(|(id, tab)| (*id, tab))
-    }
-
-    pub fn pop(&mut self) -> Option<(TabId, ClosedTab)> {
-        self.0.pop()
-    }
-
-    pub fn take(&mut self, id: TabId) -> Option<ClosedTab> {
-        let index = self.0.iter().position(|(closed, _)| *closed == id)?;
-        Some(self.0.remove(index).1)
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
 }
 
 impl TabPosition {

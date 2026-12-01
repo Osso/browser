@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::engine::TabId;
 
@@ -6,7 +6,7 @@ mod commands;
 mod menu;
 pub use commands::{Direction, TreeMove};
 mod session_nodes;
-pub use menu::{ClosedTab, ClosedTabs, TabNavigation, TabPosition};
+pub use menu::{TabNavigation, TabPosition};
 pub(crate) use session_nodes::SessionNode;
 
 mod window_state;
@@ -71,6 +71,32 @@ pub struct Row {
     pub folded: bool,
     /// Number of descendants, including hidden descendants.
     pub branch_len: usize,
+}
+
+/// Position of a closed row relative to its original siblings.
+#[derive(Clone, Copy)]
+pub struct ClosedPosition {
+    pub id: TabId,
+    pub panel: PanelId,
+    pub depth: usize,
+    parent: Option<TabId>,
+    before: Option<TabId>,
+    after: Option<TabId>,
+    pinned: bool,
+    folded: bool,
+}
+
+impl ClosedPosition {
+    pub fn remap_anchors(&mut self, ids: &HashMap<TabId, TabId>) {
+        self.parent = self.parent.map(|id| ids.get(&id).copied().unwrap_or(id));
+        self.before = self.before.map(|id| ids.get(&id).copied().unwrap_or(id));
+        self.after = self.after.map(|id| ids.get(&id).copied().unwrap_or(id));
+    }
+
+    fn is_sibling(&self, node: &Node) -> bool {
+        node.pinned == self.pinned
+            && (self.pinned || (node.parent == self.parent && node.panel == self.panel))
+    }
 }
 
 /// A destination position for a branch move.
@@ -221,6 +247,87 @@ impl TabTree {
         let index = self.index(id)?;
         let node = &self.nodes[index];
         (node.panel == panel && !node.pinned).then_some(node)
+    }
+
+    pub fn closed_position(&self, id: TabId, plan: &ClosePlan) -> ClosedPosition {
+        let index = self.index(id).expect("close plan contains a live tab");
+        let node = &self.nodes[index];
+        let mut position = ClosedPosition {
+            id,
+            panel: node.panel,
+            depth: self.level(id),
+            parent: node.parent,
+            pinned: node.pinned,
+            folded: node.folded,
+            before: None,
+            after: None,
+        };
+        let branch_end = self.branch_end_index(id);
+        let surviving_child = self.nodes[plan.removed.end..plan.branch_end]
+            .iter()
+            .find(|child| child.parent == Some(id));
+        position.before = surviving_child
+            .or_else(|| {
+                self.nodes[branch_end..]
+                    .iter()
+                    .find(|other| position.is_sibling(other))
+            })
+            .map(|other| other.id);
+        position.after = self.nodes[..index]
+            .iter()
+            .rev()
+            .find(|other| position.is_sibling(other))
+            .map(|other| other.id);
+        position
+    }
+
+    /// Places a newly created tab at its former location or an explicit drop.
+    pub fn restore_position(
+        &mut self,
+        id: TabId,
+        mut position: ClosedPosition,
+        target: Option<Drop>,
+    ) {
+        if let Some(target) = target {
+            self.move_branch(id, target);
+        } else {
+            self.restore_original_position(id, &mut position);
+        }
+        let index = self.index(id).expect("restored tab exists");
+        self.nodes[index].folded = position.folded;
+    }
+
+    fn restore_original_position(&mut self, id: TabId, position: &mut ClosedPosition) {
+        let index = self.index(id).expect("restored tab exists");
+        let mut node = self.nodes.remove(index);
+        position.parent = position
+            .parent
+            .filter(|parent| self.eligible_opener(*parent, position.panel).is_some());
+        node.parent = position.parent;
+        node.pinned = position.pinned;
+        let at = self.restore_index(position);
+        self.nodes.insert(at, node);
+    }
+
+    fn restore_index(&self, position: &ClosedPosition) -> usize {
+        let sibling = |id| {
+            self.index(id)
+                .filter(|index| position.is_sibling(&self.nodes[*index]))
+        };
+        if let Some(next) = position.before.and_then(sibling) {
+            return next;
+        }
+        if let Some(previous) = position.after.and_then(sibling) {
+            return self.branch_end_index(self.nodes[previous].id);
+        }
+        if position.pinned {
+            return self.nodes.iter().take_while(|node| node.pinned).count();
+        }
+        self.insertion_index(Drop {
+            panel: position.panel,
+            parent: position.parent,
+            before: None,
+        })
     }
 
     /// Returns the tab's panel.
@@ -785,40 +892,36 @@ mod tests {
     #[test]
     fn undo_restores_latest_url_session_and_sibling_position() {
         let mut tree = tree();
+        use crate::closed_tabs::{CloseEntry, ClosedTab, ClosedTabs};
+
         let mut closed = ClosedTabs::default();
         for (id, url, container) in [
             (5, "https://first.example", None),
             (2, "https://second.example", Some("work".into())),
         ] {
-            closed.push(
-                id,
-                ClosedTab {
+            let plan = tree.plan_close(id, false).unwrap();
+            closed.push(CloseEntry {
+                closed_at: id as i64,
+                tabs: vec![ClosedTab {
                     url: url.into(),
                     container,
-                    position: tree.position(id).unwrap(),
-                },
-            );
-            let plan = tree
-                .plan_close(
-                    id,
-                    ClosePolicy {
-                        children: CloseChildren::None,
-                        ..ClosePolicy::default()
-                    },
-                )
-                .unwrap();
+                    title: "Tab".into(),
+                    favicon: None,
+                    position: tree.closed_position(id, &plan),
+                }],
+            });
             tree.remove(plan);
         }
-        let (id, latest) = closed.pop().unwrap();
-        assert_eq!(id, 2);
+        let latest = &closed.list().next().unwrap().tabs[0];
         assert_eq!(
             (&*latest.url, latest.container.as_deref()),
             ("https://second.example", Some("work"))
         );
         tree.insert(99, latest.position.panel, Placement::PanelEnd);
-        tree.place_tab(99, latest.position);
+        tree.restore_position(99, latest.position, None);
         assert_eq!(tree.branch(1), [1, 99, 3, 4]);
-        assert_eq!(closed.take(5).unwrap().url, "https://first.example");
+        closed.restore(&HashMap::from([(2, 99)]));
+        assert_eq!(closed.pop().unwrap().tabs[0].url, "https://first.example");
         assert!(closed.is_empty());
     }
 

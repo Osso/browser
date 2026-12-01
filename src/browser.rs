@@ -16,9 +16,11 @@ use gpui_kit::*;
 mod appearance;
 mod bookmark_menu;
 mod bookmarks_panel;
+mod closed_panel;
 mod commands;
 mod config_page;
 mod copy_tabs;
+mod history_actions;
 mod history_panel;
 mod logins;
 mod mouse;
@@ -29,6 +31,7 @@ mod previous_session;
 mod sidebar;
 mod sidebar_notices;
 mod sidebar_search;
+mod sidebar_transfer;
 mod sticky_tabs;
 pub(crate) mod style;
 mod tab_adornments;
@@ -44,17 +47,18 @@ mod windows;
 
 use crate::Profile;
 use crate::browser_app::{self, StartWindow};
+use crate::closed_tabs::ClosedTabs;
 use crate::containers::{ContainerId, Containers};
 use crate::engine::{Command, Engine, Event, PageCursor, TabId};
 use crate::history::History;
 use crate::page::Page;
 use crate::prefs::Prefs;
 use crate::settings::TabSettings;
-use crate::tabs::{self, ClosedTabs, PanelId, Placement, Row, TabSelection, TabTree, Zone};
+use crate::tabs::{self, PanelId, Placement, Row, TabSelection, TabTree, Zone};
 pub(crate) use bookmarks_panel::BookmarkStore;
 use bookmarks_panel::BookmarksPanel;
 use config_page::{ConfigEvent, ConfigPage};
-use history_panel::{HistoryPanel, HistoryPanelEvent};
+use history_panel::HistoryPanel;
 use logins::Logins;
 use panel_manager::PanelPopup;
 use panel_nav::NavPopups;
@@ -145,6 +149,12 @@ enum SidebarView {
     History,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SidebarSubpanel {
+    RecentlyClosed,
+    History,
+}
+
 struct BrowserControls {
     toolbar: Entity<Toolbar>,
     history_panel: Entity<HistoryPanel>,
@@ -161,7 +171,7 @@ impl BrowserControls {
     ) -> Self {
         Self {
             toolbar: cx.new(|cx| Toolbar::new(history.clone(), prefs.clone(), window, cx)),
-            history_panel: cx.new(|_| HistoryPanel::new(history.clone())),
+            history_panel: cx.new(|_| HistoryPanel::new(history.clone(), prefs.clone())),
             config_page: cx.new(|cx| ConfigPage::new(prefs.clone(), window, cx)),
             sidebar_search: SidebarSearch::new(window, cx),
         }
@@ -330,7 +340,7 @@ impl Browser {
             Event::SessionHistory { tab, url, history } => {
                 self.update_session_history(tab, &url, history, cx);
             }
-            Event::BookmarkIcon { url, png } => self.receive_bookmark_icon(url, png),
+            Event::BookmarkIcon { url, png } => self.receive_cached_favicon(url, png, cx),
             Event::TabSnapshot {
                 tab,
                 request,
@@ -388,6 +398,7 @@ impl Browser {
         });
         self.remember_tab_bookmark_icon(tab);
         self.session_changed(cx);
+        self.remember_tab_history_icon(tab, cx);
     }
 
     fn update_page_cursor(&mut self, tab: TabId, cursor: PageCursor, cx: &mut Context<Self>) {
@@ -474,11 +485,7 @@ impl Browser {
             self.record_badge_title_update(tab, cx);
             self.session_changed(cx);
         }
-        if let Some(state) = self.tabs.get(&tab) {
-            self.write_history(cx, |history| {
-                history.update_title(&state.url, &title, state.loading)
-            });
-        }
+        self.record_history_title(tab, &title, cx);
     }
 
     /// Records a finished page load in the history.
@@ -486,23 +493,25 @@ impl Browser {
         let Some(state) = self.tabs.get(&tab) else {
             return;
         };
-        self.write_history(cx, |history| {
+        let saved = self.write_history(|history| {
             history.record_visit(&state.url, &state.title, SystemTime::now())
         });
+        if saved {
+            self.history_panel
+                .update(cx, |panel, cx| panel.refresh_if_visible(cx));
+        }
     }
 
-    fn write_history(
-        &self,
-        cx: &mut Context<Self>,
-        write: impl FnOnce(&mut History) -> Result<(), String>,
-    ) {
+    fn write_history(&self, write: impl FnOnce(&mut History) -> Result<(), String>) -> bool {
         if !self.prefs.borrow().bool("history.enabled") {
-            return;
+            return false;
         }
-        let result = write(&mut self.history.borrow_mut());
-        match result {
-            Ok(()) => browser_app::refresh_history(cx),
-            Err(error) => log::error!("history: {error}"),
+        match write(&mut self.history.borrow_mut()) {
+            Ok(()) => true,
+            Err(error) => {
+                log::error!("history: {error}");
+                false
+            }
         }
     }
 
@@ -558,25 +567,6 @@ impl Browser {
         } else {
             let placement = self.new_tab_placement();
             self.open_tab(self.active_panel, placement, Some(url), window, cx);
-        }
-    }
-
-    fn on_history_event(
-        &mut self,
-        _: &Entity<HistoryPanel>,
-        event: &HistoryPanelEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let HistoryPanelEvent::Open { url, new_tab } = event else {
-            browser_app::refresh_history(cx);
-            return;
-        };
-        if *new_tab {
-            let placement = self.new_tab_placement();
-            self.open_tab(self.active_panel, placement, Some(url.clone()), window, cx);
-        } else {
-            self.load(url.clone(), window, cx);
         }
     }
 
@@ -647,14 +637,7 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<crate::presenter::WaylandObject> {
-        let surface = match self.page.update(cx, |page, _| page.add_tab(id, window)) {
-            Ok(surface) => surface,
-            Err(error) => {
-                self.engine_error = Some(format!("tab surface: {error:#}"));
-                cx.notify();
-                return None;
-            }
-        };
+        let surface = self.create_tab_surface(id, window, cx)?;
         self.tree.insert(id, panel, placement);
         let prefs = self.prefs.borrow();
         if prefs.bool("tabs.auto_expand_on_new") {
@@ -670,6 +653,22 @@ impl Browser {
         );
         self.session_changed(cx);
         Some(surface)
+    }
+
+    fn create_tab_surface(
+        &mut self,
+        id: TabId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<crate::presenter::WaylandObject> {
+        match self.page.update(cx, |page, _| page.add_tab(id, window)) {
+            Ok(surface) => Some(surface),
+            Err(error) => {
+                self.engine_error = Some(format!("tab surface: {error:#}"));
+                cx.notify();
+                None
+            }
+        }
     }
 
     fn open_tab(
@@ -785,6 +784,15 @@ impl Browser {
         self.toggle_sidebar_view(SidebarView::History, window, cx);
     }
 
+    fn toggle_history_subpanel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sidebar_subpanel == Some(SidebarSubpanel::History) {
+            self.show_sidebar_view(SidebarView::Tabs, window, cx);
+            return;
+        }
+        self.show_sidebar_view(SidebarView::History, window, cx);
+        self.sidebar_subpanel = Some(SidebarSubpanel::History);
+    }
+
     fn toggle_sidebar_view(
         &mut self,
         view: SidebarView,
@@ -806,6 +814,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         let from = self.sidebar_destination();
+        self.sidebar_subpanel = None;
         self.sidebar_view = view;
         self.sidebar_panel_changed(from, window, cx);
         if view == SidebarView::Bookmarks {
@@ -861,6 +870,7 @@ impl Browser {
         self.remember_panel(panel);
         self.clear_tab_hover();
         self.active_panel = panel;
+        self.sidebar_subpanel = None;
         self.sidebar_view = SidebarView::Tabs;
         self.sidebar_panel_changed(from, window, cx);
         if let Some(tab) = self.panel_resume_tab(panel) {
@@ -1036,14 +1046,12 @@ impl Browser {
                 .update(cx, |toolbar, cx| toolbar.focus_login_key(window, cx));
             return;
         }
-        let menu_closed = self.close_tab_menu(cx);
-        let edit_canceled = self.title_edit.take().is_some();
-        let selection_cleared = self.selection.clear();
-        if menu_closed || edit_canceled || selection_cleared {
-            if menu_closed || edit_canceled {
-                self.focus_content(window, cx);
-            }
-            cx.notify();
+        if self.sidebar_destination().view() == SidebarView::History
+            && self.dismiss_history_menu(cx)
+        {
+            return;
+        }
+        if self.dismiss_tab_interaction(window, cx) {
             return;
         }
         if self.hidden_panels_open {
@@ -1052,9 +1060,26 @@ impl Browser {
             cx.notify();
         } else if self.sidebar_search_has_query(cx) {
             self.clear_sidebar_search(window, cx);
+        } else if self.sidebar_subpanel.is_some() {
+            self.show_sidebar_view(SidebarView::Tabs, window, cx);
+            self.focus_content(window, cx);
         } else {
             cx.propagate();
         }
+    }
+
+    fn dismiss_tab_interaction(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let menu_closed = self.close_tab_menu(cx);
+        let edit_canceled = self.title_edit.take().is_some();
+        let selection_cleared = self.selection.clear();
+        if menu_closed || edit_canceled {
+            self.focus_content(window, cx);
+        }
+        let changed = menu_closed || edit_canceled || selection_cleared;
+        if changed {
+            cx.notify();
+        }
+        changed
     }
 }
 

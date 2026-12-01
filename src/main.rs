@@ -1,6 +1,7 @@
 pub mod bookmarks;
 mod browser;
 mod browser_app;
+mod closed_tabs;
 pub mod containers;
 pub mod engine;
 mod enpass;

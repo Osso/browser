@@ -1,0 +1,83 @@
+//! Keeps chronological and search keys outside the JSONL persistence model.
+
+use std::cmp::Reverse;
+
+use super::{Visit, visit_host};
+
+#[derive(Default)]
+pub(super) struct Timeline {
+    ordered: Vec<usize>,
+    terms: Vec<SearchTerms>,
+}
+
+struct SearchTerms {
+    title: String,
+    url: String,
+    host: Option<String>,
+}
+
+impl Timeline {
+    pub(super) fn new(visits: &[Visit]) -> Self {
+        let mut ordered: Vec<_> = (0..visits.len()).collect();
+        ordered.sort_by_key(|&index| time_key(&visits[index]));
+        let terms = visits.iter().map(SearchTerms::from).collect();
+        Self { ordered, terms }
+    }
+
+    /// Insert after equal or older timestamps; most live visits append here.
+    pub(super) fn insert_last(&mut self, visits: &[Visit]) {
+        let index = visits.len() - 1;
+        let visit = &visits[index];
+        let key = time_key(visit);
+        let at = self
+            .ordered
+            .partition_point(|&other| time_key(&visits[other]) <= key);
+        self.ordered.insert(at, index);
+        self.terms.push(SearchTerms::from(visit));
+    }
+
+    pub(super) fn update_title(&mut self, index: usize, title: &str) {
+        self.terms[index].title = title.to_lowercase();
+    }
+
+    pub(super) fn matching<'a>(
+        &'a self,
+        visits: &'a [Visit],
+        filter: &str,
+        domain: Option<&'a str>,
+    ) -> impl Iterator<Item = &'a Visit> + 'a {
+        let needle = filter.to_lowercase();
+        self.ordered
+            .iter()
+            .rev()
+            .copied()
+            .filter(move |&index| self.terms[index].matches(&needle, domain))
+            .map(|index| &visits[index])
+    }
+}
+
+impl From<&Visit> for SearchTerms {
+    fn from(visit: &Visit) -> Self {
+        Self {
+            title: visit.title.to_lowercase(),
+            url: visit.url.to_lowercase(),
+            host: visit_host(&visit.url),
+        }
+    }
+}
+
+impl SearchTerms {
+    fn matches(&self, needle: &str, domain: Option<&str>) -> bool {
+        if let Some(domain) = domain {
+            return self.host.as_deref() == Some(domain);
+        }
+        needle.is_empty() || self.title.contains(needle) || self.url.contains(needle)
+    }
+}
+
+fn time_key(visit: &Visit) -> (i64, Reverse<usize>) {
+    let timestamp = visit
+        .t_us
+        .unwrap_or_else(|| visit.timestamp_ms.saturating_mul(1000));
+    (timestamp, Reverse(visit.id))
+}

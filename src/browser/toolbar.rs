@@ -747,11 +747,15 @@ mod tests {
                 autofill: None,
                 visits: vec![
                     Visit {
+                        id: 0,
+                        t_us: None,
                         title: "Lamp review".into(),
                         url: "https://example.com/review".into(),
                         timestamp_ms: 10,
                     },
                     Visit {
+                        id: 1,
+                        t_us: None,
                         title: "Lamp shop".into(),
                         url: "https://example.com/shop".into(),
                         timestamp_ms: 20,

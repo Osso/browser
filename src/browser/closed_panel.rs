@@ -1,0 +1,328 @@
+//! Recently Closed UI and integration with tab creation.
+
+use std::collections::HashMap;
+
+use crate::browser::style::scaled_px;
+use chrono::Local;
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use super::sidebar::{DragPreview, SidebarTransfer};
+use super::style::{self, icon};
+use super::{Browser, SidebarSubpanel, SidebarView, TabState, is_internal_url};
+use crate::closed_tabs::{CloseEntry, ClosedTab, RestoreScope};
+use crate::engine::{Command, TabId};
+use crate::presenter::WaylandObject;
+use crate::tabs::{ClosePlan, Drop, Placement};
+
+pub(super) const RECENT_PREF: &str = "sidebar.recently_closed";
+
+pub(super) struct RestoreOptions {
+    pub scope: RestoreScope,
+    pub activate: bool,
+    pub target: Option<Drop>,
+}
+
+impl Browser {
+    pub(super) fn record_closed_tabs(&mut self, plan: &ClosePlan) {
+        let tabs = plan
+            .doomed
+            .iter()
+            .map(|&id| {
+                let state = &self.tabs[&id];
+                ClosedTab {
+                    position: self.tree.closed_position(id, plan),
+                    title: state.display_title().clone(),
+                    url: state.url.clone(),
+                    container: state.container.clone(),
+                    favicon: state.favicon.clone(),
+                }
+            })
+            .collect();
+        self.closed_tabs.push(CloseEntry {
+            closed_at: Local::now().timestamp_millis(),
+            tabs,
+        });
+    }
+
+    pub(super) fn toggle_recently_closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.hidden_panels_open = false;
+        let already_open = self.sidebar_subpanel == Some(SidebarSubpanel::RecentlyClosed);
+        self.show_sidebar_view(SidebarView::Tabs, window, cx);
+        if !already_open {
+            self.sidebar_subpanel = Some(SidebarSubpanel::RecentlyClosed);
+        }
+    }
+
+    pub(super) fn undo_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let newest = self
+            .closed_tabs
+            .list()
+            .next()
+            .and_then(|entry| entry.tabs.first());
+        let Some(id) = newest.map(|tab| tab.position.id) else {
+            return;
+        };
+        let options = RestoreOptions {
+            scope: RestoreScope::Entry,
+            activate: true,
+            target: None,
+        };
+        self.restore_closed_tabs(id, options, window, cx);
+    }
+
+    /// A row stays in the stack until all its requested surfaces exist.
+    pub(super) fn restore_closed_tabs(
+        &mut self,
+        id: TabId,
+        options: RestoreOptions,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let snapshots: Vec<_> = self
+            .closed_tabs
+            .list()
+            .find_map(|entry| {
+                let selection = entry.selection(id, options.scope);
+                (!selection.is_empty()).then(|| selection.to_vec())
+            })
+            .unwrap_or_default();
+        if snapshots.is_empty() {
+            return;
+        }
+        let Some(surfaces) = self.allocate_restore_surfaces(snapshots.len(), window, cx) else {
+            return;
+        };
+        let ids = snapshots
+            .iter()
+            .zip(&surfaces)
+            .map(|(tab, (id, _))| (tab.position.id, *id))
+            .collect();
+        self.reopen_snapshots(snapshots, surfaces, &ids, &options);
+        self.closed_tabs.restore(&ids);
+        if options.activate {
+            if self.sidebar_subpanel == Some(SidebarSubpanel::RecentlyClosed) {
+                self.show_sidebar_view(SidebarView::Tabs, window, cx);
+            }
+            self.select_tab(ids[&id], window, cx);
+        }
+        cx.notify();
+    }
+
+    fn allocate_restore_surfaces(
+        &mut self,
+        count: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Vec<(TabId, WaylandObject)>> {
+        let mut surfaces = Vec::with_capacity(count);
+        for _ in 0..count {
+            let id = self.engine.allocate_tab_id();
+            let Some(surface) = self.create_tab_surface(id, window, cx) else {
+                self.discard_restore_surfaces(surfaces, window, cx);
+                return None;
+            };
+            surfaces.push((id, surface));
+        }
+        Some(surfaces)
+    }
+
+    fn discard_restore_surfaces(
+        &mut self,
+        surfaces: Vec<(TabId, WaylandObject)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.page.update(cx, |page, _| {
+            for (id, _) in surfaces {
+                page.forget_tab(id, window);
+            }
+        });
+    }
+
+    fn reopen_snapshots(
+        &mut self,
+        snapshots: Vec<ClosedTab>,
+        surfaces: Vec<(TabId, WaylandObject)>,
+        ids: &HashMap<TabId, TabId>,
+        options: &RestoreOptions,
+    ) {
+        for (index, (tab, (id, surface))) in snapshots.into_iter().zip(surfaces).enumerate() {
+            let mut position = tab.position;
+            position.remap_anchors(ids);
+            if let Some(target) = options.target {
+                position.panel = target.panel;
+            }
+            let drop = options.target.filter(|_| index == 0);
+            self.tree.insert(id, position.panel, Placement::PanelEnd);
+            self.tree.restore_position(id, position, drop);
+            self.open_restored_page(id, tab, surface);
+        }
+    }
+
+    fn open_restored_page(&mut self, id: TabId, tab: ClosedTab, surface: WaylandObject) {
+        self.engine.send(Command::Open {
+            tab: id,
+            container: tab.container.clone(),
+            surface,
+        });
+        if !tab.url.is_empty() && !is_internal_url(&tab.url) {
+            self.engine.send(Command::Load {
+                tab: id,
+                url: tab.url.clone(),
+            });
+        }
+        self.tabs.insert(
+            id,
+            TabState {
+                title: tab.title,
+                url: tab.url,
+                container: tab.container,
+                favicon: tab.favicon,
+                ..TabState::default()
+            },
+        );
+    }
+
+    pub(super) fn render_recently_closed(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        v_flex()
+            .id("recently-closed")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p(scaled_px(style::MARGIN))
+            .gap(scaled_px(style::MARGIN))
+            .child(
+                div()
+                    .p(scaled_px(6.))
+                    .font_weight(FontWeight::BOLD)
+                    .child("Recently closed"),
+            )
+            .when(self.closed_tabs.is_empty(), |list| {
+                list.child(
+                    div()
+                        .p(scaled_px(6.))
+                        .text_color(style::dim_fg())
+                        .child("No closed tabs"),
+                )
+            })
+            .children(
+                self.closed_tabs
+                    .list()
+                    .flat_map(|entry| entry.tabs.iter().map(move |tab| (entry, tab)))
+                    .map(|(entry, tab)| self.render_closed_row(entry, tab, cx)),
+            )
+    }
+
+    fn render_closed_row(
+        &self,
+        entry: &CloseEntry,
+        tab: &ClosedTab,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let id = tab.position.id;
+        let tooltip = format!("{}\n{}", tab.title, tab.url);
+        let title = tab.title.clone();
+        let branch = entry.selection(id, RestoreScope::Branch).len() > 1;
+        h_flex()
+            .id(("closed-tab", id as usize))
+            .h(scaled_px(style::TAB_HEIGHT))
+            .flex_none()
+            .pl(scaled_px(6. + style::INDENT * tab.position.depth as f32))
+            .pr(scaled_px(6.))
+            .gap(scaled_px(6.))
+            .rounded(scaled_px(style::RADIUS))
+            .cursor_pointer()
+            .hover(|row| row.bg(style::hover_overlay()))
+            .child(closed_icon(tab))
+            .child(div().flex_1().truncate().child(tab.title.clone()))
+            .when(branch, |row| row.child(branch_button(id, cx)))
+            .child(super::history_panel::render_time(entry.closed_at))
+            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+            .map(|row| self.register_closed_row(row, id, title, cx))
+    }
+
+    fn register_closed_row(
+        &self,
+        row: Stateful<Div>,
+        id: TabId,
+        title: SharedString,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let browser = cx.entity();
+        row.on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+            let modifiers = event.modifiers();
+            let options = RestoreOptions {
+                scope: if modifiers.shift {
+                    RestoreScope::Branch
+                } else {
+                    RestoreScope::Tab
+                },
+                activate: !(modifiers.control || modifiers.shift),
+                target: None,
+            };
+            this.restore_closed_tabs(id, options, window, cx);
+        }))
+        .on_mouse_down(
+            MouseButton::Middle,
+            cx.listener(move |this, _, window, cx| {
+                this.restore_closed_tabs(
+                    id,
+                    RestoreOptions {
+                        scope: RestoreScope::Tab,
+                        activate: false,
+                        target: None,
+                    },
+                    window,
+                    cx,
+                );
+            }),
+        )
+        .on_drag(SidebarTransfer::Closed(id), move |_, _, window, cx| {
+            browser.update(cx, |this, cx| {
+                this.start_sidebar_transfer(window.mouse_position().x, window, cx)
+            });
+            cx.new(|_| DragPreview {
+                title: title.clone(),
+            })
+        })
+    }
+}
+
+fn branch_button(id: TabId, cx: &mut Context<Browser>) -> Stateful<Div> {
+    div()
+        .id("restore-branch")
+        .flex_none()
+        .scaled_px(scaled_px(3.))
+        .text_color(style::dim_fg())
+        .hover(|row| row.bg(style::pressed_overlay()))
+        .child("Branch")
+        .on_click(cx.listener(move |this, _, window, cx| {
+            cx.stop_propagation();
+            this.restore_closed_tabs(
+                id,
+                RestoreOptions {
+                    scope: RestoreScope::Branch,
+                    activate: false,
+                    target: None,
+                },
+                window,
+                cx,
+            );
+        }))
+}
+
+fn closed_icon(tab: &ClosedTab) -> AnyElement {
+    let size = scaled_px(style::FAVICON);
+    match &tab.favicon {
+        Some(image) => img(image.clone()).size(size).flex_none().into_any_element(),
+        None => svg()
+            .data(icon::WEB)
+            .size(size)
+            .flex_none()
+            .text_color(style::dim_fg())
+            .into_any_element(),
+    }
+}

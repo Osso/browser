@@ -22,6 +22,12 @@ use crate::tabs::{PanelId, Row, Zone};
 #[derive(Clone, Copy, Debug)]
 pub struct DraggedTab(pub TabId);
 
+#[derive(Clone)]
+pub(super) enum SidebarTransfer {
+    Closed(TabId),
+    History(Vec<String>),
+}
+
 /// Where a dragged tab would land, shown as a marker.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DropMarker {
@@ -39,7 +45,7 @@ pub enum DropMarker {
 
 /// Draws the dragged tab's title next to the pointer.
 pub struct DragPreview {
-    title: SharedString,
+    pub(super) title: SharedString,
 }
 
 impl Render for DragPreview {
@@ -59,7 +65,7 @@ impl Render for DragPreview {
 
 /// The zone of a row the pointer is in: upper quarter, middle half, lower
 /// quarter (Sidebery's `top`/`bottom` slot bounds).
-fn zone_at(bounds: Bounds<Pixels>, y: Pixels) -> Zone {
+pub(super) fn zone_at(bounds: Bounds<Pixels>, y: Pixels) -> Zone {
     let fraction = (y - bounds.origin.y) / bounds.size.height;
     if fraction < 0.25 {
         Zone::Before
@@ -89,6 +95,18 @@ fn tab_color_mark(color: u32) -> Div {
         .w(scaled_px(2.))
         .rounded_full()
         .bg(rgb(color))
+}
+
+fn subpanel_entry(label: &'static str, icon: &'static [u8]) -> Stateful<Div> {
+    h_flex()
+        .id(label)
+        .h(scaled_px(style::NAV_BUTTON))
+        .px(scaled_px(7.))
+        .gap(scaled_px(7.))
+        .rounded(scaled_px(style::RADIUS))
+        .hover(|row| row.bg(style::hover_overlay()))
+        .child(icon_svg(icon, 16., style::toolbar_fg()))
+        .child(label)
 }
 
 /// An SVG icon. GPUI paints an SVG with its own text colour, not the
@@ -380,6 +398,7 @@ impl Browser {
             .on_drop(cx.listener(|this, dragged: &DraggedTab, window, cx| {
                 this.drop_tab(dragged.0, window, cx)
             }))
+            .map(|row| self.register_row_transfer(row, index, cx))
     }
 
     fn update_row_drag_marker(
@@ -750,7 +769,7 @@ impl Browser {
     }
 
     /// Whole tree levels the pointer moved left of where the drag started.
-    fn level_offset(&self, x: Pixels) -> i32 {
+    pub(super) fn level_offset(&self, x: Pixels) -> i32 {
         ((x - self.press_x) / scaled_px(style::DROP_LEVEL_STEP)) as i32
     }
 

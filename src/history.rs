@@ -10,6 +10,12 @@
 
 #[path = "history_access.rs"]
 pub mod access;
+#[path = "history/panel.rs"]
+mod panel;
+#[path = "history/timeline.rs"]
+mod timeline;
+
+pub use panel::visit_host;
 
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
@@ -23,8 +29,12 @@ const MERGE_WINDOW_MS: i64 = 30_000;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Visit {
+    #[serde(skip)]
+    pub id: usize,
     #[serde(rename = "t")]
     pub timestamp_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub t_us: Option<i64>,
     pub url: String,
     pub title: String,
 }
@@ -127,6 +137,8 @@ pub struct History {
     path: PathBuf,
     visits: Vec<Visit>,
     urls: HashMap<String, UrlStats>,
+    timeline: timeline::Timeline,
+    next_id: usize,
     _access: File,
 }
 
@@ -154,14 +166,16 @@ impl History {
             path,
             visits: Vec::new(),
             urls: HashMap::new(),
+            timeline: timeline::Timeline::default(),
+            next_id: records.len(),
             _access: access,
         };
-        for record in records {
-            history.push_visit(Visit::from(record));
-        }
-        for stats in history.urls.values_mut() {
-            stats.haystack = suggestion_haystack(&history.visits[stats.latest]);
-        }
+        let visits = records
+            .into_iter()
+            .enumerate()
+            .map(|(id, record)| Visit::from_record(id, record))
+            .collect();
+        history.replace_visits(visits);
         Ok(history)
     }
 
@@ -185,13 +199,23 @@ impl History {
             kind: None,
         };
         self.append_record(&record)?;
-        self.push_visit(Visit {
-            timestamp_ms,
-            url: url.to_owned(),
-            title: title.to_owned(),
-        });
+        self.push_visit(Visit::from_record(self.next_id, record));
+        self.next_id += 1;
+        self.timeline.insert_last(&self.visits);
         self.refresh_haystack(self.visits.len() - 1);
         Ok(())
+    }
+
+    fn replace_visits(&mut self, visits: Vec<Visit>) {
+        self.visits.clear();
+        self.urls.clear();
+        for visit in visits {
+            self.push_visit(visit);
+        }
+        for stats in self.urls.values_mut() {
+            stats.haystack = suggestion_haystack(&self.visits[stats.latest]);
+        }
+        self.timeline = timeline::Timeline::new(&self.visits);
     }
 
     fn push_visit(&mut self, visit: Visit) {
@@ -245,24 +269,12 @@ impl History {
         self.append_record(&record)?;
         self.visits[index].title = title.to_owned();
         self.refresh_haystack(index);
+        self.timeline.update_title(index, title);
         Ok(())
     }
 
     pub fn days(&self, filter: &str, now: SystemTime, offset_at: impl Fn(i64) -> i32) -> Vec<Day> {
-        let now_ms = signed_timestamp_ms(now);
-        let now_day = local_day(now_ms, offset_at(now_ms));
-        let needle = filter.to_lowercase();
-        let mut visits: Vec<&Visit> = self
-            .visits
-            .iter()
-            .filter(|visit| {
-                needle.is_empty()
-                    || visit.title.to_lowercase().contains(&needle)
-                    || visit.url.to_lowercase().contains(&needle)
-            })
-            .collect();
-        visits.sort_by_key(|visit| std::cmp::Reverse(visit.timestamp_ms));
-        group_visits_by_day(visits, now_day, offset_at)
+        self.page(filter, None, 0..usize::MAX, now, offset_at).0
     }
 
     pub fn clear(&mut self) -> Result<(), String> {
@@ -270,6 +282,7 @@ impl History {
             .map_err(|error| format!("truncate history file {}: {error}", self.path.display()))?;
         self.visits.clear();
         self.urls.clear();
+        self.timeline = timeline::Timeline::default();
         Ok(())
     }
 
@@ -357,10 +370,12 @@ impl History {
     }
 }
 
-impl From<Record> for Visit {
-    fn from(record: Record) -> Self {
+impl Visit {
+    fn from_record(id: usize, record: Record) -> Self {
         Self {
+            id,
             timestamp_ms: record.timestamp_ms,
+            t_us: record.t_us,
             url: record.url,
             title: record.title,
         }
@@ -408,29 +423,6 @@ fn apply_history_record(visits: &mut Vec<Record>, record: Record) -> Result<(), 
         kind => return Err(format!("unknown record kind {kind:?}")),
     }
     Ok(())
-}
-
-fn group_visits_by_day(
-    visits: Vec<&Visit>,
-    now_day: i64,
-    offset_at: impl Fn(i64) -> i32,
-) -> Vec<Day> {
-    let mut days: Vec<Day> = Vec::new();
-    for visit in visits {
-        let day = local_day(visit.timestamp_ms, offset_at(visit.timestamp_ms));
-        if days.last().is_none_or(|group| group.date_key != day) {
-            days.push(Day {
-                date_key: day,
-                label: day_label(day, now_day),
-                visits: Vec::new(),
-            });
-        }
-        days.last_mut()
-            .expect("group exists")
-            .visits
-            .push(visit.clone());
-    }
-    days
 }
 
 fn day_label(day: i64, now_day: i64) -> String {
@@ -577,6 +569,110 @@ mod tests {
     }
 
     #[test]
+    fn history_page_starts_newest_and_loads_older_matching_visits() {
+        let temp = TempHistory::new();
+        let mut history = temp.open();
+        for (time, url, title) in [
+            (1000, "https://notes.test/older", "Older note"),
+            (3000, "https://other.test/notes.test", "Other site"),
+            (2000, "https://notes.test/newer", "Newer note"),
+        ] {
+            history.record_visit(url, title, at(time)).unwrap();
+        }
+        let (first, more) = history.page("notes.test", Some("notes.test"), 0..1, at(4000), |_| 0);
+        assert!(more);
+        assert_eq!(first[0].visits[0].title, "Newer note");
+        let (next, more) = history.page("notes.test", Some("notes.test"), 1..2, at(4000), |_| 0);
+        assert!(!more);
+        assert_eq!(next[0].visits[0].title, "Older note");
+    }
+
+    #[test]
+    fn imported_visits_in_the_same_millisecond_remain_distinct_after_deletion() {
+        let temp = TempHistory::new();
+        fs::write(&temp.path, concat!(
+            "{\"t\":500,\"t_us\":500100,\"url\":\"https://notes.test/a\",\"title\":\"First\"}\n",
+            "{\"t\":500,\"t_us\":500900,\"url\":\"https://notes.test/a\",\"title\":\"Second\"}\n",
+        )).unwrap();
+        let mut history = temp.open();
+        let (days, more) = history.page("", None, 0..1, at(1000), |_| 0);
+        assert!(more);
+        assert_eq!(days[0].visits[0].title, "Second");
+        history.delete_visits(&days[0].visits).unwrap();
+        let retained = temp.open();
+        assert_eq!(retained.visits.len(), 1);
+        assert_eq!(retained.visits[0].title, "First");
+        assert_eq!(retained.visits[0].t_us, Some(500_100));
+    }
+
+    #[test]
+    fn home_timeline_and_query_page_with_205000_visits() {
+        use std::io::BufWriter;
+        use std::time::Instant;
+
+        let temp = TempHistory::new();
+        let mut file = BufWriter::new(File::create(&temp.path).unwrap());
+        for id in 0..205_000 {
+            writeln!(
+                file,
+                "{{\"t\":{id},\"title\":\"Catalog {id}\",\"url\":\"https://notes.test/{id}\"}}"
+            )
+            .unwrap();
+        }
+        file.flush().unwrap();
+        let start = Instant::now();
+        let history = temp.open();
+        let open_elapsed = start.elapsed();
+        let start = Instant::now();
+        let (first, more) = history.page("", None, 0..50, at(205_000), |_| 0);
+        let first_elapsed = start.elapsed();
+        assert!(more);
+        assert_eq!(first[0].visits[0].title, "Catalog 204999");
+        assert_eq!(first[0].visits.len(), 50);
+        let (second, more) = history.page("", None, 50..100, at(205_000), |_| 0);
+        assert!(more);
+        assert_eq!(second[0].visits[0].title, "Catalog 204949");
+        let start = Instant::now();
+        let (filtered, more) = history.page("catalog 0", None, 0..50, at(205_000), |_| 0);
+        let query_elapsed = start.elapsed();
+        assert!(!more);
+        assert_eq!(filtered[0].visits[0].title, "Catalog 0");
+        eprintln!(
+            "205,000 visits: open/index={open_elapsed:?}; first 50={first_elapsed:?}; full-text scan={query_elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn deleting_a_visit_then_a_site_keeps_other_visits_after_reopen() {
+        let temp = TempHistory::new();
+        let mut history = temp.open();
+        for (time, url, title) in [
+            (1000, "https://notes.test/first", "Old"),
+            (2000, "https://other.test/notes.test", "Keep"),
+            (3000, "https://notes.test/first", "Newest"),
+            (4000, "http://notes.test/second", "Second page"),
+        ] {
+            history.record_visit(url, title, at(time)).unwrap();
+        }
+        history
+            .update_title("https://notes.test/first", "New title", false)
+            .unwrap();
+        history.delete_visits(&[history.visits[0].clone()]).unwrap();
+        let mut history = temp.open();
+        let titles: Vec<_> = history
+            .visits
+            .iter()
+            .map(|visit| visit.title.as_str())
+            .collect();
+        assert_eq!(titles, ["Keep", "New title", "Second page"]);
+        history.delete_sites(&[history.visits[1].clone()]).unwrap();
+        let reloaded = temp.open();
+        assert_eq!(reloaded.visits.len(), 1);
+        assert_eq!(reloaded.visits[0].title, "Keep");
+        assert_eq!(fs::read_to_string(&temp.path).unwrap().lines().count(), 1);
+    }
+
+    #[test]
     fn record_load_round_trip() {
         let temp = TempHistory::new();
         let mut history = temp.open();
@@ -587,6 +683,8 @@ mod tests {
         assert_eq!(
             loaded.visits,
             vec![Visit {
+                id: 0,
+                t_us: None,
                 timestamp_ms: 1_000_000,
                 url: "https://example.com".into(),
                 title: "Example".into()

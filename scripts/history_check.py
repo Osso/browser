@@ -12,7 +12,6 @@ import json
 from pathlib import Path
 import re
 import subprocess
-import tempfile
 import time
 
 from PIL import Image, ImageOps
@@ -95,14 +94,22 @@ def region(image, bounds, *, psm=6, channel="L"):
     ).stdout.decode().lower().strip()
 
 
+def word_point(image, bounds, word):
+    data = io.BytesIO()
+    enlarged_crop(image, bounds).save(data, format="PNG")
+    lines = subprocess.run(["tesseract", "stdin", "stdout", "--psm", "6", "tsv"],
+                           input=data.getvalue(), capture_output=True, check=True).stdout.decode()
+    for line in lines.splitlines()[1:]:
+        cols = line.split("\t")
+        if len(cols) != 12 or word.casefold() not in re.findall(r"[\w]+", cols[11].casefold()):
+            continue
+        left, top, width, height = map(int, cols[6:10])
+        return bounds[0] + (left + width // 2) // 3, bounds[1] + (top + height // 2) // 3
+    raise RuntimeError(f"OCR did not locate {word!r}")
+
+
 def click_word(seat, image, bounds, word, button="left"):
-    with tempfile.TemporaryDirectory() as tmp:
-        crop = Path(tmp) / "crop.png"
-        enlarged_crop(image, bounds).save(crop)
-        point = seat.find_text(crop, word)
-    if point is None:
-        raise RuntimeError(f"OCR did not locate {word!r}")
-    seat.click(bounds[0] + point[0] // 3, bounds[1] + point[1] // 3, button=button)
+    seat.click(*word_point(image, bounds, word), button=button)
 
 
 class Checks:
@@ -256,7 +263,8 @@ def check_panel(checks, seat, base):
         ok = len(revisits) == 2 and all(r["title"] == "Birch Grove" for r in revisits) and text.count("birch grove") == 2
         return ok, f"replayed Birch visits: {revisits}\n{text}"
 
-    checks.check(seat, "both Birch visits retain their titles in the open history panel", revisit_titles)
+    checks.check(seat, "both Birch visits retain their titles in the open history panel", revisit_titles,
+                 action=lambda: click_word(seat, image, ROWS, "more"))
 
     def clear_filter():
         seat.click(*SIDEBAR_SEARCH_CLICK)
@@ -271,9 +279,9 @@ def check_panel(checks, seat, base):
     def middle_opened(image):
         text = region(image, PAGE)
         tab = tab_for_url(seat, url(base, "cedar"), middle_offset)
-        return "landing three" in text and tab is not None and tab != existing, f"old tab={existing}, new tab={tab}\n{text}"
+        return "landing two" in text and tab is not None and tab != existing, f"active tab={existing}, background tab={tab}\n{text}"
 
-    checks.check(seat, "middle-click loads the visit in a new tab", middle_opened,
+    checks.check(seat, "middle-click loads the visit in a background tab", middle_opened,
                  action=lambda: click_word(seat, image, ROWS, "Cedar", button="middle"))
     checks.check(seat, "both old and new tabs remain in the tab list", panel_contains("Birch Grove", "Cedar Meadow"),
                  action=lambda: seat.click(*CLOCK))

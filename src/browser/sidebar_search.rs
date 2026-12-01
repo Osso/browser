@@ -276,6 +276,24 @@ impl Browser {
             .update(cx, |input, cx| input.focus(window, cx));
     }
 
+    pub(super) fn show_host_query(
+        &mut self,
+        host: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.sidebar_search_settings().bar_mode == SearchBarMode::None {
+            return;
+        }
+        self.sidebar_search.dynamic_open = true;
+        self.sidebar_search
+            .input
+            .update(cx, |input, cx| input.set_value(host, window, cx));
+        self.sidebar_search.pending = None;
+        self.apply_sidebar_query(cx);
+        cx.notify();
+    }
+
     pub(super) fn clear_sidebar_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reset_sidebar_query(window, cx);
         self.sidebar_search.dynamic_open = false;

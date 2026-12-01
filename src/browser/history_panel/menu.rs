@@ -1,0 +1,135 @@
+//! Context actions for the selected visits.
+
+use crate::browser::style::scaled_px;
+use gpui_kit::component::v_flex;
+use gpui_kit::*;
+
+use super::{HistoryPanel, HistoryPanelEvent, OpenMode, panel_row, style};
+use crate::history::Visit;
+
+const MENU_WIDTH: f32 = 164.;
+
+#[derive(Clone, Copy)]
+enum Action {
+    Open,
+    CopyUrls,
+    CopyTitles,
+    DeleteVisits,
+    DeleteSites,
+}
+
+const ITEMS: [(Action, &str); 5] = [
+    (Action::Open, "Open"),
+    (Action::CopyUrls, "Copy URLs"),
+    (Action::CopyTitles, "Copy titles"),
+    (Action::DeleteVisits, "Delete visits"),
+    (Action::DeleteSites, "Delete sites"),
+];
+
+impl HistoryPanel {
+    pub(super) fn show_menu(
+        &mut self,
+        visit: &Visit,
+        anchor: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let id = visit.id;
+        if !self.selection.contains(&id) {
+            self.selection.clear();
+            self.selection.insert(id);
+        }
+        self.menu = Some(anchor);
+        cx.notify();
+    }
+
+    pub(in crate::browser) fn dismiss_menu(&mut self, cx: &mut Context<Self>) -> bool {
+        let closed = self.menu.take().is_some();
+        if closed {
+            cx.notify();
+        }
+        closed
+    }
+
+    pub(super) fn render_menu(
+        &self,
+        anchor: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let height = scaled_px(ITEMS.len() as f32 * style::TAB_HEIGHT + 2. * style::MARGIN);
+        let left = anchor.x.min(scaled_px(style::SIDEBAR_WIDTH - MENU_WIDTH));
+        let bottom = (window.viewport_size().height - anchor.y - height).max(px(0.));
+        v_flex()
+            .id("history-context-menu")
+            .absolute()
+            .left(left)
+            .bottom(bottom)
+            .w(scaled_px(MENU_WIDTH))
+            .p(scaled_px(style::MARGIN))
+            .bg(style::toolbar_bg())
+            .rounded(scaled_px(style::RADIUS))
+            .shadow_lg()
+            .occlude()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.dismiss_menu(cx);
+            }))
+            .children(ITEMS.map(|(action, label)| menu_item(action, label, cx)))
+    }
+
+    fn apply_menu_action(&mut self, action: Action, cx: &mut Context<Self>) {
+        let visits: Vec<_> = self.selected_visits().cloned().collect();
+        self.dismiss_menu(cx);
+        self.selection.clear();
+        cx.notify();
+        if visits.is_empty() {
+            return;
+        }
+        match action {
+            Action::Open => cx.emit(HistoryPanelEvent::Open {
+                urls: visits.into_iter().map(|visit| visit.url).collect(),
+                mode: OpenMode::New {
+                    activate: true,
+                    after_active: false,
+                },
+            }),
+            Action::CopyUrls => copy_lines(visits.into_iter().map(|visit| visit.url), cx),
+            Action::CopyTitles => copy_lines(visits.into_iter().map(|visit| visit.title), cx),
+            Action::DeleteVisits => self.delete_selection(&visits, false, cx),
+            Action::DeleteSites => self.delete_selection(&visits, true, cx),
+        }
+    }
+
+    pub(super) fn delete_selection(
+        &mut self,
+        visits: &[Visit],
+        sites: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let result = if sites {
+            self.history.borrow_mut().delete_sites(visits)
+        } else {
+            self.history.borrow_mut().delete_visits(visits)
+        };
+        self.clear_error = result.err();
+        if let Some(error) = &self.clear_error {
+            log::error!("{error}");
+        }
+        self.refresh(cx);
+    }
+}
+
+fn menu_item(action: Action, label: &'static str, cx: &mut Context<HistoryPanel>) -> Stateful<Div> {
+    panel_row(label)
+        .child(label)
+        .on_click(cx.listener(move |this, _, _, cx| this.apply_menu_action(action, cx)))
+}
+
+fn copy_lines(lines: impl Iterator<Item = String>, cx: &App) {
+    let text = lines
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    if !text.is_empty() {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+    }
+}

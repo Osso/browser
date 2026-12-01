@@ -50,6 +50,7 @@ impl PrefValueRef {
 }
 
 const SEARCH_ENGINES: &[&str] = &["b", "g", "y", "a", "d", "w"];
+const HISTORY_POSITIONS: &[&str] = &["default", "after"];
 mod tab_prefs;
 
 // Same order as the sidebar panels.
@@ -98,6 +99,51 @@ static PREFS: &[PrefEntry] = &[
         kind: PrefKind::Bool,
         default: PrefValueRef::Bool(true),
         description: "Record page visits in browsing history.",
+    },
+    PrefEntry {
+        name: "history.left_click_action",
+        kind: PrefKind::Choice(&["open_in_act", "open_in_new"]),
+        default: PrefValueRef::Str("open_in_act"),
+        description: "Open a history visit in the current tab or a new tab.",
+    },
+    PrefEntry {
+        name: "history.left_click_activate",
+        kind: PrefKind::Bool,
+        default: PrefValueRef::Bool(false),
+        description: "Activate the new tab when left-click opens a history visit in a new tab.",
+    },
+    PrefEntry {
+        name: "history.left_click_position",
+        kind: PrefKind::Choice(HISTORY_POSITIONS),
+        default: PrefValueRef::Str("default"),
+        description: "Use the panel default or open after the active tab's branch.",
+    },
+    PrefEntry {
+        name: "history.middle_click_action",
+        kind: PrefKind::Choice(&["open_in_new", "forget_visit"]),
+        default: PrefValueRef::Str("open_in_new"),
+        description: "Open a history visit in a new tab or delete that visit.",
+    },
+    PrefEntry {
+        name: "history.middle_click_activate",
+        kind: PrefKind::Bool,
+        default: PrefValueRef::Bool(false),
+        description: "Activate the new tab when middle-click opens a history visit.",
+    },
+    PrefEntry {
+        name: "history.middle_click_position",
+        kind: PrefKind::Choice(HISTORY_POSITIONS),
+        default: PrefValueRef::Str("default"),
+        description: "Use the panel default or open after the active tab's branch.",
+    },
+    PrefEntry {
+        name: "history.title_update_interval_ms",
+        kind: PrefKind::Int {
+            min: 0,
+            max: 60_000,
+        },
+        default: PrefValueRef::Int(1_100),
+        description: "Batch title changes in the history panel. Set 0 for immediate updates.",
     },
     PrefEntry {
         name: "history.suggestions",
@@ -182,6 +228,12 @@ static PREFS: &[PrefEntry] = &[
         kind: PrefKind::Bool,
         default: PrefValueRef::Bool(false),
         description: "Keep searching after a tab or bookmark result menu action.",
+    },
+    PrefEntry {
+        name: "sidebar.history_subpanel",
+        kind: PrefKind::Bool,
+        default: PrefValueRef::Bool(true),
+        description: "Show History in the sidebar's hidden panels menu.",
     },
     PrefEntry {
         name: "session.restore",

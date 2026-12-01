@@ -1,44 +1,58 @@
 //! Sidebery-style history panel: visits grouped by day.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::time::SystemTime;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 
 use chrono::{Local, TimeZone};
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::sidebar_search::{Direction, next_result, result_style};
 use super::style::{self, icon, scaled_px};
-use crate::history::{Day, History, Visit};
+use crate::history::{Day, History, visit_host};
+use crate::prefs::Prefs;
+
+mod menu;
+mod visit_rows;
 
 const SECONDS_PER_DAY: i64 = 86_400;
-const VISIT_ICON_COLOR: u32 = 0xaaaaaa;
+const PAGE_SIZE: usize = 50;
 const CLEAR_CONFIRM_COLOR: u32 = 0xdf6464;
 const VISIT_TIME_COLOR: u32 = 0xa3a3a3;
 
 pub enum HistoryPanelEvent {
-    Open { url: String, new_tab: bool },
-    Cleared,
+    Open { urls: Vec<String>, mode: OpenMode },
+    BeginDrag(Pixels),
+    QueryIcons(Vec<String>),
+    FilterHost(String),
+    Changed,
 }
 
-impl HistoryPanelEvent {
-    fn open_visit(url: &str, new_tab: bool) -> Self {
-        Self::Open {
-            url: url.to_owned(),
-            new_tab,
-        }
-    }
+#[derive(Clone, Copy)]
+pub enum OpenMode {
+    Current,
+    New { activate: bool, after_active: bool },
 }
 
 pub struct HistoryPanel {
     history: Rc<RefCell<History>>,
+    prefs: Rc<RefCell<Prefs>>,
     query: Option<String>,
+    domain: Option<String>,
+    limit: usize,
+    has_more: bool,
     scroll: UniformListScrollHandle,
     selected: Option<usize>,
+    selection: HashSet<usize>,
+    revealed: HashSet<usize>,
+    icons: HashMap<String, Arc<Image>>,
+    queried_icons: HashSet<String>,
+    menu: Option<Point<Pixels>>,
+    title_refresh_pending: bool,
     days: Vec<Day>,
     rows: Vec<HistoryRow>,
     visit_rows: Vec<usize>,
@@ -52,6 +66,8 @@ impl EventEmitter<HistoryPanelEvent> for HistoryPanel {}
 enum HistoryRow {
     Header { day: usize, expanded: bool },
     Visit { day: usize, visit: usize },
+    Repeat { id: usize, count: usize },
+    LoadMore,
 }
 
 #[derive(Default)]
@@ -130,10 +146,20 @@ fn panel_row(id: impl Into<ElementId>) -> Stateful<Div> {
 }
 
 impl HistoryPanel {
-    pub fn new(history: Rc<RefCell<History>>) -> Self {
+    pub fn new(history: Rc<RefCell<History>>, prefs: Rc<RefCell<Prefs>>) -> Self {
         Self {
             history,
+            prefs,
             query: None,
+            domain: None,
+            limit: PAGE_SIZE,
+            has_more: false,
+            selection: HashSet::new(),
+            revealed: HashSet::new(),
+            icons: HashMap::new(),
+            queried_icons: HashSet::new(),
+            menu: None,
+            title_refresh_pending: false,
             scroll: UniformListScrollHandle::new(),
             selected: None,
             days: Vec::new(),
@@ -149,7 +175,14 @@ impl HistoryPanel {
         if self.query.as_deref() == query {
             return;
         }
+        if self.domain.as_deref() != query {
+            self.domain = None;
+        }
         self.query = query.map(str::to_owned);
+        self.selection.clear();
+        self.revealed.clear();
+        self.menu = None;
+        self.limit = PAGE_SIZE;
         self.folding.reset_filtered();
         self.scroll.scroll_to_item_strict(0, ScrollStrategy::Top);
         self.confirm_clear = false;
@@ -196,11 +229,103 @@ impl HistoryPanel {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        self.days = self.query.as_ref().map_or_else(Vec::new, |query| {
-            self.history
-                .borrow()
-                .days(query, SystemTime::now(), local_offset_at)
-        });
+        (self.days, self.has_more) = self.visible_days();
+        self.rebuild_rows();
+        cx.notify();
+    }
+
+    fn visible_days(&self) -> (Vec<Day>, bool) {
+        let Some(query) = self.query.as_deref() else {
+            return (Vec::new(), false);
+        };
+        let history = self.history.borrow();
+        let now = SystemTime::now();
+        if query.is_empty() || self.domain.is_some() {
+            return history.page(
+                query,
+                self.domain.as_deref(),
+                0..self.limit,
+                now,
+                local_offset_at,
+            );
+        }
+        (history.days(query, now, local_offset_at), false)
+    }
+
+    pub(super) fn schedule_title_refresh(&mut self, cx: &mut Context<Self>) {
+        if self.query.is_none() {
+            return;
+        }
+        let interval = self.prefs.borrow().int("history.title_update_interval_ms");
+        if interval == 0 {
+            self.refresh(cx);
+            return;
+        }
+        if self.title_refresh_pending {
+            return;
+        }
+        self.title_refresh_pending = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(interval as u64))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.title_refresh_pending = false;
+                this.refresh_if_visible(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn query_rendered_icons(&mut self, range: std::ops::Range<usize>, cx: &mut Context<Self>) {
+        let urls: Vec<_> = range
+            .filter_map(|index| match self.rows.get(index)? {
+                HistoryRow::Visit { day, visit } => Some(&self.days[*day].visits[*visit].url),
+                _ => None,
+            })
+            .filter(|url| visit_host(url).is_some_and(|host| !self.icons.contains_key(&host)))
+            .filter(|url| self.queried_icons.insert((*url).clone()))
+            .cloned()
+            .collect();
+        if !urls.is_empty() {
+            cx.emit(HistoryPanelEvent::QueryIcons(urls));
+        }
+    }
+
+    pub(super) fn remember_icon(&mut self, url: &str, image: Arc<Image>, cx: &mut Context<Self>) {
+        if let Some(host) = visit_host(url) {
+            self.icons.insert(host, image);
+            cx.notify();
+        }
+    }
+
+    fn scroll_history(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let delta = event.delta.pixel_delta(window.line_height()).y;
+        let at_bottom = {
+            let scroll = &self.scroll.0.borrow().base_handle;
+            scroll.offset().y + delta <= -scroll.max_offset().y
+        };
+        if delta < px(0.) && at_bottom {
+            self.load_more(cx);
+        }
+    }
+
+    fn load_more(&mut self, cx: &mut Context<Self>) {
+        if !self.has_more {
+            return;
+        }
+        let end = self.limit + PAGE_SIZE;
+        let query = self.query.as_deref().unwrap_or_default();
+        let (days, more) = self.history.borrow().page(
+            query,
+            self.domain.as_deref(),
+            self.limit..end,
+            SystemTime::now(),
+            local_offset_at,
+        );
+        self.limit = end;
+        self.has_more = more;
+        append_days(&mut self.days, days);
         self.rebuild_rows();
         cx.notify();
     }
@@ -216,7 +341,9 @@ impl HistoryPanel {
         self.clear_error = match result {
             Ok(()) => {
                 self.folding = GroupFolding::default();
-                cx.emit(HistoryPanelEvent::Cleared);
+                self.selection.clear();
+                self.revealed.clear();
+                cx.emit(HistoryPanelEvent::Changed);
                 None
             }
             Err(error) => {
@@ -228,18 +355,15 @@ impl HistoryPanel {
     }
 
     fn rebuild_rows(&mut self) {
-        let filtering = self.filtering();
         self.rows = self
             .days
             .iter()
             .enumerate()
-            .flat_map(|(day, group)| {
-                let expanded = self.folding.expanded(group, filtering);
-                let count = if expanded { group.visits.len() } else { 0 };
-                let visits = (0..count).map(move |visit| HistoryRow::Visit { day, visit });
-                std::iter::once(HistoryRow::Header { day, expanded }).chain(visits)
-            })
+            .flat_map(|(day, group)| self.rows_for_day(day, group))
             .collect();
+        if self.has_more {
+            self.rows.push(HistoryRow::LoadMore);
+        }
         self.visit_rows = self
             .rows
             .iter()
@@ -274,38 +398,27 @@ impl HistoryPanel {
                     .child(day.visits.len().to_string()),
             )
             .child(expand_icon(expanded))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.folding.toggle(key, filtering, expanded);
-                this.rebuild_rows();
-                cx.notify();
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                this.toggle_day(key, filtering, expanded, event.modifiers().alt, cx);
             }))
     }
 
-    fn render_visit(&self, index: usize, visit: &Visit, cx: &mut Context<Self>) -> Stateful<Div> {
-        let tooltip = visit.url.clone();
-        let left_url = visit.url.clone();
-        let middle_url = visit.url.clone();
-        let row = panel_row(("history-visit", index))
-            .pl(scaled_px(7.))
-            .pr(scaled_px(5.))
-            .gap(scaled_px(6.))
-            .child(panel_icon(icon::WEB).text_color(rgb(VISIT_ICON_COLOR)))
-            .child(render_visit_label(visit))
-            .child(render_visit_time(visit))
-            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-            .on_click(cx.listener(move |_, _, _, cx| {
-                cx.emit(HistoryPanelEvent::open_visit(&left_url, false));
-            }))
-            .on_mouse_down(
-                MouseButton::Middle,
-                cx.listener(move |_, _, _, cx| {
-                    cx.emit(HistoryPanelEvent::open_visit(&middle_url, true));
-                }),
-            );
-        let selected = self
-            .selected
-            .is_some_and(|chosen| self.visit_rows[chosen] == index);
-        result_style(row, self.filtering(), selected)
+    fn toggle_day(
+        &mut self,
+        key: i64,
+        filtering: bool,
+        expanded: bool,
+        all: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.folding.toggle(key, filtering, expanded);
+        if all {
+            for day in &self.days {
+                self.folding.toggle(day.date_key, filtering, expanded);
+            }
+        }
+        self.rebuild_rows();
+        cx.notify();
     }
 
     fn render_row(&self, index: usize, cx: &mut Context<Self>) -> Div {
@@ -314,8 +427,16 @@ impl HistoryPanel {
                 self.render_day_header(&self.days[day], expanded, cx)
             }
             HistoryRow::Visit { day, visit } => {
-                self.render_visit(index, &self.days[day].visits[visit], cx)
+                let row = self.render_visit(&self.days[day].visits[visit], cx);
+                let selected = self
+                    .selected
+                    .is_some_and(|chosen| self.visit_rows[chosen] == index);
+                result_style(row, self.filtering(), selected)
             }
+            HistoryRow::Repeat { id, count } => visit_rows::repeat_button(count, id, cx),
+            HistoryRow::LoadMore => panel_row("history-more")
+                .child("Load more")
+                .on_click(cx.listener(|this, _, _, cx| this.load_more(cx))),
         };
         div()
             .w_full()
@@ -327,10 +448,12 @@ impl HistoryPanel {
         let panel = cx.entity();
         uniform_list("history-list", self.rows.len(), move |range, _, cx| {
             panel.update(cx, |this, cx| {
+                this.query_rendered_icons(range.clone(), cx);
                 range.map(|index| this.render_row(index, cx)).collect()
             })
         })
         .track_scroll(&self.scroll)
+        .on_scroll(cx.listener(Self::scroll_history))
         .w_full()
         .flex_1()
         .min_h_0()
@@ -384,22 +507,19 @@ fn clear_color(confirm: bool) -> Rgba {
     }
 }
 
-fn render_visit_label(visit: &Visit) -> Div {
-    let title = if visit.title.is_empty() {
-        &visit.url
-    } else {
-        &visit.title
-    };
-    div()
-        .flex_1()
-        .min_w_0()
-        .truncate()
-        .text_size(scaled_px(13.56))
-        .child(title.clone())
+fn append_days(current: &mut Vec<Day>, incoming: Vec<Day>) {
+    let mut days = incoming.into_iter().peekable();
+    if let Some(last) = current.last_mut()
+        && days
+            .peek()
+            .is_some_and(|first| first.date_key == last.date_key)
+    {
+        last.visits.extend(days.next().expect("day exists").visits);
+    }
+    current.extend(days);
 }
 
-fn render_visit_time(visit: &Visit) -> Div {
-    let timestamp = visit.timestamp_ms;
+pub(super) fn render_time(timestamp: i64) -> Div {
     let offset_seconds = local_offset_at(timestamp);
     let time = format_time(timestamp, offset_seconds);
     div()
@@ -411,11 +531,12 @@ fn render_visit_time(visit: &Visit) -> Div {
 }
 
 impl Render for HistoryPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
             .w(scaled_px(style::SIDEBAR_WIDTH))
             .flex_1()
             .min_h_0()
+            .relative()
             .p(scaled_px(style::MARGIN))
             .gap(scaled_px(style::MARGIN))
             .bg(style::frame_bg())
@@ -428,18 +549,24 @@ impl Render for HistoryPanel {
                 panel.child(self.render_days(cx))
             })
             .child(self.render_clear(cx))
+            .when_some(self.menu, |panel, anchor| {
+                panel.child(self.render_menu(anchor, window, cx))
+            })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Day, GroupFolding, Visit, format_time};
+    use super::{Day, GroupFolding, format_time};
+    use crate::history::Visit;
 
     fn day(label: &str, timestamp_ms: i64) -> Day {
         Day {
             date_key: timestamp_ms.div_euclid(86_400_000),
             label: label.into(),
             visits: vec![Visit {
+                id: 0,
+                t_us: None,
                 timestamp_ms,
                 url: "https://example.org".into(),
                 title: "Example".into(),

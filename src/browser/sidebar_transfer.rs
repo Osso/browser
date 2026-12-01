@@ -1,0 +1,147 @@
+//! Drops of closed rows and history visits into the tab sidebar.
+
+use gpui_kit::*;
+
+use super::closed_panel::RestoreOptions;
+use super::sidebar::{DropMarker, SidebarTransfer, zone_at};
+use super::{Browser, SidebarView};
+use crate::closed_tabs::RestoreScope;
+use crate::engine::{Command, TabId};
+use crate::tabs::{Drop, PanelId, Placement};
+
+impl Browser {
+    pub(super) fn start_sidebar_transfer(
+        &mut self,
+        x: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.press_x = x;
+        self.show_sidebar_view(SidebarView::Tabs, window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn register_panel_transfer(
+        &self,
+        button: Stateful<Div>,
+        panel: PanelId,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        button
+            .drag_over::<SidebarTransfer>(|style, _, _, _| {
+                style.border_1().border_color(super::style::accent())
+            })
+            .on_drop(
+                cx.listener(move |this, transfer: &SidebarTransfer, window, cx| {
+                    let target = Drop {
+                        panel,
+                        parent: None,
+                        before: None,
+                    };
+                    this.finish_sidebar_transfer(transfer, target, window, cx);
+                }),
+            )
+    }
+
+    pub(super) fn register_end_transfer(
+        &self,
+        end: Stateful<Div>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        end.on_drag_move(
+            cx.listener(|this, event: &DragMoveEvent<SidebarTransfer>, _, cx| {
+                if event.bounds.contains(&event.event.position) {
+                    let level_offset = this.level_offset(event.event.position.x);
+                    this.set_drop_marker(Some(DropMarker::End { level_offset }), cx);
+                }
+            }),
+        )
+        .map_drop(cx)
+    }
+
+    pub(super) fn register_row_transfer(
+        &self,
+        row: Stateful<Div>,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        row.on_drag_move(
+            cx.listener(move |this, event: &DragMoveEvent<SidebarTransfer>, _, cx| {
+                let position = event.event.position;
+                if event.bounds.contains(&position) {
+                    let zone = zone_at(event.bounds, position.y);
+                    let level_offset = this.level_offset(position.x);
+                    this.set_drop_marker(
+                        Some(DropMarker::Row {
+                            row: index,
+                            zone,
+                            level_offset,
+                        }),
+                        cx,
+                    );
+                }
+            }),
+        )
+        .map_drop(cx)
+    }
+
+    fn finish_sidebar_transfer(
+        &mut self,
+        transfer: &SidebarTransfer,
+        target: Drop,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.drop_marker = None;
+        match transfer {
+            SidebarTransfer::Closed(id) => self.restore_closed_tabs(
+                *id,
+                RestoreOptions {
+                    scope: RestoreScope::Branch,
+                    activate: false,
+                    target: Some(target),
+                },
+                window,
+                cx,
+            ),
+            SidebarTransfer::History(urls) => {
+                for url in urls {
+                    self.open_dropped_visit(url, target, window, cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn open_dropped_visit(
+        &mut self,
+        url: &str,
+        target: Drop,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(id) = self.create_web_tab(target.panel, Placement::PanelEnd, window, cx) {
+            self.tree.move_branch(id, target);
+            self.navigate_inactive_tab(id, url.to_owned());
+        }
+    }
+
+    pub(super) fn navigate_inactive_tab(&self, id: TabId, url: String) {
+        self.engine.send(Command::Load { tab: id, url });
+    }
+}
+
+trait TransferTarget {
+    fn map_drop(self, cx: &mut Context<Browser>) -> Self;
+}
+
+impl TransferTarget for Stateful<Div> {
+    fn map_drop(self, cx: &mut Context<Browser>) -> Self {
+        self.on_drop(cx.listener(|this, transfer: &SidebarTransfer, window, cx| {
+            let rows = this.tree.rows(this.active_panel);
+            if let Some(target) = this.marker_drop(&rows) {
+                this.finish_sidebar_transfer(transfer, target, window, cx);
+            }
+        }))
+    }
+}

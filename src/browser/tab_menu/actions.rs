@@ -10,7 +10,7 @@ use crate::browser::copy_tabs::{TITLES, URLS};
 use crate::browser::{Browser, TabState, is_internal_url, style};
 use crate::containers::ContainerId;
 use crate::engine::{Command, TabId};
-use crate::tabs::{ClosedTab, Drop, Placement, TabPosition};
+use crate::tabs::{Drop, Placement, TabPosition};
 
 pub(in crate::browser) const GROUP_URL: &str = "about:group";
 
@@ -71,86 +71,6 @@ impl Browser {
         self.session_changed(cx);
     }
 
-    pub(in crate::browser) fn remember_closed_tabs(&mut self, ids: &[TabId]) {
-        for &id in ids.iter().rev() {
-            let Some(position) = self.tree.position(id) else {
-                continue;
-            };
-            let Some(state) = self.tabs.get(&id) else {
-                continue;
-            };
-            self.closed_tabs.push(
-                id,
-                ClosedTab {
-                    url: state.url.clone(),
-                    container: state.container.clone(),
-                    position,
-                },
-            );
-        }
-    }
-
-    pub(in crate::browser) fn undo_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((old_id, closed)) = self.closed_tabs.pop() else {
-            return;
-        };
-        if let Some(id) = self.reopen_closed_tab(old_id, closed, window, cx) {
-            self.select_tab(id, window, cx);
-        }
-    }
-
-    pub(in crate::browser) fn restore_closed_tabs(
-        &mut self,
-        ids: &[TabId],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let mut restored = HashMap::new();
-        for &old_id in ids {
-            let Some(mut closed) = self.closed_tabs.take(old_id) else {
-                continue;
-            };
-            closed.position.remap_parent(&restored);
-            if let Some(id) = self.reopen_closed_tab(old_id, closed, window, cx) {
-                restored.insert(old_id, id);
-            }
-        }
-        if let Some(id) = ids.iter().find_map(|id| restored.get(id).copied()) {
-            self.select_tab(id, window, cx);
-        }
-    }
-
-    fn reopen_closed_tab(
-        &mut self,
-        old_id: TabId,
-        closed: ClosedTab,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<TabId> {
-        let restored = self.open_positioned_tab(&closed, window, cx);
-        if restored.is_none() {
-            self.closed_tabs.push(old_id, closed);
-        }
-        restored
-    }
-
-    fn open_positioned_tab(
-        &mut self,
-        source: &ClosedTab,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<TabId> {
-        let mut position = source.position;
-        if !self.panel_exists(position.panel) {
-            position.panel = self.active_panel;
-        }
-        let id = self.open_menu_tab(position, source.container.clone(), window, cx)?;
-        if !source.url.is_empty() {
-            self.load_tab_url(id, &source.url, window, cx);
-        }
-        Some(id)
-    }
-
     fn open_menu_tab(
         &mut self,
         position: TabPosition,
@@ -174,12 +94,14 @@ impl Browser {
             let Some(state) = self.tabs.get(&id) else {
                 continue;
             };
-            let source = ClosedTab {
-                url: state.url.clone(),
-                container: state.container.clone(),
-                position: position.after(),
+            let url = state.url.clone();
+            let container = state.container.clone();
+            let Some(new_id) = self.open_menu_tab(position.after(), container, window, cx) else {
+                continue;
             };
-            self.open_positioned_tab(&source, window, cx);
+            if !url.is_empty() {
+                self.load_tab_url(new_id, &url, window, cx);
+            }
         }
     }
 

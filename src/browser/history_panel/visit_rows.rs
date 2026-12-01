@@ -1,0 +1,232 @@
+//! Visit rows, repeat disclosure, selection, and drag payloads.
+
+use crate::browser::style::scaled_px;
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use super::super::sidebar::{DragPreview, SidebarTransfer};
+use super::{
+    Day, HistoryPanel, HistoryPanelEvent, HistoryRow, OpenMode, icon, panel_icon, panel_row,
+    render_time, style, visit_host,
+};
+use crate::history::Visit;
+
+impl HistoryPanel {
+    pub(super) fn rows_for_day(&self, day: usize, group: &Day) -> Vec<HistoryRow> {
+        let expanded = self.folding.expanded(group, self.filtering());
+        let mut rows = vec![HistoryRow::Header { day, expanded }];
+        if !expanded {
+            return rows;
+        }
+        // Every typed search match must stay reachable by keyboard.
+        if self.filtering() && self.domain.is_none() {
+            rows.extend((0..group.visits.len()).map(|visit| HistoryRow::Visit { day, visit }));
+        } else {
+            self.append_repeat_groups(day, group, &mut rows);
+        }
+        rows
+    }
+
+    fn append_repeat_groups(&self, day: usize, group: &Day, rows: &mut Vec<HistoryRow>) {
+        let mut first = 0;
+        for visits in group.visits.chunk_by(same_title) {
+            let end = first + visits.len();
+            let id = visits[0].id;
+            if visits.len() > 1 && !self.revealed.contains(&id) {
+                rows.push(HistoryRow::Visit { day, visit: first });
+                rows.push(HistoryRow::Repeat {
+                    id,
+                    count: visits.len() - 1,
+                });
+            } else {
+                rows.extend((first..end).map(|visit| HistoryRow::Visit { day, visit }));
+            }
+            first = end;
+        }
+    }
+
+    pub(super) fn render_visit(&self, visit: &Visit, cx: &mut Context<Self>) -> Stateful<Div> {
+        let tooltip = format!("{}\n{}", visit.title, visit.url);
+        let selected = self.selection.contains(&visit.id);
+        panel_row(("history-visit", visit.id))
+            .pl(scaled_px(7.))
+            .pr(scaled_px(5.))
+            .gap(scaled_px(6.))
+            .when(selected, |row| row.bg(style::active_bg()))
+            .child(self.render_favicon(visit, cx))
+            .child(visit_label(visit))
+            .child(render_time(visit.timestamp_ms))
+            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+            .map(|row| self.register_visit_interactions(row, visit, cx))
+    }
+
+    fn render_favicon(&self, visit: &Visit, cx: &mut Context<Self>) -> Stateful<Div> {
+        let host = visit_host(&visit.url);
+        let icon = host.as_ref().and_then(|host| self.icons.get(host));
+        let graphic = match icon {
+            Some(image) => img(image.clone())
+                .size(scaled_px(style::FAVICON))
+                .into_any_element(),
+            None => panel_icon(icon::WEB)
+                .text_color(style::dim_fg())
+                .into_any_element(),
+        };
+        div()
+            .id("history-favicon")
+            .flex_none()
+            .child(graphic)
+            .tooltip(|window, cx| Tooltip::new("Filter by site").build(window, cx))
+            .when_some(host, |button, host| {
+                button.on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.domain = Some(host.clone());
+                    this.query = None;
+                    this.set_visible_query(Some(&host), cx);
+                    cx.emit(HistoryPanelEvent::FilterHost(host.clone()));
+                }))
+            })
+    }
+
+    fn register_visit_interactions(
+        &self,
+        row: Stateful<Div>,
+        visit: &Visit,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let left = visit.clone();
+        let auxiliary = visit.clone();
+        let transfer = SidebarTransfer::History(self.drag_urls(visit));
+        let panel = cx.entity();
+        let title = displayed_title(visit).into();
+        row.on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+            this.click_visit(&left, event.modifiers().control, cx);
+        }))
+        .on_aux_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+            this.auxiliary_click(&auxiliary, event, cx);
+        }))
+        .on_drag(transfer, move |_, _, window, cx| {
+            panel.update(cx, |this, cx| {
+                this.dismiss_menu(cx);
+                cx.emit(HistoryPanelEvent::BeginDrag(window.mouse_position().x));
+            });
+            cx.new(|_| DragPreview {
+                title: SharedString::clone(&title),
+            })
+        })
+    }
+
+    fn click_visit(&mut self, visit: &Visit, control: bool, cx: &mut Context<Self>) {
+        self.dismiss_menu(cx);
+        if control {
+            let id = visit.id;
+            if !self.selection.remove(&id) {
+                self.selection.insert(id);
+            }
+            cx.notify();
+            return;
+        }
+        self.open_clicked_visit(visit, false, cx);
+    }
+
+    fn auxiliary_click(&mut self, visit: &Visit, event: &ClickEvent, cx: &mut Context<Self>) {
+        if event.is_middle_click() {
+            self.dismiss_menu(cx);
+            self.open_clicked_visit(visit, true, cx);
+            return;
+        }
+        let modifiers = event.modifiers();
+        if event.is_right_click() && !modifiers.control && !modifiers.shift {
+            self.show_menu(visit, event.position(), cx);
+        }
+    }
+
+    fn open_clicked_visit(&mut self, visit: &Visit, middle: bool, cx: &mut Context<Self>) {
+        if !self.selection.is_empty() {
+            self.selection.clear();
+            cx.notify();
+            return;
+        }
+        let mode = click_mode(&self.prefs.borrow(), middle);
+        match mode {
+            Some(mode) => cx.emit(HistoryPanelEvent::Open {
+                urls: vec![visit.url.clone()],
+                mode,
+            }),
+            None => self.delete_selection(std::slice::from_ref(visit), false, cx),
+        }
+    }
+
+    pub(super) fn selected_visits(&self) -> impl Iterator<Item = &Visit> {
+        self.days
+            .iter()
+            .flat_map(|day| &day.visits)
+            .filter(|visit| self.selection.contains(&visit.id))
+    }
+
+    fn drag_urls(&self, visit: &Visit) -> Vec<String> {
+        if self.selection.contains(&visit.id) {
+            self.selected_visits()
+                .map(|visit| visit.url.clone())
+                .collect()
+        } else {
+            vec![visit.url.clone()]
+        }
+    }
+}
+
+fn click_mode(prefs: &crate::prefs::Prefs, middle: bool) -> Option<OpenMode> {
+    if middle {
+        if prefs.str("history.middle_click_action") == "forget_visit" {
+            return None;
+        }
+        return Some(OpenMode::New {
+            activate: prefs.bool("history.middle_click_activate"),
+            after_active: prefs.str("history.middle_click_position") == "after",
+        });
+    }
+    if prefs.str("history.left_click_action") == "open_in_act" {
+        return Some(OpenMode::Current);
+    }
+    Some(OpenMode::New {
+        activate: prefs.bool("history.left_click_activate"),
+        after_active: prefs.str("history.left_click_position") == "after",
+    })
+}
+
+fn same_title(left: &Visit, right: &Visit) -> bool {
+    !left.title.is_empty() && left.title == right.title
+}
+
+pub(super) fn repeat_button(
+    count: usize,
+    id: usize,
+    cx: &mut Context<HistoryPanel>,
+) -> Stateful<Div> {
+    panel_row(("history-repeat", id))
+        .pl(scaled_px(28.))
+        .text_color(style::dim_fg())
+        .child(format!("Show {count} more"))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.revealed.insert(id);
+            this.rebuild_rows();
+            cx.notify();
+        }))
+}
+
+fn displayed_title(visit: &Visit) -> &str {
+    if visit.title.is_empty() {
+        &visit.url
+    } else {
+        &visit.title
+    }
+}
+
+fn visit_label(visit: &Visit) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .text_size(scaled_px(13.56))
+        .child(displayed_title(visit).to_owned())
+}

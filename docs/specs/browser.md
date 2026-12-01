@@ -223,6 +223,13 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [ ] The context-menu key opens the tab or bookmark result menu. Shift+F10 also opens the bookmark result menu, whose actions follow `search.menu_trigger`.
 - [x] History search includes all matching visits in a 205,000-visit import and can jump to the last result (`history_search_scale_check.py`).
 
+### Recently closed
+
+- [ ] The hidden-panels menu includes Recently closed by default; `sidebar.recently_closed` controls the entry.
+- [ ] The session list shows closed tabs newest first, with a title, favicon when available, local close time, and the indentation of closed branches.
+- [ ] Click restores a tab at its original panel and sibling position with its original container. Middle-click or Ctrl-click restores it without activation. Shift-click or the Branch button restores its closed descendants too.
+- [ ] Drag a closed row to restore its branch at the drop destination, retaining the containers, nesting and folds.
+
 ### History
 
 - [x] The JSONL store persists visits and title changes, skips malformed lines, merges only consecutive visits to the same URL within 30 seconds, and restores history after restart (`history.rs`: `record_load_round_trip`, `malformed_line_is_skipped_and_logged`, `merges_only_consecutive_visits_within_thirty_seconds`, `title_update_survives_reload`)
@@ -231,7 +238,13 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] Title changes update visits and repeated visits retain their titles in the open panel (`history_check.py`: `title change after load appends an update`, `both Birch visits retain their titles in the open history panel`)
 - [x] The history panel groups and displays visit titles and local times (`history_check.py`: `clock panel lists three visits under Today with local HH:MM`; `history_panel.rs`: `formats_visit_times_across_spring_dst_transition`)
 - [ ] The integrated history panel shows newest-first, collapsible day groups with URLs, and groups visits across daylight-saving boundaries
-- [x] Search filters panel visits and clearing the filter restores them; left-click opens in the current tab and middle-click opens a new tab (`history_check.py`: `filter retains only matching visit`, `clearing filter restores all visit titles`, `left-click loads the visit in the active tab`, `middle-click loads the visit in a new tab`, `both old and new tabs remain in the tab list`)
+- [ ] Search filters panel visits and clearing the filter restores them. By default left-click opens in the current tab and middle-click opens a new background tab (`history_check.py`).
+- [ ] The History button remains available. `sidebar.history_subpanel` adds a History entry to the hidden-panels menu by default.
+- [ ] Click a day header to toggle that day; Alt-click applies its new state to all loaded days. Scrolling to the bottom adds the next batch of visits.
+- [ ] Consecutive visits with the same title in one day can expand from a single row. Visit tooltips show title and URL. Click a favicon to filter to that exact host.
+- [ ] Ctrl-click toggles selection. Drag one visit or the selection to a tab panel or a tab-tree position; the drop opens background tabs.
+- [ ] The history context menu opens the selection in new tabs, copies URLs or titles, deletes selected visits, or deletes all visits to the selected hosts. Deletions survive a restart.
+- [ ] `about:config` controls left and middle click actions, whether to activate a new tab, and its position. It controls the title refresh interval (1,100 ms by default; 0 is immediate).
 - [x] Clearing history requires confirmation and empties the panel and file (`history_check.py`: `first Clear history click requests confirmation without erasing`, `second Clear history click empties panel and file`)
 - [x] `import_history` merges eligible HTTP(S) visits from a Firefox Places copy at their original times without losing existing visits or adding duplicates; it refuses to replace history in use (`examples/import_history.rs`, `scripts/history_import_check.py`).
 
@@ -267,6 +280,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 
 - [Engine and page presentation](../wiki/systems/engine.md)
 - [Bookmarks](../wiki/systems/bookmarks.md)
+- [Recently closed and history](../wiki/systems/recently-closed.md)
 
 ## Implementation inventory
 
@@ -309,7 +323,10 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - `src/browser/panel_commands.rs` — omnibox panel suggestions and actions
 - `assets/icons/toolbar-*.svg` — browser-drawn outline icons; see `assets/icons/LICENSE-sidebery` for attribution of the other icons
 - `src/settings.rs` — search engines and address resolution
-- `src/history.rs`, `src/browser/history_panel.rs` — history store and sidebar history view
+- `src/closed_tabs.rs`, `src/browser/closed_panel.rs` — close stack, Recently closed UI and restore path
+- `src/browser/sidebar_transfer.rs` — drops of closed rows and history visits into the tab sidebar
+- `src/history.rs`, `src/browser/history_panel.rs`, `src/browser/history_panel/` — history store, sidebar view and context menu
+- `src/browser/history_actions.rs` — history navigation, title refresh and favicon integration
 - `src/bookmarks.rs` — bookmark tree and atomic JSON store
 - `src/browser/bookmarks_panel.rs`, `src/browser/bookmark_menu.rs` — bookmark panel, tab-menu save hook, context menus and editors
 - `examples/import_bookmarks.rs` — copy-only Firefox Places importer
@@ -348,6 +365,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - `scripts/search_check.py` — private seat; shared sidebar search and panel actions
 - `src/browser/sidebar_search/tests.rs` — unit tests for query parsing, preferences, tree filtering and result order
 - `src/browser/panel_commands.rs` — unit tests for omnibox command matching and preferences
+- `scripts/recent_check.py` — private seat; closed-tab and branch restores, history grouping, selection, filtering, pagination, drag and context actions
 - `scripts/config_check.py` — private seat; editor, preference validation and persistence, ITP, internal-page visibility and focus
 - `scripts/containers_check.py` — private seat; cookie and localStorage isolation and restart persistence, top-frame routing, tab identity, color marks, ITP and panel defaults
 - `scripts/toolbar_check.py` — private seat; navigation, reload, history selection, Escape and address resolution

@@ -31,7 +31,8 @@ def seat_px(base):
 
 
 # Keep the precision of the Rust arithmetic until all expressions are evaluated.
-STYLE = {name: seat_px(value) for name, value in style_constants().items()}
+BASE_STYLE = style_constants()
+STYLE = {name: seat_px(value) for name, value in BASE_STYLE.items()}
 SIDEBAR_WIDTH = STYLE["SIDEBAR_WIDTH"]
 TOOLBAR_HEIGHT = STYLE["TOOLBAR_HEIGHT"]
 ADDRESS_HEIGHT = STYLE["ADDRESS_HEIGHT"]
@@ -201,6 +202,7 @@ PANEL_TABS = sidebar_button(0)
 PANEL_REDDIT = sidebar_button(1)
 # Default empty profile: Tabs, hidden-panel picker, Add Panel, then Bookmarks.
 BOOKMARKS_BUTTON = panel_nav_slot(3, 6)
+HIDDEN_PANELS_BUTTON = panel_nav_slot(1, 6)
 BOOKMARK_ROWS = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, TAB_LIST_TOP + 10 * TAB_PITCH)
 SETTINGS_BUTTON = sidebar_button(0, right=True)
 CLOCK = sidebar_button(1, right=True)
@@ -220,6 +222,11 @@ HISTORY_ROWS = HISTORY_SIDEBAR
 HISTORY_SEARCH_ROWS = (0, SEARCH_BOTTOM + MARGIN, SIDEBAR_WIDTH, HISTORY_SIDEBAR[3])
 HISTORY_CLEAR = (0, SCREEN_HEIGHT - TAB_HEIGHT - seat_px(10), SIDEBAR_WIDTH, SCREEN_HEIGHT)
 HISTORY_CLEAR_CLICK = (SIDEBAR_WIDTH // 2, SCREEN_HEIGHT - TAB_HEIGHT // 2 - MARGIN)
+HISTORY_FAVICON_X = MARGIN + seat_px(7) + STYLE["FAVICON"] // 2
+HISTORY_DAYS = (0, HISTORY_ROWS[1], SIDEBAR_WIDTH, SCREEN_HEIGHT - TAB_PITCH)
+HIDDEN_PANELS_ROWS = (0, TAB_LIST_TOP - MARGIN, SIDEBAR_WIDTH, TAB_LIST_TOP + 8 * TAB_PITCH)
+SUBPANEL_TOP = round(SCREEN_HEIGHT * (1 - BASE_STYLE["SIDEBAR_SUBPANEL_PERCENT"] / 100))
+RECENT_ROWS = (0, SUBPANEL_TOP, SIDEBAR_WIDTH, SUBPANEL_TOP + 8 * TAB_PITCH)
 
 # The audio icon is centered within the styled button on row one.
 AUDIO_ICON_SIZE = STYLE["AUDIO_ICON_SIZE"]
