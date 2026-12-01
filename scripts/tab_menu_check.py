@@ -19,7 +19,7 @@ import time
 
 import seat
 from layout import (DOCUMENT_CROP, DOCUMENT_SESSION_CROP, FIRST_PINNED_TILE, GROUP_CROP, MENU_BG, MENU_RIM,
-                    MENU_WIDTH, PAGE_X, PAGE_Y, PANEL_TABS, SCREEN_HEIGHT, SIDEBAR_WIDTH,
+                    MENU_WIDTH, PAGE_X, PAGE_Y, PANEL_TABS, SCREEN_HEIGHT, SECOND_PINNED_TILE, SIDEBAR_WIDTH,
                     TAB_LIST_TOP, TAB_PITCH, TAB_TITLE_STRIP, menu_tool, sidebar_button)
 from sidebar_check import pixels, require, words
 
@@ -177,7 +177,9 @@ class Probe:
         self.wait(f"dismiss-{label}", hidden)
 
     def modified_click(self, title, modifier):
-        at = self.row(title)
+        self.modified_click_at(self.row(title), modifier)
+
+    def modified_click_at(self, at, modifier):
         self.seat.move(*at)
         with ThreadPoolExecutor(max_workers=1) as pool:
             keys = pool.submit(self.seat.run, "wtype", "-k", "Shift_L", "-M", modifier, "-s", "700", "-m", modifier)
@@ -339,6 +341,18 @@ def rows_case(probe):
     check_dismissal(probe)
     check_selection_clipboard(probe)
     check_rename_color_duplicate(probe)
+    check_pinned_selection(probe)
+
+
+def check_pinned_selection(probe):
+    for title in ("Birch", "Cedar"):
+        probe.context(probe.row(title))
+        probe.choose("Pin")
+    probe.modified_click_at(FIRST_PINNED_TILE, "ctrl")
+    probe.modified_click_at(SECOND_PINNED_TILE, "shift")
+    probe.context(FIRST_PINNED_TILE)
+    probe.choose("Copy URLs")
+    probe.paste("\n".join(probe.server.url(title) for title in ("Birch", "Cedar")))
 
 
 def new_child(probe, parent, child):
@@ -580,6 +594,14 @@ def audio_case(probe):
     offset = len(probe.engine_log())
     probe.tool(1)
     probe.audio(offset, (True, True))
+    probe.context(row)
+    offset = len(probe.engine_log())
+    probe.seat.click(*probe.menu_item("Unload"))
+    probe.menu_item("Unload")
+    probe.seat.key("Escape")
+    probe.no_menu("last-tab-stays-live")
+    probe.page("Audio running")
+    probe.retired(offset, [])
 
 
 def set_birch_container(probe, label, container):

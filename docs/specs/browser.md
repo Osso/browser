@@ -92,16 +92,19 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 
 ### Tab menu and selection
 
-- [ ] Ctrl+click toggles a row or pinned tile without activating it. Shift+click selects the visible range in the same panel or pinned grid. A plain tab click or Escape clears the selection.
-- [ ] A right-button release on a tab or pinned tile opens a window-clamped menu at the pointer. Opening and dismissing the menu does not activate or move tabs. Escape and outside mouse-down dismiss the menu without running an action.
-- [ ] When opened on a selected row, actions apply to the selection in display order. Otherwise they apply only to the clicked tab. Copy writes one URL or visible title per line. Inline editing retains a custom title across page navigation; an empty title clears the override.
-- [ ] Pin and unpin use the same placement as drag and drop. Duplicate opens a copy next to its original in the same session. Undo close restores the closed URL, panel, position, and session.
-- [ ] Move to Panel changes panel membership without changing the tab's container. Set color marks rows and pinned tiles. Sort groups siblings independently and keeps subtrees intact. Group creates an `about:group` parent that lists its children. Flatten moves descendants to the selected branch root's depth.
-- [ ] Unload dims the title and favicon without removing the tab from its tree or pinned grid. If the active tab is targeted, a visible successor activates first; the last available tab stays active. Selecting a discarded tab creates a new view in its session, requests the page again, and restores its back/forward history.
-- [ ] Ctrl+W closes the active tab. Ctrl+Shift+T reopens the most recent closed tab. Ctrl+Tab / Ctrl+Shift+Tab and Ctrl+PgDn / Ctrl+PgUp cycle in visible order. Ctrl+1 through Ctrl+8 select the corresponding visible tab; Ctrl+9 selects the last. These shortcuts also work when a web page has focus.
-- [ ] A panel button opens a context menu for that panel. It can undo a close, mute audible tabs, reload or unload tabs, sort the tree, select all tabs, collapse inactive branches, close duplicate URLs, and close tabs. Hide panel removes its nav button without closing its tabs; the overflow list can show it again.
-- [ ] Add to bookmarks saves the selected pages in Other Bookmarks in display order and skips URLs already bookmarked.
-- [ ] Reopen in lists named containers and No container. It reloads the same tab in the chosen session without moving it, including when the tab is unloaded. Site assignments take priority.
+- [x] Ctrl+click toggles selection without activating a tab. Shift+click selects the visible range in the same panel or pinned grid. A plain tab click or Escape clears the selection (`tab_menu_check.py`: `rows`; `tabs.rs`: selection tests).
+- [x] A right-button release on a tab or pinned tile opens a window-clamped menu at the pointer. Opening and dismissing the menu does not activate or move tabs. Escape and outside mouse-down dismiss the menu without running an action (`tab_menu_check.py`: `rows`, `unload`; `tab_menu.rs`: clamp test).
+- [x] When opened on a selected row, actions apply to the selection in display order. Otherwise they apply only to the clicked tab. Copy writes one URL or visible title per line. Inline editing retains a custom title across page navigation; an empty title clears the override (`tab_menu_check.py`: `rows`; `tabs.rs`: menu target test).
+- [x] Pin and unpin use the same placement as drag and drop. Duplicate opens a copy next to its original in the same session. Undo close restores the closed URL, panel, position, and session (`tab_menu_check.py`: `rows`, `unload`, `shortcuts`; `tabs.rs`: pinning and undo tests).
+- [x] Move to Panel changes panel membership without changing the container. Sort orders siblings by title, URL or access time in either direction without splitting subtrees. Group creates an `about:group` parent that lists its children. Flatten lifts descendants to the branch root's depth (`tab_menu_check.py`: `tree`; `tabs.rs`: sort and flatten tests).
+- [x] Set color marks a tab row (`tab_menu_check.py`: `rows`).
+- [ ] Set color marks a pinned tile; the seat probe checks the regular row mark only.
+- [x] Unload dims the title and favicon but keeps the row or tile. If the active tab is targeted, a visible successor activates first; the last available tab stays active. Selecting a discarded tab creates a new view in its session, requests the page again, and restores back/forward history (`tab_menu_check.py`: `unload`, `audio`).
+- [x] Ctrl+W closes the active tab. Ctrl+Shift+T reopens the most recent closed tab. Ctrl+Tab / Ctrl+Shift+Tab and Ctrl+PgDn / Ctrl+PgUp cycle in visible order. Ctrl+1 through Ctrl+8 select the corresponding visible tab; Ctrl+9 selects the last. Shortcuts work when a web page has focus (`tab_menu_check.py`: `shortcuts`; `tabs.rs`: keyboard navigation test).
+- [x] A panel context menu can undo a close, mute audible tabs, reload or unload tabs, sort, select all tabs, collapse inactive branches, close duplicate URLs, and close tabs. Hide panel removes its nav button without closing its tabs; the overflow list can show it again (`tab_menu_check.py`: `panel`, `audio`).
+- [x] Add to bookmarks saves the selected pages in Other Bookmarks in display order and skips URLs already bookmarked (`tab_menu_check.py`: `rows`; `bookmarks_panel.rs`: bulk bookmark test).
+- [x] Reopen in lists named containers and No container. It reloads the same tab in the chosen session without moving it, including when the tab is unloaded (`tab_menu_check.py`: `containers`).
+- [ ] Site assignments take priority over a manual choice in Reopen in; the seat probe tests an unassigned site.
 - Move to another window is not available from this menu. The built-in panels cannot be created or removed.
 
 ### Page-opened tabs and tab state
@@ -178,7 +181,7 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 ## Implementation inventory
 
 - `src/main.rs` — reads desktop text scale, opens the window and starts the engine on GPUI's Wayland display
-- `src/engine.rs` — WebKit thread: web views, input dispatch, tab lifecycle and container changes
+- `src/engine.rs`, `src/engine/tab_unload.rs` — WebKit thread: views, input dispatch, tab lifecycle and unloaded session state
 - `src/engine/sessions.rs` — shared ephemeral session, named session storage and site filters
 - `src/engine/tab_containers.rs` — same-tab view replacement for site routing and manual container changes
 - `src/containers.rs` — container file, validation and most-specific host rules
