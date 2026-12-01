@@ -124,7 +124,7 @@ pub(super) fn register_close_button(
             cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
                 if !this.prefs.borrow().bool("mouse.tabCloseOnMouseUp") {
-                    this.close_tab(id, window, cx);
+                    this.close_tab_from_pointer(id, window, cx);
                 }
             }),
         )
@@ -143,7 +143,7 @@ pub(super) fn register_close_button(
         .on_click(cx.listener(move |this, _, window, cx| {
             cx.stop_propagation();
             if this.prefs.borrow().bool("mouse.tabCloseOnMouseUp") {
-                this.close_tab(id, window, cx);
+                this.close_tab_from_pointer(id, window, cx);
             }
         }))
 }
@@ -368,9 +368,11 @@ impl Browser {
             return;
         }
         match action {
-            "close" => self.close_tab(tab, window, cx),
+            "close" => self.close_tab_from_pointer(tab, window, cx),
             "reload" => self.apply_tab_action(Action::Reload, &[tab], window, cx),
-            "discard_or_close" if self.is_unloaded(tab) => self.close_tab(tab, window, cx),
+            "discard_or_close" if self.is_unloaded(tab) => {
+                self.close_tab_from_pointer(tab, window, cx)
+            }
             "discard" | "discard_or_close" => self.unload_tabs(&[tab], window, cx),
             "duplicate" if !self.tree.is_pinned(tab) => self.duplicate_tab(tab, false, window, cx),
             "duplicate" => self.apply_tab_action(Action::Duplicate, &[tab], window, cx),
@@ -509,7 +511,7 @@ impl Browser {
                 }
             }
             "rm_all" => {
-                self.close_tab_targets(&self.tree.panel_tab_ids(panel, false), false, window, cx)
+                self.close_tabs_without_children(&self.tree.panel_tab_ids(panel, false), window, cx)
             }
             "rm_rmp" => {
                 self.close_panel_duplicates(&self.tree.panel_tab_ids(panel, false), window, cx)
@@ -538,7 +540,7 @@ impl Browser {
                 .is_some_and(|tab| self.bookmarks.tree.contains_url(&tab.url))
         };
         if close && ids.iter().all(saved) {
-            self.close_tab_targets(&ids, false, window, cx);
+            self.close_tabs_without_children(&ids, window, cx);
         }
     }
 
@@ -573,13 +575,7 @@ impl Browser {
                 cx,
             );
         } else {
-            self.open_tab(
-                panel,
-                self.new_tab_placement(),
-                home.map(str::to_owned),
-                window,
-                cx,
-            );
+            self.open_new_tab_button(home.map(str::to_owned), window, cx);
         }
     }
 

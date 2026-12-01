@@ -377,7 +377,8 @@ impl Browser {
             .h(scaled_px(appearance.row_height()))
             .pl(scaled_px(row.level as f32 * style::INDENT))
             .when(self.prefs.borrow().bool("tabs.level_dots"), |row_el| {
-                row_el.children((0..row.level).map(|depth| level_line(appearance, row.level, depth)))
+                row_el
+                    .children((0..row.level).map(|depth| level_line(appearance, row.level, depth)))
             })
             .child(self.render_tab_body(row, active, tab, marker == Some(Zone::Inside), cx))
             .when(swept || self.mouse.preselected == Some(id), |this| {

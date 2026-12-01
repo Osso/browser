@@ -64,12 +64,14 @@ impl Browser {
         let viewport = self.commands.scroll.bounds();
         let offset = self.commands.scroll.offset().y;
         let above = |index| {
-            self.commands.scroll
+            self.commands
+                .scroll
                 .bounds_for_item(index)
                 .is_some_and(|row| row.top() + offset < viewport.top())
         };
         let below = |index| {
-            self.commands.scroll
+            self.commands
+                .scroll
                 .bounds_for_item(index)
                 .is_some_and(|row| row.bottom() + offset > viewport.bottom())
         };
@@ -124,10 +126,10 @@ impl Browser {
                 .id(("sticky-ancestor", id as usize))
                 .flex_1()
                 .min_w_0()
-                .h(scaled_px(style::TAB_HEIGHT))
+                .h(scaled_px(self.sidebar_appearance.row_height()))
                 .px(scaled_px(style::TAB_PADDING))
                 .truncate()
-                .line_height(scaled_px(style::TAB_HEIGHT))
+                .line_height(scaled_px(self.sidebar_appearance.row_height()))
                 .hover(|tab| tab.bg(style::hover_overlay()))
                 .child(tab.display_title().clone())
                 .on_click(cx.listener(move |this, _, window, cx| this.select_tab(id, window, cx))),

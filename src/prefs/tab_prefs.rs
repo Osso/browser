@@ -99,7 +99,7 @@ pub(super) static TAB_PREFS: &[PrefEntry] = &[
     toggle(
         "tabs.tree",
         true,
-        "Arrange tabs as a tree instead of a flat list.",
+        "Arrange tabs as a tree. Turning this off removes existing branch links.",
     ),
     choice(
         "tabs.tree_limit",

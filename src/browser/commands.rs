@@ -364,6 +364,7 @@ impl Browser {
         self.queue_view_open(id, container, surface);
         self.tree.reveal(id);
         self.select_tab(id, window, cx);
+        self.scroll_to_new_tab(id);
         if let Some(url) = url.filter(|url| !url.is_empty()) {
             self.load(url, window, cx);
         } else {
@@ -395,7 +396,7 @@ impl Browser {
             match command {
                 "fold_branch" => self.tree.set_folded(tab, true),
                 "expand_branch" => self.tree.set_folded(tab, false),
-                _ => self.tree.toggle_fold(tab),
+                _ => self.toggle_fold(tab, cx),
             }
         }
         self.session_changed(cx);
@@ -662,7 +663,7 @@ impl Browser {
             "rm_tabs_other_in_panel" => ids.into_iter().filter(|&id| id != self.active).collect(),
             _ => return self.run_unload_command(command, window, cx),
         };
-        self.close_tab_targets(&targets, false, window, cx);
+        self.close_tabs_without_children(&targets, window, cx);
     }
 
     fn run_unload_command(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
