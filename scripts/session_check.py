@@ -5,14 +5,14 @@ Build browser and vpointer first with CARGO_TARGET_DIR set.
 """
 
 import argparse
-from itertools import pairwise
 import json
 import os
 from pathlib import Path
-import re
-from statistics import median
+from statistics import median, quantiles
 from threading import Thread
 import time
+
+from PIL import Image
 
 import seat
 from containers_check import ORANGE, wait_for_exit
@@ -20,16 +20,28 @@ from layout import (FIRST_PINNED_TILE, GRID_GAP, GRID_INSET, MARGIN, NAV_BUTTON,
                     NAV_HEIGHT, PANEL_REDDIT, PANEL_TABS, PINNED_ROW_SHIFT,
                     SCREEN_HEIGHT, SIDEBAR_WIDTH, STYLE, TAB_LIST_TOP, TAB_PITCH,
                     tab_row)
-from sidebar_check import digit, pixels, require
+from sidebar_check import digit, pixels, require, words
 from tab_menu_check import (BLUE, CONTAINER_PROFILE, CTRL, TITLES, DocumentServer,
                             Probe, new_child, text_positions)
 
 TABS = 4_000
 STARTUP_LIMIT = 2.0
-SCROLL_INTERVAL = 0.025
-SCROLL_STEPS = 72
-MAX_FRAME_GAP_MS = 110.0
+SCROLL_STEPS = 36
+P95_SCROLL_FRAME_MS = 95.0
+MAX_SCROLL_FRAME_MS = 200.0
+START_MARKER = "session-probe start "
+START_WRAPPER = (
+    "import os, sys, time; "
+    f"print({START_MARKER!r} + str(time.monotonic_ns()), flush=True); "
+    "os.execv(sys.argv[1], sys.argv[1:])"
+)
 PREFS = '[sidebar]\nhide_empty_panels = false\n'
+
+
+class SessionProbe(Probe):
+    def row_words(self, image):
+        box = (29, TAB_LIST_TOP, SIDEBAR_WIDTH - 60, 6 * TAB_PITCH)
+        return [entry for entry in words(image, box, psm=11) if entry[0] in TITLES]
 
 
 def session_path(profile):
@@ -66,10 +78,10 @@ def restored_row(index):
 def rename_child(probe):
     probe.context(probe.row("Delta"))
     probe.choose("Edit title")
-    probe.seat.type("SavedChild")
+    probe.seat.type("Grove")
     probe.seat.key("Return")
-    TITLES.add("SavedChild")
-    probe.context(probe.row("SavedChild"))
+    TITLES.add("Grove")
+    probe.context(probe.row("Grove"))
     probe.submenu("Set color")
     probe.choose("Blue", depth=1)
 
@@ -99,7 +111,7 @@ def create_tree(probe):
 def populate(binary, out, profile, server):
     with seat.Seat([str(binary)], out, env=profile_env(profile), scale=1) as private:
         private.wait_for_window("browser")
-        probe = Probe(private, server)
+        probe = SessionProbe(private, server)
         create_tree(probe)
         private.click(*PANEL_REDDIT)
         probe.navigate("Birch", new=True)
@@ -127,7 +139,7 @@ def verify_saved_file(profile):
             "normal close did not immediately persist the new active tab and panel")
     require(child["panel"] == "tabs" and child["parent"] == atlas["id"] and atlas["folded"],
             "the session did not save the folded tab tree")
-    require(child["container"] == "work" and child["custom_title"] == "SavedChild"
+    require(child["container"] == "work" and child["custom_title"] == "Grove"
             and child["color"] and child["history"], "the child lost container, title, color or history")
     require(by_title["Cedar"]["pinned"] and by_title["Cedar"]["favicon_key"],
             "the pinned tab lost its state or cached favicon")
@@ -166,7 +178,7 @@ def unfold_saved_tree(probe):
     probe.rows("Atlas")
     x = MARGIN + STYLE["TAB_PADDING"] + STYLE["FAV_MARGIN"] + STYLE["FAVICON"] // 2
     probe.seat.click(x, restored_row(0)[1])
-    atlas, child = probe.rows("Atlas", "SavedChild")
+    atlas, child = probe.rows("Atlas", "Grove")
     require(child[1] > atlas[1] + 6, "restored child was not indented")
     y = child[2]
     image = probe.seat.screenshot("restored-tree-container-and-color")
@@ -179,11 +191,11 @@ def unfold_saved_tree(probe):
 def restart(binary, out, profile, server, before):
     with seat.Seat([str(binary)], out, env=profile_env(profile), scale=1) as private:
         private.wait_for_window("browser")
-        probe = Probe(private, server)
+        probe = SessionProbe(private, server)
         assert_initial_sidebar(probe, before)
         unfold_saved_tree(probe)
         require(server.count("Delta") == before["Delta"], "unfolding loaded the child")
-        probe.seat.click(*probe.row("SavedChild"))
+        probe.seat.click(*probe.row("Grove"))
         probe.page("Delta document")
         probe.session("empty")
         require(server.count("Delta") == before["Delta"] + 1, "activation did not load the child once")
@@ -201,7 +213,7 @@ def verify_disabled(binary, out, profile, server):
     before = counts(server)
     with seat.Seat([str(binary)], out, env=profile_env(profile), scale=1) as private:
         private.wait_for_window("browser")
-        probe = Probe(private, server)
+        probe = SessionProbe(private, server)
         box = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, 45)
         probe.wait("starts-fresh", lambda image: next(iter(text_positions(image, "New Tab", box)), None))
         close_window(private, out)
@@ -238,56 +250,64 @@ def synthetic_session(profile):
     path.write_text(json.dumps({"windows": [window]}))
 
 
-def first_frame(private, started):
+def first_frame(private):
+    private.wait_for_window("browser")
+    log = (private.out / "app.log").read_text(errors="replace")
+    started = next(int(line.removeprefix(START_MARKER)) for line in log.splitlines()
+                   if line.startswith(START_MARKER))
     box = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, 3 * TAB_PITCH)
 
     def sample():
         image = private.screenshot("initial-4000")
-        elapsed = time.monotonic() - started
-        match = text_positions(image, "Batch", box)
-        return (image, elapsed) if match else None
+        elapsed = (time.monotonic_ns() - started) / 1e9
+        return elapsed if text_positions(image, "Batch", box) else None
 
     return wait_until(sample, "no painted synthetic tab rows")
 
 
-def root_frame_intervals(log, offset):
-    root = re.search(r"get_xdg_surface\([^,]+, wl_surface#(\d+)\)", log)
-    require(root is not None, "missing root surface in Wayland trace")
-    commit = rf"\[\s*(\d+\.\d+)\].*wl_surface#{root[1]}\.commit\(\)"
-    frames = [float(match) for match in re.findall(commit, log[offset:])]
-    require(len(frames) >= SCROLL_STEPS // 2, f"only {len(frames)} frames during sustained scroll")
-    return [right - left for left, right in pairwise(frames)]
+def top_rows(image):
+    with Image.open(image) as pixels:
+        bounds = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, TAB_LIST_TOP + 3 * TAB_PITCH)
+        return pixels.crop(bounds).tobytes()
 
 
-def scroll_samples(private, initial):
+def scroll_samples(private):
+    # The capture cost makes these upper bounds on input-to-displayed-frame time.
     private.move(SIDEBAR_WIDTH // 2, SCREEN_HEIGHT // 2)
-    log_path = private.out / "app.log"
-    offset = log_path.stat().st_size
-    for _ in range(SCROLL_STEPS):
+    previous = top_rows(private.screenshot("before-scroll"))
+    samples = []
+    for index in range(SCROLL_STEPS):
+        started = time.monotonic()
         private.scroll(1)
-        time.sleep(SCROLL_INTERVAL)
-    log = log_path.read_text(errors="replace")
-    intervals = root_frame_intervals(log, offset)
-    after = private.screenshot("scrolled-4000")
+
+        def changed():
+            image = private.screenshot("scrolled-4000")
+            rows = top_rows(image)
+            return rows if rows != previous else None
+
+        previous = wait_until(changed, f"wheel input {index + 1} did not scroll", timeout=1)
+        samples.append((time.monotonic() - started) * 1000)
+    after = private.out / "scrolled-4000.png"
     box = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, 3 * TAB_PITCH)
-    require(pixels(initial, box) != pixels(after, box), "scroll did not reveal different rows")
     require(text_positions(after, "Batch", box), "the scrolled list did not paint tab rows")
-    return intervals
+    return samples
 
 
 def perf_case(binary, out):
     synthetic_session(out)
-    started = time.monotonic()
-    app = ["env", "WAYLAND_DEBUG=client", str(binary)]
+    app = ["python", "-c", START_WRAPPER, str(binary)]
     with seat.Seat(app, out, scale=1) as private:
-        initial, startup = first_frame(private, started)
+        startup = first_frame(private)
         require(startup < STARTUP_LIMIT, f"the first populated frame took {startup:.3f}s")
-        intervals = scroll_samples(private, initial)
+        samples = scroll_samples(private)
+        p95 = quantiles(samples, n=100)[94]
         result = {"tabs": TABS, "first_frame_seconds": round(startup, 3),
-                  "frame_interval_ms": {"samples": len(intervals), "median": round(median(intervals), 2),
-                                        "max": round(max(intervals), 2)}}
+                  "scroll_to_painted_frame_ms": {"samples": len(samples),
+                      "median": round(median(samples), 2), "p95": round(p95, 2),
+                      "max": round(max(samples), 2)}}
         (out / "timings.json").write_text(json.dumps(result, indent=2) + "\n")
-        require(max(intervals) < MAX_FRAME_GAP_MS, f"scroll blocked; see {out / 'timings.json'}")
+        require(p95 < P95_SCROLL_FRAME_MS and max(samples) < MAX_SCROLL_FRAME_MS,
+                f"scroll blocked; see {out / 'timings.json'}")
         close_window(private, out)
     return result
 

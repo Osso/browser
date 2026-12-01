@@ -66,10 +66,15 @@ impl Browser {
     }
 
     fn snapshot_panel(&self, panel: PanelId) -> PanelSession {
-        let active_tab = self.panel_tabs.get(&panel).copied();
+        let active_tab = self
+            .panel_tabs
+            .get(&panel)
+            .copied()
+            .filter(|&id| self.tree.panel(id) == Some(panel) && !self.tree.is_pinned(id))
+            .or_else(|| self.tree.rows(panel).first().map(|row| row.id));
         PanelSession {
             id: PANELS[panel].id.into(),
-            active_tab: active_tab.filter(|&id| self.tree.panel(id) == Some(panel)),
+            active_tab,
             hidden: self.manually_hidden_panels[panel],
         }
     }
@@ -131,7 +136,9 @@ impl Browser {
             };
             self.manually_hidden_panels[panel] = saved.hidden;
             let active = saved.active_tab.and_then(|id| ids.get(&id).copied());
-            if let Some(id) = active.filter(|&id| self.tree.panel(id) == Some(panel)) {
+            if let Some(id) =
+                active.filter(|&id| self.tree.panel(id) == Some(panel) && !self.tree.is_pinned(id))
+            {
                 self.panel_tabs.insert(panel, id);
             }
         }
