@@ -130,10 +130,12 @@ impl HistoryPanel {
         if visits.is_empty() {
             return;
         }
-        cx.emit(HistoryPanelEvent::MenuAction);
+        if !matches!(action, Action::DeleteVisits | Action::DeleteSites) {
+            cx.emit(HistoryPanelEvent::MenuAction);
+        }
         match action {
             Action::Open => cx.emit(HistoryPanelEvent::Open {
-                urls: visits.into_iter().map(|visit| visit.url).collect(),
+                urls: vec![visits[0].url.clone()],
                 mode: OpenMode::New {
                     activate: true,
                     after_active: false,
@@ -141,22 +143,17 @@ impl HistoryPanel {
             }),
             Action::CopyUrls => copy_lines(visits.into_iter().map(|visit| visit.url), cx),
             Action::CopyTitles => copy_lines(visits.into_iter().map(|visit| visit.title), cx),
-            Action::DeleteVisits => self.delete_selection(&visits, false, cx),
-            Action::DeleteSites => self.delete_selection(&visits, true, cx),
+            Action::DeleteVisits => self.delete_selection(&visits, cx),
+            Action::DeleteSites => self.start_site_deletion(&visits, cx),
         }
     }
 
-    pub(super) fn delete_selection(
-        &mut self,
-        visits: &[Visit],
-        sites: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let result = if sites {
-            self.history.borrow_mut().delete_sites(visits)
-        } else {
-            self.history.borrow_mut().delete_visits(visits)
-        };
+    pub(super) fn delete_selection(&mut self, visits: &[Visit], cx: &mut Context<Self>) {
+        let result = self.history.borrow_mut().delete_visits(visits);
+        self.finish_deletion(result, cx);
+    }
+
+    pub(super) fn finish_deletion(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
         self.clear_error = result.err();
         if let Some(error) = &self.clear_error {
             log::error!("{error}");

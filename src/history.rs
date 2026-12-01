@@ -653,7 +653,8 @@ mod tests {
             (1000, "https://notes.test/first", "Old"),
             (2000, "https://other.test/notes.test", "Keep"),
             (3000, "https://notes.test/first", "Newest"),
-            (4000, "http://notes.test/second", "Second page"),
+            (4000, "http://notes.test/second", "Other scheme"),
+            (5000, "https://notes.test.more/extra", "Prefix match"),
         ] {
             history.record_visit(url, title, at(time)).unwrap();
         }
@@ -667,12 +668,28 @@ mod tests {
             .iter()
             .map(|visit| visit.title.as_str())
             .collect();
-        assert_eq!(titles, ["Keep", "New title", "Second page"]);
-        history.delete_sites(&[history.visits[1].clone()]).unwrap();
+        assert_eq!(
+            titles,
+            ["Keep", "New title", "Other scheme", "Prefix match"]
+        );
+        let selected = [history.visits[1].clone()];
+        let mut cancelled = history.plan_site_deletion(&selected).unwrap();
+        assert!(!cancelled.scan_batch(&history, 2));
+        drop(cancelled);
+        assert_eq!(temp.open().visits.len(), 4);
+
+        let mut deletion = history.plan_site_deletion(&selected).unwrap();
+        assert!(!deletion.scan_batch(&history, 2));
+        assert!(deletion.scan_batch(&history, 2));
+        deletion.commit(&mut history).unwrap();
         let reloaded = temp.open();
-        assert_eq!(reloaded.visits.len(), 1);
-        assert_eq!(reloaded.visits[0].title, "Keep");
-        assert_eq!(fs::read_to_string(&temp.path).unwrap().lines().count(), 1);
+        let remaining: Vec<_> = reloaded
+            .visits
+            .iter()
+            .map(|visit| visit.title.as_str())
+            .collect();
+        assert_eq!(remaining, ["Keep", "Other scheme"]);
+        assert_eq!(fs::read_to_string(&temp.path).unwrap().lines().count(), 2);
     }
 
     #[test]

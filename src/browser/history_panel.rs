@@ -18,6 +18,7 @@ use crate::prefs::Prefs;
 
 mod keyboard;
 mod menu;
+mod site_deletion;
 mod visit_rows;
 
 const SECONDS_PER_DAY: i64 = 86_400;
@@ -55,6 +56,7 @@ pub struct HistoryPanel {
     icons: HashMap<String, Arc<Image>>,
     queried_icons: HashSet<String>,
     menu: Option<menu::HistoryMenu>,
+    site_deletion: Option<Task<()>>,
     title_refresh_pending: bool,
     days: Vec<Day>,
     rows: Vec<HistoryRow>,
@@ -162,6 +164,7 @@ impl HistoryPanel {
             icons: HashMap::new(),
             queried_icons: HashSet::new(),
             menu: None,
+            site_deletion: None,
             title_refresh_pending: false,
             scroll: UniformListScrollHandle::new(),
             selected: None,
@@ -544,6 +547,11 @@ impl Render for HistoryPanel {
             .when(!self.rows.is_empty(), |panel| {
                 panel.child(self.render_days(cx))
             })
+            .children(
+                self.site_deletion
+                    .as_ref()
+                    .map(|_| self.render_site_deletion(cx)),
+            )
             .child(self.render_clear(cx))
             .when_some(self.menu, |panel, menu| {
                 panel.child(self.render_menu(menu, window, cx))

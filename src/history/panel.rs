@@ -4,7 +4,10 @@ use std::collections::HashSet;
 use std::io::Write;
 use std::ops::Range;
 use std::path::Path;
+use std::sync::LazyLock;
 use std::time::SystemTime;
+
+use regex::Regex;
 
 use super::{Day, History, MS_PER_DAY, Visit, day_label, local_day, signed_timestamp_ms};
 
@@ -63,13 +66,16 @@ impl History {
         self.rewrite_without(|visit| keys.contains(&visit.id))
     }
 
-    pub fn delete_sites(&mut self, visits: &[Visit]) -> Result<(), String> {
-        let hosts: HashSet<_> = visits
+    pub fn plan_site_deletion(&self, visits: &[Visit]) -> Option<SiteDeletion> {
+        let prefixes: HashSet<_> = visits
             .iter()
-            .filter_map(|visit| visit_host(&visit.url))
+            .filter_map(|visit| site_prefix(&visit.url).map(str::to_owned))
             .collect();
-        self.rewrite_without(|visit| {
-            visit_host(&visit.url).is_some_and(|host| hosts.contains(&host))
+        (!prefixes.is_empty()).then_some(SiteDeletion {
+            prefixes,
+            candidate_ids: HashSet::new(),
+            next: 0,
+            end: self.next_id,
         })
     }
 
@@ -86,6 +92,51 @@ impl History {
         }
         Ok(())
     }
+}
+
+pub struct SiteDeletion {
+    prefixes: HashSet<String>,
+    candidate_ids: HashSet<usize>,
+    next: usize,
+    end: usize,
+}
+
+impl SiteDeletion {
+    /// Scan at most one batch. Do not change history until the scan commits.
+    pub fn scan_batch(&mut self, history: &History, batch_size: usize) -> bool {
+        let start = history.visits.partition_point(|visit| visit.id < self.next);
+        let batch = history.visits[start..]
+            .iter()
+            .take_while(|visit| visit.id < self.end)
+            .take(batch_size);
+        for visit in batch {
+            self.next = visit.id + 1;
+            if self
+                .prefixes
+                .iter()
+                .any(|prefix| visit.url.starts_with(prefix))
+            {
+                self.candidate_ids.insert(visit.id);
+            }
+        }
+        let remaining = history.visits.partition_point(|visit| visit.id < self.next);
+        history
+            .visits
+            .get(remaining)
+            .is_none_or(|visit| visit.id >= self.end)
+    }
+
+    pub fn commit(self, history: &mut History) -> Result<(), String> {
+        history.rewrite_without(|visit| self.candidate_ids.contains(&visit.id))
+    }
+}
+
+fn site_prefix(url: &str) -> Option<&str> {
+    static SITE_URL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^([0-9A-Za-z-]{1,63}://[0-9A-Za-z-]{1,63}(?:\.[0-9A-Za-z-]{1,63})+)(?:/|$)")
+            .expect("valid site URL prefix pattern")
+    });
+    Some(SITE_URL.captures(url)?.get(1)?.as_str())
 }
 
 pub fn visit_host(url: &str) -> Option<String> {

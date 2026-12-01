@@ -153,7 +153,7 @@ impl HistoryPanel {
                 urls: vec![visit.url.clone()],
                 mode,
             }),
-            None => self.delete_selection(std::slice::from_ref(visit), false, cx),
+            None => self.delete_selection(std::slice::from_ref(visit), cx),
         }
     }
 
