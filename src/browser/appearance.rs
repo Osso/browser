@@ -5,6 +5,7 @@ use std::time::Duration;
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarHandle, ScrollbarMode, ScrollbarPlacement};
 use gpui_kit::{Div, InteractiveElement, Pixels, Rgba, SharedString, Stateful, Styled};
 use gpui_kit::{WindowAppearance, px, rgb, rgba};
+use unicode_segmentation::UnicodeSegmentation as _;
 
 #[path = "style_variables.rs"]
 pub(super) mod variables;
@@ -85,16 +86,7 @@ impl SidebarAppearance {
         if self.typography.lines == 1 || !self.typography.break_characters {
             return title;
         }
-        let mut text = String::with_capacity(title.len());
-        let mut characters = title.chars().peekable();
-        while let Some(character) = characters.next() {
-            text.push(character);
-            let next_ascii = characters.peek().is_some_and(char::is_ascii);
-            if character.is_ascii() && next_ascii {
-                text.push('\u{200b}');
-            }
-        }
-        text.into()
+        insert_character_wrap_points(&title).into()
     }
 
     pub fn close_button(&self, button: Stateful<Div>) -> Stateful<Div> {
@@ -180,6 +172,19 @@ impl SidebarAppearance {
     pub fn scrollbar(&self, handle: &(impl ScrollbarHandle + Clone)) -> Scrollbar {
         self.scrollbar.render(handle, self)
     }
+}
+
+const ZERO_WIDTH_BREAK: char = '\u{200b}';
+
+fn insert_character_wrap_points(title: &str) -> String {
+    let mut text = String::with_capacity(title.len());
+    for (index, grapheme) in title.graphemes(true).enumerate() {
+        if index > 0 {
+            text.push(ZERO_WIDTH_BREAK);
+        }
+        text.push_str(grapheme);
+    }
+    text
 }
 
 struct Typography {
@@ -315,6 +320,17 @@ mod tests {
         );
         assert!(changed.tab_font() > original.tab_font());
         assert_eq!(changed.first_line_height(), original.first_line_height());
+    }
+
+    #[test]
+    fn character_wrap_preserves_combining_marks_and_joined_emoji() {
+        const COMBINED: &str = "e\u{0301}";
+        const FAMILY: &str = "👨‍👩‍👧‍👦";
+        let title = format!("X{COMBINED}{FAMILY}猫");
+        let wrapped = insert_character_wrap_points(&title);
+        let points: Vec<_> = wrapped.split(ZERO_WIDTH_BREAK).collect();
+        assert_eq!(points, ["X", COMBINED, FAMILY, "猫"]);
+        assert_eq!(points.concat(), title);
     }
 
     #[test]
