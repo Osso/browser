@@ -150,11 +150,11 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 
 ### Session restore
 
-- [ ] `session.restore` defaults to on. Turning it off in `about:config` skips reading and writing the session without deleting the last saved session.
-- [ ] Open windows are saved atomically to `$XDG_DATA_HOME/browser/session.json` after about 1.5 seconds without changes and on normal quit. The file has a list of windows; this version restores one.
-- [ ] The restored window keeps stable panel IDs, the active panel and tab, each panel's last active tab, and tab order, parents, folds, pins, containers, custom titles and colors, URLs, titles and cached favicons.
-- [ ] Only the active tab creates a WebView at startup. Other tabs show their saved labels and icons without visiting their URLs until activation. Activated tabs keep their back/forward history.
-- [ ] A 4,000-tab session shows its first frame within two seconds in the private test seat. The sidebar creates only the visible rows and a small buffer while scrolling.
+- [x] `session.restore` defaults to on. Turning it off in `about:config` skips reading and writing the session without deleting the last saved session (`session_check.py`: restore and disabled profiles).
+- [x] Open windows are saved atomically to `$XDG_DATA_HOME/browser/session.json` after about 1.5 seconds without changes and on normal quit. The file has a list of windows; this version restores one (`session.rs` atomic replacement tests; `session_check.py` normal exit before the debounce expires).
+- [x] The restored window keeps stable panel IDs, the active panel and tab, each panel's last active tab, and tab order, parents, folds, pins, containers, custom titles and colors, URLs, titles and cached favicons (`session_check.py`: three-panel restart; `session_nodes.rs`: restored preorder and nested folds).
+- [x] Only the active tab creates a WebView at startup. Other tabs show their saved labels and icons without visiting their URLs until activation. Activated tabs keep their back/forward history (`session_check.py`: startup request counts, one view with 4,000 tabs, Back and Forward).
+- [x] A 4,000-tab session shows its first frame within two seconds in the private test seat. The sidebar creates only the visible rows and a small buffer while scrolling (`session_check.py`: startup and wheel-to-painted-frame timing).
 
 ### Address bar and search
 
@@ -241,7 +241,8 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - `src/engine.rs`, `src/engine/tab_unload.rs` — WebKit thread: views, input dispatch, tab lifecycle and unloaded session state
 - `src/session.rs`, `src/browser/previous_session.rs` — session file, favicon cache, debounced saves, and startup restoration
 - `src/engine/session_history.rs` — WebKit back/forward state capture and decoding
-- `src/tabs/session_nodes.rs` — ordered tree restoration and linear sidebar row layout
+- `src/tabs/session_nodes.rs` — ordered tree restoration
+- `src/browser/sidebar/tab_rows.rs` — virtual tab rows, including tab search results
 - `src/engine/sessions.rs` — shared ephemeral session, named session storage and site filters
 - `src/engine/tab_containers.rs` — same-tab view replacement for site routing and manual container changes
 - `src/containers.rs` — container file, validation and most-specific host rules
