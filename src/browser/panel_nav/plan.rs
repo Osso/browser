@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use gpui_kit::Pixels;
 
-use super::{Browser, NavMode, style};
+use super::{Browser, NavMode, control_token, style};
 use crate::browser::style::scaled_px;
 use crate::panel_layout::{NavControl, NavItem, PanelLayout, nav_items};
 use crate::prefs::Prefs;
@@ -18,6 +18,31 @@ pub(super) enum Entry {
     Spacer(usize),
     Delimiter(usize),
     Picker,
+}
+
+const FOOTER_LAUNCHERS: [(NavControl, &str); 3] = [
+    (
+        NavControl::RecentlyClosed,
+        "sidebar.subpanel_recently_closed",
+    ),
+    (NavControl::History, "sidebar.subpanel_history"),
+    (NavControl::Bookmarks, "sidebar.subpanel_bookmarks"),
+];
+
+fn has_explicit_nav_control(prefs: &Prefs, control: NavControl) -> bool {
+    let token = control_token(control);
+    prefs
+        .str("sidebar.nav_layout")
+        .split_whitespace()
+        .any(|item| item == token)
+}
+
+pub(super) fn footer_launchers(prefs: &Prefs) -> Vec<NavControl> {
+    FOOTER_LAUNCHERS
+        .into_iter()
+        .filter(|&(control, pref)| prefs.bool(pref) && !has_explicit_nav_control(prefs, control))
+        .map(|(control, _)| control)
+        .collect()
 }
 
 #[derive(Default)]
@@ -84,7 +109,6 @@ impl NavPlan {
                 other => plan.add_static(prefs, other, mode),
             }
         }
-        plan.insert_launchers(prefs);
         plan
     }
 
@@ -117,34 +141,6 @@ impl NavPlan {
         } else {
             self.visible.push(entry);
         }
-    }
-
-    fn insert_launchers(&mut self, prefs: &Prefs) {
-        let position = self
-            .visible
-            .iter()
-            .position(|item| *item == Entry::Control(NavControl::Settings))
-            .unwrap_or(self.visible.len());
-        let shortcuts = [
-            ("sidebar.subpanel_bookmarks", NavControl::Bookmarks),
-            ("sidebar.subpanel_history", NavControl::History),
-        ];
-        let launchers = shortcuts
-            .into_iter()
-            .filter(|(key, control)| {
-                prefs.bool(key) && !self.visible.contains(&Entry::Control(*control))
-            })
-            .map(|(_, control)| Entry::Control(control));
-        let launchers: Vec<_> = launchers.collect();
-        self.visible.splice(position..position, launchers);
-        if prefs.bool("sidebar.subpanel_history") && prefs.bool("sidebar.history_subpanel") {
-            self.hidden.push(Entry::Control(NavControl::History));
-        }
-        let recent = Entry::Control(NavControl::RecentlyClosed);
-        if !prefs.bool("sidebar.subpanel_recently_closed") || self.visible.contains(&recent) {
-            return;
-        }
-        self.hidden.push(recent);
     }
 
     pub(super) fn limit_inline(&mut self) {
@@ -244,7 +240,102 @@ impl Entry {
 
 #[cfg(test)]
 mod tests {
-    use super::{Entry, NavControl, NavPlan, scaled_px, style};
+    use super::{
+        Entry, NavControl, NavMode, NavPlan, footer_launchers, nav_items, scaled_px, style,
+    };
+    use crate::panel_layout::{AuxiliaryPanel, AuxiliaryPanelKind};
+    use crate::prefs::{PrefValue, Prefs};
+    use crate::tabs::PanelId;
+
+    fn inline_nav_plan(prefs: &Prefs, hide: impl Fn(PanelId) -> bool) -> NavPlan {
+        let items = nav_items(prefs.str("sidebar.nav_layout")).unwrap();
+        let mut plan = NavPlan::build(prefs, items, NavMode::Inline, hide);
+        plan.limit_inline();
+        plan.insert_picker();
+        plan
+    }
+
+    #[test]
+    fn default_launchers_appear_once_in_footer_and_never_in_picker() {
+        use Entry::{Control, Panel, Picker};
+        use NavControl::{AddPanel, Bookmarks, History, RecentlyClosed, Settings};
+        let dir = tempfile::tempdir().unwrap();
+        let prefs = Prefs::load(dir.path().join("prefs.toml")).unwrap();
+        assert_eq!(
+            footer_launchers(&prefs),
+            [RecentlyClosed, History, Bookmarks]
+        );
+
+        let all_visible = inline_nav_plan(&prefs, |_| false);
+        assert_eq!(
+            all_visible.visible,
+            [
+                Panel(0),
+                Panel(1),
+                Panel(2),
+                Panel(3),
+                Control(AddPanel),
+                Control(Settings)
+            ]
+        );
+        assert!(all_visible.hidden.is_empty());
+
+        let one_hidden = inline_nav_plan(&prefs, |id| id == 3);
+        assert_eq!(
+            one_hidden.visible,
+            [
+                Panel(0),
+                Panel(1),
+                Panel(2),
+                Picker,
+                Control(AddPanel),
+                Control(Settings)
+            ]
+        );
+        assert_eq!(one_hidden.hidden, [Panel(3)]);
+    }
+
+    #[test]
+    fn explicit_launchers_and_named_panels_do_not_get_a_footer_copy() {
+        use Entry::{Auxiliary, Control, Picker};
+        use NavControl::{Bookmarks, History, RecentlyClosed};
+        let dir = tempfile::tempdir().unwrap();
+        let mut prefs = Prefs::load(dir.path().join("prefs.toml")).unwrap();
+        let mut layout = prefs.panel_layout().clone();
+        let mut archive = AuxiliaryPanel::new(AuxiliaryPanelKind::Bookmarks);
+        archive.name = "Archive".into();
+        archive.hidden = true;
+        let archive = layout.save_auxiliary(archive);
+        prefs.save_panel_layout(layout).unwrap();
+        prefs
+            .save_nav_order("bookmarks history recently_closed panels".into())
+            .unwrap();
+        assert!(footer_launchers(&prefs).is_empty());
+        let plan = inline_nav_plan(&prefs, |_| false);
+        assert!(plan.visible.contains(&Picker));
+        assert!(plan.hidden.contains(&Auxiliary(archive)));
+        for control in [Bookmarks, History, RecentlyClosed] {
+            assert_eq!(
+                plan.visible
+                    .iter()
+                    .chain(&plan.hidden)
+                    .filter(|&&entry| entry == Control(control))
+                    .count(),
+                1
+            );
+        }
+    }
+
+    #[test]
+    fn footer_compacts_when_controls_are_disabled_or_explicitly_placed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut prefs = Prefs::load(dir.path().join("prefs.toml")).unwrap();
+        prefs
+            .set("sidebar.subpanel_recently_closed", PrefValue::Bool(false))
+            .unwrap();
+        prefs.save_nav_order("panels history".into()).unwrap();
+        assert_eq!(footer_launchers(&prefs), [NavControl::Bookmarks]);
+    }
 
     #[test]
     fn short_vertical_rail_reserves_picker_position_and_keeps_overflow_reachable() {

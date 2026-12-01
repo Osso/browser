@@ -48,6 +48,13 @@ pub(super) enum NavMode {
     Hidden,
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum ControlPlacement {
+    Nav,
+    Picker,
+    Footer,
+}
+
 impl NavMode {
     pub(super) fn is_horizontal(self) -> bool {
         matches!(self, Self::Inline | Self::Wrap)
@@ -142,7 +149,7 @@ impl Browser {
         let button = match entry {
             Entry::Panel(panel) => self.render_nav_panel(panel, false, cx),
             Entry::Auxiliary(id) => self.render_auxiliary_nav(id, false, cx),
-            Entry::Control(control) => self.render_nav_control(control, false, cx),
+            Entry::Control(control) => self.render_nav_control(control, ControlPlacement::Nav, cx),
             Entry::Picker => self.render_picker_toggle(cx),
             Entry::Spacer(index) | Entry::Delimiter(index) => {
                 return self
@@ -326,7 +333,9 @@ impl Browser {
         let button = |entry, cx: &mut Context<Self>| match entry {
             Entry::Panel(id) => self.render_nav_panel(id, true, cx),
             Entry::Auxiliary(id) => self.render_auxiliary_nav(id, true, cx),
-            Entry::Control(control) => self.render_nav_control(control, true, cx),
+            Entry::Control(control) => {
+                self.render_nav_control(control, ControlPlacement::Picker, cx)
+            }
             Entry::Picker | Entry::Spacer(_) | Entry::Delimiter(_) => {
                 unreachable!("only buttons overflow")
             }
@@ -361,7 +370,7 @@ impl Browser {
     fn render_nav_control(
         &self,
         control: NavControl,
-        picker: bool,
+        placement: ControlPlacement,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let (label, asset, active) = self.nav_control_content(control);
@@ -373,7 +382,7 @@ impl Browser {
             self.sidebar_appearance.toolbar_fg(),
             label.into(),
             active,
-            picker,
+            placement == ControlPlacement::Picker,
         )
         .when(
             self.commands
@@ -389,15 +398,11 @@ impl Browser {
                 }),
             )
         })
-        .map(|button| self.bind_nav_drag(button, control_token(control).into(), label.into(), cx))
+        .when(placement != ControlPlacement::Footer, |button| {
+            self.bind_nav_drag(button, control_token(control).into(), label.into(), cx)
+        })
         .when(control == NavControl::Bookmarks, |button| {
-            self.bind_bookmark_nav_hover(button, None, cx)
-                .on_mouse_down(
-                    MouseButton::Middle,
-                    cx.listener(|this, _, window, cx| {
-                        this.convert_middle_clicked_bookmarks(None, window, cx);
-                    }),
-                )
+            self.bind_bookmarks_launcher(button, cx)
         })
         .when(control == NavControl::Remute, |control| {
             control
@@ -441,11 +446,7 @@ impl Browser {
             ),
             NavControl::Collapse => ("Collapse inactive branches", COLLAPSE, false),
             NavControl::Expand => ("Expand all branches", EXPAND, false),
-            NavControl::Bookmarks => (
-                "Bookmarks",
-                BOOKMARKS,
-                self.sidebar_destination() == Destination::Bookmarks,
-            ),
+            NavControl::Bookmarks => ("Bookmarks", BOOKMARKS, self.bookmarks_launcher_active()),
             NavControl::History => (
                 "History",
                 icon::CLOCK,
@@ -478,16 +479,6 @@ impl Browser {
             NavControl::RecentlyClosed => self.toggle_recently_closed(window, cx),
             NavControl::CreateSnapshot => self.create_saved_snapshot(cx),
         }
-    }
-
-    fn select_bookmarks_launcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sidebar_destination() == Destination::Bookmarks
-            && self.active_auxiliary_panel().is_none()
-        {
-            self.bookmarks_reclick(cx);
-            return;
-        }
-        self.open_bookmarks_subpanel(window, cx);
     }
 
     fn render_auxiliary_nav(
@@ -703,53 +694,6 @@ impl Render for PanelDragPreview {
             .bg(self.background)
             .text_color(self.foreground)
             .child(self.label.clone())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Entry, NavControl, NavPlan};
-
-    #[test]
-    fn inline_panel_nav_keeps_four_panels_and_places_auxiliary_launchers_in_picker() {
-        use Entry::{Control, Panel, Picker};
-        use NavControl::{AddPanel, Bookmarks, History, RecentlyClosed, Settings};
-        let mut plan = NavPlan {
-            visible: vec![
-                Panel(0),
-                Panel(1),
-                Panel(2),
-                Panel(3),
-                Control(AddPanel),
-                Control(Bookmarks),
-                Control(History),
-                Control(Settings),
-            ],
-            hidden: vec![Control(RecentlyClosed)],
-            ..NavPlan::default()
-        };
-        plan.limit_inline();
-        plan.insert_picker();
-        assert_eq!(
-            plan.visible,
-            [
-                Panel(0),
-                Panel(1),
-                Panel(2),
-                Panel(3),
-                Picker,
-                Control(AddPanel),
-                Control(Settings)
-            ]
-        );
-        assert_eq!(
-            plan.hidden,
-            [
-                Control(RecentlyClosed),
-                Control(Bookmarks),
-                Control(History)
-            ]
-        );
     }
 }
 

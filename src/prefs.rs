@@ -278,7 +278,7 @@ static PREFS: &[PrefEntry] = &[
         name: "sidebar.history_subpanel",
         kind: PrefKind::Bool,
         default: PrefValueRef::Bool(true),
-        description: "Also show the enabled History launcher in the hidden panels menu.",
+        description: "Legacy setting. The History launcher no longer duplicates itself in the hidden panels menu.",
     },
     PrefEntry {
         name: "session.restore",
@@ -344,23 +344,23 @@ static PREFS: &[PrefEntry] = &[
     sidebar_bool(
         "sidebar.subpanel_bookmarks",
         true,
-        "Show the Bookmarks launcher.",
+        "Show Bookmarks in the sidebar footer unless it is in the navigation layout.",
     ),
     sidebar_bool(
         "sidebar.subpanel_history",
         true,
-        "Show the History launcher.",
+        "Show History in the sidebar footer unless it is in the navigation layout.",
     ),
     sidebar_bool(
         "sidebar.subpanel_recently_closed",
         true,
-        "Show the Recently closed launcher in the picker.",
+        "Show Recently closed in the sidebar footer unless it is in the navigation layout.",
     ),
     PrefEntry {
         name: "sidebar.nav_layout",
         kind: PrefKind::String,
         default: PrefValueRef::Str(DEFAULT_NAV_LAYOUT),
-        description: "Space-separated navigation items: panels, add_tp, settings, search, create_snapshot, remute_audio_tabs, collapse, expand, sp-0 (spacer) or sd-0 (delimiter).",
+        description: "Space-separated navigation items: panels, add_tp, settings, search, bookmarks, history, recently_closed, create_snapshot, remute_audio_tabs, collapse, expand, sp-0 (spacer) or sd-0 (delimiter).",
     },
     PrefEntry {
         name: "sidebar.wheel_switches_panels",

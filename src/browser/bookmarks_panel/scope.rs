@@ -195,6 +195,14 @@ impl Browser {
             }
             return;
         }
+        self.show_linked_bookmarks(window, cx);
+    }
+
+    pub(in crate::browser) fn show_linked_bookmarks(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.ensure_bookmarks_loaded(cx);
         let host = self.active_panel;
         let linked = self.panel(host).linked_bookmark_folder;

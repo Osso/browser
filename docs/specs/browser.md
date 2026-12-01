@@ -414,8 +414,9 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] The history panel groups and displays visit titles and local times (`history_check.py`: `clock panel lists three visits under Today with local HH:MM`; `history_panel.rs`: `formats_visit_times_across_spring_dst_transition`)
 - [ ] The integrated history panel shows newest-first, collapsible day groups with URLs, and groups visits across daylight-saving boundaries
 - [x] Search filters panel visits and clearing the filter restores them. By default left-click opens in the current tab and middle-click opens a new background tab. Closing History returns focus to the current page (`history_check.py`).
-- [x] The History button and the hidden-panels menu can both open History (`history_check.py`, `recent_check.py`).
-- [x] The tab sidebar has default-on bottom-bar controls for History and Recently closed. They open a subpanel over the tabs and can return to the same tab panel (`recent_check.py`).
+- [x] The sidebar footer shows Recently closed, History, and Bookmarks once each by default, in that order. No default copy appears in the top navigation or hidden-panels picker (`panel_nav/plan.rs`, `sidebar_footer_check.py`).
+- [x] The Recently closed and History footer buttons open one overlay at a time and can return to the same tab panel. The footer stays available from Bookmarks and History views (`sidebar_footer_check.py`).
+- [x] An explicit `bookmarks`, `history`, or `recently_closed` navigation item replaces its footer button. It follows the configured nav mode and overflow. The picker still lists hidden panels. `sidebar.history_subpanel` no longer adds a separate History copy (`panel_nav/plan.rs`).
 - [x] Click a day header to toggle that day; Alt-click applies its new state to all loaded days. Scrolling to the bottom adds the next batch of visits (`history_panel.rs`, `recent_check.py`).
 - [x] In browsing mode, consecutive visits with the same title in one day can expand from a single row. The tooltip shows the title and URL; the row shows the favicon when available. Click the favicon to filter to the exact host (`recent_check.py`).
 - [x] Ctrl-click selects visits. Drag a selection to a tab panel or a tab-tree position to open background tabs (`recent_check.py`).
@@ -425,7 +426,6 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [ ] Delete visits removes only the selected visit IDs and also keeps the filter.
 - [x] History selects the next 50 visits from a 205,000-visit timeline. Deleting an imported visit preserves the distinct microsecond timestamps of retained visits (`history.rs`).
 - [x] Mouse preferences select current tab, new tab, or delete-visit actions, and set activation and placement for new tabs (`history_panel/visit_rows.rs`: `history_mouse_defaults_and_overrides_choose_the_expected_action`).
-- [ ] `sidebar.history_subpanel` also shows the History launcher in the hidden menu when `sidebar.subpanel_history` is enabled.
 - [x] Refresh changed titles on a fixed cadence while History is visible (default 1,100 ms; `history_panel.rs`: title tick test). The profile history index can persist the new title before the view updates.
 - [ ] A zero title interval refreshes immediately.
 - [x] Clearing history requires confirmation and empties the panel and file (`history_check.py`: `first Clear history click requests confirmation without erasing`, `second Clear history click empties panel and file`)
@@ -435,7 +435,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 
 - [x] The browser stores folders, bookmarks and separators with stable IDs, parent IDs, sibling order and time added. The store starts with Bookmarks Toolbar, Bookmarks Menu and Other Bookmarks, and commits whole snapshots atomically to `$XDG_DATA_HOME/browser/bookmarks.json` (default `~/.local/share/browser/bookmarks.json`).
 - [x] An opt-in example imports a supplied copy of Firefox `places.sqlite`, retaining its hierarchy, order, titles, URLs and times. It never discovers a Firefox profile and refuses to overwrite an existing browser bookmark file. The example requires `sqlite3`.
-- [x] The Bookmarks nav button opens a tree panel. Folder clicks fold or unfold the tree.
+- [x] The Bookmarks launcher opens the linked bookmark tree. Clicking the active launcher again follows `sidebar.active_bookmarks_click`; by default, it keeps the tree unchanged. Folder clicks fold or unfold the tree (`sidebar_footer_check.py`, `bookmarks_check.py`).
 - [x] Each bookmark view keeps its folder fold state across restarts (`bookmarks/folding.rs`, `bookmarks_check.py`).
 - [x] A bookmark row shows a favicon recovered from the WebKit database when available (`bookmarks_check.py`: `sidebar paints a favicon recovered from the WebKit database`).
 - [ ] A bookmark row without a favicon shows a globe (seen in seat screenshots; not asserted by the script).

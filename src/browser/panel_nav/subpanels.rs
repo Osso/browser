@@ -1,13 +1,54 @@
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
-use super::{Browser, RECENT, icon, nav_button, scaled_px, style};
-use crate::browser::SidebarView;
+use super::plan::footer_launchers;
+use super::{Browser, ControlPlacement, NavControl, RECENT, icon, nav_button, scaled_px, style};
+use crate::browser::{SidebarView, sidebar_search::Destination};
 
-#[derive(Clone, Copy)]
-enum Tool {
-    RecentlyClosed,
-    History,
+impl Browser {
+    pub(super) fn bind_bookmarks_launcher(
+        &self,
+        button: Stateful<Div>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let root = self.panel(self.active_panel).linked_bookmark_folder;
+        let button = self.bind_bookmark_nav_hover(button, None, cx);
+        self.register_bookmark_panel_drop(button, root, cx)
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(|this, _, window, cx| {
+                    this.convert_middle_clicked_bookmarks(None, window, cx);
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Right,
+                cx.listener(|this, event: &MouseUpEvent, window, cx| {
+                    this.hidden_panels_open = false;
+                    if !this.bookmarks_launcher_active() {
+                        this.show_linked_bookmarks(window, cx);
+                    }
+                    this.open_bookmarks_panel_menu(event.position, window, cx);
+                }),
+            )
+    }
+
+    pub(super) fn bookmarks_launcher_active(&self) -> bool {
+        self.current_destination() == Destination::Bookmarks
+            && self.sidebar_search.preview.is_none()
+            && self.active_auxiliary_panel().is_none()
+    }
+
+    pub(super) fn select_bookmarks_launcher(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.bookmarks_launcher_active() {
+            self.bookmarks_reclick(cx);
+        } else {
+            self.show_linked_bookmarks(window, cx);
+        }
+    }
 }
 
 impl Browser {
@@ -15,14 +56,8 @@ impl Browser {
         &self,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        let tabs = self.sidebar_view == SidebarView::Tabs;
-        if !tabs && !self.nav_popups.history_open {
-            return None;
-        }
-        let prefs = self.prefs.borrow();
-        let recent = prefs.bool("sidebar.subpanel_recently_closed");
-        let history = prefs.bool("sidebar.subpanel_history");
-        if !recent && !history {
+        let controls = footer_launchers(&self.prefs.borrow());
+        if controls.is_empty() {
             return None;
         }
         Some(
@@ -33,23 +68,31 @@ impl Browser {
                 .gap_1()
                 .border_t_1()
                 .border_color(self.sidebar_appearance.indent_line())
-                .children(recent.then(|| self.render_bottom_tool(Tool::RecentlyClosed, cx)))
-                .children(history.then(|| self.render_bottom_tool(Tool::History, cx))),
+                .children(
+                    controls
+                        .into_iter()
+                        .map(|control| self.render_footer_control(control, cx)),
+                ),
         )
     }
 
-    fn render_bottom_tool(&self, tool: Tool, cx: &mut Context<Self>) -> Stateful<Div> {
-        let (label, icon, active) = match tool {
-            Tool::RecentlyClosed => (
+    fn render_footer_control(&self, control: NavControl, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (label, icon, active) = match control {
+            NavControl::RecentlyClosed => (
                 "Recently closed subpanel",
                 RECENT,
                 self.nav_popups.recent_open && self.nav_popups.recent_bottom,
             ),
-            Tool::History => (
+            NavControl::History => (
                 "History subpanel",
                 icon::CLOCK,
-                self.nav_popups.history_open,
+                self.nav_popups.history_open && self.sidebar_search.preview.is_none(),
             ),
+            _ => {
+                return self
+                    .render_nav_control(control, ControlPlacement::Footer, cx)
+                    .w(scaled_px(style::NAV_HEIGHT));
+            }
         };
         nav_button(
             &self.sidebar_appearance,
@@ -60,29 +103,39 @@ impl Browser {
         )
         .w(scaled_px(style::NAV_HEIGHT))
         .on_click(
-            cx.listener(move |this, _, window, cx| this.toggle_bottom_subpanel(tool, window, cx)),
+            cx.listener(move |this, _, window, cx| {
+                this.toggle_bottom_subpanel(control, window, cx)
+            }),
         )
     }
 
-    fn toggle_bottom_subpanel(&mut self, tool: Tool, window: &mut Window, cx: &mut Context<Self>) {
-        match tool {
-            Tool::RecentlyClosed => {
+    fn toggle_bottom_subpanel(
+        &mut self,
+        control: NavControl,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.hidden_panels_open = false;
+        self.active_auxiliary = None;
+        match control {
+            NavControl::RecentlyClosed => {
                 let open = !self.nav_popups.recent_open || !self.nav_popups.recent_bottom;
                 self.show_sidebar_view(SidebarView::Tabs, window, cx);
                 self.nav_popups.recent_open = open;
                 self.nav_popups.recent_bottom = open;
             }
-            Tool::History => {
-                let open = !self.nav_popups.history_open;
+            NavControl::History => {
+                let active = self.nav_popups.history_open && self.sidebar_search.preview.is_none();
+                let open = !active;
                 let view = if open {
                     SidebarView::History
                 } else {
                     SidebarView::Tabs
                 };
-                self.active_auxiliary = None;
                 self.show_sidebar_view(view, window, cx);
                 self.nav_popups.history_open = open;
             }
+            _ => unreachable!("only the footer popup controls use this toggle"),
         }
         cx.notify();
     }

@@ -228,7 +228,7 @@ impl Browser {
             HoverEffect::OpenBookmarkPanel(Some(panel)) => {
                 self.select_auxiliary_panel(panel, window, cx)
             }
-            HoverEffect::OpenBookmarkPanel(None) => self.open_bookmarks_subpanel(window, cx),
+            HoverEffect::OpenBookmarkPanel(None) => self.show_linked_bookmarks(window, cx),
             HoverEffect::ShowHiddenPanels => {
                 self.hidden_panels_open = true;
                 cx.notify();
