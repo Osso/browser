@@ -108,6 +108,13 @@ def expected_mask(icon):
         return normalized_mask(raster.convert("RGBA").getchannel("A"))
 
 
+def text_box(box, *, has_glyph):
+    x, y, width, height = box
+    # Do not let OCR include the glyph in a word's bounding box.
+    offset = seat_px(23) if has_glyph else 0
+    return x + offset, y, width - offset, height
+
+
 def gutter(image, box, text):
     """Crop only the row left of its first letter, not the pointer or adjacent rows."""
     x, y = text
@@ -124,6 +131,12 @@ def check_glyph(image, box, position, expected):
     strip = gutter(image, box, position)
     pixels = strip.get_flattened_data()
     if expected is None:
+        slot_x = box[0] + seat_px(27)
+        slot = gutter(image, box, (slot_x, position[1]))
+        require(
+            not any(max(rgb) - min(rgb) >= 80 for rgb in slot.get_flattened_data()),
+            f"unexpected colored icon at {position}; see {image}",
+        )
         background = Counter(pixels).most_common(1)
         if background:
             ((base, _),) = background
@@ -172,7 +185,9 @@ def check_header(probe, stage, label, glyph=None, *, icons=True):
         # The default layout puts quick-action buttons and a divider above the text rows.
         toolbar = MENU_TOOL_HEIGHT + seat_px(5) if icons else 0
         first_row = (box[0], box[1] + toolbar, box[2], MENU_ROW_HEIGHT + seat_px(4))
-        matches = text_positions(image, label, first_row, psm=7)
+        matches = text_positions(
+            image, label, text_box(first_row, has_glyph=glyph is not None), psm=7
+        )
         if not matches:
             return None
         return {
@@ -207,11 +222,16 @@ def check_destinations(probe, stage, expected, omitted, *, icons):
         box = menu_crop(image, probe.anchor[0] + MENU_WIDTH)
         if box is None:
             return None
-        points = {label: text_positions(image, label, box, psm=6) for label in expected}
+
+        def locate(label):
+            area = text_box(box, has_glyph=icons and label in GLYPHS)
+            return text_positions(image, label, area, psm=6)
+
+        points = {label: locate(label) for label in expected}
         if any(not positions for positions in points.values()):
             return None
         require(
-            not text_positions(image, omitted, box, psm=6),
+            not locate(omitted),
             f"single-tab source {omitted!r} offered as a destination; see {image}",
         )
         return {
