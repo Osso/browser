@@ -61,10 +61,10 @@ fn snapshot_store_export_and_remove_never_replace_session() {
     assert!(!session.exists());
     fs::write(&session, b"keep this unrelated session").unwrap();
     let store = Store::beside_session(&session);
-    let path = store.write(&saved).unwrap();
+    let path = store.write_import(&saved).unwrap();
     let entry = store.list().unwrap().pop().unwrap();
     assert_eq!(path, entry.path);
-    assert_eq!(Store::read(&path).unwrap(), saved);
+    assert_eq!(store.read(&path).unwrap(), saved);
     let pretty = fs::read_to_string(&path).unwrap();
     let decoded: serde_json::Value = serde_json::from_str(&pretty).unwrap();
     assert_eq!(decoded["windows"][0]["tabs"][0]["pinned"], true);
@@ -73,10 +73,40 @@ fn snapshot_store_export_and_remove_never_replace_session() {
     assert!(saved.export(&session, Format::Json, false).is_err());
     let exported = directory.path().join("export.json");
     saved.export(&exported, Format::Json, false).unwrap();
-    assert_eq!(Store::read(&exported).unwrap(), saved);
+    assert_eq!(store.read(&exported).unwrap(), saved);
     entry.remove().unwrap();
     assert!(store.list().unwrap().is_empty());
     assert_eq!(fs::read(&session).unwrap(), b"keep this unrelated session");
+}
+
+#[test]
+fn only_the_capturing_store_trusts_local_provenance() {
+    let directory = tempfile::tempdir().unwrap();
+    let local_session = directory.path().join("local/session.json");
+    let foreign_session = directory.path().join("foreign/session.json");
+    let saved = snapshot(fixture_time());
+    let captured = Store::beside_session(&local_session)
+        .write_capture(&saved)
+        .unwrap();
+    let foreign = Store::beside_session(&foreign_session);
+    foreign.write_capture(&saved).unwrap();
+    let local = Store::beside_session(&local_session);
+    let reopened = local.read(&captured).unwrap();
+    assert!(reopened.is_local_capture());
+    let foreign_copy = foreign.list().unwrap()[0]
+        .path
+        .with_file_name(captured.file_name().unwrap());
+    fs::copy(&captured, &foreign_copy).unwrap();
+    assert!(!foreign.read(&foreign_copy).unwrap().is_local_capture());
+
+    let imported = Store::read_import(&captured).unwrap();
+    assert!(!imported.is_local_capture());
+    let stored_import = local.write_import(&imported).unwrap();
+    assert!(!local.read(&stored_import).unwrap().is_local_capture());
+
+    let exported = directory.path().join("portable.json");
+    reopened.export(&exported, Format::Json, false).unwrap();
+    assert_eq!(local.read(&exported).unwrap(), saved);
 }
 
 #[test]
@@ -91,7 +121,9 @@ fn snapshot_retention_keeps_latest_even_if_it_alone_exceeds_the_limit() {
         let store = Store::beside_session(&directory.path().join("session.json"));
         let now = fixture_time();
         for day in [1, 0, 2] {
-            store.write(&snapshot(now - TimeDelta::days(day))).unwrap();
+            store
+                .write_import(&snapshot(now - TimeDelta::days(day)))
+                .unwrap();
         }
         store.prune(limit, now).unwrap();
         let dates: Vec<_> = store
@@ -175,7 +207,7 @@ fn import_a_sidebery_snapshot_with_scoped_pins_and_a_folded_tree() {
     assert_eq!(markdown.matches("[Global]").count(), 1);
     let store = Store::beside_session(&directory.path().join("session.json"));
     assert_eq!(
-        Store::read(&store.write(&snapshot).unwrap()).unwrap(),
+        store.read(&store.write_import(&snapshot).unwrap()).unwrap(),
         snapshot
     );
 }
@@ -200,7 +232,8 @@ fn automatic_snapshot_export_replaces_files_for_the_same_normalized_path() {
     export_to_downloads(&older, &prefs, &downloads).unwrap();
     export_to_downloads(&newer, &prefs, &downloads).unwrap();
     let json = downloads.join("Exports/latest.json");
-    assert_eq!(Store::read(&json).unwrap(), newer);
+    let store = Store::beside_session(&directory.path().join("session.json"));
+    assert_eq!(store.read(&json).unwrap(), newer);
     assert!(newer.export(&json, Format::Json, false).is_err());
     let markdown = fs::read_to_string(downloads.join("Exports/latest.md")).unwrap();
     assert!(markdown.contains("Replacement pin"));

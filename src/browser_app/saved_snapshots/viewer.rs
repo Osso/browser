@@ -82,7 +82,7 @@ impl Viewer {
         self.confirm_remove = false;
         self.status.clear();
         if let Some(path) = &self.active {
-            match Store::read(path) {
+            match store(cx).read(path) {
                 Ok(snapshot) => self.snapshot = Some(snapshot),
                 Err(error) => return self.report(Err(error), cx),
             }
@@ -130,7 +130,7 @@ impl Viewer {
         let mut snapshot = Store::read_import(&path)?;
         snapshot.created = Utc::now();
         snapshot.automatic = false;
-        store(cx).write(&snapshot)
+        store(cx).write_import(&snapshot)
     }
 
     fn export(&mut self, format: Format, cx: &mut Context<Self>) {

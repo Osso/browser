@@ -6,10 +6,10 @@ use gpui_kit::{App, WindowId};
 
 use crate::browser_app::{BrowserApp, BrowserWindow, StartWindow, open_browser_window, windows};
 use crate::containers::Containers;
-use crate::engine::Command;
+use crate::engine::{Command, container_storage_exists};
 use crate::panel_layout::PanelLayout;
 use crate::session::{PanelSession, TabSession, WindowSession, session_panel_key};
-use crate::snapshots::{Snapshot, TabKey, select_tabs};
+use crate::snapshots::{Identity, Snapshot, TabKey, select_tabs};
 use crate::tabs::PanelId;
 
 #[derive(Clone, Copy)]
@@ -25,20 +25,22 @@ pub(super) fn open_windows(
     private: bool,
     cx: &mut App,
 ) -> Result<()> {
-    let saved = match index {
-        Some(index) => std::slice::from_ref(
-            snapshot
-                .windows
-                .get(index)
-                .context("Snapshot window no longer exists")?,
-        ),
-        None => &snapshot.windows,
-    };
-    let containers = adapt_containers(snapshot, private, cx)?;
-    let panels = restore_panels(snapshot, &containers, cx)?;
-    for saved in saved {
+    let destinations = window_destinations(snapshot, index, private)?;
+    let normal = destinations.iter().filter(|(_, private)| !private);
+    let tabs = normal.clone().flat_map(|(window, _)| &window.tabs);
+    let (draft, containers) = plan_containers(snapshot, tabs, normal.count() == 0, cx)?;
+    let (layout, panels) =
+        plan_panels(&snapshot.panels, &containers, snapshot.sidebery_import, cx)?;
+    publish_restore_config(draft, Some(layout), cx)?;
+    let private_containers = HashMap::new();
+    for (saved, private) in destinations {
         let mut window = saved.clone();
-        remap_window(&mut window, &panels, &containers);
+        let ids = if private {
+            &private_containers
+        } else {
+            &containers
+        };
+        remap_window(&mut window, &panels, ids);
         if let Some(first) = window.tabs.first() {
             window.active_tab = Some(first.id);
             window.active_panel.clone_from(&first.panel);
@@ -46,6 +48,26 @@ pub(super) fn open_windows(
         open_window(window, private, cx)?;
     }
     Ok(())
+}
+
+fn window_destinations(
+    snapshot: &Snapshot,
+    index: Option<usize>,
+    private: bool,
+) -> Result<Vec<(&WindowSession, bool)>> {
+    if let Some(index) = index {
+        let window = snapshot
+            .windows
+            .get(index)
+            .context("Snapshot window no longer exists")?;
+        return Ok(vec![(window, private)]);
+    }
+    Ok(snapshot
+        .windows
+        .iter()
+        .enumerate()
+        .map(|(index, window)| (window, private || snapshot.private_windows.contains(&index)))
+        .collect())
 }
 
 pub(super) fn open_panel(
@@ -67,23 +89,25 @@ pub(super) fn open_panel(
         .cloned()
         .collect();
     ensure!(!tabs.is_empty(), "No tabs in this panel");
-    let containers = adapt_containers(snapshot, target.is_private(), cx)?;
+    let (draft, containers) = plan_containers(snapshot, tabs.iter(), target.is_private(), cx)?;
     remap_tab_containers(&mut tabs, &containers);
-    let panel = snapshot
+    let saved = snapshot
         .panels
         .iter()
         .find(|panel| session_panel_key(panel.id) == key);
-    let panel = panel
-        .map(|panel| {
-            restore_panels_from(
+    let (layout, panel) = match saved {
+        Some(panel) => {
+            let (layout, panels) = plan_panels(
                 std::slice::from_ref(panel),
                 &containers,
                 snapshot.sidebery_import,
                 cx,
-            )
-        })
-        .transpose()?
-        .and_then(|panels| panels.get(key).copied());
+            )?;
+            (Some(layout), panels.get(key).copied())
+        }
+        None => (None, None),
+    };
+    publish_restore_config(draft, layout, cx)?;
     append_tabs(target, tabs, panel, cx)
 }
 
@@ -101,8 +125,9 @@ pub(super) fn open_selected(
         .transpose()?;
     let private = matches!(destination, Destination::PrivateWindow)
         || target.as_ref().is_some_and(BrowserWindow::is_private);
-    let containers = adapt_containers(snapshot, private, cx)?;
+    let (draft, containers) = plan_containers(snapshot, tabs.iter(), private, cx)?;
     remap_tab_containers(&mut tabs, &containers);
+    publish_restore_config(draft, None, cx)?;
     if let Some(target) = target {
         return append_tabs(target, tabs, None, cx);
     }
@@ -194,31 +219,71 @@ fn remap_tab_containers(tabs: &mut [TabSession], containers: &HashMap<String, St
     }
 }
 
-fn adapt_containers(
+fn plan_containers<'a>(
     snapshot: &Snapshot,
+    tabs: impl IntoIterator<Item = &'a TabSession>,
     private: bool,
-    cx: &mut App,
-) -> Result<HashMap<String, String>> {
-    if private {
-        return Ok(HashMap::new());
-    }
-    let current = cx.global::<BrowserApp>().profile.containers.clone();
-    let mut draft = (*current).clone();
+    cx: &App,
+) -> Result<(Containers, HashMap<String, String>)> {
+    let current = &cx.global::<BrowserApp>().profile.containers;
+    let mut draft = (**current).clone();
     let mut ids = HashMap::new();
+    if private {
+        return Ok((draft, ids));
+    }
+    let local = snapshot.is_local_capture();
+    let known: HashSet<_> = snapshot
+        .containers
+        .iter()
+        .map(|entry| entry.id.as_str())
+        .collect();
+    for tab in tabs {
+        validate_tab_identity(tab, &current, &known, local)?;
+    }
     for identity in &snapshot.containers {
-        let local = draft.entries().iter().find(|entry| identity.matches(entry));
-        let id = match local {
-            Some(local) => local.id.clone(),
-            None => draft
-                .edit(identity.draft())
-                .map_err(|error| anyhow!(error))?,
+        let id = if local && current.find(&identity.id).is_some() {
+            identity.id.clone()
+        } else {
+            allocate_fresh_identity(&mut draft, identity)?
         };
         ids.insert(identity.id.clone(), id);
     }
-    if draft != *current {
-        publish_containers(draft, cx)?;
+    if &draft != current.as_ref() {
+        toml::to_string_pretty(&draft).context("Encode restored containers")?;
     }
-    Ok(ids)
+    Ok((draft, ids))
+}
+
+fn validate_tab_identity(
+    tab: &TabSession,
+    current: &Containers,
+    known: &HashSet<&str>,
+    local: bool,
+) -> Result<()> {
+    let saved = tab.container.as_deref();
+    ensure!(
+        saved.is_none_or(|id| known.contains(id)),
+        "Snapshot tab has no saved container definition"
+    );
+    if let Some(required) = current.assigned(&tab.url) {
+        ensure!(
+            local && saved == Some(required.as_str()),
+            "Snapshot restore conflicts with a container site rule; change the rule or open in a private window"
+        );
+    }
+    Ok(())
+}
+
+fn allocate_fresh_identity(draft: &mut Containers, identity: &Identity) -> Result<String> {
+    loop {
+        let id = draft
+            .edit(identity.draft())
+            .map_err(|error| anyhow!(error))?;
+        if !container_storage_exists(&id)? {
+            return Ok(id);
+        }
+        draft.remove(&id);
+    }
 }
 
 fn publish_containers(containers: Containers, cx: &mut App) -> Result<()> {
@@ -241,31 +306,43 @@ fn publish_containers(containers: Containers, cx: &mut App) -> Result<()> {
     Ok(())
 }
 
-fn restore_panels(
-    snapshot: &Snapshot,
-    containers: &HashMap<String, String>,
-    cx: &mut App,
-) -> Result<HashMap<String, PanelId>> {
-    restore_panels_from(&snapshot.panels, containers, snapshot.sidebery_import, cx)
-}
-
-fn restore_panels_from(
+fn plan_panels(
     saved: &[crate::panel_layout::Panel],
     containers: &HashMap<String, String>,
     match_name: bool,
-    cx: &mut App,
-) -> Result<HashMap<String, PanelId>> {
-    let prefs = cx.global::<BrowserApp>().profile.prefs.clone();
+    cx: &App,
+) -> Result<(PanelLayout, HashMap<String, PanelId>)> {
+    let prefs = &cx.global::<BrowserApp>().profile.prefs;
     let mut layout = prefs.borrow().panel_layout().clone();
     let ids = add_missing_panels(saved, containers, match_name, &mut layout)?;
+    layout.validate().map_err(|error| anyhow!(error))?;
     if &layout != prefs.borrow().panel_layout() {
-        prefs
-            .borrow_mut()
-            .save_panel_layout(layout)
-            .map_err(|error| anyhow!(error))?;
-        cx.refresh_windows();
+        toml::Value::try_from(&layout).context("Encode restored panel layout")?;
     }
-    Ok(ids)
+    Ok((layout, ids))
+}
+
+fn publish_restore_config(
+    draft: Containers,
+    layout: Option<PanelLayout>,
+    cx: &mut App,
+) -> Result<()> {
+    let profile = &cx.global::<BrowserApp>().profile;
+    let containers_changed = draft != *profile.containers;
+    let prefs = profile.prefs.clone();
+    if containers_changed {
+        publish_containers(draft, cx)?;
+    }
+    if let Some(layout) = layout {
+        if &layout != prefs.borrow().panel_layout() {
+            prefs
+                .borrow_mut()
+                .save_panel_layout(layout)
+                .map_err(|error| anyhow!(error))?;
+            cx.refresh_windows();
+        }
+    }
+    Ok(())
 }
 
 fn add_missing_panels(
@@ -277,6 +354,7 @@ fn add_missing_panels(
     let mut ids = HashMap::new();
     let mut used = HashSet::new();
     for panel in saved {
+        ensure!(i64::try_from(panel.id).is_ok(), "Invalid saved panel ID");
         let key = session_panel_key(panel.id);
         let draft = adapt_panel(panel.clone(), containers);
         let id = if match_name {

@@ -104,13 +104,18 @@ def inspect_saved(path, server):
     return saved
 
 
+def portable(saved):
+    require(bool(saved.get("capture_profile")), "Local capture lacks profile provenance")
+    return {key: value for key, value in saved.items() if key != "capture_profile"}
+
+
 def export_import_remove(probe, profile, export, expected):
     # The file field is between the create and import actions in the viewer header.
     click_label(probe, "/path/to/snapshot.json", VIEW_HEADER)
     probe.seat.type(str(export))
     click_label(probe, "Export JSON")
     wait_for("Export file did not appear", lambda: export.exists() or None)
-    require(read(export) == expected, "Export did not contain the selected snapshot")
+    require(read(export) == portable(expected), "Export did not contain the portable snapshot")
     click_label(probe, "Import JSON", VIEW_HEADER)
     expect_count(profile, 3)
     click_label(probe, "Remove snapshot")
@@ -272,7 +277,8 @@ def automatic_snapshot_and_prune(profile, server, started):
     require(server.url("Amber") not in urls, "Automatic capture included a private tab")
     downloads = profile / "downloads/Sidebery"
     exports = wait_for("Automatic export did not appear", lambda: list(downloads.glob("snapshot-*.json")) or None)
-    require(len(exports) == 1 and read(exports[0]) == saved, "Automatic export did not preserve the retained snapshot")
+    require(len(exports) == 1 and read(exports[0]) == portable(saved),
+            "Automatic export did not preserve the portable snapshot")
 
 
 def main():

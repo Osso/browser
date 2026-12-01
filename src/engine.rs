@@ -41,6 +41,7 @@ use crate::input::PageInput;
 use crate::presenter::{self, Presenter, WaylandObject};
 use crate::wpe_display;
 use sessions::Sessions;
+pub(crate) use sessions::container_storage_exists;
 use tab_containers::SiteRoute;
 use windows::WindowLayout;
 

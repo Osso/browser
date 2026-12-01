@@ -57,7 +57,7 @@ pub(crate) fn capture(automatic: bool, cx: &mut App) -> Result<Option<PathBuf>> 
     if automatic && is_redundant(&snapshot, &store)? {
         return Ok(None);
     }
-    let path = store.write(&snapshot)?;
+    let path = store.write_capture(&snapshot)?;
     log::info!("Saved snapshot (automatic={automatic}): {}", path.display());
     notify_viewer(path.clone(), cx);
     notify_sidebars(cx);
@@ -125,8 +125,8 @@ fn is_redundant(snapshot: &Snapshot, store: &Store) -> Result<bool> {
     let Some(entry) = entries.first() else {
         return Ok(false);
     };
-    let previous = Store::read(&entry.path)?;
-    Ok(snapshot.same_content(&previous))
+    let previous = store.read(&entry.path)?;
+    Ok(previous.is_local_capture() && snapshot.same_content(&previous))
 }
 
 fn notify_sidebars(cx: &mut App) {

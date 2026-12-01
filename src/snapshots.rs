@@ -30,6 +30,8 @@ const DAY_SECONDS: u64 = 86_400;
 #[serde(deny_unknown_fields)]
 pub(crate) struct Snapshot {
     version: u32,
+    #[serde(default, skip_serializing)]
+    capture_profile: Option<String>,
     pub(crate) created: DateTime<Utc>,
     pub(crate) automatic: bool,
     pub(crate) panels: Vec<Panel>,
@@ -64,10 +66,6 @@ impl From<&Container> for Identity {
 }
 
 impl Identity {
-    pub(crate) fn matches(&self, local: &Container) -> bool {
-        self.name == local.name && self.color == local.color && self.icon == local.icon
-    }
-
     pub(crate) fn draft(&self) -> Container {
         Container {
             name: self.name.clone(),
@@ -88,6 +86,7 @@ impl Snapshot {
     ) -> Self {
         let mut snapshot = Self {
             version: VERSION,
+            capture_profile: None,
             created,
             automatic,
             panels,
@@ -99,6 +98,10 @@ impl Snapshot {
         };
         snapshot.discard_profile_data();
         snapshot
+    }
+
+    pub(crate) fn is_local_capture(&self) -> bool {
+        self.capture_profile.is_some()
     }
 
     fn discard_profile_data(&mut self) {
