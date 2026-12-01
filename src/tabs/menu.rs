@@ -35,11 +35,13 @@ impl TabSelection {
     }
 
     pub fn first_menu_target(&self, targets: &[TabId]) -> Option<TabId> {
-        self.selected
-            .iter()
-            .copied()
+        self.in_selection_order()
             .find(|id| targets.contains(id))
             .or_else(|| targets.first().copied())
+    }
+
+    pub fn in_selection_order(&self) -> impl Iterator<Item = TabId> + '_ {
+        self.selected.iter().copied()
     }
 
     pub fn select_panel(&mut self, tree: &TabTree, panel: PanelId) {

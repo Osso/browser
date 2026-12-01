@@ -85,7 +85,7 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [x] Keep notices visible while the pointer is over the stack (`appearance_check.py`: `notices`).
 - [ ] Do not show a switch action on a badge notice for the active tab.
 - [ ] Show a progress notice while clearing local favicons. Its Cancel action stops the remaining work; it does not restore icons already deleted.
-- [x] Middle-click the tab audio badge to pause or play top-document audio/video. Left-click to mute or, if paused, resume (`appearance_check.py`: `media`).
+- [x] Middle-click the tab audio badge to pause or play audio and video in the main document and same-origin frames. Left-click to mute or, if paused, resume (`appearance_check.py`: `media`, `framed-media`).
 - [ ] Show a distinct paused badge. Resume only the media elements that the browser badge paused.
 - [x] Badge rules can capture a value named `v` in alternative patterns (`tab_adornments.rs`: `a_badge_captures_the_value_from_either_alternative`). The native rule engine uses Rust regex syntax and does not support all JavaScript regex features.
 - [ ] A matching badge notification can switch to its tab.
@@ -94,7 +94,7 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 
 - [x] Start with four tab panels, in order: Tabs, Reddit, Youtube, Globalcomix. Keep their original IDs and existing default-container preferences (`prefs.rs`, `panel_layout.rs`).
 - [x] The nav Add Panel button and a panel's **New panel** action open the editor. Set the name, built-in Sidebery icon, color, default container, cycling exclusion, automatic-switch lock, keep-nonempty flag, and new-tab shortcuts there. The name can be changed in **Panel settings** (`panels_check.py`).
-- [x] **Move to → New panel** creates a panel and moves the selected tabs and their branches there. Do not open an extra blank tab (`panels_check.py`, `tabs/menu.rs`).
+- [x] **Move to → New panel** creates a panel and moves the selected tabs and their folded descendants there. Visible unselected descendants stay in the source panel. Do not open an extra blank tab (`panels_check.py`; `tabs/commands/move_items.rs`).
 - [x] Drag a panel button onto another panel button to reorder the panels. Reordering and renaming do not change a panel's ID or its tabs (`panels_check.py`, `panel_layout.rs`).
 - [x] **Remove panel** asks whether to close its tabs or move them to a remaining panel. Leave at least one panel. Moving tabs preserves their branch and pinned state (`panels_check.py`, `tabs/menu.rs`).
 - [x] Save panel definitions and order in `prefs.toml`; restore them at startup (`panels_check.py`, `prefs.rs`).
@@ -259,9 +259,9 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [ ] Hide unavailable context-menu entries and icons by preference. Container names and patterns can hide destinations without deleting their containers.
 - [x] Reopen in omits the first selected tab's current container. Site settings opens for the first selected HTTP(S) tab, not the row under the pointer, when the menu opens on a selection (`menu_parity_check.py`).
 - [x] Open copy in container is available through the tab menu editor and is off by default. Omit the first selected tab’s container from the destinations (`tab_menu_check.py`: `copy_in_container`). Open copy in window is also off by default and available in the editor.
-- [x] Move to lists the window destinations, a separator, then the individual panels and New panel. Reopen in separates the window rows from the container rows. Site settings follows Group, Flatten, and a separator, before Close (`menu_parity_check.py`: default tab menus).
+- [x] Move to lists the window destinations, a separator, then the individual panels and New panel. Panel destinations include panel-local pins, which stay pinned, but not global pins. Reopen in separates the window rows from the container rows. Site settings follows Group, Flatten, and a separator, before Close (`menu_parity_check.py`: default tab menus and panel pins).
 - [x] The tabs-panel menu orders Panel settings, Hide panel, and Remove panel together, without separators (`menu_parity_check.py`: panel settings).
-- [ ] Panel settings opens a separate window for that panel. The optional Settings in sidebar item opens the inline editor. Alt-click exchanges the two destinations.
+- [x] Panel settings opens a separate window for that panel without changing the active tab. The optional Settings in sidebar item opens the inline editor. Alt-click exchanges the two destinations (`menu_parity_check.py`: native window save and cancel, and inline open).
 - [x] A pin in the top or panel title list supports the same title editing as a regular tab. Audio badges on pinned tiles support mute and pause or resume (`tab_menu_check.py`: `pinned_title`; `appearance_check.py`: `pinned-media`).
 - [x] The tab menu can add named copy templates, paste tabs, and clear cookies for the registrable domain in the tab's current session (`tab_menu_check.py`: `custom_layout`).
 - [x] Both tab menus can add Paste tabs. They accept indented headings with bare, HTML, and Markdown links, including non-HTTP schemes. Omit empty headings and treat one plain-text item as a search (`tab_menu/paste.rs`: clipboard tests).

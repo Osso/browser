@@ -1,5 +1,6 @@
-use super::*;
 use std::collections::HashSet;
+
+use super::*;
 
 impl Browser {
     pub(super) fn select_modified_tab(
@@ -12,10 +13,10 @@ impl Browser {
         if !scope.contains(&tab) {
             return;
         }
-        let existing = self.selected_tabs();
         if modifiers.control {
             let seed = self.prefs.borrow().bool("mouse.ctrlSelAct");
-            let ids = toggle_visible_tab(&scope, &existing, self.active, tab, seed);
+            let existing = self.selection.in_selection_order();
+            let ids = toggle_visible_tab(&scope, existing, self.active, tab, seed);
             let anchor = (!ids.is_empty()).then_some(tab);
             self.selection.select_ids(ids);
             self.commands.selection_anchor = anchor;
@@ -25,7 +26,7 @@ impl Browser {
             let anchor = self
                 .commands
                 .selection_anchor
-                .filter(|_| !existing.is_empty())
+                .filter(|_| !self.selected_tabs().is_empty())
                 .unwrap_or(active);
             self.select_tab_range(&scope, anchor, tab);
         }
@@ -168,23 +169,24 @@ fn ids_in_range(ids: &[TabId], start: TabId, end: TabId) -> &[TabId] {
 
 fn toggle_visible_tab(
     scope: &[TabId],
-    selected: &[TabId],
+    selected: impl IntoIterator<Item = TabId>,
     active: TabId,
     tab: TabId,
     seed: bool,
 ) -> Vec<TabId> {
-    let selected: HashSet<_> = selected.iter().copied().collect();
-    let initially_empty = selected.is_empty();
-    scope
-        .iter()
-        .copied()
-        .filter(|&id| {
-            if id == tab {
-                return !selected.contains(&id);
-            }
-            selected.contains(&id) || (seed && initially_empty && id == active)
-        })
-        .collect()
+    let visible: HashSet<_> = scope.iter().copied().collect();
+    let mut ids: Vec<_> = selected
+        .into_iter()
+        .filter(|id| visible.contains(id))
+        .collect();
+    if let Some(index) = ids.iter().position(|&id| id == tab) {
+        ids.remove(index);
+        return ids;
+    }
+    let seed_active = seed && ids.is_empty() && active != tab && visible.contains(&active);
+    ids.push(tab);
+    ids.extend(seed_active.then_some(active));
+    ids
 }
 
 fn sweep_close_targets(range: Vec<TabId>, prior: Vec<TabId>, start: TabId) -> Vec<TabId> {
@@ -202,10 +204,18 @@ mod tests {
     #[test]
     fn ctrl_click_seeds_the_active_row_only_if_it_is_in_scope() {
         let visible = [7, 19, 3];
-        assert_eq!(toggle_visible_tab(&visible, &[], 7, 3, true), [7, 3]);
-        assert_eq!(toggle_visible_tab(&visible, &[], 7, 3, false), [3]);
-        assert_eq!(toggle_visible_tab(&visible, &[], 12, 3, true), [3]);
-        assert_eq!(toggle_visible_tab(&visible, &[7, 3], 7, 3, true), [7]);
+        assert_eq!(toggle_visible_tab(&visible, [], 7, 3, true), [3, 7]);
+        assert_eq!(toggle_visible_tab(&visible, [], 7, 3, false), [3]);
+        assert_eq!(toggle_visible_tab(&visible, [], 12, 3, true), [3]);
+        assert_eq!(toggle_visible_tab(&visible, [7, 3], 7, 3, true), [7]);
+    }
+
+    #[test]
+    fn ctrl_click_keeps_click_order_when_rows_are_selected_bottom_first() {
+        let visible = [7, 19, 3];
+        let result = toggle_visible_tab(&visible, [3], 19, 7, false);
+        assert_eq!(result, [3, 7]);
+        assert_eq!(toggle_visible_tab(&visible, result, 19, 3, false), [7]);
     }
 
     #[test]

@@ -697,12 +697,18 @@ mod tests {
         let mut selection = TabSelection::default();
         selection.toggle(&tree, 5);
         selection.toggle(&tree, 2);
-        let targets = selection.menu_targets(&tree, 5);
-        assert_eq!(targets, [2, 5]);
-        assert_eq!(selection.first_menu_target(&targets), Some(5));
-        let targets = selection.menu_targets(&tree, 1);
-        assert_eq!(targets, [1]);
-        assert_eq!(selection.first_menu_target(&targets), Some(1));
+        assert_eq!(selection.menu_targets(&tree, 5), [2, 5]);
+        assert_eq!(selection.menu_targets(&tree, 1), [1]);
+    }
+
+    #[test]
+    fn menu_primary_target_keeps_the_first_ctrl_click_instead_of_the_first_row() {
+        let tree = tree();
+        let mut selection = TabSelection::default();
+        selection.toggle(&tree, 5);
+        selection.toggle(&tree, 2);
+        assert_eq!(selection.first_menu_target(&[2, 5]), Some(5));
+        assert_eq!(selection.first_menu_target(&[1]), Some(1));
         selection.toggle(&tree, 5);
         assert_eq!(selection.first_menu_target(&[2]), Some(2));
     }
