@@ -133,7 +133,7 @@ pub struct Panel {
     pub name: String,
     pub icon: PanelIcon,
     pub color: ContainerColor,
-    // None uses the legacy per-panel preference (when that panel has one).
+    // The four original panels store their container in the scalar preferences.
     pub default_container: Option<String>,
     pub locked_panel: bool,
     pub skip_on_switching: bool,

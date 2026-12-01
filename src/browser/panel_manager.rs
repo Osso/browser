@@ -24,7 +24,7 @@ pub(super) enum PanelPopup {
 #[derive(Clone)]
 enum EditTarget {
     Create(Vec<TabId>),
-    Existing(PanelId),
+    Existing,
 }
 
 impl Browser {
@@ -51,10 +51,10 @@ impl Browser {
     pub(super) fn panel_default_container(&self, panel: PanelId) -> Option<ContainerId> {
         let prefs = self.prefs.borrow();
         let spec = prefs.panel_layout().find(panel)?;
-        let id = spec
-            .default_container
-            .as_deref()
-            .or_else(|| PANEL_CONTAINER_PREFS.get(panel).map(|name| prefs.str(name)))?;
+        let id = match PANEL_CONTAINER_PREFS.get(panel) {
+            Some(name) => prefs.str(name),
+            None => spec.default_container.as_deref()?,
+        };
         if id.is_empty() {
             return None;
         }
@@ -116,7 +116,7 @@ impl Browser {
     ) {
         let mut panel = self.panel(id).clone();
         panel.default_container = self.panel_default_container(id);
-        self.open_panel_editor(EditTarget::Existing(id), panel, window, cx);
+        self.open_panel_editor(EditTarget::Existing, panel, window, cx);
     }
 
     pub(super) fn remove_panel_popup(
@@ -167,20 +167,14 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let mut layout = self.panel_layout();
         match target {
             EditTarget::Create(tabs) => {
+                let mut layout = self.panel_layout();
                 let id = layout.insert(panel);
                 self.prefs.borrow_mut().save_panel_layout(layout)?;
                 self.finish_panel_creation(id, &tabs, window, cx);
             }
-            EditTarget::Existing(id) => {
-                if layout.find(id).is_none() {
-                    return Err("This panel no longer exists.".into());
-                }
-                layout.update(panel);
-                self.prefs.borrow_mut().save_panel_layout(layout)?;
-            }
+            EditTarget::Existing => self.prefs.borrow_mut().save_panel_definition(panel)?,
         }
         self.fill_empty_panels(window, cx);
         Ok(())

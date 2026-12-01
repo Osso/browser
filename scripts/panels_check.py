@@ -1,0 +1,196 @@
+"""Exercise editable panels in a private cage + nested niri seat.
+
+Build `browser` and `vpointer` in CARGO_TARGET_DIR, then run from scripts/:
+    python panels_check.py OUT
+"""
+
+import argparse
+import json
+import os
+from pathlib import Path
+from threading import Thread
+import tomllib
+
+from layout import NAV_HEIGHT, SIDEBAR_TOP, SIDEBAR_WIDTH, STYLE, TAB_LIST_TOP, TAB_PITCH, panel_nav_slot, seat_px
+from seat import Seat, write_text_scale
+from sidebar_check import pixels, require
+from tab_menu_check import CTRL, CONTAINER_PROFILE, DocumentServer, Probe, text_positions
+
+MAIN_COLOR = (55, 173, 255)
+REDDIT_COLOR = (192, 113, 252)
+GREEN = (81, 205, 0)
+ORANGE = (255, 159, 0)
+EDITOR = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, seat_px(530))
+ROWS = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, 6 * TAB_PITCH)
+PREFS = '''"sidebar.hide_empty_panels" = false
+"sidebar.subpanel_bookmarks" = false
+"sidebar.subpanel_history" = false
+"sidebar.subpanel_recently_closed" = false
+'''
+
+
+class Panels(Probe):
+    def text_at(self, label, region=EDITOR, occurrence=0):
+        def locate(image):
+            positions = text_positions(image, label, region)
+            return positions[occurrence] if len(positions) > occurrence else None
+        return self.wait(f"text-{label.replace(' ', '-')}-{occurrence}", locate)
+
+    def press_text(self, label, region=EDITOR):
+        self.seat.click(*self.text_at(label, region))
+
+    def select_chip(self, color, region):
+        def locate(image):
+            x, y, width, _ = region
+            matches = [(x + index % width, y + index // width)
+                       for index, pixel in enumerate(pixels(image, region)) if pixel == color]
+            if not matches:
+                return None
+            xs, ys = zip(*matches)
+            return (min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2
+        return self.wait(f"chip-{color[0]}-{color[1]}-{region[1]}", locate)
+
+    def nav_color(self, color, width=SIDEBAR_WIDTH):
+        return self.select_chip(color, (0, SIDEBAR_TOP, width, NAV_HEIGHT))
+
+    def edit_name(self, heading, name):
+        self.text_at(heading)
+        self.seat.key("a", CTRL)
+        self.seat.type(name)
+
+    def configure(self):
+        _, icon_y = self.text_at("Icon")
+        choice = STYLE["PANEL_CHOICE"]
+        # Second icon (Books), first row, immediately below the label.
+        self.seat.click(seat_px(10 + 4) + 3 * choice // 2, icon_y + choice)
+        _, color_y = self.text_at("Color")
+        self.seat.click(*self.select_chip(GREEN, (0, color_y, SIDEBAR_WIDTH, seat_px(62))))
+        self.press_text("No container")
+        self.text_at("Work")
+        for flag in ("Lock panel", "Skip when cycling", "Keep a tab open"):
+            self.press_text(flag)
+        _, shortcut_y = self.text_at("New-tab shortcuts")
+        self.seat.click(SIDEBAR_WIDTH // 2, shortcut_y + seat_px(24))
+        self.seat.type(self.server.url("Atlas"))
+        self.press_text("Create")
+
+    def open_panel_menu(self, button, action):
+        self.context(button, "Panel settings")
+        self.choose(action)
+
+
+def read_panels(path):
+    return tomllib.loads(path.read_text())["panel_layout"]["panels"]
+
+
+def require_panel(path, name):
+    return next(panel for panel in read_panels(path) if panel["name"] == name)
+
+
+def configure_and_reorder(probe, prefs):
+    probe.seat.click(*panel_nav_slot(4, 6))
+    probe.edit_name("New panel", "Research")
+    probe.configure()
+    research = probe.nav_color(GREEN)
+    saved = require_panel(prefs, "Research")
+    require(saved["icon"] == "books" and saved["color"] == "green", saved)
+    require(saved["default_container"] == "work", saved)
+    flags = ("locked_panel", "skip_on_switching", "no_empty")
+    require(all(saved[flag] for flag in flags), saved)
+    probe.select_chip(ORANGE, ROWS)
+    _, tab_y = probe.text_at("New Tab", ROWS)
+    probe.seat.click(SIDEBAR_WIDTH - STYLE["NEW_TAB_BUTTON"] // 2, tab_y + TAB_PITCH)
+    probe.page("Atlas document")
+    probe.open_panel_menu(research, "Panel settings")
+    probe.edit_name("Panel settings", "Reference")
+    probe.press_text("Save")
+    require(require_panel(prefs, "Reference")["id"] == saved["id"], "rename changed panel identity")
+    reddit = probe.nav_color(REDDIT_COLOR)
+    require(research[0] > reddit[0], "precondition: new panel should start after Reddit")
+    probe.seat.drag(research, reddit)
+    require(probe.nav_color(GREEN)[0] < probe.nav_color(REDDIT_COLOR)[0], "nav drag did not change rendered order")
+    require([p["name"] for p in read_panels(prefs)][:3] == ["Tabs", "Reference", "Reddit"], "order not saved")
+    return saved["id"]
+
+
+def check_restart(probe, prefs, panel_id):
+    reference = probe.nav_color(GREEN)
+    require(reference[0] < probe.nav_color(REDDIT_COLOR)[0], "restart lost panel order")
+    probe.open_panel_menu(reference, "Panel settings")
+    probe.text_at("Reference")
+    probe.text_at("Work")
+    panel = require_panel(prefs, "Reference")
+    require(panel["id"] == panel_id and panel["new_tab_buttons"] == [{"url": probe.server.url("Atlas")}], panel)
+    probe.press_text("Cancel")
+
+
+def create_and_remove(probe, prefs):
+    tabs = probe.nav_color(MAIN_COLOR, seat_px(31))
+    probe.open_panel_menu(tabs, "New panel")
+    probe.edit_name("New panel", "Discard")
+    probe.press_text("Create")
+    probe.navigate("Birch")
+    probe.open_panel_menu(panel_nav_slot(4, 7), "Remove panel")
+    probe.press_text("Close its tabs")
+    require("Discard" not in [panel["name"] for panel in read_panels(prefs)], "close did not remove the panel")
+    probe.text_at("New Tab", ROWS)
+    probe.navigate("Cedar")
+    probe.context(probe.row("Cedar"))
+    probe.submenu("Move to")
+    probe.choose("New panel", depth=1)
+    probe.edit_name("New panel", "Transfer")
+    probe.press_text("Create")
+    probe.rows("Cedar")
+    probe.page("Cedar document")
+    probe.open_panel_menu(panel_nav_slot(4, 7), "Remove panel")
+    probe.press_text("Move to Tabs")
+    probe.rows("Cedar")
+    probe.page("Cedar document")
+    require("Transfer" not in [panel["name"] for panel in read_panels(prefs)], "move did not remove the panel")
+
+
+def prepare_profile(profile):
+    config = profile / "config"
+    config.joinpath("browser").mkdir(parents=True)
+    write_text_scale(config)
+    config.joinpath("browser/containers.toml").write_text(CONTAINER_PROFILE)
+    prefs = config / "browser/prefs.toml"
+    prefs.write_text(PREFS)
+    return prefs
+
+
+def run_seat(binary, server, out, profile, check):
+    env = {f"XDG_{kind}_HOME": str(profile / kind.lower()) for kind in ("CONFIG", "DATA", "CACHE")}
+    env["RUST_LOG"] = "browser=debug,warn"
+    with Seat([str(binary)], out, env=env, scale=1.0) as private:
+        private.wait_for_window("browser")
+        probe = Panels(private, server)
+        try:
+            return check(probe)
+        finally:
+            out.joinpath("observations.json").write_text(json.dumps(probe.observations, indent=2) + "\n")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("out", type=Path)
+    args = parser.parse_args()
+    out = args.out.resolve()
+    binary = Path(os.environ["CARGO_TARGET_DIR"]) / "debug/browser"
+    with DocumentServer() as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        profile = out / "saved"
+        prefs = prepare_profile(profile)
+        panel_id = run_seat(binary, server, out / "edit", profile, lambda probe: configure_and_reorder(probe, prefs))
+        run_seat(binary, server, out / "restart", profile, lambda probe: check_restart(probe, prefs, panel_id))
+        profile = out / "transfers"
+        prefs = prepare_profile(profile)
+        run_seat(binary, server, out / "remove", profile, lambda probe: create_and_remove(probe, prefs))
+        server.shutdown()
+    results = ["create/configure/rename/reorder", "restart", "new-panel menu/move-to-new/remove"]
+    out.joinpath("results.json").write_text(json.dumps({"passed": results}, indent=2) + "\n")
+    print(f"PASS: {', '.join(results)}. Evidence: {out}")
+
+
+if __name__ == "__main__":
+    main()

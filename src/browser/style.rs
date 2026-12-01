@@ -90,6 +90,8 @@ pub const NAV_COUNT_FONT: f32 = 10.0;
 pub const NAV_COUNT_LINE: f32 = 11.0;
 pub const NAV_CONTROL_SPACER: f32 = 4.0;
 pub const NAV_PICKER_MAX_HEIGHT: f32 = 260.;
+pub const NAV_MIN_INLINE_BUTTON: f32 = 25.;
+pub const PANEL_CHOICE: f32 = 22.;
 
 // panel.tabs.styl
 pub const NEW_TAB_BUTTON: f32 = 30.0;

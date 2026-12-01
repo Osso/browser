@@ -12,7 +12,7 @@ mod mouse;
 mod shortcuts;
 pub(crate) use shortcuts::shortcut_for_event;
 
-use crate::panel_layout::{DEFAULT_NAV_LAYOUT, PanelLayout, nav_items};
+use crate::panel_layout::{DEFAULT_NAV_LAYOUT, Panel, PanelLayout, nav_items};
 
 const PANEL_LAYOUT: &str = "panel_layout";
 
@@ -373,6 +373,30 @@ impl Prefs {
         Ok(())
     }
 
+    pub fn save_panel_definition(&mut self, mut panel: Panel) -> Result<(), String> {
+        if self.panel_layout.find(panel.id).is_none() {
+            return Err("This panel no longer exists.".into());
+        }
+        let mut values = self.modified.clone();
+        if let Some(&key) = PANEL_CONTAINER_PREFS.get(panel.id) {
+            match panel.default_container.take() {
+                Some(container) => {
+                    values.insert(key.into(), PrefValue::Str(container));
+                }
+                None => {
+                    values.remove(key);
+                }
+            }
+        }
+        let mut layout = self.panel_layout.clone();
+        layout.update(panel);
+        layout.validate()?;
+        write_preferences(&self.path, &values, &layout)?;
+        self.panel_layout = layout;
+        self.modified = values;
+        Ok(())
+    }
+
     pub fn toggle(&mut self, name: &str) -> Result<(), String> {
         let next = match self.get(name) {
             PrefValue::Bool(value) => PrefValue::Bool(!value),
@@ -680,6 +704,20 @@ mod tests {
         let loaded = Prefs::load(path).unwrap();
         assert_eq!(loaded.panel_layout(), &layout);
         assert_eq!(loaded.str(PANEL_CONTAINER_PREFS[1]), "legacy");
+        let mut loaded = loaded;
+        let mut reddit = loaded.panel_layout().find(1).unwrap().clone();
+        reddit.default_container = Some("work".into());
+        loaded.save_panel_definition(reddit).unwrap();
+        let reopened = Prefs::load(root.prefs_path()).unwrap();
+        assert_eq!(reopened.str(PANEL_CONTAINER_PREFS[1]), "work");
+        assert!(
+            reopened
+                .panel_layout()
+                .find(1)
+                .unwrap()
+                .default_container
+                .is_none()
+        );
         assert!(!loaded.bool("sidebar.nav_counts"));
     }
 

@@ -21,7 +21,6 @@ const REMUTE: &[u8] = include_bytes!("../../assets/icons/loud.svg");
 const MUTED: &[u8] = include_bytes!("../../assets/icons/mute.svg");
 const COLLAPSE: &[u8] = include_bytes!("../../assets/icons/collapse-all.svg");
 const EXPAND: &[u8] = include_bytes!("../../assets/icons/expand-all.svg");
-const MIN_INLINE_BUTTON: f32 = 25.;
 
 pub(super) use popups::NavPopups;
 
@@ -380,7 +379,7 @@ impl NavPlan {
     fn limit_inline(&mut self) {
         let capacity = ((style::SIDEBAR_WIDTH - style::GRID_INSET - style::MARGIN
             + style::GRID_GAP)
-            / (MIN_INLINE_BUTTON + style::GRID_GAP)) as usize;
+            / (style::NAV_MIN_INLINE_BUTTON + style::GRID_GAP)) as usize;
         if self.visible.len() <= capacity && self.hidden.is_empty() {
             return;
         }

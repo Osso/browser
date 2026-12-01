@@ -94,6 +94,38 @@ pub enum TabNavigation {
 
 type Siblings = (Option<PanelId>, Option<TabId>);
 
+#[cfg(test)]
+mod panel_transfer_tests {
+    use super::*;
+    use crate::tabs::Placement;
+
+    #[test]
+    fn removing_a_panel_can_transfer_branches_and_pins_without_recreating_tabs() {
+        let mut tree = TabTree::new();
+        tree.insert(101, 41, Placement::PanelStart);
+        tree.insert(102, 41, Placement::LastChildOf(101));
+        tree.insert(103, 41, Placement::PanelEnd);
+        tree.set_pinned(103, true);
+        tree.insert(104, 2, Placement::PanelStart);
+        tree.toggle_fold(101);
+        tree.transfer_panel_tabs(41, 2);
+        assert!(tree.panel_tab_ids(41, true).is_empty());
+        assert_eq!(tree.panel_tab_ids(2, false), [104, 101, 102]);
+        assert_eq!(tree.branch(101), [101, 102]);
+        assert_eq!(
+            tree.rows(2).iter().map(|row| row.id).collect::<Vec<_>>(),
+            [104, 101]
+        );
+        assert_eq!(tree.pinned(), [103]);
+        assert_eq!(tree.panel(103), Some(2));
+        tree.expand_panel(2);
+        assert_eq!(
+            tree.rows(2).iter().map(|row| row.id).collect::<Vec<_>>(),
+            [104, 101, 102]
+        );
+    }
+}
+
 impl TabTree {
     pub fn panel_tab_ids(&self, panel: PanelId, include_pinned: bool) -> Vec<TabId> {
         self.nodes

@@ -81,7 +81,7 @@ impl Browser {
         if let Err(error) = result {
             editor.error = Some(error);
             self.panel_popup = Some(PanelPopup::Edit(editor));
-        } else if matches!(editor.target, EditTarget::Existing(_)) {
+        } else if matches!(editor.target, EditTarget::Existing) {
             self.focus_content(window, cx);
         }
         cx.notify();
@@ -254,7 +254,7 @@ impl Editor {
             .split_whitespace()
             .map(|entry| parse_shortcut(entry, containers))
             .collect::<Result<_, _>>()?;
-        let default_container = Some(self.draft.default_container.clone().unwrap_or_default());
+        let default_container = self.draft.default_container.clone();
         Ok(Panel {
             name: name.into(),
             new_tab_buttons,
@@ -342,7 +342,7 @@ fn choice(
     let label = label.into();
     div()
         .id(id)
-        .size(scaled_px(22.))
+        .size(scaled_px(style::PANEL_CHOICE))
         .flex()
         .items_center()
         .justify_center()
