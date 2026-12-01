@@ -23,7 +23,7 @@ from sidebar_check import require
 from tab_menu_check import CTRL, DocumentHandler, DocumentServer, text_positions
 from windows_check import close, dimensions, expect_exit, focus
 
-SITE_ICON = (255, 0, 255)
+SITE_ICON = (255, 0, 224)  # sidebar-maple.png
 BUTTON = STYLE["NEW_TAB_BUTTON"]
 SHORTCUTS = ("site", "other host", "container only", "container and URL")
 
@@ -56,7 +56,7 @@ def shortcut_pixels(image, index):
     radius = STYLE["FAVICON"] // 2
     with Image.open(image) as screen:
         crop = screen.crop((x - radius, y - radius, x + radius, y + radius)).convert("RGB")
-        return list(crop.getdata())
+        return crop.get_flattened_data()
 
 
 def cold_shortcuts(probe):
@@ -87,17 +87,8 @@ def check_shortcut_icons(probe, prefs):
     normal = window_id(probe, "Atlas")
     check_glyphs(probe, "same-host-icon-from-a-different-path", baseline, warm=True)
 
+    check_window_isolation(probe, normal, baseline)
     traffic = probe.server.traffic()
-    for key, modifiers, private in (("n", CTRL, False), ("p", ("ctrl", "shift"), True)):
-        seat.key(key, modifiers)
-        other = window_id(probe, "New Tab", private=private)
-        focus(seat, other)
-        check_glyphs(probe, f"{'private' if private else 'other-normal'}-window-miss", baseline)
-        close(seat, other)
-        wait_closed(probe, other)
-        focus(seat, normal)
-    require(probe.server.traffic() == traffic, "rendering shortcuts in another window caused HTTP traffic")
-
     seat.key("w", CTRL)
     require(window_id(probe, "New Tab") == normal, "did not close the source tab")
     check_glyphs(probe, "icon-survives-closing-source-tab", baseline, warm=True)
@@ -117,6 +108,30 @@ def check_shortcut_icons(probe, prefs):
     expect_exit(probe)
     require(tomllib.loads(prefs.read_text())["panel_layout"] == original_prefs, "shortcut settings changed")
     return baseline
+
+
+def check_window_isolation(probe, normal, baseline):
+    seat = probe.seat
+    traffic = probe.server.traffic()
+    seat.key("n", CTRL)
+    other = window_id(probe, "New Tab")
+    focus(seat, other)
+    check_glyphs(probe, "other-normal-window-miss", baseline)
+    close(seat, other)
+    wait_closed(probe, other)
+    focus(seat, normal)
+    seat.key("p", ("ctrl", "shift"))
+    private = window_id(probe, "New Tab", private=True)
+    focus(seat, private)
+    check_glyphs(probe, "private-window-miss", baseline)
+    require(probe.server.traffic() == traffic, "rendering shortcuts in another window caused HTTP traffic")
+
+    probe.navigate_url(probe.server.url("Amber").replace("127.0.0.1", "localhost"))
+    probe.page("Amber document")
+    close(seat, private)
+    wait_closed(probe, private)
+    focus(seat, normal)
+    check_glyphs(probe, "private-visit-does-not-change-normal-shortcuts", baseline, warm=True)
 
 
 def check_icons(binary, server, out):

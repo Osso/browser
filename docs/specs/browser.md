@@ -369,7 +369,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 ### Recently closed
 
 - [x] The hidden-panels menu opens Recently closed by default. The list displays titles, close times and available favicons (`recent_check.py`).
-- [ ] Recently closed timestamps use the sidebar font size, with the same proportional scale as History timestamps (`sidebar_icon_type_check.py`: `timestamps`).
+- [x] Recently closed timestamps use the sidebar font size, with the same proportional scale as History timestamps (`sidebar_icon_type_check.py`: `timestamps`).
 - [x] Click restores a tab. The Branch button restores a closed subtree with its original panel, sibling order, container and fold state (`closed_tabs.rs`, `recent_check.py`).
 - [x] Drag a closed branch onto another tab panel. The restore retains nesting, folds and containers (`recent_check.py`).
 - [x] The tab menu, Ctrl+Shift+T, Recently closed, and multi-close notifications consume records from the same per-window store. Menu Undo restores one tab from the newest remaining operation. Ctrl+Shift+T restores the remaining operation as a group. A notification restores only its own still-closed tabs (`recent_check.py`, `appearance_check.py`: `notices`).
