@@ -145,9 +145,18 @@ impl BookmarksPanel {
         self.selection.retain_existing(&self.tree);
     }
 
+    fn walk_rows(
+        &self,
+        root: Option<BookmarkId>,
+        expanded: impl Fn(&Node) -> bool,
+    ) -> Vec<(&Node, usize)> {
+        walk_bookmark_rows(&self.tree, root, expanded)
+    }
+
     fn filtered_rows(&self, root: Option<BookmarkId>, needle: &str) -> Vec<(&Node, usize, bool)> {
         let mut expanded_depth = None;
-        let rows = walk_bookmark_rows(&self.tree, root, |_| true)
+        let rows = self
+            .walk_rows(root, |_| true)
             .into_iter()
             .map(|(node, depth)| {
                 if expanded_depth.is_some_and(|parent_depth| depth <= parent_depth) {
@@ -467,12 +476,11 @@ impl Browser {
                 .map(|node| (node, 0, false))
                 .collect();
         }
-        walk_bookmark_rows(&self.bookmarks.tree, root, |node| {
-            !self.bookmark_folder_folded(node.id)
-        })
-        .into_iter()
-        .map(|(node, depth)| (node, depth, false))
-        .collect()
+        self.bookmarks
+            .walk_rows(root, |node| !self.bookmark_folder_folded(node.id))
+            .into_iter()
+            .map(|(node, depth)| (node, depth, false))
+            .collect()
     }
 
     fn filtered_bookmark_view(&self, needle: &str) -> Vec<(&Node, usize, bool)> {
