@@ -551,6 +551,15 @@ def undo_history_case(probe):
     probe.page("Cedar document")
     probe.seat.key("Right", ("alt",))
     probe.page("Delta document")
+    probe.context(probe.row("Delta"))
+    probe.choose("Duplicate")
+    probe.rows("Delta", "Delta", "Atlas")
+    probe.seat.click(*probe.row("Delta", 1))
+    probe.seat.move(*PAGE_MIDDLE)
+    probe.seat.key("Left", ("alt",))
+    probe.page("Cedar document")
+    probe.seat.key("Right", ("alt",))
+    probe.page("Delta document")
 
 
 def panel_context(probe, at=PANEL_TABS):
@@ -689,6 +698,24 @@ def containers_case(probe):
     probe.activate("Birch")
     probe.session("empty")
     require(probe.server.count("Birch") == before + 1, "reopening an unloaded tab requested Birch more than once")
+    create_reopen_container(probe)
+
+
+def create_reopen_container(probe):
+    probe.context(probe.row("Birch"))
+    probe.submenu("Reopen in")
+    offset = len(probe.engine_log())
+    probe.choose("New", depth=1)
+    editor = (0, 0, SIDEBAR_WIDTH + seat_px(80), SCREEN_HEIGHT)
+    probe.wait("new-container-editor", lambda image: next(iter(text_positions(image, "Container name", editor)), None))
+    probe.seat.type("Reading")
+    create = probe.wait("new-container-create", lambda image: next(iter(text_positions(image, "Create", editor)), None))
+    probe.seat.click(*create)
+    probe.seat.move(*PAGE_MIDDLE)
+    probe.wait("reopened-in-created-container", lambda _: "reading" if
+               'ContainerChanged { tab: 1, container: Some("reading") }' in probe.engine_log()[offset:] else None)
+    probe.rows("Birch", "Atlas")
+    probe.session("empty")
 
 
 def scale_case(probe):
@@ -723,6 +750,13 @@ def custom_layout_case(probe):
     probe.seat.click(*probe.row("Birch", 1))
     probe.seat.move(*PAGE_MIDDLE)
     probe.page("Birch document")
+    probe.session("present")
+    offset = len(probe.engine_log())
+    probe.context(probe.row("Birch", 1), first="Actions")
+    probe.choose("Clear site cookies")
+    probe.wait("cleared-tab-site-cookies", lambda _: True if "Cleared cookies for" in probe.engine_log()[offset:] else None)
+    probe.seat.key("r", CTRL)
+    probe.session("empty")
 
 
 def pinned_slots_case(probe):
@@ -749,9 +783,39 @@ def branch_close_case(probe):
     new_child(probe, "Atlas", "Birch")
     probe.navigate("Cedar", new=True)
     close_x = SIDEBAR_WIDTH - STYLE["MARGIN"] - STYLE["TAB_HEIGHT"] // 2
-    probe.seat.click(close_x, probe.row("Atlas")[1], button="right")
+    probe.anchor = close_x, probe.row("Atlas")[1]
+    probe.seat.click(*probe.anchor, button="right")
     probe.rows("Cedar")
     probe.no_menu("right-close-control")
+
+
+def folded_unload_case(probe):
+    probe.navigate("Atlas")
+    new_child(probe, "Atlas", "Birch")
+    probe.activate("Atlas")
+    offset = len(probe.engine_log())
+    x = STYLE["MARGIN"] + STYLE["TAB_PADDING"] + STYLE["FAVICON"] // 2
+    probe.seat.click(x, probe.row("Atlas")[1])
+    probe.seat.move(*PAGE_MIDDLE)
+    probe.rows("Atlas")
+    probe.retired(offset, [1])
+    probe.seat.click(x, probe.row("Atlas")[1])
+    probe.rows("Atlas", "Birch")
+    probe.activate("Birch")
+
+
+def move_active_case(probe):
+    probe.navigate("Atlas")
+    probe.navigate("Cedar", new=True)
+    probe.context(probe.row("Cedar"))
+    probe.submenu("Move to")
+    probe.submenu("Panel", depth=1)
+    probe.choose("Reddit", depth=2)
+    probe.rows("Atlas")
+    probe.seat.move(*PAGE_MIDDLE)
+    probe.page("Cedar document")
+    probe.seat.click(*sidebar_button(1))
+    probe.rows("Cedar")
 
 
 def tear_off_case(probe):
@@ -801,7 +865,8 @@ CASES = {"rows": rows_case, "tree": tree_case, "unload": unload_case,
          "containers": containers_case, "undo_history": undo_history_case,
          "custom_layout": custom_layout_case, "pinned_slots": pinned_slots_case,
          "branch_close": branch_close_case, "reload_limit": reload_limit_case,
-         "tear_off": tear_off_case, "scale": scale_case}
+         "tear_off": tear_off_case, "folded_unload": folded_unload_case,
+         "move_active": move_active_case, "scale": scale_case}
 
 
 def run_case(out, binary, server, case):
@@ -812,13 +877,17 @@ def run_case(out, binary, server, case):
     # These cases use reverse creation order as their fixed input for selection,
     # sorting, shortcuts and undo. tree_check.py checks the default placement.
     prefs = ('"tabs.move_new_tab" = "start"\n'
-             '"tabs.activate_last_on_panel_switch_loaded_only" = false\n')
+             '"tabs.activate_last_on_panel_switch_loaded_only" = false\n'
+             '"mouse.ctrlSelAct" = false\n')
     if case == "custom_layout":
         layout = ["duplicate", {"name": "Actions", "items": ["copy_templates", "close_descendants"]},
-                  "-", "paste", "pin", "unload", "close", "edit_layout"]
+                  "-", "paste", "clear_site_data", "pin", "unload", "close", "edit_layout"]
         prefs += f'"menu.tab_layout" = \'{json.dumps(layout)}\'\n"menu.show_disabled" = false\n'
     if case == "reload_limit":
         prefs += '"tabs.reload_limit" = 1\n'
+    if case == "folded_unload":
+        prefs += ('"tabs.discard_folded" = true\n"tabs.discard_folded_delay" = 250\n'
+                  '"tabs.discard_folded_delay_unit" = "ms"\n')
     (config / "prefs.toml").write_text(prefs)
     if case == "containers":
         (config / "containers.toml").write_text(CONTAINER_PROFILE)

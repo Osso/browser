@@ -24,6 +24,7 @@ PREFS = '''"panels.tabs.default_container" = "work"
 "windows.mark_window" = true
 "windows.title_prefix" = "Seat %PN: "
 "windows.picker_previews" = true
+"tabs.askNewBookmarkPlace" = false
 '''
 
 
