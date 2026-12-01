@@ -9,11 +9,12 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::bookmarks_panel::BookmarkOpen;
+use super::commands::PanelShortcutTarget;
 use super::style::scaled_px;
 use super::{Browser, SidebarView, ToggleSearch, style};
 use crate::bookmarks::{BookmarkId, Kind};
 use crate::engine::TabId;
-use crate::panel_layout::Panel;
+use crate::panel_layout::PanelLayout;
 use crate::settings::{SearchBarMode, SearchPanelSwitch, SidebarSearchSettings};
 pub(super) use crate::tabs::Direction;
 use crate::tabs::{PanelId, Row};
@@ -62,20 +63,32 @@ fn is_cjk(character: char) -> bool {
     matches!(character, '\u{3040}'..='\u{312f}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{ac00}'..='\u{d7a3}')
 }
 
-fn named_panel(needle: &str, panels: &[Panel]) -> Option<Destination> {
-    let tab_panels = panels
-        .iter()
-        .map(|panel| (panel.name.as_str(), Destination::Tabs(panel.id)));
-    let other_panels = [
-        ("Bookmarks", Destination::Bookmarks),
-        ("History", Destination::History),
-    ];
+fn named_panel(needle: &str, layout: &PanelLayout) -> Option<PanelShortcutTarget> {
     if needle.is_empty() {
         return None;
     }
-    tab_panels
-        .chain(other_panels)
-        .find_map(|(name, destination)| name.to_lowercase().contains(needle).then_some(destination))
+    let tabs = layout.panels().iter().map(|panel| {
+        (
+            panel.name.as_str(),
+            PanelShortcutTarget::View(Destination::Tabs(panel.id)),
+        )
+    });
+    let auxiliary = layout.auxiliary_panels().iter().map(|panel| {
+        (
+            panel.name.as_str(),
+            PanelShortcutTarget::Auxiliary(panel.id, panel.kind),
+        )
+    });
+    let launchers = [
+        (
+            "Bookmarks",
+            PanelShortcutTarget::View(Destination::Bookmarks),
+        ),
+        ("History", PanelShortcutTarget::View(Destination::History)),
+    ];
+    tabs.chain(auxiliary)
+        .chain(launchers)
+        .find_map(|(name, target)| name.to_lowercase().contains(needle).then_some(target))
 }
 
 fn keep_query(mode: SearchPanelSwitch, from: Destination, to: Destination) -> bool {
@@ -133,7 +146,7 @@ pub(super) struct SidebarSearch {
     pub(super) scroll: ScrollHandle,
     pub(super) tab_list: ListState,
     query: Query,
-    preview: Option<Destination>,
+    pub(super) preview: Option<PanelShortcutTarget>,
     selected: Option<ResultKey>,
     dynamic_open: bool,
     pending: Option<Task<()>>,
@@ -198,6 +211,7 @@ impl Browser {
     pub(super) fn sidebar_destination(&self) -> Destination {
         self.sidebar_search
             .preview
+            .map(PanelShortcutTarget::destination)
             .unwrap_or_else(|| self.current_destination())
     }
 
@@ -353,7 +367,8 @@ impl Browser {
     ) {
         let to = self.current_destination();
         let was_preview = self.sidebar_search.preview.take().is_some();
-        if (from == to && !was_preview) || !self.sidebar_search_has_query(cx) {
+        let same_tab_panel = from == to && matches!(to, Destination::Tabs(_));
+        if (same_tab_panel && !was_preview) || !self.sidebar_search_has_query(cx) {
             self.sync_history_search(cx);
             return;
         }
@@ -402,7 +417,7 @@ impl Browser {
         match &query {
             Query::Panel(name) => {
                 let prefs = self.prefs.borrow();
-                self.sidebar_search.preview = named_panel(name, prefs.panel_layout().panels());
+                self.sidebar_search.preview = named_panel(name, prefs.panel_layout());
             }
             Query::Empty => self.sidebar_search.preview = None,
             Query::Items(_) if matches!(self.sidebar_search.query, Query::Panel(_)) => {
@@ -468,7 +483,7 @@ impl Browser {
         if matches!(self.sidebar_search.query, Query::Panel(_)) {
             if let Some(destination) = self.sidebar_search.preview {
                 self.clear_sidebar_search(window, cx);
-                self.activate_destination(destination, window, cx);
+                self.activate_panel_target(destination, window, cx);
             }
             return;
         }
@@ -602,8 +617,10 @@ impl Browser {
     ) {
         match destination {
             Destination::Tabs(panel) => self.select_panel(panel, window, cx),
-            Destination::Bookmarks => self.show_sidebar_view(SidebarView::Bookmarks, window, cx),
-            Destination::History => self.show_sidebar_view(SidebarView::History, window, cx),
+            Destination::Bookmarks | Destination::History => {
+                self.active_auxiliary = None;
+                self.show_sidebar_view(destination.view(), window, cx);
+            }
         }
     }
 

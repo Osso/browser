@@ -1,8 +1,9 @@
 use super::{
-    Destination, Direction, Query, keep_query, matches_text, named_panel, next_result,
-    retain_matches_and_ancestors,
+    Destination, Direction, PanelShortcutTarget, Query, keep_query, matches_text, named_panel,
+    next_result, retain_matches_and_ancestors,
 };
-use crate::panel_layout::{Panel, PanelLayout};
+use crate::containers::ContainerColor;
+use crate::panel_layout::{AuxiliaryPanel, AuxiliaryPanelKind, Panel, PanelIcon, PanelLayout};
 use crate::prefs::{PrefValue, Prefs};
 use crate::settings::{SearchBarMode, SearchPanelSwitch, SearchShortcut, SidebarSearchSettings};
 use crate::tabs::{Placement, TabTree};
@@ -48,11 +49,29 @@ fn parses_panel_queries_without_filtering_panel_contents() {
         ..Panel::default()
     });
     layout.reorder(id, 0);
-    let panels = layout.panels();
-    assert_eq!(named_panel("refer", panels), Some(Destination::Tabs(id)));
-    assert_eq!(named_panel("yout", panels), Some(Destination::Tabs(2)));
-    assert_eq!(named_panel("hist", panels), Some(Destination::History));
-    assert_eq!(named_panel("missing", panels), None);
+    let archive = layout.save_auxiliary(AuxiliaryPanel {
+        id: usize::MAX,
+        name: "Archive".into(),
+        kind: AuxiliaryPanelKind::Bookmarks,
+        icon: PanelIcon::Books,
+        color: ContainerColor::Toolbar,
+        root: None,
+        recent: false,
+        auto_convert: false,
+        hidden: false,
+    });
+    let view = |destination| Some(PanelShortcutTarget::View(destination));
+    assert_eq!(named_panel("refer", &layout), view(Destination::Tabs(id)));
+    assert_eq!(named_panel("yout", &layout), view(Destination::Tabs(2)));
+    assert_eq!(named_panel("hist", &layout), view(Destination::History));
+    assert_eq!(
+        named_panel("arch", &layout),
+        Some(PanelShortcutTarget::Auxiliary(
+            archive,
+            AuxiliaryPanelKind::Bookmarks
+        ))
+    );
+    assert_eq!(named_panel("missing", &layout), None);
     assert_eq!(Query::parse("r"), Query::Empty);
     assert_eq!(Query::parse("猫"), Query::Items("猫".into()));
 }

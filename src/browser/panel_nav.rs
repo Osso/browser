@@ -10,6 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::appearance::SidebarAppearance;
+use super::commands::PanelShortcutTarget;
 use super::mouse::WheelZone;
 use super::sidebar::{DraggedTab, icon_svg, nav_bar_frame, nav_button, nav_button_content};
 use super::sidebar_search::Destination;
@@ -100,15 +101,28 @@ impl Browser {
             })
     }
 
-    pub(super) fn visible_nav_panels(&self) -> Vec<PanelId> {
+    pub(super) fn visible_nav_targets(&self) -> Vec<PanelShortcutTarget> {
         self.plan_nav(self.nav_mode() == NavMode::Inline)
             .visible
             .into_iter()
-            .filter_map(|entry| match entry {
-                Entry::Panel(id) => Some(id),
-                _ => None,
-            })
+            .filter_map(|entry| self.nav_target(entry))
             .collect()
+    }
+
+    fn nav_target(&self, entry: Entry) -> Option<PanelShortcutTarget> {
+        match entry {
+            Entry::Panel(id) => Some(PanelShortcutTarget::View(Destination::Tabs(id))),
+            Entry::Auxiliary(id) => self
+                .auxiliary_panel(id)
+                .map(|panel| PanelShortcutTarget::Auxiliary(id, panel.kind)),
+            Entry::Control(NavControl::Bookmarks) => {
+                Some(PanelShortcutTarget::View(Destination::Bookmarks))
+            }
+            Entry::Control(NavControl::History) => {
+                Some(PanelShortcutTarget::View(Destination::History))
+            }
+            _ => None,
+        }
     }
 
     fn plan_nav(&self, inline: bool) -> NavPlan {
@@ -398,6 +412,12 @@ impl Browser {
             active,
             picker,
         )
+        .when(
+            self.commands
+                .selected_auxiliary
+                .is_some_and(|selected| Some(selected) == self.nav_target(Entry::Control(control))),
+            |button| button.border_1().border_color(style::accent()),
+        )
         .when(control == NavControl::AddPanel, |button| {
             button.on_mouse_up(
                 MouseButton::Right,
@@ -505,6 +525,11 @@ impl Browser {
             panel.name.into(),
             active,
             picker,
+        )
+        .when(
+            self.commands.selected_auxiliary
+                == Some(PanelShortcutTarget::Auxiliary(id, panel.kind)),
+            |button| button.border_1().border_color(style::accent()),
         )
         .on_mouse_up(
             MouseButton::Right,

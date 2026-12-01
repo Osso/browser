@@ -1,6 +1,7 @@
 use gpui_kit::*;
 
 use super::{Browser, Destination, Direction, ResultKey, next_result};
+use crate::browser::commands::PanelShortcutTarget;
 use crate::browser::sidebar::reveal_tab_list_item;
 use crate::browser::tab_menu::Target;
 use crate::settings::SearchShortcut;
@@ -126,9 +127,33 @@ impl Browser {
         cx.stop_propagation();
         self.sidebar_search.pending = None;
         self.apply_sidebar_query(cx);
-        self.sidebar_search.preview =
-            (self.sidebar_destination() != destination).then_some(destination);
+        self.sidebar_search.preview = self.next_search_panel_preview(destination);
         self.refresh_search_results(cx);
+    }
+
+    fn next_search_panel_preview(&self, view: Destination) -> Option<PanelShortcutTarget> {
+        let current = self.current_panel_target();
+        let launcher = PanelShortcutTarget::View(view);
+        let prefs = self.prefs.borrow();
+        let launcher_enabled = match view {
+            Destination::Bookmarks => prefs.bool("sidebar.subpanel_bookmarks"),
+            Destination::History => prefs.bool("sidebar.subpanel_history"),
+            Destination::Tabs(_) => false,
+        };
+        if launcher_enabled && matches!(self.current_destination(), Destination::Tabs(_)) {
+            return (current != launcher).then_some(launcher);
+        }
+        let layout = prefs.panel_layout();
+        let candidates = layout
+            .auxiliary_panels()
+            .iter()
+            .filter(|panel| !panel.hidden)
+            .map(|panel| PanelShortcutTarget::Auxiliary(panel.id, panel.kind))
+            .filter(|target| target.destination() == view);
+        next_auxiliary_preview(candidates, current).or_else(|| {
+            let already_showing = current.destination() == view;
+            (launcher_enabled && !already_showing).then_some(launcher)
+        })
     }
 
     pub(in crate::browser) fn open_search_result_menu(
@@ -185,6 +210,42 @@ impl Browser {
             self.selection.select_ids(matched);
         }
         cx.notify();
+    }
+}
+
+fn next_auxiliary_preview(
+    mut panels: impl Iterator<Item = PanelShortcutTarget>,
+    current: PanelShortcutTarget,
+) -> Option<PanelShortcutTarget> {
+    let first = panels.next()?;
+    if first != current && !panels.by_ref().any(|target| target == current) {
+        return Some(first);
+    }
+    panels.next()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::panel_layout::AuxiliaryPanelKind::Bookmarks;
+
+    #[test]
+    fn alternate_search_advances_through_distinct_panels_before_restoring_the_origin() {
+        let first = PanelShortcutTarget::Auxiliary(42, Bookmarks);
+        let second = PanelShortcutTarget::Auxiliary(87, Bookmarks);
+        let origin = PanelShortcutTarget::View(Destination::History);
+        assert_eq!(
+            next_auxiliary_preview([first, second].into_iter(), origin),
+            Some(first)
+        );
+        assert_eq!(
+            next_auxiliary_preview([first, second].into_iter(), first),
+            Some(second)
+        );
+        assert_eq!(
+            next_auxiliary_preview([first, second].into_iter(), second),
+            None
+        );
     }
 }
 

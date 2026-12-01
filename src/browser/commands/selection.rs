@@ -139,60 +139,33 @@ impl Browser {
     }
 
     pub(super) fn step_panel_selection(&mut self, direction: Direction, cx: &mut Context<Self>) {
-        let mut panels: Vec<_> = self
-            .visible_nav_panels()
-            .into_iter()
-            .map(Destination::Tabs)
-            .collect();
-        panels.extend(self.auxiliary_destinations());
+        let panels = self.visible_nav_targets();
         let from = self
             .selected_destination()
-            .unwrap_or(self.sidebar_destination());
+            .unwrap_or_else(|| self.current_panel_target());
         let Some(next) = adjacent_destination(&panels, from, direction, true) else {
             return;
         };
         self.reset_sidebar_selection(cx);
         match next {
-            Destination::Tabs(panel) => self.commands.selected_panel = Some(panel),
+            PanelShortcutTarget::View(Destination::Tabs(panel)) => {
+                self.commands.selected_panel = Some(panel)
+            }
             auxiliary => self.commands.selected_auxiliary = Some(auxiliary),
         }
         cx.notify();
     }
 
-    pub(super) fn selected_destination(&self) -> Option<Destination> {
+    pub(super) fn selected_destination(&self) -> Option<PanelShortcutTarget> {
         self.commands
             .selected_panel
-            .map(Destination::Tabs)
+            .map(|panel| PanelShortcutTarget::View(Destination::Tabs(panel)))
             .or(self.commands.selected_auxiliary)
     }
 
     pub(in crate::browser) fn clear_panel_selection(&mut self) {
         self.commands.selected_panel = None;
         self.commands.selected_auxiliary = None;
-    }
-
-    pub(super) fn sidebar_destinations(&self) -> Vec<Destination> {
-        let mut panels: Vec<_> = self
-            .panel_ids()
-            .into_iter()
-            .map(Destination::Tabs)
-            .collect();
-        panels.extend(self.auxiliary_destinations());
-        panels
-    }
-
-    pub(super) fn auxiliary_destinations(&self) -> impl Iterator<Item = Destination> + use<> {
-        let prefs = self.prefs.borrow();
-        [
-            prefs
-                .bool("sidebar.subpanel_bookmarks")
-                .then_some(Destination::Bookmarks),
-            prefs
-                .bool("sidebar.subpanel_history")
-                .then_some(Destination::History),
-        ]
-        .into_iter()
-        .flatten()
     }
 
     pub(super) fn activate_sidebar_selection(
@@ -202,7 +175,7 @@ impl Browser {
     ) {
         if let Some(destination) = self.selected_destination() {
             self.reset_sidebar_selection(cx);
-            self.activate_destination(destination, window, cx);
+            self.activate_panel_target(destination, window, cx);
             return;
         }
         if self.sidebar_is_previewing_or_filtering() {
@@ -250,21 +223,24 @@ impl Browser {
                 return;
             }
         }
-        let (target, anchor) = if let Some(panel) = self.commands.selected_panel {
-            (Target::Panel(panel), sidebar_menu_origin())
-        } else {
-            let Some(tab) = self.command_targets().first().copied() else {
-                return;
+        let (target, anchor) =
+            if let Some(PanelShortcutTarget::Auxiliary(id, _)) = self.commands.selected_auxiliary {
+                (Target::Auxiliary(id), sidebar_menu_origin())
+            } else if let Some(panel) = self.commands.selected_panel {
+                (Target::Panel(panel), sidebar_menu_origin())
+            } else {
+                let Some(tab) = self.command_targets().first().copied() else {
+                    return;
+                };
+                let row = self
+                    .tree
+                    .rows(self.active_panel)
+                    .iter()
+                    .position(|row| row.id == tab);
+                let bounds = row.and_then(|row| self.commands.scroll.bounds_for_item(row));
+                let anchor = bounds.map_or_else(sidebar_menu_origin, |bounds| bounds.bottom_left());
+                (Target::Tab(tab), anchor)
             };
-            let row = self
-                .tree
-                .rows(self.active_panel)
-                .iter()
-                .position(|row| row.id == tab);
-            let bounds = row.and_then(|row| self.commands.scroll.bounds_for_item(row));
-            let anchor = bounds.map_or_else(sidebar_menu_origin, |bounds| bounds.bottom_left());
-            (Target::Tab(tab), anchor)
-        };
         self.open_tab_menu(target, anchor, window, cx);
     }
 

@@ -19,6 +19,8 @@ mod panels;
 mod selection;
 mod tree;
 
+pub(super) use panels::PanelShortcutTarget;
+
 #[derive(Default)]
 struct Timeline {
     entries: Vec<TabId>,
@@ -64,7 +66,7 @@ pub(super) struct CommandState {
     activation: Timeline,
     panel_activation: HashMap<PanelId, Timeline>,
     pub(super) selected_panel: Option<PanelId>,
-    selected_auxiliary: Option<Destination>,
+    pub(super) selected_auxiliary: Option<PanelShortcutTarget>,
     pub(super) selection_locked: bool,
     selection_cursor: Option<TabId>,
     bookmark_cursor: Option<crate::bookmarks::BookmarkId>,
@@ -209,7 +211,7 @@ impl Browser {
     fn run_command_family(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(index) = index_suffix(command, "switch_to_panel_") {
             if let Some(&destination) = self.sidebar_destinations().get(index) {
-                self.activate_destination(destination, window, cx);
+                self.activate_panel_target(destination, window, cx);
             }
         } else if let Some(panel) = self.numbered_panel(command, "move_tabs_to_panel_") {
             self.apply_selected_tab_action(Action::Move(panel), window, cx);
@@ -649,12 +651,12 @@ fn tabs_on_side(ids: Vec<TabId>, active: TabId, direction: Direction) -> Vec<Tab
     }
 }
 
-fn adjacent_destination(
-    panels: &[Destination],
-    current: Destination,
+fn adjacent_destination<T: Copy + Eq>(
+    panels: &[T],
+    current: T,
     direction: Direction,
     cyclic: bool,
-) -> Option<Destination> {
+) -> Option<T> {
     let next = match panels.iter().position(|&panel| panel == current) {
         Some(index) => direction.adjacent(index, panels.len(), cyclic),
         None => direction.edge(panels.len()),

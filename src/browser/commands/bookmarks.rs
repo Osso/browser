@@ -1,7 +1,6 @@
 use gpui_kit::*;
 
 use super::{Browser, Direction};
-use crate::bookmarks::BookmarkId;
 
 impl Browser {
     pub(in crate::browser) fn step_bookmark_selection(

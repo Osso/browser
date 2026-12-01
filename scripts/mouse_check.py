@@ -238,6 +238,48 @@ def modifier_selection_and_sweep(check):
     check.page("Atlas")
 
 
+PANEL_FIXTURE = '''
+[panel_layout]
+next_id = 82
+
+[[panel_layout.panels]]
+id = 0
+name = "Tabs"
+
+[[panel_layout.panels]]
+id = 42
+name = "Research"
+
+[[panel_layout.auxiliary]]
+id = 81
+kind = "history"
+name = "Field Notes"
+icon = "search"
+color = "toolbar"
+'''
+
+
+def panel_shortcut_targets(check):
+    seat = check.seat
+    check.start("Atlas")
+    editor_box = (0, 0, SIDEBAR_WIDTH + 370, 640)
+
+    def editor(name):
+        def find(image):
+            text = region_text(image, editor_box)
+            check.observe(image, editor=text)
+            return text if "panel settings" in text and name in text else None
+        return find
+
+    seat.key("2", ("alt", "shift"))
+    seat.key("i", ("alt", "shift"))
+    check.wait("shortcut-opens-generated-tab-panel-settings", editor("research"))
+    seat.key("Escape")
+    seat.key("3", ("alt", "shift"))
+    seat.key("i", ("alt", "shift"))
+    check.wait("shortcut-opens-keyed-history-panel-settings", editor("field notes"))
+
+
 def duplicate_history(check):
     seat = check.seat
     check.start("Atlas")
@@ -311,12 +353,13 @@ def restarted(check):
     check.page("Atlas")
 
 
-def run_case(binary, out, base, action, values=None):
+def run_case(binary, out, base, action, values=None, panel_layout=""):
     checks = Checks()
     path = out / "config/browser/prefs.toml"
     if values:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("".join(f'"{name}" = {json.dumps(value)}\n' for name, value in values.items()))
+        overrides = "".join(f'"{name}" = {json.dumps(value)}\n' for name, value in values.items())
+        path.write_text(overrides + panel_layout)
     with Seat([str(binary)], out, scale=1, env={"RUST_LOG": "browser=debug"}) as seat:
         seat.wait_for_window("browser")
         check = Check(seat, base)
@@ -346,6 +389,11 @@ def main():
         run_case(args.binary.resolve(), out / "restart", base, lambda check, _: restarted(check))
         run_case(args.binary.resolve(), out / "tree-shortcuts", base, lambda check, _: tree_shortcuts(check), TREE_CHORDS)
         run_case(args.binary.resolve(), out / "selection-sweep", base, lambda check, _: modifier_selection_and_sweep(check))
+        run_case(args.binary.resolve(), out / "panel-shortcut-targets", base, lambda check, _: panel_shortcut_targets(check), {
+            "shortcuts.switch_to_panel_1": "alt-shift-2",
+            "shortcuts.switch_to_panel_2": "alt-shift-3",
+            "shortcuts.open_panel_config": "alt-shift-i",
+        }, PANEL_FIXTURE)
         run_case(args.binary.resolve(), out / "duplicate-history", base, lambda check, _: duplicate_history(check), {
             "shortcuts.duplicate_tabs": "alt-shift-d",
         })

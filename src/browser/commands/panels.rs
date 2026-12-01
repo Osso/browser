@@ -1,6 +1,71 @@
 use super::*;
+use crate::panel_layout::AuxiliaryPanelKind;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::browser) enum PanelShortcutTarget {
+    View(Destination),
+    Auxiliary(PanelId, AuxiliaryPanelKind),
+}
+
+impl PanelShortcutTarget {
+    pub(in crate::browser) fn destination(self) -> Destination {
+        match self {
+            Self::View(view) => view,
+            Self::Auxiliary(_, AuxiliaryPanelKind::Bookmarks) => Destination::Bookmarks,
+            Self::Auxiliary(_, AuxiliaryPanelKind::History) => Destination::History,
+        }
+    }
+}
 
 impl Browser {
+    pub(in crate::browser) fn current_panel_target(&self) -> PanelShortcutTarget {
+        if let Some(preview) = self.sidebar_search.preview {
+            return preview;
+        }
+        let shown = self.sidebar_destination();
+        let Some(panel) = self.active_auxiliary_panel() else {
+            return PanelShortcutTarget::View(shown);
+        };
+        let target = PanelShortcutTarget::Auxiliary(panel.id, panel.kind);
+        if target.destination() == shown {
+            target
+        } else {
+            PanelShortcutTarget::View(shown)
+        }
+    }
+
+    pub(in crate::browser) fn activate_panel_target(
+        &mut self,
+        target: PanelShortcutTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match target {
+            PanelShortcutTarget::View(view) => self.activate_destination(view, window, cx),
+            PanelShortcutTarget::Auxiliary(id, _) => self.select_auxiliary_panel(id, window, cx),
+        }
+    }
+
+    pub(super) fn sidebar_destinations(&self) -> Vec<PanelShortcutTarget> {
+        let layout = self.panel_layout();
+        let tabs = layout
+            .panels()
+            .iter()
+            .map(|panel| PanelShortcutTarget::View(Destination::Tabs(panel.id)));
+        let auxiliary = layout
+            .auxiliary_panels()
+            .iter()
+            .map(|panel| PanelShortcutTarget::Auxiliary(panel.id, panel.kind));
+        let prefs = self.prefs.borrow();
+        let launchers = [
+            ("sidebar.subpanel_bookmarks", Destination::Bookmarks),
+            ("sidebar.subpanel_history", Destination::History),
+        ];
+        let launchers = launchers
+            .into_iter()
+            .filter_map(|(key, view)| prefs.bool(key).then_some(PanelShortcutTarget::View(view)));
+        tabs.chain(auxiliary).chain(launchers).collect()
+    }
     pub(in crate::browser) fn step_panel(
         &mut self,
         direction: Direction,
@@ -9,31 +74,35 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let current = self.sidebar_destination();
-        let mut panels = self.cycling_panels(shown_only);
-        if !shown_only || !matches!(current, Destination::Tabs(_)) {
-            panels.extend(self.auxiliary_destinations());
-        }
+        let current = self.current_panel_target();
+        let panels = self.cycling_panels(shown_only, current);
         if let Some(next) = adjacent_destination(&panels, current, direction, cyclic) {
-            self.activate_destination(next, window, cx);
+            self.activate_panel_target(next, window, cx);
         }
     }
 
-    fn cycling_panels(&self, shown_only: bool) -> Vec<Destination> {
-        let shown = self.visible_nav_panels();
+    fn cycling_panels(
+        &self,
+        shown_only: bool,
+        current: PanelShortcutTarget,
+    ) -> Vec<PanelShortcutTarget> {
         let skip_empty = self.prefs.borrow().bool("sidebar.skip_empty_panels");
-        let candidates = self.panel_ids().into_iter().filter(|&panel| {
-            let skip =
-                self.panel(panel).skip_on_switching || (skip_empty && self.tree.count(panel) == 0);
-            panel == self.active_panel || !skip
-        });
-        let (mut visible, hidden): (Vec<_>, Vec<_>) = candidates.partition(|id| shown.contains(id));
-        visible.extend(
-            hidden
-                .into_iter()
-                .filter(|&id| !shown_only || id == self.active_panel),
-        );
-        visible.into_iter().map(Destination::Tabs).collect()
+        let panels = if shown_only {
+            self.visible_nav_targets()
+        } else {
+            self.sidebar_destinations()
+        };
+        panels
+            .into_iter()
+            .filter(|&target| target == current || !self.skip_panel_on_switch(target, skip_empty))
+            .collect()
+    }
+
+    fn skip_panel_on_switch(&self, target: PanelShortcutTarget, skip_empty: bool) -> bool {
+        let PanelShortcutTarget::View(Destination::Tabs(panel)) = target else {
+            return false;
+        };
+        self.panel(panel).skip_on_switching || (skip_empty && self.tree.count(panel) == 0)
     }
 
     pub(super) fn loop_panels(
@@ -86,12 +155,18 @@ impl Browser {
     }
 
     pub(super) fn open_panel_config(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let destination = self
+        let target = self
             .selected_destination()
-            .unwrap_or(self.sidebar_destination());
-        if let Destination::Tabs(panel) = destination {
-            self.reset_sidebar_selection(cx);
-            self.edit_panel_popup(panel, window, cx);
+            .unwrap_or_else(|| self.current_panel_target());
+        self.reset_sidebar_selection(cx);
+        match target {
+            PanelShortcutTarget::View(Destination::Tabs(panel)) => {
+                self.edit_panel_popup(panel, window, cx)
+            }
+            PanelShortcutTarget::Auxiliary(panel, _) => {
+                self.edit_auxiliary_panel_popup(panel, window, cx)
+            }
+            PanelShortcutTarget::View(_) => {}
         }
     }
 }
