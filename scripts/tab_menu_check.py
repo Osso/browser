@@ -802,14 +802,17 @@ def folded_unload_case(probe):
     probe.seat.move(*PAGE_MIDDLE)
     offset = len(probe.engine_log())
     x = STYLE["MARGIN"] + STYLE["TAB_PADDING"] + STYLE["FAVICON"] // 2
-    y = probe.row("Atlas")[1]
+    y = TAB_LIST_TOP + STYLE["TAB_HEIGHT"] // 2
+    child = (seat_px(30), TAB_LIST_TOP + TAB_PITCH, seat_px(90), STYLE["TAB_HEIGHT"])
+    find_child = lambda image: text_positions(image, "Birch", child, psm=7)
+    probe.wait("before-fold-birch-visible", find_child)
     probe.seat.click(x, y)
     probe.seat.move(*PAGE_MIDDLE)
-    probe.rows("Atlas")
+    probe.wait("after-fold-birch-hidden", lambda image: not find_child(image))
     probe.retired(offset, [1])
     probe.seat.click(x, y)
     probe.seat.move(*PAGE_MIDDLE)
-    probe.rows("Atlas", "Birch")
+    probe.wait("after-expand-birch-visible", find_child)
     probe.activate("Birch")
 
 
@@ -831,21 +834,21 @@ def tear_off_case(probe):
     probe.navigate("Atlas")
     probe.navigate("Cedar", new=True)
     probe.seat.drag(probe.row("Atlas"), PAGE_MIDDLE, steps=4)
-    probe.wait("short-drag-kept-one-window", lambda _: ["Cedar"] if browser_windows(probe) == ["Cedar"] else None)
+    expect_window_titles(probe, "short-drag-kept-one-window", "Cedar")
     probe.seat.move(*PAGE_MIDDLE)
     probe.seat.drag(probe.row("Atlas"), PAGE_MIDDLE, steps=40)
-
-    probe.wait("tear-off-moved-tab-to-new-window", lambda _: all_titles(probe))
-
-
-def browser_windows(probe):
-    windows = json.loads(probe.seat.run("niri", "msg", "--json", "windows"))
-    return [item["title"] for item in windows if item["app_id"] == "browser"]
+    expect_window_titles(probe, "tear-off-moved-tab-to-new-window", "Atlas", "Cedar")
 
 
-def all_titles(probe):
-    names = browser_windows(probe)
-    return names if sorted(names) == ["Atlas", "Cedar"] else None
+def expect_window_titles(probe, label, *pages):
+    expected = sorted(f"Seat Tabs: {page} — Tabs — Browser" for page in pages)
+
+    def matching_windows(_):
+        windows = json.loads(probe.seat.run("niri", "msg", "--json", "windows"))
+        names = sorted(item["title"] for item in windows if item["app_id"] == "browser")
+        return names if names == expected else None
+
+    probe.wait(label, matching_windows)
 
 
 def reload_limit_case(probe):
@@ -897,6 +900,8 @@ def run_case(out, binary, server, case):
         prefs += f'"menu.tab_layout" = \'{json.dumps(layout)}\'\n"menu.show_disabled" = false\n'
     if case == "reload_limit":
         prefs += '"tabs.reload_limit" = 1\n'
+    if case == "tear_off":
+        prefs += '"windows.mark_window" = true\n"windows.title_prefix" = "Seat %PN: "\n'
     if case == "folded_unload":
         prefs += ('"tabs.discard_folded" = true\n"tabs.discard_folded_delay" = 250\n'
                   '"tabs.discard_folded_delay_unit" = "ms"\n')
