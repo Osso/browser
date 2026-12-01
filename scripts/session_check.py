@@ -271,24 +271,40 @@ def synthetic_session(profile):
 
 
 def first_frame(private):
-    private.wait_for_window("browser")
-    log = (private.out / "app.log").read_text(errors="replace")
-    started = next(int(line.removeprefix(START_MARKER)) for line in log.splitlines()
-                   if line.startswith(START_MARKER))
-    box = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, 3 * TAB_PITCH)
+    log_path = private.out / "app.log"
+
+    def launch_stamp():
+        return next((int(line.removeprefix(START_MARKER))
+                     for line in log_path.read_text(errors="replace").splitlines()
+                     if line.startswith(START_MARKER)), None)
+
+    started = wait_until(launch_stamp, "no browser launch timestamp", interval=.005)
+    path = private.out / "first-painted-rows.png"
+    box = (0, 0, SIDEBAR_WIDTH, 3 * TAB_PITCH)
 
     def sample():
-        image = private.screenshot("initial-4000")
+        capture_top_rows(private, path)
         elapsed = (time.monotonic_ns() - started) / 1e9
-        return elapsed if text_positions(image, "Batch", box) else None
+        # Do not run OCR while the screen-capture region is still the desktop.
+        with Image.open(path) as image:
+            extrema = image.getextrema()
+        if all(low == high for low, high in extrema):
+            return None
+        return elapsed if text_positions(path, "Batch", box) else None
 
-    return wait_until(sample, "no painted synthetic tab rows")
+    elapsed = wait_until(sample, "no painted synthetic tab rows", interval=.005)
+    private.screenshot("initial-4000")
+    return elapsed
 
 
-def capture_top_rows(private):
+def capture_top_rows(private, path):
     height = 3 * TAB_PITCH
-    path = private.out / "scroll-sample.png"
     private.run("grim", "-g", f"0,{TAB_LIST_TOP} {SIDEBAR_WIDTH}x{height}", str(path))
+
+
+def read_top_rows(private):
+    path = private.out / "scroll-sample.png"
+    capture_top_rows(private, path)
     with Image.open(path) as pixels:
         return pixels.tobytes()
 
@@ -296,14 +312,14 @@ def capture_top_rows(private):
 def scroll_samples(private):
     # The capture cost makes these upper bounds on input-to-displayed-frame time.
     private.move(SIDEBAR_WIDTH // 2, SCREEN_HEIGHT // 2)
-    previous = capture_top_rows(private)
+    previous = read_top_rows(private)
     samples = []
     for index in range(SCROLL_STEPS):
         started = time.monotonic()
         private.scroll(1)
 
         def changed():
-            rows = capture_top_rows(private)
+            rows = read_top_rows(private)
             return rows if rows != previous else None
 
         previous = wait_until(changed, f"wheel input {index + 1} did not scroll",
@@ -320,6 +336,7 @@ def perf_case(binary, out):
     app = ["python", "-c", START_WRAPPER, str(binary)]
     with seat.Seat(app, out, scale=1, env={"RUST_LOG": "browser=debug"}) as private:
         startup = first_frame(private)
+        private.wait_for_window("browser")
         samples = scroll_samples(private)
         p95 = quantiles(samples, n=100)[94]
         result = {"tabs": TABS, "first_frame_seconds": round(startup, 3),
