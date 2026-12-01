@@ -41,8 +41,12 @@ PREFS = '[sidebar]\nhide_empty_panels = false\n'
 
 class SessionProbe(Probe):
     def row_words(self, image):
-        box = (29, TAB_LIST_TOP, SIDEBAR_WIDTH - 60, 6 * TAB_PITCH)
-        return [entry for entry in words(image, box, psm=11) if entry[0] in TITLES]
+        left = 29
+        width = SIDEBAR_WIDTH - left - 35
+        rows = ((left, TAB_LIST_TOP + index * TAB_PITCH, width, TAB_PITCH)
+                for index in range(5))
+        return [entry for row in rows for entry in words(image, row, psm=7)
+                if entry[0] in TITLES]
 
     def page(self, heading):
         def visible(image):
