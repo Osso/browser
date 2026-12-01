@@ -60,7 +60,6 @@ fn parses_panel_queries_without_filtering_panel_contents() {
         auto_convert: false,
         hidden: false,
         source_tabs: None,
-        source_nav_index: None,
     });
     let view = |destination| Some(PanelShortcutTarget::View(destination));
     assert_eq!(named_panel("refer", &layout), view(Destination::Tabs(id)));

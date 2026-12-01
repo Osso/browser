@@ -18,11 +18,16 @@ from history_check import Checks, click_word, enlarged_crop, navigate, read_log,
 from layout import (
     BOOKMARK_ROWS, BOOKMARK_STAR, BOOKMARK_STAR_REGION, BOOKMARKS_BUTTON,
     MENU_WIDTH, PANEL_REDDIT, PANEL_TABS, ROOT, SCREEN_HEIGHT, SIDEBAR_WIDTH,
-    bookmark_menu_item, bookmark_popup, page_crop,
+    BOOKMARK_POPUP_MAX_HEIGHT, bookmark_menu_item, bookmark_popup as popup_anchor, page_crop,
 )
 import seat as private_seat
 
 PAGE = page_crop(0, 0, 650, 340)
+
+
+def bookmark_popup(anchor, *, editor=False):
+    left, top, right, _ = popup_anchor(anchor, editor=editor)
+    return left, top, right, min(SCREEN_HEIGHT, top + BOOKMARK_POPUP_MAX_HEIGHT - 8)
 
 
 class BookmarkChecks(Checks):
@@ -331,20 +336,20 @@ def check_open_in_panel(checks, seat, panel, cedar):
     anchor = point_for(seat, panel, BOOKMARK_ROWS, "Aardvark")
     bounds = bookmark_popup(anchor)
     seat.click(*anchor, button="right")
-    menu = checks.check(seat, "bookmark offers Open in", popup_text(bounds, "open in"))
-    destinations = checks.check(seat, "Open in offers tabs, panels, windows, and named containers",
-                                popup_text(bounds, "new tab", "panel", "new window", "container"),
-                                action=lambda: click_word(seat, menu, bounds, "Open"))
+    checks.check(seat, "bookmark offers Open in", popup_text(bounds, "open in"))
+    checks.check(seat, "Open in offers tabs, panels, windows, and named containers",
+                 popup_text(bounds, "new tab", "panel", "new window", "container"),
+                 action=lambda: seat.click(*bookmark_menu_item(bounds, 0)))
     panels = checks.check(seat, "Panel submenu lists actual tab panels", popup_text(bounds, "tabs", "reddit", "youtube", "globalcomix"),
-                          action=lambda: click_word(seat, destinations, bounds, "Panel"))
+                          action=lambda: seat.click(*bookmark_menu_item(bounds, 2)))
     offset = len(read_log(seat))
-    checks.check(seat, "Open in Reddit loads the chosen URL", opens_tab(seat, cedar, "landing three", None, offset),
+    checks.check(seat, "Open in Reddit loads the URL without replacing the active page", opens_tab(seat, cedar, "landing two", None, offset),
                  action=lambda: click_word(seat, panels, bounds, "Reddit"))
     checks.check(seat, "the opened tab is in Reddit", panel_text("cedar meadow", absent=("bookmarks toolbar",)),
                  action=lambda: seat.click(*PANEL_REDDIT))
 
 
-def seed_tab_branch(profile, birch, cedar):
+def seed_tab_branch(profile, birch, cedar, alpine):
     path = profile / "data/browser/session.json"
     path.parent.mkdir(parents=True)
     window = {
@@ -353,9 +358,16 @@ def seed_tab_branch(profile, birch, cedar):
         "tabs": [
             {"id": 10, "panel": "tabs", "title": "Birch Grove", "url": birch},
             {"id": 11, "panel": "tabs", "parent": 10, "title": "Cedar Meadow", "url": cedar},
+            {"id": 12, "panel": "tabs", "title": "Alpine Final", "url": alpine,
+             "pinned": True, "custom_title": "Pinned Research", "color": 0x116699, "container": "work"},
         ],
     }
     path.write_text(json.dumps({"windows": [window]}))
+    settings = profile / "config/browser"
+    settings.mkdir(parents=True)
+    (settings / "containers.toml").write_text(
+        '[[container]]\nid="work"\nname="Work"\ncolor="orange"\nicon="briefcase"\n')
+    (settings / "prefs.toml").write_text('"mouse.navBookmarksPanelMidClickAction" = "convert"\n')
 
 
 def saved_layout(seat):
@@ -394,17 +406,17 @@ def save_tab_panel_branch(checks, seat, birch, cedar):
     return bounds
 
 
-def restore_converted_panel(checks, seat, birch, cedar):
+def restore_converted_panel(checks, seat, birch, cedar, alpine):
     context = (SIDEBAR_WIDTH // 2, SCREEN_HEIGHT // 2)
     bounds = bookmark_popup(context)
-    checks.check(seat, "bookmark panel offers a recent view and reverse conversion",
+    menu = checks.check(seat, "bookmark panel offers a recent view and reverse conversion",
                  popup_text(bounds, "switch to recent view", "convert to tabs panel"),
                  action=lambda: seat.click(*context, button="right"))
     month = datetime.now().strftime("%B, %Y").lower()
     checks.check(seat, "recent view groups child pages by month and keeps the linked root",
                  panel_text(month, "birch grove", "cedar meadow", absent=("other bookmarks",)),
-                 action=lambda: seat.click(*bookmark_menu_item(bounds, 1)))
-    checks.check(seat, "recent panel menu offers the tree view and conversion",
+                 action=lambda: click_word(seat, menu, bounds, "Switch"))
+    menu = checks.check(seat, "recent panel menu offers the tree view and conversion",
                  popup_text(bounds, "switch to tree view", "convert to tabs panel"),
                  action=lambda: seat.click(*context, button="right"))
 
@@ -413,18 +425,45 @@ def restore_converted_panel(checks, seat, birch, cedar):
         tabs = json.loads(path.read_text())["windows"][0]["tabs"]
         parent = next((tab for tab in tabs if tab.get("url") == birch), {})
         child = next((tab for tab in tabs if tab.get("url") == cedar), {})
+        pinned = next((tab for tab in tabs if tab.get("url") == alpine), {})
         linked = node(seat, "Tabs")["id"]
         model = saved_layout(seat)
         exists = any(p.get("linked_bookmark_folder") == linked for p in model.get("panels", []))
         tree_ok = bool(parent and child and child.get("parent") == parent["id"])
         visible = panel_text("birch grove", "cedar meadow", absent=(month,))(image)[0]
-        return exists and tree_ok and not model.get("auxiliary") and visible, f"parent={parent}; child={child}; layout={model}"
+        pin_ok = all(pinned.get(key) == value for key, value in {
+            "pinned": True, "custom_title": "Pinned Research", "color": 0x116699, "container": "work"
+        }.items())
+        return exists and tree_ok and pin_ok and not model.get("auxiliary") and visible, f"parent={parent}; child={child}; pin={pinned}; layout={model}"
 
-    checks.check(seat, "conversion back to tabs restores the live parent edge and saved link", restored,
-                 action=lambda: seat.click(*bookmark_menu_item(bounds, 3)))
+    seat.key("Escape")
+    checks.check(seat, "middle-click restores the conversion, hierarchy, pin, color, and container", restored,
+                 action=lambda: seat.click(*PANEL_TABS, button="middle"))
 
 
-def check_panel_round_trip(checks, seat, birch, cedar):
+def check_restore_reuses_tabs(checks, seat, urls, bounds):
+    path = seat.out / "data/browser/session.json"
+
+    def restored_ids():
+        tabs = json.loads(path.read_text())["windows"][0]["tabs"]
+        return sorted((tab["url"], tab["id"]) for tab in tabs if tab["url"] in urls)
+
+    before = restored_ids()
+    assert len(before) == len(urls), before
+    menu = checks.check(seat, "converted Tabs panel retains Restore from bookmarks",
+                       popup_text(bounds, "restore from bookmarks"),
+                       action=lambda: seat.click(*PANEL_TABS, button="right"))
+
+    def unchanged(image):
+        actual = restored_ids()
+        closed = popup_text(bounds, absent=("restore from bookmarks",))(image)[0]
+        return closed and actual == before, f"before={before}; after={actual}"
+
+    checks.check(seat, "restore reuses the three matching open tabs", unchanged,
+                 action=lambda: click_word(seat, menu, bounds, "Restore"))
+
+
+def check_panel_round_trip(checks, seat, birch, cedar, alpine):
     checks.check(seat, "private fixture restores a parent and child tab", panel_text("birch grove", "cedar meadow"))
     bounds = save_tab_panel_branch(checks, seat, birch, cedar)
     checks.check(seat, "the bookmark subpanel opens the active tab panel's linked folder",
@@ -443,7 +482,8 @@ def check_panel_round_trip(checks, seat, birch, cedar):
 
     checks.check(seat, "tab panel converts to a rooted bookmark instance", converted,
                  action=lambda: click_word(seat, menu, bounds, "Convert"))
-    restore_converted_panel(checks, seat, birch, cedar)
+    restore_converted_panel(checks, seat, birch, cedar, alpine)
+    check_restore_reuses_tabs(checks, seat, {birch, cedar, alpine}, bounds)
 
 
 def main():
@@ -462,6 +502,7 @@ def main():
     base = f"http://127.0.0.1:{server.server_address[1]}"
     birch = f"{base}/history-birch.html"
     cedar = f"{base}/history-cedar.html"
+    alpine = f"{base}/history-alpine.html"
     icon_url = f"{base}/links.html"
     checks = BookmarkChecks()
     try:
@@ -478,9 +519,9 @@ def main():
             panel = check_creation_and_sort(checks, seat, panel, cedar)
             check_open_in_panel(checks, seat, panel, cedar)
         round_trip = out / "round-trip"
-        seed_tab_branch(round_trip, birch, cedar)
+        seed_tab_branch(round_trip, birch, cedar, alpine)
         with private_seat.Seat(app, round_trip, scale=1.0, env=env) as seat:
-            check_panel_round_trip(checks, seat, birch, cedar)
+            check_panel_round_trip(checks, seat, birch, cedar, alpine)
     finally:
         server.shutdown()
         server.server_close()

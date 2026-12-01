@@ -539,6 +539,5 @@ fn bookmarks_panel_definition(
         auto_convert,
         hidden: false,
         source_tabs: None,
-        source_nav_index: None,
     }
 }

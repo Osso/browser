@@ -24,7 +24,7 @@ from history_check import (
 from layout import (
     CLOCK, FIRST_TAB_ROW, HIDDEN_PANELS_BUTTON, HISTORY_DAYS,
     HISTORY_FAVICON_X, SIDEBAR_SEARCH_CLICK, HIDDEN_PANELS_ROWS, PANEL_TABS, RECENT_ROWS,
-    ROOT, SIDEBAR_WIDTH, STYLE, TAB_LIST_REGION, TAB_LIST_TOP, TAB_PITCH,
+    ROOT, SCREEN_HEIGHT, SIDEBAR_WIDTH, STYLE, TAB_LIST_REGION, TAB_LIST_TOP, TAB_PITCH,
     panel_nav_slot, seat_px, tab_row,
 )
 from seat import FIXTURES, Seat, serve_fixtures
@@ -32,6 +32,9 @@ from tab_menu_check import text_positions
 
 FAVICON_COLOR = (24, 229, 183)
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
+BOTTOM_BUTTON_Y = SCREEN_HEIGHT - STYLE["NAV_HEIGHT"] // 2
+BOTTOM_RECENT = (4 + STYLE["NAV_HEIGHT"] // 2, BOTTOM_BUTTON_Y)
+BOTTOM_HISTORY = (BOTTOM_RECENT[0] + 4 + STYLE["NAV_HEIGHT"], BOTTOM_BUTTON_Y)
 
 
 def contains(bounds, *present, absent=()):
@@ -88,7 +91,9 @@ def check_single(checks, seat, base):
 
     def listed(image):
         text = region(image, RECENT_ROWS)
-        matched = "recently closed" in text and "birch grove" in text and bool(re.search(r"\d\d:\d\d", text))
+        time_bounds = (SIDEBAR_WIDTH - 48, RECENT_ROWS[1] + STYLE["TAB_HEIGHT"], SIDEBAR_WIDTH - 6, RECENT_ROWS[1] + 2 * STYLE["TAB_HEIGHT"] + 12)
+        clock = region(image, time_bounds, psm=7)
+        matched = "recently closed" in text and "birch grove" in text and bool(re.search(r"\d\d:\d\d", clock))
         if not matched:
             return False, text
         x = 2 * STYLE["MARGIN"] + seat_px(6) + STYLE["FAVICON"] // 2
@@ -225,7 +230,7 @@ def check_domain_and_folding(checks, seat):
     image = checks.check(seat, "repeat control reveals the second recorded visit", contains(HISTORY_DAYS, "Birch Grove", absent=("Show 1 more",)),
                          action=lambda: click_word(seat, image, HISTORY_DAYS, "more"))
     birch = word_point(image, HISTORY_DAYS, "Birch")
-    tooltip_bounds = (0, HISTORY_DAYS[1], 2 * SIDEBAR_WIDTH, HISTORY_DAYS[3])
+    tooltip_bounds = (SIDEBAR_WIDTH + 3, birch[1] + 14, 2 * SIDEBAR_WIDTH, birch[1] + 70)
     checks.check(seat, "hovering a visit reveals its URL", contains(tooltip_bounds, "history-birch"),
                  action=lambda: seat.move(*birch))
     checks.check(seat, "favicon filters by exact host without navigating", contains(
@@ -245,7 +250,7 @@ def check_menu(checks, seat, base):
     history_menu_action(checks, seat, "Birch", "Copy titles", "titles", clipboard_is(seat, "Birch Grove"))
     history_menu_action(checks, seat, "Cedar", "Copy URLs", "URLs", clipboard_is(seat, url(base.replace("127.0.0.1", "localhost"), "cedar")))
     history_menu_action(checks, seat, "Birch", "Delete visits", "visits", deletion_visible(seat, "Birch Grove", 1))
-    history_menu_action(checks, seat, "Reference", "Delete sites", "sites", deletion_visible(seat, "Reference", 0))
+    check_prefix_delete_keeps_search(checks, seat)
     checks.check(seat, "delete site removes a suffix-host URL with the same prefix", count_title(seat, "Suffix Page", 0))
     checks.check(seat, "delete site leaves the other scheme in the history file", count_title(seat, "Other Scheme", 1))
     checks.check(seat, "delete site leaves staged local history intact", count_title(seat, "Cedar Meadow", 1))
@@ -254,6 +259,26 @@ def check_menu(checks, seat, base):
     image = checks.check(seat, "hidden menu opens the History panel", contains(HISTORY_DAYS, "Today", "Cedar Meadow"),
                          action=lambda: open_subpanel(seat, "History"))
     check_history_row_drop(checks, seat, base, image)
+    overlay = (0, SCREEN_HEIGHT // 4, SIDEBAR_WIDTH, SCREEN_HEIGHT - STYLE["NAV_HEIGHT"])
+    checks.check(seat, "bottom History opens an overlay over the surviving Tabs tree", contains(overlay, "History", "Today", "Cedar Meadow"),
+                 action=lambda: seat.click(*BOTTOM_HISTORY))
+    checks.check(seat, "closing the bottom History overlay leaves the tab tree", contains(TAB_LIST_REGION, "Cedar Meadow", absent=("Today",)),
+                 action=lambda: seat.click(*BOTTOM_HISTORY))
+    checks.check(seat, "bottom Recently closed opens at the bottom of the tab sidebar", contains((0, SCREEN_HEIGHT - 140, SIDEBAR_WIDTH, SCREEN_HEIGHT), "Recently closed"),
+                 action=lambda: seat.click(*BOTTOM_RECENT))
+
+
+def check_prefix_delete_keeps_search(checks, seat):
+    def filter_reference():
+        seat.key("f", ("ctrl",))
+        seat.type("Reference")
+
+    search_area = (0, HIDDEN_PANELS_ROWS[1], SIDEBAR_WIDTH, HISTORY_DAYS[3])
+    checks.check(seat, "History can filter to the selected site", contains(search_area, "Reference", absent=("Cedar Meadow",)),
+                 action=filter_reference)
+    history_menu_action(checks, seat, "Reference", "Delete sites", "sites", count_title(seat, "Reference", 0))
+    checks.check(seat, "Delete sites retains the query and displays no matching visits", contains(search_area, "Reference", "No history", absent=("Cedar Meadow",)))
+    seat.key("Escape")
 
 
 def check_history_row_drop(checks, seat, base, image):

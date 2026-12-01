@@ -273,8 +273,6 @@ pub struct AuxiliaryPanel {
     pub hidden: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_tabs: Option<Panel>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source_nav_index: Option<usize>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -283,6 +281,8 @@ pub struct PanelLayout {
     panels: Vec<Panel>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     auxiliary: Vec<AuxiliaryPanel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    nav_order: Option<Vec<PanelId>>,
 }
 
 impl Default for PanelLayout {
@@ -308,6 +308,7 @@ impl Default for PanelLayout {
             next_id: presets.len(),
             panels,
             auxiliary: Vec::new(),
+            nav_order: None,
         }
     }
 }
@@ -358,27 +359,32 @@ impl PanelLayout {
         self.next_id += 1;
         let id = panel.id;
         self.auxiliary.push(panel);
+        if let Some(order) = &mut self.nav_order {
+            order.push(id);
+        }
         id
     }
 
     pub fn expanded_nav_ids(&self) -> Vec<PanelId> {
-        let mut ids: Vec<_> = self.panels.iter().map(|panel| panel.id).collect();
-        ids.extend(
-            self.auxiliary
+        self.nav_order.clone().unwrap_or_else(|| {
+            self.panels
                 .iter()
-                .filter(|panel| panel.source_nav_index.is_none())
-                .map(|panel| panel.id),
-        );
-        let mut converted: Vec<_> = self
-            .auxiliary
-            .iter()
-            .filter_map(|panel| Some((panel.source_nav_index?, panel.id)))
-            .collect();
-        converted.sort_unstable();
-        for (index, id) in converted {
-            ids.insert(index.min(ids.len()), id);
+                .map(|panel| panel.id)
+                .chain(self.auxiliary.iter().map(|panel| panel.id))
+                .collect()
+        })
+    }
+
+    fn retain_nav_order(&mut self) {
+        if self.nav_order.is_none() {
+            self.nav_order = Some(self.expanded_nav_ids());
         }
-        ids
+    }
+
+    fn remove_from_nav_order(&mut self, id: PanelId) {
+        if let Some(order) = &mut self.nav_order {
+            order.retain(|&entry| entry != id);
+        }
     }
 
     pub fn replace_tabs_with_bookmarks(
@@ -390,37 +396,35 @@ impl PanelLayout {
             return Err("The last tab panel cannot be converted.".into());
         }
         let index = self.index(id).ok_or("Tab panel does not exist.")?;
-        bookmarks.source_nav_index = self
-            .expanded_nav_ids()
-            .iter()
-            .position(|&entry| entry == id);
+        self.retain_nav_order();
         bookmarks.id = id;
         bookmarks.source_tabs = Some(self.panels.remove(index));
         self.auxiliary.push(bookmarks);
         Ok(())
     }
 
-    pub fn replace_bookmarks_with_tabs(&mut self, mut tabs: Panel) -> Result<(), String> {
+    pub fn replace_bookmarks_with_tabs(&mut self, tabs: Panel) -> Result<(), String> {
         let id = tabs.id;
         let index = self
             .auxiliary
             .iter()
             .position(|panel| panel.id == id)
             .ok_or("Bookmark panel does not exist.")?;
+        self.retain_nav_order();
         let nav = self.expanded_nav_ids();
         let tabs_before = nav
             .iter()
             .take_while(|&&entry| entry != id)
             .filter(|&&entry| self.find(entry).is_some())
             .count();
-        let previous = self.auxiliary.remove(index);
-        tabs.id = previous.id;
+        self.auxiliary.remove(index);
         self.panels.insert(tabs_before, tabs);
         Ok(())
     }
 
     pub fn remove_auxiliary(&mut self, id: PanelId) {
         self.auxiliary.retain(|panel| panel.id != id);
+        self.remove_from_nav_order(id);
     }
 
     pub fn update(&mut self, panel: Panel) {
@@ -434,7 +438,12 @@ impl PanelLayout {
         let id = self.next_id;
         self.next_id += 1;
         panel.id = id;
+        let last = self.panels.last().map(|panel| panel.id);
         self.panels.push(panel);
+        if let Some(order) = &mut self.nav_order {
+            let index = last.and_then(|last| order.iter().position(|&entry| entry == last));
+            order.insert(index.map_or(0, |index| index + 1), id);
+        }
         id
     }
 
@@ -443,6 +452,7 @@ impl PanelLayout {
             return;
         }
         self.panels.retain(|panel| panel.id != id);
+        self.remove_from_nav_order(id);
         for panel in &mut self.panels {
             if panel.move_excluded_to == Some(id) {
                 panel.move_excluded_to = None;
@@ -457,6 +467,18 @@ impl PanelLayout {
         let Some(to) = self.index(target) else { return };
         let panel = self.panels.remove(from);
         self.panels.insert(to, panel);
+        if let Some(order) = &mut self.nav_order {
+            let from = order
+                .iter()
+                .position(|&id| id == source)
+                .expect("registered panel");
+            let to = order
+                .iter()
+                .position(|&id| id == target)
+                .expect("registered panel");
+            order.remove(from);
+            order.insert(to, source);
+        }
     }
 
     fn index(&self, id: PanelId) -> Option<usize> {
@@ -506,6 +528,12 @@ impl PanelLayout {
                 return Err(format!("invalid panel {name:?} (ID {id})"));
             }
         }
+        if let Some(order) = &self.nav_order {
+            let placed: HashSet<_> = order.iter().copied().collect();
+            if placed != ids || placed.len() != order.len() {
+                return Err("Navigation order must contain every panel once.".into());
+            }
+        }
         Ok(())
     }
 
@@ -533,7 +561,6 @@ mod tests {
     #[test]
     fn conversion_keeps_panel_identity_position_and_tab_settings_through_reload() {
         let mut layout = PanelLayout::default();
-        let before = layout.expanded_nav_ids();
         let original = layout.find(1).unwrap().clone();
         let bookmarks = AuxiliaryPanel {
             id: usize::MAX,
@@ -546,8 +573,16 @@ mod tests {
             auto_convert: true,
             hidden: true,
             source_tabs: None,
-            source_nav_index: None,
         };
+        let archive = layout.save_auxiliary(AuxiliaryPanel {
+            name: "Archive".into(),
+            ..bookmarks.clone()
+        });
+        let reference = layout.save_auxiliary(AuxiliaryPanel {
+            name: "Reference".into(),
+            ..bookmarks.clone()
+        });
+        let before = layout.expanded_nav_ids();
         layout.replace_tabs_with_bookmarks(1, bookmarks).unwrap();
         assert_eq!(layout.expanded_nav_ids(), before);
         let mut layout: PanelLayout = toml::from_str(&toml::to_string(&layout).unwrap()).unwrap();
@@ -560,6 +595,17 @@ mod tests {
         assert_eq!(layout.expanded_nav_ids(), before);
         assert_eq!(layout.find(1), Some(&original));
         assert!(layout.find_auxiliary(1).is_none());
+        layout
+            .replace_bookmarks_with_tabs(Panel {
+                id: reference,
+                name: "Reference".into(),
+                ..Panel::default()
+            })
+            .unwrap();
+        assert_eq!(layout.expanded_nav_ids(), before);
+        layout.remove_auxiliary(archive);
+        assert!(!layout.expanded_nav_ids().contains(&archive));
+        layout.validate().unwrap();
     }
 
     #[test]
