@@ -11,7 +11,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from presenter_lifetime_check import ATTACH, navigate
+from presenter_lifetime_check import measure_buffers, navigate
 from seat import Seat, serve_fixtures
 
 FATAL_DIAGNOSTIC = re.compile(
@@ -25,7 +25,8 @@ FATAL_DIAGNOSTIC = re.compile(
 def wait_for_page(log: Path, child: subprocess.Popen):
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline and child.poll() is None:
-        if ATTACH.search(log.read_text(errors="replace")):
+        _, frames, _, _ = measure_buffers(log.read_text(errors="replace"))
+        if frames:
             return
         time.sleep(0.1)
     raise RuntimeError(f"browser did not present a page; see {log}")
@@ -46,7 +47,10 @@ def disconnect(out: Path, binary: Path, url: str) -> tuple[int, str]:
                     navigate(seat, url)
                     wait_for_page(log, child)
                     display.shutdown(socket.SHUT_RDWR)
-                    status = child.wait(timeout=10)
+                    try:
+                        status = child.wait(timeout=10)
+                    except subprocess.TimeoutExpired as error:
+                        raise RuntimeError(f"browser stayed alive after disconnect; see {log}") from error
                     # The compositor must still respond: only this browser lost its socket.
                     seat.run("niri", "msg", "--json", "windows")
                 finally:

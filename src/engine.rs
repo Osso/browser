@@ -309,8 +309,7 @@ impl Engine {
     pub(crate) fn exit_if_display_failed(&self) {
         // SAFETY: The app calls this from GPUI's quit observer, before GPUI drops the display.
         if let Some(errno) = unsafe { presenter::failure::display_failure_errno(self.display) } {
-            presenter::failure::log_display_failure(errno);
-            std::process::exit(1);
+            presenter::failure::exit_display_failure(errno);
         }
     }
 

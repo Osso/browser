@@ -54,7 +54,7 @@ fn poll_for_hangup(fd: std::os::fd::RawFd) -> bool {
     ready > 0 && poll_fd.revents & hangup != 0
 }
 
-pub(crate) fn log_display_failure(errno: NonZeroI32) {
+pub(crate) fn exit_display_failure(errno: NonZeroI32) -> ! {
     // GPUI and the presenter can detect the same fatal error independently.
     DISPLAY_FAILURE_LOGGED.call_once(|| {
         let error = io::Error::from_raw_os_error(errno.get());
@@ -63,6 +63,7 @@ pub(crate) fn log_display_failure(errno: NonZeroI32) {
             Some(errno.get()),
         );
     });
+    std::process::exit(1);
 }
 
 pub(super) fn log_diagnostics(failure: &str, errno: Option<i32>) {

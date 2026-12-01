@@ -68,13 +68,12 @@ pub fn install(presenter: Rc<RefCell<Presenter>>) {
     PRESENTER.with(|slot| *slot.borrow_mut() = Some(presenter));
 }
 
-pub fn log_start_failure(display: WaylandObject) {
+pub(crate) fn log_start_failure(display: WaylandObject) {
     // SAFETY: GPUI keeps the display live until the engine thread returns.
     if let Some(errno) = unsafe { failure::display_failure_errno(display) } {
-        failure::log_display_failure(errno);
-    } else {
-        failure::log_diagnostics("presenter could not start", None);
+        failure::exit_display_failure(errno);
     }
+    failure::log_diagnostics("presenter could not start", None);
 }
 
 fn installed() -> Result<Rc<RefCell<Presenter>>, String> {
@@ -461,8 +460,7 @@ impl Dispatcher {
         log::error!("{message}");
         // SAFETY: The queue borrows GPUI's display while GPUI runs.
         if let Some(errno) = unsafe { failure::display_failure_errno(display) } {
-            failure::log_display_failure(errno);
-            return;
+            failure::exit_display_failure(errno);
         }
         let errno = match error {
             DispatchError::Backend(WaylandError::Io(error)) => error.raw_os_error(),

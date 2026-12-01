@@ -60,10 +60,10 @@ after both tabs and the shell have started.
 
 The presenter retains its existing reader error log. If the shared display
 is still healthy, the reader sends `Event::Failed` through the engine to the
-window. If GPUI leaves its event loop with a fatal libwayland error or a socket
-hangup, the quit observer exits with status 1. It checks while GPUI still owns
-the display, even if the presenter has not reported an error. No path restarts
-or reconnects.
+window. If the shared display has a fatal libwayland error or socket hangup,
+the reader exits the process with status 1. GPUI may stop before the reader
+reports an error, so the quit observer makes the same check while GPUI still
+owns the display. No path restarts or reconnects.
 
 A failure adds one diagnostic line with errno, the highest sampled
 client-side Wayland ID (DMA-BUF global, buffer params and frame callbacks),
