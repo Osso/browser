@@ -69,6 +69,14 @@ impl Sessions {
         self.private.get(&window)
     }
 
+    pub fn find_for_window(
+        &self,
+        window: WindowId,
+        container: Option<&ContainerId>,
+    ) -> Option<&Session> {
+        self.private(window).or_else(|| self.find(container))
+    }
+
     pub fn close_private(&mut self, window: WindowId) {
         self.private.remove(&window);
     }

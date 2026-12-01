@@ -63,7 +63,9 @@ def check_isolation(probe, profile):
     contents = history.read_text()
     require(probe.server.url("Birch") in contents, "normal control visit was not persisted")
     for title in ("Atlas", "Cedar"):
-        require(probe.server.url(title) not in contents, f"private {title} visit reached history")
+        url = probe.server.url(title)
+        require(url not in contents, f"private {title} visit reached history")
+        require(url not in probe.engine_log(), f"private {title} address reached the debug log")
     session = profile / "data/browser/session.json"
     saved = json.loads(session.read_text())["windows"]
     require(len(saved) == 1, f"saved {len(saved)} windows while private was open")

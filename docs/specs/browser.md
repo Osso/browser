@@ -36,9 +36,10 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [x] `windows.picker_previews` defaults to off. When enabled, the picker shows screenshots of the destination windows' active web pages (`windows_check.py`; `window_title_uses_sidebery_defaults_and_expands_the_panel_prefix`).
 - [x] Open windows restore with their own tabs, tree and selections. Closing a non-last window removes it from the next session; closing the last window keeps its snapshot. `Ctrl+Shift+Q` quits with all open windows in the next session (`windows_check.py`; `session_check.py`).
 - [x] Moving an unopened restored tab preserves its URL, container and place in the destination without loading until activation (`windows_check.py`).
-- [ ] `Ctrl+Shift+P` opens a visibly marked private window. All tabs in it share one ephemeral website-data store, isolated from normal windows and other private windows. Closing the window discards that store. Container defaults and site rules do not apply.
-- [ ] Private browsing adds no visits, Recently Closed entries, favicon cache files, or restorable window snapshots.
-- [ ] The tab menu reopens tabs in a new or existing window of the opposite kind, then removes the originals. The bookmark menu can open a bookmark in a new private window.
+- [x] `Ctrl+Shift+P` opens a visibly marked private window. Its tabs share an ephemeral website-data store that normal windows cannot read. Closing the window discards that store. Container defaults and site rules do not apply (`private_windows_check.py`: cookie isolation with a named container and matching site rule).
+- [x] Private visits and closed tabs do not appear in History, Recently Closed, or the saved window session. Browser navigation diagnostics omit private addresses (`private_windows_check.py`).
+- [ ] Private favicons do not enter the on-disk session icon cache.
+- [x] The tab menu reopens tabs in a new or existing window of the opposite kind, then removes the originals. The bookmark menu can open a bookmark in a new private window (`private_windows_check.py`).
 
 ### Input
 
@@ -195,8 +196,9 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] Drag hover activates the tab from its body and toggles its branch from the indent-side drop region by default. Both delays are 750 ms. The configured modifier skips its own delay, and releasing it does not repeat the branch toggle (`tree_check.py`: `drag_hover`, `drag_modifier`; `tab_drag.rs`: modifier delay test).
 - [x] Dropping on a panel button moves the whole branch to the destination's end by default, or to its start by preference (`tabs.rs`: `dropping_on_a_panel_uses_its_requested_edge_and_preserves_the_branch`; `tree_check.py`: `panel_drop_start`).
 - [x] Hover over a hidden-panels button to reveal its drop targets. Hover over a visible panel button to switch panels. It does not move the branch until the pointer releases over a drop target (`tree_check.py`: `hover_switches_panel`, `hidden_panel_drop`).
-- [ ] Hover over a bookmarks panel button or the linked bookmarks launcher to open the associated folder during a drag.
-- [ ] A tab drag released outside the source window tears off the branch into a new window after the configured minimum delay (350 ms by default). Data mode does not tear off or export the branch. External text and URL drops and cross-window drag and drop require a typed platform drag transport.
+- [x] Hover over a bookmarks panel button or the linked bookmarks launcher to open the associated folder during a drag (`window_drag_check.py`: `linked-hover`).
+- [x] A tab drag released outside the source window tears off the branch into a new window after the configured minimum delay (350 ms by default). Data mode does not tear off the branch (`window_drag_check.py`: `outside-win`, `handoff-probe`).
+- [ ] Data mode exports tab URLs. External link and text drops and same-process cross-window drag and drop need a platform drag transport that carries non-file payloads. In the headless niri seat, an app-global payload alone cannot deliver a stationary release to the destination (`window_drag_check.py`: `handoff-probe`).
 
 ### Tab menu and selection
 
@@ -379,13 +381,14 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - `src/main.rs` — reads desktop text scale and opens the profile
 - `src/browser_app.rs` — shares the profile and engine across windows; coordinates lifecycle, events and session persistence
 - `src/browser/windows.rs` and `src/browser/window_picker.rs` — independent window state, tab moves and the destination picker
+- `src/browser/private_windows.rs` — private chrome and reopen actions that keep the tabs but not their storage or back/forward history
 - `src/engine/windows.rs` — window-scoped views, viewport sizing and previews
 - `src/engine.rs`, `src/engine/tab_unload.rs` — WebKit thread: views, input dispatch, tab lifecycle and unloaded session state
 - `src/session.rs`, `src/browser/previous_session.rs` — session file, favicon cache, debounced saves, and startup restoration
 - `src/engine/session_history.rs` — WebKit back/forward state capture and decoding
 - `src/tabs/session_nodes.rs` — ordered tree restoration
 - `src/browser/sidebar/tab_rows.rs` — virtual tab rows, including tab search results
-- `src/engine/sessions.rs` — shared ephemeral session, named session storage and site filters
+- `src/engine/sessions.rs` — normal sessions and site filters, plus an ephemeral session per private window
 - `src/engine/tab_containers.rs` — same-tab view replacement for site routing and manual container changes
 - `src/containers.rs` — container file, validation and most-specific host rules
 - `src/wpe_display.rs` — `WPEDisplay` / `WPEView` subclasses that route `render_buffer` to the presenter

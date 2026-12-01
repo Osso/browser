@@ -64,10 +64,13 @@ def drag(probe, source, destination):
 def check_outside(probe):
     first, source = side_by_side(probe)
     require(first != source, "fixture did not open separate browser windows")
+    focus(probe.seat, source)
     # Move from the right window to its left, beyond x=0 in source-local coordinates.
     drag(probe, sidebar_text(probe, "Birch", HALF), (SIDEBAR_WIDTH + 85, 320))
-    new = window_id(probe, "Birch")
-    require(new != source, "a release left of the source viewport did not tear off")
+    wait_for("a release left of the source viewport did not tear off", lambda: next((
+        w for w in browser_windows(probe.seat) if w["id"] not in (source, first)
+        and "Birch" in (w["title"] or "")), None))
+    require(probe.server.count("Birch") == 1, "tear-off reloaded the original tab")
     require(window_id(probe, "Atlas") == first, "the unrelated window changed")
 
 

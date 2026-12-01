@@ -1218,10 +1218,10 @@ impl EngineState {
         window: WindowId,
         container: Option<&ContainerId>,
     ) -> Result<(WebView, wpe_platform::View), String> {
-        let private = self.sessions.private(window);
-        let session = private.or_else(|| self.sessions.find(container));
+        let session = self.sessions.find_for_window(window, container);
         let session = session.ok_or_else(|| format!("unknown container {container:?}"))?;
-        let manager = session_content_manager(private.is_some());
+        let private = self.sessions.private(window).is_some();
+        let manager = session_content_manager(private);
         session.add_site_filter(&manager);
         let web_view = WebView::builder()
             .display(&self.display)
@@ -1412,19 +1412,20 @@ fn connect_signals(
     events: &UnboundedSender<Event>,
     hooks: OpenHooks,
 ) -> glib::SignalHandlerId {
+    let private = hooks.private_window.is_some();
     let tx = events.clone();
     web_view.connect_title_notify(move |web_view| {
         let title = web_view.title().map(String::from).unwrap_or_default();
-        send_event(&tx, Event::Title { tab, title });
+        send_page_identity(&tx, Event::Title { tab, title }, private);
     });
-    connect_navigation_signals(tab, web_view, events);
-    if hooks.private_window.is_none() {
+    connect_navigation_signals(tab, web_view, events, private);
+    if !private {
         session_history::connect_history_signals(tab, web_view, events);
     }
     connect_cursor_signal(tab, web_view, events);
     connect_state_signals(tab, web_view, events);
     send_navigation(tab, web_view, events);
-    if hooks.private_window.is_none() {
+    if !private {
         hooks.connect_site_routes(tab, web_view);
     }
     connect_open_signals(tab, web_view, hooks);
@@ -1434,11 +1435,16 @@ fn connect_signals(
     })
 }
 
-fn connect_navigation_signals(tab: TabId, web_view: &WebView, events: &UnboundedSender<Event>) {
+fn connect_navigation_signals(
+    tab: TabId,
+    web_view: &WebView,
+    events: &UnboundedSender<Event>,
+    private: bool,
+) {
     let tx = events.clone();
     web_view.connect_uri_notify(move |web_view| {
         let uri = web_view.uri().map(String::from).unwrap_or_default();
-        send_event(&tx, Event::Uri { tab, uri });
+        send_page_identity(&tx, Event::Uri { tab, uri }, private);
         send_navigation(tab, web_view, &tx);
     });
     let tx = events.clone();
@@ -1651,6 +1657,14 @@ fn intercept_background_link(
     true
 }
 
+fn send_page_identity(events: &UnboundedSender<Event>, event: Event, private: bool) {
+    if private {
+        emit_event(events, event);
+    } else {
+        send_event(events, event);
+    }
+}
+
 fn send_event(events: &UnboundedSender<Event>, event: Event) {
     match &event {
         Event::Favicon { tab, png } => {
@@ -1675,6 +1689,10 @@ fn send_event(events: &UnboundedSender<Event>, event: Event) {
         }
         _ => log::debug!("webkit event: {event:?}"),
     }
+    emit_event(events, event);
+}
+
+fn emit_event(events: &UnboundedSender<Event>, event: Event) {
     if events.unbounded_send(event).is_err() {
         log::debug!("webkit event receiver is gone");
     }
