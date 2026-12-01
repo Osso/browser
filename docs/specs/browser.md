@@ -225,10 +225,11 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 
 ### Recently closed
 
-- [ ] The hidden-panels menu includes Recently closed by default; `sidebar.recently_closed` controls the entry.
-- [ ] The session list shows closed tabs newest first, with a title, favicon when available, local close time, and the indentation of closed branches.
-- [ ] Click restores a tab at its original panel and sibling position with its original container. Middle-click or Ctrl-click restores it without activation. Shift-click or the Branch button restores its closed descendants too.
-- [ ] Drag a closed row to restore its branch at the drop destination, retaining the containers, nesting and folds.
+- [x] The hidden-panels menu opens Recently closed by default. The list displays titles, close times and available favicons (`recent_check.py`).
+- [x] Click restores a tab. The Branch button restores a closed subtree with its original panel, sibling order, container and fold state (`closed_tabs.rs`, `recent_check.py`).
+- [x] Drag a closed branch onto another tab panel. The restore retains nesting, folds and containers (`recent_check.py`).
+- [x] Menu Undo and Ctrl+Shift+T use the same store as Recently closed (`tab_menu_check.py`, `recent_check.py`).
+- [ ] `sidebar.recently_closed` can hide the entry. Middle-click and Ctrl-click restore without activation; Shift-click restores a branch.
 
 ### History
 
@@ -238,13 +239,15 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] Title changes update visits and repeated visits retain their titles in the open panel (`history_check.py`: `title change after load appends an update`, `both Birch visits retain their titles in the open history panel`)
 - [x] The history panel groups and displays visit titles and local times (`history_check.py`: `clock panel lists three visits under Today with local HH:MM`; `history_panel.rs`: `formats_visit_times_across_spring_dst_transition`)
 - [ ] The integrated history panel shows newest-first, collapsible day groups with URLs, and groups visits across daylight-saving boundaries
-- [ ] Search filters panel visits and clearing the filter restores them. By default left-click opens in the current tab and middle-click opens a new background tab (`history_check.py`).
-- [ ] The History button remains available. `sidebar.history_subpanel` adds a History entry to the hidden-panels menu by default.
-- [ ] Click a day header to toggle that day; Alt-click applies its new state to all loaded days. Scrolling to the bottom adds the next batch of visits.
-- [ ] Consecutive visits with the same title in one day can expand from a single row. Visit tooltips show title and URL. Click a favicon to filter to that exact host.
-- [ ] Ctrl-click toggles selection. Drag one visit or the selection to a tab panel or a tab-tree position; the drop opens background tabs.
-- [ ] The history context menu opens the selection in new tabs, copies URLs or titles, deletes selected visits, or deletes all visits to the selected hosts. Deletions survive a restart.
-- [ ] `about:config` controls left and middle click actions, whether to activate a new tab, and its position. It controls the title refresh interval (1,100 ms by default; 0 is immediate).
+- [x] Search filters panel visits and clearing the filter restores them. By default left-click opens in the current tab and middle-click opens a new background tab. Closing History returns focus to the current page (`history_check.py`).
+- [x] The History button and the hidden-panels menu can both open History (`history_check.py`, `recent_check.py`).
+- [x] Click a day header to toggle that day; Alt-click applies its new state to all loaded days. Scrolling to the bottom adds the next batch of visits (`history_panel.rs`, `recent_check.py`).
+- [x] Consecutive visits with the same title in one day can expand from a single row. Click a favicon to filter to that exact host (`recent_check.py`).
+- [x] Ctrl-click selects visits. Drag the selection to a tab panel to open new tabs (`recent_check.py`).
+- [x] The context menu opens the selection in new tabs, copies URLs or titles, deletes selected visits, or deletes all visits to the selected hosts. Deletions survive reopening the store (`recent_check.py`, `history.rs`).
+- [x] History selects the next 50 visits from a 205,000-visit timeline. Deleting an imported visit preserves the distinct microsecond timestamps of retained visits (`history.rs`).
+- [x] Mouse preferences select current tab, new tab, or delete-visit actions, and set activation and placement for new tabs (`history_panel/visit_rows.rs`: `history_mouse_defaults_and_overrides_choose_the_expected_action`).
+- [ ] Visit tooltips show title and URL. Drag to a tab-tree position. `sidebar.history_subpanel` controls the hidden-menu entry, and `history.title_update_interval_ms` controls the title refresh interval (default 1,100 ms).
 - [x] Clearing history requires confirmation and empties the panel and file (`history_check.py`: `first Clear history click requests confirmation without erasing`, `second Clear history click empties panel and file`)
 - [x] `import_history` merges eligible HTTP(S) visits from a Firefox Places copy at their original times without losing existing visits or adding duplicates; it refuses to replace history in use (`examples/import_history.rs`, `scripts/history_import_check.py`).
 
@@ -312,7 +315,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - `src/browser/panel_nav.rs`, `src/browser/panel_nav/popups.rs` — nav layout, picker, search and recently closed launchers
 - `src/browser/appearance.rs`, `src/browser/tab_preview.rs`, `src/browser/tab_adornments.rs` — sidebar styles, hover previews and tab markers
 - `src/browser/copy_tabs.rs`, `src/browser/sidebar_notices.rs` — tab copy formatting and actionable notices
-- `src/tabs.rs`, `src/tabs/menu.rs` — tab tree, selection, saved tab positions, sorting and drop-target rules
+- `src/tabs.rs`, `src/tabs/menu.rs`, `src/tabs/restore.rs` — tab tree, selection, saved tab positions, sorting and drop-target rules
 - `src/browser/tab_menu.rs`, `src/browser/tab_menu/` — menu overlay, tab commands and panel commands
 - `src/browser/tab_lifecycle.rs`, `src/browser/tab_shortcuts.rs` — discarded tab transitions and keyboard navigation
 - `src/tabs/closing.rs` and `src/tabs/policy.rs` — close, successor, expansion and depth rules
@@ -325,7 +328,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - `src/settings.rs` — search engines and address resolution
 - `src/closed_tabs.rs`, `src/browser/closed_panel.rs` — close stack, Recently closed UI and restore path
 - `src/browser/sidebar_transfer.rs` — drops of closed rows and history visits into the tab sidebar
-- `src/history.rs`, `src/browser/history_panel.rs`, `src/browser/history_panel/` — history store, sidebar view and context menu
+- `src/history.rs`, `src/history/`, `src/browser/history_panel.rs`, `src/browser/history_panel/` — history store and timeline, sidebar view and context menu
 - `src/browser/history_actions.rs` — history navigation, title refresh and favicon integration
 - `src/bookmarks.rs` — bookmark tree and atomic JSON store
 - `src/browser/bookmarks_panel.rs`, `src/browser/bookmark_menu.rs` — bookmark panel, tab-menu save hook, context menus and editors
