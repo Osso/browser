@@ -16,7 +16,7 @@ use super::sidebar_search::Destination;
 use super::style::{self, icon, scaled_px};
 use super::tab_adornments::urgent_dot;
 use super::tab_menu::Target;
-use super::{Browser, SidebarView, ToggleSearch};
+use super::{Browser, ToggleSearch};
 use crate::panel_layout::{
     AuxiliaryPanelKind, CustomPanelIcon, NavControl, NavItem, Panel, nav_items,
 };

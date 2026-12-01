@@ -189,6 +189,10 @@ impl Browser {
             Action::Settings => self.edit_auxiliary_panel_popup(id, window, cx),
             Action::Hide => {
                 self.set_auxiliary_panel_hidden(id, true, cx);
+                if self.active_auxiliary == Some(id) {
+                    self.active_auxiliary = None;
+                    self.show_sidebar_view(SidebarView::Tabs, window, cx);
+                }
             }
             Action::Remove => self.remove_auxiliary_panel(id, window, cx),
             _ => unreachable!("not an action for a configured panel"),

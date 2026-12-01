@@ -134,8 +134,14 @@ impl Browser {
         if !self.prefs.borrow().bool("sidebar.subpanel_bookmarks") {
             return;
         }
-        if self.sidebar_view == SidebarView::Bookmarks && self.bookmarks.subpanel.is_some() {
-            self.show_sidebar_view(SidebarView::Tabs, window, cx);
+        if self.sidebar_view == SidebarView::Bookmarks
+            && let Some(subpanel) = &self.bookmarks.subpanel
+        {
+            if subpanel.depth + 1 < subpanel.path.len() {
+                self.browse_linked_bookmark_path(1, cx);
+            } else {
+                self.show_sidebar_view(SidebarView::Tabs, window, cx);
+            }
             return;
         }
         self.ensure_bookmarks_loaded(cx);
@@ -207,7 +213,7 @@ impl Browser {
 
 fn subpanel_button(label: &'static str, step: isize, cx: &mut Context<Browser>) -> Stateful<Div> {
     div()
-        .id(("bookmark-subpanel-path", label))
+        .id(label)
         .rounded(scaled_px(style::RADIUS))
         .px_2()
         .cursor_pointer()

@@ -373,6 +373,7 @@ impl Browser {
             tools: Vec::new(),
             rows: vec![
                 Row::action("Panel settings", Action::EditAuxiliary),
+                Row::action("Unload panel type", Action::Unload),
                 Row::action("Hide panel", Action::HideAuxiliary),
                 Row::action("Remove panel", Action::RemoveAuxiliary),
             ],
@@ -406,6 +407,10 @@ impl Browser {
     ) {
         match action {
             Action::EditAuxiliary => self.edit_auxiliary_panel_popup(id, window, cx),
+            Action::Unload => {
+                self.active_auxiliary = None;
+                self.show_sidebar_view(super::SidebarView::Tabs, window, cx);
+            }
             Action::RemoveAuxiliary => self.remove_auxiliary_panel(id, window, cx),
             Action::HideAuxiliary => {
                 self.set_auxiliary_panel_hidden(id, true, cx);
