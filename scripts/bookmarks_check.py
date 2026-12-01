@@ -486,6 +486,31 @@ def check_panel_round_trip(checks, seat, birch, cedar, alpine):
     check_restore_reuses_tabs(checks, seat, {birch, cedar, alpine}, bounds)
 
 
+def seed_single_panel(profile):
+    settings = profile / "config/browser"
+    settings.mkdir(parents=True)
+    (settings / "prefs.toml").write_text(
+        '[panel_layout]\nnext_id = 1\n[[panel_layout.panels]]\nid = 0\nname = "Tabs"\nlinked_bookmark_folder = 3\n')
+
+
+def check_single_panel_conversion(checks, seat):
+    left, top = PANEL_TABS
+    bounds = (left + 3, top + 3, left + MENU_WIDTH - 3, top + 490)
+    menu = checks.check(seat, "the last Tabs panel offers conversion", popup_text(bounds, "convert to bookmarks"),
+                        action=lambda: seat.click(*PANEL_TABS, button="right"))
+
+    def converted(_):
+        model = saved_layout(seat)
+        panels = model.get("panels", [])
+        auxiliary = model.get("auxiliary", [])
+        replacement = len(panels) == 1 and panels[0]["id"] == 1
+        converted = len(auxiliary) == 1 and auxiliary[0]["id"] == 0 and auxiliary[0]["root"] == 3
+        return replacement and converted and model.get("nav_order") == [0, 1], repr(model)
+
+    checks.check(seat, "converting the last Tabs panel creates a replacement without moving its slot", converted,
+                 action=lambda: click_word(seat, menu, bounds, "Convert"))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("out", type=Path)
@@ -522,6 +547,10 @@ def main():
         seed_tab_branch(round_trip, birch, cedar, alpine)
         with private_seat.Seat(app, round_trip, scale=1.0, env=env) as seat:
             check_panel_round_trip(checks, seat, birch, cedar, alpine)
+        single = out / "single-panel"
+        seed_single_panel(single)
+        with private_seat.Seat(app, single, scale=1.0, env=env) as seat:
+            check_single_panel_conversion(checks, seat)
     finally:
         server.shutdown()
         server.server_close()
