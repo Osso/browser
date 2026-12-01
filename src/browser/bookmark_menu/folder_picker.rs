@@ -20,6 +20,7 @@ pub(in crate::browser) enum FolderAction {
     SaveTabs(Vec<SavedBookmark>),
     SavePanel(SaveBookmarkPanel),
     RestorePanel(PanelId),
+    LinkTabPanel(PanelId),
     SetPanelRoot(PanelId),
 }
 
@@ -44,6 +45,7 @@ impl Browser {
             }
             FolderAction::SavePanel(_) => ("Save panel in bookmarks", "Save"),
             FolderAction::RestorePanel(_) => ("Restore from bookmarks", "Restore"),
+            FolderAction::LinkTabPanel(_) => ("Link a bookmark folder", "Link"),
             FolderAction::SetPanelRoot(_) => ("Choose bookmark root folder", "Save"),
         };
         let picker = FolderPicker {
@@ -88,6 +90,9 @@ impl Browser {
             }
             FolderAction::RestorePanel(panel) => {
                 self.restore_bookmark_panel(panel, picker.folder, window, cx)
+            }
+            FolderAction::LinkTabPanel(panel) => {
+                self.link_bookmark_folder(panel, Some(picker.folder), window, cx)
             }
             FolderAction::SetPanelRoot(panel) => {
                 self.set_bookmark_panel_root(panel, Some(picker.folder), window, cx)

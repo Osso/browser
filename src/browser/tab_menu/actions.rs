@@ -47,6 +47,12 @@ impl Browser {
             Action::RestorePanelBookmarks(panel) => {
                 self.start_restore_bookmark_panel(panel, window, cx)
             }
+            Action::LinkPanelBookmarks(panel) => {
+                self.choose_linked_bookmark_folder(panel, window, cx)
+            }
+            Action::UnlinkPanelBookmarks(panel) => {
+                self.link_bookmark_folder(panel, None, window, cx)
+            }
             Action::Move(panel) => self.move_menu_tabs(ids, panel, window, cx),
             Action::MoveToNewPanel => self.create_panel_popup(ids.to_vec(), window, cx),
             Action::NewPanel => self.create_panel_popup(Vec::new(), window, cx),

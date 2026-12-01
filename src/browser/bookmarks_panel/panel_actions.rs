@@ -68,7 +68,7 @@ impl Browser {
             },
             cx,
         )?;
-        self.persist_linked_bookmark_folder(panel, folder, cx)?;
+        self.persist_linked_bookmark_folder(panel, Some(folder), cx)?;
         Ok((folder, unused))
     }
 
@@ -82,17 +82,41 @@ impl Browser {
             .map(|node| node.id)
     }
 
+    pub(in crate::browser) fn choose_linked_bookmark_folder(
+        &mut self,
+        panel: PanelId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ensure_bookmarks_loaded(cx);
+        let folder = self.linked_bookmark_folder(panel).unwrap_or(OTHER);
+        self.show_bookmark_folder_picker(FolderAction::LinkTabPanel(panel), folder, window, cx);
+    }
+
+    pub(in crate::browser) fn link_bookmark_folder(
+        &mut self,
+        panel: PanelId,
+        folder: Option<BookmarkId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(error) = self.persist_linked_bookmark_folder(panel, folder, cx) {
+            self.show_bookmark_error(error, window, cx);
+        }
+    }
+
     fn persist_linked_bookmark_folder(
         &self,
         panel: PanelId,
-        folder: BookmarkId,
+        folder: Option<BookmarkId>,
         cx: &mut Context<Self>,
     ) -> Result<()> {
+        ensure!(self.panel_exists(panel), "tab panel no longer exists");
         let mut spec = self.panel(panel).clone();
-        if spec.linked_bookmark_folder == Some(folder) {
+        if spec.linked_bookmark_folder == folder {
             return Ok(());
         }
-        spec.linked_bookmark_folder = Some(folder);
+        spec.linked_bookmark_folder = folder;
         self.prefs
             .borrow_mut()
             .save_panel_definition(spec)
@@ -217,7 +241,7 @@ impl Browser {
         self.select_panel(panel, window, cx);
         self.open_bookmark_tabs(&tabs, destination, window, cx)
             .ok_or_else(|| anyhow!("could not restore the bookmark folder"))?;
-        self.persist_linked_bookmark_folder(panel, folder, cx)
+        self.persist_linked_bookmark_folder(panel, Some(folder), cx)
     }
 
     fn folder_bookmarks_to_open(&self, folder: BookmarkId) -> Vec<BookmarkId> {

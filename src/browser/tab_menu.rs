@@ -71,6 +71,8 @@ pub(super) enum Action {
     Bookmark,
     SavePanelBookmarks(PanelId, bool),
     RestorePanelBookmarks(PanelId),
+    LinkPanelBookmarks(PanelId),
+    UnlinkPanelBookmarks(PanelId),
     Move(PanelId),
     MoveToNewPanel,
     NewPanel,

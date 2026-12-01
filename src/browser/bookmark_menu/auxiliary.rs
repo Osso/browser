@@ -3,6 +3,7 @@ use gpui_kit::*;
 
 use super::{FolderAction, POPUP_MAX_HEIGHT, View, menu_button};
 use crate::bookmarks::{BookmarkId, Drop, OTHER};
+use crate::browser::sidebar_search::Destination;
 use crate::browser::style::scaled_px;
 use crate::browser::{Browser, SidebarView};
 use crate::panel_layout::AuxiliaryPanelKind;
@@ -259,6 +260,14 @@ impl Browser {
         if bookmarks {
             self.unload_bookmark_view();
         }
-        self.show_sidebar_view(SidebarView::Tabs, window, cx);
+        let destination = if bookmarks {
+            Destination::Bookmarks
+        } else {
+            Destination::History
+        };
+        if self.sidebar_destination() == destination {
+            self.active_auxiliary = None;
+            self.show_sidebar_view(SidebarView::Tabs, window, cx);
+        }
     }
 }

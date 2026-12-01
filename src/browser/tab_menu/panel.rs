@@ -52,6 +52,12 @@ impl Browser {
             ),
             Row::Separator,
             Row::action("Panel settings", Action::EditPanel(panel)),
+            Row::action("Link bookmark folder", Action::LinkPanelBookmarks(panel)),
+            Row::conditional(
+                "Unlink bookmarks",
+                self.panel(panel).linked_bookmark_folder.is_some(),
+                Action::UnlinkPanelBookmarks(panel),
+            ),
             Row::action("New panel", Action::NewPanel),
             Row::conditional(
                 "Remove panel",
