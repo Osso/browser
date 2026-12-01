@@ -4,6 +4,7 @@
 use wayland_client::Proxy as _;
 use wayland_client::backend::ObjectId;
 use wayland_client::protocol::wl_buffer::WlBuffer;
+use wpe_platform::BufferExt as _;
 
 use super::{Imported, Notify, Presenter, Target};
 
