@@ -77,13 +77,14 @@ impl Browser {
 }
 
 pub(super) fn pin_title(tab: &TabState, editor: Option<impl IntoElement>) -> Div {
+    let title = match editor {
+        Some(editor) => div().flex_1().min_w_0().child(editor),
+        None => div().truncate().child(tab.display_title().clone()),
+    };
     h_flex()
         .size_full()
         .items_center()
         .pl(scaled_px(style::PINNED_SIZE))
         .pr(scaled_px(style::PINNED_SIZE))
-        .map(|row| match editor {
-            Some(editor) => row.child(div().flex_1().min_w_0().child(editor)),
-            None => row.child(div().truncate().child(tab.display_title().clone())),
-        })
+        .child(title)
 }
