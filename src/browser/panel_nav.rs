@@ -11,7 +11,7 @@ use super::sidebar::{DraggedTab, nav_bar_frame, nav_button};
 use super::sidebar_search::Destination;
 use super::style::{self, container_color, icon, scaled_px};
 use super::tab_menu::Target;
-use super::{Browser, ToggleSearch};
+use super::{Browser, SidebarView, ToggleSearch};
 use crate::panel_layout::{NavControl, NavItem, nav_items};
 use crate::tabs::PanelId;
 
@@ -302,8 +302,8 @@ impl Browser {
             NavControl::Remute => self.remute_audio_tabs(cx),
             NavControl::Collapse => self.tree.collapse_inactive(self.active_panel, self.active),
             NavControl::Expand => self.tree.expand_panel(self.active_panel),
-            NavControl::Bookmarks => self.toggle_bookmarks(cx),
-            NavControl::History => self.toggle_history(cx),
+            NavControl::Bookmarks => self.toggle_sidebar_view(SidebarView::Bookmarks, window, cx),
+            NavControl::History => self.toggle_history(window, cx),
             NavControl::RecentlyClosed => {
                 self.nav_popups.recent_open = !self.nav_popups.recent_open
             }
