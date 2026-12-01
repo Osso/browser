@@ -390,8 +390,9 @@ mod tests {
             read_rule(r"url:mail\.example; title:^\((?<v>\d+)\); pinned; urgent; notify; bg:#f00")
                 .unwrap();
         let idle = rule.badge(&tab()).unwrap();
+        const RED_RGB: u32 = 0xff0000;
         assert_eq!(idle.value, Some("42"));
-        assert_eq!(idle.bg, Some(rgb(0xff0000)));
+        assert_eq!(idle.bg, Some(rgb(RED_RGB)));
         assert!(idle.urgent && idle.notify);
         let selected = rule
             .badge(&BadgeInput {

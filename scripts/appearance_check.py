@@ -142,13 +142,16 @@ def chrome_case(probe):
             return first
         return None
     probe.wait("light-plain-compact", profile)
-    for _ in range(25):
+    for _ in range(14):
         probe.seat.key("t", CTRL)
-    middle_y = SCREEN_HEIGHT // 2
-    area = (0, middle_y, 1, 1)
-    probe.wait("left-scrollbar-on-overflow", lambda image: True if pixels(image, area) == [(170, 170, 170)] else None)
-    probe.seat.drag((seat_px(5), middle_y), (seat_px(5), SCREEN_HEIGHT - seat_px(30)))
-    probe.wait("scrollbar-thumb-drags", lambda image: True if pixels(image, area) != [(170, 170, 170)] else None)
+    height = probe.seat.size[1]
+    thumb_y = TAB_LIST_TOP + seat_px(34)
+    area = (0, thumb_y, 1, 1)
+    thumb = [(170, 170, 170)]
+    probe.wait("left-scrollbar-on-overflow", lambda image: True if pixels(image, area) == thumb else None)
+    probe.seat.drag((seat_px(5), thumb_y), (seat_px(5), height - seat_px(30)))
+    probe.seat.move(SIDEBAR_WIDTH // 2, thumb_y)
+    probe.wait("scrollbar-thumb-drags", lambda image: True if pixels(image, area) != thumb else None)
 
 
 def toolbar_copy_case(probe):
@@ -192,8 +195,8 @@ def close_and_restore_case(probe):
     probe.locate("Ember")
     dismiss, = probe.notice("Dismiss")
     probe.seat.click(*dismiss)
-    image = probe.seat.screenshot("dismissed-without-reopening")
-    require(not text_positions(image, "Undo", NOTICE_REGION), "the remaining notice was not dismissed")
+    probe.wait("dismissed-without-reopening", lambda image: True if not text_positions(image, "Undo", NOTICE_REGION) else None)
+    image = probe.seat.screenshot("restored-group-rows")
     rows = {word for word, _, _ in words(image, TAB_REGION)}
     require(not ({"Birch", "Cedar"} & rows), "undo of an older group restored another close")
 
@@ -223,10 +226,11 @@ def run_case(out, binary, server, case):
     config.mkdir(parents=True, exist_ok=True)
     entries = [f"{json.dumps(key)} = {json.dumps(value)}" for key, value in prefs.items()]
     (config / "prefs.toml").write_text("\n".join(entries) + "\n")
-    with seat.Seat([str(binary)], out, height=SCREEN_HEIGHT, scale=1, env={"RUST_LOG": "browser=debug"}) as private:
+    height = 320 if case == "chrome" else SCREEN_HEIGHT
+    with seat.Seat([str(binary)], out, height=height, scale=1, env={"RUST_LOG": "browser=debug"}) as private:
         probe = Probe(private, server)
         try:
-            probe.wait("startup", lambda image: next(iter(text_positions(image, "New Tab", TAB_REGION)), None))
+            probe.wait("startup", lambda image: next(iter(text_positions(image, "New Tab", TAB_REGION)), None), timeout=20)
             check(probe)
         finally:
             (out / "observations.json").write_text(json.dumps(probe.observations, indent=2) + "\n")
