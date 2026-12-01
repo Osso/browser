@@ -61,7 +61,7 @@ impl Browser {
             .flex_none()
             .h(height)
             .max_h_full();
-        v_flex()
+        let body = v_flex()
             .id("tab-list")
             .relative()
             .flex_1()
@@ -72,17 +72,22 @@ impl Browser {
             .when(show_actions, |sidebar| {
                 sidebar.child(self.render_tab_list_end("tab-list-tail", None, cx).flex_1())
             })
+            .children(sticky)
+            .child(self.sidebar_appearance.scrollbar(state));
+        v_flex()
+            .flex_1()
+            .min_h_0()
+            .child(body)
             .when(fixed_bar, |sidebar| {
                 let margin = scaled_px(self.sidebar_appearance.margin);
                 sidebar.child(
                     div()
                         .flex_none()
+                        .px(margin)
                         .pb(margin)
                         .child(self.render_new_tab_bar(cx)),
                 )
             })
-            .children(sticky)
-            .child(self.sidebar_appearance.scrollbar(state))
     }
 
     fn tab_list_height(

@@ -91,11 +91,12 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let placement = self.new_tab_placement();
+        let placement = self.new_tab_button_placement();
         let Some(tab) = self.create_web_tab_in(panel, placement, container, window, cx) else {
             return;
         };
         self.select_tab(tab, window, cx);
+        self.scroll_to_new_tab(tab);
         self.focus_address(&crate::browser::FocusAddress, window, cx);
     }
 

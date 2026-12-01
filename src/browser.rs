@@ -624,8 +624,12 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let panel = self.active_panel;
         let placement = self.new_tab_button_placement();
-        self.open_tab(self.active_panel, placement, url, window, cx);
+        match url {
+            Some(url) => self.open_tab(panel, placement, Some(url), window, cx),
+            None => self.open_empty_tab_at(panel, placement, window, cx),
+        }
     }
 
     fn new_tab_button_placement(&self) -> Placement {
@@ -757,8 +761,16 @@ impl Browser {
     }
 
     fn new_tab(&mut self, _: &NewTab, window: &mut Window, cx: &mut Context<Self>) {
-        let panel = self.active_panel;
-        let placement = self.new_tab_placement();
+        self.open_empty_tab_at(self.active_panel, self.new_tab_placement(), window, cx);
+    }
+
+    fn open_empty_tab_at(
+        &mut self,
+        panel: PanelId,
+        placement: Placement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let postpone = self.prefs.borrow().bool("tabs.reopen_new_tab_in_container");
         let destination = postpone
             .then(|| self.panel_default_container(panel))
@@ -770,6 +782,7 @@ impl Browser {
         if let Some(tab) = self.create_web_tab_in(panel, placement, None, window, cx) {
             self.update_tab(tab, |state| state.first_request_container = Some(container));
             self.select_tab(tab, window, cx);
+            self.scroll_to_new_tab(tab);
             self.focus_address(&FocusAddress, window, cx);
         }
     }
