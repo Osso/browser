@@ -57,7 +57,7 @@ const BOOKMARK_PANEL_ACTIONS: &[&str] = &[
     "edit_layout",
 ];
 
-const TAB_DEFAULT: &str = r#"["tools","move","reopen","color","sort_all","-","pin","duplicate","unload","copy_urls","copy_titles","edit_title","-","group","flatten","-","site_settings","close","edit_layout"]"#;
+const TAB_DEFAULT: &str = r#"["tools","move","reopen","sort_all","-","pin","duplicate","unload","copy_urls","edit_title","-","site_settings","close","edit_layout"]"#;
 const PANEL_DEFAULT: &str = r#"["tools","sort","-","select_all","collapse","dedupe","close","-","save_bookmarks","restore_bookmarks","convert_bookmarks","-","settings","hide","remove_panel","-","link_bookmarks","unlink_bookmarks","new_panel","edit_layout"]"#;
 const TAB_ACTIONS: &[&str] = &[
     "tools",
@@ -140,7 +140,7 @@ pub(super) static ENTRIES: &[PrefEntry] = &[
     string(
         TAB_LAYOUT,
         TAB_DEFAULT,
-        "Tab menu: reorder IDs, use '-' for a divider, or add {\"name\":\"More\",\"items\":[\"paste\"]}. Optional IDs: open_copy, copy_in_window, copy_templates, paste, clear_site_data, unload_others, dedupe, close_descendants, close_branch, close_above, close_below, close_others. Reset restores defaults.",
+        "Tab menu: reorder IDs, use '-' for a divider, or add {\"name\":\"More\",\"items\":[\"paste\"]}. Optional IDs include color, group, flatten, copy_titles, open_copy, copy_in_window, copy_templates, paste, clear_site_data, unload_others, dedupe, close_descendants, close_branch, close_above, close_below, and close_others. Reset restores defaults.",
     ),
     string(
         PANEL_LAYOUT,
@@ -323,7 +323,7 @@ mod tests {
         let custom = [
             (
                 TAB_LAYOUT,
-                r#"["close","reopen","site_settings"]"#,
+                r#"["close","reopen","site_settings","color","group","flatten","copy_titles"]"#,
                 TAB_DEFAULT,
             ),
             (

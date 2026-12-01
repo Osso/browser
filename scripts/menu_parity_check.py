@@ -147,7 +147,8 @@ def check_tab_defaults(probe, prefs):
     probe.seat.key("Escape")
     probe.context(anchor)
     check_order(probe, "default-site-settings", tab_layout(probe),
-                ["Group", "Flatten", "Site settings", "Close"], MENU_ROW_HEIGHT, (0, divider, 0))
+                ["Copy URL", "Edit title", "Site settings", "Close"], MENU_ROW_HEIGHT, (0, divider, 0),
+                absent=("Set color", "Group", "Flatten", "Copy title", "Copy titles"))
     probe.seat.key("Escape")
     probe.context(PANEL_TABS, "Panel settings")
     check_order(probe, "default-tabs-panel-settings", tab_layout(probe),
