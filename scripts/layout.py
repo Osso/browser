@@ -147,6 +147,22 @@ def sidebar_button(index, *, right=False):
 
 FIRST_TAB_ROW = tab_row(0)
 SECOND_TAB_ROW = tab_row(1)
+MENU_BG = (40, 40, 40)
+MENU_RIM = (59, 59, 59)
+MENU_WIDTH = STYLE["WIDTH"]
+MENU_TOOL_HEIGHT = STYLE["TOOLS"]
+MENU_INSET = 1 + STYLE["OUTER"]
+PINNED_ROW_SHIFT = PINNED_SIZE + GRID_GAP
+FIRST_PINNED_TILE = (GRID_INSET + PINNED_SIZE // 2, TAB_LIST_TOP + PINNED_SIZE // 2)
+# Exclude the icons, the selected row border, and the mostly empty list tail.
+TAB_TITLE_STRIP = (27, TAB_LIST_TOP + 4, SIDEBAR_WIDTH // 3 + 1, 3 * TAB_PITCH)
+DOCUMENT_CROP = (PAGE_X + 4, PAGE_Y + 4, SCREEN_WIDTH - PAGE_X - 8, 270)
+GROUP_CROP = (PAGE_X + 14, PAGE_Y + 14, 140, 160)
+
+
+def menu_tool(anchor, index, count):
+    x = anchor[0] + MENU_INSET + (2 * index + 1) * (MENU_WIDTH - 2 * MENU_INSET) // (2 * count)
+    return x, anchor[1] + MENU_INSET + MENU_TOOL_HEIGHT // 2
 PANEL_TABS = sidebar_button(0)
 PANEL_REDDIT = sidebar_button(1)
 # Default empty profile: Tabs, hidden-panels toggle, then Bookmarks.

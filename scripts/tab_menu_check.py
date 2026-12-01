@@ -1,0 +1,561 @@
+"""Tab and panel context menus in a private cage + nested niri seat.
+
+Run from scripts/: python tab_menu_check.py OUT [--case CASE]
+Build `browser` and `vpointer` first, with CARGO_TARGET_DIR set for both runs.
+"""
+
+import argparse
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
+from http.server import ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import re
+from threading import Lock, Thread
+import time
+
+import seat
+from layout import (DOCUMENT_CROP, FIRST_PINNED_TILE, GROUP_CROP, MENU_BG, MENU_RIM,
+                    MENU_WIDTH, PAGE_X, PAGE_Y, PANEL_TABS, SCREEN_HEIGHT, SIDEBAR_WIDTH,
+                    TAB_LIST_TOP, TAB_PITCH, TAB_TITLE_STRIP, menu_tool, sidebar_button)
+from sidebar_check import pixels, require, words
+
+TITLES = {"Atlas", "Birch", "Cedar", "Delta", "Amber"}
+SELECTED = (71, 207, 255)
+BLUE = (55, 173, 255)
+RETIRED = re.compile(r"tab (\d+) unloaded: retired WebKit view and presenter target")
+CTRL = ("ctrl",)
+
+
+class DocumentServer(ThreadingHTTPServer):
+    def __init__(self):
+        self.loads = Counter()
+        self.lock = Lock()
+        self.template = (seat.FIXTURES / "menu-document.html").read_text()
+        super().__init__(("127.0.0.1", 0), partial(DocumentHandler, directory=seat.FIXTURES))
+
+    def url(self, title):
+        return f"http://127.0.0.1:{self.server_port}/document/{title}"
+
+    def count(self, title):
+        with self.lock:
+            return self.loads[title]
+
+    def load_document(self, title):
+        with self.lock:
+            self.loads[title] += 1
+            count = self.loads[title]
+        return self.template.replace("{{title}}", title).replace("{{load}}", str(count)).encode()
+
+
+class DocumentHandler(seat.RangeHandler):
+    def do_GET(self):
+        title = self.path.removeprefix("/document/")
+        if title not in TITLES or title == self.path:
+            return super().do_GET()
+        body = self.server.load_document(title)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_):
+        return
+
+
+class Probe:
+    def __init__(self, private, server):
+        self.seat = private
+        self.server = server
+        self.log_path = private.out / "app.log"
+        self.anchor = None
+        self.observations = {}
+
+    def wait(self, name, predicate, timeout=8):
+        deadline = time.monotonic() + timeout
+        while True:
+            image = self.seat.screenshot(name)
+            result = predicate(image)
+            if result is not None:
+                self.observations[name] = result
+                return result
+            require(time.monotonic() < deadline, f"{name}: see {image} and {self.log_path}")
+            time.sleep(.25)
+
+    def page(self, heading):
+        def visible(image):
+            seen = ocr(image, DOCUMENT_CROP, 2)
+            text = " ".join(word for word, _, _ in seen).lower()
+            return text if heading.lower() in text else None
+        return self.wait(f"page-{heading.replace(' ', '-').lower()}", visible)
+
+    def row_words(self, image):
+        left, top, width, height = TAB_TITLE_STRIP
+        strips = [(left, top + index * height, width, height) for index in range(2)]
+        entries = [entry for strip in strips for entry in words(image, strip, factor=3, psm=6)]
+        return [entry for entry in entries if entry[0] in TITLES]
+
+    def rows(self, *expected):
+        def ordered(image):
+            visible = sorted(self.row_words(image), key=lambda entry: entry[2])
+            return visible if tuple(word for word, _, _ in visible) == expected else None
+        return self.wait("rows-" + "-".join(expected), ordered)
+
+    def row(self, title, occurrence=0):
+        def locate(image):
+            matches = [y for word, _, y in self.row_words(image) if word == title]
+            return (SIDEBAR_WIDTH // 2, matches[occurrence]) if len(matches) > occurrence else None
+        return tuple(self.wait(f"row-{title}-{occurrence}", locate))
+
+    def navigate(self, title, new=False):
+        if new:
+            self.seat.key("t", CTRL)
+        self.navigate_url(self.server.url(title))
+        self.page(f"{title} document")
+
+    def navigate_url(self, url):
+        self.seat.key("l", CTRL)
+        self.seat.type(url)
+        self.seat.key("Return")
+
+    def activate(self, title):
+        self.seat.click(*self.row(title))
+        self.page(f"{title} document")
+
+    def context(self, at, first="Duplicate"):
+        self.anchor = at
+        self.seat.click(*at, button="right")
+        self.menu_item(first)
+
+    def menu_item(self, label, depth=0, occurrence=0):
+        x = self.anchor[0] + MENU_WIDTH * depth
+        def locate(image):
+            box = menu_crop(image, x)
+            if box is None:
+                return None
+            found = text_positions(image, label, box, psm=6)
+            return found[occurrence] if len(found) > occurrence else None
+        name = label.lower().replace(" ", "-")
+        return tuple(self.wait(f"menu-{depth}-{name}-{occurrence}", locate))
+
+    def choose(self, label, depth=0, occurrence=0):
+        self.seat.click(*self.menu_item(label, depth, occurrence))
+        self.no_menu(label)
+
+    def submenu(self, label, depth=0):
+        self.seat.move(*self.menu_item(label, depth))
+
+    def tool(self, index, count=3):
+        self.seat.click(*menu_tool(self.anchor, index, count))
+
+    def no_menu(self, label):
+        x = self.anchor[0]
+        self.wait(f"dismiss-{label}", lambda image: True if menu_crop(image, x) is None else None)
+
+    def modified_click(self, title, modifier):
+        at = self.row(title)
+        self.seat.move(*at)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            keys = pool.submit(self.seat.run, "wtype", "-k", "Shift_L", "-M", modifier, "-s", "700", "-m", modifier)
+            time.sleep(.25)
+            self.seat.click(*at)
+            keys.result()
+
+    def selected(self, title, expected):
+        _, y = self.row(title)
+        def matches(image):
+            selected = SELECTED in pixels(image, (0, y - 12, SIDEBAR_WIDTH - 5, 26))
+            return {"selected": selected} if selected == expected else None
+        self.wait(f"selection-{title}-{expected}", matches)
+
+    def paste(self, expected):
+        actual = self.seat.run("wl-paste", "--no-newline")
+        require(actual == expected, f"clipboard: expected {expected!r}, got {actual!r}")
+        self.observations["clipboard-" + str(len(self.observations))] = actual
+
+    def expect_load(self, title, before):
+        self.wait(f"fresh-{title}-{before}", lambda _: self.server.count(title) if self.server.count(title) > before else None)
+
+    def engine_log(self):
+        return self.log_path.read_text(errors="replace")
+
+    def retired(self, offset, expected_ids):
+        def seen(_):
+            ids = [int(id) for id in RETIRED.findall(self.engine_log()[offset:])]
+            return ids if ids == expected_ids else None
+        self.wait(f"retired-{offset}", seen)
+
+    def audio(self, offset, state):
+        playing, muted = ("true" if value else "false" for value in state)
+        expected = f"playing: {playing}, muted: {muted}"
+        self.wait(f"audio-{offset}", lambda _: expected if expected in self.engine_log()[offset:] else None)
+
+
+def ocr(image, box, factor=3):
+    return sorted(words(image, box, factor=factor), key=lambda entry: (entry[2], entry[1]))
+
+
+def menu_crop(image, x):
+    strip = pixels(image, (x + MENU_WIDTH - 27, 0, 2, SCREEN_HEIGHT))
+    edges = [y for y in range(SCREEN_HEIGHT) if strip[2*y:2*y+2] == [MENU_RIM, MENU_RIM]]
+    if len(edges) < 2 or edges[-1] - edges[0] < 26:
+        return None
+    return (x + 6, edges[0] + 1, MENU_WIDTH - 10, edges[-1] - edges[0] - 1)
+
+
+def text_positions(image, label, box, *, psm=11):
+    expected = label.lower().split()
+    entries = sorted(words(image, box, factor=3, psm=psm), key=lambda entry: (entry[2], entry[1]))
+    rows = []
+    for word, x, y in entries:
+        if not rows or abs(rows[-1][0][2] - y) > 5:
+            rows.append([])
+        rows[-1].append((word.lower(), x, y))
+    positions = []
+    for row in rows:
+        row.sort(key=lambda entry: entry[1])
+        for index, (_, x, y) in enumerate(row):
+            if [item[0] for item in row[index:index + len(expected)]] == expected:
+                positions.append((x + 3, y))
+    return positions
+
+
+def check_dismissal(probe):
+    _, row_y = probe.row("Atlas")
+    at = (48, row_y)
+    probe.context(at)
+    probe.page("Birch document")
+    x, y = probe.anchor
+    opened = probe.seat.screenshot("menu-at-pointer")
+    require(pixels(opened, (x + MENU_WIDTH - 9, y + 9, 1, 1)) == [MENU_BG], "menu right edge is not at the cursor offset")
+    probe.seat.key("Escape")
+    probe.no_menu("Duplicate")
+    probe.context(at)
+    poke = probe.wait("page-poke", lambda image: next(iter(text_positions(image, "Poke document", (PAGE_X, PAGE_Y, 500, 270))), None))
+    probe.seat.click(*poke)
+    probe.no_menu("Duplicate")
+    probe.page("Poke document")
+    probe.rows("Birch", "Atlas")
+
+
+def check_selection_clipboard(probe):
+    probe.modified_click("Atlas", "ctrl")
+    probe.selected("Atlas", True)
+    probe.modified_click("Birch", "ctrl")
+    probe.context(probe.row("Atlas"))
+    probe.choose("Copy URLs")
+    probe.paste("\n".join(probe.server.url(title) for title in ("Birch", "Atlas")))
+    probe.modified_click("Atlas", "ctrl")
+    probe.selected("Atlas", False)
+    probe.seat.key("Escape")
+    probe.selected("Birch", False)
+    probe.modified_click("Atlas", "shift")
+    probe.context(probe.row("Birch"))
+    probe.choose("Copy titles")
+    probe.paste("Birch\nAtlas")
+    probe.activate("Birch")
+    probe.selected("Atlas", False)
+    before = probe.server.count("Birch")
+    probe.context(probe.row("Birch"))
+    probe.tool(2)
+    probe.expect_load("Birch", before)
+
+
+def check_rename_color_duplicate(probe):
+    probe.context(probe.row("Atlas"))
+    probe.choose("Edit title")
+    probe.seat.type("Amber")
+    probe.seat.key("Return")
+    probe.rows("Birch", "Amber")
+    probe.seat.click(*probe.row("Amber"))
+    probe.navigate("Cedar")
+    probe.rows("Birch", "Amber")
+    probe.context(probe.row("Amber"))
+    probe.submenu("Set color")
+    probe.choose("Blue", depth=1)
+    _, y = probe.row("Amber")
+    probe.wait("color-mark", lambda image: True if BLUE in pixels(image, (0, y - 8, 7, 20)) else None)
+    count = probe.server.count("Cedar")
+    probe.context(probe.row("Amber"))
+    probe.choose("Duplicate")
+    probe.rows("Birch", "Amber", "Cedar")
+    probe.expect_load("Cedar", count)
+
+
+def rows_case(probe):
+    probe.navigate("Atlas")
+    probe.navigate("Birch", new=True)
+    check_dismissal(probe)
+    check_selection_clipboard(probe)
+    check_rename_color_duplicate(probe)
+
+
+def new_child(probe, parent, child):
+    probe.activate(parent)
+    image = probe.seat.screenshot("before-child")
+    last = max(y for _, _, y in probe.row_words(image))
+    probe.seat.click(SIDEBAR_WIDTH // 2, last + TAB_PITCH, button="middle")
+    probe.navigate(child)
+
+
+def tree_case(probe):
+    probe.navigate("Atlas")
+    new_child(probe, "Atlas", "Birch")
+    probe.navigate("Cedar", new=True)
+    original = probe.rows("Cedar", "Atlas", "Birch")
+    require(original[2][1] > original[1][1] + 6, "child was not indented")
+    probe.context(probe.row("Atlas"))
+    probe.choose("Flatten")
+    flat = probe.rows("Cedar", "Atlas", "Birch")
+    require(abs(flat[2][1] - flat[1][1]) < 3, "Flatten did not lift the child")
+    probe.context(probe.row("Atlas"))
+    probe.submenu("Sort")
+    probe.choose("Title", depth=1)
+    probe.rows("Atlas", "Birch", "Cedar")
+    probe.modified_click("Atlas", "ctrl")
+    probe.modified_click("Birch", "ctrl")
+    probe.context(probe.row("Atlas"))
+    probe.choose("Group")
+    probe.page("Tab group")
+    for child in ("Atlas", "Birch"):
+        probe.wait(f"group-child-{child}", lambda image: next(iter(text_positions(image, child, GROUP_CROP)), None))
+    probe.context(probe.row("Cedar"))
+    probe.submenu("Move to")
+    probe.submenu("Panel", depth=1)
+    probe.choose("Reddit", depth=2)
+    probe.rows("Atlas", "Birch")
+    probe.seat.click(*sidebar_button(1))
+    probe.rows("Cedar")
+    probe.page("Cedar document")
+
+
+def unload_case(probe):
+    probe.navigate("Atlas")
+    probe.navigate("Birch")
+    probe.navigate("Cedar", new=True)
+    probe.activate("Birch")
+    before = probe.server.count("Birch")
+    offset = len(probe.engine_log())
+    probe.context(probe.row("Birch"))
+    probe.choose("Unload")
+    probe.retired(offset, [0])
+    probe.page("Cedar document")
+    check_dimmed(probe)
+    probe.activate("Birch")
+    probe.expect_load("Birch", before)
+    probe.seat.key("Left", ("alt",))
+    probe.page("Atlas document")
+    probe.seat.key("Right", ("alt",))
+    probe.page("Birch document")
+    probe.seat.key("Left", ("alt",))
+    probe.page("Atlas document")
+    check_pinned(probe)
+    check_multi_unload_close(probe)
+
+
+def check_dimmed(probe):
+    _, y = probe.row("Birch")
+    def measure(image):
+        title = max(max(rgb) for rgb in pixels(image, (26, y - 6, 45, 13)))
+        icon, = pixels(image, (16, y, 1, 1))
+        dimmed_magenta = 105 < icon[0] < 160 and 100 < icon[2] < 145 and icon[1] < 30
+        return {"title_peak": title, "favicon": icon} if 110 < title < 160 and dimmed_magenta else None
+    probe.wait("discarded-title-dimmed", measure)
+
+
+def check_pinned(probe):
+    probe.context(probe.row("Atlas"))
+    probe.choose("Pin")
+    probe.rows("Cedar")
+    offset = len(probe.engine_log())
+    probe.context(FIRST_PINNED_TILE)
+    probe.choose("Unload")
+    probe.retired(offset, [0])
+    probe.page("Cedar document")
+    probe.seat.click(*FIRST_PINNED_TILE)
+    probe.page("Atlas document")
+    probe.context(FIRST_PINNED_TILE)
+    probe.choose("Unpin")
+    probe.rows("Atlas", "Cedar")
+    probe.context(probe.row("Atlas"))
+    probe.choose("Pin")
+    probe.context(FIRST_PINNED_TILE)
+    probe.choose("Close")
+    probe.rows("Cedar")
+
+
+def check_multi_unload_close(probe):
+    probe.navigate("Atlas", new=True)
+    probe.navigate("Birch", new=True)
+    probe.activate("Cedar")
+    probe.modified_click("Atlas", "ctrl")
+    probe.modified_click("Birch", "ctrl")
+    offset = len(probe.engine_log())
+    probe.context(probe.row("Birch"))
+    probe.choose("Unload")
+    probe.retired(offset, [3, 2])
+    probe.page("Cedar document")
+    probe.context(probe.row("Birch"))
+    probe.choose("Close")
+    probe.rows("Cedar")
+    probe.context(probe.row("Cedar"))
+    probe.tool(0)
+    probe.rows("Birch", "Cedar")
+    probe.page("Birch document")
+
+
+def shortcut_case(probe):
+    probe.navigate("Atlas")
+    probe.navigate("Birch", new=True)
+    probe.navigate("Cedar", new=True)
+    sequence = [("2", CTRL, "Birch"), ("9", CTRL, "Atlas"), ("Tab", CTRL, "Cedar"),
+                ("Tab", ("ctrl", "shift"), "Atlas"), ("Next", CTRL, "Cedar"),
+                ("Prior", CTRL, "Atlas"), ("1", CTRL, "Cedar")]
+    for key, modifiers, expected in sequence:
+        probe.seat.key(key, modifiers)
+        probe.page(f"{expected} document")
+    probe.seat.key("w", CTRL)
+    probe.rows("Birch", "Atlas")
+    probe.page("Birch document")
+    probe.seat.key("t", ("ctrl", "shift"))
+    probe.rows("Cedar", "Birch", "Atlas")
+    probe.page("Cedar document")
+
+
+def panel_context(probe, at=PANEL_TABS):
+    probe.context(at, first="Select all tabs")
+
+
+def panel_case(probe):
+    probe.navigate("Atlas")
+    new_child(probe, "Atlas", "Birch")
+    probe.navigate("Cedar", new=True)
+    panel_context(probe)
+    probe.choose("Collapse inactive branches")
+    probe.rows("Cedar", "Atlas")
+    panel_context(probe)
+    probe.choose("Select all tabs")
+    probe.context(probe.row("Cedar"))
+    probe.choose("Copy titles")
+    probe.paste("Cedar\nAtlas\nBirch")
+    probe.seat.key("Escape")
+    panel_context(probe)
+    probe.submenu("Sort all")
+    probe.choose("Title", depth=1)
+    probe.rows("Atlas", "Cedar")
+    panel_reload_and_dedupe(probe)
+    panel_hide_unload_close(probe)
+
+
+def panel_reload_and_dedupe(probe):
+    before = probe.server.count("Cedar")
+    panel_context(probe)
+    probe.tool(2, count=4)
+    probe.expect_load("Cedar", before)
+    probe.context(probe.row("Cedar"))
+    probe.choose("Duplicate")
+    probe.rows("Atlas", "Cedar", "Cedar")
+    panel_context(probe)
+    probe.choose("Close duplicates")
+    probe.rows("Atlas", "Cedar")
+    panel_context(probe)
+    probe.tool(0, count=4)
+    probe.rows("Atlas", "Cedar", "Cedar")
+
+
+def panel_hide_unload_close(probe):
+    probe.context(probe.row("Cedar"))
+    probe.submenu("Move to")
+    probe.submenu("Panel", depth=1)
+    probe.choose("Reddit", depth=2)
+    offset = len(probe.engine_log())
+    panel_context(probe)
+    probe.tool(3, count=4)
+    probe.retired(offset, [0, 1, 4])
+    probe.page("Cedar document")
+    panel_context(probe)
+    probe.choose("Hide panel")
+    probe.rows("Cedar")
+    probe.seat.click(*sidebar_button(1))
+    found = probe.wait("hidden-tabs-panel", lambda image: next(iter(text_positions(image, "Tabs", (0, TAB_LIST_TOP - 2, SIDEBAR_WIDTH, 150))), None))
+    probe.seat.click(*found)
+    probe.rows("Atlas", "Cedar")
+    panel_context(probe)
+    probe.choose("Close tabs")
+    probe.rows()
+
+
+def audio_case(probe):
+    url = f"http://127.0.0.1:{probe.server.server_port}/audio.html"
+    probe.navigate_url(url)
+    probe.page("Audio ready")
+    start = probe.wait("audio-start", lambda image: next(iter(text_positions(image, "Start tone", (PAGE_X, PAGE_Y, 650, 250))), None))
+    offset = len(probe.engine_log())
+    probe.seat.click(*start)
+    probe.page("Audio running")
+    probe.audio(offset, (True, False))
+    panel_context(probe)
+    offset = len(probe.engine_log())
+    probe.tool(1, count=4)
+    probe.audio(offset, (True, True))
+    row = probe.wait("audio-row", lambda image: next(iter(text_positions(image, "Audio Probe", (0, TAB_LIST_TOP, SIDEBAR_WIDTH, 90))), None))
+    probe.context(row)
+    offset = len(probe.engine_log())
+    probe.tool(1)
+    probe.audio(offset, (True, False))
+    probe.context(row)
+    offset = len(probe.engine_log())
+    probe.tool(1)
+    probe.audio(offset, (True, True))
+
+
+CASES = {"rows": rows_case, "tree": tree_case, "unload": unload_case,
+         "shortcuts": shortcut_case, "panel": panel_case, "audio": audio_case}
+
+
+def run_case(out, binary, server, case):
+    case_out = out / case
+    case_out.mkdir(parents=True, exist_ok=True)
+    with seat.Seat([str(binary)], case_out, scale=1, env={"RUST_LOG": "browser=debug"}) as private:
+        probe = Probe(private, server)
+        try:
+            probe.wait("startup", lambda image: next(iter(text_positions(image, "New Tab", (0, TAB_LIST_TOP, SIDEBAR_WIDTH, 45))), None))
+            CASES[case](probe)
+        finally:
+            (case_out / "observations.json").write_text(json.dumps(probe.observations, indent=2) + "\n")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--case", action="append", choices=CASES)
+    args = parser.parse_args()
+    target = Path(os.environ["CARGO_TARGET_DIR"]).resolve() / "debug"
+    binary = target / "browser"
+    seat.VPOINTER = target / "examples/vpointer"
+    require(binary.is_file() and seat.VPOINTER.is_file(), f"build browser and vpointer in {target}")
+    out = args.out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    with DocumentServer() as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            results = {}
+            for case in args.case or CASES:
+                try:
+                    run_case(out, binary, server, case)
+                    results[case] = "PASS"
+                except (AssertionError, RuntimeError) as error:
+                    results[case] = f"FAIL: {error}"
+                print(f"{case}: {results[case]}", flush=True)
+        finally:
+            server.shutdown()
+    (out / "results.json").write_text(json.dumps(results, indent=2) + "\n")
+    return not all(result == "PASS" for result in results.values())
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
