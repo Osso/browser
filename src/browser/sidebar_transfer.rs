@@ -17,6 +17,9 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         self.press_x = x;
+        if self.sidebar_search_has_query(cx) {
+            self.clear_sidebar_search(window, cx);
+        }
         self.show_sidebar_view(SidebarView::Tabs, window, cx);
         cx.notify();
     }
