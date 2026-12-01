@@ -7,10 +7,11 @@ import argparse
 from pathlib import Path
 
 from config_check import region_text
-from layout import CLOCK, SCREEN_HEIGHT, SIDEBAR_EMPTY, SIDEBAR_TOP, SIDEBAR_WIDTH
+from layout import BOOKMARKS_BUTTON, CLOCK, PAGE_MIDDLE, SCREEN_HEIGHT, SIDEBAR_EMPTY, SIDEBAR_TOP, SIDEBAR_WIDTH
 from mouse_check import PANEL_FIXTURE, double_click, run_case
 from recent_check import paging_fixture
 from seat import TARGET, serve_fixtures
+from sidebar_check import require
 
 ALT = ("alt",)
 CHORD = ("alt", "shift")
@@ -128,6 +129,39 @@ def button_placement(check, _):
     check.expect_rows("Ember", "Delta", "Cedar", "Birch", "Atlas", label="double-click-follows-button-start-policy")
 
 
+def shortcut_menus(check, _):
+    seat = check.seat
+    check.start("Atlas")
+    seat.key("d", ("ctrl",))
+    seat.click(*BOOKMARKS_BUTTON)
+    sidebar_has(check, "bookmark-saved-before-menu", "atlas")
+    seat.move(*PAGE_MIDDLE)
+    seat.key("Down", ALT)
+    seat.key("m", CHORD)
+    sidebar_has(check, "bookmark-context-menu-open", "copy titles")
+    choose_menu_row(seat, 6)
+    require(seat.run("wl-paste", "--no-newline") == "Atlas", "bookmark menu did not copy Atlas")
+
+    seat.click(*CLOCK)
+    sidebar_has(check, "history-visit-visible", "atlas")
+    seat.move(*PAGE_MIDDLE)
+    seat.key("Down", ALT)
+    seat.key("m", CHORD)
+    sidebar_has(check, "history-context-menu-open", "copy urls")
+    seat.key("r", ALT)
+    seat.key("m", CHORD)
+    sidebar_has(check, "reset-closed-menu-but-kept-visit-selection", "copy urls")
+    choose_menu_row(seat, 2)
+    expected = f"{check.base}/sidebar-atlas.html"
+    require(seat.run("wl-paste", "--no-newline") == expected, "history menu copied the wrong URL")
+
+
+def choose_menu_row(seat, position):
+    for _ in range(position):
+        seat.key("Down", ALT)
+    seat.key("space", ALT)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
@@ -140,6 +174,10 @@ def main():
     base = f"http://127.0.0.1:{server.server_address[1]}"
     binary = args.binary.resolve()
     try:
+        run_case(binary, out / "shortcut-menus", base, shortcut_menus, {
+            "shortcuts.menu": "alt-shift-m",
+            "tabs.askNewBookmarkPlace": False,
+        })
         paging_fixture(out / "history-bottom", base)
         run_case(binary, out / "history-bottom", base, history_bottom, {
             "shortcuts.scroll_to_active_panel_bottom": "alt-shift-h",

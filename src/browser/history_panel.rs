@@ -54,7 +54,7 @@ pub struct HistoryPanel {
     revealed: HashSet<usize>,
     icons: HashMap<String, Arc<Image>>,
     queried_icons: HashSet<String>,
-    menu: Option<Point<Pixels>>,
+    menu: Option<menu::HistoryMenu>,
     title_refresh_pending: bool,
     days: Vec<Day>,
     rows: Vec<HistoryRow>,
@@ -545,8 +545,8 @@ impl Render for HistoryPanel {
                 panel.child(self.render_days(cx))
             })
             .child(self.render_clear(cx))
-            .when_some(self.menu, |panel, anchor| {
-                panel.child(self.render_menu(anchor, window, cx))
+            .when_some(self.menu, |panel, menu| {
+                panel.child(self.render_menu(menu, window, cx))
             })
     }
 }

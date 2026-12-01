@@ -18,9 +18,11 @@ mod clipboard;
 use clipboard::parse_bookmark_clipboard;
 mod edit_entry;
 mod folder_picker;
+mod keyboard;
 use edit_entry::{EditTarget, Editor, render_editor};
 pub(super) use folder_picker::FolderAction;
 use folder_picker::{FolderPicker, UnusedBookmarks};
+use keyboard::BookmarkMenuKeyboard;
 
 const MENU_WIDTH: f32 = 218.;
 const EDITOR_WIDTH: f32 = 320.;
@@ -30,6 +32,7 @@ const MENU_ROW_HEIGHT: f32 = 29.;
 pub(super) struct BookmarkPopup {
     origin: Point<Pixels>,
     view: View,
+    keyboard: BookmarkMenuKeyboard,
 }
 
 enum View {
@@ -147,7 +150,11 @@ impl Browser {
     ) {
         self.close_logins(cx);
         self.bookmarks.focus.focus(window, cx);
-        self.bookmarks.popup = Some(BookmarkPopup { origin, view });
+        self.bookmarks.popup = Some(BookmarkPopup {
+            origin,
+            view,
+            keyboard: BookmarkMenuKeyboard::default(),
+        });
         cx.notify();
     }
 
@@ -480,7 +487,7 @@ impl Browser {
                 .collect(),
             _ => unreachable!("submenu rendered separately"),
         };
-        render_menu_items(node.id, items, cx)
+        render_menu_items(self.bookmark_menu_keyboard(), node.id, items, cx)
     }
 
     fn render_move_destinations(&self, id: BookmarkId, cx: &mut Context<Self>) -> AnyElement {
@@ -493,7 +500,12 @@ impl Browser {
                 Action::Move(node.id),
             )
         });
-        render_menu_items(id, std::iter::once(back).chain(items), cx)
+        render_menu_items(
+            self.bookmark_menu_keyboard(),
+            id,
+            std::iter::once(back).chain(items),
+            cx,
+        )
     }
 
     fn render_copy_templates(&self, id: BookmarkId, cx: &mut Context<Self>) -> AnyElement {
@@ -503,6 +515,7 @@ impl Browser {
             .enumerate()
             .map(|(index, (name, _))| (name.to_owned(), Action::CopyTemplate(index)));
         render_menu_items(
+            self.bookmark_menu_keyboard(),
             id,
             std::iter::once((back.0.to_owned(), back.1)).chain(items),
             cx,
@@ -525,7 +538,12 @@ impl Browser {
                 Action::Open(BookmarkOpen::Container(Some(index))),
             )
         });
-        render_menu_items(id, entries.into_iter().chain(named), cx)
+        render_menu_items(
+            self.bookmark_menu_keyboard(),
+            id,
+            entries.into_iter().chain(named),
+            cx,
+        )
     }
 
     fn render_panel_destinations(
@@ -540,15 +558,28 @@ impl Browser {
             )
         });
         let back = ("‹ Panel".to_owned(), Action::Menu(MenuPage::Open));
+        let items: Vec<_> = std::iter::once(back).chain(panels).collect();
+        let keyboard = self.bookmark_menu_keyboard();
+        keyboard.register(items.iter().map(|(_, action)| *action));
         v_flex()
-            .children(std::iter::once(back).chain(panels).enumerate().map(
-                |(index, (label, action))| {
-                    menu_button(index, label).on_click(cx.listener(move |this, _, window, cx| {
-                        this.apply_bookmark_menu_action(bookmark, action, window, cx);
-                    }))
-                },
-            ))
+            .children(
+                items
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (label, action))| {
+                        keyboard.button(bookmark, index, label, action, cx)
+                    }),
+            )
             .into_any_element()
+    }
+
+    fn bookmark_menu_keyboard(&self) -> &BookmarkMenuKeyboard {
+        &self
+            .bookmarks
+            .popup
+            .as_ref()
+            .expect("bookmark menu is open")
+            .keyboard
     }
 }
 
@@ -607,23 +638,23 @@ fn main_items(node: &Node, count: usize, templates: bool, paste: bool) -> Vec<Me
 }
 
 fn render_menu_items<L: Into<SharedString>>(
+    keyboard: &BookmarkMenuKeyboard,
     id: BookmarkId,
     items: impl IntoIterator<Item = (L, Action)>,
     cx: &mut Context<Browser>,
 ) -> AnyElement {
+    let items: Vec<_> = items.into_iter().collect();
+    keyboard.register(items.iter().map(|(_, action)| *action));
     v_flex()
         .id("bookmark-menu-rows")
         .max_h(scaled_px(POPUP_MAX_HEIGHT - 10.))
         .overflow_y_scroll()
+        .track_scroll(&keyboard.scroll)
         .children(
             items
                 .into_iter()
                 .enumerate()
-                .map(|(index, (label, action))| {
-                    menu_button(index, label).on_click(cx.listener(move |this, _, window, cx| {
-                        this.apply_bookmark_menu_action(id, action, window, cx);
-                    }))
-                }),
+                .map(|(index, (label, action))| keyboard.button(id, index, label, action, cx)),
         )
         .into_any_element()
 }

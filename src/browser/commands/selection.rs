@@ -117,10 +117,7 @@ impl Browser {
         extend: bool,
         cx: &mut Context<Self>,
     ) {
-        if !extend && self.step_window_picker(direction == Direction::Next, cx) {
-            return;
-        }
-        if !extend && self.step_menu_choice(direction, cx) {
+        if !extend && self.step_shortcut_popup(direction, cx) {
             return;
         }
         if self.sidebar_destination() == Destination::Bookmarks {
@@ -164,6 +161,18 @@ impl Browser {
         cx.notify();
     }
 
+    fn step_shortcut_popup(&mut self, direction: Direction, cx: &mut Context<Self>) -> bool {
+        if self.step_window_picker(direction == Direction::Next, cx)
+            || self.step_menu_choice(direction, cx)
+        {
+            return true;
+        }
+        self.step_bookmark_menu(direction, cx)
+            || self
+                .history_panel
+                .update(cx, |history, cx| history.step_history_menu(direction, cx))
+    }
+
     pub(super) fn step_panel_selection(&mut self, direction: Direction, cx: &mut Context<Self>) {
         if self.nav_mode() == crate::browser::panel_nav::NavMode::Hidden {
             return;
@@ -205,7 +214,7 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.activate_picked_window(window, cx) || self.activate_menu_choice(window, cx) {
+        if self.activate_shortcut_popup(window, cx) {
             return;
         }
         if let Some(destination) = self.selected_destination() {
@@ -237,11 +246,24 @@ impl Browser {
         }
     }
 
+    fn activate_shortcut_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.activate_picked_window(window, cx) || self.activate_menu_choice(window, cx) {
+            return true;
+        }
+        self.activate_focused_bookmark_menu_item(window, cx)
+            || self.history_panel.update(cx, |history, cx| {
+                history.activate_focused_history_menu_item(cx)
+            })
+    }
+
     pub(super) fn reset_selection_or_search(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.dismiss_bookmark_context_menu(window, cx) {
+            return;
+        }
         if self.close_tab_menu(cx) || self.dismiss_history_menu(cx) {
             self.focus_content(window, cx);
             return;

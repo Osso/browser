@@ -4,10 +4,16 @@ use crate::browser::style::scaled_px;
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
-use super::{HistoryPanel, HistoryPanelEvent, OpenMode, panel_row, style};
+use super::{Direction, HistoryPanel, HistoryPanelEvent, OpenMode, panel_row, style};
 use crate::history::Visit;
 
 const MENU_WIDTH: f32 = 164.;
+
+#[derive(Clone, Copy)]
+pub(super) struct HistoryMenu {
+    anchor: Point<Pixels>,
+    selected: Option<usize>,
+}
 
 #[derive(Clone, Copy)]
 enum Action {
@@ -38,7 +44,10 @@ impl HistoryPanel {
             self.selection.clear();
             self.selection.insert(id);
         }
-        self.menu = Some(anchor);
+        self.menu = Some(HistoryMenu {
+            anchor,
+            selected: None,
+        });
         cx.notify();
     }
 
@@ -50,15 +59,46 @@ impl HistoryPanel {
         closed
     }
 
+    pub(in crate::browser) fn activate_focused_history_menu_item(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(menu) = self.menu else { return false };
+        if let Some(index) = menu.selected {
+            self.apply_menu_action(ITEMS[index].0, cx);
+        }
+        true
+    }
+
+    pub(in crate::browser) fn step_history_menu(
+        &mut self,
+        direction: Direction,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(menu) = self.menu.as_mut() else {
+            return false;
+        };
+        let next = match menu.selected {
+            Some(index) => direction.adjacent(index, ITEMS.len(), true),
+            None => direction.edge(ITEMS.len()),
+        };
+        menu.selected = next;
+        cx.notify();
+        true
+    }
+
     pub(super) fn render_menu(
         &self,
-        anchor: Point<Pixels>,
+        menu: HistoryMenu,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let height = scaled_px(ITEMS.len() as f32 * style::TAB_HEIGHT + 2. * style::MARGIN);
-        let left = anchor.x.min(scaled_px(style::SIDEBAR_WIDTH - MENU_WIDTH));
-        let bottom = (window.viewport_size().height - anchor.y - height).max(px(0.));
+        let left = menu
+            .anchor
+            .x
+            .min(scaled_px(style::SIDEBAR_WIDTH - MENU_WIDTH));
+        let bottom = (window.viewport_size().height - menu.anchor.y - height).max(px(0.));
         v_flex()
             .id("history-context-menu")
             .absolute()
@@ -73,7 +113,14 @@ impl HistoryPanel {
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.dismiss_menu(cx);
             }))
-            .children(ITEMS.map(|(action, label)| menu_item(action, label, cx)))
+            .children(
+                ITEMS
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (action, label))| {
+                        menu_item(index, action, label, menu.selected == Some(index), cx)
+                    }),
+            )
     }
 
     fn apply_menu_action(&mut self, action: Action, cx: &mut Context<Self>) {
@@ -119,9 +166,22 @@ impl HistoryPanel {
     }
 }
 
-fn menu_item(action: Action, label: &'static str, cx: &mut Context<HistoryPanel>) -> Stateful<Div> {
+fn menu_item(
+    index: usize,
+    action: Action,
+    label: &'static str,
+    selected: bool,
+    cx: &mut Context<HistoryPanel>,
+) -> Stateful<Div> {
     panel_row(label)
+        .when(selected, |row| row.bg(style::hover_overlay()))
         .child(label)
+        .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+            if *hovered && let Some(menu) = &mut this.menu {
+                menu.selected = Some(index);
+                cx.notify();
+            }
+        }))
         .on_click(cx.listener(move |this, _, _, cx| this.apply_menu_action(action, cx)))
 }
 
