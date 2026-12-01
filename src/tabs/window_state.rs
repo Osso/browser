@@ -88,7 +88,7 @@ mod tests {
         source.insert(10, 1, Placement::PanelEnd);
         source.insert(11, 1, Placement::LastChildOf(10));
         source.insert(12, 1, Placement::LastChildOf(11));
-        source.toggle_fold(11);
+        source.fold(11);
         let mut target = TabTree::new();
         target.set_depth_limit(Some(1));
 
@@ -108,7 +108,7 @@ mod tests {
         source.insert(13, 1, Placement::LastChildOf(10));
         source.insert(20, 0, Placement::PanelEnd);
         source.set_pinned(20, true);
-        source.toggle_fold(11);
+        source.fold(11);
 
         let ids = source.window_move_ids(&[20, 11, 11, 99]);
         assert_eq!(ids, [20, 11, 12]);

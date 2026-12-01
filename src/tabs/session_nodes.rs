@@ -90,7 +90,7 @@ mod tests {
         assert_eq!(rows.iter().map(|row| row.id).collect::<Vec<_>>(), [42, 50]);
         assert_eq!(rows[0].branch_len, 2);
         assert_eq!(tree.rows(3)[0].id, 99);
-        tree.toggle_fold(42);
+        tree.fold(42);
         let layout: Vec<_> = tree.rows(0).iter().map(|row| (row.id, row.level)).collect();
         assert_eq!(layout, [(42, 0), (43, 1), (44, 2), (50, 0)]);
     }

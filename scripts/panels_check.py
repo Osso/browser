@@ -171,11 +171,15 @@ def create_and_remove(probe, prefs):
     probe.edit_name("New panel", "Discard")
     probe.submit_editor()
     probe.navigate("Birch")
+    probe.seat.key("t", ("ctrl",))
+    probe.navigate("Delta")
     probe.open_panel_menu(panel_nav_slot(4, 7), "Remove panel")
     probe.press_text("Close its tabs")
     probe.wait_layout(prefs, "saved-closed-panel-removal", lambda panels:
                       bool(panels) and all(panel["name"] != "Discard" for panel in panels))
     probe.text_at("New Tab", ROWS)
+    screenshot = probe.seat.screenshot("panel-close-needs-no-second-confirmation")
+    require(not text_positions(screenshot, "Close 2 tabs", ROWS), "panel close asked twice")
     probe.navigate("Cedar")
     loads = probe.server.count("Cedar")
     probe.context(probe.row("Cedar"))
@@ -270,7 +274,7 @@ def main():
         panel_id = run_seat(binary, server, out / "edit", profile, lambda probe: configure_and_reorder(probe, prefs))
         run_seat(binary, server, out / "restart", profile, lambda probe: check_restart(probe, prefs, panel_id))
         profile = out / "transfers"
-        prefs = prepare_profile(profile)
+        prefs = prepare_profile(profile, PREFS + '\n"tabs.warn_on_multi_close" = "any"\n')
         run_seat(binary, server, out / "remove", profile, lambda probe: create_and_remove(probe, prefs))
         profile = out / "navigation"
         prepare_profile(profile, NAV_PREFS)

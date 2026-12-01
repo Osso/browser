@@ -44,6 +44,41 @@ impl Browser {
         self.request_tab_close(ids, Some(CloseChildren::None), false, window, cx);
     }
 
+    pub(super) fn close_tabs_for_removed_panel(
+        &mut self,
+        ids: &[TabId],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let children = Some(CloseChildren::None);
+        let policy = self.tab_close_policy(children);
+        let Some(pending) = self.plan_close_request(ids, children, false, policy) else {
+            return;
+        };
+        // Removing the panel already required confirmation in the editor.
+        self.pending_close = None;
+        self.apply_tab_close(pending, policy, window, cx);
+    }
+
+    fn plan_close_request(
+        &self,
+        ids: &[TabId],
+        children: Option<CloseChildren>,
+        pointer: bool,
+        policy: ClosePolicy,
+    ) -> Option<PendingClose> {
+        let (roots, doomed) = self.tree.close_targets(ids, policy);
+        if doomed.is_empty() || doomed.len() >= self.tabs.len() {
+            return None;
+        }
+        Some(PendingClose {
+            roots,
+            doomed,
+            children,
+            pointer,
+        })
+    }
+
     fn request_tab_close(
         &mut self,
         ids: &[TabId],
@@ -53,15 +88,8 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         let policy = self.tab_close_policy(children);
-        let (roots, doomed) = self.tree.close_targets(ids, policy);
-        if doomed.is_empty() || doomed.len() >= self.tabs.len() {
+        let Some(pending) = self.plan_close_request(ids, children, pointer, policy) else {
             return;
-        }
-        let pending = PendingClose {
-            roots,
-            doomed,
-            children,
-            pointer,
         };
         self.pending_close = None;
         if self.warn_before_close(&pending, policy) {

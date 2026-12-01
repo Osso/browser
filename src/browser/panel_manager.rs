@@ -208,7 +208,7 @@ impl Browser {
             return;
         }
         for root in self.tree.branch_roots(tabs) {
-            self.tree.move_to_panel_end(root, panel);
+            self.tree.move_to_panel(root, panel, false);
         }
         self.select_panel(panel, window, cx);
     }
@@ -265,7 +265,7 @@ impl Browser {
         self.forget_removed_panel(panel);
         match move_to {
             Some(to) => self.tree.transfer_panel_tabs(panel, to),
-            None => self.close_tab_targets(tabs, false, window, cx),
+            None => self.close_tabs_for_removed_panel(tabs, window, cx),
         }
         if select_next {
             self.select_panel(next, window, cx);

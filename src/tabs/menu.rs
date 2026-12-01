@@ -107,7 +107,7 @@ mod panel_transfer_tests {
         tree.insert(103, 41, Placement::PanelEnd);
         tree.set_pinned(103, true);
         tree.insert(104, 2, Placement::PanelStart);
-        tree.toggle_fold(101);
+        tree.fold(101);
         tree.transfer_panel_tabs(41, 2);
         assert!(tree.panel_tab_ids(41, true).is_empty());
         assert_eq!(tree.panel_tab_ids(2, false), [104, 101, 102]);
@@ -158,7 +158,7 @@ impl TabTree {
     pub fn transfer_panel_tabs(&mut self, from: PanelId, to: PanelId) {
         let regular = self.panel_tab_ids(from, false);
         for root in self.branch_roots(&regular) {
-            self.move_to_panel_end(root, to);
+            self.move_to_panel(root, to, false);
         }
         for pinned in self
             .nodes
