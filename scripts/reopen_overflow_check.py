@@ -134,10 +134,12 @@ def check_nonactive_controls(check):
     print("PASS restored unloaded HTTP tab: all 18 containers, no tab load", flush=True)
 
     check.open_reopen_in(check.tab_row(INTERNAL_TAB), click=True)
-    image, (_, y) = check.locate("about-config-window-rows", "Reopen", SUBMENU)
-    assert "New" in submenu_words(image), image
-    # The native page is visible just below the two window rows, not another clipped menu.
-    assert page_matches(image, (440, y + 40), TABS[1][1]), f"unexpected container block: {image}"
+    image, (_, y) = check.locate("about-config-window-rows", "New", SUBMENU)
+    # Crop the disabled row separately so OCR does not skip its dim text.
+    second_row = [text for text, *_ in words(image, (391, y + 20, 257, 38), factor=2, psm=7)]
+    assert second_row == ["Reopen", "in", "private", "window"], (second_row, image)
+    # Below the menu and its shadow, the surrounding native page is unobstructed.
+    assert page_matches(image, (440, y + 130), TABS[1][1]), f"unexpected container block: {image}"
     check.seat.key("Escape")
     print("PASS about:config tab: window rows only; no clipped container block", flush=True)
 
