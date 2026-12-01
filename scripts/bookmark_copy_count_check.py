@@ -94,12 +94,12 @@ def check_count(checks, seat):
     checks.check(seat, "named bookmark panels show unfiltered totals", unfiltered,
                  action=lambda: seat.click(*panel_nav_slot(1, 3)), timeout=25)
     hidden = badge_with_rows("2", search_panel_text(
-        ("orchid folder", "orchid link"), ("orchid guide", "cedar detail")))
-    collapsed = checks.check(seat, "two direct results with the matching folder closed", hidden,
+        ("orchid folder", "orchid guide", "orchid link"), ("cedar detail",)))
+    collapsed = checks.check(seat, "two direct results before showing the whole matched folder", hidden,
                              action=lambda: press_search(seat, "Orchid"))
     shown = badge_with_rows("2", search_panel_text(
         ("orchid folder", "orchid link", "orchid guide", "cedar detail")))
-    checks.check(seat, "opening the folder reveals both children without changing the badge", shown,
+    checks.check(seat, "opening the folder reveals its nonmatching child without changing the badge", shown,
                  action=lambda: click_word(seat, collapsed, SIDEBAR_SEARCH_RESULTS, "folder"))
     def clear_matches():
         seat.click(*SIDEBAR_SEARCH_CLICK)
