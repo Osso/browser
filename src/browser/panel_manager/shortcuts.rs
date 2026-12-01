@@ -13,7 +13,7 @@ pub(super) fn parse_shortcuts(
             .map_err(|error| format!("Read shortcut list: {error}"))?;
         return entries
             .iter()
-            .map(|entry| parse_shortcut(entry, containers))
+            .map(|entry| parse_named_shortcut(entry.trim(), containers))
             .collect();
     }
     text.split_whitespace()
@@ -29,7 +29,7 @@ fn parse_shortcut(text: &str, containers: &Containers) -> Result<NewTabButton, S
     if let Some(named) = text.strip_prefix("container:") {
         return parse_native_container(named, containers);
     }
-    if url::Url::parse(text).is_ok() && !text.contains(", ") {
+    if url::Url::parse(text).is_ok() {
         return Ok(NewTabButton {
             url: Some(text.to_owned()),
             container: None,
@@ -56,6 +56,9 @@ fn parse_native_container(text: &str, containers: &Containers) -> Result<NewTabB
 
 fn parse_named_shortcut(text: &str, containers: &Containers) -> Result<NewTabButton, String> {
     let mut shortcut = NewTabButton::default();
+    if text.is_empty() {
+        return Ok(shortcut);
+    }
     for part in text.split(',').map(str::trim) {
         if url::Url::parse(part).is_ok() {
             shortcut.url = Some(part.to_owned());
@@ -104,7 +107,7 @@ mod tests {
                 ..Container::draft()
             })
             .unwrap();
-        let raw = r#"["Work Profile, https://example.org/work", "", "firefox-default", "https://example.org/news"]"#;
+        let raw = r#"["https://example.org/work,Work Profile", "", "firefox-default", "https://example.org/news"]"#;
         let buttons = parse_shortcuts(raw, &containers).unwrap();
         assert_eq!(buttons.len(), 4);
         assert_eq!(buttons[0].url.as_deref(), Some("https://example.org/work"));
