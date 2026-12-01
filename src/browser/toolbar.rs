@@ -11,6 +11,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::bookmarks_panel::{bookmark_star_svg, bookmarkable_url};
+use super::panel_commands::{PanelCommand, panel_command_query, suggest_panel_commands};
 use super::style::{self, scaled_px};
 use crate::history::{History, Visit};
 use crate::prefs::Prefs;
@@ -24,8 +25,9 @@ const STOP_ICON: &[u8] = include_bytes!("../../assets/icons/toolbar-stop.svg");
 const LOCK_ICON: &[u8] = include_bytes!("../../assets/icons/toolbar-lock.svg");
 const SHIELD_ICON: &[u8] = include_bytes!("../../assets/icons/toolbar-shield.svg");
 
-pub enum ToolbarEvent {
+pub(super) enum ToolbarEvent {
     Navigate(String),
+    PanelCommand(PanelCommand),
     Back,
     Forward,
     Reload,
@@ -39,7 +41,13 @@ struct Suggestion {
     icon: &'static [u8],
     title: String,
     detail: Option<String>,
-    url: String,
+    target: SuggestionTarget,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum SuggestionTarget {
+    Url(String),
+    Panel(PanelCommand),
 }
 
 /// Return the scheme (including its separator), authority and remaining URL.
@@ -67,15 +75,27 @@ fn build_suggestion_rows(settings: &Settings, text: &str, visits: Vec<Visit>) ->
         icon,
         title,
         detail: None,
-        url,
+        target: SuggestionTarget::Url(url),
     };
     let history = visits.into_iter().map(|visit| Suggestion {
         icon: style::icon::CLOCK,
         title: visit.title,
         detail: Some(visit.url.clone()),
-        url: visit.url,
+        target: SuggestionTarget::Url(visit.url),
     });
     std::iter::once(first).chain(history).collect()
+}
+
+fn build_panel_suggestions(query: &str, prefs: &Prefs) -> Vec<Suggestion> {
+    suggest_panel_commands(query, prefs)
+        .into_iter()
+        .map(|command| Suggestion {
+            icon: style::icon::TABS,
+            title: command.title(),
+            detail: None,
+            target: SuggestionTarget::Panel(command),
+        })
+        .collect()
 }
 
 fn move_selection(selected: usize, count: usize, forward: bool) -> usize {
@@ -202,10 +222,18 @@ impl Toolbar {
             self.close_suggestions();
             return;
         }
+        self.suggestions = if let Some(query) = panel_command_query(&text) {
+            build_panel_suggestions(query, &self.prefs.borrow())
+        } else {
+            self.navigation_suggestions(&text)
+        };
+        self.selected = 0;
+    }
+
+    fn navigation_suggestions(&self, text: &str) -> Vec<Suggestion> {
         let limit = self.prefs.borrow().int("history.suggestions") as usize;
         let visits = self.history.borrow().suggestions(text.trim(), limit);
-        self.suggestions = build_suggestion_rows(&self.settings(), &text, visits);
-        self.selected = 0;
+        build_suggestion_rows(&self.settings(), text, visits)
     }
 
     /// Escape with no suggestions open: back to the page's URL, selected.
@@ -244,16 +272,29 @@ impl Toolbar {
     }
 
     fn submit_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let url = match self.suggestions.get(self.selected) {
-            Some(row) => row.url.clone(),
-            None => self.settings().address_url(&self.input.read(cx).value()),
-        };
-        self.navigate(url, window, cx);
+        if let Some(row) = self.suggestions.get(self.selected) {
+            self.submit_target(row.target.clone(), window, cx);
+            return;
+        }
+        let text = self.input.read(cx).value();
+        if panel_command_query(&text).is_none() {
+            let url = self.settings().address_url(&text);
+            self.submit_target(SuggestionTarget::Url(url), window, cx);
+        }
     }
 
-    fn navigate(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn submit_target(
+        &mut self,
+        target: SuggestionTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.close_suggestions();
-        cx.emit(ToolbarEvent::Navigate(url));
+        let event = match target {
+            SuggestionTarget::Url(url) => ToolbarEvent::Navigate(url),
+            SuggestionTarget::Panel(command) => ToolbarEvent::PanelCommand(command),
+        };
+        cx.emit(event);
         window.blur(cx);
         cx.notify();
     }
@@ -352,10 +393,10 @@ impl Toolbar {
         row: &Suggestion,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let url = row.url.clone();
+        let target = row.target.clone();
         let selected = index == self.selected;
         suggestion_row(index, row, selected).on_click(
-            cx.listener(move |this, _, window, cx| this.navigate(url.clone(), window, cx)),
+            cx.listener(move |this, _, window, cx| this.submit_target(target.clone(), window, cx)),
         )
     }
 
@@ -612,8 +653,8 @@ impl Render for Toolbar {
 #[cfg(test)]
 mod tests {
     use super::{
-        Settings, Suggestion, Visit, build_suggestion_rows, move_selection, split_display_url,
-        style,
+        Settings, Suggestion, SuggestionTarget, Visit, build_suggestion_rows, move_selection,
+        split_display_url, style,
     };
 
     #[test]
@@ -663,19 +704,19 @@ mod tests {
                     icon: style::icon::SEARCH,
                     title: "Amazon search: desk lamp".into(),
                     detail: None,
-                    url: "https://www.amazon.com/s?k=desk%20lamp".into()
+                    target: SuggestionTarget::Url("https://www.amazon.com/s?k=desk%20lamp".into())
                 },
                 Suggestion {
                     icon: style::icon::CLOCK,
                     title: "Lamp review".into(),
                     detail: Some("https://example.com/review".into()),
-                    url: "https://example.com/review".into()
+                    target: SuggestionTarget::Url("https://example.com/review".into())
                 },
                 Suggestion {
                     icon: style::icon::CLOCK,
                     title: "Lamp shop".into(),
                     detail: Some("https://example.com/shop".into()),
-                    url: "https://example.com/shop".into()
+                    target: SuggestionTarget::Url("https://example.com/shop".into())
                 },
             ]
         );
@@ -725,9 +766,13 @@ mod tests {
             let rows = build_suggestion_rows(&settings, text, Vec::new());
             assert_eq!(rows.len(), 1, "{text}");
             assert_eq!(rows[0].title, title, "{text}");
-            assert_eq!(rows[0].url, target, "{text}");
+            let expected = SuggestionTarget::Url(target.into());
+            assert_eq!(rows[0].target, expected, "{text}");
             assert_eq!(rows[0].icon, icon, "{text}");
-            assert_eq!(rows[0].url, settings.address_url(text));
+            assert_eq!(
+                rows[0].target,
+                SuggestionTarget::Url(settings.address_url(text))
+            );
         }
         assert!(build_suggestion_rows(&settings, "  ", Vec::new()).is_empty());
     }

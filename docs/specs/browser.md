@@ -134,6 +134,8 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - [x] Typed-target suggestions use `Go to <url>` for navigation or `<Engine> search: <query>` for search, and resolve to the same target as direct entry (`toolbar.rs`: `typed_navigation_matches_the_address_resolver`)
 - [ ] The configured history suggestion limit applies
 
+- [ ] An address query beginning with `=` offers Move tab to panel and Switch to panel suggestions for tab panels. Both actions are enabled by default with empty prefixes. `about:config` can disable either action or give it a preferred prefix. Switch changes the visible panel; Move moves only the active tab, leaves its descendants in the source panel, and shows the destination panel. Unmatched `=` queries do not navigate.
+
 ### Sidebar search
 
 - [ ] Ctrl+F opens and focuses the dynamic sidebar search bar; Escape clears the search and returns focus to the page. `search.bar_mode` defaults to `dynamic`; `static` always shows the bar and `none` disables it.
@@ -206,6 +208,7 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - `src/browser/tab_menu.rs`, `src/browser/tab_menu/` — menu overlay, tab commands and panel commands
 - `src/browser/tab_lifecycle.rs`, `src/browser/tab_shortcuts.rs` — discarded tab transitions and keyboard navigation
 - `src/browser/toolbar.rs` — address field, navigation controls and suggestion dropdown
+- `src/browser/panel_commands.rs` — omnibox panel suggestions and actions
 - `assets/icons/toolbar-*.svg` — browser-drawn outline icons; see `assets/icons/LICENSE-sidebery` for attribution of the other icons
 - `src/settings.rs` — search engines and address resolution
 - `src/history.rs`, `src/browser/history_panel.rs` — history store and sidebar history view
@@ -235,6 +238,7 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - `scripts/history_check.py` — private seat; visit titles, local time, filtering, navigation, suggestions, persistence, clear and disabled history
 - `scripts/search_check.py` — private seat; shared sidebar search and panel actions
 - `src/browser/sidebar_search.rs` — unit tests for query parsing, preferences, tree filtering and result order
+- `src/browser/panel_commands.rs` — unit tests for omnibox command matching and preferences
 - `scripts/config_check.py` — private seat; editor, preference validation and persistence, ITP, internal-page visibility and focus
 - `scripts/containers_check.py` — private seat; cookie and localStorage isolation and restart persistence, top-frame routing, tab identity, color marks, ITP and panel defaults
 - `scripts/toolbar_check.py` — private seat; navigation, reload, history selection, Escape and address resolution

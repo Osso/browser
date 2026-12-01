@@ -85,6 +85,30 @@ static PREFS: &[PrefEntry] = &[
         description: "Maximum number of history suggestions in the address bar; 0 disables them.",
     },
     PrefEntry {
+        name: "omnibox.switch_to_panel",
+        kind: PrefKind::Bool,
+        default: PrefValueRef::Bool(true),
+        description: "Offer Switch to panel actions after the equals sign in the address field.",
+    },
+    PrefEntry {
+        name: "omnibox.switch_to_panel_prefix",
+        kind: PrefKind::String,
+        default: PrefValueRef::Str(""),
+        description: "Optional prefix after the equals sign for Switch to panel queries.",
+    },
+    PrefEntry {
+        name: "omnibox.move_to_panel",
+        kind: PrefKind::Bool,
+        default: PrefValueRef::Bool(true),
+        description: "Offer Move tab to panel actions after the equals sign in the address field.",
+    },
+    PrefEntry {
+        name: "omnibox.move_to_panel_prefix",
+        kind: PrefKind::String,
+        default: PrefValueRef::Str(""),
+        description: "Optional prefix after the equals sign for Move tab to panel queries.",
+    },
+    PrefEntry {
         name: "privacy.tracking_prevention",
         kind: PrefKind::Bool,
         default: PrefValueRef::Bool(true),

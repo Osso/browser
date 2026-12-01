@@ -14,7 +14,8 @@ from PIL import Image
 
 from history_check import Checks, navigate, region
 from layout import (
-    BOOKMARKS_BUTTON, CLOCK, MARGIN, ROOT, SEARCH_BOTTOM, SIDEBAR_SEARCH_REGION,
+    BOOKMARKS_BUTTON, CLOCK, MARGIN, PANEL_REDDIT, ROOT, SEARCH_BOTTOM, SIDEBAR_SEARCH_REGION,
+    SUGGESTIONS,
     SIDEBAR_SEARCH_RESULTS, SIDEBAR_WIDTH, STYLE, TAB_HEIGHT, TAB_PITCH,
     TAB_LIST_REGION, page_crop, tab_row,
 )
@@ -157,6 +158,76 @@ def check_panel_query(checks, seat):
                  action=lambda: seat.key("Return"))
 
 
+def type_address(seat, text):
+    seat.key("l", CTRL)
+    seat.type(text)
+
+
+def check_address_commands(checks, seat):
+    seat.click(*CLOCK)
+    checks.check(seat, "equals prefix shows both default Reddit actions",
+                 panel_text(("move tab to panel: reddit", "switch to panel: reddit"), bounds=SUGGESTIONS),
+                 action=lambda: type_address(seat, "= ReD"))
+    checks.check(seat, "Move puts the active tab in Reddit without reloading",
+                 panel_text(("quartz noise",), ("pine parent", "orchard amber"), TAB_LIST_REGION),
+                 action=lambda: seat.key("Return"))
+
+    def switch_back():
+        type_address(seat, "= Tabs")
+        seat.key("Down")
+        seat.key("Return")
+
+    checks.check(seat, "Switch to Tabs leaves the moved tab in Reddit",
+                 panel_text(("pine parent", "orchard amber"), bounds=TAB_LIST_REGION), action=switch_back)
+    checks.check(seat, "a query is applied before switching tab panels",
+                 panel_text(("pine parent",), ("orchard amber",), SIDEBAR_SEARCH_RESULTS),
+                 action=lambda: press_search(seat, "Pine"))
+
+    def kept(image):
+        query = region(image, SIDEBAR_SEARCH_REGION, psm=7)
+        hidden, text = panel_text((), ("pine parent", "quartz noise"))(image)
+        return "pine" in query and "0" in query and hidden, f"{query}\n{text}"
+
+    checks.check(seat, "same-type switch preserves the query in the Reddit tab panel", kept,
+                 action=lambda: seat.click(*PANEL_REDDIT))
+    checks.check(seat, "default policy clears the query when switching to History",
+                 panel_text(("today", "quartz noise"), ("pine 0",), TAB_LIST_REGION), action=lambda: seat.click(*CLOCK))
+
+
+def configured_profile(out):
+    prefs = out / "config/browser/prefs.toml"
+    prefs.parent.mkdir(parents=True)
+    prefs.write_text('''"search.bar_mode" = "static"
+"search.tab_switch" = true
+"search.panel_switch" = "any"
+"search.input_timeout" = 0
+"search.history_shortcut" = "Ctrl+H"
+"omnibox.switch_to_panel_prefix" = "sw"
+"omnibox.move_to_panel_prefix" = "mv"
+''')
+
+
+def check_configured_search(checks, seat, base):
+    bar = panel_text(("search sidebar",), bounds=SIDEBAR_SEARCH_REGION)
+    checks.check(seat, "static preference shows the search bar before any shortcut", bar)
+    navigate(seat, f"{base}/amber.html")
+    checks.check(seat, "configured profile loads the local page", page_text("AMBER LANDING"))
+
+    def filter_tab():
+        press_search(seat, "Orchard")
+        seat.key("Return")
+
+    checks.check(seat, "searchTabSwitch true keeps the result after Enter",
+                 panel_text(("orchard amber",)), action=filter_tab)
+    checks.check(seat, "configured History shortcut searches the alternate panel",
+                 panel_text(("today", "orchard amber")), action=lambda: seat.key("h", CTRL))
+    checks.check(seat, "Escape restores Tabs but leaves the static bar visible", bar,
+                 action=lambda: seat.key("Escape"))
+    checks.check(seat, "configured switch prefix offers only the requested action",
+                 panel_text(("switch to panel: youtube",), ("move tab to panel",), SUGGESTIONS),
+                 action=lambda: type_address(seat, "= sw you"))
+
+
 def run_checks(checks, binary, out, base):
     with start_browser(binary, out) as seat:
         seat.wait_for_window("browser")
@@ -164,6 +235,12 @@ def run_checks(checks, binary, out, base):
         check_tree(checks, seat)
         check_bookmarks_and_history(checks, seat, base)
         check_panel_query(checks, seat)
+        check_address_commands(checks, seat)
+    configured = out / "configured"
+    configured_profile(configured)
+    with start_browser(binary, configured) as seat:
+        seat.wait_for_window("browser")
+        check_configured_search(checks, seat, base)
 
 
 def main():

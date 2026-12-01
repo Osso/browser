@@ -19,6 +19,7 @@ mod bookmarks_panel;
 mod config_page;
 mod history_panel;
 mod logins;
+mod panel_commands;
 mod sidebar;
 mod sidebar_search;
 pub(crate) mod style;
@@ -472,6 +473,7 @@ impl Browser {
     ) {
         match event {
             ToolbarEvent::Navigate(url) => self.load(url.clone(), window, cx),
+            ToolbarEvent::PanelCommand(command) => self.apply_panel_command(*command, window, cx),
             ToolbarEvent::Back => self.go_back(),
             ToolbarEvent::Forward => self.go_forward(),
             ToolbarEvent::Reload => self.reload(),

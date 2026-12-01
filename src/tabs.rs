@@ -464,6 +464,24 @@ impl TabTree {
         self.nodes.splice(insert_at..insert_at, moving);
     }
 
+    /// Moves only this tab, promoting its children in the source panel.
+    pub fn move_single_tab_to_panel_end(&mut self, id: TabId, panel: PanelId) -> bool {
+        let Some(index) = self.index(id) else {
+            return false;
+        };
+        if self.nodes[index].panel == panel {
+            return false;
+        }
+        if !self.nodes[index].pinned {
+            let end = self.branch_end_index(id);
+            self.reparent_direct_children(index, end);
+        }
+        self.nodes.remove(index);
+        let destination = self.panel_end(panel);
+        self.nodes.insert(destination, Node::new(id, panel, None));
+        true
+    }
+
     /// Moves a tab branch to the end of another panel as a top-level tab.
     pub fn move_to_panel_end(&mut self, id: TabId, panel: PanelId) {
         let _ = self.move_branch(
@@ -933,6 +951,30 @@ mod tests {
         assert_eq!(tree.plan_close(1, true).unwrap().successor, Some(6));
         assert_eq!(tree.plan_close(6, true).unwrap().successor, Some(5));
         assert_eq!(tree.plan_close(5, true).unwrap().successor, Some(6));
+    }
+
+    #[test]
+    fn moving_one_tab_keeps_its_children_in_the_source_panel() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelStart);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::LastChildOf(2));
+        tree.insert(4, 1, Placement::PanelStart);
+        tree.toggle_fold(1);
+        assert!(tree.move_single_tab_to_panel_end(1, 1));
+        let placement = |panel| {
+            tree.rows(panel)
+                .iter()
+                .map(|row| (row.id, row.level))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(placement(0), [(2, 0), (3, 1)]);
+        assert_eq!(placement(1), [(4, 0), (1, 0)]);
+        assert!(!tree.move_single_tab_to_panel_end(1, 1));
+        tree.set_pinned(1, true);
+        assert!(tree.move_single_tab_to_panel_end(1, 0));
+        assert!(!tree.is_pinned(1));
+        assert_eq!(placement(0), [(2, 0), (3, 1), (1, 0)]);
     }
 
     #[test]
