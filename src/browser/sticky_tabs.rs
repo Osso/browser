@@ -10,15 +10,21 @@ enum Edge {
 // Sidebery caps the “none” choice at 16 rows.
 const MAX_STICKY_ANCESTORS: usize = 16;
 
-fn sticky_edge(
-    row: Bounds<Pixels>,
-    viewport: Bounds<Pixels>,
-    scroll_offset: Pixels,
-) -> Option<Edge> {
-    if row.top() + scroll_offset < viewport.top() {
+fn sticky_edge(list: &ListState, index: usize, row_height: Pixels) -> Option<Edge> {
+    let viewport = list.viewport_bounds();
+    if viewport.size.height == px(0.) {
+        return None;
+    }
+    if index < list.logical_scroll_top().item_ix {
         return Some(Edge::Top);
     }
-    (row.bottom() + scroll_offset > viewport.bottom()).then_some(Edge::Bottom)
+    let Some(bounds) = list.bounds_for_item(index) else {
+        return Some(Edge::Bottom);
+    };
+    if bounds.top() < viewport.top() {
+        return Some(Edge::Top);
+    }
+    (bounds.top() + row_height > viewport.bottom()).then_some(Edge::Bottom)
 }
 
 impl Browser {
@@ -31,14 +37,13 @@ impl Browser {
         }
         let rows = self.tree.rows(self.active_panel);
         if let Some(index) = rows.iter().position(|row| row.id == id) {
-            self.commands.scroll.scroll_to_item(index);
+            sidebar::reveal_tab_list_item(&self.commands.scroll, index);
         }
     }
 
     pub(super) fn render_sticky_ancestors(
         &self,
         rows: &[Row],
-        inline_preview: Option<TabId>,
         cx: &mut Context<Self>,
     ) -> Vec<Stateful<Div>> {
         if self.tree.panel(self.active) != Some(self.active_panel) {
@@ -46,8 +51,7 @@ impl Browser {
         }
         let candidates = self.sticky_candidates();
         let row_layout = self.prefs.borrow().str("tabs.sticky_ancestors_layout") == "row";
-        let preview = inline_preview.and_then(|id| rows.iter().position(|row| row.id == id));
-        let (top, bottom) = self.sticky_rows(rows, candidates, preview);
+        let (top, bottom) = self.sticky_rows(rows, candidates);
         [(Edge::Top, top), (Edge::Bottom, bottom)]
             .into_iter()
             .filter(|(_, ancestors)| !ancestors.is_empty())
@@ -73,20 +77,11 @@ impl Browser {
         tabs
     }
 
-    fn sticky_rows(
-        &self,
-        rows: &[Row],
-        tabs: Vec<TabId>,
-        preview: Option<usize>,
-    ) -> (Vec<TabId>, Vec<TabId>) {
-        let viewport = self.commands.scroll.bounds();
-        let offset = self.commands.scroll.offset().y;
+    fn sticky_rows(&self, rows: &[Row], tabs: Vec<TabId>) -> (Vec<TabId>, Vec<TabId>) {
+        let row_height = scaled_px(self.sidebar_appearance.row_height());
         let outside_view = tabs.into_iter().filter_map(|id| {
-            let row = rows.iter().position(|row| row.id == id)?;
-            let preceding_preview = preview.is_some_and(|preview| preview < row);
-            let index = row + usize::from(preceding_preview);
-            let bounds = self.commands.scroll.bounds_for_item(index)?;
-            let edge = sticky_edge(bounds, viewport, offset)?;
+            let index = rows.iter().position(|row| row.id == id)?;
+            let edge = sticky_edge(&self.commands.scroll, index, row_height)?;
             Some((id, edge))
         });
         let (top, bottom): (Vec<_>, Vec<_>) =

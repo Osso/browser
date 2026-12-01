@@ -187,9 +187,16 @@ impl Browser {
             .drag_over::<DraggedTab>(|style, _, _, _| {
                 style.border_1().border_color(style::accent())
             })
-            .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<DraggedTab>, window, cx| {
-                this.update_nav_drag_hover(event, super::tab_drag::HoverTarget::Panel(panel), window, cx);
-            }))
+            .on_drag_move(cx.listener(
+                move |this, event: &DragMoveEvent<DraggedTab>, window, cx| {
+                    this.update_nav_drag_hover(
+                        event,
+                        super::tab_drag::HoverTarget::Panel(panel),
+                        window,
+                        cx,
+                    );
+                },
+            ))
             .on_drop(cx.listener(move |this, dragged: &DraggedTab, window, cx| {
                 this.move_tab_to_panel(dragged.0, panel, window, cx)
             }))
@@ -244,9 +251,16 @@ impl Browser {
             self.sidebar_appearance.toolbar_fg(),
             self.hidden_panels_open,
         )
-        .on_drag_move(cx.listener(|this, event: &DragMoveEvent<DraggedTab>, window, cx| {
-            this.update_nav_drag_hover(event, super::tab_drag::HoverTarget::HiddenPanels, window, cx);
-        }))
+        .on_drag_move(
+            cx.listener(|this, event: &DragMoveEvent<DraggedTab>, window, cx| {
+                this.update_nav_drag_hover(
+                    event,
+                    super::tab_drag::HoverTarget::HiddenPanels,
+                    window,
+                    cx,
+                );
+            }),
+        )
         .tooltip(|window, cx| Tooltip::new("Hidden panels").build(window, cx))
         .on_click(cx.listener(|this, _, _, cx| {
             this.hidden_panels_open = !this.hidden_panels_open;

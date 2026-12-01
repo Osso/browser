@@ -138,7 +138,8 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [ ] Preferences can restrict auto grouping to root tabs or closes from a tab row.
 - [x] The default close successor prefers the next visible loaded tab in the same branch or panel. Preferences control direction, activation history, native adjacency, panel preference, and hidden and unloaded candidates (`tabs.rs`: close-succession tests).
 - [x] Expanding a branch can fold peer branches and keep a configured number of recent branches open. Selecting a tab reveals its ancestors; optional settings expand a selected folded parent or reveal a new background child (`tabs.rs`: expansion tests; `tree_check.py`: `auto_fold_and_expand`, `background_expands_parent`).
-- [x] The model defaults to unlimited depth. A configured limit applies to new tabs and branch moves (`tabs.rs`: `depth_limit_flattens_deep_children_on_insert_and_branch_move`).
+- [x] The model defaults to unlimited depth. A configured limit applies to new tabs, branch moves, and tabs moved into a window (`tabs.rs`: `depth_limit_flattens_deep_children_on_insert_and_branch_move`; `window_state.rs`: `window_move_respects_destination_tree_depth`).
+- [ ] Restoring a session and changing the tree depth in another window use the configured limit.
 - [ ] Preferences can flatten the list or hide the level marks without changing indentation. Returning from flat mode does not restore the former branch links.
 - [ ] Switching panels restores the last active loaded tab by default. The user can include unloaded tabs or switch the visible panel without changing the current page.
 - [x] A sticky ancestor remains visible when the active descendant and its ancestors scroll out of view. Selecting the sticky row activates the ancestor (`tree_check.py`: `sticky_ancestor`).

@@ -147,7 +147,10 @@ impl Browser {
             .update(cx, |panel, cx| panel.refresh_if_visible(cx));
     }
 
-    pub(crate) fn refresh_preferences(&self, cx: &mut Context<Self>) {
+    pub(crate) fn refresh_preferences(&mut self, cx: &mut Context<Self>) {
+        if self.apply_tree_limit() {
+            self.session_changed(cx);
+        }
         self.config_page.update(cx, |_, cx| cx.notify());
         cx.notify();
     }

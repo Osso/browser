@@ -157,24 +157,6 @@ impl Browser {
             .children(self.render_panel_popup(cx))
     }
 
-    fn register_panel_drop_target(
-        &self,
-        button: Stateful<Div>,
-        panel: PanelId,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        button
-            .drag_over::<DraggedTab>(|style, _, _, _| {
-                style.border_1().border_color(style::accent())
-            })
-            .on_drag_move(cx.listener(move |this, event, window, cx| {
-                this.update_nav_drag_hover(event, HoverTarget::Panel(panel), window, cx);
-            }))
-            .on_drop(cx.listener(move |this, dragged: &DraggedTab, window, cx| {
-                this.move_tab_to_panel(dragged.0, panel, window, cx);
-            }))
-    }
-
     pub(super) fn update_nav_drag_hover(
         &mut self,
         event: &DragMoveEvent<DraggedTab>,
@@ -408,8 +390,8 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         let position = event.event.position;
-        let over_row =
-            event.bounds.contains(&position) && self.commands.scroll.viewport_bounds().contains(&position);
+        let over_row = event.bounds.contains(&position)
+            && self.commands.scroll.viewport_bounds().contains(&position);
         if !over_row || self.hidden_panels_open {
             return;
         }
@@ -744,6 +726,7 @@ impl Browser {
             return;
         };
         self.select_tab(id, window, cx);
+        self.scroll_to_new_tab(id);
         if let Some(url) = &shortcut.url {
             self.load(url.clone(), window, cx);
         } else {

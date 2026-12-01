@@ -600,19 +600,15 @@ impl Browser {
                     .for_each(|tab| tab.adornments.unread = false);
             }
             "session.restore" => self.session_changed(cx),
-            "tabs.tree" | "tabs.tree_limit" => {
-                self.apply_tree_limit();
-                self.session_changed(cx);
-            }
             _ => (),
         }
         browser_app::refresh_preferences(cx);
         cx.notify();
     }
 
-    fn apply_tree_limit(&mut self) {
+    fn apply_tree_limit(&mut self) -> bool {
         let limit = TabSettings(&self.prefs.borrow()).depth_limit();
-        self.tree.set_depth_limit(limit);
+        self.tree.set_depth_limit(limit)
     }
 
     fn apply_tracking_prevention(&self) {
@@ -639,12 +635,7 @@ impl Browser {
     }
 
     fn new_tab_button_placement(&self) -> Placement {
-        TabSettings(&self.prefs.borrow()).new_tab(
-            &self.tree,
-            self.active_panel,
-            self.active,
-            true,
-        )
+        TabSettings(&self.prefs.borrow()).new_tab(&self.tree, self.active_panel, self.active, true)
     }
 
     /// Creates the tab's page surface and records it in the tree.

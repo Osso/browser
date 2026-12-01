@@ -158,6 +158,7 @@ impl Browser {
             slot.insert(restore_tab(saved, &self.containers, &self.session_path));
         }
         self.tree = TabTree::from_session(nodes);
+        self.apply_tree_limit();
     }
 
     fn restore_panels(

@@ -38,6 +38,11 @@ impl Browser {
             scaled_px(self.sidebar_appearance.row_height() + self.sidebar_appearance.margin);
         resize_tab_list(state, rows.len() + footer_count, row_pitch);
         let height = self.tab_list_height(&rows, inline, show_actions);
+        let sticky = if show_actions {
+            self.render_sticky_ancestors(&rows, cx)
+        } else {
+            Vec::new()
+        };
         let visible = VisibleRows {
             rows,
             swept: self.ranged_tabs(),
@@ -60,6 +65,7 @@ impl Browser {
             .when(show_actions, |sidebar| {
                 sidebar.child(self.render_tab_list_end("tab-list-tail", None, cx).flex_1())
             })
+            .children(sticky)
             .child(self.sidebar_appearance.scrollbar(state))
     }
 

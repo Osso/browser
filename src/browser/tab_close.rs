@@ -238,11 +238,7 @@ impl Browser {
         for recent in self.panel_tabs.values_mut().filter(|recent| **recent == id) {
             *recent = group;
         }
-        self.engine.send(Command::Open {
-            tab: group,
-            container: None,
-            surface,
-        });
+        self.queue_view_open(group, None, surface);
         self.remove_tab_surface(id, cx);
     }
 

@@ -7,9 +7,13 @@ pub struct Expansion {
 }
 
 impl TabTree {
-    pub fn set_depth_limit(&mut self, limit: Option<usize>) {
+    pub fn set_depth_limit(&mut self, limit: Option<usize>) -> bool {
+        if self.depth_limit == limit {
+            return false;
+        }
         self.depth_limit = limit;
         self.enforce_depth_limit();
+        true
     }
 
     pub(super) fn enforce_depth_limit(&mut self) {

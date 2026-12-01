@@ -40,6 +40,7 @@ impl TabTree {
             if selected.contains(&node.id) {
                 promotions.insert(node.id, surviving_parent);
                 let mut incoming = node.clone();
+                incoming.last_used = 0;
                 incoming.parent = node.parent.filter(|parent| selected.contains(parent));
                 moved.nodes.push(incoming);
                 return false;
@@ -47,6 +48,7 @@ impl TabTree {
             node.parent = surviving_parent;
             true
         });
+        self.recent_tabs.retain(|id| !selected.contains(id));
         self.unfold_leaves();
         moved.unfold_leaves();
         moved
@@ -65,6 +67,7 @@ impl TabTree {
             let end = self.panel_end(panel);
             self.nodes.splice(end..end, nodes);
         }
+        self.enforce_depth_limit();
     }
 
     fn unfold_leaves(&mut self) {
@@ -78,6 +81,23 @@ impl TabTree {
 #[cfg(test)]
 mod tests {
     use crate::tabs::{Placement, TabTree};
+
+    #[test]
+    fn window_move_respects_destination_tree_depth() {
+        let mut source = TabTree::new();
+        source.insert(10, 1, Placement::PanelEnd);
+        source.insert(11, 1, Placement::LastChildOf(10));
+        source.insert(12, 1, Placement::LastChildOf(11));
+        source.toggle_fold(11);
+        let mut target = TabTree::new();
+        target.set_depth_limit(Some(1));
+
+        target.append_tabs(source.detach_tabs(&[10, 11, 12]));
+
+        assert_eq!(target.branch(10), [10, 11, 12]);
+        assert_eq!(target.parent(12), Some(10));
+        assert!(!target.is_folded(11));
+    }
 
     #[test]
     fn window_move_preserves_folded_subtree_and_outdents_survivors() {

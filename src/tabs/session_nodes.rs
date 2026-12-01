@@ -31,15 +31,13 @@ impl TabTree {
             let parent = ancestors.last().map(|&(_, id)| id);
             ancestors.push((saved.panel, saved.id));
             Node {
-                id: saved.id,
-                panel: saved.panel,
-                parent,
-                pinned: false,
                 folded: saved.folded,
+                ..Node::new(saved.id, saved.panel, parent)
             }
         });
         Self {
             nodes: pins.chain(tree).collect(),
+            ..Self::new()
         }
     }
 }
