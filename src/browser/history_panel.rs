@@ -581,6 +581,7 @@ fn next_title_tick(interval_ms: u64, since_open: Duration) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::{Day, GroupFolding, format_time, next_title_tick};
+    use crate::history::Visit;
     use std::time::Duration;
 
     #[test]
@@ -593,7 +594,6 @@ mod tests {
         assert_eq!(tick(1000), Duration::from_millis(1100));
         assert_eq!(tick(1200), Duration::from_millis(2200));
     }
-    use crate::history::Visit;
 
     fn day(label: &str, timestamp_ms: i64) -> Day {
         Day {
