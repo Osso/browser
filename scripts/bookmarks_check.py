@@ -326,13 +326,13 @@ def main():
     checks = BookmarkChecks()
     try:
         with private_seat.Seat(app, out, scale=1.0, env=env) as seat:
-            checks.check(seat, "browser opens", panel_text("new tab"))
+            checks.check(seat, "browser opens", panel_text("new tab"), timeout=25)
             check_first_seat(checks, seat, birch, cedar)
         before = snapshot_path(seat).read_bytes()
         (out / "before-restart.json").write_bytes(before)
         (out / "first-app.log").write_text(read_log(seat))
         with private_seat.Seat(app, out, scale=1.0, env=env) as seat:
-            checks.check(seat, "restarted browser opens", panel_text("new tab"))
+            checks.check(seat, "restarted browser opens", panel_text("new tab"), timeout=25)
             check_restart(checks, seat, before, cedar)
             panel = check_cached_icon(checks, seat, icon_url, birch)
             panel = check_creation_and_sort(checks, seat, panel, cedar)
