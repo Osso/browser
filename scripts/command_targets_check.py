@@ -132,6 +132,8 @@ def move_keeps_selected_panel(check, _):
     seat.key("b", CHORD)
     check.expect_rows("Birch", "Cedar", label="shown-panel-differs-from-active-tabs-panel")
     check.page("Atlas")
+    seat.key("space", ("alt",))
+    check.expect_rows("Birch", "Cedar", label="activate-is-still-scoped-to-shown-tab-panel")
     seat.key("Down", ("alt",))
     seat.key("Down", ("alt",))
     seat.key("v", CHORD)

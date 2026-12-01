@@ -61,6 +61,14 @@ impl Browser {
         vec![self.active]
     }
 
+    pub(in crate::browser) fn shown_tab_targets(&self) -> Vec<TabId> {
+        let mut targets = self.selected_tabs();
+        if targets.is_empty() && self.visible_tab_ids(true).contains(&self.active) {
+            targets.push(self.active);
+        }
+        targets
+    }
+
     pub(super) fn edit_command_titles(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let targets = self.command_targets();
         let tab = targets[0];
@@ -248,7 +256,7 @@ impl Browser {
             Destination::Bookmarks => return self.activate_bookmark_selection(window, cx),
             Destination::Tabs(_) => {}
         }
-        if let Some(tab) = self.command_targets().first().copied() {
+        if let Some(tab) = self.shown_tab_targets().first().copied() {
             self.reset_sidebar_selection(cx);
             if tab == self.active && self.tree.is_parent(tab) {
                 self.toggle_fold(tab, cx);
@@ -337,7 +345,7 @@ impl Browser {
             } else if let Some(panel) = self.commands.selected_panel {
                 (Target::Panel(panel), sidebar_menu_origin())
             } else {
-                let Some(tab) = self.command_targets().first().copied() else {
+                let Some(tab) = self.shown_tab_targets().first().copied() else {
                     return;
                 };
                 let row = self

@@ -326,7 +326,7 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut tabs = self.command_targets();
+        let mut tabs = self.shown_tab_targets();
         tabs.retain(|&tab| self.tree.panel(tab) == Some(panel));
         self.reset_sidebar_selection(cx);
         for tab in self.tree.window_move_ids(&tabs) {

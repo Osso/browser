@@ -15,12 +15,17 @@ impl Browser {
         }
         let roots = self.tree.branch_roots(&selected);
         let target = self.drop_beside_active(panel, &roots);
-        self.tree.move_branch_set(&roots, target);
         if let Some(parent) = target.parent {
             self.tree.set_folded(parent, false);
         }
         self.selection.clear();
-        self.finish_tab_move(self.active, window, cx);
+        for id in roots {
+            if self.tree.move_branch(id, target) {
+                self.finish_tab_move(id, window, cx);
+            }
+        }
+        self.session_changed(cx);
+        cx.notify();
     }
 
     fn drop_beside_active(&self, panel: PanelId, roots: &[TabId]) -> Drop {
@@ -36,10 +41,12 @@ impl Browser {
             };
         }
         // A tab cannot have a parent in another panel.
-        let panels = self.panel_ids();
         let active_panel = self.tree.panel(self.active);
-        let comes_after_active = panels.iter().position(|&id| Some(id) == active_panel)
-            < panels.iter().position(|&id| id == panel);
+        let comes_after_active = self
+            .panel_ids()
+            .into_iter()
+            .take_while(|&id| id != panel)
+            .any(|id| Some(id) == active_panel);
         let before = if comes_after_active {
             self.tree
                 .panel_tab_ids(panel, false)

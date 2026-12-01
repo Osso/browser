@@ -388,14 +388,12 @@ impl Browser {
     }
 
     fn change_branch_folds(&mut self, command: &str, cx: &mut Context<Self>) {
-        if self.sidebar_destination() == Destination::Bookmarks
-            && !self.selected_bookmark_ids().is_empty()
-        {
-            self.change_bookmark_branch_folds(command, cx);
-            return;
-        }
-        if self.selection_count(cx) != 0 && self.sidebar_destination() == Destination::History {
-            return;
+        match self.sidebar_destination() {
+            Destination::Bookmarks if !self.selected_bookmark_ids().is_empty() => {
+                return self.change_bookmark_branch_folds(command, cx);
+            }
+            Destination::History if self.selection_count(cx) != 0 => return,
+            _ => {}
         }
         let previous = self.folded_before_policy_change();
         for tab in self.command_targets() {
@@ -571,7 +569,10 @@ impl Browser {
         }
         match self.sidebar_destination() {
             Destination::Bookmarks => self.delete_bookmark_selection(window, cx),
-            Destination::Tabs(_) => self.apply_selected_tab_action(Action::Close, window, cx),
+            Destination::Tabs(_) => {
+                self.apply_tab_action(Action::Close, &self.shown_tab_targets(), window, cx);
+                cx.notify();
+            }
             Destination::History => self.reset_sidebar_selection(cx),
         }
     }
@@ -648,15 +649,21 @@ impl Browser {
     }
 
     fn copy_sidebar_selection(&mut self, template: &str, cx: &mut Context<Self>) {
-        let bookmarks = self.selected_bookmark_ids();
-        let text = if self.sidebar_destination() == Destination::Bookmarks && !bookmarks.is_empty()
-        {
-            self.format_bookmark_copy(&bookmarks, template)
+        let bookmarks = if self.sidebar_destination() == Destination::Bookmarks {
+            self.selected_bookmark_ids()
         } else {
-            self.format_copy(&self.command_targets(), template)
+            Vec::new()
         };
-        if !text.is_empty() {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        let text = if bookmarks.is_empty() {
+            self.format_copy(&self.command_targets(), template)
+        } else {
+            self.format_bookmark_copy(&bookmarks, template)
+        };
+        if text.is_empty() {
+            return;
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        if !bookmarks.is_empty() || !self.selected_tabs().is_empty() {
             self.reset_sidebar_selection(cx);
         }
     }
