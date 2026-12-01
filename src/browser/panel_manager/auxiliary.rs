@@ -131,7 +131,7 @@ impl Browser {
     }
 
     fn commit_auxiliary_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((place, PanelPopup::Auxiliary(mut editor))) = self.take_panel_form() else {
+        let Some((place, PanelPopup::Auxiliary(mut editor))) = self.take_panel_form(window) else {
             return;
         };
         let result = editor.read_inputs(cx).and_then(|()| {
@@ -141,7 +141,9 @@ impl Browser {
         match result {
             Ok(id) => {
                 self.finish_panel_form(place, window, cx);
-                self.select_auxiliary_panel(id, window, cx);
+                if !place.is_popup() {
+                    self.select_auxiliary_panel(id, window, cx);
+                }
             }
             Err(error) => {
                 editor.error = Some(error);
@@ -284,8 +286,8 @@ impl AuxiliaryEditor {
     ) -> Stateful<Div> {
         let state = if on { "On" } else { "Off" };
         popup_button(label, format!("{label}: {state}")).on_click(cx.listener(
-            move |browser, _, _, cx| {
-                if let Some(PanelPopup::Auxiliary(editor)) = browser.panel_form_mut() {
+            move |browser, _, window, cx| {
+                if let Some(PanelPopup::Auxiliary(editor)) = browser.panel_form_mut(window) {
                     let choice = access(&mut editor.panel);
                     *choice = !*choice;
                     cx.notify();
@@ -299,8 +301,9 @@ impl AuxiliaryEditor {
             .gap_1()
             .child(
                 popup_button("aux-icon", format!("Icon: {}", self.panel.icon.label())).on_click(
-                    cx.listener(|browser, _, _, cx| {
-                        if let Some(PanelPopup::Auxiliary(editor)) = browser.panel_form_mut() {
+                    cx.listener(|browser, _, window, cx| {
+                        if let Some(PanelPopup::Auxiliary(editor)) = browser.panel_form_mut(window)
+                        {
                             let next = super::identities::next_item(
                                 PanelIcon::ALL,
                                 Some(&editor.panel.icon),
@@ -313,8 +316,9 @@ impl AuxiliaryEditor {
             )
             .child(
                 popup_button("aux-color", format!("Color: {:?}", self.panel.color)).on_click(
-                    cx.listener(|browser, _, _, cx| {
-                        if let Some(PanelPopup::Auxiliary(editor)) = browser.panel_form_mut() {
+                    cx.listener(|browser, _, window, cx| {
+                        if let Some(PanelPopup::Auxiliary(editor)) = browser.panel_form_mut(window)
+                        {
                             editor.panel.color = super::identities::next_color(editor.panel.color);
                             cx.notify();
                         }

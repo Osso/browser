@@ -143,6 +143,7 @@ impl Action {
         match self {
             Self::Sort(key, reverse) if modifiers.alt => Self::SortTree(*key, *reverse),
             Self::EditPanel(panel) if modifiers.alt => Self::EditPanelInSidebar(*panel),
+            Self::EditPanelInSidebar(panel) if modifiers.alt => Self::EditPanel(*panel),
             Self::SavePanelBookmarks(panel, false) if modifiers.alt => {
                 Self::SavePanelBookmarksAt(*panel)
             }

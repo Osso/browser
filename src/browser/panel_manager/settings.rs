@@ -1,4 +1,4 @@
-//! Native panel settings tabs use the same forms as the sidebar editors.
+//! Shared panel settings forms for the sidebar, tabs, and popup windows.
 
 use std::collections::HashMap;
 
@@ -53,6 +53,13 @@ pub(in crate::browser) type PanelSettings = HashMap<TabId, PanelPopup>;
 pub(super) enum FormLocation {
     Sidebar,
     Page(TabId),
+    Popup(WindowId),
+}
+
+impl FormLocation {
+    pub(super) fn is_popup(self) -> bool {
+        matches!(self, Self::Popup(_))
+    }
 }
 
 impl Browser {
@@ -82,7 +89,7 @@ impl Browser {
             .extend(form.map(|form| (self.active, form)));
     }
 
-    fn build_settings_form(
+    pub(super) fn build_settings_form(
         &self,
         target: PanelSettingsTarget,
         window: &mut Window,
@@ -111,18 +118,24 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match self.panel_settings.get(&self.active) {
-            Some(PanelPopup::Edit(editor)) => editor.focus(window, cx),
-            Some(PanelPopup::Auxiliary(editor)) => editor.focus(window, cx),
-            _ => {}
-        }
+        focus_form(self.panel_settings.get(&self.active), window, cx);
     }
 
     pub(in crate::browser) fn render_panel_settings_page(
         &self,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let form = match self.panel_settings.get(&self.active) {
+        self.render_settings_form(self.panel_settings.get(&self.active), cx)
+            .children(self.panel_popup.is_some().then(|| settings_backdrop(cx)))
+            .into_any_element()
+    }
+
+    pub(super) fn render_settings_form(
+        &self,
+        form: Option<&PanelPopup>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let form = match form {
             Some(PanelPopup::Edit(editor)) => {
                 self.render_panel_editor(editor, cx).into_any_element()
             }
@@ -146,30 +159,36 @@ impl Browser {
                     .flex_none()
                     .child(form),
             )
-            .children(self.panel_popup.is_some().then(|| settings_backdrop(cx)))
-            .into_any_element()
     }
 
-    fn panel_form_location(&self) -> FormLocation {
-        if self.panel_popup.is_some() {
+    fn panel_form_location(&self, window: &Window) -> FormLocation {
+        let id = window.window_handle().window_id();
+        if id != self.window_controls.id {
+            FormLocation::Popup(id)
+        } else if self.panel_popup.is_some() {
             FormLocation::Sidebar
         } else {
             FormLocation::Page(self.active)
         }
     }
 
-    pub(super) fn panel_form_mut(&mut self) -> Option<&mut PanelPopup> {
-        match self.panel_form_location() {
+    pub(super) fn panel_form_mut(&mut self, window: &Window) -> Option<&mut PanelPopup> {
+        match self.panel_form_location(window) {
             FormLocation::Sidebar => self.panel_popup.as_mut(),
             FormLocation::Page(tab) => self.panel_settings.get_mut(&tab),
+            FormLocation::Popup(id) => self.panel_settings_windows.get_mut(&id),
         }
     }
 
-    pub(super) fn take_panel_form(&mut self) -> Option<(FormLocation, PanelPopup)> {
-        let place = self.panel_form_location();
+    pub(super) fn take_panel_form(
+        &mut self,
+        window: &Window,
+    ) -> Option<(FormLocation, PanelPopup)> {
+        let place = self.panel_form_location(window);
         let form = match place {
             FormLocation::Sidebar => self.panel_popup.take(),
             FormLocation::Page(tab) => self.panel_settings.remove(&tab),
+            FormLocation::Popup(id) => self.panel_settings_windows.remove(&id),
         }?;
         Some((place, form))
     }
@@ -179,6 +198,9 @@ impl Browser {
             FormLocation::Sidebar => self.panel_popup = Some(form),
             FormLocation::Page(tab) => {
                 self.panel_settings.insert(tab, form);
+            }
+            FormLocation::Popup(id) => {
+                self.panel_settings_windows.insert(id, form);
             }
         }
     }
@@ -193,15 +215,28 @@ impl Browser {
             FormLocation::Page(tab) if self.active == tab => {
                 self.load(CONFIG_URL.into(), window, cx)
             }
+            FormLocation::Popup(_) => window.remove_window(),
             _ => self.focus_content(window, cx),
         }
     }
 
     pub(super) fn cancel_panel_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((place, _)) = self.take_panel_form() {
+        if let Some((place, _)) = self.take_panel_form(window) {
             self.finish_panel_form(place, window, cx);
             cx.notify();
         }
+    }
+}
+
+pub(super) fn focus_form(
+    form: Option<&PanelPopup>,
+    window: &mut Window,
+    cx: &mut Context<Browser>,
+) {
+    match form {
+        Some(PanelPopup::Edit(editor)) => editor.focus(window, cx),
+        Some(PanelPopup::Auxiliary(editor)) => editor.focus(window, cx),
+        _ => {}
     }
 }
 

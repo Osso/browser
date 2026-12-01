@@ -110,6 +110,7 @@ const PANEL_ACTIONS: &[&str] = &[
     "close",
     "hide",
     "settings",
+    "sidebar_settings",
     "save_bookmarks",
     "restore_bookmarks",
     "convert_bookmarks",

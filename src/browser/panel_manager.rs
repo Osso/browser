@@ -4,6 +4,7 @@ mod auxiliary;
 mod editor;
 mod identities;
 mod settings;
+mod settings_window;
 mod shortcuts;
 
 pub(super) use settings::{PanelSettings, PanelSettingsTarget, is_panel_settings_url};
@@ -286,8 +287,11 @@ impl Browser {
             }
             EditTarget::Existing => self.prefs.borrow_mut().save_panel_definition(panel)?,
         }
-        self.fill_empty_panels(window, cx);
-        browser_app::update_other_windows(self.window_controls.id, cx, |browser, window, cx| {
+        let settings_window = window.window_handle().window_id();
+        if settings_window == self.window_controls.id {
+            self.fill_empty_panels(window, cx);
+        }
+        browser_app::update_other_windows(settings_window, cx, |browser, window, cx| {
             browser.fill_empty_panels(window, cx);
             cx.notify();
         });

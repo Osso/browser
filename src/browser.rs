@@ -209,6 +209,7 @@ pub struct Browser {
     manually_hidden_panels: HashSet<PanelId>,
     panel_popup: Option<PanelPopup>,
     panel_settings: PanelSettings,
+    panel_settings_windows: HashMap<WindowId, PanelPopup>,
     nav_popups: NavPopups,
     /// Where the dragged tab would land, while a drag is over the sidebar.
     drop_marker: Option<DropMarker>,
@@ -288,6 +289,7 @@ impl Browser {
             manually_hidden_panels: HashSet::new(),
             panel_popup: None,
             panel_settings: PanelSettings::new(),
+            panel_settings_windows: HashMap::new(),
             nav_popups: NavPopups::default(),
             drop_marker: None,
             sidebar_transfer_drag: false,

@@ -53,7 +53,7 @@ impl Browser {
     }
 
     fn save_panel_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((place, PanelPopup::Edit(mut editor))) = self.take_panel_form() else {
+        let Some((place, PanelPopup::Edit(mut editor))) = self.take_panel_form(window) else {
             return;
         };
         let result = editor
@@ -68,20 +68,25 @@ impl Browser {
         cx.notify();
     }
 
-    fn update_panel_draft(&mut self, cx: &mut Context<Self>, update: impl FnOnce(&mut Panel)) {
-        if let Some(PanelPopup::Edit(editor)) = self.panel_form_mut() {
+    fn update_panel_draft(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+        update: impl FnOnce(&mut Panel),
+    ) {
+        if let Some(PanelPopup::Edit(editor)) = self.panel_form_mut(window) {
             update(&mut editor.draft);
             cx.notify();
         }
     }
 
-    fn cycle_panel_container(&mut self, cx: &mut Context<Self>) {
+    fn cycle_panel_container(&mut self, window: &Window, cx: &mut Context<Self>) {
         let ids: Vec<_> = self
             .ordered_containers()
             .into_iter()
             .map(|item| item.id.clone())
             .collect();
-        self.update_panel_draft(cx, |panel| {
+        self.update_panel_draft(window, cx, |panel| {
             panel.default_container =
                 super::identities::next_item(&ids, panel.default_container.as_ref()).cloned()
         });
@@ -166,8 +171,8 @@ impl Browser {
 
     fn routing_toggle(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         popup_button("panel-routing", "Routing and drop rules").on_click(cx.listener(
-            |this, _, _, cx| {
-                if let Some(PanelPopup::Edit(editor)) = this.panel_form_mut() {
+            |this, _, window, cx| {
+                if let Some(PanelPopup::Edit(editor)) = this.panel_form_mut(window) {
                     editor.routing_open = !editor.routing_open;
                     cx.notify();
                 }
@@ -182,7 +187,7 @@ impl Browser {
             .and_then(|id| self.containers.find(id))
             .map_or("No container", |item| item.name.as_str());
         popup_button("panel-container", name.to_owned())
-            .on_click(cx.listener(|this, _, _, cx| this.cycle_panel_container(cx)))
+            .on_click(cx.listener(|this, _, window, cx| this.cycle_panel_container(window, cx)))
     }
 
     fn render_routing_editor(&self, editor: &Editor, cx: &mut Context<Self>) -> Div {
@@ -204,8 +209,9 @@ impl Browser {
             .gap_1()
             .child(field_label("Container for dropped tabs"))
             .child(
-                popup_button("drop-container", drop.to_owned())
-                    .on_click(cx.listener(|this, _, _, cx| this.cycle_drop_container(cx))),
+                popup_button("drop-container", drop.to_owned()).on_click(
+                    cx.listener(|this, _, window, cx| this.cycle_drop_container(window, cx)),
+                ),
             )
             .child(field_label("Move rules (space-separated)"))
             .child(Input::new(&editor.rules).small())
@@ -216,12 +222,13 @@ impl Browser {
             .child(Input::new(&editor.custom_icon).small())
             .child(field_label("If no rule matches"))
             .child(
-                popup_button("excluded-panel", excluded.to_owned())
-                    .on_click(cx.listener(|this, _, _, cx| this.cycle_excluded_panel(cx))),
+                popup_button("excluded-panel", excluded.to_owned()).on_click(
+                    cx.listener(|this, _, window, cx| this.cycle_excluded_panel(window, cx)),
+                ),
             )
     }
 
-    fn cycle_drop_container(&mut self, cx: &mut Context<Self>) {
+    fn cycle_drop_container(&mut self, window: &Window, cx: &mut Context<Self>) {
         let ids: Vec<_> = std::iter::once(String::new())
             .chain(
                 self.ordered_containers()
@@ -229,15 +236,15 @@ impl Browser {
                     .map(|item| item.id.clone()),
             )
             .collect();
-        self.update_panel_draft(cx, |panel| {
+        self.update_panel_draft(window, cx, |panel| {
             panel.drop_container =
                 super::identities::next_item(&ids, panel.drop_container.as_ref()).cloned()
         });
     }
 
-    fn cycle_excluded_panel(&mut self, cx: &mut Context<Self>) {
+    fn cycle_excluded_panel(&mut self, window: &Window, cx: &mut Context<Self>) {
         let ids = self.panel_ids();
-        self.update_panel_draft(cx, |panel| {
+        self.update_panel_draft(window, cx, |panel| {
             let choices: Vec<_> = ids.into_iter().filter(|&id| id != panel.id).collect();
             panel.move_excluded_to =
                 super::identities::next_item(&choices, panel.move_excluded_to.as_ref()).copied();
@@ -445,8 +452,8 @@ fn render_icon_picker(
                             15.,
                             appearance.marker_color(panel.color),
                         ))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.update_panel_draft(cx, |panel| panel.icon = icon)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.update_panel_draft(window, cx, |panel| panel.icon = icon)
                         }))
                 }),
         )
@@ -472,8 +479,8 @@ fn render_color_picker(
                     .rounded_full()
                     .bg(appearance.marker_color(color)),
             )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.update_panel_draft(cx, |panel| panel.color = color)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.update_panel_draft(window, cx, |panel| panel.color = color)
             }))
         }))
 }
@@ -535,8 +542,8 @@ fn render_panel_flags(panel: &Panel, cx: &mut Context<Browser>) -> Div {
             .map(|(index, (flag, label, checked))| {
                 let mark = if checked { "[x]" } else { "[ ]" };
                 popup_button(("panel-flag", index), format!("{mark} {label}")).on_click(
-                    cx.listener(move |this, _, _, cx| {
-                        this.update_panel_draft(cx, |panel| {
+                    cx.listener(move |this, _, window, cx| {
+                        this.update_panel_draft(window, cx, |panel| {
                             let value = flag.field(panel);
                             *value = !*value;
                         });

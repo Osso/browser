@@ -259,7 +259,8 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [ ] Hide unavailable context-menu entries and icons by preference. Container names and patterns can hide destinations without deleting their containers.
 - [x] Open copy in container is available through the tab menu editor and is off by default. Omit the first selected tab’s container from the destinations (`tab_menu_check.py`: `copy_in_container`). Open copy in window is also off by default and available in the editor.
 - [x] Move to lists the window destinations, a separator, then the individual panels and New panel. Reopen in separates the window rows from the container rows. Site settings follows Group, Flatten, and a separator, before Close (`menu_parity_check.py`: default tab menus).
-- [x] The tabs-panel menu orders Panel settings, Hide panel, and Remove panel together, without separators. Panel settings opens a full settings tab for that panel. Alt-click opens the sidebar editor (`menu_parity_check.py`: panel settings; `panels_check.py`: panel editor).
+- [x] The tabs-panel menu orders Panel settings, Hide panel, and Remove panel together, without separators (`menu_parity_check.py`: panel settings).
+- [ ] Panel settings opens a separate window for that panel. The optional Settings in sidebar item opens the inline editor. Alt-click exchanges the two destinations.
 - [x] A pin in the top or panel title list supports the same title editing as a regular tab. Audio badges on pinned tiles support mute and pause or resume (`tab_menu_check.py`: `pinned_title`; `appearance_check.py`: `pinned-media`).
 - [x] The tab menu can add named copy templates, paste tabs, and clear cookies for the registrable domain in the tab's current session (`tab_menu_check.py`: `custom_layout`).
 - [x] Both tab menus can add Paste tabs. They accept indented headings with links, omit empty headings, and treat one plain-text item as a search (`tab_menu/paste.rs`: clipboard tests).

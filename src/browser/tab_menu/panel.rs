@@ -76,6 +76,10 @@ impl Browser {
                 Row::action("Panel settings", Action::EditPanel(panel)),
             ),
             (
+                "sidebar_settings",
+                Row::action("Settings in sidebar", Action::EditPanelInSidebar(panel)),
+            ),
+            (
                 "link_bookmarks",
                 Row::action("Link bookmark folder", Action::LinkPanelBookmarks(panel)),
             ),

@@ -10,7 +10,7 @@ import tomllib
 
 from bookmarks_check import bookmark_popup
 from layout import (BOOKMARK_MENU_ROW_HEIGHT, MENU_ROW_HEIGHT, MENU_WIDTH, PAGE_X, PAGE_Y,
-                    PANEL_TABS, SIDEBAR_WIDTH, STYLE, panel_nav_slot)
+                    PANEL_TABS, SCREEN_HEIGHT, SCREEN_WIDTH, SIDEBAR_WIDTH, STYLE, panel_nav_slot)
 from panels_check import PREFS, Panels, prepare_profile
 from seat import Seat
 from sidebar_check import require, words
@@ -22,6 +22,7 @@ BOOKMARK_ANCHOR = (SIDEBAR_WIDTH // 2, 280)
 PAGE = (PAGE_X + 16, PAGE_Y + 16, 950, 400)
 SIDEBAR = (0, 34, SIDEBAR_WIDTH, 430)
 SIDEBAR_NAME = (10, 95, SIDEBAR_WIDTH - 18, 23)
+SETTINGS_WINDOW = (SIDEBAR_WIDTH, 50, SCREEN_WIDTH - SIDEBAR_WIDTH, SCREEN_HEIGHT - 50)
 PANEL_PREFS = PREFS + '''"sidebar.nav_layout" = "panels settings"
 [panel_layout]
 next_id = 3
@@ -42,6 +43,7 @@ recent = false
 OLD_OPEN_IN = ["new_tab", "open_panel", "open_window", "open_private", "new_panel", "open_container"]
 CUSTOM = {
     "menu.tab_layout": ["close", "copy_in_window", "reopen"],
+    "menu.tab_panel_layout": ["sidebar_settings", "settings", "hide"],
     "menu.bookmark_layout": [{"name": "Open in", "items": OLD_OPEN_IN},
                              {"name": "Sort", "items": ["time_asc", "time_desc"]}, "edit"],
     "menu.bookmark_panel_layout": ["sidebar_settings", "settings", "convert_tabs", "hide"],
@@ -136,14 +138,50 @@ def check_tab_defaults(probe, prefs):
     probe.context(PANEL_TABS, "Panel settings")
     check_order(probe, "default-tabs-panel-settings", tab_layout(probe),
                 ["Panel settings", "Hide panel", "Remove panel"], MENU_ROW_HEIGHT)
+    source = window_ids(probe)
     probe.choose("Panel settings")
-    probe.text_at("Panel settings", PAGE)
-    probe.text_at("Project Tabs", PAGE)
+    wait_settings_window(probe, source)
+    probe.text_at("Project Tabs", SETTINGS_WINDOW)
     probe.seat.type("Updated Tabs")
     probe.seat.key("Return")
+    wait_for("save closed the settings window", lambda: window_ids(probe) == source or None)
+    probe.page("Atlas document")
     probe.wait("saved-tabs-settings", lambda _: next(
         (panel for panel in tomllib.loads(prefs.read_text())["panel_layout"]["panels"]
          if panel["id"] == 0 and panel["name"] == "Updated Tabs"), None))
+    probe.context(PANEL_TABS, "Panel settings")
+    probe.modified_click_at(probe.menu_item("Panel settings"), "alt")
+    probe.text_at("Updated Tabs", SIDEBAR_NAME, psm=7)
+    require(window_ids(probe) == source, "Alt-click must keep the settings inline")
+    probe.seat.key("Escape")
+
+
+def window_ids(probe):
+    return {window["id"] for window in browser_windows(probe.seat)}
+
+
+def wait_settings_window(probe, source):
+    def opened():
+        windows = browser_windows(probe.seat)
+        return next((window for window in windows
+                     if window["id"] not in source and window["title"] == "Panel settings"), None)
+    wait_for("separate settings window did not open", opened)
+
+
+def check_inline_tab_settings(probe):
+    source = window_ids(probe)
+    probe.context(PANEL_TABS, "Settings in sidebar")
+    probe.choose("Settings in sidebar")
+    probe.text_at("Project Tabs", SIDEBAR_NAME, psm=7)
+    require(window_ids(probe) == source, "Settings in sidebar must not create a window")
+    probe.seat.key("Escape")
+    probe.context(PANEL_TABS, "Settings in sidebar")
+    probe.modified_click_at(probe.menu_item("Settings in sidebar"), "alt")
+    wait_settings_window(probe, source)
+    probe.text_at("Project Tabs", SETTINGS_WINDOW)
+    probe.press_text("Cancel", SETTINGS_WINDOW)
+    wait_for("cancel closed the settings window", lambda: window_ids(probe) == source or None)
+    probe.page("Birch document")
 
 
 def bookmark_rect(anchor, *, skip_icon=False):
@@ -260,6 +298,7 @@ def run_case(binary, server, profile, *, custom=False, icons=True):
                 check_order(probe, "stored-tab-layout", tab_layout(probe),
                             ["Close", "Open copy in window", "Reopen in"], MENU_ROW_HEIGHT)
                 probe.seat.key("Escape")
+                check_inline_tab_settings(probe)
             bookmark_x = check_bookmark_open_in(probe, custom=custom)
             panel_x = check_bookmark_panel(probe, prefs, custom=custom)
             return bookmark_x, panel_x
