@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::bookmarks::BookmarkId;
 use crate::containers::ContainerColor;
 use crate::tabs::PanelId;
 
@@ -139,6 +140,7 @@ pub struct Panel {
     pub skip_on_switching: bool,
     pub no_empty: bool,
     pub new_tab_buttons: Vec<NewTabButton>,
+    pub linked_bookmark_folder: Option<BookmarkId>,
 }
 
 impl Default for Panel {
@@ -153,14 +155,41 @@ impl Default for Panel {
             skip_on_switching: false,
             no_empty: false,
             new_tab_buttons: Vec::new(),
+            linked_bookmark_folder: None,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuxiliaryPanelKind {
+    Bookmarks,
+    History,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct AuxiliaryPanel {
+    pub id: PanelId,
+    pub kind: AuxiliaryPanelKind,
+    pub name: String,
+    pub icon: PanelIcon,
+    pub color: ContainerColor,
+    #[serde(default)]
+    pub root: Option<BookmarkId>,
+    #[serde(default)]
+    pub recent: bool,
+    #[serde(default)]
+    pub auto_convert: bool,
+    #[serde(default)]
+    pub hidden: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PanelLayout {
     next_id: PanelId,
     panels: Vec<Panel>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    auxiliary: Vec<AuxiliaryPanel>,
 }
 
 impl Default for PanelLayout {
@@ -185,6 +214,7 @@ impl Default for PanelLayout {
         Self {
             next_id: presets.len(),
             panels,
+            auxiliary: Vec::new(),
         }
     }
 }
@@ -216,6 +246,30 @@ impl PanelLayout {
 
     pub fn find(&self, id: PanelId) -> Option<&Panel> {
         self.panels.iter().find(|panel| panel.id == id)
+    }
+
+    pub fn auxiliary_panels(&self) -> &[AuxiliaryPanel] {
+        &self.auxiliary
+    }
+
+    pub fn find_auxiliary(&self, id: PanelId) -> Option<&AuxiliaryPanel> {
+        self.auxiliary.iter().find(|panel| panel.id == id)
+    }
+
+    pub fn save_auxiliary(&mut self, mut panel: AuxiliaryPanel) -> PanelId {
+        if let Some(existing) = self.auxiliary.iter_mut().find(|item| item.id == panel.id) {
+            *existing = panel;
+            return existing.id;
+        }
+        panel.id = self.next_id;
+        self.next_id += 1;
+        let id = panel.id;
+        self.auxiliary.push(panel);
+        id
+    }
+
+    pub fn remove_auxiliary(&mut self, id: PanelId) {
+        self.auxiliary.retain(|panel| panel.id != id);
     }
 
     pub fn update(&mut self, panel: Panel) {
@@ -262,7 +316,15 @@ impl PanelLayout {
                 ));
             }
         }
-        if ids.is_empty() || self.next_id == usize::MAX {
+        for panel in &self.auxiliary {
+            if panel.id >= self.next_id || !ids.insert(panel.id) || panel.name.trim().is_empty() {
+                return Err(format!(
+                    "invalid auxiliary panel {:?} (ID {})",
+                    panel.name, panel.id
+                ));
+            }
+        }
+        if self.panels.is_empty() || self.next_id == usize::MAX {
             return Err("expected at least one tab panel and a valid next ID".into());
         }
         Ok(())
