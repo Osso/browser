@@ -28,7 +28,7 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 ### Browser windows
 
 - [x] `Ctrl+N` opens a window with its own sidebar, active panel and tab tree. Windows use the same container and bookmark stores (`windows_check.py`: independent rows and a shared named-container cookie and bookmark).
-- [ ] Windows share preferences and browsing history.
+- [x] Browsing history is available in every window. Changing a window title preference in `about:config` updates all open windows (`windows_check.py`: shared history and title preference).
 - [x] `Move to` offers a new window and a title-based picker for existing windows. The move keeps the live WebKit view and container without reloading the page; hidden descendants of a folded selection move with it (`windows_check.py`: two live moves, unchanged document state and one HTTP load; `window_move_preserves_folded_subtree_and_outdents_survivors`).
 - [x] Window titles follow the active tab and, by default, the active sidebar panel. `windows.update_sidebar_title` hides the panel name when off. `windows.mark_window` is off by default; when enabled, `windows.title_prefix` defaults to `[Sidebery] ` and replaces `%PN` with the panel name (`windows_check.py`; `window_title_uses_sidebery_defaults_and_expands_the_panel_prefix`).
 - [x] `windows.picker_previews` defaults to off. When enabled, the picker shows screenshots of the destination windows' active web pages (`windows_check.py`; `window_title_uses_sidebery_defaults_and_expands_the_panel_prefix`).
@@ -174,7 +174,7 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - [x] `session.restore` defaults to on. Turning it off in `about:config` skips reading and writing the session without deleting the last saved session (`session_check.py`: restore and disabled profiles).
 - [x] Open windows are saved atomically to `$XDG_DATA_HOME/browser/session.json` after about 1.5 seconds without changes and on normal quit. The file has one snapshot per open window (`session.rs` atomic replacement tests; `session_check.py` normal exit before the debounce expires).
 - [x] The restored window keeps stable panel IDs, the active panel and tab, each panel's last active tab, and tab order, parents, folds, pins, containers, custom titles and colors, URLs, titles and cached favicons (`session_check.py`: three-panel restart; `session_nodes.rs`: restored preorder and nested folds).
-- [x] Only the active tab creates a WebView at startup. Other tabs show their saved labels and icons without visiting their URLs until activation. Activated tabs keep their back/forward history (`session_check.py`: startup request counts, one view with 4,000 tabs, Back and Forward).
+- [x] Only the active tab in each restored window creates a WebView at startup. Other tabs show their saved labels and icons without visiting their URLs until activation. Activated tabs keep their back/forward history (`session_check.py`: startup request counts, one view with 4,000 tabs, Back and Forward).
 - [x] A 4,000-tab session shows its first frame within two seconds in the private test seat. The sidebar creates only the visible rows and a small buffer while scrolling (`session_check.py`: startup and wheel-to-painted-frame timing).
 
 ### Address bar and search
