@@ -12,6 +12,7 @@ use crate::tabs::{PanelId, Placement};
 
 const SHOW_CONFIG: &str = "tabs.show_new_group_config";
 const GROUP_TILE_WIDTH: f32 = 140.;
+const GROUP_PROMPT_BACKDROP: u32 = 0x00000060;
 
 pub(super) struct GroupDraft {
     ids: Vec<TabId>,
@@ -118,7 +119,7 @@ impl Browser {
             .absolute()
             .inset_0()
             .occlude()
-            .bg(rgba(0x00000060))
+            .bg(rgba(GROUP_PROMPT_BACKDROP))
             .on_any_mouse_down(cx.listener(|this, _, window, cx| {
                 this.cancel_group_config(window, cx);
                 cx.stop_propagation();
