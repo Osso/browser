@@ -152,14 +152,28 @@ impl Browser {
             .when(self.panel_has_urgent_badge(id), |button| {
                 button.child(urgent_dot())
             })
-            .on_drag(DraggedPanel(id), panel_drag_preview(label, appearance))
+            .map(|button| self.bind_panel_drag(button, id, label, cx))
+            .map(|button| self.bind_panel_button(button, id, picker, cx))
+    }
+
+    fn bind_panel_drag(
+        &self,
+        button: Stateful<Div>,
+        id: PanelId,
+        label: SharedString,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        button
+            .on_drag(
+                DraggedPanel(id),
+                panel_drag_preview(label, &self.sidebar_appearance),
+            )
             .drag_over::<DraggedPanel>(|style, _, _, _| {
                 style.border_1().border_color(style::accent())
             })
             .on_drop(cx.listener(move |this, dragged: &DraggedPanel, _, cx| {
                 this.reorder_panels(dragged.0, id, cx)
             }))
-            .map(|button| self.bind_panel_button(button, id, picker, cx))
     }
 
     fn bind_panel_button(

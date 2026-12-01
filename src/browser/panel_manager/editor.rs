@@ -140,12 +140,6 @@ impl Browser {
 
     fn render_panel_editor(&self, editor: &Editor, cx: &mut Context<Self>) -> impl IntoElement {
         let creating = matches!(editor.target, EditTarget::Create(_));
-        let container_name = editor
-            .draft
-            .default_container
-            .as_deref()
-            .and_then(|id| self.containers.find(id))
-            .map_or("No container", |item| item.name.as_str());
         v_flex()
             .gap_1()
             .child(heading(if creating {
@@ -167,16 +161,23 @@ impl Browser {
                 cx,
             ))
             .child(field_label("Default container"))
-            .child(
-                popup_button("panel-container", container_name.to_owned())
-                    .on_click(cx.listener(|this, _, _, cx| this.cycle_panel_container(cx))),
-            )
+            .child(self.render_default_container(&editor.draft, cx))
             .child(render_panel_flags(&editor.draft, cx))
             .child(field_label("New-tab shortcuts"))
             .child(Input::new(&editor.shortcuts).small())
             .child(field_label("Separate entries with spaces."))
             .children(editor.error.as_deref().map(error_text))
             .child(editor_footer(creating, cx))
+    }
+
+    fn render_default_container(&self, draft: &Panel, cx: &mut Context<Self>) -> Stateful<Div> {
+        let name = draft
+            .default_container
+            .as_deref()
+            .and_then(|id| self.containers.find(id))
+            .map_or("No container", |item| item.name.as_str());
+        popup_button("panel-container", name.to_owned())
+            .on_click(cx.listener(|this, _, _, cx| this.cycle_panel_container(cx)))
     }
 
     fn render_panel_removal(
