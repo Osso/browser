@@ -39,12 +39,16 @@ name = "Tabs"
 id = 81
 kind = "bookmarks"
 name = "North"
+icon = "books"
+color = "toolbar"
 root = 4
 
 [[panel_layout.auxiliary]]
 id = 82
 kind = "bookmarks"
 name = "South"
+icon = "books"
+color = "toolbar"
 root = 5
 '''
 
