@@ -50,7 +50,7 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [ ] Four panels, in order: Tabs, Reddit, Youtube, Globalcomix. Panels organize tabs independently of containers
 - [ ] The dark Sidebery-style sidebar has no separator border. Navigation buttons and pinned tiles share a grid; ordinary tree rows keep the default Sidebery density. The history and settings controls are on the right; search remains available via Ctrl+F
 - [x] The active panel has the lighter `#444444` background; an inactive pinned tab has no tile background and shows its panel-colour underline (`sidebar_check.py`: `ctrl_t`, `pin`)
-- [x] The nav bar displays tab counts, hides empty panels by default, lets the user select a hidden panel and switches panels by wheel (`sidebar_check.py`: `move_panel`, `wheel`)
+- [x] The nav bar displays tab counts, hides empty panels by default and lets the user select a hidden panel (`sidebar_check.py`: `move_panel`).
 - [x] The hidden-panels popup occludes the rows below and dismisses on outside mouse-down, including on the native page (one-off popup seat probe, 2026-11-30; no tracked regression test)
 - [x] Switching between Tabs and Reddit restores the Tabs panel's last active tab (`smoke.py`: "switching panels restores the Tabs panel's last tab")
 - [ ] Tab rows show the favicon, title, tree indent and guides, loading indicator, audio/mute control and active highlight
@@ -62,6 +62,15 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [x] A direct close cannot close the last tab, by button or middle-click (`smoke.py`: "the last tab cannot be closed"; `sidebar_check.py`: `close_button`)
 - [ ] Branch close cannot close the last tab
 - [ ] Moving a branch across panels preserves its pages, containers, tab IDs and surfaces
+
+### Sidebar mouse and shortcuts
+
+- [ ] By default the nav wheel does not switch panels and the tab wheel scrolls the list normally. The user can enable panel or tab switching, set wheel thresholds, and configure panel switch timing.
+- [ ] Tab wheel cycling can include multiple panels, wrap, restrict cycling to visible rows or a pinned region, reserve space for ordinary scrolling, and preselect a tab until the pointer leaves the sidebar.
+- [ ] By default a tab activates on release, middle-click closes an unpinned tab, a blank-panel double-click or middle-click opens a tab, and middle-click on the new-tab button opens a child. The user can change these actions and configure holds, repeat activation, and middle-button sweep closing.
+- [ ] `about:config` lists sidebar shortcuts in a Shortcuts section. A user can assign, clear, or reset a chord. Invalid or duplicate chords do not change the persisted binding. A saved chord takes effect without a restart.
+- [ ] On Linux, Ctrl+E toggles the sidebar, Alt+Period/Comma switches panels, Ctrl+Space opens a tab in the active panel, and Ctrl+Shift+Space opens a sibling after the active branch. Other in-scope commands are unbound by default.
+- [ ] Commands can loop panels, move and fold branches, open first and last children, traverse tab activation history, and copy tab titles and URLs.
 
 ### Containers
 
@@ -195,6 +204,10 @@ The `tabs.rs` tests cover the tree model; `sidebar_check.py` exercises GPUI even
 - [Bookmarks](../wiki/systems/bookmarks.md)
 
 ## Implementation inventory
+
+- `src/browser/commands.rs` — sidebar commands, active-tab history, and command dispatch.
+- `src/browser/mouse.rs` — wheel, click, hold, and middle-button sweep actions.
+- `src/prefs/{mouse,shortcuts}.rs` — mouse and shortcut defaults, choices, and shortcut validation.
 
 - `src/main.rs` — reads desktop text scale, opens the window and starts the engine on GPUI's Wayland display
 - `src/engine.rs`, `src/engine/tab_unload.rs` — WebKit thread: views, input dispatch, tab lifecycle and unloaded session state

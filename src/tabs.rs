@@ -3,7 +3,9 @@ use std::ops::Range;
 
 use crate::engine::TabId;
 
+mod commands;
 mod menu;
+pub use commands::{Direction, TreeMove};
 pub use menu::{ClosedTab, ClosedTabs, TabNavigation, TabPosition};
 
 /// Identifies a tab panel.
@@ -36,6 +38,8 @@ pub enum Placement {
     AfterOpenerBranch(TabId),
     /// Insert as the last child of a tab.
     LastChildOf(TabId),
+    /// The opener's first child.
+    FirstChildOf(TabId),
 }
 
 /// A visible unpinned tab row.
@@ -172,6 +176,7 @@ impl TabTree {
         let (parent, index) = match placement {
             Placement::PanelStart => (None, self.panel_start(panel)),
             Placement::PanelEnd => (None, self.panel_end(panel)),
+            Placement::FirstChildOf(opener) => self.first_child_placement(opener, panel),
             Placement::AfterOpenerBranch(opener) | Placement::LastChildOf(opener) => {
                 self.eligible_opener(opener, panel).map_or_else(
                     || (None, self.panel_start(panel)),

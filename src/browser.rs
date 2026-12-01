@@ -5,8 +5,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 use std::time::SystemTime;
-use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
@@ -16,9 +16,11 @@ use gpui_kit::*;
 
 mod bookmark_menu;
 mod bookmarks_panel;
+mod commands;
 mod config_page;
 mod history_panel;
 mod logins;
+mod mouse;
 mod panel_commands;
 mod sidebar;
 mod sidebar_search;
@@ -158,7 +160,8 @@ pub struct Browser {
     hover_target: Option<TabId>,
     /// Pointer x of the last press in the sidebar: a drag starts there.
     press_x: Pixels,
-    wheel_switched: Instant,
+    commands: commands::CommandState,
+    mouse: mouse::SidebarMouse,
     sidebar_view: SidebarView,
     prefs: Rc<RefCell<Prefs>>,
     history: Rc<RefCell<History>>,
@@ -209,7 +212,8 @@ impl Browser {
             drop_marker: None,
             hover_target: None,
             press_x: px(0.),
-            wheel_switched: Instant::now(),
+            commands: commands::CommandState::default(),
+            mouse: mouse::SidebarMouse::default(),
             sidebar_view: SidebarView::Tabs,
             prefs,
             history,
@@ -698,13 +702,6 @@ impl Browser {
         cx.notify();
     }
 
-    /// Middle-click on the new-tab button: a child of the active tab
-    /// (Sidebery `newTabMiddleClickAction = new_child`).
-    fn new_child_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let placement = Placement::LastChildOf(self.active);
-        self.open_tab(self.active_panel, placement, None, window, cx);
-    }
-
     /// Closes a tab, and its branch when folded. The last tab stays open.
     fn close_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         let close_branch = self.prefs.borrow().bool("tabs.close_folded_branch");
@@ -755,10 +752,12 @@ impl Browser {
         if switched {
             self.close_logins(cx);
         }
+        self.remember_activation(id);
         self.active = id;
         if !self.tree.is_pinned(id)
             && let Some(panel) = self.tree.panel(id)
         {
+            self.remember_panel(panel);
             self.active_panel = panel;
             self.panel_tabs.insert(panel, id);
         }
@@ -785,6 +784,7 @@ impl Browser {
     fn select_panel(&mut self, panel: PanelId, window: &mut Window, cx: &mut Context<Self>) {
         let from = self.sidebar_destination();
         self.selection.clear();
+        self.remember_panel(panel);
         self.active_panel = panel;
         self.sidebar_view = SidebarView::Tabs;
         self.sidebar_panel_changed(from, window, cx);
@@ -989,6 +989,20 @@ impl Render for Browser {
         h_flex()
             .id("browser")
             .key_context("Browser")
+            .capture_key_down(cx.listener(Self::dispatch_shortcut))
+            .on_mouse_move(cx.listener(|this, event, _, _| this.track_mouse_motion(event)))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, event, _, cx| this.release_tab_hold(event, cx)),
+            )
+            .on_mouse_up(
+                MouseButton::Right,
+                cx.listener(|this, event, _, cx| this.release_tab_hold(event, cx)),
+            )
+            .on_mouse_up(
+                MouseButton::Middle,
+                cx.listener(|this, _, window, cx| this.finish_close_range(window, cx)),
+            )
             .on_action(cx.listener(Self::new_tab))
             .on_action(cx.listener(Self::toggle_sidebar_search))
             .on_action(cx.listener(Self::hide_overlays))
@@ -1001,7 +1015,9 @@ impl Render for Browser {
             .size_full()
             .bg(style::frame_bg())
             .text_color(cx.theme().foreground)
-            .child(self.render_sidebar(cx))
+            .when(self.commands.sidebar_open, |root| {
+                root.child(self.render_sidebar(cx))
+            })
             .child(self.render_page_column(cx))
             .children(self.render_logins(cx))
             .children(self.render_bookmark_popup(window, cx))

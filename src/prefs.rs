@@ -8,6 +8,10 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+mod mouse;
+mod shortcuts;
+pub(crate) use shortcuts::shortcut_for_event;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PrefValue {
     Bool(bool),
@@ -21,6 +25,7 @@ pub enum PrefKind {
     Int { min: i64, max: i64 },
     Choice(&'static [&'static str]),
     String,
+    Shortcut,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -171,7 +176,7 @@ static PREFS: &[PrefEntry] = &[
     PrefEntry {
         name: "sidebar.wheel_switches_panels",
         kind: PrefKind::Bool,
-        default: PrefValueRef::Bool(true),
+        default: PrefValueRef::Bool(false),
         description: "Switch sidebar panels when the pointer wheel is used over the panel bar.",
     },
     PrefEntry {
@@ -274,13 +279,14 @@ impl Prefs {
 
     pub fn set(&mut self, name: &str, value: PrefValue) -> Result<(), String> {
         let pref = find_pref(name).ok_or_else(|| format!("unregistered preference: {name}"))?;
-        validate_value(pref, &value)?;
+        let value = normalize_value(pref, value)?;
         let mut modified = self.modified.clone();
         if value == pref.default.to_value() {
             modified.remove(name);
         } else {
             modified.insert(name.to_owned(), value);
         }
+        shortcuts::validate_bindings(&modified)?;
         write_preferences(&self.path, &modified)?;
         self.modified = modified;
         Ok(())
@@ -290,6 +296,7 @@ impl Prefs {
         find_pref(name).ok_or_else(|| format!("unregistered preference: {name}"))?;
         let mut modified = self.modified.clone();
         modified.remove(name);
+        shortcuts::validate_bindings(&modified)?;
         write_preferences(&self.path, &modified)?;
         self.modified = modified;
         Ok(())
@@ -305,8 +312,7 @@ impl Prefs {
 
     pub fn rows(&self, filter: &str) -> Vec<PrefRow> {
         let filter = filter.to_lowercase();
-        let mut rows: Vec<_> = PREFS
-            .iter()
+        let mut rows: Vec<_> = entries()
             .filter(|pref| pref.name.to_lowercase().contains(&filter))
             .map(|pref| PrefRow {
                 name: pref.name,
@@ -321,6 +327,10 @@ impl Prefs {
         rows
     }
 
+    pub fn command_for_chord(&self, chord: &str) -> Option<&'static str> {
+        shortcuts::command_for_chord(&self.modified, chord)
+    }
+
     fn default_value(&self, name: &str) -> &PrefValue {
         self.defaults
             .get(name)
@@ -328,13 +338,16 @@ impl Prefs {
     }
 }
 
+fn entries() -> impl Iterator<Item = &'static PrefEntry> {
+    PREFS.iter().chain(mouse::ENTRIES).chain(shortcuts::ENTRIES)
+}
+
 fn find_pref(name: &str) -> Option<&'static PrefEntry> {
-    PREFS.iter().find(|pref| pref.name == name)
+    entries().find(|pref| pref.name == name)
 }
 
 fn default_values() -> BTreeMap<String, PrefValue> {
-    PREFS
-        .iter()
+    entries()
         .map(|pref| (pref.name.to_owned(), pref.default.to_value()))
         .collect()
 }
@@ -351,10 +364,12 @@ fn parse_preferences(contents: &str, path: &Path) -> Result<BTreeMap<String, Pre
     };
     let mut flattened = BTreeMap::new();
     flatten_table(table, "", &mut flattened);
-    Ok(flattened
+    let mut values = flattened
         .into_iter()
         .filter_map(|(name, raw)| load_value(&name, &raw))
-        .collect())
+        .collect();
+    shortcuts::remove_binding_conflicts(&mut values);
+    Ok(values)
 }
 
 fn flatten_table(table: &toml::Table, prefix: &str, flattened: &mut BTreeMap<String, toml::Value>) {
@@ -386,14 +401,25 @@ fn load_value(name: &str, raw: &toml::Value) -> Option<(String, PrefValue)> {
             return None;
         }
     };
-    if let Err(error) = validate_value(pref, &value) {
-        log::warn!("invalid preference {name:?}: {error}; using default");
-        return None;
-    }
+    let value = match normalize_value(pref, value) {
+        Ok(value) => value,
+        Err(error) => {
+            log::warn!("invalid preference {name:?}: {error}; using default");
+            return None;
+        }
+    };
     if value == pref.default.to_value() {
         return None;
     }
     Some((name.to_owned(), value))
+}
+
+fn normalize_value(pref: &PrefEntry, value: PrefValue) -> Result<PrefValue, String> {
+    if let (PrefKind::Shortcut, PrefValue::Str(text)) = (pref.kind, &value) {
+        return shortcuts::normalize_chord(text).map(PrefValue::Str);
+    }
+    validate_value(pref, &value)?;
+    Ok(value)
 }
 
 fn validate_value(pref: &PrefEntry, value: &PrefValue) -> Result<(), String> {
@@ -421,6 +447,7 @@ fn kind_label(kind: PrefKind) -> &'static str {
         PrefKind::Bool => "boolean",
         PrefKind::Int { .. } => "integer",
         PrefKind::Choice(_) | PrefKind::String => "string",
+        PrefKind::Shortcut => "shortcut",
     }
 }
 

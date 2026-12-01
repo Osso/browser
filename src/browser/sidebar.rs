@@ -1,13 +1,12 @@
 //! The Sidebery-style sidebar: panel nav bar, pinned tabs, the active
 //! panel's tab tree, the new-tab bar, and tab drag and drop.
 
-use std::time::Duration;
-
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::bookmarks_panel::BOOKMARKS_NAV;
+use super::mouse::{PanelClick, WheelZone};
 use super::sidebar_search::{Destination, ResultKey, result_style};
 use super::style::{self, PanelColor, icon, scaled_px};
 use super::tab_menu::Target;
@@ -146,6 +145,12 @@ impl Browser {
             .bg(style::frame_bg())
             .text_color(style::frame_fg())
             .text_size(style::tab_font())
+            .id("sidebar")
+            .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
+                if !hovered {
+                    this.apply_preselection(window, cx);
+                }
+            }))
             .child(self.render_nav_bar(cx))
             .when(self.sidebar_search_visible(), |this| {
                 this.child(self.render_sidebar_search(cx))
@@ -163,7 +168,7 @@ impl Browser {
     }
 
     /// Panels with tabs, plus the active one (Sidebery `hideEmptyPanels`).
-    fn panel_shown(&self, panel: PanelId) -> bool {
+    pub(super) fn panel_shown(&self, panel: PanelId) -> bool {
         if self.manually_hidden_panels[panel] {
             return false;
         }
@@ -184,7 +189,7 @@ impl Browser {
         let fit_control = |button: Stateful<Div>| button.w(scaled_px(control_width));
         nav_bar_frame()
             .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
-                this.switch_panel_by_wheel(event, window, cx)
+                this.sidebar_scroll(WheelZone::Navigation, event, window, cx)
             }))
             .children(
                 shown
@@ -292,7 +297,15 @@ impl Browser {
                 this.open_tab_menu(Target::Panel(panel), event.position, window, cx);
             }),
         )
-        .on_click(cx.listener(move |this, _, window, cx| this.select_panel(panel, window, cx)))
+        .on_click(
+            cx.listener(move |this, _, window, cx| this.panel_button_click(panel, window, cx)),
+        )
+        .on_mouse_down(
+            MouseButton::Middle,
+            cx.listener(move |this, _, window, cx| {
+                this.panel_button_middle(panel, window, cx);
+            }),
+        )
     }
 
     fn render_hidden_panels(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -343,6 +356,9 @@ impl Browser {
         let marked = self.drop_marker == Some(DropMarker::Pinned);
         h_flex()
             .id("pinned-bar")
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
+                this.sidebar_scroll(WheelZone::Pinned, event, window, cx);
+            }))
             .flex_none()
             .flex_wrap()
             .gap(scaled_px(style::GRID_GAP))
@@ -392,6 +408,9 @@ impl Browser {
                 this.bg(style::active_bg()).shadow(active_tab_shadow())
             })
             .when(!active, |this| this.hover(|s| s.bg(style::hover_overlay())))
+            .when(self.mouse.preselected == Some(id), |this| {
+                this.border_1().border_color(style::accent())
+            })
             .child(
                 div()
                     .absolute()
@@ -429,29 +448,41 @@ impl Browser {
     ) -> Stateful<Div> {
         tab.on_mouse_down(
             MouseButton::Left,
-            cx.listener(|this, event: &MouseDownEvent, _, _| {
-                this.press_x = event.position.x;
+            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                this.tab_press(id, event, window, cx);
+            }),
+        )
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                this.tab_press(id, event, window, cx);
             }),
         )
         .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-            this.click_tab(id, event.modifiers(), window, cx);
+            this.tab_click(id, event, window, cx)
         }))
         .on_mouse_down(
             MouseButton::Middle,
-            cx.listener(move |this, _, window, cx| this.close_tab(id, window, cx)),
+            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                this.tab_middle_press(id, event, window, cx);
+            }),
         )
         .on_mouse_up(
             MouseButton::Right,
             cx.listener(move |this, event: &MouseUpEvent, window, cx| {
-                this.open_tab_menu(Target::Tab(id), event.position, window, cx);
+                this.tab_right_release(id, event, window, cx);
             }),
         )
+        .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+            this.extend_close_range(id, event, cx)
+        }))
+        .on_drag(DraggedTab(id), self.drag_preview(id))
         .when(!self.sidebar_is_previewing_or_filtering(), |tab| {
             tab.on_drag(DraggedTab(id), self.drag_preview(id))
         })
     }
 
-    fn click_tab(
+    pub(super) fn click_tab(
         &mut self,
         id: TabId,
         modifiers: Modifiers,
@@ -478,20 +509,23 @@ impl Browser {
             Some(needle) => self.searched_tab_rows(panel, needle),
             None => self.tree.rows(panel),
         };
+        let swept = self.ranged_tabs();
         v_flex()
             .id(("tab-list", usize::from(needle.is_some())))
-            .when(needle.is_some(), |list| {
-                list.track_scroll(&self.sidebar_search.scroll)
-            })
+
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .track_scroll(if needle.is_some() { &self.sidebar_search.scroll } else { &self.commands.scroll })
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
+                this.sidebar_scroll(WheelZone::Tabs, event, window, cx);
+            }))
             .px(scaled_px(style::MARGIN))
             .gap(scaled_px(style::MARGIN))
             .children(
                 rows.iter()
                     .enumerate()
-                    .map(|(index, row)| self.render_tab_row(&rows, index, *row, cx)),
+                    .map(|(index, row)| self.render_tab_row(&rows, index, *row, swept.contains(&row.id), cx)),
             )
             .when(!self.sidebar_is_previewing_or_filtering(), |list| {
                 list.child(self.render_new_tab_bar(cx))
@@ -507,6 +541,26 @@ impl Browser {
             .relative()
             .flex_1()
             .min_h(scaled_px(64.))
+            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                let click = if event.click_count() == 2 {
+                    PanelClick::Double
+                } else {
+                    PanelClick::Left
+                };
+                this.empty_panel_click(click, window, cx);
+            }))
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(|this, _, window, cx| {
+                    this.empty_panel_click(PanelClick::Middle, window, cx);
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Right,
+                cx.listener(|this, _, window, cx| {
+                    this.empty_panel_click(PanelClick::Right, window, cx);
+                }),
+            )
             .when_some(end_level, |this, level| {
                 this.child(drop_line(level, scaled_px(-style::MARGIN)))
             })
@@ -528,6 +582,7 @@ impl Browser {
         rows: &[Row],
         index: usize,
         row: Row,
+        swept: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let id = row.id;
@@ -544,6 +599,9 @@ impl Browser {
             .pl(scaled_px(row.level as f32 * style::INDENT))
             .children((0..row.level).map(|depth| level_line(row.level, depth)))
             .child(self.render_tab_body(row, active, tab, marker == Some(Zone::Inside), cx))
+            .when(swept || self.mouse.preselected == Some(id), |this| {
+                this.border_1().border_color(style::accent())
+            })
             .when_some(marker.zip(marker_level), |this, (zone, level)| match zone {
                 Zone::Before => this.child(drop_line(level, scaled_px(-style::MARGIN))),
                 Zone::After => this.child(drop_line(level, scaled_px(style::TAB_HEIGHT))),
@@ -752,9 +810,32 @@ impl Browser {
             .group_hover("tab-row", |s| s.visible())
             .hover(|s| s.bg(style::hover_overlay()))
             .child(icon_svg(icon::CLOSE, 18., tab_fg(id == self.active)).opacity(0.7))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    if !this.prefs.borrow().bool("mouse.tabCloseOnMouseUp") {
+                        this.close_tab(id, window, cx);
+                    }
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    let action = this
+                        .prefs
+                        .borrow()
+                        .str("mouse.tabCloseMiddleClick")
+                        .to_owned();
+                    this.run_mouse_tab_action(id, &action, window, cx);
+                }),
+            )
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
-                this.close_tab(id, window, cx);
+                if this.prefs.borrow().bool("mouse.tabCloseOnMouseUp") {
+                    this.close_tab(id, window, cx);
+                }
             }))
     }
 
@@ -773,7 +854,9 @@ impl Browser {
                     )
                     .on_mouse_down(
                         MouseButton::Middle,
-                        cx.listener(|this, _, window, cx| this.new_child_tab(window, cx)),
+                        cx.listener(|this, _, window, cx| {
+                            this.new_tab_button_middle(None, window, cx)
+                        }),
                     ),
             )
             .when_some(PANELS[panel].home, |this, home| {
@@ -784,6 +867,12 @@ impl Browser {
                         PANELS[panel].color.rgb(),
                     )
                     .w(scaled_px(style::NEW_TAB_BUTTON))
+                    .on_mouse_down(
+                        MouseButton::Middle,
+                        cx.listener(move |this, _, window, cx| {
+                            this.new_tab_button_middle(Some(home), window, cx);
+                        }),
+                    )
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.open_tab(panel, Placement::PanelStart, Some(home.into()), window, cx)
                     })),
@@ -826,35 +915,6 @@ impl Browser {
             Some(parent) => rows.iter().find(|r| r.id == parent)?.level + 1,
             None => 0,
         })
-    }
-
-    fn switch_panel_by_wheel(
-        &mut self,
-        event: &ScrollEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.prefs.borrow().bool("sidebar.wheel_switches_panels") {
-            return;
-        }
-        let dy = event.delta.pixel_delta(scaled_px(style::TAB_HEIGHT)).y;
-        if dy == px(0.) || self.wheel_switched.elapsed() < Duration::from_millis(128) {
-            return;
-        }
-        let shown: Vec<PanelId> = (0..PANELS.len()).filter(|p| self.panel_shown(*p)).collect();
-        let Some(position) = shown.iter().position(|p| *p == self.active_panel) else {
-            return;
-        };
-        // Wheel down (negative delta in GPUI) moves to the next panel.
-        let next = if dy < px(0.) {
-            shown.get(position + 1)
-        } else {
-            position.checked_sub(1).and_then(|p| shown.get(p))
-        };
-        if let Some(&panel) = next {
-            self.wheel_switched = std::time::Instant::now();
-            self.select_panel(panel, window, cx);
-        }
     }
 }
 

@@ -63,7 +63,9 @@ fn parse_value(kind: PrefKind, text: &str) -> Result<PrefValue, String> {
         PrefKind::Choice(choices) if !choices.contains(&text) => {
             Err(format!("Choose one of: {}.", choices.join(", ")))
         }
-        PrefKind::Choice(_) | PrefKind::String => Ok(PrefValue::Str(text.to_owned())),
+        PrefKind::Choice(_) | PrefKind::String | PrefKind::Shortcut => {
+            Ok(PrefValue::Str(text.to_owned()))
+        }
     }
 }
 
@@ -102,6 +104,12 @@ impl ConfigPage {
 
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search.update(cx, |input, cx| input.focus(window, cx));
+    }
+
+    pub(super) fn filter_to(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.search
+            .update(cx, |input, cx| input.set_value(key, window, cx));
+        cx.notify();
     }
 
     fn begin_edit(&mut self, edit: Edit, value: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -259,7 +267,12 @@ impl ConfigPage {
     ) -> impl IntoElement {
         let cell = value_cell().font_weight(FontWeight::MEDIUM);
         let Some(edit) = active_edit else {
-            return cell.child(div().truncate().child(row.value_text.clone()));
+            let value = if row.kind == PrefKind::Shortcut && row.value_text.is_empty() {
+                "Unbound".to_owned()
+            } else {
+                row.value_text.clone()
+            };
+            return cell.child(div().truncate().child(value));
         };
         match edit.kind {
             PrefKind::Choice(choices) => cell.child(self.render_choices(row, edit, choices, cx)),
@@ -350,12 +363,15 @@ impl ConfigPage {
     fn render_rows(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let filter = self.search.read(cx).value();
         let rows = visible_rows(&self.prefs.borrow(), filter.as_ref(), self.modified_only);
+        let (shortcuts, preferences): (Vec<_>, Vec<_>) = rows
+            .into_iter()
+            .partition(|row| row.kind == PrefKind::Shortcut);
         v_flex()
             .id("config-rows")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .when(rows.is_empty(), |list| {
+            .when(preferences.is_empty() && shortcuts.is_empty(), |list| {
                 list.child(
                     div()
                         .p_4()
@@ -363,7 +379,17 @@ impl ConfigPage {
                         .child("No matching preferences."),
                 )
             })
-            .children(rows.into_iter().map(|row| self.render_row(row, window, cx)))
+            .children(
+                preferences
+                    .into_iter()
+                    .map(|row| self.render_row(row, window, cx)),
+            )
+            .when(!shortcuts.is_empty(), |list| list.child(shortcut_heading()))
+            .children(
+                shortcuts
+                    .into_iter()
+                    .map(|row| self.render_row(row, window, cx)),
+            )
     }
 
     fn render_table(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -376,6 +402,18 @@ impl ConfigPage {
             .child(render_header())
             .child(self.render_rows(window, cx))
     }
+}
+
+fn shortcut_heading() -> Div {
+    v_flex()
+        .px_3()
+        .py_2()
+        .child(div().font_weight(FontWeight::SEMIBOLD).child("Shortcuts"))
+        .child(
+            div()
+                .text_color(style::dim_fg())
+                .child("Enter a chord such as Alt+Shift+K. Clear the value to unbind it."),
+        )
 }
 
 fn config_input(

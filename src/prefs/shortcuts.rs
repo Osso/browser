@@ -1,0 +1,234 @@
+use super::{PrefEntry, PrefKind, PrefValueRef};
+
+macro_rules! shortcuts {
+    ($(($id:literal, $default:literal, $label:literal)),* $(,)?) => {
+        pub(super) static ENTRIES: &[PrefEntry] = &[$(PrefEntry {
+            name: concat!("shortcuts.", $id),
+            kind: PrefKind::Shortcut,
+            default: PrefValueRef::Str($default),
+            description: $label,
+        }),*];
+    };
+}
+
+shortcuts! {
+    ("_execute_sidebar_action", "ctrl-e", " execute sidebar action"),
+    ("loop_panels_forwards", "", "Loop panels forwards"),
+    ("loop_panels_backwards", "", "Loop panels backwards"),
+    ("next_panel", "alt-.", "Next panel"),
+    ("prev_panel", "alt-,", "Prev panel"),
+    ("new_tab_on_panel", "ctrl-space", "New tab on panel"),
+    ("new_tab_in_group", "ctrl-shift-space", "New tab in group"),
+    ("new_tab_as_first_child", "", "New tab as first child"),
+    ("new_tab_as_last_child", "", "New tab as last child"),
+    ("fold_branch", "", "Fold branch"),
+    ("expand_branch", "", "Expand branch"),
+    ("toggle_branch", "", "Toggle branch"),
+    ("fold_inact_branches", "", "Fold inact branches"),
+    ("activate_prev_active_tab", "", "Activate prev active tab"),
+    ("activate_next_active_tab", "", "Activate next active tab"),
+    ("activate_panel_prev_active_tab", "", "Activate panel prev active tab"),
+    ("activate_panel_next_active_tab", "", "Activate panel next active tab"),
+    ("activate_prev_active_tab_c", "", "Activate prev active tab c"),
+    ("move_tabs_up", "", "Move tabs up"),
+    ("move_tabs_down", "", "Move tabs down"),
+    ("tabs_indent", "", "Tabs indent"),
+    ("tabs_outdent", "", "Tabs outdent"),
+    ("switch_to_panel_0", "", "Switch to panel 0"),
+    ("switch_to_panel_1", "", "Switch to panel 1"),
+    ("switch_to_panel_2", "", "Switch to panel 2"),
+    ("switch_to_panel_3", "", "Switch to panel 3"),
+    ("switch_to_panel_4", "", "Switch to panel 4"),
+    ("switch_to_panel_5", "", "Switch to panel 5"),
+    ("switch_to_panel_6", "", "Switch to panel 6"),
+    ("switch_to_panel_7", "", "Switch to panel 7"),
+    ("switch_to_panel_8", "", "Switch to panel 8"),
+    ("switch_to_panel_9", "", "Switch to panel 9"),
+    ("switch_to_prev_panel", "", "Switch to prev panel"),
+    ("move_tabs_to_panel_0", "", "Move tabs to panel 0"),
+    ("move_tabs_to_panel_1", "", "Move tabs to panel 1"),
+    ("move_tabs_to_panel_2", "", "Move tabs to panel 2"),
+    ("move_tabs_to_panel_3", "", "Move tabs to panel 3"),
+    ("move_tabs_to_panel_4", "", "Move tabs to panel 4"),
+    ("move_tabs_to_panel_5", "", "Move tabs to panel 5"),
+    ("move_tabs_to_panel_6", "", "Move tabs to panel 6"),
+    ("move_tabs_to_panel_7", "", "Move tabs to panel 7"),
+    ("move_tabs_to_panel_8", "", "Move tabs to panel 8"),
+    ("move_tabs_to_panel_9", "", "Move tabs to panel 9"),
+    ("move_tabs_to_panel_start", "", "Move tabs to panel start"),
+    ("move_tabs_to_panel_end", "", "Move tabs to panel end"),
+    ("switch_to_parent_tab", "", "Switch to parent tab"),
+    ("switch_to_unpinned_tab_0", "", "Switch to unpinned tab 0"),
+    ("switch_to_unpinned_tab_1", "", "Switch to unpinned tab 1"),
+    ("switch_to_unpinned_tab_2", "", "Switch to unpinned tab 2"),
+    ("switch_to_unpinned_tab_3", "", "Switch to unpinned tab 3"),
+    ("switch_to_unpinned_tab_4", "", "Switch to unpinned tab 4"),
+    ("switch_to_unpinned_tab_5", "", "Switch to unpinned tab 5"),
+    ("switch_to_unpinned_tab_6", "", "Switch to unpinned tab 6"),
+    ("switch_to_unpinned_tab_7", "", "Switch to unpinned tab 7"),
+    ("switch_to_unpinned_tab_8", "", "Switch to unpinned tab 8"),
+    ("switch_to_unpinned_tab_9", "", "Switch to unpinned tab 9"),
+    ("scroll_to_active_panel_top", "", "Scroll to active panel top"),
+    ("scroll_to_active_panel_bottom", "", "Scroll to active panel bottom"),
+    ("duplicate_tabs", "", "Duplicate tabs"),
+    ("pin_tabs", "", "Pin tabs"),
+    ("hide_act_panel", "", "Hide act panel"),
+    ("sort_panel_tabs_by_title_asc", "", "Sort panel tabs by title asc"),
+    ("sort_panel_tabs_by_title_des", "", "Sort panel tabs by title des"),
+    ("sort_panel_tabs_by_url_asc", "", "Sort panel tabs by url asc"),
+    ("sort_panel_tabs_by_url_des", "", "Sort panel tabs by url des"),
+    ("sort_panel_tabs_by_time_asc", "", "Sort panel tabs by time asc"),
+    ("sort_panel_tabs_by_time_des", "", "Sort panel tabs by time des"),
+    ("open_panel_config", "", "Open panel config"),
+    ("copy_title", "", "Copy title"),
+    ("copy_url", "", "Copy url"),
+    ("copy_tmplt_0", "", "Copy tmplt 0"),
+    ("copy_tmplt_1", "", "Copy tmplt 1"),
+}
+
+use super::PrefValue;
+use gpui_kit::{Keystroke, OperatingSystem};
+use std::collections::{BTreeMap, HashMap};
+
+const OS: OperatingSystem = OperatingSystem::Linux;
+const RESERVED: &[&str] = &[
+    "ctrl-t",
+    "ctrl-f",
+    "escape",
+    "ctrl-l",
+    "ctrl-d",
+    "alt-left",
+    "alt-right",
+    "f5",
+    "ctrl-r",
+    "ctrl-a",
+    "ctrl-c",
+    "ctrl-v",
+    "ctrl-x",
+    "ctrl-z",
+    "ctrl-shift-z",
+    "ctrl-w",
+    "ctrl-tab",
+    "ctrl-shift-tab",
+    "ctrl-pageup",
+    "ctrl-pagedown",
+    "enter",
+    "tab",
+];
+
+pub(super) fn normalize_chord(text: &str) -> Result<String, String> {
+    let text = text.trim().to_ascii_lowercase().replace('+', "-");
+    if text.is_empty() {
+        return Ok(text);
+    }
+    let stroke = Keystroke::parse_with_os(&text, OS).map_err(|error| error.to_string())?;
+    if stroke.key_char.is_some() || !valid_key(&stroke.key) {
+        return Err("Enter a single shortcut, for example Alt+Shift+K.".into());
+    }
+    let chord = shortcut_for_event(&stroke);
+    if RESERVED.contains(&chord.as_str()) || (chord == stroke.key && !function_key(&chord)) {
+        return Err("Use a shortcut that does not conflict with typing or a browser key.".into());
+    }
+    Ok(chord)
+}
+
+fn function_key(key: &str) -> bool {
+    key.strip_prefix('f')
+        .and_then(|number| number.parse::<u8>().ok())
+        .is_some_and(|number| (1..=24).contains(&number) && key == format!("f{number}"))
+}
+
+fn valid_key(key: &str) -> bool {
+    (key.len() == 1 && key.as_bytes()[0].is_ascii_graphic())
+        || function_key(key)
+        || matches!(
+            key,
+            "period"
+                | "comma"
+                | "space"
+                | "up"
+                | "down"
+                | "left"
+                | "right"
+                | "home"
+                | "end"
+                | "pageup"
+                | "pagedown"
+                | "enter"
+                | "return"
+                | "backspace"
+                | "delete"
+                | "insert"
+                | "tab"
+                | "escape"
+        )
+}
+
+pub(crate) fn shortcut_for_event(stroke: &Keystroke) -> String {
+    let mut stroke = stroke.clone();
+    stroke.key = match stroke.key.as_str() {
+        "period" | ">" => ".".into(),
+        "comma" | "<" => ",".into(),
+        "return" => "enter".into(),
+        key => key.to_ascii_lowercase(),
+    };
+    stroke.unparse(OS)
+}
+
+fn effective_binding<'a>(values: &'a BTreeMap<String, PrefValue>, entry: &PrefEntry) -> &'a str {
+    if let Some(PrefValue::Str(chord)) = values.get(entry.name) {
+        return chord;
+    }
+    let PrefValueRef::Str(default) = entry.default else {
+        unreachable!()
+    };
+    default
+}
+
+pub(super) fn command_for_chord(
+    values: &BTreeMap<String, PrefValue>,
+    chord: &str,
+) -> Option<&'static str> {
+    if chord.is_empty() {
+        return None;
+    }
+    ENTRIES
+        .iter()
+        .find(|entry| effective_binding(values, entry) == chord)
+        .and_then(|entry| entry.name.strip_prefix("shortcuts."))
+}
+
+fn first_conflict(values: &BTreeMap<String, PrefValue>) -> Option<(&'static str, &'static str)> {
+    let mut owners = HashMap::new();
+    for entry in ENTRIES {
+        let chord = effective_binding(values, entry);
+        if chord.is_empty() {
+            continue;
+        }
+        if let Some(first) = owners.insert(chord, entry.name) {
+            return Some((first, entry.name));
+        }
+    }
+    None
+}
+
+pub(super) fn validate_bindings(values: &BTreeMap<String, PrefValue>) -> Result<(), String> {
+    match first_conflict(values) {
+        Some((first, second)) => Err(format!("Duplicate shortcut: {first} and {second}.")),
+        None => Ok(()),
+    }
+}
+
+pub(super) fn remove_binding_conflicts(values: &mut BTreeMap<String, PrefValue>) {
+    while let Some((first, second)) = first_conflict(values) {
+        let name = if values.contains_key(second) {
+            second
+        } else {
+            first
+        };
+        values
+            .remove(name)
+            .expect("the default shortcuts do not conflict");
+        log::warn!("ignoring conflicting shortcut {name:?}; using default");
+    }
+}
