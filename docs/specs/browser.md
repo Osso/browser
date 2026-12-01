@@ -92,8 +92,10 @@ Local evidence (not tracked): `/tmp/firefox-sizes-live/measurements.md`, `pixel-
 - [ ] Include the URL in inline captions when enabled.
 - [x] With popup fallback disabled, show the normal tooltip instead (`appearance_check.py`: `preview-fallback-disabled`).
 - [ ] Offer sidebar font family, density, Proton/Plain theme, dark/light/system/browser color scheme, and animation controls in `about:config`. Keep Proton, default density and browser colors by default.
-- [x] The plain scrollbar can move to the left and use the wider thumb. Dragging that thumb can reveal a tab below the viewport (`appearance_check.py`: `chrome`).
-- [ ] Keep a thin, right plain scrollbar by default; provide a fading overlay alternative.
+- [x] Hide the tab-list scrollbar by default, even on overflow. Wheel scrolling and keyboard navigation still reveal tabs outside the viewport (`tab_scrollbar_check.py`).
+- [x] Show a scrollbar only on overflow when `sidebar.show_scrollbar` is enabled. Hide it again when the list shrinks to fit, including at fractional scale (`tab_scrollbar_check.py`).
+- [x] An enabled plain scrollbar can move to the left and use the wider thumb. Dragging that thumb can reveal a tab below the viewport (`appearance_check.py`: `chrome`).
+- [ ] When enabled, use a thin, right-side plain scrollbar unless settings select another width, side, or the fading overlay.
 - [x] Show the tab tooltip after the selected delay; dismiss it when the pointer leaves the tab (`appearance_check.py`: `tooltip`).
 - [ ] The tooltip displays the configured URL and container details. Eager updates bypass the 100 ms default delay.
 - [x] The hovered tab's WebKit snapshot appears in popup or inline mode without activating that tab. Honor the hover delay and popup pointer following. Ignore snapshots from previous hovers (`appearance_check.py`: `popup`, `inline`; `tab_preview.rs`: `an_old_snapshot_cannot_replace_the_current_hover_even_for_the_same_tab`).

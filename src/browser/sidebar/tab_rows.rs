@@ -88,7 +88,7 @@ impl Browser {
                 sidebar.child(self.render_tab_list_end("tab-list-tail", None, cx).flex_1())
             })
             .children(sticky)
-            .child(self.sidebar_appearance.scrollbar(state));
+            .children(self.sidebar_appearance.scrollbar(state));
         v_flex()
             .flex_1()
             .min_h_0()

@@ -169,8 +169,10 @@ impl SidebarAppearance {
         if self.dark { dark } else { rgb(light) }
     }
 
-    pub fn scrollbar(&self, handle: &(impl ScrollbarHandle + Clone)) -> Scrollbar {
-        self.scrollbar.render(handle, self)
+    pub fn scrollbar(&self, handle: &(impl ScrollbarHandle + Clone)) -> Option<Scrollbar> {
+        self.scrollbar
+            .show
+            .then(|| self.scrollbar.render(handle, self).viewport_from_layout())
     }
 }
 
@@ -249,6 +251,7 @@ fn animation_duration(prefs: &Prefs) -> Option<Duration> {
 }
 
 struct ScrollbarAppearance {
+    show: bool,
     plain: bool,
     thin: bool,
     left: bool,
@@ -257,6 +260,7 @@ struct ScrollbarAppearance {
 impl ScrollbarAppearance {
     fn read(prefs: &Prefs) -> Self {
         Self {
+            show: prefs.bool("sidebar.show_scrollbar"),
             plain: prefs.bool("sidebar.native_scrollbars"),
             thin: prefs.bool("sidebar.native_scrollbars_thin"),
             left: prefs.bool("sidebar.native_scrollbars_left"),

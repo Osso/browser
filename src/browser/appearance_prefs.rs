@@ -54,6 +54,11 @@ const fn choice(
 
 pub(super) const ENTRIES: &[PrefEntry] = &[
     boolean(
+        "sidebar.show_scrollbar",
+        false,
+        "Show a scrollbar when the sidebar tab list overflows.",
+    ),
+    boolean(
         "sidebar.native_scrollbars",
         true,
         "Use a plain scrollbar instead of the sidebar's overlay scrollbar.",

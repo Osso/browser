@@ -450,7 +450,8 @@ CASES = {
     }),
     "tooltip": (tooltip_case, {"sidebar.tooltip_delay": 1200, "tabs.url_in_tooltip": "none"}),
     "chrome": (chrome_case, {"sidebar.color_scheme": "light", "sidebar.theme": "plain",
-                             "sidebar.density": "compact", "sidebar.native_scrollbars_left": True,
+                             "sidebar.density": "compact", "sidebar.show_scrollbar": True,
+                             "sidebar.native_scrollbars_left": True,
                              "sidebar.native_scrollbars_thin": False}),
     "copy": (toolbar_copy_case, {
         "sidebar.copy_tree_indent": "  ", "sidebar.copy_multi_bullet": "- ",
