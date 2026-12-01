@@ -21,7 +21,8 @@ from toolbar_check import icon_brightness, ocr
 
 KEY = (ADDRESS_RIGHT - STYLE['ADDRESS_PADDING'] - (STYLE['ADDRESS_HEIGHT'] - 2) // 2,
        TOOLBAR_CENTER_Y)
-POPUP = (ADDRESS_RIGHT - 308, TOOLBAR_HEIGHT, ADDRESS_RIGHT, TOOLBAR_HEIGHT + 145)
+POPUP = (ADDRESS_RIGHT - 308, TOOLBAR_HEIGHT, ADDRESS_RIGHT, TOOLBAR_HEIGHT + 133)
+POPUP_MESSAGE = (POPUP[0] + 9, POPUP[1] + 8, POPUP[2] - 9, POPUP[1] + 71)
 SECOND_ACCOUNT = (POPUP[0] + 95, TOOLBAR_HEIGHT + 96)
 ACCOUNTS = [
     {'id': 'other', 'title': 'Work account', 'username': 'work.user'},
@@ -81,11 +82,11 @@ def expect_request(fake, origin, kind, **fields):
     return expected
 
 
-def popup_text(seat, name, *expected, absent=False):
+def popup_text(seat, name, *expected, absent=False, bounds=POPUP_MESSAGE):
     deadline = time.monotonic() + 10
     while True:
         image = seat.screenshot(name)
-        seen = ocr(image, POPUP)
+        seen = ocr(image, bounds)
         matches = [text.lower() in seen for text in expected]
         found = not any(matches) if absent else all(matches)
         if found:
@@ -114,7 +115,7 @@ def check_key(seat, origin):
 def check_fill(seat, origin, fake):
     seat.click(*KEY)
     expect_request(fake, origin, 'logins')
-    popup_text(seat, 'accounts', 'Work account', 'work.user', 'Test RP Login', 'test-rp-user')
+    popup_text(seat, 'accounts', 'Work account', 'work.user', 'Test RP Login', 'test-rp-user', bounds=POPUP)
     seat.click(*SECOND_ACCOUNT)
     expect_request(fake, origin, 'password', id='rp')
     wait_text(seat, 'filled', 'Verified credential fill and isolated delivery')
@@ -125,7 +126,7 @@ def check_cancellation(seat, origin, fake, name, dismiss):
     fake.mode = 'hold'
     seat.click(*KEY)
     expect_request(fake, origin, 'logins')
-    popup_text(seat, f'{name}-accounts', 'Test RP Login')
+    popup_text(seat, f'{name}-accounts', 'Test RP Login', bounds=POPUP)
     seat.click(*SECOND_ACCOUNT)
     request = expect_request(fake, origin, 'password', id='rp')
     popup_text(seat, f'{name}-approval', 'Approve fill in Enpass')
