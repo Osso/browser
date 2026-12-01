@@ -807,9 +807,13 @@ def drag_selected_before(probe, source, target):
     probe.seat._pointer("down left")
     try:
         probe.seat.move(x + seat_px(30), y)
-        _, target_y = probe.row(target)
+        # The drag-only pin strip shifts the first tab below the placeholder.
+        target_row = (seat_px(27), TAB_LIST_TOP + TAB_PITCH, seat_px(65), STYLE["TAB_HEIGHT"])
+        [(_, target_y)] = probe.wait("target-after-pin-placeholder", lambda image:
+                                     text_positions(image, target, target_row, psm=7))
         probe.seat.move(x, target_y - STYLE["TAB_HEIGHT"] // 3)
-        probe.seat.screenshot("selected-drag-preview")
+        preview = (0, target_y, seat_px(58), seat_px(121))
+        probe.wait("selected-drag-preview", lambda image: text_positions(image, "3 tabs", preview))
     finally:
         probe.seat._pointer("up left")
     probe.seat.move(*PAGE_MIDDLE)
