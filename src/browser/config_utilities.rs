@@ -155,7 +155,7 @@ impl ConfigPage {
     fn render_backup(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         v_flex().gap_3()
             .child(utility_heading("Local config backup"))
-            .child("Select the categories to export or restore. Restore replaces only the selected categories. Restart the browser to apply restored panel definitions to open windows.")
+            .child("Select the categories to export or restore. Restore replaces only the selected categories. Restart the browser to apply restored panel, container and favicon data to open windows. Container exports can include proxy credentials.")
             .child(self.render_categories(cx))
             .child(config_input(&self.utilities.path, "Local JSON file path", window, cx))
             .child(utility_editor(&self.utilities.text, "Backup JSON"))
@@ -201,7 +201,9 @@ impl ConfigPage {
 
     fn export_backup(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
         let categories = self.utilities.select_categories();
-        let result = self.prefs.borrow().export_backup(&categories);
+        let result = crate::session::default_path()
+            .map_err(|error| error.to_string())
+            .and_then(|path| self.prefs.borrow().export_backup(&categories, &path));
         let result = result.map(|text| {
             self.write_utility_text(&text, window, cx);
             "Backup ready. Inspect the JSON or save it to a new file."
@@ -212,7 +214,13 @@ impl ConfigPage {
     fn restore_backup(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
         let categories = self.utilities.select_categories();
         let text = self.utilities.text.read(cx).value();
-        let result = self.prefs.borrow_mut().restore_backup(&text, &categories);
+        let result = crate::session::default_path()
+            .map_err(|error| error.to_string())
+            .and_then(|path| {
+                self.prefs
+                    .borrow_mut()
+                    .restore_backup(&text, &categories, &path)
+            });
         let result = result.map(|changed| {
             for name in changed {
                 cx.emit(ConfigEvent::Changed(name));

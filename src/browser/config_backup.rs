@@ -2,6 +2,14 @@
 
 use serde::{Deserialize, Serialize};
 
+#[path = "config_backup_assets.rs"]
+mod assets;
+
+use crate::containers::Containers;
+use assets::{
+    DecodedFavicons, Favicons, decode_favicons, load_containers, read_favicons, restore_favicons,
+};
+
 use super::super::{
     BTreeMap, PanelLayout, Path, PrefEntry, PrefKind, PrefValue, Prefs, entries, find_pref,
     normalize_value, shortcuts, write_preferences,
@@ -12,6 +20,9 @@ const LAYOUT: &str = "Sidebar layout";
 const STYLE: &str = "Styles";
 const SETTINGS: &str = "Settings";
 const SHORTCUTS: &str = "Shortcuts";
+const CONTAINERS: &str = "Containers";
+const MENUS: &str = "Menus";
+const FAVICONS: &str = "Favicons";
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -26,6 +37,16 @@ struct SavedSection {
     preferences: BTreeMap<String, Scalar>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     layout: Option<PanelLayout>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    containers: Option<Containers>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    favicons: Option<Favicons>,
+}
+
+#[derive(Default)]
+struct RestoredAssets {
+    containers: Option<Containers>,
+    favicons: Option<DecodedFavicons>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -57,18 +78,20 @@ impl From<Scalar> for PrefValue {
 }
 
 impl Prefs {
-    pub const BACKUP_CATEGORIES: [&str; 4] = [SETTINGS, LAYOUT, STYLE, SHORTCUTS];
+    pub const BACKUP_CATEGORIES: [&str; 7] = [
+        SETTINGS, LAYOUT, STYLE, SHORTCUTS, CONTAINERS, MENUS, FAVICONS,
+    ];
 
     pub fn local_path(&self) -> &Path {
         &self.path
     }
 
-    pub fn export_backup(&self, categories: &[&str]) -> Result<String, String> {
+    pub fn export_backup(&self, categories: &[&str], session: &Path) -> Result<String, String> {
         check_categories(categories)?;
         let sections = categories
             .iter()
-            .map(|&category| (category.to_owned(), self.export_section(category)))
-            .collect();
+            .map(|&category| Ok((category.to_owned(), self.export_section(category, session)?)))
+            .collect::<Result<_, String>>()?;
         serde_json::to_string_pretty(&Backup {
             version: VERSION,
             sections,
@@ -76,7 +99,7 @@ impl Prefs {
         .map_err(|error| format!("Encode backup: {error}"))
     }
 
-    fn export_section(&self, category: &str) -> SavedSection {
+    fn export_section(&self, category: &str, session: &Path) -> Result<SavedSection, String> {
         let preferences = entries()
             .filter(|entry| category_of(entry) == category)
             .filter_map(|entry| {
@@ -85,31 +108,44 @@ impl Prefs {
             })
             .collect();
         let layout = (category == LAYOUT).then(|| self.panel_layout.clone());
-        SavedSection {
+        let containers = (category == CONTAINERS)
+            .then(|| load_containers(&self.path))
+            .transpose()?;
+        let favicons = (category == FAVICONS)
+            .then(|| read_favicons(session))
+            .transpose()?;
+        Ok(SavedSection {
             preferences,
             layout,
-        }
+            containers,
+            favicons,
+        })
     }
 
     pub fn restore_backup(
         &mut self,
         text: &str,
         categories: &[&str],
+        session: &Path,
     ) -> Result<Vec<String>, String> {
         check_categories(categories)?;
         let mut backup = Backup::parse(text)?;
         let mut new_values = self.modified.clone();
         let mut layout = self.panel_layout.clone();
+        let mut data = RestoredAssets::default();
         for &category in categories {
             let section = backup
                 .sections
                 .remove(category)
                 .ok_or_else(|| format!("The backup has no {category} section."))?;
-            section.apply(category, &mut new_values, &mut layout)?;
+            section.apply(category, &mut new_values, &mut layout, &mut data)?;
         }
         shortcuts::validate_bindings(&new_values)?;
+        data.save(&self.path, session)?;
         let changed = self.changed_preference_names(&new_values);
-        write_preferences(&self.path, &new_values, &layout)?;
+        if !changed.is_empty() || layout != self.panel_layout {
+            write_preferences(&self.path, &new_values, &layout)?;
+        }
         self.modified = new_values;
         self.panel_layout = layout;
         Ok(changed)
@@ -140,7 +176,9 @@ impl SavedSection {
         category: &str,
         values: &mut BTreeMap<String, PrefValue>,
         layout: &mut PanelLayout,
+        data: &mut RestoredAssets,
     ) -> Result<(), String> {
+        data.inspect(category, self.containers, self.favicons)?;
         if let Some(next_layout) = self.layout {
             if category != LAYOUT {
                 return Err(format!("Unexpected sidebar layout in {category}."));
@@ -165,11 +203,47 @@ impl SavedSection {
     }
 }
 
+impl RestoredAssets {
+    fn inspect(
+        &mut self,
+        category: &str,
+        containers: Option<Containers>,
+        favicons: Option<Favicons>,
+    ) -> Result<(), String> {
+        if containers.is_some() != (category == CONTAINERS) {
+            return Err(format!("Invalid container data in {category}."));
+        }
+        if favicons.is_some() != (category == FAVICONS) {
+            return Err(format!("Invalid favicon data in {category}."));
+        }
+        if let Some(mut config) = containers {
+            config.validate()?;
+            self.containers = Some(config);
+        }
+        if let Some(icons) = favicons {
+            self.favicons = Some(decode_favicons(icons)?);
+        }
+        Ok(())
+    }
+
+    fn save(self, preferences: &Path, session: &Path) -> Result<(), String> {
+        if let Some(icons) = self.favicons {
+            restore_favicons(session, icons)?;
+        }
+        if let Some(config) = self.containers {
+            config.save(&preferences.with_file_name("containers.toml"))?;
+        }
+        Ok(())
+    }
+}
+
 fn category_of(entry: &PrefEntry) -> &'static str {
     match entry.name {
         "sidebar.style_variables" | "sidebar.group_style_variables" => STYLE,
         "sidebar.nav_layout" => LAYOUT,
         name if name.starts_with("panels.") => LAYOUT,
+        name if name.starts_with("menu.") => MENUS,
+        name if name.starts_with("containers.") => CONTAINERS,
         _ if entry.kind == PrefKind::Shortcut => SHORTCUTS,
         _ => SETTINGS,
     }
@@ -189,7 +263,9 @@ fn check_categories(categories: &[&str]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{CONTAINERS, FAVICONS, MENUS, PrefValue, Prefs, SETTINGS, STYLE};
+    use crate::containers::{Container, Containers};
+    use std::path::Path;
 
     #[test]
     fn restores_selected_categories_and_preserves_other_categories_across_reload() {
@@ -203,8 +279,10 @@ mod tests {
                 PrefValue::Str("--frame-bg: #111;".into()),
             )
             .unwrap();
-        let backup = prefs.export_backup(&[SETTINGS, STYLE]).unwrap();
-        assert!(prefs.export_backup(&[]).is_err());
+        let backup = prefs
+            .export_backup(&[SETTINGS, STYLE], Path::new("unused"))
+            .unwrap();
+        assert!(prefs.export_backup(&[], Path::new("unused")).is_err());
         prefs.set("tabs.preview", PrefValue::Bool(false)).unwrap();
         prefs
             .set("tabs.unread_mark", PrefValue::Bool(true))
@@ -215,11 +293,71 @@ mod tests {
                 PrefValue::Str("--frame-bg: #222;".into()),
             )
             .unwrap();
-        prefs.restore_backup(&backup, &[SETTINGS]).unwrap();
+        prefs
+            .restore_backup(&backup, &[SETTINGS], Path::new("unused"))
+            .unwrap();
         let reloaded = Prefs::load(path).unwrap();
         assert!(reloaded.bool("tabs.preview"));
         assert!(!reloaded.bool("tabs.unread_mark"));
         assert_eq!(reloaded.str("sidebar.style_variables"), "--frame-bg: #222;");
+    }
+
+    #[test]
+    fn independently_restores_menu_container_and_favicon_data() {
+        let root = tempfile::tempdir().unwrap();
+        let settings = root.path().join("prefs.toml");
+        let container_path = settings.with_file_name("containers.toml");
+        let session = root.path().join("session.json");
+        let mut prefs = Prefs::load(&settings).unwrap();
+        let mut containers = Containers::default();
+        let id = containers
+            .edit(Container {
+                name: "Work".into(),
+                ..Container::draft()
+            })
+            .unwrap();
+        containers.save(&container_path).unwrap();
+        prefs
+            .set("menu.show_disabled", PrefValue::Bool(false))
+            .unwrap();
+        let png = test_icon();
+        let key = crate::session::cache_favicon(&session, &png).unwrap();
+        let icon_path = crate::session::favicon_path(&session, &key).unwrap();
+        let backup = prefs
+            .export_backup(&[MENUS, CONTAINERS, FAVICONS], &session)
+            .unwrap();
+
+        Containers::default().save(&container_path).unwrap();
+        prefs.reset("menu.show_disabled").unwrap();
+        prefs.set("tabs.preview", PrefValue::Bool(true)).unwrap();
+        std::fs::remove_file(&icon_path).unwrap();
+        prefs
+            .restore_backup(&backup, &[CONTAINERS], &session)
+            .unwrap();
+        let saved = Containers::load_or_create(&container_path).unwrap();
+        assert_eq!(saved.find(&id).unwrap().name, "Work");
+        assert!(prefs.bool("menu.show_disabled"));
+        assert!(!icon_path.exists());
+
+        prefs
+            .restore_backup(&backup, &[MENUS, FAVICONS], &session)
+            .unwrap();
+        assert_eq!(std::fs::read(icon_path).unwrap(), png);
+        let reloaded = Prefs::load(&settings).unwrap();
+        assert!(!reloaded.bool("menu.show_disabled"));
+        assert!(reloaded.bool("tabs.preview"));
+    }
+
+    fn test_icon() -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&[17, 20, 23])
+            .unwrap();
+        bytes
     }
 
     #[test]
@@ -230,7 +368,11 @@ mod tests {
         prefs.set("tabs.preview", PrefValue::Bool(true)).unwrap();
         let before = std::fs::read(&path).unwrap();
         let backup = r#"{"version":1,"sections":{"Settings":{"preferences":{"tabs.preview":false,"tabs.title_lines_max":-4}}}}"#;
-        assert!(prefs.restore_backup(backup, &[SETTINGS]).is_err());
+        assert!(
+            prefs
+                .restore_backup(backup, &[SETTINGS], Path::new("unused"))
+                .is_err()
+        );
         assert!(prefs.bool("tabs.preview"));
         assert_eq!(std::fs::read(&path).unwrap(), before);
     }

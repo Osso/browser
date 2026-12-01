@@ -89,13 +89,13 @@ impl Containers {
         Ok(())
     }
 
-    fn parse(text: &str) -> Result<Self, String> {
+    pub(crate) fn parse(text: &str) -> Result<Self, String> {
         let mut config: Self = toml::from_str(text).map_err(|error| error.to_string())?;
         config.validate()?;
         Ok(config)
     }
 
-    fn validate(&mut self) -> Result<(), String> {
+    pub(crate) fn validate(&mut self) -> Result<(), String> {
         let mut ids = HashSet::new();
         let mut sites = HashSet::new();
         for entry in &mut self.entries {
