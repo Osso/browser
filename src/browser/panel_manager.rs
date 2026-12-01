@@ -132,20 +132,6 @@ impl Browser {
         }
     }
 
-    pub(super) fn follow_active_tab(&mut self, id: TabId) {
-        let Some(panel) = self.tree.panel(id) else {
-            return;
-        };
-        if self.tree.is_pinned(id) {
-            return;
-        }
-        self.panel_tabs.insert(panel, id);
-        if !self.panel(self.active_panel).locked_panel {
-            self.remember_panel(panel);
-            self.active_panel = panel;
-        }
-    }
-
     pub(super) fn fill_empty_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for panel in self.panel_ids() {
             if self.panel(panel).no_empty && self.tree.count(panel) == 0 {

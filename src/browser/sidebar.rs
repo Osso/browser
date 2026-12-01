@@ -167,8 +167,10 @@ impl Browser {
             .text_size(appearance.tab_font())
             .id("sidebar")
             .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
+                this.sidebar_pointer_inside = *hovered;
                 if !hovered {
                     this.apply_preselection(window, cx);
+                    this.finish_deferred_tab_visibility(cx);
                 }
             }))
             .when_some(appearance.font.clone(), |this, font| this.font_family(font))

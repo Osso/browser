@@ -327,6 +327,7 @@ impl Browser {
     }
 
     fn change_branch_folds(&mut self, command: &str, cx: &mut Context<Self>) {
+        let previous = self.folded_before_policy_change();
         for tab in self.command_targets() {
             match command {
                 "fold_branch" => self.tree.set_folded(tab, true),
@@ -334,12 +335,15 @@ impl Browser {
                 _ => self.toggle_fold(tab, cx),
             }
         }
+        self.schedule_changed_folds(previous, cx);
         self.session_changed(cx);
         cx.notify();
     }
 
     pub(super) fn fold_inactive_branches(&mut self, cx: &mut Context<Self>) {
+        let previous = self.folded_before_policy_change();
         self.tree.fold_inactive(self.active_panel, self.active);
+        self.schedule_changed_folds(previous, cx);
         self.session_changed(cx);
         cx.notify();
     }

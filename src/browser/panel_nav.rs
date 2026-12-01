@@ -486,8 +486,8 @@ impl Browser {
             NavControl::Settings => self.open_config(window, cx),
             NavControl::Search => self.toggle_sidebar_search(&ToggleSearch, window, cx),
             NavControl::Remute => self.remute_audio_tabs(cx),
-            NavControl::Collapse => self.collapse_tab_branches(self.active_panel, cx),
-            NavControl::Expand => self.tree.expand_panel(self.active_panel),
+            NavControl::Collapse => self.fold_nav_panel(true, cx),
+            NavControl::Expand => self.fold_nav_panel(false, cx),
             NavControl::Bookmarks => self.select_bookmarks_launcher(window, cx),
             NavControl::History => self.toggle_history(window, cx),
             NavControl::RecentlyClosed => self.toggle_recently_closed(window, cx),
@@ -563,6 +563,17 @@ impl Browser {
         if self.prefs.borrow().str("sidebar.active_bookmarks_click") == "scroll" {
             self.scroll_bookmarks_to_edge(cx);
         }
+    }
+
+    fn fold_nav_panel(&mut self, collapse: bool, cx: &mut Context<Self>) {
+        match (self.sidebar_destination(), collapse) {
+            (Destination::Tabs(panel), true) => self.collapse_tab_branches(panel, cx),
+            (Destination::Tabs(panel), false) => self.tree.expand_panel(panel),
+            (Destination::Bookmarks, true) => self.collapse_bookmark_folders(cx),
+            (Destination::Bookmarks, false) => self.expand_bookmark_folders(cx),
+            (Destination::History, _) => return,
+        }
+        self.session_changed(cx);
     }
 
     fn remute_audio_tabs(&mut self, cx: &mut Context<Self>) {

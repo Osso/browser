@@ -602,8 +602,16 @@ impl Browser {
     }
 
     pub(super) fn collapse_bookmark_folders(&mut self, cx: &mut Context<Self>) {
+        self.set_bookmark_folders_folded(true, cx);
+    }
+
+    pub(super) fn expand_bookmark_folders(&mut self, cx: &mut Context<Self>) {
+        self.set_bookmark_folders_folded(false, cx);
+    }
+
+    fn set_bookmark_folders_folded(&mut self, collapsed: bool, cx: &mut Context<Self>) {
         *self.bookmark_folds_mut() = BookmarkFolds {
-            collapsed: true,
+            collapsed,
             exceptions: HashSet::new(),
         };
         self.request_bookmark_icons();

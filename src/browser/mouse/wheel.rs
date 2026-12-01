@@ -304,7 +304,7 @@ impl Browser {
         let mut ids = if policy.pinned == Some(false) {
             Vec::new()
         } else {
-            self.pinned_ids_in_sidebar(self.active_panel)
+            self.pinned_ids_in_sidebar(shown)
         };
         if policy.pinned != Some(true) {
             let unpinned = if self.sidebar_search.needle().is_some() {
@@ -319,16 +319,32 @@ impl Browser {
         }
         if policy.preselect {
             self.preselect_tab(&ids, &policy, direction, now, cx);
-        } else if let Some(id) = next_tab(&ids, self.active, direction, policy.cyclic) {
+        } else if let Some(id) = next_tab(&ids, self.active, direction, policy.cyclic)
+            && self.begin_tab_cycle(now)
+        {
             self.activate_wheel_tab(id, window, cx);
         }
+    }
+
+    fn begin_tab_cycle(&mut self, now: Instant) -> bool {
+        let delay = duration(&self.prefs.borrow(), "tabs.switch_delay");
+        if self
+            .mouse
+            .last_tab_cycle
+            .is_some_and(|last| now.duration_since(last) < delay)
+        {
+            return false;
+        }
+        self.mouse.last_tab_cycle = Some(now);
+        true
     }
 
     fn activate_wheel_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         if self.sidebar_search.needle().is_some() && !self.tree.is_pinned(id) {
             self.activate_tab_search_result(id, window, cx);
         } else {
-            self.reveal_and_activate(id, window, cx);
+            self.tree.reveal(id);
+            self.select_tab(id, window, cx);
         }
     }
 

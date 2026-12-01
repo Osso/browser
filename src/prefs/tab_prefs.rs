@@ -60,6 +60,32 @@ const fn milliseconds(name: &'static str, description: &'static str) -> PrefEntr
 
 pub(super) static TAB_PREFS: &[PrefEntry] = &[
     choice(
+        "tabs.switch_panel_after_activation",
+        &["always", "mouseleave", "never"],
+        "always",
+        "Switch to the activated tab's panel immediately, when the pointer leaves, or never.",
+    ),
+    choice(
+        "tabs.scroll_after_activation",
+        &["always", "mouseleave", "never"],
+        "always",
+        "Reveal the activated regular tab immediately, when the pointer leaves, or never.",
+    ),
+    toggle(
+        "tabs.follow_active_after_move",
+        false,
+        "Switch to the destination panel when moving the active tab.",
+    ),
+    PrefEntry {
+        name: "tabs.switch_delay",
+        kind: PrefKind::Int {
+            min: 0,
+            max: 60_000,
+        },
+        default: PrefValueRef::Int(0),
+        description: "Minimum time in milliseconds between relative tab activations.",
+    },
+    choice(
         "tabs.pinned_position",
         &["top", "panel", "left", "right"],
         "top",

@@ -44,6 +44,7 @@ mod tab_menu;
 mod tab_preview;
 mod tab_reload;
 mod tab_shortcuts;
+mod tab_visibility;
 mod toolbar;
 mod window_picker;
 mod windows;
@@ -211,6 +212,8 @@ pub struct Browser {
     commands: commands::CommandState,
     mouse: mouse::SidebarMouse,
     sidebar_view: SidebarView,
+    sidebar_pointer_inside: bool,
+    deferred_tab_visibility: Option<tab_visibility::DeferredTabVisibility>,
     active_auxiliary: Option<PanelId>,
     sidebar_appearance: appearance::SidebarAppearance,
     tab_hover: tab_preview::TabHover,
@@ -282,6 +285,8 @@ impl Browser {
             commands: commands::CommandState::default(),
             mouse: mouse::SidebarMouse::default(),
             sidebar_view: SidebarView::Tabs,
+            sidebar_pointer_inside: false,
+            deferred_tab_visibility: None,
             active_auxiliary: None,
             sidebar_appearance,
             tab_hover: tab_preview::TabHover::default(),
@@ -895,7 +900,7 @@ impl Browser {
         }
         self.remember_activation(id);
         self.active = id;
-        self.follow_active_tab(id);
+        self.update_activated_tab_visibility(id, cx);
         let covered = self.is_internal_tab(id);
         self.page
             .update(cx, |page, cx| page.activate(id, covered, cx));
@@ -1007,7 +1012,7 @@ impl Browser {
 
     fn finish_tab_move(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         if self.tree.branch(id).contains(&self.active) {
-            self.select_tab(self.active, window, cx);
+            self.update_moved_tab_visibility(self.active, cx);
         }
         self.fill_empty_panels(window, cx);
         self.session_changed(cx);

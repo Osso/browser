@@ -28,6 +28,7 @@ pub(super) struct SidebarMouse {
     panel_wheel: PanelWheel,
     pub(super) preselected: Option<TabId>,
     last_preselection: Option<Instant>,
+    last_tab_cycle: Option<Instant>,
     hold: Option<Hold>,
     range: Option<CloseRange>,
     right_sweep: Option<RightSweep>,
