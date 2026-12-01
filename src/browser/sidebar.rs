@@ -16,7 +16,7 @@ use super::tab_adornments::{badge_mark, color_layer, unread_mark, urgent_dot};
 use super::tab_drag::HoverTarget;
 use super::{Browser, TabState};
 use crate::engine::TabId;
-use crate::tabs::{PanelId, Row, Zone};
+use crate::tabs::{PanelId, PinSlot, Row, Zone};
 
 /// The value carried while a tab is dragged.
 #[derive(Clone, Copy, Debug)]
@@ -40,7 +40,7 @@ pub enum DropMarker {
     /// Below the last row.
     End { level_offset: i32 },
     /// Into the pinned tabs.
-    Pinned,
+    Pinned(PinSlot),
 }
 
 /// Draws the dragged tab's title next to the pointer.
@@ -74,6 +74,24 @@ pub(super) fn zone_at(bounds: Bounds<Pixels>, y: Pixels) -> Zone {
     } else {
         Zone::After
     }
+}
+
+fn pin_slot_marker(marker: Option<DropMarker>, id: TabId) -> Option<Div> {
+    let edge = match marker {
+        Some(DropMarker::Pinned(PinSlot::Before(tab))) if tab == id => false,
+        Some(DropMarker::Pinned(PinSlot::After(tab))) if tab == id => true,
+        _ => return None,
+    };
+    Some(
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .w(scaled_px(2.))
+            .bg(style::accent())
+            .when(edge, |mark| mark.right_0())
+            .when(!edge, |mark| mark.left_0()),
+    )
 }
 
 fn selection_outline(active: bool) -> Div {
@@ -204,7 +222,7 @@ impl Browser {
     fn render_pinned_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let pinned = self.tree.pinned();
         let dragging = cx.has_active_drag() && !self.sidebar_transfer_drag;
-        let marked = self.drop_marker == Some(DropMarker::Pinned);
+        let marked = self.drop_marker == Some(DropMarker::Pinned(PinSlot::End));
         h_flex()
             .id("pinned-bar")
             .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
@@ -235,7 +253,7 @@ impl Browser {
             .on_drag_move(
                 cx.listener(|this, event: &DragMoveEvent<DraggedTab>, _, cx| {
                     if event.bounds.contains(&event.event.position) {
-                        this.set_drop_marker(Some(DropMarker::Pinned), cx);
+                        this.set_drop_marker(Some(DropMarker::Pinned(PinSlot::End)), cx);
                     }
                 }),
             )
@@ -273,6 +291,7 @@ impl Browser {
                 tile.child(selection_outline(active))
             })
             .children(self.render_tab_adornments(id, tab, true))
+            .children(pin_slot_marker(self.drop_marker, id))
             .map(|this| self.register_tab_interactions(this, id, cx))
             .on_drag_move(cx.listener(
                 move |this, event: &DragMoveEvent<DraggedTab>, window, cx| {
@@ -288,7 +307,18 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if event.bounds.contains(&event.event.position) && event.drag(cx).0 != id {
+        let position = event.event.position;
+        if !event.bounds.contains(&position) {
+            return;
+        }
+        let middle = event.bounds.origin.x + event.bounds.size.width / 2.;
+        let slot = if position.x < middle {
+            PinSlot::Before(id)
+        } else {
+            PinSlot::After(id)
+        };
+        self.set_drop_marker(Some(DropMarker::Pinned(slot)), cx);
+        if event.drag(cx).0 != id {
             self.update_drag_hover(
                 HoverTarget::Tab { id, pointer: false },
                 event.bounds,
@@ -665,6 +695,24 @@ impl Browser {
             )
             .map(|button| appearance.close_button(button));
         mouse::register_close_button(button, id, cx)
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    if !this.prefs.borrow().bool("mouse.tabCloseOnMouseUp") {
+                        this.close_branches(&[id], window, cx);
+                    }
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Right,
+                cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    if this.prefs.borrow().bool("mouse.tabCloseOnMouseUp") {
+                        this.close_branches(&[id], window, cx);
+                    }
+                }),
+            )
     }
 
     fn drag_preview(

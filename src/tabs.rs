@@ -4,11 +4,13 @@ use crate::engine::TabId;
 
 mod commands;
 mod menu;
+mod pinned;
 mod restore;
 
 pub use commands::{Direction, TreeMove};
 mod session_nodes;
 pub use menu::{TabNavigation, TabPosition};
+pub use pinned::PinSlot;
 pub(crate) use session_nodes::SessionNode;
 
 mod window_state;

@@ -35,6 +35,15 @@ impl Browser {
         self.request_tab_close(ids, None, false, window, cx);
     }
 
+    pub(super) fn close_branches(
+        &mut self,
+        ids: &[TabId],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.request_tab_close(ids, Some(CloseChildren::All), true, window, cx);
+    }
+
     pub(super) fn close_tabs_without_children(
         &mut self,
         ids: &[TabId],

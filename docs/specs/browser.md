@@ -201,6 +201,8 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] Move to Panel changes panel membership without changing the container. Sort orders siblings by title, URL or access time in either direction without splitting subtrees. Group creates an `about:group` parent that lists its children. Flatten lifts descendants to the branch root's depth (`tab_menu_check.py`: `tree`; `tabs.rs`: sort and flatten tests).
 - [ ] Tab, tab-panel and shortcut sorting uses numeric ordering in the desktop locale. URL sorting compares domain parts from right to left, then the path. **Sort tree** and Alt-click on **Sort** include folded descendants. A tree sort of one branch does not reorder other roots. **Sort all** includes all regular tabs on the panel.
 - [ ] Undo close restores both directions of WebKit navigation history, including the position in that history at the time of close (`tab_menu_check.py`: `undo_history`).
+- [ ] Dropping a tab on either side of a pinned tile inserts it there. A pinned tab can change slots. Pinning a parent leaves its unpinned descendants in the regular list.
+- [ ] The right button on a tab's close control closes the full branch, with the configured warning policy.
 - [x] Set color marks a tab row (`tab_menu_check.py`: `rows`).
 - [ ] Set color marks a pinned tile; the seat probe checks the regular row mark only.
 - [x] Unload dims the title and favicon but keeps the row or tile. If the active tab is targeted, a visible successor activates first; the last available tab stays active. Selecting a discarded tab creates a new view in its session, requests the page again, and restores back/forward history (`tab_menu_check.py`: `unload`, `audio`).

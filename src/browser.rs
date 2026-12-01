@@ -999,7 +999,7 @@ impl Browser {
         let marker = self.drop_marker.take();
         self.clear_drag_hover();
         match marker {
-            Some(DropMarker::Pinned) => self.tree.set_pinned(id, true),
+            Some(DropMarker::Pinned(slot)) => self.tree.pin_at(&[id], slot),
             Some(_) => {
                 let rows = self.tree.rows(self.active_panel);
                 if let Some(drop) = self.marker_drop_for(marker, &rows) {
@@ -1044,7 +1044,7 @@ impl Browser {
                 parent: None,
                 before: None,
             }),
-            DropMarker::Pinned => None,
+            DropMarker::Pinned(_) => None,
         }
     }
 
