@@ -132,12 +132,12 @@ def populate(binary, out, profile, server):
         private.click(*panel_nav_slot(1, NAV_SLOTS))
         probe.navigate("Birch", new=True)
         probe.navigate("Amber", new=True)
-        probe.rows("Amber", "Birch")
+        probe.rows("Birch", "Amber")
         path = session_path(profile)
         wait_until(lambda: path.exists() and active_title(window_state(profile)) == "Amber",
                    "the debounce did not persist the open window")
         before = path.stat().st_mtime_ns
-        private.click(*restored_row(1))
+        private.click(*restored_row(0))
         require(path.stat().st_mtime_ns == before, "session write did not debounce the tab switch")
         close_window(private, out)
 
@@ -171,7 +171,7 @@ def counts(server):
 
 def assert_initial_sidebar(probe, before):
     probe.page("Birch document")
-    probe.rows("Amber", "Birch")
+    probe.rows("Birch", "Amber")
     image = probe.seat.screenshot("restored-panel-counts-and-pin")
     for index, expected in enumerate(("2", "2", "1")):
         require(digit(image, panel_nav_count_box(index, NAV_SLOTS)) == expected,
@@ -189,8 +189,10 @@ def assert_initial_sidebar(probe, before):
 
 def unfold_saved_tree(probe):
     probe.seat.click(*panel_nav_slot(0, NAV_SLOTS))
-    probe.page("Atlas document")
     probe.rows("Atlas")
+    probe.page("Birch document")
+    probe.seat.click(*probe.row("Atlas"))
+    probe.page("Atlas document")
     x = MARGIN + STYLE["TAB_PADDING"] + STYLE["FAV_MARGIN"] + STYLE["FAVICON"] // 2
     probe.seat.click(x, restored_row(0)[1])
     atlas, child = probe.rows("Atlas", "Grove")

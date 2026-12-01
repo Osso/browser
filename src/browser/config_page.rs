@@ -644,7 +644,8 @@ mod tests {
             [
                 "history.enabled",
                 "history.suggestions",
-                "search.history_shortcut"
+                "search.history_shortcut",
+                "sidebar.subpanel_history"
             ]
         );
         assert_eq!(names("HISTORY", true), ["history.enabled"]);

@@ -182,7 +182,7 @@ def check_moves(probe):
     probe.rows("Birch")
     check_shared_profile(probe)
     focus(private, original)
-    probe.rows("Cedar", "Atlas")
+    probe.rows("Atlas", "Cedar")
     point = probe.wait("document-button", lambda image: find_text(image, "Poke document", DOCUMENT_CROP))
     private.click(*point)
     probe.page("Document clicked")
@@ -224,7 +224,7 @@ def check_restored(probe):
     probe.rows("Atlas")
     focus(private, cedar)
     probe.page("Cedar document")
-    probe.rows("Delta", "Cedar")
+    probe.rows("Cedar", "Delta")
     restored_containers = [line for line in probe.engine_log().splitlines()
                            if 'ContainerChanged' in line and 'container: Some("work")' in line]
     require(len(restored_containers) == 2, "the restored windows lost their named container")

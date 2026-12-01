@@ -30,7 +30,7 @@ from layout import (
     ADDRESS_REGION, SEARCH_ROW, TAB_LIST_REGION, PROBE_FIELD_TEXT,
     SCREEN_WIDTH, SCREEN_HEIGHT,
 )
-from seat import Seat, serve_fixtures
+from seat import TARGET, Seat, serve_fixtures
 
 PROBE = (ROOT / "scripts/fixtures/input.html").as_uri()
 
@@ -87,7 +87,7 @@ def address_text(seat: Seat, text: str):
 
 
 def leave_config(seat: Seat):
-    seat.click(*SECOND_TAB_ROW)
+    seat.click(*FIRST_TAB_ROW)
     # After the config view disappears, the browser loses its keyboard
     # focus until a page click. Exercise the address shortcut with focus.
     time.sleep(0.5)
@@ -181,16 +181,16 @@ def run(seat: Seat, fixtures: str) -> list:
     address = s.address()
     s.check("clicking a link navigates and updates the URL bar", "input.html#linked" in address, address)
 
-    # New tabs are inserted at the start, so example.com is now row two.
-    seat.click(*SECOND_TAB_ROW)
+    # New tabs are appended, so example.com is still the first row.
+    seat.click(*FIRST_TAB_ROW)
     text = s.look("select-example-tab")
     address = s.address()
     s.check("clicking a tab row switches page and URL", "documentation" in text and "example.com" in address, address + "\n" + text)
-    seat.click(*FIRST_TAB_ROW)
+    seat.click(*SECOND_TAB_ROW)
     text = s.look("select-probe-tab")
     s.check("switching back shows the probe again", "scrolly" in text, text)
 
-    seat.click(*SECOND_TAB_ROW, button="middle")
+    seat.click(*FIRST_TAB_ROW, button="middle")
     s.look("middle-close")
     tabs = s.tabs()
     s.check("middle-click closes a tab", "example domain" not in tabs and "input probe" in tabs, tabs)
@@ -246,7 +246,7 @@ def check_shared_session(s: Smoke, fixtures: str):
     text = s.look("cookie-set", wait=3)
     s.check("a Tabs panel tab stores a cookie", "who=default" in text, s.line(text, "COOKIE"))
 
-    seat.click(*FIRST_TAB_ROW)
+    seat.click(*SECOND_TAB_ROW)
     filter_config(seat, "sidebar.hide_empty_panels")
     s.look("config-show-panels")
     # Show empty panels so this test can use the panel buttons directly.
@@ -279,7 +279,7 @@ def check_shared_session(s: Smoke, fixtures: str):
     s.check("the Tabs panel tab still gets its cookie", "who=default" in text, s.line(text, "COOKIE"))
 
     # Restore panel visibility and prove the only saved change is the engine.
-    seat.click(*FIRST_TAB_ROW)
+    seat.click(*SECOND_TAB_ROW)
     s.look("config-reset-panel-visibility")
     seat.click(*CONFIG_ROW_ACTION)
     s.look("config-panel-visibility-reset")
@@ -290,7 +290,7 @@ def check_shared_session(s: Smoke, fixtures: str):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("out", type=Path)
-    parser.add_argument("--binary", default=str(ROOT / "target/debug/browser"))
+    parser.add_argument("--binary", default=str(TARGET / "debug/browser"))
     parser.add_argument("--scale", type=float, default=1.0, help="nested niri output scale")
     args = parser.parse_args()
     server = serve_fixtures()

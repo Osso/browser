@@ -298,6 +298,10 @@ def check_search_disabled(checks, seat, base):
 
 
 def run_checks(checks, binary, out, base):
+    # Keep the independent title match before Pine's retained ancestor in this fixture.
+    preferences = out / "config/browser/prefs.toml"
+    preferences.parent.mkdir(parents=True)
+    preferences.write_text('"tabs.move_new_tab" = "start"\n')
     with start_browser(binary, out) as seat:
         seat.wait_for_window("browser")
         seed_tabs(checks, seat, base)
