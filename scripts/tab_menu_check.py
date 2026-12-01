@@ -403,7 +403,9 @@ def tree_case(probe):
     probe.seat.type("Reading group")
     probe.seat.key("Return")
     probe.page("Cedar document")
-    probe.seat.click(*probe.row("Reading"))
+    sidebar_rows = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, 4 * TAB_PITCH)
+    group = probe.wait("group-row", lambda image: next(iter(text_positions(image, "Reading group", sidebar_rows, psm=6)), None))
+    probe.seat.click(*group)
     probe.page("Tab group")
     probe.wait("new-group-custom-title", lambda image: next(iter(text_positions(image, "Reading group", GROUP_CROP)), None))
     group_grid = (GROUP_CROP[0], GROUP_CROP[1], GROUP_CROP[2] * 3, GROUP_CROP[3])
@@ -806,6 +808,19 @@ def visual_editor_case(probe):
     require(bounds and not text_positions(image, "Duplicate", bounds, psm=6), "removed action is still in the live menu")
 
 
+def pinned_title_case(probe):
+    probe.navigate("Atlas")
+    probe.context(probe.row("Atlas"))
+    probe.choose("Pin")
+    probe.context(FIRST_PINNED_TILE, first="Edit title")
+    probe.choose("Edit title")
+    probe.seat.type("Reading pin")
+    probe.seat.key("Return")
+    region = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, 2 * TAB_PITCH)
+    probe.wait("renamed-pin", lambda image: next(iter(text_positions(image, "Reading pin", region, psm=6)), None))
+    probe.page("Atlas document")
+
+
 def pinned_slots_case(probe):
     probe.navigate("Atlas")
     probe.navigate("Birch", new=True)
@@ -957,7 +972,8 @@ CASES = {"rows": rows_case, "tree": tree_case, "unload": unload_case,
          "shortcuts": shortcut_case, "panel": panel_case, "audio": audio_case,
          "containers": containers_case, "undo_history": undo_history_case,
          "custom_layout": custom_layout_case, "visual_editor": visual_editor_case,
-         "pinned_slots": pinned_slots_case, "group_batch_close": group_batch_close_case,
+         "pinned_slots": pinned_slots_case, "pinned_title": pinned_title_case,
+         "group_batch_close": group_batch_close_case,
          "selected_drag": selected_drag_case, "branch_close": branch_close_case, "reload_limit": reload_limit_case,
          "tear_off": tear_off_case, "folded_unload": folded_unload_case,
          "move_active": move_active_case, "scale": scale_case}
@@ -980,6 +996,8 @@ def run_case(out, binary, server, case):
     if case == "visual_editor":
         layout = ["edit_layout", "duplicate", "pin", "close"]
         prefs += f'"menu.tab_layout" = \'{json.dumps(layout)}\'\n'
+    if case == "pinned_title":
+        prefs += '"tabs.pinned_list" = true\n'
     if case == "group_batch_close":
         prefs += '"tabs.auto_group_on_close" = true\n'
     if case == "reload_limit":

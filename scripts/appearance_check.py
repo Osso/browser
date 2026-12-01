@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 import seat
-from layout import (APPEARANCE_FIXTURE_LINK, BOOKMARKS_BUTTON, MARGIN, NOTICE_REGION, PAGE_MIDDLE,
+from layout import (APPEARANCE_FIXTURE_LINK, BOOKMARKS_BUTTON, CLOCK, MARGIN, NOTICE_REGION, PAGE_MIDDLE,
                     PAGE_X, PAGE_Y, PANEL_TABS,
                     PREVIEW_PROBE_X, SCREEN_HEIGHT, SIDEBAR_WIDTH, STYLE,
                     TAB_HEIGHT, TAB_LIST_TOP, TAB_PITCH, seat_px, tab_row,
@@ -243,6 +243,24 @@ def bookmark_unread_case(probe):
     probe.row_color(index, FRAME_TEXT, expected=False)
 
 
+def history_unread_case(probe):
+    probe.open("Cedar")
+    probe.open("Atlas")
+    probe.seat.click(*CLOCK)
+    area = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, seat_px(180))
+    visit = probe.wait("cedar-history-visit", lambda image: next(iter(text_positions(image, "Cedar", area)), None))
+    probe.seat.click(*visit, button="middle")
+    probe.seat.click(*PANEL_TABS)
+    cedar = probe.locate("Cedar")
+    probe.page_color(ATLAS)
+    index = round((cedar[1] - tab_row(0)[1]) / TAB_PITCH)
+    probe.row_color(index, FRAME_TEXT)
+    probe.seat.click(*cedar)
+    probe.page("Cedar document")
+    probe.seat.move(*PAGE_MIDDLE)
+    probe.row_color(index, FRAME_TEXT, expected=False)
+
+
 def seed_bookmark(out, server):
     path = out / "data/browser/bookmarks.json"
     path.parent.mkdir(parents=True)
@@ -377,6 +395,7 @@ CASES = {
                                       "tabs.close_button": "always"}),
     "media": (media_case, {}),
     "bookmark-unread": (bookmark_unread_case, {"tabs.unread_mark": True}),
+    "history-unread": (history_unread_case, {"tabs.unread_mark": True}),
     "adornments": (adornment_case, {
         "tabs.unread_mark": True, "tabs.colorize": True,
         "tabs.badge_rules": "title:^Cedar$; value:42; urgent; bg:#ff00ff",
