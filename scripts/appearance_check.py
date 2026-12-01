@@ -13,6 +13,7 @@ from pathlib import Path
 
 import seat
 from layout import (APPEARANCE_FIXTURE_LINK, MARGIN, NOTICE_REGION, PAGE_MIDDLE,
+                    PAGE_X, PAGE_Y,
                     PREVIEW_PROBE_X, SCREEN_HEIGHT, SIDEBAR_WIDTH, STYLE,
                     TAB_HEIGHT, TAB_LIST_TOP, TAB_PITCH, seat_px, tab_row,
                     unread_marker_region)
@@ -39,10 +40,19 @@ class Probe(MenuProbe):
         self.page(f"{title} document")
         self.locate(title)
 
+    def page(self, heading):
+        area = (PAGE_X, PAGE_Y, seat_px(560), seat_px(105))
+        self.wait(f"page-{heading.lower().replace(' ', '-')}",
+                  lambda image: next(iter(text_positions(image, heading, area, psm=7)), None))
+
     def locate(self, title):
         def found(image):
-            entries = words(image, TAB_REGION, psm=11)
-            return next(((SIDEBAR_WIDTH // 2, y) for word, _, y in entries if word == title), None)
+            for index in range(6):
+                y = tab_row(index)[1]
+                area = (seat_px(29), y - TAB_HEIGHT // 2, SIDEBAR_WIDTH // 2, TAB_HEIGHT)
+                if text_positions(image, title, area, psm=7):
+                    return (SIDEBAR_WIDTH // 2, y)
+            return None
         return tuple(self.wait(f"tab-{title.lower()}", found))
 
     def row_color(self, index, color, *, expected=True):
@@ -98,12 +108,44 @@ def adornment_case(probe):
     probe.page_color(ATLAS)
     index = round((cedar_y - tab_row(0)[1]) / TAB_PITCH)
     probe.row_color(index, FRAME_TEXT)
+    tint_probe = (SIDEBAR_WIDTH // 2, cedar_y, 1, 1)
+    probe.wait("domain-tints-unselected-row", lambda image: True
+               if pixels(image, tint_probe) != [(40, 40, 40)] else None)
     badge_region = (SIDEBAR_WIDTH - seat_px(38), cedar_y - TAB_HEIGHT // 2, seat_px(33), TAB_HEIGHT)
     probe.wait("rule-colors-cedar-badge", lambda image: True if BADGE_MAGENTA in pixels(image, badge_region) else None)
     probe.seat.click(SIDEBAR_WIDTH // 2, cedar_y)
     probe.page("Cedar document")
     probe.seat.move(*PAGE_MIDDLE)
     probe.row_color(index, FRAME_TEXT, expected=False)
+
+
+def tooltip_case(probe):
+    probe.open("Atlas")
+    _, y = probe.locate("Atlas")
+    area = (SIDEBAR_WIDTH, y, seat_px(300), seat_px(57))
+    probe.seat.move(SIDEBAR_WIDTH // 2, y)
+    early = probe.seat.screenshot("tooltip-before-delay")
+    require(not text_positions(early, "Atlas", area), "tooltip appeared before the delay")
+    probe.wait("tooltip-after-delay", lambda image: next(iter(text_positions(image, "Atlas", area)), None))
+    probe.seat.move(*PAGE_MIDDLE)
+    probe.wait("tooltip-dismissed", lambda image: True if not text_positions(image, "Atlas", area) else None)
+
+
+def chrome_case(probe):
+    x = SIDEBAR_WIDTH - seat_px(10)
+    probe.seat.key("t", CTRL)
+    image = probe.seat.screenshot("light-plain-compact")
+    rows = pixels(image, (x, TAB_LIST_TOP + seat_px(5), 1, 2 * TAB_HEIGHT - seat_px(8)))
+    gap = rows.index((234, 234, 234)) if (234, 234, 234) in rows else -1
+    require(gap in range(TAB_HEIGHT - seat_px(9), TAB_HEIGHT - seat_px(4)), "light gap does not follow the compact row height")
+    require((250, 250, 250) in rows[gap + 1:], "inactive Plain row does not use the light toolbar color")
+    for _ in range(25):
+        probe.seat.key("t", CTRL)
+    middle_y = SCREEN_HEIGHT // 2
+    area = (0, middle_y, 1, 1)
+    probe.wait("left-scrollbar-on-overflow", lambda image: True if pixels(image, area) == [(170, 170, 170)] else None)
+    probe.seat.drag((seat_px(5), middle_y), (seat_px(5), SCREEN_HEIGHT - seat_px(30)))
+    probe.wait("scrollbar-thumb-drags", lambda image: True if pixels(image, area) != [(170, 170, 170)] else None)
 
 
 def toolbar_copy_case(probe):
@@ -160,6 +202,10 @@ CASES = {
         "tabs.unread_mark": True, "tabs.colorize": True,
         "tabs.badge_rules": "title:^Cedar$; value:42; urgent; bg:#ff00ff",
     }),
+    "tooltip": (tooltip_case, {"sidebar.tooltip_delay": 1200, "tabs.url_in_tooltip": "none"}),
+    "chrome": (chrome_case, {"sidebar.color_scheme": "light", "sidebar.theme": "plain",
+                             "sidebar.density": "compact", "sidebar.native_scrollbars_left": True,
+                             "sidebar.native_scrollbars_thin": False}),
     "copy": (toolbar_copy_case, {"sidebar.copy_tree_indent": "  ", "sidebar.copy_multi_bullet": "- "}),
     "notices": (close_and_restore_case, {}),
 }
