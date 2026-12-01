@@ -61,7 +61,11 @@ impl Global for BrowserApp {}
 
 pub(crate) fn start(profile: Profile, cx: &mut App) -> Result<()> {
     let saved = session_store::read_windows(&profile);
-    let bookmarks = cx.new(|_| BookmarkStore::load());
+    let eager_bookmarks = !profile
+        .prefs
+        .borrow()
+        .bool("bookmarks.loadBookmarksOnDemand");
+    let bookmarks = cx.new(|_| BookmarkStore::load(eager_bookmarks));
     cx.set_global(BrowserApp {
         profile,
         bookmarks,

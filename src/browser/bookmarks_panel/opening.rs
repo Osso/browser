@@ -1,0 +1,326 @@
+use std::collections::HashMap;
+
+use gpui_kit::{Context, Window};
+
+use super::{BookmarkOpen, Browser, bookmarkable_url};
+use crate::bookmarks::{BookmarkId, Kind, OTHER, TabBookmark};
+use crate::browser::tab_menu::GROUP_URL;
+use crate::browser_app::{self, StartWindow};
+use crate::containers::ContainerId;
+use crate::engine::TabId;
+use crate::tabs::{PanelId, Placement};
+
+#[derive(Clone, Copy)]
+pub(super) enum Click {
+    Left,
+    Middle,
+}
+
+struct ClickOpen {
+    current: bool,
+    foreground: bool,
+    after: bool,
+    remove: bool,
+}
+
+pub(super) struct OpenTabs {
+    pub panel: PanelId,
+    pub placement: Placement,
+    pub activate: bool,
+    pub container: Option<ContainerId>,
+}
+
+impl Browser {
+    pub(in crate::browser) fn open_bookmark(
+        &mut self,
+        id: BookmarkId,
+        target: BookmarkOpen,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_bookmark_set(&[id], target, window, cx);
+    }
+
+    pub(in crate::browser) fn open_bookmark_set(
+        &mut self,
+        ids: &[BookmarkId],
+        target: BookmarkOpen,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tabs = self.bookmark_tab_plan(ids);
+        if tabs.is_empty() {
+            return;
+        }
+        let opened = match target {
+            BookmarkOpen::Window => self.open_bookmark_window(tabs, window, cx),
+            BookmarkOpen::Foreground(panel) => {
+                let container = self.panel_default_container(panel);
+                self.open_bookmark_tabs(
+                    &tabs,
+                    OpenTabs {
+                        panel,
+                        placement: self.new_tab_placement_in(panel),
+                        activate: true,
+                        container,
+                    },
+                    window,
+                    cx,
+                )
+                .is_some()
+            }
+            BookmarkOpen::Container(index) => {
+                let container = index
+                    .and_then(|index| self.containers.entries().get(index))
+                    .map(|entry| entry.id.clone());
+                self.open_bookmark_tabs(
+                    &tabs,
+                    OpenTabs {
+                        panel: self.active_panel,
+                        placement: self.new_tab_placement(),
+                        activate: false,
+                        container,
+                    },
+                    window,
+                    cx,
+                )
+                .is_some()
+            }
+        };
+        if opened {
+            self.remove_opened_bookmarks(ids, false, window, cx);
+        }
+    }
+
+    pub(super) fn bookmark_tab_plan(&self, ids: &[BookmarkId]) -> Vec<TabBookmark> {
+        let preserve = self.prefs.borrow().bool("tabs.tabsTreeBookmarks");
+        self.bookmarks.tree.restore_tabs(ids, preserve)
+    }
+
+    fn open_bookmark_window(
+        &mut self,
+        tabs: Vec<TabBookmark>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let result = browser_app::open_browser_window(StartWindow::Empty, cx).and_then(|opened| {
+            opened.update(cx, |browser, window, cx| {
+                browser
+                    .open_bookmark_tabs(
+                        &tabs,
+                        OpenTabs {
+                            panel: browser.active_panel,
+                            placement: Placement::PanelEnd,
+                            activate: true,
+                            container: None,
+                        },
+                        window,
+                        cx,
+                    )
+                    .is_some()
+            })
+        });
+        match result {
+            Ok(opened) => opened,
+            Err(error) => {
+                self.show_bookmark_error(error, window, cx);
+                false
+            }
+        }
+    }
+
+    pub(super) fn open_bookmark_tabs(
+        &mut self,
+        tabs: &[TabBookmark],
+        target: OpenTabs,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<TabId> {
+        let mut opened = HashMap::new();
+        let mut next_root = target.placement;
+        let mut first = None;
+        for bookmark in tabs {
+            let parent = bookmark.parent.and_then(|id| opened.get(&id).copied());
+            let placement = parent.map_or(next_root, Placement::LastChildOf);
+            let Some(tab) = self.create_web_tab_in(
+                target.panel,
+                placement,
+                target.container.clone(),
+                window,
+                cx,
+            ) else {
+                break;
+            };
+            self.load_bookmark_tab(tab, bookmark, window, cx);
+            first.get_or_insert(tab);
+            opened.insert(bookmark.id, tab);
+            if parent.is_none() {
+                next_root = Placement::AfterOpenerBranch(tab);
+            }
+        }
+        if let Some(tab) = first {
+            self.scroll_to_new_tab(tab);
+            if target.activate {
+                self.select_tab(tab, window, cx);
+            }
+        }
+        cx.notify();
+        first
+    }
+
+    fn load_bookmark_tab(
+        &mut self,
+        tab: TabId,
+        bookmark: &TabBookmark,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let url = bookmark.url.as_deref().unwrap_or(GROUP_URL);
+        self.load_tab_url(tab, url, window, cx);
+        if bookmark.url.is_none() {
+            self.update_tab(tab, |state| {
+                state.custom_title = Some(bookmark.title.clone().into())
+            });
+        }
+    }
+
+    pub(super) fn click_bookmark_link(
+        &mut self,
+        id: BookmarkId,
+        click: Click,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(url) = self
+            .bookmarks
+            .tree
+            .node(id)
+            .and_then(|node| node.url.clone())
+        else {
+            return;
+        };
+        if matches!(click, Click::Left) && self.activate_open_bookmark(&url, window, cx) {
+            return;
+        }
+        let policy = self.bookmark_click_policy(click);
+        let opened = self.open_clicked_bookmark(url, &policy, window, cx);
+        if opened {
+            self.remove_opened_bookmarks(&[id], policy.remove, window, cx);
+        }
+    }
+
+    fn open_clicked_bookmark(
+        &mut self,
+        url: String,
+        policy: &ClickOpen,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if policy.current && self.tabs.contains_key(&self.active) {
+            self.load(url, window, cx);
+            return true;
+        }
+        let placement = self.bookmark_click_placement(policy.after);
+        let Some(tab) = self.create_web_tab(self.active_panel, placement, window, cx) else {
+            return false;
+        };
+        self.scroll_to_new_tab(tab);
+        self.load_tab_url(tab, &url, window, cx);
+        if policy.foreground {
+            self.select_tab(tab, window, cx);
+        }
+        cx.notify();
+        true
+    }
+
+    fn activate_open_bookmark(
+        &mut self,
+        url: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self
+            .prefs
+            .borrow()
+            .bool("bookmarks.activateOpenBookmarkTab")
+        {
+            return false;
+        }
+        let existing = self
+            .tree
+            .ordered_ids()
+            .find(|id| self.tabs.get(id).is_some_and(|tab| tab.url == url));
+        let Some(tab) = existing else { return false };
+        self.select_tab(tab, window, cx);
+        true
+    }
+
+    fn bookmark_click_policy(&self, click: Click) -> ClickOpen {
+        let prefs = self.prefs.borrow();
+        match click {
+            Click::Left => ClickOpen {
+                current: prefs.str("mouse.bookmarksLeftClickAction") == "open_in_act",
+                foreground: prefs.bool("mouse.bookmarksLeftClickActivate"),
+                after: prefs.str("mouse.bookmarksLeftClickPos") == "after",
+                remove: false,
+            },
+            Click::Middle => ClickOpen {
+                current: false,
+                foreground: prefs.bool("mouse.bookmarksMidClickActivate"),
+                after: prefs.str("mouse.bookmarksMidClickPos") == "after",
+                remove: prefs.bool("mouse.bookmarksMidClickRemove"),
+            },
+        }
+    }
+
+    fn bookmark_click_placement(&self, after: bool) -> Placement {
+        if after
+            && self.tree.panel(self.active) == Some(self.active_panel)
+            && !self.tree.is_pinned(self.active)
+        {
+            return Placement::AfterOpenerBranch(self.active);
+        }
+        self.new_tab_placement()
+    }
+
+    fn remove_opened_bookmarks(
+        &mut self,
+        ids: &[BookmarkId],
+        remove_selected: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let enabled = self.prefs.borrow().bool("bookmarks.autoRemoveOther");
+        if !enabled && !remove_selected {
+            return;
+        }
+        let remove: Vec<_> = self
+            .bookmarks
+            .tree
+            .ordered_selection(ids, true)
+            .into_iter()
+            .filter(|node| node.kind == Kind::Bookmark)
+            .filter(|node| {
+                enabled && node.parent == Some(OTHER) || remove_selected && ids.contains(&node.id)
+            })
+            .map(|node| node.id)
+            .collect();
+        if !remove.is_empty() {
+            self.delete_bookmarks(&remove, !remove_selected, window, cx);
+        }
+    }
+
+    pub(super) fn bookmarkable_tab(&self, id: TabId) -> Option<TabBookmark> {
+        let tab = self.tabs.get(&id)?;
+        let url = (bookmarkable_url(&tab.url) && tab.url != GROUP_URL).then(|| tab.url.clone());
+        if url.is_none() && tab.url != GROUP_URL {
+            return None;
+        }
+        Some(TabBookmark {
+            id,
+            parent: self.tree.parent_tab(id),
+            title: tab.display_title().to_string(),
+            url,
+        })
+    }
+}

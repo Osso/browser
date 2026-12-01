@@ -116,6 +116,52 @@ impl Bookmarks {
         ordered
     }
 
+    pub fn folded_except_ancestors(&self, expanded: BookmarkId) -> HashSet<BookmarkId> {
+        self.nodes
+            .iter()
+            .filter(|node| node.kind == Kind::Folder)
+            .filter(|node| !self.ancestors_include(expanded, node.id))
+            .map(|node| node.id)
+            .collect()
+    }
+
+    pub fn folder_counts(&self) -> HashMap<BookmarkId, usize> {
+        let roots: Vec<_> = ROOTS.iter().map(|(id, _)| *id).collect();
+        let ordered = self.ordered_selection(&roots, true);
+        let mut counts = HashMap::new();
+        for node in ordered.into_iter().rev() {
+            let count = match node.kind {
+                Kind::Bookmark => 1,
+                Kind::Folder => *counts.entry(node.id).or_default(),
+                Kind::Separator => 0,
+            };
+            if let Some(parent) = node.parent {
+                *counts.entry(parent).or_default() += count;
+            }
+        }
+        counts
+    }
+
+    pub fn open_rows(&self, urls: &HashSet<&str>) -> HashSet<BookmarkId> {
+        let mut open = HashSet::new();
+        for node in &self.nodes {
+            if node.url.as_deref().is_some_and(|url| urls.contains(url)) {
+                self.mark_open_branch(node, &mut open);
+            }
+        }
+        open
+    }
+
+    fn mark_open_branch(&self, node: &Node, open: &mut HashSet<BookmarkId>) {
+        let mut next = Some(node);
+        while let Some(node) = next {
+            if !open.insert(node.id) {
+                break;
+            }
+            next = node.parent.and_then(|id| self.node(id));
+        }
+    }
+
     pub fn recent(&self, root: Option<BookmarkId>) -> Vec<&Node> {
         let mut rows: Vec<_> = self
             .nodes

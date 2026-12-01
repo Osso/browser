@@ -14,6 +14,10 @@ use crate::bookmarks::{BookmarkId, Bookmarks, Drop, Kind, Node, SavedBookmark, S
 use super::bookmarks_panel::bookmarkable_url;
 use super::copy_tabs::named_templates;
 
+mod folder_picker;
+pub(super) use folder_picker::FolderAction;
+use folder_picker::FolderPicker;
+
 const MENU_WIDTH: f32 = 218.;
 const EDITOR_WIDTH: f32 = 320.;
 const POPUP_MAX_HEIGHT: f32 = 302.;
@@ -27,6 +31,7 @@ pub(super) struct BookmarkPopup {
 enum View {
     Menu { id: BookmarkId, page: MenuPage },
     Editor(Editor),
+    FolderPicker(FolderPicker),
     ConfirmDelete(Vec<BookmarkId>),
     Error(String),
 }
@@ -36,6 +41,7 @@ enum MenuPage {
     Main,
     Open,
     Panels,
+    Containers,
     Move,
     Templates,
     Sort,
@@ -52,6 +58,7 @@ enum Action {
     CopyTemplate(usize),
     Move(BookmarkId),
     Paste,
+    Collapse,
     Delete,
 }
 
@@ -91,6 +98,7 @@ struct Editor {
 
 impl Browser {
     pub(super) fn bookmark_from_toolbar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ensure_bookmarks_loaded(cx);
         let existing = self
             .tabs
             .get(&self.active)
@@ -184,9 +192,10 @@ impl Browser {
                 self.show_bookmark_popup(origin, View::Menu { id, page }, window, cx)
             }
             Action::Open(target) => {
+                let ids = self.bookmark_menu_selection(id);
                 self.close_bookmark_popup(window, cx);
                 self.finish_search_menu_action(super::SidebarView::Bookmarks, window, cx);
-                self.open_bookmark(id, target, window, cx);
+                self.open_bookmark_set(&ids, target, window, cx);
             }
             Action::Sort(by, descending) => {
                 self.sort_bookmark_folder(&node, by, descending, window, cx)
@@ -206,9 +215,30 @@ impl Browser {
                 );
             }
             Action::Paste => self.paste_bookmarks(destination_folder(&node), window, cx),
+            Action::Collapse => {
+                self.close_bookmark_popup(window, cx);
+                self.collapse_bookmark_folders(cx);
+            }
             Action::Delete => {
                 self.request_delete_bookmarks(self.bookmark_menu_selection(id), origin, window, cx)
             }
+        }
+    }
+
+    pub(super) fn edit_bookmark_row(
+        &mut self,
+        id: BookmarkId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(node) = self.bookmarks.tree.node(id).cloned() {
+            self.open_bookmark_editor(
+                EditTarget::Edit(id),
+                &node,
+                window.mouse_position(),
+                window,
+                cx,
+            );
         }
     }
 
@@ -499,6 +529,7 @@ impl Browser {
         match view {
             View::Menu { id, page } => self.render_bookmark_menu(*id, *page, cx),
             View::Editor(editor) => render_editor(editor, cx).into_any_element(),
+            View::FolderPicker(picker) => self.render_folder_picker(picker, cx).into_any_element(),
             View::ConfirmDelete(ids) => render_delete_prompt(ids.clone(), cx).into_any_element(),
             View::Error(message) => render_bookmark_error(message, cx).into_any_element(),
         }
@@ -515,6 +546,7 @@ impl Browser {
         };
         match page {
             MenuPage::Panels => self.render_panel_destinations(id, cx),
+            MenuPage::Containers => self.render_bookmark_containers(id, cx),
             MenuPage::Move => self.render_move_destinations(id, cx),
             MenuPage::Templates => self.render_copy_templates(id, cx),
             _ => self.render_main_bookmark_menu(node, page, cx),
@@ -568,6 +600,25 @@ impl Browser {
             std::iter::once((back.0.to_owned(), back.1)).chain(items),
             cx,
         )
+    }
+
+    fn render_bookmark_containers(&self, id: BookmarkId, cx: &mut Context<Self>) -> AnyElement {
+        let mut containers: Vec<_> = self.containers.entries().iter().enumerate().collect();
+        containers.sort_by_key(|(_, container)| container.name.to_lowercase());
+        let entries = [
+            ("‹ Container".to_owned(), Action::Menu(MenuPage::Open)),
+            (
+                "Default container".to_owned(),
+                Action::Open(BookmarkOpen::Container(None)),
+            ),
+        ];
+        let named = containers.into_iter().map(|(index, container)| {
+            (
+                container.name.clone(),
+                Action::Open(BookmarkOpen::Container(Some(index))),
+            )
+        });
+        render_menu_items(id, entries.into_iter().chain(named), cx)
     }
 
     fn render_panel_destinations(
@@ -655,6 +706,9 @@ fn main_items(node: &Node, count: usize, templates: bool, paste: bool) -> Vec<Me
         items.push(("Sort  ›", Action::Menu(MenuPage::Sort)));
         items.extend(CREATE_ITEMS);
     }
+    if node.parent.is_none() {
+        items.push(("Collapse all folders", Action::Collapse));
+    }
     if paste {
         items.push(("Paste bookmarks", Action::Paste));
     }
@@ -700,6 +754,8 @@ fn open_items(current: usize) -> Vec<MenuItem> {
         .chain([
             ("New tab", Action::Open(BookmarkOpen::Foreground(current))),
             ("Panel  ›", Action::Menu(MenuPage::Panels)),
+            ("New window", Action::Open(BookmarkOpen::Window)),
+            ("Container  ›", Action::Menu(MenuPage::Containers)),
         ])
         .collect()
 }

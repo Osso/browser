@@ -841,6 +841,7 @@ impl Browser {
         self.sidebar_view = view;
         self.sidebar_panel_changed(from, window, cx);
         if view == SidebarView::Bookmarks {
+            self.ensure_bookmarks_loaded(cx);
             self.request_bookmark_icons();
         }
         cx.notify();

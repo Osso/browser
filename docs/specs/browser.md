@@ -182,7 +182,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] Unload dims the title and favicon but keeps the row or tile. If the active tab is targeted, a visible successor activates first; the last available tab stays active. Selecting a discarded tab creates a new view in its session, requests the page again, and restores back/forward history (`tab_menu_check.py`: `unload`, `audio`).
 - [x] Ctrl+W closes the active tab. Ctrl+Shift+T reopens the most recent closed tab. Ctrl+Tab / Ctrl+Shift+Tab and Ctrl+PgDn / Ctrl+PgUp cycle in visible order. Ctrl+1 through Ctrl+8 select the corresponding visible tab; Ctrl+9 selects the last. Shortcuts work when a web page has focus (`tab_menu_check.py`: `shortcuts`; `tabs.rs`: keyboard navigation test).
 - [x] A panel context menu can undo a close, mute audible tabs, reload or unload tabs, sort, select all tabs, collapse inactive branches, close duplicate URLs, and close tabs. Hide panel removes its nav button without closing its tabs; the overflow list can show it again (`tab_menu_check.py`: `panel`, `audio`).
-- [x] Add to bookmarks saves the selected pages in Other Bookmarks in display order and skips URLs already bookmarked (`tab_menu_check.py`: `rows`; `bookmarks_panel.rs`: bulk bookmark test).
+- [ ] Add to bookmarks saves the selected tabs in display order. It prompts for a folder by default and retains nested tab structure unless disabled.
 - [x] Reopen in lists named containers and No container. It reloads the same tab in the chosen session without moving it, including when the tab is unloaded (`tab_menu_check.py`: `containers`).
 - [ ] Site assignments take priority over a manual choice in Reopen in; the seat probe tests an unassigned site.
 - [x] The context menu width and row pitch follow the GNOME text scale (`tab_menu_check.py`: `scale` at 1.0 and 1.35).
@@ -273,16 +273,16 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] The Bookmarks nav button opens a tree panel. Folder clicks fold or unfold the tree.
 - [x] A bookmark row shows a favicon recovered from the WebKit database when available (`bookmarks_check.py`: `sidebar paints a favicon recovered from the WebKit database`).
 - [ ] A bookmark row without a favicon shows a globe (seen in seat screenshots; not asserted by the script).
-- [x] A bookmark click opens a foreground tab in the active tab panel; a middle-click opens a background tab there.
-- [x] The Open in menu lets the user select another tab panel (`bookmarks_check.py`: `the opened tab is in Reddit`).
+- [ ] A bookmark click reuses the active tab by default. A middle-click opens a background tab by default. New-tab activation and placement, reuse of an already open bookmark tab, and automatic removal are configurable.
+- [ ] Open in works on a selected set or a folder. It can send the tabs to an existing panel, a new window, or a named container.
+- [ ] The tree can fold all folders or close unrelated folders while opening a branch. Folder counts and sticky open folders are on by default; highlighting open bookmarks is off.
 - [x] The context menu creates folders, edits bookmark titles and URLs, and deletes items.
 - [x] The context menu creates bookmarks and separators, sorts by title and offers URL and time sorting. The store tests assert URL and time sort order.
 - [ ] Ctrl-click toggles bookmark selection and Shift-click extends it through visible rows. The context menu can copy URLs or titles in tree order, move selected branches to a folder, and delete the selection as one operation. The warning and undo controls use the Sidebery defaults. Named template copy and URL paste entries are off by default.
 - [ ] Undo restores deleted bookmark IDs, branch structure and sibling positions without discarding later bookmark changes.
 - [x] A drag moves an item into a folder. The store supports sibling reordering and rejects moving a folder into its own branch.
-- [x] Ctrl+D saves the current tab in Other Bookmarks. The address-field star fills when a URL is bookmarked and opens the editor when clicked.
-- [x] Clicking the outline star saves the current tab. The bulk operation behind `Browser::bookmark_tabs(&[TabId], window, cx)` saves distinct URLs in input order (`bookmarks_panel.rs`: `bulk_bookmark_tabs_preserves_order_and_skips_existing_urls`).
-- [ ] The separate tab context menu invokes the bulk save hook after integration.
+- [ ] Ctrl+D, the outline star, and Add to bookmarks use the bookmark-folder picker by default. The default location is Other Bookmarks. The filled address-field star opens the editor.
+- [ ] Tab branches save parent pages and child order, and restore as tab branches. Turning off tree saving produces a flat list of pages.
 
 ### Preferences and tracking prevention
 

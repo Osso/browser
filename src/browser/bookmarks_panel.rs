@@ -11,18 +11,22 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::bookmark_menu::BookmarkPopup;
+use super::bookmark_menu::{BookmarkPopup, FolderAction};
 use super::sidebar_search::{
     Destination, ResultKey, matches_text, result_style, retain_matches_and_ancestors,
 };
 use super::style::{self, scaled_px};
 use super::{BookmarkCurrent, Browser};
-use crate::bookmarks::{BookmarkId, Bookmarks, Drop, Kind, Node, OTHER, ROOTS};
+use crate::bookmarks::{BookmarkId, Bookmarks, Drop, Kind, Node, OTHER, ROOTS, SavedBookmark};
 use crate::engine::{Command, TabId};
 use crate::tabs::PanelId;
 
+mod opening;
 mod selection;
+mod view;
+use opening::Click;
 use selection::BookmarkSelection;
+use view::BookmarkRowFlags;
 
 pub(super) const BOOKMARKS_NAV: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-5-7 5V4a1 1 0 0 1 1-1Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>"#;
 const STAR_PATH: &str =
@@ -36,23 +40,38 @@ pub(super) fn bookmark_star_svg(filled: bool) -> Vec<u8> {
 pub(crate) struct BookmarkStore {
     tree: Rc<Bookmarks>,
     path: Result<PathBuf, String>,
+    loaded: bool,
 }
 
 impl BookmarkStore {
-    pub(crate) fn load() -> Self {
-        let loaded = Bookmarks::default_path().and_then(|path| Ok((Bookmarks::load(&path)?, path)));
-        match loaded {
-            Ok((tree, path)) => Self {
-                tree: Rc::new(tree),
-                path: Ok(path),
-            },
+    pub(crate) fn load(eager: bool) -> Self {
+        let path = Bookmarks::default_path().map_err(|error| format!("{error:#}"));
+        let mut store = Self {
+            tree: Rc::new(Bookmarks::default()),
+            path,
+            loaded: false,
+        };
+        if eager {
+            store.load_once();
+        }
+        store
+    }
+
+    fn load_once(&mut self) {
+        if std::mem::replace(&mut self.loaded, true) {
+            return;
+        }
+        let result = self
+            .path
+            .as_ref()
+            .map_err(Clone::clone)
+            .and_then(|path| Bookmarks::load(path).map_err(|error| format!("{error:#}")));
+        match result {
+            Ok(tree) => self.tree = Rc::new(tree),
             Err(error) => {
-                let message = format!("Bookmarks unavailable: {error:#}");
+                let message = format!("Bookmarks unavailable: {error}");
                 log::error!("{message}");
-                Self {
-                    tree: Rc::new(Bookmarks::default()),
-                    path: Err(message),
-                }
+                self.path = Err(message);
             }
         }
     }
@@ -211,7 +230,8 @@ impl Render for BookmarkDragPreview {
 #[derive(Clone, Copy)]
 pub(super) enum BookmarkOpen {
     Foreground(PanelId),
-    Background,
+    Window,
+    Container(Option<usize>),
 }
 
 pub(super) fn bookmarkable_url(url: &str) -> bool {
@@ -225,34 +245,36 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.bookmark_tabs(&[self.active], window, cx);
+        self.bookmark_from_toolbar(window, cx);
     }
 
-    /// Tab-menu hook: save these tab IDs in Other Bookmarks, in input order.
-    /// Tabs without a URL and URLs already in the tree are skipped.
+    /// Save the selected tabs in input order, including their edges when requested.
     pub(super) fn bookmark_tabs(
         &mut self,
         tabs: &[TabId],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let pages: Vec<_> = tabs
-            .iter()
-            .filter_map(|id| self.tabs.get(id))
-            .filter(|tab| bookmarkable_url(&tab.url))
-            .map(|tab| (tab.title.to_string(), tab.url.clone()))
-            .collect();
-        if pages
-            .iter()
-            .all(|(_, url)| self.bookmarks.tree.contains_url(url))
-        {
+        self.ensure_bookmarks_loaded(cx);
+        let entries = self.bookmark_entries(tabs);
+        if entries.is_empty() {
             return;
         }
-        let added = chrono::Utc::now().timestamp_micros();
-        let result = self.save_bookmark_change(|tree| insert_pages(tree, pages, added), cx);
-        if let Err(error) = result {
-            self.show_bookmark_error(error, window, cx);
+        let ask = self.prefs.borrow().bool("tabs.askNewBookmarkPlace");
+        if ask {
+            self.show_bookmark_folder_picker(FolderAction::SaveTabs(entries), OTHER, window, cx);
+        } else {
+            self.save_tabs_in_bookmark_folder(OTHER, &entries, window, cx);
         }
+    }
+
+    pub(super) fn bookmark_entries(&self, ids: &[TabId]) -> Vec<SavedBookmark> {
+        let tabs: Vec<_> = ids
+            .iter()
+            .filter_map(|&id| self.bookmarkable_tab(id))
+            .collect();
+        let preserve = self.prefs.borrow().bool("tabs.tabsTreeBookmarks");
+        SavedBookmark::from_tabs(&tabs, preserve)
     }
 
     pub(super) fn save_bookmark_change<T>(
@@ -261,6 +283,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) -> Result<T> {
         let result = self.bookmarks.store.update(cx, |store, cx| {
+            store.load_once();
             let result = store.update_and_save(change)?;
             cx.notify();
             Ok::<_, anyhow::Error>(result)
@@ -280,7 +303,21 @@ impl Browser {
         cx.notify();
     }
 
-    pub(super) fn refresh_bookmark_star(&self, cx: &mut Context<Self>) {
+    pub(super) fn ensure_bookmarks_loaded(&mut self, cx: &mut Context<Self>) {
+        if self.bookmarks.store.read(cx).loaded {
+            return;
+        }
+        self.bookmarks.store.update(cx, |store, cx| {
+            store.load_once();
+            cx.notify();
+        });
+        self.bookmarks.sync_tree(cx);
+    }
+
+    pub(super) fn refresh_bookmark_star(&mut self, cx: &mut Context<Self>) {
+        if bookmarkable_url(self.active_url()) {
+            self.ensure_bookmarks_loaded(cx);
+        }
         let bookmarked = self
             .tabs
             .get(&self.active)
@@ -338,37 +375,6 @@ impl Browser {
         }
     }
 
-    pub(super) fn open_bookmark(
-        &mut self,
-        id: BookmarkId,
-        target: BookmarkOpen,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(url) = self
-            .bookmarks
-            .tree
-            .node(id)
-            .and_then(|node| node.url.clone())
-        else {
-            return;
-        };
-        match target {
-            BookmarkOpen::Foreground(panel) => {
-                let placement = self.new_tab_placement_in(panel);
-                self.open_tab(panel, placement, Some(url), window, cx)
-            }
-            BookmarkOpen::Background => {
-                let placement = self.new_tab_placement();
-                if let Some(tab) = self.create_web_tab(self.active_panel, placement, window, cx) {
-                    self.scroll_to_new_tab(tab);
-                    self.engine.send(Command::Load { tab, url });
-                    cx.notify();
-                }
-            }
-        }
-    }
-
     fn activate_bookmark_row(
         &mut self,
         id: BookmarkId,
@@ -389,18 +395,23 @@ impl Browser {
             return;
         }
         match kind {
-            Kind::Folder => {
-                if !self.bookmarks.folded.remove(&id) {
-                    self.bookmarks.folded.insert(id);
-                }
-                self.request_bookmark_icons();
-                cx.notify();
-            }
-            Kind::Bookmark => {
-                self.open_bookmark(id, BookmarkOpen::Foreground(self.active_panel), window, cx)
-            }
+            Kind::Folder => self.toggle_bookmark_folder(id, cx),
+            Kind::Bookmark => self.click_bookmark_link(id, Click::Left, window, cx),
             Kind::Separator => {}
         }
+    }
+
+    fn toggle_bookmark_folder(&mut self, id: BookmarkId, cx: &mut Context<Self>) {
+        if self.bookmarks.folded.remove(&id) {
+            let auto_close = self.prefs.borrow().bool("bookmarks.autoCloseBookmarks");
+            if auto_close && !self.bookmarks.tree.children(id).is_empty() {
+                self.bookmarks.folded = self.bookmarks.tree.folded_except_ancestors(id);
+            }
+        } else {
+            self.bookmarks.folded.insert(id);
+        }
+        self.request_bookmark_icons();
+        cx.notify();
     }
 
     fn click_bookmark_row(
@@ -432,38 +443,46 @@ impl Browser {
     }
 
     pub(super) fn render_bookmarks_panel(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let visible = self.bookmark_rows_for_display();
+        let meta = self.bookmark_row_meta();
         let filtering = self.sidebar_search.needle().is_some();
-        let rows =
-            v_flex()
-                .id(("bookmarks-list", usize::from(filtering)))
-                .track_scroll(if filtering {
-                    &self.sidebar_search.scroll
-                } else {
-                    &self.bookmarks.scroll
-                })
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .px(scaled_px(style::MARGIN))
-                .gap(scaled_px(style::MARGIN))
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                        this.open_bookmark_menu(OTHER, event.position, window, cx);
-                    }),
-                )
-                .children(self.bookmark_rows_for_display().into_iter().map(
-                    |(node, depth, matched)| self.render_bookmark_row(node, depth, matched, cx),
-                ));
-        rows.children(
-            self.bookmarks
-                .store
-                .read(cx)
-                .path
-                .as_ref()
-                .err()
-                .map(|message| div().p_2().child(message.clone())),
-        )
+        let rows = v_flex()
+            .id(("bookmarks-list", usize::from(filtering)))
+            .track_scroll(if filtering {
+                &self.sidebar_search.scroll
+            } else {
+                &self.bookmarks.scroll
+            })
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px(scaled_px(style::MARGIN))
+            .gap(scaled_px(style::MARGIN))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    this.open_bookmark_menu(OTHER, event.position, window, cx);
+                }),
+            )
+            .children(visible.iter().map(|&(node, depth, matched)| {
+                self.render_bookmark_row(node, depth, matched, meta.flags(node), cx)
+            }));
+        v_flex()
+            .id("bookmark-viewport")
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(rows)
+            .children(self.render_sticky_bookmark(&visible, cx))
+            .children(
+                self.bookmarks
+                    .store
+                    .read(cx)
+                    .path
+                    .as_ref()
+                    .err()
+                    .map(|message| div().p_2().child(message.clone())),
+            )
     }
 
     pub(super) fn scroll_bookmarks_to_edge(&self, cx: &mut Context<Self>) {
@@ -481,6 +500,7 @@ impl Browser {
         node: &Node,
         depth: usize,
         matched: bool,
+        flags: BookmarkRowFlags,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let id = node.id;
@@ -495,7 +515,7 @@ impl Browser {
             .pl(scaled_px(depth as f32 * style::INDENT + style::TAB_PADDING))
             .pr_1()
             .hover(|row| row.bg(style::hover_overlay()))
-            .child(self.render_bookmark_row_content(node, matched))
+            .child(self.render_bookmark_row_content(node, matched, flags))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
@@ -522,17 +542,28 @@ impl Browser {
         let row = row.when(!self.sidebar_is_previewing_or_filtering(), |row| {
             self.register_bookmark_drag(row, node, cx)
         });
-        row.when(node.kind == Kind::Bookmark, |row| {
+        row.when(node.kind != Kind::Separator, |row| {
             row.cursor_pointer().on_mouse_down(
                 MouseButton::Middle,
                 cx.listener(move |this, _, window, cx| {
-                    this.open_bookmark(id, BookmarkOpen::Background, window, cx);
+                    this.middle_click_bookmark(id, window, cx);
                 }),
             )
         })
     }
 
-    fn render_bookmark_row_content(&self, node: &Node, matched: bool) -> AnyElement {
+    pub(super) fn collapse_bookmark_folders(&mut self, cx: &mut Context<Self>) {
+        self.bookmarks.folded = self.bookmarks.tree.folded_except_ancestors(0);
+        self.request_bookmark_icons();
+        cx.notify();
+    }
+
+    fn render_bookmark_row_content(
+        &self,
+        node: &Node,
+        matched: bool,
+        flags: BookmarkRowFlags,
+    ) -> AnyElement {
         if node.kind == Kind::Separator {
             return div()
                 .w_full()
@@ -546,11 +577,19 @@ impl Browser {
             .filter(|_| node.title.is_empty())
             .unwrap_or(&node.title);
         h_flex()
+            .w_full()
             .min_w_0()
             .gap_1()
+            .when(flags.open, |row| row.text_color(style::accent()))
             .child(self.render_bookmark_twisty(node, matched))
             .child(self.render_bookmark_icon(node))
-            .child(div().truncate().child(title.to_owned()))
+            .child(div().flex_1().truncate().child(title.to_owned()))
+            .children(flags.count.map(|count| {
+                div()
+                    .flex_none()
+                    .text_size(style::tab_font() * 0.84)
+                    .child(count.to_string())
+            }))
             .into_any_element()
     }
 
@@ -662,15 +701,6 @@ impl Browser {
     }
 }
 
-fn insert_pages(tree: &mut Bookmarks, pages: Vec<(String, String)>, added: i64) -> Result<()> {
-    for (title, url) in pages {
-        if !tree.contains_url(&url) {
-            tree.insert(OTHER, Kind::Bookmark, title, Some(url), added)?;
-        }
-    }
-    Ok(())
-}
-
 fn bookmark_drop_target(
     event: &DragMoveEvent<DraggedBookmark>,
     id: BookmarkId,
@@ -720,23 +750,31 @@ fn paint_drop_marker(row: Stateful<Div>, id: BookmarkId, marker: Option<Drop>) -
 
 #[cfg(test)]
 mod tests {
-    use super::insert_pages;
-    use crate::bookmarks::{Bookmarks, OTHER};
+    use super::*;
 
     #[test]
-    fn bulk_bookmark_tabs_preserves_order_and_skips_existing_urls() {
-        let atlas = "https://example.org/atlas";
-        let birch = "https://example.org/birch";
-        let pages = [("Atlas", atlas), ("Duplicate", atlas), ("Birch", birch)];
-        let pages = pages.map(|(title, url)| (title.to_owned(), url.to_owned()));
-        let mut tree = Bookmarks::default();
-        insert_pages(&mut tree, pages.to_vec(), 42).unwrap();
-        insert_pages(&mut tree, pages.to_vec(), 43).unwrap();
-        let children = tree.children(OTHER);
-        let saved: Vec<_> = children
-            .iter()
-            .map(|node| (node.title.as_str(), node.added))
-            .collect();
-        assert_eq!(saved, [("Atlas", 42), ("Birch", 42)]);
+    fn deferred_load_reads_bookmarks_only_after_first_use() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bookmarks.json");
+        let mut store = BookmarkStore {
+            tree: Rc::new(Bookmarks::default()),
+            path: Ok(path.clone()),
+            loaded: false,
+        };
+        let mut snapshot = Bookmarks::default();
+        let url = "https://example.test/loaded";
+        snapshot
+            .insert(
+                OTHER,
+                Kind::Bookmark,
+                "Loaded later".into(),
+                Some(url.into()),
+                1,
+            )
+            .unwrap();
+        snapshot.save(&path).unwrap();
+        assert!(!store.tree.contains_url(url));
+        store.load_once();
+        assert!(store.tree.contains_url(url));
     }
 }
