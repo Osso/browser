@@ -90,7 +90,7 @@ def check_single(checks, seat, base):
         text = region(image, RECENT_ROWS)
         if "recently closed" not in text or "birch grove" not in text:
             return False, text
-        _, y = word_point(image, RECENT_ROWS, "Birch")
+        _, y = recent_row(image, "Birch")
         time_bounds = (SIDEBAR_WIDTH - 45, y - seat_px(11), SIDEBAR_WIDTH - 4, y + seat_px(11))
         clock = region(image, time_bounds, psm=7)
         x = 2 * STYLE["MARGIN"] + seat_px(6) + STYLE["FAVICON"] // 2
@@ -109,7 +109,7 @@ def check_single(checks, seat, base):
         return "landing two" in text and tab is not None and tab != first, f"old={first}, restored={tab}\n{text}"
 
     checks.check(seat, "click restores Birch to its tab position and activates it", restored,
-                 action=lambda: click_word(seat, image, RECENT_ROWS, "Birch"))
+                 action=lambda: seat.click(*recent_row(image, "Birch")))
     checks.check(seat, "restored Birch is above the original New Tab", titles_in_order("Birch Grove", "New Tab"))
     checks.check(seat, "restore removes Birch from Recently closed", contains(RECENT_ROWS, "no closed tabs"),
                  action=lambda: open_recent(seat))
@@ -189,15 +189,23 @@ def check_branch(checks, seat, base):
     checks.check(seat, "branch restores at its original Reddit position and stays folded", titles_in_order("Cedar Meadow", "Alpine", absent=("Birch",)))
     close_folded(checks, seat)
     checks.check(seat, "close the restored branch again", contains(TAB_LIST_REGION, "alpine", absent=("cedar", "birch")))
-    image = checks.check(seat, "Recently closed lists the branch again", contains(RECENT_ROWS, "cedar", "birch"),
+    image = checks.check(seat, "Recently closed lists the branch again",
+                         contains(RECENT_ROWS, "recently closed", "cedar", "birch", "branch"),
                          action=lambda: open_recent(seat))
     offset = len(read_log(seat))
     checks.check(seat, "drag restores the whole branch with its work container", opened_tabs(seat, [cedar, birch], offset, "work"),
-                 action=lambda: seat.drag(word_point(image, RECENT_ROWS, "Cedar"), PANEL_TABS))
+                 action=lambda: seat.drag(recent_row(image, "Cedar"), PANEL_TABS))
     image = checks.check(seat, "dragged branch appears after New Tab in Tabs and stays folded", titles_in_order("New Tab", "Cedar Meadow"),
                          action=lambda: seat.click(*PANEL_TABS))
     checks.check(seat, "unfold restored branch reveals its child", contains(TAB_LIST_REGION, "cedar", "birch"),
                  action=lambda: seat.click(fold[0], word_point(image, TAB_LIST_REGION, "Cedar")[1]))
+
+
+def recent_row(image, title):
+    # Undo notices above the popup can contain the same tab titles.
+    _, heading = word_point(image, RECENT_ROWS, "Recently")
+    left, _, right, bottom = RECENT_ROWS
+    return word_point(image, (left, heading + seat_px(12), right, bottom), title)
 
 
 def opened_tabs(seat, targets, offset, container=None):
