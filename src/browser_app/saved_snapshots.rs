@@ -3,6 +3,7 @@
 mod restore;
 mod viewer;
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -11,6 +12,7 @@ use chrono::Utc;
 use gpui_kit::*;
 
 use super::{BrowserApp, windows};
+use crate::session::WindowSession;
 use crate::snapshots::{self, Limit, Snapshot, Store, TabKey};
 
 pub(super) struct ViewerWindow {
@@ -99,20 +101,23 @@ fn collect_normal_windows(automatic: bool, cx: &App) -> Option<Snapshot> {
         .collect();
     let mut snapshot = Snapshot::new(Utc::now(), automatic, panels, containers, saved);
     if prefs.str("tabs.pinned_position") != "panel" {
-        snapshot.global_pins = snapshot
-            .windows
-            .iter()
-            .enumerate()
-            .flat_map(|(index, window)| {
-                window
-                    .tabs
-                    .iter()
-                    .filter(|tab| tab.pinned)
-                    .map(move |tab| TabKey(index, tab.id))
-            })
-            .collect();
+        snapshot.global_pins = pinned_tab_keys(&snapshot.windows);
     }
     Some(snapshot)
+}
+
+fn pinned_tab_keys(windows: &[WindowSession]) -> BTreeSet<TabKey> {
+    windows
+        .iter()
+        .enumerate()
+        .flat_map(|(index, window)| {
+            window
+                .tabs
+                .iter()
+                .filter(|tab| tab.pinned)
+                .map(move |tab| TabKey(index, tab.id))
+        })
+        .collect()
 }
 
 fn is_redundant(snapshot: &Snapshot, store: &Store) -> Result<bool> {
@@ -164,15 +169,17 @@ pub(crate) fn schedule(cx: &mut App) {
     let task = cx.spawn(async move |cx| {
         loop {
             executor.timer(delay).await;
-            cx.update(|cx| {
-                if let Err(error) = capture(true, cx) {
-                    log::error!("Automatic snapshot: {error:#}");
-                }
-            });
+            cx.update(capture_automatically);
             delay = interval;
         }
     });
     cx.global_mut::<BrowserApp>().snapshot_timer = Some(task);
+}
+
+fn capture_automatically(cx: &mut App) {
+    if let Err(error) = capture(true, cx) {
+        log::error!("Automatic snapshot: {error:#}");
+    }
 }
 
 fn first_capture_delay(interval: Duration, elapsed: Duration) -> Duration {

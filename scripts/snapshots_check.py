@@ -3,6 +3,7 @@
 From scripts/: python snapshots_check.py OUT (build debug binaries and examples first).
 """
 
+from datetime import datetime, timezone
 import json
 import sys
 import tomllib
@@ -32,6 +33,7 @@ from tab_menu_check import (
 from windows_check import browser_windows, expect_exit, focus, wait_for
 
 SHORTCUT = ("ctrl", "alt")
+AUTO_CAPTURE_EARLIEST_SECONDS = 115
 PREFS = '''"session.restore" = false
 "shortcuts.create_snapshot" = "ctrl-alt-j"
 "shortcuts.open_snap_viewer" = "ctrl-alt-k"
@@ -118,6 +120,25 @@ def export_import_remove(probe, profile, export, expected):
     require(export.exists(), "Removing an imported snapshot deleted its export")
 
 
+def import_sidebery_snapshot(probe, profile, path, server):
+    path.write_text(json.dumps({
+        "id": "m3import", "time": 1770000000000, "containers": {},
+        "sidebar": {"nav": ["reading"], "panels": {"reading": {
+            "type": 2, "id": "reading", "name": "Reading", "color": "blue",
+        }}},
+        "tabs": [[[{"url": server.url("Cedar"), "title": "Imported Note", "panelId": "reading"}]]],
+    }))
+    click_label(probe, "/path/to/snapshot.json", VIEW_HEADER)
+    probe.seat.type(str(path))
+    click_label(probe, "Import JSON", VIEW_HEADER)
+    imported = expect_count(profile, 3)[-1]
+    require(read(imported)["windows"][0]["tabs"][0]["url"] == server.url("Cedar"), "Wrong Sidebery URL")
+    ui_point(probe, "Imported Note", (SIDEBAR_WIDTH, 0, SCREEN_WIDTH - SIDEBAR_WIDTH, SCREEN_HEIGHT))
+    click_label(probe, "Remove snapshot")
+    click_label(probe, "Confirm removal")
+    expect_count(profile, 2)
+
+
 def snapshot_seat(profile, out):
     env = {**profile_env(profile), "HOME": str(profile)}
     return seat.Seat([str(seat.TARGET / "debug/browser")], out, env=env, scale=1)
@@ -170,12 +191,14 @@ def restored_tree(probe):
 
 
 def restore_after_restart(profile, out, server, saved):
+    started = datetime.now(timezone.utc)
     with snapshot_seat(profile, out) as private:
         private.wait_for_window("browser")
         probe = SessionProbe(private, server)
         window_id(probe, "New Tab")
         require(len(browser_windows(private)) == 1, "Startup restored the snapshot without the viewer")
         open_viewer(probe)
+        import_sidebery_snapshot(probe, profile, out / "sidebery.json", server)
         check_folds(probe)
         click_label(probe, "Open all windows")
         window_id(probe, "Spruce")
@@ -191,7 +214,7 @@ def restore_after_restart(profile, out, server, saved):
         private.key("p", CTRL_SHIFT)
         focus(private, window_id(probe, "New Tab", private=True))
         probe.navigate("Amber")
-        automatic_snapshot_and_prune(profile, server)
+        automatic_snapshot_and_prune(profile, server, started)
         focus(private, restored)
         check_selected_private_restore(probe)
         focus(private, restored)
@@ -235,12 +258,15 @@ def check_selected_private_restore(probe):
     require(focused["title"].startswith("Private window — "), "Selected tab did not open in a private window")
 
 
-def automatic_snapshot_and_prune(profile, server):
+def automatic_snapshot_and_prune(profile, server, started):
     def retained():
         files = saved_files(profile)
         return read(files[0]) if len(files) == 1 and read(files[0])["automatic"] else None
 
     saved = wait_for("One automatic snapshot did not replace older snapshots", retained, timeout=150)
+    elapsed = datetime.fromisoformat(saved["created"]) - started
+    require(elapsed.total_seconds() >= AUTO_CAPTURE_EARLIEST_SECONDS,
+            f"First automatic capture did not wait through startup and one full interval: {elapsed}")
     urls = [tab["url"] for window in saved["windows"] for tab in window["tabs"]]
     require(server.url("Delta") in urls and server.url("Spruce") in urls, "Automatic capture lost normal tabs")
     require(server.url("Amber") not in urls, "Automatic capture included a private tab")

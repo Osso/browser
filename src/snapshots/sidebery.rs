@@ -332,16 +332,23 @@ fn container_color(value: &str) -> ContainerColor {
 }
 
 fn tab_color(value: &str) -> Option<u32> {
-    match value {
-        "blue" => Some(0x37adff),
-        "turquoise" | "cyan" => Some(0x00c79a),
-        "green" => Some(0x51cd00),
-        "yellow" => Some(0xffcb00),
-        "orange" => Some(0xff9f00),
-        "red" => Some(0xff613d),
-        "pink" => Some(0xff4bda),
-        "purple" => Some(0xaf51f5),
-        "toolbar" | "gray" => Some(0x686868),
-        _ => None,
-    }
+    const SIDE_BERY_COLORS: &[(&str, u32)] = &[
+        ("blue", 0x37adff),
+        ("turquoise", 0x00c79a),
+        ("green", 0x51cd00),
+        ("yellow", 0xffcb00),
+        ("orange", 0xff9f00),
+        ("red", 0xff613d),
+        ("pink", 0xff4bda),
+        ("purple", 0xaf51f5),
+        ("toolbar", 0x686868),
+    ];
+    let name = match value {
+        "cyan" => "turquoise",
+        "gray" => "toolbar",
+        _ => value,
+    };
+    SIDE_BERY_COLORS
+        .iter()
+        .find_map(|&(label, color)| (label == name).then_some(color))
 }

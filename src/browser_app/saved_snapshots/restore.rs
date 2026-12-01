@@ -275,6 +275,7 @@ fn add_missing_panels(
     layout: &mut PanelLayout,
 ) -> Result<HashMap<String, PanelId>> {
     let mut ids = HashMap::new();
+    let mut used = HashSet::new();
     for panel in saved {
         let key = session_panel_key(panel.id);
         let draft = adapt_panel(panel.clone(), containers);
@@ -282,7 +283,7 @@ fn add_missing_panels(
             let matching = layout
                 .panels()
                 .iter()
-                .find(|panel| panel.name == draft.name);
+                .find(|panel| panel.name == draft.name && !used.contains(&panel.id));
             match matching {
                 Some(panel) => panel.id,
                 None => layout.insert(draft),
@@ -292,6 +293,7 @@ fn add_missing_panels(
                 .restore_missing_panel(draft)
                 .map_err(|error| anyhow!(error))?
         };
+        used.insert(id);
         ids.insert(key, id);
     }
     Ok(ids)

@@ -165,7 +165,8 @@ fn import_a_sidebery_snapshot_with_scoped_pins_and_a_folded_tree() {
     assert_eq!(tabs[2].url, "about:group");
     assert_eq!(tabs[3].parent, Some(tabs[2].id));
     assert_eq!(tabs[3].custom_title.as_deref(), Some("Notes"));
-    assert_eq!(tabs[3].color, Some(0xaf51f5));
+    const SIDEBERY_PURPLE: u32 = 0xaf51f5;
+    assert_eq!(tabs[3].color, Some(SIDEBERY_PURPLE));
     assert_eq!(tabs[3].container.as_deref(), Some("firefox-container-7"));
     assert_eq!(snapshot.containers[0].draft().name, "Work");
     let markdown = snapshot.markdown(false);
