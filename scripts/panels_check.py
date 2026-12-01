@@ -100,6 +100,17 @@ class Panels(Probe):
         self.context(button, "Panel settings")
         self.choose(action)
 
+    def create_group_for(self, title, name="Tab group"):
+        self.context(self.row(title), "Group")
+        self.choose("Group")
+        group_modal = (SCREEN_WIDTH // 2 - 180, SCREEN_HEIGHT // 2 - 120, 360, 240)
+        self.text_at("New tab group", group_modal)
+        if name != "Tab group":
+            self.seat.type(name)
+        create_button = (SCREEN_WIDTH // 2 + 79, SCREEN_HEIGHT // 2 + 50, 64, 27)
+        self.seat.click(*self.text_at("Create", create_button, psm=7))
+        self.page("Tab group")
+
 
 def read_panels(path):
     return tomllib.loads(path.read_text()).get("panel_layout", {}).get("panels", [])
@@ -272,17 +283,11 @@ def check_site_route_and_group(probe, profile):
     probe.text_at("Reddit", target, psm=7)
     probe.press_text("Save panel rule")
     probe.press_text("Cancel")
-    probe.seat.click(*probe.nav_color(MAIN_COLOR))
+    probe.seat.click(*panel_nav_slot(0, 6))
     probe.navigate("Cedar", new=True)
     probe.row("Cedar")
     probe.seat.click(*probe.nav_color(REDDIT_COLOR))
-    probe.context(probe.row("Atlas"), "Group")
-    probe.choose("Group")
-    group_modal = (SCREEN_WIDTH // 2 - 180, SCREEN_HEIGHT // 2 - 120, 360, 240)
-    probe.text_at("New tab group", group_modal)
-    create_button = (SCREEN_WIDTH // 2 + 79, SCREEN_HEIGHT // 2 + 50, 64, 27)
-    probe.seat.click(*probe.text_at("Create", create_button, psm=7))
-    probe.page("Tab group")
+    probe.create_group_for("Atlas")
     probe.navigate("Birch", new=True)
     probe.navigate_url("= Tab group")
     probe.seat.run("niri", "msg", "action", "close-window")
@@ -296,6 +301,32 @@ def check_site_route_and_group(probe, profile):
     require(cedar["panel"] == "tabs", saved)
     require(group["panel"] == "reddit" and atlas["parent"] == group["id"], saved)
     require(birch["parent"] == group["id"] and saved["active_panel"] == "reddit", saved)
+
+
+def check_remote_group_move(probe, profile):
+    from windows_check import expected_title, expect_windows, focus
+
+    probe.navigate("Atlas")
+    source = expect_windows(probe.seat, "Atlas")[expected_title("Atlas")]
+    probe.seat.click(*probe.text_at("Poke document", DOCUMENT_CROP))
+    probe.page("Document clicked")
+    original_loads = probe.server.count("Atlas")
+    probe.seat.key("n", CTRL)
+    expect_windows(probe.seat, "Atlas", "New Tab")
+    probe.navigate("Birch")
+    target = expect_windows(probe.seat, "Atlas", "Birch")[expected_title("Birch")]
+    probe.create_group_for("Birch", "Nightly Notes")
+    focus(probe.seat, source)
+    probe.navigate_url("= Nightly Notes")
+    focus(probe.seat, target)
+    probe.page("Document clicked")
+    require(probe.server.count("Atlas") == original_loads, "remote group move reloaded the live page")
+    probe.seat.run("niri", "msg", "action", "close-window")
+    probe.wait("clean-browser-exit", lambda _: True if "app exit status 0" in probe.engine_log() else None)
+    saved = json.loads((profile / "data/browser/session.json").read_text())["windows"][0]
+    group = next(tab for tab in saved["tabs"] if tab["url"] == "about:group")
+    atlas = next(tab for tab in saved["tabs"] if tab["url"] == probe.server.url("Atlas"))
+    require(atlas["parent"] == group["id"], saved)
 
 
 def check_vertical_overflow(probe, profile):
@@ -370,10 +401,14 @@ def main():
         prepare_profile(vertical, vertical_preferences())
         run_seat(binary, server, out / "vertical-seat", vertical,
                  lambda probe: check_vertical_overflow(probe, vertical))
+        remote = out / "remote-group"
+        prepare_profile(remote, PREFS + '"windows.mark_window" = true\n"windows.title_prefix" = "Seat %PN: "\n')
+        run_seat(binary, server, out / "remote-group-seat", remote,
+                 lambda probe: check_remote_group_move(probe, remote))
         server.shutdown()
     results = ["create/configure/rename/reorder", "restart", "new-panel menu/move-to-new/remove",
                "hidden picker/search/collapse/expand/remute/recently closed", "site route and address group move",
-               "vertical picker overflow"]
+               "vertical picker overflow", "live address move to a group in another window"]
     out.joinpath("results.json").write_text(json.dumps({"passed": results}, indent=2) + "\n")
     print(f"PASS: {', '.join(results)}. Evidence: {out}")
 
