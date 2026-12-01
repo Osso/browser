@@ -1,0 +1,208 @@
+"""Exercise saved snapshots in a private cage + nested niri seat.
+
+From scripts/: python snapshots_check.py OUT (build debug binaries and examples first).
+"""
+
+import json
+from pathlib import Path
+import sys
+from threading import Thread
+import tomllib
+
+import seat
+from layout import (FIRST_PINNED_TILE, MARGIN, NOTICE_REGION, SCREEN_HEIGHT,
+                    SCREEN_WIDTH, SIDEBAR_WIDTH, STYLE)
+from private_windows_check import CTRL_SHIFT, window_id
+from session_check import SessionProbe, create_tree, profile_env, session_path
+from sidebar_check import require
+from tab_menu_check import CONTAINER_PROFILE, CTRL, DocumentServer, TITLES, text_positions
+from windows_check import browser_windows, expect_exit, focus, wait_for
+
+SHORTCUT = ("ctrl", "alt")
+PREFS = '''"session.restore" = false
+"shortcuts.create_snapshot" = "ctrl-alt-j"
+"shortcuts.open_snap_viewer" = "ctrl-alt-k"
+'''
+FULL_SCREEN = (0, 0, SCREEN_WIDTH, SCREEN_HEIGHT)
+VIEW_HEADER = (0, 0, SCREEN_WIDTH, 122)
+SESSION_SENTINEL = b'{"windows": []}\n'
+
+
+def saved_files(profile):
+    return sorted((profile / "data/browser/snapshots").glob("snapshot-*.json"))
+
+
+def expect_count(profile, count):
+    def matches():
+        paths = saved_files(profile)
+        return paths if len(paths) == count else None
+
+    return wait_for(f"Expected {count} snapshots", matches)
+
+
+def read(path):
+    return json.loads(path.read_text())
+
+
+def ui_point(probe, label, box=FULL_SCREEN):
+    def locate(image):
+        return next(iter(text_positions(image, label, box)), None)
+
+    return probe.wait(label.lower().replace(" ", "-"), locate)
+
+
+def click_label(probe, label, box=FULL_SCREEN):
+    probe.seat.click(*ui_point(probe, label, box))
+
+
+def open_viewer(probe):
+    probe.seat.key("k", SHORTCUT)
+    ui_point(probe, "Create snapshot", VIEW_HEADER)
+
+
+def start_profile(profile):
+    config = profile / "config/browser"
+    config.mkdir(parents=True)
+    (config / "prefs.toml").write_text(PREFS)
+    (config / "containers.toml").write_text(CONTAINER_PROFILE)
+    session = session_path(profile)
+    session.parent.mkdir(parents=True)
+    session.write_bytes(SESSION_SENTINEL)
+    return config
+
+
+def inspect_saved(path, server):
+    saved = read(path)
+    require(not saved["automatic"], "Manual capture was recorded as automatic")
+    require(len(saved["windows"]) == 2, "Capture must include two normal windows and no private window")
+    tabs = {tab["url"]: tab for window in saved["windows"] for tab in window["tabs"]}
+    require(server.url("Amber") not in tabs, "Private Amber tab leaked into snapshot")
+    root, child = (tabs[server.url(page)] for page in ("Atlas", "Delta"))
+    require(root["folded"] and child["parent"] == root["id"], "Capture did not retain the folded tree")
+    require(child["custom_title"] == "Grove" and child["container"] == "work", "Capture lost the title or container")
+    require(tabs[server.url("Cedar")]["pinned"], "Capture lost the Cedar pin")
+    require(tabs[server.url("Spruce")]["panel"] == "tabs", "Capture lost the second window's tab")
+    require(any(panel["name"] == "Tabs" for panel in saved["panels"]), "Capture lost the panel definition")
+    require(any(container["name"] == "Work" for container in saved["containers"]), "Capture lost the container definition")
+    return saved
+
+
+def export_import_remove(probe, profile, export, expected):
+    # The file field is between the create and import actions in the viewer header.
+    click_label(probe, "/path/to/snapshot.json", VIEW_HEADER)
+    probe.seat.type(str(export))
+    click_label(probe, "Export JSON")
+    wait_for("Export file did not appear", lambda: export.exists() or None)
+    require(read(export) == expected, "Export did not contain the selected snapshot")
+    click_label(probe, "Import JSON", VIEW_HEADER)
+    expect_count(profile, 3)
+    click_label(probe, "Remove snapshot")
+    click_label(probe, "Confirm removal")
+    expect_count(profile, 2)
+    ui_point(probe, "Snapshot removed")
+    require(export.exists(), "Removing an imported snapshot deleted its export")
+
+
+def capture_before_restart(profile, out, server):
+    with seat.Seat([str(seat.TARGET / "debug/browser")], out, env=profile_env(profile), scale=1) as private:
+        private.wait_for_window("browser")
+        probe = SessionProbe(private, server)
+        create_tree(probe)
+        private.key("n", CTRL)
+        probe.navigate("Spruce")
+        normal = window_id(probe, "Spruce")
+        private.key("p", CTRL_SHIFT)
+        window_id(probe, "New Tab", private=True)
+        probe.navigate("Amber")
+        window_id(probe, "Amber", private=True)
+        private.key("j", SHORTCUT)
+        first, = expect_count(profile, 1)
+        inspect_saved(first, server)
+        focus(private, normal)
+        ui_point(probe, "Snapshot saved", NOTICE_REGION)
+        open_viewer(probe)
+        click_label(probe, "Create snapshot", VIEW_HEADER)
+        _, current = expect_count(profile, 2)
+        expected = inspect_saved(current, server)
+        export_import_remove(probe, profile, out / "export.json", expected)
+        focus(private, normal)
+        private.key("q", CTRL_SHIFT)
+        expect_exit(probe)
+    return expected
+
+
+def restored_tree(probe):
+    probe.context(FIRST_PINNED_TILE)
+    probe.menu_item("Unpin")
+    probe.seat.key("Escape")
+    probe.rows("Atlas")
+    x = MARGIN + STYLE["TAB_PADDING"] + STYLE["FAV_MARGIN"] + STYLE["FAVICON"] // 2
+    _, y = probe.row("Atlas")
+    probe.seat.click(x, y)
+    root, child = probe.rows("Atlas", "Grove")
+    require(child[1] > root[1] + 6, "Restored Grove row was not a child of Atlas")
+    probe.seat.click(*probe.row("Grove"))
+    probe.page("Delta document")
+    require(probe.server.count("Delta") >= 2, "Restored child URL did not navigate")
+
+
+def restore_after_restart(profile, out, server, saved):
+    with seat.Seat([str(seat.TARGET / "debug/browser")], out, env=profile_env(profile), scale=1) as private:
+        private.wait_for_window("browser")
+        probe = SessionProbe(private, server)
+        window_id(probe, "New Tab")
+        require(len(browser_windows(private)) == 1, "Startup restored the snapshot without the viewer")
+        open_viewer(probe)
+        ui_point(probe, "Grove", (SIDEBAR_WIDTH, 0, SCREEN_WIDTH - SIDEBAR_WIDTH, SCREEN_HEIGHT))
+        click_label(probe, "Open all windows")
+        window_id(probe, "Spruce")
+        with_tree = next(window for window in saved["windows"] if len(window["tabs"]) > 1)
+        active = next(tab["title"] for tab in with_tree["tabs"] if tab["id"] == with_tree["active_tab"])
+        restored = window_id(probe, active)
+        focus(private, restored)
+        restored_tree(probe)
+        config = profile / "config/browser/containers.toml"
+        entries = tomllib.loads(config.read_text())["container"]
+        require([entry["name"] for entry in entries] == ["Work"], "Restore did not recreate Work")
+        private.key("p", CTRL_SHIFT)
+        window_id(probe, "New Tab", private=True)
+        probe.navigate("Amber")
+        automatic_snapshot_and_prune(profile, server)
+        focus(private, restored)
+        private.key("q", CTRL_SHIFT)
+        expect_exit(probe)
+
+
+def automatic_snapshot_and_prune(profile, server):
+    def retained():
+        files = saved_files(profile)
+        return read(files[0]) if len(files) == 1 and read(files[0])["automatic"] else None
+
+    saved = wait_for("One automatic snapshot did not replace older snapshots", retained, timeout=80)
+    urls = [tab["url"] for window in saved["windows"] for tab in window["tabs"]]
+    require(server.url("Delta") in urls and server.url("Spruce") in urls, "Automatic capture lost normal tabs")
+    require(server.url("Amber") not in urls, "Automatic capture included a private tab")
+
+
+def main():
+    out = Path(sys.argv[1]).resolve()
+    profile = out / "profile"
+    config = start_profile(profile)
+    original_mtime = session_path(profile).stat().st_mtime_ns
+    TITLES.add("Spruce")
+    with DocumentServer() as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            saved = capture_before_restart(profile, out / "capture", server)
+            (config / "containers.toml").unlink()
+            (config / "prefs.toml").write_text(PREFS + '"snapshots.interval" = 1\n"snapshots.limit" = 1\n')
+            restore_after_restart(profile, out / "restart", server, saved)
+        finally:
+            server.shutdown()
+    require(session_path(profile).read_bytes() == SESSION_SENTINEL, "Snapshots overwrote the startup session")
+    require(session_path(profile).stat().st_mtime_ns == original_mtime, "Snapshots touched the startup session")
+    print("PASS: manual and shortcut capture, private exclusion, export/import/removal, restart restore and automatic retention")
+
+
+if __name__ == "__main__":
+    main()
