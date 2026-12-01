@@ -1,0 +1,153 @@
+use super::*;
+use std::fs;
+use std::process::Command;
+
+const SCHEMA: &str = "
+    CREATE TABLE moz_places (id INTEGER PRIMARY KEY, url TEXT NOT NULL, title TEXT);
+    CREATE TABLE moz_historyvisits (id INTEGER PRIMARY KEY, place_id INTEGER NOT NULL,
+        visit_date INTEGER NOT NULL, visit_type INTEGER NOT NULL);";
+const VISITS: &str = "
+    INSERT INTO moz_places VALUES
+        (1, 'https://example.org/atlas', 'Firefox Atlas'),
+        (2, 'http://example.org/birch', NULL),
+        (3, 'place:folder=42', 'Internal'),
+        (4, 'about:config', 'Config'),
+        (5, 'moz-extension://abc', 'Extension'),
+        (6, 'file:///tmp/tea', 'File'),
+        (7, 'data:text/plain,tea', 'Data');
+    INSERT INTO moz_historyvisits VALUES
+        (1, 1, 4000001, 1), (2, 1, 4000002, 2), (3, 1, 4000002, 2),
+        (4, 2, 2000000, 9), (5, 1, 3000000, 4), (6, 1, 3000000, 7),
+        (7, 1, 3000000, 8), (8, 3, 3000000, 1), (9, 4, 3000000, 1),
+        (10, 5, 3000000, 1), (11, 6, 3000000, 1), (12, 7, 3000000, 1),
+        (13, 1, 5000000, 1);";
+
+fn sqlite(db: &Path, commands: &[&str]) -> String {
+    let output = Command::new("sqlite3")
+        .args(["-batch", "-init", "/dev/null"])
+        .arg(db)
+        .args(commands)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+fn write_existing(path: &Path) {
+    fs::write(path, concat!(
+        "{\"t\":5000,\"url\":\"https://example.org/atlas\",\"title\":\"Original Atlas\"}\n",
+        "{\"t\":5000,\"url\":\"https://example.org/atlas\",\"title\":\"Browser Atlas\",\"kind\":\"title\"}\n",
+        "{\"t\":1000,\"url\":\"https://example.org/atlas\",\"title\":\"Earlier Atlas\"}\n",
+    )).unwrap();
+}
+
+#[test]
+fn imports_every_eligible_visit_and_merges_idempotently() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("places.sqlite");
+    let output = dir.path().join("history.jsonl");
+    sqlite(
+        &db,
+        &[
+            "PRAGMA journal_mode=WAL;",
+            SCHEMA,
+            "PRAGMA wal_checkpoint(TRUNCATE);",
+        ],
+    );
+    sqlite(&db, &[".dbconfig no_ckpt_on_close on", VISITS]);
+    let original = fs::read(&db).unwrap();
+    let wal = fs::read(places::wal_path(&db)).unwrap();
+    write_existing(&output);
+
+    let first = import_history(&db, &output).unwrap();
+    assert_eq!(
+        first,
+        Counts {
+            read: 13,
+            non_http: 5,
+            embed: 1,
+            download: 1,
+            framed_link: 1,
+            duplicate: 2,
+            imported: 3,
+            date_range: Some((2_000_000, 4_000_002)),
+        }
+    );
+    let records = read_existing(&output).unwrap().unwrap();
+    let visits: Vec<_> = records
+        .iter()
+        .map(|record| {
+            (
+                record.timestamp_ms,
+                record.t_us,
+                record.url.as_str(),
+                record.title.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        visits,
+        [
+            (1000, None, "https://example.org/atlas", "Earlier Atlas"),
+            (2000, Some(2_000_000), "http://example.org/birch", ""),
+            (
+                4000,
+                Some(4_000_001),
+                "https://example.org/atlas",
+                "Firefox Atlas"
+            ),
+            (
+                4000,
+                Some(4_000_002),
+                "https://example.org/atlas",
+                "Firefox Atlas"
+            ),
+            (5000, None, "https://example.org/atlas", "Browser Atlas"),
+        ]
+    );
+    let merged = fs::read(&output).unwrap();
+    let second = import_history(&db, &output).unwrap();
+    assert_eq!(
+        (second.imported, second.duplicate, second.date_range),
+        (0, 5, None)
+    );
+    assert_eq!(fs::read(&output).unwrap(), merged);
+    assert_eq!(fs::read(&db).unwrap(), original);
+    assert_eq!(fs::read(places::wal_path(&db)).unwrap(), wal);
+}
+
+#[test]
+fn refuses_to_replace_open_history_until_the_browser_closes() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("places.sqlite");
+    let output = dir.path().join("history.jsonl");
+    sqlite(&db, &[SCHEMA, VISITS]);
+    write_existing(&output);
+    let before = fs::read(&output).unwrap();
+    let browser = History::open(output.clone()).unwrap();
+    let error = import_history(&db, &output).unwrap_err();
+    assert!(error.to_string().contains("close the browser"), "{error:#}");
+    assert_eq!(fs::read(&output).unwrap(), before);
+    drop(browser);
+    assert_eq!(import_history(&db, &output).unwrap().imported, 3);
+}
+
+#[test]
+fn leaves_existing_history_unchanged_if_it_cannot_replay_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("places.sqlite");
+    let output = dir.path().join("history.jsonl");
+    sqlite(&db, &[SCHEMA, VISITS]);
+    let contents = b"{\"t\":1,\"url\":\"https://example.org\",\"title\":\"Existing\"}\n{partial\n";
+    fs::write(&output, contents).unwrap();
+    let error = import_history(&db, &output).unwrap_err();
+    assert!(
+        error.to_string().contains("line 2: malformed JSON"),
+        "{error:#}"
+    );
+    assert_eq!(fs::read(&output).unwrap(), contents);
+}

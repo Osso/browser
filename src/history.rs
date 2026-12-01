@@ -7,6 +7,9 @@
 //! and redirect churn. `days` takes a function that supplies the local UTC
 //! offset in seconds for each Unix timestamp in milliseconds.
 
+#[path = "history_access.rs"]
+pub mod access;
+
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
@@ -31,14 +34,17 @@ pub struct Day {
     pub visits: Vec<Visit>,
 }
 
-#[derive(Deserialize, Serialize)]
-struct Record {
+#[derive(Debug, Deserialize, Serialize)]
+pub struct Record {
     #[serde(rename = "t")]
-    timestamp_ms: i64,
-    url: String,
-    title: String,
+    pub timestamp_ms: i64,
+    // Keep Firefox visits distinct even when they share a display millisecond.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    kind: Option<String>,
+    pub t_us: Option<i64>,
+    pub url: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
 }
 
 struct RankedVisit<'a> {
@@ -50,37 +56,35 @@ struct RankedVisit<'a> {
 pub struct History {
     path: PathBuf,
     visits: Vec<Visit>,
+    _access: File,
 }
 
 impl History {
     pub fn default_path() -> Result<PathBuf, String> {
-        let data_dir = match std::env::var_os("XDG_DATA_HOME") {
-            Some(path) if !path.is_empty() => PathBuf::from(path),
-            _ => PathBuf::from(
-                std::env::var_os("HOME")
-                    .ok_or_else(|| "resolve default history path: HOME is not set".to_owned())?,
-            )
-            .join(".local/share"),
-        };
-        Ok(data_dir.join("browser/history.jsonl"))
+        access::profile_history_path(std::env::var_os("XDG_DATA_HOME"), std::env::var_os("HOME"))
+            .ok_or_else(|| "resolve default history path: HOME is not set".to_owned())
     }
 
     pub fn open(path: PathBuf) -> Result<Self, String> {
-        let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
-        if let Some(parent) = parent {
-            fs::create_dir_all(parent).map_err(|error| {
-                format!("create history directory {}: {error}", parent.display())
-            })?;
-        }
+        let path = access::canonical_history_path(&path)
+            .map_err(|error| format!("resolve history path {}: {error}", path.display()))?;
+        let access = access::lock_history(&path, access::HistoryAccess::Browser)?;
         let file = OpenOptions::new()
             .create(true)
             .read(true)
             .append(true)
             .open(&path)
             .map_err(|error| format!("open history file {}: {error}", path.display()))?;
-
-        let visits = replay_history_records(&path, file)?;
-        Ok(Self { path, visits })
+        let records = replay_history_records(&path, file, |error| {
+            log::warn!("{error}; skipped");
+            Ok(())
+        })?;
+        let visits = records.into_iter().map(Visit::from).collect();
+        Ok(Self {
+            path,
+            visits,
+            _access: access,
+        })
     }
 
     pub fn record_visit(&mut self, url: &str, title: &str, at: SystemTime) -> Result<(), String> {
@@ -97,6 +101,7 @@ impl History {
         }
         let record = Record {
             timestamp_ms,
+            t_us: None,
             url: url.to_owned(),
             title: title.to_owned(),
             kind: None,
@@ -129,6 +134,7 @@ impl History {
         let timestamp_ms = self.visits[index].timestamp_ms;
         let record = Record {
             timestamp_ms,
+            t_us: None,
             url: url.to_owned(),
             title: title.to_owned(),
             kind: Some("title".to_owned()),
@@ -233,7 +239,21 @@ impl History {
     }
 }
 
-fn replay_history_records(path: &Path, file: File) -> Result<Vec<Visit>, String> {
+impl From<Record> for Visit {
+    fn from(record: Record) -> Self {
+        Self {
+            timestamp_ms: record.timestamp_ms,
+            url: record.url,
+            title: record.title,
+        }
+    }
+}
+
+pub fn replay_history_records(
+    path: &Path,
+    file: File,
+    mut on_invalid: impl FnMut(String) -> Result<(), String>,
+) -> Result<Vec<Record>, String> {
     let mut visits = Vec::new();
     for (index, line) in BufReader::new(file).lines().enumerate() {
         let line_number = index + 1;
@@ -243,48 +263,33 @@ fn replay_history_records(path: &Path, file: File) -> Result<Vec<Visit>, String>
                 path.display()
             )
         })?;
-        match serde_json::from_str::<Record>(&line) {
-            Ok(record) => apply_history_record(&mut visits, record, path, line_number),
-            Err(error) => log::warn!(
-                "history {} line {}: malformed JSON; skipped: {error}",
-                path.display(),
-                line_number
-            ),
+        let result = serde_json::from_str::<Record>(&line)
+            .map_err(|error| format!("malformed JSON: {error}"))
+            .and_then(|record| apply_history_record(&mut visits, record));
+        if let Err(error) = result {
+            on_invalid(format!(
+                "history {} line {line_number}: {error}",
+                path.display()
+            ))?;
         }
     }
     Ok(visits)
 }
 
-fn apply_history_record(visits: &mut Vec<Visit>, record: Record, path: &Path, line_number: usize) {
+fn apply_history_record(visits: &mut Vec<Record>, record: Record) -> Result<(), String> {
     match record.kind.as_deref() {
         Some("title") => {
-            if let Some(visit) = visits
+            let visit = visits
                 .iter_mut()
                 .rev()
                 .find(|visit| visit.url == record.url)
-            {
-                visit.title = record.title;
-            } else {
-                log::warn!(
-                    "history {} line {}: title update has no visit for URL {:?}",
-                    path.display(),
-                    line_number,
-                    record.url
-                );
-            }
+                .ok_or_else(|| format!("title update has no visit for URL {:?}", record.url))?;
+            visit.title = record.title;
         }
-        None | Some("visit") => visits.push(Visit {
-            timestamp_ms: record.timestamp_ms,
-            url: record.url,
-            title: record.title,
-        }),
-        _ => log::warn!(
-            "history {} line {}: unknown record kind {:?}; skipped",
-            path.display(),
-            line_number,
-            record.kind
-        ),
+        None | Some("visit") => visits.push(record),
+        kind => return Err(format!("unknown record kind {kind:?}")),
     }
+    Ok(())
 }
 
 fn is_recordable_url(url: &str) -> bool {

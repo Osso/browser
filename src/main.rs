@@ -3,7 +3,7 @@ mod browser;
 pub mod containers;
 pub mod engine;
 mod enpass;
-mod history;
+pub mod history;
 mod input;
 mod page;
 mod prefs;
