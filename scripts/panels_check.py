@@ -426,6 +426,33 @@ def check_row_drop_container(probe, profile):
     require(birch["container"] is None, "the untouched parent changed container")
 
 
+def check_shortcut_rows(probe):
+    probe.navigate("Cedar")
+    _, tab_y = probe.row("Cedar")
+    button = STYLE["NEW_TAB_BUTTON"]
+    margin = STYLE["MARGIN"]
+    wide_y = tab_y + TAB_PITCH // 2 + button + 2 * margin + button // 2
+    probe.seat.click(SIDEBAR_WIDTH // 2, wide_y)
+    probe.page("Atlas document")
+    probe.rows("Cedar", "Atlas")
+    probe.select_chip(ORANGE, ROWS)
+
+
+def shortcut_preferences(server):
+    return PREFS + f'''[panel_layout]
+next_id = 1
+[[panel_layout.panels]]
+id = 0
+name = "Tabs"
+[[panel_layout.panels.new_tab_buttons]]
+url = "{server.url('Birch')}"
+[[panel_layout.panels.new_tab_buttons]]
+[[panel_layout.panels.new_tab_buttons]]
+url = "{server.url('Atlas')}"
+container = "work"
+'''
+
+
 def check_vertical_overflow(probe, profile):
     # The picker is pinned first. The last panel falls below the rail and is
     # reachable only through the picker at this viewport height.
@@ -513,12 +540,15 @@ def main():
         prefs = prepare_profile(separators, separator_preferences())
         run_seat(binary, server, out / "nav-separators-seat", separators,
                  lambda probe: check_drag_nav_separators(probe, prefs))
+        shortcuts = out / "new-tab-shortcuts"
+        prepare_profile(shortcuts, shortcut_preferences(server))
+        run_seat(binary, server, out / "new-tab-shortcuts-seat", shortcuts, check_shortcut_rows)
         server.shutdown()
     results = ["create/configure/rename/reorder", "restart", "new-panel menu/move-to-new/remove",
                "hidden picker/search/collapse/expand/remute/recently closed", "site route and address group move",
                "vertical picker overflow", "live address move to a group in another window",
                "copy picker excludes private destinations and keeps the source", "row drop uses target container",
-               "drag navigation spacers and delimiters"]
+               "drag navigation spacers and delimiters", "open a container shortcut after a new-tab separator"]
     out.joinpath("results.json").write_text(json.dumps({"passed": results}, indent=2) + "\n")
     print(f"PASS: {', '.join(results)}. Evidence: {out}")
 
