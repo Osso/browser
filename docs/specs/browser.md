@@ -57,9 +57,12 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [x] At factor 1.35 and output scale 13/12, match the live Firefox sizes within 2 physical px: 297 px sidebar, 47 px tab pitch, 58 px toolbar and 47 px address field (`chrome_scale_check.py`).
 
 - [x] The tab sidebar supports Compact density and a light Plain theme (`appearance_check.py`: `chrome`).
-- [ ] Set the sidebar font size independently of the browser toolbar. Use Sidebery’s seven sizes and default to medium. Default to one title line with word wrapping when more lines are enabled. Set tab close buttons to Always, Hover (default), or None.
+- [ ] Set the sidebar font size independently of the browser toolbar. Use Sidebery’s seven sizes and default to medium.
+- [x] Tab titles default to one line. Support word wrapping and character wrapping that preserves Unicode graphemes (`appearance_check.py`: `typography`; `appearance.rs`: typography tests).
+- [x] Tab close controls support Always and None in addition to default Hover (`appearance_check.py`: `typography`, `close-hidden`).
 - [x] When an enabled popup preview cannot appear on the page, use inline mode by default. Inline mode can show the title without a snapshot (`appearance_check.py`: `preview-without-image`).
-- [ ] Include the URL in inline captions when enabled. With popup fallback disabled, show the normal tooltip instead.
+- [ ] Include the URL in inline captions when enabled.
+- [x] With popup fallback disabled, show the normal tooltip instead (`appearance_check.py`: `preview-fallback-disabled`).
 - [ ] Offer sidebar font family, density, Proton/Plain theme, dark/light/system/browser color scheme, and animation controls in `about:config`. Keep Proton, default density and browser colors by default.
 - [x] The plain scrollbar can move to the left and use the wider thumb. Dragging that thumb can reveal a tab below the viewport (`appearance_check.py`: `chrome`).
 - [ ] Keep a thin, right plain scrollbar by default; provide a fading overlay alternative.
@@ -73,9 +76,11 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [x] When domain coloring is enabled, tint rows on the same domain consistently across paths (`tab_adornments.rs`: `paths_of_one_domain_share_a_color`; `appearance_check.py`: `adornments`).
 - [ ] Offer optional branch tints by domain or root URL and individual tinting by container. Keep both automatic coloring modes off by default; inherit the closest custom ancestor color by default.
 - [x] Stack dismissible sidebar notices. A close of multiple tabs together offers Undo for that group, not for the most recent unrelated close (`appearance_check.py`: `notices`).
-- [ ] Keep notices visible while the pointer is over the stack. Do not show a switch action on a badge notice for the active tab.
+- [x] Keep notices visible while the pointer is over the stack (`appearance_check.py`: `notices`).
+- [ ] Do not show a switch action on a badge notice for the active tab.
 - [ ] Show a progress notice while clearing local favicons. Its Cancel action stops the remaining work; it does not restore icons already deleted.
-- [ ] Show a distinct badge after pausing top-document audio/video. Middle-click the audio badge to pause or play. Left-click to mute or, if paused, resume. Only media paused by the browser badge resumes.
+- [x] Middle-click the tab audio badge to pause or play top-document audio/video. Left-click to mute or, if paused, resume (`appearance_check.py`: `media`).
+- [ ] Show a distinct paused badge. Resume only the media elements that the browser badge paused.
 - [x] Badge rules can capture a value named `v` in alternative patterns (`tab_adornments.rs`: `a_badge_captures_the_value_from_either_alternative`). The native rule engine uses Rust regex syntax and does not support all JavaScript regex features.
 - [ ] A matching badge notification can switch to its tab.
 
