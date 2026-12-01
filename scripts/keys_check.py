@@ -24,6 +24,10 @@ from windows_check import (
 ALT = ("alt",)
 CHORD = ("alt", "shift")
 SIDEBAR = (0, SIDEBAR_TOP, SIDEBAR_WIDTH, SCREEN_HEIGHT - SIDEBAR_TOP)
+THREE_TAB_PANELS = PANEL_FIXTURE.replace(
+    '[[panel_layout.panels]]\nid = 42',
+    '[[panel_layout.panels]]\nid = 21\nname = "Queue"\n\n[[panel_layout.panels]]\nid = 42',
+)
 PANEL_OPTIONS = {
     "sidebar.nav_inline": False,
     "sidebar.subpanel_bookmarks": False,
@@ -91,6 +95,32 @@ def panel_navigation(check, _):
     seat.key("space", ALT)
     seat.key("i", CHORD)
     sidebar_has(check, "activate-switches-to-selected-history-panel", "panel settings", "field notes")
+
+
+def panel_histories(check, _):
+    seat = check.seat
+    check.start("Atlas")
+    seat.key("b", CHORD)
+    seat.key("space", ("ctrl",))
+    check.navigate("Cedar")
+    seat.key("a", CHORD)
+    check.page("Atlas")
+    seat.key("c", CHORD)
+    seat.key("space", ("ctrl",))
+    check.navigate("Birch")
+    seat.key("d", CHORD)
+    sidebar_has(check, "named-history-is-shown", "today")
+    seat.key("c", CHORD)
+    check.page("Birch")
+    seat.key("v", CHORD)
+    seat.key("i", CHORD)
+    sidebar_has(check, "previous-shown-target-is-named-history", "panel settings", "field notes")
+    seat.key("Escape")
+    seat.key("v", CHORD)
+    check.expect_rows("Birch", label="previous-shown-target-is-now-research")
+    seat.key("w", ("ctrl",))
+    check.page("Atlas")
+    check.expect_rows("Atlas", label="close-falls-back-to-previous-tab-panel-not-adjacent-queue")
 
 
 def panel_local_pins(check, _):
@@ -265,6 +295,12 @@ def main():
             "shortcuts.loop_panels_forwards": "alt-shift-f",
             "shortcuts.sel_next_panel": "alt-shift-n",
         }, PANEL_FIXTURE + "hidden = true\n")
+        run_case(binary, out / "panel-histories", base, panel_histories, {
+            **PANEL_OPTIONS,
+            "shortcuts.switch_to_panel_3": "alt-shift-d",
+            "shortcuts.switch_to_prev_panel": "alt-shift-v",
+            "tabs.activate_after_closing": "next",
+        }, THREE_TAB_PANELS)
         run_case(binary, out / "panel-local-pins", base, panel_local_pins, {
             "tabs.pinned_position": "panel",
             "tabs.pinned_list": True,

@@ -65,7 +65,8 @@ pub(super) struct CommandState {
     pub(super) scroll: ListState,
     pub(super) picker_scroll: ScrollHandle,
     shown_panel: Option<PanelShortcutTarget>,
-    previous_panel: Option<PanelShortcutTarget>,
+    previous_shown_panel: Option<PanelShortcutTarget>,
+    previous_tab_panel: Option<PanelId>,
     activation: Timeline,
     panel_activation: HashMap<PanelId, Timeline>,
     pub(super) selected_panel: Option<PanelId>,
@@ -87,7 +88,8 @@ impl Default for CommandState {
             ),
             picker_scroll: ScrollHandle::new(),
             shown_panel: None,
-            previous_panel: None,
+            previous_shown_panel: None,
+            previous_tab_panel: None,
             activation: Timeline::default(),
             panel_activation: HashMap::new(),
             selected_panel: None,
@@ -236,6 +238,7 @@ impl Browser {
 
     pub(super) fn remember_panel(&mut self, panel: PanelId) {
         if self.active_panel != panel {
+            self.commands.previous_tab_panel = Some(self.active_panel);
             self.commands.scroll.scroll_to(ListOffset {
                 item_ix: 0,
                 offset_in_item: px(0.),
@@ -248,7 +251,7 @@ impl Browser {
         closing: TabId,
         eligible: impl Fn(TabId) -> bool,
     ) -> Option<TabId> {
-        let panel = self.commands.previous_panel?;
+        let panel = self.commands.previous_tab_panel?;
         if self.tree.panel(closing) == Some(panel) {
             return None;
         }
@@ -260,9 +263,12 @@ impl Browser {
     }
 
     pub(super) fn forget_panel_commands(&mut self, panel: PanelId) {
-        if self.commands.previous_panel == Some(PanelShortcutTarget::View(Destination::Tabs(panel)))
-        {
-            self.commands.previous_panel = None;
+        let target = PanelShortcutTarget::View(Destination::Tabs(panel));
+        if self.commands.previous_shown_panel == Some(target) {
+            self.commands.previous_shown_panel = None;
+        }
+        if self.commands.previous_tab_panel == Some(panel) {
+            self.commands.previous_tab_panel = None;
         }
         if self.commands.selected_panel == Some(panel) {
             self.commands.selected_panel = None;
@@ -279,12 +285,12 @@ impl Browser {
         let previous = self.commands.shown_panel.replace(target);
         let previous = previous.unwrap_or(PanelShortcutTarget::View(from));
         if previous != target {
-            self.commands.previous_panel = Some(previous);
+            self.commands.previous_shown_panel = Some(previous);
         }
     }
 
     fn switch_to_previous_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(target) = self.commands.previous_panel else {
+        let Some(target) = self.commands.previous_shown_panel else {
             return;
         };
         let exists = match target {

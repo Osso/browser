@@ -137,7 +137,7 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [x] The panel-settings shortcut opens the editor for the current or selected stable panel ID (`mouse_check.py`).
 - [ ] Numbered panel shortcuts use the saved mixed panel order regardless of hidden state. The navigation plan preserves mixed input order (`panel_nav/keyboard.rs`); the panel layout must supply the saved order.
 - [x] Panel step and selection shortcuts visit hidden entries at the picker, or after visible entries in inline mode, and reveal the picker when they land on a hidden entry. Panel loops can skip hidden entries (`keys_check.py`: panel navigation).
-- [x] The previous-panel shortcut can return to a named Bookmarks or History panel (`mouse_check.py`: named History).
+- [x] The previous-panel shortcut can return to a named Bookmarks or History panel. The tab close fallback remembers the preceding tab panel instead (`mouse_check.py`: named History; `keys_check.py`: separate panel histories).
 - [x] Close-above, close-below, and close-other shortcuts do nothing unless the displayed panel contains the active unpinned tab. They do not close tabs while Bookmarks or History is shown (`commands/scopes.rs`; `keys_check.py`: close scopes).
 - [ ] The dedicated panel-close command closes the active tab if there is no selection, including in Bookmarks and History. A bookmark selection is handled as bookmarks, not as tabs.
 - [ ] Select All includes panel-local pins and folded bookmark descendants. Branch selection includes each selected branch; selecting children expands the first selected parent. Fold commands apply to selected bookmark folders.
