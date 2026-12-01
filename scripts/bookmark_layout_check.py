@@ -7,7 +7,7 @@ from pathlib import Path
 import tomllib
 
 from bookmarks_check import BookmarkChecks, bookmark_popup, panel_text, point_for, popup_text
-from layout import BOOKMARK_ROWS, BOOKMARKS_BUTTON, PAGE_X, PAGE_Y, ROOT, SCREEN_HEIGHT, SCREEN_WIDTH, SIDEBAR_WIDTH
+from layout import BOOKMARK_ROWS, BOOKMARKS_BUTTON, ROOT, SCREEN_HEIGHT, SIDEBAR_WIDTH, seat_px
 from seat import Seat
 from tab_menu_check import text_positions
 
@@ -20,7 +20,8 @@ BOOKMARK_ACTIONS = [
 PANEL_ACTIONS = [
     "edit_layout", "collapse", "switch_view", "convert_tabs", "choose_root", "all_folders", "auto_convert", "unload", "settings", "hide", "remove",
 ]
-PAGE_AREA = (PAGE_X, PAGE_Y, SCREEN_WIDTH - PAGE_X, SCREEN_HEIGHT - PAGE_Y)
+RESTORE_AREA = (SIDEBAR_WIDTH + seat_px(12), SCREEN_HEIGHT - seat_px(105), seat_px(480), seat_px(55))
+SAVE_AREA = (SIDEBAR_WIDTH + seat_px(22), SCREEN_HEIGHT - seat_px(47), seat_px(86), seat_px(27))
 
 
 def seed_profile(profile):
@@ -41,13 +42,20 @@ def seed_profile(profile):
     return prefs
 
 
-def click_page_text(checks, seat, label, action=None):
-    def observe(image):
-        positions = text_positions(image, label, PAGE_AREA)
-        return bool(positions), repr(positions)
+def click_page_text(checks, seat, label, bounds, *, psm=6):
+    def locate(image):
+        return text_positions(image, label, bounds, psm=psm)
 
-    image = checks.check(seat, f"shared editor shows {label}", observe, action=action)
-    seat.click(*text_positions(image, label, PAGE_AREA)[0])
+    def visible(expected):
+        def observe(image):
+            positions = locate(image)
+            return bool(positions) == expected, repr(positions)
+        return observe
+
+    image = checks.check(seat, f"shared editor shows {label}", visible(True))
+    seat.click(*locate(image)[0])
+    if label.startswith("Restore "):
+        checks.check(seat, f"{label} leaves the disabled action list", visible(False))
 
 
 def save_layout(checks, seat, prefs, key, original, required):
@@ -58,7 +66,7 @@ def save_layout(checks, seat, prefs, key, original, required):
         retained = [item for item in ids if item not in required]
         return sorted(added) == sorted(required) and retained == original, value
 
-    click_page_text(checks, seat, "Save layout")
+    click_page_text(checks, seat, "Save layout", SAVE_AREA, psm=7)
     checks.check(seat, f"{key} persists exactly the restored actions", saved)
 
 
@@ -74,16 +82,16 @@ def install_bookmark_actions(checks, seat, prefs):
                          action=lambda: seat.click(*BOOKMARKS_BUTTON))
     anchor = point_for(seat, shown, BOOKMARK_ROWS, "Research")
     open_editor(checks, seat, anchor)
-    click_page_text(checks, seat, "Restore copy templates")
-    click_page_text(checks, seat, "Restore paste")
+    click_page_text(checks, seat, "Restore copy templates", RESTORE_AREA)
+    click_page_text(checks, seat, "Restore paste", RESTORE_AREA)
     save_layout(checks, seat, prefs, "menu.bookmark_layout", BOOKMARK_ACTIONS, ["copy_templates", "paste"])
 
 
 def install_bookmark_panel_actions(checks, seat, prefs):
     anchor = (SIDEBAR_WIDTH // 2, SCREEN_HEIGHT // 2)
     open_editor(checks, seat, anchor)
-    click_page_text(checks, seat, "Restore sidebar settings")
-    click_page_text(checks, seat, "Restore paste")
+    click_page_text(checks, seat, "Restore sidebar settings", RESTORE_AREA)
+    click_page_text(checks, seat, "Restore paste", RESTORE_AREA)
     save_layout(checks, seat, prefs, "menu.bookmark_panel_layout", PANEL_ACTIONS, ["sidebar_settings", "paste"])
 
 
