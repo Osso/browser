@@ -433,7 +433,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] The shared menu layout editor edits both bookmark context menus. Named template copy, paste, and Settings in sidebar are off by default and can be added in the editor (`bookmark_layout_check.py`).
 - [x] Bookmark Open in lists the window choices, then named tab-panel choices and New panel, then named container choices. Separate the groups with dividers and do not require another submenu to pick a destination. New tab is off by default and remains in the editor. New defaults do not replace stored custom layouts (`menu_parity_check.py` and `bookmark_layout_check.py`).
 - [x] Bookmark and bookmarks-panel context menus respect `menu.show_disabled` and `menu.show_icons`. Inactive rows cannot be selected or run (`menu_parity_check.py`: inactive actions and icon space).
-- [x] In the bookmarks-panel menu, Panel settings opens a full settings tab. Settings in sidebar opens the inline editor. Alt-click exchanges the two destinations (`menu_parity_check.py`: bookmarks-panel settings).
+- [x] In the bookmarks-panel menu, **Panel settings** opens a separate window for that panel without changing the active tab. The optional **Settings in sidebar** item opens the inline editor. Alt-click exchanges the two destinations (`menu_parity_check.py`: bookmark panel settings, window save and cancel, and inline open).
 - [x] Paste accepts plain URLs, Markdown, and HTML links and restores their indented folder hierarchy (`bookmark_menu/clipboard.rs`).
 
 ### Preferences and tracking prevention

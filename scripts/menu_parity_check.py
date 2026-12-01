@@ -11,7 +11,7 @@ import time
 import tomllib
 
 from bookmarks_check import bookmark_popup
-from layout import (BOOKMARK_MENU_ROW_HEIGHT, MENU_ROW_HEIGHT, MENU_WIDTH, PAGE_X, PAGE_Y,
+from layout import (BOOKMARK_MENU_ROW_HEIGHT, MENU_ROW_HEIGHT, MENU_WIDTH,
                     HISTORY_ROWS, PANEL_TABS, SCREEN_HEIGHT, SCREEN_WIDTH, SIDEBAR_WIDTH,
                     STYLE, TAB_PITCH, panel_nav_slot)
 from panels_check import PREFS, Panels, prepare_profile
@@ -25,7 +25,6 @@ HISTORY_PANEL = panel_nav_slot(4, 5)
 HISTORY_DAY_HEADER = (0, HISTORY_ROWS[1], SIDEBAR_WIDTH // 3, TAB_PITCH)
 REFERENCE_PANEL = panel_nav_slot(1, 5)
 BOOKMARK_ANCHOR = (SIDEBAR_WIDTH // 2, 280)
-PAGE = (PAGE_X + 16, PAGE_Y + 16, 950, 400)
 SIDEBAR = (0, 34, SIDEBAR_WIDTH, 430)
 SIDEBAR_NAME = (10, 95, SIDEBAR_WIDTH - 18, 23)
 TABS_EDITOR_NAME = (10, 72, SIDEBAR_WIDTH - 18, 24)
@@ -72,9 +71,13 @@ def seed(profile, server, *, custom=False, icons=True):
     roots = ["Bookmarks Toolbar", "Bookmarks Menu", "Other Bookmarks"]
     nodes = [{"id": i, "kind": "folder", "title": title, "index": i - 1,
               "added": 0, "parent": None, "url": None} for i, title in enumerate(roots, 1)]
-    nodes.append({"id": 4, "kind": "bookmark", "title": "Research Leaf", "parent": 3,
-                  "url": server.url("Birch"), "added": 1, "index": 0})
-    (folder / "bookmarks.json").write_text(json.dumps({"next_id": 5, "nodes": nodes}))
+    nodes.extend([
+        {"id": 4, "kind": "bookmark", "title": "Research Leaf", "parent": 3,
+         "url": server.url("Birch"), "added": 1, "index": 0},
+        {"id": 5, "kind": "bookmark", "title": "Second Leaf", "parent": 3,
+         "url": server.url("Atlas"), "added": 2, "index": 1},
+    ])
+    (folder / "bookmarks.json").write_text(json.dumps({"next_id": 6, "nodes": nodes}))
     return prefs
 
 
@@ -235,7 +238,7 @@ def wait_settings_window(probe, source):
         windows = browser_windows(probe.seat)
         return next((window for window in windows
                      if window["id"] not in source and window["title"] == "Panel settings"), None)
-    wait_for("separate settings window did not open", opened)
+    return wait_for("separate settings window did not open", opened)
 
 
 def check_inline_tab_settings(probe):
@@ -297,16 +300,33 @@ def check_bookmark_open_in(probe, *, custom):
     x, _ = probe.text_at("New window", bookmark_rect(anchor))
     probe.observations["bookmark-open-label-x"] = x
     probe.seat.key("Escape")
-    probe.seat.click(*anchor, button="right")
     if custom:
+        probe.seat.click(*anchor, button="right")
         bookmark_point(probe, anchor, "Open in")
         probe.wait("inactive-sort-hidden", lambda image: not text_positions(image, "Sort", bookmark_rect(anchor)) or None)
+        probe.seat.key("Escape")
     else:
-        click_bookmark_item(probe, anchor, "Sort")
-        click_bookmark_item(probe, anchor, "Oldest first", skip_icon=True)
-        probe.text_at("Newest first", bookmark_rect(anchor, skip_icon=True))
-    probe.seat.key("Escape")
+        check_bookmark_sort(probe, anchor)
     return x
+
+
+def check_bookmark_sort(probe, anchor):
+    second = probe.text_at("Second Leaf", SIDEBAR)
+    probe.modified_click_at(anchor, "ctrl")
+    probe.modified_click_at(second, "ctrl")
+    probe.seat.click(*anchor, button="right")
+    click_bookmark_item(probe, anchor, "Sort")
+    click_bookmark_item(probe, anchor, "Newest first", skip_icon=True)
+
+    def sorted_leaves(image):
+        newer = text_positions(image, "Second Leaf", SIDEBAR)
+        older = text_positions(image, "Research Leaf", SIDEBAR)
+        if newer and older and newer[0][1] < older[0][1]:
+            return {"newer_y": newer[0][1], "older_y": older[0][1]}
+        return None
+
+    probe.wait("bookmarks-newest-first", sorted_leaves)
+    probe.seat.key("Escape")
 
 
 def click_inactive_conversion(probe):
@@ -322,34 +342,58 @@ def check_bookmark_panel(probe, prefs, *, custom):
     rect = bookmark_rect(BOOKMARK_ANCHOR)
     x, _ = probe.text_at("Panel settings", rect)
     probe.observations["panel-settings-label-x"] = x
+    source = window_ids(probe)
     if custom:
-        probe.wait("inactive-convert-hidden", lambda image: not text_positions(image, "Convert to tabs panel", rect) or None)
-        click_bookmark_item(probe, BOOKMARK_ANCHOR, "Settings in sidebar")
-        probe.text_at("Panel name", SIDEBAR)
-        probe.text_at("Research Shelf", SIDEBAR_NAME, psm=7)
-        probe.seat.key("Escape")
-        probe.seat.click(*BOOKMARK_ANCHOR, button="right")
-        click_bookmark_item(probe, BOOKMARK_ANCHOR, "Settings in sidebar", alt=True)
+        check_custom_bookmark_settings(probe, prefs, source, rect)
     else:
-        click_inactive_conversion(probe)
-        click_bookmark_item(probe, BOOKMARK_ANCHOR, "Panel settings")
-    probe.text_at("Panel name", PAGE)
-    probe.text_at("Research Shelf", PAGE)
-    if custom:
-        probe.press_text("Cancel", PAGE)
-        store = tomllib.loads(prefs.read_text())
-        for key, value in CUSTOM.items():
-            require(json.loads(store[key]) == value, f"{key} changed: {store[key]}")
-    else:
-        probe.seat.type("Updated Shelf")
-        probe.press_text("Save", PAGE)
-        probe.wait("saved-bookmarks-settings", lambda _: next(
-            (panel for panel in tomllib.loads(prefs.read_text())["panel_layout"]["auxiliary"]
-             if panel["id"] == 2 and panel["name"] == "Updated Shelf"), None))
-        probe.seat.click(*BOOKMARK_ANCHOR, button="right")
-        click_bookmark_item(probe, BOOKMARK_ANCHOR, "Panel settings", alt=True)
-        probe.text_at("Updated Shelf", SIDEBAR_NAME, psm=7)
+        check_default_bookmark_settings(probe, prefs, source)
     return x
+
+
+def check_custom_bookmark_settings(probe, prefs, source, rect):
+    probe.wait("inactive-convert-hidden", lambda image: not text_positions(image, "Convert to tabs panel", rect) or None)
+    click_bookmark_item(probe, BOOKMARK_ANCHOR, "Settings in sidebar")
+    check_inline_bookmark_settings(probe, source, "Research Shelf")
+    probe.seat.click(*BOOKMARK_ANCHOR, button="right")
+    click_bookmark_item(probe, BOOKMARK_ANCHOR, "Settings in sidebar", alt=True)
+    check_bookmark_settings_window(probe, source, "bookmark-sidebar-alt-window")
+    probe.press_text("Cancel", SETTINGS_WINDOW)
+    wait_for("cancel closed the bookmark settings window", lambda: window_ids(probe) == source or None)
+    probe.page("Birch document")
+    store = tomllib.loads(prefs.read_text())
+    for key, value in CUSTOM.items():
+        require(json.loads(store[key]) == value, f"{key} changed: {store[key]}")
+
+
+def check_default_bookmark_settings(probe, prefs, source):
+    click_inactive_conversion(probe)
+    click_bookmark_item(probe, BOOKMARK_ANCHOR, "Panel settings")
+    check_bookmark_settings_window(probe, source, "bookmark-settings-window")
+    probe.seat.type("Updated Shelf")
+    probe.press_text("Save", SETTINGS_WINDOW)
+    wait_for("save closed the bookmark settings window", lambda: window_ids(probe) == source or None)
+    probe.page("Birch document")
+    probe.wait("saved-bookmarks-settings", lambda _: next(
+        (panel for panel in tomllib.loads(prefs.read_text())["panel_layout"]["auxiliary"]
+         if panel["id"] == 2 and panel["name"] == "Updated Shelf"), None))
+    probe.seat.click(*BOOKMARK_ANCHOR, button="right")
+    click_bookmark_item(probe, BOOKMARK_ANCHOR, "Panel settings", alt=True)
+    check_inline_bookmark_settings(probe, source, "Updated Shelf")
+
+
+def check_inline_bookmark_settings(probe, source, name):
+    probe.text_at("Panel name", SIDEBAR)
+    probe.text_at(name, SIDEBAR_NAME, psm=7)
+    require(window_ids(probe) == source, "inline bookmark settings must not create a window")
+    probe.observations[f"inline-bookmark-{name}"] = sorted(source)
+    probe.seat.key("Escape")
+
+
+def check_bookmark_settings_window(probe, source, observation):
+    popup = wait_settings_window(probe, source)
+    probe.text_at("Panel name", SETTINGS_WINDOW)
+    probe.text_at("Research Shelf", SETTINGS_WINDOW)
+    probe.observations[observation] = {"source_ids": sorted(source), "popup_id": popup["id"]}
 
 
 def run_case(binary, server, profile, *, custom=False, icons=True, tabs_only=False):

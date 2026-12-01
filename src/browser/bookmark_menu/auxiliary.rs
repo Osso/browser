@@ -198,7 +198,7 @@ impl Browser {
             PanelSettingsTarget::NewBookmarks,
             PanelSettingsTarget::Auxiliary,
         );
-        self.open_panel_settings(target, window, cx);
+        self.open_panel_settings_window(target, window, cx);
     }
 
     fn run_configured_auxiliary_menu(
