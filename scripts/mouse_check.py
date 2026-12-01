@@ -271,11 +271,11 @@ def panel_shortcut_targets(check):
             return text if "panel settings" in text and name in text else None
         return find
 
-    seat.key("2", ("alt", "shift"))
+    seat.key("u", ("alt", "shift"))
     seat.key("i", ("alt", "shift"))
     check.wait("shortcut-opens-generated-tab-panel-settings", editor("research"))
     seat.key("Escape")
-    seat.key("3", ("alt", "shift"))
+    seat.key("y", ("alt", "shift"))
     seat.key("i", ("alt", "shift"))
     check.wait("shortcut-opens-keyed-history-panel-settings", editor("field notes"))
 
@@ -390,8 +390,8 @@ def main():
         run_case(args.binary.resolve(), out / "tree-shortcuts", base, lambda check, _: tree_shortcuts(check), TREE_CHORDS)
         run_case(args.binary.resolve(), out / "selection-sweep", base, lambda check, _: modifier_selection_and_sweep(check))
         run_case(args.binary.resolve(), out / "panel-shortcut-targets", base, lambda check, _: panel_shortcut_targets(check), {
-            "shortcuts.switch_to_panel_1": "alt-shift-2",
-            "shortcuts.switch_to_panel_2": "alt-shift-3",
+            "shortcuts.switch_to_panel_1": "alt-shift-u",
+            "shortcuts.switch_to_panel_2": "alt-shift-y",
             "shortcuts.open_panel_config": "alt-shift-i",
         }, PANEL_FIXTURE)
         run_case(args.binary.resolve(), out / "duplicate-history", base, lambda check, _: duplicate_history(check), {

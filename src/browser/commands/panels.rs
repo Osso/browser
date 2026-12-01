@@ -47,7 +47,8 @@ impl Browser {
     }
 
     pub(super) fn sidebar_destinations(&self) -> Vec<PanelShortcutTarget> {
-        let layout = self.panel_layout();
+        let prefs = self.prefs.borrow();
+        let layout = prefs.panel_layout();
         let tabs = layout
             .panels()
             .iter()
@@ -56,7 +57,6 @@ impl Browser {
             .auxiliary_panels()
             .iter()
             .map(|panel| PanelShortcutTarget::Auxiliary(panel.id, panel.kind));
-        let prefs = self.prefs.borrow();
         let launchers = [
             ("sidebar.subpanel_bookmarks", Destination::Bookmarks),
             ("sidebar.subpanel_history", Destination::History),

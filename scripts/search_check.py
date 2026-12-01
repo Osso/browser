@@ -232,11 +232,14 @@ def configured_profile(out):
     prefs = out / "config/browser/prefs.toml"
     prefs.parent.mkdir(parents=True)
     prefs.write_text('''"tabs.askNewBookmarkPlace" = false
+"tabs.move_new_tab" = "start"
 "search.bar_mode" = "static"
 "search.tab_switch" = true
 "search.panel_switch" = "any"
 "search.menu_trigger" = true
 "search.input_timeout" = 0
+"mouse.scrollThroughTabs" = "panel"
+"mouse.scrollThroughTabsCyclic" = true
 "search.bookmarks_shortcut" = "Ctrl+B"
 "search.history_shortcut" = "Ctrl+H"
 "omnibox.switch_to_panel_prefix" = "sw"
@@ -292,6 +295,24 @@ def check_configured_search(checks, seat, base):
                  action=lambda: type_address(seat, "= sw you"))
 
 
+def check_filtered_wheel(checks, seat, base):
+    seat.key("Escape")
+    seat.key("t", CTRL)
+    navigate(seat, f"{base}/orchard-route.html")
+    checks.check(seat, "second matching tab loads", page_text("COBALT LANDING"))
+    seat.key("t", CTRL)
+    navigate(seat, f"{base}/quartz.html")
+    checks.check(seat, "nonmatching active tab loads", page_text("QUARTZ LANDING"))
+    checks.check(seat, "wheel filter excludes the active noise tab",
+                 panel_text(("cobalt branch", "orchard amber"), ("quartz noise",)),
+                 action=lambda: press_search(seat, "Orchard"))
+    seat.move(SIDEBAR_WIDTH // 2, SEARCH_BOTTOM + 3 * TAB_PITCH)
+    checks.check(seat, "wheel activates the first filtered tab", page_text("COBALT LANDING"),
+                 action=lambda: seat.scroll(1))
+    checks.check(seat, "wheel advances to the other match without activating noise", page_text("AMBER LANDING"),
+                 action=lambda: seat.scroll(1))
+
+
 def check_search_disabled(checks, seat, base):
     navigate(seat, f"{base}/pine.html")
     checks.check(seat, "disabled-search profile loads the fixture", page_text("PINE LANDING"))
@@ -320,6 +341,7 @@ def run_checks(checks, binary, out, base):
     with start_browser(binary, configured) as seat:
         seat.wait_for_window("browser")
         check_configured_search(checks, seat, base)
+        check_filtered_wheel(checks, seat, base)
     disabled = out / "disabled"
     prefs = disabled / "config/browser/prefs.toml"
     prefs.parent.mkdir(parents=True)

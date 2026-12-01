@@ -108,7 +108,6 @@ pub(super) struct BookmarksPanel {
     queried: HashSet<String>,
     marker: Option<Drop>,
     selection: BookmarkSelection,
-    scroll: ScrollHandle,
     pub(super) popup: Option<BookmarkPopup>,
     pub(super) focus: FocusHandle,
 }
@@ -126,7 +125,6 @@ impl BookmarksPanel {
             queried: HashSet::new(),
             marker: None,
             selection: BookmarkSelection::default(),
-            scroll: ScrollHandle::new(),
             popup: None,
             focus: cx.focus_handle(),
         }

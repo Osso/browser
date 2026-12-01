@@ -74,7 +74,7 @@ impl Browser {
         let tabs = if self.sidebar_search.needle().is_some() {
             self.search_tab_ids()
         } else {
-            self.all_panel_selection_ids()
+            self.numbered_tab_ids()
         };
         self.commands.selection_anchor = tabs.first().copied();
         self.selection.select_ids(tabs);
