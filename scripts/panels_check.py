@@ -361,7 +361,6 @@ def check_copy_to_normal_window(probe):
 
 
 def check_drag_nav_separators(probe, prefs):
-    red = (255, 92, 89)
     y = SIDEBAR_TOP + NAV_HEIGHT // 2
     delimiter_x = STYLE["GRID_INSET"] + STYLE["NAV_BUTTON"] + STYLE["GRID_GAP"] + STYLE["NAV_CONTROL_SPACER"] // 2
     first_x = STYLE["GRID_INSET"] + STYLE["NAV_BUTTON"] // 2
@@ -377,7 +376,7 @@ def check_drag_nav_separators(probe, prefs):
     probe.seat.drag((spacer_x, y), (first_x, y))
     probe.wait("dragged-spacer-before-first-panel", lambda _: order("sd-0", "sp-0", "panel-0", "panel-1"))
     probe.seat.move(*PARK)
-    x, _ = probe.nav_color(red)
+    x, _ = probe.nav_color(REDDIT_COLOR)
     require(x > SIDEBAR_WIDTH // 3, "the moved spacer did not shift the panel right")
 
 
@@ -389,7 +388,7 @@ next_id = 2
 [[panel_layout.panels]]
 id = 0
 name = "First Panel"
-color = "red"
+color = "purple"
 [[panel_layout.panels]]
 id = 1
 name = "Second Panel"
