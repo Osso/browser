@@ -224,8 +224,34 @@ enum LoginsReply {
 // Deliberately not Debug; only the WebKit engine sees this reply.
 #[derive(Deserialize)]
 pub struct LoginPassword {
-    pub username: String,
-    pub password: String,
+    username: String,
+    password: SecretString,
+}
+
+impl LoginPassword {
+    pub fn into_json_argument(self) -> SecretString {
+        // GVariant strings cannot contain NUL. JSON escapes it without losing it.
+        let login = serde_json::to_string(&(&self.username, self.password.as_str()))
+            .expect("serializing strings cannot fail");
+        SecretString(login)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(transparent)]
+pub struct SecretString(String);
+
+impl SecretString {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Drop for SecretString {
+    fn drop(&mut self) {
+        // Zero bytes still form valid UTF-8, and the string will not be used again.
+        wipe_bytes(unsafe { self.0.as_bytes_mut() });
+    }
 }
 
 #[derive(Deserialize)]
@@ -283,16 +309,37 @@ where
     Ok(buffer)
 }
 
+struct ReplyBytes(Vec<u8>);
+
+impl AsMut<[u8]> for ReplyBytes {
+    fn as_mut(&mut self) -> &mut [u8] {
+        &mut self.0
+    }
+}
+
+impl Drop for ReplyBytes {
+    fn drop(&mut self) {
+        wipe_bytes(&mut self.0);
+    }
+}
+
+fn wipe_bytes(bytes: &mut [u8]) {
+    for byte in bytes {
+        // A volatile write cannot be elided when the allocation is freed next.
+        unsafe { std::ptr::write_volatile(byte, 0) };
+    }
+}
+
 async fn read_reply<T: serde::de::DeserializeOwned>(input: &gio::InputStream) -> Result<T> {
     let header = read_exact(input, [0; 4])
         .await
         .context("read Enpass reply length")?;
     let length = frame_length(header)?;
-    let body = read_exact(input, vec![0; length])
+    let body = read_exact(input, ReplyBytes(vec![0; length]))
         .await
         .context("read Enpass reply body")?;
     // A decoder error can include bytes from the reply, including a password.
-    serde_json::from_slice(&body).map_err(|error| {
+    serde_json::from_slice(&body.0).map_err(|error| {
         anyhow::anyhow!(
             "invalid Enpass reply JSON at {}:{}",
             error.line(),
@@ -687,7 +734,7 @@ mod tests {
             panic!("expected credentials")
         };
         assert_eq!(credentials.username, "test-user");
-        assert_eq!(credentials.password, "test-password");
+        assert_eq!(credentials.password.as_str(), "test-password");
         assert!(matches!(
             serde_json::from_str(r#"{"type":"denied"}"#).unwrap(),
             PasswordReply::Denied

@@ -31,6 +31,7 @@ POPUP_MESSAGE = (POPUP[0] + 9, POPUP[1] + 8, POPUP[2] - 9, POPUP[1] + 71)
 FIRST_ACCOUNT = (POPUP[0] + 95, TOOLBAR_HEIGHT + 48)
 FIRST_ACCOUNT_TEXT = (*POPUP_MESSAGE[:3], POPUP[1] + 80)
 SECOND_ACCOUNT = (POPUP[0] + 95, TOOLBAR_HEIGHT + 96)
+FAKE_PASSWORD = 'fake-rp-secret-"\\-\0🗝'
 ACCOUNTS = [
     {'id': 'other', 'title': 'Work account', 'username': 'work.user'},
     {'id': 'rp', 'title': 'Test RP Login', 'username': 'test-rp-user'},
@@ -60,7 +61,7 @@ class EnpassRequest(socketserver.StreamRequestHandler):
         assert request['type'] == 'password' and request['id'] == 'rp', request
         if mode == 'hold':
             return None
-        return {'type': 'password', 'username': 'test-rp-user', 'password': 'test-rp-password'}
+        return {'type': 'password', 'username': 'test-rp-user', 'password': FAKE_PASSWORD}
 
 
 class FakeEnpass(socketserver.ThreadingUnixStreamServer):
@@ -103,10 +104,10 @@ def popup_text(seat, name, *expected, absent=False, bounds=POPUP_MESSAGE):
         time.sleep(.2)
 
 
-def check_key(seat, origin):
-    navigate(seat, origin.replace('localhost', '127.0.0.1') + '/logins-form.html')
+def check_key(seat, origin, fixture):
+    navigate(seat, origin.replace('localhost', '127.0.0.1') + fixture)
     absent = wait_text(seat, 'key-hidden-on-insecure-origin', 'Waiting for credentials')
-    navigate(seat, origin + '/logins-form.html')
+    navigate(seat, origin + fixture)
     before = icon_brightness(absent, KEY)
     deadline = time.monotonic() + 10
     while True:
@@ -130,7 +131,8 @@ def check_fill(seat, origin, fake):
 
 def check_filled_page(seat):
     wait_text(seat, 'filled-visible-only', 'Verified visible fields only and isolated delivery')
-    assert 'test-rp-password' not in (seat.out / 'app.log').read_text(), 'password in log'
+    log = (seat.out / 'app.log').read_text()
+    assert 'test-rp-password' not in log and 'fake-rp-secret' not in log, 'password in log'
 
 
 def check_cancellation(seat, origin, fake, name, dismiss):
@@ -227,7 +229,8 @@ def main():
                 env['HOME'] = home
             with Seat([str(args.binary.resolve())], args.out.resolve(), scale=1, env=env) as seat:
                 focus(seat, 'browser')
-                check_key(seat, origin)
+                fixture = '/logins-form.html?escaped' if args.fake else '/logins-form.html'
+                check_key(seat, origin, fixture)
                 if enpass:
                     check_real(seat, origin, enpass)
                 else:

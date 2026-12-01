@@ -36,6 +36,7 @@
   const proof = document.querySelector('#proof');
   const frame = document.querySelector('iframe');
   const events = [];
+  const expectedPassword = location.search === '?escaped' ? 'fake-rp-secret-"\\-\0🗝' : 'test-rp-password';
   let setterCalls = 0;
   let bridgeEvents = 0;
   const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
@@ -55,7 +56,7 @@
     }
     if (events.length < 4) return;
     const expected = 'username:input,username:change,password:input,password:change';
-    const valuesMatch = username.value === 'test-rp-user' && password.value === 'test-rp-password';
+    const valuesMatch = username.value === 'test-rp-user' && password.value === expectedPassword;
     const childEmpty = !frame.contentDocument.querySelector('input').value;
     const isolated = !setterCalls && !bridgeEvents && !('data' in event) &&
       !globalThis.__enpassDocument && !globalThis.fillLogin && !window.webkit?.messageHandlers?.enpass;

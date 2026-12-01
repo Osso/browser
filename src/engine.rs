@@ -669,7 +669,11 @@ fn passkey_reply(result: anyhow::Result<enpass::Reply>, client_data: &str) -> se
     }
 }
 
-const LOGIN_FILL_SCRIPT: &str = include_str!("../assets/enpass/fill.js");
+const LOGIN_FILL_BODY: &str = concat!(
+    "return ",
+    include_str!("../assets/enpass/fill.js"),
+    "(origin, documentId, ...JSON.parse(login));",
+);
 
 async fn request_login_fill(
     view: glib::WeakRef<WebView>,
@@ -703,21 +707,22 @@ async fn evaluate_login_fill(
     credentials: enpass::LoginPassword,
 ) -> LoginFillOutcome {
     let evaluation = {
-        let args = serde_json::to_string(&(
-            origin,
-            document_id,
-            credentials.username,
-            credentials.password,
-        ))
-        .expect("serializing strings cannot fail");
-        let source = format!("{LOGIN_FILL_SCRIPT}(...{args})");
-        view.evaluate_javascript_future(&source, Some(ENPASS_WORLD), None)
+        let args = glib::VariantDict::new(None);
+        args.insert("origin", origin);
+        args.insert("documentId", document_id);
+        let login = credentials.into_json_argument();
+        args.insert("login", login.as_str());
+        view.call_async_javascript_function_future(
+            LOGIN_FILL_BODY,
+            Some(&args.end()),
+            Some(ENPASS_WORLD),
+            None,
+        )
     };
     match evaluation.await {
         Ok(value) if value.to_boolean() => LoginFillOutcome::Filled,
         Ok(_) => LoginFillOutcome::NoField,
         Err(_) => {
-            // JavaScript errors can include the source, which contains the password.
             log::debug!("Enpass fill script failed");
             LoginFillOutcome::Unavailable
         }
