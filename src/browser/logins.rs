@@ -1,7 +1,6 @@
 //! The browser chrome's Enpass account picker. Passwords never reach this view.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{Browser, style};

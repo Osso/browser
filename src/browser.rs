@@ -860,7 +860,8 @@ impl Browser {
     /// otherwise it goes on to the page.
     fn hide_overlays(&mut self, _: &HideOverlays, window: &mut Window, cx: &mut Context<Self>) {
         if self.close_logins(cx) {
-            self.toolbar.read(cx).focus_login_key(window, cx);
+            self.toolbar
+                .update(cx, |toolbar, cx| toolbar.focus_login_key(window, cx));
             return;
         }
         if !self.search_visible && !self.hidden_panels_open {
