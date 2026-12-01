@@ -7,9 +7,9 @@ import sys
 from threading import Thread
 
 import seat
-from bookmarks_check import bookmark_popup
+from bookmarks_check import bookmark_popup, popup_text
 from layout import (BOOKMARK_ROWS, BOOKMARKS_BUTTON, CLOCK, DOCUMENT_SESSION_CROP,
-                    HISTORY_ROWS, RECENT_ROWS)
+                    HISTORY_ROWS, RECENT_ROWS, bookmark_menu_item)
 from recent_check import open_recent
 from sidebar_check import require
 from tab_menu_check import CTRL, CONTAINER_PROFILE, DocumentServer
@@ -124,9 +124,13 @@ def check_bookmark(probe, normal):
     visible_text(probe, "Other Bookmarks", dimensions(BOOKMARK_ROWS))
     anchor = visible_text(probe, "Birch", dimensions(BOOKMARK_ROWS))
     probe.seat.click(*anchor, button="right")
-    area = dimensions(bookmark_popup(anchor))
-    probe.seat.click(*visible_text(probe, "Open in", area))
-    probe.seat.click(*visible_text(probe, "Open in private window", area))
+    bounds = bookmark_popup(anchor)
+    root = popup_text(bounds, "open in")
+    probe.wait("bookmark-open-in", lambda image: root(image)[0] or None)
+    probe.seat.click(*bookmark_menu_item(bounds, 0))
+    destination = popup_text(bounds, "open in private window")
+    probe.wait("bookmark-open-in-private-window", lambda image: destination(image)[0] or None)
+    probe.seat.click(*visible_text(probe, "private", dimensions(bounds)))
     private = window_id(probe, "Birch", private=True)
     focus(probe.seat, private)
     probe.page("Birch document")
