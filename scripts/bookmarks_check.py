@@ -15,7 +15,8 @@ from PIL import Image
 from history_check import Checks, click_word, enlarged_crop, navigate, read_log, region, tab_for_url
 from layout import (
     BOOKMARK_ROWS, BOOKMARK_STAR, BOOKMARK_STAR_REGION, BOOKMARKS_BUTTON,
-    PANEL_REDDIT, PANEL_TABS, ROOT, bookmark_menu_item, bookmark_popup, page_crop,
+    PANEL_REDDIT, PANEL_TABS, ROOT, SCREEN_HEIGHT, SIDEBAR_WIDTH,
+    bookmark_menu_item, bookmark_popup, page_crop,
 )
 import seat as private_seat
 
@@ -99,15 +100,30 @@ def opens_tab(seat, target, marker, old, offset):
     return observe
 
 
+def check_save_picker(checks, seat, action, anchor=BOOKMARK_STAR):
+    bounds = bookmark_popup(anchor, editor=True)
+    picker = checks.check(seat, "save asks for a bookmark folder",
+                          popup_text(bounds, "save tabs as bookmarks", "other bookmarks"), action=action)
+    buttons = (bounds[0], bounds[1] + 36, bounds[2], bounds[3])
+    click_word(seat, picker, buttons, "Save")
+
+
 def check_open(checks, seat, panel, birch, cedar):
     old = tab_for_url(seat, birch)
     navigate(seat, cedar)
     checks.check(seat, "different page is visible", page_text("landing three"))
+    active = tab_for_url(seat, cedar)
     offset = len(read_log(seat))
     checks.check(seat, "middle-click loads a new background tab", opens_tab(seat, birch, "landing three", old, offset),
                  action=lambda: click_word(seat, panel, BOOKMARK_ROWS, "Birch", button="middle"))
     offset = len(read_log(seat))
-    checks.check(seat, "left-click loads a foreground tab", opens_tab(seat, birch, "landing two", old, offset),
+
+    def reused(image):
+        tab = tab_for_url(seat, birch, offset)
+        visible, text = page_text("landing two")(image)
+        return bool(active and tab == active and visible), f"active={active} navigated={tab}; {text}"
+
+    checks.check(seat, "left-click reuses the active tab", reused,
                  action=lambda: click_word(seat, panel, BOOKMARK_ROWS, "Birch"))
 
 
@@ -174,8 +190,9 @@ def check_first_seat(checks, seat, birch, cedar):
     checks.check(seat, "fixture opens with an outline star", lambda image: (
         page_text("landing two")(image)[0] and star_color(image) == 0, f"star pixels={star_color(image)}"),
         action=lambda: navigate(seat, birch))
-    checks.check(seat, "Ctrl+D saves the current URL and fills the star", verify_bookmarked(seat, birch),
-                 action=lambda: seat.key("d", ("ctrl",)))
+    seat.move(*BOOKMARK_STAR)
+    check_save_picker(checks, seat, lambda: seat.key("d", ("ctrl",)))
+    checks.check(seat, "Ctrl+D saves to the chosen folder and fills the star", verify_bookmarked(seat, birch))
     editor_bounds = bookmark_popup(BOOKMARK_STAR, editor=True)
     checks.check(seat, "filled toolbar star opens the editor",
                  popup_text(editor_bounds, "edit bookmark", "title", "url"),
@@ -213,7 +230,17 @@ def check_restart(checks, seat, before, cedar):
         ok = not node(seat, "Revised") and "revised" not in text and star_color(image) == 0
         return ok, f"remaining nodes={snapshot(seat)}; star pixels={star_color(image)}; {text}"
 
-    checks.check(seat, "Delete removes the row from disk and clears the star", deleted,
+    before = node(seat, "Revised").copy()
+    removal = checks.check(seat, "Delete removes the row from disk and clears the star", deleted,
+                           action=lambda: click_word(seat, menu, menu_bounds, "Delete"))
+    notice = (0, SCREEN_HEIGHT - 110, SIDEBAR_WIDTH, SCREEN_HEIGHT)
+    assert "undo" in region(removal, notice)
+    checks.check(seat, "Undo restores the same bookmark and folder position",
+                 lambda _: (node(seat, "Revised") == before, str(node(seat, "Revised"))),
+                 action=lambda: click_word(seat, removal, notice, "Undo"))
+    seat.click(*anchor, button="right")
+    menu = checks.check(seat, "restored row is available for normal deletion", popup_text(menu_bounds, "delete"))
+    checks.check(seat, "Delete again clears the restored bookmark", deleted,
                  action=lambda: click_word(seat, menu, menu_bounds, "Delete"))
 
 
@@ -229,9 +256,9 @@ def check_cached_icon(checks, seat, icon_url, birch):
 
     checks.check(seat, "icon fixture loads with a WebKit favicon", loaded,
                  action=lambda: navigate(seat, icon_url))
+    check_save_picker(checks, seat, lambda: seat.click(*BOOKMARK_STAR))
     checks.check(seat, "save favicon page without opening the bookmarks panel",
-                 lambda _: (node(seat, "Link probe").get("url") == icon_url, str(snapshot(seat))),
-                 action=lambda: seat.click(*BOOKMARK_STAR))
+                 lambda _: (node(seat, "Link probe").get("url") == icon_url, str(snapshot(seat))))
     checks.check(seat, "navigate away before querying the favicon database", page_text("landing two"),
                  action=lambda: navigate(seat, birch))
     offset = len(read_log(seat))
@@ -298,9 +325,10 @@ def check_open_in_panel(checks, seat, panel, cedar):
     anchor = point_for(seat, panel, BOOKMARK_ROWS, "Aardvark")
     bounds = bookmark_popup(anchor)
     seat.click(*anchor, button="right")
-    checks.check(seat, "bookmark offers Open in", popup_text(bounds, "open in"))
-    checks.check(seat, "Open in offers New tab and Panel", popup_text(bounds, "new tab", "panel"),
-                 action=lambda: seat.click(*bookmark_menu_item(bounds, 0)))
+    main = checks.check(seat, "bookmark offers Open in", popup_text(bounds, "open in"))
+    checks.check(seat, "Open in offers tabs, panels, windows, and named containers",
+                 popup_text(bounds, "new tab", "panel", "new window", "container"),
+                 action=lambda: click_word(seat, main, bounds, "Open"))
     panels = checks.check(seat, "Panel submenu lists actual tab panels", popup_text(bounds, "tabs", "reddit", "youtube", "globalcomix"),
                           action=lambda: seat.click(*bookmark_menu_item(bounds, 2)))
     offset = len(read_log(seat))
