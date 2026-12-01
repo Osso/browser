@@ -147,6 +147,24 @@ impl Browser {
         }
     }
 
+    pub(super) fn hide_selected_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = self.current_panel_target();
+        let target = self.selected_destination().unwrap_or(shown);
+        self.reset_sidebar_selection(cx);
+        match target {
+            PanelShortcutTarget::View(Destination::Tabs(panel)) => {
+                self.hide_tab_panel(panel, window, cx)
+            }
+            PanelShortcutTarget::Auxiliary(panel, _) => {
+                self.set_auxiliary_panel_hidden(panel, true, cx);
+                if target == shown {
+                    self.select_panel(self.active_panel, window, cx);
+                }
+            }
+            PanelShortcutTarget::View(_) => {}
+        }
+    }
+
     pub(super) fn open_panel_config(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let target = self
             .selected_destination()

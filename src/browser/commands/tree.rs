@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use super::{Browser, TabId, TreeMove};
-use crate::tabs::{Drop, Row, TabTree};
+use crate::tabs::{Direction, Drop, PanelId, PinSlot, Row, TabTree};
 use gpui_kit::{Context, Window};
 
 impl Browser {
@@ -20,7 +20,12 @@ impl Browser {
             return;
         }
         let roots = self.tree.branch_roots(&targets);
-        let moves = move_selected_roots(&mut self.tree, &roots, movement);
+        let local_pins = self.prefs.borrow().str("tabs.pinned_position") == "panel";
+        let scope = MoveScope {
+            local_pins,
+            shown_panel: self.active_panel,
+        };
+        let moves = move_selected_roots(&mut self.tree, &roots, movement, scope);
         for id in moves {
             self.tree.reveal(id);
             self.finish_tab_move(id, window, cx);
@@ -28,13 +33,26 @@ impl Browser {
     }
 }
 
-fn move_selected_roots(tree: &mut TabTree, roots: &[TabId], movement: TreeMove) -> Vec<TabId> {
+#[derive(Clone, Copy)]
+struct MoveScope {
+    local_pins: bool,
+    shown_panel: PanelId,
+}
+
+fn move_selected_roots(
+    tree: &mut TabTree,
+    roots: &[TabId],
+    movement: TreeMove,
+    scope: MoveScope,
+) -> Vec<TabId> {
     let Some(&first) = roots.first() else {
         return Vec::new();
     };
-    let orders_rows = matches!(movement, TreeMove::Up | TreeMove::Down);
-    if orders_rows && !tree.is_pinned(first) {
-        return move_rows_vertically(tree, roots, movement);
+    if matches!(movement, TreeMove::Up | TreeMove::Down) {
+        if tree.is_pinned(first) {
+            return move_pinned_rows(tree, roots, movement, scope);
+        }
+        return move_rows_vertically(tree, roots, movement, scope);
     }
     if matches!(movement, TreeMove::Indent) {
         return indent_rows(tree, roots);
@@ -53,7 +71,12 @@ fn move_selected_roots(tree: &mut TabTree, roots: &[TabId], movement: TreeMove) 
         .collect()
 }
 
-fn move_rows_vertically(tree: &mut TabTree, roots: &[TabId], movement: TreeMove) -> Vec<TabId> {
+fn move_rows_vertically(
+    tree: &mut TabTree,
+    roots: &[TabId],
+    movement: TreeMove,
+    scope: MoveScope,
+) -> Vec<TabId> {
     let first_id = roots[0];
     let Some(panel) = tree.panel(first_id) else {
         return Vec::new();
@@ -74,7 +97,7 @@ fn move_rows_vertically(tree: &mut TabTree, roots: &[TabId], movement: TreeMove)
             .find(|row| !carried.contains(&row.id)),
     };
     let Some(next) = next else {
-        return move_at_edge(tree, roots, movement);
+        return move_at_edge(tree, roots, movement, scope, first);
     };
     let destination = match movement {
         TreeMove::Up => drop_above(tree, &rows, first, *next),
@@ -87,16 +110,88 @@ fn move_rows_vertically(tree: &mut TabTree, roots: &[TabId], movement: TreeMove)
         .collect()
 }
 
-fn move_at_edge(tree: &mut TabTree, roots: &[TabId], movement: TreeMove) -> Vec<TabId> {
-    let reverse = matches!(movement, TreeMove::Down);
-    let mut roots = roots.to_vec();
-    if reverse {
-        roots.reverse();
+fn move_at_edge(
+    tree: &mut TabTree,
+    roots: &[TabId],
+    movement: TreeMove,
+    scope: MoveScope,
+    first: Row,
+) -> Vec<TabId> {
+    if matches!(movement, TreeMove::Up) {
+        return pin_all_branches(tree, roots, first.panel, scope.local_pins);
     }
     roots
-        .into_iter()
+        .iter()
+        .rev()
+        .copied()
         .filter(|&id| tree.reposition(id, movement))
         .collect()
+}
+
+fn pin_all_branches(
+    tree: &mut TabTree,
+    roots: &[TabId],
+    panel: PanelId,
+    local_pins: bool,
+) -> Vec<TabId> {
+    let scope = local_pins.then_some(panel);
+    let pins = tree.pins_in_scope(scope);
+    let slot = pins
+        .last()
+        .map_or(PinSlot::End, |&last| PinSlot::After(last));
+    let tabs: Vec<_> = roots.iter().flat_map(|&id| tree.branch(id)).collect();
+    tree.pin_at(&tabs, slot);
+    tabs
+}
+
+fn move_pinned_rows(
+    tree: &mut TabTree,
+    roots: &[TabId],
+    movement: TreeMove,
+    scope: MoveScope,
+) -> Vec<TabId> {
+    let (edge, direction) = match movement {
+        TreeMove::Up => (roots[0], Direction::Previous),
+        _ => (roots[roots.len() - 1], Direction::Next),
+    };
+    let pin_panel = if scope.local_pins {
+        tree.panel(edge)
+    } else {
+        None
+    };
+    let pins = tree.pins_in_scope(pin_panel);
+    let Some(index) = pins.iter().position(|&tab| tab == edge) else {
+        return Vec::new();
+    };
+    if let Some(next) = direction.adjacent(index, pins.len(), false) {
+        let slot = match direction {
+            Direction::Previous => PinSlot::Before(pins[next]),
+            Direction::Next => PinSlot::After(pins[next]),
+        };
+        tree.pin_at(roots, slot);
+    } else if direction == Direction::Next {
+        unpin_at_panel_start(tree, roots, pin_panel.unwrap_or(scope.shown_panel));
+    } else {
+        return Vec::new();
+    }
+    roots.to_vec()
+}
+
+fn unpin_at_panel_start(tree: &mut TabTree, roots: &[TabId], panel: PanelId) {
+    for &id in roots.iter().rev() {
+        tree.set_pinned(id, false);
+        if tree.panel(id) != Some(panel) {
+            let before = tree.ordered_unpinned(Some(panel), false).first().copied();
+            tree.move_branch(
+                id,
+                Drop {
+                    panel,
+                    before,
+                    parent: None,
+                },
+            );
+        }
+    }
 }
 
 fn drop_above(tree: &TabTree, rows: &[Row], first: Row, previous: Row) -> Drop {
@@ -208,8 +303,29 @@ fn indent_parent(changes: &[(TabId, Drop)], roots: &[TabId], previous: TabId) ->
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{MoveScope, TabTree, TreeMove, move_selected_roots};
     use crate::tabs::Placement;
+
+    const LOCAL: MoveScope = MoveScope {
+        local_pins: true,
+        shown_panel: 0,
+    };
+
+    #[test]
+    fn a_selected_branch_crosses_the_pin_boundary_as_an_ordered_block() {
+        let mut tree = TabTree::new();
+        for id in [5, 10, 20, 30] {
+            tree.insert(id, 0, Placement::PanelEnd);
+        }
+        tree.insert(11, 0, Placement::FirstChildOf(10));
+        tree.set_pinned(5, true);
+        move_selected_roots(&mut tree, &[10, 20], TreeMove::Up, LOCAL);
+        assert_eq!(tree.pins_in_scope(Some(0)), [5, 10, 11, 20]);
+        assert_eq!(tree.ordered_unpinned(Some(0), false), [30]);
+        move_selected_roots(&mut tree, &[10, 11, 20], TreeMove::Down, LOCAL);
+        assert_eq!(tree.pins_in_scope(Some(0)), [5]);
+        assert_eq!(tree.ordered_unpinned(Some(0), false), [10, 11, 20, 30]);
+    }
 
     #[test]
     fn selected_siblings_indent_and_outdent_together_in_order() {
@@ -218,11 +334,11 @@ mod tests {
             tree.insert(id, 0, Placement::PanelEnd);
         }
         tree.insert(21, 0, Placement::LastChildOf(20));
-        move_selected_roots(&mut tree, &[20, 30], TreeMove::Indent);
+        move_selected_roots(&mut tree, &[20, 30], TreeMove::Indent, LOCAL);
         assert_eq!(tree.parent(20), Some(10));
         assert_eq!(tree.parent(30), Some(10));
         assert_eq!(tree.branch(10), [10, 20, 21, 30]);
-        move_selected_roots(&mut tree, &[20, 30], TreeMove::Outdent);
+        move_selected_roots(&mut tree, &[20, 30], TreeMove::Outdent, LOCAL);
         assert_eq!(tree.ordered_unpinned(Some(0), false), [10, 20, 21, 30, 40]);
         assert_eq!(tree.parent(30), None);
         assert_eq!(tree.parent(21), Some(20));
@@ -236,10 +352,10 @@ mod tests {
         }
         tree.insert(21, 0, Placement::LastChildOf(20));
         tree.insert(41, 0, Placement::LastChildOf(40));
-        move_selected_roots(&mut tree, &[20, 30], TreeMove::Down);
+        move_selected_roots(&mut tree, &[20, 30], TreeMove::Down, LOCAL);
         assert_eq!(tree.branch(40), [40, 20, 21, 30, 41]);
         assert_eq!(tree.parent(21), Some(20));
-        move_selected_roots(&mut tree, &[20, 30], TreeMove::Up);
+        move_selected_roots(&mut tree, &[20, 30], TreeMove::Up, LOCAL);
         assert_eq!(
             tree.ordered_unpinned(Some(0), false),
             [10, 20, 21, 30, 40, 41]

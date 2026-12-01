@@ -202,6 +202,10 @@ impl HistoryPanel {
     }
 
     pub(super) fn scroll_to_edge(&self, direction: Direction, cx: &mut Context<Self>) {
+        if direction == Direction::Next && self.has_more {
+            self.limit = usize::MAX;
+            self.refresh(cx);
+        }
         let (index, strategy) = match direction {
             Direction::Previous => (0, ScrollStrategy::Top),
             Direction::Next => (self.rows.len().saturating_sub(1), ScrollStrategy::Bottom),

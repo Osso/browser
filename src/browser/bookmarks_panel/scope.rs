@@ -208,6 +208,16 @@ impl Browser {
         cx.notify();
     }
 
+    pub(in crate::browser) fn dismiss_bookmark_subpanel(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.bookmarks.subpanel.is_some() {
+            self.show_sidebar_view(SidebarView::Tabs, window, cx);
+        }
+    }
+
     pub(in crate::browser) fn clear_bookmark_subpanel(&mut self) {
         self.bookmarks.subpanel = None;
     }
@@ -218,7 +228,7 @@ impl Browser {
         self.bookmarks.search_expanded.clear();
         self.bookmarks.icons.clear();
         self.bookmarks.queried.clear();
-        self.bookmarks.selection.ids.clear();
+        self.clear_bookmark_selection();
     }
 
     pub(super) fn render_bookmark_subpanel_header(&self, cx: &mut Context<Self>) -> Option<Div> {

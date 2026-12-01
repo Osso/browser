@@ -81,7 +81,7 @@ impl Browser {
         let tabs = if self.sidebar_search.needle().is_some() {
             self.search_tab_ids()
         } else {
-            self.numbered_tab_ids(false)
+            self.numbered_tab_ids(true)
         };
         self.commands.selection_anchor = tabs.first().copied();
         self.selection.select_ids(tabs);
@@ -91,11 +91,24 @@ impl Browser {
     }
 
     pub(super) fn toggle_sidebar_selection_lock(&mut self, cx: &mut Context<Self>) {
-        if self.selection.is_empty() && self.visible_tab_ids(true).contains(&self.active) {
+        if self.selected_destination().is_some() {
+            return;
+        }
+        match self.sidebar_destination() {
+            Destination::Bookmarks => self.toggle_bookmark_selection_lock(cx),
+            Destination::Tabs(panel) => self.toggle_tab_selection_lock(panel, cx),
+            Destination::History => {}
+        }
+    }
+
+    fn toggle_tab_selection_lock(&mut self, panel: PanelId, cx: &mut Context<Self>) {
+        if self.selection.is_empty() && self.tree.panel(self.active) == Some(panel) {
             self.selection.select_ids(vec![self.active]);
         }
-        self.commands.selection_locked = !self.commands.selection_locked;
-        cx.notify();
+        if !self.selection.is_empty() {
+            self.commands.selection_locked = !self.commands.selection_locked;
+            cx.notify();
+        }
     }
 
     pub(super) fn step_selection(
@@ -104,6 +117,12 @@ impl Browser {
         extend: bool,
         cx: &mut Context<Self>,
     ) {
+        if !extend && self.step_window_picker(direction == Direction::Next, cx) {
+            return;
+        }
+        if !extend && self.step_menu_choice(direction, cx) {
+            return;
+        }
         if self.sidebar_destination() == Destination::Bookmarks {
             self.step_bookmark_selection(direction, extend, cx);
             return;
@@ -186,9 +205,17 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.activate_picked_window(window, cx) || self.activate_menu_choice(window, cx) {
+            return;
+        }
         if let Some(destination) = self.selected_destination() {
+            self.hidden_panels_open = false;
             self.reset_sidebar_selection(cx);
             self.activate_panel_target(destination, window, cx);
+            return;
+        }
+        if std::mem::take(&mut self.hidden_panels_open) {
+            cx.notify();
             return;
         }
         if self.sidebar_is_previewing_or_filtering() {
@@ -215,10 +242,31 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let selected = self.selection_count(cx) != 0 || self.selected_destination().is_some();
-        self.reset_sidebar_selection(cx);
-        if !selected && self.sidebar_search_has_query(cx) {
+        if self.close_tab_menu(cx) || self.dismiss_history_menu(cx) {
+            self.focus_content(window, cx);
+            return;
+        }
+        if self.selection_count(cx) != 0 || self.selected_destination().is_some() {
+            self.reset_sidebar_selection(cx);
+            return;
+        }
+        if self.sidebar_search_has_query(cx) {
             self.clear_sidebar_search(window, cx);
+            return;
+        }
+        self.dismiss_bookmark_subpanel(window, cx);
+        self.dismiss_shortcut_popups(window, cx);
+    }
+
+    fn dismiss_shortcut_popups(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_tab_close(cx);
+        self.close_window_picker(window, cx);
+        self.close_bookmark_popup(window, cx);
+        self.close_panel_popup(window, cx);
+        self.cancel_group_config(window, cx);
+        self.close_nav_popups(window, cx);
+        if std::mem::take(&mut self.hidden_panels_open) {
+            cx.notify();
         }
     }
 
@@ -230,7 +278,7 @@ impl Browser {
         self.commands.selection_locked = false;
         self.selection.clear();
         self.clear_search_cursor();
-        self.replace_bookmark_selection(&[], None, cx);
+        self.clear_bookmark_selection();
         self.history_panel
             .update(cx, |history, cx| history.clear_selection(cx));
         self.close_tab_menu(cx);
@@ -271,13 +319,20 @@ impl Browser {
     }
 
     pub(super) fn select_descendants(&mut self, include_parent: bool, cx: &mut Context<Self>) {
-        let Some(parent) = self.command_targets().first().copied() else {
+        let targets = self.command_targets();
+        let Some(&first) = targets.first() else {
             return;
         };
-        let branch = self.tree.branch(parent);
+        if !include_parent && self.tree.is_folded(first) {
+            self.toggle_fold(first, cx);
+        }
+        let selected = descendant_selection(&self.tree, &targets, include_parent);
+        if selected.is_empty() {
+            return;
+        }
         self.selection.clear();
-        for id in branch.into_iter().skip(usize::from(!include_parent)) {
-            self.selection.select_for_command(id);
+        for tab in selected {
+            self.selection.select_for_command(tab);
         }
         cx.notify();
     }
@@ -312,7 +367,7 @@ impl Browser {
         })
     }
 
-    fn selection_count(&self, cx: &App) -> usize {
+    pub(super) fn selection_count(&self, cx: &App) -> usize {
         match self.sidebar_destination() {
             Destination::Bookmarks => self.selected_bookmark_ids().len(),
             Destination::History => self.history_panel.read(cx).selected_visit_count(),
@@ -326,6 +381,20 @@ pub(super) fn sidebar_menu_origin() -> Point<Pixels> {
         scaled_px(style::MARGIN),
         scaled_px(style::SIDEBAR_TOP + style::NAV_HEIGHT),
     )
+}
+
+fn descendant_selection(tree: &TabTree, targets: &[TabId], include_parent: bool) -> Vec<TabId> {
+    if !include_parent {
+        return targets
+            .first()
+            .into_iter()
+            .flat_map(|&id| tree.branch(id).into_iter().skip(1))
+            .collect();
+    }
+    tree.branch_roots(targets)
+        .into_iter()
+        .flat_map(|id| tree.branch(id))
+        .collect()
 }
 
 fn numbered_tabs(tree: &TabTree, panel: PanelId, include_local_pins: bool) -> Vec<TabId> {
@@ -363,7 +432,23 @@ fn next_selection(
 
 #[cfg(test)]
 mod tests {
-    use super::{Direction, Placement, TabTree, next_selection, numbered_tabs};
+    use super::{
+        Direction, Placement, TabTree, descendant_selection, next_selection, numbered_tabs,
+    };
+
+    #[test]
+    fn branch_selection_includes_disjoint_branches_without_duplicate_descendants() {
+        let mut tree = TabTree::default();
+        tree.insert(10, 0, Placement::PanelEnd);
+        tree.insert(11, 0, Placement::FirstChildOf(10));
+        tree.insert(20, 0, Placement::PanelEnd);
+        tree.insert(21, 0, Placement::FirstChildOf(20));
+        assert_eq!(
+            descendant_selection(&tree, &[10, 11, 20], true),
+            [10, 11, 20, 21]
+        );
+        assert_eq!(descendant_selection(&tree, &[10, 11, 20], false), [11]);
+    }
 
     #[test]
     fn numbered_tabs_count_only_local_pins_before_even_folded_rows() {

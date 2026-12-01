@@ -143,9 +143,7 @@ impl BookmarksPanel {
         for folds in self.folds.values_mut() {
             folds.exceptions.retain(|id| self.tree.node(*id).is_some());
         }
-        self.selection
-            .ids
-            .retain(|id| self.tree.node(*id).is_some());
+        self.selection.retain_existing(&self.tree);
     }
 
     fn walk_rows(
@@ -400,7 +398,11 @@ impl Browser {
         }
     }
 
-    fn toggle_bookmark_folder(&mut self, id: BookmarkId, cx: &mut Context<Self>) {
+    pub(in crate::browser) fn toggle_bookmark_folder(
+        &mut self,
+        id: BookmarkId,
+        cx: &mut Context<Self>,
+    ) {
         let auto_close = self.prefs.borrow().bool("bookmarks.autoCloseBookmarks");
         let opens_nonempty =
             self.bookmark_folder_folded(id) && !self.bookmarks.tree.children(id).is_empty();
@@ -577,7 +579,7 @@ impl Browser {
                 this.click_bookmark_row(id, kind, event.modifiers(), window, cx);
             }));
         let selected = self.sidebar_search.selected(&ResultKey::Bookmark(id))
-            || self.bookmarks.selection.ids.contains(&id);
+            || self.bookmarks.selection.contains(id);
         let row = result_style(row, matched, selected);
         self.register_bookmark_row_actions(row, node, cx)
     }

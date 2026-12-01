@@ -218,27 +218,48 @@ impl Browser {
         }
     }
 
+    pub(in crate::browser) fn activate_picked_window(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(picker) = self.window_controls.picker.open.as_ref() else {
+            return false;
+        };
+        if let Some(index) = picker.selected {
+            self.choose_window(index, window, cx);
+        }
+        true
+    }
+
+    pub(in crate::browser) fn step_window_picker(
+        &mut self,
+        forward: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(picker) = self.window_controls.picker.open.as_mut() else {
+            return false;
+        };
+        picker.step_selection(forward);
+        cx.notify();
+        true
+    }
+
     fn window_picker_key(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(picker) = &mut self.window_controls.picker.open else {
-            return;
+        let handled = match event.keystroke.key.as_str() {
+            "up" => self.step_window_picker(false, cx),
+            "down" => self.step_window_picker(true, cx),
+            "enter" => self.activate_picked_window(window, cx),
+            _ => false,
         };
-        match event.keystroke.key.as_str() {
-            "up" => picker.step_selection(false),
-            "down" => picker.step_selection(true),
-            "enter" => {
-                if let Some(index) = picker.selected {
-                    self.choose_window(index, window, cx);
-                }
-            }
-            _ => return,
+        if handled {
+            cx.stop_propagation();
         }
-        cx.stop_propagation();
-        cx.notify();
     }
 
     pub(super) fn render_window_picker(

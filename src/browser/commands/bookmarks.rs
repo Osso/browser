@@ -1,6 +1,7 @@
 use gpui_kit::*;
 
 use super::{Browser, Direction};
+use crate::bookmarks::Kind;
 use crate::browser::bookmarks_panel::BookmarkOpen;
 
 impl Browser {
@@ -46,11 +47,7 @@ impl Browser {
         toggle: bool,
         cx: &mut Context<Self>,
     ) {
-        let ids: Vec<_> = self
-            .visible_bookmark_rows()
-            .into_iter()
-            .map(|(_, id)| id)
-            .collect();
+        let ids = self.all_bookmark_selection_rows();
         let selected = self.selected_bookmark_ids();
         let ids = if toggle && ids == selected {
             &[]
@@ -60,6 +57,27 @@ impl Browser {
         self.clear_panel_selection();
         self.clear_search_cursor();
         self.replace_bookmark_selection(ids, ids.first().copied(), cx);
+    }
+
+    fn bookmark_kind(&self, id: crate::bookmarks::BookmarkId) -> Option<Kind> {
+        self.bookmarks.tree.node(id).map(|node| node.kind)
+    }
+
+    pub(super) fn change_bookmark_branch_folds(&mut self, command: &str, cx: &mut Context<Self>) {
+        for id in self.selected_bookmark_ids() {
+            if self.bookmark_kind(id) != Some(Kind::Folder) {
+                continue;
+            }
+            let folded = self.bookmark_folder_folded(id);
+            let change = match command {
+                "fold_branch" => !folded,
+                "expand_branch" => folded,
+                _ => true,
+            };
+            if change {
+                self.toggle_bookmark_folder(id, cx);
+            }
+        }
     }
 
     pub(super) fn activate_bookmark_selection(
@@ -81,7 +99,7 @@ impl Browser {
             self.open_bookmark_set(&ids, BookmarkOpen::Container(container), window, cx);
             return;
         }
-        let Some(kind) = self.bookmarks.tree.node(id).map(|node| node.kind) else {
+        let Some(kind) = self.bookmark_kind(id) else {
             return;
         };
         self.replace_bookmark_selection(&[], None, cx);

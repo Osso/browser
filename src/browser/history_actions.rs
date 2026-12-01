@@ -64,7 +64,7 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut placement = self.history_placement(after_active);
+        let mut placement = self.sidebar_link_placement(after_active);
         let mut first = None;
         for url in urls {
             let Some(id) = self.create_web_tab(self.active_panel, placement, window, cx) else {
@@ -78,15 +78,6 @@ impl Browser {
             self.select_tab(id, window, cx);
         }
         cx.notify();
-    }
-
-    fn history_placement(&self, after_active: bool) -> Placement {
-        let active_in_panel = self.tree.panel(self.active) == Some(self.active_panel);
-        if after_active && active_in_panel && !self.tree.is_pinned(self.active) {
-            Placement::AfterOpenerBranch(self.active)
-        } else {
-            self.new_tab_placement()
-        }
     }
 
     pub(super) fn dismiss_history_menu(&mut self, cx: &mut Context<Self>) -> bool {

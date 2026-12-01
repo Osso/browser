@@ -8,13 +8,13 @@ use super::copy_tabs::{TITLES, URLS, named_templates};
 use super::sidebar_search::Destination;
 use super::tab_menu::{Action, SortKey, Target};
 use super::{Browser, SidebarView};
-use crate::containers::ContainerId;
 use crate::engine::{Command, TabId};
 use crate::prefs::shortcut_for_event;
-use crate::tabs::{Direction, PanelId, Placement, TabTree, TreeMove};
+use crate::tabs::{Direction, PanelId, PinSlot, Placement, TabTree, TreeMove};
 
 mod bookmarks;
 mod duplicate;
+mod group;
 mod panels;
 mod selection;
 mod tree;
@@ -168,7 +168,6 @@ impl Browser {
     }
 
     fn run_tab_command(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let panel = self.active_panel;
         match command {
             "fold_branch" | "expand_branch" | "toggle_branch" => {
                 self.change_branch_folds(command, cx)
@@ -188,7 +187,7 @@ impl Browser {
             "switch_to_parent_tab" => self.activate_parent(window, cx),
             "scroll_to_active_panel_top" => self.scroll_panel(Direction::Previous, cx),
             "scroll_to_active_panel_bottom" => self.scroll_panel(Direction::Next, cx),
-            "hide_act_panel" => self.hide_tab_panel(panel, window, cx),
+            "hide_act_panel" => self.hide_selected_panel(window, cx),
             "open_panel_config" => self.open_panel_config(window, cx),
             _ => self.run_selection_command(command, window, cx),
         }
@@ -318,11 +317,21 @@ impl Browser {
     ) {
         let placement = match self.prefs.borrow().str(position_pref) {
             "start" => Placement::PanelStart,
-            "end" | "btn" => Placement::PanelEnd,
+            "end" => Placement::PanelEnd,
+            "btn" => self.new_tab_button_placement(),
             _ => self.new_tab_placement(),
         };
         self.sidebar_view = SidebarView::Tabs;
         self.open_tab(panel, placement, None, window, cx);
+    }
+
+    pub(super) fn sidebar_link_placement(&self, after: bool) -> Placement {
+        if after {
+            if let Some(placement) = link_after_tab(&self.tree, self.active_panel, self.active) {
+                return placement;
+            }
+        }
+        self.new_tab_placement()
     }
 
     pub(super) fn open_related_tab(
@@ -337,23 +346,26 @@ impl Browser {
             return;
         };
         let container = self.tabs.get(&opener).and_then(|tab| tab.container.clone());
-        self.open_tab_in_container(panel, placement, container, url, window, cx);
-    }
-
-    fn open_tab_in_container(
-        &mut self,
-        panel: PanelId,
-        placement: Placement,
-        container: Option<ContainerId>,
-        url: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+        let pinned_sibling =
+            matches!(placement, Placement::AfterOpenerBranch(_)) && self.tree.is_pinned(opener);
         let id = self.engine.allocate_tab_id();
         let Some(surface) = self.add_tab(id, panel, placement, window, cx) else {
             return;
         };
+        if pinned_sibling {
+            self.tree.pin_at(&[id], PinSlot::After(opener));
+        }
         self.queue_view_open(id, container, surface);
+        self.activate_new_related_tab(id, url, window, cx);
+    }
+
+    fn activate_new_related_tab(
+        &mut self,
+        id: TabId,
+        url: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.tree.reveal(id);
         self.select_tab(id, window, cx);
         self.scroll_to_new_tab(id);
@@ -366,6 +378,10 @@ impl Browser {
     }
 
     fn change_branch_folds(&mut self, command: &str, cx: &mut Context<Self>) {
+        if self.sidebar_destination() == Destination::Bookmarks {
+            self.change_bookmark_branch_folds(command, cx);
+            return;
+        }
         let previous = self.folded_before_policy_change();
         for tab in self.command_targets() {
             match command {
@@ -519,14 +535,27 @@ impl Browser {
             }
             "edit_title" => Action::EditTitle,
             "flatten_tabs" => Action::Flatten,
-            "rm_tab_on_panel" if self.sidebar_destination() == Destination::Bookmarks => {
-                return self.delete_bookmark_selection(window, cx);
-            }
-            "rm_tab_on_panel" => Action::Close,
+            "rm_tab_on_panel" => return self.remove_sidebar_selection(window, cx),
             "unload_tabs" => Action::Unload,
             _ => return self.run_extra_command(command, window, cx),
         };
         self.apply_selected_tab_action(action, window, cx);
+    }
+
+    fn remove_sidebar_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected_destination().is_some() {
+            self.reset_sidebar_selection(cx);
+            return;
+        }
+        if self.selection_count(cx) == 0 {
+            self.apply_tab_action(Action::Close, &[self.active], window, cx);
+            return;
+        }
+        match self.sidebar_destination() {
+            Destination::Bookmarks => self.delete_bookmark_selection(window, cx),
+            Destination::Tabs(_) => self.apply_selected_tab_action(Action::Close, window, cx),
+            Destination::History => self.reset_sidebar_selection(cx),
+        }
     }
 
     fn apply_selected_tab_action(
@@ -544,7 +573,7 @@ impl Browser {
         let targets = self.command_targets();
         match command {
             "group_tabs" | "group_tabs_act" => {
-                self.group_tabs(&targets, command == "group_tabs_act", window, cx)
+                self.group_from_shortcut(&targets, command == "group_tabs_act", window, cx)
             }
             "sel_tabs_branch" => self.select_descendants(true, cx),
             "sel_child_tabs" => self.select_descendants(false, cx),
@@ -656,29 +685,88 @@ impl Browser {
         let panel = self.active_panel;
         let targets = match command {
             "unload_all_tabs_in_panel" => self.tree.panel_tab_ids(panel, true),
-            "unload_other_tabs_in_panel" => self
-                .tree
-                .panel_tab_ids(panel, true)
-                .into_iter()
-                .filter(|&id| id != self.active)
-                .collect(),
+            "unload_other_tabs_in_panel" => self.other_tabs_to_unload(),
             "unload_folded_tabs_in_panel" => self
                 .tree
                 .ordered_unpinned(Some(panel), false)
                 .into_iter()
                 .filter(|&id| self.tree.is_hidden_by_fold(id))
                 .collect(),
-            "unload_all_tabs_in_inact_panels" => self
-                .tree
-                .ordered_unpinned(None, false)
-                .into_iter()
-                .filter(|&id| self.tree.panel(id) != Some(panel))
-                .collect(),
+            "unload_all_tabs_in_inact_panels" => self.inactive_tabs_to_unload(window, cx),
             _ => return,
         };
         self.unload_tabs_in_bulk(&targets, window, cx);
         cx.notify();
     }
+
+    fn other_tabs_to_unload(&self) -> Vec<TabId> {
+        let mut keep = self.selected_tabs();
+        if keep.is_empty() {
+            keep.push(self.active);
+        }
+        let include_pins = self.prefs.borrow().str("tabs.pinned_position") == "panel";
+        other_panel_tabs(&self.tree, &keep, include_pins)
+    }
+
+    fn inactive_tabs_to_unload(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<TabId> {
+        let Some(active_panel) = self.tree.panel(self.active) else {
+            return Vec::new();
+        };
+        let keep_panel = match self.sidebar_destination() {
+            Destination::Tabs(panel) => panel,
+            _ => active_panel,
+        };
+        if keep_panel != active_panel {
+            self.activate_before_unloading(keep_panel, window, cx);
+        }
+        let local_pins = self.prefs.borrow().str("tabs.pinned_position") == "panel";
+        self.panel_ids()
+            .into_iter()
+            .filter(|&panel| panel != keep_panel)
+            .flat_map(|panel| self.tree.panel_tab_ids(panel, local_pins))
+            .collect()
+    }
+
+    fn activate_before_unloading(
+        &mut self,
+        panel: PanelId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let rows = self.tree.panel_tab_ids(panel, false);
+        let last = self
+            .panel_tabs
+            .get(&panel)
+            .copied()
+            .filter(|tab| rows.contains(tab));
+        if let Some(tab) = last.or_else(|| rows.first().copied()) {
+            self.select_tab(tab, window, cx);
+        }
+    }
+}
+
+fn link_after_tab(tree: &TabTree, panel: PanelId, active: TabId) -> Option<Placement> {
+    if tree.panel(active) != Some(panel) || tree.is_pinned(active) {
+        return None;
+    }
+    if tree.parent_tab(active).is_some() && tree.is_parent(active) {
+        return Some(Placement::FirstChildOf(active));
+    }
+    Some(Placement::AfterOpenerBranch(active))
+}
+
+fn other_panel_tabs(tree: &TabTree, keep: &[TabId], include_pins: bool) -> Vec<TabId> {
+    let Some(panel) = keep.first().and_then(|&tab| tree.panel(tab)) else {
+        return Vec::new();
+    };
+    tree.panel_tab_ids(panel, include_pins)
+        .into_iter()
+        .filter(|id| !keep.contains(id))
+        .collect()
 }
 
 fn index_suffix(command: &str, prefix: &str) -> Option<usize> {
@@ -739,8 +827,34 @@ fn adjacent_destination<T: Copy + Eq>(
 #[cfg(test)]
 mod tests {
     use super::{
-        Destination, Direction, PanelCloseScope, Placement, TabTree, Timeline, panel_close_targets,
+        Destination, Direction, PanelCloseScope, Placement, TabTree, Timeline, link_after_tab,
+        other_panel_tabs, panel_close_targets,
     };
+
+    #[test]
+    fn after_opening_keeps_a_nested_branch_contiguous_at_the_next_row() {
+        let mut tree = TabTree::default();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::FirstChildOf(1));
+        tree.insert(3, 0, Placement::FirstChildOf(2));
+        let placement = link_after_tab(&tree, 0, 2).unwrap();
+        tree.insert(4, 0, placement);
+        assert_eq!(tree.ordered_unpinned(Some(0), false), [1, 2, 4, 3]);
+        assert_eq!(tree.parent_tab(4), Some(2));
+        assert_eq!(tree.parent_tab(3), Some(2));
+        assert_eq!(link_after_tab(&tree, 1, 3), None);
+    }
+
+    #[test]
+    fn unloading_others_uses_the_first_targets_panel_and_preserves_every_selected_tab() {
+        let mut tree = TabTree::default();
+        for (id, panel) in [(11, 1), (21, 2), (22, 2), (23, 2), (24, 2)] {
+            tree.insert(id, panel, Placement::PanelEnd);
+        }
+        tree.set_pinned(24, true);
+        assert_eq!(other_panel_tabs(&tree, &[21, 23], true), [24, 22]);
+        assert_eq!(other_panel_tabs(&tree, &[21, 23], false), [22]);
+    }
 
     #[test]
     fn panel_close_scopes_require_a_shown_tab_panel_with_the_active_regular_tab() {

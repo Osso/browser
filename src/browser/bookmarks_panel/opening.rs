@@ -247,7 +247,7 @@ impl Browser {
             self.load(url, window, cx);
             return true;
         }
-        let placement = self.bookmark_click_placement(policy.after);
+        let placement = self.sidebar_link_placement(policy.after);
         let Some(tab) = self.create_web_tab(self.active_panel, placement, window, cx) else {
             return false;
         };
@@ -298,16 +298,6 @@ impl Browser {
                 remove: prefs.bool("mouse.bookmarksMidClickRemove"),
             },
         }
-    }
-
-    fn bookmark_click_placement(&self, after: bool) -> Placement {
-        if after
-            && self.tree.panel(self.active) == Some(self.active_panel)
-            && !self.tree.is_pinned(self.active)
-        {
-            return Placement::AfterOpenerBranch(self.active);
-        }
-        self.new_tab_placement()
     }
 
     fn remove_opened_bookmarks(

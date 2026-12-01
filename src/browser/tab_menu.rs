@@ -1,6 +1,7 @@
 //! Sidebar context menus, positioned in the browser's composition overlay.
 
 mod actions;
+mod keyboard;
 mod layout;
 mod operations;
 mod panel;
@@ -216,15 +217,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) -> Option<Deferred> {
         let popup = self.tab_menu.as_ref()?;
-        let menu = match popup.target {
-            Target::Tab(tab) => {
-                self.tab_menu_entries(&self.selection.menu_targets(&self.tree, tab), cx)?
-            }
-            Target::Panel(panel) => self.panel_menu_entries(panel),
-            Target::NewTab(panel) => self.new_tab_menu_entries(panel),
-            Target::Auxiliary(_) => self.auxiliary_menu_entries(),
-            Target::AddPanel => self.add_panel_menu_entries(),
-        };
+        let menu = self.entries_for_target(popup.target, cx)?;
         let viewport = window.viewport_size();
         let backdrop = div()
             .absolute()
@@ -816,7 +809,7 @@ fn render_row(
     let Row::Item(item) = row else {
         return separator().into_any_element();
     };
-    let submenu = matches!(item.entry, Entry::Submenu(_));
+    let selectable = !matches!(item.entry, Entry::Run(None));
     h_flex()
         .id(("tab-menu-item", index))
         .flex_none()
@@ -831,7 +824,7 @@ fn render_row(
             row.child(div().size(scaled_px(8.)).rounded_full().bg(rgb(color)))
         })
         .on_mouse_move(cx.listener(move |this, _, _, cx| {
-            this.highlight_menu_row(depth, submenu.then_some(index), cx)
+            this.highlight_menu_row(depth, selectable.then_some(index), cx)
         }))
         .map(|row| register_menu_item(row, &item.entry, depth, index, cx))
         .into_any_element()

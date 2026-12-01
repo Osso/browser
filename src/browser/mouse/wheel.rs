@@ -138,14 +138,18 @@ impl TabWheel {
             cyclic: prefs.bool("mouse.scrollThroughTabsCyclic") ^ modifiers.control,
             visible: prefs.bool("mouse.scrollThroughVisibleTabs"),
             skip_unloaded: prefs.bool("mouse.scrollThroughTabsSkipDiscarded"),
-            pinned: prefs
-                .bool("mouse.scrollThroughTabsGlobPinIsolate")
-                .then_some(pinned_bar),
+            pinned: global_pin_filter(prefs, pinned_bar),
             preselect: matches!(mode, "psp" | "psg") && !pinned_bar,
             start_on_active: prefs.bool("mouse.scrollThroughTabsPreselAct"),
             preselect_delay: duration(prefs, "mouse.scrollThroughTabsPreselDelay"),
         })
     }
+}
+
+fn global_pin_filter(prefs: &Prefs, on_pins: bool) -> Option<bool> {
+    let global_pins = prefs.str("tabs.pinned_position") != "panel";
+    let isolate = prefs.bool("mouse.scrollThroughTabsGlobPinIsolate");
+    (global_pins && isolate).then_some(on_pins)
 }
 
 fn wheel_direction(delta: Pixels) -> Direction {
@@ -303,6 +307,8 @@ impl Browser {
         let panel = (!policy.global).then_some(shown);
         let mut ids = if policy.pinned == Some(false) {
             Vec::new()
+        } else if policy.global && self.sidebar_search.needle().is_none() {
+            self.tree.pins_in_scope(None)
         } else {
             self.pinned_ids_in_sidebar(shown)
         };
@@ -360,9 +366,7 @@ impl Browser {
             cyclic: prefs.bool("mouse.scrollThroughTabsCyclic"),
             visible: prefs.bool("mouse.scrollThroughVisibleTabs"),
             skip_unloaded: prefs.bool("mouse.scrollThroughTabsSkipDiscarded"),
-            pinned: prefs
-                .bool("mouse.scrollThroughTabsGlobPinIsolate")
-                .then_some(false),
+            pinned: global_pin_filter(&prefs, false),
             preselect: false,
             start_on_active: false,
             preselect_delay: Duration::ZERO,
@@ -386,15 +390,11 @@ impl Browser {
         {
             return;
         }
-        let target = match self.mouse.preselected {
-            None if policy.start_on_active && ids.contains(&self.active) => Some(self.active),
-            selected => next_tab(
-                ids,
-                selected.unwrap_or(self.active),
-                direction,
-                policy.cyclic,
-            ),
-        };
+        let selected = self
+            .mouse
+            .preselected
+            .or_else(|| self.selected_tabs().first().copied());
+        let target = wheel_preselection(ids, selected, self.active, policy, direction);
         let Some(tab) = target else { return };
         self.mouse.preselected = Some(tab);
         self.mouse.last_preselection = Some(now);
@@ -423,12 +423,73 @@ impl Browser {
     }
 }
 
+fn wheel_preselection(
+    tabs: &[TabId],
+    selected: Option<TabId>,
+    active: TabId,
+    policy: &TabWheel,
+    direction: Direction,
+) -> Option<TabId> {
+    match selected {
+        Some(tab) => next_tab(tabs, tab, direction, policy.cyclic),
+        None if policy.start_on_active && tabs.contains(&active) => Some(active),
+        None => next_tab(tabs, active, direction, policy.cyclic),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        Direction, Duration, Instant, PanelWheel, WHEEL_IDLE, WheelAxis, WheelDelta,
-        WheelThreshold, WheelZone, next_tab, px,
+        Direction, Duration, Instant, Modifiers, PanelWheel, Prefs, TabWheel, WHEEL_IDLE,
+        WheelAxis, WheelDelta, WheelThreshold, WheelZone, next_tab, px, wheel_preselection,
     };
+
+    #[test]
+    fn wheel_pin_isolation_ignores_panel_local_pins() {
+        use crate::prefs::PrefValue;
+        let directory = tempfile::tempdir().unwrap();
+        let mut prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
+        prefs
+            .set(
+                "mouse.scrollThroughTabsGlobPinIsolate",
+                PrefValue::Bool(true),
+            )
+            .unwrap();
+        let read = |prefs, zone| {
+            TabWheel::read(prefs, zone, Modifiers::default())
+                .unwrap()
+                .pinned
+        };
+        assert_eq!(read(&prefs, WheelZone::Pinned), Some(true));
+        assert_eq!(read(&prefs, WheelZone::Tabs), Some(false));
+        prefs
+            .set("tabs.pinned_position", PrefValue::Str("panel".into()))
+            .unwrap();
+        assert_eq!(read(&prefs, WheelZone::Pinned), None);
+        assert_eq!(read(&prefs, WheelZone::Tabs), None);
+    }
+
+    #[test]
+    fn wheel_preselection_advances_from_the_selection_before_using_the_active_tab() {
+        let tabs = [10, 20, 30];
+        let directory = tempfile::tempdir().unwrap();
+        let mut prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
+        prefs
+            .set(
+                "mouse.scrollThroughTabsPreselAct",
+                crate::prefs::PrefValue::Bool(true),
+            )
+            .unwrap();
+        let policy = TabWheel::read(&prefs, WheelZone::Tabs, Modifiers::default()).unwrap();
+        assert_eq!(
+            wheel_preselection(&tabs, Some(20), 10, &policy, Direction::Next),
+            Some(30)
+        );
+        assert_eq!(
+            wheel_preselection(&tabs, None, 10, &policy, Direction::Next),
+            Some(10)
+        );
+    }
 
     #[test]
     fn precise_wheel_accumulates_only_inside_one_gesture_and_discrete_bypasses_threshold() {

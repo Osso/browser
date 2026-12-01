@@ -136,11 +136,22 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [x] Numbered tab shortcuts include folded descendants and begin with panel-local pins, but exclude global pins. The unpinned-only commands skip all pins (`commands/selection.rs`; `mouse_check.py`). Numbered panel shortcuts use configured panel order regardless of hidden state. The panel-settings shortcut opens the editor for the current or selected stable panel ID (`panel_nav/keyboard.rs`; `mouse_check.py`).
 - [ ] Panel step and selection shortcuts visit hidden entries at the picker, or after visible entries in inline mode, and reveal the picker when they land on a hidden entry. Panel loops can skip hidden entries. The previous-panel shortcut can return to a named Bookmarks or History panel.
 - [x] Close-above, close-below, and close-other shortcuts do nothing unless the displayed panel contains the active unpinned tab. They do not close tabs while Bookmarks or History is shown (`commands.rs`: panel close scope test).
+- [ ] The dedicated panel-close command closes the active tab if there is no selection, including in Bookmarks and History. A bookmark selection is handled as bookmarks, not as tabs.
+- [ ] Select All includes panel-local pins and folded bookmark descendants. Branch selection includes each selected branch; selecting children expands the first selected parent. Fold commands apply to selected bookmark folders.
+- [x] Lock Selection can retain selected bookmarks when the normal selection changes. History and navigation selections do not support locking (`bookmarks_panel/selection.rs`: bookmark-lock test).
+- [ ] When an empty-panel click or the new-tab-in-panel shortcut uses the **New tab button** position, it follows the main New Tab button's separate placement setting.
+- [ ] After-position bookmark and History clicks insert on the next row for a nested branch. A top-level branch remains contiguous; do not split it to insert a sibling above its descendants.
+- [ ] A pinned opener's new-group-tab shortcut opens the new tab as the next pin in the same container.
+- [x] Wheel isolation applies only to global pins. Wheel preselection advances from an existing selection before it uses the active tab (`mouse/wheel.rs`: scope and preselection tests).
+- [ ] Activate targets an open window picker or tab context menu before sidebar rows. Reset closes the tab or History menu before it clears selection, clears search, or closes the linked bookmark subpanel and sidebar popups.
+- [ ] Unload Other Tabs uses the selected tabs' panel and preserves the selection. Unload Inactive Panels skips the shown tab panel (or the active tab's panel in auxiliary views) and includes panel-local pins.
+- [ ] Hide Panel acts on the selected navigation item, or the shown named panel when there is no navigation selection. Scroll to Bottom reaches the oldest History records, not only loaded pages.
+- [x] Group shortcuts derive the title from the grouped tabs and do not display the optional menu dialog (`commands/group.rs`: title derivation test).
 - [x] Named-template shortcuts use the same clipboard formatting settings as the tab and bookmark menus and honor the current selection. Title and URL shortcuts also use these format settings (`search_check.py`: named bookmark template; `bookmarks_panel/selection.rs`: copy format unit tests).
 - [x] Rebindable Duplicate and pointer duplication copy the source tab's back/forward history into a distinct tab in the same container. The optional cookie-clear gesture removes cookie records for the tab’s registrable domain from that tab's session, not cookies for unrelated domains (`mouse_check.py`: duplicate history, pinned duplicate, and clear site cookie).
 - [x] Configured vertical wheel switching in a filtered tab view uses only matching unpinned tabs and any shown pins. Switching stays disabled by default (`search_check.py`: filtered wheel switching).
 - [x] Middle-click on a new-tab button can apply its URL or container to the selection and its folded branches instead of opening a child (`mouse_check.py`: retarget folded branch).
-- [x] Move shortcuts carry selected branches as a block across visible rows. Indent keeps adjacent selected siblings at the same depth. Outdent preserves sibling order and does not detach descendants (`commands/tree.rs`: movement unit tests).
+- [x] Move shortcuts carry selected branches as a block across visible rows and the pin boundary. Indent keeps adjacent selected siblings at the same depth. Outdent preserves sibling order and does not detach descendants (`commands/tree.rs`: movement unit tests).
 
 See the [Wave 3 coverage matrix](../wiki/systems/sidebar-input-wave-3.md) for proof by audit row and remaining differences.
 

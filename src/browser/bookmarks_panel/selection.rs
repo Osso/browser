@@ -9,6 +9,7 @@ use crate::browser::copy_tabs::{CopyValues, substitute};
 #[derive(Default)]
 pub(super) struct BookmarkSelection {
     pub(super) ids: HashSet<BookmarkId>,
+    locked: HashSet<BookmarkId>,
     anchor: Option<BookmarkId>,
 }
 
@@ -18,6 +19,28 @@ impl BookmarkSelection {
             self.ids.insert(id);
         }
         self.anchor = Some(id);
+    }
+
+    pub(super) fn contains(&self, id: BookmarkId) -> bool {
+        self.ids.contains(&id) || self.locked.contains(&id)
+    }
+
+    fn toggle_locked(&mut self, first: BookmarkId) {
+        if self.locked.contains(&first) {
+            self.locked.retain(|id| !self.ids.contains(id));
+        } else {
+            self.locked.extend(self.ids.iter().copied());
+        }
+    }
+
+    pub(super) fn retain_existing(&mut self, tree: &Bookmarks) {
+        self.ids.retain(|id| tree.node(*id).is_some());
+        self.locked.retain(|id| tree.node(*id).is_some());
+    }
+
+    fn replace_normal(&mut self, ids: &[BookmarkId], anchor: Option<BookmarkId>) {
+        self.ids = ids.iter().copied().collect();
+        self.anchor = anchor;
     }
 
     fn extend(&mut self, id: BookmarkId, rows: &[(usize, BookmarkId)]) -> Option<usize> {
@@ -37,13 +60,28 @@ impl BookmarkSelection {
 
 impl Browser {
     pub(in crate::browser) fn selected_bookmark_ids(&self) -> Vec<BookmarkId> {
-        if self.bookmarks.selection.ids.is_empty() {
+        let selection = &self.bookmarks.selection;
+        if selection.ids.is_empty() && selection.locked.is_empty() {
             return Vec::new();
         }
-        self.visible_bookmark_rows()
+        self.all_bookmark_selection_rows()
             .into_iter()
-            .map(|(_, id)| id)
-            .filter(|id| self.bookmarks.selection.ids.contains(id))
+            .filter(|&id| selection.contains(id))
+            .collect()
+    }
+
+    pub(in crate::browser) fn all_bookmark_selection_rows(&self) -> Vec<BookmarkId> {
+        if self.sidebar_search.needle().is_some() || self.bookmarks_recent_view() {
+            return self
+                .visible_bookmark_rows()
+                .into_iter()
+                .map(|(_, id)| id)
+                .collect();
+        }
+        self.bookmarks
+            .walk_rows(self.bookmarks_view_root(), |_| true)
+            .into_iter()
+            .filter_map(|(node, _)| select_bookmark_row(node, false, false).then_some(node.id))
             .collect()
     }
 
@@ -84,10 +122,23 @@ impl Browser {
         anchor: Option<BookmarkId>,
         cx: &mut Context<Self>,
     ) {
-        self.bookmarks.selection = BookmarkSelection {
-            ids: ids.iter().copied().collect(),
-            anchor,
+        self.bookmarks.selection.replace_normal(ids, anchor);
+        cx.notify();
+    }
+
+    pub(in crate::browser) fn clear_bookmark_selection(&mut self) {
+        self.bookmarks.selection = BookmarkSelection::default();
+    }
+
+    pub(in crate::browser) fn toggle_bookmark_selection_lock(&mut self, cx: &mut Context<Self>) {
+        let Some(first) = self
+            .selected_bookmark_ids()
+            .into_iter()
+            .find(|id| self.bookmarks.selection.ids.contains(id))
+        else {
+            return;
         };
+        self.bookmarks.selection.toggle_locked(first);
         cx.notify();
     }
 
@@ -126,7 +177,7 @@ impl Browser {
     }
 
     pub(in crate::browser) fn bookmark_menu_selection(&self, id: BookmarkId) -> Vec<BookmarkId> {
-        if self.bookmarks.selection.ids.contains(&id) {
+        if self.bookmarks.selection.contains(id) {
             return self.selected_bookmark_ids();
         }
         vec![id]
@@ -194,7 +245,29 @@ fn format_bookmark_line(template: &str, node: &Node, bullet: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        BookmarkCopy, BookmarkSelection, Bookmarks, HashSet, Kind, Node, format_bookmark_line,
+        format_bookmarks,
+    };
+
+    #[test]
+    fn locked_bookmarks_survive_replacing_and_clearing_the_normal_selection() {
+        let mut selection = BookmarkSelection::default();
+        selection.toggle(12);
+        selection.toggle(16);
+        selection.toggle_locked(12);
+        selection.replace_normal(&[18], Some(18));
+        assert!([12, 16, 18].into_iter().all(|id| selection.contains(id)));
+        selection.replace_normal(&[], None);
+        assert!(selection.contains(12));
+        assert!(selection.contains(16));
+        assert!(!selection.contains(18));
+        selection.toggle(12);
+        selection.toggle_locked(12);
+        selection.replace_normal(&[], None);
+        assert!(!selection.contains(12));
+        assert!(selection.contains(16));
+    }
 
     #[test]
     fn range_spans_visible_selectable_rows_but_not_hidden_or_header_rows() {
