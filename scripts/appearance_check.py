@@ -45,9 +45,12 @@ class Probe(MenuProbe):
         self.wait(f"page-{heading.lower().replace(' ', '-')}",
                   lambda image: next(iter(text_positions(image, heading, area, psm=7)), None))
 
-    def locate(self, title):
+    def locate(self, title, *, unread_color=None):
         def found(image):
             for index in range(6):
+                marker = unread_marker_region(index, level=0)
+                if unread_color is not None and unread_color not in pixels(image, marker):
+                    continue
                 y = tab_row(index)[1]
                 area = (seat_px(29), y - TAB_HEIGHT // 2, SIDEBAR_WIDTH // 2, TAB_HEIGHT)
                 if text_positions(image, title, area, psm=7):
@@ -269,7 +272,8 @@ def history_unread_case(probe):
     visit = probe.wait("cedar-history-visit", lambda image: next(iter(text_positions(image, "Cedar", area)), None))
     probe.seat.click(*visit, button="middle")
     probe.seat.click(*PANEL_TABS)
-    cedar = probe.locate("Cedar")
+    # The same title is still visible in History until the tab view repaints.
+    cedar = probe.locate("Cedar", unread_color=FRAME_TEXT)
     probe.page_color(ATLAS)
     index = round((cedar[1] - tab_row(0)[1]) / TAB_PITCH)
     probe.row_color(index, FRAME_TEXT)
