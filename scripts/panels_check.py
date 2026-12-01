@@ -31,14 +31,20 @@ PREFS = '''"sidebar.hide_empty_panels" = false
 
 
 class Panels(Probe):
-    def text_at(self, label, region=EDITOR, occurrence=0):
+    def text_at(self, label, region=EDITOR, occurrence=0, *, psm=11):
         def locate(image):
-            positions = text_positions(image, label, region)
+            positions = text_positions(image, label, region, psm=psm)
             return positions[occurrence] if len(positions) > occurrence else None
         return self.wait(f"text-{label.replace(' ', '-')}-{occurrence}", locate)
 
     def press_text(self, label, region=EDITOR):
         self.seat.click(*self.text_at(label, region))
+
+    def submit_editor(self, label):
+        _, shortcuts_y = self.text_at("New-tab shortcuts")
+        left = SIDEBAR_WIDTH * 3 // 5
+        button = (left, shortcuts_y + seat_px(60), SIDEBAR_WIDTH - left, seat_px(43))
+        self.seat.click(*self.text_at(label, button, psm=7))
 
     def select_chip(self, color, region):
         def locate(image):
@@ -73,7 +79,7 @@ class Panels(Probe):
         _, shortcut_y = self.text_at("New-tab shortcuts")
         self.seat.click(SIDEBAR_WIDTH // 2, shortcut_y + seat_px(24))
         self.seat.type(self.server.url("Atlas"))
-        self.press_text("Create")
+        self.submit_editor("Create")
 
     def open_panel_menu(self, button, action):
         self.context(button, "Panel settings")
@@ -104,7 +110,7 @@ def configure_and_reorder(probe, prefs):
     probe.page("Atlas document")
     probe.open_panel_menu(research, "Panel settings")
     probe.edit_name("Panel settings", "Reference")
-    probe.press_text("Save")
+    probe.submit_editor("Save")
     require(require_panel(prefs, "Reference")["id"] == saved["id"], "rename changed panel identity")
     reddit = probe.nav_color(REDDIT_COLOR)
     require(research[0] > reddit[0], "precondition: new panel should start after Reddit")
@@ -129,7 +135,7 @@ def create_and_remove(probe, prefs):
     tabs = probe.nav_color(MAIN_COLOR, seat_px(31))
     probe.open_panel_menu(tabs, "New panel")
     probe.edit_name("New panel", "Discard")
-    probe.press_text("Create")
+    probe.submit_editor("Create")
     probe.navigate("Birch")
     probe.open_panel_menu(panel_nav_slot(4, 7), "Remove panel")
     probe.press_text("Close its tabs")
@@ -140,7 +146,7 @@ def create_and_remove(probe, prefs):
     probe.submenu("Move to")
     probe.choose("New panel", depth=1)
     probe.edit_name("New panel", "Transfer")
-    probe.press_text("Create")
+    probe.submit_editor("Create")
     probe.rows("Cedar")
     probe.page("Cedar document")
     screenshot = probe.seat.screenshot("move-without-extra-blank")

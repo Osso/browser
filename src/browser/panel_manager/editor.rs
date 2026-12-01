@@ -451,7 +451,7 @@ fn error_text(error: &str) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Containers, format_shortcut, parse_shortcut};
 
     #[test]
     fn panel_shortcut_parses_a_plain_url_and_rejects_an_unknown_container() {
