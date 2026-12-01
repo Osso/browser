@@ -397,9 +397,9 @@ def tree_case(probe):
     probe.page("Tab group")
     probe.wait("new-group-custom-title", lambda image: next(iter(text_positions(image, "Reading group", GROUP_CROP)), None))
     group_grid = (GROUP_CROP[0], GROUP_CROP[1], GROUP_CROP[2] * 3, GROUP_CROP[3])
-    tiles = [probe.wait(f"group-child-{child}", lambda image: next(iter(text_positions(image, child, group_grid)), None))
-             for child in ("Atlas", "Birch")]
-    require(tiles[0][0] < tiles[1][0] and abs(tiles[0][1] - tiles[1][1]) <= 2, f"group grid: {tiles}")
+    birch = probe.wait("group-grid-tiles", lambda image: next(iter(text_positions(image, "Birch", group_grid)), None))
+    probe.seat.click(group_grid[0] + 35, birch[1])
+    probe.page("Atlas document")
     probe.context(probe.row("Cedar"))
     probe.submenu("Move to")
     probe.submenu("Panel", depth=1)
