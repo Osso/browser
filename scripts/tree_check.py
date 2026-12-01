@@ -7,7 +7,7 @@ Build the browser and vpointer into CARGO_TARGET_DIR. Run from scripts/:
 from contextlib import contextmanager
 import time
 
-from layout import SCREEN_HEIGHT, STYLE, TAB_LIST_TOP, TAB_HEIGHT
+from layout import SCREEN_HEIGHT, STYLE, TAB_LIST_TOP, TAB_HEIGHT, sidebar_button
 from sidebar_check import (PARK, PITCH, REDDIT, SIDEBAR, TABS, ctrl_t, main,
                            middle_link, panel_button, require, words)
 
@@ -105,7 +105,7 @@ def group_on_close(c):
 
 
 @contextmanager
-def held_drag(c, title, rows):
+def held_drag(c, title, rows, *, drop=False):
     y = rows[title][1]
     c.seat.move(140, y)
     c.seat._pointer("down left")
@@ -116,8 +116,10 @@ def held_drag(c, title, rows):
         time.sleep(0.15)
         yield c.rows(c.snap("held-drag"))
     finally:
-        c.seat.move(*PARK)
+        if not drop:
+            c.seat.move(*PARK)
         c.seat._pointer("up left")
+        c.seat.move(*PARK)
 
 
 def drag_hover(c):
@@ -155,6 +157,40 @@ def panel_drop_start(c):
     c.page("Atlas")
 
 
+def hover_switches_panel(c):
+    c.panel_setup()
+    _, rows = c.expect_rows("Atlas")
+    with held_drag(c, "Atlas", rows):
+        c.seat.move(*panel_button(c.snap("hover-panel-target"), REDDIT))
+        c.expect_rows("Ember", label="drag-hover-switched-panel")
+        c.page("Ember")
+    c.seat.click(*panel_button(c.snap("cancelled-panel-hover"), TABS))
+    c.expect_rows("Atlas", label="cancel-did-not-move-atlas")
+    c.page("Atlas")
+
+
+def hidden_panel_drop(c):
+    c.start()
+    c.add("Birch")
+    _, rows = c.expect_rows("Atlas", "Birch")
+    c.select("Atlas", rows)
+    with held_drag(c, "Birch", rows, drop=True):
+        c.seat.move(*sidebar_button(1))
+
+        def menu_entry(image):
+            entries = words(image, (0, TAB_LIST_TOP, SIDEBAR, 4 * PITCH))
+            c.observe(image, hidden_panel_drag_menu=entries)
+            return next(((x + 6, y) for word, x, y in entries if word == "Reddit"), None)
+
+        _, destination = c.wait("drag-hover-opened-hidden-panels", menu_entry)
+        c.seat.move(*destination)
+        time.sleep(0.15)
+    image, _ = c.expect_rows("Atlas", label="hidden-panel-drop-source")
+    c.seat.click(*panel_button(image, REDDIT))
+    c.expect_rows("Birch", label="hidden-panel-drop-destination")
+    c.page("Birch")
+
+
 def sticky_ancestor(c):
     c.start()
     _, rows = c.expect_rows("Atlas")
@@ -190,6 +226,8 @@ CASES = [
     (group_on_close, settings(auto_group_on_close=True)),
     (drag_hover, ""),
     (panel_drop_start, settings(dnd_tab_to_panel_position="start", activate_last_on_panel_switch=False)),
+    (hover_switches_panel, ""),
+    (hidden_panel_drop, ""),
     (sticky_ancestor, settings(sticky_ancestors=True, sticky_ancestors_limit="1")),
 ]
 

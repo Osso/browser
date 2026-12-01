@@ -561,6 +561,9 @@ def panel_hide_unload_close(probe):
     probe.rows("Atlas", "Cedar")
     panel_context(probe)
     probe.choose("Close tabs")
+    warning_area = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, 80)
+    confirm = probe.wait("close-hidden-tabs-warning", lambda image: next(iter(text_positions(image, "Close tabs", warning_area)), None))
+    probe.seat.click(*confirm)
     probe.rows("Cedar")
     probe.page("Cedar document")
     show_tabs_panel(probe)
@@ -664,9 +667,12 @@ CASES = {"rows": rows_case, "tree": tree_case, "unload": unload_case,
 def run_case(out, binary, server, case):
     case_out = out / case
     case_out.mkdir(parents=True, exist_ok=True)
+    config = case_out / "config/browser"
+    config.mkdir(parents=True, exist_ok=True)
+    # These cases use reverse creation order as their fixed input for selection,
+    # sorting, shortcuts and undo. tree_check.py checks the default placement.
+    (config / "prefs.toml").write_text('"tabs.move_new_tab" = "start"\n')
     if case == "containers":
-        config = case_out / "config/browser"
-        config.mkdir(parents=True, exist_ok=True)
         (config / "containers.toml").write_text(CONTAINER_PROFILE)
     env = {"RUST_LOG": "browser=debug", "XDG_CACHE_HOME": str(case_out / "cache")}
     with seat.Seat([str(binary)], case_out, scale=1, env=env) as private:

@@ -263,16 +263,26 @@ impl Browser {
             .map(|this| self.register_tab_interactions(this, id, cx))
             .on_drag_move(cx.listener(
                 move |this, event: &DragMoveEvent<DraggedTab>, window, cx| {
-                    if event.bounds.contains(&event.event.position) && event.drag(cx).0 != id {
-                        this.update_drag_hover(
-                            HoverTarget::Tab { id, pointer: false },
-                            event.bounds,
-                            window,
-                            cx,
-                        );
-                    }
+                    this.update_pinned_drag_hover(id, event, window, cx);
                 },
             ))
+    }
+
+    fn update_pinned_drag_hover(
+        &mut self,
+        id: TabId,
+        event: &DragMoveEvent<DraggedTab>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.bounds.contains(&event.event.position) && event.drag(cx).0 != id {
+            self.update_drag_hover(
+                HoverTarget::Tab { id, pointer: false },
+                event.bounds,
+                window,
+                cx,
+            );
+        }
     }
 
     pub(super) fn tab_container_color(&self, tab: Option<&TabState>) -> Option<Rgba> {
