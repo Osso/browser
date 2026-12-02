@@ -92,33 +92,39 @@ pub(super) fn execute(
         Err(error) => return answer(&reply, Err(error)),
     };
 
+    match command {
+        SharedCommand::List => answer(
+            &reply,
+            Err("tab discovery belongs to the browser window model".into()),
+        ),
+        SharedCommand::Open(_) => answer(
+            &reply,
+            Err("navigation belongs to the browser window model".into()),
+        ),
+        SharedCommand::Press(key) => send_key(web_view, &key, &reply),
+        command => execute_script(web_view, &committed, command, reply),
+    }
+}
+
+fn execute_script(
+    web_view: &WebView,
+    committed: &str,
+    command: SharedCommand,
+    reply: SyncSender<Result<String, String>>,
+) {
     let (operation, target, value) = match command {
-        SharedCommand::List => {
-            return answer(
-                &reply,
-                Err("tab discovery belongs to the browser window model".into()),
-            );
-        }
         SharedCommand::Url => ("url", String::new(), String::new()),
         SharedCommand::Title => ("title", String::new(), String::new()),
         SharedCommand::Text(selector) => ("text", selector, String::new()),
         SharedCommand::Snapshot => ("snapshot", String::new(), String::new()),
         SharedCommand::Click(selector) => ("click", selector, String::new()),
-        SharedCommand::Press(key) => {
-            return send_key(web_view, &key, &reply);
-        }
         SharedCommand::Fill(selector, value) => ("fill", selector, value),
         SharedCommand::Type(selector, value) => ("type", selector, value),
-        SharedCommand::Open(_) => {
-            return answer(
-                &reply,
-                Err("navigation belongs to the browser window model".into()),
-            );
-        }
+        _ => return answer(&reply, Err("unsupported page operation".into())),
     };
 
     let args = glib::VariantDict::new(None);
-    args.insert("allowed", &committed);
+    args.insert("allowed", committed);
     args.insert("operation", operation);
     args.insert("target", target.as_str());
     args.insert("value", value.as_str());
@@ -131,34 +137,45 @@ pub(super) fn execute(
     let view = web_view.wpe_view();
     let zoom = web_view.zoom_level();
     glib::MainContext::ref_thread_default().spawn_local(async move {
-        let result = match pending.await {
-            Ok(value) => value
-                .to_json(0)
-                .ok_or_else(|| "shared page returned no result".to_owned())
-                .and_then(|json| {
-                    serde_json::from_str::<serde_json::Value>(json.as_str())
-                        .map_err(|_| "shared page returned an invalid result".to_owned())
-                })
-                .and_then(|value| match operation {
-                    "click" => {
-                        let view = view.ok_or_else(|| "WPE page view is unavailable".to_owned())?;
-                        let rect: ClickRect = serde_json::from_value(value)
-                            .map_err(|_| "click target rectangle is invalid".to_owned())?;
-                        let (x, y) = click_point(rect, zoom)?;
-                        dispatch_click(&view, x, y);
-                        Ok("✓ Clicked".into())
-                    }
-                    "fill" => Ok("✓ Filled".into()),
-                    "type" => Ok("✓ Typed".into()),
-                    _ => value
-                        .as_str()
-                        .map(str::to_owned)
-                        .ok_or_else(|| "shared page returned a non-string result".to_owned()),
-                }),
-            Err(_) => Err("shared page operation failed".to_owned()),
-        };
+        let result = pending
+            .await
+            .map_err(|_| "shared page operation failed".to_owned())
+            .and_then(|value| {
+                value
+                    .to_json(0)
+                    .ok_or_else(|| "shared page returned no result".to_owned())
+            })
+            .and_then(|json| {
+                serde_json::from_str::<serde_json::Value>(json.as_str())
+                    .map_err(|_| "shared page returned an invalid result".to_owned())
+            })
+            .and_then(|value| page_result(operation, value, view.as_ref(), zoom));
         answer(&reply, result);
     });
+}
+
+fn page_result(
+    operation: &str,
+    value: serde_json::Value,
+    view: Option<&wpe_platform::View>,
+    zoom: f64,
+) -> Result<String, String> {
+    match operation {
+        "click" => {
+            let view = view.ok_or_else(|| "WPE page view is unavailable".to_owned())?;
+            let rect: ClickRect = serde_json::from_value(value)
+                .map_err(|_| "click target rectangle is invalid".to_owned())?;
+            let (x, y) = click_point(rect, zoom)?;
+            dispatch_click(view, x, y);
+            Ok("✓ Clicked".into())
+        }
+        "fill" => Ok("✓ Filled".into()),
+        "type" => Ok("✓ Typed".into()),
+        _ => value
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| "shared page returned a non-string result".to_owned()),
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -234,44 +251,65 @@ fn send_key(web_view: &WebView, key: &str, reply: &SyncSender<Result<String, Str
 }
 
 fn keyval(key: &str) -> Option<u32> {
-    let named = match key.to_ascii_lowercase().as_str() {
-        "enter" | "return" => Some(0xff0d),
-        "backspace" => Some(0xff08),
-        "tab" => Some(0xff09),
-        "escape" | "esc" => Some(0xff1b),
-        "delete" => Some(0xffff),
-        "insert" => Some(0xff63),
-        "home" => Some(0xff50),
-        "arrowleft" | "left" => Some(0xff51),
-        "arrowup" | "up" => Some(0xff52),
-        "arrowright" | "right" => Some(0xff53),
-        "arrowdown" | "down" => Some(0xff54),
-        "pageup" => Some(0xff55),
-        "pagedown" => Some(0xff56),
-        "end" => Some(0xff57),
-        "space" => Some(0x20),
-        "shift" => Some(0xffe1),
-        "control" | "ctrl" => Some(0xffe3),
-        "alt" => Some(0xffe9),
-        "meta" | "super" => Some(0xffeb),
-        other if other.starts_with('f') => {
-            let n = other.strip_prefix('f')?.parse::<u32>().ok()?;
-            return (1..=35).contains(&n).then_some(0xffbe + n - 1);
-        }
-        _ => None,
-    };
-    named.or_else(|| {
-        let mut chars = key.chars();
-        let character = chars.next()?;
-        chars.next().is_none().then(|| {
-            let code = character as u32;
-            if (0x20..=0x7e).contains(&code) || (0xa0..=0xff).contains(&code) {
-                code
-            } else {
-                0x0100_0000 + code
-            }
-        })
-    })
+    named_keyval(key).or_else(|| character_keyval(key))
+}
+
+fn named_keyval(key: &str) -> Option<u32> {
+    const NAMED_KEYS: &[(&str, u32)] = &[
+        ("enter", 0xff0d),
+        ("return", 0xff0d),
+        ("backspace", 0xff08),
+        ("tab", 0xff09),
+        ("escape", 0xff1b),
+        ("esc", 0xff1b),
+        ("delete", 0xffff),
+        ("insert", 0xff63),
+        ("home", 0xff50),
+        ("arrowleft", 0xff51),
+        ("left", 0xff51),
+        ("arrowup", 0xff52),
+        ("up", 0xff52),
+        ("arrowright", 0xff53),
+        ("right", 0xff53),
+        ("arrowdown", 0xff54),
+        ("down", 0xff54),
+        ("pageup", 0xff55),
+        ("pagedown", 0xff56),
+        ("end", 0xff57),
+        ("space", 0x20),
+        ("shift", 0xffe1),
+        ("control", 0xffe3),
+        ("ctrl", 0xffe3),
+        ("alt", 0xffe9),
+        ("meta", 0xffeb),
+        ("super", 0xffeb),
+    ];
+    let name = key.to_ascii_lowercase();
+    NAMED_KEYS
+        .iter()
+        .find_map(|(candidate, keyval)| (*candidate == name).then_some(*keyval))
+        .or_else(|| function_keyval(&name))
+}
+
+fn function_keyval(name: &str) -> Option<u32> {
+    let number = name.strip_prefix('f')?.parse::<u32>().ok()?;
+    (1..=35).contains(&number).then_some(0xffbe + number - 1)
+}
+
+fn character_keyval(key: &str) -> Option<u32> {
+    let mut chars = key.chars();
+    let character = chars.next()?;
+    if chars.next().is_some() {
+        return None;
+    }
+    let code = character as u32;
+    Some(
+        if (0x20..=0x7e).contains(&code) || (0xa0..=0xff).contains(&code) {
+            code
+        } else {
+            0x0100_0000 + code
+        },
+    )
 }
 
 fn keycode_for_keyval(keymap: &wpe_platform::Keymap, keyval: u32) -> u32 {
