@@ -1,14 +1,29 @@
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from seat import Seat
-from smoke import check_browser_window
+from smoke import check_browser_window, main
 
 
 class SmokeWindowTest(unittest.TestCase):
+    def test_fixture_worker_stops_when_seat_cannot_open_log(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "app.log"
+            log.mkdir()
+            before = set(threading.enumerate())
+            with patch.object(sys, "argv", ["smoke.py", directory]):
+                with self.assertRaises(IsADirectoryError) as error:
+                    main()
+            self.assertEqual(Path(error.exception.filename), log)
+            for worker in set(threading.enumerate()) - before:
+                worker.join(timeout=1)
+                self.assertFalse(worker.is_alive(), worker.name)
+
     def test_live_compositor_without_the_app_cannot_pass(self):
         with tempfile.TemporaryDirectory() as directory:
             out = Path(directory)

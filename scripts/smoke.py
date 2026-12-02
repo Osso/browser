@@ -363,18 +363,34 @@ def main():
     parser.add_argument("--binary", default=str(TARGET / "debug/browser"))
     parser.add_argument("--scale", type=float, default=1.0, help="nested niri output scale")
     args = parser.parse_args()
-    server = serve_fixtures()
-    fixtures = f"http://127.0.0.1:{server.server_address[1]}"
-    with Seat([args.binary], args.out, env={"RUST_LOG": "browser=debug,warn"}, scale=args.scale) as seat:
-        results = run(seat, fixtures)
+    with (
+        serve_fixtures() as server,
+        Seat([args.binary], args.out, env={"RUST_LOG": "browser=debug,warn"}, scale=args.scale) as seat,
+    ):
+        results = run(seat, f"http://127.0.0.1:{server.server_port}")
         results.append(check_browser_window(seat))
-    server.shutdown()
     log = (args.out / "app.log").read_text(errors="replace")
-    problems = [l for l in log.splitlines() if "CRITICAL" in l or "panicked" in l or "ERROR browser" in l]
-    results.append({"step": "no CRITICAL, panic or error in the log", "ok": not problems, "seen": "\n".join(problems[:5])})
+    problems = [
+        l
+        for l in log.splitlines()
+        if "CRITICAL" in l or "panicked" in l or "ERROR browser" in l
+    ]
+    results.append(
+        {
+            "step": "no CRITICAL, panic or error in the log",
+            "ok": not problems,
+            "seen": "\n".join(problems[:5]),
+        }
+    )
     results.append(check_gtk_linkage(args.binary))
     imports = [l for l in log.splitlines() if "browser::presenter] imported" in l]
-    results.append({"step": "frames reach the surface as imported DMA-BUFs", "ok": bool(imports), "seen": "\n".join(imports[:2])})
+    results.append(
+        {
+            "step": "frames reach the surface as imported DMA-BUFs",
+            "ok": bool(imports),
+            "seen": "\n".join(imports[:2]),
+        }
+    )
     (args.out / "results.json").write_text(json.dumps(results, indent=2))
     failed = [r["step"] for r in results if not r["ok"]]
     print(f"{len(results) - len(failed)}/{len(results)} passed")
