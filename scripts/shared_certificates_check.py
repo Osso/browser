@@ -27,7 +27,7 @@ def start(binary, out, profile):
         yield check
 
 
-def prepare(profile):
+def prepare(profile, active_url=""):
     config = profile / "config/browser"
     config.mkdir(parents=True)
     (config / "containers.toml").write_text(
@@ -39,6 +39,7 @@ def prepare(profile):
         dict(id=i, panel="tabs", container=container, title=title, url="")
         for i, container, title in [(1, "work", "Work"), (2, None, "Normal")]
     ]
+    tabs[0]["url"] = active_url
     (root / "session.json").write_text(
         json.dumps(
             {

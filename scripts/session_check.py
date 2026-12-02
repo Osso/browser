@@ -1,6 +1,6 @@
 """Verify browser session restore in a private cage + nested niri seat.
 
-From scripts/: python session_check.py OUT [--case restore|perf]
+From scripts/: python session_check.py OUT [--case restore|certificates|perf]
 Build browser and vpointer first with CARGO_TARGET_DIR set.
 """
 
@@ -16,6 +16,7 @@ import time
 from PIL import Image
 
 import seat
+import shared_certificates_check as certificates
 from containers_check import ORANGE, wait_for_exit
 from layout import (DOCUMENT_CROP, FIRST_PINNED_TILE, MARGIN, PINNED_ROW_SHIFT,
                     SCREEN_HEIGHT, SIDEBAR_WIDTH, STYLE, TAB_LIST_TOP, TAB_PITCH,
@@ -263,6 +264,14 @@ def restore_case(binary, out):
             server.shutdown()
 
 
+def certificates_case(binary, out):
+    profile = out / "profile"
+    certificates.prepare(profile, active_url="about:certificates")
+    with certificates.start(binary, out, profile) as check:
+        certificates.page_text(check, "No saved site certificate exceptions.")
+    return {"result": "pass"}
+
+
 def synthetic_session(profile):
     path = session_path(profile)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -360,13 +369,13 @@ def perf_case(binary, out):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
-    parser.add_argument("--case", action="append", choices=("restore", "perf"))
+    parser.add_argument("--case", action="append", choices=("restore", "certificates", "perf"))
     args = parser.parse_args()
     target = Path(os.environ["CARGO_TARGET_DIR"]).resolve() / "debug"
     binary = target / "browser"
     seat.VPOINTER = target / "examples/vpointer"
     require(binary.is_file() and seat.VPOINTER.is_file(), f"build browser and vpointer in {target}")
-    cases = {"restore": restore_case, "perf": perf_case}
+    cases = {"restore": restore_case, "certificates": certificates_case, "perf": perf_case}
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     results = {}
