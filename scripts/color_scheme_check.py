@@ -15,7 +15,6 @@ import threading
 import time
 from pathlib import Path
 
-from links_check import navigate
 from seat import ROOT, RangeHandler, Seat, serve_fixtures
 
 DEST = "org.freedesktop.portal.Desktop"
@@ -211,6 +210,10 @@ def check_live(server, document_id, scheme, changes):
 
 
 def run_check(seat, server, out):
+    # The private HOME hides user-installed PIL (a dependency of links_check).
+    # Only the outer test driver needs the navigation helper.
+    from links_check import navigate
+
     results = {}
 
     def stage(name, assertion):
