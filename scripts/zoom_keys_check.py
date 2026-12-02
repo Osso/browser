@@ -99,14 +99,14 @@ def check(out, binary):
         with Seat([str(binary)], out, scale=1.0) as seat:
             seat.wait_for_window("browser")
             second_width, _ = marker_width(seat, "second-before", MARKERS["second"])
-            toolbar_before = image_at(seat, "toolbar-before").crop(
-                (0, 0, 1280, TAB_LIST_TOP)
-            )
 
             seat.click(160, TAB_LIST_TOP + TAB_PITCH // 2)
             width_before, bounds = marker_width(seat, "first-before", MARKERS["first"])
             check_width("active page baseline", width_before, MARKER_SIZE)
             seat.click((bounds[0] + bounds[2]) // 2, (bounds[1] + bounds[3]) // 2)
+            toolbar_before = image_at(seat, "toolbar-before").crop(
+                (0, 0, 1280, TAB_LIST_TOP)
+            )
 
             seat.key("equal", ("ctrl", "shift"))
             width_shift_plus, _ = marker_width(
