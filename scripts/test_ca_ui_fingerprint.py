@@ -1,13 +1,31 @@
 import hashlib
+import os
 from pathlib import Path
 import ssl
+import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from ca_ui_check import certificate_fingerprint, create_ca
 
 
 class CertificateFingerprintTest(unittest.TestCase):
+    def test_fixture_is_a_ca_without_system_openssl_extensions(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(os.environ, {"OPENSSL_CONF": os.devnull}),
+        ):
+            pem, _ = create_ca(Path(tmp))
+            constraints = subprocess.run(
+                ["openssl", "x509", "-in", pem, "-noout", "-ext", "basicConstraints"],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            ).stdout
+            self.assertIn("CA:TRUE", constraints)
+
     def test_fingerprints_match_der_without_replacing_other_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)

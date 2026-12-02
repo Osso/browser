@@ -58,6 +58,10 @@ def create_ca(directory: Path) -> tuple[Path, str]:
         [
             "openssl",
             "req",
+            "-config",
+            os.devnull,
+            "-addext",
+            "basicConstraints=critical,CA:TRUE",
             "-x509",
             "-newkey",
             "rsa:2048",
