@@ -262,6 +262,13 @@ enum LoginRequest<'a> {
         ticket: &'a str,
         id: &'a str,
     },
+    AgentFill {
+        origin: &'a str,
+        document: &'a str,
+        tab: u64,
+        username: &'a str,
+        request_id: &'a str,
+    },
 }
 
 #[derive(Deserialize)]
@@ -292,6 +299,10 @@ pub struct LoginPassword {
 }
 
 impl LoginPassword {
+    pub fn matches_username(&self, username: &str) -> bool {
+        self.username == username
+    }
+
     pub fn into_json_argument(self) -> SecretString {
         // GVariant strings cannot contain NUL. JSON escapes it without losing it.
         let login = serde_json::to_string(&(&self.username, self.password.as_str()))
@@ -360,6 +371,23 @@ pub async fn request_picker_fill(
         document,
         ticket: ticket.as_str(),
         id,
+    })
+    .await
+}
+
+pub async fn request_agent_fill(
+    origin: &str,
+    document: &str,
+    tab: u64,
+    username: &str,
+    request_id: &str,
+) -> Result<Option<PasswordReply>> {
+    request(&LoginRequest::AgentFill {
+        origin,
+        document,
+        tab,
+        username,
+        request_id,
     })
     .await
 }
@@ -790,6 +818,16 @@ mod tests {
                 },
                 serde_json::json!({"type":"picker_fill", "origin":origin, "document":"document-a", "ticket":"synthetic-ticket", "id":"account-2"}),
             ),
+            (
+                LoginRequest::AgentFill {
+                    origin,
+                    document: "document-a",
+                    tab: 42,
+                    username: "account@example.test",
+                    request_id: "request-a",
+                },
+                serde_json::json!({"type":"agent_fill", "origin":origin, "document":"document-a", "tab":42, "username":"account@example.test", "request_id":"request-a"}),
+            ),
         ] {
             let frame = encode_frame(&request).unwrap();
             assert_eq!(
@@ -889,6 +927,54 @@ mod tests {
             serde_json::from_str(r#"{"type":"error","message":"unknown id"}"#).unwrap(),
             PasswordReply::Error
         ));
+    }
+
+    #[test]
+    fn dropping_agent_fill_closes_pending_connection() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("socket");
+        let listener = UnixListener::bind(&path).unwrap();
+        let (ready, wait) = futures::channel::oneshot::channel();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut header = [0; 4];
+            stream.read_exact(&mut header).unwrap();
+            let mut body = vec![0; frame_length(header).unwrap()];
+            stream.read_exact(&mut body).unwrap();
+            let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(
+                value,
+                serde_json::json!({
+                    "type": "agent_fill", "origin": "https://example.test", "document": "doc-a",
+                    "tab": 42, "username": "test-user", "request_id": "req-a"
+                })
+            );
+            ready.send(()).unwrap();
+            assert_eq!(stream.read(&mut [0]).unwrap(), 0);
+        });
+        glib::MainContext::new().block_on(async {
+            let request = LoginRequest::AgentFill {
+                origin: "https://example.test",
+                document: "doc-a",
+                tab: 42,
+                username: "test-user",
+                request_id: "req-a",
+            };
+            let pending = Box::pin(request_at::<PasswordReply>(&path, &request));
+            match futures::future::select(pending, Box::pin(wait)).await {
+                futures::future::Either::Left(_) => {
+                    panic!("agent fill completed before cancellation")
+                }
+                futures::future::Either::Right((ready, pending)) => {
+                    ready.unwrap();
+                    drop(pending);
+                }
+            }
+        });
+        server.join().unwrap();
     }
 
     #[test]

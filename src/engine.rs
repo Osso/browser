@@ -652,12 +652,19 @@ struct ViewPasskeys {
     document_id: Option<String>,
     pending: Option<PendingPasskey>,
     logins: Option<LoginOperation>,
+    agent_fill: Option<cli_page::AgentFillOperation>,
 }
 
 impl ViewPasskeys {
     fn cancel_logins(&mut self) {
         if let Some(operation) = self.logins.take() {
             operation.task.abort();
+        }
+    }
+
+    fn cancel_agent_fill(&mut self) {
+        if let Some(operation) = self.agent_fill.take() {
+            operation.abort();
         }
     }
 
@@ -674,6 +681,7 @@ impl ViewPasskeys {
         }
         self.committed_origin = None;
         self.cancel_logins();
+        self.cancel_agent_fill();
         self.cancel();
     }
 
@@ -695,6 +703,7 @@ impl ViewPasskeys {
 impl Drop for ViewPasskeys {
     fn drop(&mut self) {
         self.cancel_logins();
+        self.cancel_agent_fill();
         self.cancel();
     }
 }
@@ -879,7 +888,7 @@ fn start_passkey_request(
     respond: PasskeyResponder,
 ) {
     let mut passkeys = state.borrow_mut();
-    if passkeys.pending.is_some() {
+    if passkeys.pending.is_some() || passkeys.agent_fill.is_some() {
         respond(serde_json::json!({"type": "not_allowed"}));
         return;
     }
@@ -1128,9 +1137,10 @@ impl EngineTab {
         let mut state = self.passkeys.borrow_mut();
         state.cancel_logins();
         let binding = state.login_binding(&self.web_view).filter(|binding| {
-            inline
-                .as_ref()
-                .is_none_or(|target| target.document == binding.document)
+            state.agent_fill.is_none()
+                && inline
+                    .as_ref()
+                    .is_none_or(|target| target.document == binding.document)
         });
         let Some(binding) = binding else {
             send_event(

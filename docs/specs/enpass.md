@@ -34,7 +34,7 @@ browser integration and the Enpass app specs below for the socket contracts.
 - [x] When a sign-in email, username, or password field in an eligible top-frame document receives focus, show an in-field key. A screenshot must demonstrate the focused field and its key.
 - [x] A trusted click on the in-field key opens the existing native account picker. Page-script clicks must not open it.
 - [x] For a username or email step, use the metadata-only `logins` request. Selecting an account fills the targeted field without pairing, displaying a pairing code, or requesting a password.
-- [x] For a password step, only a native account row selection may request its password. Before filling, validate that the exact targeted field still belongs to the same document and remains eligible. Apply the same exact-target and same-document validation to username and email fills. Never submit the form.
+- [x] For a manual password step, only a native account row selection may request its password. Before filling, validate that the exact targeted field still belongs to the same document and remains eligible. Apply the same exact-target and same-document validation to username and email fills. Never submit the form.
 
 - [x] Show a key icon in the address field for a committed HTTPS origin or `http://localhost`. Do not show it for other HTTP origins (`logins_check.py`, both modes: `check_key`, with `key-hidden-on-insecure-origin` and `key-visible-on-localhost`; `enpass.rs`: `serializes_supported_origins`).
 - [x] Open the native account picker when the user clicks the key. For the toolbar or an inline password step, use `picker_logins` with the committed origin, exact document ID, and an eight-digit hexadecimal comparison code generated once per browser process. Display the code in the picker while listing accounts and during password retrieval. Show a status when Enpass is locked or not available.
@@ -43,6 +43,13 @@ browser integration and the Enpass app specs below for the socket contracts.
 - [x] Fill only the requesting top-frame document, from the isolated world. Fill a visible, enabled, writable password field and, if available, its preceding username field in the same form. Send `input` and `change` events (`logins_check.py`, both modes: `filled`; `fill.test.js`: `fills the visible password and nearest preceding username in its form`, `does not send credentials to a different document, origin or frame`, `fills a standalone password without choosing an unrelated text input`, `does not fill a read-only password`).
 - [x] Escape, a click outside the picker, or navigation closes the picker and cancels a pending fill. A replacement document must not receive the old credentials (`logins_check.py`, `--fake`: `escape-closed`, `outside-closed`, `navigation-closed`, `new-document-unfilled`; `check_cancellation` also checks that the browser closes the socket).
 - [x] Redact account metadata in Debug output and keep the password out of browser logs (`enpass.rs`: `decodes_login_list_without_exposing_metadata_in_debug`; `logins_check.py`, both modes: `check_filled_page` checks that the fixture password is absent from the debug-level app log).
+
+### Agent-requested exact-account autofill
+
+- [ ] An authenticated CLI request must specify one ordinary non-private tab, its exact committed origin, and one exact username. Reject a missing, navigating, ineligible, or mismatched document without contacting Enpass.
+- [ ] Before sending `agent_fill`, require exactly one visible, enabled, writable password field in the top-frame document. On approval, revalidate the same document, exact password field, and any associated username field. Reject new, replaced, hidden, or ambiguous targets.
+- [ ] Enpass independently authorizes the requesting agent for the origin, document, tab, account, and request ID. Only a successful password reply for the requested username may fill. Do not use the native picker, simulate its actions, or fall back to another request.
+- [ ] Permit only one pending fill operation per tab. A navigation or tab closure cancels the pending Enpass connection; apply a 65-second browser timeout. Do not submit the form or return credential or field contents to the CLI or browser logs.
 
 ## How it works
 
@@ -53,6 +60,7 @@ browser integration and the Enpass app specs below for the socket contracts.
 ## Implementation inventory
 
 - `src/enpass.rs` — request validation, cancellable Enpass socket client and redacted login results
+- `src/engine/cli_page.rs` — exact-account agent request lifecycle
 - `src/engine.rs` — content manager, committed document ownership, request lifecycle and isolated fill dispatch
 - `src/browser.rs`, `src/browser/logins.rs`, `src/browser/toolbar.rs` — key icon, account picker, and routing between the picker and the engine
 - `assets/enpass/inject.js` — page-side WebAuthn sign-in API

@@ -102,6 +102,7 @@ pub(super) fn execute(
             Err("navigation belongs to the browser window model".into()),
         ),
         SharedCommand::Press(key) => send_key(web_view, &key, &reply),
+        SharedCommand::EnpassFill { .. } => answer(&reply, Err("unavailable".into())),
         command => execute_script(web_view, &committed, command, reply),
     }
 }

@@ -1,4 +1,4 @@
-(function fillLogin(origin, documentId, username, password, inline) {
+(function fillLogin(origin, documentId, username, password, inline, requestId = null, preflight = false) {
   "use strict";
 
   function isExposedInViewport(input) {
@@ -38,8 +38,31 @@
   if (self !== top || self.origin !== origin) return false;
   if (globalThis.__enpassDocument !== documentId) return false;
   const inputs = Array.from(document.querySelectorAll("input"));
-  const field = inline ? globalThis.__enpassFillTarget
-    : inputs.find((input) => input.type === "password" && canFill(input));
+  function isEligiblePassword(input) {
+    return input.type === "password" && canFill(input);
+  }
+
+  let agentField = null;
+  if (requestId !== null) {
+    const candidates = inputs.filter(isEligiblePassword);
+    agentField = candidates.length === 1 ? candidates[0] : null;
+    // Store actual nodes, not selectors or IDs that another node could reuse.
+    const identityField = agentField && precedingUsername(inputs, agentField);
+    if (preflight) {
+      globalThis.__enpassAgentTarget = agentField && {
+        requestId, password: agentField, username: identityField,
+      };
+      return Boolean(agentField);
+    }
+    const target = globalThis.__enpassAgentTarget;
+    if (target?.requestId !== requestId) return false;
+    globalThis.__enpassAgentTarget = null;
+    if (!agentField || !agentField.isConnected || !document.contains(agentField)
+        || agentField !== target.password || identityField !== target.username) return false;
+  }
+
+  const field = requestId !== null ? agentField : inline ? globalThis.__enpassFillTarget
+    : inputs.find(isEligiblePassword);
   if (!field) return false;
   if (inline && (!field.isConnected || !document.contains(field)
       || field.type !== globalThis.__enpassFillTargetType || !canFill(field))) return false;
