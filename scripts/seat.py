@@ -149,8 +149,6 @@ class Seat:
         self.out.mkdir(parents=True, exist_ok=True)
         write_text_scale(out / "config")
         self.runtime = Path(tempfile.mkdtemp(prefix="browser-seat-"))
-        # enpass-gui's socket, under the seat's XDG_STATE_HOME.
-        self.enpass_socket = out / "state/enpass-gui/socket"
         self.size = (width, height)
         self.vpointer = None
         try:
@@ -210,6 +208,10 @@ class Seat:
             self.proc = subprocess.Popen(
                 cmd, env=base, stdout=log, stderr=subprocess.STDOUT, start_new_session=True
             )
+
+    @property
+    def enpass_socket(self) -> Path:
+        return Path(self.env["XDG_STATE_HOME"]) / "enpass-gui/socket"
 
     def _wait_socket(self, timeout=15.0) -> str:
         deadline = time.time() + timeout

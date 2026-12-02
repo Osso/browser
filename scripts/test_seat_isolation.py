@@ -1,5 +1,6 @@
 import json
 import os
+import socket
 import sys
 import tempfile
 import time
@@ -38,6 +39,31 @@ class CompositorIsolationTest(unittest.TestCase):
             self.assertEqual(inherited.strip(), "unset")
             with self.assertRaisesRegex(RuntimeError, "requires nested niri"):
                 seat.wait_for_window("browser")
+
+    def test_child_reaches_enpass_fixture_under_overridden_state_home(self):
+        state = self.out / "profile/state"
+        with Seat(
+            ["sleep", "30"],
+            self.out / "run",
+            renderer="pixman",
+            env={"XDG_STATE_HOME": str(state)},
+        ) as seat:
+            seat.enpass_socket.parent.mkdir(parents=True)
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
+                server.bind(str(seat.enpass_socket))
+                server.listen()
+                server.settimeout(2)
+                seat.run(
+                    sys.executable,
+                    "-c",
+                    "import os, socket; from pathlib import Path; "
+                    "s = socket.socket(socket.AF_UNIX); "
+                    "s.connect(str(Path(os.environ['XDG_STATE_HOME']) / 'enpass-gui/socket')); "
+                    "s.sendall(b'fixture'); s.close()",
+                )
+                connection, _ = server.accept()
+                with connection, connection.makefile("rb") as stream:
+                    self.assertEqual(stream.read(), b"fixture")
 
     def test_relative_output_keeps_profile_paths_after_child_changes_directory(self):
         out = self.out / "seat"
