@@ -178,12 +178,9 @@ def wait_chooser(seat, name, url):
 
 
 def choose_enpass(seat, name, url):
-    wait_chooser(seat, name, url)
-    # Enpass can also appear in the underlying page title. Only activate the
-    # default button on the focused native chooser.
-    window = json.loads(seat.run('niri', 'msg', '--json', 'focused-window'))
-    assert window['title'] == 'Choose a sign-in method', window['title']
-    seat.key('Return')
+    image = wait_chooser(seat, name, url)
+    # Underlying pages can contain the same word. Verify the button itself.
+    click_prompt_button(seat, image, 'Enpass', '90x30+595+422', (640, 437))
 
 
 def dismiss_chooser(seat, name, url):

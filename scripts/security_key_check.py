@@ -203,6 +203,7 @@ def check_success(seat, origin, log):
     click_text(seat, chooser, "USB")
     prompt = wait_dialog(seat, "Security key", ["Cancel"], "usb-prompt", timeout=10)
     del prompt
+    (seat.out / 'touch').touch()
     focus_app(seat, "browser")
     page = wait_page(seat, "assertion-verified", "VERIFIED")
     if verified_count(log) != 1:
@@ -222,6 +223,7 @@ def check_cancellations(seat, page, origin, log):
             f"chooser cancellation produced an assertion:\n{log.read_text()}"
         )
 
+    (seat.out / 'touch').unlink()
     chooser = request_assertion(seat, page, "cancel-usb-chooser", origin)
     click_text(seat, chooser, "USB")
     prompt = wait_dialog(seat, "Security key", ["Cancel"], "cancel-usb-prompt")
@@ -284,6 +286,7 @@ def main():
         with tempfile.TemporaryDirectory(prefix="browser-security-key-home-") as home:
             env = {
                 "HOME": home,
+                "BROWSER_SECURITY_KEY_TOUCH": str(out / 'touch'),
                 "RUST_LOG": "browser=debug,warn",
                 "LD_PRELOAD": str(interposer),
                 "BROWSER_SECURITY_KEY_PRIVATE_KEY": str(private_key),

@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static const char *const device_path = "test-only://controlled-security-key";
 static const unsigned char credential_id[] = "controlled-test-security-key";
@@ -176,6 +177,12 @@ int fido_dev_get_assert(fido_dev_t *device, fido_assert_t *assertion,
   if (device == NULL || assertion == NULL)
     return -1;
   record_call("get_assert");
+  const char *touch = getenv("BROWSER_SECURITY_KEY_TOUCH");
+  if (touch) {
+    unsigned int ticks = 0;
+    while (access(touch, F_OK) != 0 && ++ticks < 300) usleep(100000);
+    if (access(touch, F_OK) != 0) return FIDO_ERR_OPERATION_DENIED;
+  }
   atomic_store(&response_ready, 0);
   if (!atomic_load(&allow_request_seen) || !atomic_load(&up_required) ||
       !atomic_load(&uv_required))
