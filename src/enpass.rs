@@ -15,6 +15,7 @@ use url::Url;
 const MAX_FRAME_SIZE: usize = 1024 * 1024;
 const MAX_PAGE_MESSAGE_SIZE: usize = 64 * 1024;
 const MIN_CHALLENGE_BYTES: usize = 16;
+const MAX_CHALLENGE_BYTES: usize = 4096;
 const MAX_BUFFER_BYTES: usize = 1024;
 const MAX_ALLOW_CREDENTIALS: usize = 64;
 const MAX_RP_ID_LENGTH: usize = 253;
@@ -159,7 +160,7 @@ fn encoded_length(bytes: usize) -> usize {
 
 fn validate_page_bounds(rp_id: &str, challenge: &str, credentials: &[String]) -> Result<()> {
     ensure!(rp_id.len() <= MAX_RP_ID_LENGTH, "RP ID too long");
-    let challenge_range = encoded_length(MIN_CHALLENGE_BYTES)..=encoded_length(MAX_BUFFER_BYTES);
+    let challenge_range = encoded_length(MIN_CHALLENGE_BYTES)..=encoded_length(MAX_CHALLENGE_BYTES);
     ensure!(
         challenge_range.contains(&challenge.len()),
         "challenge size out of bounds"
@@ -670,7 +671,13 @@ mod tests {
 
     #[test]
     fn enforces_challenge_and_credential_byte_limits() {
-        for (size, accepted) in [(15, false), (16, true), (1024, true), (1025, false)] {
+        for (size, accepted) in [
+            (15, false),
+            (16, true),
+            (1025, true),
+            (4096, true),
+            (4097, false),
+        ] {
             let mut page = page_request();
             page.challenge = URL_SAFE_NO_PAD.encode(vec![0; size]);
             assert_eq!(

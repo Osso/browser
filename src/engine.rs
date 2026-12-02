@@ -559,9 +559,6 @@ struct BoundPasskeyMessage {
 #[derive(serde::Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum PasskeyMessage {
-    Trace {
-        stage: String,
-    },
     OpenLogins {
         document_origin: String,
         username_only: bool,
@@ -846,37 +843,6 @@ fn route_passkey_message(
         return;
     };
     match message.message {
-        PasskeyMessage::Trace { stage } => {
-            if matches!(
-                stage.as_str(),
-                "installed"
-                    | "json-parser"
-                    | "no-json-parser"
-                    | "capabilities"
-                    | "no-capabilities"
-                    | "explicit"
-                    | "conditional"
-                    | "other-get"
-                    | "parser-error"
-                    | "capabilities-error"
-                    | "page-error"
-                    | "describe-error"
-                    | "aborted"
-                    | "encoded"
-                    | "invalid-shape"
-                    | "challenge-empty"
-                    | "challenge-short"
-                    | "challenge-encoding"
-                    | "challenge-over-1k"
-                    | "challenge-over-4k"
-                    | "list-bound"
-                    | "other-bound"
-                    | "relay-forward"
-            ) {
-                log::debug!(target: "browser::passkey_receipt", "tab {tab}: API stage {stage}");
-            }
-            respond(serde_json::json!({}));
-        }
         PasskeyMessage::OpenLogins {
             document_origin,
             username_only,
@@ -897,7 +863,6 @@ fn route_passkey_message(
             respond(serde_json::json!({}));
         }
         PasskeyMessage::Get { id, page } => {
-            log::debug!(target: "browser::passkey_receipt", "tab {tab}: request reached native validation");
             start_passkey_request(tab, &state, &view, id, page, respond);
         }
         PasskeyMessage::Cancel { id } => {
@@ -943,7 +908,6 @@ fn start_passkey_request(
         respond(serde_json::json!({"type": "not_allowed"}));
         return;
     };
-    log::debug!(target: "browser::passkey_receipt", "tab {tab}: opening provider chooser");
     let weak_state = Rc::downgrade(state);
     let task = glib::MainContext::default().spawn_local(async move {
         let result = crate::security_key::choose_and_request_assertion(tab, &request).await;

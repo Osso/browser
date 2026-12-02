@@ -95,7 +95,7 @@ test("out-of-bounds requests reply not_allowed without contacting native WebKit"
   const page = browser();
   const cases = [
     { challenge: base64url(15) },
-    { challenge: base64url(1025) },
+    { challenge: base64url(4097) },
     { allow_credentials: Array(65).fill(base64url(1)) },
     { allow_credentials: [base64url(1025)] },
     { rp_id: "r".repeat(254) },
@@ -115,7 +115,7 @@ test("out-of-bounds requests reply not_allowed without contacting native WebKit"
 test("the exact field limits are accepted within the total message budget", () => {
   const page = browser();
   const fields = {
-    challenge: base64url(1024),
+    challenge: base64url(4096),
     allow_credentials: [base64url(1024), ...Array(63).fill(base64url(1))],
     rp_id: "r".repeat(253),
   };

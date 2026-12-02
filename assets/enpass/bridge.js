@@ -8,6 +8,7 @@
   const enpass = window.webkit?.messageHandlers?.enpass;
   const postMessage = enpass?.postMessage?.bind(enpass);
   const MIN_CHALLENGE_BYTES = 16;
+  const MAX_CHALLENGE_BYTES = 4096;
   const MAX_BUFFER_BYTES = 1024;
   const MAX_CREDENTIALS = 64;
   const MAX_RP_ID_LENGTH = 253;
@@ -37,14 +38,14 @@
     return validIds && validTimeout;
   }
 
-  function boundedBase64url(text, minBytes = 0) {
+  function boundedBase64url(text, minBytes = 0, maxBytes = MAX_BUFFER_BYTES) {
     const byteLength = Math.floor(text.length * 3 / 4);
-    if (byteLength < minBytes || byteLength > MAX_BUFFER_BYTES) return false;
+    if (byteLength < minBytes || byteLength > maxBytes) return false;
     return text.length % 4 !== 1 && !/[^A-Za-z0-9_-]/.test(text);
   }
 
   function withinBounds(request) {
-    if (!boundedBase64url(request.challenge, MIN_CHALLENGE_BYTES)) return false;
+    if (!boundedBase64url(request.challenge, MIN_CHALLENGE_BYTES, MAX_CHALLENGE_BYTES)) return false;
     if (request.allow_credentials.length > MAX_CREDENTIALS) return false;
     if (!request.allow_credentials.every((id) => boundedBase64url(id))) return false;
     if (request.rp_id.length > MAX_RP_ID_LENGTH) return false;
@@ -92,16 +93,9 @@
     const message = readMessage(event);
     if (!message) return;
     if (message.id === activeId || seenIds.has(message.id)) return;
-    if (!validRequest(message)) { traceStage('invalid-shape'); return; }
+    if (!validRequest(message)) return;
     const request = nativeRequest(message);
     if (!withinBounds(request)) {
-      if (!boundedBase64url(request.challenge, MIN_CHALLENGE_BYTES)) {
-        const size = Math.floor(request.challenge.length * 3 / 4);
-        const range = size === 0 ? 'empty' : size < MIN_CHALLENGE_BYTES ? 'short' : size <= MAX_BUFFER_BYTES ? 'encoding' : size <= 4096 ? 'over-1k' : 'over-4k';
-        traceStage(`challenge-${range}`);
-      }
-      else if (request.allow_credentials.length > MAX_CREDENTIALS) traceStage('list-bound');
-      else traceStage('other-bound');
       postReply(message.id, { type: "not_allowed" });
       return;
     }
@@ -110,7 +104,6 @@
       postReply(message.id, { type: "denied", message: "A passkey request is already pending." });
       return;
     }
-    traceStage('relay-forward');
     forwardRequest(request);
   }
 
@@ -125,16 +118,6 @@
     }
   }
 
-  let traceStage = () => {};
-  if (self.origin === 'https://accounts.google.com') {
-    const stages = new Set(['installed', 'json-parser', 'no-json-parser', 'capabilities', 'no-capabilities', 'explicit', 'conditional', 'other-get', 'parser-error', 'capabilities-error', 'page-error', 'describe-error', 'aborted', 'encoded', 'invalid-shape', 'challenge-empty', 'challenge-short', 'challenge-encoding', 'challenge-over-1k', 'challenge-over-4k', 'list-bound', 'other-bound', 'relay-forward']);
-    traceStage = stage => {
-      if (stages.delete(stage)) void postMessage({type: 'trace', stage}).catch(() => console.debug('Passkey stage unavailable'));
-    };
-    document.addEventListener('enpass-passkey-stage', event => {
-      if (event.target === document) traceStage(event.detail);
-    });
-  }
   document.addEventListener(REQUEST, onRequest);
   document.addEventListener(CANCEL, onCancel);
 }

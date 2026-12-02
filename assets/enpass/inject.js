@@ -172,21 +172,12 @@
     }
   }
 
-  const traceGoogle = location.origin === 'https://accounts.google.com';
-  function trace(stage) {
-    if (traceGoogle) dispatchEvent(new Event('enpass-passkey-stage', {detail: stage}));
-  }
-
   async function get(options) {
-    trace(options?.publicKey ? (options.mediation === 'conditional' ? 'conditional' : 'explicit') : 'other-get');
     const handled = options?.publicKey && options.mediation !== "conditional";
     if (!handled) return fallback(options);
 
-    if (options.signal?.aborted) { trace('aborted'); throw abortReason(options.signal); }
-    let request;
-    try { request = describeRequest(options.publicKey); } catch (error) { trace('describe-error'); throw error; }
-    trace('encoded');
-    const reply = await askEnpass(request, options.signal);
+    if (options.signal?.aborted) throw abortReason(options.signal);
+    const reply = await askEnpass(describeRequest(options.publicKey), options.signal);
     if (options.signal?.aborted) throw abortReason(options.signal);
     return resolveReply(reply, options);
   }
@@ -210,19 +201,4 @@
   }
 
   installCredentialAPI();
-  if (traceGoogle) {
-    document.addEventListener('DOMContentLoaded', () => {
-      trace('installed');
-      trace(typeof window.PublicKeyCredential.parseRequestOptionsFromJSON === 'function' ? 'json-parser' : 'no-json-parser');
-      trace(typeof window.PublicKeyCredential.getClientCapabilities === 'function' ? 'capabilities' : 'no-capabilities');
-    }, {once: true});
-    const classify = (message) => {
-      if (typeof message !== 'string') return;
-      if (message.includes('parseRequestOptionsFromJSON')) trace('parser-error');
-      else if (message.includes('getClientCapabilities')) trace('capabilities-error');
-      else trace('page-error');
-    };
-    window.addEventListener('error', e => classify(e.message));
-    window.addEventListener('unhandledrejection', e => classify(e.reason?.message));
-  }
 }
