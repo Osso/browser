@@ -482,7 +482,14 @@ fn origin_and_host(url: &str) -> Option<(&str, &str)> {
     let (scheme, rest) = url.split_once("://")?;
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let authority = &rest[..end];
-    let host = authority.split(':').next().unwrap_or(authority);
+    let host = if authority.starts_with('[') {
+        // An IPv6 host includes its brackets; only a colon after ']' starts a port.
+        &authority[..=authority.find(']')?]
+    } else {
+        authority
+            .split_once(':')
+            .map_or(authority, |(host, _)| host)
+    };
     (!host.is_empty()).then(|| (&url[..scheme.len() + 3 + end], host))
 }
 
@@ -1201,6 +1208,34 @@ mod tests {
         // atlas.test, three pages on port 8101 beat two visits on port 8102.
         let result = history.suggestions("atlas", 3, at(600_000));
         assert_eq!(result.autofill.as_deref(), Some("http://atlas.test:8101/"));
+    }
+
+    #[test]
+    fn autofill_counts_each_ipv6_host_separately_across_ports() {
+        let temp = TempHistory::new();
+        let mut history = temp.open();
+        let mut minute = 0;
+        for (authority, visits) in [
+            ("[2001:db8::a]:8101", 3),
+            ("[2001:db8::a]", 2),
+            ("[2001:db8::b]:8103", 4),
+        ] {
+            for _ in 0..visits {
+                minute += 1;
+                history
+                    .record_visit(
+                        &format!("http://{authority}/page"),
+                        "Sample",
+                        at(minute * 60_000),
+                    )
+                    .unwrap();
+            }
+        }
+        let matches = history.suggestions("[2001", 3, at(600_000));
+        assert_eq!(
+            matches.autofill.as_deref(),
+            Some("http://[2001:db8::a]:8101/")
+        );
     }
 
     #[test]
