@@ -15,7 +15,6 @@ use std::time::Duration;
 
 const MAX_REQUEST_BYTES: usize = 16 * 1024;
 const MAX_REPLY_BYTES: usize = 1024 * 1024;
-const MAX_EMAIL_ARGUMENT_BYTES: usize = 4 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(2);
 const DISPATCH_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -28,7 +27,8 @@ pub enum SharedCommand {
     Click(String),
     Press(String),
     Open(String),
-    Email(String),
+    Fill(String, String),
+    Type(String, String),
 }
 
 impl fmt::Debug for SharedCommand {
@@ -42,7 +42,16 @@ impl fmt::Debug for SharedCommand {
             Self::Click(_) => formatter.debug_tuple("Click").field(&"<redacted>").finish(),
             Self::Press(_) => formatter.debug_tuple("Press").field(&"<redacted>").finish(),
             Self::Open(_) => formatter.debug_tuple("Open").field(&"<redacted>").finish(),
-            Self::Email(_) => formatter.debug_tuple("Email").field(&"<redacted>").finish(),
+            Self::Fill(_, _) => formatter
+                .debug_tuple("Fill")
+                .field(&"<redacted>")
+                .field(&"<redacted>")
+                .finish(),
+            Self::Type(_, _) => formatter
+                .debug_tuple("Type")
+                .field(&"<redacted>")
+                .field(&"<redacted>")
+                .finish(),
         }
     }
 }
@@ -330,19 +339,22 @@ fn parse_request(request: &Value) -> Result<(u64, Option<String>, SharedCommand)
         "click" => SharedCommand::Click(argument()?),
         "press" => SharedCommand::Press(argument()?),
         "open" => SharedCommand::Open(argument()?),
-        "email" => {
-            let identifier = argument()?;
-            if identifier.trim().is_empty() {
-                return Err("email requires a nonblank account identifier".into());
-            }
-            if identifier.len() > MAX_EMAIL_ARGUMENT_BYTES {
-                return Err("email account identifier exceeds size limit".into());
-            }
-            SharedCommand::Email(identifier)
+        "fill" => {
+            let [selector, text] = parse_selector_text(&argument()?)?;
+            SharedCommand::Fill(selector, text)
+        }
+        "type" => {
+            let [selector, text] = parse_selector_text(&argument()?)?;
+            SharedCommand::Type(selector, text)
         }
         _ => return Err("unknown command".into()),
     };
     Ok((tab, instance, command))
+}
+
+fn parse_selector_text(argument: &str) -> Result<[String; 2], String> {
+    serde_json::from_str(argument)
+        .map_err(|_| "command argument must be a JSON array of two strings".to_string())
 }
 
 fn dispatch_command(
@@ -450,6 +462,7 @@ mod tests {
             serde_json::from_str::<Value>(&response).unwrap(),
             json!({"ok": false, "error": "unknown tab"})
         );
+        drop(listener);
 
         let listener = listen(|_tab, _instance, _command, _reply| {
             panic!("unknown commands must not dispatch")
@@ -469,22 +482,32 @@ mod tests {
     }
 
     #[test]
-    fn accepts_only_bounded_nonblank_email_identifiers() {
-        let request = json!({"tab": 9, "command": "email", "argument": "reader@example.test"});
-        let (tab, instance, command) = parse_request(&request).unwrap();
+    fn parses_fill_and_type_arguments_and_redacts_values() {
+        let fill = json!({"tab": 9, "command": "fill", "argument": "[\"#search\",\"query\"]"});
+        let (tab, instance, command) = parse_request(&fill).unwrap();
         assert_eq!(tab, 9);
         assert_eq!(instance, None);
         assert!(matches!(
             &command,
-            SharedCommand::Email(identifier) if identifier == "reader@example.test"
+            SharedCommand::Fill(selector, text) if selector == "#search" && text == "query"
         ));
-        assert!(!format!("{command:?}").contains("reader@example.test"));
+        assert!(!format!("{command:?}").contains("#search"));
+        assert!(!format!("{command:?}").contains("query"));
+
+        let kind = json!({"tab": 9, "command": "type", "argument": "[\"#search\",\"next\"]"});
+        let (_, _, command) = parse_request(&kind).unwrap();
+        assert!(matches!(
+            &command,
+            SharedCommand::Type(selector, text) if selector == "#search" && text == "next"
+        ));
+        assert!(!format!("{command:?}").contains("#search"));
+        assert!(!format!("{command:?}").contains("next"));
         assert!(
             !format!("{:?}", SharedCommand::Text("page contents".into())).contains("page contents")
         );
 
-        for identifier in [" \t ".to_string(), "a".repeat(MAX_EMAIL_ARGUMENT_BYTES + 1)] {
-            let request = json!({"tab": 9, "command": "email", "argument": identifier});
+        for argument in ["not-json", "[\"#search\"]", "[\"#search\",1]"] {
+            let request = json!({"tab": 9, "command": "fill", "argument": argument});
             assert!(parse_request(&request).is_err());
         }
 
@@ -494,6 +517,7 @@ mod tests {
         assert_eq!(instance.as_deref(), Some("session-a"));
         assert!(matches!(command, SharedCommand::List));
         assert!(parse_request(&json!({"tab": 0, "instance": 1, "command": "list"})).is_err());
+        assert!(parse_request(&json!({"tab": 9, "command": "email", "argument": "x"})).is_err());
     }
 
     #[test]
