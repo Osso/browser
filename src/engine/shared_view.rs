@@ -46,7 +46,7 @@ case 'text': return target ? (document.querySelector(target)?.innerText || '') :
 case 'click': {
     const element = document.querySelector(target);
     if (!element) throw new Error('Element not found');
-    element.scrollIntoView({block: 'center', inline: 'center'});
+    element.scrollIntoView({behavior: 'instant', block: 'center', inline: 'center'});
     const rect = element.getBoundingClientRect();
     return {x: rect.x, y: rect.y, width: rect.width, height: rect.height};
 }
