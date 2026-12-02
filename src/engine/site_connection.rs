@@ -173,7 +173,6 @@ struct RejectedLoad {
     uri: String,
     cert: Certificate,
     tls_certificate: gio::TlsCertificate,
-    tls_errors: gio::TlsCertificateFlags,
     trust_available: bool,
     started_error_page: bool,
 }
@@ -196,7 +195,7 @@ impl RejectedLoad {
 }
 
 pub(super) struct ConnectionSignals {
-    handlers: [glib::SignalHandlerId; 4],
+    handlers: [glib::SignalHandlerId; 3],
     rejected_load: Rc<RefCell<Option<RejectedLoad>>>,
     allow_trust: bool,
 }
@@ -252,42 +251,25 @@ pub(super) fn connect_signals(
     });
     let tx = events.clone();
     let pending = rejected_load.clone();
-    let rejection = view.connect_load_failed_with_tls_errors(move |_, uri, cert, tls_errors| {
-        if let Ok(url) = Url::parse(uri) {
-            let failure = RejectedLoad {
-                url,
-                uri: uri.to_owned(),
-                cert: Certificate::read(cert),
-                tls_certificate: cert.clone(),
-                tls_errors,
-                trust_available: allow_trust,
-                started_error_page: false,
-            };
-            publish(&tx, tab, failure.connection());
-            pending.replace(Some(failure));
-        }
-        false // Let load-failed install the local TLS error page.
-    });
-    let pending = rejected_load.clone();
-    let error_page = view.connect_load_failed(move |view, _, uri, _| {
-        let current_uri = view.uri();
-        let details = {
-            let rejected = pending.borrow();
-            rejected.as_ref().and_then(|failure| {
-                if !error_page_matches(current_uri.as_deref(), uri, Some(failure.uri.as_str())) {
-                    return None;
-                }
-                Some((
-                    tls_host(&failure.url)?,
-                    tls_error_reason(failure.tls_errors),
-                ))
-            })
-        };
-        let Some((hostname, reason)) = details else {
+    let rejection = view.connect_load_failed_with_tls_errors(move |view, uri, cert, errors| {
+        let Ok(url) = Url::parse(uri) else {
             return false;
         };
-        let html = super::tls_error_page::render(&hostname, reason);
-        view.load_alternate_html(&html, uri, Some(uri));
+        let Some(host) = tls_host(&url) else {
+            return false;
+        };
+        let failure = RejectedLoad {
+            url,
+            uri: uri.to_owned(),
+            cert: Certificate::read(cert),
+            tls_certificate: cert.clone(),
+            trust_available: allow_trust,
+            started_error_page: false,
+        };
+        publish(&tx, tab, failure.connection());
+        pending.replace(Some(failure));
+        let html = super::tls_error_page::render(&host, tls_error_reason(errors));
+        view.load_alternate_html(&html, uri, None);
         true
     });
     let tx = events.clone();
@@ -298,18 +280,10 @@ pub(super) fn connect_signals(
     });
     publish(events, tab, SiteConnection::Unavailable);
     ConnectionSignals {
-        handlers: [load, rejection, error_page, terminated],
+        handlers: [load, rejection, terminated],
         rejected_load,
         allow_trust,
     }
-}
-
-fn error_page_matches(
-    current_uri: Option<&str>,
-    failing_uri: &str,
-    rejected_uri: Option<&str>,
-) -> bool {
-    current_uri == Some(failing_uri) && rejected_uri == Some(failing_uri)
 }
 
 fn tls_error_reason(errors: gio::TlsCertificateFlags) -> &'static str {
@@ -356,7 +330,7 @@ fn track_load(
 ) -> Option<SiteConnection> {
     match event {
         LoadEvent::Started => {
-            // WebKit commits its stock TLS error page at the failing URL.
+            // WebKit commits our alternate document at the failing URL.
             // Keep the certificate until another navigation starts.
             let started_error_page = rejected_load
                 .as_mut()
@@ -459,26 +433,6 @@ mod tests {
         assert!(!start_error_page(&url, &mut started, Some(&unrelated)));
         assert!(start_error_page(&url, &mut started, Some(&url)));
         assert!(!start_error_page(&url, &mut started, Some(&url)));
-    }
-
-    #[test]
-    fn tls_error_page_requires_the_current_and_rejected_uri() {
-        let failed_uri = "https://localhost:8443/path";
-        assert!(error_page_matches(
-            Some(failed_uri),
-            failed_uri,
-            Some(failed_uri)
-        ));
-        assert!(!error_page_matches(
-            Some("https://localhost:8443/other"),
-            failed_uri,
-            Some(failed_uri)
-        ));
-        assert!(!error_page_matches(
-            Some(failed_uri),
-            failed_uri,
-            Some("https://localhost:8443/other")
-        ));
     }
 
     #[test]

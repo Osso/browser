@@ -48,8 +48,8 @@ pub(super) fn render(hostname: &str, reason: &str) -> String {
 </head>
 <body>
   <main>
-    <div class="mark" aria-hidden="true">
-      <svg viewBox="0 0 40 46" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <div class="mark">
+      <svg aria-hidden="true" viewBox="0 0 40 46" fill="none" xmlns="http://www.w3.org/2000/svg">
         <path d="M20 2 36 8v12c0 10-6.8 18.2-16 24C10.8 38.2 4 30 4 20V8l16-6Z" stroke="currentColor" stroke-width="3"/>
         <path d="M20 13v11m0 6v.2" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/>
       </svg>
