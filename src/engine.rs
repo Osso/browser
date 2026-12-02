@@ -942,7 +942,8 @@ async fn evaluate_login_fill(
         let args = glib::VariantDict::new(None);
         args.insert("origin", origin);
         args.insert("documentId", document_id);
-        args.insert("inline", inline);
+        // WPE's JavaScript argument dictionary accepts numbers, not GVariant booleans.
+        args.insert("inline", i32::from(inline));
         args.insert("login", login.as_str());
         view.call_async_javascript_function_future(
             LOGIN_FILL_BODY,
