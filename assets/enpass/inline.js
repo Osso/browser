@@ -38,6 +38,23 @@
           && rect.left < innerWidth && rect.top < innerHeight;
       }
 
+      // Use the Enpass GUI's E and violet dot. Build SVG nodes directly so the
+      // icon does not require a remote image, a data URL, or an HTML parser.
+      function appIcon() {
+        function svgNode(name, attributes) {
+          const node = doc.createElementNS("http://www.w3.org/2000/svg", name);
+          for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+          return node;
+        }
+        const svg = svgNode("svg", { viewBox: "0 0 64 64", "aria-hidden": "true" });
+        svg.append(
+          svgNode("rect", { width: 64, height: 64, rx: 14, fill: "#0a0a0c" }),
+          svgNode("path", { d: "M22 20h20v6H28.5v5H40v6H28.5v5H42v6H22z", fill: "#ededef" }),
+          svgNode("circle", { cx: 46, cy: 44, r: 4, fill: "#5e6ad2" }),
+        );
+        return svg;
+      }
+
       function createButton() {
         if (host || !doc.documentElement) return Boolean(host);
         host = doc.createElement("span");
@@ -51,17 +68,11 @@
             background: #fff; color: #202833; box-shadow: 0 1px 4px #0008;
             cursor: pointer; pointer-events: auto; }
           button:hover, button:focus-visible { background: #e8edf3; outline: 2px solid #475569; }
-          svg { width: 16px; height: 16px; fill: currentColor; }
+          svg { display: block; width: 18px; height: 18px; }
         `;
         button.type = "button";
         button.setAttribute("aria-label", "Open Enpass logins");
-        const icon = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
-        icon.setAttribute("viewBox", "0 0 24 24");
-        icon.setAttribute("aria-hidden", "true");
-        const path = doc.createElementNS("http://www.w3.org/2000/svg", "path");
-        path.setAttribute("d", "M7 14a5 5 0 1 1 4.58 2.99L10 18.58V21H7v-3H4v-3.17l3.09-3.09A5 5 0 0 1 7 14Zm0-2a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z");
-        icon.append(path);
-        button.append(icon);
+        button.append(appIcon());
         shadow.append(style, button);
         doc.documentElement.append(host);
         button.addEventListener("pointerdown", (event) => event.preventDefault());

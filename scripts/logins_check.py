@@ -225,8 +225,9 @@ def check_inline_key(seat, label, screenshot_name, ready_text):
     while True:
         focused = seat.screenshot(f"{screenshot_name}-focused-key")
         with Image.open(focused) as screenshot:
-            region = screenshot.convert("L").crop((x - 12, y - 12, x + 12, y + 12))
-            if sum(region.histogram()[:100]) >= 8:
+            region = screenshot.convert("RGB").crop((x - 12, y - 12, x + 12, y + 12))
+            # The app mark has a violet dot; a dark button or the old key cannot pass.
+            if any(b > 150 and b - r > 70 and b - g > 60 for r, g, b in region.getdata()):
                 break
         assert time.monotonic() < deadline, f"no {label} key at {(x, y)}: {focused}"
         time.sleep(0.1)
