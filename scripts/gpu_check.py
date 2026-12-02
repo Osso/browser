@@ -37,7 +37,7 @@ def make_clips(directory: Path):
 
 
 def process_ticks(pid: str) -> int:
-    fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+    fields = Path(f"/proc/{pid}/stat").read_bytes().rsplit(b")", 1)[1].split()
     return int(fields[11]) + int(fields[12])
 
 
@@ -53,7 +53,7 @@ def is_new_web_process(proc: Path) -> bool:
     try:
         if b"WPEWebProcess" not in (proc / "cmdline").read_bytes():
             return False
-        started = int((proc / "stat").read_text().rsplit(")", 1)[1].split()[19]) / HZ
+        started = int((proc / "stat").read_bytes().rsplit(b")", 1)[1].split()[19]) / HZ
     except OSError:
         return False
     uptime = float(Path("/proc/uptime").read_text().split()[0])
