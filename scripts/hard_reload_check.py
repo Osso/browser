@@ -30,6 +30,19 @@ class Handler(BaseHTTPRequestHandler):
             )
             body, mime = b"", "text/plain"
         elif url.path == "/version.js":
+            print(
+                "script GET",
+                self.server.version,
+                "Cache-Control:",
+                self.headers.get("Cache-Control"),
+                "If-None-Match:",
+                self.headers.get("If-None-Match"),
+                flush=True,
+            )
+            if self.headers.get("If-None-Match") == '"fixture"':
+                self.send_response(304)
+                self.end_headers()
+                return
             body = f"const version = {self.server.version};".encode()
             cache, mime = "public, max-age=86400, immutable", "application/javascript"
         elif url.path in ("/first.html", "/second.html"):
@@ -38,6 +51,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         self.send_response(200)
+        if url.path == "/version.js":
+            self.send_header("ETag", '"fixture"')
         self.send_header("Content-Type", mime)
         self.send_header("Cache-Control", cache)
         self.send_header("Content-Length", str(len(body)))
@@ -60,12 +75,12 @@ def check(out, binary):
         with Seat([str(binary)], out, scale=1.0) as seat:
             seat.wait_for_window("browser")
             expect(server, "/second.html", 1, "empty")
-            server.version = 2
             seat.click(160, TAB_LIST_TOP + TAB_PITCH // 2)
-            expect(
-                server, "/first.html", 1, "saved"
-            )  # New page reuses the cached script.
+            expect(server, "/first.html", 1, "saved")
             seat.click(650, 330)
+            server.version = 2
+            seat.key("r", ("ctrl",))
+            expect(server, "/first.html", 1, "saved")
             for key, mods in [("r", ("ctrl", "shift")), ("F5", ("ctrl",))]:
                 seat.key(key, mods)
                 expect(server, "/first.html", server.version, "saved")
