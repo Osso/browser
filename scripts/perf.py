@@ -64,17 +64,29 @@ def find_app(seat: Seat, binary: str) -> int:
     raise RuntimeError("browser process not found in the seat")
 
 
+def read_cpu_sample(app: int, pids) -> dict[int, float]:
+    sample = {}
+    for pid in pids:
+        try:
+            sample[pid] = cpu_seconds(pid)
+        except (FileNotFoundError, ProcessLookupError) as error:
+            if pid == app:
+                raise RuntimeError(
+                    f"browser process {app} exited during CPU sampling"
+                ) from error
+    return sample
+
+
 def sample_cpu(app: int, seconds: float) -> dict[str, float]:
     """CPU use in percent of one core, per process name, over `seconds`."""
     tree = process_tree(app)
-    before = {pid: cpu_seconds(pid) for pid in tree}
+    before = read_cpu_sample(app, tree)
     time.sleep(seconds)
+    after = read_cpu_sample(app, before)
     usage: dict[str, float] = {}
-    for pid, name in tree.items():
-        try:
-            spent = cpu_seconds(pid) - before[pid]
-        except OSError:
-            continue
+    for pid, end in after.items():
+        name = tree[pid]
+        spent = end - before[pid]
         usage[name] = usage.get(name, 0.0) + 100.0 * spent / seconds
     return {name: round(pct, 1) for name, pct in sorted(usage.items())}
 

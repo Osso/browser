@@ -1,10 +1,12 @@
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from threading import Thread
 from pathlib import Path
 
-from perf import cpu_seconds, process_tree
+from perf import cpu_seconds, process_tree, sample_cpu
 
 SCRIPT = Path(__file__).with_name("perf.py")
 
@@ -27,6 +29,27 @@ class PerformanceProbeTest(unittest.TestCase):
                 self.assertGreaterEqual(cpu_seconds(child.pid), 0)
             finally:
                 child.stdin.close()
+
+    def test_only_an_exiting_browser_invalidates_the_sample(self):
+        for measure_child in (True, False):
+            with (
+                self.subTest(measure_child=measure_child),
+                subprocess.Popen(["sleep", "0.2"]) as child,
+            ):
+                reaper = Thread(target=child.wait)
+                reaper.start()
+                try:
+                    if measure_child:
+                        with self.assertRaisesRegex(
+                            RuntimeError, f"process {child.pid} exited"
+                        ):
+                            sample_cpu(child.pid, 0.5)
+                    else:
+                        usage = sample_cpu(os.getpid(), 0.5)
+                        self.assertNotIn("sleep", usage)
+                        self.assertIn(process_tree(os.getpid())[os.getpid()], usage)
+                finally:
+                    reaper.join()
 
     def test_invalid_duration_fails_before_creating_seat(self):
         with tempfile.TemporaryDirectory() as tmp:
