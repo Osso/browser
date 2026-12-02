@@ -22,7 +22,7 @@ from pathlib import Path
 from threading import Event
 
 from layout import ROOT
-from seat import RangeHandler, Seat, serve_fixtures
+from seat import RangeHandler, Seat, seat_processes, serve_fixtures
 CLOCK_TICKS = os.sysconf("SC_CLK_TCK")
 
 
@@ -59,7 +59,7 @@ def process_tree(root: int) -> dict[int, str]:
 
 
 def find_app(seat: Seat, binary: str) -> int:
-    for pid in process_tree(seat.proc.pid):
+    for pid in seat_processes(seat.runtime):
         try:
             if os.readlink(f"/proc/{pid}/exe") == os.path.realpath(binary):
                 return pid
