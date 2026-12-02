@@ -7,6 +7,7 @@ The test CA is trusted only inside this test's mount namespace.
 
 import argparse
 import functools
+import io
 import json
 import ssl
 import sys
@@ -26,6 +27,7 @@ from layout import (
     STYLE,
     TOOLBAR_CENTER_Y,
     TOOLBAR_HEIGHT,
+    page_crop,
     seat_px,
 )
 from seat import RangeHandler, Seat
