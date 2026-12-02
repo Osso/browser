@@ -48,7 +48,7 @@ browser integration and the Enpass app specs below for the socket contracts.
 
 - [ ] An authenticated CLI request must specify one ordinary non-private tab, its exact committed origin, and one exact username. Reject a missing, navigating, ineligible, or mismatched document without contacting Enpass.
 - [ ] Before sending `agent_fill`, require exactly one visible, enabled, writable password field in the top-frame document. On approval, revalidate the same document, exact password field, and any associated username field. Reject new, replaced, hidden, or ambiguous targets.
-- [ ] Enpass independently authorizes the requesting agent for the origin, document, tab, account, and request ID. Only a successful password reply for the requested username may fill. Do not use the native picker, simulate its actions, or fall back to another request.
+- [x] Every agent request requires separate native Enpass approval for its origin, document, tab, account, and request ID. Unlocking, manual pairing, and a previous approval do not approve an agent request. Only a successful password reply for the requested username may fill. Do not use the native picker, simulate its actions, or fall back to another request.
 - [ ] Permit only one pending fill operation per tab. A navigation, tab closure, or CLI caller disconnection cancels the pending Enpass connection; apply a 65-second browser timeout. Do not submit the form or return credential or field contents to the CLI or browser logs.
 
 ## How it works
