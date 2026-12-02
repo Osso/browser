@@ -1104,6 +1104,7 @@ struct EngineState {
     passkey_router: PasskeyRouter,
     automation: bool,
     automation_opener: Rc<std::cell::Cell<Option<TabId>>>,
+    automation_waiting: Rc<RefCell<Vec<TabId>>>,
 }
 
 impl EngineState {
@@ -1122,6 +1123,7 @@ impl EngineState {
             web_context.set_automation_allowed(true);
         }
         let automation_opener = Rc::new(std::cell::Cell::new(None));
+        let automation_waiting = Rc::new(RefCell::new(Vec::new()));
         let state = Self {
             keycodes: Keycodes::new(&display),
             display,
@@ -1141,6 +1143,7 @@ impl EngineState {
             passkey_router: PasskeyRouter::default(),
             automation,
             automation_opener,
+            automation_waiting,
         };
         if automation {
             state.connect_automation();
@@ -1159,6 +1162,7 @@ impl EngineState {
         let containers = self.containers.clone();
         let routes = self.routes.clone();
         let automation_opener = self.automation_opener.clone();
+        let automation_waiting = self.automation_waiting.clone();
         self.web_context
             .connect_automation_started(move |_, session| {
                 let application = ApplicationInfo::new();
@@ -1185,6 +1189,7 @@ impl EngineState {
                 let containers = containers.clone();
                 let routes = routes.clone();
                 let automation_opener = automation_opener.clone();
+                let automation_waiting = automation_waiting.clone();
                 session.connect_create_web_view(None, move |_| {
                     let network = context
                         .network_session_for_automation()
@@ -1222,10 +1227,7 @@ impl EngineState {
                             },
                         );
                     } else {
-                        report_failure(
-                            &events,
-                            "automation requested a tab before browser startup".into(),
-                        );
+                        automation_waiting.borrow_mut().push(tab);
                     }
                     web_view
                 });
@@ -1454,6 +1456,16 @@ impl EngineState {
         let (web_view, view) = self.build_view(window, container.as_ref()).ok()?;
         if self.automation {
             self.automation_opener.set(Some(tab));
+            for pending_tab in std::mem::take(&mut *self.automation_waiting.borrow_mut()) {
+                send_event(
+                    &self.events,
+                    Event::Opened {
+                        tab: pending_tab,
+                        opener: tab,
+                        background_url: None,
+                    },
+                );
+            }
         }
         if let Err(error) = self.presenter.borrow_mut().add(&view, surface) {
             report_failure(&self.events, format!("tab {tab} surface: {error}"));
