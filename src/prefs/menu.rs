@@ -57,7 +57,7 @@ const BOOKMARK_PANEL_ACTIONS: &[&str] = &[
     "edit_layout",
 ];
 
-const TAB_DEFAULT: &str = r#"["tools","move","reopen","sort_all","-","pin","duplicate","unload","copy_urls","edit_title","-","site_settings","close","edit_layout"]"#;
+const TAB_DEFAULT: &str = r#"["tools","move","reopen","sort_all","-","pin","duplicate","keep_loaded","unload","copy_urls","edit_title","-","site_settings","close","edit_layout"]"#;
 const PANEL_DEFAULT: &str = r#"["tools","sort","-","select_all","collapse","dedupe","close","-","save_bookmarks","restore_bookmarks","convert_bookmarks","-","settings","hide","remove_panel","-","link_bookmarks","unlink_bookmarks","new_panel","edit_layout"]"#;
 const TAB_ACTIONS: &[&str] = &[
     "tools",
@@ -78,6 +78,7 @@ const TAB_ACTIONS: &[&str] = &[
     "sort_all",
     "pin",
     "duplicate",
+    "keep_loaded",
     "copy_urls",
     "copy_titles",
     "copy_templates",

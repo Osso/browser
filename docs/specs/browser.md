@@ -370,6 +370,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [ ] Tab title, icon and audio updates coalesce for 150 ms by default. A delay of zero applies them immediately. Navigation and reload progress do not wait for the metadata delay.
 - [x] Set color marks a tab row (`tab_menu_check.py`: `rows`).
 - [ ] Set color marks a pinned tile; the seat probe checks the regular row mark only.
+- [x] **Keep loaded** in a tab’s right-click menu wakes the tab without selecting it, excludes it from idle sleep and unload actions, and loads it in the background when the session is restored. **Allow unloading** turns this off. This is per tab, not per site, and does not require pinning. Private tabs are not saved to disk.
 - [x] Unload dims the title and favicon but keeps the row or tile. If the active tab is targeted, a visible successor activates first; the last available tab stays active. Selecting a discarded tab creates a new view in its session, requests the page again, and restores back/forward history (`tab_menu_check.py`: `unload`, `audio`).
 - [x] Pin protection can prevent bulk unload and can also prevent explicit Unload. By default, pinned tabs are not protected (`tab_lifecycle.rs`: pin protection test; `tab_menu_check.py`: `unload`).
 - [x] Folded-branch unload is off by default. When enabled, it unloads inactive descendants after the configured delay (`tab_menu_check.py`: `folded_unload`; `tab_lifecycle.rs`: delay unit test).

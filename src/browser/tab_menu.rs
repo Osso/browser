@@ -119,6 +119,7 @@ pub(super) enum Action {
     Sort(SortKey, bool),
     SortTree(SortKey, bool),
     Pin(bool),
+    KeepLoaded(bool),
     Duplicate,
     Unload,
     UnloadBulk,
@@ -323,6 +324,18 @@ impl Browser {
             ids.len(),
             self.can_unload(ids),
             can_edit_title,
+        ));
+        let all_kept = ids
+            .iter()
+            .all(|id| self.tabs.get(id).is_some_and(|tab| tab.keep_loaded));
+        let label = if all_kept {
+            "Allow unloading"
+        } else {
+            "Keep loaded"
+        };
+        rows.push((
+            "keep_loaded",
+            Row::action(label, Action::KeepLoaded(!all_kept)),
         ));
         rows.extend(self.optional_tab_rows(ids, pinned));
         rows
