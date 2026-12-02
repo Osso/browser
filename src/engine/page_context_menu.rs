@@ -61,9 +61,14 @@ impl PageContextMenu {
     }
 
     fn publish(&self, tab: TabId, menu: &ContextMenu, events: &UnboundedSender<Event>) {
-        let invocation = NEXT_INVOCATION.fetch_add(1, Ordering::Relaxed);
         let mut items = Vec::new();
         let rows = collect_rows(menu, &mut items);
+        // WPE emits an empty context-menu signal when the DOM cancels the event.
+        if rows.is_empty() {
+            self.clear();
+            return;
+        }
+        let invocation = NEXT_INVOCATION.fetch_add(1, Ordering::Relaxed);
         *self.0.borrow_mut() = Some(MenuInvocation {
             id: invocation,
             items,
@@ -133,12 +138,25 @@ fn collect_row(item: ContextMenuItem, items: &mut Vec<ContextMenuItem>) -> PageC
         .and_then(|state| state.get::<bool>());
     PageContextMenuRow::Item {
         id,
-        label: item.title().unwrap_or_default().into(),
+        label: strip_mnemonics(&item.title().unwrap_or_default()),
         enabled,
         checked,
         is_paste,
         submenu,
     }
+}
+
+/// WebKit stock titles use underscores for keyboard mnemonics.
+fn strip_mnemonics(title: &str) -> String {
+    let mut chars = title.chars().peekable();
+    let mut label = String::new();
+    while let Some(ch) = chars.next() {
+        if ch == '_' && chars.next_if_eq(&'_').is_none() {
+            continue;
+        }
+        label.push(ch);
+    }
+    label
 }
 
 fn select_item(item: ContextMenuItem) -> Option<Selection> {
@@ -268,6 +286,7 @@ mod tests {
             let (tx, mut rx) = futures::channel::mpsc::unbounded();
             let state = PageContextMenu::connect(7, &view, &tx);
             wait_for_load(&view, || view.load_html(FIXTURE, None)).await;
+            glib::timeout_future(Duration::from_millis(250)).await;
 
             right_click(&view, 80.0, 30.0);
             let (first, position, rows) = receive_menu(&mut rx).await.expect("normal page menu");
@@ -277,11 +296,17 @@ mod tests {
             let encoded = serde_json::to_string(&rows).unwrap();
             assert_eq!(serde_json::from_str::<Vec<PageContextMenuRow>>(&encoded).unwrap(), rows);
 
-            state.clear();
             right_click(&view, 80.0, 130.0);
-            assert!(receive_menu(&mut rx).await.is_none(), "preventDefault must suppress the native menu signal");
+            assert!(receive_menu(&mut rx).await.is_none(), "preventDefault must suppress the page menu event");
             assert_eq!(view.title().as_deref(), Some("blocked"));
             assert!(state.take_selection(first, reload).is_none());
+
+            right_click(&view, 30.0, 208.0);
+            let (editable, _, rows) = receive_menu(&mut rx).await.expect("editable menu");
+            let paste = stock_item(&state, ContextMenuAction::Paste);
+            assert!(rows.iter().any(|row| matches!(row, PageContextMenuRow::Item { id, enabled: true, is_paste: true, .. } if *id == paste)));
+            assert!(matches!(state.take_selection(editable, paste), Some(Selection::Paste)));
+            assert!(state.take_selection(editable, paste).is_none());
 
             right_click(&view, 80.0, 30.0);
             let (second, _, _) = receive_menu(&mut rx).await.expect("second menu");
@@ -297,6 +322,7 @@ mod tests {
             };
             wait_for_load(&view, || activate_native(item)).await;
             assert!(state.take_selection(latest, reload).is_none());
+            glib::timeout_future(Duration::from_millis(250)).await;
 
             right_click(&view, 80.0, 30.0);
             let (before_navigation, _, _) = receive_menu(&mut rx).await.expect("menu before navigation");
