@@ -63,6 +63,8 @@ def download():
             delay = retry_delay(error, attempt)
             if delay > 30:
                 raise
+            if isinstance(error, HTTPError):
+                error.close()
             print(f'Download failed: {error}; retry in {delay:.1f}s', flush=True)
             time.sleep(delay)
 
