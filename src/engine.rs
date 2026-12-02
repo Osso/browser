@@ -26,6 +26,7 @@ use wpe_webkit::{
 };
 
 mod cli_page;
+mod inline_favicon;
 mod session_history;
 mod sessions;
 mod shared_view;
@@ -1875,6 +1876,7 @@ fn connect_signals(
     connect_navigation_signals(tab, web_view, events, private);
     if !private {
         session_history::connect_history_signals(tab, web_view, events);
+        inline_favicon::connect(tab, web_view, events);
     }
     connect_cursor_signal(tab, web_view, events);
     connect_state_signals(tab, web_view, events);
