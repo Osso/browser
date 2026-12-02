@@ -34,6 +34,20 @@ def wait_for_text(seat: Seat, expected: str, timeout: float = 12) -> str:
     raise AssertionError(f"Expected {expected!r} on screen; saw {last!r}")
 
 
+def wait_for_text_absent(
+    seat: Seat, expected: str, absent: str, timeout: float = 12
+) -> str:
+    deadline = time.monotonic() + timeout
+    last = ""
+    while time.monotonic() < deadline:
+        image = seat.screenshot("ui-checkpoint")
+        last = seat.text(image).lower()
+        if expected.lower() in last and absent.lower() not in last:
+            return last
+        time.sleep(0.2)
+    raise AssertionError(f"Expected {expected!r} without {absent!r}; saw {last!r}")
+
+
 def create_ca(directory: Path) -> tuple[Path, str]:
     pem = directory / "synthetic-ca.pem"
     key = directory / "synthetic-ca.key"
@@ -188,8 +202,12 @@ def run_check(binary: Path, out: Path) -> None:
                 f"expected={fingerprint}"
             )
         seat.click(480, 445)
-        cancelled = wait_for_text(seat, "No browser-only CA roots are installed")
-        if "review certificate before import" in cancelled or authority.exists():
+        wait_for_text_absent(
+            seat,
+            "No browser-only CA roots are installed",
+            "Review certificate before import",
+        )
+        if authority.exists():
             raise AssertionError("Cancel kept the preview or wrote a browser CA PEM")
         seat.screenshot("preview-cancelled")
 
@@ -208,7 +226,11 @@ def run_check(binary: Path, out: Path) -> None:
         wait_for_text(seat, "Confirm remove")
         seat.screenshot("remove-confirmation")
         seat.click(282, 371)
-        wait_for_text(seat, "No browser-only CA roots are installed")
+        wait_for_text_absent(
+            seat,
+            "No browser-only CA roots are installed",
+            "CN=Private Seat CA",
+        )
         if authority.exists():
             raise AssertionError(f"Removal left the browser CA PEM: {authority}")
         seat.screenshot("ca-removed")
