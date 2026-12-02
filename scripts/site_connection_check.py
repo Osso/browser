@@ -292,6 +292,32 @@ class SiteCheck(ToolbarCheck):
         return text
 
 
+def run_trust_rotation(binary, out, directory):
+    with ExitStack() as stack:
+        first_port, first_request, _ = stack.enter_context(
+            serve_page(directory, cert="trust-first")
+        )
+        replacement_port, replacement_request, _ = stack.enter_context(
+            serve_page(directory, cert="trust-replacement")
+        )
+        seat = stack.enter_context(
+            Seat([str(binary)], out, env={"RUST_LOG": "browser=debug,warn"}, scale=1.0)
+        )
+        seat.wait_for_window("browser")
+        check = SiteCheck(seat, "")
+        check.check(
+            "trust-gesture-retries-and-replacement-rejects",
+            lambda: check.trust_and_reject_replacement(
+                f"https://localhost:{first_port}/rejected",
+                first_request,
+                f"https://localhost:{replacement_port}/rejected",
+                replacement_request,
+            ),
+        )
+    (out / "results.json").write_text(json.dumps(check.results, indent=2) + "\n")
+    return all(result["status"] == "PASS" for result in check.results)
+
+
 def run_suite(binary, out, directory):
     with ExitStack() as stack:
         tls_port, tls_request, _ = stack.enter_context(
@@ -333,13 +359,15 @@ def main():
     parser.add_argument("out", type=Path)
     parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/browser")
     parser.add_argument("--fixture-directory", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--trust-rotation-only", action="store_true")
     args = parser.parse_args()
     out = args.out.resolve()
     if not out.is_relative_to("/tmp") or (out.exists() and any(out.iterdir())):
         parser.error("out must be a new or empty path under /tmp")
     binary = args.binary.resolve()
     if args.fixture_directory:
-        return 0 if run_suite(binary, out, args.fixture_directory) else 1
+        runner = run_trust_rotation if args.trust_rotation_only else run_suite
+        return 0 if runner(binary, out, args.fixture_directory) else 1
     with tempfile.TemporaryDirectory(prefix="browser-site-fixture-", dir="/tmp") as tmp:
         directory = Path(tmp)
         anchors = make_certificate(directory)
@@ -352,6 +380,8 @@ def main():
                    "--setenv", "no_proxy", "localhost,127.0.0.1",
                    "--setenv", "NO_PROXY", "localhost,127.0.0.1", "--", sys.executable,
                    Path(__file__).resolve(), out, "--binary", binary, "--fixture-directory", directory]
+        if args.trust_rotation_only:
+            command.append("--trust-rotation-only")
         return subprocess.run(command, check=False, timeout=220).returncode
 
 
