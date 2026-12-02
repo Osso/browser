@@ -51,7 +51,7 @@ Site information can offer **Trust this certificate** for an inspected rejected 
 
 - [x] Pages render through WPE WebKit; the binary does not link GTK, GDK or libadwaita (smoke: "binary links no GTK")
 - [x] Frames reach the window as DMA-BUFs attached to the tab's Wayland surface, never read back to the CPU (smoke: "frames reach the surface as imported DMA-BUFs")
-- [x] At a fractional scale, WebKit renders at device pixels (`scale_check.py`: `buffers are device pixels`)
+- [x] At output scale 13/12, imported WebKit buffers match the page width and height in device pixels within one pixel per axis (`scale_check.py`: `buffers are device pixels`).
 - [x] Closing the last browser window exits the process with status 0 (`scale_check.py`: `app exits after close-window`, `exit status 0`)
 - [ ] WebKit runs on its own thread; a frame import blocks only that thread
 - [ ] Only the active web tab in each window has a mapped view and a visible surface
