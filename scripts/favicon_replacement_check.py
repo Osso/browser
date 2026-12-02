@@ -33,8 +33,8 @@ def png_data(color):
 
 class PageHandler(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path == '/replace':
-            self.server.svg_checked.wait(timeout=25)
+        if self.path in self.server.checked:
+            self.server.checked[self.path].wait(timeout=25)
             self.send_response(204)
             self.end_headers()
             return
@@ -44,14 +44,13 @@ class PageHandler(BaseHTTPRequestHandler):
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,{quote(svg, safe='')}">
 <script>
 window.addEventListener('load', async () => {{
-  await fetch('/replace');
+  await fetch('/svg-checked');
   const link = document.createElement('link');
   link.rel = 'icon';
   link.href = 'data:image/png;base64,{png_data(INITIAL)}';
   document.head.append(link);
-  setTimeout(() => {{
-    link.href = 'data:image/png;base64,{png_data(REPLACEMENT)}';
-  }}, 1200);
+  await fetch('/png-checked');
+  link.href = 'data:image/png;base64,{png_data(REPLACEMENT)}';
 }});
 </script>
 <p>Favicon replacement fixture</p>""".encode()
@@ -76,8 +75,8 @@ def wait_for_pixels(session_path, expected, label, timeout=15):
             if tab.get("pinned") and last_key:
                 icon = session_path.parent / "session-icons" / f"{last_key}.png"
                 with Image.open(icon) as image:
-                    pixels = list(image.convert("RGB").getdata())
-                if len(pixels) >= 16 and pixels.count(expected) >= len(pixels) * 0.9:
+                    colors = image.convert("RGB").getcolors(32 * 32) or []
+                if any(color == expected and count >= 32 * 32 * 0.9 for count, color in colors):
                     return last_key
         except (FileNotFoundError, json.JSONDecodeError, KeyError):
             pass
@@ -88,7 +87,7 @@ def wait_for_pixels(session_path, expected, label, timeout=15):
 def check(out, binary):
     out.mkdir(parents=True, exist_ok=True)
     with ThreadingHTTPServer(("127.0.0.1", 0), PageHandler) as server:
-        server.svg_checked = threading.Event()
+        server.checked = {path: threading.Event() for path in ('/svg-checked', '/png-checked')}
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         url = f"http://127.0.0.1:{server.server_port}/management.html#/"
@@ -120,8 +119,14 @@ def check(out, binary):
             with Seat([str(binary)], out, scale=1.0) as seat:
                 seat.wait_for_window("browser")
                 wait_for_pixels(session_path, SVG_COLOR, "static SVG")
-                server.svg_checked.set()
+                with Image.open(seat.screenshot('svg-tab')) as screen:
+                    sidebar = screen.crop((0, 0, 250, screen.height)).convert('RGB')
+                    colors = sidebar.getcolors(sidebar.width * sidebar.height)
+                    if not any(color == SVG_COLOR and count >= 16 for count, color in colors):
+                        raise AssertionError('SVG favicon was saved but not painted in the sidebar')
+                server.checked['/svg-checked'].set()
                 initial_key = wait_for_pixels(session_path, INITIAL, "initial")
+                server.checked['/png-checked'].set()
                 replacement_key = wait_for_pixels(
                     session_path, REPLACEMENT, "replacement"
                 )
@@ -130,7 +135,8 @@ def check(out, binary):
                         "replacing the favicon did not update the saved icon"
                     )
         finally:
-            server.svg_checked.set()
+            for event in server.checked.values():
+                event.set()
             server.shutdown()
     print(
         f"PASS pinned favicon pixels changed; session icon keys: {initial_key} -> {replacement_key}"
