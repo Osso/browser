@@ -95,9 +95,13 @@ impl UrlStats {
             self.latest = index;
         }
         if self.recent_ms.len() == FRECENCY_SAMPLE {
+            if at_ms <= self.recent_ms[0] {
+                return;
+            }
             self.recent_ms.remove(0);
         }
-        self.recent_ms.push(at_ms);
+        let index = self.recent_ms.partition_point(|&sample| sample <= at_ms);
+        self.recent_ms.insert(index, at_ms);
     }
 
     /// Firefox matches every typed word against the URL or the title.
@@ -1057,6 +1061,32 @@ mod tests {
                 .visits
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn older_visits_appended_late_do_not_displace_recent_ranking_samples() {
+        let temp = TempHistory::new();
+        let mut history = temp.open();
+        let now = 110 * MS_PER_DAY as u64;
+        for (name, count, days_ago) in [("atlas", 10, 1), ("atlas", 10, 100), ("birch", 4, 1)] {
+            for minute in 0..count {
+                let time = now - days_ago * MS_PER_DAY as u64 + minute * 60_000;
+                history
+                    .record_visit(&format!("https://{name}.test/catalog"), name, at(time))
+                    .unwrap();
+            }
+        }
+        let ranked_titles = |history: &History| {
+            history
+                .suggestions("/catalog", 2, at(now))
+                .visits
+                .into_iter()
+                .map(|visit| visit.title)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ranked_titles(&history), ["atlas", "birch"]);
+        drop(history);
+        assert_eq!(ranked_titles(&temp.open()), ["atlas", "birch"]);
     }
 
     #[test]
