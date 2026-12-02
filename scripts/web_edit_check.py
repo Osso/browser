@@ -6,17 +6,16 @@ Each case uses a fresh profile, synthetic clipboard, and local HTML fixture.
 """
 
 import argparse
-from contextlib import contextmanager
 import json
-from pathlib import Path
 import subprocess
 import threading
 import time
+from contextlib import contextmanager
+from pathlib import Path
 
-from PIL import Image, ImageChops
-
-from layout import PAGE_X, SCREEN_WIDTH, SCREEN_HEIGHT, page_point
+from layout import PAGE_X, SCREEN_HEIGHT, SCREEN_WIDTH, page_point
 from links_check import navigate
+from PIL import Image, ImageChops
 from seat import ROOT, RangeHandler, Seat, serve_fixtures
 from sidebar_check import words
 
@@ -75,6 +74,7 @@ def clipboard(seat, text):
                 result = subprocess.run(
                     ["wl-paste", "--no-newline"],
                     env=env,
+                    check=False,
                     capture_output=True,
                     text=True,
                     timeout=3,
