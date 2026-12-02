@@ -28,6 +28,7 @@ from PIL import Image
 from enpass_check import (
     ENPASS,
     TARGET,
+    click_prompt_button,
     click_word,
     focus,
     prepare_vault,
@@ -406,7 +407,7 @@ def check_pairing(seat, origin, name):
     text = seat.text(prompt)
     assert origin in text, prompt
     assert pairing_code(text) == code, f"pairing code differs: {prompt}"
-    click_enpass_button(seat, prompt, "Pair and fill")
+    click_prompt_button(seat, prompt, "Pair and fill", "85x22+747+440", (790, 451))
     focus(seat, "browser")
     check_filled_page(seat, f"{name}-paired-and-filled")
 
