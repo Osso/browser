@@ -36,6 +36,16 @@ def page(seat):
 
 
 def require_google(session):
+    wait_for(
+        lambda: at_google_origin(session),
+        "Not on the expected Google sign-in origin.",
+        8,
+    )
+
+
+def at_google_origin(session):
+    if not session.is_file():
+        return False
     data = json.loads(session.read_text())["windows"]
     active = [
         tab
@@ -43,12 +53,11 @@ def require_google(session):
         for tab in window["tabs"]
         if tab["id"] == window["active_tab"]
     ]
-    if (
-        len(active) != 1
-        or urlsplit(active[0]["url"]).netloc != "accounts.google.com"
-        or not active[0]["url"].startswith("https://")
-    ):
-        raise RuntimeError("Not on the expected Google sign-in origin.")
+    return (
+        len(active) == 1
+        and urlsplit(active[0]["url"]).netloc == "accounts.google.com"
+        and active[0]["url"].startswith("https://")
+    )
 
 
 def select_account(seat, account):
