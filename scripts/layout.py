@@ -133,8 +133,8 @@ HISTORY_ROW = suggestion_crop(1)
 SUGGESTIONS = (ADDRESS_TEXT_LEFT, SUGGESTION_TOP, ADDRESS_RIGHT,
                SUGGESTION_ROWS_TOP + 5 * SUGGESTION_HEIGHT)
 
-# Sidebar navigation and unpinned rows (no pinned tabs in these tests).
-TAB_LIST_TOP = SIDEBAR_TOP + NAV_HEIGHT + MARGIN
+# The default horizontal panel bar is as tall as the address toolbar.
+TAB_LIST_TOP = TOOLBAR_HEIGHT + MARGIN
 TAB_PITCH = TAB_HEIGHT + MARGIN
 
 
