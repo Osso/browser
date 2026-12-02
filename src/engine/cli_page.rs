@@ -1,12 +1,14 @@
 //! Wake a background target without mapping its surface or changing the active tab.
-use super::{
-    ENPASS_WORLD, EngineState, LoginBinding, TabId, ViewPasskeyState, ViewPasskeys, shared_view,
+use super::{ENPASS_WORLD, EngineState, EngineTab, LoginBinding, TabId, ViewPasskeys, shared_view};
+use crate::{
+    enpass,
+    shared_tab::{SharedCommand, caller_connected},
 };
-use crate::{enpass, shared_tab::SharedCommand};
 use futures::future::{Either, select};
 use glib::object::ObjectExt as _;
 use std::{
     cell::RefCell,
+    os::unix::net::UnixStream,
     rc::{Rc, Weak},
     sync::mpsc::SyncSender,
     time::{Duration, Instant},
@@ -14,6 +16,7 @@ use std::{
 use wpe_webkit::{WebView, WebViewExt as _};
 
 const AGENT_FILL_TIMEOUT: Duration = Duration::from_secs(65);
+const CALLER_CHECK_INTERVAL: Duration = Duration::from_millis(40);
 const AGENT_FILL_BODY: &str = concat!(
     "return ",
     include_str!("../../assets/enpass/fill.js"),
@@ -57,6 +60,7 @@ struct AgentFill {
     id: String,
     binding: LoginBinding,
     username: String,
+    caller: UnixStream,
     view: glib::WeakRef<WebView>,
     state: Weak<RefCell<ViewPasskeys>>,
 }
@@ -81,15 +85,17 @@ impl EngineState {
             let _ = reply.send(Err(error.into()));
             return;
         };
-        if let SharedCommand::EnpassFill { origin, username } = command {
-            start_agent_fill(
-                tab,
-                &entry.web_view,
-                &entry.passkeys,
-                origin,
-                username,
-                reply,
-            );
+        if let SharedCommand::EnpassFill {
+            origin,
+            username,
+            caller,
+        } = command
+        {
+            if let Some(caller) = caller {
+                start_agent_fill(tab, entry, origin, username, caller, reply);
+            } else {
+                let _ = reply.try_send(Err("unavailable".into()));
+            }
             return;
         }
         let web_view = entry.web_view.downgrade();
@@ -122,12 +128,14 @@ impl EngineState {
 
 fn start_agent_fill(
     tab: TabId,
-    view: &WebView,
-    state: &ViewPasskeyState,
+    entry: &EngineTab,
     origin: String,
     username: String,
+    caller: UnixStream,
     reply: CliReply,
 ) {
+    let view = &entry.web_view;
+    let state = &entry.passkeys;
     let mut current = state.borrow_mut();
     let binding = current
         .login_binding(view)
@@ -137,6 +145,7 @@ fn start_agent_fill(
         return;
     };
     if view.is_loading()
+        || !caller_connected(&caller)
         || username.is_empty()
         || current.agent_fill.is_some()
         || current.logins.is_some()
@@ -151,6 +160,7 @@ fn start_agent_fill(
         id: id.clone(),
         binding,
         username,
+        caller,
         view: view.downgrade(),
         state: Rc::downgrade(state),
     };
@@ -158,7 +168,7 @@ fn start_agent_fill(
     let task = glib::MainContext::ref_thread_default().spawn_local(async move {
         let result = match select(
             Box::pin(fill.run()),
-            Box::pin(glib::timeout_future(AGENT_FILL_TIMEOUT)),
+            Box::pin(wait_for_cancellation(&fill.caller, AGENT_FILL_TIMEOUT)),
         )
         .await
         {
@@ -171,8 +181,22 @@ fn start_agent_fill(
     current.agent_fill = Some(AgentFillOperation { id, task });
 }
 
+async fn wait_for_cancellation(caller: &UnixStream, timeout: Duration) {
+    let deadline = Instant::now() + timeout;
+    while caller_connected(caller) {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        glib::timeout_future(CALLER_CHECK_INTERVAL.min(remaining)).await;
+    }
+}
+
 impl AgentFill {
     fn current_view(&self) -> Option<WebView> {
+        if !caller_connected(&self.caller) {
+            return None;
+        }
         let state = self.state.upgrade()?;
         let view = self.view.upgrade()?;
         let current = state.borrow();
@@ -246,5 +270,31 @@ impl AgentFill {
             )
             .await;
         result.is_ok_and(|value| value.to_boolean()) && self.current_view().is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::Shutdown;
+
+    #[test]
+    fn agent_fill_monitor_waits_for_full_close_and_cancels_before_timeout() {
+        let (peer, caller) = UnixStream::pair().unwrap();
+        peer.shutdown(Shutdown::Write).unwrap();
+        glib::MainContext::new().block_on(async {
+            let monitor = Box::pin(wait_for_cancellation(&caller, Duration::from_secs(2)));
+            let close = Box::pin(async move {
+                glib::timeout_future(CALLER_CHECK_INTERVAL * 2).await;
+                drop(peer);
+                Instant::now()
+            });
+            let (closed, monitor) = match select(monitor, close).await {
+                Either::Left(_) => panic!("request half-close cancelled the operation"),
+                Either::Right(result) => result,
+            };
+            monitor.await;
+            assert!(closed.elapsed() < Duration::from_secs(1));
+        });
     }
 }
