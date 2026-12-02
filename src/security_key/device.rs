@@ -275,6 +275,18 @@ fn assertion_result(
 
     let auth_data = read_authenticator_data(assertion, require_uv)?;
     let credential_id = read_credential_id(assertion, allowed_credentials)?;
+    let signature = read_signature(assertion)?;
+    let user_handle = read_user_handle(assertion)?;
+
+    Ok(UsbResult::Assertion {
+        credential_id: URL_SAFE_NO_PAD.encode(credential_id),
+        authenticator_data: URL_SAFE_NO_PAD.encode(auth_data),
+        signature: URL_SAFE_NO_PAD.encode(signature),
+        user_handle: user_handle.map(|value| URL_SAFE_NO_PAD.encode(value)),
+    })
+}
+
+fn read_signature(assertion: *const FidoAssertion) -> Result<Vec<u8>> {
     let signature = ffi_bytes(
         unsafe { fido_assert_sig_ptr(assertion, 0) },
         unsafe { fido_assert_sig_len(assertion, 0) },
@@ -284,18 +296,15 @@ fn assertion_result(
         !signature.is_empty(),
         "authenticator returned an empty assertion signature"
     );
-    let user_handle = optional_ffi_bytes(
+    Ok(signature)
+}
+
+fn read_user_handle(assertion: *const FidoAssertion) -> Result<Option<Vec<u8>>> {
+    optional_ffi_bytes(
         unsafe { fido_assert_user_id_ptr(assertion, 0) },
         unsafe { fido_assert_user_id_len(assertion, 0) },
         "user handle",
-    )?;
-
-    Ok(UsbResult::Assertion {
-        credential_id: URL_SAFE_NO_PAD.encode(credential_id),
-        authenticator_data: URL_SAFE_NO_PAD.encode(auth_data),
-        signature: URL_SAFE_NO_PAD.encode(signature),
-        user_handle: user_handle.map(|value| URL_SAFE_NO_PAD.encode(value)),
-    })
+    )
 }
 
 fn read_authenticator_data(assertion: *const FidoAssertion, require_uv: bool) -> Result<Vec<u8>> {
