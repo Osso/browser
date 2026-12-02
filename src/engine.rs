@@ -20,9 +20,9 @@ use glib::object::{Cast as _, ObjectExt as _};
 use gpui_kit::WindowId;
 use wpe_platform::{DisplayExt as _, ViewExt as _};
 use wpe_webkit::{
-    NavigationPolicyDecision, NavigationType, PolicyDecisionExt as _, PolicyDecisionType,
-    UserContentInjectedFrames, UserContentManager, UserScript, UserScriptInjectionTime, WebContext,
-    WebView, WebViewExt as _,
+    ApplicationInfo, NavigationPolicyDecision, NavigationType, PolicyDecisionExt as _,
+    PolicyDecisionType, UserContentInjectedFrames, UserContentManager, UserScript,
+    UserScriptInjectionTime, WebContext, WebView, WebViewExt as _,
 };
 
 mod session_history;
@@ -1102,6 +1102,8 @@ struct EngineState {
     tab_ids: Arc<AtomicU64>,
     pending: Rc<RefCell<HashMap<TabId, EngineTab>>>,
     passkey_router: PasskeyRouter,
+    automation: bool,
+    automation_opener: Rc<std::cell::Cell<Option<TabId>>>,
 }
 
 impl EngineState {
@@ -1114,12 +1116,18 @@ impl EngineState {
     ) -> Result<Self, String> {
         let display = wpe_display::new_display()?;
         let sessions = Sessions::open(&containers).await?;
-        Ok(Self {
+        let automation = crate::automation::Profile::is_enabled();
+        let web_context = WebContext::new();
+        if automation {
+            web_context.set_automation_allowed(true);
+        }
+        let automation_opener = Rc::new(std::cell::Cell::new(None));
+        let state = Self {
             keycodes: Keycodes::new(&display),
             display,
             // The default context disposes its process pool from libc's exit
             // handlers, which run on GPUI's thread instead of WebKit's.
-            web_context: WebContext::new(),
+            web_context,
             presenter,
             sessions,
             containers: Rc::new(RefCell::new(containers)),
@@ -1131,7 +1139,97 @@ impl EngineState {
             tab_ids,
             pending: Rc::new(RefCell::new(HashMap::new())),
             passkey_router: PasskeyRouter::default(),
-        })
+            automation,
+            automation_opener,
+        };
+        if automation {
+            state.connect_automation();
+        }
+        Ok(state)
+    }
+
+    fn connect_automation(&self) {
+        let context = self.web_context.clone();
+        let display = self.display.clone();
+        let pending = self.pending.clone();
+        let presenter = self.presenter.clone();
+        let events = self.events.clone();
+        let tab_ids = self.tab_ids.clone();
+        let passkey_router = self.passkey_router.clone();
+        let containers = self.containers.clone();
+        let routes = self.routes.clone();
+        let automation_opener = self.automation_opener.clone();
+        self.web_context
+            .connect_automation_started(move |_, session| {
+                let application = ApplicationInfo::new();
+                application.set_name("Browser");
+                application.set_version(
+                    env!("CARGO_PKG_VERSION_MAJOR")
+                        .parse()
+                        .expect("package major version"),
+                    env!("CARGO_PKG_VERSION_MINOR")
+                        .parse()
+                        .expect("package minor version"),
+                    env!("CARGO_PKG_VERSION_PATCH")
+                        .parse()
+                        .expect("package patch version"),
+                );
+                session.set_application_info(&application);
+                let context = context.clone();
+                let display = display.clone();
+                let pending = pending.clone();
+                let presenter = presenter.clone();
+                let events = events.clone();
+                let tab_ids = tab_ids.clone();
+                let passkey_router = passkey_router.clone();
+                let containers = containers.clone();
+                let routes = routes.clone();
+                let automation_opener = automation_opener.clone();
+                session.connect_create_web_view(move |_| {
+                    let network = context
+                        .network_session_for_automation()
+                        .expect("automation network session is available");
+                    let manager = UserContentManager::new();
+                    let web_view = WebView::builder()
+                        .display(&display)
+                        .web_context(&context)
+                        .network_session(&network)
+                        .user_content_manager(&manager)
+                        .is_controlled_by_automation(true)
+                        .build();
+                    let tab = tab_ids.fetch_add(1, Ordering::Relaxed);
+                    let hooks = OpenHooks {
+                        container: None,
+                        private_window: None,
+                        containers: containers.clone(),
+                        routes: routes.clone(),
+                        events: events.clone(),
+                        tab_ids: tab_ids.clone(),
+                        pending: pending.clone(),
+                        presenter: presenter.clone(),
+                        passkey_router: passkey_router.clone(),
+                        automation: true,
+                    };
+                    if let Err(error) = hooks.register_pending_tab(tab, &web_view) {
+                        report_failure(&events, format!("automation tab {tab}: {error}"));
+                    } else if let Some(opener) = automation_opener.get() {
+                        send_event(
+                            &events,
+                            Event::Opened {
+                                tab,
+                                opener,
+                                background_url: None,
+                            },
+                        );
+                    } else {
+                        report_failure(
+                            &events,
+                            "automation requested a tab before browser startup".into(),
+                        );
+                    }
+                    web_view
+                });
+            });
     }
 
     fn recommit(&self, tab: TabId) {
@@ -1354,6 +1452,9 @@ impl EngineState {
             container
         };
         let (web_view, view) = self.build_view(window, container.as_ref()).ok()?;
+        if self.automation {
+            self.automation_opener.set(Some(tab));
+        }
         if let Err(error) = self.presenter.borrow_mut().add(&view, surface) {
             report_failure(&self.events, format!("tab {tab} surface: {error}"));
             return None;
@@ -1381,7 +1482,7 @@ impl EngineState {
         let session = self.sessions.find_for_window(window, container);
         let session = session.ok_or_else(|| format!("unknown container {container:?}"))?;
         let private = self.sessions.private(window).is_some();
-        let manager = session_content_manager(private);
+        let manager = session_content_manager(private || self.automation);
         session.add_site_filter(&manager);
         let web_view = WebView::builder()
             .display(&self.display)
@@ -1474,6 +1575,7 @@ impl EngineState {
             pending: self.pending.clone(),
             presenter: self.presenter.clone(),
             passkey_router: self.passkey_router.clone(),
+            automation: self.automation,
         }
     }
 }
@@ -1497,6 +1599,7 @@ struct OpenHooks {
     pending: Rc<RefCell<HashMap<TabId, EngineTab>>>,
     presenter: Rc<RefCell<Presenter>>,
     passkey_router: PasskeyRouter,
+    automation: bool,
 }
 
 impl OpenHooks {
@@ -1509,7 +1612,9 @@ impl OpenHooks {
         let tab = self.tab_ids.fetch_add(1, Ordering::Relaxed);
         let web_view = WebView::builder()
             .related_view(source)
-            .user_content_manager(&session_content_manager(self.private_window.is_some()))
+            .user_content_manager(&session_content_manager(
+                self.private_window.is_some() || self.automation,
+            ))
             .build();
         if let Err(error) = self.register_pending_tab(tab, &web_view) {
             report_failure(&self.events, error);
@@ -1544,7 +1649,7 @@ impl OpenHooks {
         web_view.set_zoom_level(crate::browser::style::text_scale());
         let close_handler = connect_signals(tab, &web_view, &self.events, self.clone());
         let connection_signals = site_connection::connect_signals(tab, &web_view, &self.events);
-        let passkeys = if self.private_window.is_some() {
+        let passkeys = if self.private_window.is_some() || self.automation {
             ViewPasskeyState::default()
         } else {
             connect_enpass(tab, &web_view, &self.passkey_router, &self.events)
@@ -1570,7 +1675,7 @@ fn connect_signals(
     events: &UnboundedSender<Event>,
     hooks: OpenHooks,
 ) -> glib::SignalHandlerId {
-    let private = hooks.private_window.is_some();
+    let private = hooks.private_window.is_some() || hooks.automation;
     let tx = events.clone();
     web_view.connect_title_notify(move |web_view| {
         let title = web_view.title().map(String::from).unwrap_or_default();

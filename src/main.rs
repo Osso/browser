@@ -1,3 +1,4 @@
+mod automation;
 pub mod bookmarks;
 mod browser;
 mod browser_app;
@@ -29,12 +30,19 @@ use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::*;
 
 fn main() {
+    let automation_profile = match automation::take_flag(std::env::args()) {
+        Ok(true) => {
+            Some(automation::Profile::create().unwrap_or_else(|error| exit(&format!("{error:#}"))))
+        }
+        Ok(false) => None,
+        Err(error) => exit(&format!("{error:#}")),
+    };
     presenter::failure::record_process_start();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("browser=info"))
         .init();
     let text_scale = read_desktop_text_scale(gio::SettingsSchemaSource::default());
     browser::style::initialize_text_scale(text_scale);
-    let mut profile = Some(load_profile());
+    let mut profile = Some(load_profile(automation_profile));
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
@@ -56,13 +64,14 @@ fn read_desktop_text_scale(source: Option<gio::SettingsSchemaSource>) -> f64 {
 
 #[derive(Clone)]
 struct Profile {
+    _automation_profile: Option<automation::Profile>,
     prefs: Rc<RefCell<prefs::Prefs>>,
     history: Rc<RefCell<history::History>>,
     containers: Arc<containers::Containers>,
     session_path: PathBuf,
 }
 
-fn load_profile() -> Profile {
+fn load_profile(automation_profile: Option<automation::Profile>) -> Profile {
     let prefs_path = prefs::Prefs::default_path();
     let containers_path = prefs_path.with_file_name("containers.toml");
     let prefs = prefs::Prefs::load(prefs_path).unwrap_or_else(|error| exit(&error));
@@ -73,6 +82,7 @@ fn load_profile() -> Profile {
         .and_then(history::History::open)
         .unwrap_or_else(|error| exit(&error));
     Profile {
+        _automation_profile: automation_profile,
         prefs: Rc::new(RefCell::new(prefs)),
         history: Rc::new(RefCell::new(history)),
         containers,
