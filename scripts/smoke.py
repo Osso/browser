@@ -312,6 +312,24 @@ def check_shared_session(s: Smoke, fixtures: str):
     s.check("reset removes the panel visibility override", prefs == {"search.default_engine": "w"}, repr(prefs))
 
 
+def check_gtk_linkage(binary):
+    step = "binary links no GTK"
+    linked = subprocess.run(["ldd", binary], capture_output=True, text=True)
+    if linked.returncode:
+        detail = (linked.stderr or linked.stdout).strip()
+        return {
+            "step": step,
+            "ok": False,
+            "seen": f"ldd exited {linked.returncode}: {detail}",
+        }
+    gtk = [
+        line.strip()
+        for line in linked.stdout.splitlines()
+        if re.search(r"gtk|gdk|adwaita", line, re.I)
+    ]
+    return {"step": step, "ok": not gtk, "seen": "\n".join(gtk)}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("out", type=Path)
@@ -327,9 +345,7 @@ def main():
     log = (args.out / "app.log").read_text(errors="replace")
     problems = [l for l in log.splitlines() if "CRITICAL" in l or "panicked" in l or "ERROR browser" in l]
     results.append({"step": "no CRITICAL, panic or error in the log", "ok": not problems, "seen": "\n".join(problems[:5])})
-    linked = subprocess.run(["ldd", args.binary], capture_output=True, text=True).stdout
-    gtk = [l.strip() for l in linked.splitlines() if re.search(r"gtk|gdk|adwaita", l, re.I)]
-    results.append({"step": "binary links no GTK", "ok": not gtk, "seen": "\n".join(gtk)})
+    results.append(check_gtk_linkage(args.binary))
     imports = [l for l in log.splitlines() if "browser::presenter] imported" in l]
     results.append({"step": "frames reach the surface as imported DMA-BUFs", "ok": bool(imports), "seen": "\n".join(imports[:2])})
     (args.out / "results.json").write_text(json.dumps(results, indent=2))
