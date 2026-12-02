@@ -4,6 +4,7 @@
 set -eu
 cd "$(dirname "$0")"
 cargo build --release --bins --target-dir "$PWD/target"
+python3 scripts/build_browser_tls.py --target-dir "$PWD/target"
 # The bar finds the window icon through the desktop file named after the
 # app_id ("browser", set in src/main.rs).
 install -Dm644 assets/browser.svg ~/.local/share/icons/hicolor/scalable/apps/browser.svg
