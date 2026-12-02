@@ -436,6 +436,7 @@ class ToolbarCheck:
             ("brave-default", "rust traits", "https://search.brave.com/search?q=rust%20traits"),
             ("https-default", "example.com", "https://example.com"),
             ("local-hostname", "tasks.localdomain", "https://tasks.localdomain"),
+            ("localhost-case", "LOCALHOST:8443/Catalog", "https://localhost:8443/Catalog"),
             ("ipv6-loopback", "[::1]:8443/catalog", "https://[::1]:8443/catalog"),
             ("data-address", "data:text/plain,hello", "data:text/plain,hello"),
         ]:

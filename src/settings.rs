@@ -230,7 +230,8 @@ pub fn looks_like_url(input: &str) -> bool {
                 authority
             }
         });
-    host == "localhost" || (host.contains('.') && !host.starts_with('.') && !host.ends_with('.'))
+    host.eq_ignore_ascii_case("localhost")
+        || (host.contains('.') && !host.starts_with('.') && !host.ends_with('.'))
 }
 
 impl Settings {
@@ -366,6 +367,8 @@ mod tests {
         for input in [
             "tasks.localdomain",
             "tasks.localdomain:8443/path",
+            "LOCALHOST",
+            "LocalHost:8443/Catalog",
             "[::1]",
             "[::1]:8443/catalog",
             "[::ffff:192.0.2.1]?q=one#result",
@@ -378,6 +381,8 @@ mod tests {
             "[::1]:65536",
             "[::1]:+80",
             "[::1]oops",
+            "localhostish",
+            "g LOCALHOST",
             "g tasks.localdomain",
             "g [::1]",
         ] {
