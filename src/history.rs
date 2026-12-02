@@ -335,7 +335,8 @@ impl History {
         if needle.is_empty() || needle.contains(char::is_whitespace) || needle.contains('/') {
             return None;
         }
-        let mut hosts: HashMap<&str, (u64, u64, &str)> = HashMap::new();
+        let mut host_scores = HashMap::<_, u64>::new();
+        let mut origin_scores = HashMap::<_, u64>::new();
         for url in self.urls.values() {
             // The haystack starts with the host without `www.`.
             if !url.haystack.starts_with(needle) {
@@ -345,15 +346,16 @@ impl History {
                 continue;
             };
             let score = url.frecency(now_ms);
-            let entry = hosts.entry(host).or_insert((0, 0, origin));
-            entry.0 += score;
-            if score > entry.1 {
-                (entry.1, entry.2) = (score, origin);
-            }
+            *host_scores.entry(host).or_default() += score;
+            *origin_scores.entry((host, origin)).or_default() += score;
         }
-        let (_, (_, _, origin)) = hosts
+        let (best_host, _) = host_scores
             .into_iter()
-            .max_by(|(a_host, a), (b_host, b)| a.0.cmp(&b.0).then_with(|| b_host.cmp(a_host)))?;
+            .max_by_key(|&(host, score)| (score, Reverse(host)))?;
+        let ((_, origin), _) = origin_scores
+            .into_iter()
+            .filter(|((host, _), _)| *host == best_host)
+            .max_by_key(|&((_, origin), score)| (score, Reverse(origin)))?;
         Some(format!("{origin}/"))
     }
 
@@ -1167,6 +1169,38 @@ mod tests {
         for typed in ["grafana test", "app.grafana.test/d", "comix", ""] {
             assert_eq!(history.suggestions(typed, 3, now).autofill, None, "{typed}");
         }
+    }
+
+    #[test]
+    fn autofill_ranks_origins_by_all_their_pages() {
+        let temp = TempHistory::new();
+        let mut history = temp.open();
+        for (minute, address) in [
+            "atlas.test:8101/one",
+            "atlas.test:8101/two",
+            "atlas.test:8101/three",
+            "atlas.test:8102/one",
+            "atlas.test:8102/one",
+            "atlas-other.test/page",
+            "atlas-other.test/page",
+            "atlas-other.test/page",
+            "atlas-other.test/page",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            history
+                .record_visit(
+                    &format!("http://{address}"),
+                    "Page",
+                    at(minute as u64 * 60_000),
+                )
+                .unwrap();
+        }
+        // The five visits to atlas.test beat four to atlas-other.test; within
+        // atlas.test, three pages on port 8101 beat two visits on port 8102.
+        let result = history.suggestions("atlas", 3, at(600_000));
+        assert_eq!(result.autofill.as_deref(), Some("http://atlas.test:8101/"));
     }
 
     #[test]
