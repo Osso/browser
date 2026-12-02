@@ -353,7 +353,15 @@ impl Browser {
                 Action::ReopenInWindow,
             ),
         ];
-        if !self.private && ids.iter().any(|&id| !self.is_internal_tab(id)) {
+        let mut web_tabs = ids
+            .iter()
+            .filter_map(|id| self.tabs.get(id))
+            .filter(|tab| !super::is_internal_url(&tab.url))
+            .peekable();
+        if !self.private && web_tabs.peek().is_some() {
+            if web_tabs.all(|tab| self.containers.assigned(&tab.url).is_some()) {
+                return Row::run("Reopen in", None);
+            }
             rows.push(Row::Separator);
             rows.extend(self.container_destinations(ids, Action::SetContainer));
             rows.push(Row::action("New container…", Action::ReopenInNewContainer));
