@@ -23,6 +23,7 @@ pub(crate) enum StartWindow {
     PrivateBlank,
     PrivateEmpty,
     Restore(WindowSession),
+    ShareRestore(WindowSession, crate::shared_restore::Grant),
     RestorePrivate(WindowSession),
 }
 
@@ -102,15 +103,31 @@ pub(crate) fn start(profile: Profile, cx: &mut App) -> Result<()> {
 }
 
 fn open_session(saved: Vec<WindowSession>, cx: &mut App) -> Result<()> {
+    let request = crate::shared_restore::Grant::from_args(std::env::args())?;
+    anyhow::ensure!(
+        request.is_none() || !crate::automation::Profile::is_enabled(),
+        "cannot share a daily tab in automation mode"
+    );
+    let shared_window = request
+        .as_ref()
+        .map(|grant| grant.window_index(&saved))
+        .transpose()?;
+    let mut grant = request;
     let mut saved = saved
         .into_iter()
-        .filter(|window| !window.tabs.is_empty())
+        .enumerate()
+        .filter(|(_, window)| !window.tabs.is_empty())
         .peekable();
     if saved.peek().is_none() {
         open_browser_window(StartWindow::Blank, cx)?;
     }
-    for session in saved {
-        open_browser_window(StartWindow::Restore(session), cx)?;
+    for (index, session) in saved {
+        let start = if Some(index) == shared_window {
+            StartWindow::ShareRestore(session, grant.take().expect("validated startup grant"))
+        } else {
+            StartWindow::Restore(session)
+        };
+        open_browser_window(start, cx)?;
     }
     Ok(())
 }

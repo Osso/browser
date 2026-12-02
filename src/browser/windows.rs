@@ -96,7 +96,10 @@ impl Browser {
             }
             StartWindow::Empty | StartWindow::PrivateEmpty => return,
             StartWindow::Restore(saved) | StartWindow::RestorePrivate(saved) => {
-                self.restore_window(saved, window, cx)
+                self.restore_window(saved, None, window, cx)
+            }
+            StartWindow::ShareRestore(saved, grant) => {
+                self.restore_window(saved, Some(grant), window, cx)
             }
         }
         self.fill_empty_panels(window, cx);

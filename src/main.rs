@@ -15,6 +15,8 @@ mod presenter;
 mod security_key;
 mod session;
 mod settings;
+mod shared_restore;
+mod shared_tab;
 mod snapshots;
 mod stats;
 mod tabs;

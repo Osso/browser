@@ -11,4 +11,4 @@ install -Dm644 assets/browser.desktop ~/.local/share/applications/browser.deskto
 systemctl --user stop browser-gpui-try 2>/dev/null || true
 systemd-run --user --unit browser-gpui-try --collect \
     -E WAYLAND_DISPLAY=wayland-1 -E RUST_LOG=browser=info,warn \
-    --working-directory="$PWD" "$PWD/target/release/browser"
+    --working-directory="$PWD" "$PWD/target/release/browser" "$@"
