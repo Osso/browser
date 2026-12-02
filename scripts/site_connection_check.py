@@ -31,7 +31,7 @@ BUTTON = (ADDRESS_LEFT + STYLE["ADDRESS_PADDING"] + STYLE["ADDRESS_ICON"] // 2,
           TOOLBAR_CENTER_Y)
 POPUP_X = ADDRESS_LEFT + STYLE["ADDRESS_PADDING"]
 POPUP = (POPUP_X + seat_px(8), TOOLBAR_HEIGHT + seat_px(10),
-         POPUP_X + seat_px(330), TOOLBAR_HEIGHT + seat_px(288))
+         POPUP_X + seat_px(330), TOOLBAR_HEIGHT + seat_px(420))
 
 
 def make_certificate(directory):
