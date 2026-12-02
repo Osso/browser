@@ -2,7 +2,9 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from unittest.mock import patch
 from threading import Thread
 from pathlib import Path
 
@@ -50,6 +52,19 @@ class PerformanceProbeTest(unittest.TestCase):
                         self.assertIn(process_tree(os.getpid())[os.getpid()], usage)
                 finally:
                     reaper.join()
+
+    def test_delayed_sample_uses_actual_elapsed_time(self):
+        def delayed_wakeup(_):
+            end = time.process_time() + 0.15
+            while time.process_time() < end:
+                pass
+
+        name = process_tree(os.getpid())[os.getpid()]
+        with patch("perf.time.sleep", delayed_wakeup):
+            usage = sample_cpu(os.getpid(), 0.03)
+        self.assertGreater(usage[name], 0)
+        # Allow one counter tick of rounding for this single-thread workload.
+        self.assertLessEqual(usage[name], 110)
 
     def test_unreaped_browser_is_not_reported_as_idle(self):
         with subprocess.Popen([sys.executable, "-c", "raise SystemExit(17)"]) as child:

@@ -82,14 +82,16 @@ def read_cpu_sample(app: int, pids) -> dict[int, float]:
 def sample_cpu(app: int, seconds: float) -> dict[str, float]:
     """CPU use in percent of one core, per process name, over `seconds`."""
     tree = process_tree(app)
+    started = time.monotonic()
     before = read_cpu_sample(app, tree)
     time.sleep(seconds)
     after = read_cpu_sample(app, before)
+    elapsed = time.monotonic() - started
     usage: dict[str, float] = {}
     for pid, end in after.items():
         name = tree[pid]
         spent = end - before[pid]
-        usage[name] = usage.get(name, 0.0) + 100.0 * spent / seconds
+        usage[name] = usage.get(name, 0.0) + 100.0 * spent / elapsed
     return {name: round(pct, 1) for name, pct in sorted(usage.items())}
 
 

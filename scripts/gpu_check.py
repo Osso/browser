@@ -44,9 +44,12 @@ def process_ticks(pid: str) -> int:
 def web_process_cpu(seconds: float) -> float:
     """Percent of one core used by every WPEWebProcess started by this check."""
     pids = [p.name for p in Path("/proc").iterdir() if p.name.isdigit() and is_new_web_process(p)]
+    started = time.monotonic()
     before = {pid: process_ticks(pid) for pid in pids}
     time.sleep(seconds)
-    return sum(process_ticks(pid) - before[pid] for pid in pids) / HZ / seconds * 100
+    spent_ticks = sum(process_ticks(pid) - before[pid] for pid in pids)
+    elapsed = time.monotonic() - started
+    return spent_ticks / HZ / elapsed * 100
 
 
 def is_new_web_process(proc: Path) -> bool:
