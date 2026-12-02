@@ -12,6 +12,8 @@
 static const char *const device_path = "test-only://controlled-security-key";
 static const unsigned char credential_id[] = "controlled-test-security-key";
 static _Atomic int allow_request_seen;
+static _Atomic int up_required;
+static _Atomic int uv_required;
 static _Atomic int response_ready;
 
 static void record_call(const char *name) {
@@ -66,6 +68,34 @@ static int fake_tx(fido_dev_t *device, uint8_t command,
   (void)buffer;
   (void)length;
   return -1;
+}
+
+int fido_assert_set_up(fido_assert_t *assertion, fido_opt_t up) {
+  typedef int (*set_option_fn)(fido_assert_t *, fido_opt_t);
+  static set_option_fn real_set_up;
+  if (real_set_up == NULL) {
+    real_set_up = (set_option_fn)dlsym(RTLD_NEXT, "fido_assert_set_up");
+  }
+  record_call("set_up");
+  if (assertion == NULL || real_set_up == NULL || up != FIDO_OPT_TRUE) {
+    return FIDO_ERR_INVALID_ARGUMENT;
+  }
+  atomic_store(&up_required, 1);
+  return real_set_up(assertion, up);
+}
+
+int fido_assert_set_uv(fido_assert_t *assertion, fido_opt_t uv) {
+  typedef int (*set_option_fn)(fido_assert_t *, fido_opt_t);
+  static set_option_fn real_set_uv;
+  if (real_set_uv == NULL) {
+    real_set_uv = (set_option_fn)dlsym(RTLD_NEXT, "fido_assert_set_uv");
+  }
+  record_call("set_uv");
+  if (assertion == NULL || real_set_uv == NULL || uv != FIDO_OPT_TRUE) {
+    return FIDO_ERR_INVALID_ARGUMENT;
+  }
+  atomic_store(&uv_required, 1);
+  return real_set_uv(assertion, uv);
 }
 
 int fido_assert_allow_cred(fido_assert_t *assertion, const unsigned char *id,
@@ -147,7 +177,8 @@ int fido_dev_get_assert(fido_dev_t *device, fido_assert_t *assertion,
     return -1;
   record_call("get_assert");
   atomic_store(&response_ready, 0);
-  if (!atomic_load(&allow_request_seen))
+  if (!atomic_load(&allow_request_seen) || !atomic_load(&up_required) ||
+      !atomic_load(&uv_required))
     return FIDO_ERR_INVALID_ARGUMENT;
 
   const char *rp_id = fido_assert_rp_id(assertion);

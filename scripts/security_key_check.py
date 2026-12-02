@@ -236,7 +236,7 @@ def check_cancellations(seat, page, origin, log):
 
 def check_mock_calls(path):
     calls = path.read_text().splitlines() if path.exists() else []
-    required = {"manifest", "allow_cred", "get_assert"}
+    required = {"manifest", "set_up", "set_uv", "allow_cred", "get_assert"}
     missing = required.difference(calls)
     if missing or not ({"open", "open_with_info"} & set(calls)):
         raise AssertionError(

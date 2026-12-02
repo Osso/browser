@@ -82,15 +82,20 @@ int main(void) {
     fail("mock discovery returned an unexpected device path");
   }
 
-  fido_dev_t *device = fido_dev_new_with_info(info);
-  if (device == NULL || fido_dev_open_with_info(device) != FIDO_OK) {
-    fail("mock device did not open");
+  fido_dev_t *device = fido_dev_new();
+  if (device == NULL ||
+      fido_dev_open(device, fido_dev_info_path(info)) != FIDO_OK) {
+    fail("mock device did not open at the enumerated path");
   }
+  if (!fido_dev_is_fido2(device))
+    fail("mock device did not report FIDO2 capability");
   fido_assert_t *assertion = fido_assert_new();
   if (assertion == NULL ||
       fido_assert_set_rp(assertion, "localhost") != FIDO_OK ||
       fido_assert_set_clientdata_hash(assertion, client_hash,
                                       sizeof(client_hash)) != FIDO_OK ||
+      fido_assert_set_up(assertion, FIDO_OPT_TRUE) != FIDO_OK ||
+      fido_assert_set_uv(assertion, FIDO_OPT_TRUE) != FIDO_OK ||
       fido_assert_allow_cred(assertion, credential_id,
                              sizeof(credential_id) - 1) != FIDO_OK) {
     fail("could not prepare a controlled assertion request");
@@ -106,8 +111,8 @@ int main(void) {
   }
   verify_signature(assertion);
 
-  puts("PASS synthetic discovery, requested credential, UP/UV, RP hash, and "
-       "signature");
+  puts("PASS synthetic discovery, UP/UV request and flags, credential, RP "
+       "hash, and signature");
   fido_assert_free(&assertion);
   fido_dev_close(device);
   fido_dev_free(&device);
