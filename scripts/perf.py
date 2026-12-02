@@ -17,10 +17,12 @@ import json
 import math
 import os
 import time
+from contextlib import contextmanager
 from pathlib import Path
+from threading import Event
 
 from layout import ROOT
-from seat import Seat, serve_fixtures
+from seat import RangeHandler, Seat, serve_fixtures
 CLOCK_TICKS = os.sysconf("SC_CLK_TCK")
 
 
@@ -109,6 +111,28 @@ def parse_focus(value: str) -> tuple[int, int]:
         ) from error
 
 
+@contextmanager
+def animation_fixture():
+    ready = Event()
+
+    class Handler(RangeHandler):
+        def do_GET(self):
+            if self.path != "/perf-ready":
+                return super().do_GET()
+            self.send_response(204)
+            self.end_headers()
+            ready.set()
+
+    with serve_fixtures(handler=Handler) as server:
+        try:
+            yield (
+                f"http://127.0.0.1:{server.server_port}/input.html?animate&perf",
+                ready,
+            )
+        finally:
+            server.shutdown()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("out", type=Path)
@@ -118,9 +142,10 @@ def main():
     args = parser.parse_args()
     if not math.isfinite(args.seconds) or args.seconds <= 0:
         parser.error("--seconds must be finite and greater than zero")
-    server = serve_fixtures()
-    animated = f"http://127.0.0.1:{server.server_address[1]}/input.html?animate"
-    with Seat([args.binary], args.out, env={"RUST_LOG": "browser=info,warn"}) as seat:
+    with (
+        animation_fixture() as (animated, ready),
+        Seat([args.binary], args.out, env={"RUST_LOG": "browser=info,warn"}) as seat,
+    ):
         time.sleep(4)
         if args.focus:
             seat.click(*args.focus)
@@ -128,6 +153,8 @@ def main():
             seat.key("l", ("ctrl",))
         seat.type(animated)
         seat.key("Return")
+        if not ready.wait(timeout=10):
+            raise RuntimeError(f"animation did not start; see {seat.out / 'app.log'}")
         time.sleep(4)
         app = find_app(seat, args.binary)
         log_path = args.out / "app.log"
@@ -135,7 +162,6 @@ def main():
         cpu = sample_cpu(app, args.seconds)
         seat.screenshot("animated")
         stages = stage_lines(log_path.read_text(errors="replace"), mark)
-    server.shutdown()
     result = {"binary": args.binary, "seconds": args.seconds, "cpu_percent_of_one_core": cpu, "stage_logs": stages}
     (args.out / "perf.json").write_text(json.dumps(result, indent=2))
     print(json.dumps(result, indent=2))

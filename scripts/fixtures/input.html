@@ -42,6 +42,9 @@
     let a = 0;
     const tick = () => { a += 3; $("spin").style.transform = `rotate(${a}deg)`; requestAnimationFrame(tick); };
     requestAnimationFrame(tick);
+    if (new URLSearchParams(location.search).has("perf")) {
+      requestAnimationFrame(() => requestAnimationFrame(() => fetch("/perf-ready")));
+    }
   }
 </script>
 </body>

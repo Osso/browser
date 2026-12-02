@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -73,6 +74,40 @@ class PerformanceProbeTest(unittest.TestCase):
             self.assertEqual(status.si_status, 17)
             with self.assertRaisesRegex(RuntimeError, f"process {child.pid} exited"):
                 sample_cpu(child.pid, 0.05)
+
+    @unittest.skipUnless(
+        (SCRIPT.parents[1] / "target/release/browser").is_file(),
+        "requires the release browser",
+    )
+    def test_report_requires_animation_in_the_real_browser(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, focus in [("missed", "1100,600"), ("loaded", "600,20")]:
+                out = Path(tmp) / name
+                with self.subTest(name=name):
+                    result = subprocess.run(
+                        [
+                            sys.executable,
+                            SCRIPT,
+                            out,
+                            "--seconds=.2",
+                            f"--focus={focus}",
+                        ],
+                        env={**os.environ, "HOME": tmp},
+                        capture_output=True,
+                        text=True,
+                        timeout=45,
+                    )
+                    report = out / "perf.json"
+                    if name == "missed":
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn("animation did not start", result.stderr)
+                        self.assertFalse(report.exists())
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertIn(
+                            "browser",
+                            json.loads(report.read_bytes())["cpu_percent_of_one_core"],
+                        )
 
     def test_invalid_focus_fails_before_creating_seat(self):
         with tempfile.TemporaryDirectory() as tmp:
