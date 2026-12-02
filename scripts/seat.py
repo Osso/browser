@@ -153,7 +153,8 @@ class Seat:
         os.chmod(self.runtime, 0o700)
         self.size = (width, height)
         self.vpointer = None
-        base = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS")}
+        desktop_endpoints = {"DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "NIRI_SOCKET"}
+        base = {k: v for k, v in os.environ.items() if k not in desktop_endpoints}
         base.update(
             XDG_RUNTIME_DIR=str(self.runtime),
             WLR_BACKENDS="headless",
