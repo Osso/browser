@@ -1,9 +1,10 @@
 use anyhow::{Context, bail};
 use serde_json::{Value, json};
+use std::fmt;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -18,7 +19,6 @@ const MAX_EMAIL_ARGUMENT_BYTES: usize = 4 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(2);
 const DISPATCH_TIMEOUT: Duration = Duration::from_secs(5);
 
-#[derive(Debug)]
 pub(crate) enum SharedCommand {
     Url,
     Title,
@@ -28,6 +28,21 @@ pub(crate) enum SharedCommand {
     Press(String),
     Open(String),
     Email(String),
+}
+
+impl fmt::Debug for SharedCommand {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Url => formatter.write_str("Url"),
+            Self::Title => formatter.write_str("Title"),
+            Self::Snapshot => formatter.write_str("Snapshot"),
+            Self::Text(_) => formatter.debug_tuple("Text").field(&"<redacted>").finish(),
+            Self::Click(_) => formatter.debug_tuple("Click").field(&"<redacted>").finish(),
+            Self::Press(_) => formatter.debug_tuple("Press").field(&"<redacted>").finish(),
+            Self::Open(_) => formatter.debug_tuple("Open").field(&"<redacted>").finish(),
+            Self::Email(_) => formatter.debug_tuple("Email").field(&"<redacted>").finish(),
+        }
+    }
 }
 
 pub(crate) struct SharedListener {
@@ -90,9 +105,19 @@ fn socket_path() -> anyhow::Result<PathBuf> {
     if runtime.is_empty() {
         bail!("XDG_RUNTIME_DIR is empty");
     }
-    Ok(PathBuf::from(runtime)
-        .join("browser")
-        .join("shared-tab.sock"))
+    let runtime = PathBuf::from(runtime);
+    if !runtime.is_absolute() {
+        bail!("XDG_RUNTIME_DIR must be absolute");
+    }
+    let metadata = fs::symlink_metadata(&runtime).context("inspect XDG_RUNTIME_DIR")?;
+    if !metadata.is_dir()
+        || metadata.file_type().is_symlink()
+        || metadata.uid() != unsafe { libc::getuid() }
+        || metadata.mode() & 0o7777 != 0o700
+    {
+        bail!("XDG_RUNTIME_DIR is not a trusted private directory");
+    }
+    Ok(runtime.join("browser").join("shared-tab.sock"))
 }
 
 fn prepare_private_directory(path: &Path) -> anyhow::Result<()> {
@@ -104,9 +129,8 @@ fn prepare_private_directory(path: &Path) -> anyhow::Result<()> {
             if metadata.uid() != unsafe { libc::getuid() } {
                 bail!("shared-tab directory has a different owner");
             }
-            if metadata.mode() & 0o077 != 0 {
-                fs::set_permissions(path, fs::Permissions::from_mode(0o700))
-                    .context("make shared-tab directory private")?;
+            if metadata.mode() & 0o7777 != 0o700 {
+                bail!("shared-tab directory does not have owner-only permissions");
             }
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -120,7 +144,7 @@ fn prepare_private_directory(path: &Path) -> anyhow::Result<()> {
     if !metadata.is_dir()
         || metadata.file_type().is_symlink()
         || metadata.uid() != unsafe { libc::getuid() }
-        || metadata.mode() & 0o077 != 0
+        || metadata.mode() & 0o7777 != 0o700
     {
         bail!("shared-tab directory is not private and owner-controlled");
     }
@@ -391,15 +415,35 @@ mod tests {
     #[test]
     fn accepts_only_bounded_nonblank_email_identifiers() {
         let request = json!({"tab": 9, "command": "email", "argument": "reader@example.test"});
+        let command = parse_request(&request, 9).unwrap();
         assert!(matches!(
-            parse_request(&request, 9),
-            Ok(SharedCommand::Email(identifier)) if identifier == "reader@example.test"
+            &command,
+            SharedCommand::Email(identifier) if identifier == "reader@example.test"
         ));
+        assert!(!format!("{command:?}").contains("reader@example.test"));
+        assert!(
+            !format!("{:?}", SharedCommand::Text("page contents".into())).contains("page contents")
+        );
 
         for identifier in [" \t ".to_string(), "a".repeat(MAX_EMAIL_ARGUMENT_BYTES + 1)] {
             let request = json!({"tab": 9, "command": "email", "argument": identifier});
             assert!(parse_request(&request, 9).is_err());
         }
+    }
+
+    #[test]
+    fn refuses_shared_tab_directory_with_unexpected_permissions() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let _runtime = RuntimeDir::set(directory.path());
+        let socket_directory = directory.path().join("browser");
+        fs::create_dir(&socket_directory).unwrap();
+        fs::set_permissions(&socket_directory, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(listen(9, |_command, _reply| Ok(())).is_err());
+        assert_eq!(
+            fs::symlink_metadata(socket_directory).unwrap().mode() & 0o777,
+            0o755
+        );
     }
 
     #[test]
