@@ -10,9 +10,9 @@ Prints the web process CPU while a clip plays.
 Needs ffmpeg with libx264, libvpx and libsvtav1 to make the clips.
 """
 
+import argparse
 import re
 import subprocess
-import sys
 import tempfile
 import time
 from pathlib import Path
@@ -53,8 +53,19 @@ class Checks:
         self.failed += not ok
 
 
-out = Path(sys.argv[1])
-binary = sys.argv[2] if len(sys.argv) > 2 else str(ROOT / "target/release/browser")
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument(
+    "out", type=Path, help="directory for clips, screenshots, and the app log"
+)
+parser.add_argument(
+    "binary",
+    nargs="?",
+    default=str(ROOT / "target/release/browser"),
+    help="browser executable (default: target/release/browser)",
+)
+args = parser.parse_args()
+out = args.out
+binary = args.binary
 make_clips(out / "clips")
 fixtures, clips = serve_fixtures(), serve_fixtures(out / "clips")
 env = {"RUST_LOG": "browser=info,warn", "GST_DEBUG": "GST_ELEMENT_FACTORY:4", "GST_DEBUG_NO_COLOR": "1"}
@@ -87,4 +98,4 @@ clips.shutdown()
 created = set(re.findall(r'creating element "([^"]+)"', (out / "app.log").read_text(errors="replace")))
 for clip, decoder in DECODERS.items():
     checks.check(f"{clip} decodes with {decoder}", decoder in created, " ".join(sorted(created)))
-sys.exit(1 if checks.failed else 0)
+raise SystemExit(1 if checks.failed else 0)

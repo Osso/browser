@@ -5,10 +5,33 @@ import sys
 import tempfile
 import unittest
 
-SCRIPT = Path(__file__).with_name("gpu_check.py")
+SCRIPT = Path(__file__).resolve().with_name("gpu_check.py")
 
 
 class ClipCacheTest(unittest.TestCase):
+    def test_help_and_invalid_arguments_do_not_start_the_probe(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for args, expected_code in [
+                (["--help"], 0),
+                ([], 2),
+                (["out", "browser", "extra"], 2),
+            ]:
+                with self.subTest(args=args):
+                    result = subprocess.run(
+                        [sys.executable, SCRIPT, *args],
+                        cwd=root,
+                        env={**os.environ, "PATH": tmp},
+                        capture_output=True,
+                        text=True,
+                        timeout=5,
+                    )
+                    self.assertEqual(result.returncode, expected_code, result.stderr)
+                    self.assertIn(
+                        "usage:", result.stdout if expected_code == 0 else result.stderr
+                    )
+                    self.assertEqual(list(root.iterdir()), [])
+
     def test_retry_rebuilds_failed_clip_and_preserves_completed_clip(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
