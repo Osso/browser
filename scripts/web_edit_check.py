@@ -23,6 +23,7 @@ CASES = {
     "keyboard": "Cedar line one\nBirch line two",
     "menu": "Maple menu text",
     "suppressed": "Willow blocked menu",
+    "canceled": "Aspen canceled keyboard paste",
 }
 FIELD = page_point(100, 136)
 MENU_REGION = (FIELD[0], FIELD[1], SCREEN_WIDTH - FIELD[0], SCREEN_HEIGHT - FIELD[1])
@@ -132,8 +133,21 @@ def check_case(seat, mode, text, state):
     seat.click(*FIELD)
     wait_for(lambda: state().get("focused"), "editing field has DOM focus")
     with clipboard(seat, text):
-        if mode == "keyboard":
+        if mode in ("keyboard", "canceled"):
             seat.key("v", ("ctrl",))
+            if mode == "canceled":
+                wait_for(
+                    lambda: event(state(), "keydown", key="v", prevented=True),
+                    "canceled Ctrl+V",
+                )
+                # The next physical key is a barrier for queued keyboard input.
+                seat.key("a")
+                wait_for(
+                    lambda: state().get("value") == "a",
+                    "following key inserted without paste",
+                )
+                assert not event(state(), "paste"), state()
+                return
         else:
             before = seat.screenshot("before-context")
             seat.click(*FIELD, button="right")

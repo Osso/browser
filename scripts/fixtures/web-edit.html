@@ -30,7 +30,12 @@
     report(e);
   });
   for (const type of ['focus', 'keydown', 'paste', 'input']) {
-    field.addEventListener(type, report);
+    field.addEventListener(type, e => {
+      if (mode === 'canceled' && type === 'keydown' && e.ctrlKey && e.key === 'v') {
+        e.preventDefault();
+      }
+      report(e);
+    });
   }
   report();
 </script>
