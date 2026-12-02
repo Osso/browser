@@ -51,6 +51,14 @@ class PerformanceProbeTest(unittest.TestCase):
                 finally:
                     reaper.join()
 
+    def test_unreaped_browser_is_not_reported_as_idle(self):
+        with subprocess.Popen([sys.executable, "-c", "raise SystemExit(17)"]) as child:
+            # Wait for exit but keep the /proc entry until the context manager reaps it.
+            status = os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
+            self.assertEqual(status.si_status, 17)
+            with self.assertRaisesRegex(RuntimeError, f"process {child.pid} exited"):
+                sample_cpu(child.pid, 0.05)
+
     def test_invalid_duration_fails_before_creating_seat(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "sample"
