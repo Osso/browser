@@ -22,6 +22,7 @@ use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -355,21 +356,32 @@ impl History {
     fn append_record(&self, record: &Record) -> Result<(), String> {
         let mut file = OpenOptions::new()
             .create(true)
+            .read(true)
             .append(true)
             .open(&self.path)
             .map_err(|error| format!("append history file {}: {error}", self.path.display()))?;
-        serde_json::to_writer(&mut file, record).map_err(|error| {
+        let mut line = Vec::new();
+        if needs_line_separator(&file)
+            .map_err(|error| format!("read end of history file {}: {error}", self.path.display()))?
+        {
+            line.push(b'\n');
+        }
+        serde_json::to_writer(&mut line, record).map_err(|error| {
             format!("encode history record for {}: {error}", self.path.display())
         })?;
-        file.write_all(b"\n").map_err(|error| {
-            format!(
-                "append newline to history file {}: {error}",
-                self.path.display()
-            )
-        })?;
-        file.flush()
-            .map_err(|error| format!("flush history file {}: {error}", self.path.display()))
+        line.push(b'\n');
+        file.write_all(&line)
+            .map_err(|error| format!("append history record to {}: {error}", self.path.display()))
     }
+}
+
+fn needs_line_separator(file: &File) -> std::io::Result<bool> {
+    let Some(last_offset) = file.metadata()?.len().checked_sub(1) else {
+        return Ok(false);
+    };
+    let mut last_byte = [0];
+    file.read_exact_at(&mut last_byte, last_offset)?;
+    Ok(last_byte != [b'\n'])
 }
 
 impl Visit {
@@ -710,6 +722,25 @@ mod tests {
                 title: "Example".into()
             }]
         );
+    }
+
+    #[test]
+    fn append_after_unterminated_history_line_survives_reopen() {
+        let visit_a = r#"{"t":1,"url":"https://a","title":"A"}"#;
+        for original in [visit_a.to_owned(), format!("{visit_a}\n{{\"t\":")] {
+            let temp = TempHistory::new();
+            fs::write(&temp.path, &original).unwrap();
+            let mut history = temp.open();
+            assert_eq!(fs::read_to_string(&temp.path).unwrap(), original);
+            history.record_visit("https://b", "B", at(2)).unwrap();
+            drop(history);
+
+            let contents = fs::read_to_string(&temp.path).unwrap();
+            assert!(contents.starts_with(&format!("{original}\n")));
+            let reopened = temp.open();
+            let titles: Vec<_> = reopened.visits.iter().map(|v| v.title.as_str()).collect();
+            assert_eq!(titles, ["A", "B"]);
+        }
     }
 
     #[test]
