@@ -222,7 +222,7 @@ class Seat:
             # niri drops its children's output; keep the app's in our log.
             log = out / "app.log"
             logged = [
-                "sh", "-c", 'exec >>"$1" 2>&1 || exit; shift; "$@"; echo "app exit status $?"',
+                "sh", "-c", 'exec >>"$1" 2>&1 || exit; shift; "$@"; printf "\\napp exit status %s\\n" "$?"',
                 "sh", str(log), *app,
             ]
             app = ["niri", "-c", str(niri_config), "--", *logged]

@@ -124,7 +124,7 @@ class CompositorIsolationTest(unittest.TestCase):
         app = [
             sys.executable,
             "-c",
-            "import sys; print(sys.argv[1]); sys.exit(17)",
+            "import sys; sys.stdout.write(sys.argv[1]); sys.exit(17)",
             "argument with spaces",
         ]
         with Seat(app, out, renderer="pixman", scale=1) as seat:
