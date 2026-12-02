@@ -13,9 +13,10 @@ from pathlib import Path
 
 import seat
 from layout import (APPEARANCE_FIXTURE_LINK, BOOKMARKS_BUTTON, FIRST_PINNED_TILE, MARGIN, NOTICE_REGION,
-                    PAGE_MIDDLE, PAGE_X, PAGE_Y, PANEL_TABS, PREVIEW_PROBE_X, SCREEN_HEIGHT, SIDEBAR_WIDTH,
-                    STYLE, TAB_HEIGHT, TAB_LIST_TOP, TAB_PITCH, TOP_HISTORY_BUTTON, TOP_HISTORY_NAV_LAYOUT,
-                    seat_px, sidebar_button, tab_row, tooltip_caption_region, unread_marker_region)
+                    PAGE_MIDDLE, PAGE_X, PAGE_Y, PANEL_REDDIT, PANEL_TABS, PREVIEW_PROBE_X, SCREEN_HEIGHT,
+                    SIDEBAR_WIDTH, STYLE, TAB_HEIGHT, TAB_LIST_TOP, TAB_PITCH, TOP_HISTORY_BUTTON,
+                    TOP_HISTORY_NAV_LAYOUT, seat_px, sidebar_button, tab_row, tooltip_caption_region,
+                    unread_marker_region)
 from sidebar_check import pixels, require, words
 from tab_menu_check import Probe as MenuProbe, text_positions
 
@@ -24,6 +25,7 @@ ATLAS = (35, 125, 85)
 BIRCH = (38, 52, 87)
 FRAME_TEXT = (204, 204, 204)
 BADGE_MAGENTA = (255, 0, 255)
+URGENT_RED = (217, 83, 79)
 TAB_REGION = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, 6 * TAB_PITCH)
 SNAPSHOT_LOG = re.compile(r"webkit snapshot: tab=\d+, request=\d+, size=Some\(\(\d+, \d+\)\)")
 
@@ -269,6 +271,58 @@ def adornment_case(probe):
     probe.row_color(index, FRAME_TEXT, expected=False, level=1)
 
 
+def panel_urgent_marker(image, button):
+    x, y = button
+    size = STYLE["NAV_BUTTON"]
+    area = (x - size // 2, y - size // 2, size, size)
+    return URGENT_RED in pixels(image, area)
+
+
+def panel_urgent_pin_case(probe, position):
+    sidebar_rows = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, SCREEN_HEIGHT - TAB_LIST_TOP)
+
+    def check(label, *, tab_badge, panel_mark):
+        def observe(image):
+            badge_visible = BADGE_MAGENTA in pixels(image, sidebar_rows)
+            marks = [panel_urgent_marker(image, button) for button in (PANEL_TABS, PANEL_REDDIT)]
+            if badge_visible == tab_badge and marks == [panel_mark, False]:
+                return {"tab_badge": badge_visible, "tabs_panel_mark": marks[0], "reddit_panel_mark": marks[1]}
+            return None
+        probe.wait(label, observe)
+
+    probe.open("Atlas")
+    probe.seat.click(*APPEARANCE_FIXTURE_LINK, button="middle")
+    cedar = probe.locate("Cedar")
+    check("urgent-tab-active-panel-no-mark", tab_badge=True, panel_mark=False)
+    probe.seat.click(*PANEL_REDDIT)
+    probe.navigate_url(probe.url("Birch"))
+    probe.page("Birch document")
+    check("regular-tab-marks-inactive-owning-panel", tab_badge=False, panel_mark=True)
+
+    probe.seat.click(*PANEL_TABS)
+    probe.page("Atlas document")
+    probe.context(cedar, first="Pin")
+    probe.choose("Pin")
+    check("urgent-pin-active-panel-no-mark", tab_badge=True, panel_mark=False)
+    probe.seat.click(*PANEL_REDDIT)
+    probe.page("Birch document")
+    local = position == "panel"
+    check("urgent-pin-inactive-panel-scope", tab_badge=not local, panel_mark=local)
+
+    probe.seat.click(*PANEL_TABS)
+    probe.page("Atlas document")
+    check("urgent-pin-panel-selected-no-mark", tab_badge=True, panel_mark=False)
+    pin_x, pin_y = FIRST_PINNED_TILE
+    if position == "right":
+        pin_x = SIDEBAR_WIDTH - pin_x
+    probe.seat.click(pin_x, pin_y)
+    probe.page("Cedar document")
+    check("activated-pin-clears-urgency", tab_badge=False, panel_mark=False)
+    probe.seat.click(*PANEL_REDDIT)
+    probe.page("Birch document")
+    check("cleared-pin-does-not-mark-inactive-panel", tab_badge=False, panel_mark=False)
+
+
 def bookmark_unread_case(probe):
     probe.open("Atlas")
     probe.seat.click(*BOOKMARKS_BUTTON)
@@ -448,6 +502,13 @@ CASES = {
         "tabs.unread_mark": True, "tabs.colorize": True,
         "tabs.badge_rules": "title:^Cedar$; value:42; urgent; bg:#ff00ff",
     }),
+    **{
+        f"panel-urgent-pin-{position}": (lambda probe, pos=position: panel_urgent_pin_case(probe, pos), {
+            "tabs.pinned_position": position, "sidebar.hide_empty_panels": False,
+            "sidebar.nav_layout": "panels", "tabs.badge_rules": "title:^Cedar$; minIdleTime:1; urgent; bg:#ff00ff",
+        })
+        for position in ("panel", "top", "left", "right")
+    },
     "tooltip": (tooltip_case, {"sidebar.tooltip_delay": 1200, "tabs.url_in_tooltip": "none"}),
     "chrome": (chrome_case, {"sidebar.color_scheme": "light", "sidebar.theme": "plain",
                              "sidebar.density": "compact", "sidebar.show_scrollbar": True,

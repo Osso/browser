@@ -232,6 +232,7 @@ See the [Wave 3 coverage matrix](../wiki/systems/sidebar-input-wave-3.md) for pr
 - [x] A URL-only shortcut shows the site icon already seen on the same host in this window. It keeps its panel glyph until an icon is available. Drawing shortcuts does not request icons, share icons with other windows, or save new icon data. Shortcuts with a container retain their existing glyph, color, and action (`sidebar_icon_type_check.py`: `icons`).
 - [ ] When `tabs.reopen_new_tab_in_container` is on, ordinary blank tabs start without a container, then use the panel container for their first HTTP(S) navigation. Middle-click and Ctrl-click links from a no-container opener also use the destination panel container for their initial GET. The setting is off by default. Explicitly chosen containers are not deferred. Related script-opened windows retain the opener's WebKit session.
 - [ ] Navigation panel badges show unread changes and media state. Audio controls can mute, pause or resume top-document media, or select a tab. The global media control can also pause or resume playback.
+- [ ] An urgent tab badge marks its inactive owning panel. Include pinned tabs only when `tabs.pinned_position` is `panel`, not `top`, `left` or `right`. Hide the navigation mark while that panel is selected; remove it when its last urgent badge clears (`appearance_check.py`: `panel-urgent-pin-*`).
 
 ### Tab tree and drag and drop
 

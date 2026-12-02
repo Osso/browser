@@ -242,7 +242,8 @@ impl Browser {
     }
 
     pub(super) fn panel_has_urgent_badge(&self, panel: PanelId) -> bool {
-        self.any_urgent_badge(self.tree.panel_tab_ids(panel, false).into_iter())
+        let local_pins = self.prefs.borrow().str("tabs.pinned_position") == "panel";
+        self.any_urgent_badge(self.tree.panel_tab_ids(panel, local_pins).into_iter())
     }
 
     fn any_urgent_badge(&self, mut ids: impl Iterator<Item = TabId>) -> bool {
