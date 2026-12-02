@@ -267,7 +267,11 @@ def make_entries(public, sites):
     entries = []
     used = set()
     for context_id, item in sorted(public.items()):
-        name = item.get("name") or item["l10nId"]
+        name = item.get("name") or item.get("l10nId")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(
+                f"containers.json: public container {context_id} needs a nonblank name"
+            )
         ascii_name = (
             unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
         )

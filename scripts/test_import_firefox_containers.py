@@ -197,6 +197,21 @@ class ImportFirefoxContainersTest(unittest.TestCase):
                 )
                 self.assertEqual(output.read_bytes(), original)
 
+    def test_invalid_display_name_preserves_existing_config(self):
+        containers = self.profile / "containers.json"
+        data = json.loads(containers.read_bytes())
+        output = self.config.parent / "containers.toml"
+        original = b'[[container]]\nid = "work"\nname = "Work"\ncolor = "blue"\nicon = "circle"\n'
+        output.write_bytes(original)
+        for name in (" \t ", 42, None):
+            with self.subTest(name=name):
+                data["identities"][0]["name"] = name
+                containers.write_text(json.dumps(data), encoding="utf-8")
+                result = self.run_import("--out", output)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("public container 8 needs a nonblank name", result.stderr)
+                self.assertEqual(output.read_bytes(), original)
+
     def test_duplicate_public_ids_do_not_reassign_sites_or_replace_output(self):
         containers = self.profile / "containers.json"
         data = json.loads(containers.read_bytes())
