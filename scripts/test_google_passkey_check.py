@@ -7,6 +7,20 @@ from google_passkey_check import prepare_profile, reached_settings
 
 
 class GoogleAcceptanceTest(unittest.TestCase):
+    def test_google_error_is_reported_without_account_or_challenge_text(self):
+        from google_enpass_seat import google_step
+
+        self.assertEqual(
+            google_step(
+                "2-Step Verification\nuser@example.test\nThere was a problem\nTry another way"
+            ),
+            "Google displayed “There was a problem.”",
+        )
+        self.assertEqual(
+            google_step("One-time code: 123456"),
+            "No recognized Google step was visible.",
+        )
+
     def test_only_protected_result_in_throwaway_profile_counts(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

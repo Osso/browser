@@ -104,6 +104,32 @@ def chooser_visible(seat):
     return any(w.get("title") == "Choose a sign-in method" for w in windows)
 
 
+def google_step(text):
+    # Report a known screen, never OCR text that can contain identifiers or codes.
+    text = " ".join(text.lower().split())
+    for marker, step in (
+        ("there was a problem", "Google displayed “There was a problem.”"),
+        ("wrong password", "Google rejected the password."),
+        ("enter a password", "Google requested a password again."),
+        ("use your passkey", "Google offered “Use your passkey.”"),
+        ("try another way", "Google offered “Try another way.”"),
+        ("2-step verification", "Google displayed 2-Step Verification."),
+        ("show password", "Google still showed the password form."),
+    ):
+        if marker in text:
+            return step
+    return "No recognized Google step was visible."
+
+
+def wait_for_passkey_chooser(seat):
+    try:
+        wait_for(
+            lambda: chooser_visible(seat), "No native passkey chooser appeared.", 30
+        )
+    except RuntimeError as error:
+        raise RuntimeError(f"{error} {google_step(page(seat))}") from None
+
+
 def run(account, directory, socket):
     bridge = directory / "state/enpass-gui/socket"
     bridge.parent.mkdir(parents=True)
@@ -149,12 +175,16 @@ def run(account, directory, socket):
 
             wait_for(filled, "No Enpass password approval received.", 180)
             require_google(session)
-            seat.key("Return")
-            wait_for(
-                lambda: chooser_visible(seat),
-                "Google did not start an explicit passkey request. Use the interactive flow for other Google challenges.",
-                30,
-            )
+            # The toolbar picker restores focus to the page, not necessarily to
+            # the password input. Submit only via Google's visible Next button.
+            image = seat.screenshot("current")
+            point = seat.find_text(image, "Next")
+            if not point:
+                raise RuntimeError(
+                    f"Google Next button not found. {google_step(seat.text(image))}"
+                )
+            seat.click(*point)
+            wait_for_passkey_chooser(seat)
         choose_enpass(seat, "provider", "https://accounts.google.com")
         print(
             "Passkey requested. Approve the Google passkey sign-in in Enpass.",
