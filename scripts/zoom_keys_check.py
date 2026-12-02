@@ -70,10 +70,17 @@ def color_bounds(image, color):
     return different.point(lambda value: 255 if value == 0 else 0).getbbox()
 
 
-def marker_width(seat, name, color):
-    image, bounds = wait_for_pixels(seat, name, color)
-    assert bounds, f"{name} marker is not visible"
-    return bounds[2] - bounds[0]
+def marker_width(seat, name, color, expected=None):
+    deadline = time.monotonic() + 5
+    width = None
+    while time.monotonic() < deadline:
+        _, bounds = wait_for_pixels(seat, name, color)
+        assert bounds, f"{name} marker is not visible"
+        width = bounds[2] - bounds[0]
+        if expected is None or width == expected:
+            return width, bounds
+        time.sleep(0.1)
+    return width, bounds
 
 
 def check_width(label, actual, expected):
@@ -91,27 +98,34 @@ def check(out, binary):
         seed_tabs(out, base_url)
         with Seat([str(binary)], out, scale=1.0) as seat:
             seat.wait_for_window("browser")
-            second_width = marker_width(seat, "second-before", MARKERS["second"])
+            second_width, _ = marker_width(seat, "second-before", MARKERS["second"])
             toolbar_before = image_at(seat, "toolbar-before").crop(
                 (0, 0, 1280, TAB_LIST_TOP)
             )
 
             seat.click(160, TAB_LIST_TOP + TAB_PITCH // 2)
-            width_before = marker_width(seat, "first-before", MARKERS["first"])
+            width_before, bounds = marker_width(seat, "first-before", MARKERS["first"])
             check_width("active page baseline", width_before, MARKER_SIZE)
+            seat.click((bounds[0] + bounds[2]) // 2, (bounds[1] + bounds[3]) // 2)
 
             seat.key("equal", ("ctrl", "shift"))
-            width_shift_plus = marker_width(seat, "shift-plus", MARKERS["first"])
+            width_shift_plus, _ = marker_width(
+                seat, "shift-plus", MARKERS["first"], round(MARKER_SIZE * 1.2)
+            )
             check_width(
                 "Ctrl+Shift+= active page", width_shift_plus, round(MARKER_SIZE * 1.2)
             )
 
             seat.key("equal", ("ctrl",))
-            width_plus = marker_width(seat, "ctrl-equals", MARKERS["first"])
+            width_plus, _ = marker_width(
+                seat, "ctrl-equals", MARKERS["first"], round(MARKER_SIZE * 1.2**2)
+            )
             check_width("Ctrl+= active page", width_plus, round(MARKER_SIZE * 1.2**2))
 
             seat.key("minus", ("ctrl",))
-            width_minus = marker_width(seat, "ctrl-minus", MARKERS["first"])
+            width_minus, _ = marker_width(
+                seat, "ctrl-minus", MARKERS["first"], round(MARKER_SIZE * 1.2)
+            )
             check_width("Ctrl+- active page", width_minus, round(MARKER_SIZE * 1.2))
 
             toolbar_after = image_at(seat, "toolbar-after").crop(
@@ -123,7 +137,7 @@ def check(out, binary):
             print("PASS toolbar pixels unchanged", flush=True)
 
             seat.click(160, TAB_LIST_TOP + TAB_PITCH + TAB_PITCH // 2)
-            second_after = marker_width(seat, "second-after", MARKERS["second"])
+            second_after, _ = marker_width(seat, "second-after", MARKERS["second"])
             check_width("other tab remains at baseline", second_after, second_width)
 
     print("PASS isolated-seat zoom key checks", flush=True)
