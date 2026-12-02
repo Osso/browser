@@ -154,6 +154,8 @@ const RESERVED: &[&str] = &[
     "alt-right",
     "f5",
     "ctrl-r",
+    "ctrl-shift-r",
+    "ctrl-f5",
     "ctrl-+",
     "ctrl-=",
     "ctrl--",

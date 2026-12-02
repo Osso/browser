@@ -427,6 +427,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 
 - [ ] The toolbar has outline navigation icons, a rounded dark address field with matching shield/lock icons, a highlighted host and no Go button
 - [x] Back and forward controls reflect navigation availability; buttons and Alt+Left/Right navigate history, and reload refreshes the active page (`toolbar_check.py`: `fresh-tab-buttons-disabled`, `two-pages-enable-back`, `back-button-enables-forward`, `forward-button`, `alt-left`, `alt-right`, `reload-button`)
+- [x] `Ctrl+Shift+R` and `Ctrl+F5` reload only the active page, bypassing its HTTP cache without clearing site data. `Ctrl+R` and `F5` remain ordinary reloads (`scripts/hard_reload_check.py`).
 - [x] Reload becomes Stop while the active page loads. Stop cancels the load. Reload returns when the load stops or finishes (`toolbar_check.py`: `reload-icon-becomes-stop`).
 - [x] The address follows the active tab URL; Enter loads the typed target (`smoke.py`: "clicking a link navigates and updates the URL bar", "clicking a tab row switches page and URL"; `toolbar_check.py`: `https-default`)
 - [x] Ctrl+L focuses the address after switching from `about:config` to a web tab (`config_check.py`: `ctrl-l-focuses-address-after-tab-switch`)

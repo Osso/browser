@@ -114,6 +114,7 @@ pub enum Command {
     Back(TabId),
     Forward(TabId),
     Reload(TabId),
+    ReloadBypassCache(TabId),
     Zoom(TabId, f64),
     TrustRejectedCertificate {
         tab: TabId,
@@ -1483,6 +1484,7 @@ impl EngineState {
                 | Command::Back(_)
                 | Command::Forward(_)
                 | Command::Reload(_)
+                | Command::ReloadBypassCache(_)
                 | Command::Load { .. }
                 | Command::LoadInContainer { .. }
                 | Command::SetContainer(..)
@@ -1575,6 +1577,9 @@ impl EngineState {
             Command::Back(tab) => self.with_tab(tab, |t| t.web_view.go_back()),
             Command::Forward(tab) => self.with_tab(tab, |t| t.web_view.go_forward()),
             Command::Reload(tab) => self.with_tab(tab, |t| t.web_view.reload()),
+            Command::ReloadBypassCache(tab) => {
+                self.with_tab(tab, |t| t.web_view.reload_bypass_cache())
+            }
             Command::Zoom(tab, factor) => self.with_tab(tab, |t| {
                 let zoom = (t.web_view.zoom_level() * factor).clamp(0.25, 5.0);
                 t.web_view.set_zoom_level(zoom);
@@ -1803,6 +1808,7 @@ impl EngineState {
             Command::Back(tab)
             | Command::Forward(tab)
             | Command::Reload(tab)
+            | Command::ReloadBypassCache(tab)
             | Command::Load { tab, .. }
             | Command::LoadInContainer { tab, .. }
             | Command::SetContainer(tab, _) => Some(*tab),

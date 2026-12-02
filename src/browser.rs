@@ -96,6 +96,7 @@ actions!(
         GoBack,
         GoForward,
         Reload,
+        ReloadBypassCache,
         ZoomIn,
         ZoomOut,
         CopyTabUrl,
@@ -122,6 +123,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-right", GoForward, None),
         KeyBinding::new("f5", Reload, None),
         KeyBinding::new("ctrl-r", Reload, None),
+        KeyBinding::new("ctrl-shift-r", ReloadBypassCache, None),
+        KeyBinding::new("ctrl-f5", ReloadBypassCache, None),
         KeyBinding::new("ctrl-+", ZoomIn, None),
         KeyBinding::new("ctrl-=", ZoomIn, None),
         KeyBinding::new("ctrl--", ZoomOut, None),
@@ -1325,6 +1328,9 @@ impl Render for Browser {
             .on_action(cx.listener(|this, _: &GoBack, _, _| this.go_back()))
             .on_action(cx.listener(|this, _: &GoForward, _, _| this.go_forward()))
             .on_action(cx.listener(|this, _: &Reload, _, _| this.reload()))
+            .on_action(cx.listener(|this, _: &ReloadBypassCache, _, _| {
+                this.engine.send(Command::ReloadBypassCache(this.active));
+            }))
             .on_action(cx.listener(|this, _: &ZoomIn, _, _| {
                 this.engine.send(Command::Zoom(this.active, 1.2))
             }))
