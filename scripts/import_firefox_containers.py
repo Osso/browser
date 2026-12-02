@@ -215,6 +215,17 @@ def read_assignments(database):
     return assignments, unreadable
 
 
+def read_identities(path):
+    document = json.loads(path.read_text(encoding="utf-8"))
+    identities = document.get("identities") if isinstance(document, dict) else None
+    if not isinstance(identities, list):
+        raise ValueError("containers.json: identities must be an array")
+    for index, item in enumerate(identities):
+        if not isinstance(item, dict):
+            raise ValueError(f"containers.json: identities[{index}] must be an object")
+    return identities
+
+
 def import_containers(profile):
     with tempfile.TemporaryDirectory(prefix="ff-containers-") as directory:
         temp = Path(directory)
@@ -222,8 +233,8 @@ def import_containers(profile):
         containers = temp / "containers.json"
         shutil.copyfile(profile / prefs.name, prefs)
         shutil.copyfile(profile / containers.name, containers)
+        identities = read_identities(containers)
         db = copy_database(find_database(profile, prefs), temp)
-        identities = json.loads(containers.read_text(encoding="utf-8"))["identities"]
         assignments, unreadable = read_assignments(db)
 
     public = {

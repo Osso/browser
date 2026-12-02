@@ -169,6 +169,35 @@ class ImportFirefoxContainersTest(unittest.TestCase):
         self.assertIn("Undecodable assignment records: 1", result.stdout)
         self.assertEqual(result.stderr, "  1: truncated binary data\n")
 
+    def test_invalid_identity_list_preserves_existing_config(self):
+        containers = self.profile / "containers.json"
+        output = self.config.parent / "existing.toml"
+        original = b'[[container]]\nid = "work"\n'
+        output.write_bytes(original)
+        for document, diagnostic in [
+            ([], "identities must be an array"),
+            ({"identities": {}}, "identities must be an array"),
+            ({"identities": [None]}, "identities[0] must be an object"),
+        ]:
+            with self.subTest(document=document):
+                containers.write_text(json.dumps(document), encoding="utf-8")
+                result = self.run_import("--out", output)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(
+                    f"Import failed: containers.json: {diagnostic}", result.stderr
+                )
+                self.assertEqual(output.read_bytes(), original)
+
+    def test_valid_empty_identity_list_imports_no_containers(self):
+        (self.profile / "containers.json").write_text(
+            '{"identities": []}', encoding="utf-8"
+        )
+        output = self.config.parent / "empty.toml"
+        result = self.run_import("--out", output)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(output.read_bytes(), b"")
+        self.assertIn("Total: 0 containers, 0 sites", result.stdout)
+
     def test_unencodable_name_preserves_existing_config(self):
         containers = self.profile / "containers.json"
         identities = json.loads(containers.read_text(encoding="utf-8"))
