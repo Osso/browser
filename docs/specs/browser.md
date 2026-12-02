@@ -19,6 +19,14 @@ The [browser-cli commands](../../../../cli/browser-cli/src/commands.rs) and [tab
 
 ## What it must do
 
+### Launch and certificate settings
+
+With browser-only CA roots installed, launch uses `/usr/bin/bwrap` with a temporary overlay on Arch's `/etc/ca-certificates/trust-source/anchors`. The host needs bubblewrap with `--overlay-src` and `--tmp-overlay` support, working mount namespaces and the Arch p11-kit trust-store layout. Without browser-only roots, this namespace is not entered. The overlay does not write system trust. WebKit still validates TLS normally; this is not a global TLS bypass.
+
+In `about:config`, **Browser-only CA roots** lets the user select a single PEM CA certificate, review its subject and SHA-256 fingerprint, and confirm import. A root can be removed with confirmation. Import and removal require a full browser restart to take effect; the browser does not restart automatically. These roots can establish trust for any site in this browser, not only one host.
+
+Site information can offer **Trust this certificate for this session** for an inspected rejected certificate. This is a separate, session-only action for the displayed certificate and hostname, not a persistent CA import. The requirements below remain unchecked until their behavior is verified.
+
 ### Site connection information
 
 - [ ] Site information shows the rejected certificate's hostname and SHA-256 fingerprint before offering a user-gesture action to trust it for the current WebKit session only.
@@ -83,7 +91,7 @@ The [browser-cli commands](../../../../cli/browser-cli/src/commands.rs) and [tab
 
 - [ ] At startup, the GNOME desktop text factor scales the chrome's fonts and dimensions, including the sidebar, toolbar, popups, bookmarks, history and `about:config`. Apply the Wayland output scale separately.
 - [x] If the desktop settings schema is unavailable, use a factor of 1.0 (`main.rs`: `missing_settings_schema_source_uses_normal_text_scale`).
-- [ ] Ctrl++ (or Ctrl+=) and Ctrl+- zoom the active web page in and out without resizing chrome or other tabs.
+- [x] Ctrl++ (or Ctrl+=) and Ctrl+- zoom the active web page in and out without resizing chrome or other tabs. Saved private-seat screenshots from `zoom_keys_check.py` in `target/zoom-keys-9lnozk8_` show the active marker at 100, 120, 144 and 120 px and the other tab at 100 px before and after. This evidence covers the fixture and key sequence, not all keyboard layouts.
 - [x] Apply the same factor as full-page zoom to new tabs, including tabs opened by a page (`chrome_scale_check.py`: `main page`, `page-opened tab`).
 - [x] Preserve that initial page zoom when WebKit replaces a view during a container change (`chrome_scale_check.py`: `container replacement`).
 - [x] At text factor 1.35 and output scale 13/12, keep sidebar width, toolbar height and address field height within 2 physical px of the live Firefox reference below (`chrome_scale_check.py` measures the private seat only).
@@ -170,7 +178,7 @@ Local evidence (not tracked): `/tmp/firefox-sizes-live/measurements.md`, `pixel-
 - [x] Click selects a row (`smoke.py`: "clicking a tab row switches page and URL", "switching back shows the probe again")
 - [x] Middle-click closes a row; the close button appears on hover and closes a row (`smoke.py`: "middle-click closes a tab"; `sidebar_check.py`: `close_button`, `close_parents`)
 - [x] Drag a tree tab into the pinned grid above the tree; its favicon tile selects the page (`sidebar_check.py`: `pin`)
-- [ ] When the top document inserts or replaces an inline PNG favicon after load, update the existing pinned sidebar tile without repinning. Preserve normal WebKit-provided icons.
+- [ ] When the top document inserts or replaces an inline PNG favicon after load, update the existing pinned sidebar tile without repinning. Preserve normal WebKit-provided icons. `favicon_replacement_check.py` uses a red-to-blue fixture; `target/favicon-replacement-_ewz742r` contains both 32 px colors and the saved pinned tab references the blue icon. The retained artifacts do not independently prove the tile was painted or that the script completed successfully.
 - [ ] The pinned grid is shared across panels; drag a pinned tab back to the tree to unpin it
 - [x] Click a parent's favicon to fold or unfold the branch; show the folded descendant count (`sidebar_check.py`: `folding`)
 - [x] A direct close cannot close the last tab, by button or middle-click (`smoke.py`: "the last tab cannot be closed"; `sidebar_check.py`: `close_button`)
