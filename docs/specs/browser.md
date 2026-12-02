@@ -66,6 +66,14 @@ Site information can offer **Trust this certificate** for an inspected rejected 
 - [x] H.264, VP9 and AV1 video decode on the GPU through VA-API when `gst-plugin-va` is installed (`gpu_check.py`: `vah264dec`, `vavp9dec`, `vaav1dec`)
 - [ ] A 60 fps page costs the browser process no more CPU than the GTK build did (`perf.py`: 2026-11-30 sample 61.7–62.0 fps, 1.8% vs prior GTK 3.9% of one core; measured, not an automated threshold check)
 
+### Site-specific cosmetic filtering
+
+- [ ] For HTTP and HTTPS frames, apply the bundled site-specific EasyList cosmetic selectors when the frame hostname matches a rule's domain or one of its subdomains. Hide matching elements, including elements added after the page loads. Do not apply a domain's rules to a hostname that only contains that domain as a suffix without a label boundary.
+- [ ] Bundle an offline-generated, maintained snapshot of the supported EasyList cosmetic rules. Refresh it from a local list and review the generated assets; the browser does not automatically download or update the list. The [offline generator contract](cosmetic-rules.md) defines the supported subset and exceptions.
+- [ ] This feature hides page elements; it does not block network requests. It is not a full uBlock Origin implementation or a browser extension, and it does not promise support for all EasyList rules, procedural filters, or scriptlets.
+
+**GUI proof, not yet passing:** With a built release browser, debug vpointer, bubblewrap and the private seat tools installed, run `python scripts/cosmetic_rules_check.py /tmp/cosmetic-rules-check` with a new or empty output directory. Add `--binary /absolute/path/to/browser` to test another build. The fixture uses a loopback-only network namespace and a local proxy. It checks rendered layout before and after a physical click inserts an element, using `www.reddit.com` and the non-matching `www.reddit.com.invalid` control. Results and screenshots are written to the output directory. This HTTP fixture does not prove HTTPS, nested-frame behavior, every selector or live Reddit behavior; a fixture pass alone is not full feature verification.
+
 ### Webpage input
 
 - [x] A right-click on an editable webpage field shows WebKit's available actions unless the page cancels its context menu. Selecting Paste inserts text in that field (`scripts/web_edit_check.py`: `menu`, `suppressed`).
