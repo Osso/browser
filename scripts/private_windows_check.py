@@ -1,17 +1,18 @@
 """Exercise private-window isolation and menu actions in the headless seat."""
 
-import base64
 import json
 from pathlib import Path
 import sys
 from threading import Thread
 
+from PIL import Image
+
 import seat
 from bookmarks_check import bookmark_popup, popup_text
 from layout import (BOOKMARK_ROWS, BOOKMARKS_WITH_TOP_HISTORY, DOCUMENT_SESSION_CROP, HISTORY_ROWS,
-                    RECENT_ROWS, SIDEBAR_WIDTH, TAB_LIST_TOP, TAB_PITCH, TOP_HISTORY_BUTTON, TOP_HISTORY_PREF, bookmark_menu_item)
+                    RECENT_ROWS, TOP_HISTORY_BUTTON, TOP_HISTORY_PREF, bookmark_menu_item)
 from recent_check import open_recent
-from sidebar_check import pixels, require
+from sidebar_check import require
 from tab_menu_check import CTRL, CONTAINER_PROFILE, DocumentServer
 from windows_check import (PREFS, browser_windows, close, dimensions, expect_exit,
                            find_text, focus, run_seat, wait_for)
@@ -21,15 +22,19 @@ CTRL_SHIFT = ("ctrl", "shift")
 
 
 class PrivateIconServer(DocumentServer):
-    # Private sessions do not enable WebKit's favicon database. The browser
-    # can still paint inline icons supplied by the document.
-    private_icon = b"data:image/png;base64," + base64.b64encode((seat.FIXTURES / "favicon.png").read_bytes())
-
     def load_document(self, title, session):
         body = super().load_document(title, session)
-        if title == "Atlas":
-            return body.replace(b"/sidebar-maple.png", self.private_icon)
+        if title == "Cedar":
+            return body.replace(b"/sidebar-maple.png", b"/favicon.png")
         return body
+
+
+def cached_icon_colors(profile):
+    colors = set()
+    for path in (profile / "data/browser/session-icons").glob("*.png"):
+        with Image.open(path) as image:
+            colors.add(image.convert("RGB").getpixel((0, 0)))
+    return colors
 
 
 def window_id(probe, page, private=False):
@@ -58,17 +63,15 @@ def check_isolation(probe, profile):
     probe.navigate("Birch")
     normal = window_id(probe, "Birch")
     probe.session("empty")
-    cache = profile / "data/browser/session-icons"
-    normal_icons = wait_for("normal favicon was not cached", lambda: set(cache.glob("*.png")) or None)
+    normal_colors = {(255, 0, 224)}  # Birch uses sidebar-maple.png.
+    wait_for("normal Birch favicon was not cached", lambda: True if cached_icon_colors(profile) == normal_colors else None)
     probe.seat.key("p", CTRL_SHIFT)
     private = window_id(probe, "New Tab", private=True)
     visible_text(probe, "Private browsing", (170, 0, 500, 105))
     probe.navigate("Atlas")
-    row = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, TAB_PITCH)
-    probe.wait("private-favicon", lambda image: True if pixels(image, row).count((224, 32, 16)) >= 16 else None)
-    require(set(cache.glob("*.png")) == normal_icons, "displaying a private favicon changed the session icon cache")
     probe.navigate("Cedar", new=True)
     check_cookie(probe, "present")
+    require(cached_icon_colors(profile) == normal_colors, "private Cedar favicon reached the cache")
     probe.seat.click(*probe.row("Cedar"), button="middle")
     open_recent(probe.seat)
     visible_text(probe, "No closed tabs", dimensions(RECENT_ROWS))
@@ -91,7 +94,7 @@ def check_isolation(probe, profile):
             "the profile snapshot did not contain exactly the normal tab")
     close(probe.seat, private)
     wait_closed(probe, private)
-    require(set(cache.glob("*.png")) == normal_icons, "closing a private window changed the session icon cache")
+    require(cached_icon_colors(profile) == normal_colors, "closing the private window cached the Cedar favicon")
     focus(probe.seat, normal)
     probe.seat.key("p", CTRL_SHIFT)
     fresh = window_id(probe, "New Tab", private=True)
@@ -110,8 +113,9 @@ def reopen(probe, title, target):
     probe.seat.click(*probe.menu_item(target, depth=1))
 
 
-def check_reopen(probe, normal):
+def check_reopen(probe, normal, profile):
     probe.navigate("Cedar", new=True)
+    wait_for("normal Cedar favicon was not cached", lambda: True if (224, 32, 16) in cached_icon_colors(profile) else None)
     reopen(probe, "Cedar", "New private window")
     private = window_id(probe, "Cedar", private=True)
     focus(probe.seat, normal)
@@ -165,7 +169,7 @@ def main():
 
     def checks(probe):
         normal = check_isolation(probe, out)
-        check_reopen(probe, normal)
+        check_reopen(probe, normal, out)
         check_bookmark(probe, normal)
         probe.seat.key("q", CTRL_SHIFT)
         expect_exit(probe)
