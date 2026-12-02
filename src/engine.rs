@@ -846,7 +846,7 @@ fn route_passkey_message(
             respond(serde_json::json!({}));
         }
         PasskeyMessage::Get { id, page } => {
-            start_passkey_request(&state, &view, id, page, respond);
+            start_passkey_request(tab, &state, &view, id, page, respond);
         }
         PasskeyMessage::Cancel { id } => {
             let mut state = state.borrow_mut();
@@ -863,6 +863,7 @@ fn route_passkey_message(
 }
 
 fn start_passkey_request(
+    tab: TabId,
     state: &ViewPasskeyState,
     view: &WebView,
     id: String,
@@ -892,7 +893,7 @@ fn start_passkey_request(
     };
     let weak_state = Rc::downgrade(state);
     let task = glib::MainContext::default().spawn_local(async move {
-        let result = crate::security_key::choose_and_request_assertion(&request).await;
+        let result = crate::security_key::choose_and_request_assertion(tab, &request).await;
         if let Some(state) = weak_state.upgrade() {
             let pending = state.borrow_mut().pending.take();
             if let Some(pending) = pending {
