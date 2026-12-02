@@ -25,7 +25,7 @@ FATAL_DIAGNOSTIC = re.compile(
 def wait_for_page(log: Path, child: subprocess.Popen):
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline and child.poll() is None:
-        _, frames, _, _ = measure_buffers(log.read_text(errors="replace"))
+        _, frames, _ = measure_buffers(log.read_text(errors="replace"))
         if frames:
             return
         time.sleep(0.1)

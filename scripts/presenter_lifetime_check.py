@@ -7,6 +7,7 @@ import argparse
 import os
 import re
 import time
+from collections import Counter
 from itertools import pairwise
 from pathlib import Path
 
@@ -48,10 +49,10 @@ def churn(seat: Seat, fd_dir: Path) -> list[int]:
     return counts
 
 
-def measure_buffers(log: str) -> tuple[int, int, int, int]:
+def measure_buffers(log: str) -> tuple[int, Counter[str], int]:
     live = set()
-    surfaces = set()
-    imports = frames = peak = 0
+    frames = Counter()
+    imports = peak = 0
     for line in log.splitlines():
         if match := CREATED.search(line):
             identifier = match[1]
@@ -63,9 +64,12 @@ def measure_buffers(log: str) -> tuple[int, int, int, int]:
         elif match := DESTROYED.search(line):
             live.discard(match[1])
         elif (match := ATTACH.search(line)) and match[2] in live:
-            surfaces.add(match[1])
-            frames += 1
-    return imports, frames, peak, len(surfaces)
+            frames[match[1]] += 1
+    return imports, frames, peak
+
+
+def both_surfaces_presented_repeatedly(frames: Counter[str]) -> bool:
+    return len(frames) == 2 and min(frames.values()) > 1 and frames.total() >= MIN_FRAMES
 
 
 def exercise(out: Path, binary: Path, url: str) -> tuple[list[int], int]:
@@ -120,11 +124,11 @@ def main():
     startup = transcript[:startup_bytes].decode(errors="replace")
     churn_log = transcript[startup_bytes:].decode(errors="replace")
     log = startup + churn_log
-    imports, frames, peak, surfaces = measure_buffers(log)
-    print(f"{frames} attachments on {surfaces} surfaces; {imports} imports; {peak} live at peak")
+    imports, frames, peak = measure_buffers(log)
+    print(f"attachments by surface: {dict(frames)}; {imports} imports; {peak} live at peak")
     print(f"FD count: {fds[0]} before, {fds[-1]} after, {max(fds)} at peak ({len(fds)} samples)")
     checks = {
-        "both animated tabs presented frames": surfaces == 2 and frames >= MIN_FRAMES,
+        "both tab surfaces presented repeatedly": both_surfaces_presented_repeatedly(frames),
         "resizes replaced DMA-BUFs": imports >= CYCLES,
         "live DMA-BUFs stayed bounded": peak <= MAX_LIVE_BUFFERS,
         "FD count stayed bounded": max(fds) <= fds[0] + FD_HEADROOM,
