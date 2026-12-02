@@ -458,6 +458,32 @@ def check_legacy_approval(seat, origin):
             (size,) = struct.unpack("<I", stream.read(4))
             return json.loads(stream.read(size))
 
+    # Same UID and correct origin, but this process is not the paired browser.
+    for request in (
+        {
+            "type": "picker_logins",
+            "origin": origin,
+            "document": "test-document",
+            "code": "1234abcd",
+        },
+        {
+            "type": "picker_fill",
+            "origin": origin,
+            "document": "test-document",
+            "ticket": "unissued",
+            "id": "rp",
+        },
+    ):
+        with connect(request) as client:
+            rejected = reply(client)
+        assert rejected.get("type") == "error" and not {
+            "accounts",
+            "ticket",
+            "password",
+        }.intersection(rejected)
+    print(
+        "PASS unpaired same-user client cannot use browser picker messages", flush=True
+    )
     with connect({"type": "logins", "origin": origin}) as client:
         result = reply(client)
     assert result["type"] == "logins"
