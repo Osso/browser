@@ -65,15 +65,14 @@ pub(super) fn fingerprint(der: &[u8]) -> String {
 }
 
 fn validate_host(host: &str) -> Result<()> {
-    let canonical = if let Ok(ip) = host.parse::<Ipv6Addr>() {
-        ip.to_string()
-    } else {
-        url::Host::parse(host)
-            .context("Parse site exception hostname")?
-            .to_string()
-    };
+    if host.parse::<Ipv6Addr>().is_ok() {
+        return Ok(());
+    }
+    let canonical = url::Host::parse(host)
+        .context("Parse site exception hostname")?
+        .to_string();
     ensure!(
-        !host.is_empty() && !host.contains('*') && canonical == host,
+        canonical == host && !host.contains('*'),
         "Invalid site exception hostname: {host}"
     );
     Ok(())
@@ -345,6 +344,53 @@ vKSp9PgZnrQM+PpU1Ca9AiArvwCbCllS4KQpjdxjC0y17ul1tlLOZG+d5X8FQUZe
         assert!(!root.join("certificate-approvals.json").exists());
         write_legacy(root, path, "broken.test", LEAF)?;
         assert_eq!(Store::open(root)?.approvals.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn separate_leaves_for_one_host_have_independent_approvals() -> Result<()> {
+        const OTHER_LEAF: &str = "-----BEGIN CERTIFICATE-----
+MIIBfjCCASSgAwIBAgIUSuebuDfkTDslWK1BL7N1k6kz4N0wCgYIKoZIzj0EAwIw
+JTEjMCEGA1UEAwwaY2VydGlmaWNhdGUtZXhjZXB0aW9uLnRlc3QwHhcNMjYxMjAy
+MTgxNjM5WhcNMzYxMTI5MTgxNjM5WjAlMSMwIQYDVQQDDBpjZXJ0aWZpY2F0ZS1l
+eGNlcHRpb24udGVzdDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABIPOo1WsudA1
+mW/8bagFOLPyA1yE+c5EbnEQ9MH+PNNB1Ez8Eln+s2CnJ5XWTPNWhyl2z2JBBBrS
+ys7QlJ2WV5GjMjAwMB0GA1UdDgQWBBSd/hINp4SGvnw8NGFgZO3WAAB5FTAPBgNV
+HRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0gAMEUCIQCrykgVsCpowf2+/9lZnfcd
+GRRfeH46GVqAcwRJ8/rBYgIgFooRspVKGP6bggckYuv0Mi2ZG4DZ3c+I6Trfv2mm
+9D8=
+-----END CERTIFICATE-----\n";
+        let temp = tempfile::tempdir()?;
+        let mut store = Store::open(temp.path())?;
+        let host = "::ffff:c000:280";
+        store.persist(host, &TlsCertificate::from_pem(LEAF)?)?;
+        let first_id = store.approvals.keys().next().unwrap().clone();
+        store.persist(host, &TlsCertificate::from_pem(OTHER_LEAF)?)?;
+        assert_eq!(store.approvals.len(), 2);
+        let second = store
+            .approvals
+            .values()
+            .find(|saved| saved.approval.id != first_id)
+            .unwrap();
+        let second_fingerprint = second.approval.fingerprint.clone();
+        assert_ne!(
+            store.approvals[&first_id].approval.fingerprint,
+            second_fingerprint
+        );
+        store.remove(&first_id)?;
+        drop(store);
+        let reopened = Store::open(temp.path())?;
+        assert_eq!(reopened.approvals.len(), 1);
+        assert_eq!(
+            reopened
+                .approvals
+                .values()
+                .next()
+                .unwrap()
+                .approval
+                .fingerprint,
+            second_fingerprint
+        );
         Ok(())
     }
 
