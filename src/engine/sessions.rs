@@ -1,9 +1,11 @@
 //! Network sessions and top-document site routing on WPE WebKit 2.54.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use anyhow::Context as _;
 use gio::TlsCertificate;
@@ -14,20 +16,31 @@ use wpe_webkit::{
     NetworkSessionExtManual as _, UserContentFilter, UserContentFilterStore, UserContentManager,
 };
 
+use super::site_zoom::SiteZoom;
 use crate::containers::{Container, ContainerId, Containers};
+type ZoomStore = Rc<RefCell<SiteZoom>>;
 
 pub(super) struct Session {
     pub network: NetworkSession,
+    zoom: ZoomStore,
     filter: Option<UserContentFilter>,
 }
 
 impl Session {
-    fn new(network: NetworkSession, filter: Option<UserContentFilter>) -> Result<Self, String> {
+    fn new(
+        network: NetworkSession,
+        filter: Option<UserContentFilter>,
+        zoom: ZoomStore,
+    ) -> Result<Self, String> {
         let manager = network
             .website_data_manager()
             .ok_or("session has no website data manager")?;
         manager.set_favicons_enabled(true);
-        Ok(Self { network, filter })
+        Ok(Self {
+            network,
+            filter,
+            zoom,
+        })
     }
 
     pub fn add_site_filter(&self, manager: &UserContentManager) {
@@ -47,8 +60,13 @@ impl Sessions {
     pub async fn open(containers: &Containers) -> Result<Self, String> {
         let network = NetworkSession::new_ephemeral();
         super::certificate_exceptions::restore(&network).map_err(|e| format!("{e:#}"))?;
+        let zoom = if crate::automation::Profile::is_enabled() {
+            SiteZoom::temporary()
+        } else {
+            SiteZoom::open().map_err(|error| format!("Load site zoom: {error:#}"))?
+        };
         let mut sessions = Self {
-            shared: Session::new(network, None)?,
+            shared: Session::new(network, None, Rc::new(RefCell::new(zoom)))?,
             named: HashMap::new(),
             private: HashMap::new(),
         };
@@ -65,12 +83,20 @@ impl Sessions {
             Session {
                 network,
                 filter: None,
+                zoom: Rc::new(RefCell::new(SiteZoom::temporary())),
             },
         );
     }
 
     pub fn private(&self, window: WindowId) -> Option<&Session> {
         self.private.get(&window)
+    }
+
+    pub(super) fn zoom_store(&self, private: Option<WindowId>) -> ZoomStore {
+        match private {
+            Some(id) => self.private[&id].zoom.clone(),
+            None => self.shared.zoom.clone(),
+        }
     }
 
     pub fn find_for_window(
@@ -98,7 +124,10 @@ impl Sessions {
         for entry in containers.entries() {
             let filter = compile_filter(&filters, containers, Some(&entry.id)).await?;
             let network = self.network_for(&data, &cache, &entry.id)?;
-            named.insert(entry.id.clone(), Session::new(network, filter)?);
+            named.insert(
+                entry.id.clone(),
+                Session::new(network, filter, self.shared.zoom.clone())?,
+            );
         }
         for entry in containers.entries() {
             apply_proxy(&named[&entry.id].network, entry);

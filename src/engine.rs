@@ -34,11 +34,13 @@ mod session_history;
 mod sessions;
 mod shared_view;
 pub mod site_connection;
+mod site_zoom;
 mod tab_containers;
 mod tab_media;
 mod tab_site_data;
 mod tab_unload;
 mod tls_error_page;
+mod view_zoom;
 pub use tab_unload::RestoredView;
 use tab_unload::UnloadedTab;
 mod windows;
@@ -1159,6 +1161,7 @@ struct EngineTab {
     container: Option<ContainerId>,
     window: Option<WindowId>,
     route_after_attach: Option<SiteRoute>,
+    zoom: view_zoom::ViewZoom,
     web_view: WebView,
     view: wpe_platform::View,
     surface: Option<WaylandObject>,
@@ -1347,6 +1350,7 @@ impl AutomationHooks {
     fn register_web_view(&self, web_view: &WebView) {
         let tab = self.tab_ids.fetch_add(1, Ordering::Relaxed);
         let hooks = OpenHooks {
+            zoom: Rc::new(RefCell::new(site_zoom::SiteZoom::temporary())),
             container: None,
             private_window: None,
             containers: self.containers.clone(),
@@ -1581,8 +1585,9 @@ impl EngineState {
                 self.with_tab(tab, |t| t.web_view.reload_bypass_cache())
             }
             Command::Zoom(tab, factor) => self.with_tab(tab, |t| {
-                let zoom = (t.web_view.zoom_level() * factor).clamp(0.25, 5.0);
-                t.web_view.set_zoom_level(zoom);
+                if let Err(error) = t.zoom.adjust(&t.web_view, factor) {
+                    log::error!("Save site zoom: {error:#}");
+                }
             }),
             Command::ClearSiteCookies(tab) => self.clear_site_cookies(tab),
             Command::CopyNavigation {
@@ -2005,6 +2010,7 @@ impl EngineState {
         private_window: Option<WindowId>,
     ) -> OpenHooks {
         OpenHooks {
+            zoom: self.sessions.zoom_store(private_window),
             container,
             private_window,
             containers: self.containers.clone(),
@@ -2029,6 +2035,7 @@ fn session_content_manager(private: bool) -> UserContentManager {
 
 #[derive(Clone)]
 struct OpenHooks {
+    zoom: Rc<RefCell<site_zoom::SiteZoom>>,
     container: Option<ContainerId>,
     private_window: Option<WindowId>,
     containers: Rc<RefCell<Arc<Containers>>>,
@@ -2101,6 +2108,7 @@ impl OpenHooks {
         let page_context_menu =
             page_context_menu::PageContextMenu::connect(tab, &web_view, &self.events);
         EngineTab {
+            zoom: view_zoom::ViewZoom::connect(&web_view, self.zoom.clone()),
             container: self.container.clone(),
             window: None,
             route_after_attach: None,
