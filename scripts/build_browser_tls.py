@@ -104,7 +104,7 @@ def build(target):
                        cwd=source, check=True)
         build_dir = work / 'build'
         subprocess.run([
-            'meson', 'setup', str(build_dir), str(source), '--buildtype=release',
+            'meson', 'setup', str(build_dir), str(source), '--prefix=/usr', '--buildtype=release',
             '--wrap-mode=nodownload', '-Dgnutls=enabled', '-Dopenssl=disabled',
             '-Dlibproxy=disabled', '-Dgnome_proxy=disabled', '-Denvironment_proxy=disabled',
             '-Dtests=false', '-Dinstalled_tests=false',
