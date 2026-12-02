@@ -142,6 +142,8 @@ def main():
     args = parser.parse_args()
     if not math.isfinite(args.seconds) or args.seconds <= 0:
         parser.error("--seconds must be finite and greater than zero")
+    report = args.out / "perf.json"
+    report.unlink(missing_ok=True)
     with (
         animation_fixture() as (animated, ready),
         Seat([args.binary], args.out, env={"RUST_LOG": "browser=info,warn"}) as seat,
@@ -163,7 +165,7 @@ def main():
         seat.screenshot("animated")
         stages = stage_lines(log_path.read_text(errors="replace"), mark)
     result = {"binary": args.binary, "seconds": args.seconds, "cpu_percent_of_one_core": cpu, "stage_logs": stages}
-    (args.out / "perf.json").write_text(json.dumps(result, indent=2))
+    report.write_text(json.dumps(result, indent=2))
     print(json.dumps(result, indent=2))
 
 

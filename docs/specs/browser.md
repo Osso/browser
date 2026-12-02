@@ -681,7 +681,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - `scripts/sidebar_header_check.py` — background edges, glyph centers, wrapped row pitch and navigation modes at both text factors
 - `scripts/cursor_check.py` — cursor screenshots (by eye)
 - `scripts/gpu_check.py` — WebGL, WebGPU absence and VA video decode (9 checks)
-- `scripts/perf.py` — CPU and frame rate
+- `scripts/perf.py` — CPU and frame rate. A new measurement clears the previous `perf.json` in the same output directory so a failed run cannot leave a stale result.
 
 ## Known gaps (current cycle)
 

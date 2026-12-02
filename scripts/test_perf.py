@@ -101,8 +101,8 @@ class PerformanceProbeTest(unittest.TestCase):
     )
     def test_report_requires_animation_in_the_real_browser(self):
         with tempfile.TemporaryDirectory() as tmp:
-            for name, focus in [("missed", "1100,600"), ("loaded", "600,20")]:
-                out = Path(tmp) / name
+            out = Path(tmp) / "sample"
+            for name, focus in [("loaded", "600,20"), ("missed", "1100,600")]:
                 with self.subTest(name=name):
                     result = subprocess.run(
                         [
