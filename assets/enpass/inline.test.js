@@ -1,0 +1,189 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const { runInNewContext } = require("node:vm");
+const test = require("node:test");
+
+const source = readFileSync(require.resolve("./inline.js"), "utf8");
+
+class Element extends EventTarget {
+  constructor(name) {
+    super();
+    this.localName = name;
+    this.style = {};
+    this.attributes = {};
+    this.isConnected = true;
+    this.type = "";
+  }
+  attachShadow() {
+    this.shadow = { append: (...children) => { this.shadow.children = children; } };
+    return this.shadow;
+  }
+  setAttribute(name, value) { this.attributes[name] = value; }
+  getAttribute(name) { return this.attributes[name] ?? null; }
+  append(element) { this.child = element; }
+}
+
+class Input extends Element {
+  constructor(type, details = {}) {
+    super("input");
+    Object.assign(this, { type, name: "", id: "", placeholder: "", autocomplete: "", disabled: false, readOnly: false }, details);
+    this.rect = details.rect ?? { left: 20, right: 220, top: 40, bottom: 72, width: 200, height: 32 };
+  }
+  getBoundingClientRect() { return this.rect; }
+}
+
+function setup({ origin = "https://example.test", frame = true, hasRoot = true } = {}) {
+  const messages = [];
+  const listeners = {};
+  const windowListeners = {};
+  const html = new Element("html");
+  const doc = {
+    documentElement: hasRoot ? html : null,
+    activeElement: null,
+    createElement: (name) => new Element(name),
+    addEventListener: (name, fn) => { (listeners[name] ??= []).push(fn); },
+  };
+  const context = {
+    document: doc,
+    self: { origin },
+    top: frame ? null : {},
+    HTMLInputElement: Input,
+    URL,
+    innerWidth: 800,
+    innerHeight: 600,
+    getComputedStyle: () => ({ display: "block", visibility: "visible", opacity: "1" }),
+    addEventListener(name, fn) { (windowListeners[name] ??= []).push(fn); },
+    queueMicrotask,
+    globalThis: null,
+    webkit: { messageHandlers: { enpass: { postMessage(message) { messages.push(message); } } } },
+    __enpassDocument: "doc-1",
+  };
+  context.globalThis = context;
+  context.top = frame ? context.self : {};
+  runInNewContext(source, context);
+  return {
+    context, doc, listeners, windowListeners, messages,
+    get host() { return doc.documentElement?.child; },
+    get button() { return doc.documentElement?.child?.shadow.children[1]; },
+  };
+}
+
+function focus(env, input) {
+  env.doc.activeElement = input;
+  for (const fn of env.listeners.focusin ?? []) fn({ target: input });
+}
+
+function activate(env, isTrusted = true) {
+  for (const fn of env.button.listeners?.click ?? []) fn({ isTrusted, detail: 0 });
+}
+
+// EventTarget keeps listeners privately. Capture the button's addEventListener for test activation.
+const addEventListener = Element.prototype.addEventListener;
+Element.prototype.addEventListener = function (name, fn, options) {
+  (this.listeners ??= {})[name] ??= [];
+  this.listeners[name].push(fn);
+  return addEventListener.call(this, name, fn, options);
+};
+
+test("trusted activation sends only the origin-bound open request and captures its actual field", () => {
+  const env = setup();
+  const input = new Input("email", { name: "email" });
+  focus(env, input);
+  assert.equal(env.host.style.display, "block");
+  activate(env, false);
+  assert.equal(env.messages.length, 0);
+  assert.equal(env.context.__enpassFillTarget, undefined);
+  activate(env);
+  assert.deepEqual(JSON.parse(JSON.stringify(env.messages)), [{ 
+    type: "open_logins", document_id: "doc-1", document_origin: "https://example.test", username_only: true,
+  }]);
+  assert.equal(env.context.__enpassFillTarget, input);
+  assert.equal(env.context.__enpassFillTargetType, "email");
+  const secondInput = new Input("password");
+  focus(env, secondInput);
+  assert.equal(env.context.__enpassFillTarget, input);
+  assert.equal(env.context.__enpassFillTargetType, "email");
+});
+
+test("keyboard-generated trusted activation is accepted", () => {
+  const env = setup();
+  const input = new Input("text", { autocomplete: "username" });
+  focus(env, input);
+  activate(env, true);
+  assert.equal(env.messages[0].username_only, true);
+  assert.equal(env.context.__enpassFillTarget, input);
+});
+
+test("UI creation waits for documentElement and retries on a later eligible focus", () => {
+  const env = setup({ hasRoot: false });
+  focus(env, new Input("email"));
+  assert.equal(env.host, undefined);
+  env.doc.documentElement = new Element("html");
+  const input = new Input("email");
+  focus(env, input);
+  assert.equal(env.doc.documentElement.child.style.display, "block");
+});
+
+test("focus on the shadow-host button keeps the field marked for keyboard activation", () => {
+  const env = setup();
+  const input = new Input("email");
+  focus(env, input);
+  env.doc.activeElement = env.host;
+  for (const fn of env.listeners.focusin ?? []) fn({ target: env.host });
+  assert.equal(env.host.style.display, "block");
+  activate(env, true);
+  assert.equal(env.context.__enpassFillTarget, input);
+});
+
+test("the button follows its field on scroll and resize", () => {
+  const env = setup();
+  const input = new Input("email");
+  focus(env, input);
+  assert.equal(env.host.style.left, "194px");
+  input.rect = { left: 100, right: 400, top: 100, bottom: 132, width: 300, height: 32 };
+  for (const fn of env.windowListeners.scroll ?? []) fn();
+  assert.equal(env.host.style.left, "374px");
+  input.rect = { ...input.rect, top: 200, bottom: 232 };
+  for (const fn of env.windowListeners.resize ?? []) fn();
+  assert.equal(env.host.style.top, "204px");
+});
+
+test("password activation requests full login selection", () => {
+  const env = setup();
+  const input = new Input("password");
+  focus(env, input);
+  activate(env);
+  assert.equal(env.messages[0].username_only, false);
+  assert.equal(env.context.__enpassFillTarget, input);
+  assert.equal(env.context.__enpassFillTargetType, "password");
+});
+
+test("ordinary search, OTP, disabled, and hidden fields do not show a button", () => {
+  for (const input of [
+    new Input("search"),
+    new Input("text", { name: "search" }),
+    new Input("text", { autocomplete: "one-time-code" }),
+    new Input("email", { disabled: true }),
+    new Input("text", { name: "username", rect: { width: 0, height: 0, left: 0, right: 0, top: 0, bottom: 0 } }),
+  ]) {
+    const env = setup();
+    focus(env, input);
+    assert.equal(env.host?.style.display ?? "none", "none");
+  }
+});
+
+test("only HTTPS and exact HTTP localhost origins in the top frame install the affordance", () => {
+  for (const [origin, frame, expected] of [
+    ["http://example.test", true, false],
+    ["http://localhost:8080", true, true],
+    ["http://localhost.evil.test", true, false],
+    ["null", true, false],
+    ["https://example.test", false, false],
+  ]) {
+    const env = setup({ origin, frame });
+    focus(env, new Input("email"));
+    assert.equal(Boolean(env.host), expected, `${origin}, top=${frame}`);
+  }
+});
