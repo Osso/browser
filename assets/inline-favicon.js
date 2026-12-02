@@ -1,4 +1,4 @@
-// WebKit does not always publish page-icons for an inline PNG installed by a web app.
+// WebKit does not always publish page icons from data URLs.
 const head = document.head;
 if (!head || globalThis.observedFaviconHead === head) return;
 globalThis.observedFaviconHead = head;
@@ -6,24 +6,38 @@ const channel = globalThis.webkit.messageHandlers[handler];
 let previous = null;
 let published = false;
 
-const prefix = 'data:image/png;base64,';
-async function decodePixels(source) {
-    const bytes = Uint8Array.from(atob(source.slice(prefix.length)), c => c.charCodeAt(0));
-    const bitmap = await createImageBitmap(new Blob([bytes], {type: 'image/png'}), {
+const pngPrefix = 'data:image/png;base64,';
+const svgPrefix = 'data:image/svg+xml,';
+const maxSourceLength = 128 * 1024;
+
+async function loadIcon(source) {
+    if (source.startsWith(svgPrefix)) {
+        const image = new Image(32, 32);
+        image.src = source;
+        await image.decode();
+        return image;
+    }
+    const bytes = Uint8Array.from(atob(source.slice(pngPrefix.length)), c => c.charCodeAt(0));
+    return createImageBitmap(new Blob([bytes], {type: 'image/png'}), {
         resizeWidth: 32, resizeHeight: 32,
     });
+}
+
+async function decodePixels(source) {
+    const image = await loadIcon(source);
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 32;
     const ctx = canvas.getContext('2d');
-    ctx.drawImage(bitmap, 0, 0, 32, 32);
-    bitmap.close();
+    ctx.drawImage(image, 0, 0, 32, 32);
+    if (image instanceof ImageBitmap) image.close();
     return btoa(String.fromCharCode(...ctx.getImageData(0, 0, 32, 32).data));
 }
 
 async function update() {
     const link = Array.from(head.querySelectorAll('link[rel~="icon" i]')).at(-1);
     const href = link?.getAttribute('href') ?? '';
-    const source = href.startsWith(prefix) && href.length <= 128 * 1024 ? href : '';
+    const supported = href.startsWith(pngPrefix) || href.startsWith(svgPrefix);
+    const source = supported && href.length <= maxSourceLength ? href : '';
     if (source === previous) return;
     previous = source;
     if (source) {

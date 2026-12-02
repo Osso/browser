@@ -6,19 +6,20 @@ Build the browser and scripts/vpointer example first.
 
 import argparse
 import base64
-from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 from pathlib import Path
 import threading
 import time
+from urllib.parse import quote
 
 from PIL import Image
 
 from layout import ROOT
 from seat import Seat
 
+SVG_COLOR = (17, 156, 87)
 INITIAL = (232, 48, 48)
 REPLACEMENT = (24, 96, 232)
 
@@ -32,10 +33,18 @@ def png_data(color):
 
 class PageHandler(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path == '/replace':
+            self.server.svg_checked.wait(timeout=25)
+            self.send_response(204)
+            self.end_headers()
+            return
+        svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><path fill="#119c57" d="M0 0h32v32H0z"/></svg>'
         body = f"""<!doctype html>
 <title>Favicon replacement</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,{quote(svg, safe='')}">
 <script>
-window.addEventListener('load', () => setTimeout(() => {{
+window.addEventListener('load', async () => {{
+  await fetch('/replace');
   const link = document.createElement('link');
   link.rel = 'icon';
   link.href = 'data:image/png;base64,{png_data(INITIAL)}';
@@ -43,7 +52,7 @@ window.addEventListener('load', () => setTimeout(() => {{
   setTimeout(() => {{
     link.href = 'data:image/png;base64,{png_data(REPLACEMENT)}';
   }}, 1200);
-}}, 500));
+}});
 </script>
 <p>Favicon replacement fixture</p>""".encode()
         self.send_response(200)
@@ -78,10 +87,11 @@ def wait_for_pixels(session_path, expected, label, timeout=15):
 
 def check(out, binary):
     out.mkdir(parents=True, exist_ok=True)
-    with closing(ThreadingHTTPServer(("127.0.0.1", 0), PageHandler)) as server:
+    with ThreadingHTTPServer(("127.0.0.1", 0), PageHandler) as server:
+        server.svg_checked = threading.Event()
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
-        url = f"http://127.0.0.1:{server.server_port}/"
+        url = f"http://127.0.0.1:{server.server_port}/management.html#/"
         session_path = out / "data/browser/session.json"
         session_path.parent.mkdir(parents=True, exist_ok=True)
         session_path.write_text(
@@ -109,6 +119,8 @@ def check(out, binary):
         try:
             with Seat([str(binary)], out, scale=1.0) as seat:
                 seat.wait_for_window("browser")
+                wait_for_pixels(session_path, SVG_COLOR, "static SVG")
+                server.svg_checked.set()
                 initial_key = wait_for_pixels(session_path, INITIAL, "initial")
                 replacement_key = wait_for_pixels(
                     session_path, REPLACEMENT, "replacement"
@@ -118,8 +130,8 @@ def check(out, binary):
                         "replacing the favicon did not update the saved icon"
                     )
         finally:
+            server.svg_checked.set()
             server.shutdown()
-            server.server_close()
     print(
         f"PASS pinned favicon pixels changed; session icon keys: {initial_key} -> {replacement_key}"
     )
