@@ -24,10 +24,13 @@ INITIAL = (232, 48, 48)
 REPLACEMENT = (24, 96, 232)
 
 
-def png_data(color):
-    image = Image.new("RGBA", (32, 32), (*color, 255))
+JPEG_COLOR = (64, 64, 64)
+
+
+def raster_data(color, format):
+    image = Image.new("RGB", (32, 32), color)
     output = io.BytesIO()
-    image.save(output, format="PNG")
+    image.save(output, format=format)
     return base64.b64encode(output.getvalue()).decode("ascii")
 
 
@@ -41,16 +44,21 @@ class PageHandler(BaseHTTPRequestHandler):
         svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><path fill="#119c57" d="M0 0h32v32H0z"/></svg>'
         body = f"""<!doctype html>
 <title>Favicon replacement</title>
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,{quote(svg, safe='')}">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,{quote(svg, safe="")}">
 <script>
 window.addEventListener('load', async () => {{
   await fetch('/svg-checked');
+  const original = document.querySelector('link[rel="icon"]');
+  original.type = 'image/jpeg';
+  original.href = 'data:image/jpeg;base64,{raster_data(JPEG_COLOR, "JPEG")}';
+  history.replaceState(null, '', '#/login');
+  await fetch('/jpeg-checked');
   const link = document.createElement('link');
   link.rel = 'icon';
-  link.href = 'data:image/png;base64,{png_data(INITIAL)}';
+  link.href = 'data:image/png;base64,{raster_data(INITIAL, "PNG")}';
   document.head.append(link);
   await fetch('/png-checked');
-  link.href = 'data:image/png;base64,{png_data(REPLACEMENT)}';
+  link.href = 'data:image/png;base64,{raster_data(REPLACEMENT, "PNG")}';
 }});
 </script>
 <p>Favicon replacement fixture</p>""".encode()
@@ -76,7 +84,10 @@ def wait_for_pixels(session_path, expected, label, timeout=15):
                 icon = session_path.parent / "session-icons" / f"{last_key}.png"
                 with Image.open(icon) as image:
                     colors = image.convert("RGB").getcolors(32 * 32) or []
-                if any(color == expected and count >= 32 * 32 * 0.9 for count, color in colors):
+                if any(
+                    color == expected and count >= 32 * 32 * 0.9
+                    for count, color in colors
+                ):
                     return last_key
         except (FileNotFoundError, json.JSONDecodeError, KeyError):
             pass
@@ -87,7 +98,10 @@ def wait_for_pixels(session_path, expected, label, timeout=15):
 def check(out, binary):
     out.mkdir(parents=True, exist_ok=True)
     with ThreadingHTTPServer(("127.0.0.1", 0), PageHandler) as server:
-        server.checked = {path: threading.Event() for path in ('/svg-checked', '/png-checked')}
+        server.checked = {
+            path: threading.Event()
+            for path in ("/svg-checked", "/jpeg-checked", "/png-checked")
+        }
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         url = f"http://127.0.0.1:{server.server_port}/management.html#/"
@@ -119,14 +133,20 @@ def check(out, binary):
             with Seat([str(binary)], out, scale=1.0) as seat:
                 seat.wait_for_window("browser")
                 wait_for_pixels(session_path, SVG_COLOR, "static SVG")
-                with Image.open(seat.screenshot('svg-tab')) as screen:
-                    sidebar = screen.crop((0, 0, 250, screen.height)).convert('RGB')
+                with Image.open(seat.screenshot("svg-tab")) as screen:
+                    sidebar = screen.crop((0, 0, 250, screen.height)).convert("RGB")
                     colors = sidebar.getcolors(sidebar.width * sidebar.height)
-                    if not any(color == SVG_COLOR and count >= 16 for count, color in colors):
-                        raise AssertionError('SVG favicon was saved but not painted in the sidebar')
-                server.checked['/svg-checked'].set()
+                    if not any(
+                        color == SVG_COLOR and count >= 16 for count, color in colors
+                    ):
+                        raise AssertionError(
+                            "SVG favicon was saved but not painted in the sidebar"
+                        )
+                server.checked["/svg-checked"].set()
+                wait_for_pixels(session_path, JPEG_COLOR, "script-selected JPEG")
+                server.checked["/jpeg-checked"].set()
                 initial_key = wait_for_pixels(session_path, INITIAL, "initial")
-                server.checked['/png-checked'].set()
+                server.checked["/png-checked"].set()
                 replacement_key = wait_for_pixels(
                     session_path, REPLACEMENT, "replacement"
                 )

@@ -6,7 +6,7 @@ const channel = globalThis.webkit.messageHandlers[handler];
 let previous = null;
 let published = false;
 
-const pngPrefix = 'data:image/png;base64,';
+const rasterPrefix = /^data:(image\/(?:png|jpeg));base64,/;
 const svgPrefix = 'data:image/svg+xml,';
 const maxSourceLength = 128 * 1024;
 
@@ -17,8 +17,9 @@ async function loadIcon(source) {
         await image.decode();
         return image;
     }
-    const bytes = Uint8Array.from(atob(source.slice(pngPrefix.length)), c => c.charCodeAt(0));
-    return createImageBitmap(new Blob([bytes], {type: 'image/png'}), {
+    const [prefix, type] = rasterPrefix.exec(source);
+    const bytes = Uint8Array.from(atob(source.slice(prefix.length)), c => c.charCodeAt(0));
+    return createImageBitmap(new Blob([bytes], {type}), {
         resizeWidth: 32, resizeHeight: 32,
     });
 }
@@ -36,8 +37,8 @@ async function decodePixels(source) {
 async function update() {
     const link = Array.from(head.querySelectorAll('link[rel~="icon" i]')).at(-1);
     const href = link?.getAttribute('href') ?? '';
-    const supported = href.startsWith(pngPrefix) || href.startsWith(svgPrefix);
-    const source = supported && href.length <= maxSourceLength ? href : '';
+    const supported = href.length <= maxSourceLength && (href.startsWith(svgPrefix) || rasterPrefix.test(href));
+    const source = supported ? href : '';
     if (source === previous) return;
     previous = source;
     if (source) {

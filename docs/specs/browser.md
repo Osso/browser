@@ -190,6 +190,7 @@ Local evidence (not tracked): `/tmp/firefox-sizes-live/measurements.md`, `pixel-
 - [x] Click selects a row (`smoke.py`: "clicking a tab row switches page and URL", "switching back shows the probe again")
 - [x] Middle-click closes a row; the close button appears on hover and closes a row (`smoke.py`: "middle-click closes a tab"; `sidebar_check.py`: `close_button`, `close_parents`)
 - [x] Drag a tree tab into the pinned grid above the tree; its favicon tile selects the page (`sidebar_check.py`: `pin`)
+- [x] If a page replaces its initial SVG favicon with an inline base64 JPEG, use the JPEG on the same pin, including after a fragment change (`favicon_replacement_check.py`).
 - [x] Show the top document’s percent-encoded `data:image/svg+xml,` favicon on a pinned tab, including on a URL with a fragment (`favicon_replacement_check.py`).
 - [ ] When the top document inserts or replaces an inline PNG favicon after load, update the existing pinned sidebar tile without repinning. Preserve normal WebKit-provided icons. `favicon_replacement_check.py` uses a red-to-blue fixture; `target/favicon-replacement-_ewz742r` contains both 32 px colors and the saved pinned tab references the blue icon. The retained artifacts do not independently prove the tile was painted or that the script completed successfully.
 - [ ] The pinned grid is shared across panels; drag a pinned tab back to the tree to unpin it
