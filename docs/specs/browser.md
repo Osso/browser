@@ -64,11 +64,11 @@ The restart fixture exercises the filled action, restart, alternate hostname, an
 
 ### Webpage input
 
-- [ ] A direct user context-menu gesture on a webpage opens the page's context menu and lets the user select an available action. Fixture results must establish which page targets and actions work.
-- [ ] A direct user paste gesture inserts plain text from the system clipboard into a focused editable webpage field. Fixture results must establish the supported cases.
+- [x] A right-click on an editable webpage field shows WebKit's available actions unless the page cancels its context menu. Selecting Paste inserts text in that field (`scripts/web_edit_check.py`: `menu`, `suppressed`).
+- [x] Ctrl+V inserts system clipboard text, including multiline text, through WebKit's native paste event. A page can cancel the shortcut (`scripts/web_edit_check.py`: `keyboard`, `canceled`).
 - [ ] Native webpage copy and cut gestures, including applicable context-menu actions, transfer the page's offered plain text to the system clipboard. A canceled action, an empty selection, and staging or clearing a paste do not overwrite the system clipboard.
 
-These requirements concern webpage input, not the sidebar's **Paste tabs** action. They remain unverified until fixtures exercise the user gestures and their results.
+The `copy` and `canceled-copy` cases also verify a page selection copied to the system clipboard and pasted back, and an unchanged clipboard after a canceled copy. These cases do not test every Cut or menu-copy gesture. Sidebar **Paste tabs** is a separate action.
 
 ### Browser windows
 
