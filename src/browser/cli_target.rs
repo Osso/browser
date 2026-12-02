@@ -27,6 +27,18 @@ impl Browser {
             return;
         };
         match command {
+            SharedCommand::Open(url) => {
+                let destination = url::Url::parse(&url)
+                    .ok()
+                    .filter(|url| matches!(url.scheme(), "http" | "https"));
+                let Some(destination) = destination else {
+                    let _ = reply.send(Err("expected a web URL".into()));
+                    return;
+                };
+                self.wake_tab(id, window, cx);
+                self.load_tab_url(id, destination.as_str(), window, cx);
+                let _ = reply.send(Ok(destination.into()));
+            }
             SharedCommand::Url => {
                 let _ = reply.send(Ok(tab.url.clone()));
             }
