@@ -50,21 +50,17 @@ class CosmeticRulesTest(unittest.TestCase):
 
     def test_exact_cosmetic_exceptions_are_global_and_order_independent(self):
         rules, _ = extract_rules(
-            "\n".join(
-                [
-                    "first.example##.ad",
-                    "elsewhere.example#@#.ad",
-                    "second.example##.ad",
-                    "~first.example#@#.excluded-exception",
-                    "first.example##.excluded-exception",
-                    "first.example##.generic-exception",
-                    "#@#.generic-exception",
-                    "first.example##.ad-banner",
-                    "! first.example#@#.ad-banner",
-                    "first.example##.unsupported-exception",
-                    "example.*#@#.unsupported-exception",
-                ]
-            )
+            "first.example##.ad\n"
+            "elsewhere.example#@#.ad\n"
+            "second.example##.ad\n"
+            "~first.example#@#.excluded-exception\n"
+            "first.example##.excluded-exception\n"
+            "first.example##.generic-exception\n"
+            "#@#.generic-exception\n"
+            "first.example##.ad-banner\n"
+            "! first.example#@#.ad-banner\n"
+            "first.example##.unsupported-exception\n"
+            "example.*#@#.unsupported-exception\n"
         )
         self.assertEqual(rules, {"first.example": [".ad-banner"]})
 
@@ -79,6 +75,7 @@ class CosmeticRulesTest(unittest.TestCase):
             ".card:has(.sponsor:not(.visible))",
             "#a, #b",
             "[class^=ads i]",
+            "." + "a" * 1023,
         ]
         unsupported = [
             ".ad:has-text(Promoted)",
@@ -113,25 +110,21 @@ class CosmeticRulesTest(unittest.TestCase):
 
     def test_hide_exceptions_disable_host_and_descendants(self):
         rules, disabled = extract_rules(
-            "\n".join(
-                [
-                    "example.org##.parent",
-                    "ads.example.org##.child",
-                    "deep.ads.example.org##.deep",
-                    "notads.example.org##.sibling",
-                    "other.example##.other",
-                    "document.example##.doc",
-                    "ignored.example##.keep",
-                    "@@||ads.example.org^$elemhide",
-                    "@@||other.example/specific/path$specifichide,domain=restricted.example",
-                    "@@||other.example^$ehide,replace=/a$/b/",
-                    "@@||ads.example.org^$shide",
-                    "@@|https://document.example/path$document,subdocument",
-                    "@@||ignored.example^$generichide",
-                    "@@||ignored.example^$~elemhide",
-                    "@@||ads.example.org^$elemhide",
-                ]
-            )
+            "example.org##.parent\n"
+            "ads.example.org##.child\n"
+            "deep.ads.example.org##.deep\n"
+            "notads.example.org##.sibling\n"
+            "other.example##.other\n"
+            "document.example##.doc\n"
+            "ignored.example##.keep\n"
+            "@@||ads.example.org^$elemhide\n"
+            "@@||other.example/specific/path$specifichide,domain=restricted.example\n"
+            "@@||other.example^$ehide,replace=/a$/b/\n"
+            "@@||ads.example.org^$shide\n"
+            "@@|https://document.example/path$document,subdocument\n"
+            "@@||ignored.example^$generichide\n"
+            "@@||ignored.example^$~elemhide\n"
+            "@@||ads.example.org^$elemhide\n"
         )
         self.assertEqual(
             rules,
@@ -195,7 +188,9 @@ class CosmeticRulesTest(unittest.TestCase):
             # the last successful output.
             old_rules = (first / "cosmetic-rules.json").read_bytes()
             input_file.write_text("@@*$elemhide\n", encoding="utf-8")
-            result = subprocess.run([*args, str(first)], capture_output=True)
+            result = subprocess.run(
+                [*args, str(first)], check=False, capture_output=True
+            )
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(b"cannot scope cosmetic disabling exception", result.stderr)
             self.assertEqual((first / "cosmetic-rules.json").read_bytes(), old_rules)
