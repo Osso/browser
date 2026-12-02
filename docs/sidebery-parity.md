@@ -7,6 +7,7 @@ This table tracks the 594 inventoried Sidebery features against the native brows
   - Limit: the references for rows 552–606 were not all re-read.
   - About 40 rows in 13–210 were read line by line against Sidebery. The other MATCHED rows rest on code that exists plus the cited test.
 - Runtime proof: the integrated build passed 244 unit tests and all 20 private-seat scripts at `9f395c1`.
+- Release `35d80de`: 283 browser unit tests passed. Independent private seats tested the running executable’s inode: 32 physical geometry checks, panel audio activation history, ordinary and pinned urgency indicators, named vs. temporary storage across restart, first-request routing, and live container editing/removal. Separate release menu probes exercised Unload, Close, Pin and Unpin. This is targeted release evidence, not a repeat of all 594 rows.
 - Wave 5 menu proof: `scripts/menu_parity_check.py` checks the rendered orders and separator spacing, stored custom layouts, bookmark menu preferences, and both settings destinations.
 - Wave 6 command slice: 39 assigned rows now match and seven remain partial. Proof: 259 unit tests, the private command, keys, mouse, sidebar, search and tab-menu seats, and 41 smoke checks.
 - Labels in the gap column: **VERIFIED** = seen in source or a test; **INFERRED** = follows from verified facts.
