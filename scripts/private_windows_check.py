@@ -8,15 +8,23 @@ from threading import Thread
 import seat
 from bookmarks_check import bookmark_popup, popup_text
 from layout import (BOOKMARK_ROWS, BOOKMARKS_WITH_TOP_HISTORY, DOCUMENT_SESSION_CROP, HISTORY_ROWS,
-                    RECENT_ROWS, TOP_HISTORY_BUTTON, TOP_HISTORY_PREF, bookmark_menu_item)
+                    RECENT_ROWS, SIDEBAR_WIDTH, TAB_LIST_TOP, TAB_PITCH, TOP_HISTORY_BUTTON, TOP_HISTORY_PREF, bookmark_menu_item)
 from recent_check import open_recent
-from sidebar_check import require
+from sidebar_check import pixels, require
 from tab_menu_check import CTRL, CONTAINER_PROFILE, DocumentServer
 from windows_check import (PREFS, browser_windows, close, dimensions, expect_exit,
                            find_text, focus, run_seat, wait_for)
 
 PRIVATE = "Private window — "
 CTRL_SHIFT = ("ctrl", "shift")
+
+
+class PrivateIconServer(DocumentServer):
+    def load_document(self, title, session):
+        body = super().load_document(title, session)
+        if title == "Atlas":
+            return body.replace(b"/sidebar-maple.png", b"/favicon.png")
+        return body
 
 
 def window_id(probe, page, private=False):
@@ -45,10 +53,15 @@ def check_isolation(probe, profile):
     probe.navigate("Birch")
     normal = window_id(probe, "Birch")
     probe.session("empty")
+    cache = profile / "data/browser/session-icons"
+    normal_icons = wait_for("normal favicon was not cached", lambda: set(cache.glob("*.png")) or None)
     probe.seat.key("p", CTRL_SHIFT)
     private = window_id(probe, "New Tab", private=True)
     visible_text(probe, "Private browsing", (170, 0, 500, 105))
     probe.navigate("Atlas")
+    row = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, TAB_PITCH)
+    probe.wait("private-favicon", lambda image: True if pixels(image, row).count((224, 32, 16)) >= 16 else None)
+    require(set(cache.glob("*.png")) == normal_icons, "displaying a private favicon changed the session icon cache")
     probe.navigate("Cedar", new=True)
     check_cookie(probe, "present")
     probe.seat.click(*probe.row("Cedar"), button="middle")
@@ -73,6 +86,7 @@ def check_isolation(probe, profile):
             "the profile snapshot did not contain exactly the normal tab")
     close(probe.seat, private)
     wait_closed(probe, private)
+    require(set(cache.glob("*.png")) == normal_icons, "closing a private window changed the session icon cache")
     focus(probe.seat, normal)
     probe.seat.key("p", CTRL_SHIFT)
     fresh = window_id(probe, "New Tab", private=True)
@@ -151,7 +165,7 @@ def main():
         probe.seat.key("q", CTRL_SHIFT)
         expect_exit(probe)
 
-    with DocumentServer() as server:
+    with PrivateIconServer() as server:
         Thread(target=server.serve_forever, daemon=True).start()
         try:
             run_seat(target / "browser", out, server, out, checks)
