@@ -25,6 +25,8 @@ regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+# Parse a single public CA certificate and inspect its X.509 basic constraints before import.
+x509-cert = "0.2.5"
 # Parse literal CSS colors for custom badge rules and sidebar styles, using the existing SVG parser.
 svgtypes = "0.16"
 # Use the public suffix table from WPE's existing libsoup dependency.

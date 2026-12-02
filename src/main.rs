@@ -2,6 +2,7 @@ mod automation;
 pub mod bookmarks;
 mod browser;
 mod browser_app;
+mod ca_store;
 mod closed_tabs;
 pub mod containers;
 pub mod engine;
@@ -38,6 +39,9 @@ fn main() {
         Ok(false) => None,
         Err(error) => exit(&format!("{error:#}")),
     };
+    if automation_profile.is_none() {
+        ca_store::enter_browser_trust_namespace().unwrap_or_else(|e| exit(&format!("{e:#}")));
+    }
     presenter::failure::record_process_start();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("browser=info"))
         .init();
