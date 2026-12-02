@@ -174,6 +174,31 @@ class ImportFirefoxContainersTest(unittest.TestCase):
         self.assertIn("Undecodable assignment records: 1", result.stdout)
         self.assertEqual(result.stderr, "  1: truncated binary data\n")
 
+    def test_malformed_extension_uuid_preference_preserves_existing_config(self):
+        output = self.config.parent / "existing.toml"
+        output.write_bytes(b"# existing configuration\n")
+        for value, message in [
+            (None, "extensions.webextensions.uuids must be a string"),
+            (
+                json.dumps(None),
+                "extensions.webextensions.uuids must contain a JSON object",
+            ),
+            (
+                json.dumps({"@testpilot-containers": 27}),
+                "Multi-Account Containers UUID must be a string",
+            ),
+        ]:
+            with self.subTest(value=value):
+                (self.profile / "prefs.js").write_text(
+                    f'user_pref("extensions.webextensions.uuids", {json.dumps(value)});\n'
+                )
+                result = self.run_import("--out", output)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(
+                    result.stderr.strip(), f"Import failed: prefs.js: {message}"
+                )
+                self.assertEqual(output.read_bytes(), b"# existing configuration\n")
+
     def test_invalid_identity_list_preserves_existing_config(self):
         containers = self.profile / "containers.json"
         output = self.config.parent / "existing.toml"

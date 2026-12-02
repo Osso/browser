@@ -43,10 +43,20 @@ def find_database(profile, prefs):
     )
     if not match:
         raise ValueError("Firefox extension UUID preference not found")
-    uuids = json.loads(json.loads(match[1]))
+    encoded = json.loads(match[1])
+    if not isinstance(encoded, str):
+        raise ValueError("prefs.js: extensions.webextensions.uuids must be a string")
+    uuids = json.loads(encoded)
+    if not isinstance(uuids, dict):
+        raise ValueError(
+            "prefs.js: extensions.webextensions.uuids must contain a JSON object"
+        )
     if "@testpilot-containers" not in uuids:
         raise ValueError("Multi-Account Containers extension UUID not found")
-    uuid = UUID(uuids["@testpilot-containers"])
+    value = uuids["@testpilot-containers"]
+    if not isinstance(value, str):
+        raise ValueError("prefs.js: Multi-Account Containers UUID must be a string")
+    uuid = UUID(value)
     origin = f"moz-extension+++{uuid}^userContextId=4294967295"
     return profile / "storage/default" / origin / "idb" / DATABASE
 
