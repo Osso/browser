@@ -1,4 +1,4 @@
-"""Check real webpage paste and context menus on an isolated Wayland seat.
+"""Check real webpage copy, paste and context menus on an isolated Wayland seat.
 
 Run: python scripts/web_edit_check.py OUT [--binary target/release/browser]
 Requires the existing browser binary, debug vpointer example and wl-clipboard.
@@ -24,7 +24,10 @@ CASES = {
     "menu": "Maple menu text",
     "suppressed": "Willow blocked menu",
     "canceled": "Aspen canceled keyboard paste",
+    "copy": "Juniper page text",
+    "canceled-copy": "Juniper page text",
 }
+UNRELATED_CLIPBOARD = "Unrelated clipboard text"
 FIELD = page_point(100, 136)
 # Read the three editing rows, not the bright page behind the dark popup.
 MENU_REGION = (*FIELD, 150, 78)
@@ -129,10 +132,50 @@ def unchanged_page(before, after):
         )
 
 
+def clipboard_matches(seat, text):
+    env = dict(seat.env)
+    env.pop("WAYLAND_SOCKET", None)
+    result = subprocess.run(
+        ["wl-paste", "--no-newline"],
+        env=env,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=3,
+    )
+    return result.returncode == 0 and result.stdout == text
+
+
+def check_copy_case(seat, mode, text, state):
+    assert state().get("value") == text, state()
+    canceled = mode == "canceled-copy"
+    expected = UNRELATED_CLIPBOARD if canceled else text
+    with clipboard(seat, UNRELATED_CLIPBOARD):
+        seat.key("a", ("ctrl",))
+        seat.key("c", ("ctrl",))
+        wait_for(
+            lambda: event(state(), "copy", prevented=canceled),
+            "trusted copy event with expected cancellation",
+        )
+        # Remove the selected source before pasting to prove actual insertion.
+        seat.key("BackSpace")
+        wait_for(lambda: state().get("value") == "", "selected source removed")
+        wait_for(lambda: clipboard_matches(seat, expected), "exact system clipboard")
+        seat.key("v", ("ctrl",))
+        wait_for(
+            lambda: pasted(state(), expected),
+            "exact value and trusted paste/input events",
+        )
+        assert clipboard_matches(seat, expected), "system clipboard changed after paste"
+
+
 def check_case(seat, mode, text, state):
     wait_for(lambda: state(), "fixture reports initial state")
     seat.click(*FIELD)
     wait_for(lambda: state().get("focused"), "editing field has DOM focus")
+    if mode in ("copy", "canceled-copy"):
+        check_copy_case(seat, mode, text, state)
+        return
     with clipboard(seat, text):
         if mode in ("keyboard", "canceled"):
             seat.key("v", ("ctrl",))

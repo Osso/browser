@@ -13,6 +13,13 @@
   const field = document.createElement(mode === 'keyboard' ? 'textarea' : 'input');
   field.id = 'field';
   field.setAttribute('aria-label', 'Editing field');
+  if (mode === 'copy' || mode === 'canceled-copy') {
+    field.value = 'Juniper page text';
+    field.addEventListener('copy', e => {
+      if (mode === 'canceled-copy') e.preventDefault();
+      report(e);
+    });
+  }
   document.body.append(field);
   const events = [];
   function report(e) {
