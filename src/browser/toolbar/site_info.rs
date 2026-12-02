@@ -4,10 +4,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use url::Origin;
 
-use super::{Toolbar, style, toolbar_icon};
+use super::{style, toolbar_icon, Toolbar};
 use crate::engine::{
-    TabId,
     site_connection::{Certificate, SiteConnection, Transport},
+    TabId,
 };
 
 const LOCK_ICON: &[u8] = include_bytes!("../../../assets/icons/toolbar-lock.svg");
@@ -72,21 +72,23 @@ fn render_connection(
     tab: Option<TabId>,
     toolbar: WeakEntity<Toolbar>,
 ) -> Div {
-    let trust_action = match (
-        tab,
-        rejected_certificate(connection),
-        rejected_uri(connection),
-    ) {
-        (Some(tab), Some((cert, true)), Some(uri)) => {
-            cert.sha256.clone().map(|sha256| (tab, uri, sha256))
-        }
-        _ => None,
-    };
     let w = style::scaled_px(POPUP_WIDTH).min(viewport_width);
     let (status, site) = match connection {
         SiteConnection::Unavailable => ("Connection information is unavailable.", None),
         SiteConnection::Internal => ("This page does not use a site connection.", None),
         SiteConnection::Site(origin, transport) => (transport_message(transport), Some(origin)),
+    };
+    let trust_action = match (
+        tab,
+        rejected_certificate(connection),
+        rejected_uri(connection),
+    ) {
+        (Some(tab), Some((cert, true)), Some(uri)) => cert
+            .sha256
+            .clone()
+            .zip(site.and_then(site_hostname))
+            .map(|(sha256, hostname)| (tab, uri, sha256, hostname)),
+        _ => None,
     };
     div()
         .w(w)
@@ -107,22 +109,35 @@ fn render_connection(
         })
         .child(div().child(status))
         .children(certificate_details(connection))
-        .when_some(trust_action, |popup, (tab, uri, sha256)| {
-            popup.child(
-                Button::new("trust-rejected-certificate")
-                    .ghost()
-                    .child("Trust this certificate for this session")
-                    .on_click(move |_, _, cx| {
-                        let _ = toolbar.update(cx, |_, cx| {
-                            cx.emit(super::ToolbarEvent::TrustRejectedCertificate {
-                                tab,
-                                uri: uri.clone(),
-                                sha256: sha256.clone(),
-                            });
-                        });
-                    }),
-            )
-        })
+        .when_some(
+            trust_action,
+            |popup, (tab, uri, sha256, hostname)| {
+                popup
+                    .child(
+                        Button::new("trust-rejected-certificate")
+                            .primary()
+                            .label("Trust this certificate")
+                            .tooltip("Trust this certificate for this host and browser context")
+                            .on_click(move |_, _, cx| {
+                                let _ = toolbar.update(cx, |_, cx| {
+                                    cx.emit(super::ToolbarEvent::TrustRejectedCertificate {
+                                        tab,
+                                        uri: uri.clone(),
+                                        sha256: sha256.clone(),
+                                    });
+                                });
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_color(rgb(style::ADDRESS_DETAIL_FG))
+                            .text_size(style::scaled_px(12.))
+                            .child(format!(
+                                "Applies only to {hostname} and this certificate. Approval survives browser restarts."
+                            )),
+                    )
+            },
+        )
 }
 
 fn site_hostname(origin: &Origin) -> Option<String> {

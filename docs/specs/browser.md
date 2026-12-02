@@ -25,13 +25,14 @@ With browser-only CA roots installed, launch uses `/usr/bin/bwrap` with a tempor
 
 In `about:config`, **Browser-only CA roots** lets the user select a single PEM CA certificate, review its subject and SHA-256 fingerprint, and confirm import. A root can be removed with confirmation. Import and removal require a full browser restart to take effect; the browser does not restart automatically. These roots can establish trust for any site in this browser, not only one host.
 
-Site information can offer **Trust this certificate for this session** for an inspected rejected certificate. This is a separate, session-only action for the displayed certificate and hostname, not a persistent CA import. The status of each requirement below reflects its available test evidence.
+Site information can offer **Trust this certificate** for an inspected rejected certificate. The approval is saved in the normal browser context and survives browser restarts. It applies only to the displayed hostname and leaf certificate; it is not a CA import and does not change system trust. The status of each requirement below reflects its available test evidence.
 
 ### Site connection information
 
-- [x] Site information shows the rejected certificate's hostname and SHA-256 fingerprint before offering a user-gesture action to trust it for the current WebKit session only.
-- [ ] Trust applies only to the inspected certificate and hostname. The engine rejects stale actions when the tab, failed URI, or fingerprint changes. Private and automation sessions never expose or apply this action; trust is not persisted; TLS validation is not globally ignored.
-- [x] A safe local fixture or regression verifies rejected-certificate trust binding without contacting a live site.
+- [ ] Site information shows the rejected certificate's hostname and SHA-256 fingerprint before offering the clearly visible **Trust this certificate** action. Readable copy states that approval is saved and survives browser restarts.
+- [ ] Approval applies only to the inspected leaf certificate and exact hostname in the approving normal browser context. It survives restart, preserves container/session isolation, and does not weaken TLS validation elsewhere. The engine rejects stale actions when the tab, failed URI, or fingerprint changes. Private and automation sessions never expose or apply this action.
+- [ ] A safe local fixture verifies restart persistence and rejects a replacement certificate on the approved hostname and the same certificate on another hostname without contacting a live site.
+- [ ] A rejected main-document load shows a readable browser-generated TLS error page that identifies the failed hostname, explains the certificate problem, and directs the user to inspect the certificate in site information. The page does not provide a trust action; approval remains in browser chrome.
 
 ### Browser-only CA roots
 
