@@ -435,6 +435,7 @@ class ToolbarCheck:
             ("google-shortcut", "g rust", "https://www.google.com/search?q=rust"),
             ("brave-default", "rust traits", "https://search.brave.com/search?q=rust%20traits"),
             ("https-default", "example.com", "https://example.com"),
+            ("data-address", "data:text/plain,hello", "data:text/plain,hello"),
         ]:
             self.check(name, lambda: self.location(url, lambda: self.navigate(text)))
         return self.results

@@ -177,11 +177,18 @@ impl Settings {
     }
 }
 
+fn has_explicit_address_scheme(input: &str) -> bool {
+    input.contains("://")
+        || input.split_once(':').is_some_and(|(scheme, _)| {
+            scheme.eq_ignore_ascii_case("data") || scheme.eq_ignore_ascii_case("about")
+        })
+}
+
 /// Turns URL bar text into a loadable URL: keeps explicit schemes, otherwise
 /// assumes https.
 pub fn normalized_url(input: &str) -> String {
     let input = input.trim();
-    if input.contains("://") || input.starts_with("about:") {
+    if has_explicit_address_scheme(input) {
         return input.to_string();
     }
     format!("https://{input}")
@@ -192,7 +199,7 @@ pub fn normalized_url(input: &str) -> String {
 /// dot (optionally with a port and path).
 pub fn looks_like_url(input: &str) -> bool {
     let input = input.trim();
-    if input.contains("://") || input.starts_with("about:") {
+    if has_explicit_address_scheme(input) {
         return true;
     }
     if input.is_empty() || input.contains(char::is_whitespace) {
@@ -334,6 +341,20 @@ mod tests {
         assert_eq!(normalized_url(" http://a.b/c "), "http://a.b/c");
         assert_eq!(normalized_url("file:///tmp/x.html"), "file:///tmp/x.html");
         assert_eq!(normalized_url("about:blank"), "about:blank");
+    }
+
+    #[test]
+    fn data_addresses_without_slashes_load_without_a_search() {
+        let settings = Settings::default();
+        for address in ["data:text/plain,hello", "DATA:text/plain,hello world"] {
+            assert!(
+                matches!(settings.resolve_address(address), AddressTarget::Url(url) if url == address)
+            );
+        }
+        assert_eq!(
+            settings.address_url("localhost:8080/x"),
+            "https://localhost:8080/x"
+        );
     }
 
     #[test]
