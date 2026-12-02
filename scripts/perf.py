@@ -14,8 +14,8 @@ renders every frame without input, then samples:
 
 import argparse
 import json
+import math
 import os
-import re
 import time
 from pathlib import Path
 
@@ -90,6 +90,8 @@ def main():
     parser.add_argument("--seconds", type=float, default=15.0)
     parser.add_argument("--focus", type=lambda v: tuple(map(int, v.split(","))))
     args = parser.parse_args()
+    if not math.isfinite(args.seconds) or args.seconds <= 0:
+        parser.error("--seconds must be finite and greater than zero")
     server = serve_fixtures()
     animated = f"http://127.0.0.1:{server.server_address[1]}/input.html?animate"
     with Seat([args.binary], args.out, env={"RUST_LOG": "browser=info,warn"}) as seat:
