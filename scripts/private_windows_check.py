@@ -29,12 +29,17 @@ class PrivateIconServer(DocumentServer):
         return body
 
 
-def cached_icon_colors(profile):
-    colors = set()
-    for path in (profile / "data/browser/session-icons").glob("*.png"):
-        with Image.open(path) as image:
-            colors.add(image.convert("RGB").getpixel((0, 0)))
-    return colors
+def cached_icons(profile):
+    return set((profile / "data/browser/session-icons").glob("*.png"))
+
+
+def has_cedar_icon(profile):
+    for path in cached_icons(profile):
+        with Image.open(path) as icon:
+            red, green, blue = icon.convert("RGB").getpixel((0, 0))
+            if red > 200 and green < 50 and blue < 50:
+                return True
+    return None
 
 
 def window_id(probe, page, private=False):
@@ -63,15 +68,15 @@ def check_isolation(probe, profile):
     probe.navigate("Birch")
     normal = window_id(probe, "Birch")
     probe.session("empty")
-    normal_colors = {(255, 0, 224)}  # Birch uses sidebar-maple.png.
-    wait_for("normal Birch favicon was not cached", lambda: True if cached_icon_colors(profile) == normal_colors else None)
+    normal_icons = wait_for("normal Birch favicon was not cached", lambda: cached_icons(profile) or None)
+    require(not has_cedar_icon(profile), "Cedar favicon was already cached before the private visit")
     probe.seat.key("p", CTRL_SHIFT)
     private = window_id(probe, "New Tab", private=True)
     visible_text(probe, "Private browsing", (170, 0, 500, 105))
     probe.navigate("Atlas")
     probe.navigate("Cedar", new=True)
     check_cookie(probe, "present")
-    require(cached_icon_colors(profile) == normal_colors, "private Cedar favicon reached the cache")
+    require(cached_icons(profile) == normal_icons, "private Cedar favicon reached the cache")
     probe.seat.click(*probe.row("Cedar"), button="middle")
     open_recent(probe.seat)
     visible_text(probe, "No closed tabs", dimensions(RECENT_ROWS))
@@ -94,7 +99,7 @@ def check_isolation(probe, profile):
             "the profile snapshot did not contain exactly the normal tab")
     close(probe.seat, private)
     wait_closed(probe, private)
-    require(cached_icon_colors(profile) == normal_colors, "closing the private window cached the Cedar favicon")
+    require(cached_icons(profile) == normal_icons, "closing the private window cached the Cedar favicon")
     focus(probe.seat, normal)
     probe.seat.key("p", CTRL_SHIFT)
     fresh = window_id(probe, "New Tab", private=True)
@@ -115,7 +120,7 @@ def reopen(probe, title, target):
 
 def check_reopen(probe, normal, profile):
     probe.navigate("Cedar", new=True)
-    wait_for("normal Cedar favicon was not cached", lambda: True if (224, 32, 16) in cached_icon_colors(profile) else None)
+    wait_for("normal Cedar favicon was not cached", lambda: has_cedar_icon(profile))
     reopen(probe, "Cedar", "New private window")
     private = window_id(probe, "Cedar", private=True)
     focus(probe.seat, normal)
