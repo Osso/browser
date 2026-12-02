@@ -156,6 +156,8 @@ def build(input_file, output_dir):
         output_dir / "provenance.json": provenance(data, text),
     }
     for path in outputs:
+        if path.is_dir():
+            raise ValueError(f"expected an output file, found a directory: {path}")
         if path.exists() and path.samefile(input_file):
             raise ValueError(f"output would overwrite the input snapshot: {path}")
     output_dir.mkdir(parents=True, exist_ok=True)

@@ -258,6 +258,28 @@ class CosmeticRulesTest(unittest.TestCase):
                         {p.name: p.read_bytes() for p in output.iterdir()}, previous
                     )
 
+    def test_directory_at_last_output_leaves_earlier_assets_unchanged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, output = root / "list.txt", root / "assets"
+            args = [sys.executable, SCRIPT, source, "--output-dir", output]
+            source.write_text("example.org##.old\n@@||old.example^$elemhide\n")
+            subprocess.run(args, check=True)
+            provenance = output / "provenance.json"
+            provenance.unlink()
+            provenance.mkdir()
+            (provenance / "keep").write_bytes(b"keep this directory")
+            old = {p: p.read_bytes() for p in output.iterdir() if p.is_file()}
+            source.write_text("example.org##.new\n@@||new.example^$elemhide\n")
+            result = subprocess.run(args, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(
+                f"expected an output file, found a directory: {provenance}",
+                result.stderr,
+            )
+            self.assertEqual({p: p.read_bytes() for p in old}, old)
+            self.assertEqual((provenance / "keep").read_bytes(), b"keep this directory")
+
     def test_failed_asset_write_preserves_the_complete_previous_snapshot(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
