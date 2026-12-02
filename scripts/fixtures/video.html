@@ -12,13 +12,16 @@
   // The media file comes from the URL fragment: video.html#file:///tmp/clip.mp4
   const video = document.getElementById("video");
   video.src = decodeURIComponent(location.hash.slice(1));
-  // One OCR-friendly word: PLAYING once frames of the full size advance.
+  // Report PLAYING only while the full-size clip's media clock advances.
+  let previousTime = 0;
   const show = () => {
+    const currentTime = video.currentTime;
     let state = "WAITING";
-    if (video.currentTime > 1) {
+    if (!video.paused && !video.seeking && currentTime > 1 && currentTime > previousTime) {
       const { videoWidth, videoHeight } = video;
       state = videoWidth === 1280 && videoHeight === 720 ? "PLAYING" : `WRONG SIZE ${videoWidth}x${videoHeight}`;
     }
+    previousTime = currentTime;
     document.getElementById("state").textContent = state;
   };
   setInterval(show, 250);
