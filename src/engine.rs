@@ -2589,10 +2589,8 @@ mod tests {
             document: "document-1".into(),
         };
         let ticket = serde_json::from_str(r#""synthetic-ticket""#).unwrap();
-        let mut state = ViewPasskeys {
-            logins: Some(fixture_login_operation(&context, binding, Some(ticket))),
-            ..Default::default()
-        };
+        let mut state = ViewPasskeys::default();
+        state.logins = Some(fixture_login_operation(&context, binding, Some(ticket)));
         state.cancel_logins();
         assert!(state.logins.is_none());
     }
