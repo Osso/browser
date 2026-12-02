@@ -184,6 +184,20 @@ class CosmeticRulesTest(unittest.TestCase):
             for path in first.iterdir():
                 self.assertEqual(path.read_bytes(), (second / path.name).read_bytes())
 
+            # Metadata describes the same list; the digest identifies the exact bytes.
+            windows_data = data.replace(b"\n", b"\r\n")
+            input_file.write_bytes(windows_data)
+            subprocess.run([*args, str(second)], check=True)
+            expected = json.loads((first / "provenance.json").read_bytes())
+            expected["input_sha256"] = hashlib.sha256(windows_data).hexdigest()
+            self.assertEqual(
+                json.loads((second / "provenance.json").read_bytes()), expected
+            )
+            for name in ("cosmetic-rules.json", "disabled-domains.json"):
+                self.assertEqual(
+                    (first / name).read_bytes(), (second / name).read_bytes()
+                )
+
             # A future list with an unknown exception must fail before replacing
             # the last successful output.
             old_rules = (first / "cosmetic-rules.json").read_bytes()

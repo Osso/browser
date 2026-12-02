@@ -130,7 +130,7 @@ def extract_rules(text):
 def provenance(data, text):
     metadata = {"input_sha256": hashlib.sha256(data).hexdigest()}
     for name in ("Version", "Last modified", "Commit"):
-        match = re.search(rf"^! {name}: (.+)$", text, re.MULTILINE)
+        match = re.search(rf"^! {name}: ([^\r\n]+)", text, re.MULTILINE)
         if match:
             metadata[name.lower().replace(" ", "_")] = match[1]
     return metadata
