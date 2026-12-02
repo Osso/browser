@@ -28,9 +28,12 @@ def read_session(path):
 
 
 def cli_command(cli, seat, *args):
+    env = dict(seat.env)
+    env.pop("BROWSER_CLI_SESSION", None)
+    env.pop("BROWSER_CLI_TAB", None)
     return subprocess.run(
         [cli, "--browser", "shared", *args],
-        env=seat.env,
+        env=env,
         capture_output=True,
         text=True,
         timeout=8,
@@ -113,8 +116,19 @@ def check(out):
             selected = next(
                 row for row in rows if row["url"].endswith("/selected.html")
             )
-            assert decoy["selected"] is False and selected["selected"] is True, rows
+            assert all(row["selected"] is False for row in rows), rows
             assert rows.index(decoy) == 0, f"Decoy must be tab index 0: {rows!r}"
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                before = read_session(session_path)["windows"][0]["active_tab"]
+                active = next((row for row in rows if row["id"] == str(before)), None)
+                if active is selected:
+                    break
+                time.sleep(0.1)
+            else:
+                raise AssertionError(
+                    f"Persisted active tab {before!r} did not identify the selected row: {rows!r}"
+                )
             assert "/decoy.html" not in RequestHandler.requests, (
                 "The decoy loaded before CLI inspection; it was not an unloaded-tab check"
             )
@@ -124,8 +138,6 @@ def check(out):
             )
             assert bad_id.returncode != 0, "An invalid runtime tab ID was accepted"
 
-            before = read_session(session_path)["windows"][0]["active_tab"]
-            assert before == 9, f"Fixture did not restore the selected tab: {before!r}"
             switched = cli_command(
                 cli, seat, "--session", "fixture", "tabs", "switch", "0"
             )
@@ -133,6 +145,18 @@ def check(out):
             assert read_session(session_path)["windows"][0]["active_tab"] == before, (
                 "Binding a CLI session changed the browser's active tab"
             )
+            marked_rows = json.loads(
+                cli_command(
+                    cli, seat, "--session", "fixture", "--json", "tabs", "list"
+                ).stdout
+            )
+            marked_decoy = next(
+                row for row in marked_rows if row["url"].endswith("/decoy.html")
+            )
+            assert (
+                marked_decoy["selected"] is True
+                and sum(row["selected"] is True for row in marked_rows) == 1
+            ), marked_rows
 
             def session_call(*args):
                 return cli_command(cli, seat, "--session", "fixture", *args)
