@@ -44,8 +44,10 @@ pub(super) struct Sessions {
 
 impl Sessions {
     pub async fn open(containers: &Containers) -> Result<Self, String> {
+        let network = NetworkSession::new_ephemeral();
+        super::certificate_exceptions::restore(&network, None).map_err(|e| format!("{e:#}"))?;
         let mut sessions = Self {
-            shared: Session::new(NetworkSession::new_ephemeral(), None)?,
+            shared: Session::new(network, None)?,
             named: HashMap::new(),
             private: HashMap::new(),
         };
@@ -114,7 +116,9 @@ impl Sessions {
         if let Some(session) = self.named.get(id) {
             return Ok(session.network.clone());
         }
-        open_persistent_session(data, cache, id)
+        let network = open_persistent_session(data, cache, id)?;
+        super::certificate_exceptions::restore(&network, Some(id)).map_err(|e| format!("{e:#}"))?;
+        Ok(network)
     }
 
     pub fn find(&self, id: Option<&ContainerId>) -> Option<&Session> {

@@ -25,6 +25,7 @@ use wpe_webkit::{
     UserScriptInjectionTime, WebContext, WebView, WebViewExt as _,
 };
 
+mod certificate_exceptions;
 mod cli_page;
 mod inline_favicon;
 mod session_history;
@@ -1585,12 +1586,18 @@ impl EngineState {
         let Some(engine_tab) = self.tabs.get(&tab) else {
             return;
         };
-        if engine_tab.connection_signals.trust_rejected_certificate(
+        match engine_tab.connection_signals.trust_rejected_certificate(
             &engine_tab.web_view,
+            engine_tab.container.as_deref(),
             uri,
             sha256,
         ) {
-            engine_tab.web_view.reload();
+            Ok(true) => engine_tab.web_view.reload(),
+            Ok(false) => (),
+            Err(error) => report_failure(
+                &self.events,
+                format!("Save certificate exception: {error:#}"),
+            ),
         }
     }
 

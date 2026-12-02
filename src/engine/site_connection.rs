@@ -204,26 +204,28 @@ impl ConnectionSignals {
     pub(super) fn trust_rejected_certificate(
         &self,
         view: &WebView,
+        container: Option<&str>,
         uri: &str,
         sha256: &str,
-    ) -> bool {
+    ) -> anyhow::Result<bool> {
         if !self.allow_trust || view.uri().as_deref() != Some(uri) {
-            return false;
+            return Ok(false);
         }
         let rejected = self.rejected_load.borrow();
         let Some(rejected) = rejected.as_ref().filter(|rejected| {
             rejected_matches(uri, sha256, &rejected.uri, rejected.cert.sha256.as_deref())
         }) else {
-            return false;
+            return Ok(false);
         };
         let Some(host) = tls_host(&rejected.url) else {
-            return false;
+            return Ok(false);
         };
         let Some(session) = view.network_session() else {
-            return false;
+            return Ok(false);
         };
+        super::certificate_exceptions::persist(container, &host, &rejected.tls_certificate)?;
         session.allow_tls_certificate_for_host(&rejected.tls_certificate, &host);
-        true
+        Ok(true)
     }
 
     pub(super) fn disconnect(self, view: &WebView) {
