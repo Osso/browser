@@ -26,7 +26,8 @@ CASES = {
     "canceled": "Aspen canceled keyboard paste",
 }
 FIELD = page_point(100, 136)
-MENU_REGION = (FIELD[0], FIELD[1], SCREEN_WIDTH - FIELD[0], SCREEN_HEIGHT - FIELD[1])
+# Read the three editing rows, not the bright page behind the dark popup.
+MENU_REGION = (*FIELD, 150, 78)
 
 
 class Handler(RangeHandler):
@@ -109,7 +110,7 @@ def pasted(state, text):
 
 def paste_position(seat):
     image = seat.screenshot("context-menu")
-    entries = words(image, MENU_REGION, factor=3, psm=11)
+    entries = words(image, MENU_REGION, factor=3, psm=6)
     (seat.out / "menu-ocr.json").write_text(json.dumps(entries, indent=2))
     matches = [(x + 8, y) for label, x, y in entries if label == "Paste"]
     return matches[0] if len(matches) == 1 else None
