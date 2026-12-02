@@ -54,14 +54,16 @@
       proof.textContent = `Unexpected fill: ${filledDecoys.join(', ')}`;
       return;
     }
-    if (events.length < 4) return;
-    const expected = 'username:input,username:change,password:input,password:change';
-    const valuesMatch = username.value === 'test-rp-user' && password.value === expectedPassword;
     const childEmpty = !frame.contentDocument.querySelector('input').value;
     const isolated = !setterCalls && !bridgeEvents && !('data' in event) &&
       !globalThis.__enpassDocument && !globalThis.fillLogin && !window.webkit?.messageHandlers?.enpass;
-    proof.textContent = events.join() === expected && valuesMatch && childEmpty && isolated
-      ? 'Verified visible fields only and isolated delivery'
-      : 'Credential isolation check failed';
+    const usernameOnly = username.value === 'test-rp-user' && !password.value;
+    const complete = username.value === 'test-rp-user' && password.value === expectedPassword &&
+      events.join() === 'username:input,username:change,password:input,password:change';
+    proof.textContent = childEmpty && isolated && usernameOnly
+      ? 'Username filled only'
+      : childEmpty && isolated && complete
+        ? 'Verified visible fields only and isolated delivery'
+        : 'Credential isolation check failed';
   }
 </script>

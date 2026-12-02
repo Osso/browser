@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Username login step</title>
+<style>
+  body { font: 20px system-ui; margin: 32px; }
+  label { display: block; margin: 12px 0; }
+</style>
+<h1>Username login step</h1>
+<label>Email <input id="username" type="email" autocomplete="username"></label>
+<p id="proof">Waiting for credentials</p>
+<script>
+  const username = document.querySelector('#username');
+  const proof = document.querySelector('#proof');
+  for (const type of ['input', 'change']) {
+    username.addEventListener(type, () => {
+      proof.textContent = username.value === 'test-rp-user' ? 'Username filled only' : 'Unexpected username';
+    });
+  }
+</script>
