@@ -6,6 +6,7 @@ OUT must not exist. Both sites use one loopback HTTP server.
 
 import argparse
 import json
+import re
 import time
 from pathlib import Path
 from threading import Thread
@@ -54,8 +55,8 @@ def seed(out, url):
     session.write_text(json.dumps({"windows": [window]}))
 
 
-def expect_identity(probe, stage, offset, container):
-    event = f'ContainerChanged {{ tab: {TAB}, container: Some("{container}") }}'
+def expect_identity(probe, stage, tab, offset, container):
+    event = f'ContainerChanged {{ tab: {tab}, container: Some("{container}") }}'
     probe.wait(stage, lambda _: event if event in probe.engine_log()[offset:] else None)
 
 
@@ -114,7 +115,7 @@ def menu_state(probe, stage, rows):
 
 def check_locked(probe, failures):
     rows = root_menu(probe, "Cedar", "Work")
-    before, parent, after = rows
+    _, parent, _ = rows
     image = capture(probe, "locked-parent-idle")
     contrast = text_contrast(probe, image, parent)
     base = row_background(probe, image, parent)
@@ -156,7 +157,7 @@ def check_locked(probe, failures):
     return contrast
 
 
-def check_allowed(probe, locked_contrast, failures):
+def check_allowed(probe, tab, locked_contrast, failures):
     probe.navigate("Atlas")
     probe.rows("Atlas")
     _, parent, _ = root_menu(probe, "Atlas", "Work")
@@ -177,7 +178,7 @@ def check_allowed(probe, locked_contrast, failures):
     loads = probe.server.count("Atlas")
     probe.seat.click(*destination)
     probe.no_menu("Facebook")
-    expect_identity(probe, "facebook-identity-change", offset, "facebook")
+    expect_identity(probe, "facebook-identity-change", tab, offset, "facebook")
     probe.expect_load("Atlas", loads)
     probe.seat.move(*PARK)
     probe.page("Atlas document")
@@ -192,14 +193,19 @@ def check_allowed(probe, locked_contrast, failures):
 
 def run(probe, server):
     probe.page("Atlas document")
+    probe.rows("Atlas")
+    # Restored session IDs need not be the engine's runtime tab IDs.
+    match = re.search(r'Title \{ tab: (\d+), title: "Atlas" \}', probe.engine_log())
+    require(match is not None, "missing initial Atlas tab identity in app.log")
+    tab = int(match[1])
     offset = len(probe.engine_log())
     probe.navigate_url(server.url("Cedar").replace("127.0.0.1", "localhost"))
     probe.page("Cedar document")
     probe.rows("Cedar")
-    expect_identity(probe, "assigned-site-routed-to-work", offset, "work")
+    expect_identity(probe, "assigned-site-routed-to-work", tab, offset, "work")
     failures = []
     contrast = check_locked(probe, failures)
-    check_allowed(probe, contrast, failures)
+    check_allowed(probe, tab, contrast, failures)
     require(not failures, "\n".join(failures))
 
 
