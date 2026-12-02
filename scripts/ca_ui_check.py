@@ -2,8 +2,9 @@
 
 Run: python scripts/ca_ui_check.py /tmp/NEW-OUTPUT
        --binary target/release/browser
-Requires the existing release browser, bwrap, OpenSSL, Zenity, Tesseract and
-normal Seat tools. The CA and profile are synthetic and private to this run.
+Requires the existing release browser, bwrap, OpenSSL, Zenity, ImageMagick,
+Tesseract and normal Seat tools. The CA and profile are synthetic and private
+to this run.
 """
 
 import argparse
@@ -11,7 +12,6 @@ import hashlib
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
@@ -71,7 +71,43 @@ def create_ca(directory: Path) -> tuple[Path, str]:
     return pem, fingerprint
 
 
-def choose_ca(seat: Seat, pem: Path) -> str:
+def preview_fingerprint(seat: Seat, image: Path) -> str:
+    crop = seat.out / "fingerprint-line.png"
+    subprocess.run(
+        [
+            "magick",
+            str(image),
+            "-crop",
+            "700x30+230+371",
+            "+repage",
+            "-resize",
+            "200%",
+            str(crop),
+        ],
+        check=True,
+        timeout=15,
+        capture_output=True,
+    )
+    result = subprocess.run(
+        [
+            "tesseract",
+            str(crop),
+            "stdout",
+            "--psm",
+            "7",
+            "-c",
+            "tessedit_char_whitelist=0123456789abcdefABCDEF",
+        ],
+        check=True,
+        timeout=15,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    recognized = "".join(char for char in result if char in "0123456789abcdefABCDEF")
+    return recognized.removeprefix("A256").lower()
+
+
+def choose_ca(seat: Seat, pem: Path) -> tuple[str, str]:
     seat.click(740, 265)
     wait_for_text(seat, "Choose a CA certificate")
     seat.key("l", ("ctrl",))
@@ -80,7 +116,9 @@ def choose_ca(seat: Seat, pem: Path) -> str:
     wait_for_text(seat, pem.name)
     seat.click(260, 140)
     seat.click(1230, 22)
-    return wait_for_text(seat, "Review certificate before import")
+    preview = wait_for_text(seat, "Review certificate before import")
+    image = seat.screenshot("certificate-preview")
+    return preview, preview_fingerprint(seat, image)
 
 
 def browser_command(binary: Path, workspace: Path) -> list[str]:
@@ -144,20 +182,21 @@ def run_check(binary: Path, out: Path) -> None:
             )
         seat.screenshot("empty-ca-list")
 
-        preview = choose_ca(seat, pem)
-        if "cn=private seat ca" not in preview or fingerprint not in preview:
+        preview, shown_fingerprint = choose_ca(seat, pem)
+        if "cn=private seat ca" not in preview or shown_fingerprint != fingerprint:
             raise AssertionError(
-                f"Preview did not show the expected subject and fingerprint: {preview!r}"
+                "Preview did not show the expected subject and fingerprint: "
+                f"subject text={preview!r}; fingerprint OCR={shown_fingerprint!r}; "
+                f"expected={fingerprint}"
             )
-        seat.screenshot("certificate-preview")
         seat.click(480, 445)
         cancelled = wait_for_text(seat, "No browser-only CA roots are installed")
         if "review certificate before import" in cancelled or authority.exists():
             raise AssertionError("Cancel kept the preview or wrote a browser CA PEM")
         seat.screenshot("preview-cancelled")
 
-        preview = choose_ca(seat, pem)
-        if "cn=private seat ca" not in preview or fingerprint not in preview:
+        preview, shown_fingerprint = choose_ca(seat, pem)
+        if "cn=private seat ca" not in preview or shown_fingerprint != fingerprint:
             raise AssertionError("Import preview did not match the synthetic CA")
         seat.click(330, 445)
         imported = wait_for_text(seat, "restart the browser to apply this change")
