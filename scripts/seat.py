@@ -139,10 +139,21 @@ animations {{
 """
 
 
+OCR_TIMEOUT_SECONDS = 15
+
+
 def read_image_text(image: Path, *options: str) -> str:
-    result = subprocess.run(
-        ["tesseract", str(image), "-", *options], capture_output=True, text=True
-    )
+    try:
+        result = subprocess.run(
+            ["tesseract", str(image), "-", *options],
+            capture_output=True,
+            text=True,
+            timeout=OCR_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError(
+            f"OCR timed out after {OCR_TIMEOUT_SECONDS}s for {image}"
+        ) from error
     if result.returncode:
         raise RuntimeError(f"OCR failed for {image}: {result.stderr.strip()}")
     return result.stdout

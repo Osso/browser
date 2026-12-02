@@ -1,6 +1,9 @@
+import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from seat import Seat
 
@@ -14,6 +17,27 @@ class ScreenshotTextTest(unittest.TestCase):
                     with self.assertRaises(RuntimeError) as error:
                         read(missing, *args)
                     self.assertIn(str(missing), str(error.exception))
+
+    def test_stalled_ocr_is_stopped_and_names_the_image(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            pid_file = root / "pid"
+            worker = root / "tesseract"
+            worker.write_text(
+                f"#!{sys.executable}\nimport os, time\nfrom pathlib import Path\n"
+                f"Path({str(pid_file)!r}).write_text(str(os.getpid()))\ntime.sleep(20)\n"
+            )
+            worker.chmod(0o700)
+            image = root / "page.png"
+            with (
+                patch.dict(os.environ, {"PATH": directory}),
+                patch("seat.OCR_TIMEOUT_SECONDS", 1),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "OCR timed out") as error:
+                    Seat.text(image)
+            self.assertIn(str(image), str(error.exception))
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int(pid_file.read_text()), 0)
 
     def test_valid_blank_image_has_no_text(self):
         with tempfile.TemporaryDirectory() as directory:
