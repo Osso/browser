@@ -134,9 +134,21 @@ def read_image_text(image: Path, *options: str) -> str:
 
 
 def write_text_scale(config_home: Path):
-    settings = config_home / "glib-2.0/settings/keyfile"
-    settings.parent.mkdir(parents=True, exist_ok=True)
-    settings.write_text(f"[org/gnome/desktop/interface]\ntext-scaling-factor={TEXT_SCALE}\n")
+    subprocess.run(
+        [
+            "gsettings",
+            "set",
+            "org.gnome.desktop.interface",
+            "text-scaling-factor",
+            str(TEXT_SCALE),
+        ],
+        env={
+            **os.environ,
+            "XDG_CONFIG_HOME": str(config_home.resolve()),
+            "GSETTINGS_BACKEND": "keyfile",
+        },
+        check=True,
+    )
 
 
 class Seat:

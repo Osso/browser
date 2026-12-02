@@ -18,6 +18,20 @@ class CompositorIsolationTest(unittest.TestCase):
             patch.dict(os.environ, {"NIRI_SOCKET": str(self.out / "parent.sock")})
         )
 
+    def test_setting_text_scale_keeps_the_profile_color_scheme(self):
+        keyfile = self.out / "config/glib-2.0/settings/keyfile"
+        keyfile.parent.mkdir(parents=True)
+        keyfile.write_text(
+            "[org/gnome/desktop/interface]\ncolor-scheme='prefer-dark'\ntext-scaling-factor=1.0\n"
+        )
+        with (
+            patch("seat.TEXT_SCALE", 1.5),
+            Seat(["sleep", "30"], self.out, renderer="pixman") as seat,
+        ):
+            get = ("gsettings", "get", "org.gnome.desktop.interface")
+            self.assertEqual(seat.run(*get, "color-scheme").strip(), "'prefer-dark'")
+            self.assertEqual(float(seat.run(*get, "text-scaling-factor")), 1.5)
+
     def test_missing_launcher_cleans_runtime_and_keeps_diagnostic_log(self):
         scratch = self.out / "scratch"
         scratch.mkdir()
