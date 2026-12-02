@@ -9,6 +9,28 @@ SCRIPT = Path(__file__).resolve().with_name("cursor_check.py")
 
 
 class CursorCaptureTest(unittest.TestCase):
+    def test_cli_help_and_usage_errors_do_not_create_a_display(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for args, status in [
+                (["--help"], 0),
+                ([], 2),
+                (["out", "browser", "extra"], 2),
+            ]:
+                with self.subTest(args=args):
+                    result = subprocess.run(
+                        [sys.executable, SCRIPT, *args],
+                        cwd=tmp,
+                        env={**os.environ, "HOME": tmp, "PATH": tmp},
+                        capture_output=True,
+                        text=True,
+                        timeout=5,
+                    )
+                    self.assertEqual(result.returncode, status, result.stderr)
+                    self.assertIn(
+                        "usage:", result.stdout if status == 0 else result.stderr
+                    )
+                    self.assertEqual(list(Path(tmp).iterdir()), [])
+
     def test_blank_display_does_not_produce_hover_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

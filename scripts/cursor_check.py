@@ -4,7 +4,7 @@ and the sidebar. Check by eye: hand, I-beam, arrow.
     python scripts/cursor_check.py /tmp/browser-cursor [binary]
 """
 
-import sys
+import argparse
 import time
 from pathlib import Path
 
@@ -23,8 +23,17 @@ def wait_for_input_page(seat):
         time.sleep(0.2)
 
 
-out = Path(sys.argv[1])
-binary = sys.argv[2] if len(sys.argv) > 2 else str(ROOT / "target/release/browser")
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("out", type=Path, help="directory for the cursor screenshots")
+parser.add_argument(
+    "binary",
+    nargs="?",
+    default=str(ROOT / "target/release/browser"),
+    help="browser executable (default: target/release/browser)",
+)
+args = parser.parse_args()
+out = args.out
+binary = args.binary
 with Seat([binary], out, env={"RUST_LOG": "browser=info,warn"}) as seat:
     time.sleep(4)
     seat.key("l", ("ctrl",))
