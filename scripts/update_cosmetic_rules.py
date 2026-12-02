@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Extract a conservative, native CSS subset from a local EasyList snapshot."""
+
+import argparse
+import hashlib
+import json
+import re
+from collections import defaultdict
+from pathlib import Path
+
+ASSETS = Path(__file__).resolve().parents[1] / "assets" / "easylist"
+MAX_SELECTOR_LENGTH = 1024
+MAX_FUNCTION_DEPTH = 2
+LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+HOST = rf"(?:{LABEL}\.)+{LABEL}"
+HOSTNAME = re.compile(HOST, re.ASCII | re.IGNORECASE)
+EXCEPTION_HOST = re.compile(
+    rf"^(?:\|\||\|https?://)({HOST})(?=[\^/?|]|:[0-9]+(?:[\^/?|]|$))",
+    re.ASCII | re.IGNORECASE,
+)
+HIDE_OPTION = re.compile(
+    r"[$,][ \t]*(?:elemhide|specifichide|ehide|shide|document)[ \t]*(?=,|$)",
+    re.ASCII | re.IGNORECASE,
+)
+
+# Recognize deliberately limited CSS syntax, rather than trying to blacklist
+# every extension to EasyList's cosmetic syntax. Escaped identifiers, CSS
+# comments, namespaces and pseudo-elements are outside this subset.
+IDENT = r"-?[a-zA-Z_][a-zA-Z0-9_-]*"
+SPACE = r"[ \t]*"
+STRING = (
+    r"""(?:"(?:[^"\\\x00-\x1f\x7f]|\\["\\])*"|'(?:[^'\\\x00-\x1f\x7f]|\\['\\])*')"""
+)
+ATTRIBUTE = rf"\[{SPACE}{IDENT}(?:{SPACE}[~|^$*]?={SPACE}(?:{STRING}|{IDENT})(?:[ \t]+[iIsS])?)?{SPACE}\]"
+PSEUDO = r":(?:empty|first-child|last-child|only-child|first-of-type|last-of-type|only-of-type)"
+NTH = r":nth-(?:last-)?(?:child|of-type)\([ \t]*(?:odd|even|[+-]?\d+|[+-]?\d*n(?:[ \t]*[+-][ \t]*\d+)?)[ \t]*\)"
+
+
+def selector_list(depth, relative=False, inside_has=False):
+    qualifier = rf"(?:[.#]{IDENT}|{ATTRIBUTE}|{PSEUDO}|{NTH})"
+    if depth:
+        nested = selector_list(depth - 1, inside_has=inside_has)
+        qualifier = rf"(?:{qualifier}|:(?:not|is|where)\({nested}\))"
+        if not inside_has:
+            relatives = selector_list(depth - 1, relative=True, inside_has=True)
+            qualifier = rf"(?:{qualifier}|:has\({relatives}\))"
+    compound = rf"(?:(?:{IDENT}|\*){qualifier}*|{qualifier}+)"
+    chain = rf"{compound}(?:(?:{SPACE}[>+~]{SPACE}|[ \t]+){compound})*"
+    if relative:
+        chain = rf"(?:[>+~]{SPACE})?{chain}"
+    return rf"{SPACE}{chain}(?:{SPACE},{SPACE}{chain})*{SPACE}"
+
+
+NATIVE_SELECTOR = re.compile(selector_list(MAX_FUNCTION_DEPTH), re.ASCII)
+
+
+def literal_hostname(value):
+    return bool(
+        len(value) <= 253
+        and HOSTNAME.fullmatch(value)
+        and not value.rsplit(".", 1)[-1].isdigit()
+    )
+
+
+def native_selector(value):
+    return (
+        0 < len(value) <= MAX_SELECTOR_LENGTH
+        and not any(marker in value for marker in ("{", "}", "<", ";", "/*", "*/"))
+        and NATIVE_SELECTOR.fullmatch(value) is not None
+    )
+
+
+def exception_hostname(line):
+    pattern, separator, options = line[2:].partition("$")
+    if not separator or not HIDE_OPTION.search(separator + options):
+        return None
+    # Ignoring paths and other restrictions can only disable more cosmetics.
+    # Unanchored/wildcard patterns cannot safely be reduced to literal hosts.
+    match = EXCEPTION_HOST.match(pattern)
+    if not match or not literal_hostname(match[1]):
+        raise ValueError(f"cannot scope cosmetic disabling exception: {line}")
+    return match[1].lower()
+
+
+def extract_rules(text):
+    candidates = defaultdict(set)
+    excepted_selectors = set()
+    disabled_domains = set()
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if line.startswith("!#"):
+            raise ValueError(f"unsupported EasyList directive: {line}")
+        if not line or line.startswith(("!", "[Adblock")):
+            continue
+        if "#@#" in line:
+            excepted_selectors.add(line.split("#@#", 1)[1].strip())
+        if line.startswith("@@"):
+            host = exception_hostname(line)
+            if host:
+                disabled_domains.add(host)
+            continue
+        if "#@#" in line:
+            continue
+        domains, separator, selector = line.partition("##")
+        if not separator:
+            continue
+        hosts = domains.split(",")
+        if not all(literal_hostname(host) for host in hosts):
+            continue
+        selector = selector.strip()
+        if native_selector(selector):
+            for host in hosts:
+                candidates[host.lower()].add(selector)
+
+    rules = {}
+    for host, selectors in sorted(candidates.items()):
+        if any(
+            host == disabled or host.endswith("." + disabled)
+            for disabled in disabled_domains
+        ):
+            continue
+        remaining = sorted(selectors - excepted_selectors)
+        if remaining:
+            rules[host] = remaining
+    # A disabled child of an allowed parent is not representable in the map
+    # alone. The consumer must always consult this list before using the map.
+    return rules, sorted(disabled_domains)
+
+
+def provenance(data, text):
+    metadata = {"input_sha256": hashlib.sha256(data).hexdigest()}
+    for name in ("Version", "Last modified", "Commit"):
+        match = re.search(rf"^! {name}: (.+)$", text, re.MULTILINE)
+        if match:
+            metadata[name.lower().replace(" ", "_")] = match[1]
+    return metadata
+
+
+def write_json(path, value):
+    path.write_text(
+        json.dumps(value, ensure_ascii=True, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+
+
+def build(input_file, output_dir):
+    data = input_file.read_bytes()
+    text = data.decode("utf-8-sig")
+    rules, disabled_domains = extract_rules(text)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    write_json(output_dir / "cosmetic-rules.json", rules)
+    write_json(output_dir / "disabled-domains.json", disabled_domains)
+    write_json(output_dir / "provenance.json", provenance(data, text))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("input", type=Path, help="local EasyList text file")
+    parser.add_argument("--output-dir", type=Path, default=ASSETS)
+    args = parser.parse_args()
+    try:
+        build(args.input, args.output_dir)
+    except (OSError, ValueError) as error:
+        parser.exit(1, f"{parser.prog}: {error}\n")
+
+
+if __name__ == "__main__":
+    main()
