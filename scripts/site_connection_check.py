@@ -43,12 +43,64 @@ def make_certificate(directory):
     anchors.mkdir()
     openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
             "-subj", "/CN=Private Seat CA", "-keyout", "root.key", "-out", "anchors/root.pem")
-    for name, hostname in [("valid", "localhost"), ("wrong-host", "wrong.localhost")]:
+    for name, hostname in [
+        ("valid", "localhost"),
+        ("wrong-host", "wrong.localhost"),
+    ]:
         openssl("req", "-new", "-newkey", "rsa:2048", "-nodes", "-subj", f"/CN={hostname}",
                 "-keyout", f"{name}.key", "-out", f"{name}.csr")
         (directory / "site.ext").write_text(f"subjectAltName=DNS:{hostname}\nextendedKeyUsage=serverAuth\n")
         openssl("x509", "-req", "-in", f"{name}.csr", "-CA", "anchors/root.pem", "-CAkey", "root.key",
                 "-CAcreateserial", "-days", "1", "-extfile", "site.ext", "-out", f"{name}.pem")
+    openssl(
+        "req",
+        "-x509",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-days",
+        "2",
+        "-subj",
+        "/CN=Untrusted Session Fixture CA",
+        "-keyout",
+        "untrusted-root.key",
+        "-out",
+        "untrusted-root.pem",
+    )
+    for name in ("trust-first", "trust-replacement"):
+        openssl(
+            "req",
+            "-new",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-subj",
+            "/CN=localhost",
+            "-keyout",
+            f"{name}.key",
+            "-out",
+            f"{name}.csr",
+        )
+        (directory / "site.ext").write_text(
+            "subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\n"
+        )
+        openssl(
+            "x509",
+            "-req",
+            "-in",
+            f"{name}.csr",
+            "-CA",
+            "untrusted-root.pem",
+            "-CAkey",
+            "untrusted-root.key",
+            "-CAcreateserial",
+            "-days",
+            "1",
+            "-extfile",
+            "site.ext",
+            "-out",
+            f"{name}.pem",
+        )
     return anchors
 
 
@@ -181,6 +233,53 @@ class SiteCheck(ToolbarCheck):
         self.click_site()
         return self.popup(TITLE, VERIFIED, "localhost")
 
+    def click_trust_action(self):
+        image = self.snapshot()
+        text = ocr(image, POPUP, psm=11)
+        if "trust this certificate for this session" not in text:
+            raise AssertionError(f"Trust action is not visible: {text!r}")
+        rows = subprocess.run(
+            ["tesseract", str(image), "stdout", "tsv"],
+            capture_output=True,
+            check=True,
+            timeout=5,
+        ).stdout.decode().splitlines()
+        for row in rows[1:]:
+            fields = row.split("\t")
+            if len(fields) == 12 and fields[0] == "5" and fields[11].casefold() == "session":
+                left, top, width, height = map(int, fields[6:10])
+                self.seat.click(left + width // 2, top + height // 2)
+                return text
+        raise AssertionError("Could not locate the visible session trust action")
+
+    def trust_and_reject_replacement(
+        self, first_url, first_request, replacement_url, replacement_request
+    ):
+        self.location(first_url, lambda: self.navigate(first_url))
+        self.page_heading("unacceptable tls certificate")
+        self.click_site()
+        self.popup(TITLE, REJECTED, "hostname", "localhost", "sha-256", "fingerprint")
+        if first_request.is_set():
+            raise AssertionError("The untrusted certificate reached the HTTP handler")
+
+        self.click_trust_action()
+        self.page_heading("tls ready")
+        if not first_request.wait(5):
+            raise AssertionError("Trust gesture did not retry the rejected request")
+
+        self.seat.key("Escape")
+        self.location(replacement_url, lambda: self.navigate(replacement_url))
+        self.page_heading("unacceptable tls certificate")
+        self.click_site()
+        text = self.popup(
+            TITLE, REJECTED, "hostname", "localhost", "sha-256", "fingerprint"
+        )
+        if replacement_request.is_set():
+            raise AssertionError(
+                "A replacement certificate was trusted without a new gesture"
+            )
+        return text
+
     def rejected(self, url, received):
         self.seat.key("Escape")
         self.location(url, lambda: self.navigate(url))
@@ -195,8 +294,13 @@ class SiteCheck(ToolbarCheck):
 
 def run_suite(binary, out, directory):
     with ExitStack() as stack:
-        tls_port, _, _ = stack.enter_context(serve_page(directory, cert="valid"))
+        tls_port, tls_request, _ = stack.enter_context(
+            serve_page(directory, cert="trust-first")
+        )
         https = f"https://localhost:{tls_port}/"
+        replacement_port, replacement_request, _ = stack.enter_context(
+            serve_page(directory, cert="trust-replacement")
+        )
         wrong_port, rejected, _ = stack.enter_context(serve_page(directory, cert="wrong-host"))
         port, received, release = stack.enter_context(serve_page(directory, redirect_to=https))
         http = f"http://localhost:{port}"
@@ -210,6 +314,15 @@ def run_suite(binary, out, directory):
         check.check("redirect-final-origin", lambda: check.redirect(f"http://127.0.0.1:{port}/redirect"))
         check.check("keyboard-back-and-forward", check.back_and_forward)
         check.check("internal-and-tab-switch", check.tabs)
+        check.check(
+            "trust-gesture-retries-and-replacement-rejects",
+            lambda: check.trust_and_reject_replacement(
+                f"https://localhost:{tls_port}/rejected",
+                tls_request,
+                f"https://localhost:{replacement_port}/rejected",
+                replacement_request,
+            ),
+        )
         check.check("hostname-error-stays-rejected", lambda: check.rejected(f"https://localhost:{wrong_port}/rejected", rejected))
     (out / "results.json").write_text(json.dumps(check.results, indent=2) + "\n")
     return all(result["status"] == "PASS" for result in check.results)

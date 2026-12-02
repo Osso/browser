@@ -49,6 +49,7 @@ impl SiteConnection {
         };
         match self {
             Self::Site(_, Transport::Rejected { uri, .. }) if uri == address => self.clone(),
+            Self::Site(_, Transport::Rejected { .. }) => Self::Unavailable,
             Self::Site(origin, _) if *origin == url.origin() => self.clone(),
             Self::Internal if is_local(&url) => Self::Internal,
             _ => Self::Unavailable,
@@ -90,6 +91,16 @@ fn format_date(date: glib::DateTime) -> Option<String> {
     utc.format("%Y-%m-%d %H:%M:%S UTC").ok().map(String::from)
 }
 
+fn tls_host(url: &Url) -> Option<String> {
+    let host = url.host_str()?;
+    Some(
+        host.strip_prefix('[')
+            .and_then(|host| host.strip_suffix(']'))
+            .unwrap_or(host)
+            .to_owned(),
+    )
+}
+
 fn is_local(url: &Url) -> bool {
     matches!(url.scheme(), "about" | "file" | "data")
 }
@@ -118,7 +129,7 @@ fn committed_connection(
     SiteConnection::Site(url.origin(), transport)
 }
 
-fn read_committed_connection(view: &WebView, rejection: Option<RejectedLoad>) -> SiteConnection {
+fn read_committed_connection(view: &WebView, rejection: Option<&RejectedLoad>) -> SiteConnection {
     let Some(url) = view_url(view) else {
         return SiteConnection::Unavailable;
     };
@@ -205,13 +216,13 @@ impl ConnectionSignals {
         }) else {
             return false;
         };
-        let Some(host) = rejected.url.host_str() else {
+        let Some(host) = tls_host(&rejected.url) else {
             return false;
         };
         let Some(session) = view.network_session() else {
             return false;
         };
-        session.allow_tls_certificate_for_host(&rejected.tls_certificate, host);
+        session.allow_tls_certificate_for_host(&rejected.tls_certificate, &host);
         true
     }
 
@@ -291,8 +302,8 @@ fn track_load(
 ) -> Option<SiteConnection> {
     match event {
         LoadEvent::Started => {
-            // WebKit loads its stock TLS error page as a new document at the
-            // failing URL. Keep its evidence only until that document commits.
+            // WebKit commits its stock TLS error page at the failing URL.
+            // Keep the certificate until another navigation starts.
             let started_error_page = rejected_load
                 .as_mut()
                 .is_some_and(|error| error.start_error_page(view_url(view).as_ref()));
@@ -305,7 +316,7 @@ fn track_load(
             *rejected_load = None;
             Some(SiteConnection::Unavailable)
         }
-        LoadEvent::Committed => Some(read_committed_connection(view, rejected_load.take())),
+        LoadEvent::Committed => Some(read_committed_connection(view, rejected_load.as_ref())),
         _ => None,
     }
 }
@@ -319,6 +330,19 @@ fn publish(events: &UnboundedSender<Event>, tab: TabId, connection: SiteConnecti
 mod tests {
     use super::*;
     use gio::TlsCertificateFlags;
+
+    #[test]
+    fn certificate_fingerprint_hashes_pem_der_with_sha256() {
+        let pem =
+            glib::GString::from("-----BEGIN CERTIFICATE-----\nAQID\n-----END CERTIFICATE-----");
+        assert_eq!(
+            certificate_fingerprint(pem).as_deref(),
+            Some(
+                "03:90:58:C6:F2:C0:CB:49:2C:53:3B:0A:4D:14:EF:77:CC:0F:78:AB:CC:CE:D5:28:7D:84:A1:A2:01:1C:FB:81"
+            )
+        );
+        assert!(certificate_fingerprint(glib::GString::from("not PEM")).is_none());
+    }
 
     #[test]
     fn https_requires_webkit_certificate_evidence_under_strict_policy() {
@@ -427,6 +451,14 @@ mod tests {
             rejected.for_address("https://localhost:8443/other?query=1"),
             SiteConnection::Unavailable
         );
+    }
+
+    #[test]
+    fn tls_host_removes_ipv6_brackets() {
+        let ipv6 = Url::parse("https://[::1]:8443/").unwrap();
+        assert_eq!(tls_host(&ipv6).as_deref(), Some("::1"));
+        let hostname = Url::parse("https://localhost:8443/").unwrap();
+        assert_eq!(tls_host(&hostname).as_deref(), Some("localhost"));
     }
 
     #[test]
