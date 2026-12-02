@@ -1,9 +1,24 @@
 import unittest
 
-from presenter_lifetime_check import both_surfaces_presented_repeatedly, measure_buffers
+from presenter_lifetime_check import (
+    CYCLES,
+    both_surfaces_presented_repeatedly,
+    measure_buffers,
+    measure_churn,
+)
 
 
 class PresenterFrameEvidenceTest(unittest.TestCase):
+    def test_startup_imports_do_not_count_toward_the_resize_check(self):
+        imports = "".join(
+            f"zwp_linux_buffer_params_v1#3.created(new id wl_buffer#{i})\n"
+            for i in range(4, 4 + CYCLES)
+        )
+        resize = "xdg_toplevel#5.configure(900, 700, array[0])\n"
+        check = "DMA-BUF imports during resize and tab churn"
+        self.assertFalse(measure_churn(imports, resize)[check])
+        self.assertTrue(measure_churn("", resize + imports)[check])
+
     def test_a_single_frame_on_the_second_surface_is_not_repeated_presentation(self):
         trace = (
             "zwp_linux_buffer_params_v1#3.created(new id wl_buffer#4)\n"

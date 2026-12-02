@@ -72,7 +72,7 @@ def both_surfaces_presented_repeatedly(frames: Counter[str]) -> bool:
     return len(frames) == 2 and min(frames.values()) > 1 and frames.total() >= MIN_FRAMES
 
 
-def exercise(out: Path, binary: Path, url: str) -> tuple[list[int], int]:
+def exercise(out: Path, binary: Path, url: str) -> tuple[list[int], int, int]:
     app = ["env", "WAYLAND_DEBUG=client", "RUST_LOG=browser=info,warn", str(binary)]
     with Seat(app, out, scale=13 / 12) as seat:
         seat.wait_for_window("browser")
@@ -82,27 +82,31 @@ def exercise(out: Path, binary: Path, url: str) -> tuple[list[int], int]:
         seat.key("t", ("ctrl",))
         navigate(seat, f"{url}&tab=2")
         time.sleep(3)
-        startup_bytes = (out / "app.log").stat().st_size
+        log = out / "app.log"
+        churn_start = log.stat().st_size
         counts = churn(seat, fd_dir)
+        churn_end = log.stat().st_size
         seat.run("niri", "msg", "action", "close-window")
         deadline = time.monotonic() + 10
         while fd_dir.is_dir() and time.monotonic() < deadline:
             time.sleep(.1)
         if fd_dir.is_dir():
             raise RuntimeError("browser did not exit after closing its window")
-        return counts, startup_bytes
+        return counts, churn_start, churn_end
 
 
-def measure_registries(startup: str, churn_log: str) -> dict[str, bool]:
+def measure_churn(startup: str, churn_log: str) -> dict[str, bool]:
     startup_registries = len(REGISTRY.findall(startup))
     churn_registries = len(REGISTRY.findall(churn_log))
+    churn_imports = len(CREATED.findall(churn_log))
     configures = TOPLEVEL_SIZE.findall(churn_log)
     resizes = sum(current != previous for previous, current in pairwise(configures))
     print(f"{startup_registries} registry requests at startup, {churn_registries} during "
-          f"{resizes} size changes ({CYCLES} churn cycles)")
+          f"{resizes} size changes ({CYCLES} churn cycles, {churn_imports} DMA-BUF imports)")
     return {
         "Mesa Vulkan queried formats and present modes at startup":
             set(VULKAN_QUERY.findall(startup)) == {"formats", "present modes"},
+        "DMA-BUF imports during resize and tab churn": churn_imports >= CYCLES,
         "compositor applied size changes": resizes >= CYCLES,
         "no new registries during resize and tab churn": churn_registries == 0,
     }
@@ -116,24 +120,23 @@ def main():
     server = serve_fixtures()
     url = f"http://127.0.0.1:{server.server_address[1]}/input.html?animate"
     try:
-        fds, startup_bytes = exercise(args.out.resolve(), args.binary.resolve(), url)
+        fds, churn_start, churn_end = exercise(args.out.resolve(), args.binary.resolve(), url)
     finally:
         server.shutdown()
         server.server_close()
     transcript = (args.out / "app.log").read_bytes()
-    startup = transcript[:startup_bytes].decode(errors="replace")
-    churn_log = transcript[startup_bytes:].decode(errors="replace")
-    log = startup + churn_log
+    startup = transcript[:churn_start].decode(errors="replace")
+    churn_log = transcript[churn_start:churn_end].decode(errors="replace")
+    log = transcript.decode(errors="replace")
     imports, frames, peak = measure_buffers(log)
     print(f"attachments by surface: {dict(frames)}; {imports} imports; {peak} live at peak")
     print(f"FD count: {fds[0]} before, {fds[-1]} after, {max(fds)} at peak ({len(fds)} samples)")
     checks = {
         "both tab surfaces presented repeatedly": both_surfaces_presented_repeatedly(frames),
-        "resizes replaced DMA-BUFs": imports >= CYCLES,
         "live DMA-BUFs stayed bounded": peak <= MAX_LIVE_BUFFERS,
         "FD count stayed bounded": max(fds) <= fds[0] + FD_HEADROOM,
         "browser exited cleanly on close": "app exit status 0" in log and "presenter events:" not in log,
-        **measure_registries(startup, churn_log),
+        **measure_churn(startup, churn_log),
     }
     for name, ok in checks.items():
         print(f"{'PASS' if ok else 'FAIL'} {name}")
