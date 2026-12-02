@@ -7,6 +7,7 @@ The offline EasyList generator prepares browser assets from a local text snapsho
 - [x] Emit deterministic hostname-to-selector JSON. Use only positive literal hostnames, and omit an entire rule if any domain it names is excluded or unsupported.
 - [x] Omit generic rules, network rules, and selectors outside the supported native CSS subset. Do not emit procedural selectors, scriptlets, styles, or selectors that can inject CSS syntax.
 - [x] Suppress exact `#@#` selectors across all hostnames. Widen supported site-level hiding exceptions to whole hostnames and subdomains, and stop the build when an exception cannot be scoped safely.
+- [x] If the input yields no supported site-specific hiding rules, fail the refresh without replacing the previous assets.
 - [x] Record the exact source digest and available list metadata. Include `shreddit-ad-post` under `reddit.com` in the bundled snapshot.
 
 ## How it works

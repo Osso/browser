@@ -147,6 +147,8 @@ def build(input_file, output_dir):
     data = input_file.read_bytes()
     text = data.decode("utf-8-sig")
     rules, disabled_domains = extract_rules(text)
+    if not rules:
+        raise ValueError("snapshot contains no supported site-specific cosmetic rules")
     output_dir.mkdir(parents=True, exist_ok=True)
     write_json(output_dir / "cosmetic-rules.json", rules)
     write_json(output_dir / "disabled-domains.json", disabled_domains)

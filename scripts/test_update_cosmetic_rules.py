@@ -195,6 +195,28 @@ class CosmeticRulesTest(unittest.TestCase):
             self.assertIn(b"cannot scope cosmetic disabling exception", result.stderr)
             self.assertEqual((first / "cosmetic-rules.json").read_bytes(), old_rules)
 
+    def test_empty_or_unusable_refresh_preserves_all_previous_assets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "list.txt"
+            output = Path(tmp) / "assets"
+            args = [sys.executable, SCRIPT, source, "--output-dir", output]
+            source.write_text(
+                "reddit.com##shreddit-ad-post\n@@||ads.example^$elemhide\n"
+            )
+            subprocess.run(args, check=True)
+            previous = {path.name: path.read_bytes() for path in output.iterdir()}
+            for body in ("", "<html>Service unavailable</html>", "##.generic-only\n"):
+                with self.subTest(body=body):
+                    source.write_text(body)
+                    result = subprocess.run(args, capture_output=True, text=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(
+                        "no supported site-specific cosmetic rules", result.stderr
+                    )
+                    self.assertEqual(
+                        {p.name: p.read_bytes() for p in output.iterdir()}, previous
+                    )
+
     def test_bundled_list_contains_reddit_feed_selector(self):
         rules = json.loads((ASSETS / "cosmetic-rules.json").read_text())
         disabled = json.loads((ASSETS / "disabled-domains.json").read_text())
