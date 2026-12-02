@@ -7,6 +7,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 SCRIPT = Path(__file__).with_name("import_firefox_containers.py")
@@ -270,6 +271,18 @@ class ImportFirefoxContainersTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(output.read_bytes(), b"")
         self.assertIn("Total: 0 containers, 0 sites", result.stdout)
+
+    def test_ascii_output_does_not_turn_a_successful_import_into_a_failure(self):
+        with patch.dict(os.environ, {"PYTHONIOENCODING": "ascii:strict"}):
+            result = self.run_import()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(r"G\xf3ogle: 0", result.stdout)
+        self.assertIn("Total: 3 containers, 0 sites", result.stdout)
+        output = self.config / "browser/containers.toml"
+        self.assertEqual(
+            tomllib.loads(output.read_text(encoding="utf-8"))["container"][0]["name"],
+            "Góogle",
+        )
 
     def test_unencodable_name_preserves_existing_config(self):
         containers = self.profile / "containers.json"

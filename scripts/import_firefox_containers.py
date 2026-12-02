@@ -381,6 +381,8 @@ def main():
         write_config(out, contents)
     except (KeyError, OSError, ValueError, sqlite3.Error) as error:
         parser.exit(1, f"Import failed: {error}\n")
+    # The report uses the terminal encoding; the config above always uses UTF-8.
+    sys.stdout.reconfigure(errors="backslashreplace")
     for entry in entries:
         print(f"{entry['name']}: {len(entry['sites'])}")
     print(
