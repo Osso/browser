@@ -17,6 +17,7 @@ pub(super) enum Utility {
     Backup,
     Storage,
     Styles,
+    Certificates,
 }
 
 pub(super) struct ConfigUtilities {
@@ -93,6 +94,7 @@ impl ConfigPage {
             }
             Utility::Styles => self.load_style_draft(window, cx),
             Utility::Storage => self.refresh_storage(),
+            Utility::Certificates => self.refresh_certificates(cx),
             Utility::Preferences => self.focus(window, cx),
         }
         cx.notify();
@@ -108,6 +110,7 @@ impl ConfigPage {
                     (Utility::Backup, "Config backup"),
                     (Utility::Storage, "Local storage"),
                     (Utility::Styles, "Sidebar styles"),
+                    (Utility::Certificates, "Certificates"),
                 ]
                 .map(|(view, label)| {
                     utility_button(label)
@@ -135,6 +138,7 @@ impl ConfigPage {
                 Utility::Backup => self.render_backup(window, cx),
                 Utility::Styles => self.render_styles(window, cx),
                 Utility::Storage => self.render_storage(cx),
+                Utility::Certificates => self.render_certificates(cx),
                 Utility::Preferences => unreachable!("preferences use the table"),
             })
             .child(

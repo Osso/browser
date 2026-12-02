@@ -14,6 +14,8 @@ use gpui_kit::*;
 use super::style::{self, scaled_px};
 use crate::prefs::{PrefKind, PrefRow, PrefValue, Prefs};
 
+#[path = "config_certificates.rs"]
+mod certificates;
 #[path = "config_storage.rs"]
 pub(super) mod storage;
 #[path = "config_utilities.rs"]
@@ -22,6 +24,7 @@ mod utilities;
 #[path = "config_menu_editor.rs"]
 mod menu_editor;
 
+use certificates::Certificates;
 use menu_editor::MenuEditor;
 use utilities::{ConfigUtilities, Utility};
 
@@ -62,6 +65,7 @@ pub struct ConfigPage {
     editor: Entity<InputState>,
     multiline_editor: Entity<TextareaState>,
     utilities: ConfigUtilities,
+    certificates: Certificates,
     menu_editor: Option<MenuEditor>,
     focus: FocusHandle,
     modified_only: bool,
@@ -124,6 +128,7 @@ impl ConfigPage {
             editor,
             multiline_editor,
             utilities,
+            certificates: Certificates::default(),
             menu_editor: None,
             focus: cx.focus_handle(),
             modified_only: false,

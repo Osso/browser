@@ -25,6 +25,13 @@ The [browser-cli commands](../../../../cli/browser-cli/src/commands.rs) and [tab
 - [ ] Trust applies only to the inspected certificate and hostname. The engine rejects stale actions when the tab, failed URI, or fingerprint changes. Private and automation sessions never expose or apply this action; trust is not persisted; TLS validation is not globally ignored.
 - [ ] A safe local fixture or regression verifies rejected-certificate trust binding without contacting a live site.
 
+### Browser-only CA roots
+
+- [ ] Settings lists installed browser-only CA roots by subject and SHA-256 fingerprint.
+- [ ] Import first displays the parsed CA subject and fingerprint, then requires explicit confirmation that trust applies to any site in this browser and does not change system trust.
+- [ ] Import and removal report that a full browser restart is required; neither action restarts the browser or makes trust decisions automatically.
+- [ ] Certificate selection and CA store operations do not block the settings UI, and errors are shown to the user.
+
 ### Engine
 
 - [x] Pages render through WPE WebKit; the binary does not link GTK, GDK or libadwaita (smoke: "binary links no GTK")
