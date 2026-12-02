@@ -12,7 +12,7 @@ const WORLD: &str = "browser-shared-view";
 // This code runs only in our named isolated world. Command strings are passed
 // as data through GVariant and never interpolated into JavaScript source.
 const PAGE_OPERATION: &str = r#"
-if (location.origin !== allowed) throw new Error('document origin changed');
+if (self.origin !== allowed) throw new Error('document origin changed');
 
 const visible = element => {
     if (!(element instanceof Element) || !element.isConnected) return false;
@@ -22,9 +22,12 @@ const visible = element => {
         && Number(style.opacity) !== 0 && rect.width > 0 && rect.height > 0;
 };
 const label = element => (element.getAttribute('aria-label') || element.innerText
-    || element.getAttribute('title') || '').trim().replace(/\\s+/g, ' ').slice(0, 500);
+    || element.getAttribute('title') || '').trim().replace(/\s+/g, ' ').slice(0, 500);
 const interactive = element => element.matches(
     'a[href], button, input[type=button], input[type=submit], [role=button], [role=link]'
+);
+const disabled = element => Boolean(
+    element.disabled || element.getAttribute('aria-disabled') === 'true'
 );
 const cssSelector = element => {
     if (element.id) {
@@ -65,7 +68,7 @@ case 'snapshot': return JSON.stringify(controls.map(element => ({
     label: label(element),
     role: element.getAttribute('role') || (element.matches('a[href]') ? 'link' : 'button'),
     selector: cssSelector(element),
-    disabled: Boolean(element.disabled || element.getAttribute('aria-disabled') === 'true'),
+    disabled: disabled(element),
 })));
 case 'click': {
     let matches;
@@ -73,6 +76,7 @@ case 'click': {
     catch (_) { throw new Error('invalid target selector'); }
     if (matches.length !== 1 || !visible(matches[0]) || !interactive(matches[0]))
         throw new Error('target is not one visible interactive control');
+    if (disabled(matches[0])) throw new Error('target is disabled');
     matches[0].click();
     return 'clicked';
 }
@@ -92,6 +96,7 @@ case 'press': {
     const element = document.activeElement;
     if (!visible(element) || !interactive(element))
         throw new Error('focused target is not a visible interactive control');
+    if (disabled(element)) throw new Error('focused target is disabled');
     if (target !== 'Enter' && target !== ' ')
         throw new Error('only Enter and Space are supported');
     element.click();
