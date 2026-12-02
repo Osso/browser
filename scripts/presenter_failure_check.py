@@ -14,11 +14,11 @@ from pathlib import Path
 from presenter_lifetime_check import measure_buffers, navigate
 from seat import Seat, serve_fixtures
 
+FAILURE_PREFIX = "browser: shared Wayland display failed:"
 FATAL_DIAGNOSTIC = re.compile(
-    r"^browser: shared Wayland display failed: .*; errno=Some\((\d+)\) "
+    re.escape(FAILURE_PREFIX) + r" .*; errno=Some\((\d+)\) "
     r"sampled_client_id_high_water=(\d+) open_fds=Some\((\d+)\) "
-    r"vm_rss_kib=Some\((\d+)\) uptime_ms=Some\((\d+)\)$",
-    re.MULTILINE,
+    r"vm_rss_kib=Some\((\d+)\) uptime_ms=Some\((\d+)\)",
 )
 
 
@@ -59,6 +59,19 @@ def disconnect(out: Path, binary: Path, url: str) -> tuple[int, str]:
         return status, log.read_text(errors="replace")
 
 
+def check_disconnect(status: int, log: str) -> bool:
+    diagnostics = [line for line in log.splitlines() if line.startswith(FAILURE_PREFIX)]
+    print(f"Browser exit status: {status}")
+    for line in diagnostics:
+        print(line)
+    if status != 1 or len(diagnostics) != 1:
+        return False
+    match = FATAL_DIAGNOSTIC.fullmatch(diagnostics[0])
+    return match is not None and int(match[1]) == errno.EPIPE and all(
+        int(value) > 0 for value in match.groups()[1:]
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
@@ -71,12 +84,7 @@ def main():
     finally:
         server.shutdown()
         server.server_close()
-    diagnostics = FATAL_DIAGNOSTIC.findall(log)
-    print(f"Browser exit status: {status}")
-    for line in FATAL_DIAGNOSTIC.finditer(log):
-        print(line[0])
-    passed = (status == 1 and len(diagnostics) == 1 and int(diagnostics[0][0]) == errno.EPIPE
-              and all(int(value) > 0 for value in diagnostics[0][1:]))
+    passed = check_disconnect(status, log)
     print(f"{'PASS' if passed else 'FAIL'} dead display exits nonzero with one resource diagnostic")
     return 0 if passed else 1
 
