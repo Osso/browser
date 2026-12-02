@@ -30,9 +30,16 @@ impl EngineState {
             let deadline = Instant::now() + Duration::from_secs(3);
             while let (Some(view), Some(state)) = (web_view.upgrade(), document.upgrade()) {
                 if !view.is_loading()
-                    && let Some(origin) = state.borrow().committed_origin.clone()
+                    && state.borrow().document_id.is_some()
+                    && let Some(url) = view.uri().and_then(|uri| url::Url::parse(&uri).ok())
+                    && matches!(url.scheme(), "http" | "https")
                 {
-                    shared_view::execute(&view, &origin, command, reply);
+                    shared_view::execute(
+                        &view,
+                        &url.origin().ascii_serialization(),
+                        command,
+                        reply,
+                    );
                     return;
                 }
                 if Instant::now() >= deadline {
