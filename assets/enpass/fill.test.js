@@ -15,6 +15,7 @@ class Input {
   matches(selector) { return selector === ':disabled' && this.disabled; }
   getBoundingClientRect() { return this.rect; }
   contains(element) { return element === this; }
+  getRootNode() { return this.ownerDocument ?? {}; }
   dispatchEvent(event) { this.events.push([event.type, this.#value, event.bubbles]); }
 }
 
@@ -53,6 +54,10 @@ function page(inputs, {
       opacity: node.opacity ?? '1',
     }),
   });
+  for (const input of inputs) {
+    input.ownerDocument = context.document;
+    if (input.form) input.form.elements = inputs.filter((other) => other.form === input.form);
+  }
   return {
     context,
     run({ inline = false, username = 'alex@test', password = 'pass"word', requestId = null, preflight = false } = {}) {

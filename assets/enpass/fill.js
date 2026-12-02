@@ -10,7 +10,14 @@
     const bottom = Math.min(innerHeight, rect.bottom);
     if (left >= right || top >= bottom) return false;
 
-    const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+    const x = (left + right) / 2;
+    const y = (top + bottom) / 2;
+    let hit = document.elementFromPoint(x, y);
+    while (hit?.shadowRoot && hit !== input) {
+      const inner = hit.shadowRoot.elementFromPoint(x, y);
+      if (inner === hit) break;
+      hit = inner;
+    }
     const hitLabel = hit?.localName === "label" && hit.control === input;
     return input.contains(hit) || hitLabel;
   }
@@ -19,7 +26,7 @@
     if (input.readOnly || input.matches(":disabled")) return false;
     const style = getComputedStyle(input);
     if (style.display === "none" || style.visibility !== "visible") return false;
-    for (let node = input; node; node = node.parentElement) {
+    for (let node = input; node; node = node.assignedSlot ?? node.parentElement ?? node.getRootNode().host) {
       if (!(Number(getComputedStyle(node).opacity) > 0)) return false;
     }
     return isExposedInViewport(input);
@@ -65,14 +72,16 @@
   const field = requestId !== null ? agentField : inline ? globalThis.__enpassFillTarget
     : inputs.find(isEligiblePassword);
   if (!field) return false;
-  if (inline && (!field.isConnected || !document.contains(field)
+  if (inline && (!field.isConnected || field.getRootNode({ composed: true }) !== document
       || field.type !== globalThis.__enpassFillTargetType || !canFill(field))) return false;
 
   const usernameOnly = inline && (field.type === "email" || field.type === "text");
   if (usernameOnly && password !== null) return false;
   if (!usernameOnly && (field.type !== "password" || typeof password !== "string")) return false;
   const passwordField = usernameOnly ? null : field;
-  const usernameField = usernameOnly ? field : precedingUsername(inputs, field);
+  const formInputs = inline && passwordField?.form ? Array.from(passwordField.form.elements)
+    .filter((element) => element instanceof HTMLInputElement) : inputs;
+  const usernameField = usernameOnly ? field : precedingUsername(formInputs, field);
   const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
   if (usernameField) setValue.call(usernameField, username);
   if (passwordField) setValue.call(passwordField, password);

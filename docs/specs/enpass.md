@@ -31,7 +31,7 @@ browser integration and the Enpass app specs below for the socket contracts.
 
 ### Username and password autofill
 
-- [x] When a sign-in email, username, or password field in an eligible top-frame document receives focus, show the Enpass GUI app mark (white E and violet dot) inside the field. A screenshot must demonstrate the focused field and its icon.
+- [x] When a sign-in email, username, or password field in an eligible top-frame document receives focus, show the Enpass GUI app mark (white E and violet dot) inside the field. This includes fields inside open shadow roots and modal dialogs. A screenshot must demonstrate the focused field and its icon.
 - [x] A trusted click on the in-field icon opens the existing native account picker. Page-script clicks must not open it.
 - [x] For a username or email step, use the metadata-only `logins` request. Selecting an account fills the targeted field without pairing, displaying a pairing code, or requesting a password.
 - [x] For a manual password step, only a native account row selection may request its password. Before filling, validate that the exact targeted field still belongs to the same document and remains eligible. Apply the same exact-target and same-document validation to username and email fills. Never submit the form.

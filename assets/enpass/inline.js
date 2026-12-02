@@ -27,9 +27,13 @@
           || /user.?name|e-?mail|login|account/.test(identity);
       }
 
+      function composedParent(node) {
+        return node.assignedSlot ?? node.parentElement ?? node.getRootNode().host;
+      }
+
       function visibleAndEnabled(input) {
         if (!input.isConnected || input.disabled || input.readOnly) return false;
-        for (let node = input; node; node = node.parentElement) {
+        for (let node = input; node; node = composedParent(node)) {
           const style = getComputedStyle(node);
           if (style.display === "none" || style.visibility !== "visible" || Number(style.opacity) <= 0) return false;
         }
@@ -74,7 +78,6 @@
         button.setAttribute("aria-label", "Open Enpass logins");
         button.append(appIcon());
         shadow.append(style, button);
-        doc.documentElement.append(host);
         button.addEventListener("pointerdown", (event) => event.preventDefault());
         button.addEventListener("click", (event) => {
           if (!event.isTrusted || !visible || !markedInput || !visibleAndEnabled(markedInput)) return;
@@ -92,7 +95,10 @@
 
       function hide() {
         visible = false;
-        if (host) host.style.display = "none";
+        if (host) {
+          if (host.matches(":popover-open")) host.hidePopover();
+          host.style.display = "none";
+        }
       }
 
       function adaptButtonToInput(input) {
@@ -105,11 +111,29 @@
         button.style.color = luminance < 0.35 ? "#17212b" : "#ffffff";
       }
 
+      function mountButton(input) {
+        // A document-level overlay is inert behind a modal dialog.
+        let dialog = input;
+        while (dialog && !dialog.matches("dialog:modal")) dialog = composedParent(dialog);
+        const container = dialog ?? doc.documentElement;
+        if (host.parentElement !== container) container.append(host);
+        if (dialog) {
+          host.popover = "manual";
+          host.style.margin = "0";
+          host.style.right = "auto";
+          host.style.bottom = "auto";
+          if (!host.matches(":popover-open")) host.showPopover();
+        } else {
+          host.removeAttribute("popover");
+        }
+      }
+
       function position() {
         if (!markedInput || !visibleAndEnabled(markedInput) || !createButton()) {
           hide();
           return;
         }
+        mountButton(markedInput);
         adaptButtonToInput(markedInput);
         const rect = markedInput.getBoundingClientRect();
         host.style.left = `${Math.max(0, Math.min(innerWidth - 24, rect.right - 26))}px`;
@@ -118,30 +142,46 @@
         visible = true;
       }
 
-      doc.addEventListener("focusin", (event) => {
-        if (event.target === host && markedInput) {
+      // Focus changes within one component need not reach the document.
+      const observedRoots = new WeakSet();
+      function onFocus(event) {
+        const path = event.composedPath();
+        for (const node of path) {
+          if (node instanceof ShadowRoot && !observedRoots.has(node)) {
+            observedRoots.add(node);
+            node.addEventListener("focusin", onFocus, true);
+            node.addEventListener("focusout", onBlur, true);
+          }
+        }
+        const target = path[0];
+        if (target === host && markedInput) {
           position();
           return;
         }
-        if (isLoginField(event.target) && visibleAndEnabled(event.target)) {
-          markedInput = event.target;
+        if (isLoginField(target) && visibleAndEnabled(target)) {
+          markedInput = target;
           position();
         } else {
           markedInput = null;
           hide();
         }
-      }, true);
+      }
 
-      doc.addEventListener("focusout", (event) => {
-        if (event.target !== markedInput && event.target !== host) return;
+      function onBlur(event) {
+        const target = event.composedPath()[0];
+        if (target !== markedInput && target !== host) return;
         queueMicrotask(() => {
-          if (doc.activeElement !== markedInput && doc.activeElement !== host) {
+          let active = doc.activeElement;
+          while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+          if (active !== markedInput && active !== host) {
             markedInput = null;
             hide();
           }
         });
-      }, true);
+      }
 
+      doc.addEventListener("focusin", onFocus, true);
+      doc.addEventListener("focusout", onBlur, true);
       addEventListener("scroll", position, true);
       addEventListener("resize", position);
     }

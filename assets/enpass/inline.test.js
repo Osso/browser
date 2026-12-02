@@ -22,7 +22,10 @@ class Element extends EventTarget {
   }
   setAttribute(name, value) { this.attributes[name] = value; }
   getAttribute(name) { return this.attributes[name] ?? null; }
-  append(element) { this.child = element; }
+  append(element) { this.child = element; element.parentElement = this; }
+  removeAttribute(name) { delete this.attributes[name]; }
+  matches() { return false; }
+  getRootNode() { return {}; }
 }
 
 class Input extends Element {
@@ -52,6 +55,7 @@ function setup({ origin = "https://example.test", frame = true, hasRoot = true }
     self: { origin },
     top: frame ? null : {},
     HTMLInputElement: Input,
+    ShadowRoot: class {},
     URL,
     innerWidth: 800,
     innerHeight: 600,
@@ -74,7 +78,7 @@ function setup({ origin = "https://example.test", frame = true, hasRoot = true }
 
 function focus(env, input) {
   env.doc.activeElement = input;
-  for (const fn of env.listeners.focusin ?? []) fn({ target: input });
+  for (const fn of env.listeners.focusin ?? []) fn({ target: input, composedPath: () => [input] });
 }
 
 function activate(env, isTrusted = true) {
@@ -133,7 +137,7 @@ test("focus on the shadow-host button keeps the field marked for keyboard activa
   const input = new Input("email");
   focus(env, input);
   env.doc.activeElement = env.host;
-  for (const fn of env.listeners.focusin ?? []) fn({ target: env.host });
+  for (const fn of env.listeners.focusin ?? []) fn({ target: env.host, composedPath: () => [env.host] });
   assert.equal(env.host.style.display, "block");
   activate(env, true);
   assert.equal(env.context.__enpassFillTarget, input);
@@ -165,7 +169,7 @@ test("scroll does not restore the button after the field loses focus", async () 
   const input = new Input("email");
   focus(env, input);
   env.doc.activeElement = null;
-  for (const fn of env.listeners.focusout ?? []) fn({ target: input });
+  for (const fn of env.listeners.focusout ?? []) fn({ target: input, composedPath: () => [input] });
   await Promise.resolve();
   assert.equal(env.host.style.display, "none");
   for (const fn of env.windowListeners.scroll ?? []) fn();
