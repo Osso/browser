@@ -1,0 +1,269 @@
+"""Exercise the USB WebAuthn path with a synthetic libfido2 device.
+
+Run after `cargo build --release`:
+    python scripts/security_key_check.py /tmp/security-key-proof
+
+The interposer replaces libfido2 discovery and open calls. It never calls the
+host's device discovery APIs. The browser and dialogs run in scripts/seat.py's
+private Wayland seat.
+"""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import tempfile
+import time
+from urllib.request import urlopen
+
+from layout import ROOT
+from links_check import navigate
+from seat import Seat
+
+FIXTURE = Path(__file__).resolve().parent / "fixtures/security-key"
+TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
+RP = FIXTURE / "rp.js"
+
+
+def free_port():
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        return listener.getsockname()[1]
+
+
+def build_interposer():
+    compiler = os.environ.get("CC", "cc")
+    output_dir = TARGET / "security-key-fixture"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output = output_dir / "libfido2_mock.so"
+    subprocess.run(
+        [
+            compiler,
+            "-shared",
+            "-fPIC",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-Wl,-z,defs",
+            str(FIXTURE / "libfido2_mock.c"),
+            "-o",
+            str(output),
+            "-lfido2",
+            "-lcrypto",
+        ],
+        check=True,
+        timeout=60,
+    )
+    return output
+
+
+def start_rp(out, origin, private_key):
+    port = int(origin.rsplit(":", 1)[1])
+    log = out / "rp.log"
+    output = log.open("w")
+    process = subprocess.Popen(
+        ["node", str(RP)],
+        env=dict(
+            os.environ,
+            BROWSER_SECURITY_KEY_ORIGIN=origin,
+            BROWSER_SECURITY_KEY_PRIVATE_KEY=str(private_key),
+            PORT=str(port),
+        ),
+        stdout=output,
+        stderr=subprocess.STDOUT,
+    )
+    deadline = time.monotonic() + 10
+    try:
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                raise RuntimeError(f"test RP exited: {log.read_text()}")
+            if f"security-key RP on {port}" in log.read_text():
+                with urlopen(origin, timeout=2) as response:
+                    if response.status != 200:
+                        raise RuntimeError(f"test RP returned HTTP {response.status}")
+                return process, output, log
+            time.sleep(0.1)
+        raise RuntimeError(f"test RP did not start: {log.read_text()}")
+    except BaseException:
+        process.terminate()
+        process.wait(timeout=5)
+        output.close()
+        raise
+
+
+def windows(seat):
+    return json.loads(seat.run("niri", "msg", "--json", "windows"))
+
+
+def focus_window(seat, title, timeout=10):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        matches = [window for window in windows(seat) if window.get("title") == title]
+        if len(matches) == 1:
+            seat.run("niri", "msg", "action", "focus-window", "--id", str(matches[0]["id"]))
+            time.sleep(0.25)
+            return
+        time.sleep(0.1)
+    raise AssertionError(f"window {title!r} not found: {windows(seat)}")
+
+
+def focus_app(seat, app_id, timeout=10):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        matches = [window for window in windows(seat) if window.get("app_id") == app_id]
+        if len(matches) == 1:
+            seat.run("niri", "msg", "action", "focus-window", "--id", str(matches[0]["id"]))
+            time.sleep(0.25)
+            return
+        time.sleep(0.1)
+    raise AssertionError(f"app {app_id!r} not found: {windows(seat)}")
+
+
+def wait_page(seat, name, expected, timeout=12):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        image = seat.screenshot(name)
+        text = seat.text(image)
+        if expected.lower() in text.lower():
+            print(f"PASS {name}: {expected}", flush=True)
+            return image
+        time.sleep(0.2)
+    raise AssertionError(f"{name}: expected {expected!r}; got {text!r} in {image}")
+
+
+def click_text(seat, image, word):
+    point = seat.find_text(image, word)
+    if point is None:
+        raise AssertionError(f"{word!r} not found in {image}: {seat.text(image)}")
+    seat.click(*point)
+
+
+def wait_dialog(seat, title, expected, name, timeout=10):
+    deadline = time.monotonic() + timeout
+    text = "dialog not found"
+    while time.monotonic() < deadline:
+        found = [window for window in windows(seat) if window.get("title") == title]
+        if len(found) == 1:
+            focus_window(seat, title)
+            image = seat.screenshot(name)
+            text = seat.text(image)
+            missing = [value for value in expected if value.lower() not in text.lower()]
+            if not missing:
+                print(f"PASS {name}: {', '.join(expected)}", flush=True)
+                return image
+        time.sleep(0.2)
+    raise AssertionError(f"{title!r}: expected {expected!r}; got {text!r}")
+
+
+def request_assertion(seat, page, chooser_name, origin):
+    focus_app(seat, "browser")
+    click_text(seat, page, "Sign")
+    chooser = wait_dialog(
+        seat,
+        "Choose a sign-in method",
+        [origin, "Enpass", "USB security key", "Cancel"],
+        chooser_name,
+    )
+    return chooser
+
+
+def verified_count(log):
+    return sum(line.startswith("VERIFIED ") for line in log.read_text().splitlines())
+
+
+def check_success(seat, origin, log):
+    page = wait_page(seat, "rp-ready", "Security key test RP")
+    chooser = request_assertion(seat, page, "usb-chooser", origin)
+    click_text(seat, chooser, "USB")
+    prompt = wait_dialog(
+        seat, "Security key", ["Cancel"], "usb-prompt", timeout=10
+    )
+    del prompt
+    focus_app(seat, "browser")
+    page = wait_page(seat, "assertion-verified", "VERIFIED")
+    if verified_count(log) != 1:
+        raise AssertionError(f"RP did not verify exactly one assertion:\n{log.read_text()}")
+    return page
+
+
+def check_cancellations(seat, page, origin, log):
+    chooser = request_assertion(seat, page, "cancel-chooser", origin)
+    before = verified_count(log)
+    click_text(seat, chooser, "Cancel")
+    page = wait_page(seat, "chooser-cancelled", "NotAllowedError")
+    if verified_count(log) != before:
+        raise AssertionError(f"chooser cancellation produced an assertion:\n{log.read_text()}")
+
+    chooser = request_assertion(seat, page, "cancel-usb-chooser", origin)
+    click_text(seat, chooser, "USB")
+    prompt = wait_dialog(seat, "Security key", ["Cancel"], "cancel-usb-prompt")
+    before = verified_count(log)
+    click_text(seat, prompt, "Cancel")
+    page = wait_page(seat, "usb-cancelled", "NotAllowedError")
+    if verified_count(log) != before:
+        raise AssertionError(f"USB cancellation produced an assertion:\n{log.read_text()}")
+    return page
+
+
+def check_mock_calls(path):
+    calls = path.read_text().splitlines() if path.exists() else []
+    required = {"manifest", "get_assert"}
+    missing = required.difference(calls)
+    if missing or not ({"open", "open_with_info"} & set(calls)):
+        raise AssertionError(f"mock interposer did not handle discovery/open/assertion: {calls}")
+    if "real_enumeration" in calls:
+        raise AssertionError(f"real device enumeration was attempted: {calls}")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--binary", type=Path, default=ROOT / "target/release/browser")
+    args = parser.parse_args()
+    out = args.out.resolve()
+    binary = args.binary.resolve()
+    if not binary.is_file() or binary.parent.name != "release":
+        raise FileNotFoundError(f"canonical release browser binary not found: {binary}")
+    helper = binary.with_name("browser-security-key")
+    if not helper.is_file():
+        raise FileNotFoundError(f"release security-key helper not found: {helper}")
+    if shutil.which("node") is None:
+        raise RuntimeError("node is required to run the local test RP")
+    out.mkdir(parents=True, exist_ok=True)
+
+    interposer = build_interposer()
+    port = free_port()
+    origin = f"http://localhost:{port}"
+    private_key = out / "fixture-key.pem"
+    mock_log = out / "mock.log"
+    mock_log.write_text("")
+    rp_process, rp_output, rp_log = start_rp(out, origin, private_key)
+    try:
+        with tempfile.TemporaryDirectory(prefix="browser-security-key-home-") as home:
+            env = {
+                "HOME": home,
+                "RUST_LOG": "browser=debug,warn",
+                "LD_PRELOAD": str(interposer),
+                "BROWSER_SECURITY_KEY_PRIVATE_KEY": str(private_key),
+                "BROWSER_SECURITY_KEY_FIXTURE_LOG": str(mock_log),
+            }
+            with Seat([str(binary)], out, scale=1, env=env) as seat:
+                focus_app(seat, "browser")
+                navigate(seat, origin + "/")
+                page = check_success(seat, origin, rp_log)
+                check_cancellations(seat, page, origin, rp_log)
+        check_mock_calls(mock_log)
+        if "REJECTED " in rp_log.read_text():
+            raise AssertionError(f"local RP rejected a ceremony:\n{rp_log.read_text()}")
+        print(f"PASS all security-key checks; evidence: {out}", flush=True)
+    finally:
+        rp_process.terminate()
+        rp_process.wait(timeout=5)
+        rp_output.close()
+
+
+if __name__ == "__main__":
+    main()

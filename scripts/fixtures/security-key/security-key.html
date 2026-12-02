@@ -1,0 +1,55 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Security key test RP</title>
+<h1>Security key test RP</h1>
+<button id="sign-in">Sign in</button>
+<pre id="result">Ready</pre>
+<script>
+const result = document.querySelector('#result');
+const base64url = (buffer) => {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+};
+const decodeBase64url = (value) => {
+  const base64 = value.replaceAll('-', '+').replaceAll('_', '/');
+  return Uint8Array.from(atob(base64 + '='.repeat((4 - base64.length % 4) % 4)),
+    (character) => character.charCodeAt(0));
+};
+
+async function signIn() {
+  result.textContent = 'Requesting';
+  try {
+    const options = await fetch('/challenge', { cache: 'no-store' }).then((r) => r.json());
+    const credential = await navigator.credentials.get({
+      publicKey: {
+        challenge: decodeBase64url(options.challenge),
+        rpId: options.rpId,
+        allowCredentials: [{
+          type: 'public-key',
+          id: decodeBase64url(options.credentialId),
+        }],
+        userVerification: 'required',
+        timeout: 20000,
+      },
+    });
+    const response = credential.response;
+    const verified = await fetch('/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        credentialId: base64url(credential.rawId),
+        clientDataJSON: base64url(response.clientDataJSON),
+        authenticatorData: base64url(response.authenticatorData),
+        signature: base64url(response.signature),
+      }),
+    }).then((r) => r.json());
+    result.textContent = verified.verified ? 'VERIFIED' : `REJECTED: ${verified.error}`;
+  } catch (error) {
+    result.textContent = `${error.name}: ${error.message}`;
+  }
+}
+
+document.querySelector('#sign-in').addEventListener('click', signIn);
+</script>
