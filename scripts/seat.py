@@ -11,6 +11,7 @@ import http.server
 import io
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -32,14 +33,28 @@ class RangeHandler(http.server.SimpleHTTPRequestHandler):
     GStreamer's qtdemux needs them to find an MP4's index and position."""
 
     def send_head(self):
-        spec = self.headers.get("Range", "")
+        match = re.fullmatch(
+            r"bytes=([0-9]*)-([0-9]*)", self.headers.get("Range", ""), re.I
+        )
         path = Path(self.translate_path(self.path))
-        if not spec.startswith("bytes=") or not path.is_file():
+        if self.command != "GET" or not match or not path.is_file():
             return super().send_head()
         size = path.stat().st_size
-        first, _, last = spec.removeprefix("bytes=").partition("-")
-        start = int(first or 0)
-        end = min(int(last) if last else size - 1, size - 1)
+        first, last = match.groups()
+        if size == 0 or not (first or last) or max(len(first), len(last)) > 20:
+            return super().send_head()
+        if first:
+            start = int(first)
+            end = min(int(last), size - 1) if last else size - 1
+        else:
+            start = max(0, size - int(last))
+            end = size - 1
+        if start > end:
+            self.send_response(416)
+            self.send_header("Content-Range", f"bytes */{size}")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return None
         with path.open("rb") as file:
             file.seek(start)
             body = file.read(end - start + 1)
