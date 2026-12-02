@@ -1,0 +1,226 @@
+"""Check real webpage paste and context menus on an isolated Wayland seat.
+
+Run: python scripts/web_edit_check.py OUT [--binary target/release/browser]
+Requires the existing browser binary, debug vpointer example and wl-clipboard.
+Each case uses a fresh profile, synthetic clipboard, and local HTML fixture.
+"""
+
+import argparse
+from contextlib import contextmanager
+import json
+from pathlib import Path
+import subprocess
+import threading
+import time
+
+from PIL import Image, ImageChops
+
+from layout import PAGE_X, SCREEN_WIDTH, SCREEN_HEIGHT, page_point
+from links_check import navigate
+from seat import ROOT, RangeHandler, Seat, serve_fixtures
+from sidebar_check import words
+
+CASES = {
+    "keyboard": "Cedar line one\nBirch line two",
+    "menu": "Maple menu text",
+    "suppressed": "Willow blocked menu",
+}
+FIELD = page_point(100, 136)
+MENU_REGION = (FIELD[0], FIELD[1], SCREEN_WIDTH - FIELD[0], SCREEN_HEIGHT - FIELD[1])
+
+
+class Handler(RangeHandler):
+    def do_POST(self):
+        if self.path != "/web-edit-state":
+            self.send_error(404)
+            return
+        state = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        with self.server.state_lock:
+            previous = self.server.states.get(state["mode"])
+            if previous is None or len(state["events"]) >= len(previous["events"]):
+                self.server.states[state["mode"]] = state
+        self.send_response(204)
+        self.end_headers()
+
+
+def wait_for(predicate, description, timeout=8):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        result = predicate()
+        if result:
+            return result
+        time.sleep(0.15)
+    raise AssertionError(f"timed out: {description}")
+
+
+@contextmanager
+def clipboard(seat, text):
+    # Explicit private runtime/display, with the owner kept alive for requests.
+    env = dict(seat.env)
+    env.pop("WAYLAND_SOCKET", None)
+    with (seat.out / "clipboard.log").open("w") as log:
+        owner = subprocess.Popen(
+            ["wl-copy", "--foreground", "--type", "text/plain", text],
+            env=env,
+            stdout=log,
+            stderr=log,
+        )
+        try:
+
+            def offered():
+                if owner.poll() is not None:
+                    raise RuntimeError(
+                        f"wl-copy exited {owner.returncode}; see clipboard.log"
+                    )
+                result = subprocess.run(
+                    ["wl-paste", "--no-newline"],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=3,
+                )
+                return result.returncode == 0 and result.stdout == text
+
+            wait_for(offered, "exact private clipboard content")
+            yield
+        finally:
+            if owner.poll() is None:
+                owner.terminate()
+                owner.wait(timeout=3)
+
+
+def event(state, kind, **fields):
+    return any(
+        e["type"] == kind
+        and e["trusted"]
+        and all(e.get(key) == value for key, value in fields.items())
+        for e in state.get("events", [])
+    )
+
+
+def pasted(state, text):
+    return (
+        state.get("value") == text
+        and event(state, "paste", clipboard=text)
+        and event(state, "input", inputType="insertFromPaste")
+    )
+
+
+def paste_position(seat):
+    image = seat.screenshot("context-menu")
+    entries = words(image, MENU_REGION, factor=3, psm=11)
+    (seat.out / "menu-ocr.json").write_text(json.dumps(entries, indent=2))
+    matches = [(x + 8, y) for label, x, y in entries if label == "Paste"]
+    return matches[0] if len(matches) == 1 else None
+
+
+def unchanged_page(before, after):
+    # A focused field's caret may blink. Compare the blank area below it,
+    # where a menu anchored at the field would extend.
+    box = (PAGE_X, page_point(0, 175)[1], SCREEN_WIDTH - 8, SCREEN_HEIGHT - 8)
+    with Image.open(before) as first, Image.open(after) as second:
+        return (
+            ImageChops.difference(
+                first.crop(box).convert("RGB"), second.crop(box).convert("RGB")
+            ).getbbox()
+            is None
+        )
+
+
+def check_case(seat, mode, text, state):
+    wait_for(lambda: state(), "fixture reports initial state")
+    seat.click(*FIELD)
+    wait_for(lambda: state().get("focused"), "editing field has DOM focus")
+    with clipboard(seat, text):
+        if mode == "keyboard":
+            seat.key("v", ("ctrl",))
+        else:
+            before = seat.screenshot("before-context")
+            seat.click(*FIELD, button="right")
+            if mode == "menu":
+                # Prove a visible Paste entry, then click that actual location.
+                point = wait_for(
+                    lambda: paste_position(seat), "visible Paste menu entry"
+                )
+                seat.click(*point)
+            else:
+                wait_for(
+                    lambda: event(state(), "contextmenu", prevented=True),
+                    "trusted contextmenu with preventDefault",
+                )
+                time.sleep(0.5)
+                after = seat.screenshot("suppressed-context")
+                assert unchanged_page(before, after), (
+                    "context menu appeared despite preventDefault"
+                )
+                assert not event(state(), "paste") and state().get("value") == "", (
+                    state()
+                )
+                return
+        wait_for(
+            lambda: pasted(state(), text), "exact value and trusted paste/input events"
+        )
+
+
+def run_case(binary, out, server, mode, text):
+    out.mkdir()
+    home = out / "home"
+    home.mkdir()
+
+    def state():
+        with server.state_lock:
+            return server.states.get(mode, {})
+
+    try:
+        with Seat([str(binary)], out, scale=1, env={"HOME": str(home)}) as seat:
+            seat.wait_for_window("browser")
+            navigate(
+                seat, f"http://127.0.0.1:{server.server_port}/web-edit.html?case={mode}"
+            )
+            try:
+                check_case(seat, mode, text, state)
+            finally:
+                seat.screenshot("final")
+    finally:
+        (out / "dom.json").write_text(json.dumps(state(), indent=2))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--binary", type=Path, default=ROOT / "target/release/browser")
+    parser.add_argument("--case", choices=CASES)
+    args = parser.parse_args()
+    out = args.out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    if any(out.iterdir()):
+        parser.error(f"output directory is not empty: {out}")
+    failures = []
+    with serve_fixtures(handler=Handler) as server:
+        server.states = {}
+        server.state_lock = threading.Lock()
+        try:
+            for mode, text in CASES.items():
+                if args.case and mode != args.case:
+                    continue
+                try:
+                    run_case(args.binary.resolve(), out / mode, server, mode, text)
+                except (
+                    AssertionError,
+                    RuntimeError,
+                    subprocess.SubprocessError,
+                ) as error:
+                    failures.append(mode)
+                    print(
+                        f"FAIL {mode}: {error}; DOM={server.states.get(mode)}",
+                        flush=True,
+                    )
+                else:
+                    print(f"PASS {mode}: DOM={server.states.get(mode)}", flush=True)
+        finally:
+            server.shutdown()
+    return int(bool(failures))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
