@@ -2,7 +2,7 @@ use anyhow::{Context, bail};
 use serde_json::{Value, json};
 use std::fmt;
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -19,7 +19,7 @@ const MAX_EMAIL_ARGUMENT_BYTES: usize = 4 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(2);
 const DISPATCH_TIMEOUT: Duration = Duration::from_secs(5);
 
-pub(crate) enum SharedCommand {
+pub enum SharedCommand {
     Url,
     Title,
     Text(String),
@@ -115,7 +115,11 @@ fn socket_path() -> anyhow::Result<PathBuf> {
         || metadata.uid() != unsafe { libc::getuid() }
         || metadata.mode() & 0o7777 != 0o700
     {
-        bail!("XDG_RUNTIME_DIR is not a trusted private directory");
+        bail!(
+            "XDG_RUNTIME_DIR is not a trusted private directory (uid {}, mode {:#o})",
+            metadata.uid(),
+            metadata.mode() & 0o7777
+        );
     }
     Ok(runtime.join("browser").join("shared-tab.sock"))
 }
@@ -362,12 +366,15 @@ fn write_response(stream: &mut UnixStream, result: Result<String, String>) -> st
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{BufRead, BufReader};
 
     static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
     fn serves_command_and_removes_socket_on_drop() {
-        let _guard = ENV_LOCK.lock().unwrap();
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let directory = tempfile::tempdir().unwrap();
         let _runtime = RuntimeDir::set(directory.path());
         let listener = listen(9, |command, reply| {
@@ -392,7 +399,9 @@ mod tests {
 
     #[test]
     fn rejects_wrong_tab_and_unknown_commands_without_dispatch() {
-        let _guard = ENV_LOCK.lock().unwrap();
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let directory = tempfile::tempdir().unwrap();
         let _runtime = RuntimeDir::set(directory.path());
         let listener = listen(9, |_command, _reply| panic!("must not dispatch")).unwrap();
@@ -433,7 +442,9 @@ mod tests {
 
     #[test]
     fn refuses_shared_tab_directory_with_unexpected_permissions() {
-        let _guard = ENV_LOCK.lock().unwrap();
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let directory = tempfile::tempdir().unwrap();
         let _runtime = RuntimeDir::set(directory.path());
         let socket_directory = directory.path().join("browser");
@@ -448,7 +459,9 @@ mod tests {
 
     #[test]
     fn refuses_non_socket_entries() {
-        let _guard = ENV_LOCK.lock().unwrap();
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let directory = tempfile::tempdir().unwrap();
         let _runtime = RuntimeDir::set(directory.path());
         let socket_directory = directory.path().join("browser");
@@ -467,6 +480,7 @@ mod tests {
 
     impl RuntimeDir {
         fn set(path: &Path) -> Self {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
             let previous = std::env::var_os("XDG_RUNTIME_DIR");
             // Tests run serially in this module to keep this process-global variable isolated.
             unsafe { std::env::set_var("XDG_RUNTIME_DIR", path) };
