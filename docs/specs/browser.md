@@ -25,16 +25,20 @@ With browser-only CA roots installed, launch uses `/usr/bin/bwrap` with a tempor
 
 In `about:config`, **Browser-only CA roots** lets the user select a single PEM CA certificate, review its subject and SHA-256 fingerprint, and confirm import. A root can be removed with confirmation. Import and removal require a full browser restart to take effect; the browser does not restart automatically. These roots can establish trust for any site in this browser, not only one host.
 
-Site information can offer **Trust this certificate** for an inspected rejected certificate. The approval is saved in the normal browser context and survives browser restarts. It applies only to the displayed hostname and leaf certificate; it is not a CA import and does not change system trust. The status of each requirement below reflects its available test evidence.
+Site information can offer **Trust this certificate** for an inspected rejected certificate. The approval is shared by all normal windows and their containers in the profile, including containers opened later. It survives browser restarts. Private and automation sessions do not use these approvals. It applies only to the displayed hostname and leaf certificate; it is not a CA import and does not change system trust. The status of each requirement below reflects its available test evidence.
 
 ### Site connection information
 
-- [x] Site information shows the rejected certificate's hostname and SHA-256 fingerprint before offering the clearly visible **Trust this certificate** action. Readable copy states that approval is saved and survives browser restarts.
-- [x] Approval applies only to the inspected leaf certificate and exact hostname in the approving normal browser context. It survives restart, preserves container/session isolation, and does not weaken TLS validation elsewhere. The engine rejects stale actions when the tab, failed URI, or fingerprint changes. Private and automation sessions never expose or apply this action.
+- [x] Site information shows the rejected certificate's hostname and SHA-256 fingerprint before offering the clearly visible **Trust this certificate** action. The prompt states that approval applies across normal windows and containers and identifies `about:certificates` as the removal page.
+- [x] Approval applies only to the inspected leaf certificate and exact hostname in all normal browser contexts without sharing cookies or other site storage. Existing container approvals migrate to the shared list without requiring another approval. Neither a different hostname nor a replacement leaf inherits approval. The engine rejects stale actions when the tab, failed URI, or fingerprint changes. Private and automation sessions never expose or apply this action.
 - [x] A safe local fixture verifies restart persistence and rejects a replacement certificate on the approved hostname and the same certificate on another hostname without contacting a live site.
 - [x] A rejected main-document load shows a readable browser-generated TLS error page that identifies the failed hostname, explains the certificate problem, and directs the user to inspect the certificate in site information. The page does not provide a trust action; approval remains in browser chrome.
 
 The restart fixture exercises the filled action, restart, alternate hostname, and replacement leaf with loopback certificates. Private and automation exclusions are checked in the session wiring.
+
+### Site certificate administration
+
+`about:certificates` lists saved site approvals by hostname and leaf SHA-256 fingerprint. Confirm removal to delete a grant from the shared profile. Restart the browser to drop any copies WebKit already has in memory. Removal does not change browser-only CA roots or system trust. Open the page directly or from **Settings → Certificates → Manage site certificate approvals**.
 
 ### Browser-only CA roots
 

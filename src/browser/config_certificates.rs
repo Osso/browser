@@ -141,6 +141,9 @@ impl ConfigPage {
     pub(super) fn render_certificates(&self, cx: &mut Context<Self>) -> Div {
         let mut page = v_flex()
             .gap_3()
+            .child(utility_button("Manage site certificate approvals").on_click(cx.listener(|_, _, _, cx| {
+                cx.emit(super::ConfigEvent::OpenCertificateApprovals);
+            })))
             .child(utility_heading("Browser-only CA roots"))
             .child(CERTIFICATE_SCOPE)
             .child("Changes do not affect the running browser. Import or removal takes effect after a full restart.")

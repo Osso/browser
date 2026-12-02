@@ -16,6 +16,7 @@ use gpui_kit::*;
 mod appearance;
 mod bookmark_menu;
 mod bookmarks_panel;
+mod certificates_page;
 mod cli_target;
 mod closed_panel;
 mod commands;
@@ -134,9 +135,10 @@ pub fn bind_keys(cx: &mut App) {
 
 /// The browser's own page, drawn by the browser instead of WebKit.
 const CONFIG_URL: &str = "about:config";
+const CERTIFICATES_URL: &str = "about:certificates";
 
 fn is_internal_url(url: &str) -> bool {
-    matches!(url, CONFIG_URL | GROUP_URL) || is_panel_settings_url(url)
+    matches!(url, CONFIG_URL | CERTIFICATES_URL | GROUP_URL) || is_panel_settings_url(url)
 }
 
 /// What the sidebar shows for each tab, from the engine's events.
@@ -251,6 +253,7 @@ pub struct Browser {
     toolbar: Entity<Toolbar>,
     logins: Logins,
     bookmarks: BookmarksPanel,
+    certificates_page: Option<Entity<certificates_page::CertificatesPage>>,
     history_panel: Entity<HistoryPanel>,
     config_page: Entity<ConfigPage>,
     sidebar_search: SidebarSearch,
@@ -331,6 +334,7 @@ impl Browser {
             toolbar,
             logins: Logins::new(cx),
             bookmarks: BookmarksPanel::new(bookmarks, cx),
+            certificates_page: None,
             history_panel,
             config_page,
             sidebar_search,
@@ -599,6 +603,7 @@ impl Browser {
             self.session_changed(cx);
         }
         if tab == self.active {
+            self.refresh_certificates_page(cx);
             let covered = self.is_internal_tab(tab);
             self.page.update(cx, |page, _| page.set_covered(covered));
         }
@@ -740,6 +745,9 @@ impl Browser {
             ConfigEvent::Changed(name) => name,
             ConfigEvent::ClearFavicons => return self.start_favicon_clear(cx),
             ConfigEvent::OpenSnapshots => return self.open_saved_snapshots(cx),
+            ConfigEvent::OpenCertificateApprovals => {
+                return self.load(CERTIFICATES_URL.into(), window, cx);
+            }
         };
         self.sidebar_search_pref_changed(name, window, cx);
         match name.as_str() {
@@ -1047,6 +1055,7 @@ impl Browser {
         }
         self.remember_activation(id);
         self.active = id;
+        self.refresh_certificates_page(cx);
         self.update_activated_tab_visibility(id, cx);
         let covered = self.is_internal_tab(id);
         self.page
@@ -1058,6 +1067,18 @@ impl Browser {
         self.sync_toolbar(id, window, cx);
         self.session_changed(cx);
         cx.notify();
+    }
+
+    fn refresh_certificates_page(&mut self, cx: &mut Context<Self>) {
+        if self.active_url() == CERTIFICATES_URL
+            && !self.private
+            && !crate::automation::Profile::is_enabled()
+        {
+            let page = self
+                .certificates_page
+                .get_or_insert_with(|| cx.new(certificates_page::CertificatesPage::new));
+            page.update(cx, |page, cx| page.refresh(cx));
+        }
     }
 
     fn update_tree_activation(&mut self, id: TabId, cx: &mut Context<Self>) {
@@ -1233,7 +1254,7 @@ impl Browser {
             CONFIG_URL => self
                 .config_page
                 .update(cx, |config, cx| config.focus(window, cx)),
-            GROUP_URL => self.group_focus.focus(window, cx),
+            GROUP_URL | CERTIFICATES_URL => self.group_focus.focus(window, cx),
             url if is_panel_settings_url(url) => {
                 self.ensure_panel_settings_form(window, cx);
                 self.focus_panel_settings(window, cx);
@@ -1371,6 +1392,17 @@ impl Browser {
         let internal_page = self.is_internal_tab(self.active);
         let content = match self.active_url() {
             CONFIG_URL => self.config_page.clone().into_any_element(),
+            CERTIFICATES_URL => div()
+                .track_focus(&self.group_focus)
+                .size_full()
+                .child(match &self.certificates_page {
+                    Some(page) => page.clone().into_any_element(),
+                    None => div()
+                        .p_4()
+                        .child("Open a normal browser window to manage site certificate approvals.")
+                        .into_any_element(),
+                })
+                .into_any_element(),
             GROUP_URL => self.render_group_page(cx).into_any_element(),
             url if is_panel_settings_url(url) => self.render_panel_settings_page(cx),
             _ => self.page.clone().into_any_element(),

@@ -4,10 +4,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use url::Origin;
 
-use super::{style, toolbar_icon, Toolbar};
+use super::{Toolbar, style, toolbar_icon};
 use crate::engine::{
-    site_connection::{Certificate, SiteConnection, Transport},
     TabId,
+    site_connection::{Certificate, SiteConnection, Transport},
 };
 
 const LOCK_ICON: &[u8] = include_bytes!("../../../assets/icons/toolbar-lock.svg");
@@ -117,7 +117,7 @@ fn render_connection(
                         Button::new("trust-rejected-certificate")
                             .primary()
                             .label("Trust this certificate")
-                            .tooltip("Trust this certificate for this host and browser context")
+                            .tooltip("Trust this certificate for this host in all normal containers")
                             .on_click(move |_, _, cx| {
                                 let _ = toolbar.update(cx, |_, cx| {
                                     cx.emit(super::ToolbarEvent::TrustRejectedCertificate {
@@ -133,7 +133,7 @@ fn render_connection(
                             .text_color(rgb(style::ADDRESS_DETAIL_FG))
                             .text_size(style::scaled_px(12.))
                             .child(format!(
-                                "Applies only to {hostname} and this certificate. Approval survives browser restarts."
+                                "Trusts only this certificate for {hostname} across normal windows and containers. Saved until removed in about:certificates."
                             )),
                     )
             },

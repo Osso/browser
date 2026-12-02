@@ -168,7 +168,7 @@ def make_certificate(directory):
 
 
 @contextmanager
-def serve_page(directory, *, redirect_to=None, cert=None):
+def serve_page(directory, *, redirect_to=None, cert=None, request_agents=None):
     received = Event()
     release = Event()
 
@@ -184,6 +184,8 @@ def serve_page(directory, *, redirect_to=None, cert=None):
                 if not release.wait(25):
                     return
             if self.path == "/rejected":
+                if request_agents is not None:
+                    request_agents.append(self.headers.get('User-Agent'))
                 received.set()
             label = "TLS READY" if cert else "HTTP READY"
             self.send_response(200)

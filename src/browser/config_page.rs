@@ -36,6 +36,7 @@ pub enum ConfigEvent {
     Changed(String),
     ClearFavicons,
     OpenSnapshots,
+    OpenCertificateApprovals,
 }
 
 #[derive(Clone, Copy)]
