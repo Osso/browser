@@ -124,6 +124,15 @@ animations {{
 """
 
 
+def read_image_text(image: Path, *options: str) -> str:
+    result = subprocess.run(
+        ["tesseract", str(image), "-", *options], capture_output=True, text=True
+    )
+    if result.returncode:
+        raise RuntimeError(f"OCR failed for {image}: {result.stderr.strip()}")
+    return result.stdout
+
+
 def write_text_scale(config_home: Path):
     settings = config_home / "glib-2.0/settings/keyfile"
     settings.parent.mkdir(parents=True, exist_ok=True)
@@ -292,9 +301,10 @@ class Seat:
             args += ["-m", m]
         self.run(*args)
 
-    def find_text(self, image: Path, word: str):
+    @staticmethod
+    def find_text(image: Path, word: str):
         """Centre of the first OCR word equal to `word`, or None."""
-        tsv = subprocess.run(["tesseract", str(image), "-", "tsv"], capture_output=True, text=True).stdout
+        tsv = read_image_text(image, "tsv")
         for line in tsv.splitlines()[1:]:
             cols = line.split("\t")
             if len(cols) == 12 and cols[11].strip() == word:
@@ -302,8 +312,9 @@ class Seat:
                 return left + w // 2, top + h // 2
         return None
 
-    def text(self, image: Path) -> str:
-        return subprocess.run(["tesseract", str(image), "-"], capture_output=True, text=True).stdout
+    @staticmethod
+    def text(image: Path) -> str:
+        return read_image_text(image)
 
     def close(self):
         if self.vpointer is not None:
