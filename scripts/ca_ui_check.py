@@ -9,6 +9,7 @@ to this run.
 
 import argparse
 import hashlib
+import os
 import shutil
 import subprocess
 import sys
@@ -53,7 +54,6 @@ def wait_for_text_absent(
 
 def create_ca(directory: Path) -> tuple[Path, str]:
     pem = directory / "synthetic-ca.pem"
-    key = directory / "synthetic-ca.key"
     subprocess.run(
         [
             "openssl",
@@ -67,7 +67,7 @@ def create_ca(directory: Path) -> tuple[Path, str]:
             "-subj",
             "/CN=Private Seat CA",
             "-keyout",
-            str(key),
+            os.devnull,
             "-out",
             str(pem),
         ],
@@ -75,7 +75,6 @@ def create_ca(directory: Path) -> tuple[Path, str]:
         timeout=30,
         capture_output=True,
     )
-    key.unlink()
     return pem, certificate_fingerprint(pem)
 
 

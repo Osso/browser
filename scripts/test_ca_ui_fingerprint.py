@@ -12,7 +12,8 @@ class CertificateFingerprintTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
             evidence = [
-                directory / name for name in ("synthetic-ca.der", "imported-ca.der")
+                directory / name
+                for name in ("synthetic-ca.der", "imported-ca.der", "synthetic-ca.key")
             ]
             for file in evidence:
                 file.write_bytes(b"existing evidence")
