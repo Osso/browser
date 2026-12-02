@@ -16,6 +16,7 @@ import argparse
 import json
 import math
 import os
+import shutil
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -56,6 +57,13 @@ def process_tree(root: int) -> dict[int, str]:
         tree[pid] = names.get(pid, "?")
         todo.extend(children.get(pid, []))
     return tree
+
+
+def browser_executable(parser: argparse.ArgumentParser, value: str) -> str:
+    executable = shutil.which(value)
+    if executable is None:
+        parser.error(f"browser executable not found or not executable: {value}")
+    return str(Path(executable).resolve())
 
 
 def find_app(seat: Seat, binary: str) -> int:
@@ -139,11 +147,12 @@ def main():
     args = parser.parse_args()
     if not math.isfinite(args.seconds) or args.seconds <= 0:
         parser.error("--seconds must be finite and greater than zero")
+    binary = browser_executable(parser, args.binary)
     report = args.out / "perf.json"
     report.unlink(missing_ok=True)
     with (
         animation_fixture() as (animated, ready),
-        Seat([args.binary], args.out, env={"RUST_LOG": "browser=info,warn"}) as seat,
+        Seat([binary], args.out, env={"RUST_LOG": "browser=info,warn"}) as seat,
     ):
         time.sleep(4)
         if args.focus:
@@ -155,7 +164,7 @@ def main():
         if not ready.wait(timeout=10):
             raise RuntimeError(f"animation did not start; see {seat.out / 'app.log'}")
         time.sleep(4)
-        app = find_app(seat, args.binary)
+        app = find_app(seat, binary)
         log_path = args.out / "app.log"
         mark = len(log_path.read_text(errors="replace"))
         cpu = sample_cpu(app, args.seconds)

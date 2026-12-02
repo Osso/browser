@@ -102,6 +102,8 @@ class PerformanceProbeTest(unittest.TestCase):
     def test_report_requires_animation_in_the_real_browser(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "sample"
+            alias = Path(tmp) / "perf-browser-control"
+            alias.symlink_to((SCRIPT.parents[1] / "target/release/browser").resolve())
             for name, focus in [("loaded", "600,20"), ("missed", "1100,600")]:
                 with self.subTest(name=name):
                     result = subprocess.run(
@@ -109,10 +111,16 @@ class PerformanceProbeTest(unittest.TestCase):
                             sys.executable,
                             SCRIPT,
                             out,
+                            "--binary",
+                            alias.name,
                             "--seconds=.2",
                             f"--focus={focus}",
                         ],
-                        env={**os.environ, "HOME": tmp},
+                        env={
+                            **os.environ,
+                            "HOME": tmp,
+                            "PATH": tmp + os.pathsep + os.environ["PATH"],
+                        },
                         capture_output=True,
                         text=True,
                         timeout=45,
