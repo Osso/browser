@@ -5,7 +5,10 @@ use gpui_kit::*;
 use url::Origin;
 
 use super::{Toolbar, style, toolbar_icon};
-use crate::engine::site_connection::{Certificate, SiteConnection, Transport};
+use crate::engine::{
+    TabId,
+    site_connection::{Certificate, SiteConnection, Transport},
+};
 
 const LOCK_ICON: &[u8] = include_bytes!("../../../assets/icons/toolbar-lock.svg");
 const SHIELD_ICON: &[u8] = include_bytes!("../../../assets/icons/toolbar-shield.svg");
@@ -19,7 +22,9 @@ impl Toolbar {
             _ => SHIELD_ICON,
         };
         let toolbar = cx.weak_entity();
+        let site_info_toolbar = toolbar.clone();
         let connection = self.site_connection.clone();
+        let tab = self.site_info_tab;
         Popover::new("site-information")
             .flex_none()
             .offset(style::scaled_px(5.))
@@ -32,7 +37,12 @@ impl Toolbar {
             })
             .trigger_with(move |open, _, _| site_info_button(icon, open).into_any_element())
             .content(move |_, window, _| {
-                render_connection(&connection, window.viewport_size().width)
+                render_connection(
+                    &connection,
+                    window.viewport_size().width,
+                    tab,
+                    site_info_toolbar.clone(),
+                )
             })
     }
 }
@@ -56,7 +66,22 @@ fn site_info_button(icon: &'static [u8], open: bool) -> Button {
         ))
 }
 
-fn render_connection(connection: &SiteConnection, viewport_width: Pixels) -> Div {
+fn render_connection(
+    connection: &SiteConnection,
+    viewport_width: Pixels,
+    tab: Option<TabId>,
+    toolbar: WeakEntity<Toolbar>,
+) -> Div {
+    let trust_action = match (
+        tab,
+        rejected_certificate(connection),
+        rejected_uri(connection),
+    ) {
+        (Some(tab), Some((cert, true)), Some(uri)) => {
+            cert.sha256.clone().map(|sha256| (tab, uri, sha256))
+        }
+        _ => None,
+    };
     let w = style::scaled_px(POPUP_WIDTH).min(viewport_width);
     let (status, site) = match connection {
         SiteConnection::Unavailable => ("Connection information is unavailable.", None),
@@ -82,6 +107,22 @@ fn render_connection(connection: &SiteConnection, viewport_width: Pixels) -> Div
         })
         .child(div().child(status))
         .children(certificate_details(connection))
+        .when_some(trust_action, |popup, (tab, uri, sha256)| {
+            popup.child(
+                Button::new("trust-rejected-certificate")
+                    .ghost()
+                    .child("Trust this certificate for this session")
+                    .on_click(move |_, _, cx| {
+                        let _ = toolbar.update(cx, |_, cx| {
+                            cx.emit(super::ToolbarEvent::TrustRejectedCertificate {
+                                tab,
+                                uri: uri.clone(),
+                                sha256: sha256.clone(),
+                            });
+                        });
+                    }),
+            )
+        })
 }
 
 fn site_hostname(origin: &Origin) -> Option<String> {
@@ -96,18 +137,39 @@ fn transport_message(transport: &Transport) -> &'static str {
         Transport::Unavailable => "Connection information is unavailable.",
         Transport::Http => "HTTP connection is not encrypted.",
         Transport::Verified(_) => "WebKit verified the main page certificate.",
-        Transport::Rejected(_) => "WebKit did not verify the site certificate.",
+        Transport::Rejected { .. } => "WebKit did not verify the site certificate.",
     }
 }
 
 fn certificate_details(connection: &SiteConnection) -> impl IntoIterator<Item = Div> {
     let cert = match connection {
-        SiteConnection::Site(_, Transport::Verified(cert) | Transport::Rejected(cert)) => {
+        SiteConnection::Site(_, Transport::Verified(cert) | Transport::Rejected { cert, .. }) => {
             Some(cert)
         }
         _ => None,
     };
     cert.into_iter().flat_map(certificate_rows)
+}
+
+fn rejected_uri(connection: &SiteConnection) -> Option<String> {
+    match connection {
+        SiteConnection::Site(_, Transport::Rejected { uri, .. }) => Some(uri.clone()),
+        _ => None,
+    }
+}
+
+fn rejected_certificate(connection: &SiteConnection) -> Option<(&Certificate, bool)> {
+    match connection {
+        SiteConnection::Site(
+            _,
+            Transport::Rejected {
+                cert,
+                trust_available,
+                ..
+            },
+        ) => Some((cert, *trust_available)),
+        _ => None,
+    }
 }
 
 fn certificate_rows(cert: &Certificate) -> impl Iterator<Item = Div> {
@@ -116,6 +178,7 @@ fn certificate_rows(cert: &Certificate) -> impl Iterator<Item = Div> {
         ("Issuer", cert.issuer.as_deref()),
         ("Valid from", cert.valid_from.as_deref()),
         ("Valid until", cert.valid_until.as_deref()),
+        ("SHA-256 fingerprint", cert.sha256.as_deref()),
     ]
     .into_iter()
     .filter_map(|(label, value)| Some(detail_row(label, value?)))

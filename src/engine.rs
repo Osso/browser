@@ -111,6 +111,11 @@ pub enum Command {
     Forward(TabId),
     Reload(TabId),
     Zoom(TabId, f64),
+    TrustRejectedCertificate {
+        tab: TabId,
+        uri: String,
+        sha256: String,
+    },
     ClearSiteCookies(TabId),
     CopyNavigation {
         from: TabId,
@@ -1490,6 +1495,9 @@ impl EngineState {
             Command::BookmarkIcons(urls) => self.query_bookmark_icons(urls),
             Command::ClearFavicons => self.clear_favicons(),
             Command::WindowPreviews { tabs, reply } => self.capture_previews(tabs, reply),
+            Command::TrustRejectedCertificate { tab, uri, sha256 } => {
+                self.trust_rejected_certificate(tab, &uri, &sha256);
+            }
             action => self.dispatch_tab_action(action),
         }
     }
@@ -1566,7 +1574,23 @@ impl EngineState {
             | Command::SetTrackingPrevention(_)
             | Command::BookmarkIcons(_)
             | Command::ClearFavicons
-            | Command::WindowPreviews { .. } => unreachable!("not a tab-local action"),
+            | Command::WindowPreviews { .. }
+            | Command::TrustRejectedCertificate { .. } => {
+                unreachable!("not a tab-local action")
+            }
+        }
+    }
+
+    fn trust_rejected_certificate(&mut self, tab: TabId, uri: &str, sha256: &str) {
+        let Some(engine_tab) = self.tabs.get(&tab) else {
+            return;
+        };
+        if engine_tab.connection_signals.trust_rejected_certificate(
+            &engine_tab.web_view,
+            uri,
+            sha256,
+        ) {
+            engine_tab.web_view.reload();
         }
     }
 
@@ -1845,7 +1869,12 @@ impl OpenHooks {
     fn connect_tab(&self, tab: TabId, web_view: WebView, view: wpe_platform::View) -> EngineTab {
         web_view.set_zoom_level(crate::browser::style::text_scale());
         let close_handler = connect_signals(tab, &web_view, &self.events, self.clone());
-        let connection_signals = site_connection::connect_signals(tab, &web_view, &self.events);
+        let connection_signals = site_connection::connect_signals(
+            tab,
+            &web_view,
+            &self.events,
+            self.private_window.is_none() && !self.automation,
+        );
         let passkeys = if self.private_window.is_some() || self.automation {
             ViewPasskeyState::default()
         } else {

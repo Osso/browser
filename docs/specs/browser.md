@@ -19,6 +19,12 @@ The [browser-cli commands](../../../../cli/browser-cli/src/commands.rs) and [tab
 
 ## What it must do
 
+### Site connection information
+
+- [ ] Site information shows the rejected certificate's hostname and SHA-256 fingerprint before offering a user-gesture action to trust it for the current WebKit session only.
+- [ ] Trust applies only to the inspected certificate and hostname. The engine rejects stale actions when the tab, failed URI, or fingerprint changes. Private and automation sessions never expose or apply this action; trust is not persisted; TLS validation is not globally ignored.
+- [ ] A safe local fixture or regression verifies rejected-certificate trust binding without contacting a live site.
+
 ### Engine
 
 - [x] Pages render through WPE WebKit; the binary does not link GTK, GDK or libadwaita (smoke: "binary links no GTK")

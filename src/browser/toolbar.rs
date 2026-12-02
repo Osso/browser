@@ -38,6 +38,11 @@ pub(super) enum ToolbarEvent {
     Stop,
     ToggleLogins,
     BookmarkPage,
+    TrustRejectedCertificate {
+        tab: TabId,
+        uri: String,
+        sha256: String,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq)]

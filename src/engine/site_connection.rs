@@ -2,8 +2,10 @@
 
 use std::{cell::RefCell, rc::Rc};
 
+use base64::Engine as _;
 use futures::channel::mpsc::UnboundedSender;
 use gio::prelude::{ObjectExt as _, TlsCertificateExt as _};
+use sha2::{Digest as _, Sha256};
 use url::{Origin, Url};
 use wpe_webkit::{LoadEvent, TLSErrorsPolicy, WebView, WebViewExt as _};
 
@@ -22,7 +24,11 @@ pub enum Transport {
     Unavailable,
     Http,
     Verified(Certificate),
-    Rejected(Certificate),
+    Rejected {
+        cert: Certificate,
+        uri: String,
+        trust_available: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,6 +37,7 @@ pub struct Certificate {
     pub issuer: Option<String>,
     pub valid_from: Option<String>,
     pub valid_until: Option<String>,
+    pub sha256: Option<String>,
 }
 
 impl SiteConnection {
@@ -41,6 +48,7 @@ impl SiteConnection {
             return Self::Unavailable;
         };
         match self {
+            Self::Site(_, Transport::Rejected { uri, .. }) if uri == address => self.clone(),
             Self::Site(origin, _) if *origin == url.origin() => self.clone(),
             Self::Internal if is_local(&url) => Self::Internal,
             _ => Self::Unavailable,
@@ -55,8 +63,26 @@ impl Certificate {
             issuer: cert.issuer_name().map(String::from),
             valid_from: cert.not_valid_before().and_then(format_date),
             valid_until: cert.not_valid_after().and_then(format_date),
+            sha256: cert.certificate_pem().and_then(certificate_fingerprint),
         }
     }
+}
+
+fn certificate_fingerprint(pem: glib::GString) -> Option<String> {
+    let encoded = pem
+        .lines()
+        .filter(|line| !line.starts_with("-----"))
+        .collect::<String>();
+    let der = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .ok()?;
+    Some(
+        Sha256::digest(der)
+            .iter()
+            .map(|byte| format!("{byte:02X}"))
+            .collect::<Vec<_>>()
+            .join(":"),
+    )
 }
 
 fn format_date(date: glib::DateTime) -> Option<String> {
@@ -78,7 +104,11 @@ fn committed_connection(
         "http" if http_response => Transport::Http,
         "http" => Transport::Unavailable,
         "https" => match tls {
-            Some((cert, errors)) if !errors.is_empty() => Transport::Rejected(cert),
+            Some((cert, errors)) if !errors.is_empty() => Transport::Rejected {
+                cert,
+                uri: url.as_str().to_owned(),
+                trust_available: false,
+            },
             Some((cert, _)) if strict_tls => Transport::Verified(cert),
             _ => Transport::Unavailable,
         },
@@ -129,29 +159,64 @@ fn has_network_response(view: &WebView, url: &Url) -> bool {
 
 struct RejectedLoad {
     url: Url,
+    uri: String,
     cert: Certificate,
+    tls_certificate: gio::TlsCertificate,
+    trust_available: bool,
     started_error_page: bool,
 }
 
 impl RejectedLoad {
     fn connection(&self) -> SiteConnection {
-        SiteConnection::Site(self.url.origin(), Transport::Rejected(self.cert.clone()))
+        SiteConnection::Site(
+            self.url.origin(),
+            Transport::Rejected {
+                cert: self.cert.clone(),
+                uri: self.uri.clone(),
+                trust_available: self.trust_available,
+            },
+        )
     }
 
     fn start_error_page(&mut self, url: Option<&Url>) -> bool {
-        if self.started_error_page || url != Some(&self.url) {
-            return false;
-        }
-        self.started_error_page = true;
-        true
+        start_error_page(&self.url, &mut self.started_error_page, url)
     }
 }
 
-pub(super) struct ConnectionSignals([glib::SignalHandlerId; 3]);
+pub(super) struct ConnectionSignals {
+    handlers: [glib::SignalHandlerId; 3],
+    rejected_load: Rc<RefCell<Option<RejectedLoad>>>,
+    allow_trust: bool,
+}
 
 impl ConnectionSignals {
+    pub(super) fn trust_rejected_certificate(
+        &self,
+        view: &WebView,
+        uri: &str,
+        sha256: &str,
+    ) -> bool {
+        if !self.allow_trust || view.uri().as_deref() != Some(uri) {
+            return false;
+        }
+        let rejected = self.rejected_load.borrow();
+        let Some(rejected) = rejected.as_ref().filter(|rejected| {
+            rejected_matches(uri, sha256, &rejected.uri, rejected.cert.sha256.as_deref())
+        }) else {
+            return false;
+        };
+        let Some(host) = rejected.url.host_str() else {
+            return false;
+        };
+        let Some(session) = view.network_session() else {
+            return false;
+        };
+        session.allow_tls_certificate_for_host(&rejected.tls_certificate, host);
+        true
+    }
+
     pub(super) fn disconnect(self, view: &WebView) {
-        for id in self.0 {
+        for id in self.handlers {
             view.disconnect(id);
         }
     }
@@ -161,6 +226,7 @@ pub(super) fn connect_signals(
     tab: TabId,
     view: &WebView,
     events: &UnboundedSender<Event>,
+    allow_trust: bool,
 ) -> ConnectionSignals {
     let rejected_load = Rc::new(RefCell::new(None));
     let tx = events.clone();
@@ -176,7 +242,10 @@ pub(super) fn connect_signals(
         if let Ok(url) = Url::parse(uri) {
             let failure = RejectedLoad {
                 url,
+                uri: uri.to_owned(),
                 cert: Certificate::read(cert),
+                tls_certificate: cert.clone(),
+                trust_available: allow_trust,
                 started_error_page: false,
             };
             publish(&tx, tab, failure.connection());
@@ -185,12 +254,34 @@ pub(super) fn connect_signals(
         false // Leave the stock WebKit error page in place.
     });
     let tx = events.clone();
+    let pending = rejected_load.clone();
     let terminated = view.connect_web_process_terminated(move |_, _| {
-        rejected_load.take();
+        pending.take();
         publish(&tx, tab, SiteConnection::Unavailable);
     });
     publish(events, tab, SiteConnection::Unavailable);
-    ConnectionSignals([load, rejection, terminated])
+    ConnectionSignals {
+        handlers: [load, rejection, terminated],
+        rejected_load,
+        allow_trust,
+    }
+}
+
+fn rejected_matches(
+    uri: &str,
+    fingerprint: &str,
+    rejected_uri: &str,
+    rejected_fingerprint: Option<&str>,
+) -> bool {
+    uri == rejected_uri && Some(fingerprint) == rejected_fingerprint
+}
+
+fn start_error_page(failed_url: &Url, started: &mut bool, url: Option<&Url>) -> bool {
+    if *started || url != Some(failed_url) {
+        return false;
+    }
+    *started = true;
+    true
 }
 
 fn track_load(
@@ -237,6 +328,7 @@ mod tests {
             issuer: Some("CN=Fixture CA".into()),
             valid_from: Some("2026-01-01 00:00:00 UTC".into()),
             valid_until: Some("2027-01-01 00:00:00 UTC".into()),
+            sha256: Some("00:11".into()),
         };
         let expected = |status| SiteConnection::Site(url.origin(), status);
         let clean = Some((cert.clone(), TlsCertificateFlags::empty()));
@@ -255,7 +347,11 @@ mod tests {
         );
         assert_eq!(
             committed_connection(&url, expired, true, false),
-            expected(Transport::Rejected(cert))
+            expected(Transport::Rejected {
+                cert,
+                uri: url.as_str().to_owned(),
+                trust_available: false,
+            })
         );
     }
 
@@ -281,19 +377,56 @@ mod tests {
     fn only_the_first_same_url_error_page_can_keep_a_failed_certificate() {
         let url = Url::parse("https://localhost:8443/failed").unwrap();
         let unrelated = Url::parse("https://localhost:8443/unrelated").unwrap();
-        let mut failed = RejectedLoad {
-            url: url.clone(),
-            cert: Certificate {
-                subject: None,
-                issuer: Some("CN=Fixture CA".into()),
-                valid_from: None,
-                valid_until: None,
+        let mut started = false;
+        assert!(!start_error_page(&url, &mut started, Some(&unrelated)));
+        assert!(start_error_page(&url, &mut started, Some(&url)));
+        assert!(!start_error_page(&url, &mut started, Some(&url)));
+    }
+
+    #[test]
+    fn rejected_certificate_action_requires_the_exact_failed_uri_and_fingerprint() {
+        let failed_uri = "https://localhost:8443/path?query=1";
+        let fingerprint = "AA:BB";
+        assert!(rejected_matches(
+            failed_uri,
+            fingerprint,
+            failed_uri,
+            Some(fingerprint)
+        ));
+        assert!(!rejected_matches(
+            "https://localhost:8443/other?query=1",
+            fingerprint,
+            failed_uri,
+            Some(fingerprint)
+        ));
+        assert!(!rejected_matches(
+            failed_uri,
+            "AA:CC",
+            failed_uri,
+            Some(fingerprint)
+        ));
+        assert!(!rejected_matches(failed_uri, fingerprint, failed_uri, None));
+
+        let url = Url::parse(failed_uri).unwrap();
+        let rejected = SiteConnection::Site(
+            url.origin(),
+            Transport::Rejected {
+                cert: Certificate {
+                    subject: None,
+                    issuer: None,
+                    valid_from: None,
+                    valid_until: None,
+                    sha256: Some(fingerprint.into()),
+                },
+                uri: failed_uri.into(),
+                trust_available: true,
             },
-            started_error_page: false,
-        };
-        assert!(!failed.start_error_page(Some(&unrelated)));
-        assert!(failed.start_error_page(Some(&url)));
-        assert!(!failed.start_error_page(Some(&url)));
+        );
+        assert_eq!(rejected.for_address(failed_uri), rejected);
+        assert_eq!(
+            rejected.for_address("https://localhost:8443/other?query=1"),
+            SiteConnection::Unavailable
+        );
     }
 
     #[test]

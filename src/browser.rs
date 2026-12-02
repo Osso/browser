@@ -678,6 +678,13 @@ impl Browser {
             ToolbarEvent::Stop => self.engine.send(Command::Stop(self.active)),
             ToolbarEvent::ToggleLogins => self.toggle_logins(window, cx),
             ToolbarEvent::BookmarkPage => self.bookmark_from_toolbar(window, cx),
+            ToolbarEvent::TrustRejectedCertificate { tab, uri, sha256 } => {
+                self.engine.send(Command::TrustRejectedCertificate {
+                    tab: *tab,
+                    uri: uri.clone(),
+                    sha256: sha256.clone(),
+                });
+            }
         }
     }
 
