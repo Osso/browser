@@ -76,29 +76,17 @@ def create_ca(directory: Path) -> tuple[Path, str]:
         capture_output=True,
     )
     key.unlink()
-    der = directory / "synthetic-ca.der"
-    subprocess.run(
-        ["openssl", "x509", "-in", str(pem), "-outform", "DER", "-out", str(der)],
+    return pem, certificate_fingerprint(pem)
+
+
+def certificate_fingerprint(pem: Path) -> str:
+    der = subprocess.run(
+        ["openssl", "x509", "-in", str(pem), "-outform", "DER"],
         check=True,
         timeout=15,
         capture_output=True,
-    )
-    fingerprint = hashlib.sha256(der.read_bytes()).hexdigest()
-    der.unlink()
-    return pem, fingerprint
-
-
-def certificate_fingerprint(pem: Path, output: Path) -> str:
-    der = output / "imported-ca.der"
-    subprocess.run(
-        ["openssl", "x509", "-in", str(pem), "-outform", "DER", "-out", str(der)],
-        check=True,
-        timeout=15,
-        capture_output=True,
-    )
-    fingerprint = hashlib.sha256(der.read_bytes()).hexdigest()
-    der.unlink()
-    return fingerprint
+    ).stdout
+    return hashlib.sha256(der).hexdigest()
 
 
 def preview_fingerprint(seat: Seat, image: Path) -> str:
@@ -236,7 +224,7 @@ def run_check(binary: Path, out: Path) -> None:
             raise AssertionError(f"Import did not create the profile PEM: {authority}")
         if "imported cn=private seat ca" not in imported:
             raise AssertionError(f"Import status omitted the CA subject: {imported!r}")
-        imported_fingerprint = certificate_fingerprint(authority, seat_out)
+        imported_fingerprint = certificate_fingerprint(authority)
         if imported_fingerprint != fingerprint:
             raise AssertionError(
                 f"Imported PEM fingerprint {imported_fingerprint} != {fingerprint}"
