@@ -1867,7 +1867,6 @@ impl OpenHooks {
     }
 
     fn connect_tab(&self, tab: TabId, web_view: WebView, view: wpe_platform::View) -> EngineTab {
-        web_view.set_zoom_level(crate::browser::style::text_scale());
         let close_handler = connect_signals(tab, &web_view, &self.events, self.clone());
         let connection_signals = site_connection::connect_signals(
             tab,

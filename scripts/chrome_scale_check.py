@@ -167,7 +167,7 @@ def capture(seat, url):
     navigate(seat, url + "/main.html")
     _, main = wait_for_pixels(seat, "main", MARKERS["main"])
     # The fixture link starts 40 CSS px from the left, below the marker.
-    dx, dy = point(42, 136)
+    dx, dy = round(42 * OUTPUT_SCALE), round(136 * OUTPUT_SCALE)
     seat.click(main[0] + dx, main[1] + dy)
     seat.move(920, 510)
     _, child = wait_for_pixels(seat, "child", MARKERS["child"])
@@ -177,7 +177,7 @@ def capture(seat, url):
     replacement = capture_replacement(seat, url)
     markers = {"main page": main, "page-opened tab": child, "container replacement": replacement}
     for label, box in markers.items():
-        assert_near(label, box[2] - box[0], round(100 * TEXT_SCALE * OUTPUT_SCALE))
+        assert_near(label, box[2] - box[0], round(100 * OUTPUT_SCALE))
     return {"chrome": chrome, "markers": markers}
 
 
