@@ -186,15 +186,17 @@ def inline_key_center(seat, image, label):
 
 def check_inline_key(seat, label, screenshot_name, ready_text):
     image = wait_text(seat, f"{screenshot_name}-before-focus", ready_text)
-    seat.click(*inline_key_center(seat, image, label))
-    focused = seat.screenshot(f"{screenshot_name}-focused-key")
     x, y = inline_key_center(seat, image, label)
-    with Image.open(focused) as screenshot:
-        region = screenshot.convert("L").crop((x - 12, y - 12, x + 12, y + 12))
-        dark_pixels = sum(region.histogram()[:100])
-    assert dark_pixels >= 8, (
-        f"focused {label} did not show the inline key near {(x, y)}: {focused}"
-    )
+    seat.click(x, y)
+    deadline = time.monotonic() + 5
+    while True:
+        focused = seat.screenshot(f"{screenshot_name}-focused-key")
+        with Image.open(focused) as screenshot:
+            region = screenshot.convert("L").crop((x - 12, y - 12, x + 12, y + 12))
+            if sum(region.histogram()[:100]) >= 8:
+                break
+        assert time.monotonic() < deadline, f"no {label} key at {(x, y)}: {focused}"
+        time.sleep(0.1)
     print(f"PASS {screenshot_name}: inline key visible in {focused}", flush=True)
     return x, y
 
