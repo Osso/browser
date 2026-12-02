@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from history_check import history_path, read_visit_titles
+from history_check import history_path, read_visit_titles, read_visits
 
 
 class HistoryTitleEvidenceTest(unittest.TestCase):
@@ -46,3 +46,5 @@ class HistoryTitleEvidenceTest(unittest.TestCase):
                 ["Updated first", "Older", "Updated second", "Oldest"],
             )
             self.assertEqual(latest, {url: "Updated second"})
+            _, latest_visits = read_visits(out)
+            self.assertEqual(latest_visits[url]["t"], 200000)

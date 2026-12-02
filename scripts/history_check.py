@@ -44,11 +44,7 @@ def records(out):
         return []
 
 
-def visit_records(out):
-    return [r for r in records(out) if r.get("kind", "visit") == "visit"]
-
-
-def read_visit_titles(out):
+def read_visits(out):
     visits = []
     latest = {}
     for record in records(out):
@@ -60,6 +56,11 @@ def read_visit_titles(out):
         visits.append(record)
         if url not in latest or record["t"] >= latest[url]["t"]:
             latest[url] = record
+    return visits, latest
+
+
+def read_visit_titles(out):
+    visits, latest = read_visits(out)
     return visits, {url: visit["title"] for url, visit in latest.items()}
 
 
@@ -173,7 +174,7 @@ def history_row_time(image, title):
 def panel_times(seat, base):
     def observe(image):
         text = region(image, SIDEBAR)
-        visits = {r["url"]: r for r in visit_records(seat.out)}
+        _, visits = read_visits(seat.out)
         expected = {}
         for name, title, _ in PAGES:
             if url(base, name) in visits:
