@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Cosmetic rules fixture</title>
+<style>
+  :root { color-scheme: light; }
+  body { margin: 24px; background: white; color: white; font: 18px sans-serif; }
+  main { width: 320px; }
+  header, button, shreddit-ad-post, shreddit-post, footer {
+    display: block; box-sizing: border-box; width: 100%; margin: 0;
+    border: 0; padding: 12px 0 12px 64px; text-align: left;
+  }
+  header, button, footer { height: 48px; }
+  header { background: #314b85; }
+  header.control { background: #553b91; }
+  button { background: #347265; color: white; font: inherit; cursor: pointer; }
+  button.inserted { background: #735123; }
+  shreddit-ad-post, shreddit-post { height: 64px; }
+  #initial-ad { background: #b82d61; }
+  #dynamic-ad { background: #a23b20; }
+  #first-post { background: #246da5; }
+  #second-post { background: #287a39; }
+  footer { background: #43556a; }
+</style>
+<main>
+  <header id="host"></header>
+  <button id="insert">Insert promoted post</button>
+  <shreddit-ad-post id="initial-ad">Initial promoted post</shreddit-ad-post>
+  <shreddit-post id="first-post">First normal post</shreddit-post>
+  <shreddit-post id="second-post">Second normal post</shreddit-post>
+  <footer>End of feed</footer>
+</main>
+<script>
+  const host = document.getElementById('host');
+  host.textContent = location.hostname;
+  host.classList.toggle('control', location.hostname !== 'www.reddit.com');
+  const button = document.getElementById('insert');
+  button.addEventListener('click', () => {
+    if (button.classList.contains('inserted')) return;
+    const ad = document.createElement('shreddit-ad-post');
+    ad.id = 'dynamic-ad';
+    ad.textContent = 'Dynamic promoted post';
+    document.getElementById('second-post').before(ad);
+    button.textContent = 'Promoted post inserted';
+    button.classList.add('inserted');
+  });
+</script>
+</html>

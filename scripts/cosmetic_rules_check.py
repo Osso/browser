@@ -1,0 +1,207 @@
+"""Check maintained domain-specific cosmetic rules in a real WPE WebView.
+
+Run: python scripts/cosmetic_rules_check.py /tmp/NEW-OUTPUT [--binary PATH]
+Requires a built browser, debug vpointer, bwrap and the private seat tools.
+A loopback-only network namespace and a disposable container proxy serve the
+same local fixture at both hostnames. No requests are forwarded to the internet.
+"""
+
+import argparse
+import json
+import socket
+import subprocess
+import sys
+import time
+from itertools import groupby
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from PIL import Image
+
+from layout import ROOT, page_point
+from links_check import navigate
+from seat import RangeHandler, Seat, serve_fixtures
+
+REDDIT = "www.reddit.com"
+CONTROL = "www.reddit.com.invalid"
+PATH = "/cosmetic-rules.html"
+COLORS = {
+    "reddit": "314b85",
+    "control": "553b91",
+    "insert": "347265",
+    "inserted": "735123",
+    "initial-ad": "b82d61",
+    "dynamic-ad": "a23b20",
+    "first-post": "246da5",
+    "second-post": "287a39",
+    "footer": "43556a",
+}
+LABELS = {bytes.fromhex(value): label for label, value in COLORS.items()}
+
+
+class FixtureProxy(RangeHandler):
+    def do_GET(self):
+        url = urlsplit(self.path)
+        if (
+            url.scheme != "http"
+            or url.netloc not in (REDDIT, CONTROL)
+            or url.path != PATH
+            or self.headers.get("Host") != url.netloc
+        ):
+            self.send_error(404)
+            return
+        body = (Path(self.directory) / "cosmetic-rules.html").read_bytes()
+        self.server.requests.append(self.path)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def profile(out, port):
+    config = out / "config/browser"
+    config.mkdir(parents=True)
+    (config / "containers.toml").write_text(f'''[[container]]
+id = "fixture"
+name = "Fixture"
+color = "blue"
+icon = "fingerprint"
+sites = ["{REDDIT}", "{CONTROL}"]
+proxy = "http://127.0.0.1:{port}"
+''')
+    (config / "prefs.toml").write_text('"session.restore" = false\n')
+    home = out / "home"
+    home.mkdir()
+    return {"HOME": str(home), "RUST_LOG": "browser=debug,warn"}
+
+
+def expected_layout(host, dynamic):
+    rows = [("reddit" if host == REDDIT else "control", 48)]
+    rows.append(("inserted" if dynamic else "insert", 48))
+    if host == CONTROL:
+        rows.append(("initial-ad", 64))
+    rows.append(("first-post", 64))
+    if host == CONTROL and dynamic:
+        rows.append(("dynamic-ad", 64))
+    return rows + [("second-post", 64), ("footer", 48)]
+
+
+def rendered_layout(image, host):
+    # Sample an uninterrupted vertical line left of the fixture text. Keeping
+    # unknown colors between header and footer also detects reserved blank space.
+    x, top = page_point(40, 0)
+    with Image.open(image) as screenshot:
+        column = screenshot.convert("RGB").crop((x, top, x + 1, top + 500))
+        runs = [
+            (LABELS.get(bytes(rgb), bytes(rgb).hex()), len(list(group)))
+            for rgb, group in groupby(column.getdata())
+        ]
+    header = "reddit" if host == REDDIT else "control"
+    start = next((i for i, (label, _) in enumerate(runs) if label == header), None)
+    if start is None:
+        return []
+    end = next((i for i in range(start, len(runs)) if runs[i][0] == "footer"), None)
+    return runs[start : end + 1] if end is not None else runs[start:]
+
+
+def check_phase(seat, host, dynamic):
+    label = f"{'reddit' if host == REDDIT else 'control'}-{'dynamic' if dynamic else 'initial'}"
+    expected = expected_layout(host, dynamic)
+    deadline = time.monotonic() + 8
+    matches = 0
+    while True:
+        image = seat.screenshot(label)
+        actual = rendered_layout(image, host)
+        matches = matches + 1 if actual == expected else 0
+        if matches >= 2 or time.monotonic() >= deadline:
+            break
+        time.sleep(0.3)
+    result = {
+        "case": label,
+        "expected": expected,
+        "actual": actual,
+        "passed": matches >= 2,
+    }
+    print(f"{'PASS' if result['passed'] else 'FAIL'} {label}: {actual}", flush=True)
+    return result
+
+
+def check_host(seat, server, host):
+    url = f"http://{host}{PATH}"
+    navigate(seat, url)
+    initial = check_phase(seat, host, False)
+    assert url in server.requests, f"fixture proxy did not serve {url}"
+    # Insert the second ad with a physical click, rather than a page reload.
+    # The control's new color proves the insertion handler ran.
+    seat.click(*page_point(160, 96))
+    seat.move(1200, 670)
+    dynamic = check_phase(seat, host, True)
+    return [initial, dynamic]
+
+
+def run_suite(binary, out):
+    results = []
+    with serve_fixtures(handler=FixtureProxy) as server:
+        server.requests = []
+        try:
+            with Seat(
+                [str(binary)], out, env=profile(out, server.server_port), scale=1
+            ) as seat:
+                seat.wait_for_window("browser")
+                for host in (REDDIT, CONTROL):
+                    results.extend(check_host(seat, server, host))
+        finally:
+            (out / "requests.json").write_text(json.dumps(server.requests, indent=2))
+            (out / "results.json").write_text(json.dumps(results, indent=2))
+    return 0 if all(result["passed"] for result in results) else 1
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--binary", type=Path, default=ROOT / "target/release/browser")
+    parser.add_argument("--inside-netns", action="store_true", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    out = args.out.resolve()
+    if not out.is_relative_to("/tmp") or (out.exists() and any(out.iterdir())):
+        parser.error("out must be a new or empty path under /tmp")
+    binary = args.binary.resolve()
+    if args.inside_netns:
+        if {name for _, name in socket.if_nameindex()} != {"lo"}:
+            parser.error("fixture must run in a loopback-only network namespace")
+        return run_suite(binary, out)
+    return subprocess.run(
+        [
+            "bwrap",
+            "--ro-bind",
+            "/",
+            "/",
+            "--dev-bind",
+            "/dev",
+            "/dev",
+            "--bind",
+            "/tmp",
+            "/tmp",
+            "--proc",
+            "/proc",
+            "--unshare-net",
+            "--die-with-parent",
+            "--unsetenv",
+            "WAYLAND_SOCKET",
+            "--",
+            sys.executable,
+            str(Path(__file__).resolve()),
+            str(out),
+            "--binary",
+            str(binary),
+            "--inside-netns",
+        ],
+        check=False,
+        timeout=120,
+    ).returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main())
