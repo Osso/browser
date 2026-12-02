@@ -71,13 +71,21 @@ class RangeHandler(http.server.SimpleHTTPRequestHandler):
                 remaining -= len(chunk)
 
 
+class FixtureServer(http.server.ThreadingHTTPServer):
+    """One-shot server: shutdown stops the worker and releases the listening port."""
+
+    def shutdown(self):
+        super().shutdown()
+        self.server_close()
+
+
 def serve_fixtures(
     directory: Path = FIXTURES, *, handler=RangeHandler
-) -> http.server.ThreadingHTTPServer:
+) -> FixtureServer:
     """Serves `directory` (default scripts/fixtures) on a free localhost port
     until shutdown()."""
     factory = functools.partial(handler, directory=str(directory))
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), factory)
+    server = FixtureServer(("127.0.0.1", 0), factory)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
 

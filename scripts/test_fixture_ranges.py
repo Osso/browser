@@ -1,3 +1,4 @@
+import socket
 import tempfile
 import tracemalloc
 import unittest
@@ -15,6 +16,13 @@ class FixtureRangeTest(unittest.TestCase):
         (directory / "sample").write_bytes(b"0123456789")
         self.server = self.enterContext(serve_fixtures(directory))
         self.addCleanup(self.server.shutdown)
+
+    def test_shutdown_releases_the_listening_port(self):
+        address = self.server.server_address
+        self.server.shutdown()
+        with socket.socket() as replacement:
+            replacement.bind(address)
+            replacement.listen()
 
     def test_large_partial_response_has_bounded_memory(self):
         size = 16 * 1024 * 1024
