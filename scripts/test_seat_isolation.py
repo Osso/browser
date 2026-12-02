@@ -32,6 +32,24 @@ class CompositorIsolationTest(unittest.TestCase):
             self.assertEqual(seat.run(*get, "color-scheme").strip(), "'prefer-dark'")
             self.assertEqual(float(seat.run(*get, "text-scaling-factor")), 1.5)
 
+    def test_text_scale_reaches_the_overridden_profile(self):
+        run_dir = self.out / "run"
+        config = self.out / "shared-profile/config"
+        with (
+            patch("seat.TEXT_SCALE", 1.5),
+            Seat(
+                ["sleep", "30"],
+                run_dir,
+                renderer="pixman",
+                env={"XDG_CONFIG_HOME": str(config)},
+            ) as seat,
+        ):
+            observed = seat.run(
+                "gsettings", "get", "org.gnome.desktop.interface", "text-scaling-factor"
+            )
+            self.assertEqual(float(observed), 1.5)
+            self.assertFalse((run_dir / "config/glib-2.0/settings/keyfile").exists())
+
     def test_missing_launcher_cleans_runtime_and_keeps_diagnostic_log(self):
         scratch = self.out / "scratch"
         scratch.mkdir()

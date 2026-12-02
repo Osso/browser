@@ -15,7 +15,7 @@ import tomllib
 from layout import (BOTTOM_RECENT, DOCUMENT_CROP, NAV_HEIGHT, RECENT_ROWS, SCREEN_HEIGHT, SCREEN_WIDTH,
                     SIDEBAR_TOP, SIDEBAR_WIDTH, STYLE, TAB_LIST_TOP, TAB_PITCH, WINDOW_PICKER_REGION,
                     panel_nav_slot, seat_px)
-from seat import Seat, write_text_scale
+from seat import Seat
 from sidebar_check import PARK, pixels, require
 from tab_menu_check import CTRL, CONTAINER_PROFILE, DocumentServer, Probe, text_positions
 
@@ -541,7 +541,6 @@ def vertical_preferences():
 def prepare_profile(profile, preferences=PREFS):
     config = profile / "config"
     config.joinpath("browser").mkdir(parents=True)
-    write_text_scale(config)
     config.joinpath("browser/containers.toml").write_text(CONTAINER_PROFILE)
     prefs = config / "browser/prefs.toml"
     prefs.write_text(preferences)

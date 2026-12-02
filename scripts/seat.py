@@ -159,7 +159,6 @@ class Seat:
         out = out.resolve()
         self.out = out
         self.out.mkdir(parents=True, exist_ok=True)
-        write_text_scale(out / "config")
         self.runtime = Path(tempfile.mkdtemp(prefix="browser-seat-"))
         self.size = (width, height)
         self.vpointer = None
@@ -198,6 +197,7 @@ class Seat:
         if renderer == "pixman":
             base["VK_DRIVER_FILES"] = "/usr/share/vulkan/icd.d/lvp_icd.json"
         base.update(env or {})
+        write_text_scale(Path(base["XDG_CONFIG_HOME"]))
         # Append mode: the nested niri's app wrapper appends to the same file.
         (out / "app.log").write_text("")
         # A bus with no service directories: nothing gets activated on it, so

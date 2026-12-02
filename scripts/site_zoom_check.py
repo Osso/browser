@@ -13,7 +13,7 @@ from pathlib import Path
 from chrome_scale_check import color_box, image_at, navigate
 from containers_check import wait_for_exit
 from layout import PAGE_X, PAGE_Y, tab_row
-from seat import TARGET, Seat, serve_fixtures, write_text_scale
+from seat import TARGET, Seat, serve_fixtures
 from windows_check import browser_windows, close, focus, wait_for
 
 MARKERS = {
@@ -49,7 +49,6 @@ def prepare_profile(profile):
     (config / "prefs.toml").write_text(
         '"session.restore" = true\n"tabs.auto_sleep_minutes" = 0\n'
     )
-    write_text_scale(profile / "config")
     return {
         f"XDG_{key.upper()}_HOME": str(profile / key)
         for key in ("data", "config", "cache", "state")
