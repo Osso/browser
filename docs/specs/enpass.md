@@ -11,7 +11,7 @@ browser integration and the Enpass app specs below for the socket contracts.
 
 ### Browser API and approval
 
-- [x] WPE WebKit has no native WebAuthn support in this browser; `inject.js` supplies the passkey sign-in API (`navigator.credentials.get` and `PublicKeyCredential`). A website can complete sign-in with a valid assertion from Enpass (`enpass_check.py`: `rp-ready`, `approve-verified`).
+- [x] The current WPE integration does not provide native WebAuthn for physical hardware security keys. `inject.js` supplies the passkey sign-in API (`navigator.credentials.get` and `PublicKeyCredential`) through Enpass instead. A local relying party can verify an Enpass assertion (`enpass_check.py`: `rp-ready`, `approve-verified`).
 - [x] A locked Enpass vault requires unlock before approval. An approved request succeeds at the relying party; denying a request returns `NotAllowedError` and produces no additional successful verification (`enpass_check.py`: `enpass-login`, `locked-request`, `approve-prompt`, `approve-verified`, `deny-prompt`, `denied`).
 - [x] When Enpass is not running, sign-in rejects with `NotAllowedError` without a successful verification (`enpass_check.py`: `no-enpass`). The browser does not launch Enpass or fall back to native WebAuthn.
 
@@ -29,6 +29,11 @@ browser integration and the Enpass app specs below for the socket contracts.
 - [x] Closing the requesting view cancels the pending request and dismisses its prompt, including when the requesting view is a popup (`enpass_check.py`: `popup-closed`, `close-prompt-closed`).
 
 ### Username and password autofill
+
+- [ ] When a sign-in email, username, or password field in an eligible top-frame document receives focus, show an in-field key. A screenshot must demonstrate the focused field and its key.
+- [ ] A trusted click on the in-field key opens the existing native account picker. Page-script clicks must not open it.
+- [ ] For a username or email step, selecting an account fills the targeted field without sending an Enpass `password` request.
+- [ ] For a password step, selecting an account requests its password and fills only after Enpass approval. Before filling, validate that the exact targeted field still belongs to the same document and remains eligible. Apply the same exact-target and same-document validation to username and email fills. Never submit the form.
 
 - [x] Show a key icon in the address field for a committed HTTPS origin or `http://localhost`. Do not show it for other HTTP origins (`logins_check.py`, both modes: `check_key`, with `key-hidden-on-insecure-origin` and `key-visible-on-localhost`; `enpass.rs`: `serializes_supported_origins`).
 - [x] Open an account picker when the user clicks the key. Use Enpass `logins` to list matching account titles and usernames without requesting passwords. Show a status when Enpass is locked or not running (`logins_check.py`, real and `--fake`: `accounts`, `locked`, `not-running`; `--fake`: `check_fill` checks the socket requests and selected account ID).
@@ -63,7 +68,8 @@ browser integration and the Enpass app specs below for the socket contracts.
 
 ## Known gaps (current cycle)
 
-- [ ] Real-website acceptance is UNVERIFIED. The browser seat checks use local fixtures.
+- [ ] The in-field key requirements and screenshot are UNVERIFIED; the existing checks below cover the address-field flow, not the new in-field flow.
+- [ ] Real-website acceptance, including Google sign-in, is UNVERIFIED. The browser seat checks use local fixtures.
 - [ ] Add dedicated browser checks for passkey injection boundaries, stale document rejection and the native one-pending-request-per-view rule.
 
 ## Out of scope
