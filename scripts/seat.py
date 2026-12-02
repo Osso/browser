@@ -414,14 +414,17 @@ class Seat:
             except subprocess.TimeoutExpired:
                 os.killpg(self.proc.pid, signal.SIGKILL)
                 self.proc.wait()
+        left = seat_processes(self.runtime)
         for sig in (signal.SIGTERM, signal.SIGKILL):
-            for pid in seat_processes(self.runtime):
+            if not left:
+                break
+            for pid in left:
                 try:
                     os.kill(pid, sig)
                 except ProcessLookupError:
                     pass
             time.sleep(0.5)
-        left = seat_processes(self.runtime)
+            left = seat_processes(self.runtime)
         shutil.rmtree(self.runtime, ignore_errors=True)
         if left:
             raise RuntimeError(f"seat processes survived cleanup: {left}")

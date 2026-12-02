@@ -1,6 +1,7 @@
 from contextlib import chdir
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -81,6 +82,25 @@ class CompositorIsolationTest(unittest.TestCase):
         log = self.out / "app.log"
         self.assertIn(str(log), str(caught.exception))
         self.assertIn("nested startup failed", log.read_text())
+
+    def test_cleanup_stops_a_detached_child_that_ignores_termination(self):
+        code = (
+            "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+            "print('ready', flush=True); time.sleep(30)"
+        )
+        with Seat(["sleep", "30"], self.out, renderer="pixman") as seat:
+            child = subprocess.Popen(
+                [sys.executable, "-c", code],
+                env=seat.env,
+                start_new_session=True,
+                stdout=subprocess.PIPE,
+                text=True,
+            )
+            self.addCleanup(child.wait)
+            self.addCleanup(child.kill)
+            with child.stdout:
+                self.assertEqual(child.stdout.readline().strip(), "ready")
+        self.assertEqual(child.wait(timeout=2), -signal.SIGKILL)
 
     def test_stuck_pointer_cannot_skip_display_cleanup(self):
         pointer = self.out / "pointer"
