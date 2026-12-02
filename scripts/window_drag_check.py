@@ -1,9 +1,9 @@
 """Exercise outside tear-off, bookmark hover, and Wayland window drag routing."""
 
+import argparse
 import os
 from pathlib import Path
 import re
-import sys
 from concurrent.futures import ThreadPoolExecutor
 from threading import Thread
 import time
@@ -136,6 +136,14 @@ def check_hover(probe):
     require(probe.server.count("Atlas") == 1, "opening the linked subpanel reloaded the dragged tab")
 
 
+CASES = {
+    "outside-win": check_outside,
+    "outside-copy": check_copy_outside,
+    "handoff-probe": check_platform_handoff,
+    "linked-hover": check_hover,
+}
+
+
 def run_case(binary, profile, case, server):
     config = profile / "config/browser"
     if case == "linked-hover":
@@ -145,16 +153,13 @@ def run_case(binary, profile, case, server):
                '"sidebar.subpanel_history" = false\n'
                '"sidebar.subpanel_recently_closed" = false\n')
         prefs.write_text(nav + prefs.read_text())
-        check = check_hover
     else:
         config.mkdir(parents=True)
         mode = "data" if case == "handoff-probe" else "win"
         (config / "prefs.toml").write_text(f'"tabs.dnd_outside" = "{mode}"\n')
-        check = {"outside-win": check_outside, "outside-copy": check_copy_outside,
-                 "handoff-probe": check_platform_handoff}[case]
 
     def checks(probe):
-        check(probe)
+        CASES[case](probe)
         probe.seat.key("q", ("ctrl", "shift"))
         expect_exit(probe)
 
@@ -164,11 +169,15 @@ def run_case(binary, profile, case, server):
 
 
 def main():
-    output = Path(sys.argv[1]).resolve()
-    selected = set(sys.argv[2:])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("cases", choices=tuple(CASES), nargs="*", help="default: run all cases")
+    args = parser.parse_args()
+    output = args.output.resolve()
+    selected = set(args.cases)
     target = Path(os.environ["CARGO_TARGET_DIR"]).resolve() / "debug"
     seat.VPOINTER = target / "examples/vpointer"
-    for case in ("outside-win", "outside-copy", "handoff-probe", "linked-hover"):
+    for case in CASES:
         if selected and case not in selected:
             continue
         with DocumentServer() as server:
