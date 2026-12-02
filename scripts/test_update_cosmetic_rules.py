@@ -209,6 +209,32 @@ class CosmeticRulesTest(unittest.TestCase):
             self.assertIn(b"cannot scope cosmetic disabling exception", result.stderr)
             self.assertEqual((first / "cosmetic-rules.json").read_bytes(), old_rules)
 
+    def test_output_alias_of_input_is_rejected_before_writing_any_assets(self):
+        for alias in ("direct", "symlink", "hardlink"):
+            with self.subTest(alias=alias), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                output = root / "assets"
+                output.mkdir()
+                last_output = output / "provenance.json"
+                source = last_output if alias == "direct" else root / "list.txt"
+                original = b"reddit.com##shreddit-ad-post\n"
+                source.write_bytes(original)
+                if alias == "symlink":
+                    last_output.symlink_to(source)
+                elif alias == "hardlink":
+                    last_output.hardlink_to(source)
+                result = subprocess.run(
+                    [sys.executable, SCRIPT, source, "--output-dir", output],
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(
+                    "output would overwrite the input snapshot", result.stderr
+                )
+                self.assertEqual(source.read_bytes(), original)
+                self.assertEqual(list(output.iterdir()), [last_output])
+
     def test_empty_or_unusable_refresh_preserves_all_previous_assets(self):
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "list.txt"

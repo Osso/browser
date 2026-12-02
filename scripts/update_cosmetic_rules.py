@@ -149,10 +149,17 @@ def build(input_file, output_dir):
     rules, disabled_domains = extract_rules(text)
     if not rules:
         raise ValueError("snapshot contains no supported site-specific cosmetic rules")
+    outputs = {
+        output_dir / "cosmetic-rules.json": rules,
+        output_dir / "disabled-domains.json": disabled_domains,
+        output_dir / "provenance.json": provenance(data, text),
+    }
+    for path in outputs:
+        if path.exists() and path.samefile(input_file):
+            raise ValueError(f"output would overwrite the input snapshot: {path}")
     output_dir.mkdir(parents=True, exist_ok=True)
-    write_json(output_dir / "cosmetic-rules.json", rules)
-    write_json(output_dir / "disabled-domains.json", disabled_domains)
-    write_json(output_dir / "provenance.json", provenance(data, text))
+    for path, value in outputs.items():
+        write_json(path, value)
 
 
 def main():
