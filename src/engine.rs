@@ -1185,7 +1185,7 @@ impl EngineState {
                 let containers = containers.clone();
                 let routes = routes.clone();
                 let automation_opener = automation_opener.clone();
-                session.connect_create_web_view(move |_| {
+                session.connect_create_web_view(None, move |_| {
                     let network = context
                         .network_session_for_automation()
                         .expect("automation network session is available");

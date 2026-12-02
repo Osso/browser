@@ -76,6 +76,6 @@ mod tests {
 
     #[test]
     fn inherited_environment_does_not_enable_automation() {
-        assert!(!super::is_enabled());
+        assert!(!super::Profile::is_enabled());
     }
 }
