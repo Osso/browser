@@ -6,6 +6,7 @@ from threading import Thread
 
 from layout import DOCUMENT_CROP, NAV_HEIGHT, SIDEBAR_TOP, STYLE, panel_nav_slot
 from panels_check import PREFS, ROWS, prepare_profile, run_seat
+from seat import TARGET
 from sidebar_check import pixels, require
 from tab_menu_check import CTRL, DocumentServer
 
@@ -89,13 +90,13 @@ def check(probe):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
+    parser.add_argument("--binary", type=Path, default=TARGET / "debug/browser")
     args = parser.parse_args()
     out = args.out.resolve()
     prepare_profile(out / "profile", PREFERENCES)
-    from seat import TARGET
     with DocumentServer() as server:
         Thread(target=server.serve_forever, daemon=True).start()
-        run_seat(TARGET / "debug/browser", server, out / "seat", out / "profile", check)
+        run_seat(args.binary.resolve(), server, out / "seat", out / "profile", check)
         server.shutdown()
     print(f"PASS: panel audio activation history; evidence: {out / 'seat'}")
 

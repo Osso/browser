@@ -551,10 +551,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
     parser.add_argument("--case", action="append", choices=CASES)
+    parser.add_argument("--binary", type=Path, default=seat.TARGET / "debug/browser")
     args = parser.parse_args()
-    target = seat.TARGET.resolve() / "debug"
-    binary = target / "browser"
-    require(binary.is_file() and seat.VPOINTER.is_file(), f"build browser and vpointer in {target}")
+    binary = args.binary.resolve()
+    require(binary.is_file() and seat.VPOINTER.is_file(), f"missing {binary} or {seat.VPOINTER}")
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     results = {}
