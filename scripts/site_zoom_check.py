@@ -11,7 +11,6 @@ import time
 from pathlib import Path
 
 from chrome_scale_check import color_box, image_at, navigate
-from containers_check import wait_for_exit
 from layout import PAGE_X, PAGE_Y, tab_row
 from seat import TARGET, Seat, serve_fixtures
 from windows_check import browser_windows, close, focus, wait_for
@@ -184,7 +183,7 @@ class ZoomCheck:
 
 def close_browser(seat):
     seat.run("niri", "msg", "action", "close-window")
-    wait_for_exit(seat.out)
+    seat.wait_for_app_exit()
 
 
 def check(out, binary):

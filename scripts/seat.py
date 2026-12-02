@@ -264,6 +264,24 @@ class Seat:
             time.sleep(0.15)
         raise RuntimeError(f"no focused {app_id} window; see {self.out / 'app.log'}")
 
+    def wait_for_app_exit(self, timeout=10.0):
+        log = self.out / "app.log"
+        deadline = time.monotonic() + timeout
+        while True:
+            match = re.search(
+                r"^app exit status ([0-9]+)$",
+                log.read_text(errors="replace"),
+                re.MULTILINE,
+            )
+            if match:
+                status = int(match[1])
+                if status:
+                    raise AssertionError(f"app exited with status {status}; see {log}")
+                return
+            if time.monotonic() >= deadline:
+                raise AssertionError(f"no app exit status recorded; see {log}")
+            time.sleep(0.15)
+
     def _set_mode(self):
         # The headless output starts at 1280x720; wlr-randr is not installed,
         # so keep the default when the size matches it.

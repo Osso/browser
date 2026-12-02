@@ -310,7 +310,7 @@ def run_seat(binary, out, profile, requests, actions, *, itp):
                 action(check)
                 print(f"PASS {action.__name__}", flush=True)
             seat.run("niri", "msg", "action", "close-window")
-            wait_for_exit(out)
+            seat.wait_for_app_exit()
         finally:
             (out / "observations.json").write_text(json.dumps(check.observations, indent=2))
     log = logcheck(out)
@@ -322,15 +322,6 @@ def run_seat(binary, out, profile, requests, actions, *, itp):
 
 def logcheck(out):
     return (out / "app.log").read_text(errors="replace")
-
-
-def wait_for_exit(out):
-    deadline = time.monotonic() + 10
-    while time.monotonic() < deadline:
-        if "app exit status 0" in logcheck(out):
-            return
-        time.sleep(0.15)
-    raise AssertionError(f"no clean browser exit; see {out / 'app.log'}")
 
 
 def main():

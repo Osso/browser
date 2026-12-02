@@ -81,7 +81,7 @@ def launch(binary, out, profile, server):
         probe = SessionProbe(private, server)
         probe.page("Atlas document")
         yield probe
-        close_window(private, out)
+        close_window(private)
 
 
 def counts(probe):

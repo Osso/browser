@@ -79,7 +79,7 @@ def close(private, identifier):
 
 
 def expect_exit(probe):
-    wait_for("browser did not exit with status zero", lambda: True if "app exit status 0" in probe.engine_log() else None)
+    probe.seat.wait_for_app_exit()
     require("panicked" not in probe.engine_log(), "browser panicked during the seat run")
 
 

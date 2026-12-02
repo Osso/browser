@@ -71,8 +71,7 @@ def seed_profile(profile, requests):
 
 def stop(check):
     check.seat.key("q", CTRL_SHIFT)
-    wait_for("browser did not exit cleanly", lambda: "app exit status 0" in (
-        check.seat.out / "app.log").read_text() or None)
+    check.seat.wait_for_app_exit()
 
 
 def capture(profile, out, requests):

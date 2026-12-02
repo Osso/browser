@@ -173,7 +173,7 @@ def configure_and_reorder(probe, prefs):
     probe.navigate("Atlas")
     probe.row("Atlas")
     probe.seat.run("niri", "msg", "action", "close-window")
-    probe.wait("clean-browser-exit", lambda _: True if "app exit status 0" in probe.engine_log() else None)
+    probe.seat.wait_for_app_exit()
     return saved["id"]
 
 
@@ -322,7 +322,7 @@ def check_site_route_and_group(probe, profile):
     probe.navigate("Birch", new=True)
     probe.navigate_url("= Reference Group")
     probe.seat.run("niri", "msg", "action", "close-window")
-    probe.wait("clean-browser-exit", lambda _: True if "app exit status 0" in probe.engine_log() else None)
+    probe.seat.wait_for_app_exit()
 
     saved = json.loads((profile / "data/browser/session.json").read_text())["windows"][0]
     group = next(tab for tab in saved["tabs"] if tab["url"] == "about:group")
@@ -353,7 +353,7 @@ def check_remote_group_move(probe, profile):
     probe.page("Document clicked")
     require(probe.server.count("Atlas") == original_loads, "remote group move reloaded the live page")
     probe.seat.run("niri", "msg", "action", "close-window")
-    probe.wait("clean-browser-exit", lambda _: True if "app exit status 0" in probe.engine_log() else None)
+    probe.seat.wait_for_app_exit()
     saved = json.loads((profile / "data/browser/session.json").read_text())["windows"][0]
     group = next(tab for tab in saved["tabs"] if tab["url"] == "about:group")
     atlas = next(tab for tab in saved["tabs"] if tab["url"] == probe.server.url("Atlas"))
@@ -447,7 +447,7 @@ def check_row_drop_container(probe, profile):
                'container: Some("work")' in probe.engine_log()[offset:] or None)
     probe.page("Atlas document")
     probe.seat.run("niri", "msg", "action", "close-window")
-    probe.wait("clean-browser-exit", lambda _: True if "app exit status 0" in probe.engine_log() else None)
+    probe.seat.wait_for_app_exit()
     saved = json.loads((profile / "data/browser/session.json").read_text())["windows"][0]
     atlas = next(tab for tab in saved["tabs"] if tab["url"] == probe.server.url("Atlas"))
     birch = next(tab for tab in saved["tabs"] if tab["url"] == probe.server.url("Birch"))
@@ -523,7 +523,7 @@ def check_vertical_overflow(probe, profile):
     rail_width = STYLE["NAV_HEIGHT"]
     probe.text_at("Atlas", (rail_width, SIDEBAR_TOP, SIDEBAR_WIDTH - rail_width, TAB_PITCH))
     probe.seat.run("niri", "msg", "action", "close-window")
-    probe.wait("clean-browser-exit", lambda _: True if "app exit status 0" in probe.engine_log() else None)
+    probe.seat.wait_for_app_exit()
     session = json.loads((profile / "data/browser/session.json").read_text())["windows"][0]
     atlas = next(tab for tab in session["tabs"] if tab["url"] == probe.server.url("Atlas"))
     require(atlas["panel"] == session["active_panel"] == "panel-21", session)

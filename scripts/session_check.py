@@ -17,7 +17,7 @@ from PIL import Image
 
 import seat
 import shared_certificates_check as certificates
-from containers_check import ORANGE, wait_for_exit
+from containers_check import ORANGE
 from layout import (DOCUMENT_CROP, FIRST_PINNED_TILE, MARGIN, PINNED_ROW_SHIFT,
                     SCREEN_HEIGHT, SIDEBAR_WIDTH, STYLE, TAB_LIST_TOP, TAB_PITCH,
                     panel_nav_count_box, panel_nav_slot, tab_row)
@@ -80,9 +80,9 @@ def wait_until(predicate, message, timeout=8, interval=.04):
     raise AssertionError(message)
 
 
-def close_window(private, out):
+def close_window(private):
     private.run("niri", "msg", "action", "close-window")
-    wait_for_exit(out)
+    private.wait_for_app_exit()
 
 
 def restored_row(index):
@@ -140,7 +140,7 @@ def populate(binary, out, profile, server):
         before = path.stat().st_mtime_ns
         private.click(*restored_row(0))
         require(path.stat().st_mtime_ns == before, "session write did not debounce the tab switch")
-        close_window(private, out)
+        close_window(private)
 
 
 def active_title(window):
@@ -224,7 +224,7 @@ def restart(binary, out, profile, server, before):
         probe.page("Birch document")
         private.key("Right", ("alt",))
         probe.page("Delta document")
-        close_window(private, out)
+        close_window(private)
 
 
 def verify_disabled(binary, out, profile, server):
@@ -237,7 +237,7 @@ def verify_disabled(binary, out, profile, server):
         probe = SessionProbe(private, server)
         box = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, 45)
         probe.wait("starts-fresh", lambda image: next(iter(text_positions(image, "New Tab", box)), None))
-        close_window(private, out)
+        close_window(private)
     require(counts(server) == before, "session.restore=false opened a saved document")
     require(session_path(profile).read_bytes() == previous, "disabled restore overwrote the session")
 
@@ -356,7 +356,7 @@ def perf_case(binary, out):
                       "median": round(median(samples), 2), "p95": round(p95, 2),
                       "max": round(max(samples), 2)}}
         (out / "timings.json").write_text(json.dumps(result, indent=2) + "\n")
-        close_window(private, out)
+        close_window(private)
         log = (out / "app.log").read_text(errors="replace")
         views = re.findall(r"ContainerChanged \{ tab: (\d+),", log)
         require(views == ["0"], f"startup created views for tabs {views}")

@@ -3,7 +3,6 @@ import os
 import socket
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -128,15 +127,17 @@ class CompositorIsolationTest(unittest.TestCase):
             "import sys; print(sys.argv[1]); sys.exit(17)",
             "argument with spaces",
         ]
-        with Seat(app, out, renderer="pixman", scale=1):
-            deadline = time.monotonic() + 5
-            while True:
-                lines = (out / "app.log").read_text(errors="replace").splitlines()
-                if "app exit status 17" in lines or time.monotonic() >= deadline:
-                    break
-                time.sleep(0.1)
+        with Seat(app, out, renderer="pixman", scale=1) as seat:
+            with self.assertRaisesRegex(AssertionError, "app exited with status 17"):
+                seat.wait_for_app_exit(timeout=5)
+            lines = (out / "app.log").read_text(errors="replace").splitlines()
             self.assertIn("argument with spaces", lines)
             self.assertIn("app exit status 17", lines)
+
+    def test_running_app_has_no_exit_status(self):
+        with Seat(["sleep", "30"], self.out, renderer="pixman", scale=1) as seat:
+            with self.assertRaisesRegex(AssertionError, "no app exit status recorded"):
+                seat.wait_for_app_exit(timeout=0)
 
     def test_nested_seat_uses_its_private_niri(self):
         with Seat(["sleep", "30"], self.out, renderer="pixman", scale=1) as seat:
