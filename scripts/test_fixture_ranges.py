@@ -1,5 +1,6 @@
 import socket
 import tempfile
+import threading
 import tracemalloc
 import unittest
 from contextlib import closing
@@ -15,7 +16,16 @@ class FixtureRangeTest(unittest.TestCase):
         self.directory = directory
         (directory / "sample").write_bytes(b"0123456789")
         self.server = self.enterContext(serve_fixtures(directory))
-        self.addCleanup(self.server.shutdown)
+
+    def test_context_exit_stops_worker_when_probe_raises(self):
+        before = set(threading.enumerate())
+        with self.assertRaisesRegex(RuntimeError, "probe failed"):
+            with serve_fixtures(self.directory) as server:
+                self.addCleanup(server.shutdown)
+                (worker,) = set(threading.enumerate()) - before
+                raise RuntimeError("probe failed")
+        worker.join(timeout=1)
+        self.assertFalse(worker.is_alive(), "fixture worker survived context exit")
 
     def test_shutdown_releases_the_listening_port(self):
         address = self.server.server_address

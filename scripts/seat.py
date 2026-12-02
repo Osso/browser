@@ -78,12 +78,15 @@ class FixtureServer(http.server.ThreadingHTTPServer):
         super().shutdown()
         self.server_close()
 
+    def __exit__(self, *exc_info):
+        self.shutdown()
+
 
 def serve_fixtures(
     directory: Path = FIXTURES, *, handler=RangeHandler
 ) -> FixtureServer:
     """Serves `directory` (default scripts/fixtures) on a free localhost port
-    until shutdown()."""
+    until shutdown() or context exit."""
     factory = functools.partial(handler, directory=str(directory))
     server = FixtureServer(("127.0.0.1", 0), factory)
     threading.Thread(target=server.serve_forever, daemon=True).start()
