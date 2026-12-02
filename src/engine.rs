@@ -1460,6 +1460,7 @@ impl EngineState {
     }
 
     fn handle(&mut self, command: Command) {
+        self.retire_page_menu_for_command(&command);
         if matches!(
             &command,
             Command::Activate(..)
@@ -1742,6 +1743,26 @@ impl EngineState {
         });
     }
 
+    fn retire_page_menu_for_command(&self, command: &Command) {
+        let tab = match command {
+            Command::Back(tab)
+            | Command::Forward(tab)
+            | Command::Reload(tab)
+            | Command::Load { tab, .. }
+            | Command::LoadInContainer { tab, .. }
+            | Command::SetContainer(tab, _) => Some(*tab),
+            Command::Activate(window, tab) => self
+                .windows
+                .get(window)
+                .and_then(|layout| layout.active)
+                .filter(|previous| previous != tab),
+            _ => None,
+        };
+        if let Some(view) = tab.and_then(|tab| self.tabs.get(&tab)) {
+            view.page_context_menu.clear();
+        }
+    }
+
     fn activate_page_context_menu(
         &mut self,
         tab: TabId,
@@ -1749,6 +1770,9 @@ impl EngineState {
         item: u32,
         paste_text: Option<String>,
     ) {
+        if !self.is_active_tab(tab) {
+            return;
+        }
         let selection = self
             .tabs
             .get(&tab)
