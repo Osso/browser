@@ -10,6 +10,7 @@ import threading
 import time
 
 from seat import ROOT, Seat
+from links_check import navigate
 
 
 class RequestHandler(http.server.SimpleHTTPRequestHandler):
@@ -47,9 +48,11 @@ def check(out):
         """<title>Background decoy</title>
         <label>Identifier<input type=email></label>
         <button id=save onclick="document.querySelector('output').textContent=document.querySelector('input').value">Save</button>
-        <output>Waiting</output>"""
+        <output>Waiting</output><p id=key>Waiting for key</p>
+        <script>document.addEventListener('keydown', e => { if (e.isTrusted) document.querySelector('#key').textContent=e.key; });</script>"""
     )
     (root / "selected.html").write_text("<title>Selected restored document</title>")
+    (root / "private.html").write_text("<title>Private fixture</title>Private fixture")
     RequestHandler.requests = []
     server = http.server.ThreadingHTTPServer(
         ("127.0.0.1", 0), partial(RequestHandler, directory=root)
@@ -186,11 +189,30 @@ def check(out):
             assert result.returncode == 0 and "owner@example.test" in result.stdout, (
                 f"Background page interaction failed: {result.stdout} {result.stderr}"
             )
+            assert session_call("press", "Enter").returncode == 0
+            key = session_call("get", "text", "#key")
+            assert key.returncode == 0 and key.stdout.strip() == "Enter", key
             assert read_session(session_path)["windows"][0]["active_tab"] == before, (
                 "Background page interaction changed the browser's active tab"
             )
+            seat.key("p", ("ctrl", "shift"))
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                if len(json.loads(seat.run("niri", "msg", "--json", "windows"))) == 2:
+                    break
+                time.sleep(0.1)
+            else:
+                raise AssertionError("Private fixture window did not open")
+            navigate(seat, origin + "/private.html")
+            deadline = time.monotonic() + 8
+            while "/private.html" not in RequestHandler.requests:
+                assert time.monotonic() < deadline, "Private page failed to load"
+                time.sleep(0.1)
+            public = json.loads(cli_command(cli, seat, "--json", "tabs", "list").stdout)
+            assert {r["id"] for r in public} == {decoy["id"], selected["id"]}, public
+            assert all("/private.html" not in r["url"] for r in public), public
             print(
-                "PASS ordinary restore, exact shared JSON rows, unloaded-tab discovery, "
+                "PASS private-window exclusion, trusted Enter, ordinary restore, exact shared JSON rows, unloaded-tab discovery, "
                 "invalid ID rejection, 0-based background session switching, and "
                 "background interaction without changing active tab"
             )
