@@ -155,12 +155,9 @@ def main():
     out.mkdir()
     with serve_fixtures() as server:
         base = f"http://127.0.0.1:{server.server_port}"
-        try:
-            for case, count, show in (("short", 2, False), ("overflow", 30, False), ("opt-in", 30, True)):
-                run_case(out / case, args.binary.resolve(), base, count=count, show=show)
-                print(f"{case}: PASS", flush=True)
-        finally:
-            server.shutdown()
+        for case, count, show in (("short", 2, False), ("overflow", 30, False), ("opt-in", 30, True)):
+            run_case(out / case, args.binary.resolve(), base, count=count, show=show)
+            print(f"{case}: PASS", flush=True)
 
 
 if __name__ == "__main__":

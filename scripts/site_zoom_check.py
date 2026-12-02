@@ -192,19 +192,16 @@ def check(out, binary):
     make_fixtures(fixtures)
     env = prepare_profile(out / "profile")
     with serve_fixtures(fixtures) as server:
-        try:
-            probe = ZoomCheck(server.server_port)
-            with Seat([str(binary)], out / "before", scale=1, env=env) as seat:
-                seat.wait_for_window("browser")
-                probe.check_navigation(seat)
-                probe.check_private(seat)
-                close_browser(seat)
-            with Seat([str(binary)], out / "restart", scale=1, env=env) as seat:
-                seat.wait_for_window("browser")
-                probe.check_restart(seat)
-                close_browser(seat)
-        finally:
-            server.shutdown()
+        probe = ZoomCheck(server.server_port)
+        with Seat([str(binary)], out / "before", scale=1, env=env) as seat:
+            seat.wait_for_window("browser")
+            probe.check_navigation(seat)
+            probe.check_private(seat)
+            close_browser(seat)
+        with Seat([str(binary)], out / "restart", scale=1, env=env) as seat:
+            seat.wait_for_window("browser")
+            probe.check_restart(seat)
+            close_browser(seat)
     assert not probe.failures, "Site zoom mismatches:\n" + "\n".join(probe.failures)
     print("PASS isolated-seat site zoom checks", flush=True)
 

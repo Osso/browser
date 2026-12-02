@@ -258,26 +258,23 @@ def main():
     with serve_fixtures(handler=Handler) as server:
         server.states = {}
         server.state_lock = threading.Lock()
-        try:
-            for mode, text in CASES.items():
-                if args.case and mode != args.case:
-                    continue
-                try:
-                    run_case(args.binary.resolve(), out / mode, server, mode, text)
-                except (
-                    AssertionError,
-                    RuntimeError,
-                    subprocess.SubprocessError,
-                ) as error:
-                    failures.append(mode)
-                    print(
-                        f"FAIL {mode}: {error}; DOM={server.states.get(mode)}",
-                        flush=True,
-                    )
-                else:
-                    print(f"PASS {mode}: DOM={server.states.get(mode)}", flush=True)
-        finally:
-            server.shutdown()
+        for mode, text in CASES.items():
+            if args.case and mode != args.case:
+                continue
+            try:
+                run_case(args.binary.resolve(), out / mode, server, mode, text)
+            except (
+                AssertionError,
+                RuntimeError,
+                subprocess.SubprocessError,
+            ) as error:
+                failures.append(mode)
+                print(
+                    f"FAIL {mode}: {error}; DOM={server.states.get(mode)}",
+                    flush=True,
+                )
+            else:
+                print(f"PASS {mode}: DOM={server.states.get(mode)}", flush=True)
     return int(bool(failures))
 
 

@@ -559,16 +559,13 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     results = {}
     with seat.serve_fixtures() as server:
-        try:
-            for case in args.case or CASES:
-                try:
-                    run_case(out / case, binary, server, case)
-                    results[case] = "PASS"
-                except (AssertionError, RuntimeError) as error:
-                    results[case] = f"FAIL: {error}"
-                print(f"{case}: {results[case]}", flush=True)
-        finally:
-            server.shutdown()
+        for case in args.case or CASES:
+            try:
+                run_case(out / case, binary, server, case)
+                results[case] = "PASS"
+            except (AssertionError, RuntimeError) as error:
+                results[case] = f"FAIL: {error}"
+            print(f"{case}: {results[case]}", flush=True)
     (out / "results.json").write_text(json.dumps(results, indent=2) + "\n")
     return not all(result == "PASS" for result in results.values())
 

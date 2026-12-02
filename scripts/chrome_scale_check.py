@@ -205,18 +205,15 @@ def main():
     profile.mkdir(parents=True)
     (profile / "containers.toml").write_text(CONTAINER)
     with serve_fixtures(files) as server:
-        try:
-            with Seat([str(args.binary.resolve())], out, scale=OUTPUT_SCALE,
-                      env={"RUST_LOG": "browser=debug,warn"}) as seat:
-                seat.wait_for_window("browser")
-                url = f"http://127.0.0.1:{server.server_port}"
-                result = capture(seat, url)
-            result["tab_rows"] = {
-                label: capture_tab_rows(out / label, args.binary.resolve(), url, pins)
-                for label, pins in (("no-pins", 0), ("below-pins", PIN_COUNT))
-            }
-        finally:
-            server.shutdown()
+        with Seat([str(args.binary.resolve())], out, scale=OUTPUT_SCALE,
+                  env={"RUST_LOG": "browser=debug,warn"}) as seat:
+            seat.wait_for_window("browser")
+            url = f"http://127.0.0.1:{server.server_port}"
+            result = capture(seat, url)
+        result["tab_rows"] = {
+            label: capture_tab_rows(out / label, args.binary.resolve(), url, pins)
+            for label, pins in (("no-pins", 0), ("below-pins", PIN_COUNT))
+        }
     (out / "results.json").write_text(json.dumps(result, indent=2) + "\n")
     for label, sample in result["tab_rows"].items():
         print(f"{label}: {sample}", flush=True)

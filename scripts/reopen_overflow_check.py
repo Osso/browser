@@ -173,21 +173,18 @@ def main():
     out.mkdir()
     fixtures = write_fixtures(out)
     with serve_fixtures(fixtures) as server:
-        try:
-            seed_tabs(out, f"http://127.0.0.1:{server.server_port}")
-            with Seat([str(args.binary.resolve())], out, scale=OUTPUT_SCALE,
-                      env={"RUST_LOG": "browser=debug,warn"}) as seat:
-                seat.wait_for_window("browser")
-                check = ReopenCheck(seat, None)
-                try:
-                    check.wait("native-background", lambda image: page_matches(image, (440, 200), TABS[1][1]))
-                    check_nonactive_controls(check)
-                    for edge, (name, background) in zip(("top", "bottom"), TABS.values()):
-                        exercise_tab(check, name, background, edge)
-                finally:
-                    (out / "observations.json").write_text(json.dumps(check.observations, indent=2))
-        finally:
-            server.shutdown()
+        seed_tabs(out, f"http://127.0.0.1:{server.server_port}")
+        with Seat([str(args.binary.resolve())], out, scale=OUTPUT_SCALE,
+                  env={"RUST_LOG": "browser=debug,warn"}) as seat:
+            seat.wait_for_window("browser")
+            check = ReopenCheck(seat, None)
+            try:
+                check.wait("native-background", lambda image: page_matches(image, (440, 200), TABS[1][1]))
+                check_nonactive_controls(check)
+                for edge, (name, background) in zip(("top", "bottom"), TABS.values()):
+                    exercise_tab(check, name, background, edge)
+            finally:
+                (out / "observations.json").write_text(json.dumps(check.observations, indent=2))
     print("PASS: 18 named containers at text scale 1.35 and output scale 13/12")
 
 

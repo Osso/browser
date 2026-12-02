@@ -124,13 +124,10 @@ def animation_fixture():
             ready.set()
 
     with serve_fixtures(handler=Handler) as server:
-        try:
-            yield (
-                f"http://127.0.0.1:{server.server_port}/input.html?animate&perf",
-                ready,
-            )
-        finally:
-            server.shutdown()
+        yield (
+            f"http://127.0.0.1:{server.server_port}/input.html?animate&perf",
+            ready,
+        )
 
 
 def main():
