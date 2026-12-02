@@ -30,10 +30,10 @@ browser integration and the Enpass app specs below for the socket contracts.
 
 ### Username and password autofill
 
-- [ ] When a sign-in email, username, or password field in an eligible top-frame document receives focus, show an in-field key. A screenshot must demonstrate the focused field and its key.
-- [ ] A trusted click on the in-field key opens the existing native account picker. Page-script clicks must not open it.
-- [ ] For a username or email step, selecting an account fills the targeted field without sending an Enpass `password` request.
-- [ ] For a password step, selecting an account requests its password and fills only after Enpass approval. Before filling, validate that the exact targeted field still belongs to the same document and remains eligible. Apply the same exact-target and same-document validation to username and email fills. Never submit the form.
+- [x] When a sign-in email, username, or password field in an eligible top-frame document receives focus, show an in-field key. A screenshot must demonstrate the focused field and its key.
+- [x] A trusted click on the in-field key opens the existing native account picker. Page-script clicks must not open it.
+- [x] For a username or email step, selecting an account fills the targeted field without sending an Enpass `password` request.
+- [x] For a password step, selecting an account requests its password and fills only after Enpass approval. Before filling, validate that the exact targeted field still belongs to the same document and remains eligible. Apply the same exact-target and same-document validation to username and email fills. Never submit the form.
 
 - [x] Show a key icon in the address field for a committed HTTPS origin or `http://localhost`. Do not show it for other HTTP origins (`logins_check.py`, both modes: `check_key`, with `key-hidden-on-insecure-origin` and `key-visible-on-localhost`; `enpass.rs`: `serializes_supported_origins`).
 - [x] Open an account picker when the user clicks the key. Use Enpass `logins` to list matching account titles and usernames without requesting passwords. Show a status when Enpass is locked or not running (`logins_check.py`, real and `--fake`: `accounts`, `locked`, `not-running`; `--fake`: `check_fill` checks the socket requests and selected account ID).
@@ -68,7 +68,7 @@ browser integration and the Enpass app specs below for the socket contracts.
 
 ## Known gaps (current cycle)
 
-- [ ] The in-field key requirements and screenshot are UNVERIFIED; the existing checks below cover the address-field flow, not the new in-field flow.
+- VERIFIED on release `7497daa`: `scripts/logins_check.py::check_inline` passed for separate email and password pages. The fake socket recorded no password request on the email page. A separate real Enpass run in a private seat with a temporary vault verified both inline fills and the existing toolbar flow. Screenshots: `/tmp/browser-inline-release-d5ma690a/real/username-focused-key.png`, `password-focused-key.png` and `inline-enpass-approval.png`. `assets/enpass/inline.test.js` and `fill.test.js` cover untrusted clicks and stale, hidden or retyped targets.
 - [ ] Real-website acceptance, including Google sign-in, is UNVERIFIED. The browser seat checks use local fixtures.
 - [ ] Add dedicated browser checks for passkey injection boundaries, stale document rejection and the native one-pending-request-per-view rule.
 
