@@ -170,10 +170,12 @@ impl Drop for CopyClipboard {
 }
 
 fn external_plain_text(clipboard: &Clipboard) -> Option<String> {
-    let content = clipboard.content()?;
-    let bytes = content
-        .bytes("text/plain;charset=utf-8")
-        .or_else(|| content.bytes("text/plain"))?;
+    // The WPE content stores text separately from its arbitrary MIME byte map.
+    // Read via the clipboard so both forms use WPE's native format conversion.
+    clipboard.content()?;
+    let bytes = clipboard
+        .read_bytes("text/plain;charset=utf-8")
+        .or_else(|| clipboard.read_bytes("text/plain"))?;
     let text = std::str::from_utf8(bytes.as_ref()).ok()?;
     if text.is_empty() || text.contains('\0') {
         return None;
@@ -222,6 +224,10 @@ mod clipboard_tests {
         assert!(copied.borrow().is_empty());
         let offered = plain_text_content("page-authored café\ntext".into()).unwrap();
         clipboard.set_content(Some(&offered));
+        assert_eq!(
+            external_plain_text(clipboard).as_deref(),
+            Some("page-authored café\ntext")
+        );
         assert_eq!(&*copied.borrow(), &["page-authored café\ntext"]);
         clipboard.set_content(Some(&old_text));
         assert_eq!(copied.borrow().len(), 1);
