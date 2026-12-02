@@ -19,7 +19,7 @@ struct OriginInput {
     origin: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct UsbRequest {
     origin: String,
     rp_id: String,
@@ -113,9 +113,15 @@ fn dialog(args: &[&str]) -> Result<Option<String>> {
     if !output.status.success() {
         return Ok(None);
     }
-    Ok(Some(
-        String::from_utf8_lossy(&output.stdout).trim().to_owned(),
-    ))
+    Ok(Some(dialog_value(output.stdout)?))
+}
+
+fn dialog_value(bytes: Vec<u8>) -> Result<String> {
+    let mut text = String::from_utf8(bytes).context("invalid native dialog output")?;
+    if text.ends_with('\n') {
+        text.pop();
+    }
+    Ok(text)
 }
 
 fn choose_provider(origin: &str) -> Result<&'static str> {
@@ -136,7 +142,8 @@ fn choose_provider(origin: &str) -> Result<&'static str> {
     };
     Ok(match choice.as_str() {
         "USB security key" => "usb",
-        _ => "enpass",
+        "" => "enpass",
+        _ => "denied",
     })
 }
 
@@ -178,10 +185,10 @@ fn list_devices(origin: &str) -> Result<Option<String>> {
     }
 }
 
-fn show_presence(origin: &str) -> Result<Option<Child>> {
+fn show_presence(origin: &str) -> Result<Child> {
     let text =
         format!("Using a security key for {origin}. Insert it and touch it when it flashes.");
-    let child = zenity(&[
+    zenity(&[
         "--progress",
         "--pulsate",
         "--no-markup",
@@ -191,8 +198,7 @@ fn show_presence(origin: &str) -> Result<Option<Child>> {
         "--percentage=0",
         "--auto-close",
         "--cancel-label=Cancel",
-    ])?;
-    Ok(Some(child))
+    ])
 }
 
 fn wait_for_assertion(
@@ -200,16 +206,8 @@ fn wait_for_assertion(
     request: &UsbRequest,
     pin: Option<String>,
 ) -> Result<Option<device::UsbResult>> {
-    let Some(mut progress) = show_presence(&request.origin)? else {
-        return Ok(None);
-    };
-    let owned = UsbRequest {
-        origin: request.origin.clone(),
-        rp_id: request.rp_id.clone(),
-        client_data_hash: request.client_data_hash.clone(),
-        allow_credentials: request.allow_credentials.clone(),
-        user_verification: request.user_verification.clone(),
-    };
+    let mut progress = show_presence(&request.origin)?;
+    let owned = request.clone();
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {
         let result = device::assert(&path, &owned, pin.as_deref());
@@ -223,10 +221,14 @@ fn wait_for_assertion(
         {
             return Ok(None);
         }
-        if let Some(result) = receiver.try_recv().ok() {
-            let _ = progress.kill();
-            let _ = progress.wait();
-            return result.map(Some);
+        match receiver.try_recv() {
+            Ok(result) => {
+                progress.kill().context("close security-key prompt")?;
+                progress.wait().context("wait for security-key prompt")?;
+                return result.map(Some);
+            }
+            Err(mpsc::TryRecvError::Disconnected) => anyhow::bail!("security-key worker stopped"),
+            Err(mpsc::TryRecvError::Empty) => (),
         }
         thread::sleep(Duration::from_millis(100));
     }
@@ -234,58 +236,40 @@ fn wait_for_assertion(
 
 fn request_assertion(request: &UsbRequest) -> Result<UsbResult> {
     validate_request(request)?;
-    loop {
-        let Some(path) = list_devices(&request.origin)? else {
+    let Some(path) = list_devices(&request.origin)? else {
+        return Ok(UsbResult::Denied);
+    };
+    let mut reply = wait_for_assertion(path.clone(), request, None)?;
+    if matches!(reply, Some(device::UsbResult::PinRequired)) {
+        let text = format!("Enter the security key PIN for {}.", request.origin);
+        let Some(pin) = dialog(&[
+            "--entry",
+            "--hide-text",
+            "--title=Security key PIN",
+            "--text",
+            &text,
+        ])?
+        else {
             return Ok(UsbResult::Denied);
         };
-        match wait_for_assertion(path.clone(), request, None)? {
-            None => return Ok(UsbResult::Denied),
-            Some(device::UsbResult::Assertion {
-                credential_id,
-                authenticator_data,
-                signature,
-                user_handle,
-            }) => {
-                return Ok(UsbResult::Assertion {
-                    credential_id,
-                    authenticator_data,
-                    signature,
-                    user_handle,
-                });
-            }
-            Some(device::UsbResult::Denied) => return Ok(UsbResult::Denied),
-            Some(device::UsbResult::PinRequired) => {
-                let Some(pin) = dialog(&[
-                    "--password",
-                    "--no-markup",
-                    "--title=Security key PIN",
-                    "--text",
-                    "Enter the security key PIN.",
-                ])?
-                else {
-                    return Ok(UsbResult::Denied);
-                };
-                match wait_for_assertion(path, request, Some(pin))? {
-                    Some(device::UsbResult::Assertion {
-                        credential_id,
-                        authenticator_data,
-                        signature,
-                        user_handle,
-                    }) => {
-                        return Ok(UsbResult::Assertion {
-                            credential_id,
-                            authenticator_data,
-                            signature,
-                            user_handle,
-                        });
-                    }
-                    Some(device::UsbResult::Denied | device::UsbResult::PinRequired) | None => {
-                        return Ok(UsbResult::Denied);
-                    }
-                }
-            }
-        }
+        reply = wait_for_assertion(path, request, Some(pin))?;
     }
+    Ok(match reply {
+        Some(device::UsbResult::Assertion {
+            credential_id,
+            authenticator_data,
+            signature,
+            user_handle,
+        }) => UsbResult::Assertion {
+            credential_id,
+            authenticator_data,
+            signature,
+            user_handle,
+        },
+        Some(device::UsbResult::Denied | device::UsbResult::PinRequired) | None => {
+            UsbResult::Denied
+        }
+    })
 }
 
 fn run() -> Result<()> {
@@ -314,7 +298,12 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_INPUT_BYTES, OriginInput, UsbResult, parse_json};
+    use super::{MAX_INPUT_BYTES, OriginInput, UsbResult, dialog_value, parse_json};
+
+    #[test]
+    fn preserves_pin_spaces() {
+        assert_eq!(dialog_value(b" 1234 \n".to_vec()).unwrap(), " 1234 ");
+    }
 
     #[test]
     fn reads_the_committed_origin_shape() {
