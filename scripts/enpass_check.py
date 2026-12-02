@@ -1,7 +1,7 @@
 """Real Enpass passkey round-trip in a private nested Wayland seat.
 
 Run: python scripts/enpass_check.py /tmp/enpass-proof
-The Enpass checkout is read-only; its build goes to /tmp/enpass-target.
+The Enpass checkout is read-only; its build uses ../enpass/target.
 """
 
 import argparse
@@ -24,15 +24,20 @@ from links_check import navigate
 from seat import FIXTURES, RangeHandler, Seat, serve_fixtures
 
 ENPASS = ROOT.parent / 'enpass'
-TARGET = Path('/tmp/enpass-target')
+TARGET = ENPASS / 'target'
 RP = ENPASS / 'browser/test-rp'
 
 
 def prepare_vault(home):
     vault = home / 'Documents/Enpass/Vaults/test-rp'
     env = dict(os.environ, CARGO_TARGET_DIR=str(TARGET))
-    subprocess.run(['cargo', 'run', '--example', 'test-rp-vault', '--', str(vault)],
-                   cwd=ENPASS, env=env, check=True, timeout=600)
+    subprocess.run(
+        ['cargo', 'run', '--example', 'test-rp-vault', '--', str(vault)],
+        cwd=ENPASS,
+        env=env,
+        check=True,
+        timeout=600,
+    )
     metadata = vault / 'vault.json'
     metadata.write_text(json.dumps(json.loads(metadata.read_text()), indent=2))
 
@@ -44,9 +49,12 @@ def relying_party(out):
         port = listener.getsockname()[1]
     log = out / 'rp.log'
     with log.open('w') as output:
-        process = subprocess.Popen(['node', str(RP / 'server.js')],
-                                   env=dict(os.environ, PORT=str(port)),
-                                   stdout=output, stderr=subprocess.STDOUT)
+        process = subprocess.Popen(
+            ['node', str(RP / 'server.js')],
+            env=dict(os.environ, PORT=str(port)),
+            stdout=output,
+            stderr=subprocess.STDOUT,
+        )
         try:
             url = f'http://localhost:{port}/'
             deadline = time.monotonic() + 10
@@ -57,7 +65,7 @@ def relying_party(out):
                     with urlopen(url, timeout=2) as response:
                         assert response.status == 200
                     break
-                time.sleep(.1)
+                time.sleep(0.1)
             else:
                 raise RuntimeError(f'RP not ready: {log.read_text()}')
             yield url, log
@@ -85,10 +93,12 @@ def focus(seat, app_id):
         windows = json.loads(seat.run('niri', 'msg', '--json', 'windows'))
         matches = [window for window in windows if window['app_id'] == app_id]
         if len(matches) == 1:
-            seat.run('niri', 'msg', 'action', 'focus-window', '--id', str(matches[0]['id']))
-            time.sleep(.4)
+            seat.run(
+                'niri', 'msg', 'action', 'focus-window', '--id', str(matches[0]['id'])
+            )
+            time.sleep(0.4)
             return
-        time.sleep(.2)
+        time.sleep(0.2)
     raise AssertionError(f'{app_id} window not found: {windows}')
 
 
@@ -102,7 +112,7 @@ def wait_text(seat, name, expected, timeout=10):
             return image
         if time.monotonic() >= deadline:
             raise AssertionError(f'{name}: expected {expected!r}; {image}\n{text}')
-        time.sleep(.2)
+        time.sleep(0.2)
 
 
 def click_word(seat, image, word):
@@ -121,12 +131,58 @@ def click_prompt_button(seat, prompt, label, bounds, center):
     # clicking; full-screen OCR misses these labels.
     with tempfile.TemporaryDirectory() as directory:
         crop = Path(directory) / 'button.png'
-        subprocess.run(['magick', str(prompt), '-crop', bounds,
-                        '+repage', '-resize', '400%', '-colorspace', 'gray',
-                        '-threshold', '55%', '-negate', str(crop)], check=True)
+        subprocess.run(
+            [
+                'magick',
+                str(prompt),
+                '-crop',
+                bounds,
+                '+repage',
+                '-resize',
+                '400%',
+                '-colorspace',
+                'gray',
+                '-threshold',
+                '55%',
+                '-negate',
+                str(crop),
+            ],
+            check=True,
+        )
         assert label in subprocess.check_output(
-            ['tesseract', str(crop), 'stdout', '--psm', '7'], text=True), prompt
+            ['tesseract', str(crop), 'stdout', '--psm', '7'], text=True
+        ), prompt
     seat.click(*center)
+
+
+def wait_chooser(seat, name, url):
+    title = 'Choose a sign-in method'
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        windows = json.loads(seat.run('niri', 'msg', '--json', 'windows'))
+        matches = [window for window in windows if window.get('title') == title]
+        if matches:
+            assert len(matches) == 1, windows
+            image = seat.screenshot(name)
+            text = seat.text(image)
+            parsed = urlsplit(url)
+            origin = f'{parsed.scheme}://{parsed.netloc}'
+            for expected in (origin, 'Enpass', 'USB security key', 'Cancel'):
+                assert expected.lower() in text.lower(), (expected, image, text)
+            print(f'PASS {name}: {image}', flush=True)
+            return image
+        time.sleep(0.2)
+    raise AssertionError(f'chooser window {title!r} not found: {windows}')
+
+
+def choose_enpass(seat, name, url):
+    chooser = wait_chooser(seat, name, url)
+    click_word(seat, chooser, 'Enpass')
+
+
+def dismiss_chooser(seat, name, url):
+    chooser = wait_chooser(seat, name, url)
+    click_word(seat, chooser, 'Cancel')
 
 
 def wait_prompt(seat, name, url):
@@ -139,7 +195,9 @@ def wait_prompt(seat, name, url):
 
 
 def verified_count(log):
-    return sum(line.split()[:1] == ['VERIFIED'] for line in log.read_text().splitlines())
+    return sum(
+        line.split()[:1] == ['VERIFIED'] for line in log.read_text().splitlines()
+    )
 
 
 def check_roundtrip(seat, url, log, binary):
@@ -147,6 +205,7 @@ def check_roundtrip(seat, url, log, binary):
     navigate(seat, url)
     page = wait_text(seat, 'rp-ready', 'test relying party')
     sign_in(seat, page)
+    dismiss_chooser(seat, 'dismiss-chooser', url)
     page = wait_text(seat, 'no-enpass', 'NotAllowedError', timeout=5)
     assert verified_count(log) == 0
 
@@ -157,10 +216,11 @@ def check_roundtrip(seat, url, log, binary):
     while not seat.enpass_socket.exists():
         if time.monotonic() >= deadline:
             raise AssertionError('Enpass socket not present in private seat')
-        time.sleep(.1)
+        time.sleep(0.1)
 
     focus(seat, 'browser')
     sign_in(seat, page)
+    choose_enpass(seat, 'select-enpass', url)
     focus(seat, 'enpass-gui')
     login = wait_text(seat, 'locked-request', 'Unlock to continue')
     click_word(seat, login, 'password')
@@ -173,6 +233,7 @@ def check_roundtrip(seat, url, log, binary):
     assert verified_count(log) == 1, log.read_text()
 
     sign_in(seat, accepted)
+    choose_enpass(seat, 'select-enpass-deny', url)
     prompt = wait_prompt(seat, 'deny-prompt', url)
     click_prompt_button(seat, prompt, 'Deny', '42x22+789+400', (810, 411))
     focus(seat, 'browser')
@@ -184,6 +245,7 @@ def check_abort(seat, fixture_url, popup_url):
     navigate(seat, fixture_url)
     page = wait_text(seat, 'abort-ready', 'Enpass cancellation test')
     click_word(seat, page, 'Request')
+    choose_enpass(seat, 'abort-chooser', fixture_url)
     wait_prompt(seat, 'abort-prompt', fixture_url)
     focus(seat, 'browser')
     click_word(seat, page, 'Abort')
@@ -192,6 +254,7 @@ def check_abort(seat, fixture_url, popup_url):
     wait_text(seat, 'abort-prompt-closed', 'No item selected')
     focus(seat, 'browser')
     click_word(seat, page, 'Request')
+    choose_enpass(seat, 'navigate-chooser', fixture_url)
     wait_prompt(seat, 'navigate-prompt', fixture_url)
     focus(seat, 'browser')
     navigate(seat, fixture_url + '&next=1')
@@ -202,6 +265,7 @@ def check_abort(seat, fixture_url, popup_url):
     click_word(seat, page, 'Open')
     popup = wait_text(seat, 'popup-ready', 'Popup ready')
     click_word(seat, popup, 'Request')
+    choose_enpass(seat, 'popup-chooser', popup_url)
     wait_prompt(seat, 'popup-prompt', popup_url)
     focus(seat, 'browser')
     click_word(seat, popup, 'Close')
@@ -220,7 +284,7 @@ def check_opaque_origin(seat, url):
     wait_text(seat, 'sandbox-rejected', 'NotAllowedError', timeout=3)
     focus(seat, 'enpass-gui')
     # An unexpected socket request would wait for approval in the open vault.
-    time.sleep(.5)
+    time.sleep(0.5)
     wait_text(seat, 'sandbox-no-prompt', 'No item selected', timeout=1)
 
 
@@ -241,8 +305,10 @@ def abort_request_tab(seat, index, name):
 
 def check_browser_cap(seat, fixture_url, second_url):
     open_request_tab(seat, fixture_url, 'cap-first')
+    choose_enpass(seat, 'cap-first-chooser', fixture_url)
     wait_prompt(seat, 'cap-first-prompt', fixture_url)
     open_request_tab(seat, second_url, 'cap-second')
+    choose_enpass(seat, 'cap-second-chooser', second_url)
     wait_text(seat, 'cap-second-waiting', 'Waiting for approval')
     open_request_tab(seat, fixture_url + '&third=1', 'cap-third')
     wait_text(seat, 'cap-third-rejected', 'NotAllowedError', timeout=3)
@@ -266,6 +332,7 @@ def check_browser_cap(seat, fixture_url, second_url):
     seat.click(*tab_row(3))
     page = wait_text(seat, 'cap-retry-ready', 'NotAllowedError')
     click_word(seat, page, 'Request')
+    choose_enpass(seat, 'cap-retry-chooser', fixture_url)
     wait_prompt(seat, 'cap-retry-prompt', fixture_url)
     abort_request_tab(seat, 3, 'cap-retry')
     focus(seat, 'enpass-gui')
@@ -283,28 +350,45 @@ def main():
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, CARGO_TARGET_DIR=str(TARGET))
-    subprocess.run(['cargo', 'build', '--bin', 'enpass-gui'], cwd=ENPASS,
-                   env=env, check=True, timeout=600)
+    subprocess.run(
+        ['cargo', 'build', '--bin', 'enpass-gui'],
+        cwd=ENPASS,
+        env=env,
+        check=True,
+        timeout=600,
+    )
     server = serve_fixtures()
     popup_server = serve_fixtures()
     sandbox_server = serve_sandbox()
     credential = json.loads((RP / 'fixture.json').read_text())['credential_id']
     popup_port = popup_server.server_address[1]
     popup_url = f'http://localhost:{popup_port}'
-    fixture_url = (f'http://localhost:{server.server_address[1]}/enpass-abort.html'
-                   f'?credential={credential}&popup_port={popup_port}')
+    fixture_url = (
+        f'http://localhost:{server.server_address[1]}/enpass-abort.html'
+        f'?credential={credential}&popup_port={popup_port}'
+    )
     try:
-        with tempfile.TemporaryDirectory(prefix='browser-enpass-home-') as home, relying_party(out) as (url, log):
+        with (
+            tempfile.TemporaryDirectory(prefix='browser-enpass-home-') as home,
+            relying_party(out) as (url, log),
+        ):
             prepare_vault(Path(home))
-            with Seat([str(args.binary.resolve())], out, scale=1,
-                      env={'HOME': home, 'RUST_LOG': 'browser=debug,warn'}) as seat:
+            with Seat(
+                [str(args.binary.resolve())],
+                out,
+                scale=1,
+                env={'HOME': home, 'RUST_LOG': 'browser=debug,warn'},
+            ) as seat:
                 check_roundtrip(seat, url, log, args.enpass.resolve())
                 check_abort(seat, fixture_url, popup_url)
-                sandbox_url = fixture_url.replace(f':{server.server_address[1]}/',
-                                                  f':{sandbox_server.server_address[1]}/')
+                sandbox_url = fixture_url.replace(
+                    f':{server.server_address[1]}/',
+                    f':{sandbox_server.server_address[1]}/',
+                )
                 check_opaque_origin(seat, sandbox_url)
-                second_url = fixture_url.replace(f':{server.server_address[1]}/',
-                                                 f':{popup_port}/')
+                second_url = fixture_url.replace(
+                    f':{server.server_address[1]}/', f':{popup_port}/'
+                )
                 check_browser_cap(seat, fixture_url, second_url)
     finally:
         sandbox_server.shutdown()
