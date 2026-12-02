@@ -80,6 +80,9 @@ test('does not send credentials to a different document, origin or frame', () =>
   for (const options of [{ pageOrigin: 'null' }, { pageOrigin: 'https://other.test' },
     { documentId: 'next' }, { subframe: true }]) {
     assert.equal(run([pass], options), false);
+    assert.equal(run([pass], {
+      ...options, inline: true, target: pass, targetType: 'password',
+    }), false);
   }
   assert.equal(pass.value, '');
   assert.deepEqual(pass.events, []);
