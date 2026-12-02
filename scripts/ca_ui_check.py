@@ -231,7 +231,7 @@ def run_check(binary: Path, out: Path) -> None:
         if "cn=private seat ca" not in preview or shown_fingerprint != fingerprint:
             raise AssertionError("Import preview did not match the synthetic CA")
         seat.click(330, 445)
-        imported = wait_for_text(seat, "restart the browser to apply this change")
+        imported = wait_for_text(seat, "Imported CN=Private Seat CA")
         if not authority.is_file():
             raise AssertionError(f"Import did not create the profile PEM: {authority}")
         if "imported cn=private seat ca" not in imported:
