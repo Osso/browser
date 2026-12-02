@@ -127,7 +127,7 @@ fn dialog_value(bytes: Vec<u8>) -> Result<String> {
 fn choose_provider(origin: &str) -> Result<&'static str> {
     validate_origin(origin)?;
     let text = format!("Sign in to {origin} with a passkey.");
-    let Some(choice) = dialog(&[
+    let choice = zenity(&[
         "--question",
         "--no-markup",
         "--title=Choose a sign-in method",
@@ -137,14 +137,18 @@ fn choose_provider(origin: &str) -> Result<&'static str> {
         "--extra-button=USB security key",
         "--cancel-label=Cancel",
     ])?
-    else {
-        return Ok("denied");
-    };
-    Ok(match choice.as_str() {
-        "USB security key" => "usb",
-        "" => "enpass",
+    .wait_with_output()
+    .context("wait for provider choice")?;
+    Ok(provider_selection(choice.status.code(), &choice.stdout))
+}
+
+fn provider_selection(status: Option<i32>, output: &[u8]) -> &'static str {
+    // Zenity writes the extra button's label and exits with its cancel status.
+    match (status, output) {
+        (Some(1), b"USB security key\n") => "usb",
+        (Some(0), b"") => "enpass",
         _ => "denied",
-    })
+    }
 }
 
 fn list_devices(origin: &str) -> Result<Option<String>> {
@@ -299,6 +303,16 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{MAX_INPUT_BYTES, OriginInput, UsbResult, dialog_value, parse_json};
+
+    #[test]
+    fn matches_the_three_native_button_results() {
+        assert_eq!(
+            super::provider_selection(Some(1), b"USB security key\n"),
+            "usb"
+        );
+        assert_eq!(super::provider_selection(Some(0), b""), "enpass");
+        assert_eq!(super::provider_selection(Some(1), b""), "denied");
+    }
 
     #[test]
     fn preserves_pin_spaces() {
