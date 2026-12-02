@@ -197,19 +197,27 @@ class ImportFirefoxContainersTest(unittest.TestCase):
                 )
                 self.assertEqual(output.read_bytes(), original)
 
-    def test_invalid_display_name_preserves_existing_config(self):
+    def test_invalid_display_fields_preserve_existing_config(self):
         containers = self.profile / "containers.json"
         data = json.loads(containers.read_bytes())
         output = self.config.parent / "containers.toml"
         original = b'[[container]]\nid = "work"\nname = "Work"\ncolor = "blue"\nicon = "circle"\n'
         output.write_bytes(original)
-        for name in (" \t ", 42, None):
-            with self.subTest(name=name):
-                data["identities"][0]["name"] = name
+        original_identity = data["identities"][0]
+        for key, value, diagnostic in [
+            ("name", " \t ", "needs a nonblank name"),
+            ("name", 42, "needs a nonblank name"),
+            ("name", None, "needs a nonblank name"),
+            ("color", "magenta", "has unsupported color 'magenta'"),
+            ("color", [], "has unsupported color []"),
+            ("icon", 3, "needs a string icon"),
+        ]:
+            with self.subTest(key=key, value=value):
+                data["identities"][0] = {**original_identity, key: value}
                 containers.write_text(json.dumps(data), encoding="utf-8")
                 result = self.run_import("--out", output)
                 self.assertEqual(result.returncode, 1)
-                self.assertIn("public container 8 needs a nonblank name", result.stderr)
+                self.assertIn(f"public container 8 {diagnostic}", result.stderr)
                 self.assertEqual(output.read_bytes(), original)
 
     def test_duplicate_public_ids_do_not_reassign_sites_or_replace_output(self):

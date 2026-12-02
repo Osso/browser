@@ -22,6 +22,17 @@ PROFILE = Path.home() / ".mozilla/firefox/mki81f0c.default"
 DATABASE = "3647222921wleabcEoxlt-eengsairo.sqlite"
 SITE_PREFIX = "siteContainerMap@@_"
 WILDCARD_PREFIX = "wildcardMap@@_"
+BROWSER_COLORS = (
+    "blue",
+    "turquoise",
+    "green",
+    "yellow",
+    "orange",
+    "red",
+    "pink",
+    "purple",
+    "toolbar",
+)
 
 
 def find_database(profile, prefs):
@@ -272,6 +283,18 @@ def make_entries(public, sites):
             raise ValueError(
                 f"containers.json: public container {context_id} needs a nonblank name"
             )
+        color = item.get("color")
+        if color == "gray":
+            color = "toolbar"
+        if color not in BROWSER_COLORS:
+            raise ValueError(
+                f"containers.json: public container {context_id} has unsupported color {color!r}"
+            )
+        icon = item.get("icon")
+        if not isinstance(icon, str):
+            raise ValueError(
+                f"containers.json: public container {context_id} needs a string icon"
+            )
         ascii_name = (
             unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
         )
@@ -286,9 +309,8 @@ def make_entries(public, sites):
             {
                 "id": identifier,
                 "name": name,
-                # The browser config uses toolbar for the neutral Firefox color.
-                "color": "toolbar" if item["color"] == "gray" else item["color"],
-                "icon": item["icon"],
+                "color": color,
+                "icon": icon,
                 "sites": sorted(sites[context_id]),
             }
         )
