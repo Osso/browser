@@ -17,7 +17,17 @@ from pathlib import Path
 import subprocess
 from threading import Event, Thread
 
-from layout import ADDRESS_LEFT, ADDRESS_REGION, ROOT, STYLE, TOOLBAR_CENTER_Y, TOOLBAR_HEIGHT, seat_px
+from PIL import Image
+
+from layout import (
+    ADDRESS_LEFT,
+    ADDRESS_REGION,
+    ROOT,
+    STYLE,
+    TOOLBAR_CENTER_Y,
+    TOOLBAR_HEIGHT,
+    seat_px,
+)
 from seat import RangeHandler, Seat
 from toolbar_check import ToolbarCheck, ocr
 
@@ -27,31 +37,83 @@ REJECTED = "webkit did not verify the site certificate"
 HTTP = "http connection is not encrypted"
 UNAVAILABLE = "connection information is unavailable"
 INTERNAL = "this page does not use a site connection"
-BUTTON = (ADDRESS_LEFT + STYLE["ADDRESS_PADDING"] + STYLE["ADDRESS_ICON"] // 2,
-          TOOLBAR_CENTER_Y)
+BUTTON = (
+    ADDRESS_LEFT + STYLE["ADDRESS_PADDING"] + STYLE["ADDRESS_ICON"] // 2,
+    TOOLBAR_CENTER_Y,
+)
 POPUP_X = ADDRESS_LEFT + STYLE["ADDRESS_PADDING"]
-POPUP = (POPUP_X + seat_px(8), TOOLBAR_HEIGHT + seat_px(10),
-         POPUP_X + seat_px(330), TOOLBAR_HEIGHT + seat_px(420))
+POPUP = (
+    POPUP_X + seat_px(8),
+    TOOLBAR_HEIGHT + seat_px(10),
+    POPUP_X + seat_px(330),
+    TOOLBAR_HEIGHT + seat_px(420),
+)
 
 
 def make_certificate(directory):
     def openssl(*args):
-        subprocess.run(["openssl", *args], cwd=directory, check=True, timeout=15,
-                       capture_output=True)
+        subprocess.run(
+            ["openssl", *args],
+            cwd=directory,
+            check=True,
+            timeout=15,
+            capture_output=True,
+        )
 
     anchors = directory / "anchors"
     anchors.mkdir()
-    openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
-            "-subj", "/CN=Private Seat CA", "-keyout", "root.key", "-out", "anchors/root.pem")
+    openssl(
+        "req",
+        "-x509",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-days",
+        "2",
+        "-subj",
+        "/CN=Private Seat CA",
+        "-keyout",
+        "root.key",
+        "-out",
+        "anchors/root.pem",
+    )
     for name, hostname in [
         ("valid", "localhost"),
         ("wrong-host", "wrong.localhost"),
     ]:
-        openssl("req", "-new", "-newkey", "rsa:2048", "-nodes", "-subj", f"/CN={hostname}",
-                "-keyout", f"{name}.key", "-out", f"{name}.csr")
-        (directory / "site.ext").write_text(f"subjectAltName=DNS:{hostname}\nextendedKeyUsage=serverAuth\n")
-        openssl("x509", "-req", "-in", f"{name}.csr", "-CA", "anchors/root.pem", "-CAkey", "root.key",
-                "-CAcreateserial", "-days", "1", "-extfile", "site.ext", "-out", f"{name}.pem")
+        openssl(
+            "req",
+            "-new",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-subj",
+            f"/CN={hostname}",
+            "-keyout",
+            f"{name}.key",
+            "-out",
+            f"{name}.csr",
+        )
+        (directory / "site.ext").write_text(
+            f"subjectAltName=DNS:{hostname}\nextendedKeyUsage=serverAuth\n"
+        )
+        openssl(
+            "x509",
+            "-req",
+            "-in",
+            f"{name}.csr",
+            "-CA",
+            "anchors/root.pem",
+            "-CAkey",
+            "root.key",
+            "-CAcreateserial",
+            "-days",
+            "1",
+            "-extfile",
+            "site.ext",
+            "-out",
+            f"{name}.pem",
+        )
     openssl(
         "req",
         "-x509",
@@ -132,7 +194,9 @@ def serve_page(directory, *, redirect_to=None, cert=None):
     with ThreadingHTTPServer(("127.0.0.1", 0), factory) as server:
         if cert:
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            context.load_cert_chain(directory / f"{cert}.pem", directory / f"{cert}.key")
+            context.load_cert_chain(
+                directory / f"{cert}.pem", directory / f"{cert}.key"
+            )
             server.socket = context.wrap_socket(server.socket, server_side=True)
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -147,8 +211,12 @@ class SiteCheck(ToolbarCheck):
     def popup(self, *expected, absent=()):
         def probe():
             text = ocr(self.snapshot(), POPUP, psm=11)
-            return (all(value in text for value in expected)
-                    and not any(value in text for value in absent), text)
+            return (
+                all(value in text for value in expected)
+                and not any(value in text for value in absent),
+                text,
+            )
+
         return self.wait(probe)
 
     def click_site(self):
@@ -169,8 +237,19 @@ class SiteCheck(ToolbarCheck):
         self.wait(editor_contains_http)
         self.seat.screenshot("unsubmitted-http-address")
         self.click_site()
-        return self.popup(TITLE, VERIFIED, "hostname", "localhost", "subject", "cn=localhost",
-                          "issuer", "private seat ca", "valid from", "valid until", "utc")
+        return self.popup(
+            TITLE,
+            VERIFIED,
+            "hostname",
+            "localhost",
+            "subject",
+            "cn=localhost",
+            "issuer",
+            "private seat ca",
+            "valid from",
+            "valid until",
+            "utc",
+        )
 
     def keyboard(self):
         self.seat.key("Escape")
@@ -191,7 +270,9 @@ class SiteCheck(ToolbarCheck):
         if not received.wait(12):
             raise AssertionError("The pending HTTP request did not reach the fixture")
         self.click_site()
-        text = self.popup(TITLE, UNAVAILABLE, absent=("private seat ca", VERIFIED, HTTP))
+        text = self.popup(
+            TITLE, UNAVAILABLE, absent=("private seat ca", VERIFIED, HTTP)
+        )
         release.set()
         self.page_heading("http ready")
         return text
@@ -234,35 +315,61 @@ class SiteCheck(ToolbarCheck):
         return self.popup(TITLE, VERIFIED, "localhost")
 
     def click_trust_action(self):
-        image = self.snapshot()
+        def action_visible():
+            image = self.snapshot()
+            text = ocr(image, POPUP, psm=11)
+            return "trust this certificate" in text, image
+
+        image = self.wait(action_visible)
         text = ocr(image, POPUP, psm=11)
-        if "trust this certificate for this session" not in text:
-            raise AssertionError(f"Trust action is not visible: {text!r}")
-        rows = subprocess.run(
-            ["tesseract", str(image), "stdout", "tsv"],
-            capture_output=True,
-            check=True,
-            timeout=5,
-        ).stdout.decode().splitlines()
+        data = io.BytesIO()
+        with Image.open(image) as screenshot:
+            screenshot.crop(POPUP).save(data, format="PNG")
+        rows = (
+            subprocess.run(
+                ["tesseract", "stdin", "stdout", "tsv"],
+                input=data.getvalue(),
+                capture_output=True,
+                check=True,
+                timeout=5,
+            )
+            .stdout.decode()
+            .splitlines()
+        )
+        lines = {}
         for row in rows[1:]:
             fields = row.split("\t")
-            if len(fields) == 12 and fields[0] == "5" and fields[11].casefold() == "session":
-                left, top, width, height = map(int, fields[6:10])
-                self.seat.click(left + width // 2, top + height // 2)
-                return text
-        raise AssertionError("Could not locate the visible session trust action")
+            if len(fields) == 12 and fields[0] == "5":
+                lines.setdefault(tuple(fields[2:5]), []).append(fields)
+        action = next(
+            (
+                fields
+                for fields in lines.values()
+                if [word[11].casefold() for word in fields]
+                == ["trust", "this", "certificate"]
+            ),
+            None,
+        )
+        if action is None:
+            raise AssertionError(
+                "Could not read the complete certificate trust action on one line"
+            )
+        top = int(action[0][7])
+        height = int(action[0][9])
+        center_y = POPUP[1] + top + height // 2
+        with Image.open(image).convert("RGB") as screenshot:
+            button_sample = screenshot.getpixel((POPUP[0] + 24, center_y))
+            panel_sample = screenshot.getpixel((POPUP[0] + 8, center_y))
+        if sum(abs(a - b) for a, b in zip(button_sample, panel_sample)) < 24:
+            raise AssertionError(
+                "Certificate trust action does not have a filled background"
+            )
+        self.seat.click(POPUP[0] + (POPUP[2] - POPUP[0]) // 2, center_y)
+        return text
 
-    def trust_and_reject_replacement(
-        self,
-        first_url,
-        first_request,
-        other_host_url,
-        other_host_request,
-        replacement_url,
-        replacement_request,
-    ):
+    def approve_certificate(self, first_url, first_request):
         self.location(first_url, lambda: self.navigate(first_url))
-        self.page_heading("unacceptable tls certificate")
+        self.tls_error_page()
         self.click_site()
         self.popup(TITLE, REJECTED, "hostname", "localhost", "sha-256", "fingerprint")
         if first_request.is_set():
@@ -273,9 +380,26 @@ class SiteCheck(ToolbarCheck):
         if not first_request.wait(5):
             raise AssertionError("Trust gesture did not retry the rejected request")
 
+    def verify_trust_after_restart(
+        self,
+        first_url,
+        first_request,
+        other_host_url,
+        other_host_request,
+        replacement_url,
+        replacement_request,
+    ):
+        first_request.clear()
+        self.location(first_url, lambda: self.navigate(first_url))
+        self.page_heading("tls ready")
+        if not first_request.wait(5):
+            raise AssertionError(
+                "Approved certificate was rejected after browser restart"
+            )
+
         self.seat.key("Escape")
         self.location(other_host_url, lambda: self.navigate(other_host_url))
-        self.page_heading("unacceptable tls certificate")
+        self.tls_error_page()
         self.click_site()
         self.popup(TITLE, REJECTED)
         if other_host_request.is_set():
@@ -283,7 +407,7 @@ class SiteCheck(ToolbarCheck):
 
         self.seat.key("Escape")
         self.location(replacement_url, lambda: self.navigate(replacement_url))
-        self.page_heading("unacceptable tls certificate")
+        self.tls_error_page()
         self.click_site()
         text = self.popup(
             TITLE, REJECTED, "hostname", "localhost", "sha-256", "fingerprint"
@@ -294,19 +418,34 @@ class SiteCheck(ToolbarCheck):
             )
         return text
 
+    def tls_error_page(self):
+        required = ("this connection is not private", "site information", "address bar")
+
+        def readable_page():
+            text = ocr(self.snapshot(), page_crop(2, 5, 900, 400), psm=6)
+            return all(phrase in text for phrase in required), text
+
+        text = self.wait(readable_page)
+        return text
+
     def rejected(self, url, received):
         self.seat.key("Escape")
         self.location(url, lambda: self.navigate(url))
-        self.page_heading("unacceptable tls certificate")
+        self.tls_error_page()
         self.seat.screenshot("webkit-certificate-error")
         self.click_site()
-        text = self.popup(TITLE, REJECTED, "cn=wrong.localhost", "private seat ca", absent=(VERIFIED,))
+        text = self.popup(
+            TITLE, REJECTED, "cn=wrong.localhost", "private seat ca", absent=(VERIFIED,)
+        )
         if received.is_set():
-            raise AssertionError("The wrong-host certificate must not reach the HTTP handler")
+            raise AssertionError(
+                "The wrong-host certificate must not reach the HTTP handler"
+            )
         return text
 
 
 def run_trust_rotation(binary, out, directory):
+    out.mkdir(parents=True, exist_ok=True)
     with ExitStack() as stack:
         first_port, first_request, _ = stack.enter_context(
             serve_page(directory, cert="trust-first")
@@ -317,38 +456,51 @@ def run_trust_rotation(binary, out, directory):
         replacement_port, replacement_request, _ = stack.enter_context(
             serve_page(directory, cert="trust-replacement")
         )
-        seat = stack.enter_context(
-            Seat([str(binary)], out, env={"RUST_LOG": "browser=debug,warn"}, scale=1.0)
+        profile = out / "profile"
+        profile.mkdir()
+        env = {
+            "HOME": str(profile),
+            "XDG_CONFIG_HOME": str(profile / "config"),
+            "XDG_DATA_HOME": str(profile / "data"),
+            "XDG_CACHE_HOME": str(profile / "cache"),
+            "XDG_STATE_HOME": str(profile / "state"),
+            "RUST_LOG": "browser=debug,warn",
+        }
+        urls = (
+            f"https://localhost:{first_port}/rejected",
+            f"https://127.0.0.1:{other_host_port}/rejected",
+            f"https://localhost:{replacement_port}/rejected",
         )
-        seat.wait_for_window("browser")
-        check = SiteCheck(seat, "")
-        check.check(
-            "trust-gesture-retries-and-replacement-rejects",
-            lambda: check.trust_and_reject_replacement(
-                f"https://localhost:{first_port}/rejected",
-                first_request,
-                f"https://127.0.0.1:{other_host_port}/rejected",
-                other_host_request,
-                f"https://localhost:{replacement_port}/rejected",
-                replacement_request,
-            ),
-        )
+        with Seat([str(binary)], out / "01-approve", env=env, scale=1.0) as seat:
+            seat.wait_for_window("browser")
+            check = SiteCheck(seat, "")
+            check.check(
+                "trust-approval",
+                lambda: check.approve_certificate(urls[0], first_request),
+            )
+
+        with Seat([str(binary)], out / "02-restart", env=env, scale=1.0) as seat:
+            seat.wait_for_window("browser")
+            check.seat = seat
+            check.check(
+                "trust-persists-and-stays-bound",
+                lambda: check.verify_trust_after_restart(
+                    urls[0],
+                    first_request,
+                    urls[1],
+                    other_host_request,
+                    urls[2],
+                    replacement_request,
+                ),
+            )
     (out / "results.json").write_text(json.dumps(check.results, indent=2) + "\n")
     return all(result["status"] == "PASS" for result in check.results)
 
 
 def run_suite(binary, out, directory):
     with ExitStack() as stack:
-        tls_port, tls_request, _ = stack.enter_context(
-            serve_page(directory, cert="trust-first")
-        )
+        tls_port, _, _ = stack.enter_context(serve_page(directory, cert="trust-first"))
         https = f"https://localhost:{tls_port}/"
-        other_host_port, other_host_request, _ = stack.enter_context(
-            serve_page(directory, cert="trust-first")
-        )
-        replacement_port, replacement_request, _ = stack.enter_context(
-            serve_page(directory, cert="trust-replacement")
-        )
         wrong_port, rejected, _ = stack.enter_context(
             serve_page(directory, cert="wrong-host")
         )
@@ -377,17 +529,19 @@ def run_suite(binary, out, directory):
         check.check("keyboard-back-and-forward", check.back_and_forward)
         check.check("internal-and-tab-switch", check.tabs)
         check.check(
-            "trust-gesture-retries-and-replacement-rejects",
-            lambda: check.trust_and_reject_replacement(
-                f"https://localhost:{tls_port}/rejected",
-                tls_request,
-                f"https://127.0.0.1:{other_host_port}/rejected",
-                other_host_request,
-                f"https://localhost:{replacement_port}/rejected",
-                replacement_request,
+            "hostname-error-stays-rejected",
+            lambda: check.rejected(
+                f"https://localhost:{wrong_port}/rejected", rejected
             ),
         )
-        check.check("hostname-error-stays-rejected", lambda: check.rejected(f"https://localhost:{wrong_port}/rejected", rejected))
+    trust_passed = run_trust_rotation(binary, out / "trust-rotation", directory)
+    check.results.append(
+        {
+            "check": "trust-persists-and-stays-bound-after-restart",
+            "status": "PASS" if trust_passed else "FAIL",
+            "seen": "see trust-rotation/results.json",
+        }
+    )
     (out / "results.json").write_text(json.dumps(check.results, indent=2) + "\n")
     return all(result["status"] == "PASS" for result in check.results)
 
@@ -411,13 +565,42 @@ def main():
         anchors = make_certificate(directory)
         # Expose the generated CA only to the child seat, not to the host.
         bundle = Path("/etc/ssl/certs/ca-certificates.crt").resolve()
-        command = ["bwrap", "--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev", "--bind", "/tmp", "/tmp",
-                   "--proc", "/proc", "--unshare-net", "--die-with-parent",
-                   "--ro-bind", anchors, "/etc/ca-certificates/trust-source/anchors",
-                   "--ro-bind", anchors / "root.pem", bundle,
-                   "--setenv", "no_proxy", "localhost,127.0.0.1",
-                   "--setenv", "NO_PROXY", "localhost,127.0.0.1", "--", sys.executable,
-                   Path(__file__).resolve(), out, "--binary", binary, "--fixture-directory", directory]
+        command = [
+            "bwrap",
+            "--ro-bind",
+            "/",
+            "/",
+            "--dev-bind",
+            "/dev",
+            "/dev",
+            "--bind",
+            "/tmp",
+            "/tmp",
+            "--proc",
+            "/proc",
+            "--unshare-net",
+            "--die-with-parent",
+            "--ro-bind",
+            anchors,
+            "/etc/ca-certificates/trust-source/anchors",
+            "--ro-bind",
+            anchors / "root.pem",
+            bundle,
+            "--setenv",
+            "no_proxy",
+            "localhost,127.0.0.1",
+            "--setenv",
+            "NO_PROXY",
+            "localhost,127.0.0.1",
+            "--",
+            sys.executable,
+            Path(__file__).resolve(),
+            out,
+            "--binary",
+            binary,
+            "--fixture-directory",
+            directory,
+        ]
         if args.trust_rotation_only:
             command.append("--trust-rotation-only")
         return subprocess.run(command, check=False, timeout=220).returncode

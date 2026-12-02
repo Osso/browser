@@ -14,12 +14,12 @@ import sys
 import tempfile
 from pathlib import Path
 
-from layout import ROOT
+from layout import ROOT, page_crop
 from seat import Seat
 from site_connection_check import make_certificate, serve_page
-from toolbar_check import ToolbarCheck
+from toolbar_check import ToolbarCheck, ocr
 
-ERROR_PAGE = "unacceptable tls certificate"
+ERROR_PAGE = "this connection is not private"
 READY_PAGE = "tls ready"
 
 
@@ -103,7 +103,13 @@ def check_rejected(check: ToolbarCheck, url: str, received, name: str):
     received.clear()
     check.label = name
     check.location(url, lambda: check.navigate(url))
-    check.page_heading(ERROR_PAGE)
+    required = (ERROR_PAGE, "site information", "address bar")
+
+    def readable_page():
+        text = ocr(check.snapshot(), page_crop(2, 5, 900, 400), psm=6)
+        return all(phrase in text for phrase in required), text
+
+    check.wait(readable_page)
     if received.is_set():
         raise AssertionError(
             f"{name}: server received a request with an untrusted certificate"
