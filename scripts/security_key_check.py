@@ -172,7 +172,8 @@ def wait_dialog(seat, title, expected, name, timeout=10):
             focus_window(seat, title)
             image = seat.screenshot(name)
             text = seat.text(image)
-            missing = [value for value in expected if value.lower() not in text.lower()]
+            reading = ''.join(text.lower().split())
+            missing = [value for value in expected if ''.join(value.lower().split()) not in reading]
             if not missing:
                 print(f"PASS {name}: {', '.join(expected)}", flush=True)
                 return image

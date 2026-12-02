@@ -168,9 +168,11 @@ def wait_chooser(seat, name, url):
             parsed = urlsplit(url)
             origin = f'{parsed.scheme}://{parsed.netloc}'
             for expected in (origin, 'Enpass', 'USB security key', 'Cancel'):
-                assert expected.lower() in text.lower(), (expected, image, text)
-            print(f'PASS {name}: {image}', flush=True)
-            return image
+                if ''.join(expected.lower().split()) not in ''.join(text.lower().split()):
+                    break
+            else:
+                print(f'PASS {name}: {image}', flush=True)
+                return image
         time.sleep(0.2)
     raise AssertionError(f'chooser window {title!r} not found: {windows}')
 
