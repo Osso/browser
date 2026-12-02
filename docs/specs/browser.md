@@ -100,6 +100,7 @@ The `copy` and `canceled-copy` cases also verify a page selection copied to the 
 
 ### Appearance
 
+- [ ] Forward the system color-scheme preference to web pages at startup and when it changes, independently of any forced chrome or sidebar scheme. Pages may use `prefers-color-scheme` to choose their appearance; the browser must not forcibly recolor sites. Test proof pending.
 - [ ] At startup, the GNOME desktop text factor scales the chrome's fonts and dimensions, including the sidebar, toolbar, popups, bookmarks, history and `about:config`. Apply the Wayland output scale separately.
 - [x] If the desktop settings schema is unavailable, use a factor of 1.0 (`main.rs`: `missing_settings_schema_source_uses_normal_text_scale`).
 - [x] Ctrl++ (or Ctrl+=) and Ctrl+- zoom the active web page in and out without resizing chrome or other tabs. Saved private-seat screenshots from `zoom_keys_check.py` in `target/zoom-keys-9lnozk8_` show the active marker at 100, 120, 144 and 120 px and the other tab at 100 px before and after. This evidence covers the fixture and key sequence, not all keyboard layouts.
