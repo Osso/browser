@@ -29,10 +29,12 @@ Site information can offer **Trust this certificate** for an inspected rejected 
 
 ### Site connection information
 
-- [ ] Site information shows the rejected certificate's hostname and SHA-256 fingerprint before offering the clearly visible **Trust this certificate** action. Readable copy states that approval is saved and survives browser restarts.
-- [ ] Approval applies only to the inspected leaf certificate and exact hostname in the approving normal browser context. It survives restart, preserves container/session isolation, and does not weaken TLS validation elsewhere. The engine rejects stale actions when the tab, failed URI, or fingerprint changes. Private and automation sessions never expose or apply this action.
-- [ ] A safe local fixture verifies restart persistence and rejects a replacement certificate on the approved hostname and the same certificate on another hostname without contacting a live site.
-- [ ] A rejected main-document load shows a readable browser-generated TLS error page that identifies the failed hostname, explains the certificate problem, and directs the user to inspect the certificate in site information. The page does not provide a trust action; approval remains in browser chrome.
+- [x] Site information shows the rejected certificate's hostname and SHA-256 fingerprint before offering the clearly visible **Trust this certificate** action. Readable copy states that approval is saved and survives browser restarts.
+- [x] Approval applies only to the inspected leaf certificate and exact hostname in the approving normal browser context. It survives restart, preserves container/session isolation, and does not weaken TLS validation elsewhere. The engine rejects stale actions when the tab, failed URI, or fingerprint changes. Private and automation sessions never expose or apply this action.
+- [x] A safe local fixture verifies restart persistence and rejects a replacement certificate on the approved hostname and the same certificate on another hostname without contacting a live site.
+- [x] A rejected main-document load shows a readable browser-generated TLS error page that identifies the failed hostname, explains the certificate problem, and directs the user to inspect the certificate in site information. The page does not provide a trust action; approval remains in browser chrome.
+
+The restart fixture exercises the filled action, restart, alternate hostname, and replacement leaf with loopback certificates. Private and automation exclusions are checked in the session wiring.
 
 ### Browser-only CA roots
 
