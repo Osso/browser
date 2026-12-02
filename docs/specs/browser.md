@@ -25,13 +25,13 @@ With browser-only CA roots installed, launch uses `/usr/bin/bwrap` with a tempor
 
 In `about:config`, **Browser-only CA roots** lets the user select a single PEM CA certificate, review its subject and SHA-256 fingerprint, and confirm import. A root can be removed with confirmation. Import and removal require a full browser restart to take effect; the browser does not restart automatically. These roots can establish trust for any site in this browser, not only one host.
 
-Site information can offer **Trust this certificate for this session** for an inspected rejected certificate. This is a separate, session-only action for the displayed certificate and hostname, not a persistent CA import. The requirements below remain unchecked until their behavior is verified.
+Site information can offer **Trust this certificate for this session** for an inspected rejected certificate. This is a separate, session-only action for the displayed certificate and hostname, not a persistent CA import. The status of each requirement below reflects its available test evidence.
 
 ### Site connection information
 
-- [ ] Site information shows the rejected certificate's hostname and SHA-256 fingerprint before offering a user-gesture action to trust it for the current WebKit session only.
+- [x] Site information shows the rejected certificate's hostname and SHA-256 fingerprint before offering a user-gesture action to trust it for the current WebKit session only.
 - [ ] Trust applies only to the inspected certificate and hostname. The engine rejects stale actions when the tab, failed URI, or fingerprint changes. Private and automation sessions never expose or apply this action; trust is not persisted; TLS validation is not globally ignored.
-- [ ] A safe local fixture or regression verifies rejected-certificate trust binding without contacting a live site.
+- [x] A safe local fixture or regression verifies rejected-certificate trust binding without contacting a live site.
 
 ### Browser-only CA roots
 
@@ -604,6 +604,8 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 
 ## Tests asserting this spec
 
+- `scripts/site_connection_check.py --trust-rotation-only` — isolated WPE seat; user click retries one rejected leaf, the same leaf stays rejected for another hostname, and a replacement leaf stays rejected for the approved hostname.
+- `src/engine/site_connection.rs` — unit tests for SHA-256 DER fingerprint formatting, exact failed-URI/fingerprint matching, and unbracketed IPv6 hosts.
 - `scripts/presenter_lifetime_check.py` — private seat; the registry count does not grow after startup during resize and tab churn, and DMA-BUF and FD counts stay bounded.
 - `scripts/presenter_failure_check.py` — private seat; a broken Wayland connection exits nonzero with one resource diagnostic.
 - `scripts/mouse_check.py` — private seat; default panel shortcuts, empty-panel clicks, rebinding across restarts, wheel preselection, right hold, and middle-button sweep.
