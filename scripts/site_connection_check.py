@@ -482,6 +482,7 @@ def run_trust_rotation(binary, out, directory):
         with Seat([str(binary)], out / "02-restart", env=env, scale=1.0) as seat:
             seat.wait_for_window("browser")
             check.seat = seat
+            check.log_path = seat.out / "app.log"
             check.check(
                 "trust-persists-and-stays-bound",
                 lambda: check.verify_trust_after_restart(
