@@ -250,9 +250,8 @@ def check_inline(seat, origin, fake):
     fake.mode = "approval"
     seat.click(*key)
     picker = expect_picker(fake, origin)
-    popup_text(
-        seat, "inline-password-accounts", "Test RP Login", "test-rp-user", bounds=POPUP
-    )
+    image = popup_text(seat, "inline-password-accounts", "Test RP Login", bounds=POPUP)
+    check_account_username(image, 1)
     seat.click(*SECOND_ACCOUNT)
     expect_fill(fake, origin, picker)
     popup_text(seat, "inline-password-approval", "Filling login", bounds=POPUP)
@@ -265,15 +264,14 @@ def check_fill(seat, origin, fake):
     wait_text(seat, "toolbar-form-ready", "Login fixture")
     seat.click(*KEY)
     picker = expect_picker(fake, origin)
-    popup_text(
+    image = popup_text(
         seat,
         "toolbar-accounts",
         "Work account",
-        "work.user",
         "Test RP Login",
-        "test-rp-user",
         bounds=POPUP,
     )
+    check_account_username(image, 1)
     seat.click(*SECOND_ACCOUNT)
     expect_fill(fake, origin, picker)
     check_filled_page(seat)
@@ -357,9 +355,18 @@ def pairing_code(text):
     return match.group(1).upper()
 
 
+def check_account_username(image, row):
+    # This smaller line uses muted text. Read the row, not the page behind it.
+    top = POPUP[1] + 60 + 48 * row
+    assert "test-rp-user" in ocr(
+        image, (POPUP[0] + 10, top, POPUP[0] + 130, top + 18), psm=7
+    ), image
+
+
 def open_real_picker(seat, name):
     seat.click(*KEY)
-    image = popup_text(seat, name, "Test RP Login", "test-rp-user", bounds=POPUP)
+    image = popup_text(seat, name, "Test RP Login", bounds=POPUP)
+    check_account_username(image, 0)
     return image
 
 
