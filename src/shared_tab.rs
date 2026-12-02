@@ -29,12 +29,14 @@ pub enum SharedCommand {
     Open(String),
     Fill(String, String),
     Type(String, String),
+    EnpassFill { origin: String, username: String },
 }
 
 impl fmt::Debug for SharedCommand {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::List => formatter.write_str("List"),
+            Self::EnpassFill { .. } => formatter.write_str("EnpassFill(<redacted>)"),
             Self::Url => formatter.write_str("Url"),
             Self::Title => formatter.write_str("Title"),
             Self::Snapshot => formatter.write_str("Snapshot"),
@@ -256,6 +258,9 @@ fn handle_connection(
     };
     let parsed = parse_request(&request);
     let result = match parsed {
+        Ok((_, _, SharedCommand::EnpassFill { .. })) if !cli_peer::is_installed_cli(&stream) => {
+            Err("denied".into())
+        }
         Ok((tab, instance, command)) => dispatch_command(tab, instance, command, dispatch),
         Err(error) => Err(error),
     };
@@ -332,6 +337,7 @@ fn parse_request(request: &Value) -> Result<(u64, Option<String>, SharedCommand)
     };
     let command = match name {
         "list" => SharedCommand::List,
+        "enpass_fill" => parse_enpass_fill(&argument()?)?,
         "url" => SharedCommand::Url,
         "title" => SharedCommand::Title,
         "snapshot" => SharedCommand::Snapshot,
@@ -352,6 +358,28 @@ fn parse_request(request: &Value) -> Result<(u64, Option<String>, SharedCommand)
     Ok((tab, instance, command))
 }
 
+#[path = "shared_cli_peer.rs"]
+mod cli_peer;
+
+fn parse_enpass_fill(argument: &str) -> Result<SharedCommand, String> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Account {
+        origin: String,
+        username: String,
+    }
+    let Account { origin, username } =
+        serde_json::from_str(argument).map_err(|_| "invalid account request")?;
+    if crate::enpass::origin_of(&origin).as_deref() != Some(origin.as_str())
+        || username.trim().is_empty()
+        || username.len() > 320
+        || username.chars().any(char::is_control)
+    {
+        return Err("invalid account request".into());
+    }
+    Ok(SharedCommand::EnpassFill { origin, username })
+}
+
 fn parse_selector_text(argument: &str) -> Result<[String; 2], String> {
     serde_json::from_str(argument)
         .map_err(|_| "command argument must be a JSON array of two strings".to_string())
@@ -368,10 +396,15 @@ fn dispatch_command(
         SyncSender<Result<String, String>>,
     ) -> Result<(), String>,
 ) -> Result<String, String> {
+    let timeout = if matches!(command, SharedCommand::EnpassFill { .. }) {
+        Duration::from_secs(66)
+    } else {
+        DISPATCH_TIMEOUT
+    };
     let (sender, receiver) = mpsc::sync_channel(1);
     dispatch(tab, instance, command, sender)?;
     receiver
-        .recv_timeout(DISPATCH_TIMEOUT)
+        .recv_timeout(timeout)
         .map_err(|_| "command dispatch timed out".to_string())?
 }
 
