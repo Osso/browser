@@ -11,8 +11,8 @@ browser integration and the Enpass app specs below for the socket contracts.
 
 ### Browser API and approval
 
-- For explicit top-frame WebAuthn sign-in, show the committed origin in a native chooser. Send the request only to the selected provider: Enpass or a USB security key. Dismissal must not try another provider. This is sign-in with an enrolled credential, not key registration.
-- USB uses the system `libfido2` library for CTAP assertions and `/usr/bin/zenity` for native prompts. Require user presence and respect required user verification. A PIN stays outside the page and browser process. Do not change device permissions. Legacy AppID, conditional mediation, and Google acceptance are not covered.
+- [x] For explicit top-frame WebAuthn sign-in, show the committed origin in a native chooser. Send the request only to the selected provider: Enpass or a USB security key. Dismissal must not try another provider. This is sign-in with an enrolled credential, not key registration.
+- [x] USB uses the system `libfido2` library for CTAP assertions and `/usr/bin/zenity` for native prompts. Require user presence and respect required user verification. A PIN stays outside the page and browser process. Do not change device permissions. Legacy AppID, conditional mediation, and Google acceptance are not covered.
 - [x] A locked Enpass vault requires unlock before approval. An approved request succeeds at the relying party; denying a request returns `NotAllowedError` and produces no additional successful verification (`enpass_check.py`: `enpass-login`, `locked-request`, `approve-prompt`, `approve-verified`, `deny-prompt`, `denied`).
 - [x] When the user selects Enpass and it is not running, sign-in rejects with `NotAllowedError` without a successful verification (`enpass_check.py`: `no-enpass`). The browser does not launch Enpass or fall back to native WebAuthn.
 
@@ -70,6 +70,8 @@ browser integration and the Enpass app specs below for the socket contracts.
 ## Known gaps (current cycle)
 
 - VERIFIED on release `7497daa`: `scripts/logins_check.py::check_inline` passed for separate email and password pages. The fake socket recorded no password request on the email page. A separate real Enpass run in a private seat with a temporary vault verified both inline fills and the existing toolbar flow. Screenshots: `/tmp/browser-inline-release-d5ma690a/real/username-focused-key.png`, `password-focused-key.png` and `inline-enpass-approval.png`. `assets/enpass/inline.test.js` and `fill.test.js` cover untrusted clicks and stale, hidden or retyped targets.
+- VERIFIED on a private seat: the installed browser passed `scripts/security_key_check.py` with a synthetic libfido2 device, including RP signature verification and cancellation before touch. `scripts/enpass_check.py` passed against the real Enpass executable with a temporary vault, including approval, denial, navigation cancellation and cross-tab limits. No physical key was used.
+- To run the live Google flow from a disposable seat, use `python scripts/google_enpass_seat.py ACCOUNT`. It selects the matching entry through the native picker. Only the owner can approve the Google password and passkey requests in Enpass; the script does not enter the PIN, approve Enpass, or solve a Google challenge.
 - [ ] Google acceptance is distinct from a local fixture pass. Run `python scripts/google_passkey_check.py` in the owner's graphical session. It opens a fresh ordinary browser profile at Google sign-in, connected only to the running Enpass socket. Use the field key for the username and choose Enpass for the passkey. Do not use an alternate sign-in method. The check requires both an Enpass assertion for `accounts.google.com` and arrival at the protected Google passkey settings page. It does not capture PINs, page contents, or assertions.
 - [ ] Add dedicated browser checks for passkey injection boundaries, stale document rejection and the native one-pending-request-per-view rule.
 
