@@ -66,6 +66,7 @@ The restart fixture exercises the filled action, restart, alternate hostname, an
 
 - [ ] A direct user context-menu gesture on a webpage opens the page's context menu and lets the user select an available action. Fixture results must establish which page targets and actions work.
 - [ ] A direct user paste gesture inserts plain text from the system clipboard into a focused editable webpage field. Fixture results must establish the supported cases.
+- [ ] Native webpage copy and cut gestures, including applicable context-menu actions, transfer the page's offered plain text to the system clipboard. A canceled action, an empty selection, and staging or clearing a paste do not overwrite the system clipboard.
 
 These requirements concern webpage input, not the sidebar's **Paste tabs** action. They remain unverified until fixtures exercise the user gestures and their results.
 

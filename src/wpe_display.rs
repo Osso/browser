@@ -7,7 +7,9 @@
 //! toplevels are headless toplevels) but hand every rendered buffer to the
 //! [`presenter`](crate::presenter), which shows it on a Wayland surface.
 
+use std::cell::Cell;
 use std::ffi::{CStr, c_uint};
+use std::rc::Rc;
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -116,6 +118,69 @@ fn clear_clipboard(clipboard: &Clipboard, change_count: i64) {
     }
 }
 
+/// Observe one deliberate copy/cut without reading previous clipboard content.
+/// A WPE clipboard is display-wide, so it has no originating-view metadata.
+/// The engine arms this observer only for native clipboard-writing gestures.
+pub struct CopyClipboard {
+    clipboard: Clipboard,
+    signal: Option<glib::SignalHandlerId>,
+    armed: Rc<Cell<bool>>,
+}
+
+impl CopyClipboard {
+    pub fn watch(
+        display: &wpe_platform::Display,
+        publish: impl Fn(String) + 'static,
+    ) -> Option<Self> {
+        let clipboard = display.clipboard()?;
+        let armed = Rc::new(Cell::new(true));
+        let pending = armed.clone();
+        let signal = clipboard.connect_change_count_notify(move |clipboard| {
+            if pending.get()
+                && let Some(text) = external_plain_text(clipboard)
+            {
+                pending.set(false);
+                publish(text);
+            }
+        });
+        let deadline = armed.clone();
+        glib::timeout_add_local_once(PASTE_DEADLINE, move || deadline.set(false));
+        Some(Self {
+            clipboard,
+            signal: Some(signal),
+            armed,
+        })
+    }
+
+    pub fn cancel_after_web_process_reply(&self, web_view: &WebView) {
+        let armed = self.armed.clone();
+        web_view.can_execute_editing_command("SelectAll", gio::Cancellable::NONE, move |_| {
+            armed.set(false);
+        });
+    }
+}
+
+impl Drop for CopyClipboard {
+    fn drop(&mut self) {
+        self.armed.set(false);
+        if let Some(signal) = self.signal.take() {
+            self.clipboard.disconnect(signal);
+        }
+    }
+}
+
+fn external_plain_text(clipboard: &Clipboard) -> Option<String> {
+    let content = clipboard.content()?;
+    let bytes = content
+        .bytes("text/plain;charset=utf-8")
+        .or_else(|| content.bytes("text/plain"))?;
+    let text = std::str::from_utf8(bytes.as_ref()).ok()?;
+    if text.is_empty() || text.contains('\0') {
+        return None;
+    }
+    Some(text.to_owned())
+}
+
 #[cfg(test)]
 mod clipboard_tests {
     use super::*;
@@ -134,6 +199,40 @@ mod clipboard_tests {
         drop(current_paste);
         assert!(clipboard.read_bytes("text/plain").is_none());
         assert!(clipboard.content().is_none());
+        check_copy_observer(&display, &clipboard);
+    }
+
+    fn check_copy_observer(display: &wpe_platform::Display, clipboard: &Clipboard) {
+        let copied = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let sink = copied.clone();
+        let old_text = plain_text_content("stale".into()).unwrap();
+        clipboard.set_content(Some(&old_text));
+        let watch =
+            CopyClipboard::watch(display, move |text| sink.borrow_mut().push(text)).unwrap();
+        assert!(copied.borrow().is_empty());
+        clipboard.set_content(None);
+        let html = ClipboardContent::new();
+        html.set_bytes(
+            "text/html",
+            &glib::Bytes::from_static(b"<b>private markup</b>"),
+        );
+        clipboard.set_content(Some(&html));
+        let empty = plain_text_content(String::new()).unwrap();
+        clipboard.set_content(Some(&empty));
+        assert!(copied.borrow().is_empty());
+        let offered = plain_text_content("page-authored café\ntext".into()).unwrap();
+        clipboard.set_content(Some(&offered));
+        assert_eq!(&*copied.borrow(), &["page-authored café\ntext"]);
+        clipboard.set_content(Some(&old_text));
+        assert_eq!(copied.borrow().len(), 1);
+        drop(watch);
+        let sink = copied.clone();
+        let canceled =
+            CopyClipboard::watch(display, move |text| sink.borrow_mut().push(text)).unwrap();
+        drop(canceled);
+        let paste = PasteClipboard::stage(display, Some("private staged paste".into())).unwrap();
+        drop(paste);
+        assert_eq!(copied.borrow().len(), 1);
     }
 }
 

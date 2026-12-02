@@ -314,6 +314,10 @@ impl Page {
         };
         if pressed && is_paste_shortcut(keystroke) {
             self.forward_paste_key(input, cx);
+        } else if pressed && is_copy_shortcut(keystroke) {
+            if let Some(tab) = self.active.filter(|_| !self.covered) {
+                self.engine.send(Command::CopyKey { tab, input });
+            }
         } else {
             self.send_input(input);
         }
@@ -338,6 +342,18 @@ fn is_paste_shortcut(keystroke: &Keystroke) -> bool {
         return keystroke.key.eq_ignore_ascii_case("v");
     }
     modifiers.shift && keystroke.key == "insert"
+}
+
+fn is_copy_shortcut(keystroke: &Keystroke) -> bool {
+    let modifiers = &keystroke.modifiers;
+    if modifiers.alt || modifiers.platform {
+        return false;
+    }
+    let key = keystroke.key.to_ascii_lowercase();
+    if modifiers.control && !modifiers.shift {
+        return matches!(key.as_str(), "c" | "x" | "insert");
+    }
+    modifiers.shift && !modifiers.control && key == "delete"
 }
 
 /// Firefox's page arc fits a 14 physical pixel radius at 13/12 scale.
@@ -399,7 +415,7 @@ fn block_corner_input(window: &mut Window, origin: Point<Pixels>, border_width: 
 
 #[cfg(test)]
 mod tests {
-    use super::{corner_input_width, is_paste_shortcut};
+    use super::{corner_input_width, is_copy_shortcut, is_paste_shortcut};
     use gpui_kit::Keystroke;
 
     #[test]
@@ -420,6 +436,29 @@ mod tests {
         ] {
             assert!(
                 !is_paste_shortcut(&Keystroke::parse(chord).unwrap()),
+                "{chord}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_native_copy_cut_chords_arm_the_copy_bridge() {
+        for chord in ["ctrl-c", "ctrl-x", "ctrl-insert", "shift-delete"] {
+            assert!(
+                is_copy_shortcut(&Keystroke::parse(chord).unwrap()),
+                "{chord}"
+            );
+        }
+        for chord in [
+            "c",
+            "ctrl-v",
+            "ctrl-shift-c",
+            "ctrl-alt-c",
+            "delete",
+            "shift-insert",
+        ] {
+            assert!(
+                !is_copy_shortcut(&Keystroke::parse(chord).unwrap()),
                 "{chord}"
             );
         }

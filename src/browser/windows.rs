@@ -185,6 +185,7 @@ impl Browser {
             | Event::SessionHistory { tab, .. }
             | Event::Navigation { tab, .. }
             | Event::PageContextMenu { tab, .. }
+            | Event::PageCopiedText { tab, .. }
             | Event::Cursor { tab, .. }
             | Event::OpenInlineLogins { tab, .. }
             | Event::LoginEligibility { tab, .. }

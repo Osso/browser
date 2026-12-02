@@ -180,6 +180,10 @@ pub enum Command {
         tab: TabId,
         input: PageInput,
     },
+    CopyKey {
+        tab: TabId,
+        input: PageInput,
+    },
     PasteKey {
         tab: TabId,
         input: PageInput,
@@ -277,6 +281,10 @@ pub enum Event {
     Cursor {
         tab: TabId,
         cursor: PageCursor,
+    },
+    PageCopiedText {
+        tab: TabId,
+        text: String,
     },
     PageContextMenu {
         tab: TabId,
@@ -1282,6 +1290,7 @@ struct EngineState {
     automation_opener: Rc<std::cell::Cell<Option<TabId>>>,
     automation_waiting: Rc<RefCell<Vec<TabId>>>,
     paste_clipboard: Option<wpe_display::PasteClipboard>,
+    copy_clipboard: Option<wpe_display::CopyClipboard>,
 }
 
 #[derive(Clone)]
@@ -1425,6 +1434,7 @@ impl EngineState {
             automation_opener,
             automation_waiting,
             paste_clipboard: None,
+            copy_clipboard: None,
         };
         if automation {
             state.connect_automation();
@@ -1477,6 +1487,7 @@ impl EngineState {
                 | Command::SetContainer(..)
         ) {
             self.paste_clipboard = None;
+            self.copy_clipboard = None;
         }
         match command {
             Command::Open {
@@ -1597,7 +1608,17 @@ impl EngineState {
             }
             Command::Load { tab, url } => self.with_tab(tab, |t| t.web_view.load_uri(&url)),
             Command::SetMediaPaused(tab, paused) => self.set_tab_playback(tab, paused),
-            Command::Input { tab, input } => self.send_tab_input(tab, input),
+            Command::Input { tab, input } => {
+                if matches!(
+                    input,
+                    PageInput::Key { pressed: true, .. }
+                        | PageInput::PointerButton { pressed: true, .. }
+                ) {
+                    self.copy_clipboard = None;
+                }
+                self.send_tab_input(tab, input);
+            }
+            Command::CopyKey { tab, input } => self.copy_key(tab, input),
             Command::PasteKey { tab, input, text } => self.paste_key(tab, input, text),
             Command::ActivatePageContextMenu {
                 tab,
@@ -1721,6 +1742,7 @@ impl EngineState {
     }
 
     fn stage_paste(&mut self, text: Option<String>) {
+        self.copy_clipboard = None;
         self.paste_clipboard = None;
         self.paste_clipboard = wpe_display::PasteClipboard::stage(&self.display, text);
     }
@@ -1729,6 +1751,32 @@ impl EngineState {
         if let Some(clipboard) = &self.paste_clipboard {
             self.with_tab(tab, |tab| {
                 clipboard.clear_after_web_process_reply(&tab.web_view);
+            });
+        }
+    }
+
+    fn copy_key(&mut self, tab: TabId, input: PageInput) {
+        if !self.is_active_tab(tab) {
+            return;
+        }
+        self.arm_copy(tab);
+        self.send_tab_input(tab, input);
+        self.cancel_copy_after_reply(tab);
+    }
+
+    fn arm_copy(&mut self, tab: TabId) {
+        self.copy_clipboard = None;
+        self.paste_clipboard = None;
+        let events = self.events.clone();
+        self.copy_clipboard = wpe_display::CopyClipboard::watch(&self.display, move |text| {
+            send_event(&events, Event::PageCopiedText { tab, text });
+        });
+    }
+
+    fn cancel_copy_after_reply(&self, tab: TabId) {
+        if let Some(clipboard) = &self.copy_clipboard {
+            self.with_tab(tab, |tab| {
+                clipboard.cancel_after_web_process_reply(&tab.web_view);
             });
         }
     }
@@ -1779,7 +1827,16 @@ impl EngineState {
             .and_then(|t| t.page_context_menu.take_selection(invocation, item));
         match selection {
             Some(page_context_menu::Selection::Native(item)) => {
-                page_context_menu::activate_native(item)
+                let writes_clipboard = page_context_menu::writes_plain_text_clipboard(&item);
+                if writes_clipboard {
+                    self.arm_copy(tab);
+                } else {
+                    self.copy_clipboard = None;
+                }
+                page_context_menu::activate_native(item);
+                if writes_clipboard {
+                    self.cancel_copy_after_reply(tab);
+                }
             }
             Some(page_context_menu::Selection::Paste) => {
                 if let Some(text) = paste_text {
@@ -2327,6 +2384,9 @@ fn send_event(events: &UnboundedSender<Event>, event: Event) {
         } => {
             let size = pixels.as_ref().map(|(_, width, height)| (width, height));
             log::debug!("webkit snapshot: tab={tab}, request={request}, size={size:?}");
+        }
+        Event::PageCopiedText { tab, .. } => {
+            log::debug!("webkit event: PageCopiedText {{ tab: {tab} }}");
         }
         Event::SessionHistory { tab, .. } => {
             log::debug!("webkit event: SessionHistory {{ tab: {tab} }}")

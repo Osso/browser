@@ -170,6 +170,13 @@ fn select_item(item: ContextMenuItem) -> Option<Selection> {
     action.is_enabled().then_some(Selection::Native(item))
 }
 
+pub(super) fn writes_plain_text_clipboard(item: &ContextMenuItem) -> bool {
+    matches!(
+        item.stock_action(),
+        ContextMenuAction::Copy | ContextMenuAction::Cut | ContextMenuAction::CopyLinkToClipboard
+    )
+}
+
 pub(super) fn activate_native(item: ContextMenuItem) {
     if let Some(action) = item.gaction() {
         action.activate(item.gaction_target().as_ref());

@@ -450,6 +450,11 @@ impl Browser {
             } => {
                 self.open_page_context_menu(tab, invocation, position, rows, window, cx);
             }
+            Event::PageCopiedText { tab, text } => {
+                if self.active_web_tab() == Some(tab) {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                }
+            }
             Event::Cursor { tab, cursor } => self.update_page_cursor(tab, cursor, cx),
             Event::LoginEligibility { tab, eligible } => {
                 self.update_login_eligibility(tab, eligible, window, cx)
