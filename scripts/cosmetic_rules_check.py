@@ -25,6 +25,7 @@ REDDIT = "www.reddit.com"
 CONTROL = "www.reddit.com.invalid"
 PATH = "/cosmetic-rules.html"
 AD_IMAGE = "/cosmetic-ad-image.png"
+FRAME = "/cosmetic-frame.html"
 COLORS = {
     "reddit": "314b85",
     "control": "553b91",
@@ -45,15 +46,23 @@ class FixtureProxy(RangeHandler):
         if (
             url.scheme != "http"
             or url.netloc not in (REDDIT, CONTROL)
-            or url.path not in (PATH, AD_IMAGE)
+            or url.path not in (PATH, AD_IMAGE, FRAME)
             or self.headers.get("Host") != url.netloc
         ):
             self.send_error(404)
             return
         image = url.path == AD_IMAGE
-        body = (
-            Path(self.directory) / ("favicon.png" if image else "cosmetic-rules.html")
-        ).read_bytes()
+        if url.path == FRAME:
+            child_host = CONTROL if url.netloc == REDDIT else REDDIT
+            body = (
+                '<!doctype html><body style="margin:0">'
+                f'<iframe style="display:block;width:100%;height:540px;border:0" src="http://{child_host}{PATH}"></iframe>'
+            ).encode()
+        else:
+            body = (
+                Path(self.directory)
+                / ("favicon.png" if image else "cosmetic-rules.html")
+            ).read_bytes()
         self.server.requests.append(self.path)
         self.send_response(200)
         self.send_header(
@@ -111,8 +120,8 @@ def rendered_layout(image, host):
     return runs[start : end + 1] if end is not None else runs[start:]
 
 
-def check_phase(seat, host, dynamic):
-    label = f"{'reddit' if host == REDDIT else 'control'}-{'dynamic' if dynamic else 'initial'}"
+def check_phase(seat, host, dynamic, prefix=""):
+    label = f"{prefix}{'reddit' if host == REDDIT else 'control'}-{'dynamic' if dynamic else 'initial'}"
     expected = expected_layout(host, dynamic)
     deadline = time.monotonic() + 8
     matches = 0
@@ -167,6 +176,14 @@ def run_suite(binary, out):
                 seat.wait_for_window("browser")
                 for host in (REDDIT, CONTROL):
                     results.extend(check_host(seat, server, host))
+                for parent, child in ((CONTROL, REDDIT), (REDDIT, CONTROL)):
+                    offset = len(server.requests)
+                    navigate(seat, f"http://{parent}{FRAME}")
+                    results.append(check_phase(seat, child, False, prefix="iframe-"))
+                    if f"http://{child}{PATH}" not in server.requests[offset:]:
+                        raise AssertionError(
+                            f"missing fresh iframe request for {child} under {parent}"
+                        )
         finally:
             (out / "requests.json").write_text(json.dumps(server.requests, indent=2))
             (out / "results.json").write_text(json.dumps(results, indent=2))
