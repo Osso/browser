@@ -1,0 +1,441 @@
+use anyhow::{Context, bail};
+use serde_json::{Value, json};
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, SyncSender};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+const MAX_REQUEST_BYTES: usize = 16 * 1024;
+const MAX_REPLY_BYTES: usize = 1024 * 1024;
+const MAX_EMAIL_ARGUMENT_BYTES: usize = 4 * 1024;
+const IO_TIMEOUT: Duration = Duration::from_secs(2);
+const DISPATCH_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[derive(Debug)]
+pub(crate) enum SharedCommand {
+    Url,
+    Title,
+    Text(String),
+    Snapshot,
+    Click(String),
+    Press(String),
+    Open(String),
+    Email(String),
+}
+
+pub(crate) struct SharedListener {
+    path: PathBuf,
+    socket_identity: (u64, u64),
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Drop for SharedListener {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+        remove_owned_socket(&self.path, self.socket_identity);
+    }
+}
+
+pub(crate) fn listen(
+    tab: u64,
+    dispatch: impl Fn(SharedCommand, SyncSender<Result<String, String>>) -> Result<(), String>
+    + Send
+    + 'static,
+) -> anyhow::Result<SharedListener> {
+    let path = socket_path()?;
+    let directory = path.parent().context("shared-tab socket has no parent")?;
+    prepare_private_directory(directory)?;
+    remove_stale_socket(&path)?;
+
+    let listener = UnixListener::bind(&path).context("bind shared-tab socket")?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
+        .context("set shared-tab socket permissions")?;
+    let metadata = fs::symlink_metadata(&path).context("inspect shared-tab socket")?;
+    if !metadata.file_type().is_socket() || metadata.uid() != unsafe { libc::getuid() } {
+        bail!("shared-tab socket is not an owned socket");
+    }
+    let socket_identity = (metadata.dev(), metadata.ino());
+    listener
+        .set_nonblocking(true)
+        .context("set shared-tab listener nonblocking")?;
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let thread_stop = Arc::clone(&stop);
+    let server = thread::Builder::new()
+        .name("shared-tab-listener".into())
+        .spawn(move || serve(listener, tab, dispatch, thread_stop))
+        .context("start shared-tab listener")?;
+
+    Ok(SharedListener {
+        path,
+        socket_identity,
+        stop,
+        thread: Some(server),
+    })
+}
+
+fn socket_path() -> anyhow::Result<PathBuf> {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR is not set")?;
+    if runtime.is_empty() {
+        bail!("XDG_RUNTIME_DIR is empty");
+    }
+    Ok(PathBuf::from(runtime)
+        .join("browser")
+        .join("shared-tab.sock"))
+}
+
+fn prepare_private_directory(path: &Path) -> anyhow::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => {
+            if !metadata.is_dir() || metadata.file_type().is_symlink() {
+                bail!("shared-tab directory is not a real directory");
+            }
+            if metadata.uid() != unsafe { libc::getuid() } {
+                bail!("shared-tab directory has a different owner");
+            }
+            if metadata.mode() & 0o077 != 0 {
+                fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+                    .context("make shared-tab directory private")?;
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir(path).context("create shared-tab directory")?;
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+                .context("make shared-tab directory private")?;
+        }
+        Err(error) => return Err(error).context("inspect shared-tab directory"),
+    }
+    let metadata = fs::symlink_metadata(path).context("verify shared-tab directory")?;
+    if !metadata.is_dir()
+        || metadata.file_type().is_symlink()
+        || metadata.uid() != unsafe { libc::getuid() }
+        || metadata.mode() & 0o077 != 0
+    {
+        bail!("shared-tab directory is not private and owner-controlled");
+    }
+    Ok(())
+}
+
+fn remove_stale_socket(path: &Path) -> anyhow::Result<()> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error).context("inspect existing shared-tab socket"),
+    };
+    if !metadata.file_type().is_socket() || metadata.uid() != unsafe { libc::getuid() } {
+        bail!("refusing to replace an untrusted shared-tab socket entry");
+    }
+    match UnixStream::connect(path) {
+        Ok(_) => bail!("shared-tab socket already has a listener"),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound
+            ) =>
+        {
+            let current = fs::symlink_metadata(path).context("recheck stale shared-tab socket")?;
+            if !current.file_type().is_socket()
+                || current.uid() != unsafe { libc::getuid() }
+                || current.dev() != metadata.dev()
+                || current.ino() != metadata.ino()
+            {
+                bail!("shared-tab socket changed while checking stale entry");
+            }
+            fs::remove_file(path).context("remove stale shared-tab socket")?;
+        }
+        Err(error) => return Err(error).context("check existing shared-tab socket"),
+    }
+    Ok(())
+}
+
+fn remove_owned_socket(path: &Path, identity: (u64, u64)) {
+    if let Ok(metadata) = fs::symlink_metadata(path)
+        && metadata.file_type().is_socket()
+        && (metadata.dev(), metadata.ino()) == identity
+    {
+        let _ = fs::remove_file(path);
+    }
+}
+
+fn serve(
+    listener: UnixListener,
+    tab: u64,
+    dispatch: impl Fn(SharedCommand, SyncSender<Result<String, String>>) -> Result<(), String>,
+    stop: Arc<AtomicBool>,
+) {
+    while !stop.load(Ordering::Acquire) {
+        match listener.accept() {
+            Ok((stream, _)) => handle_connection(stream, tab, &dispatch),
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(_) => thread::sleep(Duration::from_millis(50)),
+        }
+    }
+}
+
+fn handle_connection(
+    mut stream: UnixStream,
+    tab: u64,
+    dispatch: &impl Fn(SharedCommand, SyncSender<Result<String, String>>) -> Result<(), String>,
+) {
+    if stream.set_read_timeout(Some(IO_TIMEOUT)).is_err()
+        || stream.set_write_timeout(Some(IO_TIMEOUT)).is_err()
+        || !peer_is_owner(&stream)
+    {
+        return;
+    }
+    let request = match read_request(&mut stream) {
+        Ok(request) => request,
+        Err(error) => {
+            let _ = write_response(&mut stream, Err(error));
+            return;
+        }
+    };
+    let parsed = parse_request(&request, tab);
+    let result = match parsed {
+        Ok(command) => dispatch_command(command, dispatch),
+        Err(error) => Err(error),
+    };
+    let _ = write_response(&mut stream, result);
+}
+
+fn peer_is_owner(stream: &UnixStream) -> bool {
+    let mut credentials = std::mem::MaybeUninit::<libc::ucred>::uninit();
+    let mut length = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: getsockopt initializes the correctly sized ucred buffer on success.
+    let result = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            credentials.as_mut_ptr().cast(),
+            &mut length,
+        )
+    };
+    if result != 0 || length as usize != std::mem::size_of::<libc::ucred>() {
+        return false;
+    }
+    // SAFETY: successful getsockopt above initialized the entire structure.
+    unsafe { credentials.assume_init().uid == libc::getuid() }
+}
+
+fn read_request(stream: &mut UnixStream) -> Result<Value, String> {
+    let mut bytes = Vec::with_capacity(1024);
+    let mut chunk = [0; 1024];
+    loop {
+        let count = stream
+            .read(&mut chunk)
+            .map_err(|_| "request read failed".to_string())?;
+        if count == 0 {
+            return Err("request ended before newline".into());
+        }
+        let remaining = MAX_REQUEST_BYTES.saturating_sub(bytes.len());
+        let consumed = count.min(remaining + 1);
+        if let Some(newline) = chunk[..consumed].iter().position(|byte| *byte == b'\n') {
+            if bytes.len() + newline > MAX_REQUEST_BYTES {
+                return Err("request exceeds size limit".into());
+            }
+            bytes.extend_from_slice(&chunk[..newline]);
+            return serde_json::from_slice(&bytes).map_err(|_| "invalid request JSON".into());
+        }
+        bytes.extend_from_slice(&chunk[..consumed]);
+        if bytes.len() > MAX_REQUEST_BYTES || consumed < count {
+            return Err("request exceeds size limit".into());
+        }
+    }
+}
+
+fn parse_request(request: &Value, expected_tab: u64) -> Result<SharedCommand, String> {
+    let object = request.as_object().ok_or("request must be a JSON object")?;
+    let tab = object
+        .get("tab")
+        .and_then(Value::as_u64)
+        .ok_or("tab must be an unsigned integer")?;
+    if tab != expected_tab {
+        return Err("tab ID does not match listener".into());
+    }
+    let name = object
+        .get("command")
+        .and_then(Value::as_str)
+        .ok_or("command must be a string")?;
+    let argument = || {
+        object
+            .get("argument")
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned)
+            .ok_or_else(|| "command requires a string argument".to_string())
+    };
+    match name {
+        "url" => Ok(SharedCommand::Url),
+        "title" => Ok(SharedCommand::Title),
+        "snapshot" => Ok(SharedCommand::Snapshot),
+        "text" => Ok(SharedCommand::Text(argument()?)),
+        "click" => Ok(SharedCommand::Click(argument()?)),
+        "press" => Ok(SharedCommand::Press(argument()?)),
+        "open" => Ok(SharedCommand::Open(argument()?)),
+        "email" => {
+            let identifier = argument()?;
+            if identifier.trim().is_empty() {
+                return Err("email requires a nonblank account identifier".into());
+            }
+            if identifier.len() > MAX_EMAIL_ARGUMENT_BYTES {
+                return Err("email account identifier exceeds size limit".into());
+            }
+            Ok(SharedCommand::Email(identifier))
+        }
+        _ => Err("unknown command".into()),
+    }
+}
+
+fn dispatch_command(
+    command: SharedCommand,
+    dispatch: &impl Fn(SharedCommand, SyncSender<Result<String, String>>) -> Result<(), String>,
+) -> Result<String, String> {
+    let (sender, receiver) = mpsc::sync_channel(1);
+    dispatch(command, sender)?;
+    receiver
+        .recv_timeout(DISPATCH_TIMEOUT)
+        .map_err(|_| "command dispatch timed out".to_string())?
+}
+
+fn write_response(stream: &mut UnixStream, result: Result<String, String>) -> std::io::Result<()> {
+    let response = match result {
+        Ok(result) => {
+            let encoded = serde_json::to_vec(&json!({"ok": true, "result": result}))?;
+            if encoded.len() > MAX_REPLY_BYTES {
+                serde_json::to_vec(&json!({"ok": false, "error": "reply exceeds size limit"}))?
+            } else {
+                encoded
+            }
+        }
+        Err(error) => {
+            let encoded = serde_json::to_vec(&json!({"ok": false, "error": error}))?;
+            if encoded.len() > MAX_REPLY_BYTES {
+                serde_json::to_vec(
+                    &json!({"ok": false, "error": "error reply exceeds size limit"}),
+                )?
+            } else {
+                encoded
+            }
+        }
+    };
+    stream.write_all(&response)?;
+    stream.write_all(b"\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn serves_command_and_removes_socket_on_drop() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let _runtime = RuntimeDir::set(directory.path());
+        let listener = listen(9, |command, reply| {
+            assert!(matches!(command, SharedCommand::Url));
+            reply.send(Ok("https://example.test/".into())).unwrap();
+            Ok(())
+        })
+        .unwrap();
+        let path = listener.path.clone();
+        let mut client = UnixStream::connect(&path).unwrap();
+        client.write_all(br#"{"tab":9,"command":"url"}"#).unwrap();
+        client.write_all(b"\n").unwrap();
+        let mut response = String::new();
+        BufReader::new(client).read_line(&mut response).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&response).unwrap(),
+            json!({"ok": true, "result": "https://example.test/"})
+        );
+        drop(listener);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn rejects_wrong_tab_and_unknown_commands_without_dispatch() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let _runtime = RuntimeDir::set(directory.path());
+        let listener = listen(9, |_command, _reply| panic!("must not dispatch")).unwrap();
+        for request in [
+            br#"{"tab":8,"command":"url"}"#.as_slice(),
+            br#"{"tab":9,"command":"eval","argument":"1+1"}"#.as_slice(),
+        ] {
+            let mut client = UnixStream::connect(&listener.path).unwrap();
+            client.write_all(request).unwrap();
+            client.write_all(b"\n").unwrap();
+            let mut response = String::new();
+            BufReader::new(client).read_line(&mut response).unwrap();
+            assert_eq!(
+                serde_json::from_str::<Value>(&response).unwrap()["ok"],
+                false
+            );
+        }
+    }
+
+    #[test]
+    fn accepts_only_bounded_nonblank_email_identifiers() {
+        let request = json!({"tab": 9, "command": "email", "argument": "reader@example.test"});
+        assert!(matches!(
+            parse_request(&request, 9),
+            Ok(SharedCommand::Email(identifier)) if identifier == "reader@example.test"
+        ));
+
+        for identifier in [" \t ".to_string(), "a".repeat(MAX_EMAIL_ARGUMENT_BYTES + 1)] {
+            let request = json!({"tab": 9, "command": "email", "argument": identifier});
+            assert!(parse_request(&request, 9).is_err());
+        }
+    }
+
+    #[test]
+    fn refuses_non_socket_entries() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let _runtime = RuntimeDir::set(directory.path());
+        let socket_directory = directory.path().join("browser");
+        fs::create_dir(&socket_directory).unwrap();
+        fs::write(socket_directory.join("shared-tab.sock"), "keep").unwrap();
+        assert!(listen(9, |_command, _reply| Ok(())).is_err());
+        assert_eq!(
+            fs::read(socket_directory.join("shared-tab.sock")).unwrap(),
+            b"keep"
+        );
+    }
+
+    struct RuntimeDir {
+        previous: Option<std::ffi::OsString>,
+    }
+
+    impl RuntimeDir {
+        fn set(path: &Path) -> Self {
+            let previous = std::env::var_os("XDG_RUNTIME_DIR");
+            // Tests run serially in this module to keep this process-global variable isolated.
+            unsafe { std::env::set_var("XDG_RUNTIME_DIR", path) };
+            Self { previous }
+        }
+    }
+
+    impl Drop for RuntimeDir {
+        fn drop(&mut self) {
+            match self.previous.take() {
+                Some(value) => unsafe { std::env::set_var("XDG_RUNTIME_DIR", value) },
+                None => unsafe { std::env::remove_var("XDG_RUNTIME_DIR") },
+            }
+        }
+    }
+}
