@@ -199,6 +199,28 @@ test('inline fill rejects a detached, replaced, retyped, or hidden target', () =
   }
 });
 
+test('inline shadow target must remain exposed through every shadow host', () => {
+  const field = new Input('email', null);
+  const fixture = page([], { target: field, targetType: 'email' });
+  const doc = fixture.context.document;
+  field.rect = { left: 0, right: 100, top: 0, bottom: 30 };
+  field.ownerDocument = doc;
+  const inner = { shadowRoot: { elementFromPoint: () => field } };
+  const outer = { shadowRoot: { elementFromPoint: () => inner } };
+  let hit = outer;
+  doc.elementFromPoint = () => hit;
+  const options = { inline: true, password: null };
+  hit = { localName: 'div' };
+  assert.equal(fixture.run(options), false);
+  hit = outer;
+  inner.shadowRoot.elementFromPoint = () => ({ localName: 'div' });
+  assert.equal(fixture.run(options), false);
+  assert.equal(field.value, '');
+  inner.shadowRoot.elementFromPoint = () => field;
+  assert.equal(fixture.run(options), true);
+  assert.equal(field.value, 'alex@test');
+});
+
 test('inline mode requires credentials to match the selected field kind', () => {
   const username = new Input('text');
   assert.equal(run([username], {
