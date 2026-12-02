@@ -29,6 +29,7 @@ class Input extends Element {
   constructor(type, details = {}) {
     super("input");
     Object.assign(this, { type, name: "", id: "", placeholder: "", autocomplete: "", disabled: false, readOnly: false }, details);
+    this.backgroundColor = details.backgroundColor ?? "rgb(255, 255, 255)";
     this.rect = details.rect ?? { left: 20, right: 220, top: 40, bottom: 72, width: 200, height: 32 };
   }
   getBoundingClientRect() { return this.rect; }
@@ -43,6 +44,7 @@ function setup({ origin = "https://example.test", frame = true, hasRoot = true }
     documentElement: hasRoot ? html : null,
     activeElement: null,
     createElement: (name) => new Element(name),
+    createElementNS: (_namespace, name) => new Element(name),
     addEventListener: (name, fn) => { (listeners[name] ??= []).push(fn); },
   };
   const context = {
@@ -53,7 +55,7 @@ function setup({ origin = "https://example.test", frame = true, hasRoot = true }
     URL,
     innerWidth: 800,
     innerHeight: 600,
-    getComputedStyle: () => ({ display: "block", visibility: "visible", opacity: "1" }),
+    getComputedStyle: (node) => ({ display: "block", visibility: "visible", opacity: "1", backgroundColor: node.backgroundColor ?? "transparent" }),
     addEventListener(name, fn) { (windowListeners[name] ??= []).push(fn); },
     queueMicrotask,
     globalThis: null,
@@ -96,7 +98,7 @@ test("trusted activation sends only the origin-bound open request and captures i
   assert.equal(env.messages.length, 0);
   assert.equal(env.context.__enpassFillTarget, undefined);
   activate(env);
-  assert.deepEqual(JSON.parse(JSON.stringify(env.messages)), [{ 
+  assert.deepEqual(JSON.parse(JSON.stringify(env.messages)), [{
     type: "open_logins", document_id: "doc-1", document_origin: "https://example.test", username_only: true,
   }]);
   assert.equal(env.context.__enpassFillTarget, input);
@@ -150,6 +152,26 @@ test("the button follows its field on scroll and resize", () => {
   assert.equal(env.host.style.top, "204px");
 });
 
+test("the button uses a light contrast surface over a dark input", () => {
+  const env = setup();
+  focus(env, new Input("email", { backgroundColor: "rgb(20, 24, 28)" }));
+  const button = env.button;
+  assert.equal(button.style.background, "#f8fafc");
+  assert.equal(button.style.color, "#17212b");
+});
+
+test("scroll does not restore the button after the field loses focus", async () => {
+  const env = setup();
+  const input = new Input("email");
+  focus(env, input);
+  env.doc.activeElement = null;
+  for (const fn of env.listeners.focusout ?? []) fn({ target: input });
+  await Promise.resolve();
+  assert.equal(env.host.style.display, "none");
+  for (const fn of env.windowListeners.scroll ?? []) fn();
+  assert.equal(env.host.style.display, "none");
+});
+
 test("password activation requests full login selection", () => {
   const env = setup();
   const input = new Input("password");
@@ -165,6 +187,7 @@ test("ordinary search, OTP, disabled, and hidden fields do not show a button", (
     new Input("search"),
     new Input("text", { name: "search" }),
     new Input("text", { autocomplete: "one-time-code" }),
+    new Input("password", { autocomplete: "one-time-code" }),
     new Input("email", { disabled: true }),
     new Input("text", { name: "username", rect: { width: 0, height: 0, left: 0, right: 0, top: 0, bottom: 0 } }),
   ]) {
