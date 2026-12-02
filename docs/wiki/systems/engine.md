@@ -142,8 +142,29 @@ start or view retirement invalidates the binding and cancels pending work.
 Each pending passkey request holds one of two browser-wide slots until it
 finishes or is cancelled. Native validation or capacity rejection returns
 `not_allowed`; a missing document binding or cancellation of a pending request
-returns `cancelled` to that request. `src/enpass.rs` owns the cancellable
-socket exchange. Closing the connection cancels the app-side approval.
+returns `cancelled` to that request. After validation, `src/security_key.rs`
+starts the `browser-security-key` helper to present a trusted provider chooser.
+The helper uses `/usr/bin/zenity`, not page content, to offer Enpass, USB
+security key or cancellation. The selected provider alone receives the request;
+there is no automatic provider fallback. Enpass uses the cancellable socket
+exchange in `src/enpass.rs`. Closing that connection cancels the app-side
+approval.
+
+The USB assertion route passes the validated origin, RP ID, client-data hash,
+credential allow-list and user-verification requirement to the helper. The
+planned device backend uses system `libfido2`; the helper source also contains
+device-selection, presence and PIN dialog orchestration. PIN entry is intended
+to stay in the native helper, outside the page and browser process. This path
+is incomplete in this checkout: `src/security_key/device.rs`, which the
+helper references, is absent. The source therefore does not establish working
+USB assertions or the backend's handling of user presence and verification.
+
+Navigation or view retirement cancels pending work. The browser's helper
+guard sends `SIGKILL` to the helper's process group when the owning task is
+dropped, including its dialogs. A cancelled helper dialog returns denial in
+the helper's orchestration, but cancellation of an in-flight device operation
+has not been established. No live Google acceptance or real hardware-key
+acceptance is claimed by this routing description.
 
 ### Username and password autofill
 
