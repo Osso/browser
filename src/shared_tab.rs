@@ -29,7 +29,11 @@ pub enum SharedCommand {
     Open(String),
     Fill(String, String),
     Type(String, String),
-    EnpassFill { origin: String, username: String },
+    EnpassFill {
+        origin: String,
+        username: String,
+        caller: Option<UnixStream>,
+    },
 }
 
 impl fmt::Debug for SharedCommand {
@@ -258,13 +262,49 @@ fn handle_connection(
     };
     let parsed = parse_request(&request);
     let result = match parsed {
-        Ok((_, _, SharedCommand::EnpassFill { .. })) if !cli_peer::is_installed_cli(&stream) => {
-            Err("denied".into())
+        Ok((
+            tab,
+            instance,
+            SharedCommand::EnpassFill {
+                origin, username, ..
+            },
+        )) => {
+            if !cli_peer::is_installed_cli(&stream) {
+                Err("denied".into())
+            } else {
+                stream
+                    .try_clone()
+                    .map_err(|_| "unavailable".to_owned())
+                    .and_then(|caller| {
+                        dispatch_command(
+                            tab,
+                            instance,
+                            SharedCommand::EnpassFill {
+                                origin,
+                                username,
+                                caller: Some(caller),
+                            },
+                            dispatch,
+                        )
+                    })
+            }
         }
         Ok((tab, instance, command)) => dispatch_command(tab, instance, command, dispatch),
         Err(error) => Err(error),
     };
     let _ = write_response(&mut stream, result);
+}
+
+/// The CLI shuts down writing after its request, but still holds the read half for the reply.
+/// A full close sets POLLHUP; POLLRDHUP alone is expected and is not cancellation.
+pub(crate) fn caller_connected(stream: &UnixStream) -> bool {
+    let mut poll = libc::pollfd {
+        fd: stream.as_raw_fd(),
+        events: 0,
+        revents: 0,
+    };
+    // SAFETY: poll borrows a single initialized entry without blocking.
+    unsafe { libc::poll(&mut poll, 1, 0) == 0 }
 }
 
 fn peer_is_owner(stream: &UnixStream) -> bool {
@@ -377,7 +417,21 @@ fn parse_enpass_fill(argument: &str) -> Result<SharedCommand, String> {
     {
         return Err("invalid account request".into());
     }
-    Ok(SharedCommand::EnpassFill { origin, username })
+    Ok(SharedCommand::EnpassFill {
+        origin,
+        username,
+        caller: None,
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn agent_fill_cancels_on_full_close_not_request_half_close() {
+    let (client, server) = UnixStream::pair().unwrap();
+    client.shutdown(std::net::Shutdown::Write).unwrap();
+    assert!(caller_connected(&server));
+    drop(client);
+    assert!(!caller_connected(&server));
 }
 
 fn parse_selector_text(argument: &str) -> Result<[String; 2], String> {
