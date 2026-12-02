@@ -478,6 +478,30 @@ impl PanelLayout {
         })
     }
 
+    pub(crate) fn expand_nav_items(&self, items: Vec<NavItem>) -> Vec<NavItem> {
+        let explicit: HashSet<_> = items
+            .iter()
+            .filter_map(|item| match item {
+                NavItem::Panel(id) => Some(*id),
+                _ => None,
+            })
+            .collect();
+        let mut implicit = self
+            .expanded_nav_ids()
+            .into_iter()
+            .filter(|id| !explicit.contains(id))
+            .map(NavItem::Panel);
+        let mut expanded = Vec::new();
+        for item in items {
+            if item == NavItem::Panels {
+                expanded.extend(&mut implicit);
+            } else {
+                expanded.push(item);
+            }
+        }
+        expanded
+    }
+
     fn retain_nav_order(&mut self) {
         if self.nav_order.is_none() {
             self.nav_order = Some(self.expanded_nav_ids());
@@ -582,16 +606,21 @@ impl PanelLayout {
         }
     }
 
-    pub(crate) fn order_by_nav(&mut self, tokens: &str) {
-        let ranks: std::collections::HashMap<_, _> = tokens
-            .split_whitespace()
+    fn nav_panel_ranks(&self, items: Vec<NavItem>) -> std::collections::HashMap<PanelId, usize> {
+        self.expand_nav_items(items)
+            .into_iter()
             .enumerate()
-            .filter_map(|(index, token)| Some((nav_panel_id(token)?, index)))
-            .collect();
-        self.panels
-            .sort_by_key(|panel| ranks.get(&panel.id).copied().unwrap_or(usize::MAX));
-        self.auxiliary
-            .sort_by_key(|panel| ranks.get(&panel.id).copied().unwrap_or(usize::MAX));
+            .filter_map(|(index, item)| match item {
+                NavItem::Panel(id) => Some((id, index)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub(crate) fn order_by_nav(&mut self, items: Vec<NavItem>) {
+        let ranks = self.nav_panel_ranks(items);
+        self.panels.sort_by_key(|panel| ranks[&panel.id]);
+        self.auxiliary.sort_by_key(|panel| ranks[&panel.id]);
     }
 
     #[cfg(test)]
@@ -622,6 +651,7 @@ impl PanelLayout {
 
     pub fn route_tab(
         &self,
+        nav_layout: &str,
         current: PanelId,
         url: &str,
         container: Option<&str>,
@@ -630,7 +660,17 @@ impl PanelLayout {
         let mut rules = self.active_move_rules().peekable();
         rules.peek()?;
         let matching = rules.filter(|(_, rule)| rule.matches(url, container, top_level));
-        let best = matching.min_by_key(|(_, rule)| std::cmp::Reverse(rule.specificity()));
+        let ranks = std::cell::LazyCell::new(|| {
+            self.nav_panel_ranks(nav_items(nav_layout).expect("validated nav layout"))
+        });
+        let best = matching.min_by(|(left_id, left), (right_id, right)| {
+            let by_specificity = right.specificity().cmp(&left.specificity());
+            if by_specificity.is_eq() && left_id != right_id {
+                ranks[left_id].cmp(&ranks[right_id])
+            } else {
+                by_specificity
+            }
+        });
         if let Some((id, _)) = best {
             return (id != current).then_some(id);
         }
@@ -697,8 +737,8 @@ impl PanelLayout {
 #[cfg(test)]
 mod tests {
     use super::{
-        AuxiliaryPanel, AuxiliaryPanelKind, CustomPanelIcon, MoveRule, NewTabButton, Panel,
-        PanelIcon, PanelLayout,
+        AuxiliaryPanel, AuxiliaryPanelKind, CustomPanelIcon, DEFAULT_NAV_LAYOUT, MoveRule,
+        NewTabButton, Panel, PanelIcon, PanelLayout,
     };
     use crate::containers::ContainerColor;
 
@@ -806,15 +846,30 @@ mod tests {
             ..Panel::default()
         });
         let url = "https://notes.example/work";
-        assert_eq!(layout.route_tab(0, url, Some("work"), true), Some(notes));
-        assert_eq!(layout.route_tab(0, url, Some("work"), false), None);
-        assert_eq!(layout.route_tab(0, url, None, true), None);
         assert_eq!(
-            layout.route_tab(notes, "https://elsewhere.example/", Some("work"), true),
+            layout.route_tab(DEFAULT_NAV_LAYOUT, 0, url, Some("work"), true),
+            Some(notes)
+        );
+        assert_eq!(
+            layout.route_tab(DEFAULT_NAV_LAYOUT, 0, url, Some("work"), false),
+            None
+        );
+        assert_eq!(
+            layout.route_tab(DEFAULT_NAV_LAYOUT, 0, url, None, true),
+            None
+        );
+        assert_eq!(
+            layout.route_tab(
+                DEFAULT_NAV_LAYOUT,
+                notes,
+                "https://elsewhere.example/",
+                Some("work"),
+                true
+            ),
             Some(0)
         );
         assert_eq!(
-            layout.route_tab(notes, "about:blank", Some("work"), true),
+            layout.route_tab(DEFAULT_NAV_LAYOUT, notes, "about:blank", Some("work"), true),
             None
         );
     }
@@ -846,16 +901,31 @@ mod tests {
             }],
             ..Panel::default()
         });
-        assert_eq!(layout.route_tab(0, url, Some("work"), true), Some(strict));
-        assert_eq!(layout.route_tab(strict, url, Some("work"), true), None);
-        assert_eq!(layout.route_tab(0, url, None, true), Some(broad));
+        assert_eq!(
+            layout.route_tab(DEFAULT_NAV_LAYOUT, 0, url, Some("work"), true),
+            Some(strict)
+        );
+        assert_eq!(
+            layout.route_tab(DEFAULT_NAV_LAYOUT, strict, url, Some("work"), true),
+            None
+        );
+        assert_eq!(
+            layout.route_tab(DEFAULT_NAV_LAYOUT, 0, url, None, true),
+            Some(broad)
+        );
         let mut panel = layout.find(strict).unwrap().clone();
         panel.move_rules[0].disabled = true;
         layout.update(panel);
         let reloaded: PanelLayout = toml::from_str(&toml::to_string(&layout).unwrap()).unwrap();
-        assert_eq!(reloaded.route_tab(0, url, Some("work"), true), Some(broad));
+        assert_eq!(
+            reloaded.route_tab(DEFAULT_NAV_LAYOUT, 0, url, Some("work"), true),
+            Some(broad)
+        );
         layout.reorder(other, broad);
-        assert_eq!(layout.route_tab(0, url, None, true), Some(other));
+        assert_eq!(
+            layout.route_tab(DEFAULT_NAV_LAYOUT, 0, url, None, true),
+            Some(other)
+        );
     }
 
     #[test]
@@ -899,7 +969,10 @@ mod tests {
         assert_eq!(shortcut.container, None);
         assert_eq!(saved.move_rules.len(), 1);
         assert_eq!(saved.move_rules[0].container, None);
-        assert_eq!(layout.route_tab(0, url, None, true), None);
+        assert_eq!(
+            layout.route_tab(DEFAULT_NAV_LAYOUT, 0, url, None, true),
+            None
+        );
     }
 
     #[test]

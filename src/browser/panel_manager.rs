@@ -114,12 +114,9 @@ impl Browser {
         }
         let current = self.tree.panel(id)?;
         let top_level = self.tree.parent_tab(id).is_none();
-        self.prefs.borrow().panel_layout().route_tab(
-            current,
-            &tab.url,
-            tab.container.as_deref(),
-            top_level,
-        )
+        self.prefs
+            .borrow()
+            .route_tab(current, &tab.url, tab.container.as_deref(), top_level)
     }
 
     pub(super) fn drop_tab_on_panel(

@@ -1,7 +1,5 @@
 //! The persisted mixed order after applying launcher visibility and overflow.
 
-use std::collections::HashSet;
-
 use gpui_kit::Pixels;
 
 use super::{Browser, NavMode, control_token, style};
@@ -90,21 +88,9 @@ impl NavPlan {
         hide: impl Fn(PanelId) -> bool,
     ) -> Self {
         let layout = prefs.panel_layout();
-        let ordered_ids = layout.expanded_nav_ids();
-        let explicit: HashSet<_> = items
-            .iter()
-            .filter_map(|item| match item {
-                NavItem::Panel(id) => Some(*id),
-                _ => None,
-            })
-            .collect();
-        let mut implicit = ordered_ids.into_iter().filter(|id| !explicit.contains(id));
         let mut plan = Self::default();
-        for item in items {
+        for item in layout.expand_nav_items(items) {
             match item {
-                NavItem::Panels => implicit
-                    .by_ref()
-                    .for_each(|id| plan.add_panel(layout, id, &hide)),
                 NavItem::Panel(id) => plan.add_panel(layout, id, &hide),
                 other => plan.add_static(prefs, other, mode),
             }

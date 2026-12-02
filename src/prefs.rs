@@ -15,6 +15,9 @@ mod snapshots;
 pub(crate) use shortcuts::shortcut_for_event;
 
 use crate::panel_layout::{DEFAULT_NAV_LAYOUT, Panel, PanelLayout, nav_items};
+use crate::tabs::PanelId;
+
+const NAV_LAYOUT: &str = "sidebar.nav_layout";
 
 const PANEL_LAYOUT: &str = "panel_layout";
 
@@ -357,7 +360,7 @@ static PREFS: &[PrefEntry] = &[
         "Show Recently closed in the sidebar footer unless it is in the navigation layout.",
     ),
     PrefEntry {
-        name: "sidebar.nav_layout",
+        name: NAV_LAYOUT,
         kind: PrefKind::String,
         default: PrefValueRef::Str(DEFAULT_NAV_LAYOUT),
         description: "Space-separated navigation items: panels, add_tp, settings, search, bookmarks, history, recently_closed, create_snapshot, remute_audio_tabs, collapse, expand, sp-0 (spacer) or sd-0 (delimiter).",
@@ -511,15 +514,26 @@ impl Prefs {
     }
 
     pub(crate) fn save_nav_order(&mut self, tokens: String) -> Result<(), String> {
-        nav_items(&tokens)?;
+        let items = nav_items(&tokens)?;
         let mut layout = self.panel_layout.clone();
-        layout.order_by_nav(&tokens);
+        layout.order_by_nav(items);
         let mut values = self.modified.clone();
-        values.insert("sidebar.nav_layout".into(), PrefValue::Str(tokens));
+        values.insert(NAV_LAYOUT.into(), PrefValue::Str(tokens));
         write_preferences(&self.path, &values, &layout)?;
         self.panel_layout = layout;
         self.modified = values;
         Ok(())
+    }
+
+    pub(crate) fn route_tab(
+        &self,
+        current: PanelId,
+        url: &str,
+        container: Option<&str>,
+        top_level: bool,
+    ) -> Option<PanelId> {
+        self.panel_layout
+            .route_tab(self.str(NAV_LAYOUT), current, url, container, top_level)
     }
 
     pub(crate) fn clear_panel_container(&mut self, id: &str) -> Result<(), String> {
@@ -700,7 +714,7 @@ fn normalize_value(pref: &PrefEntry, value: PrefValue) -> Result<PrefValue, Stri
 
 fn validate_value(pref: &PrefEntry, value: &PrefValue) -> Result<(), String> {
     match (pref.kind, value) {
-        (PrefKind::String, PrefValue::Str(value)) if pref.name == "sidebar.nav_layout" => {
+        (PrefKind::String, PrefValue::Str(value)) if pref.name == NAV_LAYOUT => {
             nav_items(value).map(|_| ())
         }
         (PrefKind::String, PrefValue::Str(value))
@@ -897,6 +911,41 @@ mod tests {
                 .is_none()
         );
         assert!(!loaded.bool("sidebar.nav_counts"));
+    }
+
+    #[test]
+    fn routing_ties_follow_loaded_and_live_nav_layout() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prefs.toml");
+        fs::write(
+            &path,
+            r#"
+            "sidebar.nav_layout" = "panel-0 panel-2 panels"
+            [panel_layout]
+            next_id = 3
+            nav_order = [0, 2, 1]
+            [[panel_layout.panels]]
+            id = 0
+            [[panel_layout.panels]]
+            id = 1
+            move_rules = [{ url = "docs.example" }]
+            [[panel_layout.panels]]
+            id = 2
+            move_rules = [{ url = "docs.example" }]
+        "#,
+        )
+        .unwrap();
+        let destination =
+            |prefs: &Prefs| prefs.route_tab(0, "https://docs.example/atlas", None, true);
+        let mut prefs = Prefs::load(&path).unwrap();
+        assert_eq!(destination(&prefs), Some(2));
+        prefs
+            .set(NAV_LAYOUT, PrefValue::Str("panel-0 panels panel-2".into()))
+            .unwrap();
+        assert_eq!(destination(&prefs), Some(1));
+        assert_eq!(destination(&Prefs::load(&path).unwrap()), Some(1));
+        prefs.reset(NAV_LAYOUT).unwrap();
+        assert_eq!(destination(&prefs), Some(2));
     }
 
     #[test]
