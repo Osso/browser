@@ -118,14 +118,24 @@ def reopen(probe, title, target):
     probe.seat.click(*probe.menu_item(target, depth=1))
 
 
+def navigate_unassigned(probe, title, new=False):
+    # The isolation fixture assigns 127.0.0.1 to Work. Reopen in is disabled
+    # for a forced container; the same loopback server also accepts localhost.
+    if new:
+        probe.seat.key("t", CTRL)
+    probe.navigate_url(probe.server.url(title).replace("127.0.0.1", "localhost"))
+    probe.page(f"{title} document")
+
+
 def check_reopen(probe, normal, profile):
     probe.navigate("Cedar", new=True)
     wait_for("normal Cedar favicon was not cached", lambda: has_cedar_icon(profile))
+    navigate_unassigned(probe, "Cedar")
     reopen(probe, "Cedar", "New private window")
     private = window_id(probe, "Cedar", private=True)
     focus(probe.seat, normal)
     probe.rows("Birch")
-    probe.navigate("Amber", new=True)
+    navigate_unassigned(probe, "Amber", new=True)
     reopen(probe, "Amber", "Reopen in private window")
     require(window_id(probe, "Amber", private=True) == private, "existing private window was not reused")
     focus(probe.seat, normal)
