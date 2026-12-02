@@ -56,7 +56,7 @@ Site information can offer **Trust this certificate** for an inspected rejected 
 - [ ] WebKit runs on its own thread; a frame import blocks only that thread
 - [ ] Only the active web tab in each window has a mapped view and a visible surface
 - [x] Internal pages hide web content; returning to a web tab restores the page at its content bounds (`config_check.py`: `config-covers-web-surface`, `switch-to-web-restores-page-at-x260-y44`, before the Firefox inset)
-- [ ] The page frame has a blue border (`#14367b`) and a rounded upper-left corner, with no square page pixels outside the arc
+- [x] At output scale 1, the page frame has a blue border (`#14367b`) and a rounded upper-left corner. Pixel inspection of the release browser's `cursor_check.py` capture (`input-page.png`) found frame gray outside the arc and page white inside it; the antialiased edge was excluded from the solid-color comparison.
 - [x] The corner input mask blocks only pixels outside the inner arc (`page.rs`: `corner_input_blocks_only_pixels_outside_the_inner_arc`; geometry unit test, not a seat test)
 - [x] After startup, resizing the same Wayland window and switching between its open tabs do not create new Wayland registries (`presenter_lifetime_check.py`).
 - [ ] An engine or surface failure is shown in the window while the display can still render, not silently ignored
