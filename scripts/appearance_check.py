@@ -505,7 +505,7 @@ CASES = {
                                             "sidebar.nav_layout": TOP_HISTORY_NAV_LAYOUT}),
     "adornments": (adornment_case, {
         "tabs.unread_mark": True, "tabs.colorize": True,
-        "tabs.badge_rules": "title:^Cedar$; value:42; urgent; bg:#ff00ff",
+        "tabs.badge_rules": "title:^Cedar$; value:42; urgent; bg:magenta",
     }),
     **{
         f"panel-urgent-pin-{position}": (lambda probe, pos=position: panel_urgent_pin_case(probe, pos), {
