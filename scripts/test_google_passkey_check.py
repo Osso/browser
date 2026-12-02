@@ -1,0 +1,46 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from google_passkey_check import prepare_profile, reached_settings
+
+
+class GoogleAcceptanceTest(unittest.TestCase):
+    def test_only_protected_result_in_throwaway_profile_counts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env, session = prepare_profile(root, root / "owner.sock")
+            self.assertEqual(Path(env["XDG_DATA_HOME"]), root / "data")
+            self.assertEqual(
+                (root / "state/enpass-gui/socket").readlink(), root / "owner.sock"
+            )
+            self.assertFalse(reached_settings(session))
+            record = json.loads(session.read_text())
+            tab = record["windows"][0]["tabs"][0]
+            for url, title, accepted in [
+                ("https://accounts.google.com/", "There was a problem", False),
+                (
+                    "https://myaccount.google.com/intro/signinoptions/passkeys",
+                    "Passkeys",
+                    False,
+                ),
+                (
+                    "https://myaccount.google.com/signinoptions/passkeys",
+                    "Google sign-in",
+                    False,
+                ),
+                (
+                    "https://myaccount.google.com.evil.test/signinoptions/passkeys",
+                    "Passkeys",
+                    False,
+                ),
+                (
+                    "https://myaccount.google.com/u/0/signinoptions/passkeys",
+                    "Passkeys and security keys",
+                    True,
+                ),
+            ]:
+                tab.update(url=url, title=title)
+                session.write_text(json.dumps(record))
+                self.assertEqual(reached_settings(session), accepted, url)

@@ -70,7 +70,7 @@ browser integration and the Enpass app specs below for the socket contracts.
 ## Known gaps (current cycle)
 
 - VERIFIED on release `7497daa`: `scripts/logins_check.py::check_inline` passed for separate email and password pages. The fake socket recorded no password request on the email page. A separate real Enpass run in a private seat with a temporary vault verified both inline fills and the existing toolbar flow. Screenshots: `/tmp/browser-inline-release-d5ma690a/real/username-focused-key.png`, `password-focused-key.png` and `inline-enpass-approval.png`. `assets/enpass/inline.test.js` and `fill.test.js` cover untrusted clicks and stale, hidden or retyped targets.
-- [ ] Real-website acceptance, including Google sign-in, is UNVERIFIED. The browser seat checks use local fixtures.
+- [ ] Google acceptance is distinct from a local fixture pass. Run `python scripts/google_passkey_check.py` in the owner's graphical session. It opens a fresh ordinary browser profile at Google sign-in, connected only to the running Enpass socket. Use the field key for the username and choose Enpass for the passkey. Do not use an alternate sign-in method. The check requires both an Enpass assertion for `accounts.google.com` and arrival at the protected Google passkey settings page. It does not capture PINs, page contents, or assertions.
 - [ ] Add dedicated browser checks for passkey injection boundaries, stale document rejection and the native one-pending-request-per-view rule.
 
 ## Out of scope

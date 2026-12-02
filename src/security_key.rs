@@ -50,7 +50,13 @@ async fn run_helper<T: DeserializeOwned>(mode: &str, message: &impl serde::Seria
 pub async fn choose_and_request_assertion(request: &Request) -> Result<Reply> {
     let prompt = serde_json::json!({"origin": request.origin});
     match run_helper("choose", &prompt).await? {
-        Provider::Enpass => enpass::request_assertion(request).await,
+        Provider::Enpass => {
+            let reply = enpass::request_assertion(request).await?;
+            if matches!(reply, Reply::Assertion { .. }) {
+                log::debug!(target: "browser::passkey_receipt", "Enpass assertion for {}", request.origin);
+            }
+            Ok(reply)
+        }
         Provider::Usb => {
             run_helper(
                 "usb",
