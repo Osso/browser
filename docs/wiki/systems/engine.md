@@ -114,6 +114,22 @@ as `window.close()`, which would request closure of the replacement tab with
 the same ID. The same retirement path serves explicit closes and failed
 pending-view attachment.
 
+## Opt-in shared tab
+
+The [browser spec](../../specs/browser.md#share-one-existing-tab) defines the
+shared-tab contract; this section does not claim acceptance. An ordinary launch
+shares no tab. `deploy.sh --share-tab SAVED_ID ORIGIN` passes the opt-in to the
+browser, which uses ordinary session restore rather than a separate profile or
+window. The saved ID must identify exactly one tab across restored windows; the
+shared endpoint must map that saved ID to its exact runtime tab, not an active or
+otherwise selected substitute.
+
+`browser-cli --browser shared --tab SAVED_ID` addresses that tab through a
+same-user socket. Commands are limited to the tab's original container and the
+exact specified origin. Private tabs are excluded. Native prompts, including
+Enpass dialogs, are not automation targets. Restart without `--share-tab` to
+stop sharing.
+
 ## Enpass view and message routing
 
 The browser connects directly to the running Enpass app. See the
