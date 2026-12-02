@@ -275,6 +275,7 @@ impl Browser {
             | Event::Favicon { tab, .. }
             | Event::Navigation { tab, .. }
             | Event::SessionHistory { tab, .. }
+            | Event::PageContextMenu { tab, .. }
             | Event::Cursor { tab, .. }
             | Event::OpenInlineLogins { tab, .. }
             | Event::LoginEligibility { tab, .. } => self.is_unloaded(tab),

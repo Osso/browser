@@ -396,7 +396,13 @@ impl Browser {
                 self.update_tab(tab, |state| state.site_connection = connection);
                 self.sync_site_connection(tab, cx);
             }
-            Event::Loading { tab, loading } => self.update_loading(tab, loading, window, cx),
+            Event::Loading { tab, loading } => {
+                if loading && self.page_menu_is_for(tab) {
+                    self.close_tab_menu(cx);
+                    self.focus_content(window, cx);
+                }
+                self.update_loading(tab, loading, window, cx);
+            }
             Event::Audio {
                 tab,
                 playing,
@@ -436,6 +442,14 @@ impl Browser {
                 can_back,
                 can_forward,
             } => self.update_navigation(tab, can_back, can_forward, window, cx),
+            Event::PageContextMenu {
+                tab,
+                invocation,
+                position,
+                rows,
+            } => {
+                self.open_page_context_menu(tab, invocation, position, rows, window, cx);
+            }
             Event::Cursor { tab, cursor } => self.update_page_cursor(tab, cursor, cx),
             Event::LoginEligibility { tab, eligible } => {
                 self.update_login_eligibility(tab, eligible, window, cx)
@@ -678,9 +692,7 @@ impl Browser {
             ToolbarEvent::Stop => self.engine.send(Command::Stop(self.active)),
             ToolbarEvent::ToggleLogins => self.toggle_logins(window, cx),
             ToolbarEvent::BookmarkPage => self.bookmark_from_toolbar(window, cx),
-            ToolbarEvent::TrustRejectedCertificate { tab, uri, sha256 }
-                if *tab == self.active =>
-            {
+            ToolbarEvent::TrustRejectedCertificate { tab, uri, sha256 } if *tab == self.active => {
                 self.engine.send(Command::TrustRejectedCertificate {
                     tab: *tab,
                     uri: uri.clone(),

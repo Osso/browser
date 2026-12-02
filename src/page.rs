@@ -117,6 +117,10 @@ impl Page {
         self.focus.focus(window, cx);
     }
 
+    pub fn window_position(&self, x: i32, y: i32) -> Point<Pixels> {
+        self.origin + point(px(x as f32), px(y as f32))
+    }
+
     pub fn has_tab_surface(&self, tab: TabId) -> bool {
         self.surfaces.contains_key(&tab)
     }

@@ -5,6 +5,7 @@ mod containers;
 mod keyboard;
 mod layout;
 mod operations;
+mod page;
 mod panel;
 mod paste;
 mod sorting;
@@ -40,8 +41,9 @@ pub(super) struct TabMenu {
     trail: Vec<usize>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) enum Target {
+    Page(page::PageTarget),
     Tab(TabId),
     Panel(PanelId),
     NewTab(PanelId),
@@ -80,6 +82,7 @@ enum Row {
 
 #[derive(Clone)]
 pub(super) enum Action {
+    PageItem { id: u32, paste: bool },
     Undo,
     Mute(bool),
     Reload,
@@ -202,6 +205,7 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.close_tab_menu(cx);
         self.close_logins(cx);
         self.close_bookmark_popup(window, cx);
         self.hidden_panels_open = false;
@@ -217,11 +221,18 @@ impl Browser {
     }
 
     pub(super) fn close_tab_menu(&mut self, cx: &mut Context<Self>) -> bool {
-        let was_open = self.tab_menu.take().is_some();
-        if was_open {
-            cx.notify();
+        let Some(menu) = self.tab_menu.take() else {
+            return false;
+        };
+        if let Target::Page(target) = menu.target {
+            self.engine
+                .send(crate::engine::Command::DismissPageContextMenu {
+                    tab: target.tab,
+                    invocation: target.invocation,
+                });
         }
-        was_open
+        cx.notify();
+        true
     }
 
     pub(super) fn render_tab_menu(
@@ -230,7 +241,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) -> Option<Deferred> {
         let popup = self.tab_menu.as_ref()?;
-        let menu = self.entries_for_target(popup.target, cx)?;
+        let menu = self.entries_for_target(popup.target.clone(), cx)?;
         let viewport = window.viewport_size();
         let backdrop = div()
             .absolute()
@@ -486,6 +497,7 @@ impl Browser {
             return;
         };
         match menu.target {
+            Target::Page(target) => self.activate_page_menu_item(target, action, window, cx),
             Target::Tab(tab) => {
                 let ids = self.selection.menu_targets(&self.tree, tab);
                 self.finish_search_menu_action(super::SidebarView::Tabs, window, cx);

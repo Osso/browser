@@ -106,7 +106,8 @@ impl Browser {
                 self.copy_tabs_to_container(ids, destination, window, cx)
             }
             Action::ConfigureSite(tab) => self.open_site_editor(tab, window, cx),
-            Action::NewInContainer(_)
+            Action::PageItem { .. }
+            | Action::NewInContainer(_)
             | Action::CreateContainer
             | Action::ManageContainers
             | Action::ManageShortcuts

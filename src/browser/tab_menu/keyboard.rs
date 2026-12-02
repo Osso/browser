@@ -6,6 +6,7 @@ use crate::tabs::Direction;
 impl Browser {
     pub(super) fn entries_for_target(&self, target: Target, cx: &App) -> Option<Menu> {
         let menu = match target {
+            Target::Page(target) => target.menu(),
             Target::Tab(tab) => {
                 self.tab_menu_entries(&self.selection.menu_targets(&self.tree, tab), cx)?
             }
@@ -25,7 +26,7 @@ impl Browser {
         let Some(popup) = self.tab_menu.as_ref() else {
             return false;
         };
-        let Some(menu) = self.entries_for_target(popup.target, cx) else {
+        let Some(menu) = self.entries_for_target(popup.target.clone(), cx) else {
             return true;
         };
         let (opened, current, selection) = menu.visible_menu(&popup.trail);
@@ -47,7 +48,7 @@ impl Browser {
         let Some(popup) = self.tab_menu.as_ref() else {
             return false;
         };
-        if let Some(menu) = self.entries_for_target(popup.target, cx) {
+        if let Some(menu) = self.entries_for_target(popup.target.clone(), cx) {
             let (opened, current, selected) = menu.visible_menu(&popup.trail);
             let next = current.next_choice(selected, direction);
             self.highlight_menu_row(opened, next, cx);
