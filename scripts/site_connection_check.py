@@ -253,7 +253,13 @@ class SiteCheck(ToolbarCheck):
         raise AssertionError("Could not locate the visible session trust action")
 
     def trust_and_reject_replacement(
-        self, first_url, first_request, replacement_url, replacement_request
+        self,
+        first_url,
+        first_request,
+        other_host_url,
+        other_host_request,
+        replacement_url,
+        replacement_request,
     ):
         self.location(first_url, lambda: self.navigate(first_url))
         self.page_heading("unacceptable tls certificate")
@@ -266,6 +272,14 @@ class SiteCheck(ToolbarCheck):
         self.page_heading("tls ready")
         if not first_request.wait(5):
             raise AssertionError("Trust gesture did not retry the rejected request")
+
+        self.seat.key("Escape")
+        self.location(other_host_url, lambda: self.navigate(other_host_url))
+        self.page_heading("unacceptable tls certificate")
+        self.click_site()
+        self.popup(TITLE, REJECTED, "hostname", "127.0.0.1")
+        if other_host_request.is_set():
+            raise AssertionError("The certificate was trusted for a different hostname")
 
         self.seat.key("Escape")
         self.location(replacement_url, lambda: self.navigate(replacement_url))
@@ -297,6 +311,9 @@ def run_trust_rotation(binary, out, directory):
         first_port, first_request, _ = stack.enter_context(
             serve_page(directory, cert="trust-first")
         )
+        other_host_port, other_host_request, _ = stack.enter_context(
+            serve_page(directory, cert="trust-first")
+        )
         replacement_port, replacement_request, _ = stack.enter_context(
             serve_page(directory, cert="trust-replacement")
         )
@@ -310,6 +327,8 @@ def run_trust_rotation(binary, out, directory):
             lambda: check.trust_and_reject_replacement(
                 f"https://localhost:{first_port}/rejected",
                 first_request,
+                f"https://127.0.0.1:{other_host_port}/rejected",
+                other_host_request,
                 f"https://localhost:{replacement_port}/rejected",
                 replacement_request,
             ),
@@ -324,20 +343,37 @@ def run_suite(binary, out, directory):
             serve_page(directory, cert="trust-first")
         )
         https = f"https://localhost:{tls_port}/"
+        other_host_port, other_host_request, _ = stack.enter_context(
+            serve_page(directory, cert="trust-first")
+        )
         replacement_port, replacement_request, _ = stack.enter_context(
             serve_page(directory, cert="trust-replacement")
         )
-        wrong_port, rejected, _ = stack.enter_context(serve_page(directory, cert="wrong-host"))
-        port, received, release = stack.enter_context(serve_page(directory, redirect_to=https))
+        wrong_port, rejected, _ = stack.enter_context(
+            serve_page(directory, cert="wrong-host")
+        )
+        port, received, release = stack.enter_context(
+            serve_page(directory, redirect_to=https)
+        )
         http = f"http://localhost:{port}"
-        seat = stack.enter_context(Seat([str(binary)], out, env={"RUST_LOG": "browser=debug,warn"}, scale=1.0))
+        seat = stack.enter_context(
+            Seat([str(binary)], out, env={"RUST_LOG": "browser=debug,warn"}, scale=1.0)
+        )
         seat.wait_for_window("browser")
         check = SiteCheck(seat, http)
-        check.check("certificate-not-typed-address", lambda: check.certificate(https, http))
+        check.check(
+            "certificate-not-typed-address", lambda: check.certificate(https, http)
+        )
         check.check("escape-space-enter", check.keyboard)
-        check.check("pending-clears-certificate", lambda: check.pending(http + "/pending", received, release))
+        check.check(
+            "pending-clears-certificate",
+            lambda: check.pending(http + "/pending", received, release),
+        )
         check.check("unencrypted-http", check.plain_http)
-        check.check("redirect-final-origin", lambda: check.redirect(f"http://127.0.0.1:{port}/redirect"))
+        check.check(
+            "redirect-final-origin",
+            lambda: check.redirect(f"http://127.0.0.1:{port}/redirect"),
+        )
         check.check("keyboard-back-and-forward", check.back_and_forward)
         check.check("internal-and-tab-switch", check.tabs)
         check.check(
@@ -345,6 +381,8 @@ def run_suite(binary, out, directory):
             lambda: check.trust_and_reject_replacement(
                 f"https://localhost:{tls_port}/rejected",
                 tls_request,
+                f"https://127.0.0.1:{other_host_port}/rejected",
+                other_host_request,
                 f"https://localhost:{replacement_port}/rejected",
                 replacement_request,
             ),
