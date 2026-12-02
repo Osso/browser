@@ -1,5 +1,6 @@
-(function fillLogin(origin, documentId, username, password, inline = false) {
+(function fillLogin(origin, documentId, username, password, inline) {
   "use strict";
+  if (inline === undefined) inline = false;
 
   function isExposedInViewport(input) {
     const rect = input.getBoundingClientRect();
