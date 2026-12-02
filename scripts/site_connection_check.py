@@ -29,7 +29,7 @@ from layout import (
     page_crop,
     seat_px,
 )
-from seat import RangeHandler, Seat
+from seat import RangeHandler, Seat, is_unused_tmp_directory
 from toolbar_check import ToolbarCheck, ocr
 
 TITLE = "site information"
@@ -529,8 +529,8 @@ def main():
     parser.add_argument("--trust-rotation-only", action="store_true")
     args = parser.parse_args()
     out = args.out.resolve()
-    if not out.is_relative_to("/tmp") or (out.exists() and any(out.iterdir())):
-        parser.error("out must be a new or empty path under /tmp")
+    if not is_unused_tmp_directory(out):
+        parser.error("out must be a new or empty directory under /tmp")
     binary = args.binary.resolve()
     if args.fixture_directory:
         runner = run_trust_rotation if args.trust_rotation_only else run_suite

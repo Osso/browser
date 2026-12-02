@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 from layout import ROOT, page_point
 from links_check import navigate
 from PIL import Image
-from seat import RangeHandler, Seat, serve_fixtures
+from seat import RangeHandler, Seat, is_unused_tmp_directory, serve_fixtures
 
 REDDIT = "www.reddit.com"
 APEX = "reddit.com:8080"
@@ -207,8 +207,8 @@ def main():
     parser.add_argument("--inside-netns", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     out = args.out.resolve()
-    if not out.is_relative_to("/tmp") or (out.exists() and any(out.iterdir())):
-        parser.error("out must be a new or empty path under /tmp")
+    if not is_unused_tmp_directory(out):
+        parser.error("out must be a new or empty directory under /tmp")
     binary = args.binary.resolve()
     if args.inside_netns:
         if {name for _, name in socket.if_nameindex()} != {"lo"}:

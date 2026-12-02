@@ -19,7 +19,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
 
 from layout import ROOT, page_crop
-from seat import Seat
+from seat import Seat, is_unused_tmp_directory
 from site_connection_check import SiteCheck, make_certificate, serve_page
 from toolbar_check import ocr
 
@@ -209,7 +209,7 @@ def main():
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     out, binary = args.out.resolve(), args.binary.resolve()
-    if not out.is_relative_to("/tmp") or (out.exists() and any(out.iterdir())):
+    if not is_unused_tmp_directory(out):
         parser.error("out must be a new or empty directory under /tmp")
     if not binary.is_file():
         parser.error(f"browser binary does not exist: {binary}")

@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 from layout import ROOT
-from seat import Seat
+from seat import Seat, is_unused_tmp_directory
 
 WIDTH = 1280
 HEIGHT = 720
@@ -262,8 +262,8 @@ def main() -> int:
     args = parser.parse_args()
     out = args.out.resolve()
     binary = args.binary.resolve()
-    if not out.is_relative_to("/tmp") or (out.exists() and any(out.iterdir())):
-        parser.error("out must be a new or empty path under /tmp")
+    if not is_unused_tmp_directory(out):
+        parser.error("out must be a new or empty directory under /tmp")
     if not binary.is_file():
         parser.error(f"browser binary does not exist: {binary}")
     out.mkdir(parents=True, exist_ok=True)

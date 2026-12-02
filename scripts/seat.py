@@ -139,6 +139,14 @@ animations {{
 """
 
 
+def is_unused_tmp_directory(path: Path) -> bool:
+    """Accept only a new or empty directory strictly below /tmp."""
+    path = path.resolve()
+    return Path("/tmp") in path.parents and (
+        not path.exists() or (path.is_dir() and not any(path.iterdir()))
+    )
+
+
 OCR_TIMEOUT_SECONDS = 15
 
 
