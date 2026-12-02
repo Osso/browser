@@ -10,6 +10,7 @@ import argparse
 import json
 import os
 import re
+import secrets
 import shutil
 import signal
 import socket
@@ -51,7 +52,6 @@ POPUP = (ADDRESS_RIGHT - 308, TOOLBAR_HEIGHT, ADDRESS_RIGHT, TOOLBAR_HEIGHT + 13
 POPUP_MESSAGE = (POPUP[0] + 9, POPUP[1] + 8, POPUP[2] - 9, POPUP[1] + 71)
 SECOND_ACCOUNT = (POPUP[0] + 95, TOOLBAR_HEIGHT + 96)
 FAKE_PASSWORD = 'fake-rp-secret-"\\-\0🗝'
-FAKE_TICKET = "A" * 43
 ACCOUNTS = [
     {"id": "other", "title": "Work account", "username": "work.user"},
     {"id": "rp", "title": "Test RP Login", "username": "test-rp-user"},
@@ -78,10 +78,11 @@ class EnpassRequest(socketserver.StreamRequestHandler):
             if mode == "locked":
                 return {"type": "locked"}
             if request["type"] == "picker_logins":
+                self.server.ticket = secrets.token_urlsafe(32)
                 return {
                     "type": "picker_logins",
                     "accounts": ACCOUNTS,
-                    "ticket": FAKE_TICKET,
+                    "ticket": self.server.ticket,
                 }
             return {"type": "logins", "accounts": ACCOUNTS}
         assert request["type"] == "picker_fill" and request["id"] == "rp", request
@@ -100,6 +101,7 @@ class FakeEnpass(socketserver.ThreadingUnixStreamServer):
     def __init__(self, path):
         self.path = path
         self.mode = "available"
+        self.ticket = None
         self.received = Queue()
         self.cancelled = Queue()
         self.approved = threading.Event()
@@ -139,7 +141,7 @@ def expect_fill(fake, origin, picker):
         "picker_fill",
         document=picker["document"],
         id="rp",
-        ticket=FAKE_TICKET,
+        ticket=fake.ticket,
     )
 
 
