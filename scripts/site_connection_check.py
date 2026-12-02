@@ -7,7 +7,6 @@ The test CA is trusted only inside this test's mount namespace.
 
 import argparse
 import functools
-import io
 import json
 import ssl
 import sys
@@ -212,7 +211,7 @@ def serve_page(directory, *, redirect_to=None, cert=None):
 class SiteCheck(ToolbarCheck):
     def popup(self, *expected, absent=()):
         def probe():
-            text = ocr(self.snapshot(), POPUP, psm=11)
+            text = ocr(self.snapshot(), POPUP, psm=6)
             return (
                 all(value in text for value in expected)
                 and not any(value in text for value in absent),
@@ -317,57 +316,24 @@ class SiteCheck(ToolbarCheck):
         return self.popup(TITLE, VERIFIED, "localhost")
 
     def click_trust_action(self):
-        def action_visible():
-            image = self.snapshot()
-            text = ocr(image, POPUP, psm=11)
-            return "trust this certificate" in text, image
-
-        image = self.wait(action_visible)
-        text = ocr(image, POPUP, psm=11)
-        data = io.BytesIO()
-        with Image.open(image) as screenshot:
-            screenshot.crop(POPUP).save(data, format="PNG")
-        rows = (
-            subprocess.run(
-                ["tesseract", "stdin", "stdout", "tsv"],
-                input=data.getvalue(),
-                capture_output=True,
-                check=True,
-                timeout=5,
-            )
-            .stdout.decode()
-            .splitlines()
-        )
-        lines = {}
-        for row in rows[1:]:
-            fields = row.split("\t")
-            if len(fields) == 12 and fields[0] == "5":
-                lines.setdefault(tuple(fields[2:5]), []).append(fields)
-        action = next(
-            (
-                fields
-                for fields in lines.values()
-                if [word[11].casefold() for word in fields]
-                == ["trust", "this", "certificate"]
-            ),
-            None,
-        )
-        if action is None:
-            raise AssertionError(
-                "Could not read the complete certificate trust action on one line"
-            )
-        top = int(action[0][7])
-        height = int(action[0][9])
-        center_y = POPUP[1] + top + height // 2
+        # Locate the filled control against the popup panel before reading its label.
+        left, top, right, bottom = POPUP
+        image = self.snapshot()
         with Image.open(image).convert("RGB") as screenshot:
-            button_sample = screenshot.getpixel((POPUP[0] + 24, center_y))
-            panel_sample = screenshot.getpixel((POPUP[0] + 8, center_y))
-        if sum(abs(a - b) for a, b in zip(button_sample, panel_sample)) < 24:
-            raise AssertionError(
-                "Certificate trust action does not have a filled background"
-            )
-        self.seat.click(POPUP[0] + (POPUP[2] - POPUP[0]) // 2, center_y)
-        return text
+            rows = [
+                y for y in range(top, bottom)
+                if all(min(screenshot.getpixel((x, y))) > 210 for x in (left + 25, right - 25))
+                and max(screenshot.getpixel((left, y))) < 100
+            ]
+        if not rows:
+            raise AssertionError("No filled trust button in the site information popup")
+        bounds = (left + 18, min(rows), right - 18, max(rows) + 1)
+        label = ocr(image, bounds, psm=7)
+        if label != "trust this certificate":
+            raise AssertionError(f"Unexpected filled button label: {label!r}")
+        self.seat.screenshot("certificate-trust-button")
+        self.seat.click((left + right) // 2, (min(rows) + max(rows)) // 2)
+        return label
 
     def approve_certificate(self, first_url, first_request):
         self.location(first_url, lambda: self.navigate(first_url))
@@ -502,7 +468,7 @@ def run_trust_rotation(binary, out, directory):
 
 def run_suite(binary, out, directory):
     with ExitStack() as stack:
-        tls_port, _, _ = stack.enter_context(serve_page(directory, cert="trust-first"))
+        tls_port, _, _ = stack.enter_context(serve_page(directory, cert="valid"))
         https = f"https://localhost:{tls_port}/"
         wrong_port, rejected, _ = stack.enter_context(
             serve_page(directory, cert="wrong-host")
