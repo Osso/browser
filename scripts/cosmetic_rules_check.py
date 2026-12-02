@@ -3,7 +3,7 @@
 Run: python scripts/cosmetic_rules_check.py /tmp/NEW-OUTPUT [--binary PATH]
 Requires a built browser, debug vpointer, bwrap and the private seat tools.
 A loopback-only network namespace and a disposable container proxy serve the
-same local fixture at both hostnames. No requests are forwarded to the internet.
+same local fixture at each hostname. No requests are forwarded to the internet.
 """
 
 import argparse
@@ -23,6 +23,7 @@ from seat import RangeHandler, Seat, serve_fixtures
 
 REDDIT = "www.reddit.com"
 CONTROL = "www.reddit.com.invalid"
+SUFFIX_CONTROL = "notreddit.com"  # Ends in reddit.com, but not at a label boundary.
 PATH = "/cosmetic-rules.html"
 AD_IMAGE = "/cosmetic-ad-image.png"
 FRAME = "/cosmetic-frame.html"
@@ -45,7 +46,7 @@ class FixtureProxy(RangeHandler):
         url = urlsplit(self.path)
         if (
             url.scheme != "http"
-            or url.netloc not in (REDDIT, CONTROL)
+            or url.netloc not in (REDDIT, CONTROL, SUFFIX_CONTROL)
             or url.path not in (PATH, AD_IMAGE, FRAME)
             or self.headers.get("Host") != url.netloc
         ):
@@ -82,7 +83,7 @@ id = "fixture"
 name = "Fixture"
 color = "blue"
 icon = "fingerprint"
-sites = ["{REDDIT}", "{CONTROL}"]
+sites = ["{REDDIT}", "{CONTROL}", "{SUFFIX_CONTROL}"]
 proxy = "http://127.0.0.1:{port}"
 ''')
     (config / "prefs.toml").write_text('"session.restore" = false\n')
@@ -94,10 +95,10 @@ proxy = "http://127.0.0.1:{port}"
 def expected_layout(host, dynamic):
     rows = [("reddit" if host == REDDIT else "control", 48)]
     rows.append(("inserted" if dynamic else "insert", 48))
-    if host == CONTROL:
+    if host != REDDIT:
         rows.append(("initial-ad", 64))
     rows.append(("first-post", 64))
-    if host == CONTROL and dynamic:
+    if host != REDDIT and dynamic:
         rows.append(("dynamic-ad", 64))
     return rows + [("second-post", 64), ("footer", 48)]
 
@@ -142,16 +143,16 @@ def check_phase(seat, host, dynamic, prefix=""):
     return result
 
 
-def check_host(seat, server, host):
+def check_host(seat, server, host, prefix=""):
     url = f"http://{host}{PATH}"
     navigate(seat, url)
-    initial = check_phase(seat, host, False)
+    initial = check_phase(seat, host, False, prefix)
     assert url in server.requests, f"fixture proxy did not serve {url}"
     # Insert the second ad with a physical click, rather than a page reload.
     # The control's new color proves the insertion handler ran.
     seat.click(*page_point(160, 96))
     seat.move(1200, 670)
-    dynamic = check_phase(seat, host, True)
+    dynamic = check_phase(seat, host, True, prefix)
     image_url = f"http://{host}{AD_IMAGE}"
     requested = image_url in server.requests
     print(
@@ -176,6 +177,9 @@ def run_suite(binary, out):
                 seat.wait_for_window("browser")
                 for host in (REDDIT, CONTROL):
                     results.extend(check_host(seat, server, host))
+                results.extend(
+                    check_host(seat, server, SUFFIX_CONTROL, prefix="suffix-")
+                )
                 for parent, child in ((CONTROL, REDDIT), (REDDIT, CONTROL)):
                     offset = len(server.requests)
                     navigate(seat, f"http://{parent}{FRAME}")
