@@ -227,8 +227,10 @@ class Seat:
             # niri drops its children's output; keep the app's in our log.
             log = out / "app.log"
             logged = [
-                "sh", "-c", 'exec >>"$1" 2>&1 || exit; shift; "$@"; printf "\\napp exit status %s\\n" "$?"',
-                "sh", str(log), *app,
+                "sh", "-c",
+                'exec >>"$1" 2>&1 || exit; record=$2; shift 2; "$@"; status=$?; '
+                'printf "\\napp exit status %s\\n" "$status"; printf "%s\\n" "$status" > "$record"',
+                "sh", str(log), str(self.runtime / "app.status"), *app,
             ]
             app = ["niri", "-c", str(niri_config), "--", *logged]
         cmd = ["dbus-run-session", f"--config-file={bus_config}", "--", "cage", "-d", "--", *app]
@@ -290,15 +292,11 @@ class Seat:
 
     def wait_for_app_exit(self, timeout=10.0):
         log = self.out / "app.log"
+        record = self.runtime / "app.status"
         deadline = time.monotonic() + timeout
         while True:
-            match = re.search(
-                r"^app exit status ([0-9]+)$",
-                log.read_text(errors="replace"),
-                re.MULTILINE,
-            )
-            if match:
-                status = int(match[1])
+            if record.exists() and (line := record.read_text()).endswith("\n"):
+                status = int(line)
                 if status:
                     raise AssertionError(f"app exited with status {status}; see {log}")
                 return

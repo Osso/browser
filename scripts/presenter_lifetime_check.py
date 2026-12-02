@@ -87,9 +87,7 @@ def exercise(out: Path, binary: Path, url: str) -> tuple[list[int], int, int]:
         counts = churn(seat, fd_dir)
         churn_end = log.stat().st_size
         seat.run("niri", "msg", "action", "close-window")
-        deadline = time.monotonic() + 10
-        while fd_dir.is_dir() and time.monotonic() < deadline:
-            time.sleep(.1)
+        seat.wait_for_app_exit()
         if fd_dir.is_dir():
             raise RuntimeError("browser did not exit after closing its window")
         return counts, churn_start, churn_end
@@ -135,7 +133,7 @@ def main():
         "both tab surfaces presented repeatedly": both_surfaces_presented_repeatedly(frames),
         "live DMA-BUFs stayed bounded": peak <= MAX_LIVE_BUFFERS,
         "FD count stayed bounded": max(fds) <= fds[0] + FD_HEADROOM,
-        "browser exited cleanly on close": "app exit status 0" in log and "presenter events:" not in log,
+        "no presenter errors during close": "presenter events:" not in log,
         **measure_churn(startup, churn_log),
     }
     for name, ok in checks.items():
