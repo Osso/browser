@@ -44,7 +44,10 @@ def retry_delay(error, attempt):
         try:
             seconds = int(value)
         except ValueError:
-            seconds = (parsedate_to_datetime(value) - datetime.now(timezone.utc)).total_seconds()
+            when = parsedate_to_datetime(value)
+            if when.tzinfo is None:  # HTTP asctime dates are UTC (RFC 9110 §5.6.7).
+                when = when.replace(tzinfo=timezone.utc)
+            seconds = (when - datetime.now(timezone.utc)).total_seconds()
         delay = max(delay, seconds)
     return delay
 
