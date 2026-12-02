@@ -18,15 +18,7 @@ impl Profile {
             .prefix("browser-automation-")
             .tempdir()
             .context("create isolated automation profile")?;
-        for name in [
-            "HOME",
-            "XDG_CONFIG_HOME",
-            "XDG_DATA_HOME",
-            "XDG_STATE_HOME",
-            "XDG_CACHE_HOME",
-        ] {
-            let path = directory.path().join(name);
-            std::fs::create_dir_all(&path).with_context(|| format!("create isolated {name}"))?;
+        for (name, path) in create_profile_roots(directory.path())? {
             // This runs before GPUI or WebKit creates worker threads.
             unsafe { env::set_var(name, path) };
         }
@@ -39,6 +31,23 @@ impl Profile {
     pub(crate) fn is_enabled() -> bool {
         ENABLED.load(Ordering::Acquire)
     }
+}
+
+fn create_profile_roots(root: &std::path::Path) -> Result<Vec<(&'static str, std::path::PathBuf)>> {
+    [
+        "HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_STATE_HOME",
+        "XDG_CACHE_HOME",
+    ]
+    .into_iter()
+    .map(|name| {
+        let path = root.join(name);
+        std::fs::create_dir_all(&path).with_context(|| format!("create isolated {name}"))?;
+        Ok((name, path))
+    })
+    .collect()
 }
 
 pub(crate) fn take_flag(args: impl IntoIterator<Item = String>) -> Result<bool> {
@@ -54,7 +63,7 @@ pub(crate) fn take_flag(args: impl IntoIterator<Item = String>) -> Result<bool> 
 
 #[cfg(test)]
 mod tests {
-    use super::take_flag;
+    use super::{Profile, create_profile_roots, take_flag};
 
     #[test]
     fn automation_flag_is_opt_in() {
@@ -76,6 +85,34 @@ mod tests {
 
     #[test]
     fn inherited_environment_does_not_enable_automation() {
-        assert!(!super::Profile::is_enabled());
+        assert!(!Profile::is_enabled());
+    }
+
+    #[test]
+    fn profile_roots_are_fresh_and_distinct() {
+        let directory = tempfile::tempdir().unwrap();
+        let roots = create_profile_roots(directory.path()).unwrap();
+        assert_eq!(roots.len(), 5);
+        for (_, path) in &roots {
+            assert!(path.starts_with(directory.path()));
+            assert!(path.is_dir());
+        }
+        assert_eq!(
+            roots
+                .iter()
+                .map(|(_, path)| path)
+                .collect::<std::collections::HashSet<_>>()
+                .len(),
+            5
+        );
+    }
+
+    #[test]
+    fn failed_profile_setup_does_not_enable_automation() {
+        let directory = tempfile::tempdir().unwrap();
+        let not_a_directory = directory.path().join("file");
+        std::fs::write(&not_a_directory, "block").unwrap();
+        assert!(create_profile_roots(&not_a_directory).is_err());
+        assert!(!Profile::is_enabled());
     }
 }

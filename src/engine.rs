@@ -1615,6 +1615,7 @@ impl OpenHooks {
             .user_content_manager(&session_content_manager(
                 self.private_window.is_some() || self.automation,
             ))
+            .is_controlled_by_automation(self.automation)
             .build();
         if let Err(error) = self.register_pending_tab(tab, &web_view) {
             report_failure(&self.events, error);
