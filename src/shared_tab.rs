@@ -20,6 +20,7 @@ const IO_TIMEOUT: Duration = Duration::from_secs(2);
 const DISPATCH_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub enum SharedCommand {
+    List,
     Url,
     Title,
     Text(String),
@@ -33,6 +34,7 @@ pub enum SharedCommand {
 impl fmt::Debug for SharedCommand {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::List => formatter.write_str("List"),
             Self::Url => formatter.write_str("Url"),
             Self::Title => formatter.write_str("Title"),
             Self::Snapshot => formatter.write_str("Snapshot"),
@@ -63,8 +65,12 @@ impl Drop for SharedListener {
 }
 
 pub(crate) fn listen(
-    tab: u64,
-    dispatch: impl Fn(SharedCommand, SyncSender<Result<String, String>>) -> Result<(), String>
+    dispatch: impl Fn(
+        u64,
+        Option<String>,
+        SharedCommand,
+        SyncSender<Result<String, String>>,
+    ) -> Result<(), String>
     + Send
     + 'static,
 ) -> anyhow::Result<SharedListener> {
@@ -89,7 +95,7 @@ pub(crate) fn listen(
     let thread_stop = Arc::clone(&stop);
     let server = thread::Builder::new()
         .name("shared-tab-listener".into())
-        .spawn(move || serve(listener, tab, dispatch, thread_stop))
+        .spawn(move || serve(listener, dispatch, thread_stop))
         .context("start shared-tab listener")?;
 
     Ok(SharedListener {
@@ -198,13 +204,17 @@ fn remove_owned_socket(path: &Path, identity: (u64, u64)) {
 
 fn serve(
     listener: UnixListener,
-    tab: u64,
-    dispatch: impl Fn(SharedCommand, SyncSender<Result<String, String>>) -> Result<(), String>,
+    dispatch: impl Fn(
+        u64,
+        Option<String>,
+        SharedCommand,
+        SyncSender<Result<String, String>>,
+    ) -> Result<(), String>,
     stop: Arc<AtomicBool>,
 ) {
     while !stop.load(Ordering::Acquire) {
         match listener.accept() {
-            Ok((stream, _)) => handle_connection(stream, tab, &dispatch),
+            Ok((stream, _)) => handle_connection(stream, &dispatch),
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                 thread::sleep(Duration::from_millis(10));
             }
@@ -215,8 +225,12 @@ fn serve(
 
 fn handle_connection(
     mut stream: UnixStream,
-    tab: u64,
-    dispatch: &impl Fn(SharedCommand, SyncSender<Result<String, String>>) -> Result<(), String>,
+    dispatch: &impl Fn(
+        u64,
+        Option<String>,
+        SharedCommand,
+        SyncSender<Result<String, String>>,
+    ) -> Result<(), String>,
 ) {
     if stream.set_read_timeout(Some(IO_TIMEOUT)).is_err()
         || stream.set_write_timeout(Some(IO_TIMEOUT)).is_err()
@@ -231,9 +245,9 @@ fn handle_connection(
             return;
         }
     };
-    let parsed = parse_request(&request, tab);
+    let parsed = parse_request(&request);
     let result = match parsed {
-        Ok(command) => dispatch_command(command, dispatch),
+        Ok((tab, instance, command)) => dispatch_command(tab, instance, command, dispatch),
         Err(error) => Err(error),
     };
     let _ = write_response(&mut stream, result);
@@ -285,15 +299,17 @@ fn read_request(stream: &mut UnixStream) -> Result<Value, String> {
     }
 }
 
-fn parse_request(request: &Value, expected_tab: u64) -> Result<SharedCommand, String> {
+fn parse_request(request: &Value) -> Result<(u64, Option<String>, SharedCommand), String> {
     let object = request.as_object().ok_or("request must be a JSON object")?;
     let tab = object
         .get("tab")
         .and_then(Value::as_u64)
         .ok_or("tab must be an unsigned integer")?;
-    if tab != expected_tab {
-        return Err("tab ID does not match listener".into());
-    }
+    let instance = match object.get("instance") {
+        None => None,
+        Some(Value::String(instance)) => Some(instance.clone()),
+        Some(_) => return Err("instance must be a string".into()),
+    };
     let name = object
         .get("command")
         .and_then(Value::as_str)
@@ -305,14 +321,15 @@ fn parse_request(request: &Value, expected_tab: u64) -> Result<SharedCommand, St
             .map(ToOwned::to_owned)
             .ok_or_else(|| "command requires a string argument".to_string())
     };
-    match name {
-        "url" => Ok(SharedCommand::Url),
-        "title" => Ok(SharedCommand::Title),
-        "snapshot" => Ok(SharedCommand::Snapshot),
-        "text" => Ok(SharedCommand::Text(argument()?)),
-        "click" => Ok(SharedCommand::Click(argument()?)),
-        "press" => Ok(SharedCommand::Press(argument()?)),
-        "open" => Ok(SharedCommand::Open(argument()?)),
+    let command = match name {
+        "list" => SharedCommand::List,
+        "url" => SharedCommand::Url,
+        "title" => SharedCommand::Title,
+        "snapshot" => SharedCommand::Snapshot,
+        "text" => SharedCommand::Text(argument()?),
+        "click" => SharedCommand::Click(argument()?),
+        "press" => SharedCommand::Press(argument()?),
+        "open" => SharedCommand::Open(argument()?),
         "email" => {
             let identifier = argument()?;
             if identifier.trim().is_empty() {
@@ -321,18 +338,26 @@ fn parse_request(request: &Value, expected_tab: u64) -> Result<SharedCommand, St
             if identifier.len() > MAX_EMAIL_ARGUMENT_BYTES {
                 return Err("email account identifier exceeds size limit".into());
             }
-            Ok(SharedCommand::Email(identifier))
+            SharedCommand::Email(identifier)
         }
-        _ => Err("unknown command".into()),
-    }
+        _ => return Err("unknown command".into()),
+    };
+    Ok((tab, instance, command))
 }
 
 fn dispatch_command(
+    tab: u64,
+    instance: Option<String>,
     command: SharedCommand,
-    dispatch: &impl Fn(SharedCommand, SyncSender<Result<String, String>>) -> Result<(), String>,
+    dispatch: &impl Fn(
+        u64,
+        Option<String>,
+        SharedCommand,
+        SyncSender<Result<String, String>>,
+    ) -> Result<(), String>,
 ) -> Result<String, String> {
     let (sender, receiver) = mpsc::sync_channel(1);
-    dispatch(command, sender)?;
+    dispatch(tab, instance, command, sender)?;
     receiver
         .recv_timeout(DISPATCH_TIMEOUT)
         .map_err(|_| "command dispatch timed out".to_string())?
@@ -377,7 +402,9 @@ mod tests {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let directory = tempfile::tempdir().unwrap();
         let _runtime = RuntimeDir::set(directory.path());
-        let listener = listen(9, |command, reply| {
+        let listener = listen(|tab, instance, command, reply| {
+            assert_eq!(tab, 9);
+            assert_eq!(instance, None);
             assert!(matches!(command, SharedCommand::Url));
             reply.send(Ok("https://example.test/".into())).unwrap();
             Ok(())
@@ -398,33 +425,55 @@ mod tests {
     }
 
     #[test]
-    fn rejects_wrong_tab_and_unknown_commands_without_dispatch() {
+    fn forwards_request_tab_and_instance_and_rejects_unknown_commands() {
         let _guard = ENV_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let directory = tempfile::tempdir().unwrap();
         let _runtime = RuntimeDir::set(directory.path());
-        let listener = listen(9, |_command, _reply| panic!("must not dispatch")).unwrap();
-        for request in [
-            br#"{"tab":8,"command":"url"}"#.as_slice(),
-            br#"{"tab":9,"command":"eval","argument":"1+1"}"#.as_slice(),
-        ] {
-            let mut client = UnixStream::connect(&listener.path).unwrap();
-            client.write_all(request).unwrap();
-            client.write_all(b"\n").unwrap();
-            let mut response = String::new();
-            BufReader::new(client).read_line(&mut response).unwrap();
-            assert_eq!(
-                serde_json::from_str::<Value>(&response).unwrap()["ok"],
-                false
-            );
-        }
+        let listener = listen(|tab, instance, command, reply| {
+            assert_eq!(tab, 8);
+            assert_eq!(instance.as_deref(), Some("browser-2"));
+            assert!(matches!(command, SharedCommand::Url));
+            reply.send(Err("unknown tab".into())).unwrap();
+            Ok(())
+        })
+        .unwrap();
+        let mut client = UnixStream::connect(&listener.path).unwrap();
+        client
+            .write_all(br#"{"tab":8,"instance":"browser-2","command":"url"}"#)
+            .unwrap();
+        client.write_all(b"\n").unwrap();
+        let mut response = String::new();
+        BufReader::new(client).read_line(&mut response).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&response).unwrap(),
+            json!({"ok": false, "error": "unknown tab"})
+        );
+
+        let listener = listen(|_tab, _instance, _command, _reply| {
+            panic!("unknown commands must not dispatch")
+        })
+        .unwrap();
+        let mut client = UnixStream::connect(&listener.path).unwrap();
+        client
+            .write_all(br#"{"tab":9,"command":"eval","argument":"1+1"}"#)
+            .unwrap();
+        client.write_all(b"\n").unwrap();
+        let mut response = String::new();
+        BufReader::new(client).read_line(&mut response).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&response).unwrap()["ok"],
+            false
+        );
     }
 
     #[test]
     fn accepts_only_bounded_nonblank_email_identifiers() {
         let request = json!({"tab": 9, "command": "email", "argument": "reader@example.test"});
-        let command = parse_request(&request, 9).unwrap();
+        let (tab, instance, command) = parse_request(&request).unwrap();
+        assert_eq!(tab, 9);
+        assert_eq!(instance, None);
         assert!(matches!(
             &command,
             SharedCommand::Email(identifier) if identifier == "reader@example.test"
@@ -436,8 +485,15 @@ mod tests {
 
         for identifier in [" \t ".to_string(), "a".repeat(MAX_EMAIL_ARGUMENT_BYTES + 1)] {
             let request = json!({"tab": 9, "command": "email", "argument": identifier});
-            assert!(parse_request(&request, 9).is_err());
+            assert!(parse_request(&request).is_err());
         }
+
+        let (tab, instance, command) =
+            parse_request(&json!({"tab": 0, "instance": "session-a", "command": "list"})).unwrap();
+        assert_eq!(tab, 0);
+        assert_eq!(instance.as_deref(), Some("session-a"));
+        assert!(matches!(command, SharedCommand::List));
+        assert!(parse_request(&json!({"tab": 0, "instance": 1, "command": "list"})).is_err());
     }
 
     #[test]
@@ -450,7 +506,7 @@ mod tests {
         let socket_directory = directory.path().join("browser");
         fs::create_dir(&socket_directory).unwrap();
         fs::set_permissions(&socket_directory, fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(listen(9, |_command, _reply| Ok(())).is_err());
+        assert!(listen(|_tab, _instance, _command, _reply| Ok(())).is_err());
         assert_eq!(
             fs::symlink_metadata(socket_directory).unwrap().mode() & 0o777,
             0o755
@@ -467,7 +523,7 @@ mod tests {
         let socket_directory = directory.path().join("browser");
         fs::create_dir(&socket_directory).unwrap();
         fs::write(socket_directory.join("shared-tab.sock"), "keep").unwrap();
-        assert!(listen(9, |_command, _reply| Ok(())).is_err());
+        assert!(listen(|_tab, _instance, _command, _reply| Ok(())).is_err());
         assert_eq!(
             fs::read(socket_directory.join("shared-tab.sock")).unwrap(),
             b"keep"
