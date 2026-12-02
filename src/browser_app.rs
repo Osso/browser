@@ -129,6 +129,7 @@ pub(crate) fn open_browser_window(start: StartWindow, cx: &mut App) -> Result<Br
     let private = start.is_private();
     let (handle, browser) = gpui_kit::open_window(options, cx, |window, cx| {
         let engine = shared_engine(window, cx);
+        engine.send(Command::SetWebsiteAppearance(window.appearance()));
         if private {
             engine.send(Command::OpenPrivateWindow(
                 window.window_handle().window_id(),

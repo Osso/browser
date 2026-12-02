@@ -17,7 +17,7 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use futures::{FutureExt as _, StreamExt as _};
 use glib::object::{Cast as _, ObjectExt as _};
-use gpui_kit::WindowId;
+use gpui_kit::{WindowAppearance, WindowId};
 use wpe_platform::{DisplayExt as _, ViewExt as _};
 use wpe_webkit::{
     ApplicationInfo, NavigationPolicyDecision, NavigationType, PolicyDecisionExt as _,
@@ -152,6 +152,7 @@ pub enum Command {
     Recommit(TabId),
     /// WebKit Intelligent Tracking Prevention on every session.
     SetTrackingPrevention(bool),
+    SetWebsiteAppearance(WindowAppearance),
     BookmarkIcons(Vec<String>),
     ClearFavicons,
     TabSnapshot {
@@ -1549,6 +1550,11 @@ impl EngineState {
             } => self.resize(window, width as i32, height as i32, scale),
             Command::Recommit(tab) => self.recommit(tab),
             Command::SetTrackingPrevention(enabled) => self.set_tracking_prevention(enabled),
+            Command::SetWebsiteAppearance(appearance) => {
+                if let Err(error) = wpe_display::set_website_appearance(&self.display, appearance) {
+                    log::error!("set website appearance: {error}");
+                }
+            }
             Command::BookmarkIcons(urls) => self.query_bookmark_icons(urls),
             Command::ClearFavicons => self.clear_favicons(),
             Command::WindowPreviews { tabs, reply } => self.capture_previews(tabs, reply),
@@ -1651,6 +1657,7 @@ impl EngineState {
             | Command::Resize { .. }
             | Command::Recommit(_)
             | Command::SetTrackingPrevention(_)
+            | Command::SetWebsiteAppearance(_)
             | Command::BookmarkIcons(_)
             | Command::ClearFavicons
             | Command::WindowPreviews { .. }

@@ -18,7 +18,10 @@ use glib::prelude::*;
 use glib::translate::{
     FromGlibPtrBorrow, FromGlibPtrFull, FromGlibPtrNone, IntoGlibPtr, ToGlibPtr,
 };
-use wpe_platform::{Clipboard, ClipboardContent, ClipboardExt as _, DisplayExt as _, ffi};
+use gpui_kit::WindowAppearance;
+use wpe_platform::{
+    Clipboard, ClipboardContent, ClipboardExt as _, DisplayExt as _, SettingsSource, ffi,
+};
 use wpe_webkit::{WebView, WebViewExt as _};
 
 use crate::presenter;
@@ -56,6 +59,53 @@ pub fn new_display() -> Result<wpe_platform::Display, String> {
     // not the display of the view. Keep it on our memory-only clipboard.
     display.set_primary();
     Ok(display)
+}
+
+const WEBSITE_DARK_MODE: &str = "/wpe-platform/dark-mode";
+
+/// Update the system appearance for every page on this display.
+pub fn set_website_appearance(
+    display: &wpe_platform::Display,
+    appearance: WindowAppearance,
+) -> Result<(), String> {
+    let settings = display.settings().ok_or("WPE display has no settings")?;
+    let dark = matches!(
+        appearance,
+        WindowAppearance::Dark | WindowAppearance::VibrantDark
+    );
+    settings
+        .set_boolean(WEBSITE_DARK_MODE, dark, SettingsSource::Platform)
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod appearance_tests {
+    use super::*;
+
+    #[test]
+    fn website_appearance_updates_display_preference_and_notifies_changes() {
+        let display = glib::Object::with_type(display_type())
+            .downcast::<wpe_platform::Display>()
+            .unwrap();
+        let settings = display.settings().unwrap();
+        let changes = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let observed = changes.clone();
+        settings.connect_changed(Some(WEBSITE_DARK_MODE), move |_, key, value| {
+            assert_eq!(key, WEBSITE_DARK_MODE);
+            observed.borrow_mut().push(value.get::<bool>().unwrap());
+        });
+        for (appearance, expected) in [
+            (WindowAppearance::Dark, true),
+            (WindowAppearance::VibrantDark, true),
+            (WindowAppearance::Light, false),
+            (WindowAppearance::VibrantLight, false),
+        ] {
+            set_website_appearance(&display, appearance).unwrap();
+            let value = settings.value(WEBSITE_DARK_MODE).unwrap();
+            assert_eq!(value.get::<bool>(), Some(expected));
+        }
+        assert_eq!(&*changes.borrow(), &[true, false]);
+    }
 }
 
 /// Temporary native clipboard content for one deliberate paste. The display
