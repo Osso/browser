@@ -169,6 +169,21 @@ class ImportFirefoxContainersTest(unittest.TestCase):
         self.assertIn("Undecodable assignment records: 1", result.stdout)
         self.assertEqual(result.stderr, "  1: truncated binary data\n")
 
+    def test_unencodable_name_preserves_existing_config(self):
+        containers = self.profile / "containers.json"
+        identities = json.loads(containers.read_text(encoding="utf-8"))
+        identities["identities"][0]["name"] = "Work\ud800"
+        containers.write_text(json.dumps(identities), encoding="utf-8")
+        output = self.config / "browser/containers.toml"
+        output.parent.mkdir(parents=True)
+        original = b'[[container]]\nid = "work"\n'
+        output.write_bytes(original)
+
+        result = self.run_import()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Import failed:", result.stderr)
+        self.assertEqual(output.read_bytes(), original)
+
     def test_explicit_output_leaves_default_unused_and_refuses_profile_output(self):
         output = self.config.parent / "custom.toml"
         result = self.run_import("--out", output)

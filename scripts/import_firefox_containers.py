@@ -294,13 +294,13 @@ def main():
         parser.error("the output cannot be inside the read-only Firefox profile")
     try:
         entries, nonpublic, unreadable = import_containers(profile)
+        contents = render_toml(entries).encode("utf-8")
         out.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         with os.fdopen(
             os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600),
-            "w",
-            encoding="utf-8",
+            "wb",
         ) as file:
-            file.write(render_toml(entries))
+            file.write(contents)
     except (KeyError, OSError, ValueError, sqlite3.Error) as error:
         parser.exit(1, f"Import failed: {error}\n")
     for entry in entries:
