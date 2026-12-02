@@ -1,0 +1,238 @@
+//! Browser-owned view of saved site certificate exceptions.
+
+use gpui_kit::base::Disableable as _;
+use gpui_kit::component::button::Button;
+use gpui_kit::component::{Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use super::style::{self, scaled_px};
+use crate::engine::certificate_exceptions::{Approval, list, remove};
+
+const RESTART_NOTICE: &str = "Running browser sessions may still trust a removed certificate until you restart the browser. Removal does not restart the browser.";
+
+enum StoreState {
+    Ready,
+    Loading,
+    Removing,
+    Error(String),
+}
+
+impl StoreState {
+    fn busy(&self) -> bool {
+        matches!(self, Self::Loading | Self::Removing)
+    }
+
+    fn message(&self) -> Option<&str> {
+        match self {
+            Self::Ready => None,
+            Self::Loading => Some("Loading saved certificate exceptions…"),
+            Self::Removing => Some("Removing saved certificate exception…"),
+            Self::Error(error) => Some(error),
+        }
+    }
+}
+
+pub(super) struct CertificatesPage {
+    approvals: Vec<Approval>,
+    confirming: Option<String>,
+    state: StoreState,
+}
+
+impl CertificatesPage {
+    pub(super) fn new(_: &mut Context<Self>) -> Self {
+        Self {
+            approvals: Vec::new(),
+            confirming: None,
+            state: StoreState::Ready,
+        }
+    }
+
+    pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.state.busy() {
+            return;
+        }
+        self.approvals.clear();
+        self.confirming = None;
+        self.state = StoreState::Loading;
+        cx.notify();
+        let task = cx.background_executor().spawn(async { list() });
+        cx.spawn(async move |page, cx| {
+            let result = task.await;
+            let _ = page.update(cx, |page, cx| {
+                page.state = match result {
+                    Ok(approvals) => {
+                        page.approvals = approvals;
+                        StoreState::Ready
+                    }
+                    Err(error) => StoreState::Error(format!(
+                        "Cannot load saved certificate exceptions: {error:#}"
+                    )),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn request_removal(&mut self, id: &str, cx: &mut Context<Self>) {
+        let exists = self.approvals.iter().any(|approval| approval.id == id);
+        if self.state.busy() || !exists {
+            return;
+        }
+        self.confirming = Some(id.to_owned());
+        cx.notify();
+    }
+
+    fn cancel_removal(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.confirming.as_deref() == Some(id) {
+            self.confirming = None;
+            cx.notify();
+        }
+    }
+
+    fn confirm_removal(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.state.busy() || self.confirming.as_deref() != Some(id.as_str()) {
+            return;
+        }
+        self.confirming = None;
+        self.state = StoreState::Removing;
+        cx.notify();
+        let task = cx
+            .background_executor()
+            .spawn(async move { remove(&id).map(|_| id) });
+        cx.spawn(async move |page, cx| {
+            let result = task.await;
+            let _ = page.update(cx, |page, cx| {
+                page.state = match result {
+                    Ok(id) => {
+                        page.approvals.retain(|approval| approval.id != id);
+                        StoreState::Ready
+                    }
+                    Err(error) => StoreState::Error(format!(
+                        "Cannot remove saved certificate exception: {error:#}"
+                    )),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn render_approval(&self, approval: &Approval, cx: &mut Context<Self>) -> Stateful<Div> {
+        let confirming = self.confirming.as_deref() == Some(approval.id.as_str());
+        v_flex()
+            .id(format!("certificate-approval-row-{}", approval.id))
+            .flex_shrink_0()
+            .gap_2()
+            .py_3()
+            .border_b_1()
+            .border_color(style::indent_line())
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(approval.host.clone()),
+            )
+            .child(
+                div()
+                    .font_family("monospace")
+                    .whitespace_normal()
+                    .child(format!("SHA-256: {}", approval.fingerprint)),
+            )
+            .child(if confirming {
+                self.render_confirmation(approval, cx)
+            } else {
+                self.render_remove_button(approval, cx)
+            })
+    }
+
+    fn render_remove_button(&self, approval: &Approval, cx: &mut Context<Self>) -> Div {
+        let id = approval.id.clone();
+        h_flex().child(
+            Button::new(format!("certificate-approval-remove-{id}"))
+                .label("Remove")
+                .small()
+                .disabled(self.state.busy())
+                .on_click(cx.listener(move |page, _, _, cx| page.request_removal(&id, cx))),
+        )
+    }
+
+    fn render_confirmation(&self, approval: &Approval, cx: &mut Context<Self>) -> Div {
+        let confirm_id = approval.id.clone();
+        let cancel_id = approval.id.clone();
+        let busy = self.state.busy();
+        v_flex()
+            .gap_2()
+            .child("Remove this saved certificate exception?")
+            .child(
+                h_flex()
+                    .gap_2()
+                    .flex_wrap()
+                    .child(
+                        Button::new(format!("certificate-approval-confirm-{confirm_id}"))
+                            .label("Confirm remove")
+                            .small()
+                            .disabled(busy)
+                            .on_click(cx.listener(move |page, _, _, cx| {
+                                page.confirm_removal(confirm_id.clone(), cx)
+                            })),
+                    )
+                    .child(
+                        Button::new(format!("certificate-approval-cancel-{cancel_id}"))
+                            .label("Cancel")
+                            .small()
+                            .disabled(busy)
+                            .on_click(cx.listener(move |page, _, _, cx| {
+                                page.cancel_removal(&cancel_id, cx)
+                            })),
+                    ),
+            )
+    }
+
+    fn status_message(&self) -> Option<&str> {
+        self.state.message().or_else(|| {
+            self.approvals
+                .is_empty()
+                .then_some("No saved site certificate exceptions.")
+        })
+    }
+
+    fn render_header(&self, cx: &mut Context<Self>) -> Div {
+        v_flex()
+            .gap_2()
+            .child(div().font_weight(FontWeight::SEMIBOLD).text_lg().child("Certificates"))
+            .child("Saved site certificate exceptions apply only to normal browsing, not to private or automation sessions.")
+            .child(RESTART_NOTICE)
+            .child(h_flex().child(
+                Button::new("certificate-approvals-refresh")
+                    .label("Refresh")
+                    .small()
+                    .disabled(self.state.busy())
+                    .on_click(cx.listener(|page, _, _, cx| page.refresh(cx))),
+            ))
+    }
+}
+
+impl Render for CertificatesPage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        v_flex()
+            .id("certificates-page")
+            .size_full()
+            .min_w_0()
+            .p_4()
+            .gap_4()
+            .bg(style::frame_bg())
+            .text_color(style::toolbar_fg())
+            .text_size(scaled_px(14.))
+            .overflow_y_scroll()
+            .child(self.render_header(cx).flex_shrink_0())
+            .when_some(self.status_message(), |page, message| {
+                page.child(div().flex_shrink_0().child(message.to_owned()))
+            })
+            .children(
+                self.approvals
+                    .iter()
+                    .map(|approval| self.render_approval(approval, cx)),
+            )
+    }
+}
