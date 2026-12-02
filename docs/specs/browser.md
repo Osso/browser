@@ -434,7 +434,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 
 - [x] Open a native popup by click, Enter or Space. Show a visible focus ring. Escape closes the popup and restores focus to the button when it was opened by keyboard.
 - [ ] Expose the button's name, “Site information”, and its expanded state to assistive technology. The private seat does not run a screen reader.
-- [x] Show the committed main page's hostname and WebKit's certificate result. Show the subject, issuer and validity dates when available. Distinguish HTTP, internal pages, missing information and a rejected certificate. Keep WebKit's normal certificate rejection and error page.
+- [x] Show the committed main page's hostname and WebKit's certificate result. Show the subject, issuer and validity dates when available. Distinguish HTTP, internal pages, missing information and a rejected certificate. Keep WebKit's normal certificate rejection; the local TLS error page is specified above.
 - [x] Clear old connection information when a new navigation starts. After a redirect, show the final destination's information. Close the popup on tab switch and show only the selected tab's information when it reopens. Edits to the address field must not change the connection result.
 
 `scripts/site_connection_check.py` checks these behaviors in a loopback-only private seat. The test trust root is visible only inside that test's mount namespace.
