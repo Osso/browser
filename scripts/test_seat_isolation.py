@@ -2,6 +2,7 @@ from contextlib import chdir
 import json
 import os
 import socket
+import subprocess
 import sys
 import tempfile
 import time
@@ -80,6 +81,24 @@ class CompositorIsolationTest(unittest.TestCase):
         log = self.out / "app.log"
         self.assertIn(str(log), str(caught.exception))
         self.assertIn("nested startup failed", log.read_text())
+
+    def test_stuck_pointer_cannot_skip_display_cleanup(self):
+        pointer = self.out / "pointer"
+        pointer.write_text(
+            f"#!{sys.executable}\nimport sys, time\n"
+            "for command in sys.stdin: print('ok', flush=True)\n"
+            "time.sleep(30)\n"
+        )
+        pointer.chmod(0o700)
+        with (
+            patch("seat.VPOINTER", pointer),
+            self.assertRaises(subprocess.TimeoutExpired),
+        ):
+            with Seat(["sleep", "30"], self.out, renderer="pixman") as seat:
+                seat.move(1, 1)
+        self.assertIsNotNone(seat.vpointer.poll())
+        self.assertFalse(seat.alive())
+        self.assertFalse(seat.runtime.exists())
 
     def test_cage_only_has_no_niri_endpoint(self):
         with Seat(["sleep", "30"], self.out, renderer="pixman") as seat:

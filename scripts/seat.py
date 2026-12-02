@@ -390,9 +390,23 @@ class Seat:
         return read_image_text(image)
 
     def close(self):
-        if self.vpointer is not None:
+        try:
+            if self.vpointer is not None:
+                self._close_pointer()
+        finally:
+            self._close_display()
+
+    def _close_pointer(self):
+        with self.vpointer.stdout:
             self.vpointer.stdin.close()
-            self.vpointer.wait(timeout=5)
+            try:
+                self.vpointer.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.vpointer.kill()
+                self.vpointer.wait()
+                raise
+
+    def _close_display(self):
         if self.alive():
             os.killpg(self.proc.pid, signal.SIGTERM)
             try:
