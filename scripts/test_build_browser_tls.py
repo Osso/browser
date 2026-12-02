@@ -38,6 +38,11 @@ class ArchiveRetryTest(unittest.TestCase):
         self.assertEqual(tls.download(), b"archive bytes")
         self.assertEqual(requests, ["/archive", "/archive"])
 
+    def test_invalid_retry_after_does_not_abort_transient_retry(self):
+        requests = self.serve_archive("soon")
+        self.assertEqual(tls.download(), b"archive bytes")
+        self.assertEqual(requests, ["/archive", "/archive"])
+
     def test_distant_asctime_date_does_not_retry_early(self):
         requests = self.serve_archive("Fri Jan  1 00:00:00 2100")
         with self.assertRaises(HTTPError) as caught:

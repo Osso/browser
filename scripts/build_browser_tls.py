@@ -44,7 +44,11 @@ def retry_delay(error, attempt):
         try:
             seconds = int(value)
         except ValueError:
-            when = parsedate_to_datetime(value)
+            try:
+                when = parsedate_to_datetime(value)
+            except ValueError:
+                print(f'Ignoring invalid Retry-After: {value!r}', flush=True)
+                return delay
             if when.tzinfo is None:  # HTTP asctime dates are UTC (RFC 9110 §5.6.7).
                 when = when.replace(tzinfo=timezone.utc)
             seconds = (when - datetime.now(timezone.utc)).total_seconds()
