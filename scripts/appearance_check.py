@@ -27,6 +27,7 @@ FRAME_TEXT = (204, 204, 204)
 BADGE_MAGENTA = (255, 0, 255)
 URGENT_RED = (217, 83, 79)
 TAB_REGION = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, 6 * TAB_PITCH)
+SIDEBAR_ROWS = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, SCREEN_HEIGHT - TAB_LIST_TOP)
 SNAPSHOT_LOG = re.compile(r"webkit snapshot: tab=\d+, request=\d+, size=Some\(\(\d+, \d+\)\)")
 
 
@@ -279,20 +280,25 @@ def panel_urgent_marker(image, button):
 
 
 def panel_urgent_pin_case(probe, position):
-    sidebar_rows = (0, TAB_LIST_TOP, SIDEBAR_WIDTH, SCREEN_HEIGHT - TAB_LIST_TOP)
-
     def check(label, *, tab_badge, panel_mark):
         def observe(image):
-            badge_visible = BADGE_MAGENTA in pixels(image, sidebar_rows)
+            colors = pixels(image, SIDEBAR_ROWS)
+            badge_visible = BADGE_MAGENTA in colors
             marks = [panel_urgent_marker(image, button) for button in (PANEL_TABS, PANEL_REDDIT)]
-            if badge_visible == tab_badge and marks == [panel_mark, False]:
-                return {"tab_badge": badge_visible, "tabs_panel_mark": marks[0], "reddit_panel_mark": marks[1]}
-            return None
-        probe.wait(label, observe)
+            if badge_visible != tab_badge or marks != [panel_mark, False]:
+                return None
+            point = None
+            if badge_visible:
+                offset = colors.index(BADGE_MAGENTA)
+                point = (offset % SIDEBAR_WIDTH, TAB_LIST_TOP + offset // SIDEBAR_WIDTH)
+            return {"tab_badge": badge_visible, "badge_point": point,
+                    "tabs_panel_mark": marks[0], "reddit_panel_mark": marks[1]}
+        return probe.wait(label, observe)
 
-    probe.open("Atlas")
+    probe.navigate_url(probe.url("Atlas"))
+    probe.page("Atlas document")
     probe.seat.click(*APPEARANCE_FIXTURE_LINK, button="middle")
-    cedar = probe.locate("Cedar")
+    cedar = probe.wait("tab-cedar", lambda image: next(iter(text_positions(image, "Cedar", SIDEBAR_ROWS)), None))
     check("urgent-tab-active-panel-no-mark", tab_badge=True, panel_mark=False)
     probe.seat.click(*PANEL_REDDIT)
     probe.navigate_url(probe.url("Birch"))
@@ -311,11 +317,10 @@ def panel_urgent_pin_case(probe, position):
 
     probe.seat.click(*PANEL_TABS)
     probe.page("Atlas document")
-    check("urgent-pin-panel-selected-no-mark", tab_badge=True, panel_mark=False)
-    pin_x, pin_y = FIRST_PINNED_TILE
-    if position == "right":
-        pin_x = SIDEBAR_WIDTH - pin_x
-    probe.seat.click(pin_x, pin_y)
+    selected = check("urgent-pin-panel-selected-no-mark", tab_badge=True, panel_mark=False)
+    badge_x, badge_y = selected["badge_point"]
+    # The pin's badge is at the lower right of its tile, including in a side column.
+    probe.seat.click(badge_x - seat_px(6), badge_y - seat_px(6))
     probe.page("Cedar document")
     check("activated-pin-clears-urgency", tab_badge=False, panel_mark=False)
     probe.seat.click(*PANEL_REDDIT)
@@ -535,7 +540,8 @@ def run_case(out, binary, server, case):
     with seat.Seat([str(binary)], out, height=SCREEN_HEIGHT, scale=1, env={"RUST_LOG": "browser=debug"}) as private:
         probe = Probe(private, server)
         try:
-            probe.wait("startup", lambda image: next(iter(text_positions(image, "New Tab", TAB_REGION)), None), timeout=20)
+            startup_region = SIDEBAR_ROWS if case.startswith("panel-urgent-pin-") else TAB_REGION
+            probe.wait("startup", lambda image: next(iter(text_positions(image, "New Tab", startup_region)), None), timeout=20)
             check(probe)
         finally:
             (out / "observations.json").write_text(json.dumps(probe.observations, indent=2) + "\n")
