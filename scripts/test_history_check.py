@@ -7,6 +7,24 @@ from history_check import history_path, read_visit_titles
 
 
 class HistoryTitleEvidenceTest(unittest.TestCase):
+    def test_unicode_separators_in_titles_do_not_split_visit_records(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            path = history_path(out)
+            path.parent.mkdir(parents=True)
+            titles = ["First\u0085line", "Second\u2028line", "Third\u2029line"]
+            rows = [
+                {"t": i, "url": f"https://notes.test/{i}", "title": title}
+                for i, title in enumerate(titles)
+            ]
+            path.write_text(
+                "\n".join(json.dumps(row, ensure_ascii=False) for row in rows),
+                encoding="utf-8",
+            )
+            visits, latest = read_visit_titles(out)
+            self.assertEqual(visits, rows)
+            self.assertEqual(latest, {row["url"]: row["title"] for row in rows})
+
     def test_title_changes_follow_visit_time_not_file_order(self):
         url = "https://clock.test/"
         with tempfile.TemporaryDirectory() as directory:

@@ -37,9 +37,11 @@ def history_path(out):
 
 def records(out):
     path = history_path(out)
-    if not path.exists():
+    try:
+        with path.open(encoding="utf-8", newline="\n") as source:
+            return [json.loads(line) for line in source]
+    except FileNotFoundError:
         return []
-    return [json.loads(line) for line in path.read_text().splitlines()]
 
 
 def visit_records(out):
