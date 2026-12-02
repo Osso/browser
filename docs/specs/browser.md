@@ -70,6 +70,7 @@ The [browser-cli commands](../../../../cli/browser-cli/src/commands.rs) and [tab
 
 - [ ] At startup, the GNOME desktop text factor scales the chrome's fonts and dimensions, including the sidebar, toolbar, popups, bookmarks, history and `about:config`. Apply the Wayland output scale separately.
 - [x] If the desktop settings schema is unavailable, use a factor of 1.0 (`main.rs`: `missing_settings_schema_source_uses_normal_text_scale`).
+- [ ] Ctrl++ (or Ctrl+=) and Ctrl+- zoom the active web page in and out without resizing chrome or other tabs.
 - [x] Apply the same factor as full-page zoom to new tabs, including tabs opened by a page (`chrome_scale_check.py`: `main page`, `page-opened tab`).
 - [x] Preserve that initial page zoom when WebKit replaces a view during a container change (`chrome_scale_check.py`: `container replacement`).
 - [x] At text factor 1.35 and output scale 13/12, keep sidebar width, toolbar height and address field height within 2 physical px of the live Firefox reference below (`chrome_scale_check.py` measures the private seat only).

@@ -110,6 +110,7 @@ pub enum Command {
     Back(TabId),
     Forward(TabId),
     Reload(TabId),
+    Zoom(TabId, f64),
     ClearSiteCookies(TabId),
     CopyNavigation {
         from: TabId,
@@ -1503,6 +1504,10 @@ impl EngineState {
             Command::Back(tab) => self.with_tab(tab, |t| t.web_view.go_back()),
             Command::Forward(tab) => self.with_tab(tab, |t| t.web_view.go_forward()),
             Command::Reload(tab) => self.with_tab(tab, |t| t.web_view.reload()),
+            Command::Zoom(tab, factor) => self.with_tab(tab, |t| {
+                let zoom = (t.web_view.zoom_level() * factor).clamp(0.25, 5.0);
+                t.web_view.set_zoom_level(zoom);
+            }),
             Command::ClearSiteCookies(tab) => self.clear_site_cookies(tab),
             Command::CopyNavigation {
                 from,
