@@ -16,6 +16,7 @@ use gpui_kit::*;
 mod appearance;
 mod bookmark_menu;
 mod bookmarks_panel;
+mod cli_target;
 mod closed_panel;
 mod commands;
 mod config_page;

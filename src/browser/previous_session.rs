@@ -103,7 +103,6 @@ impl Browser {
     pub(super) fn restore_window(
         &mut self,
         saved: WindowSession,
-        grant: Option<crate::shared_restore::Grant>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -118,16 +117,6 @@ impl Browser {
         self.apply_tree_limit();
         self.restore_panels(saved.panels, &ids, &panels);
         let active = saved.active_tab.and_then(|id| ids.get(&id).copied());
-        if let (Some(grant), Some(id)) = (grant, active)
-            && !self.private
-            && saved.active_tab == Some(grant.saved_id)
-            && let Some(tab) = self.tabs.get(&id)
-            && let Err(error) = self
-                .engine
-                .share_restored_tab(grant, id, tab.container.clone())
-        {
-            log::error!("could not attach browser-cli to restored tab: {error:#}");
-        }
         let active = active.or_else(|| self.panel_tabs.get(&self.active_panel).copied());
         let active = active.or_else(|| self.tree.session_nodes().next().map(|node| node.id));
         if let Some(id) = active {

@@ -13,6 +13,7 @@ use crate::engine::{Command, Engine, Event, TabId};
 use crate::session::WindowSession;
 use crate::{Profile, browser_window_options, exit, page};
 
+mod cli_targets;
 pub(crate) mod saved_snapshots;
 mod session_store;
 pub(crate) use session_store::schedule_session_write;
@@ -23,7 +24,6 @@ pub(crate) enum StartWindow {
     PrivateBlank,
     PrivateEmpty,
     Restore(WindowSession),
-    ShareRestore(WindowSession, crate::shared_restore::Grant),
     RestorePrivate(WindowSession),
 }
 
@@ -69,6 +69,7 @@ impl BrowserWindow {
 }
 
 struct BrowserApp {
+    cli_listener: Option<crate::shared_tab::SharedListener>,
     profile: Profile,
     bookmarks: Entity<BookmarkStore>,
     engine: Option<Rc<Engine>>,
@@ -88,6 +89,7 @@ pub(crate) fn start(profile: Profile, cx: &mut App) -> Result<()> {
         .bool("bookmarks.loadBookmarksOnDemand");
     let bookmarks = cx.new(|_| BookmarkStore::load(eager_bookmarks));
     cx.set_global(BrowserApp {
+        cli_listener: None,
         profile,
         bookmarks,
         engine: None,
@@ -98,36 +100,26 @@ pub(crate) fn start(profile: Profile, cx: &mut App) -> Result<()> {
     });
     subscribe_lifecycle(cx);
     open_session(saved, cx)?;
+    if !crate::automation::Profile::is_enabled() {
+        match cli_targets::listen(cx) {
+            Ok(listener) => cx.global_mut::<BrowserApp>().cli_listener = Some(listener),
+            Err(error) => log::warn!("browser-cli listener unavailable: {error:#}"),
+        }
+    }
     saved_snapshots::schedule(cx);
     Ok(())
 }
 
 fn open_session(saved: Vec<WindowSession>, cx: &mut App) -> Result<()> {
-    let request = crate::shared_restore::Grant::from_args(std::env::args())?;
-    anyhow::ensure!(
-        request.is_none() || !crate::automation::Profile::is_enabled(),
-        "cannot share a daily tab in automation mode"
-    );
-    let shared_window = request
-        .as_ref()
-        .map(|grant| grant.window_index(&saved))
-        .transpose()?;
-    let mut grant = request;
     let mut saved = saved
         .into_iter()
-        .enumerate()
-        .filter(|(_, window)| !window.tabs.is_empty())
+        .filter(|window| !window.tabs.is_empty())
         .peekable();
     if saved.peek().is_none() {
         open_browser_window(StartWindow::Blank, cx)?;
     }
-    for (index, session) in saved {
-        let start = if Some(index) == shared_window {
-            StartWindow::ShareRestore(session, grant.take().expect("validated startup grant"))
-        } else {
-            StartWindow::Restore(session)
-        };
-        open_browser_window(start, cx)?;
+    for session in saved {
+        open_browser_window(StartWindow::Restore(session), cx)?;
     }
     Ok(())
 }

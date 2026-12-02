@@ -25,6 +25,7 @@ use wpe_webkit::{
     UserScriptInjectionTime, WebContext, WebView, WebViewExt as _,
 };
 
+mod cli_page;
 mod session_history;
 mod sessions;
 mod shared_view;
@@ -57,10 +58,8 @@ pub struct InlineLogin {
 
 #[derive(Debug)]
 pub enum Command {
-    SharedPage {
+    CliPage {
         tab: TabId,
-        container: Option<ContainerId>,
-        origin: String,
         command: crate::shared_tab::SharedCommand,
         reply: mpsc::SyncSender<Result<String, String>>,
     },
@@ -292,7 +291,6 @@ pub enum LoginFillOutcome {
 pub struct Engine {
     display: WaylandObject,
     commands: RefCell<Option<UnboundedSender<Command>>>,
-    shared_listener: RefCell<Option<crate::shared_tab::SharedListener>>,
     thread: RefCell<Option<std::thread::JoinHandle<()>>>,
     tab_ids: Arc<AtomicU64>,
 }
@@ -314,41 +312,10 @@ impl Engine {
         let engine = Self {
             display,
             commands: RefCell::new(Some(commands)),
-            shared_listener: RefCell::default(),
             thread: RefCell::new(Some(thread)),
             tab_ids,
         };
         (engine, event_rx)
-    }
-
-    pub(crate) fn share_restored_tab(
-        &self,
-        grant: crate::shared_restore::Grant,
-        tab: TabId,
-        container: Option<ContainerId>,
-    ) -> anyhow::Result<()> {
-        let mut listener = self.shared_listener.borrow_mut();
-        anyhow::ensure!(listener.is_none(), "a tab is already shared");
-        let commands = self
-            .commands
-            .borrow()
-            .clone()
-            .ok_or_else(|| anyhow::anyhow!("engine stopped"))?;
-        *listener = Some(crate::shared_tab::listen(
-            grant.saved_id,
-            move |command, reply| {
-                commands
-                    .unbounded_send(Command::SharedPage {
-                        tab,
-                        container: container.clone(),
-                        origin: grant.origin.clone(),
-                        command,
-                        reply,
-                    })
-                    .map_err(|_| "engine stopped".to_string())
-            },
-        )?);
-        Ok(())
     }
 
     /// Allocates a tab id shared by UI-created and page-created tabs.
@@ -382,7 +349,6 @@ impl Engine {
 
     /// Release WebKit before GPUI drops its display and the process exits.
     pub(crate) fn shutdown(&self) {
-        self.shared_listener.borrow_mut().take();
         self.commands.borrow_mut().take();
         if let Some(thread) = self.thread.borrow_mut().take()
             && thread.join().is_err()
@@ -1393,29 +1359,11 @@ impl EngineState {
 
     fn dispatch_tab_action(&mut self, command: Command) {
         match command {
-            Command::SharedPage {
+            Command::CliPage {
                 tab,
-                container,
-                origin,
                 command,
                 reply,
-            } => {
-                let view = self.tabs.get(&tab).filter(|entry| {
-                    entry.container == container
-                        && entry
-                            .window
-                            .is_some_and(|window| self.sessions.private(window).is_none())
-                        && entry.passkeys.borrow().committed_origin.as_deref()
-                            == Some(origin.as_str())
-                });
-                if let Some(entry) = view {
-                    shared_view::execute(&entry.web_view, &origin, command, reply);
-                } else {
-                    let _ = reply.send(Err(
-                        "shared tab is unavailable or outside its approved origin".into(),
-                    ));
-                }
-            }
+            } => self.dispatch_cli_page(tab, command, reply),
             Command::Back(tab) => self.with_tab(tab, |t| t.web_view.go_back()),
             Command::Forward(tab) => self.with_tab(tab, |t| t.web_view.go_forward()),
             Command::Reload(tab) => self.with_tab(tab, |t| t.web_view.reload()),

@@ -1,0 +1,73 @@
+//! Tab discovery uses the window model, which includes sleeping and restored tabs.
+use super::{App, BrowserWindow, windows};
+use crate::engine::TabId;
+use crate::shared_tab::{self, SharedCommand, SharedListener};
+use futures::{StreamExt as _, channel::mpsc};
+use gpui_kit::AppContext as _;
+use std::sync::mpsc::SyncSender;
+
+pub(crate) fn listen(cx: &mut App) -> anyhow::Result<SharedListener> {
+    let (sender, mut receiver) = mpsc::unbounded();
+    let listener = shared_tab::listen(move |tab, instance, command, reply| {
+        sender
+            .unbounded_send((tab, instance, command, reply))
+            .map_err(|_| "browser closed".to_string())
+    })?;
+    let instance = glib::uuid_string_random().to_string();
+    cx.spawn(async move |cx| {
+        while let Some((id, expected, command, reply)) = receiver.next().await {
+            if expected.as_ref().is_some_and(|s| s != &instance) {
+                let _ = reply.send(Err("session tab no longer exists".into()));
+                continue;
+            }
+            cx.update(|cx| dispatch(id, command, reply, &instance, cx));
+        }
+    })
+    .detach();
+    Ok(listener)
+}
+
+fn dispatch(
+    id: TabId,
+    command: SharedCommand,
+    reply: SyncSender<Result<String, String>>,
+    instance: &str,
+    cx: &mut App,
+) {
+    let regular = windows(cx).into_iter().filter(|w| !w.is_private());
+    if matches!(command, SharedCommand::List) {
+        let rows = regular
+            .filter_map(|w| w.entity())
+            .flat_map(|entity| entity.read(cx).cli_rows(instance))
+            .collect::<Vec<_>>();
+        let _ = reply
+            .send(serde_json::to_string(&rows).map_err(|_| "cannot encode tab list".to_owned()));
+        return;
+    }
+    let owner = regular
+        .filter_map(|w| w.entity().map(|entity| (w, entity)))
+        .find(|(_, entity)| entity.read(cx).has_cli_tab(id))
+        .map(|(w, _)| w);
+    dispatch_to_window(owner, id, command, reply, cx);
+}
+
+fn dispatch_to_window(
+    owner: Option<BrowserWindow>,
+    id: TabId,
+    command: SharedCommand,
+    reply: SyncSender<Result<String, String>>,
+    cx: &mut App,
+) {
+    let Some(owner) = owner else {
+        let _ = reply.send(Err("unknown tab".into()));
+        return;
+    };
+    if owner
+        .update(cx, |browser, window, cx| {
+            browser.run_cli_command(id, command, reply.clone(), window, cx)
+        })
+        .is_err()
+    {
+        let _ = reply.send(Err("tab window closed".into()));
+    }
+}
