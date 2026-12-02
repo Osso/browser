@@ -117,6 +117,14 @@
     }
   }
 
+  if (self.origin === 'https://accounts.google.com') {
+    const stages = new Set(['installed', 'json-parser', 'no-json-parser', 'capabilities', 'no-capabilities', 'explicit', 'conditional', 'other-get', 'parser-error', 'capabilities-error', 'page-error']);
+    document.addEventListener('enpass-passkey-stage', event => {
+      if (event.target === document && stages.delete(event.detail)) {
+        void postMessage({type: 'trace', stage: event.detail}).catch(() => console.debug('Passkey stage unavailable'));
+      }
+    });
+  }
   document.addEventListener(REQUEST, onRequest);
   document.addEventListener(CANCEL, onCancel);
 }
