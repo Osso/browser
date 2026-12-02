@@ -295,13 +295,19 @@ def check_panel(checks, seat, base):
                  action=lambda: seat.click(*TOP_HISTORY_BUTTON))
 
 
-def check_suggestions(checks, seat, base):
+def check_suggestions(checks, seat, base, expected):
     def observe(image):
         text = region(image, SUGGESTIONS)
-        return all(title.lower() in text for _, title, _ in PAGES), text
+        titles = sum(title.lower() in text for _, title, _ in PAGES)
+        urls = sum(f"history-{name}.html" in text for name, _, _ in PAGES)
+        return "go to" in text and titles == urls == expected, text
 
-    checks.check(seat, "address prefix suggests all three visited pages", observe,
-                 action=lambda: address_text(seat, base.removeprefix("http://") + "/history-"))
+    checks.check(
+        seat,
+        f"address prefix shows the typed target and {expected} matching history pages",
+        observe,
+        action=lambda: address_text(seat, base.removeprefix("http://") + "/history-"),
+    )
     seat.key("Escape")
     seat.key("Escape")
 
@@ -314,7 +320,7 @@ def check_restart(checks, seat, before, base):
 
     checks.check(seat, "same profile restores history after browser restart", persisted,
                  action=lambda: seat.click(*TOP_HISTORY_BUTTON))
-    check_suggestions(checks, seat, base)
+    check_suggestions(checks, seat, base, expected=2)
 
     def confirmation(image):
         # The confirmation label is red on dark grey; its red channel has
@@ -380,11 +386,13 @@ def main():
             seat.wait_for_window("browser", timeout=45)
             check_visits(checks, seat, base)
             check_panel(checks, seat, base)
-            check_suggestions(checks, seat, base)
+            check_suggestions(checks, seat, base, expected=len(PAGES))
         before = history_path(out).read_bytes() if history_path(out).exists() else b""
         (out / "before-restart.jsonl").write_bytes(before)
         (out / "first-app.log").write_bytes((out / "app.log").read_bytes())
-        # Seat clears app.log, not data/config; restart with the exact same XDG dirs.
+        # Use the same three matching pages to test the configured cap after restart.
+        with preferences.open("a") as config:
+            config.write('"history.suggestions" = 2\n')
         with Seat(app, out, scale=1.0, env=env) as seat:
             seat.wait_for_window("browser", timeout=45)
             checks.check(seat, "restarted browser opens", page_visible(seat, "new tab"))
