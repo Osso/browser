@@ -11,9 +11,10 @@ browser integration and the Enpass app specs below for the socket contracts.
 
 ### Browser API and approval
 
-- [x] The current WPE integration does not provide native WebAuthn for physical hardware security keys. `inject.js` supplies the passkey sign-in API (`navigator.credentials.get` and `PublicKeyCredential`) through Enpass instead. A local relying party can verify an Enpass assertion (`enpass_check.py`: `rp-ready`, `approve-verified`).
+- For explicit top-frame WebAuthn sign-in, show the committed origin in a native chooser. Send the request only to the selected provider: Enpass or a USB security key. Dismissal must not try another provider. This is sign-in with an enrolled credential, not key registration.
+- USB uses the system `libfido2` library for CTAP assertions and `/usr/bin/zenity` for native prompts. Require user presence and respect required user verification. A PIN stays outside the page and browser process. Do not change device permissions. Legacy AppID, conditional mediation, and Google acceptance are not covered.
 - [x] A locked Enpass vault requires unlock before approval. An approved request succeeds at the relying party; denying a request returns `NotAllowedError` and produces no additional successful verification (`enpass_check.py`: `enpass-login`, `locked-request`, `approve-prompt`, `approve-verified`, `deny-prompt`, `denied`).
-- [x] When Enpass is not running, sign-in rejects with `NotAllowedError` without a successful verification (`enpass_check.py`: `no-enpass`). The browser does not launch Enpass or fall back to native WebAuthn.
+- [x] When the user selects Enpass and it is not running, sign-in rejects with `NotAllowedError` without a successful verification (`enpass_check.py`: `no-enpass`). The browser does not launch Enpass or fall back to native WebAuthn.
 
 ### Passkey request ownership and lifecycle
 

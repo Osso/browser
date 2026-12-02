@@ -851,7 +851,7 @@ fn start_passkey_request(
     };
     let weak_state = Rc::downgrade(state);
     let task = glib::MainContext::default().spawn_local(async move {
-        let result = enpass::request_assertion(&request).await;
+        let result = crate::security_key::choose_and_request_assertion(&request).await;
         if let Some(state) = weak_state.upgrade() {
             let pending = state.borrow_mut().pending.take();
             if let Some(pending) = pending {

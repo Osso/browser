@@ -11,6 +11,7 @@ mod page;
 mod panel_layout;
 mod prefs;
 mod presenter;
+mod security_key;
 mod session;
 mod settings;
 mod snapshots;

@@ -64,9 +64,18 @@ fn valid_dns_label(label: &str) -> bool {
     !label.is_empty() && !label.starts_with('-') && !label.ends_with('-') && valid_chars
 }
 
-/// The Enpass app performs the authoritative public-suffix check.
+/// Validate RP scope in the browser before either authenticator sees the request.
 pub fn valid_rp_id(rp_id: &str, origin_host: &str) -> bool {
-    if !rp_id.split('.').all(valid_dns_label) {
+    if !rp_id
+        .split('.')
+        .all(|label| label.len() <= 63 && valid_dns_label(label))
+    {
+        return false;
+    }
+    if rp_id == "localhost" {
+        return origin_host == "localhost";
+    }
+    if soup::tld_domain_is_public_suffix(rp_id) || rp_id.parse::<std::net::IpAddr>().is_ok() {
         return false;
     }
     rp_id == origin_host
@@ -504,6 +513,12 @@ mod tests {
             assert!(!valid_rp_id(rp, host), "{rp}");
         }
         assert!(valid_rp_id("localhost", "localhost"));
+        assert!(!valid_rp_id("localhost", "evil.localhost"));
+        assert!(!valid_rp_id("com", "accounts.google.com"));
+        assert!(!valid_rp_id("co.uk", "shop.example.co.uk"));
+        assert!(!valid_rp_id("github.io", "tenant.github.io"));
+        assert!(!valid_rp_id("127.0.0.1", "127.0.0.1"));
+        assert!(valid_rp_id("google.com", "accounts.google.com"));
     }
 
     fn fixture_request() -> Request {
