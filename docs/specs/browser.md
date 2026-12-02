@@ -13,9 +13,9 @@ Start `WPEWebDriver --host=127.0.0.1 --port=4444` on the intended display. Set `
 
 ### Shared browser
 
-An ordinary browser process listens for shared-browser commands through a socket in its private `XDG_RUNTIME_DIR`. Sharing needs no launch or deploy option. The first explicit `browser-cli --browser shared` command names a non-private tab by ID; after restore, the saved selected-tab ID identifies that tab. The shared endpoint lists all non-private open tabs, including unloaded tabs. `--tab ID` addresses only that tab and does not depend on UI focus. `--session KEY tabs switch INDEX` selects a tab in the named session without focusing its window.
+An ordinary browser launch accepts `browser-cli` commands on a same-user Unix socket. No browser startup option is required. Use `browser-cli --browser shared tabs list` to obtain current target IDs. `--tab ID` addresses that tab. `--session KEY tabs switch INDEX` binds the session to the listed tab at the zero-based index without bringing it to the foreground. A CLI selection is not the browser window’s selection. The list includes unloaded ordinary tabs, not private windows or native Enpass prompts.
 
-Each page operation is limited to the bound tab, its original container, and its exact origin; `open` may navigate only to the same origin. Reject requests for another tab, a background tab, a private tab, a native prompt, or a WebDriver session. The [browser-cli shared-browser spec](../../../../cli/browser-cli/docs/specs/shared-browser.md) is the authoritative CLI contract and records implementation gaps.
+The [browser-cli commands](../../../../cli/browser-cli/src/commands.rs) and [tab-selection tests](../../../../cli/browser-cli/src/tab_target.rs) define command behavior. `scripts/shared_tab_check.py` checks the installed CLI against this browser; it is not evidence for untested commands.
 
 ## What it must do
 

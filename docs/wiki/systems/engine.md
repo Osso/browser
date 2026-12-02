@@ -116,20 +116,7 @@ pending-view attachment.
 
 ## Shared browser
 
-The [browser spec](../../specs/browser.md#shared-browser) defines the contract. An
-ordinary browser process listens automatically on a socket in its private
-`XDG_RUNTIME_DIR`; no launch or deploy option enables sharing. The first explicit
-shared-browser CLI command names a non-private tab by ID. After session restore,
-the saved selected-tab ID maps to that exact runtime tab. The endpoint lists all
-non-private open tabs, including unloaded tabs. `--tab ID` addresses only the
-named tab and does not depend on UI focus; `--session KEY tabs switch INDEX`
-selects a tab without focusing its window.
-
-Each page operation is limited to the bound tab, its original container, and its
-exact origin. `open` may navigate only to the same origin. Requests for another
-tab, a background tab, a private tab, a native prompt, or a WebDriver session are
-rejected. The [browser-cli shared-browser spec](../../../../../cli/browser-cli/docs/specs/shared-browser.md)
-is authoritative for CLI behavior and implementation gaps.
+An ordinary launch listens on `$XDG_RUNTIME_DIR/browser/shared-tab.sock`. `src/browser_app/cli_targets.rs` enumerates tabs in the window model rather than enumerating only loaded WebViews. A page command resolves its target ID in that model. `src/browser/cli_target.rs` can wake an unloaded tab without activating it. The engine sends the operation to that tab’s WebView; it does not send input to the system compositor. See the [browser spec](../../specs/browser.md#shared-browser) for CLI selection and verification.
 
 ## Enpass view and message routing
 
