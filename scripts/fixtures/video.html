@@ -14,8 +14,12 @@
   video.src = decodeURIComponent(location.hash.slice(1));
   // One OCR-friendly word: PLAYING once frames of the full size advance.
   const show = () => {
-    const playing = video.videoWidth === 1280 && video.currentTime > 1;
-    document.getElementById("state").textContent = playing ? "PLAYING" : "WAITING";
+    let state = "WAITING";
+    if (video.currentTime > 1) {
+      const { videoWidth, videoHeight } = video;
+      state = videoWidth === 1280 && videoHeight === 720 ? "PLAYING" : `WRONG SIZE ${videoWidth}x${videoHeight}`;
+    }
+    document.getElementById("state").textContent = state;
   };
   setInterval(show, 250);
 </script>
