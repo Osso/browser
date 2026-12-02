@@ -110,11 +110,8 @@ def preview_fingerprint(seat: Seat, image: Path) -> str:
 def choose_ca(seat: Seat, pem: Path) -> tuple[str, str]:
     seat.click(740, 265)
     wait_for_text(seat, "Choose a CA certificate")
-    seat.key("l", ("ctrl",))
-    seat.type(str(pem.parent))
-    seat.key("Return")
     wait_for_text(seat, pem.name)
-    seat.click(260, 140)
+    seat.click(260, 254)
     seat.click(1230, 22)
     preview = wait_for_text(seat, "Review certificate before import")
     image = seat.screenshot("certificate-preview")
@@ -145,9 +142,9 @@ def browser_command(binary: Path, workspace: Path) -> list[str]:
 def run_check(binary: Path, out: Path) -> None:
     workspace = out / "workspace"
     workspace.mkdir()
-    pem, fingerprint = create_ca(workspace)
     profile = workspace / "profile"
     profile.mkdir()
+    pem, fingerprint = create_ca(profile)
     config = profile / "config"
     authority = config / "browser/authorities" / f"{fingerprint}.pem"
     seat_out = out / "seat"
