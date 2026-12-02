@@ -46,21 +46,19 @@ def visit_records(out):
     return [r for r in records(out) if r.get("kind", "visit") == "visit"]
 
 
-def folded_visits(out):
+def read_visit_titles(out):
     visits = []
+    latest = {}
     for record in records(out):
+        url = record["url"]
         if record.get("kind") == "title":
-            for visit in reversed(visits):
-                if visit["url"] == record["url"]:
-                    visit["title"] = record["title"]
-                    break
-        else:
-            visits.append(record.copy())
-    return visits
-
-
-def latest_titles(out):
-    return {r["url"]: r["title"] for r in folded_visits(out)}
+            if url in latest:
+                latest[url]["title"] = record["title"]
+            continue
+        visits.append(record)
+        if url not in latest or record["t"] >= latest[url]["t"]:
+            latest[url] = record
+    return visits, {url: visit["title"] for url, visit in latest.items()}
 
 
 def url(base, name):
@@ -190,7 +188,7 @@ def visit_page(seat, base, name, marker, title):
 
     def observe(image):
         text = region(image, PAGE)
-        visits = folded_visits(seat.out)
+        visits, _ = read_visit_titles(seat.out)
         return marker in text and any(r["url"] == target and r["title"] == title for r in visits), repr(visits) + "\n" + text
 
     return observe
@@ -205,7 +203,8 @@ def check_title_update(checks, seat, base):
         draft = [r for r in rows if r["url"] == target and r["title"] == "Alpine Draft"]
         updates = [r for r in rows if r.get("kind") == "title" and r["url"] == target and r["title"] == "Alpine Final"]
         updated = bool(draft and updates and draft[0]["t"] == updates[-1]["t"])
-        return updated and latest_titles(seat.out).get(target) == "Alpine Final" and "alpine final" in text, repr(rows) + "\n" + text
+        _, titles = read_visit_titles(seat.out)
+        return updated and titles.get(target) == "Alpine Final" and "alpine final" in text, repr(rows) + "\n" + text
 
     checks.check(seat, "title change after load appends an update", observe,
                  action=lambda: seat.click(*ALPINE_RENAME))
@@ -222,9 +221,9 @@ def check_visits(checks, seat, base):
             check_title_update(checks, seat, base)
 
     def observe(_):
-        visits = visit_records(seat.out)
+        visits, titles = read_visit_titles(seat.out)
         expected = {url(base, name): title for name, title, _ in PAGES}
-        return len(visits) == 3 and latest_titles(seat.out) == expected and all(
+        return len(visits) == 3 and titles == expected and all(
             isinstance(r["t"], int) and r["t"] > 0 for r in visits
         ), repr(records(seat.out))
 
@@ -266,7 +265,8 @@ def check_panel(checks, seat, base):
 
     def revisit_titles(image):
         text = region(image, ROWS)
-        revisits = [r for r in folded_visits(seat.out) if r["url"] == url(base, "birch")]
+        visits, _ = read_visit_titles(seat.out)
+        revisits = [r for r in visits if r["url"] == url(base, "birch")]
         ok = len(revisits) == 2 and all(r["title"] == "Birch Grove" for r in revisits) and text.count("birch grove") == 2
         return ok, f"replayed Birch visits: {revisits}\n{text}"
 
