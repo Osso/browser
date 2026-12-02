@@ -35,7 +35,7 @@
 <script>
   const host = document.getElementById('host');
   host.textContent = location.hostname;
-  host.classList.toggle('control', location.hostname !== 'www.reddit.com');
+  host.classList.toggle('control', !['www.reddit.com', 'reddit.com'].includes(location.hostname));
   const button = document.getElementById('insert');
   button.addEventListener('click', () => {
     if (button.classList.contains('inserted')) return;

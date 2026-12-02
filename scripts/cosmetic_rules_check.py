@@ -22,6 +22,8 @@ from PIL import Image
 from seat import RangeHandler, Seat, serve_fixtures
 
 REDDIT = "www.reddit.com"
+APEX = "reddit.com:8080"
+FILTERED = (REDDIT, APEX)
 CONTROL = "www.reddit.com.invalid"
 SUFFIX_CONTROL = "notreddit.com"  # Ends in reddit.com, but not at a label boundary.
 PATH = "/cosmetic-rules.html"
@@ -47,7 +49,7 @@ class FixtureProxy(RangeHandler):
         url = urlsplit(self.path)
         if (
             url.scheme != "http"
-            or url.netloc not in (REDDIT, CONTROL, SUFFIX_CONTROL)
+            or url.netloc not in (*FILTERED, CONTROL, SUFFIX_CONTROL)
             or url.path not in (PATH, AD_IMAGE, FRAME)
             or self.headers.get("Host") != url.netloc
         ):
@@ -84,7 +86,7 @@ id = "fixture"
 name = "Fixture"
 color = "blue"
 icon = "fingerprint"
-sites = ["{REDDIT}", "{CONTROL}", "{SUFFIX_CONTROL}"]
+sites = ["reddit.com", "{CONTROL}", "{SUFFIX_CONTROL}"]
 proxy = "http://127.0.0.1:{port}"
 ''')
     (config / "prefs.toml").write_text('"session.restore" = false\n')
@@ -94,14 +96,14 @@ proxy = "http://127.0.0.1:{port}"
 
 
 def expected_layout(host, dynamic):
-    rows = [("reddit" if host == REDDIT else "control", 48)]
+    rows = [("reddit" if host in FILTERED else "control", 48)]
     rows.append(("inserted" if dynamic else "insert", 48))
-    if host != REDDIT:
+    if host not in FILTERED:
         rows.append(("initial-ad", 64))
     rows.append(("first-post", 64))
-    if not dynamic or host != REDDIT:
+    if not dynamic or host not in FILTERED:
         rows.append(("metadata-post", 64))
-    if host != REDDIT and dynamic:
+    if host not in FILTERED and dynamic:
         rows.append(("dynamic-ad", 64))
     return rows + [("second-post", 64), ("footer", 48)]
 
@@ -116,7 +118,7 @@ def rendered_layout(image, host):
             (LABELS.get(bytes(rgb), bytes(rgb).hex()), len(list(group)))
             for rgb, group in groupby(batched(column.tobytes(), 3))
         ]
-    header = "reddit" if host == REDDIT else "control"
+    header = "reddit" if host in FILTERED else "control"
     start = next((i for i, (label, _) in enumerate(runs) if label == header), None)
     if start is None:
         return []
@@ -125,7 +127,7 @@ def rendered_layout(image, host):
 
 
 def check_phase(seat, host, dynamic, prefix=""):
-    label = f"{prefix}{'reddit' if host == REDDIT else 'control'}-{'dynamic' if dynamic else 'initial'}"
+    label = f"{prefix}{'reddit' if host in FILTERED else 'control'}-{'dynamic' if dynamic else 'initial'}"
     expected = expected_layout(host, dynamic)
     deadline = time.monotonic() + 8
     matches = 0
@@ -183,6 +185,7 @@ def run_suite(binary, out):
                 results.extend(
                     check_host(seat, server, SUFFIX_CONTROL, prefix="suffix-")
                 )
+                results.extend(check_host(seat, server, APEX, prefix="apex-port-"))
                 for parent, child in ((CONTROL, REDDIT), (REDDIT, CONTROL)):
                     offset = len(server.requests)
                     navigate(seat, f"http://{parent}{FRAME}")
