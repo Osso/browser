@@ -146,6 +146,7 @@ class Probe:
 
     def activate(self, title):
         self.seat.click(*self.row(title))
+        self.seat.move(*PAGE_MIDDLE)  # Keep the tab tooltip clear of the document heading.
         self.page(f"{title} document")
 
     def context(self, at, first="Duplicate"):
