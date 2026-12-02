@@ -190,7 +190,7 @@ test('inline mode requires credentials to match the selected field kind', () => 
 
   const password = new Input('password');
   assert.equal(run([password], {
-    inline: true, target: password, targetType: 'password',
+    inline: true, target: password, targetType: 'password', password: null,
   }), false);
   assert.equal(password.value, '');
   assert.deepEqual(password.events, []);
