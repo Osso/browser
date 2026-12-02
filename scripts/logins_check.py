@@ -214,7 +214,7 @@ def check_inline(seat, origin, fake):
     assert fake.received.empty(), "username-only selection requested a password"
 
     navigate(seat, origin + "/logins-password.html")
-    key = check_inline_key(seat, "Password", "password-inline", "Password login step")
+    key = check_inline_key(seat, "Password", "password-inline", "Enter your secret")
     fake.mode = "approval"
     seat.click(*key)
     expect_request(fake, origin, "logins")
