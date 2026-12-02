@@ -402,6 +402,7 @@ pub fn replay_history_records(
     mut on_invalid: impl FnMut(String) -> Result<(), String>,
 ) -> Result<Vec<Record>, String> {
     let mut visits = Vec::new();
+    let mut latest_by_url = HashMap::new();
     for (index, line) in BufReader::new(file).lines().enumerate() {
         let line_number = index + 1;
         let line = line.map_err(|error| {
@@ -412,7 +413,7 @@ pub fn replay_history_records(
         })?;
         let result = serde_json::from_str::<Record>(&line)
             .map_err(|error| format!("malformed JSON: {error}"))
-            .and_then(|record| apply_history_record(&mut visits, record));
+            .and_then(|record| apply_history_record(&mut visits, &mut latest_by_url, record));
         if let Err(error) = result {
             on_invalid(format!(
                 "history {} line {line_number}: {error}",
@@ -423,17 +424,30 @@ pub fn replay_history_records(
     Ok(visits)
 }
 
-fn apply_history_record(visits: &mut Vec<Record>, record: Record) -> Result<(), String> {
+fn apply_history_record(
+    visits: &mut Vec<Record>,
+    latest_by_url: &mut HashMap<String, usize>,
+    record: Record,
+) -> Result<(), String> {
     match record.kind.as_deref() {
         Some("title") => {
-            let visit = visits
-                .iter_mut()
-                .rev()
-                .find(|visit| visit.url == record.url)
+            let &index = latest_by_url
+                .get(&record.url)
                 .ok_or_else(|| format!("title update has no visit for URL {:?}", record.url))?;
-            visit.title = record.title;
+            visits[index].title = record.title;
         }
-        None | Some("visit") => visits.push(record),
+        None | Some("visit") => {
+            let index = visits.len();
+            latest_by_url
+                .entry(record.url.clone())
+                .and_modify(|latest| {
+                    if record.timestamp_ms >= visits[*latest].timestamp_ms {
+                        *latest = index;
+                    }
+                })
+                .or_insert(index);
+            visits.push(record);
+        }
         kind => return Err(format!("unknown record kind {kind:?}")),
     }
     Ok(())
@@ -846,6 +860,25 @@ mod tests {
             .unwrap();
         history.update_title("https://a", "New", false).unwrap();
         assert_eq!(temp.open().visits[0].title, "New");
+    }
+
+    #[test]
+    fn title_update_after_clock_rollback_stays_on_the_same_visit_after_reopen() {
+        let temp = TempHistory::new();
+        let mut history = temp.open();
+        let url = "https://clock.test/";
+        history.record_visit(url, "First", at(200_000)).unwrap();
+        history.record_visit(url, "Second", at(100_000)).unwrap();
+        history.update_title(url, "Final", false).unwrap();
+        drop(history);
+        let reopened = temp.open();
+        let days = reopened.days("", at(300_000), |_| 0);
+        let visits: Vec<_> = days[0]
+            .visits
+            .iter()
+            .map(|v| (v.timestamp_ms, v.title.as_str()))
+            .collect();
+        assert_eq!(visits, [(200_000, "Final"), (100_000, "Second")]);
     }
 
     #[test]
