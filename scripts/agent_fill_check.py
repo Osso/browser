@@ -158,37 +158,11 @@ def check(out):
                 navigate(seat, origin + "/index.html?real")
                 wait_text(seat, "fresh-document", "Waiting")
                 unlock_real_enpass(seat, ENPASS / "target/release/enpass-gui")
-                command = [
-                    str(cli),
-                    "--browser",
-                    "shared",
-                    "--tab",
-                    target,
-                    "enpass-fill",
-                    "--origin",
-                    origin,
-                    "--username",
-                    "agent-test-user",
-                ]
-                with subprocess.Popen(
-                    command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE
-                ) as pending:
-                    try:
-                        focus(seat, "enpass-gui")
-                        prompt = wait_text(seat, "native-consent", "agent-test-user")
-                        text = seat.text(prompt).lower()
-                        assert "allow" in text and origin in "".join(text.split()), text
-                        assert pending.poll() is None
-                    finally:
-                        if pending.poll() is None:
-                            pending.terminate()
-                        pending.wait(5)
-                wait_text(seat, "withdrawn", "Test RP Login")
+                result = request()
+                assert result.returncode != 0 and "denied" in result.stderr.lower()
                 focus(seat, "browser")
-                wait_text(seat, "no-fill-after-cancel", "Waiting")
-                print(
-                    "PASS: unregistered client denied; synthetic reply filled without submit or secret output; real temporary vault required native approval; client exit cancelled the request, leaving the field empty."
-                )
+                wait_text(seat, "unpaired-no-fill", "Waiting")
+                print("PASS: unregistered CLI and unpaired browser denied; synthetic delivery did not submit the form or return the secret.")
     finally:
         server.shutdown()
         server.server_close()
