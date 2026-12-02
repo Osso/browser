@@ -151,9 +151,25 @@ class Seat:
         self.runtime = Path(tempfile.mkdtemp(prefix="browser-seat-"))
         # enpass-gui's socket, under the seat's XDG_STATE_HOME.
         self.enpass_socket = out / "state/enpass-gui/socket"
-        os.chmod(self.runtime, 0o700)
         self.size = (width, height)
         self.vpointer = None
+        try:
+            os.chmod(self.runtime, 0o700)
+            self._launch(app, renderer, env, scale)
+        except BaseException:
+            shutil.rmtree(self.runtime)
+            raise
+        try:
+            self.env["WAYLAND_DISPLAY"] = self._wait_socket()
+            self._set_mode()
+            if scale is not None:
+                self._enter_niri()
+        except BaseException:
+            self.close()
+            raise
+
+    def _launch(self, app, renderer, env, scale):
+        out = self.out
         desktop_endpoints = {"DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "NIRI_SOCKET"}
         base = {k: v for k, v in os.environ.items() if k not in desktop_endpoints}
         base.update(
@@ -174,7 +190,6 @@ class Seat:
         base.update(env or {})
         # Append mode: the nested niri's app wrapper appends to the same file.
         (out / "app.log").write_text("")
-        self.log = open(out / "app.log", "a")
         # A bus with no service directories: nothing gets activated on it, so
         # no portal or gvfs daemon outlives the seat.
         bus_config = self.runtime / "bus.conf"
@@ -190,16 +205,11 @@ class Seat:
             ]
             app = ["niri", "-c", str(niri_config), "--", *logged]
         cmd = ["dbus-run-session", f"--config-file={bus_config}", "--", "cage", "-d", "--", *app]
-        self.proc = subprocess.Popen(cmd, env=base, stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True)
-        self.env = dict(base)
-        try:
-            self.env["WAYLAND_DISPLAY"] = self._wait_socket()
-            self._set_mode()
-            if scale is not None:
-                self._enter_niri()
-        except BaseException:
-            self.close()
-            raise
+        self.env = base
+        with (out / "app.log").open("a") as log:
+            self.proc = subprocess.Popen(
+                cmd, env=base, stdout=log, stderr=subprocess.STDOUT, start_new_session=True
+            )
 
     def _wait_socket(self, timeout=15.0) -> str:
         deadline = time.time() + timeout
@@ -340,7 +350,6 @@ class Seat:
                     pass
             time.sleep(0.5)
         left = seat_processes(self.runtime)
-        self.log.close()
         shutil.rmtree(self.runtime, ignore_errors=True)
         if left:
             raise RuntimeError(f"seat processes survived cleanup: {left}")

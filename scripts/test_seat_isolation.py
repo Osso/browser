@@ -17,6 +17,17 @@ class CompositorIsolationTest(unittest.TestCase):
             patch.dict(os.environ, {"NIRI_SOCKET": str(self.out / "parent.sock")})
         )
 
+    def test_missing_launcher_cleans_runtime_and_keeps_diagnostic_log(self):
+        scratch = self.out / "scratch"
+        scratch.mkdir()
+        artifacts = self.out / "artifacts"
+        with patch.object(tempfile, "tempdir", str(scratch)):
+            with self.assertRaises(FileNotFoundError) as caught:
+                Seat(["sleep", "30"], artifacts, env={"PATH": str(scratch)})
+        self.assertEqual(caught.exception.filename, "dbus-run-session")
+        self.assertEqual(list(scratch.iterdir()), [])
+        self.assertTrue((artifacts / "app.log").is_file())
+
     def test_cage_only_has_no_niri_endpoint(self):
         with Seat(["sleep", "30"], self.out, renderer="pixman") as seat:
             inherited = seat.run(
