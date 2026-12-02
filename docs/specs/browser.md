@@ -62,6 +62,13 @@ The restart fixture exercises the filled action, restart, alternate hostname, an
 - [x] H.264, VP9 and AV1 video decode on the GPU through VA-API when `gst-plugin-va` is installed (`gpu_check.py`: `vah264dec`, `vavp9dec`, `vaav1dec`)
 - [ ] A 60 fps page costs the browser process no more CPU than the GTK build did (`perf.py`: 2026-11-30 sample 61.7–62.0 fps, 1.8% vs prior GTK 3.9% of one core; measured, not an automated threshold check)
 
+### Webpage input
+
+- [ ] A direct user context-menu gesture on a webpage opens the page's context menu and lets the user select an available action. Fixture results must establish which page targets and actions work.
+- [ ] A direct user paste gesture inserts plain text from the system clipboard into a focused editable webpage field. Fixture results must establish the supported cases.
+
+These requirements concern webpage input, not the sidebar's **Paste tabs** action. They remain unverified until fixtures exercise the user gestures and their results.
+
 ### Browser windows
 
 - [x] `Ctrl+N` opens a window with its own sidebar, active panel and tab tree. Windows share panel definitions, containers and bookmarks (`windows_check.py`: independent rows and a shared named-container cookie and bookmark).
