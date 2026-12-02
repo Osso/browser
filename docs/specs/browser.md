@@ -62,7 +62,8 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [x] If the desktop settings schema is unavailable, use a factor of 1.0 (`main.rs`: `missing_settings_schema_source_uses_normal_text_scale`).
 - [x] Apply the same factor as full-page zoom to new tabs, including tabs opened by a page (`chrome_scale_check.py`: `main page`, `page-opened tab`).
 - [x] Preserve that initial page zoom when WebKit replaces a view during a container change (`chrome_scale_check.py`: `container replacement`).
-- [x] At text factor 1.35 and output scale 13/12, keep sidebar width, unpinned tab pitch, toolbar height and address field height within 2 physical px of the live Firefox reference below (`chrome_scale_check.py` measures the private seat only).
+- [x] At text factor 1.35 and output scale 13/12, keep sidebar width, toolbar height and address field height within 2 physical px of the live Firefox reference below (`chrome_scale_check.py` measures the private seat only).
+- [x] At output scale 13/12, default-density single-line unpinned tabs have a physical pitch of 35 px at text factor 1.0 and 47 px at 1.35. Match these pitches both without pinned rows and below two pinned rows, without reducing the tab plates from 34 and 45 physical px, respectively (`chrome_scale_check.py`: four consecutive intervals per case and active plate height).
 
 **VERIFIED:** The saved comparison uses a live Firefox screenshot with Sidebery and a private Cage/Niri browser seat. The recorded desktop settings were GNOME `text-scaling-factor = 1.35` and `font-name = 'Inter Variable 11'`. The private seat used text factor 1.35 and output scale 13/12.
 
@@ -71,8 +72,8 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 | Sidebar width, excluding the window border | 297 | 297 |
 | Toolbar height, excluding window decoration | 58 | 58 |
 | Visible address field height | 47 | 47 |
-| Unpinned tab pitch (no pinned rows in the seat check) | 47 | 48 |
-| Unpinned tab pitch below two pinned rows | 47 | 48 |
+| Unpinned tab pitch (no pinned rows in the seat check) | 47 (reference below pins) | 47 |
+| Unpinned tab pitch below two pinned rows | 47 | 47 |
 | Navigation icon pitch, mean across the first four panels | 46.7 | 45.7 |
 | Pinned icon horizontal pitch, mean across sampled columns | 46.8 | 48.0 |
 | Sidebar search icon ink width × height | 20 × 20 | 20 × 20 |
@@ -82,7 +83,9 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 
 **VERIFIED:** The Firefox address height uses the visible field rim. The seat measures the visible rim and fill; counting a fringe that differs from the toolbar by one RGB level gives 48 px instead of 47. At text factor 1.0 on the same output the toolbar and field remain 43 and 35 px. The horizontal pinned icon measurement does not measure vertical pitch between pinned rows. The comparison did not measure the page corner radius. These are size measurements, not evidence of control alignment or pixel-perfect parity.
 
-Local evidence (not tracked): `/tmp/firefox-sizes-live/measurements.md`, `pixel-measurements.log` and `compare.png` in the same directory; `/tmp/browser-chrome-size-deltas-kloagacr/measurements.md` for the newer toolbar, field and tab-pitch comparison.
+**VERIFIED:** On the private seat at output scale 13/12, four intervals across five adjacent unloaded unpinned tabs independently measure 35 px at text factor 1.0 (previously 36) and 47 px at 1.35 (previously 48). Each interval has the same pitch with no pins and below two pinned rows. Active tab plate heights remain 34 and 45 px, respectively; the first unpinned favicon position is unchanged. The 1.0 target comes from the historical private Firefox capture, not the live 1.35 screenshot.
+
+Local evidence (not tracked): `/tmp/firefox-sizes-live/measurements.md`, `pixel-measurements.log` and `compare.png` in the same directory; `/tmp/browser-chrome-size-deltas-kloagacr/measurements.md` for the toolbar and field comparison; `/tmp/browser-tab-pitch-0yds80cj/` for the baseline and corrected multi-row seat captures, logs and `results.json`.
 
 - [x] The tab sidebar supports Compact density and a light Plain theme (`appearance_check.py`: `chrome`).
 - [ ] Set the sidebar font size independently of the browser toolbar. Use Sidebery’s seven sizes and default to medium.
@@ -232,7 +235,7 @@ See the [Wave 3 coverage matrix](../wiki/systems/sidebar-input-wave-3.md) for pr
 - [x] A URL-only shortcut shows the site icon already seen on the same host in this window. It keeps its panel glyph until an icon is available. Drawing shortcuts does not request icons, share icons with other windows, or save new icon data. Shortcuts with a container retain their existing glyph, color, and action (`sidebar_icon_type_check.py`: `icons`).
 - [ ] When `tabs.reopen_new_tab_in_container` is on, ordinary blank tabs start without a container, then use the panel container for their first HTTP(S) navigation. Middle-click and Ctrl-click links from a no-container opener also use the destination panel container for their initial GET. The setting is off by default. Explicitly chosen containers are not deferred. Related script-opened windows retain the opener's WebKit session.
 - [ ] Navigation panel badges show unread changes and media state. Audio controls can mute, pause or resume top-document media, or select a tab. The global media control can also pause or resume playback.
-- [ ] An urgent tab badge marks its inactive owning panel. Include pinned tabs only when `tabs.pinned_position` is `panel`, not `top`, `left` or `right`. Hide the navigation mark while that panel is selected; remove it when its last urgent badge clears (`appearance_check.py`: `panel-urgent-pin-*`).
+- [x] An urgent tab badge marks its inactive owning panel. Include pinned tabs only when `tabs.pinned_position` is `panel`, not `top`, `left` or `right`. Hide the navigation mark while that panel is selected; remove it when its last urgent badge clears (`appearance_check.py`: `panel-urgent-pin-*`).
 
 ### Tab tree and drag and drop
 

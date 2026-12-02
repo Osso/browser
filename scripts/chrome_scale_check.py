@@ -8,20 +8,22 @@ import argparse
 import json
 import re
 import time
+from itertools import groupby, pairwise
 from pathlib import Path
 
-from PIL import Image, ImageChops
-
 from layout import TEXT_SCALE, style_constants
+from PIL import Image, ImageChops
 from seat import TARGET, Seat, serve_fixtures
 
 OUTPUT_SCALE = 13 / 12
 MARKERS = {"main": (255, 0, 255), "child": (0, 255, 255)}
+SAMPLE_ROWS = 5
+PIN_COUNT = 9  # Six cells fit across the sidebar at both text factors.
 # The live Firefox screenshot provides the physical targets at 1.35. The
 # baseline constrains the size-1.0 path independently of the Rust tokens.
 EXPECTED = {
-    1.0: {"sidebar": 220, "toolbar": 43, "address": 35, "tab_pitch": 35},
-    1.35: {"sidebar": 297, "toolbar": 58, "address": 47, "tab_pitch": 47},
+    1.0: {"sidebar": 220, "toolbar": 43, "address": 35, "tab_pitch": 35, "tab_plate": 34},
+    1.35: {"sidebar": 297, "toolbar": 58, "address": 47, "tab_pitch": 47, "tab_plate": 45},
 }
 S = style_constants()
 CONTAINER = '''[[container]]
@@ -88,20 +90,71 @@ def measure_chrome(image):
     return {"sidebar": sidebar, "toolbar": bottom - top, "address": field_rows[-1] - field_rows[0] + 1}
 
 
-def measure_tab_pitch(image):
+def seed_tab_rows(out, url, pin_count):
+    # The first five unpinned rows have identical unloaded globes; the last
+    # row is active. This avoids comparing icons at different tree depths or
+    # with different active/unloaded colors.
+    tabs = [{"id": i + 1, "panel": "tabs", "url": url + f"?row={i}",
+             "title": "H Main", "pinned": i < pin_count}
+            for i in range(pin_count + SAMPLE_ROWS + 1)]
+    active = tabs[-1]["id"]
+    window = {"active_panel": "tabs", "active_tab": active, "tabs": tabs,
+              "panels": [{"id": "tabs", "active_tab": active}]}
+    data = out / "data/browser"
+    data.mkdir(parents=True)
+    (data / "session.json").write_text(json.dumps({"windows": [window]}))
+
+
+def measure_tab_pitches(image, pin_count):
     start = S["SIDEBAR_TOP"] + S["NAV_HEIGHT"] + S["MARGIN"]
-    pitch = S["TAB_HEIGHT"] + S["MARGIN"]
-    first, second = (favicon_top(image, start + index * pitch, pitch) for index in range(2))
-    return second - first
+    if pin_count:
+        start += 2 * (S["PINNED_SIZE"] + S["GRID_GAP"])
+    # Scan the entire icon column continuously, without using expected pitch
+    # to position one crop per row. Exclude the unread dots and title ink.
+    icon_left = S["MARGIN"] + S["TAB_PADDING"] + S["FAV_MARGIN"]
+    left, top = point(icon_left, start)
+    right, _ = point(icon_left + S["FAVICON"], 0)
+    strip = image.crop((left, top, right, image.height)).convert("L")
+    pixels = strip.load()
+    # 70 includes the dim, antialiased unloaded globe but excludes the dark plate.
+    ink = (max(pixels[x, y] for x in range(strip.width)) >= 70
+           for y in range(strip.height))
+    spans = []
+    for visible, rows in groupby(enumerate(ink), key=lambda row: row[1]):
+        if visible:
+            ys = [y + top for y, _ in rows]
+            if len(ys) >= point(0, S["FAVICON"] / 2)[1]:
+                spans.append((ys[0], ys[-1] + 1))
+    assert len(spans) >= SAMPLE_ROWS + 1, f"Missing favicon rows: {spans}"
+    sample = spans[:SAMPLE_ROWS]
+    assert len({bottom - top for top, bottom in sample}) == 1, sample
+    pitches = [b[0] - a[0] for a, b in pairwise(sample)]
+    plate = measure_tab_plate(image, spans[SAMPLE_ROWS])
+    return {"favicon_spans": sample, "pitches": pitches, "plate": plate}
 
 
-def favicon_top(image, top, pitch):
-    left, y = point(S["MARGIN"] + S["TAB_PADDING"], top)
-    right, bottom = point(S["FAVICON"] + 2 * S["FAV_MARGIN"], top + pitch)
-    badge = image.crop((left, y, right, bottom)).convert("L")
-    ink = badge.point(lambda value: 255 if value >= 135 else 0).getbbox()
-    assert ink, f"No favicon in row starting at {y}"
-    return y + ink[1]
+def measure_tab_plate(image, icon):
+    # Along this column the selected row has no text or controls. Its fill
+    # is brighter than 60; the shadow outside the plate is darker than 40.
+    x, _ = point(125, 0)
+    center = sum(icon) // 2
+
+    def filled(y):
+        return min(image.getpixel((x, y))) >= 60
+
+    assert filled(center), "Active tab plate not visible"
+    top = next(y + 1 for y in range(center, -1, -1) if not filled(y))
+    bottom = next(y for y in range(center, image.height) if not filled(y))
+    return (top, bottom)
+
+
+def capture_tab_rows(out, binary, url, pin_count):
+    seed_tab_rows(out, url + "/main.html", pin_count)
+    with Seat([str(binary)], out, scale=OUTPUT_SCALE) as seat:
+        seat.wait_for_window("browser")
+        seat.move(920, 510)
+        image, _ = wait_for_pixels(seat, "rows", MARKERS["main"])
+        return measure_tab_pitches(image, pin_count)
 
 
 def point(x, y):
@@ -117,8 +170,7 @@ def capture(seat, url):
     dx, dy = point(42, 136)
     seat.click(main[0] + dx, main[1] + dy)
     seat.move(920, 510)
-    image, child = wait_for_pixels(seat, "child", MARKERS["child"])
-    chrome["tab_pitch"] = measure_tab_pitch(image)
+    _, child = wait_for_pixels(seat, "child", MARKERS["child"])
     for label, pixels in chrome.items():
         assert_near(label, pixels, EXPECTED[TEXT_SCALE][label],
                     tolerance=0 if label in ('toolbar', 'address') else 2)
@@ -157,10 +209,24 @@ def main():
             with Seat([str(args.binary.resolve())], out, scale=OUTPUT_SCALE,
                       env={"RUST_LOG": "browser=debug,warn"}) as seat:
                 seat.wait_for_window("browser")
-                result = capture(seat, f"http://127.0.0.1:{server.server_port}")
+                url = f"http://127.0.0.1:{server.server_port}"
+                result = capture(seat, url)
+            result["tab_rows"] = {
+                label: capture_tab_rows(out / label, args.binary.resolve(), url, pins)
+                for label, pins in (("no-pins", 0), ("below-pins", PIN_COUNT))
+            }
         finally:
             server.shutdown()
     (out / "results.json").write_text(json.dumps(result, indent=2) + "\n")
+    for label, sample in result["tab_rows"].items():
+        print(f"{label}: {sample}", flush=True)
+    for label, sample in result["tab_rows"].items():
+        for index, pitch in enumerate(sample["pitches"]):
+            assert_near(f"{label} rows {index + 1}–{index + 2}", pitch,
+                        EXPECTED[TEXT_SCALE]["tab_pitch"], tolerance=0)
+        top, bottom = sample["plate"]
+        assert_near(f"{label} active tab plate", bottom - top,
+                    EXPECTED[TEXT_SCALE]["tab_plate"], tolerance=0)
 
 
 if __name__ == "__main__":

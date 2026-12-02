@@ -66,6 +66,21 @@ impl SidebarAppearance {
         self.first_line_height() + (self.typography.lines - 1) as f32 * style::TITLE_LINE
     }
 
+    pub fn row_gap(&self) -> f32 {
+        // GPUI rounds the title padding, line and row gap separately. Keep
+        // default-density hit targets intact and put the correction in the gap.
+        const DEFAULT_ROW_GAP: f32 = 1.375;
+        if self.margin == style::MARGIN {
+            DEFAULT_ROW_GAP
+        } else {
+            self.margin
+        }
+    }
+
+    pub fn row_pitch(&self) -> f32 {
+        self.row_height() + self.row_gap()
+    }
+
     pub fn first_line_height(&self) -> f32 {
         style::TAB_HEIGHT + self.height_delta
     }

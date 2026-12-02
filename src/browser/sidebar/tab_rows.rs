@@ -22,8 +22,8 @@ impl Browser {
         appearance: &super::super::appearance::SidebarAppearance,
     ) {
         let previous = &self.sidebar_appearance;
-        let pitch = scaled_px(appearance.row_height() + appearance.margin);
-        if pitch == scaled_px(previous.row_height() + previous.margin) {
+        let pitch = scaled_px(appearance.row_pitch());
+        if pitch == scaled_px(previous.row_pitch()) {
             return;
         }
         for list in [&self.commands.scroll, &self.sidebar_search.tab_list] {
@@ -55,8 +55,7 @@ impl Browser {
         drop(prefs);
         let embedded_bar = show_bar && !fixed_bar;
         let footer_count = usize::from(show_actions) + usize::from(embedded_bar);
-        let row_pitch =
-            scaled_px(self.sidebar_appearance.row_height() + self.sidebar_appearance.margin);
+        let row_pitch = scaled_px(self.sidebar_appearance.row_pitch());
         resize_tab_list(state, rows.len() + footer_count, row_pitch);
         let height = self.tab_list_height(&rows, inline, show_actions, embedded_bar);
         let sticky = if show_actions {
@@ -113,7 +112,7 @@ impl Browser {
         embedded_bar: bool,
     ) -> Pixels {
         let appearance = &self.sidebar_appearance;
-        let row_pitch = appearance.row_height() + appearance.margin;
+        let row_pitch = appearance.row_pitch();
         let footer = if show_actions {
             TAB_LIST_END_HEIGHT
         } else {
@@ -148,7 +147,7 @@ impl Browser {
                 .w_full()
                 .items_stretch()
                 .gap(margin)
-                .pb(margin)
+                .pb(scaled_px(self.sidebar_appearance.row_gap()))
                 .child(self.render_tab_row(&visible.rows, *row, in_sweep, cx))
                 .children(preview)
                 .into_any_element();
