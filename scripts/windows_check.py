@@ -1,11 +1,10 @@
 """Window lifecycle, live tab moves and restore on the private cage+niri seat.
 
 Run from scripts/: python windows_check.py OUT
-Build browser and vpointer with the same CARGO_TARGET_DIR first.
+Build first: cargo build --bin browser --example vpointer. Set CARGO_TARGET_DIR only for a custom build directory.
 """
 
 import json
-import os
 import sys
 import time
 from pathlib import Path
@@ -292,8 +291,7 @@ def run_seat(binary, out, server, profile, checks):
 
 def main():
     out = Path(sys.argv[1]).resolve()
-    target = Path(os.environ["CARGO_TARGET_DIR"]).resolve() / "debug"
-    seat.VPOINTER = target / "examples/vpointer"
+    target = seat.TARGET.resolve() / "debug"
     binary = target / "browser"
     require(binary.is_file() and seat.VPOINTER.is_file(), f"build browser and vpointer in {target}")
     first = out / "initial"

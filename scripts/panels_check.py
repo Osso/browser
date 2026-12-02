@@ -1,12 +1,11 @@
 """Exercise editable panels in a private cage + nested niri seat.
 
-Build `browser` and `vpointer` in CARGO_TARGET_DIR, then run from scripts/:
+Build `browser` and `vpointer`, then run from scripts/ (CARGO_TARGET_DIR is optional):
     python panels_check.py OUT
 """
 
 import argparse
 import json
-import os
 from pathlib import Path
 from threading import Thread
 import time
@@ -15,7 +14,7 @@ import tomllib
 from layout import (BOTTOM_RECENT, DOCUMENT_CROP, NAV_HEIGHT, RECENT_ROWS, SCREEN_HEIGHT, SCREEN_WIDTH,
                     SIDEBAR_TOP, SIDEBAR_WIDTH, STYLE, TAB_LIST_TOP, TAB_PITCH, WINDOW_PICKER_REGION,
                     panel_nav_slot, seat_px)
-from seat import Seat
+from seat import TARGET, Seat
 from sidebar_check import PARK, pixels, require
 from tab_menu_check import CTRL, CONTAINER_PROFILE, DocumentServer, Probe, text_positions
 
@@ -564,7 +563,7 @@ def main():
     parser.add_argument("out", type=Path)
     args = parser.parse_args()
     out = args.out.resolve()
-    binary = Path(os.environ["CARGO_TARGET_DIR"]) / "debug/browser"
+    binary = TARGET.resolve() / "debug/browser"
     with DocumentServer() as server:
         Thread(target=server.serve_forever, daemon=True).start()
         profile = out / "saved"

@@ -1,12 +1,11 @@
 """Verify browser session restore in a private cage + nested niri seat.
 
 From scripts/: python session_check.py OUT [--case restore|certificates|perf]
-Build browser and vpointer first with CARGO_TARGET_DIR set.
+Build first: cargo build --bin browser --example vpointer. Set CARGO_TARGET_DIR only for a custom build directory.
 """
 
 import argparse
 import json
-import os
 import re
 from pathlib import Path
 from statistics import median, quantiles
@@ -371,9 +370,8 @@ def main():
     parser.add_argument("out", type=Path)
     parser.add_argument("--case", action="append", choices=("restore", "certificates", "perf"))
     args = parser.parse_args()
-    target = Path(os.environ["CARGO_TARGET_DIR"]).resolve() / "debug"
+    target = seat.TARGET.resolve() / "debug"
     binary = target / "browser"
-    seat.VPOINTER = target / "examples/vpointer"
     require(binary.is_file() and seat.VPOINTER.is_file(), f"build browser and vpointer in {target}")
     cases = {"restore": restore_case, "certificates": certificates_case, "perf": perf_case}
     out = args.out.resolve()

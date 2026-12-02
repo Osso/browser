@@ -1,7 +1,7 @@
 """Tab and panel context menus in a private cage + nested niri seat.
 
 Run from scripts/: python tab_menu_check.py OUT [--case CASE]
-Build `browser` and `vpointer` first, with CARGO_TARGET_DIR set for both runs.
+Build first: cargo build --bin browser --example vpointer. Set CARGO_TARGET_DIR only for a custom build directory.
 """
 
 import argparse
@@ -11,7 +11,6 @@ from functools import partial
 from http.cookies import SimpleCookie
 from http.server import ThreadingHTTPServer
 import json
-import os
 from pathlib import Path
 import re
 from threading import Event, Lock, Thread
@@ -1163,9 +1162,8 @@ def main():
     parser.add_argument("out", type=Path)
     parser.add_argument("--case", action="append", choices=CASES)
     args = parser.parse_args()
-    target = Path(os.environ["CARGO_TARGET_DIR"]).resolve() / "debug"
+    target = seat.TARGET.resolve() / "debug"
     binary = target / "browser"
-    seat.VPOINTER = target / "examples/vpointer"
     require(binary.is_file() and seat.VPOINTER.is_file(), f"build browser and vpointer in {target}")
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)

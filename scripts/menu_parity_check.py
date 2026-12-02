@@ -3,7 +3,6 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
-import os
 from pathlib import Path
 import re
 from threading import Thread
@@ -15,7 +14,7 @@ from layout import (BOOKMARK_MENU_ROW_HEIGHT, MENU_ROW_HEIGHT, MENU_WIDTH,
                     HISTORY_ROWS, PANEL_TABS, SCREEN_HEIGHT, SCREEN_WIDTH, SIDEBAR_WIDTH,
                     STYLE, TAB_PITCH, panel_nav_slot)
 from panels_check import PREFS, Panels, prepare_profile
-from seat import Seat
+from seat import TARGET, Seat
 from sidebar_check import require, words
 from tab_menu_check import CTRL, DocumentServer, menu_crop, text_positions
 from windows_check import browser_windows, close, focus, wait_for
@@ -437,7 +436,7 @@ def main():
     parser.add_argument("out", type=Path)
     parser.add_argument("--tabs-only", action="store_true", help="Skip the bookmark menu checks")
     args = parser.parse_args()
-    binary = Path(os.environ["CARGO_TARGET_DIR"]) / "debug/browser"
+    binary = TARGET.resolve() / "debug/browser"
     with DocumentServer() as server:
         Thread(target=server.serve_forever, daemon=True).start()
         try:

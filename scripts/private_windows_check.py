@@ -1,7 +1,6 @@
 """Exercise private-window isolation and menu actions in the headless seat."""
 
 import json
-import os
 from pathlib import Path
 import sys
 from threading import Thread
@@ -139,8 +138,7 @@ def check_bookmark(probe, normal):
 
 def main():
     out = Path(sys.argv[1]).resolve()
-    target = Path(os.environ["CARGO_TARGET_DIR"]).resolve() / "debug"
-    seat.VPOINTER = target / "examples/vpointer"
+    target = seat.TARGET.resolve() / "debug"
     config = out / "config/browser"
     config.mkdir(parents=True, exist_ok=True)
     (config / "prefs.toml").write_text(PREFS + TOP_HISTORY_PREF)

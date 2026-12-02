@@ -175,8 +175,7 @@ def main():
     args = parser.parse_args()
     output = args.output.resolve()
     selected = set(args.cases)
-    target = Path(os.environ["CARGO_TARGET_DIR"]).resolve() / "debug"
-    seat.VPOINTER = target / "examples/vpointer"
+    target = seat.TARGET.resolve() / "debug"
     for case in CASES:
         if selected and case not in selected:
             continue
