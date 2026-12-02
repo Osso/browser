@@ -1,7 +1,7 @@
 """GPU features and hardware video decode, in the private seat.
 
-Checks that WebGL and WebGL2 are available, that `navigator.gpu` is absent
-(this WebKit build has no WebGPU backend), and that H.264, VP9 and AV1 clips
+Checks that WebGL and WebGL2 are available, that the default browser does
+not expose `navigator.gpu`, and that H.264, VP9 and AV1 clips
 play through VA-API decoders (`va*dec`, from the gst-plugin-va package).
 Prints the web process CPU while a clip plays.
 

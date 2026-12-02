@@ -225,7 +225,9 @@ Over a native surface gpui-fast skips bubble-phase mouse listeners and its hit t
 
 WebKit's defaults already enable hardware acceleration, accelerated compositing, accelerated 2D canvas and WebGL/WebGL2; `src/engine.rs` sets no `Settings`. `cargo run --example features -- <words>` lists WebKit's runtime features with their state.
 
-WebGPU stays off. Arch's `wpewebkit` 2.54.3 compiles the WebGPU IPC layer but links no WebGPU backend (no Dawn, no Vulkan library), and the feature is marked `Unstable`. With the flag on, `navigator.gpu` appears but `requestAdapter()` never settles, which is worse for sites than an absent API.
+The browser leaves WebGPU at the WebKit default. Arch's `wpewebkit` 2.54.3 reports `WebGPU` as unstable and disabled by default. The GPU check verifies that `navigator.gpu` is absent in this configuration; it does not test an enabled adapter.
+
+Commit `820d9eb` records a separate test with WebGPU enabled: `navigator.gpu` appeared, but `requestAdapter()` did not complete during the test. That commit reports that the package linked no WebGPU backend. The presence of the flag alone does not establish that a site can use WebGPU.
 
 Video plays through GStreamer. Hardware decode needs `gst-plugin-va`: its `vah264dec`, `vavp9dec` and `vaav1dec` have rank primary+1 and win over software decoders. Without it, VP9 and AV1 fall back to software and High-profile H.264 does not play at all (`openh264dec` decodes only constrained baseline). GStreamer's Vulkan decoders have rank none and are never picked. VP9 720p30 costs the web process 4.4% of one core with VA, 12.6% in software.
 
