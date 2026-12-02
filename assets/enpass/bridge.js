@@ -92,9 +92,12 @@
     const message = readMessage(event);
     if (!message) return;
     if (message.id === activeId || seenIds.has(message.id)) return;
-    if (!validRequest(message)) return;
+    if (!validRequest(message)) { traceStage('invalid-shape'); return; }
     const request = nativeRequest(message);
     if (!withinBounds(request)) {
+      if (!boundedBase64url(request.challenge, MIN_CHALLENGE_BYTES)) traceStage('challenge-bound');
+      else if (request.allow_credentials.length > MAX_CREDENTIALS) traceStage('list-bound');
+      else traceStage('other-bound');
       postReply(message.id, { type: "not_allowed" });
       return;
     }
@@ -103,6 +106,7 @@
       postReply(message.id, { type: "denied", message: "A passkey request is already pending." });
       return;
     }
+    traceStage('relay-forward');
     forwardRequest(request);
   }
 
@@ -117,12 +121,14 @@
     }
   }
 
+  let traceStage = () => {};
   if (self.origin === 'https://accounts.google.com') {
-    const stages = new Set(['installed', 'json-parser', 'no-json-parser', 'capabilities', 'no-capabilities', 'explicit', 'conditional', 'other-get', 'parser-error', 'capabilities-error', 'page-error']);
+    const stages = new Set(['installed', 'json-parser', 'no-json-parser', 'capabilities', 'no-capabilities', 'explicit', 'conditional', 'other-get', 'parser-error', 'capabilities-error', 'page-error', 'describe-error', 'aborted', 'encoded', 'invalid-shape', 'challenge-bound', 'list-bound', 'other-bound', 'relay-forward']);
+    traceStage = stage => {
+      if (stages.delete(stage)) void postMessage({type: 'trace', stage}).catch(() => console.debug('Passkey stage unavailable'));
+    };
     document.addEventListener('enpass-passkey-stage', event => {
-      if (event.target === document && stages.delete(event.detail)) {
-        void postMessage({type: 'trace', stage: event.detail}).catch(() => console.debug('Passkey stage unavailable'));
-      }
+      if (event.target === document) traceStage(event.detail);
     });
   }
   document.addEventListener(REQUEST, onRequest);

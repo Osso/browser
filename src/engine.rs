@@ -860,6 +860,14 @@ fn route_passkey_message(
                     | "parser-error"
                     | "capabilities-error"
                     | "page-error"
+                    | "describe-error"
+                    | "aborted"
+                    | "encoded"
+                    | "invalid-shape"
+                    | "challenge-bound"
+                    | "list-bound"
+                    | "other-bound"
+                    | "relay-forward"
             ) {
                 log::debug!(target: "browser::passkey_receipt", "tab {tab}: API stage {stage}");
             }

@@ -182,8 +182,11 @@
     const handled = options?.publicKey && options.mediation !== "conditional";
     if (!handled) return fallback(options);
 
-    if (options.signal?.aborted) throw abortReason(options.signal);
-    const reply = await askEnpass(describeRequest(options.publicKey), options.signal);
+    if (options.signal?.aborted) { trace('aborted'); throw abortReason(options.signal); }
+    let request;
+    try { request = describeRequest(options.publicKey); } catch (error) { trace('describe-error'); throw error; }
+    trace('encoded');
+    const reply = await askEnpass(request, options.signal);
     if (options.signal?.aborted) throw abortReason(options.signal);
     return resolveReply(reply, options);
   }
