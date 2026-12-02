@@ -34,6 +34,7 @@ COLORS = {
     "inserted": "735123",
     "initial-ad": "b82d61",
     "dynamic-ad": "a23b20",
+    "metadata-post": "806131",
     "first-post": "246da5",
     "second-post": "287a39",
     "footer": "43556a",
@@ -98,6 +99,8 @@ def expected_layout(host, dynamic):
     if host != REDDIT:
         rows.append(("initial-ad", 64))
     rows.append(("first-post", 64))
+    if not dynamic or host != REDDIT:
+        rows.append(("metadata-post", 64))
     if host != REDDIT and dynamic:
         rows.append(("dynamic-ad", 64))
     return rows + [("second-post", 64), ("footer", 48)]

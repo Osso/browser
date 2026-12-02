@@ -18,6 +18,7 @@
   shreddit-ad-post, shreddit-post { height: 64px; }
   #initial-ad { background: #b82d61; }
   #dynamic-ad { background: #a23b20; }
+  #metadata-post { background: #806131; }
   #first-post { background: #246da5; }
   #second-post { background: #287a39; }
   footer { background: #43556a; }
@@ -27,7 +28,8 @@
   <button id="insert">Insert promoted post</button>
   <shreddit-ad-post id="initial-ad">Initial promoted post<img src="/cosmetic-ad-image.png" width="1" height="1" alt=""></shreddit-ad-post>
   <shreddit-post id="first-post">First normal post</shreddit-post>
-  <shreddit-post id="second-post">Second normal post</shreddit-post>
+  <shreddit-post id="metadata-post" data-faceplate-tracking-context='{"promoted":false}'>Post with tracking metadata</shreddit-post>
+  <shreddit-post id="second-post" data-faceplate-tracking-context='{"promoted":false}'>Second normal post</shreddit-post>
   <footer>End of feed</footer>
 </main>
 <script>
@@ -41,6 +43,7 @@
     ad.id = 'dynamic-ad';
     ad.textContent = 'Dynamic promoted post';
     document.getElementById('second-post').before(ad);
+    document.getElementById('metadata-post').setAttribute('data-faceplate-tracking-context', '{"promoted":true}');
     button.textContent = 'Promoted post inserted';
     button.classList.add('inserted');
   });
