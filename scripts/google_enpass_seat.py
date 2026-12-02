@@ -8,6 +8,7 @@ handle a CAPTCHA, or choose a different verification method.
 import argparse
 import json
 import os
+import subprocess
 from pathlib import Path
 import tempfile
 import time
@@ -60,6 +61,20 @@ def at_google_origin(session):
     )
 
 
+def account_position(crop, account):
+    data = subprocess.check_output(
+        ["tesseract", str(crop), "stdout", "--psm", "6", "tsv"],
+        stderr=subprocess.DEVNULL,
+        text=True,
+    )
+    for line in data.splitlines()[1:]:
+        cols = line.split("\t")
+        if len(cols) == 12 and cols[11].strip("()").casefold() == account.casefold():
+            x, y, w, h = map(int, cols[6:10])
+            return x + w // 2, y + h // 2
+    return None
+
+
 def select_account(seat, account):
     # Inspect just the native picker on this scale-1, 1280x720 seat. Do not log account metadata.
     bounds = (960, 42, 1274, 363)
@@ -67,12 +82,12 @@ def select_account(seat, account):
     for _ in range(12):
         with Image.open(seat.screenshot("current")) as screen:
             region = screen.crop(bounds).convert("L")
-            ImageOps.invert(region).resize((region.width * 3, region.height * 3)).save(
-                crop
-            )
-        point = seat.find_text(crop, account)
+            ImageOps.autocontrast(region).resize(
+                (region.width * 2, region.height * 2)
+            ).save(crop)
+        point = account_position(crop, account)
         if point:
-            seat.click(bounds[0] + point[0] // 3, bounds[1] + point[1] // 3)
+            seat.click(bounds[0] + point[0] // 2, bounds[1] + point[1] // 2)
             return
         if "unlock enpass" in seat.text(crop).lower():
             raise RuntimeError("Enpass is locked; unlock it in its own window.")
