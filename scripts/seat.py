@@ -250,15 +250,26 @@ class Seat:
 
     def _enter_niri(self, timeout=15.0):
         """Points input and screenshots at the nested niri instead of cage."""
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            sockets = [p.name for p in self.runtime.iterdir() if p.name.startswith("niri.wayland-")]
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if self.proc.poll() is not None:
+                raise RuntimeError(
+                    f"cage exited {self.proc.returncode} before nested niri was ready; "
+                    f"see {self.out / 'app.log'}"
+                )
+            sockets = [
+                p.name
+                for p in self.runtime.iterdir()
+                if p.name.startswith("niri.wayland-")
+            ]
             if sockets:
                 self.env["NIRI_SOCKET"] = str(self.runtime / sockets[0])
                 self.env["WAYLAND_DISPLAY"] = sockets[0].split(".")[1]
                 return
             time.sleep(0.1)
-        raise RuntimeError("nested niri socket did not appear")
+        raise RuntimeError(
+            f"nested niri socket did not appear; see {self.out / 'app.log'}"
+        )
 
     def wait_for_window(self, app_id: str, timeout=20.0):
         """Wait for the private compositor to focus the app before sending input."""

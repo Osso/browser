@@ -3,6 +3,7 @@ import os
 import socket
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -59,6 +60,25 @@ class CompositorIsolationTest(unittest.TestCase):
         self.assertEqual(caught.exception.filename, "dbus-run-session")
         self.assertEqual(list(scratch.iterdir()), [])
         self.assertTrue((artifacts / "app.log").is_file())
+
+    def test_nested_startup_reports_early_compositor_exit(self):
+        niri = self.out / "niri"
+        niri.write_text(
+            f"#!{sys.executable}\nimport sys, time\ntime.sleep(0.6)\n"
+            "sys.exit('nested startup failed')\n"
+        )
+        niri.chmod(0o700)
+        env = {"PATH": os.pathsep.join([str(self.out), os.environ["PATH"]])}
+        start = time.monotonic()
+        with self.assertRaisesRegex(
+            RuntimeError, "before nested niri was ready"
+        ) as caught:
+            with Seat(["true"], self.out, renderer="pixman", scale=1, env=env):
+                self.fail("seat reported ready after compositor failure")
+        self.assertLess(time.monotonic() - start, 10)
+        log = self.out / "app.log"
+        self.assertIn(str(log), str(caught.exception))
+        self.assertIn("nested startup failed", log.read_text())
 
     def test_cage_only_has_no_niri_endpoint(self):
         with Seat(["sleep", "30"], self.out, renderer="pixman") as seat:
