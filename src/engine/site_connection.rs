@@ -173,6 +173,7 @@ struct RejectedLoad {
     uri: String,
     cert: Certificate,
     tls_certificate: gio::TlsCertificate,
+    tls_errors: gio::TlsCertificateFlags,
     trust_available: bool,
     started_error_page: bool,
 }
@@ -195,7 +196,7 @@ impl RejectedLoad {
 }
 
 pub(super) struct ConnectionSignals {
-    handlers: [glib::SignalHandlerId; 3],
+    handlers: [glib::SignalHandlerId; 4],
     rejected_load: Rc<RefCell<Option<RejectedLoad>>>,
     allow_trust: bool,
 }
@@ -251,20 +252,43 @@ pub(super) fn connect_signals(
     });
     let tx = events.clone();
     let pending = rejected_load.clone();
-    let rejection = view.connect_load_failed_with_tls_errors(move |_, uri, cert, _| {
+    let rejection = view.connect_load_failed_with_tls_errors(move |_, uri, cert, tls_errors| {
         if let Ok(url) = Url::parse(uri) {
             let failure = RejectedLoad {
                 url,
                 uri: uri.to_owned(),
                 cert: Certificate::read(cert),
                 tls_certificate: cert.clone(),
+                tls_errors,
                 trust_available: allow_trust,
                 started_error_page: false,
             };
             publish(&tx, tab, failure.connection());
             pending.replace(Some(failure));
         }
-        false // Leave the stock WebKit error page in place.
+        false // Let load-failed install the local TLS error page.
+    });
+    let pending = rejected_load.clone();
+    let error_page = view.connect_load_failed(move |view, _, uri, _| {
+        let current_uri = view.uri();
+        let details = {
+            let rejected = pending.borrow();
+            rejected.as_ref().and_then(|failure| {
+                if !error_page_matches(current_uri.as_deref(), uri, Some(failure.uri.as_str())) {
+                    return None;
+                }
+                Some((
+                    tls_host(&failure.url)?,
+                    tls_error_reason(failure.tls_errors),
+                ))
+            })
+        };
+        let Some((hostname, reason)) = details else {
+            return false;
+        };
+        let html = super::tls_error_page::render(&hostname, reason);
+        view.load_alternate_html(&html, uri, Some(uri));
+        true
     });
     let tx = events.clone();
     let pending = rejected_load.clone();
@@ -274,9 +298,37 @@ pub(super) fn connect_signals(
     });
     publish(events, tab, SiteConnection::Unavailable);
     ConnectionSignals {
-        handlers: [load, rejection, terminated],
+        handlers: [load, rejection, error_page, terminated],
         rejected_load,
         allow_trust,
+    }
+}
+
+fn error_page_matches(
+    current_uri: Option<&str>,
+    failing_uri: &str,
+    rejected_uri: Option<&str>,
+) -> bool {
+    current_uri == Some(failing_uri) && rejected_uri == Some(failing_uri)
+}
+
+fn tls_error_reason(errors: gio::TlsCertificateFlags) -> &'static str {
+    use gio::TlsCertificateFlags as Flags;
+
+    if errors.contains(Flags::REVOKED) {
+        "The certificate has been revoked."
+    } else if errors.contains(Flags::EXPIRED) {
+        "The certificate has expired."
+    } else if errors.contains(Flags::NOT_ACTIVATED) {
+        "The certificate is not valid yet."
+    } else if errors.contains(Flags::BAD_IDENTITY) {
+        "The certificate does not match this site's hostname."
+    } else if errors.contains(Flags::UNKNOWN_CA) {
+        "The certificate was issued by an authority this browser does not recognize."
+    } else if errors.contains(Flags::INSECURE) {
+        "The certificate uses insecure cryptography."
+    } else {
+        "The browser could not verify the certificate."
     }
 }
 
@@ -407,6 +459,48 @@ mod tests {
         assert!(!start_error_page(&url, &mut started, Some(&unrelated)));
         assert!(start_error_page(&url, &mut started, Some(&url)));
         assert!(!start_error_page(&url, &mut started, Some(&url)));
+    }
+
+    #[test]
+    fn tls_error_page_requires_the_current_and_rejected_uri() {
+        let failed_uri = "https://localhost:8443/path";
+        assert!(error_page_matches(
+            Some(failed_uri),
+            failed_uri,
+            Some(failed_uri)
+        ));
+        assert!(!error_page_matches(
+            Some("https://localhost:8443/other"),
+            failed_uri,
+            Some(failed_uri)
+        ));
+        assert!(!error_page_matches(
+            Some(failed_uri),
+            failed_uri,
+            Some("https://localhost:8443/other")
+        ));
+    }
+
+    #[test]
+    fn tls_error_page_explains_webkit_certificate_flags() {
+        use gio::TlsCertificateFlags as Flags;
+
+        assert_eq!(
+            tls_error_reason(Flags::UNKNOWN_CA),
+            "The certificate was issued by an authority this browser does not recognize."
+        );
+        assert_eq!(
+            tls_error_reason(Flags::EXPIRED),
+            "The certificate has expired."
+        );
+        assert_eq!(
+            tls_error_reason(Flags::BAD_IDENTITY),
+            "The certificate does not match this site's hostname."
+        );
+        assert_eq!(
+            tls_error_reason(Flags::empty()),
+            "The browser could not verify the certificate."
+        );
     }
 
     #[test]

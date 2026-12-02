@@ -36,6 +36,7 @@ mod tab_containers;
 mod tab_media;
 mod tab_site_data;
 mod tab_unload;
+mod tls_error_page;
 pub use tab_unload::RestoredView;
 use tab_unload::UnloadedTab;
 mod windows;
