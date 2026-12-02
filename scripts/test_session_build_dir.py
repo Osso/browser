@@ -28,7 +28,7 @@ class SessionBuildDirectoryTest(unittest.TestCase):
     def test_default_build_is_found_from_another_working_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            env = dict(os.environ, HOME=tmp)
+            env = os.environ.copy()
             env.pop("CARGO_TARGET_DIR", None)
             result = self.run_case(root, env)
             self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
@@ -43,7 +43,7 @@ class SessionBuildDirectoryTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             result = self.run_case(
-                root, dict(os.environ, HOME=tmp, CARGO_TARGET_DIR="custom-build")
+                root, dict(os.environ, CARGO_TARGET_DIR="custom-build")
             )
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(
