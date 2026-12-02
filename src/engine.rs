@@ -180,6 +180,11 @@ pub enum Command {
         tab: TabId,
         input: PageInput,
     },
+    PasteKey {
+        tab: TabId,
+        input: PageInput,
+        text: Option<String>,
+    },
     ActivatePageContextMenu {
         tab: TabId,
         invocation: u64,
@@ -1276,6 +1281,7 @@ struct EngineState {
     automation: bool,
     automation_opener: Rc<std::cell::Cell<Option<TabId>>>,
     automation_waiting: Rc<RefCell<Vec<TabId>>>,
+    paste_clipboard: Option<wpe_display::PasteClipboard>,
 }
 
 #[derive(Clone)]
@@ -1418,6 +1424,7 @@ impl EngineState {
             automation,
             automation_opener,
             automation_waiting,
+            paste_clipboard: None,
         };
         if automation {
             state.connect_automation();
@@ -1453,6 +1460,23 @@ impl EngineState {
     }
 
     fn handle(&mut self, command: Command) {
+        if matches!(
+            &command,
+            Command::Activate(..)
+                | Command::Focus { focused: false, .. }
+                | Command::Close(_)
+                | Command::CloseWindow(..)
+                | Command::MoveTabs { .. }
+                | Command::Unload(_)
+                | Command::Back(_)
+                | Command::Forward(_)
+                | Command::Reload(_)
+                | Command::Load { .. }
+                | Command::LoadInContainer { .. }
+                | Command::SetContainer(..)
+        ) {
+            self.paste_clipboard = None;
+        }
         match command {
             Command::Open {
                 window,
@@ -1573,6 +1597,7 @@ impl EngineState {
             Command::Load { tab, url } => self.with_tab(tab, |t| t.web_view.load_uri(&url)),
             Command::SetMediaPaused(tab, paused) => self.set_tab_playback(tab, paused),
             Command::Input { tab, input } => self.send_tab_input(tab, input),
+            Command::PasteKey { tab, input, text } => self.paste_key(tab, input, text),
             Command::ActivatePageContextMenu {
                 tab,
                 invocation,
@@ -1672,6 +1697,39 @@ impl EngineState {
                 }
             }
         });
+    }
+
+    fn paste_key(&mut self, tab: TabId, input: PageInput, text: Option<String>) {
+        if !self.is_active_tab(tab) {
+            return;
+        }
+        self.stage_paste(text);
+        // Preserve the real keydown event and the page's ability to cancel
+        // the native default action before a paste occurs.
+        self.send_tab_input(tab, input);
+        self.clear_paste_after_reply(tab);
+    }
+
+    fn paste_tab(&mut self, tab: TabId, text: String) {
+        if !self.is_active_tab(tab) {
+            return;
+        }
+        self.stage_paste(Some(text));
+        self.with_tab(tab, |tab| tab.web_view.execute_editing_command("Paste"));
+        self.clear_paste_after_reply(tab);
+    }
+
+    fn stage_paste(&mut self, text: Option<String>) {
+        self.paste_clipboard = None;
+        self.paste_clipboard = wpe_display::PasteClipboard::stage(&self.display, text);
+    }
+
+    fn clear_paste_after_reply(&self, tab: TabId) {
+        if let Some(clipboard) = &self.paste_clipboard {
+            self.with_tab(tab, |tab| {
+                clipboard.clear_after_web_process_reply(&tab.web_view);
+            });
+        }
     }
 
     fn send_tab_input(&mut self, tab: TabId, input: PageInput) {

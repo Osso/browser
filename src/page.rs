@@ -306,14 +306,38 @@ impl Page {
         let Some(keyval) = input::keyval(keystroke) else {
             return;
         };
-        self.send_input(PageInput::Key {
+        let input = PageInput::Key {
             pressed,
             keyval,
             keycode: 0,
             modifiers: input::modifier_bits(&keystroke.modifiers, None),
-        });
+        };
+        if pressed && is_paste_shortcut(keystroke) {
+            self.forward_paste_key(input, cx);
+        } else {
+            self.send_input(input);
+        }
         cx.stop_propagation();
     }
+
+    fn forward_paste_key(&self, input: PageInput, cx: &mut Context<Self>) {
+        let Some(tab) = self.active.filter(|_| !self.covered) else {
+            return;
+        };
+        let text = cx.read_from_clipboard().and_then(|item| item.text());
+        self.engine.send(Command::PasteKey { tab, input, text });
+    }
+}
+
+fn is_paste_shortcut(keystroke: &Keystroke) -> bool {
+    let modifiers = &keystroke.modifiers;
+    if modifiers.alt || modifiers.platform {
+        return false;
+    }
+    if modifiers.control {
+        return keystroke.key.eq_ignore_ascii_case("v");
+    }
+    modifiers.shift && keystroke.key == "insert"
 }
 
 /// Firefox's page arc fits a 14 physical pixel radius at 13/12 scale.
@@ -375,7 +399,31 @@ fn block_corner_input(window: &mut Window, origin: Point<Pixels>, border_width: 
 
 #[cfg(test)]
 mod tests {
-    use super::corner_input_width;
+    use super::{corner_input_width, is_paste_shortcut};
+    use gpui_kit::Keystroke;
+
+    #[test]
+    fn only_native_paste_chords_request_clipboard_content() {
+        for chord in ["ctrl-v", "ctrl-shift-v", "shift-insert"] {
+            assert!(
+                is_paste_shortcut(&Keystroke::parse(chord).unwrap()),
+                "{chord}"
+            );
+        }
+        for chord in [
+            "v",
+            "ctrl-c",
+            "alt-v",
+            "ctrl-alt-v",
+            "ctrl-insert",
+            "insert",
+        ] {
+            assert!(
+                !is_paste_shortcut(&Keystroke::parse(chord).unwrap()),
+                "{chord}"
+            );
+        }
+    }
 
     #[test]
     fn corner_input_blocks_only_pixels_outside_the_inner_arc() {

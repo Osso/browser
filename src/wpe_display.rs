@@ -9,13 +9,15 @@
 
 use std::ffi::{CStr, c_uint};
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use glib::gobject_ffi;
 use glib::prelude::*;
 use glib::translate::{
     FromGlibPtrBorrow, FromGlibPtrFull, FromGlibPtrNone, IntoGlibPtr, ToGlibPtr,
 };
-use wpe_platform::ffi;
+use wpe_platform::{Clipboard, ClipboardContent, ClipboardExt as _, DisplayExt as _, ffi};
+use wpe_webkit::{WebView, WebViewExt as _};
 
 use crate::presenter;
 
@@ -48,7 +50,91 @@ pub fn new_display() -> Result<wpe_platform::Display, String> {
         );
     }
     wpe_platform::DisplayExt::connect(&display).map_err(|error| format!("display: {error}"))?;
+    // WebKit resolves its native pasteboard through the primary display,
+    // not the display of the view. Keep it on our memory-only clipboard.
+    display.set_primary();
     Ok(display)
+}
+
+/// Temporary native clipboard content for one deliberate paste. The display
+/// remains disconnected from the system clipboard at all other times.
+/// The deadline clears the data even if a WebProcess never replies.
+const PASTE_DEADLINE: Duration = Duration::from_secs(1);
+
+pub struct PasteClipboard {
+    clipboard: Clipboard,
+    change_count: i64,
+}
+
+impl PasteClipboard {
+    pub fn stage(display: &wpe_platform::Display, text: Option<String>) -> Option<Self> {
+        let clipboard = display.clipboard()?;
+        let content = text.and_then(plain_text_content);
+        clipboard.set_content(content.as_ref());
+        content?;
+        let staged = Self {
+            change_count: clipboard.change_count(),
+            clipboard,
+        };
+        let (clipboard, count) = (staged.clipboard.clone(), staged.change_count);
+        glib::timeout_add_local_once(PASTE_DEADLINE, move || clear_clipboard(&clipboard, count));
+        Some(staged)
+    }
+
+    pub fn clear_after_web_process_reply(&self, web_view: &WebView) {
+        let (clipboard, count) = (self.clipboard.clone(), self.change_count);
+        // Validation of SelectAll has no editing side effects. WebKit sends
+        // it as a native async command, after the editing command or key
+        // event. For a queued key or a separate frame process it may arrive
+        // early; fail closed instead of keeping clipboard data available.
+        web_view.can_execute_editing_command("SelectAll", gio::Cancellable::NONE, move |_| {
+            clear_clipboard(&clipboard, count);
+        });
+    }
+}
+
+impl Drop for PasteClipboard {
+    fn drop(&mut self) {
+        clear_clipboard(&self.clipboard, self.change_count);
+    }
+}
+
+fn plain_text_content(text: String) -> Option<ClipboardContent> {
+    if text.contains('\0') {
+        log::warn!("Cannot stage clipboard text containing a NUL character");
+        return None;
+    }
+    let content = ClipboardContent::new();
+    content.set_text(&text);
+    Some(content)
+}
+
+fn clear_clipboard(clipboard: &Clipboard, change_count: i64) {
+    // A later native copy or paste may already have replaced this content.
+    if clipboard.change_count() == change_count {
+        clipboard.set_content(None);
+    }
+}
+
+#[cfg(test)]
+mod clipboard_tests {
+    use super::*;
+
+    #[test]
+    fn deliberate_paste_content_is_temporary_and_old_cleanup_cannot_clear_new_text() {
+        let display = new_display().unwrap();
+        let clipboard = display.clipboard().unwrap();
+        let old_paste = PasteClipboard::stage(&display, Some("first".into())).unwrap();
+        let current_paste = PasteClipboard::stage(&display, Some("café\nsecond".into())).unwrap();
+        drop(old_paste);
+        for format in ["text/plain", "text/plain;charset=utf-8"] {
+            let bytes = clipboard.read_bytes(format).unwrap();
+            assert_eq!(bytes.as_ref(), "café\nsecond".as_bytes());
+        }
+        drop(current_paste);
+        assert!(clipboard.read_bytes("text/plain").is_none());
+        assert!(clipboard.content().is_none());
+    }
 }
 
 unsafe extern "C" fn unref_object(object: glib::ffi::gpointer) {
