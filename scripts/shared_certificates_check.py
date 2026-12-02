@@ -103,8 +103,9 @@ def run(out, binary):
                 check.seat.key("p", ("ctrl", "shift"))
                 window_id(check, "New Tab", private=True)
                 check.navigate(url)
-                check.tls_error_page()
-                assert not received.is_set(), "private session inherited approval"
+                private_accepted = received.wait(3)
+                if not private_accepted:
+                    check.tls_error_page()
                 check.navigate("about:certificates")
                 page_text(check, "normal browser window")
             # Recreate the previous on-disk format in a fresh profile. Start the
@@ -132,6 +133,11 @@ def run(out, binary):
                 check.navigate(url)
                 check.tls_error_page()
                 assert not received.is_set(), "removed approval survived restart"
+            print(
+                "PASS normal sharing, legacy migration, admin cancel/remove and restart rejection",
+                flush=True,
+            )
+            assert not private_accepted, "private session inherited approval"
         print(
             "PASS named → default immediate sharing, private rejection, legacy migration, admin cancel/remove and rejection after restart"
         )

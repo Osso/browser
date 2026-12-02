@@ -186,6 +186,7 @@ def serve_page(directory, *, redirect_to=None, cert=None, request_agents=None):
             if self.path == "/rejected":
                 if request_agents is not None:
                     request_agents.append(self.headers.get('User-Agent'))
+                    print(f"Fixture TLS session resumed: {self.connection.session_reused}", flush=True)
                 received.set()
             label = "TLS READY" if cert else "HTTP READY"
             self.send_response(200)
