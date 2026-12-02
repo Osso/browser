@@ -38,7 +38,7 @@ Site information can offer **Trust this certificate** for an inspected rejected 
 
 ### Site certificate administration
 
-`about:certificates` lists saved site approvals by hostname and leaf SHA-256 fingerprint. Confirm removal to delete a grant from the shared profile. Restart the browser to drop any copies WebKit already has in memory. Removal does not change browser-only CA roots or system trust. Open the page directly or from **Settings → Certificates → Manage site certificate approvals**.
+`about:certificates` lists saved site approvals by hostname and leaf SHA-256 fingerprint. Confirm removal to delete a grant from the shared profile. Restart the browser to drop any copies WebKit already has in memory. Removal does not change browser-only CA roots or system trust. Open the page directly or from **Settings → Certificates → Manage site certificate approvals**. When a normal window restores this page as its active tab, the list must appear without a tab switch.
 
 ### Browser-only CA roots
 
@@ -482,7 +482,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 
 ### History
 
-- [x] The JSONL store persists visits and title changes, skips malformed lines, merges only consecutive visits to the same URL within 30 seconds, and restores history after restart (`history.rs`: `record_load_round_trip`, `malformed_line_is_skipped_and_logged`, `merges_only_consecutive_visits_within_thirty_seconds`, `title_update_survives_reload`)
+- [x] The JSONL store persists visits and title changes, skips malformed lines, merges only consecutive visits to the same URL within 30 seconds, and restores history after restart. A missing final newline must not join the next record to the previous one; if the clock moves backward, replay must apply a title change to the same visit as before restart (`history.rs`: `record_load_round_trip`, `malformed_line_is_skipped_and_logged`, `merges_only_consecutive_visits_within_thirty_seconds`, `title_update_survives_reload`)
 - [x] The store supports day groups with supplied time-zone offsets, case-insensitive title/URL filtering, suggestions ranked by frequency then recency, and clearing both memory and disk (`history.rs`: `groups_days_with_fixed_offset_and_labels`, `filter_matches_title_and_url_case_insensitively`, `suggestions_rank_by_count_then_recency`, `clear_truncates_file_and_memory`)
 - [x] Page visits and final titles persist in `$XDG_DATA_HOME/browser/history.jsonl` (default `~/.local/share/browser/history.jsonl`) when history is enabled; disabled history records no visits (`history_check.py`: `exactly three visits have their final titles in history.jsonl`, `same profile restores history after browser restart`, `history remains empty in disabled profile`)
 - [x] Title changes update visits and repeated visits retain their titles in the open panel (`history_check.py`: `title change after load appends an update`, `both Birch visits retain their titles in the open history panel`)
