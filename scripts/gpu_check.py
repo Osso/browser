@@ -12,6 +12,7 @@ Needs ffmpeg with libx264, libvpx and libsvtav1 to make the clips.
 
 import argparse
 import re
+import shutil
 import subprocess
 import tempfile
 import time
@@ -65,7 +66,10 @@ parser.add_argument(
 )
 args = parser.parse_args()
 out = args.out
-binary = args.binary
+binary = shutil.which(args.binary)
+if binary is None:
+    parser.error(f"browser executable not found or not executable: {args.binary}")
+binary = str(Path(binary).resolve())
 make_clips(out / "clips")
 fixtures, clips = serve_fixtures(), serve_fixtures(out / "clips")
 env = {"RUST_LOG": "browser=info,warn", "GST_DEBUG": "GST_ELEMENT_FACTORY:4", "GST_DEBUG_NO_COLOR": "1"}

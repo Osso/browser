@@ -32,6 +32,26 @@ class ClipCacheTest(unittest.TestCase):
                     )
                     self.assertEqual(list(root.iterdir()), [])
 
+    def test_unusable_browser_fails_before_clip_generation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out = root / "out"
+            browser = root / "browser"
+            for exists in (False, True):
+                with self.subTest(exists=exists):
+                    if exists:
+                        browser.touch(mode=0o600)
+                    result = subprocess.run(
+                        [sys.executable, SCRIPT, out, browser],
+                        env={**os.environ, "PATH": tmp},
+                        capture_output=True,
+                        text=True,
+                        timeout=5,
+                    )
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn(f"not executable: {browser}", result.stderr)
+                    self.assertFalse(out.exists())
+
     def test_retry_rebuilds_failed_clip_and_preserves_completed_clip(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -55,7 +75,7 @@ class ClipCacheTest(unittest.TestCase):
             ]:
                 with self.subTest(failed=failed):
                     result = subprocess.run(
-                        [sys.executable, SCRIPT, out],
+                        [sys.executable, SCRIPT, out, sys.executable],
                         env={
                             **os.environ,
                             "PATH": os.pathsep.join([tmp, os.environ["PATH"]]),
