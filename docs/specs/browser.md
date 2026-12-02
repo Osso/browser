@@ -680,7 +680,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - `scripts/scale_check.py` — nested niri at scale 13/12
 - `scripts/chrome_scale_check.py` — physical chrome dimensions and page zoom at text factors 1.0 and 1.35 on a private fractional-scale output
 - `scripts/sidebar_header_check.py` — background edges, glyph centers, wrapped row pitch and navigation modes at both text factors
-- `scripts/cursor_check.py` — cursor screenshots (by eye)
+- `scripts/cursor_check.py` — captures cursor screenshots only after the fixture link is visible. Check the cursor shapes by eye.
 - `scripts/gpu_check.py` — WebGL, WebGPU absence and VA video decode (9 checks)
 - `scripts/perf.py` — CPU and frame rate. A new measurement clears the previous `perf.json` in the same output directory so a failed run cannot leave a stale result.
 

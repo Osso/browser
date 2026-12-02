@@ -1,0 +1,29 @@
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+SCRIPT = Path(__file__).resolve().with_name("cursor_check.py")
+
+
+class CursorCaptureTest(unittest.TestCase):
+    def test_blank_display_does_not_produce_hover_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app = root / "idle"
+            app.write_text(f"#!{sys.executable}\nimport time\ntime.sleep(45)\n")
+            app.chmod(0o700)
+            out = root / "run"
+            result = subprocess.run(
+                [sys.executable, SCRIPT, out, app],
+                env={**os.environ, "HOME": tmp},
+                capture_output=True,
+                text=True,
+                timeout=40,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("input fixture link did not appear", result.stderr)
+            self.assertTrue((out / "input-page.png").is_file())
+            self.assertEqual(list(out.glob("*-hover.png")), [])
