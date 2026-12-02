@@ -452,7 +452,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 
 - [x] An address query beginning with `=` offers Move tab to panel and Switch to panel suggestions for tab panels. Both actions are enabled by default with empty prefixes. `about:config` can disable either action or give it a preferred prefix. Switch changes the visible panel; Move moves only the active tab, leaves its descendants in the source panel, and shows the destination panel (`panel_commands.rs`, `tabs.rs`, `search_check.py`).
 - [x] An `=` query can reopen the active web tab in another container or move it into an existing tab group. Both commands start enabled with empty prefixes and have separate toggles and prefixes (`panel_commands.rs`: target tests; `toolbar_check.py`: `reopen-container-keeps-tab-id` checks the original tab ID, destination container, and a fresh rendered page; `panels_check.py`: site route and address group move).
-- [ ] Unmatched `=` queries do not navigate.
+- [x] Enter on an unmatched `=` command does not navigate or send the text to a search engine. A subsequent address still opens (`toolbar_check.py`: `unmatched-command-does-not-navigate`).
 
 ### Site connection information
 

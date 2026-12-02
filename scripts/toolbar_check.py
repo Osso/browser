@@ -388,6 +388,32 @@ class ToolbarCheck:
 
         return self.wait(probe)
 
+    def unmatched_command(self):
+        self.visit("alpha")
+        self.page_heading("alpha fixture")
+        self.type_address("= missing fixture panel")
+        self.wait(
+            lambda: (
+                "missing fixture panel" in ocr(self.snapshot(), ADDRESS_REGION, psm=7),
+                "unmatched command text did not appear in the address field",
+            )
+        )
+        offset = len(self.log())
+        self.seat.key("Return")
+        self.seat.key("Escape")
+        self.seat.key("Escape")
+        self.page_heading("alpha fixture")
+        # A successful second navigation bounds the observation window and
+        # confirms this address field still accepts Enter.
+        self.visit("beta")
+        self.page_heading("beta fixture")
+        targets = re.findall(r'Uri \{ tab: \d+, uri: "([^"]+)" \}', self.log()[offset:])
+        if set(targets) != {self.fixture_url("beta")}:
+            raise AssertionError(
+                f"unexpected navigation after unmatched command: {targets}"
+            )
+        return f"Alpha stayed visible; the only navigation was to {targets[-1]}"
+
     def suggestion_text(self, expected):
         text = ocr(self.snapshot(), SEARCH_ROW, psm=7)
         return expected in text, f"expected {expected!r}; OCR: {text!r}"
@@ -429,6 +455,7 @@ class ToolbarCheck:
         self.check("history-beta-suggestion", lambda: self.history_suggestions("beta"))
         self.check("history-up-enter", lambda: self.history_selection("beta", "Up"))
         self.check("escape-reverts-address", self.revert)
+        self.check("unmatched-command-does-not-navigate", self.unmatched_command)
         self.check("reopen-container-keeps-tab-id", self.reopen_in_container)
         for name, text, url in [
             ("amazon-shortcut", "a lamp", "https://www.amazon.com/s?k=lamp"),
