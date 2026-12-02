@@ -298,9 +298,9 @@ def check_panel(checks, seat, base):
 def check_suggestions(checks, seat, base, expected):
     def observe(image):
         text = region(image, SUGGESTIONS)
-        titles = sum(title.lower() in text for _, title, _ in PAGES)
-        urls = sum(f"history-{name}.html" in text for name, _, _ in PAGES)
-        return "go to" in text and titles == urls == expected, text
+        titles = {name for name, title, _ in PAGES if title.lower() in text}
+        paths = {name for name, _, _ in PAGES if f"/history-{name}" in text}
+        return "go to" in text and titles == paths and len(titles) == expected, text
 
     checks.check(
         seat,
