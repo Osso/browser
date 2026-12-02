@@ -1,4 +1,5 @@
 import tempfile
+import tracemalloc
 import unittest
 from contextlib import closing
 from http.client import HTTPConnection
@@ -10,9 +11,31 @@ from seat import serve_fixtures
 class FixtureRangeTest(unittest.TestCase):
     def setUp(self):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.directory = directory
         (directory / "sample").write_bytes(b"0123456789")
         self.server = self.enterContext(serve_fixtures(directory))
         self.addCleanup(self.server.shutdown)
+
+    def test_large_partial_response_has_bounded_memory(self):
+        size = 16 * 1024 * 1024
+        with (self.directory / "clip").open("wb") as clip:
+            clip.truncate(size)
+        with closing(
+            HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
+        ) as conn:
+            tracemalloc.start()
+            try:
+                conn.request("GET", "/clip", headers={"Range": f"bytes=1-{size - 2}"})
+                response = conn.getresponse()
+                self.assertEqual(response.status, 206)
+                received = 0
+                while chunk := response.read(65536):
+                    received += len(chunk)
+                peak = tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+        self.assertEqual(received, size - 2)
+        self.assertLess(peak, 4 * 1024 * 1024)
 
     def test_media_responses(self):
         for spec, status, content_range, body in [

@@ -8,7 +8,6 @@ screenshots through wlr-screencopy (grim).
 
 import functools
 import http.server
-import io
 import json
 import os
 import re
@@ -32,17 +31,17 @@ class RangeHandler(http.server.SimpleHTTPRequestHandler):
     """Static files with single byte-range requests, as media servers have.
     GStreamer's qtdemux needs them to find an MP4's index and position."""
 
-    def send_head(self):
+    def do_GET(self):
         match = re.fullmatch(
             r"bytes=([0-9]*)-([0-9]*)", self.headers.get("Range", ""), re.I
         )
         path = Path(self.translate_path(self.path))
-        if self.command != "GET" or not match or not path.is_file():
-            return super().send_head()
+        if not match or not path.is_file():
+            return super().do_GET()
         size = path.stat().st_size
         first, last = match.groups()
         if size == 0 or not (first or last) or max(len(first), len(last)) > 20:
-            return super().send_head()
+            return super().do_GET()
         if first:
             start = int(first)
             end = min(int(last), size - 1) if last else size - 1
@@ -54,17 +53,22 @@ class RangeHandler(http.server.SimpleHTTPRequestHandler):
             self.send_header("Content-Range", f"bytes */{size}")
             self.send_header("Content-Length", "0")
             self.end_headers()
-            return None
+            return
         with path.open("rb") as file:
             file.seek(start)
-            body = file.read(end - start + 1)
-        self.send_response(206)
-        self.send_header("Content-Type", self.guess_type(str(path)))
-        self.send_header("Accept-Ranges", "bytes")
-        self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        return io.BytesIO(body)
+            remaining = end - start + 1
+            self.send_response(206)
+            self.send_header("Content-Type", self.guess_type(str(path)))
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.send_header("Content-Length", str(remaining))
+            self.end_headers()
+            while remaining:
+                chunk = file.read(min(remaining, 64 * 1024))
+                if not chunk:
+                    raise OSError(f"fixture shortened while serving {path}")
+                self.wfile.write(chunk)
+                remaining -= len(chunk)
 
 
 def serve_fixtures(
