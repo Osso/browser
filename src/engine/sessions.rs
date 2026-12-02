@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
+use gio::TlsCertificate;
 use gpui_kit::WindowId;
 use serde_json::json;
 use wpe_webkit::{
@@ -45,7 +46,7 @@ pub(super) struct Sessions {
 impl Sessions {
     pub async fn open(containers: &Containers) -> Result<Self, String> {
         let network = NetworkSession::new_ephemeral();
-        super::certificate_exceptions::restore(&network, None).map_err(|e| format!("{e:#}"))?;
+        super::certificate_exceptions::restore(&network).map_err(|e| format!("{e:#}"))?;
         let mut sessions = Self {
             shared: Session::new(network, None)?,
             named: HashMap::new(),
@@ -117,7 +118,7 @@ impl Sessions {
             return Ok(session.network.clone());
         }
         let network = open_persistent_session(data, cache, id)?;
-        super::certificate_exceptions::restore(&network, Some(id)).map_err(|e| format!("{e:#}"))?;
+        super::certificate_exceptions::restore(&network).map_err(|e| format!("{e:#}"))?;
         Ok(network)
     }
 
@@ -126,6 +127,14 @@ impl Sessions {
             Some(id) => self.named.get(id),
             None => Some(&self.shared),
         }
+    }
+
+    pub fn approve_certificate(&self, host: &str, leaf: &TlsCertificate) -> anyhow::Result<()> {
+        super::certificate_exceptions::persist(host, leaf)?;
+        for network in self.iter() {
+            network.allow_tls_certificate_for_host(leaf, host);
+        }
+        Ok(())
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &NetworkSession> {

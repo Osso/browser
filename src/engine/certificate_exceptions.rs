@@ -1,12 +1,25 @@
-//! Explicit site exceptions, separate from browser-wide certificate authorities.
+//! Shared explicit site exceptions, separate from browser-wide certificate authorities.
 
-use std::{fs, io::ErrorKind, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    fs::{self, File, OpenOptions},
+    io::ErrorKind,
+    net::Ipv6Addr,
+    path::{Path, PathBuf},
+};
 
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, ensure};
 use gio::{TlsCertificate, prelude::TlsCertificateExt as _};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use wpe_webkit::NetworkSession;
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Approval {
+    pub(crate) id: String,
+    pub(crate) host: String,
+    pub(crate) fingerprint: String,
+}
 
 #[derive(Deserialize, Serialize)]
 struct Exception {
@@ -14,56 +27,332 @@ struct Exception {
     leaf_pem: String,
 }
 
-fn directory(container: Option<&str>) -> Result<PathBuf> {
+struct SavedApproval {
+    approval: Approval,
+    exception: Exception,
+    certificate: TlsCertificate,
+}
+
+impl SavedApproval {
+    fn parse(exception: Exception) -> Result<Self> {
+        validate_host(&exception.host)?;
+        let certificate = TlsCertificate::from_pem(&exception.leaf_pem)
+            .context("Parse saved site certificate")?;
+        let der = certificate.certificate().context("Read saved leaf DER")?;
+        let mut digest = Sha256::new();
+        digest.update(exception.host.as_bytes());
+        digest.update([0]);
+        digest.update(&der);
+        let approval = Approval {
+            id: format!("{:x}", digest.finalize()),
+            host: exception.host.clone(),
+            fingerprint: fingerprint(&der),
+        };
+        Ok(Self {
+            approval,
+            exception,
+            certificate,
+        })
+    }
+}
+
+pub(super) fn fingerprint(der: &[u8]) -> String {
+    Sha256::digest(der)
+        .iter()
+        .map(|byte| format!("{byte:02X}"))
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
+fn validate_host(host: &str) -> Result<()> {
+    let canonical = if let Ok(ip) = host.parse::<Ipv6Addr>() {
+        ip.to_string()
+    } else {
+        url::Host::parse(host)
+            .context("Parse site exception hostname")?
+            .to_string()
+    };
+    ensure!(
+        !host.is_empty() && !host.contains('*') && canonical == host,
+        "Invalid site exception hostname: {host}"
+    );
+    Ok(())
+}
+
+fn profile_root() -> Result<PathBuf> {
     let profile = crate::session::default_path()?;
-    let root = profile
+    Ok(profile
         .parent()
-        .context("Missing browser profile directory")?;
-    let context = match container {
-        Some(id) => root.join("containers").join(id),
-        None => root.to_owned(),
-    };
-    Ok(context.join("certificate-exceptions"))
+        .context("Missing browser profile directory")?
+        .to_owned())
 }
 
-pub(super) fn persist(container: Option<&str>, host: &str, leaf: &TlsCertificate) -> Result<()> {
-    let exception = Exception {
-        host: host.to_owned(),
-        leaf_pem: leaf
-            .certificate_pem()
-            .context("Read rejected leaf certificate")?
-            .into(),
-    };
-    // Independent atomic files keep concurrent approvals without using hostnames as paths.
-    let bytes = serde_json::to_vec(&exception)?;
-    let filename = format!("{:x}.json", Sha256::digest(&bytes));
-    let path = directory(container)?.join(filename);
-    crate::session::write_atomic(&path, |file| {
-        use std::io::Write as _;
-        Ok(file.write_all(&bytes)?)
-    })
+/// The shared snapshot is authoritative once it exists, even when empty. Old
+/// stores are migration inputs only; the atomic snapshot also marks completion.
+struct Store {
+    path: PathBuf,
+    approvals: BTreeMap<String, SavedApproval>,
+    _lock: File,
 }
 
-pub(super) fn restore(network: &NetworkSession, container: Option<&str>) -> Result<()> {
+impl Store {
+    fn open(root: &Path) -> Result<Self> {
+        fs::create_dir_all(root).context("Create browser profile directory")?;
+        let path = root.join("certificate-approvals.json");
+        let lock = lock_store(root)?;
+        let (exceptions, migrated) = read_snapshot(root, &path)?;
+        let approvals = parse_approvals(exceptions)?;
+        let store = Self {
+            path,
+            approvals,
+            _lock: lock,
+        };
+        if migrated {
+            store.save()?;
+        }
+        Ok(store)
+    }
+
+    fn save(&self) -> Result<()> {
+        let exceptions: Vec<_> = self
+            .approvals
+            .values()
+            .map(|saved| &saved.exception)
+            .collect();
+        crate::session::write_atomic(&self.path, |file| {
+            Ok(serde_json::to_writer(file, &exceptions)?)
+        })
+    }
+
+    fn persist(&mut self, host: &str, leaf: &TlsCertificate) -> Result<()> {
+        let exception = Exception {
+            host: host.to_owned(),
+            leaf_pem: leaf
+                .certificate_pem()
+                .context("Read rejected leaf certificate")?
+                .into(),
+        };
+        let saved = SavedApproval::parse(exception)?;
+        self.approvals.insert(saved.approval.id.clone(), saved);
+        self.save()
+    }
+
+    fn remove(&mut self, id: &str) -> Result<()> {
+        ensure!(
+            self.approvals.remove(id).is_some(),
+            "Unknown certificate approval: {id}"
+        );
+        self.save()
+    }
+}
+
+fn lock_store(root: &Path) -> Result<File> {
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(root.join("certificate-approvals.lock"))
+        .context("Open certificate approvals lock")?;
+    lock.lock().context("Lock certificate approvals")?;
+    Ok(lock)
+}
+
+fn read_snapshot(root: &Path, path: &Path) -> Result<(Vec<Exception>, bool)> {
+    match fs::read(path) {
+        Ok(bytes) => Ok((
+            serde_json::from_slice(&bytes).context("Decode certificate approvals")?,
+            false,
+        )),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok((read_legacy(root)?, true)),
+        Err(error) => Err(error).context("Read certificate approvals"),
+    }
+}
+
+fn parse_approvals(exceptions: Vec<Exception>) -> Result<BTreeMap<String, SavedApproval>> {
+    exceptions
+        .into_iter()
+        .map(|exception| {
+            let host = exception.host.clone();
+            let saved = SavedApproval::parse(exception)
+                .with_context(|| format!("Read approval for {host}"))?;
+            Ok((saved.approval.id.clone(), saved))
+        })
+        .collect()
+}
+
+fn directory_entries(path: &Path) -> Result<Vec<fs::DirEntry>> {
+    match fs::read_dir(path) {
+        Ok(entries) => entries
+            .collect::<std::io::Result<_>>()
+            .with_context(|| format!("Read {}", path.display())),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(error).with_context(|| format!("Read {}", path.display())),
+    }
+}
+
+fn read_legacy(root: &Path) -> Result<Vec<Exception>> {
+    let mut exceptions = read_legacy_directory(&root.join("certificate-exceptions"))?;
+    for container in directory_entries(&root.join("containers"))? {
+        if container.file_type()?.is_dir() {
+            exceptions.extend(read_legacy_directory(
+                &container.path().join("certificate-exceptions"),
+            )?);
+        }
+    }
+    Ok(exceptions)
+}
+
+fn read_legacy_directory(path: &Path) -> Result<Vec<Exception>> {
+    let entries = directory_entries(path)?;
+    entries
+        .into_iter()
+        .filter_map(|entry| {
+            let path = entry.path();
+            (path.extension().is_some_and(|ext| ext == "json")).then_some(path)
+        })
+        .map(|path| {
+            let bytes = fs::read(&path).with_context(|| format!("Read {}", path.display()))?;
+            serde_json::from_slice(&bytes).with_context(|| format!("Decode {}", path.display()))
+        })
+        .collect()
+}
+
+pub(crate) fn list() -> Result<Vec<Approval>> {
+    if crate::automation::Profile::is_enabled() {
+        return Ok(Vec::new());
+    }
+    let store = Store::open(&profile_root()?)?;
+    Ok(store
+        .approvals
+        .into_values()
+        .map(|saved| saved.approval)
+        .collect())
+}
+
+pub(crate) fn remove(id: &str) -> Result<()> {
+    ensure!(
+        !crate::automation::Profile::is_enabled(),
+        "Certificate approvals are unavailable in automation"
+    );
+    Store::open(&profile_root()?)?.remove(id)
+}
+
+pub(super) fn persist(host: &str, leaf: &TlsCertificate) -> Result<()> {
+    ensure!(
+        !crate::automation::Profile::is_enabled(),
+        "Certificate approvals are unavailable in automation"
+    );
+    Store::open(&profile_root()?)?.persist(host, leaf)
+}
+
+pub(super) fn restore(network: &NetworkSession) -> Result<()> {
     if crate::automation::Profile::is_enabled() {
         return Ok(());
     }
-    let dir = directory(container)?;
-    let entries = match fs::read_dir(&dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error).context("Read certificate exceptions directory"),
-    };
-    for entry in entries {
-        let path = entry?.path();
-        if path.extension().is_some_and(|ext| ext == "json") {
-            let bytes = fs::read(&path).context("Read site certificate exception")?;
-            let exception: Exception =
-                serde_json::from_slice(&bytes).context("Decode site certificate exception")?;
-            let cert = TlsCertificate::from_pem(&exception.leaf_pem)
-                .context("Parse saved site certificate")?;
-            network.allow_tls_certificate_for_host(&cert, &exception.host);
-        }
+    let store = Store::open(&profile_root()?)?;
+    for saved in store.approvals.values() {
+        network.allow_tls_certificate_for_host(&saved.certificate, &saved.approval.host);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LEAF: &str = "-----BEGIN CERTIFICATE-----
+MIIBfTCCASSgAwIBAgIUU7zRWIhLa9FHKc5Pr8Bit+PKDb4wCgYIKoZIzj0EAwIw
+JTEjMCEGA1UEAwwaY2VydGlmaWNhdGUtZXhjZXB0aW9uLnRlc3QwHhcNMjYxMjAy
+MTgxMzEwWhcNMzYxMTI5MTgxMzEwWjAlMSMwIQYDVQQDDBpjZXJ0aWZpY2F0ZS1l
+eGNlcHRpb24udGVzdDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABFr9xzaxqAEz
+bOPzCQ0XVLmIoMkwa7GmzRLG7ArVNIFfb9A4TeFws3CHcZSYo7p7tsGNRgNHosLM
+v1tKEHXLnKqjMjAwMB0GA1UdDgQWBBSRGquueK7YBZWIFsyviuvTWf6C1jAPBgNV
+HRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0cAMEQCIFJsxIgBJoBO5hSge5FSQ7n/
+vKSp9PgZnrQM+PpU1Ca9AiArvwCbCllS4KQpjdxjC0y17ul1tlLOZG+d5X8FQUZe
+4A==
+-----END CERTIFICATE-----\n";
+
+    fn write_legacy(root: &Path, path: &str, host: &str, pem: &str) -> Result<()> {
+        let exception = Exception {
+            host: host.into(),
+            leaf_pem: pem.into(),
+        };
+        crate::session::write_atomic(&root.join(path), |file| {
+            Ok(serde_json::to_writer(file, &exception)?)
+        })
+    }
+
+    #[test]
+    fn migration_deduplicates_leaf_der_per_exact_host_and_removal_survives_reopen() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        write_legacy(
+            root,
+            "certificate-exceptions/shared.json",
+            "example.test",
+            LEAF,
+        )?;
+        write_legacy(
+            root,
+            "containers/active/certificate-exceptions/old.json",
+            "example.test",
+            &LEAF.replace('\n', "\r\n"),
+        )?;
+        write_legacy(
+            root,
+            "containers/retired/certificate-exceptions/other.json",
+            "sub.example.test",
+            LEAF,
+        )?;
+        let mut store = Store::open(root)?;
+        assert_eq!(store.approvals.len(), 2);
+        let approval = store
+            .approvals
+            .values()
+            .find(|saved| saved.approval.host == "example.test")
+            .unwrap();
+        let id = approval.approval.id.clone();
+        let leaf = TlsCertificate::from_pem(LEAF)?;
+        assert_eq!(
+            approval.approval.fingerprint,
+            fingerprint(&leaf.certificate().unwrap())
+        );
+        assert!(store.remove("../certificate-approvals").is_err());
+        store.persist("example.test", &leaf)?;
+        assert_eq!(store.approvals.len(), 2);
+        store.remove(&id)?;
+        drop(store);
+        let mut reopened = Store::open(root)?;
+        assert_eq!(reopened.approvals.len(), 1);
+        let remaining_id = reopened.approvals.keys().next().unwrap().clone();
+        assert_eq!(
+            reopened.approvals[&remaining_id].approval.host,
+            "sub.example.test"
+        );
+        reopened.remove(&remaining_id)?;
+        drop(reopened);
+        assert!(Store::open(root)?.approvals.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_legacy_certificate_fails_migration_without_marking_it_complete() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let path = "containers/retired/certificate-exceptions/invalid.json";
+        write_legacy(root, path, "broken.test", "invalid certificate")?;
+        assert!(Store::open(root).is_err());
+        assert!(!root.join("certificate-approvals.json").exists());
+        write_legacy(root, path, "broken.test", LEAF)?;
+        assert_eq!(Store::open(root)?.approvals.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn leaf_fingerprint_hashes_der_bytes() {
+        assert_eq!(
+            fingerprint(&[1, 2, 3]),
+            "03:90:58:C6:F2:C0:CB:49:2C:53:3B:0A:4D:14:EF:77:CC:0F:78:AB:CC:CE:D5:28:7D:84:A1:A2:01:1C:FB:81"
+        );
+    }
 }

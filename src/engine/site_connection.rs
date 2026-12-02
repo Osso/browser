@@ -2,10 +2,8 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use base64::Engine as _;
 use futures::channel::mpsc::UnboundedSender;
 use gio::prelude::{ObjectExt as _, TlsCertificateExt as _};
-use sha2::{Digest as _, Sha256};
 use url::{Origin, Url};
 use wpe_webkit::{LoadEvent, TLSErrorsPolicy, WebView, WebViewExt as _};
 
@@ -64,26 +62,11 @@ impl Certificate {
             issuer: cert.issuer_name().map(String::from),
             valid_from: cert.not_valid_before().and_then(format_date),
             valid_until: cert.not_valid_after().and_then(format_date),
-            sha256: cert.certificate_pem().and_then(certificate_fingerprint),
+            sha256: cert
+                .certificate()
+                .map(|der| super::certificate_exceptions::fingerprint(&der)),
         }
     }
-}
-
-fn certificate_fingerprint(pem: glib::GString) -> Option<String> {
-    let encoded = pem
-        .lines()
-        .filter(|line| !line.starts_with("-----"))
-        .collect::<String>();
-    let der = base64::engine::general_purpose::STANDARD
-        .decode(encoded)
-        .ok()?;
-    Some(
-        Sha256::digest(der)
-            .iter()
-            .map(|byte| format!("{byte:02X}"))
-            .collect::<Vec<_>>()
-            .join(":"),
-    )
 }
 
 fn format_date(date: glib::DateTime) -> Option<String> {
@@ -204,7 +187,7 @@ impl ConnectionSignals {
     pub(super) fn trust_rejected_certificate(
         &self,
         view: &WebView,
-        container: Option<&str>,
+        sessions: &super::sessions::Sessions,
         uri: &str,
         sha256: &str,
     ) -> anyhow::Result<bool> {
@@ -223,8 +206,10 @@ impl ConnectionSignals {
         let Some(session) = view.network_session() else {
             return Ok(false);
         };
-        super::certificate_exceptions::persist(container, &host, &rejected.tls_certificate)?;
-        session.allow_tls_certificate_for_host(&rejected.tls_certificate, &host);
+        if !sessions.iter().any(|network| *network == session) {
+            return Ok(false);
+        }
+        sessions.approve_certificate(&host, &rejected.tls_certificate)?;
         Ok(true)
     }
 
@@ -358,19 +343,6 @@ fn publish(events: &UnboundedSender<Event>, tab: TabId, connection: SiteConnecti
 mod tests {
     use super::*;
     use gio::TlsCertificateFlags;
-
-    #[test]
-    fn certificate_fingerprint_hashes_pem_der_with_sha256() {
-        let pem =
-            glib::GString::from("-----BEGIN CERTIFICATE-----\nAQID\n-----END CERTIFICATE-----");
-        assert_eq!(
-            certificate_fingerprint(pem).as_deref(),
-            Some(
-                "03:90:58:C6:F2:C0:CB:49:2C:53:3B:0A:4D:14:EF:77:CC:0F:78:AB:CC:CE:D5:28:7D:84:A1:A2:01:1C:FB:81"
-            )
-        );
-        assert!(certificate_fingerprint(glib::GString::from("not PEM")).is_none());
-    }
 
     #[test]
     fn https_requires_webkit_certificate_evidence_under_strict_policy() {

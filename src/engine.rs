@@ -25,7 +25,7 @@ use wpe_webkit::{
     UserScriptInjectionTime, WebContext, WebView, WebViewExt as _,
 };
 
-mod certificate_exceptions;
+pub(crate) mod certificate_exceptions;
 mod cli_page;
 mod inline_favicon;
 mod page_context_menu;
@@ -1678,7 +1678,7 @@ impl EngineState {
         };
         match engine_tab.connection_signals.trust_rejected_certificate(
             &engine_tab.web_view,
-            engine_tab.container.as_deref(),
+            &self.sessions,
             uri,
             sha256,
         ) {
