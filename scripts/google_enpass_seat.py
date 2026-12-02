@@ -1,0 +1,163 @@
+"""Drive the Google sign-in UI on a disposable seat. The owner approves in Enpass.
+
+python scripts/google_enpass_seat.py ACCOUNT
+No automation on the user's compositor. Never unlock Enpass, read a password,
+handle a CAPTCHA, or choose a different verification method.
+"""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import tempfile
+import time
+from urllib.parse import urlsplit
+
+from PIL import Image, ImageOps
+from enpass_check import focus, choose_enpass
+from google_passkey_check import ROOT, START, RECEIPT, reached_settings
+from links_check import navigate
+from logins_check import KEY
+from seat import Seat
+
+
+def wait_for(predicate, message, seconds=25):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        result = predicate()
+        if result:
+            return result
+        time.sleep(0.3)
+    raise RuntimeError(message)
+
+
+def page(seat):
+    return seat.text(seat.screenshot("current")).lower()
+
+
+def require_google(session):
+    data = json.loads(session.read_text())["windows"]
+    active = [
+        tab
+        for window in data
+        for tab in window["tabs"]
+        if tab["id"] == window["active_tab"]
+    ]
+    if (
+        len(active) != 1
+        or urlsplit(active[0]["url"]).netloc != "accounts.google.com"
+        or not active[0]["url"].startswith("https://")
+    ):
+        raise RuntimeError("Not on the expected Google sign-in origin.")
+
+
+def select_account(seat, account):
+    # Inspect just the native picker on this scale-1, 1280x720 seat. Do not log account metadata.
+    bounds = (960, 42, 1274, 363)
+    crop = seat.out / "picker-rows.png"
+    for _ in range(12):
+        with Image.open(seat.screenshot("current")) as screen:
+            region = screen.crop(bounds).convert("L")
+            ImageOps.invert(region).resize((region.width * 3, region.height * 3)).save(
+                crop
+            )
+        point = seat.find_text(crop, account)
+        if point:
+            seat.click(bounds[0] + point[0] // 3, bounds[1] + point[1] // 3)
+            return
+        if "unlock enpass" in seat.text(crop).lower():
+            raise RuntimeError("Enpass is locked; unlock it in its own window.")
+        seat.move(1150, 170)
+        seat.scroll(3)
+        time.sleep(0.25)
+    raise RuntimeError(
+        "The requested account could not be identified in the native picker. No credential selected."
+    )
+
+
+def chooser_visible(seat):
+    windows = json.loads(seat.run("niri", "msg", "--json", "windows"))
+    return any(w.get("title") == "Choose a sign-in method" for w in windows)
+
+
+def run(account, directory, socket):
+    bridge = directory / "state/enpass-gui/socket"
+    bridge.parent.mkdir(parents=True)
+    bridge.symlink_to(socket)
+    session = directory / "data/browser/session.json"
+    env = {"RUST_LOG": "off,browser::passkey_receipt=debug"}
+    with Seat(
+        [str(ROOT / "target/release/browser")], directory, scale=1, env=env
+    ) as seat:
+        focus(seat, "browser")
+        navigate(seat, START)
+        wait_for(
+            lambda: "forgot email?" in page(seat),
+            "Google did not show the identifier step.",
+        )
+        require_google(session)
+        seat.type(account)
+        seat.key("Return")
+        wait_for(
+            lambda: chooser_visible(seat) or "show password" in page(seat),
+            "Google did not offer a recognized sign-in step.",
+        )
+        if not chooser_visible(seat):
+            require_google(session)
+            seat.click(*KEY)
+            wait_for(
+                lambda: "enpass logins" in page(seat),
+                "Enpass account picker did not appear.",
+            )
+            select_account(seat, account)
+            print(
+                "Password fill requested. Approve the accounts.google.com request in Enpass.",
+                flush=True,
+            )
+
+            def filled():
+                text = page(seat)
+                if "did not approve" in text or "could not fill" in text:
+                    raise RuntimeError(
+                        "Enpass did not approve the Google password fill."
+                    )
+                return "enpass logins" not in text and "show password" in text
+
+            wait_for(filled, "No Enpass password approval received.", 180)
+            require_google(session)
+            seat.key("Return")
+            wait_for(
+                lambda: chooser_visible(seat),
+                "Google did not start an explicit passkey request. Use the interactive flow for other Google challenges.",
+                30,
+            )
+        choose_enpass(seat, "provider", "https://accounts.google.com")
+        print(
+            "Passkey requested. Approve the Google passkey sign-in in Enpass.",
+            flush=True,
+        )
+        wait_for(
+            lambda: (
+                RECEIPT in (directory / "app.log").read_text()
+                and reached_settings(session)
+            ),
+            "Google passkey acceptance was not established.",
+            180,
+        )
+        print(
+            "PASS: Enpass returned a Google assertion and Google opened the protected passkey settings page."
+        )
+
+
+if __name__ == "__main__":
+    args = argparse.ArgumentParser(description=__doc__)
+    args.add_argument("account")
+    account = args.parse_args().account
+    socket = (
+        Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+        / "enpass-gui/socket"
+    )
+    if not socket.is_socket():
+        raise SystemExit("Open Enpass first.")
+    with tempfile.TemporaryDirectory(prefix="google-enpass-seat-") as directory:
+        run(account, Path(directory), socket.absolute())

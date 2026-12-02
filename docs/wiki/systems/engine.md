@@ -152,19 +152,12 @@ approval.
 
 The USB assertion route passes the validated origin, RP ID, client-data hash,
 credential allow-list and user-verification requirement to the helper. The
-planned device backend uses system `libfido2`; the helper source also contains
-device-selection, presence and PIN dialog orchestration. PIN entry is intended
-to stay in the native helper, outside the page and browser process. This path
-is incomplete in this checkout: `src/security_key/device.rs`, which the
-helper references, is absent. The source therefore does not establish working
-USB assertions or the backend's handling of user presence and verification.
+device backend in `src/security_key/device.rs` uses system `libfido2`. It requires user presence, checks required verification, and returns raw authenticator data. The helper displays the device and touch prompts and handles one PIN request without passing the PIN to the page or the browser process.
 
 Navigation or view retirement cancels pending work. The browser's helper
 guard sends `SIGKILL` to the helper's process group when the owning task is
 dropped, including its dialogs. A cancelled helper dialog returns denial in
-the helper's orchestration, but cancellation of an in-flight device operation
-has not been established. No live Google acceptance or real hardware-key
-acceptance is claimed by this routing description.
+the helper. `scripts/security_key_check.py` verifies that cancelling a pending simulated touch produces no additional verified assertion. The fixture replaces device I/O; it does not establish real hardware or Google acceptance.
 
 ### Username and password autofill
 
