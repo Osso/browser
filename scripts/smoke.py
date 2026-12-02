@@ -312,6 +312,18 @@ def check_shared_session(s: Smoke, fixtures: str):
     s.check("reset removes the panel visibility override", prefs == {"search.default_engine": "w"}, repr(prefs))
 
 
+def check_browser_window(seat):
+    windows = json.loads(seat.run("niri", "msg", "--json", "windows"))
+    browser_ids = [
+        str(window["id"]) for window in windows if window["app_id"] == "browser"
+    ]
+    return {
+        "step": "browser window still open at the end",
+        "ok": bool(browser_ids),
+        "seen": ", ".join(browser_ids) or "no browser window",
+    }
+
+
 def check_gtk_linkage(binary):
     step = "binary links no GTK"
     linked = subprocess.run(["ldd", binary], capture_output=True, text=True)
@@ -340,7 +352,7 @@ def main():
     fixtures = f"http://127.0.0.1:{server.server_address[1]}"
     with Seat([args.binary], args.out, env={"RUST_LOG": "browser=debug,warn"}, scale=args.scale) as seat:
         results = run(seat, fixtures)
-        results.append({"step": "app still running at the end", "ok": seat.alive(), "seen": ""})
+        results.append(check_browser_window(seat))
     server.shutdown()
     log = (args.out / "app.log").read_text(errors="replace")
     problems = [l for l in log.splitlines() if "CRITICAL" in l or "panicked" in l or "ERROR browser" in l]
