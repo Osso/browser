@@ -202,16 +202,18 @@ class Seat:
             WLR_RENDERER=renderer,
             WLR_LIBINPUT_NO_DEVICES="1",
             WLR_HEADLESS_OUTPUTS="1",
-            # Keep the browser profile out of the user's directories.
-            XDG_DATA_HOME=str(out / "data"),
-            XDG_CONFIG_HOME=str(out / "config"),
-            XDG_CACHE_HOME=str(out / "cache"),
-            XDG_STATE_HOME=str(out / "state"),
             GSETTINGS_BACKEND="keyfile",
         )
         if renderer == "pixman":
             base["VK_DRIVER_FILES"] = "/usr/share/vulkan/icd.d/lvp_icd.json"
-        base.update(env or {})
+        overrides = env or {}
+        base.update(overrides)
+        for directory in ("data", "config", "cache", "state"):
+            key = f"XDG_{directory.upper()}_HOME"
+            path = overrides.get(key, out / directory)
+            if not path:
+                raise ValueError(f"private seat requires a nonempty {key}")
+            base[key] = str(Path(path).absolute())
         write_text_scale(Path(base["XDG_CONFIG_HOME"]))
         # Append mode: the nested niri's app wrapper appends to the same file.
         (out / "app.log").write_text("")
