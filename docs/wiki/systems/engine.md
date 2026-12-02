@@ -114,21 +114,22 @@ as `window.close()`, which would request closure of the replacement tab with
 the same ID. The same retirement path serves explicit closes and failed
 pending-view attachment.
 
-## Opt-in shared tab
+## Shared browser
 
-The [browser spec](../../specs/browser.md#share-one-existing-tab) defines the
-shared-tab contract; this section does not claim acceptance. An ordinary launch
-shares no tab. `deploy.sh --share-tab SAVED_ID ORIGIN` passes the opt-in to the
-browser, which uses ordinary session restore rather than a separate profile or
-window. The saved ID must identify exactly one tab across restored windows; the
-shared endpoint must map that saved ID to its exact runtime tab, not an active or
-otherwise selected substitute.
+The [browser spec](../../specs/browser.md#shared-browser) defines the contract. An
+ordinary browser process listens automatically on a socket in its private
+`XDG_RUNTIME_DIR`; no launch or deploy option enables sharing. The first explicit
+shared-browser CLI command names a non-private tab by ID. After session restore,
+the saved selected-tab ID maps to that exact runtime tab. The endpoint lists all
+non-private open tabs, including unloaded tabs. `--tab ID` addresses only the
+named tab and does not depend on UI focus; `--session KEY tabs switch INDEX`
+selects a tab without focusing its window.
 
-`browser-cli --browser shared --tab SAVED_ID` addresses that tab through a
-same-user socket. Commands are limited to the tab's original container and the
-exact specified origin. Private tabs are excluded. Native prompts, including
-Enpass dialogs, are not automation targets. Restart without `--share-tab` to
-stop sharing.
+Each page operation is limited to the bound tab, its original container, and its
+exact origin. `open` may navigate only to the same origin. Requests for another
+tab, a background tab, a private tab, a native prompt, or a WebDriver session are
+rejected. The [browser-cli shared-browser spec](../../../../../cli/browser-cli/docs/specs/shared-browser.md)
+is authoritative for CLI behavior and implementation gaps.
 
 ## Enpass view and message routing
 

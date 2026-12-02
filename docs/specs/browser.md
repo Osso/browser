@@ -11,9 +11,11 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 
 Start `WPEWebDriver --host=127.0.0.1 --port=4444` on the intended display. Set `BROWSER_CLI_WPE_BINARY` to this browser's absolute release path. Use `browser-cli --browser wpe --port 4444 --session <name> open <url>`. Commands in that named session control a separate browser profile, not the daily browser. `scripts/wpe_cli_check.py` tests the installed CLI: open, wait, URL, title, interactive snapshot, fill, click, read text, and close. The test checks the running browser's executable. The WPE snapshot lists DOM controls; it is not the Chromium accessibility tree. The automation target does not control Enpass or approve credentials.
 
-### Share one existing tab
+### Shared browser
 
-`browser --share-tab SAVED_ID ORIGIN` opts the selected tab in at session restore; the ordinary launch shares nothing. `browser-cli --browser shared --tab SAVED_ID` controls that tab without creating a window, starting Chromium, or enabling WebDriver on the daily profile. The saved ID must select exactly one matching window. Commands must stay in the original container and exact origin. Private tabs and native Enpass dialogs are not targets. Stop sharing by restarting without `--share-tab`.
+An ordinary browser process listens for shared-browser commands through a socket in its private `XDG_RUNTIME_DIR`. Sharing needs no launch or deploy option. The first explicit `browser-cli --browser shared` command names a non-private tab by ID; after restore, the saved selected-tab ID identifies that tab. The shared endpoint lists all non-private open tabs, including unloaded tabs. `--tab ID` addresses only that tab and does not depend on UI focus. `--session KEY tabs switch INDEX` selects a tab in the named session without focusing its window.
+
+Each page operation is limited to the bound tab, its original container, and its exact origin; `open` may navigate only to the same origin. Reject requests for another tab, a background tab, a private tab, a native prompt, or a WebDriver session. The [browser-cli shared-browser spec](../../../../cli/browser-cli/docs/specs/shared-browser.md) is the authoritative CLI contract and records implementation gaps.
 
 ## What it must do
 
