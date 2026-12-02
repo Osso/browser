@@ -24,6 +24,7 @@ from seat import RangeHandler, Seat, serve_fixtures
 REDDIT = "www.reddit.com"
 CONTROL = "www.reddit.com.invalid"
 PATH = "/cosmetic-rules.html"
+AD_IMAGE = "/cosmetic-ad-image.png"
 COLORS = {
     "reddit": "314b85",
     "control": "553b91",
@@ -44,15 +45,20 @@ class FixtureProxy(RangeHandler):
         if (
             url.scheme != "http"
             or url.netloc not in (REDDIT, CONTROL)
-            or url.path != PATH
+            or url.path not in (PATH, AD_IMAGE)
             or self.headers.get("Host") != url.netloc
         ):
             self.send_error(404)
             return
-        body = (Path(self.directory) / "cosmetic-rules.html").read_bytes()
+        image = url.path == AD_IMAGE
+        body = (
+            Path(self.directory) / ("favicon.png" if image else "cosmetic-rules.html")
+        ).read_bytes()
         self.server.requests.append(self.path)
         self.send_response(200)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header(
+            "Content-Type", "image/png" if image else "text/html; charset=utf-8"
+        )
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
@@ -137,7 +143,17 @@ def check_host(seat, server, host):
     seat.click(*page_point(160, 96))
     seat.move(1200, 670)
     dynamic = check_phase(seat, host, True)
-    return [initial, dynamic]
+    image_url = f"http://{host}{AD_IMAGE}"
+    requested = image_url in server.requests
+    print(
+        f"{'PASS' if requested else 'FAIL'} promoted-card image request: {image_url}",
+        flush=True,
+    )
+    return [
+        initial,
+        dynamic,
+        {"case": "ad-image-request", "url": image_url, "passed": requested},
+    ]
 
 
 def run_suite(binary, out):
