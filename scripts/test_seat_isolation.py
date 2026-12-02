@@ -28,6 +28,29 @@ class CompositorIsolationTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "requires nested niri"):
                 seat.wait_for_window("browser")
 
+    def test_relative_output_keeps_profile_paths_after_child_changes_directory(self):
+        out = self.out / "seat"
+        child_cwd = self.out / "elsewhere"
+        child_cwd.mkdir()
+        with Seat(
+            ["sleep", "30"], Path(os.path.relpath(out)), renderer="pixman"
+        ) as seat:
+            observed = seat.run(
+                sys.executable,
+                "-c",
+                "import os, sys; from pathlib import Path; os.chdir(sys.argv[1]); "
+                "print(*(Path(os.environ[key]).resolve() for key in sys.argv[2:]), sep='\\n')",
+                str(child_cwd),
+                "XDG_CONFIG_HOME",
+                "XDG_DATA_HOME",
+                "XDG_CACHE_HOME",
+                "XDG_STATE_HOME",
+            )
+            self.assertEqual(
+                observed.splitlines(),
+                [str(out / name) for name in ("config", "data", "cache", "state")],
+            )
+
     def test_nested_app_logs_to_literal_output_directory(self):
         out = self.out / "run $1"
         app = [

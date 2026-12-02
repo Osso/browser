@@ -144,6 +144,7 @@ class Seat:
     since cage's headless output is always scale 1."""
 
     def __init__(self, app: list[str], out: Path, width=1280, height=800, renderer="gles2", env=None, scale=None):
+        out = out.resolve()
         self.out = out
         self.out.mkdir(parents=True, exist_ok=True)
         write_text_scale(out / "config")
