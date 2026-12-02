@@ -135,14 +135,15 @@ def check_locked(probe, failures):
         probe.seat.key("Escape")
         rows = root_menu(probe, "Cedar", "Work")
 
-    probe.seat.key("Down")
+    # The browser's default menu-selection command is Alt+Down.
+    probe.seat.key("Down", ("alt",))
     first = menu_state(probe, "locked-keyboard-first", rows)
     highlight = first["backgrounds"][0]
     require(
         first["root"] and not first["child"] and highlight != base,
         "Down did not select Duplicate",
     )
-    probe.seat.key("Down")
+    probe.seat.key("Down", ("alt",))
     second = menu_state(probe, "locked-keyboard-next", rows)
     if (
         not second["root"]
