@@ -1,0 +1,45 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>System color scheme</title>
+<style>
+  html { background-color: rgb(255, 0, 255); color: black; }
+  @media (prefers-color-scheme: light) {
+    html { background-color: rgb(240, 242, 244); color: black; }
+  }
+  @media (prefers-color-scheme: dark) {
+    html { background-color: rgb(21, 31, 41); color: white; }
+  }
+  body { font: 24px sans-serif; padding: 24px; }
+</style>
+<h1>System color scheme</h1>
+<output></output>
+<script>
+  const dark = matchMedia('(prefers-color-scheme: dark)');
+  const light = matchMedia('(prefers-color-scheme: light)');
+  const page = new URLSearchParams(location.search).get('page');
+  const documentId = crypto.randomUUID();
+  const changes = [];
+  const sample = () => ({
+    dark: dark.matches,
+    light: light.matches,
+    css: getComputedStyle(document.documentElement).backgroundColor,
+  });
+  const initial = sample();
+  dark.addEventListener('change', event => changes.push(event.matches ? 'dark' : 'light'));
+
+  // Report page-observed values only. No script changes media or CSS state.
+  // Serialize requests so the host receives change history in order.
+  let previous;
+  async function report() {
+    const current = sample();
+    document.querySelector('output').textContent = `${page}: ${JSON.stringify(current)}`;
+    const body = JSON.stringify({page, documentId, initial, current, changes});
+    if (body !== previous) {
+      const response = await fetch('/color-scheme-state', {method: 'POST', body});
+      if (!response.ok) throw new Error(`Report failed: ${response.status}`);
+      previous = body;
+    }
+    setTimeout(report, 100);
+  }
+  report();
+</script>
