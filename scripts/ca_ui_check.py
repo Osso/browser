@@ -111,7 +111,7 @@ def choose_ca(seat: Seat, pem: Path) -> tuple[str, str]:
     seat.click(740, 265)
     wait_for_text(seat, "Choose a CA certificate")
     seat.key("l", ("ctrl",))
-    seat.type(str(pem))
+    seat.type(str(pem.parent))
     seat.key("Return")
     wait_for_text(seat, pem.name)
     seat.click(260, 140)
