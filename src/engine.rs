@@ -1107,6 +1107,109 @@ struct EngineState {
     automation_waiting: Rc<RefCell<Vec<TabId>>>,
 }
 
+#[derive(Clone)]
+struct AutomationHooks {
+    context: WebContext,
+    display: wpe_platform::Display,
+    pending: Rc<RefCell<HashMap<TabId, EngineTab>>>,
+    presenter: Rc<RefCell<Presenter>>,
+    events: UnboundedSender<Event>,
+    tab_ids: Arc<AtomicU64>,
+    passkey_router: PasskeyRouter,
+    containers: Rc<RefCell<Arc<Containers>>>,
+    routes: UnboundedSender<SiteRoute>,
+    opener: Rc<std::cell::Cell<Option<TabId>>>,
+    waiting: Rc<RefCell<Vec<TabId>>>,
+}
+
+impl AutomationHooks {
+    fn from_state(state: &EngineState) -> Self {
+        Self {
+            context: state.web_context.clone(),
+            display: state.display.clone(),
+            pending: state.pending.clone(),
+            presenter: state.presenter.clone(),
+            events: state.events.clone(),
+            tab_ids: state.tab_ids.clone(),
+            passkey_router: state.passkey_router.clone(),
+            containers: state.containers.clone(),
+            routes: state.routes.clone(),
+            opener: state.automation_opener.clone(),
+            waiting: state.automation_waiting.clone(),
+        }
+    }
+
+    fn create_web_view(&self) -> WebView {
+        let network = self
+            .context
+            .network_session_for_automation()
+            .expect("automation network session is available");
+        let manager = UserContentManager::new();
+        let web_view = WebView::builder()
+            .display(&self.display)
+            .web_context(&self.context)
+            .network_session(&network)
+            .user_content_manager(&manager)
+            .is_controlled_by_automation(true)
+            .build();
+        self.register_web_view(&web_view);
+        web_view
+    }
+
+    fn register_web_view(&self, web_view: &WebView) {
+        let tab = self.tab_ids.fetch_add(1, Ordering::Relaxed);
+        let hooks = OpenHooks {
+            container: None,
+            private_window: None,
+            containers: self.containers.clone(),
+            routes: self.routes.clone(),
+            events: self.events.clone(),
+            tab_ids: self.tab_ids.clone(),
+            pending: self.pending.clone(),
+            presenter: self.presenter.clone(),
+            passkey_router: self.passkey_router.clone(),
+            automation: true,
+        };
+        if let Err(error) = hooks.register_pending_tab(tab, web_view) {
+            report_failure(&self.events, format!("automation tab {tab}: {error}"));
+            return;
+        }
+        self.publish_tab(tab);
+    }
+
+    fn publish_tab(&self, tab: TabId) {
+        let Some(opener) = self.opener.get() else {
+            self.waiting.borrow_mut().push(tab);
+            return;
+        };
+        send_event(
+            &self.events,
+            Event::Opened {
+                tab,
+                opener,
+                background_url: None,
+            },
+        );
+    }
+}
+
+fn automation_application_info() -> ApplicationInfo {
+    let application = ApplicationInfo::new();
+    application.set_name("Browser");
+    application.set_version(
+        env!("CARGO_PKG_VERSION_MAJOR")
+            .parse()
+            .expect("package major version"),
+        env!("CARGO_PKG_VERSION_MINOR")
+            .parse()
+            .expect("package minor version"),
+        env!("CARGO_PKG_VERSION_PATCH")
+            .parse()
+            .expect("package patch version"),
+    );
+    application
+}
+
 impl EngineState {
     async fn open(
         containers: Arc<Containers>,
@@ -1152,85 +1255,12 @@ impl EngineState {
     }
 
     fn connect_automation(&self) {
-        let context = self.web_context.clone();
-        let display = self.display.clone();
-        let pending = self.pending.clone();
-        let presenter = self.presenter.clone();
-        let events = self.events.clone();
-        let tab_ids = self.tab_ids.clone();
-        let passkey_router = self.passkey_router.clone();
-        let containers = self.containers.clone();
-        let routes = self.routes.clone();
-        let automation_opener = self.automation_opener.clone();
-        let automation_waiting = self.automation_waiting.clone();
+        let hooks = AutomationHooks::from_state(self);
         self.web_context
             .connect_automation_started(move |_, session| {
-                let application = ApplicationInfo::new();
-                application.set_name("Browser");
-                application.set_version(
-                    env!("CARGO_PKG_VERSION_MAJOR")
-                        .parse()
-                        .expect("package major version"),
-                    env!("CARGO_PKG_VERSION_MINOR")
-                        .parse()
-                        .expect("package minor version"),
-                    env!("CARGO_PKG_VERSION_PATCH")
-                        .parse()
-                        .expect("package patch version"),
-                );
-                session.set_application_info(&application);
-                let context = context.clone();
-                let display = display.clone();
-                let pending = pending.clone();
-                let presenter = presenter.clone();
-                let events = events.clone();
-                let tab_ids = tab_ids.clone();
-                let passkey_router = passkey_router.clone();
-                let containers = containers.clone();
-                let routes = routes.clone();
-                let automation_opener = automation_opener.clone();
-                let automation_waiting = automation_waiting.clone();
-                session.connect_create_web_view(None, move |_| {
-                    let network = context
-                        .network_session_for_automation()
-                        .expect("automation network session is available");
-                    let manager = UserContentManager::new();
-                    let web_view = WebView::builder()
-                        .display(&display)
-                        .web_context(&context)
-                        .network_session(&network)
-                        .user_content_manager(&manager)
-                        .is_controlled_by_automation(true)
-                        .build();
-                    let tab = tab_ids.fetch_add(1, Ordering::Relaxed);
-                    let hooks = OpenHooks {
-                        container: None,
-                        private_window: None,
-                        containers: containers.clone(),
-                        routes: routes.clone(),
-                        events: events.clone(),
-                        tab_ids: tab_ids.clone(),
-                        pending: pending.clone(),
-                        presenter: presenter.clone(),
-                        passkey_router: passkey_router.clone(),
-                        automation: true,
-                    };
-                    if let Err(error) = hooks.register_pending_tab(tab, &web_view) {
-                        report_failure(&events, format!("automation tab {tab}: {error}"));
-                    } else if let Some(opener) = automation_opener.get() {
-                        send_event(
-                            &events,
-                            Event::Opened {
-                                tab,
-                                opener,
-                                background_url: None,
-                            },
-                        );
-                    } else {
-                        automation_waiting.borrow_mut().push(tab);
-                    }
-                    web_view
-                });
+                session.set_application_info(&automation_application_info());
+                let hooks = hooks.clone();
+                session.connect_create_web_view(None, move |_| hooks.create_web_view());
             });
     }
 
