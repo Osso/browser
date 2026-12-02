@@ -14,7 +14,7 @@ from pathlib import Path
 from PIL import Image, ImageOps
 
 from layout import ROOT, FIRST_TAB_ROW, PAGE_X, PAGE_Y, page_crop
-from seat import Seat, serve_fixtures
+from seat import Seat, read_image_text, serve_fixtures
 LINK_X = PAGE_X + 40
 
 
@@ -34,10 +34,7 @@ def select_opener(seat: Seat, name: str):
         crop = ImageOps.autocontrast(screenshot.crop(page_crop(0, 0, 400, 320)).convert("L"))
     data = io.BytesIO()
     crop.save(data, format="PNG")
-    seen = subprocess.run(
-        ["tesseract", "stdin", "stdout", "--psm", "6"],
-        input=data.getvalue(), capture_output=True, check=True,
-    ).stdout.decode().lower()
+    seen = read_image_text(image, "--psm", "6", crop=data.getvalue()).lower()
     assert "middle click link" in seen, f"opener page not visible: {image}\n{seen}"
 
 

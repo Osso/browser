@@ -57,7 +57,7 @@ def open_hidden_panel(seat, label):
         menu = seat.screenshot(f"hidden-menu-{label.lower()}")
         try:
             point = word_point(menu, HIDDEN_PANELS_ROWS, label)
-        except RuntimeError:
+        except LookupError:
             time.sleep(0.2)
             continue
         seat.click(*point)
@@ -145,7 +145,7 @@ def visit_favicon_visible():
     def observe(image):
         try:
             _, y = word_point(image, HISTORY_DAYS, "Birch")
-        except RuntimeError as error:
+        except LookupError as error:
             return False, str(error)
         with Image.open(image) as screen:
             pixel = screen.convert("RGB").getpixel((HISTORY_FAVICON_X, y))

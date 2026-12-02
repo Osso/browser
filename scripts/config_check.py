@@ -24,7 +24,7 @@ from layout import (
     CONFIG_NAME_ROWS, CONFIG_VALUE_REGION, CONFIG_ERROR_REGION,
     PROBE_MARKER_START, PROBE_MARKER_END,
 )
-from seat import Seat, TARGET, serve_fixtures
+from seat import Seat, TARGET, read_image_text, serve_fixtures
 from tab_menu_check import Probe, text_positions
 from layout import SCREEN_WIDTH, SCREEN_HEIGHT, seat_px
 
@@ -58,14 +58,7 @@ def region_text(image, box, psm=6):
     crop = crop.resize((crop.width * 2, crop.height * 2))
     data = io.BytesIO()
     crop.save(data, format="PNG")
-    result = subprocess.run(
-        ["tesseract", "stdin", "stdout", "--psm", str(psm)],
-        input=data.getvalue(),
-        capture_output=True,
-        check=True,
-        timeout=15,
-    )
-    return result.stdout.decode().lower().strip()
+    return read_image_text(image, "--psm", str(psm), crop=data.getvalue()).lower().strip()
 
 
 def row_text(image):

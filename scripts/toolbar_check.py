@@ -31,7 +31,7 @@ from layout import (
     STYLE,
     page_crop,
 )
-from seat import RangeHandler, Seat, serve_fixtures
+from seat import RangeHandler, Seat, read_image_text, serve_fixtures
 
 PAGE_HEADING = page_crop(2, 5, 540, 100)
 LOADING_EVENT = re.compile(r"Loading \{ tab: (\d+), loading: (true|false) \}")
@@ -141,10 +141,7 @@ def ocr(image: Path, bounds, psm=6):
     crop = crop.resize((crop.width * 2, crop.height * 2))
     data = io.BytesIO()
     crop.save(data, format="PNG")
-    return subprocess.run(
-        ["tesseract", "stdin", "stdout", "--psm", str(psm)],
-        input=data.getvalue(), capture_output=True, check=True,
-    ).stdout.decode().lower().strip()
+    return read_image_text(image, "--psm", str(psm), crop=data.getvalue()).lower().strip()
 
 
 def icon_brightness(image: Path, center):

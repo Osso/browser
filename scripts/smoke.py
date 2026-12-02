@@ -30,7 +30,7 @@ from layout import (
     ADDRESS_REGION, SEARCH_ROW, TAB_LIST_REGION, PROBE_FIELD_TEXT,
     SCREEN_WIDTH, SCREEN_HEIGHT, page_crop,
 )
-from seat import TARGET, Seat, serve_fixtures
+from seat import TARGET, Seat, read_image_text, serve_fixtures
 
 PROBE = (ROOT / "scripts/fixtures/input.html").as_uri()
 
@@ -68,10 +68,7 @@ class Smoke:
         crop = crop.resize((crop.width * 2, crop.height * 2))
         data = io.BytesIO()
         crop.save(data, format="PNG")
-        return subprocess.run(
-            ["tesseract", "stdin", "stdout", "--psm", str(psm)],
-            input=data.getvalue(), capture_output=True, check=True,
-        ).stdout.decode().lower().strip()
+        return read_image_text(self.image, "--psm", str(psm), crop=data.getvalue()).lower().strip()
 
     def address(self) -> str:
         return self.region(ADDRESS_REGION, psm=7)

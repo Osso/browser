@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from history_check import history_row_time
 from seat import Seat
 
 
@@ -28,16 +29,21 @@ class ScreenshotTextTest(unittest.TestCase):
                 f"Path({str(pid_file)!r}).write_text(str(os.getpid()))\ntime.sleep(20)\n"
             )
             worker.chmod(0o700)
-            image = root / "page.png"
+            image = root / "page.pgm"
+            image.write_bytes(b"P5\n128 64\n255\n" + b"\xff" * (128 * 64))
             with (
                 patch.dict(os.environ, {"PATH": directory}),
                 patch("seat.OCR_TIMEOUT_SECONDS", 1),
             ):
-                with self.assertRaisesRegex(RuntimeError, "OCR timed out") as error:
-                    Seat.text(image)
-            self.assertIn(str(image), str(error.exception))
-            with self.assertRaises(ProcessLookupError):
-                os.kill(int(pid_file.read_text()), 0)
+                for read in (Seat.text, lambda path: history_row_time(path, "Browser")):
+                    with self.subTest(reader=read.__name__):
+                        with self.assertRaisesRegex(
+                            RuntimeError, "OCR timed out"
+                        ) as error:
+                            read(image)
+                        self.assertIn(str(image), str(error.exception))
+                        with self.assertRaises(ProcessLookupError):
+                            os.kill(int(pid_file.read_text()), 0)
 
     def test_valid_blank_image_has_no_text(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -45,3 +51,4 @@ class ScreenshotTextTest(unittest.TestCase):
             blank.write_bytes(b"P5\n128 64\n255\n" + b"\xff" * (128 * 64))
             self.assertEqual(Seat.text(blank).strip(), "")
             self.assertIsNone(Seat.find_text(blank, "Browser"))
+            self.assertIsNone(history_row_time(blank, "Browser"))

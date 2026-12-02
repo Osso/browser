@@ -11,7 +11,6 @@ import io
 import json
 from pathlib import Path
 import re
-import subprocess
 import time
 
 from PIL import Image, ImageOps
@@ -21,7 +20,7 @@ from layout import (
     HISTORY_ROWS as ROWS, HISTORY_SEARCH_ROWS, HISTORY_CLEAR as CLEAR, HISTORY_CLEAR_CLICK,
     ALPINE_RENAME, SIDEBAR_WIDTH, SUGGESTIONS, TOP_HISTORY_BUTTON, TOP_HISTORY_PREF, page_crop, seat_px,
 )
-from seat import TARGET, Seat, serve_fixtures
+from seat import TARGET, Seat, read_image_text, serve_fixtures
 
 PAGE = page_crop(0, 0, 740, 320)
 PAGES = (
@@ -89,24 +88,20 @@ def enlarged_crop(image, bounds, channel="L"):
 def region(image, bounds, *, psm=6, channel="L"):
     data = io.BytesIO()
     enlarged_crop(image, bounds, channel).save(data, format="PNG")
-    return subprocess.run(
-        ["tesseract", "stdin", "stdout", "--psm", str(psm)],
-        input=data.getvalue(), capture_output=True, check=True,
-    ).stdout.decode().lower().strip()
+    return read_image_text(image, "--psm", str(psm), crop=data.getvalue()).lower().strip()
 
 
 def word_point(image, bounds, word):
     data = io.BytesIO()
     enlarged_crop(image, bounds).save(data, format="PNG")
-    lines = subprocess.run(["tesseract", "stdin", "stdout", "--psm", "6", "tsv"],
-                           input=data.getvalue(), capture_output=True, check=True).stdout.decode()
+    lines = read_image_text(image, "--psm", "6", "tsv", crop=data.getvalue())
     for line in lines.splitlines()[1:]:
         cols = line.split("\t")
         if len(cols) != 12 or word.casefold() not in re.findall(r"[\w]+", cols[11].casefold()):
             continue
         left, top, width, height = map(int, cols[6:10])
         return bounds[0] + (left + width // 2) // 3, bounds[1] + (top + height // 2) // 3
-    raise RuntimeError(f"OCR did not locate {word!r}")
+    raise LookupError(f"OCR did not locate {word!r}")
 
 
 def click_word(seat, image, bounds, word, button="left"):
@@ -164,7 +159,7 @@ def panel_contains(*titles):
 def history_row_time(image, title):
     try:
         _, y = word_point(image, ROWS, title.split()[0])
-    except RuntimeError:
+    except LookupError:
         return None
     bounds = (SIDEBAR_WIDTH - seat_px(36), y - seat_px(10),
               SIDEBAR_WIDTH - seat_px(3), y + seat_px(10))
