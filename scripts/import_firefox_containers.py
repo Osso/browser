@@ -216,15 +216,28 @@ def read_assignments(database):
     return assignments, unreadable
 
 
-def read_identities(path):
+def read_public_identities(path):
     document = json.loads(path.read_text(encoding="utf-8"))
     identities = document.get("identities") if isinstance(document, dict) else None
     if not isinstance(identities, list):
         raise ValueError("containers.json: identities must be an array")
+    public = {}
     for index, item in enumerate(identities):
         if not isinstance(item, dict):
             raise ValueError(f"containers.json: identities[{index}] must be an object")
-    return identities
+        if item.get("public") is not True:
+            continue
+        context_id = item.get("userContextId")
+        if type(context_id) is not int:
+            raise ValueError(
+                f"containers.json: identities[{index}].userContextId must be an integer"
+            )
+        if context_id in public:
+            raise ValueError(
+                f"containers.json: duplicate public userContextId {context_id}"
+            )
+        public[context_id] = item
+    return public
 
 
 def import_containers(profile):
@@ -234,13 +247,10 @@ def import_containers(profile):
         containers = temp / "containers.json"
         shutil.copyfile(profile / prefs.name, prefs)
         shutil.copyfile(profile / containers.name, containers)
-        identities = read_identities(containers)
+        public = read_public_identities(containers)
         db = copy_database(find_database(profile, prefs), temp)
         assignments, unreadable = read_assignments(db)
 
-    public = {
-        item["userContextId"]: item for item in identities if item.get("public") is True
-    }
     sites = defaultdict(list)
     nonpublic = 0
     for host, context_id in assignments.items():

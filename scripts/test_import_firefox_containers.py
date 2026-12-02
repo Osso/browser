@@ -183,6 +183,10 @@ class ImportFirefoxContainersTest(unittest.TestCase):
             ([], "identities must be an array"),
             ({"identities": {}}, "identities must be an array"),
             ({"identities": [None]}, "identities[0] must be an object"),
+            (
+                {"identities": [{"public": True, "userContextId": True}]},
+                "identities[0].userContextId must be an integer",
+            ),
         ]:
             with self.subTest(document=document):
                 containers.write_text(json.dumps(document), encoding="utf-8")
@@ -192,6 +196,22 @@ class ImportFirefoxContainersTest(unittest.TestCase):
                     f"Import failed: containers.json: {diagnostic}", result.stderr
                 )
                 self.assertEqual(output.read_bytes(), original)
+
+    def test_duplicate_public_ids_do_not_reassign_sites_or_replace_output(self):
+        containers = self.profile / "containers.json"
+        data = json.loads(containers.read_bytes())
+        data["identities"][1]["userContextId"] = 8
+        containers.write_text(json.dumps(data), encoding="utf-8")
+        add_record(self.db, site_key("sample.test"), integer_assignment(8))
+        self.db.commit()
+        output = self.config.parent / "containers.toml"
+        original = b'[[container]]\nid = "work"\nsites = ["sample.test"]\n'
+        output.write_bytes(original)
+
+        result = self.run_import("--out", output)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("duplicate public userContextId 8", result.stderr)
+        self.assertEqual(output.read_bytes(), original)
 
     def test_valid_empty_identity_list_imports_no_containers(self):
         (self.profile / "containers.json").write_text(
