@@ -134,7 +134,7 @@ fn age_points(age_ms: i64) -> u64 {
 }
 
 /// Address-bar results: an optional autofilled origin, then ranked visits.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct Suggestions {
     pub autofill: Option<String>,
     pub visits: Vec<Visit>,
@@ -296,6 +296,9 @@ impl History {
     /// Firefox-style results for typed text: the origin of the most frecent
     /// visited host that starts with the text, then matching URLs by frecency.
     pub fn suggestions(&self, typed: &str, limit: usize, now: SystemTime) -> Suggestions {
+        if limit == 0 {
+            return Suggestions::default();
+        }
         let now_ms = signed_timestamp_ms(now);
         let needle = typed.to_lowercase();
         let words: Vec<&str> = needle.split_whitespace().collect();
@@ -1236,6 +1239,21 @@ mod tests {
             matches.autofill.as_deref(),
             Some("http://[2001:db8::a]:8101/")
         );
+    }
+
+    #[test]
+    fn zero_suggestions_disables_origin_autofill_and_page_matches() {
+        let temp = TempHistory::new();
+        let mut history = temp.open();
+        history
+            .record_visit("https://atlas.example/catalog", "Atlas Catalog", at(1))
+            .unwrap();
+        let enabled = history.suggestions("atla", 2, at(2));
+        assert_eq!(enabled.autofill.as_deref(), Some("https://atlas.example/"));
+        assert_eq!(enabled.visits[0].title, "Atlas Catalog");
+        let disabled = history.suggestions("atla", 0, at(2));
+        assert!(disabled.autofill.is_none());
+        assert!(disabled.visits.is_empty());
     }
 
     #[test]
