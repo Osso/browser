@@ -3,12 +3,16 @@
 #include <openssl/evp.h>
 #include <openssl/pem.h>
 #include <openssl/sha.h>
+#include <dlfcn.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 static const char *const device_path = "test-only://controlled-security-key";
 static const unsigned char credential_id[] = "controlled-test-security-key";
+static _Atomic int allow_request_seen;
+static _Atomic int response_ready;
 
 static void record_call(const char *name) {
     const char *path = getenv("BROWSER_SECURITY_KEY_FIXTURE_LOG");
@@ -60,6 +64,32 @@ static int fake_tx(fido_dev_t *device, uint8_t command, const unsigned char *buf
     return -1;
 }
 
+int fido_assert_allow_cred(fido_assert_t *assertion, const unsigned char *id, size_t len) {
+    typedef int (*allow_cred_fn)(fido_assert_t *, const unsigned char *, size_t);
+    static allow_cred_fn real_allow_cred;
+    if (real_allow_cred == NULL) {
+        real_allow_cred = (allow_cred_fn)dlsym(RTLD_NEXT, "fido_assert_allow_cred");
+    }
+    record_call("allow_cred");
+    if (assertion == NULL || id == NULL || len != sizeof(credential_id) - 1 ||
+        memcmp(id, credential_id, sizeof(credential_id) - 1) != 0 ||
+        real_allow_cred == NULL) {
+        return FIDO_ERR_INVALID_ARGUMENT;
+    }
+    atomic_store(&allow_request_seen, 1);
+    return real_allow_cred(assertion, id, len);
+}
+
+const unsigned char *fido_assert_id_ptr(const fido_assert_t *assertion, size_t index) {
+    if (assertion == NULL || index != 0 || !atomic_load(&response_ready)) return NULL;
+    return credential_id;
+}
+
+size_t fido_assert_id_len(const fido_assert_t *assertion, size_t index) {
+    if (assertion == NULL || index != 0 || !atomic_load(&response_ready)) return 0;
+    return sizeof(credential_id) - 1;
+}
+
 int fido_dev_info_manifest(fido_dev_info_t *devices, size_t capacity, size_t *found) {
     record_call("manifest");
     if (devices == NULL || found == NULL || capacity == 0) return -1;
@@ -81,12 +111,14 @@ int fido_dev_info_manifest(fido_dev_info_t *devices, size_t capacity, size_t *fo
 int fido_dev_open_with_info(fido_dev_t *device) {
     if (device == NULL) return -1;
     record_call("open_with_info");
+    fido_dev_force_fido2(device);
     return FIDO_OK;
 }
 
 int fido_dev_open(fido_dev_t *device, const char *path) {
     if (device == NULL || path == NULL || strcmp(path, device_path) != 0) return -1;
     record_call("open");
+    fido_dev_force_fido2(device);
     return FIDO_OK;
 }
 
@@ -100,18 +132,14 @@ int fido_dev_get_assert(fido_dev_t *device, fido_assert_t *assertion, const char
     (void)pin;
     if (device == NULL || assertion == NULL) return -1;
     record_call("get_assert");
+    atomic_store(&response_ready, 0);
+    if (!atomic_load(&allow_request_seen)) return FIDO_ERR_INVALID_ARGUMENT;
 
     const char *rp_id = fido_assert_rp_id(assertion);
     const unsigned char *client_hash = fido_assert_clientdata_hash_ptr(assertion);
     const size_t client_hash_len = fido_assert_clientdata_hash_len(assertion);
     if (rp_id == NULL || client_hash == NULL || client_hash_len != SHA256_DIGEST_LENGTH) {
-        return -1;
-    }
-    const unsigned char *allow_id = fido_assert_id_ptr(assertion, 0);
-    const size_t allow_id_len = fido_assert_id_len(assertion, 0);
-    if (allow_id == NULL || allow_id_len != sizeof(credential_id) - 1 ||
-        memcmp(allow_id, credential_id, sizeof(credential_id) - 1) != 0) {
-        return -1;
+        return FIDO_ERR_INVALID_ARGUMENT;
     }
 
     unsigned char authdata[37];
@@ -153,11 +181,12 @@ int fido_dev_get_assert(fido_dev_t *device, fido_assert_t *assertion, const char
     EVP_PKEY_free(key);
 
     const int result =
-        fido_assert_set_id(assertion, 0, credential_id, sizeof(credential_id) - 1) == FIDO_OK &&
-        fido_assert_set_authdata(assertion, 0, authdata, sizeof(authdata)) == FIDO_OK &&
+        fido_assert_set_count(assertion, 1) == FIDO_OK &&
+        fido_assert_set_authdata_raw(assertion, 0, authdata, sizeof(authdata)) == FIDO_OK &&
         fido_assert_set_sig(assertion, 0, signature, signature_len) == FIDO_OK
             ? FIDO_OK
-            : -1;
+            : FIDO_ERR_INVALID_ARGUMENT;
     free(signature);
+    if (result == FIDO_OK) atomic_store(&response_ready, 1);
     return result;
 }

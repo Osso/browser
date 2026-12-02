@@ -39,6 +39,7 @@ def build_interposer():
     output_dir = TARGET / "security-key-fixture"
     output_dir.mkdir(parents=True, exist_ok=True)
     output = output_dir / "libfido2_mock.so"
+    self_test = output_dir / "libfido2_mock_self_test"
     subprocess.run(
         [
             compiler,
@@ -57,10 +58,26 @@ def build_interposer():
         check=True,
         timeout=60,
     )
-    return output
+    subprocess.run(
+        [
+            compiler,
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-Wl,-z,defs",
+            str(FIXTURE / "self_test.c"),
+            "-o",
+            str(self_test),
+            "-lfido2",
+            "-lcrypto",
+        ],
+        check=True,
+        timeout=60,
+    )
+    return output, self_test
 
 
-def start_rp(out, origin, private_key):
+def start_rp(out, origin, private_key, public_key):
     port = int(origin.rsplit(":", 1)[1])
     log = out / "rp.log"
     output = log.open("w")
@@ -70,6 +87,7 @@ def start_rp(out, origin, private_key):
             os.environ,
             BROWSER_SECURITY_KEY_ORIGIN=origin,
             BROWSER_SECURITY_KEY_PRIVATE_KEY=str(private_key),
+            BROWSER_SECURITY_KEY_PUBLIC_KEY=str(public_key),
             PORT=str(port),
         ),
         stdout=output,
@@ -103,7 +121,9 @@ def focus_window(seat, title, timeout=10):
     while time.monotonic() < deadline:
         matches = [window for window in windows(seat) if window.get("title") == title]
         if len(matches) == 1:
-            seat.run("niri", "msg", "action", "focus-window", "--id", str(matches[0]["id"]))
+            seat.run(
+                "niri", "msg", "action", "focus-window", "--id", str(matches[0]["id"])
+            )
             time.sleep(0.25)
             return
         time.sleep(0.1)
@@ -115,7 +135,9 @@ def focus_app(seat, app_id, timeout=10):
     while time.monotonic() < deadline:
         matches = [window for window in windows(seat) if window.get("app_id") == app_id]
         if len(matches) == 1:
-            seat.run("niri", "msg", "action", "focus-window", "--id", str(matches[0]["id"]))
+            seat.run(
+                "niri", "msg", "action", "focus-window", "--id", str(matches[0]["id"])
+            )
             time.sleep(0.25)
             return
         time.sleep(0.1)
@@ -178,14 +200,14 @@ def check_success(seat, origin, log):
     page = wait_page(seat, "rp-ready", "Security key test RP")
     chooser = request_assertion(seat, page, "usb-chooser", origin)
     click_text(seat, chooser, "USB")
-    prompt = wait_dialog(
-        seat, "Security key", ["Cancel"], "usb-prompt", timeout=10
-    )
+    prompt = wait_dialog(seat, "Security key", ["Cancel"], "usb-prompt", timeout=10)
     del prompt
     focus_app(seat, "browser")
     page = wait_page(seat, "assertion-verified", "VERIFIED")
     if verified_count(log) != 1:
-        raise AssertionError(f"RP did not verify exactly one assertion:\n{log.read_text()}")
+        raise AssertionError(
+            f"RP did not verify exactly one assertion:\n{log.read_text()}"
+        )
     return page
 
 
@@ -195,7 +217,9 @@ def check_cancellations(seat, page, origin, log):
     click_text(seat, chooser, "Cancel")
     page = wait_page(seat, "chooser-cancelled", "NotAllowedError")
     if verified_count(log) != before:
-        raise AssertionError(f"chooser cancellation produced an assertion:\n{log.read_text()}")
+        raise AssertionError(
+            f"chooser cancellation produced an assertion:\n{log.read_text()}"
+        )
 
     chooser = request_assertion(seat, page, "cancel-usb-chooser", origin)
     click_text(seat, chooser, "USB")
@@ -204,16 +228,20 @@ def check_cancellations(seat, page, origin, log):
     click_text(seat, prompt, "Cancel")
     page = wait_page(seat, "usb-cancelled", "NotAllowedError")
     if verified_count(log) != before:
-        raise AssertionError(f"USB cancellation produced an assertion:\n{log.read_text()}")
+        raise AssertionError(
+            f"USB cancellation produced an assertion:\n{log.read_text()}"
+        )
     return page
 
 
 def check_mock_calls(path):
     calls = path.read_text().splitlines() if path.exists() else []
-    required = {"manifest", "get_assert"}
+    required = {"manifest", "allow_cred", "get_assert"}
     missing = required.difference(calls)
     if missing or not ({"open", "open_with_info"} & set(calls)):
-        raise AssertionError(f"mock interposer did not handle discovery/open/assertion: {calls}")
+        raise AssertionError(
+            f"mock interposer did not handle discovery/open/assertion: {calls}"
+        )
     if "real_enumeration" in calls:
         raise AssertionError(f"real device enumeration was attempted: {calls}")
 
@@ -234,20 +262,31 @@ def main():
         raise RuntimeError("node is required to run the local test RP")
     out.mkdir(parents=True, exist_ok=True)
 
-    interposer = build_interposer()
+    interposer, self_test = build_interposer()
     port = free_port()
     origin = f"http://localhost:{port}"
     private_key = out / "fixture-key.pem"
+    public_key = out / "fixture-public.pem"
     mock_log = out / "mock.log"
     mock_log.write_text("")
-    rp_process, rp_output, rp_log = start_rp(out, origin, private_key)
+    rp_process, rp_output, rp_log = start_rp(out, origin, private_key, public_key)
     try:
+        fixture_env = dict(
+            os.environ,
+            LD_PRELOAD=str(interposer),
+            BROWSER_SECURITY_KEY_PRIVATE_KEY=str(private_key),
+            BROWSER_SECURITY_KEY_PUBLIC_KEY=str(public_key),
+            BROWSER_SECURITY_KEY_FIXTURE_LOG=str(mock_log),
+        )
+        subprocess.run([str(self_test)], env=fixture_env, check=True, timeout=15)
+        mock_log.write_text("")
         with tempfile.TemporaryDirectory(prefix="browser-security-key-home-") as home:
             env = {
                 "HOME": home,
                 "RUST_LOG": "browser=debug,warn",
                 "LD_PRELOAD": str(interposer),
                 "BROWSER_SECURITY_KEY_PRIVATE_KEY": str(private_key),
+                "BROWSER_SECURITY_KEY_PUBLIC_KEY": str(public_key),
                 "BROWSER_SECURITY_KEY_FIXTURE_LOG": str(mock_log),
             }
             with Seat([str(binary)], out, scale=1, env=env) as seat:

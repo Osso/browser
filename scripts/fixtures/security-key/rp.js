@@ -8,10 +8,12 @@ const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', {
   namedCurve: 'prime256v1',
 });
 const keyPath = process.env.BROWSER_SECURITY_KEY_PRIVATE_KEY;
-if (!keyPath) throw new Error('BROWSER_SECURITY_KEY_PRIVATE_KEY is required');
+const publicKeyPath = process.env.BROWSER_SECURITY_KEY_PUBLIC_KEY;
+if (!keyPath || !publicKeyPath) throw new Error('fixture key paths are required');
 fs.writeFileSync(keyPath, privateKey.export({ type: 'pkcs8', format: 'pem' }), {
   mode: 0o600,
 });
+fs.writeFileSync(publicKeyPath, publicKey.export({ type: 'spki', format: 'pem' }));
 const origin = process.env.BROWSER_SECURITY_KEY_ORIGIN;
 if (!origin) throw new Error('BROWSER_SECURITY_KEY_ORIGIN is required');
 const rpId = new URL(origin).hostname;
