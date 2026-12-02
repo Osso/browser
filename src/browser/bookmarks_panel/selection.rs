@@ -318,6 +318,7 @@ mod tests {
         let node = Node {
             id: 4,
             kind: Kind::Bookmark,
+            folder_only: false,
             tab: None,
             parent: Some(3),
             title: "Two %U".into(),

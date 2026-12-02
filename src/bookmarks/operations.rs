@@ -42,6 +42,7 @@ pub struct SavedBookmark {
     pub title: String,
     pub url: Option<String>,
     pub children: Vec<Self>,
+    folder_only: bool,
     pub details: Option<TabBookmarkDetails>,
 }
 
@@ -52,6 +53,7 @@ impl SavedBookmark {
             title,
             url: Some(url),
             children: Vec::new(),
+            folder_only: false,
             details: None,
         }
     }
@@ -97,6 +99,7 @@ fn encode_tabs(
                 title: tab.title.clone(),
                 url: None,
                 children,
+                folder_only: tab.url.is_none(),
                 details: tab.details.clone(),
             })
         })
@@ -380,6 +383,7 @@ impl Bookmarks {
             let id = self.reuse_or_insert(parent, entry, &mut old, added, reuse)?;
             if let Some(node) = self.nodes.iter_mut().find(|node| node.id == id) {
                 node.tab = entry.details.clone();
+                node.folder_only = entry.folder_only;
             }
             order.push(id);
             if entry.kind == Kind::Folder {
@@ -427,9 +431,11 @@ impl Bookmarks {
     }
 
     fn parent_page(&self, node: &Node) -> Option<&Node> {
+        if node.kind != Kind::Folder || node.folder_only {
+            return None;
+        }
         let first = self.children(node.id).into_iter().next()?;
-        (node.kind == Kind::Folder && first.url.is_some() && first.title == node.title)
-            .then_some(first)
+        (first.url.is_some() && first.title == node.title).then_some(first)
     }
 
     pub fn restore_tabs(&self, ids: &[BookmarkId], preserve_tree: bool) -> Vec<TabBookmark> {
@@ -594,6 +600,79 @@ mod tests {
         assert_eq!(translated, tabs);
         assert_eq!(tree.restore_tabs(&ids, false).len(), 3);
         assert_eq!(SavedBookmark::from_tabs(&tabs, false).len(), 3);
+    }
+
+    #[test]
+    fn snapshot_distinguishes_a_parent_page_from_a_same_title_child() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bookmarks.json");
+        let mut tabs = [
+            page(10, None, "Shared"),
+            page(11, Some(10), "First"),
+            page(12, Some(10), "Last"),
+            page(13, None, "Shared"),
+            page(14, Some(13), "Shared"),
+            page(15, Some(13), "Last"),
+        ];
+        tabs[1].title = "Shared".into();
+        tabs[3].url = None;
+        let mut tree = Bookmarks::default();
+        let entries = SavedBookmark::from_tabs(&tabs, true);
+        tree.insert_saved(OTHER, &entries, 1).unwrap();
+        tree.save(&path).unwrap();
+
+        let reopened = Bookmarks::load(&path).unwrap();
+        let roots: Vec<_> = reopened
+            .children(OTHER)
+            .iter()
+            .map(|node| node.id)
+            .collect();
+        let restored = reopened.restore_tabs(&roots, true);
+        let rows: Vec<_> = restored
+            .iter()
+            .map(|tab| (tab.parent, tab.title.as_str(), tab.url.as_deref()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (None, "Shared", Some("https://example.test/Shared")),
+                (Some(roots[0]), "Shared", Some("https://example.test/First")),
+                (Some(roots[0]), "Last", Some("https://example.test/Last")),
+                (None, "Shared", None),
+                (
+                    Some(roots[1]),
+                    "Shared",
+                    Some("https://example.test/Shared")
+                ),
+                (Some(roots[1]), "Last", Some("https://example.test/Last")),
+            ]
+        );
+    }
+
+    #[test]
+    fn unmarked_snapshot_keeps_legacy_behavior_without_assigning_page_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bookmarks.json");
+        let mut tree = Bookmarks::default();
+        let folder = tree
+            .insert(OTHER, Kind::Folder, "Atlas".into(), None, 1)
+            .unwrap();
+        let url = Some("https://example.test/map".to_owned());
+        tree.insert(folder, Kind::Bookmark, "Atlas".into(), url.clone(), 2)
+            .unwrap();
+        tree.save(&path).unwrap();
+
+        let loaded = Bookmarks::load(&path).unwrap();
+        let restored = loaded.restore_tabs(&[folder], true);
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored[0].url, url);
+        loaded.save(&path).unwrap();
+        let mut reopened = Bookmarks::load(&path).unwrap();
+        reopened.edit(folder, "Map".into(), None).unwrap();
+        let restored = reopened.restore_tabs(&[folder], true);
+        assert_eq!(restored.len(), 2);
+        assert_eq!(restored[0].url, None);
+        assert_eq!((restored[1].parent, &restored[1].url), (Some(folder), &url));
     }
 
     #[test]

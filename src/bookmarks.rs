@@ -41,6 +41,9 @@ pub enum Kind {
 pub struct Node {
     pub id: BookmarkId,
     pub kind: Kind,
+    /// A saved tab group with no page of its own, even if a child has the same title.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub folder_only: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tab: Option<TabBookmarkDetails>,
     pub title: String,
@@ -81,6 +84,7 @@ impl Default for Bookmarks {
             .map(|(index, &(id, title))| Node {
                 id,
                 kind: Kind::Folder,
+                folder_only: false,
                 tab: None,
                 title: title.into(),
                 url: None,
@@ -209,6 +213,7 @@ impl Bookmarks {
         self.nodes.push(Node {
             id,
             kind,
+            folder_only: false,
             tab: None,
             title,
             url,
