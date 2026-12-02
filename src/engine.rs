@@ -28,6 +28,8 @@ use wpe_webkit::{
 mod certificate_exceptions;
 mod cli_page;
 mod inline_favicon;
+mod page_context_menu;
+pub use page_context_menu::PageContextMenuRow;
 mod session_history;
 mod sessions;
 mod shared_view;
@@ -178,6 +180,16 @@ pub enum Command {
         tab: TabId,
         input: PageInput,
     },
+    ActivatePageContextMenu {
+        tab: TabId,
+        invocation: u64,
+        item: u32,
+        paste_text: Option<String>,
+    },
+    DismissPageContextMenu {
+        tab: TabId,
+        invocation: u64,
+    },
     Focus {
         tab: TabId,
         focused: bool,
@@ -260,6 +272,12 @@ pub enum Event {
     Cursor {
         tab: TabId,
         cursor: PageCursor,
+    },
+    PageContextMenu {
+        tab: TabId,
+        invocation: u64,
+        position: Option<(i32, i32)>,
+        rows: Vec<PageContextMenuRow>,
     },
     OpenInlineLogins {
         tab: TabId,
@@ -1131,6 +1149,7 @@ struct EngineTab {
     surface: Option<WaylandObject>,
     close_handler: glib::SignalHandlerId,
     connection_signals: site_connection::ConnectionSignals,
+    page_context_menu: page_context_menu::PageContextMenu,
     passkeys: ViewPasskeyState,
     passkey_router: PasskeyRouter,
 }
@@ -1554,6 +1573,17 @@ impl EngineState {
             Command::Load { tab, url } => self.with_tab(tab, |t| t.web_view.load_uri(&url)),
             Command::SetMediaPaused(tab, paused) => self.set_tab_playback(tab, paused),
             Command::Input { tab, input } => self.send_tab_input(tab, input),
+            Command::ActivatePageContextMenu {
+                tab,
+                invocation,
+                item,
+                paste_text,
+            } => {
+                self.activate_page_context_menu(tab, invocation, item, paste_text);
+            }
+            Command::DismissPageContextMenu { tab, invocation } => {
+                self.with_tab(tab, |t| t.page_context_menu.dismiss(invocation));
+            }
             Command::Focus { tab, focused } => self.with_tab(tab, |t| match focused {
                 true => t.view.focus_in(),
                 false => t.view.focus_out(),
@@ -1646,7 +1676,36 @@ impl EngineState {
 
     fn send_tab_input(&mut self, tab: TabId, input: PageInput) {
         let input = self.keycodes.fill(input);
-        self.with_tab(tab, |t| dispatch_input(&t.view, input));
+        self.with_tab(tab, |t| {
+            if matches!(input, PageInput::PointerButton { pressed: true, .. }) {
+                t.page_context_menu.clear();
+            }
+            dispatch_input(&t.view, input);
+        });
+    }
+
+    fn activate_page_context_menu(
+        &mut self,
+        tab: TabId,
+        invocation: u64,
+        item: u32,
+        paste_text: Option<String>,
+    ) {
+        let selection = self
+            .tabs
+            .get(&tab)
+            .and_then(|t| t.page_context_menu.take_selection(invocation, item));
+        match selection {
+            Some(page_context_menu::Selection::Native(item)) => {
+                page_context_menu::activate_native(item)
+            }
+            Some(page_context_menu::Selection::Paste) => {
+                if let Some(text) = paste_text {
+                    self.paste_tab(tab, text);
+                }
+            }
+            None => {}
+        }
     }
 
     fn with_tab(&self, tab: TabId, f: impl FnOnce(&EngineTab)) {
@@ -1887,6 +1946,8 @@ impl OpenHooks {
         } else {
             connect_enpass(tab, &web_view, &self.passkey_router, &self.events)
         };
+        let page_context_menu =
+            page_context_menu::PageContextMenu::connect(tab, &web_view, &self.events);
         EngineTab {
             container: self.container.clone(),
             window: None,
@@ -1896,6 +1957,7 @@ impl OpenHooks {
             surface: None,
             close_handler,
             connection_signals,
+            page_context_menu,
             passkeys,
             passkey_router: self.passkey_router.clone(),
         }

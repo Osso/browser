@@ -1,0 +1,308 @@
+//! The proposed WebKit context menu belongs to the view that emitted it.
+//! Only its plain rows cross the engine thread; native actions stay here.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use futures::channel::mpsc::UnboundedSender;
+use gio::prelude::ActionExt as _;
+use serde::{Deserialize, Serialize};
+use wpe_webkit::{ContextMenu, ContextMenuAction, ContextMenuItem, LoadEvent, WebView, WebViewExt};
+
+use super::{Event, TabId, emit_event};
+
+static NEXT_INVOCATION: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum PageContextMenuRow {
+    Separator,
+    Item {
+        id: u32,
+        label: String,
+        enabled: bool,
+        checked: Option<bool>,
+        is_paste: bool,
+        submenu: Vec<PageContextMenuRow>,
+    },
+}
+
+struct MenuInvocation {
+    id: u64,
+    items: Vec<ContextMenuItem>,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct PageContextMenu(Rc<RefCell<Option<MenuInvocation>>>);
+
+pub(super) enum Selection {
+    Paste,
+    Native(ContextMenuItem),
+}
+
+impl PageContextMenu {
+    pub(super) fn connect(tab: TabId, view: &WebView, events: &UnboundedSender<Event>) -> Self {
+        let state = Self::default();
+        let menu_state = state.clone();
+        let events = events.clone();
+        view.connect_context_menu(move |_, menu, _| {
+            menu_state.publish(tab, menu, &events);
+            true
+        });
+        let load_state = state.clone();
+        view.connect_load_changed(move |_, event| {
+            if matches!(event, LoadEvent::Started | LoadEvent::Committed) {
+                load_state.clear();
+            }
+        });
+        let uri_state = state.clone();
+        view.connect_uri_notify(move |_| uri_state.clear());
+        state
+    }
+
+    fn publish(&self, tab: TabId, menu: &ContextMenu, events: &UnboundedSender<Event>) {
+        let invocation = NEXT_INVOCATION.fetch_add(1, Ordering::Relaxed);
+        let mut items = Vec::new();
+        let rows = collect_rows(menu, &mut items);
+        *self.0.borrow_mut() = Some(MenuInvocation {
+            id: invocation,
+            items,
+        });
+        emit_event(
+            events,
+            Event::PageContextMenu {
+                tab,
+                invocation,
+                position: menu.position(),
+                rows,
+            },
+        );
+    }
+
+    pub(super) fn clear(&self) {
+        self.0.borrow_mut().take();
+    }
+
+    pub(super) fn dismiss(&self, invocation: u64) {
+        let mut active = self.0.borrow_mut();
+        if active.as_ref().is_some_and(|menu| menu.id == invocation) {
+            active.take();
+        }
+    }
+
+    /// Consume only the current invocation, and never execute an arbitrary action ID.
+    pub(super) fn take_selection(&self, invocation: u64, item: u32) -> Option<Selection> {
+        let mut active = self.0.borrow_mut();
+        let menu = active.as_ref()?;
+        if menu.id != invocation {
+            return None;
+        }
+        let item = menu.items.get(item as usize)?.clone();
+        let selection = select_item(item)?;
+        active.take();
+        Some(selection)
+    }
+}
+
+fn collect_rows(menu: &ContextMenu, items: &mut Vec<ContextMenuItem>) -> Vec<PageContextMenuRow> {
+    menu.items()
+        .into_iter()
+        .map(|item| collect_row(item, items))
+        .collect()
+}
+
+fn collect_row(item: ContextMenuItem, items: &mut Vec<ContextMenuItem>) -> PageContextMenuRow {
+    if item.is_separator() {
+        return PageContextMenuRow::Separator;
+    }
+    let id = items.len() as u32;
+    items.push(item.clone());
+    let submenu = item
+        .submenu()
+        .map(|menu| collect_rows(&menu, items))
+        .unwrap_or_default();
+    let action = item.gaction();
+    let is_paste = item.stock_action() == ContextMenuAction::Paste;
+    // WPE may disable Paste when its clipboard does not yet contain data.
+    // Our UI retrieves clipboard data only when the user selects Paste.
+    let enabled = is_paste
+        || action.as_ref().is_some_and(|action| action.is_enabled())
+        || !submenu.is_empty();
+    let checked = action
+        .and_then(|action| action.state())
+        .and_then(|state| state.get::<bool>());
+    PageContextMenuRow::Item {
+        id,
+        label: item.title().unwrap_or_default().into(),
+        enabled,
+        checked,
+        is_paste,
+        submenu,
+    }
+}
+
+fn select_item(item: ContextMenuItem) -> Option<Selection> {
+    if item.submenu().is_some() {
+        return None;
+    }
+    if item.stock_action() == ContextMenuAction::Paste {
+        return Some(Selection::Paste);
+    }
+    let action = item.gaction()?;
+    action.is_enabled().then_some(Selection::Native(item))
+}
+
+pub(super) fn activate_native(item: ContextMenuItem) {
+    if let Some(action) = item.gaction() {
+        action.activate(item.gaction_target().as_ref());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures::{StreamExt as _, channel::mpsc::UnboundedReceiver, future::Either};
+    use glib::prelude::ObjectExt as _;
+    use std::time::Duration;
+    use wpe_platform::{Display, DisplayExt, ViewExt};
+
+    unsafe extern "C" {
+        fn wpe_display_headless_new() -> *mut wpe_platform::ffi::WPEDisplay;
+    }
+
+    const FIXTURE: &str = r#"<!doctype html>
+        <style>body { margin: 0; } div { height: 100px; }</style>
+        <div>Normal page</div>
+        <div oncontextmenu="event.preventDefault(); document.title = 'blocked'">Custom menu</div>
+        <input value="editable text">
+    "#;
+
+    fn fixture_view() -> WebView {
+        let display: Display =
+            unsafe { glib::translate::from_glib_full(wpe_display_headless_new()) };
+        DisplayExt::connect(&display).expect("connect headless display");
+        let web_view = WebView::builder()
+            .display(&display)
+            .network_session(&wpe_webkit::NetworkSession::new_ephemeral())
+            .build();
+        let view = web_view.wpe_view().unwrap();
+        view.resized(600, 400);
+        view.map();
+        view.focus_in();
+        web_view
+    }
+
+    async fn wait_for_load(view: &WebView, trigger: impl FnOnce()) {
+        let (tx, rx) = futures::channel::oneshot::channel();
+        let tx = std::cell::Cell::new(Some(tx));
+        let handler = view.connect_load_changed(move |_, event| {
+            if event == LoadEvent::Finished
+                && let Some(tx) = tx.take()
+            {
+                tx.send(()).ok();
+            }
+        });
+        trigger();
+        let timeout = glib::timeout_future(Duration::from_secs(10));
+        let result = futures::future::select(rx, timeout).await;
+        view.disconnect(handler);
+        assert!(
+            matches!(result, Either::Left((Ok(()), _))),
+            "WebKit did not finish loading"
+        );
+    }
+
+    fn right_click(view: &WebView, x: f64, y: f64) {
+        let view = view.wpe_view().unwrap();
+        for pressed in [true, false] {
+            super::super::dispatch_input(
+                &view,
+                crate::input::PageInput::PointerButton {
+                    pressed,
+                    button: 3,
+                    x,
+                    y,
+                    count: 1,
+                    modifiers: 0,
+                },
+            );
+        }
+    }
+
+    async fn receive_menu(
+        events: &mut UnboundedReceiver<Event>,
+    ) -> Option<(u64, Option<(i32, i32)>, Vec<PageContextMenuRow>)> {
+        let timeout = glib::timeout_future(Duration::from_secs(2));
+        match futures::future::select(events.next(), timeout).await {
+            Either::Left((
+                Some(Event::PageContextMenu {
+                    tab: 7,
+                    invocation,
+                    position,
+                    rows,
+                }),
+                _,
+            )) => Some((invocation, position, rows)),
+            Either::Right(_) => None,
+            _ => panic!("unexpected menu event"),
+        }
+    }
+
+    fn stock_item(state: &PageContextMenu, action: ContextMenuAction) -> u32 {
+        state
+            .0
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .position(|item| item.stock_action() == action)
+            .unwrap() as u32
+    }
+
+    #[test]
+    #[ignore = "requires a WPE headless graphics device"]
+    fn actual_webkit_menu_preserves_dom_cancellation_and_native_action_lifecycle() {
+        glib::MainContext::default().block_on(async {
+            let view = fixture_view();
+            let (tx, mut rx) = futures::channel::mpsc::unbounded();
+            let state = PageContextMenu::connect(7, &view, &tx);
+            wait_for_load(&view, || view.load_html(FIXTURE, None)).await;
+
+            right_click(&view, 80.0, 30.0);
+            let (first, position, rows) = receive_menu(&mut rx).await.expect("normal page menu");
+            assert_eq!(position, Some((80, 30)));
+            let reload = stock_item(&state, ContextMenuAction::Reload);
+            assert!(rows.iter().any(|row| matches!(row, PageContextMenuRow::Item { id, enabled: true, label, .. } if *id == reload && !label.is_empty())));
+            let encoded = serde_json::to_string(&rows).unwrap();
+            assert_eq!(serde_json::from_str::<Vec<PageContextMenuRow>>(&encoded).unwrap(), rows);
+
+            state.clear();
+            right_click(&view, 80.0, 130.0);
+            assert!(receive_menu(&mut rx).await.is_none(), "preventDefault must suppress the native menu signal");
+            assert_eq!(view.title().as_deref(), Some("blocked"));
+            assert!(state.take_selection(first, reload).is_none());
+
+            right_click(&view, 80.0, 30.0);
+            let (second, _, _) = receive_menu(&mut rx).await.expect("second menu");
+            right_click(&view, 90.0, 30.0);
+            let (latest, _, _) = receive_menu(&mut rx).await.expect("latest menu");
+            assert_ne!(second, latest);
+            assert!(state.take_selection(second, reload).is_none());
+            assert!(PageContextMenu::default().take_selection(latest, reload).is_none());
+            state.dismiss(second);
+            let reload = stock_item(&state, ContextMenuAction::Reload);
+            let Some(Selection::Native(item)) = state.take_selection(latest, reload) else {
+                panic!("expected native Reload action");
+            };
+            wait_for_load(&view, || activate_native(item)).await;
+            assert!(state.take_selection(latest, reload).is_none());
+
+            right_click(&view, 80.0, 30.0);
+            let (before_navigation, _, _) = receive_menu(&mut rx).await.expect("menu before navigation");
+            let reload = stock_item(&state, ContextMenuAction::Reload);
+            wait_for_load(&view, || view.load_html("<h1>Other document</h1>", None)).await;
+            assert!(state.take_selection(before_navigation, reload).is_none());
+        });
+    }
+}
