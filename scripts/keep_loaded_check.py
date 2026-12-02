@@ -37,6 +37,8 @@ def set_prefs(profile, idle_minutes):
         '"tabs.discard_folded" = true\n'
         '"tabs.discard_folded_delay" = 250\n'
         '"tabs.discard_folded_delay_unit" = "ms"\n'
+        # Select only the clicked tabs in the mixed manual unload case.
+        '"mouse.ctrlSelAct" = false\n'
         f'"tabs.auto_sleep_minutes" = {idle_minutes}\n'
     )
 
@@ -148,10 +150,12 @@ def check_manual_unload(probe, profile):
     offset = len(probe.engine_log())
     probe.modified_click("Birch", "ctrl")
     probe.modified_click("Cedar", "ctrl")
-    probe.context(probe.row("Cedar"))
-    probe.menu_item("Copy URLs")  # Confirm both tabs are targeted.
+    for title in TABS:
+        probe.selected(title, title in ("Birch", "Cedar"))
+    probe.context(probe.row("Cedar"), first="Copy URLs")
     probe.choose("Unload")
     probe.retired(offset, [cedar])
+    probe.page("Atlas document")
     probe.activate("Birch")
     expect_counts(probe, before)
     probe.activate("Cedar")
