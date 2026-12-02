@@ -145,7 +145,7 @@ def make_certificate(directory):
             f"{name}.csr",
         )
         (directory / "site.ext").write_text(
-            "subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\n"
+            "subjectAltName=DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n"
         )
         openssl(
             "x509",

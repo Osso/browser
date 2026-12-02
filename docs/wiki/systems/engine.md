@@ -3,6 +3,12 @@
 How WebKit pages get from WPE WebKit onto the GPUI window. Contract:
 [docs/specs/browser.md](../../specs/browser.md).
 
+## Browser-local TLS module
+
+`./deploy.sh` builds the patched glib-networking GnuTLS module before restarting the browser. For a separate Cargo target directory, run `python scripts/build_browser_tls.py --target-dir <target>` before starting its debug or release browser. The module lives at `<target>/browser-tls/libgiognutls.so`, not in `/usr/lib`. The browser bind-mounts it read-only at GIO’s normal module path in its own mount namespace. With automation, the same module is used without importing the normal profile’s CA roots or site approvals.
+
+The stock 2.90.1 backend retains resumable TLS state after an application accepts a certificate with validation errors. WebKit’s normal and private sessions can use the same network process. The local change excludes these connections from reusable TLS state, rather than disabling resumption for normally validated peers. On dependency updates, review the upstream source, checksum and patch, then run `scripts/shared_certificates_check.py` against the built browser. Retire the patch when unmodified upstream passes the same normal/private TLS check. Never install this module over the system copy.
+
 ## Threads
 
 | Thread | Owns | Talks to |

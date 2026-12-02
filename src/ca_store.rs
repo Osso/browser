@@ -5,7 +5,7 @@ use sha2::{Digest as _, Sha256};
 use std::{
     env, fs,
     io::{ErrorKind, Read as _, Write as _},
-    os::unix::process::CommandExt as _,
+    os::unix::{fs::MetadataExt as _, process::CommandExt as _},
     path::{Path, PathBuf},
     process::Command,
 };
@@ -16,7 +16,8 @@ use x509_cert::{
 };
 
 const SYSTEM_ANCHORS: &str = "/etc/ca-certificates/trust-source/anchors";
-const ENTERED: &str = "--browser-custom-ca-namespace";
+const SYSTEM_TLS_MODULE: &str = "/usr/lib/gio/modules/libgiognutls.so";
+const ENTERED: &str = "--browser-trust-namespace";
 const MAX_PEM_SIZE: usize = 128 * 1024;
 
 #[derive(Clone)]
@@ -120,24 +121,49 @@ pub(crate) fn list() -> Result<Vec<Authority>> {
     Ok(authorities)
 }
 
-pub(crate) fn enter_browser_trust_namespace() -> Result<()> {
+pub(crate) fn enter_browser_trust_namespace(automation: bool) -> Result<()> {
+    let exe = env::current_exe()?;
+    let target = exe
+        .parent()
+        .and_then(Path::parent)
+        .context("Missing browser target directory")?;
+    let module = target.join("browser-tls/libgiognutls.so");
+    let expected = module.metadata().with_context(|| format!("Missing browser TLS module {}. Run scripts/build_browser_tls.py for this target directory.", module.display()))?;
     if env::args_os().any(|arg| arg == ENTERED) {
-        return Ok(());
-    }
-    let authorities = list()?;
-    if authorities.is_empty() {
+        let mounted =
+            fs::metadata(SYSTEM_TLS_MODULE).context("Inspect mounted browser TLS module")?;
+        ensure!(
+            (mounted.dev(), mounted.ino()) == (expected.dev(), expected.ino()),
+            "Browser TLS module was not mounted"
+        );
         return Ok(());
     }
     let mut command = Command::new("/usr/bin/bwrap");
-    command.args([
-        "--dev-bind",
-        "/",
-        "/",
-        "--overlay-src",
-        SYSTEM_ANCHORS,
-        "--tmp-overlay",
-        SYSTEM_ANCHORS,
-    ]);
+    command
+        .args(["--dev-bind", "/", "/", "--ro-bind"])
+        .arg(module)
+        .arg(SYSTEM_TLS_MODULE);
+    if !automation {
+        bind_browser_authorities(&mut command)?;
+    }
+    command
+        .arg("--")
+        .arg(exe)
+        .arg(ENTERED)
+        .args(env::args_os().skip(1));
+    Err(command.exec()).context("Launch browser with its scoped TLS module and CA anchors")
+}
+
+fn bind_browser_authorities(command: &mut Command) -> Result<()> {
+    let authorities = list()?;
+    if !authorities.is_empty() {
+        command.args([
+            "--overlay-src",
+            SYSTEM_ANCHORS,
+            "--tmp-overlay",
+            SYSTEM_ANCHORS,
+        ]);
+    }
     for authority in authorities {
         let destination =
             Path::new(SYSTEM_ANCHORS).join(format!("browser-{}.pem", authority.fingerprint));
@@ -151,10 +177,5 @@ pub(crate) fn enter_browser_trust_namespace() -> Result<()> {
             .arg(path_for(&authority.fingerprint)?)
             .arg(destination);
     }
-    command
-        .arg("--")
-        .arg(env::current_exe()?)
-        .arg(ENTERED)
-        .args(env::args_os().skip(1));
-    Err(command.exec()).context("Launch browser with private CA anchors")
+    Ok(())
 }

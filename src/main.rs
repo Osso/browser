@@ -32,16 +32,11 @@ use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::*;
 
 fn main() {
-    let automation_profile = match automation::take_flag(std::env::args()) {
-        Ok(true) => {
-            Some(automation::Profile::create().unwrap_or_else(|error| exit(&format!("{error:#}"))))
-        }
-        Ok(false) => None,
-        Err(error) => exit(&format!("{error:#}")),
-    };
-    if automation_profile.is_none() {
-        ca_store::enter_browser_trust_namespace().unwrap_or_else(|e| exit(&format!("{e:#}")));
-    }
+    let automation =
+        automation::take_flag(std::env::args()).unwrap_or_else(|e| exit(&format!("{e:#}")));
+    ca_store::enter_browser_trust_namespace(automation).unwrap_or_else(|e| exit(&format!("{e:#}")));
+    let automation_profile = automation
+        .then(|| automation::Profile::create().unwrap_or_else(|e| exit(&format!("{e:#}"))));
     presenter::failure::record_process_start();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("browser=info"))
         .init();
