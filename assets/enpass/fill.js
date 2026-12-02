@@ -1,6 +1,5 @@
 (function fillLogin(origin, documentId, username, password, inline) {
   "use strict";
-  if (inline === undefined) inline = false;
 
   function isExposedInViewport(input) {
     const rect = input.getBoundingClientRect();
@@ -39,42 +38,20 @@
   if (self !== top || self.origin !== origin) return false;
   if (globalThis.__enpassDocument !== documentId) return false;
   const inputs = Array.from(document.querySelectorAll("input"));
-  if (inline) {
-    const target = globalThis.__enpassFillTarget;
-    const targetType = globalThis.__enpassFillTargetType;
-    if (!target || !target.isConnected || !document.contains(target)) return false;
-    if (target.type !== targetType || !canFill(target)) return false;
+  const field = inline ? globalThis.__enpassFillTarget
+    : inputs.find((input) => input.type === "password" && canFill(input));
+  if (!field) return false;
+  if (inline && (!field.isConnected || !document.contains(field)
+      || field.type !== globalThis.__enpassFillTargetType || !canFill(field))) return false;
 
-    if (targetType === "text" || targetType === "email") {
-      if (password !== null) return false;
-      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
-      setValue.call(target, username);
-      target.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
-      target.dispatchEvent(new Event("change", { bubbles: true }));
-      return true;
-    }
-
-    if (targetType !== "password" || password === null) return false;
-    const passwordField = target;
-    const usernameField = precedingUsername(inputs, passwordField);
-    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
-    if (usernameField) setValue.call(usernameField, username);
-    setValue.call(passwordField, password);
-    for (const input of [usernameField, passwordField]) {
-      if (!input) continue;
-      input.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
-      input.dispatchEvent(new Event("change", { bubbles: true }));
-    }
-    return true;
-  }
-
-  const passwordField = inputs.find((input) => input.type === "password" && canFill(input));
-  if (!passwordField) return false;
-
-  const usernameField = precedingUsername(inputs, passwordField);
+  const usernameOnly = inline && (field.type === "email" || field.type === "text");
+  if (usernameOnly && password !== null) return false;
+  if (!usernameOnly && (field.type !== "password" || typeof password !== "string")) return false;
+  const passwordField = usernameOnly ? null : field;
+  const usernameField = usernameOnly ? field : precedingUsername(inputs, field);
   const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
   if (usernameField) setValue.call(usernameField, username);
-  setValue.call(passwordField, password);
+  if (passwordField) setValue.call(passwordField, password);
   for (const input of [usernameField, passwordField]) {
     if (!input) continue;
     input.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
