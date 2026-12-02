@@ -67,10 +67,13 @@ args = parser.parse_args()
 out = args.out
 binary = browser_executable(parser, args.binary)
 make_clips(out / "clips")
-fixtures, clips = serve_fixtures(), serve_fixtures(out / "clips")
 env = {"RUST_LOG": "browser=info,warn", "GST_DEBUG": "GST_ELEMENT_FACTORY:4", "GST_DEBUG_NO_COLOR": "1"}
 checks = Checks()
-with Seat([binary], out, env=env, scale=1.0) as seat:
+with (
+    serve_fixtures() as fixtures,
+    serve_fixtures(out / "clips") as clips,
+    Seat([binary], out, env=env, scale=1.0) as seat,
+):
     time.sleep(4)
     seat.type(f"http://127.0.0.1:{fixtures.server_port}/gpu.html")
     seat.key("Return")
@@ -93,8 +96,6 @@ with Seat([binary], out, env=env, scale=1.0) as seat:
         text = seat.text(seat.screenshot(clip))
         checks.check(f"{clip} plays at 1280x720", "STATE PLAYING" in text.upper(), text)
         print(f"     web process CPU while playing {clip}: {cpu:.1f}% of one core")
-fixtures.shutdown()
-clips.shutdown()
 created = set(re.findall(r'creating element "([^"]+)"', (out / "app.log").read_text(errors="replace")))
 for clip, decoder in DECODERS.items():
     checks.check(f"{clip} decodes with {decoder}", decoder in created, " ".join(sorted(created)))
