@@ -16,10 +16,9 @@ from itertools import groupby
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from PIL import Image
-
 from layout import ROOT, page_point
 from links_check import navigate
+from PIL import Image
 from seat import RangeHandler, Seat, serve_fixtures
 
 REDDIT = "www.reddit.com"
