@@ -49,6 +49,8 @@ pub struct TabSession {
     pub pinned: bool,
     #[serde(default)]
     pub folded: bool,
+    #[serde(default)]
+    pub keep_loaded: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub linked_pin: Option<TabId>,
     pub container: Option<String>,
@@ -141,6 +143,7 @@ mod tests {
             parent: Some(11),
             pinned: false,
             folded: false,
+            keep_loaded: true,
             linked_pin: Some(9),
             container: Some("study".into()),
             custom_title: Some("Read later".into()),
@@ -173,6 +176,15 @@ mod tests {
         let replacement = SessionFile { windows: vec![] };
         replacement.write(&path)?;
         assert_eq!(SessionFile::read(&path)?, Some(replacement));
+        Ok(())
+    }
+
+    #[test]
+    fn older_sessions_allow_unloading_by_default() -> Result<()> {
+        let tab: TabSession = serde_json::from_str(
+            r#"{"id":12,"panel":"tabs","url":"https://example.org/research","title":"Research"}"#,
+        )?;
+        assert!(!tab.keep_loaded);
         Ok(())
     }
 

@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::{Context, Task};
 
-use super::{Browser, TabState, ViewLifecycle, is_internal_url};
+use super::{Browser, TabState, is_internal_url};
 use crate::engine::TabId;
 
 #[derive(Default)]
@@ -51,8 +51,8 @@ impl IdleSleepQueue {
 impl TabState {
     fn can_auto_sleep(&self, active: bool, pinned: bool) -> bool {
         let in_use = active || pinned || self.loading || self.playing || self.capturing;
-        let live_document = self.view == ViewLifecycle::Live && !is_internal_url(&self.url);
-        live_document && !in_use
+        let document = !is_internal_url(&self.url);
+        self.can_unload() && document && !in_use
     }
 }
 
@@ -181,6 +181,7 @@ impl Browser {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::browser::ViewLifecycle;
     use crate::prefs::{PrefValue, Prefs};
 
     #[test]
@@ -247,6 +248,29 @@ mod tests {
         assert!(queue.take_due(left_again + timeout).is_empty());
         queue.update(80, left_again, true);
         assert_eq!(queue.take_due(left_again + timeout), [80]);
+    }
+
+    #[test]
+    fn keep_loaded_removes_a_pending_deadline_and_clearing_it_restores_the_deadline() {
+        let since = Instant::now();
+        let timeout = Duration::from_secs(60);
+        let mut queue = IdleSleepQueue {
+            timeout,
+            ..IdleSleepQueue::default()
+        };
+        let mut tab = TabState {
+            url: "https://example.test/article".into(),
+            ..TabState::default()
+        };
+        queue.update(41, since, tab.can_auto_sleep(false, false));
+        assert_eq!(queue.next_deadline(), Some(since + timeout));
+        tab.keep_loaded = true;
+        queue.update(41, since, tab.can_auto_sleep(false, false));
+        assert_eq!(queue.next_deadline(), None);
+        assert!(queue.take_due(since + timeout).is_empty());
+        tab.keep_loaded = false;
+        queue.update(41, since, tab.can_auto_sleep(false, false));
+        assert_eq!(queue.take_due(since + timeout), [41]);
     }
 
     #[test]

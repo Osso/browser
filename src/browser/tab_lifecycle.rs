@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::{App, Context, Window};
 
-use super::{Browser, is_internal_url};
+use super::{Browser, TabState, is_internal_url};
 use crate::containers::ContainerId;
 use crate::engine::{Command, Event, RestoredView, TabId};
 use crate::tabs::PanelId;
@@ -17,7 +17,31 @@ pub(super) enum ViewLifecycle {
     Unloaded,
 }
 
+impl TabState {
+    pub(super) fn can_unload(&self) -> bool {
+        self.view == ViewLifecycle::Live && !self.keep_loaded
+    }
+}
+
 impl Browser {
+    pub(super) fn set_keep_loaded(
+        &mut self,
+        ids: &[TabId],
+        enabled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for &id in ids {
+            self.update_tab(id, |tab| tab.keep_loaded = enabled);
+            if enabled {
+                self.wake_tab(id, window, cx);
+            }
+        }
+        self.refresh_idle_sleep_tabs(ids.iter().copied(), cx);
+        self.session_changed(cx);
+        cx.notify();
+    }
+
     pub(super) fn is_unloaded(&self, id: TabId) -> bool {
         self.tabs
             .get(&id)
@@ -46,7 +70,7 @@ impl Browser {
         );
         ids.iter()
             .copied()
-            .filter(|&id| self.tabs.contains_key(&id) && !self.is_unloaded(id))
+            .filter(|id| self.tabs.get(id).is_some_and(TabState::can_unload))
             .filter(|&id| !(protect_pins && self.tree.is_pinned(id)))
             .collect()
     }
@@ -82,7 +106,8 @@ impl Browser {
 
     fn unload_inactive_tabs(&mut self, ids: &[TabId], cx: &mut Context<Self>) {
         for &id in ids {
-            if id == self.active || self.is_unloaded(id) {
+            let can_unload = self.tabs.get(&id).is_some_and(TabState::can_unload);
+            if id == self.active || !can_unload {
                 continue;
             }
             self.mark_tab_unloaded(id);
@@ -301,7 +326,19 @@ fn fold_delay(value: u64, unit: &str) -> Duration {
 mod tests {
     use std::time::Duration;
 
-    use super::{fold_delay, protect_pinned};
+    use super::{TabState, ViewLifecycle, fold_delay, protect_pinned};
+
+    #[test]
+    fn keep_loaded_prevents_unloading_until_cleared() {
+        let mut tab = TabState::default();
+        assert!(tab.can_unload());
+        tab.keep_loaded = true;
+        assert!(!tab.can_unload());
+        tab.keep_loaded = false;
+        assert!(tab.can_unload());
+        tab.view = ViewLifecycle::Unloaded;
+        assert!(!tab.can_unload());
+    }
 
     #[test]
     fn pin_protection_distinguishes_explicit_and_bulk_unload() {

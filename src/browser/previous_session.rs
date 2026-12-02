@@ -86,6 +86,7 @@ impl Browser {
             parent: node.parent,
             pinned: node.pinned,
             folded: node.folded,
+            keep_loaded: tab.keep_loaded,
             linked_pin: self
                 .pinned_groups
                 .iter()
@@ -139,7 +140,10 @@ impl Browser {
         window.on_next_frame(move |window, _| {
             window.on_next_frame(move |window, cx| {
                 if let Some(browser) = browser.upgrade() {
-                    browser.update(cx, |this, cx| this.wake_restored_active(id, window, cx));
+                    browser.update(cx, |this, cx| {
+                        this.wake_restored_active(id, window, cx);
+                        this.wake_restored_background_tabs(window, cx);
+                    });
                 }
             });
         });
@@ -154,6 +158,13 @@ impl Browser {
         self.page
             .update(cx, |page, cx| page.activate(id, covered, cx));
         self.focus_content(window, cx);
+        cx.notify();
+    }
+
+    fn wake_restored_background_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for id in restored_background_wake_targets(&self.tabs, self.active) {
+            self.wake_tab(id, window, cx);
+        }
         cx.notify();
     }
 
@@ -173,7 +184,7 @@ impl Browser {
         self.pinned_groups.extend(restored.links);
         self.apply_tree_limit();
         self.select_panel(panel, window, cx);
-        cx.notify();
+        self.wake_restored_background_tabs(window, cx);
     }
 
     fn decode_restored_tabs(
@@ -280,6 +291,14 @@ impl Browser {
     }
 }
 
+fn restored_background_wake_targets(tabs: &HashMap<TabId, TabState>, active: TabId) -> Vec<TabId> {
+    tabs.iter()
+        .filter(|(id, _)| **id != active)
+        .filter(|(_, tab)| tab.keep_loaded && tab.view == ViewLifecycle::Unloaded)
+        .map(|(&id, _)| id)
+        .collect()
+}
+
 fn allocate_restored_ids(engine: &Engine, tabs: &[TabSession]) -> HashMap<TabId, TabId> {
     let mut ids = HashMap::with_capacity(tabs.len());
     for tab in tabs {
@@ -338,6 +357,7 @@ fn restore_tab(mut saved: TabSession, containers: &Containers, path: &Path) -> T
         custom_title: saved.custom_title.map(Into::into),
         container: saved.container,
         color: saved.color,
+        keep_loaded: saved.keep_loaded,
         url: saved.url,
         cached_favicon,
         session_history: saved.history,
@@ -353,9 +373,36 @@ fn favicon_key(path: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+    use std::path::Path;
 
-    use super::{RestorePanelIds, restore_pinned_group_links, session_panel_key};
+    use super::{
+        Containers, RestorePanelIds, TabSession, ViewLifecycle, restore_pinned_group_links,
+        restore_tab, restored_background_wake_targets, session_panel_key,
+    };
     use crate::tabs::{Placement, TabTree};
+
+    #[test]
+    fn restores_keep_loaded_flags_and_wakes_only_marked_unloaded_background_tabs() {
+        let containers = Containers::default();
+        let saved = |keep_loaded| TabSession {
+            url: "https://example.test/article".into(),
+            keep_loaded,
+            ..TabSession::default()
+        };
+        let restore =
+            |keep_loaded| restore_tab(saved(keep_loaded), &containers, Path::new("session.json"));
+        let mut already_live = restore(true);
+        already_live.view = ViewLifecycle::Live;
+        let tabs = HashMap::from([
+            (1, restore(true)),
+            (2, restore(false)),
+            (3, restore(true)),
+            (4, already_live),
+        ]);
+        assert!(tabs[&1].keep_loaded);
+        assert!(!tabs[&2].keep_loaded);
+        assert_eq!(restored_background_wake_targets(&tabs, 1), [3]);
+    }
 
     #[test]
     fn restores_group_links_with_the_new_ids_and_group_panel() {

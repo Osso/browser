@@ -149,6 +149,7 @@ struct TabState {
     color: Option<u32>,
     accessed: Option<Instant>,
     background_since: Option<Instant>,
+    keep_loaded: bool,
     adornments: tab_adornments::Adornments,
     url: String,
     container: Option<ContainerId>,
