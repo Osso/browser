@@ -27,8 +27,8 @@ def wait_for_text(seat: Seat, expected: str, timeout: float = 12) -> str:
     last = ""
     while time.monotonic() < deadline:
         image = seat.screenshot("ui-checkpoint")
-        last = seat.text(image).lower()
-        if expected.lower() in last:
+        last = " ".join(seat.text(image).lower().split())
+        if " ".join(expected.lower().split()) in last:
             return last
         time.sleep(0.2)
     raise AssertionError(f"Expected {expected!r} on screen; saw {last!r}")
@@ -41,8 +41,11 @@ def wait_for_text_absent(
     last = ""
     while time.monotonic() < deadline:
         image = seat.screenshot("ui-checkpoint")
-        last = seat.text(image).lower()
-        if expected.lower() in last and absent.lower() not in last:
+        last = " ".join(seat.text(image).lower().split())
+        if (
+            " ".join(expected.lower().split()) in last
+            and " ".join(absent.lower().split()) not in last
+        ):
             return last
         time.sleep(0.2)
     raise AssertionError(f"Expected {expected!r} without {absent!r}; saw {last!r}")
@@ -83,6 +86,19 @@ def create_ca(directory: Path) -> tuple[Path, str]:
     fingerprint = hashlib.sha256(der.read_bytes()).hexdigest()
     der.unlink()
     return pem, fingerprint
+
+
+def certificate_fingerprint(pem: Path, output: Path) -> str:
+    der = output / "imported-ca.der"
+    subprocess.run(
+        ["openssl", "x509", "-in", str(pem), "-outform", "DER", "-out", str(der)],
+        check=True,
+        timeout=15,
+        capture_output=True,
+    )
+    fingerprint = hashlib.sha256(der.read_bytes()).hexdigest()
+    der.unlink()
+    return fingerprint
 
 
 def preview_fingerprint(seat: Seat, image: Path) -> str:
@@ -218,8 +234,13 @@ def run_check(binary: Path, out: Path) -> None:
         imported = wait_for_text(seat, "restart the browser to apply this change")
         if not authority.is_file():
             raise AssertionError(f"Import did not create the profile PEM: {authority}")
-        if fingerprint not in imported:
-            raise AssertionError(f"Import status omitted the fingerprint: {imported!r}")
+        if "imported cn=private seat ca" not in imported:
+            raise AssertionError(f"Import status omitted the CA subject: {imported!r}")
+        imported_fingerprint = certificate_fingerprint(authority, seat_out)
+        if imported_fingerprint != fingerprint:
+            raise AssertionError(
+                f"Imported PEM fingerprint {imported_fingerprint} != {fingerprint}"
+            )
         seat.screenshot("ca-imported")
 
         seat.click(258, 371)
