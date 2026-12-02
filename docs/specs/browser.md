@@ -11,6 +11,10 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 
 Start `WPEWebDriver --host=127.0.0.1 --port=4444` on the intended display. Set `BROWSER_CLI_WPE_BINARY` to this browser's absolute release path. Use `browser-cli --browser wpe --port 4444 --session <name> open <url>`. Commands in that named session control a separate browser profile, not the daily browser. `scripts/wpe_cli_check.py` tests the installed CLI: open, wait, URL, title, interactive snapshot, fill, click, read text, and close. The test checks the running browser's executable. The WPE snapshot lists DOM controls; it is not the Chromium accessibility tree. The automation target does not control Enpass or approve credentials.
 
+### Share one existing tab
+
+`browser --share-tab SAVED_ID ORIGIN` opts the selected tab in at session restore; the ordinary launch shares nothing. `browser-cli --browser shared --tab SAVED_ID` controls that tab without creating a window, starting Chromium, or enabling WebDriver on the daily profile. The saved ID must select exactly one matching window. Commands must stay in the original container and exact origin. Private tabs and native Enpass dialogs are not targets. Stop sharing by restarting without `--share-tab`.
+
 ## What it must do
 
 ### Engine
