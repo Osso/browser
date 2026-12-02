@@ -105,10 +105,6 @@ def sample_cpu(app: int, seconds: float) -> dict[str, float]:
     return {name: round(pct, 1) for name, pct in sorted(usage.items())}
 
 
-def stage_lines(log: str, since: int) -> list[str]:
-    return [l for l in log[since:].splitlines() if "browser::stats" in l]
-
-
 def parse_focus(value: str) -> tuple[int, int]:
     try:
         x, y = value.split(",")
@@ -166,11 +162,21 @@ def main():
         time.sleep(4)
         app = find_app(seat, binary)
         log_path = args.out / "app.log"
-        mark = len(log_path.read_text(errors="replace"))
-        cpu = sample_cpu(app, args.seconds)
+        with log_path.open("rb") as log:
+            log.seek(0, os.SEEK_END)
+            cpu = sample_cpu(app, args.seconds)
+            stages = [
+                line
+                for line in log.read().decode(errors="replace").splitlines()
+                if "browser::stats" in line
+            ]
         seat.screenshot("animated")
-        stages = stage_lines(log_path.read_text(errors="replace"), mark)
-    result = {"binary": args.binary, "seconds": args.seconds, "cpu_percent_of_one_core": cpu, "stage_logs": stages}
+    result = {
+        "binary": args.binary,
+        "seconds": args.seconds,
+        "cpu_percent_of_one_core": cpu,
+        "stage_logs": stages,
+    }
     report.write_text(json.dumps(result, indent=2))
     print(json.dumps(result, indent=2))
 

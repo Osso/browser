@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -104,6 +105,17 @@ class PerformanceProbeTest(unittest.TestCase):
             out = Path(tmp) / "sample"
             alias = Path(tmp) / "perf-browser-control"
             alias.symlink_to((SCRIPT.parents[1] / "target/release/browser").resolve())
+            # Mark screenshot time in the real app log, after the CPU sample ends.
+            grim = shutil.which("grim")
+            self.assertIsNotNone(grim)
+            capture = Path(tmp) / "grim"
+            capture.write_text(
+                f"#!{sys.executable}\nimport os, sys\nfrom pathlib import Path\n"
+                "with (Path(sys.argv[-1]).parent / 'app.log').open('a') as log:\n"
+                "    log.write('browser::stats screenshot sentinel\\n')\n"
+                f"os.execv({grim!r}, [{grim!r}, *sys.argv[1:]])\n"
+            )
+            capture.chmod(0o700)
             for name, focus in [("loaded", "600,20"), ("missed", "1100,600")]:
                 with self.subTest(name=name):
                     result = subprocess.run(
@@ -132,10 +144,13 @@ class PerformanceProbeTest(unittest.TestCase):
                         self.assertFalse(report.exists())
                     else:
                         self.assertEqual(result.returncode, 0, result.stderr)
+                        sample = json.loads(report.read_bytes())
+                        self.assertIn("browser", sample["cpu_percent_of_one_core"])
+                        marker = "browser::stats screenshot sentinel"
                         self.assertIn(
-                            "browser",
-                            json.loads(report.read_bytes())["cpu_percent_of_one_core"],
+                            marker, (out / "app.log").read_text(errors="replace")
                         )
+                        self.assertNotIn(marker, sample["stage_logs"])
 
     def test_invalid_focus_fails_before_creating_seat(self):
         with tempfile.TemporaryDirectory() as tmp:
