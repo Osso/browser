@@ -100,7 +100,7 @@ The `copy` and `canceled-copy` cases also verify a page selection copied to the 
 - [x] Control, Shift, Alt and Super map to WPE modifier bits; a held button adds its button bit to moves (`input.rs` tests; smoke: Ctrl+A)
 - [x] The page has keyboard focus after loading a URL (smoke: "page has focus after loading")
 - [ ] The page gets keyboard focus after a click on it
-- [ ] The cursor is a pointing hand over links and an I-beam over editable content (`cursor_check.py` screenshots, checked by eye)
+- [x] The release browser shows a pointing hand over the fixture link, an I-beam over its text input, and an arrow over the empty sidebar. Verified by visual inspection of the three `scripts/cursor_check.py` hover screenshots at output scale 1.
 
 ### Appearance
 
