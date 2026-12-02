@@ -125,6 +125,12 @@ pub(super) fn execute(
     };
 
     let (operation, target) = match command {
+        SharedCommand::List => {
+            return answer(
+                &reply,
+                Err("tab discovery belongs to the browser window model".into()),
+            );
+        }
         SharedCommand::Url => ("url", String::new()),
         SharedCommand::Title => ("title", String::new()),
         SharedCommand::Text(selector) => ("text", selector),

@@ -3,7 +3,6 @@ use super::{App, BrowserWindow, windows};
 use crate::engine::TabId;
 use crate::shared_tab::{self, SharedCommand, SharedListener};
 use futures::{StreamExt as _, channel::mpsc};
-use gpui_kit::AppContext as _;
 use std::sync::mpsc::SyncSender;
 
 pub(crate) fn listen(cx: &mut App) -> anyhow::Result<SharedListener> {
