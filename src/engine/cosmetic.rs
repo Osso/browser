@@ -19,7 +19,7 @@ fn frame_url(host: &str) -> String {
 }
 
 fn webkit_rules() -> Result<Vec<u8>, serde_json::Error> {
-    let domains: BTreeMap<&str, Vec<&str>> = serde_json::from_str(RULES)?;
+    let domains: BTreeMap<&str, Vec<String>> = serde_json::from_str(RULES)?;
     let exceptions: Vec<&str> = serde_json::from_str(EXCEPTIONS)?;
     let mut rules = Vec::with_capacity(domains.len() + 1);
     for (host, selectors) in domains {

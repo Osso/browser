@@ -12,7 +12,7 @@ import socket
 import subprocess
 import sys
 import time
-from itertools import groupby
+from itertools import batched, groupby
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -95,7 +95,7 @@ def rendered_layout(image, host):
         column = screenshot.convert("RGB").crop((x, top, x + 1, top + 500))
         runs = [
             (LABELS.get(bytes(rgb), bytes(rgb).hex()), len(list(group)))
-            for rgb, group in groupby(column.getdata())
+            for rgb, group in groupby(batched(column.tobytes(), 3))
         ]
     header = "reddit" if host == REDDIT else "control"
     start = next((i for i, (label, _) in enumerate(runs) if label == header), None)
