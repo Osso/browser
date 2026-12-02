@@ -97,13 +97,22 @@ def stage_lines(log: str, since: int) -> list[str]:
     return [l for l in log[since:].splitlines() if "browser::stats" in l]
 
 
+def parse_focus(value: str) -> tuple[int, int]:
+    try:
+        x, y = value.split(",")
+        return int(x), int(y)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(
+            "expected two integer coordinates: X,Y"
+        ) from error
+
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("out", type=Path)
     parser.add_argument("--binary", default=str(ROOT / "target/release/browser"))
     parser.add_argument("--seconds", type=float, default=15.0)
-    parser.add_argument("--focus", type=lambda v: tuple(map(int, v.split(","))))
+    parser.add_argument("--focus", type=parse_focus, metavar="X,Y")
     args = parser.parse_args()
     if not math.isfinite(args.seconds) or args.seconds <= 0:
         parser.error("--seconds must be finite and greater than zero")

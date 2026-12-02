@@ -59,6 +59,23 @@ class PerformanceProbeTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, f"process {child.pid} exited"):
                 sample_cpu(child.pid, 0.05)
 
+    def test_invalid_focus_fails_before_creating_seat(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "sample"
+            for point in ("12", "12,34,56", "12,x", ",34"):
+                with self.subTest(point=point):
+                    result = subprocess.run(
+                        [sys.executable, SCRIPT, out, f"--focus={point}"],
+                        capture_output=True,
+                        text=True,
+                        timeout=5,
+                    )
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn(
+                        "--focus: expected two integer coordinates: X,Y", result.stderr
+                    )
+                    self.assertFalse(out.exists())
+
     def test_invalid_duration_fails_before_creating_seat(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "sample"
