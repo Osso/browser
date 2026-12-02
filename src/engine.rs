@@ -21,12 +21,13 @@ use gpui_kit::{WindowAppearance, WindowId};
 use wpe_platform::{DisplayExt as _, ViewExt as _};
 use wpe_webkit::{
     ApplicationInfo, NavigationPolicyDecision, NavigationType, PolicyDecisionExt as _,
-    PolicyDecisionType, UserContentInjectedFrames, UserContentManager, UserScript,
-    UserScriptInjectionTime, WebContext, WebView, WebViewExt as _,
+    PolicyDecisionType, UserContentFilter, UserContentInjectedFrames, UserContentManager,
+    UserScript, UserScriptInjectionTime, WebContext, WebView, WebViewExt as _,
 };
 
 pub(crate) mod certificate_exceptions;
 mod cli_page;
+mod cosmetic;
 mod inline_favicon;
 mod page_context_menu;
 pub use page_context_menu::PageContextMenuRow;
@@ -1300,6 +1301,7 @@ struct EngineState {
 
 #[derive(Clone)]
 struct AutomationHooks {
+    cosmetic: UserContentFilter,
     context: WebContext,
     display: wpe_platform::Display,
     pending: Rc<RefCell<HashMap<TabId, EngineTab>>>,
@@ -1316,6 +1318,7 @@ struct AutomationHooks {
 impl AutomationHooks {
     fn from_state(state: &EngineState) -> Self {
         Self {
+            cosmetic: state.sessions.cosmetic.clone(),
             context: state.web_context.clone(),
             display: state.display.clone(),
             pending: state.pending.clone(),
@@ -1335,7 +1338,7 @@ impl AutomationHooks {
             .context
             .network_session_for_automation()
             .expect("automation network session is available");
-        let manager = UserContentManager::new();
+        let manager = session_content_manager(true, &self.cosmetic);
         let web_view = WebView::builder()
             .display(&self.display)
             .web_context(&self.context)
@@ -1350,6 +1353,7 @@ impl AutomationHooks {
     fn register_web_view(&self, web_view: &WebView) {
         let tab = self.tab_ids.fetch_add(1, Ordering::Relaxed);
         let hooks = OpenHooks {
+            cosmetic: self.cosmetic.clone(),
             zoom: Rc::new(RefCell::new(site_zoom::SiteZoom::temporary())),
             container: None,
             private_window: None,
@@ -1926,7 +1930,7 @@ impl EngineState {
         let session = self.sessions.find_for_window(window, container);
         let session = session.ok_or_else(|| format!("unknown container {container:?}"))?;
         let private = self.sessions.private(window).is_some();
-        let manager = session_content_manager(private || self.automation);
+        let manager = session_content_manager(private || self.automation, &self.sessions.cosmetic);
         session.add_site_filter(&manager);
         let web_view = WebView::builder()
             .display(&self.display)
@@ -2010,6 +2014,7 @@ impl EngineState {
         private_window: Option<WindowId>,
     ) -> OpenHooks {
         OpenHooks {
+            cosmetic: self.sessions.cosmetic.clone(),
             zoom: self.sessions.zoom_store(private_window),
             container,
             private_window,
@@ -2025,16 +2030,22 @@ impl EngineState {
     }
 }
 
-fn session_content_manager(private: bool) -> UserContentManager {
-    if private {
+fn session_content_manager(
+    without_enpass: bool,
+    cosmetic: &UserContentFilter,
+) -> UserContentManager {
+    let manager = if without_enpass {
         UserContentManager::new()
     } else {
         enpass_content_manager()
-    }
+    };
+    manager.add_filter(cosmetic);
+    manager
 }
 
 #[derive(Clone)]
 struct OpenHooks {
+    cosmetic: UserContentFilter,
     zoom: Rc<RefCell<site_zoom::SiteZoom>>,
     container: Option<ContainerId>,
     private_window: Option<WindowId>,
@@ -2060,6 +2071,7 @@ impl OpenHooks {
             .related_view(source)
             .user_content_manager(&session_content_manager(
                 self.private_window.is_some() || self.automation,
+                &self.cosmetic,
             ))
             .is_controlled_by_automation(self.automation)
             .build();

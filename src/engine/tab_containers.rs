@@ -45,6 +45,7 @@ impl EngineState {
     fn refresh_tab_container_settings(&self, view: &WebView, container: Option<&ContainerId>) {
         if let Some(manager) = view.user_content_manager() {
             manager.remove_all_filters();
+            manager.add_filter(&self.sessions.cosmetic);
             if let Some(session) = self.sessions.find(container) {
                 session.add_site_filter(&manager);
             }

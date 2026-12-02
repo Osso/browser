@@ -51,6 +51,7 @@ impl Session {
 }
 
 pub(super) struct Sessions {
+    pub(super) cosmetic: UserContentFilter,
     shared: Session,
     named: HashMap<ContainerId, Session>,
     private: HashMap<WindowId, Session>,
@@ -65,7 +66,9 @@ impl Sessions {
         } else {
             SiteZoom::open().map_err(|error| format!("Load site zoom: {error:#}"))?
         };
+        let cosmetic = super::cosmetic::load(&xdg_root("XDG_CACHE_HOME", ".cache")?).await?;
         let mut sessions = Self {
+            cosmetic,
             shared: Session::new(network, None, Rc::new(RefCell::new(zoom)))?,
             named: HashMap::new(),
             private: HashMap::new(),
