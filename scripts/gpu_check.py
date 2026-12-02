@@ -14,6 +14,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -32,8 +33,16 @@ def make_clips(directory: Path):
     directory.mkdir(parents=True, exist_ok=True)
     source = ["-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30", "-t", "20", "-pix_fmt", "yuv420p"]
     for name, codec in CLIPS.items():
-        if not (directory / name).exists():
-            subprocess.run(["ffmpeg", "-loglevel", "error", "-y", *source, *codec, str(directory / name)], check=True)
+        destination = directory / name
+        if destination.exists():
+            continue
+        with tempfile.TemporaryDirectory(dir=directory) as staging:
+            pending = Path(staging) / name
+            subprocess.run(
+                ["ffmpeg", "-loglevel", "error", "-y", *source, *codec, str(pending)],
+                check=True,
+            )
+            pending.replace(destination)
 
 
 def process_ticks(pid: str) -> int:
