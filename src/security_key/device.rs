@@ -1,0 +1,431 @@
+use anyhow::{Context, Result, bail, ensure};
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use std::ffi::{CStr, CString, c_char, c_int, c_uchar};
+use std::ptr::{self, NonNull};
+
+const AUTHENTICATOR_DATA_MIN_LEN: usize = 37;
+const USER_PRESENT: u8 = 0x01;
+const USER_VERIFIED: u8 = 0x04;
+const FIDO_OPT_FALSE: c_int = 1;
+const FIDO_OPT_TRUE: c_int = 2;
+const FIDO_ERR_OPERATION_DENIED: c_int = 0x27;
+const FIDO_ERR_NO_CREDENTIALS: c_int = 0x2e;
+const FIDO_ERR_PIN_REQUIRED: c_int = 0x36;
+const FIDO_ERR_NOT_ALLOWED: c_int = 0x30;
+
+#[link(name = "fido2")]
+unsafe extern "C" {
+    fn fido_init(flags: c_int);
+    fn fido_dev_info_new(n: usize) -> *mut FidoDevInfo;
+    fn fido_dev_info_free(ptr: *mut *mut FidoDevInfo, n: usize);
+    fn fido_dev_info_manifest(devlist: *mut FidoDevInfo, n: usize, found: *mut usize) -> c_int;
+    fn fido_dev_info_ptr(devlist: *const FidoDevInfo, idx: usize) -> *const FidoDevInfo;
+    fn fido_dev_info_path(info: *const FidoDevInfo) -> *const c_char;
+
+    fn fido_dev_new() -> *mut FidoDev;
+    fn fido_dev_free(dev: *mut *mut FidoDev);
+    fn fido_dev_open(dev: *mut FidoDev, path: *const c_char) -> c_int;
+    fn fido_dev_close(dev: *mut FidoDev) -> c_int;
+    fn fido_dev_get_assert(
+        dev: *mut FidoDev,
+        assertion: *mut FidoAssertion,
+        pin: *const c_char,
+    ) -> c_int;
+
+    fn fido_assert_new() -> *mut FidoAssertion;
+    fn fido_assert_free(assertion: *mut *mut FidoAssertion);
+    fn fido_assert_set_rp(assertion: *mut FidoAssertion, rp_id: *const c_char) -> c_int;
+    fn fido_assert_set_clientdata_hash(
+        assertion: *mut FidoAssertion,
+        hash: *const c_uchar,
+        hash_len: usize,
+    ) -> c_int;
+    fn fido_assert_allow_cred(
+        assertion: *mut FidoAssertion,
+        id: *const c_uchar,
+        id_len: usize,
+    ) -> c_int;
+    fn fido_assert_set_up(assertion: *mut FidoAssertion, up: c_int) -> c_int;
+    fn fido_assert_set_uv(assertion: *mut FidoAssertion, uv: c_int) -> c_int;
+    fn fido_assert_count(assertion: *const FidoAssertion) -> usize;
+    fn fido_assert_authdata_raw_ptr(assertion: *const FidoAssertion, idx: usize) -> *const c_uchar;
+    fn fido_assert_authdata_raw_len(assertion: *const FidoAssertion, idx: usize) -> usize;
+    fn fido_assert_id_ptr(assertion: *const FidoAssertion, idx: usize) -> *const c_uchar;
+    fn fido_assert_id_len(assertion: *const FidoAssertion, idx: usize) -> usize;
+    fn fido_assert_sig_ptr(assertion: *const FidoAssertion, idx: usize) -> *const c_uchar;
+    fn fido_assert_sig_len(assertion: *const FidoAssertion, idx: usize) -> usize;
+    fn fido_assert_user_id_ptr(assertion: *const FidoAssertion, idx: usize) -> *const c_uchar;
+    fn fido_assert_user_id_len(assertion: *const FidoAssertion, idx: usize) -> usize;
+    fn fido_strerr(code: c_int) -> *const c_char;
+}
+
+#[repr(C)]
+struct FidoDevInfo {
+    _opaque: [u8; 0],
+}
+
+#[repr(C)]
+struct FidoDev {
+    _opaque: [u8; 0],
+}
+
+#[repr(C)]
+struct FidoAssertion {
+    _opaque: [u8; 0],
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum UsbResult {
+    Assertion {
+        credential_id: String,
+        authenticator_data: String,
+        signature: String,
+        user_handle: Option<String>,
+    },
+    PinRequired,
+    Denied,
+}
+
+struct DevInfoList(NonNull<FidoDevInfo>, usize);
+
+impl Drop for DevInfoList {
+    fn drop(&mut self) {
+        let mut ptr = self.0.as_ptr();
+        unsafe { fido_dev_info_free(&mut ptr, self.1) };
+    }
+}
+
+struct Device {
+    ptr: NonNull<FidoDev>,
+    opened: bool,
+}
+
+impl Drop for Device {
+    fn drop(&mut self) {
+        unsafe {
+            if self.opened {
+                fido_dev_close(self.ptr.as_ptr());
+            }
+            let mut ptr = self.ptr.as_ptr();
+            fido_dev_free(&mut ptr);
+        }
+    }
+}
+
+struct Assertion(NonNull<FidoAssertion>);
+
+impl Drop for Assertion {
+    fn drop(&mut self) {
+        let mut ptr = self.0.as_ptr();
+        unsafe { fido_assert_free(&mut ptr) };
+    }
+}
+
+/// Return paths listed by libfido2's platform discovery.
+pub fn devices() -> Result<Vec<String>> {
+    unsafe { fido_init(0) };
+    let capacity = 64;
+    let list = NonNull::new(unsafe { fido_dev_info_new(capacity) })
+        .context("allocate libfido2 device list")?;
+    let list = DevInfoList(list, capacity);
+    let mut found = 0;
+    let status = unsafe { fido_dev_info_manifest(list.0.as_ptr(), capacity, &mut found) };
+    ensure!(
+        status == 0,
+        "libfido2 device discovery failed: {}",
+        error_text(status)
+    );
+    ensure!(found <= capacity, "libfido2 returned too many device paths");
+
+    (0..found)
+        .map(|idx| {
+            let info = unsafe { fido_dev_info_ptr(list.0.as_ptr(), idx) };
+            ensure!(!info.is_null(), "libfido2 returned a null device entry");
+            let path = unsafe { fido_dev_info_path(info) };
+            ensure!(!path.is_null(), "libfido2 returned a null device path");
+            let path = unsafe { CStr::from_ptr(path) }
+                .to_str()
+                .context("libfido2 device path is not UTF-8")?;
+            Ok(path.to_owned())
+        })
+        .collect()
+}
+
+/// Request one assertion from a selected libfido2 device.
+pub fn assert(path: &str, req: &super::UsbRequest, pin: Option<&str>) -> Result<UsbResult> {
+    let rp_id = CString::new(req.rp_id.as_str()).context("RP ID contains a NUL byte")?;
+    let path_c = CString::new(path).context("device path contains a NUL byte")?;
+    let client_data_hash = decode_field("client data hash", &req.client_data_hash)?;
+    ensure!(
+        client_data_hash.len() == 32,
+        "client data hash must be 32 bytes"
+    );
+    let credentials = req
+        .allow_credentials
+        .iter()
+        .map(|id| decode_field("credential ID", id))
+        .collect::<Result<Vec<_>>>()?;
+    let pin = pin
+        .map(|value| CString::new(value).context("PIN contains a NUL byte"))
+        .transpose()?;
+    let uv = uv_option(&req.user_verification)?;
+
+    unsafe { fido_init(0) };
+    let mut device = Device {
+        ptr: NonNull::new(unsafe { fido_dev_new() }).context("allocate libfido2 device")?,
+        opened: false,
+    };
+    let open_status = unsafe { fido_dev_open(device.ptr.as_ptr(), path_c.as_ptr()) };
+    ensure!(
+        open_status == 0,
+        "open security key {path}: {}",
+        error_text(open_status)
+    );
+    device.opened = true;
+
+    let assertion = Assertion(
+        NonNull::new(unsafe { fido_assert_new() }).context("allocate libfido2 assertion")?,
+    );
+    configure_assertion(
+        assertion.0.as_ptr(),
+        &rp_id,
+        &client_data_hash,
+        &credentials,
+        uv,
+    )?;
+
+    let pin_ptr = pin.as_ref().map_or(ptr::null(), |value| value.as_ptr());
+    let status = unsafe { fido_dev_get_assert(device.ptr.as_ptr(), assertion.0.as_ptr(), pin_ptr) };
+    if status == FIDO_ERR_PIN_REQUIRED && pin.is_none() {
+        return Ok(UsbResult::PinRequired);
+    }
+    if is_denied(status) {
+        return Ok(UsbResult::Denied);
+    }
+    ensure!(status == 0, "CTAP assertion failed: {}", error_text(status));
+
+    assertion_result(
+        assertion.0.as_ptr(),
+        &credentials,
+        req.user_verification == "required",
+    )
+}
+
+fn configure_assertion(
+    assertion: *mut FidoAssertion,
+    rp_id: &CString,
+    client_data_hash: &[u8],
+    credentials: &[Vec<u8>],
+    uv: c_int,
+) -> Result<()> {
+    set_result(
+        unsafe { fido_assert_set_rp(assertion, rp_id.as_ptr()) },
+        "set RP ID",
+    )?;
+    set_result(
+        unsafe {
+            fido_assert_set_clientdata_hash(
+                assertion,
+                client_data_hash.as_ptr(),
+                client_data_hash.len(),
+            )
+        },
+        "set client data hash",
+    )?;
+    set_result(
+        unsafe { fido_assert_set_up(assertion, FIDO_OPT_TRUE) },
+        "require user presence",
+    )?;
+    set_result(
+        unsafe { fido_assert_set_uv(assertion, uv) },
+        "set user verification",
+    )?;
+    for credential in credentials {
+        set_result(
+            unsafe { fido_assert_allow_cred(assertion, credential.as_ptr(), credential.len()) },
+            "add allowed credential",
+        )?;
+    }
+    Ok(())
+}
+
+fn assertion_result(
+    assertion: *const FidoAssertion,
+    allowed_credentials: &[Vec<u8>],
+    require_uv: bool,
+) -> Result<UsbResult> {
+    let count = unsafe { fido_assert_count(assertion) };
+    if count == 0 {
+        return Ok(UsbResult::Denied);
+    }
+    validate_assertion_count(count)?;
+
+    let auth_data = ffi_bytes(
+        unsafe { fido_assert_authdata_raw_ptr(assertion, 0) },
+        unsafe { fido_assert_authdata_raw_len(assertion, 0) },
+        "raw authenticator data",
+    )?;
+    validate_authenticator_data(&auth_data, require_uv)?;
+
+    let credential_id = ffi_bytes(
+        unsafe { fido_assert_id_ptr(assertion, 0) },
+        unsafe { fido_assert_id_len(assertion, 0) },
+        "credential ID",
+    )?;
+    if !allowed_credentials.is_empty() {
+        ensure!(
+            allowed_credentials
+                .iter()
+                .any(|allowed| allowed == &credential_id),
+            "authenticator returned a credential outside the allow list"
+        );
+    }
+    let signature = ffi_bytes(
+        unsafe { fido_assert_sig_ptr(assertion, 0) },
+        unsafe { fido_assert_sig_len(assertion, 0) },
+        "assertion signature",
+    )?;
+    ensure!(
+        !signature.is_empty(),
+        "authenticator returned an empty assertion signature"
+    );
+    let user_handle = optional_ffi_bytes(
+        unsafe { fido_assert_user_id_ptr(assertion, 0) },
+        unsafe { fido_assert_user_id_len(assertion, 0) },
+        "user handle",
+    )?;
+
+    Ok(UsbResult::Assertion {
+        credential_id: URL_SAFE_NO_PAD.encode(credential_id),
+        authenticator_data: URL_SAFE_NO_PAD.encode(auth_data),
+        signature: URL_SAFE_NO_PAD.encode(signature),
+        user_handle: user_handle.map(|value| URL_SAFE_NO_PAD.encode(value)),
+    })
+}
+
+fn optional_ffi_bytes(ptr: *const c_uchar, len: usize, name: &str) -> Result<Option<Vec<u8>>> {
+    if len == 0 {
+        return Ok(None);
+    }
+    ffi_bytes(ptr, len, name).map(Some)
+}
+
+fn ffi_bytes(ptr: *const c_uchar, len: usize, name: &str) -> Result<Vec<u8>> {
+    ensure!(!ptr.is_null(), "libfido2 returned a null {name}");
+    ensure!(len > 0, "libfido2 returned empty {name}");
+    Ok(unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec())
+}
+
+fn decode_field(name: &str, value: &str) -> Result<Vec<u8>> {
+    URL_SAFE_NO_PAD
+        .decode(value)
+        .with_context(|| format!("decode URL-safe {name}"))
+}
+
+fn uv_option(value: &str) -> Result<c_int> {
+    match value {
+        "required" => Ok(FIDO_OPT_TRUE),
+        "preferred" => Ok(0),
+        "discouraged" => Ok(FIDO_OPT_FALSE),
+        _ => bail!("unsupported user verification requirement: {value}"),
+    }
+}
+
+fn is_denied(status: c_int) -> bool {
+    matches!(
+        status,
+        FIDO_ERR_OPERATION_DENIED | FIDO_ERR_NO_CREDENTIALS | FIDO_ERR_NOT_ALLOWED
+    )
+}
+
+fn set_result(status: c_int, action: &str) -> Result<()> {
+    ensure!(
+        status == 0,
+        "libfido2 could not {action}: {}",
+        error_text(status)
+    );
+    Ok(())
+}
+
+fn error_text(status: c_int) -> String {
+    let message = unsafe { fido_strerr(status) };
+    if message.is_null() {
+        return format!("libfido2 error {status}");
+    }
+    unsafe { CStr::from_ptr(message) }
+        .to_string_lossy()
+        .into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_unpadded_url_safe_values() {
+        assert_eq!(decode_field("credential ID", "_w").unwrap(), [255]);
+    }
+
+    #[test]
+    fn rejects_padded_or_standard_base64_fields() {
+        assert!(decode_field("credential ID", "/w==").is_err());
+        assert!(decode_field("credential ID", "_w==").is_err());
+    }
+
+    #[test]
+    fn maps_uv_modes_to_libfido2_options() {
+        assert_eq!(uv_option("required").unwrap(), FIDO_OPT_TRUE);
+        assert_eq!(uv_option("preferred").unwrap(), 0);
+        assert_eq!(uv_option("discouraged").unwrap(), FIDO_OPT_FALSE);
+        assert!(uv_option("unknown").is_err());
+    }
+
+    #[test]
+    fn identifies_only_explicit_user_denial_statuses() {
+        assert!(is_denied(FIDO_ERR_OPERATION_DENIED));
+        assert!(is_denied(FIDO_ERR_NO_CREDENTIALS));
+        assert!(!is_denied(FIDO_ERR_PIN_REQUIRED));
+        assert!(!is_denied(0));
+    }
+
+    #[test]
+    fn permits_only_single_assertion_and_presence_flags() {
+        let mut data = vec![0u8; AUTHENTICATOR_DATA_MIN_LEN];
+        data[32] = USER_PRESENT;
+        assert!(validate_authenticator_data(&data, false).is_ok());
+        assert!(validate_authenticator_data(&data, true).is_err());
+        data[32] |= USER_VERIFIED;
+        assert!(validate_authenticator_data(&data, true).is_ok());
+        data[32] &= !USER_PRESENT;
+        assert!(validate_authenticator_data(&data, false).is_err());
+        assert!(validate_assertion_count(2).is_err());
+    }
+}
+
+fn validate_assertion_count(count: usize) -> Result<()> {
+    ensure!(
+        count == 1,
+        "authenticator returned multiple assertions; refusing to choose"
+    );
+    Ok(())
+}
+
+fn validate_authenticator_data(auth_data: &[u8], require_uv: bool) -> Result<()> {
+    ensure!(
+        auth_data.len() >= AUTHENTICATOR_DATA_MIN_LEN,
+        "authenticator data is shorter than the WebAuthn minimum"
+    );
+    let flags = auth_data[32];
+    ensure!(
+        flags & USER_PRESENT != 0,
+        "authenticator assertion lacks user presence"
+    );
+    if require_uv {
+        ensure!(
+            flags & USER_VERIFIED != 0,
+            "authenticator assertion lacks required user verification"
+        );
+    }
+    Ok(())
+}
