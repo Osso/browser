@@ -194,6 +194,18 @@ pub fn normalized_url(input: &str) -> String {
     format!("https://{input}")
 }
 
+fn is_bracketed_ipv6_address(authority: &str) -> bool {
+    let Some((address, suffix)) = authority.strip_prefix('[').and_then(|s| s.split_once(']'))
+    else {
+        return false;
+    };
+    let valid_port = suffix.is_empty()
+        || suffix.strip_prefix(':').is_some_and(|port| {
+            port.bytes().all(|byte| byte.is_ascii_digit()) && port.parse::<u16>().is_ok()
+        });
+    valid_port && address.parse::<std::net::Ipv6Addr>().is_ok()
+}
+
 /// Whether address bar text names a page rather than a search: it has a
 /// scheme, or is one word that is `localhost`, an IP address or contains a
 /// dot (optionally with a port and path).
@@ -205,14 +217,19 @@ pub fn looks_like_url(input: &str) -> bool {
     if input.is_empty() || input.contains(char::is_whitespace) {
         return false;
     }
-    let host = input.split(['/', '?', '#']).next().unwrap_or_default();
-    let host = host.rsplit_once(':').map_or(host, |(name, port)| {
-        if port.chars().all(|c| c.is_ascii_digit()) {
-            name
-        } else {
-            host
-        }
-    });
+    let authority = input.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.starts_with('[') {
+        return is_bracketed_ipv6_address(authority);
+    }
+    let host = authority
+        .rsplit_once(':')
+        .map_or(authority, |(name, port)| {
+            if port.chars().all(|c| c.is_ascii_digit()) {
+                name
+            } else {
+                authority
+            }
+        });
     host == "localhost" || (host.contains('.') && !host.starts_with('.') && !host.ends_with('.'))
 }
 
@@ -341,6 +358,37 @@ mod tests {
         assert_eq!(normalized_url(" http://a.b/c "), "http://a.b/c");
         assert_eq!(normalized_url("file:///tmp/x.html"), "file:///tmp/x.html");
         assert_eq!(normalized_url("about:blank"), "about:blank");
+    }
+
+    #[test]
+    fn local_addresses_open_as_https_unless_search_is_explicit() {
+        let settings = Settings::default();
+        for input in [
+            "tasks.localdomain",
+            "tasks.localdomain:8443/path",
+            "[::1]",
+            "[::1]:8443/catalog",
+            "[::ffff:192.0.2.1]?q=one#result",
+        ] {
+            assert_eq!(settings.address_url(input), format!("https://{input}"));
+        }
+        for input in [
+            "[notes]",
+            "[::1",
+            "[::1]:65536",
+            "[::1]:+80",
+            "[::1]oops",
+            "g tasks.localdomain",
+            "g [::1]",
+        ] {
+            assert!(
+                matches!(
+                    settings.resolve_address(input),
+                    AddressTarget::Search { .. }
+                ),
+                "{input}"
+            );
+        }
     }
 
     #[test]
