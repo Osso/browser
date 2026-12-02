@@ -2,18 +2,19 @@
 
 use std::sync::mpsc::SyncSender;
 
+use glib::translate::ToGlibPtr as _;
 use url::Url;
+use wpe_platform::{DisplayExt as _, Event, EventType, InputSource, Modifiers, ViewExt as _};
 use wpe_webkit::{WebView, WebViewExt as _};
 
 use crate::shared_tab::SharedCommand;
 
 const WORLD: &str = "browser-shared-view";
 
-// This code runs only in our named isolated world. Command strings are passed
-// as data through GVariant and never interpolated into JavaScript source.
+// Command values stay data in the isolated world. This code never builds JS
+// source from a selector, key, or value.
 const PAGE_OPERATION: &str = r#"
 if (self.origin !== allowed) throw new Error('document origin changed');
-
 const visible = element => {
     if (!(element instanceof Element) || !element.isConnected) return false;
     const style = getComputedStyle(element);
@@ -23,84 +24,51 @@ const visible = element => {
 };
 const label = element => (element.getAttribute('aria-label') || element.innerText
     || element.getAttribute('title') || '').trim().replace(/\s+/g, ' ').slice(0, 500);
-const interactive = element => element.matches(
-    'a[href], button, input[type=button], input[type=submit], [role=button], [role=link]'
-);
-const disabled = element => Boolean(
-    element.disabled || element.getAttribute('aria-disabled') === 'true'
-);
 const cssSelector = element => {
     if (element.id) {
-        const idSelector = `#${CSS.escape(element.id)}`;
-        if (document.querySelectorAll(idSelector).length === 1) return idSelector;
+        const selector = `#${CSS.escape(element.id)}`;
+        if (document.querySelectorAll(selector).length === 1) return selector;
     }
     const parts = [];
     for (let current = element; current && current.nodeType === Node.ELEMENT_NODE;
          current = current.parentElement) {
-        if (current === document.documentElement) {
-            parts.unshift('html');
-            break;
-        }
-        const tag = current.localName;
+        if (current === document.documentElement) { parts.unshift('html'); break; }
         const siblings = [...(current.parentElement?.children || [])]
-            .filter(sibling => sibling.localName === tag);
-        parts.unshift(`${tag}:nth-of-type(${siblings.indexOf(current) + 1})`);
+            .filter(sibling => sibling.localName === current.localName);
+        parts.unshift(`${current.localName}:nth-of-type(${siblings.indexOf(current) + 1})`);
     }
     return parts.join(' > ');
 };
-const controls = [...document.querySelectorAll(
-    'a[href], button, input[type=button], input[type=submit], [role=button], [role=link]'
-)].filter(element => visible(element) && label(element));
-
 switch (operation) {
-case 'url': return location.origin + location.pathname;
+case 'url': return location.href;
 case 'title': return document.title;
-case 'text': {
-    if (!target.trim()) return (document.body?.innerText || '').slice(0, 100000);
-    let matches;
-    try { matches = [...document.querySelectorAll(target)]; }
-    catch (_) { throw new Error('invalid text target selector'); }
-    if (matches.length !== 1 || !visible(matches[0]))
-        throw new Error('text target is not one visible element');
-    return (matches[0].innerText || '').slice(0, 100000);
-}
-case 'snapshot': return JSON.stringify(controls.map(element => ({
-    label: label(element),
-    role: element.getAttribute('role') || (element.matches('a[href]') ? 'link' : 'button'),
-    selector: cssSelector(element),
-    disabled: disabled(element),
-})));
+case 'text': return target ? (document.querySelector(target)?.innerText || '') : document.body.innerText;
 case 'click': {
-    let matches;
-    try { matches = [...document.querySelectorAll(target)]; }
-    catch (_) { throw new Error('invalid target selector'); }
-    if (matches.length !== 1 || !visible(matches[0]) || !interactive(matches[0]))
-        throw new Error('target is not one visible interactive control');
-    if (disabled(matches[0])) throw new Error('target is disabled');
-    matches[0].click();
-    return 'clicked';
+    const element = document.querySelector(target);
+    if (!element) throw new Error('Element not found');
+    element.scrollIntoView({block: 'center', inline: 'center'});
+    const rect = element.getBoundingClientRect();
+    return {x: rect.x, y: rect.y, width: rect.width, height: rect.height};
 }
-case 'email': {
-    const inputs = [...document.querySelectorAll('input[type="email"]')]
-        .filter(element => visible(element) && !element.disabled && !element.readOnly);
-    if (inputs.length !== 1) throw new Error('page must have exactly one visible writable email input');
-    const input = inputs[0];
-    input.focus();
-    input.value = target;
-    input.dispatchEvent(new Event('input', {bubbles: true}));
-    input.dispatchEvent(new Event('change', {bubbles: true}));
-    if (input.value !== target) throw new Error('email field rejected the value');
-    return 'success';
+case 'snapshot': {
+    const controls = [...document.querySelectorAll(
+        'a[href], button, input[type=button], input[type=submit], [role=button], [role=link]'
+    )].filter(element => visible(element) && label(element));
+    return JSON.stringify(controls.map(element => ({
+        label: label(element),
+        role: element.getAttribute('role') || (element.matches('a[href]') ? 'link' : 'button'),
+        selector: cssSelector(element),
+        disabled: Boolean(element.disabled || element.getAttribute('aria-disabled') === 'true'),
+    })));
 }
-case 'press': {
-    const element = document.activeElement;
-    if (!visible(element) || !interactive(element))
-        throw new Error('focused target is not a visible interactive control');
-    if (disabled(element)) throw new Error('focused target is disabled');
-    if (target !== 'Enter' && target !== ' ')
-        throw new Error('only Enter and Space are supported');
-    element.click();
-    return 'activated';
+case 'fill':
+case 'type': {
+    const element = document.querySelector(target);
+    if (!element) throw new Error('Element not found');
+    element.focus();
+    element.value = operation === 'type' ? element.value + value : value;
+    element.dispatchEvent(new Event('input', {bubbles: true}));
+    return true;
 }
 default: throw new Error('unsupported operation');
 }
@@ -124,60 +92,209 @@ pub(super) fn execute(
         Err(error) => return answer(&reply, Err(error)),
     };
 
-    let (operation, target) = match command {
+    let (operation, target, value) = match command {
         SharedCommand::List => {
             return answer(
                 &reply,
                 Err("tab discovery belongs to the browser window model".into()),
             );
         }
-        SharedCommand::Url => ("url", String::new()),
-        SharedCommand::Title => ("title", String::new()),
-        SharedCommand::Text(selector) => ("text", selector),
-        SharedCommand::Snapshot => ("snapshot", String::new()),
-        SharedCommand::Click(selector) => ("click", selector),
-        SharedCommand::Press(key) => ("press", key),
-        SharedCommand::Email(email) => ("email", email),
-        SharedCommand::Open(uri) => {
-            let url = match safe_same_origin_url(&uri, &committed) {
-                Ok(url) => url,
-                Err(error) => return answer(&reply, Err(error)),
-            };
-            web_view.load_uri(url.as_str());
-            let mut safe_result = url;
-            safe_result.set_query(None);
-            safe_result.set_fragment(None);
-            return answer(&reply, Ok(safe_result.to_string()));
+        SharedCommand::Url => ("url", String::new(), String::new()),
+        SharedCommand::Title => ("title", String::new(), String::new()),
+        SharedCommand::Text(selector) => ("text", selector, String::new()),
+        SharedCommand::Snapshot => ("snapshot", String::new(), String::new()),
+        SharedCommand::Click(selector) => ("click", selector, String::new()),
+        SharedCommand::Press(key) => {
+            return send_key(web_view, &key, &reply);
+        }
+        SharedCommand::Fill(selector, value) => ("fill", selector, value),
+        SharedCommand::Type(selector, value) => ("type", selector, value),
+        SharedCommand::Open(_) => {
+            return answer(
+                &reply,
+                Err("navigation belongs to the browser window model".into()),
+            );
         }
     };
-
-    if operation == "press" && target != "Enter" && target != " " {
-        return answer(&reply, Err("only Enter and Space are supported".into()));
-    }
 
     let args = glib::VariantDict::new(None);
     args.insert("allowed", &committed);
     args.insert("operation", operation);
     args.insert("target", target.as_str());
+    args.insert("value", value.as_str());
     let pending = web_view.call_async_javascript_function_future(
         PAGE_OPERATION,
         Some(&args.end()),
         Some(WORLD),
         None,
     );
+    let view = web_view.wpe_view();
+    let zoom = web_view.zoom_level();
     glib::MainContext::ref_thread_default().spawn_local(async move {
         let result = match pending.await {
             Ok(value) => value
                 .to_json(0)
                 .ok_or_else(|| "shared page returned no result".to_owned())
                 .and_then(|json| {
-                    serde_json::from_str::<String>(json.as_str())
-                        .map_err(|_| "shared page returned a non-string result".to_owned())
+                    serde_json::from_str::<serde_json::Value>(json.as_str())
+                        .map_err(|_| "shared page returned an invalid result".to_owned())
+                })
+                .and_then(|value| match operation {
+                    "click" => {
+                        let view = view.ok_or_else(|| "WPE page view is unavailable".to_owned())?;
+                        let rect: ClickRect = serde_json::from_value(value)
+                            .map_err(|_| "click target rectangle is invalid".to_owned())?;
+                        let (x, y) = click_point(rect, zoom)?;
+                        dispatch_click(&view, x, y);
+                        Ok("✓ Clicked".into())
+                    }
+                    "fill" => Ok("✓ Filled".into()),
+                    "type" => Ok("✓ Typed".into()),
+                    _ => value
+                        .as_str()
+                        .map(str::to_owned)
+                        .ok_or_else(|| "shared page returned a non-string result".to_owned()),
                 }),
             Err(_) => Err("shared page operation failed".to_owned()),
         };
         answer(&reply, result);
     });
+}
+
+#[derive(serde::Deserialize)]
+struct ClickRect {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+fn click_point(rect: ClickRect, zoom: f64) -> Result<(f64, f64), String> {
+    if ![rect.x, rect.y, rect.width, rect.height, zoom]
+        .into_iter()
+        .all(f64::is_finite)
+    {
+        return Err("click target rectangle is invalid".into());
+    }
+    if rect.width <= 0.0 || rect.height <= 0.0 || zoom <= 0.0 {
+        return Err("Click target is not visible".into());
+    }
+    Ok((
+        (rect.x + rect.width / 2.0) * zoom,
+        (rect.y + rect.height / 2.0) * zoom,
+    ))
+}
+
+fn dispatch_click(view: &wpe_platform::View, x: f64, y: f64) {
+    use wpe_platform::ViewExt as _;
+    for (event_type, count) in [(EventType::PointerDown, 1), (EventType::PointerUp, 0)] {
+        let event = Event::pointer_button_new(
+            event_type,
+            view,
+            InputSource::Mouse,
+            0,
+            Modifiers::empty(),
+            1,
+            x,
+            y,
+            count,
+        );
+        view.event(&event);
+    }
+}
+
+fn send_key(web_view: &WebView, key: &str, reply: &SyncSender<Result<String, String>>) {
+    let Some(view) = web_view.wpe_view() else {
+        return answer(reply, Err("WPE page view is unavailable".into()));
+    };
+    let Some(keyval) = keyval(key) else {
+        return answer(reply, Err("unsupported key".into()));
+    };
+    let display = match view.display() {
+        Some(display) => display,
+        None => return answer(reply, Err("WPE display is unavailable".into())),
+    };
+    let keycode = display
+        .keymap()
+        .map(|keymap| keycode_for_keyval(&keymap, keyval))
+        .unwrap_or_default();
+    for event_type in [EventType::KeyboardKeyDown, EventType::KeyboardKeyUp] {
+        let event = Event::keyboard_new(
+            event_type,
+            &view,
+            InputSource::Keyboard,
+            0,
+            Modifiers::empty(),
+            keycode,
+            keyval,
+        );
+        view.event(&event);
+    }
+    answer(reply, Ok("✓ Pressed".into()));
+}
+
+fn keyval(key: &str) -> Option<u32> {
+    let named = match key.to_ascii_lowercase().as_str() {
+        "enter" | "return" => Some(0xff0d),
+        "backspace" => Some(0xff08),
+        "tab" => Some(0xff09),
+        "escape" | "esc" => Some(0xff1b),
+        "delete" => Some(0xffff),
+        "insert" => Some(0xff63),
+        "home" => Some(0xff50),
+        "arrowleft" | "left" => Some(0xff51),
+        "arrowup" | "up" => Some(0xff52),
+        "arrowright" | "right" => Some(0xff53),
+        "arrowdown" | "down" => Some(0xff54),
+        "pageup" => Some(0xff55),
+        "pagedown" => Some(0xff56),
+        "end" => Some(0xff57),
+        "space" => Some(0x20),
+        "shift" => Some(0xffe1),
+        "control" | "ctrl" => Some(0xffe3),
+        "alt" => Some(0xffe9),
+        "meta" | "super" => Some(0xffeb),
+        other if other.starts_with('f') => {
+            let n = other.strip_prefix('f')?.parse::<u32>().ok()?;
+            return (1..=35).contains(&n).then_some(0xffbe + n - 1);
+        }
+        _ => None,
+    };
+    named.or_else(|| {
+        let mut chars = key.chars();
+        let character = chars.next()?;
+        chars.next().is_none().then(|| {
+            let code = character as u32;
+            if (0x20..=0x7e).contains(&code) || (0xa0..=0xff).contains(&code) {
+                code
+            } else {
+                0x0100_0000 + code
+            }
+        })
+    })
+}
+
+fn keycode_for_keyval(keymap: &wpe_platform::Keymap, keyval: u32) -> u32 {
+    let mut entries = std::ptr::null_mut();
+    let mut count = 0;
+    // SAFETY: WPE returns a g_malloc'd entry array which this function frees.
+    unsafe {
+        let found = wpe_platform::ffi::wpe_keymap_get_entries_for_keyval(
+            keymap.to_glib_none().0,
+            keyval,
+            &mut entries,
+            &mut count,
+        );
+        if found == 0 || entries.is_null() {
+            return 0;
+        }
+        let keycode = std::slice::from_raw_parts(entries, count as usize)
+            .iter()
+            .min_by_key(|entry| (entry.group, entry.level))
+            .map_or(0, |entry| entry.keycode);
+        glib::ffi::g_free(entries.cast());
+        keycode
+    }
 }
 
 fn answer(reply: &SyncSender<Result<String, String>>, result: Result<String, String>) {
@@ -191,59 +308,74 @@ fn committed_origin(web_view: &WebView) -> Result<String, String> {
     let uri = web_view
         .uri()
         .ok_or_else(|| "page has no committed URI".to_owned())?;
-    origin(&uri).ok_or_else(|| "page must use HTTPS or HTTP on localhost".into())
+    origin(&uri).ok_or_else(|| "page must use HTTP or HTTPS".into())
 }
 
 fn origin(uri: &str) -> Option<String> {
     let url = Url::parse(uri).ok()?;
     match (url.scheme(), url.host_str()?) {
-        ("https", _) | ("http", "localhost") => Some(url.origin().ascii_serialization()),
+        ("https" | "http", _) => Some(url.origin().ascii_serialization()),
         _ => None,
     }
 }
 
-fn safe_same_origin_url(uri: &str, allowed: &str) -> Result<Url, String> {
-    let url = Url::parse(uri).map_err(|error| format!("invalid URL: {error}"))?;
-    if !url.username().is_empty() || url.password().is_some() {
-        return Err("URL credentials are not allowed".into());
-    }
-    let target_origin =
-        origin(uri).ok_or_else(|| "URL must use HTTPS or HTTP on localhost".to_owned())?;
-    if target_origin != allowed {
-        return Err("URL origin does not match the allowed origin".into());
-    }
-    Ok(url)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{origin, safe_same_origin_url};
+    use super::{ClickRect, click_point, keyval, origin};
 
     #[test]
-    fn origin_allows_https_and_only_localhost_http() {
+    fn origin_accepts_http_and_https_web_pages() {
         assert_eq!(
             origin("https://example.test/a"),
             Some("https://example.test".into())
         );
         assert_eq!(
+            origin("http://example.test/a"),
+            Some("http://example.test".into())
+        );
+        assert_eq!(
             origin("http://localhost:8080/a"),
             Some("http://localhost:8080".into())
         );
-        assert_eq!(origin("http://127.0.0.1/a"), None);
         assert_eq!(origin("file:///tmp/page"), None);
     }
 
     #[test]
-    fn open_requires_credential_free_exact_origin_urls() {
-        let allowed = "https://example.test";
+    fn click_uses_css_center_in_wpe_logical_pixels_at_page_zoom() {
         assert_eq!(
-            safe_same_origin_url("https://example.test/next?q=1#section", allowed)
-                .unwrap()
-                .as_str(),
-            "https://example.test/next?q=1#section"
+            click_point(
+                ClickRect {
+                    x: 10.0,
+                    y: 20.0,
+                    width: 40.0,
+                    height: 20.0
+                },
+                1.25
+            )
+            .unwrap(),
+            (37.5, 37.5)
         );
-        assert!(safe_same_origin_url("https://other.test/", allowed).is_err());
-        assert!(safe_same_origin_url("https://user:secret@example.test/", allowed).is_err());
-        assert!(safe_same_origin_url("javascript:alert(1)", allowed).is_err());
+        assert!(
+            click_point(
+                ClickRect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 0.0,
+                    height: 2.0
+                },
+                1.0
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn press_maps_common_named_and_arbitrary_character_keys() {
+        assert_eq!(keyval("Enter"), Some(0xff0d));
+        assert_eq!(keyval("ArrowLeft"), Some(0xff51));
+        assert_eq!(keyval("a"), Some(0x61));
+        assert_eq!(keyval("é"), Some(0xe9));
+        assert_eq!(keyval("ж"), Some(0x0100_0436));
+        assert_eq!(keyval("not a key"), None);
     }
 }
