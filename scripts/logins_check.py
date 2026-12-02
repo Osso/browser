@@ -3,7 +3,8 @@
 Build: cargo build --release --bins && cargo build --example vpointer
 Run with real Enpass: python scripts/logins_check.py target/logins-proof --enpass ../enpass/target/release/enpass-gui
 Use a fresh output directory under trusted, non-writable-by-others ancestors.
-Run with a fake socket: python scripts/logins_check.py /tmp/logins-fake-proof --fake
+Run with a fake socket: python scripts/logins_check.py target/logins-fake-proof --fake
+Run only the modal regression: python scripts/logins_check.py target/logins-shadow-modal-proof --fake --shadow-modal-only
 """
 
 import argparse
@@ -227,7 +228,9 @@ def check_inline_key(seat, label, screenshot_name, ready_text):
         with Image.open(focused) as screenshot:
             region = screenshot.convert("RGB").crop((x - 12, y - 12, x + 12, y + 12))
             # The app mark has a violet dot; a dark button or the old key cannot pass.
-            if any(b > 150 and b - r > 70 and b - g > 60 for r, g, b in region.getdata()):
+            if any(
+                b > 150 and b - r > 70 and b - g > 60 for r, g, b in region.getdata()
+            ):
                 break
         assert time.monotonic() < deadline, f"no {label} key at {(x, y)}: {focused}"
         time.sleep(0.1)
@@ -259,6 +262,20 @@ def check_inline(seat, origin, fake):
     popup_text(seat, "inline-password-approval", "Filling login", bounds=POPUP)
     fake.approved.set()
     wait_text(seat, "password-only-filled", "Password filled only")
+
+
+def check_shadow_modal(seat, origin, fake):
+    navigate(seat, origin + "/logins-shadow-modal.html")
+    key = check_inline_key(seat, "Email", "shadow-modal", "Waiting for credentials")
+    assert fake.received.empty(), "field focus opened a picker"
+    seat.click(*key)
+    expect_request(fake, origin, "logins")
+    popup_text(
+        seat, "shadow-modal-accounts", "Test RP Login", "test-rp-user", bounds=POPUP
+    )
+    seat.click(*SECOND_ACCOUNT)
+    wait_text(seat, "shadow-modal-filled", "Modal username filled only")
+    assert fake.received.empty(), "modal username selection requested a password"
 
 
 def check_fill(seat, origin, fake):
@@ -305,9 +322,12 @@ def check_cancellation(seat, origin, fake, name, dismiss):
     return picker["document"]
 
 
-def check_fake(seat, origin):
+def check_fake(seat, origin, *, shadow_modal_only=False):
     seat.enpass_socket.parent.mkdir(parents=True, exist_ok=True)
     with FakeEnpass(seat.enpass_socket) as fake:
+        if shadow_modal_only:
+            check_shadow_modal(seat, origin, fake)
+            return
         check_inline(seat, origin, fake)
         check_fill(seat, origin, fake)
         check_cancellation(seat, origin, fake, "escape", lambda: seat.key("Escape"))
@@ -327,6 +347,8 @@ def check_fake(seat, origin):
         )
         popup_text(seat, "locked", "Unlock Enpass to see logins")
         seat.key("Escape")
+        fake.mode = "available"
+        check_shadow_modal(seat, origin, fake)
     seat.click(*KEY)
     popup_text(seat, "not-running", "Enpass not running")
 
@@ -559,13 +581,18 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--fake", action="store_true")
     mode.add_argument("--enpass", type=Path, help="use this prebuilt Enpass GUI")
+    parser.add_argument(
+        "--shadow-modal-only", action="store_true", help="run only with --fake"
+    )
     args = parser.parse_args()
+    if args.shadow_modal_only and not args.fake:
+        parser.error("--shadow-modal-only requires --fake")
+    out = args.out.resolve()
+    assert not out.exists() or not any(out.iterdir()), (
+        "use a fresh private seat output directory"
+    )
     enpass = None if args.fake else real_binary(args.enpass)
     if enpass:
-        out = args.out.resolve()
-        assert not out.exists() or not any(out.iterdir()), (
-            "use a fresh private seat output directory"
-        )
         desktop = out / "data/applications/browser.desktop"
         desktop.parent.mkdir(parents=True)
         shutil.copyfile(ROOT / "assets/browser.desktop", desktop)
@@ -576,22 +603,22 @@ def main():
     origin = f"http://localhost:{server.server_address[1]}"
     try:
         with tempfile.TemporaryDirectory(prefix="browser-logins-home-") as home:
-            env = {"RUST_LOG": "browser=debug,warn"}
+            env = {"RUST_LOG": "browser=debug,warn", "HOME": home}
             if enpass:
                 prepare_vault(Path(home))
-                env["HOME"] = home
-            with Seat(
-                [str(args.binary.resolve())], args.out.resolve(), scale=1, env=env
-            ) as seat:
+            with Seat([str(args.binary.resolve())], out, scale=1, env=env) as seat:
                 focus(seat, "browser")
-                fixture = (
-                    "/logins-form.html?escaped" if args.fake else "/logins-form.html"
-                )
-                check_key(seat, origin, fixture)
+                if not args.shadow_modal_only:
+                    fixture = (
+                        "/logins-form.html?escaped"
+                        if args.fake
+                        else "/logins-form.html"
+                    )
+                    check_key(seat, origin, fixture)
                 if enpass:
                     check_real(seat, origin, enpass)
                 else:
-                    check_fake(seat, origin)
+                    check_fake(seat, origin, shadow_modal_only=args.shadow_modal_only)
     finally:
         server.shutdown()
         server.server_close()
