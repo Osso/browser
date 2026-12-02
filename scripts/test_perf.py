@@ -54,6 +54,26 @@ class PerformanceProbeTest(unittest.TestCase):
                 finally:
                     reaper.join()
 
+    def test_cpu_sample_excludes_a_web_process_outside_the_browser_tree(self):
+        worker = (
+            "import time; from pathlib import Path; "
+            "Path('/proc/self/comm').write_bytes(b'WPEWebProcess'); "
+            "print('ready', flush=True); time.sleep(10)"
+        )
+        with (
+            subprocess.Popen(
+                [sys.executable, "-c", worker], stdout=subprocess.PIPE
+            ) as outside,
+            subprocess.Popen(["sleep", "10"]) as root,
+        ):
+            try:
+                self.assertEqual(outside.stdout.readline(), b"ready\n")
+                self.assertEqual(set(sample_cpu(root.pid, 0.05)), {"sleep"})
+                self.assertEqual(set(sample_cpu(outside.pid, 0.05)), {"WPEWebProcess"})
+            finally:
+                outside.terminate()
+                root.terminate()
+
     def test_delayed_sample_uses_actual_elapsed_time(self):
         def delayed_wakeup(_):
             end = time.process_time() + 0.15
