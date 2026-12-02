@@ -110,6 +110,7 @@ def preview_fingerprint(seat: Seat, image: Path) -> str:
 def choose_ca(seat: Seat, pem: Path) -> tuple[str, str]:
     seat.click(740, 265)
     wait_for_text(seat, "Choose a CA certificate")
+    seat.click(68, 108)
     wait_for_text(seat, pem.name)
     seat.click(260, 254)
     seat.click(1230, 22)
