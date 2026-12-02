@@ -1,5 +1,6 @@
 """Exercise private-window isolation and menu actions in the headless seat."""
 
+import base64
 import json
 from pathlib import Path
 import sys
@@ -20,10 +21,14 @@ CTRL_SHIFT = ("ctrl", "shift")
 
 
 class PrivateIconServer(DocumentServer):
+    # Private sessions do not enable WebKit's favicon database. The browser
+    # can still paint inline icons supplied by the document.
+    private_icon = b"data:image/png;base64," + base64.b64encode((seat.FIXTURES / "favicon.png").read_bytes())
+
     def load_document(self, title, session):
         body = super().load_document(title, session)
         if title == "Atlas":
-            return body.replace(b"/sidebar-maple.png", b"/favicon.png")
+            return body.replace(b"/sidebar-maple.png", self.private_icon)
         return body
 
 

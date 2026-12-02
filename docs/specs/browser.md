@@ -87,7 +87,7 @@ The `copy` and `canceled-copy` cases also verify a page selection copied to the 
 - [x] Moving an unopened restored tab preserves its URL, container and place in the destination without loading until activation (`windows_check.py`).
 - [x] `Ctrl+Shift+P` opens a visibly marked private window. Its tabs share an ephemeral website-data store that normal windows cannot read. Closing the window discards that store. Container defaults and site rules do not apply (`private_windows_check.py`: cookie isolation with a named container and matching site rule).
 - [x] Private visits and closed tabs do not appear in History, Recently Closed, or the saved window session. Browser navigation diagnostics omit private addresses (`private_windows_check.py`).
-- [x] A private tab displays its favicon without adding it to the on-disk session icon cache, including when the window closes (`private_windows_check.py`: distinct normal and private icons).
+- [x] A private tab displays an inline PNG favicon without adding it to the on-disk session icon cache, including when the window closes (`private_windows_check.py`: distinct normal and private icons).
 - [x] The tab menu reopens tabs in a new or existing window of the opposite kind, then removes the originals. The bookmark menu can open a bookmark in a new private window (`private_windows_check.py`).
 
 ### Input
