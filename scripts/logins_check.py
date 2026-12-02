@@ -53,6 +53,8 @@ KEY = (STAR_X - STAR_SIZE, TOOLBAR_CENTER_Y)
 POPUP = (ADDRESS_RIGHT - 308, TOOLBAR_HEIGHT, ADDRESS_RIGHT, TOOLBAR_HEIGHT + 133)
 POPUP_MESSAGE = (POPUP[0] + 9, POPUP[1] + 8, POPUP[2] - 9, POPUP[1] + 71)
 SECOND_ACCOUNT = (POPUP[0] + 95, TOOLBAR_HEIGHT + 96)
+# The fixture's centered content in the default 1280x720 seat.
+SHADOW_MODAL = (480, 222, 1004, 538)
 FAKE_PASSWORD = 'fake-rp-secret-"\\-\0🗝'
 ACCOUNTS = [
     {"id": "other", "title": "Work account", "username": "work.user"},
@@ -218,9 +220,19 @@ def inline_key_center(seat, image, label):
         return right - 14, (min(rows) + max(rows)) // 2
 
 
-def check_inline_key(seat, label, screenshot_name, ready_text):
-    image = wait_text(seat, f"{screenshot_name}-before-focus", ready_text)
-    x, y = inline_key_center(seat, image, label)
+def check_inline_key(seat, label, screenshot_name, ready_text, *, bounds=None):
+    name = f"{screenshot_name}-before-focus"
+    if bounds is None:
+        image = wait_text(seat, name, ready_text)
+        x, y = inline_key_center(seat, image, label)
+    else:
+        image = popup_text(seat, name, ready_text, bounds=bounds)
+        crop = seat.out / f"{screenshot_name}-field-region.png"
+        with Image.open(image) as screenshot:
+            screenshot.crop(bounds).save(crop)
+        x, y = inline_key_center(seat, crop, label)
+        x += bounds[0]
+        y += bounds[1]
     seat.click(x, y)
     deadline = time.monotonic() + 5
     while True:
@@ -229,7 +241,8 @@ def check_inline_key(seat, label, screenshot_name, ready_text):
             region = screenshot.convert("RGB").crop((x - 12, y - 12, x + 12, y + 12))
             # The app mark has a violet dot; a dark button or the old key cannot pass.
             if any(
-                b > 150 and b - r > 70 and b - g > 60 for r, g, b in region.getdata()
+                b > 150 and b - r > 70 and b - g > 60
+                for r, g, b in region.get_flattened_data()
             ):
                 break
         assert time.monotonic() < deadline, f"no {label} key at {(x, y)}: {focused}"
@@ -266,15 +279,18 @@ def check_inline(seat, origin, fake):
 
 def check_shadow_modal(seat, origin, fake):
     navigate(seat, origin + "/logins-shadow-modal.html")
-    key = check_inline_key(seat, "Email", "shadow-modal", "Waiting for credentials")
+    key = check_inline_key(
+        seat, "Email", "shadow-modal", "Waiting for credentials", bounds=SHADOW_MODAL
+    )
     assert fake.received.empty(), "field focus opened a picker"
     seat.click(*key)
     expect_request(fake, origin, "logins")
-    popup_text(
-        seat, "shadow-modal-accounts", "Test RP Login", "test-rp-user", bounds=POPUP
-    )
+    image = popup_text(seat, "shadow-modal-accounts", "Test RP Login", bounds=POPUP)
+    check_account_username(image, 1)
     seat.click(*SECOND_ACCOUNT)
-    wait_text(seat, "shadow-modal-filled", "Modal username filled only")
+    popup_text(
+        seat, "shadow-modal-filled", "Modal username filled only", bounds=SHADOW_MODAL
+    )
     assert fake.received.empty(), "modal username selection requested a password"
 
 
