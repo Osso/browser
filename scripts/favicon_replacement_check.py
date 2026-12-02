@@ -17,7 +17,7 @@ from urllib.parse import quote
 from PIL import Image
 
 from layout import FIRST_PINNED_TILE, ROOT
-from seat import Seat
+from seat import FIXTURES, Seat
 
 SVG_COLOR = (17, 156, 87)
 INITIAL = (232, 48, 48)
@@ -41,6 +41,18 @@ class PageHandler(BaseHTTPRequestHandler):
             self.send_response(204)
             self.end_headers()
             return
+        if self.path == "/sidebar-maple.png":
+            self.respond("image/png", (FIXTURES / "sidebar-maple.png").read_bytes())
+            return
+        if self.path == "/normal.html":
+            self.respond(
+                "text/html",
+                b'<!doctype html><title>Normal icon</title><link rel="icon" href="/sidebar-maple.png">',
+            )
+            return
+        if self.path != "/management.html":
+            self.send_error(404)
+            return
         svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><path fill="#119c57" d="M0 0h32v32H0z"/></svg>'
         body = f"""<!doctype html>
 <title>Favicon replacement</title>
@@ -62,8 +74,11 @@ window.addEventListener('load', async () => {{
 }});
 </script>
 <p>Favicon replacement fixture</p>""".encode()
+        self.respond("text/html; charset=utf-8", body)
+
+    def respond(self, content_type, body):
         self.send_response(200)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -120,7 +135,8 @@ def check(out, binary):
         }
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
-        url = f"http://127.0.0.1:{server.server_port}/management.html#/"
+        origin = f"http://127.0.0.1:{server.server_port}"
+        url = origin + "/management.html#/"
         session_path = out / "data/browser/session.json"
         session_path.parent.mkdir(parents=True, exist_ok=True)
         session_path.write_text(
@@ -164,6 +180,12 @@ def check(out, binary):
                     raise AssertionError(
                         "replacing the favicon did not update the saved icon"
                     )
+                seat.key("l", ("ctrl",))
+                seat.type(origin + "/normal.html")
+                seat.key("Return")
+                normal_color = (255, 0, 224)  # sidebar-maple.png
+                wait_for_pixels(session_path, normal_color, "normal linked PNG")
+                wait_for_painted_icon(seat, normal_color, "normal-linked-png")
         finally:
             for event in server.checked.values():
                 event.set()
