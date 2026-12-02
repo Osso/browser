@@ -38,6 +38,11 @@ class CursorCaptureTest(unittest.TestCase):
             app.write_text(f"#!{sys.executable}\nimport time\ntime.sleep(45)\n")
             app.chmod(0o700)
             out = root / "run"
+            out.mkdir()
+            for name in ("link", "field", "sidebar"):
+                (out / f"{name}-hover.png").write_bytes(b"previous capture")
+            unrelated = out / "other-hover.png"
+            unrelated.write_bytes(b"unrelated evidence")
             result = subprocess.run(
                 [sys.executable, SCRIPT, out, app],
                 env={**os.environ, "HOME": tmp},
@@ -48,4 +53,5 @@ class CursorCaptureTest(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("input fixture link did not appear", result.stderr)
             self.assertTrue((out / "input-page.png").is_file())
-            self.assertEqual(list(out.glob("*-hover.png")), [])
+            self.assertEqual(list(out.glob("*-hover.png")), [unrelated])
+            self.assertEqual(unrelated.read_bytes(), b"unrelated evidence")

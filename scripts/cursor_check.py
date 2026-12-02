@@ -34,17 +34,20 @@ parser.add_argument(
 args = parser.parse_args()
 out = args.out
 binary = args.binary
+hover_targets = {
+    out / "link-hover.png": PROBE_LINK,
+    out / "field-hover.png": PROBE_FIELD,
+    out / "sidebar-hover.png": SIDEBAR_HOVER,
+}
+for screenshot in hover_targets:
+    screenshot.unlink(missing_ok=True)
 with Seat([binary], out, env={"RUST_LOG": "browser=info,warn"}) as seat:
     time.sleep(4)
     seat.key("l", ("ctrl",))
     seat.type((ROOT / "scripts/fixtures/input.html").as_uri())
     seat.key("Return")
     wait_for_input_page(seat)
-    for name, (x, y) in {
-        "link": PROBE_LINK,
-        "field": PROBE_FIELD,
-        "sidebar": SIDEBAR_HOVER,
-    }.items():
+    for screenshot, (x, y) in hover_targets.items():
         seat.move(x, y)
         time.sleep(1)
-        seat.run("grim", "-c", str(out / f"{name}-hover.png"))
+        seat.run("grim", "-c", str(screenshot))
