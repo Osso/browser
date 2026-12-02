@@ -349,12 +349,13 @@ def check_gtk_linkage(binary):
             "ok": False,
             "seen": f"ldd exited {linked.returncode}: {detail}",
         }
-    gtk = []
+    problems = []
     for line in linked.stdout.splitlines():
-        dependency = line.strip().partition(" => ")[0].rsplit(" (0x", 1)[0]
-        if re.search(r"gtk|gdk|adwaita", Path(dependency).name, re.I):
-            gtk.append(line.strip())
-    return {"step": step, "ok": not gtk, "seen": "\n".join(gtk)}
+        dependency, _, location = line.strip().partition(" => ")
+        name = Path(dependency.rsplit(" (0x", 1)[0]).name
+        if location == "not found" or re.search(r"gtk|gdk|adwaita", name, re.I):
+            problems.append(line.strip())
+    return {"step": step, "ok": not problems, "seen": "\n".join(problems)}
 
 
 def main():

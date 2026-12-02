@@ -1,4 +1,5 @@
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -15,6 +16,41 @@ class SmokeLinkageTest(unittest.TestCase):
             self.assertFalse(result["ok"])
             self.assertIn("ldd exited", result["seen"])
             self.assertIn(str(missing), result["seen"])
+
+    def test_missing_shared_library_is_not_proof_of_no_gtk(self):
+        target = Path(__file__).resolve().parents[1] / "target"
+        target.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=target) as directory:
+            root = Path(directory)
+            lib = root / "libsmoke_fixture.so"
+            binary = root / "sample"
+            subprocess.run(
+                ["cc", "-shared", "-fPIC", "-x", "c", "-", "-o", lib],
+                input="int fixture(void) { return 0; }",
+                text=True,
+                check=True,
+            )
+            subprocess.run(
+                [
+                    "cc",
+                    "-x",
+                    "c",
+                    "-",
+                    f"-L{root}",
+                    "-lsmoke_fixture",
+                    "-Wl,-rpath,$ORIGIN",
+                    "-o",
+                    binary,
+                ],
+                input="int fixture(void); int main(void) { return fixture(); }",
+                text=True,
+                check=True,
+            )
+            self.assertTrue(check_gtk_linkage(binary)["ok"])
+            lib.unlink()
+            result = check_gtk_linkage(binary)
+            self.assertFalse(result["ok"])
+            self.assertIn("libsmoke_fixture.so => not found", result["seen"])
 
     def test_gtk_in_resolved_directory_is_not_a_gtk_dependency(self):
         with tempfile.TemporaryDirectory(prefix="gtk-comparison-") as directory:
