@@ -89,7 +89,7 @@ def check(out, binary):
     with serve_fixtures(fixtures) as server:
         base_url = f"http://127.0.0.1:{server.server_port}"
         seed_tabs(out, base_url)
-        with Seat([str(binary)], out) as seat:
+        with Seat([str(binary)], out, scale=1.0) as seat:
             seat.wait_for_window("browser")
             second_width = marker_width(seat, "second-before", MARKERS["second"])
             toolbar_before = image_at(seat, "toolbar-before").crop(
