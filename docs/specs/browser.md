@@ -99,7 +99,7 @@ The `copy` and `canceled-copy` cases also verify a page selection copied to the 
 - [x] Keys reach the page as XKB keysyms with the hardware keycode, so DOM `key` and `code` are set (smoke: "keydown reports the key", "keydown reports the physical code"; `input.rs` tests)
 - [x] Control, Shift, Alt and Super map to WPE modifier bits; a held button adds its button bit to moves (`input.rs` tests; smoke: Ctrl+A)
 - [x] The page has keyboard focus after loading a URL (smoke: "page has focus after loading")
-- [ ] The page gets keyboard focus after a click on it
+- [x] When the address field has keyboard focus, clicking a page text field sends subsequent typing to that field (`smoke.py`: `check_page_click_focus`).
 - [x] The release browser shows a pointing hand over the fixture link, an I-beam over its text input, and an arrow over the empty sidebar. Verified by visual inspection of the three `scripts/cursor_check.py` hover screenshots at output scale 1.
 
 ### Appearance

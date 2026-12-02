@@ -119,6 +119,25 @@ def filter_config(seat: Seat, name: str):
     seat.type(name)
 
 
+def check_page_click_focus(s):
+    seat = s.seat
+    address_text(seat, "focus control")
+    s.wait_for(
+        "keyboard input starts in the address field",
+        lambda: ("focus control" in (seen := s.address()), seen),
+    )
+    seat.click(*PROBE_FIELD)
+    seat.type("Hello World")
+    text = s.look("typed")
+    field = s.region(PROBE_FIELD_TEXT, psm=7)
+    s.check(
+        "clicking the page returns keyboard input to the field",
+        "hello world" in field,
+        field,
+    )
+    return text
+
+
 def run(seat: Seat, fixtures: str) -> list:
     s = Smoke(seat)
 
@@ -148,13 +167,9 @@ def run(seat: Seat, fixtures: str) -> list:
     s.check("ctrl+t opens a second tab", "input probe" in tabs and "example domain" in tabs, tabs)
     s.check("page has focus after loading", "focus yes" in text, s.line(text, "FOCUS"))
 
-    seat.click(*PROBE_FIELD)
-    seat.type("Hello World")
-    text = s.look("typed")
+    text = check_page_click_focus(s)
     local_x, local_y = PROBE_FIELD[0] - PAGE_X, PROBE_FIELD[1] - PAGE_Y
     s.check("click reaches the page at page coordinates", re.search(fr"click b0 {local_x},{local_y} n1", text), s.line(text, "CLICK"))
-    field = s.region(PROBE_FIELD_TEXT, psm=7)
-    s.check("typed text lands in the field", "hello world" in field, field)
     s.check("keydown reports the key", "key d" in text, s.line(text, "KEY"))
     s.check("keydown reports the physical code", "code keyd" in text, s.line(text, "KEY"))
 
