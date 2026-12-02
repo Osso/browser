@@ -16,7 +16,7 @@ from urllib.parse import quote
 
 from PIL import Image
 
-from layout import ROOT
+from layout import FIRST_PINNED_TILE, ROOT
 from seat import Seat
 
 SVG_COLOR = (17, 156, 87)
@@ -95,6 +95,22 @@ def wait_for_pixels(session_path, expected, label, timeout=15):
     raise AssertionError(f"{label} favicon pixels not saved; last key: {last_key}")
 
 
+def wait_for_painted_icon(seat, expected, label):
+    x, y = FIRST_PINNED_TILE
+    deadline = time.monotonic() + 8
+    while True:
+        screenshot = seat.screenshot(f"{label}-tab")
+        with Image.open(screenshot) as screen:
+            center = screen.crop((x - 3, y - 3, x + 3, y + 3)).convert("RGB")
+            if center.getcolors() == [(36, expected)]:
+                return
+        if time.monotonic() >= deadline:
+            raise AssertionError(
+                f"expected {expected} at the center of the pin; see {screenshot}"
+            )
+        time.sleep(0.1)
+
+
 def check(out, binary):
     out.mkdir(parents=True, exist_ok=True)
     with ThreadingHTTPServer(("127.0.0.1", 0), PageHandler) as server:
@@ -133,23 +149,17 @@ def check(out, binary):
             with Seat([str(binary)], out, scale=1.0) as seat:
                 seat.wait_for_window("browser")
                 wait_for_pixels(session_path, SVG_COLOR, "static SVG")
-                with Image.open(seat.screenshot("svg-tab")) as screen:
-                    sidebar = screen.crop((0, 0, 250, screen.height)).convert("RGB")
-                    colors = sidebar.getcolors(sidebar.width * sidebar.height)
-                    if not any(
-                        color == SVG_COLOR and count >= 16 for count, color in colors
-                    ):
-                        raise AssertionError(
-                            "SVG favicon was saved but not painted in the sidebar"
-                        )
+                wait_for_painted_icon(seat, SVG_COLOR, "svg")
                 server.checked["/svg-checked"].set()
                 wait_for_pixels(session_path, JPEG_COLOR, "script-selected JPEG")
                 server.checked["/jpeg-checked"].set()
                 initial_key = wait_for_pixels(session_path, INITIAL, "initial")
+                wait_for_painted_icon(seat, INITIAL, "initial-png")
                 server.checked["/png-checked"].set()
                 replacement_key = wait_for_pixels(
                     session_path, REPLACEMENT, "replacement"
                 )
+                wait_for_painted_icon(seat, REPLACEMENT, "replacement-png")
                 if initial_key == replacement_key:
                     raise AssertionError(
                         "replacing the favicon did not update the saved icon"
