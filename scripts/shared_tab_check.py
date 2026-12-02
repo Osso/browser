@@ -1,4 +1,4 @@
-"""Check the installed CLI against one restored tab, never the user's compositor."""
+"""Check shared CLI tab discovery and background control on a private seat."""
 
 import argparse
 from functools import partial
@@ -12,21 +12,50 @@ import time
 from seat import ROOT, Seat
 
 
+class RequestHandler(http.server.SimpleHTTPRequestHandler):
+    requests = []
+
+    def do_GET(self):
+        self.requests.append(self.path)
+        super().do_GET()
+
+    def log_message(self, *_args):
+        pass
+
+
+def read_session(path):
+    return json.loads(path.read_text())
+
+
+def cli_command(cli, seat, *args):
+    return subprocess.run(
+        [cli, "--browser", "shared", *args],
+        env=seat.env,
+        capture_output=True,
+        text=True,
+        timeout=8,
+    )
+
+
 def check(out):
     root = out / "web"
     root.mkdir(parents=True)
-    (root / "one.html").write_text("<title>Unshared decoy</title>")
-    (root / "selected.html").write_text("""<title>Selected restored document</title>
-        <label>Identifier<input type=email></label><button id=save onclick="document.querySelector('output').textContent=document.querySelector('input').value">Save</button><output>Waiting</output>""")
+    (root / "decoy.html").write_text(
+        """<title>Background decoy</title>
+        <label>Identifier<input type=email></label>
+        <button id=save onclick="document.querySelector('output').textContent=document.querySelector('input').value">Save</button>
+        <output>Waiting</output>"""
+    )
+    (root / "selected.html").write_text("<title>Selected restored document</title>")
+    RequestHandler.requests = []
     server = http.server.ThreadingHTTPServer(
-        ("127.0.0.1", 0), partial(http.server.SimpleHTTPRequestHandler, directory=root)
+        ("127.0.0.1", 0), partial(RequestHandler, directory=root)
     )
     threading.Thread(target=server.serve_forever, daemon=True).start()
     origin = f"http://localhost:{server.server_port}"
-    # These saved IDs intentionally differ from the newly allocated runtime IDs.
-    session = out / "data/browser/session.json"
-    session.parent.mkdir(parents=True)
-    session.write_text(
+    session_path = out / "data/browser/session.json"
+    session_path.parent.mkdir(parents=True)
+    session_path.write_text(
         json.dumps(
             {
                 "windows": [
@@ -38,8 +67,8 @@ def check(out):
                             {
                                 "id": 73,
                                 "panel": "tabs",
-                                "url": origin + "/one.html",
-                                "title": "Decoy",
+                                "url": origin + "/decoy.html",
+                                "title": "Background decoy",
                             },
                             {
                                 "id": 9,
@@ -54,58 +83,92 @@ def check(out):
         )
     )
     try:
-        with Seat(
-            [str(ROOT / "target/release/browser"), "--share-tab", "9", origin],
-            out,
-            scale=1,
-        ) as seat:
+        # Ordinary startup must restore the saved window without sharing a tab.
+        with Seat([str(ROOT / "target/release/browser")], out, scale=1) as seat:
             cli = str(Path.home() / ".cargo/bin/browser-cli")
-
-            def call(tab, *args):
-                return subprocess.run(
-                    [cli, "--browser", "shared", "--tab", str(tab), *args],
-                    env=seat.env,
-                    capture_output=True,
-                    text=True,
-                    timeout=8,
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline:
+                rows_result = cli_command(cli, seat, "--json", "tabs", "list")
+                if rows_result.returncode == 0:
+                    try:
+                        rows = json.loads(rows_result.stdout)
+                    except json.JSONDecodeError:
+                        rows = None
+                    if rows and any(
+                        row.get("url", "").endswith("/selected.html") for row in rows
+                    ):
+                        break
+                time.sleep(0.2)
+            else:
+                raise AssertionError(
+                    f"Shared tab list did not restore: {rows_result.stdout} {rows_result.stderr}"
                 )
+
+            assert len(rows) == 2, f"Expected only the two regular tabs: {rows!r}"
+            assert all(
+                set(row) == {"id", "title", "url", "selected"} for row in rows
+            ), f"Unexpected shared tab row fields: {rows!r}"
+            assert all(isinstance(row["id"], str) for row in rows), rows
+            decoy = next(row for row in rows if row["url"].endswith("/decoy.html"))
+            selected = next(
+                row for row in rows if row["url"].endswith("/selected.html")
+            )
+            assert decoy["selected"] is False and selected["selected"] is True, rows
+            assert rows.index(decoy) == 0, f"Decoy must be tab index 0: {rows!r}"
+            assert "/decoy.html" not in RequestHandler.requests, (
+                "The decoy loaded before CLI inspection; it was not an unloaded-tab check"
+            )
+
+            bad_id = cli_command(
+                cli, seat, "--tab", "invalid-runtime-tab-id", "get", "title"
+            )
+            assert bad_id.returncode != 0, "An invalid runtime tab ID was accepted"
+
+            before = read_session(session_path)["windows"][0]["active_tab"]
+            assert before == 9, f"Fixture did not restore the selected tab: {before!r}"
+            switched = cli_command(
+                cli, seat, "--session", "fixture", "tabs", "switch", "0"
+            )
+            assert switched.returncode == 0, f"tabs switch 0 failed: {switched.stderr}"
+            assert read_session(session_path)["windows"][0]["active_tab"] == before, (
+                "Binding a CLI session changed the browser's active tab"
+            )
+
+            def session_call(*args):
+                return cli_command(cli, seat, "--session", "fixture", *args)
 
             deadline = time.monotonic() + 20
             while time.monotonic() < deadline:
-                title = call(9, "get", "title")
-                if (
-                    title.returncode == 0
-                    and "Selected restored document" in title.stdout
-                ):
+                title = session_call("get", "title")
+                if title.returncode == 0 and "Background decoy" in title.stdout:
                     break
                 time.sleep(0.2)
             else:
                 raise AssertionError(
-                    f"Shared tab did not restore: {title.stdout} {title.stderr}"
+                    f"Session index 0 did not bind to the background decoy: "
+                    f"{title.stdout} {title.stderr}"
                 )
-            for tab in (0, 1, 73):
-                assert call(tab, "get", "title").returncode != 0, tab
-            assert "Save" in call(9, "snapshot", "--interactive", "--compact").stdout
             assert (
-                call(9, "fill", "input[type=email]", "owner@example.test").returncode
+                "Save" in session_call("snapshot", "--interactive", "--compact").stdout
+            )
+            assert (
+                session_call(
+                    "fill", "input[type=email]", "owner@example.test"
+                ).returncode
                 == 0
             )
-            assert call(9, "click", "#save").returncode == 0
-            assert "owner@example.test" in call(9, "get", "text", "output").stdout
-            assert call(9, "open", "https://example.org/").returncode != 0
-            assert (
-                call(9, "fill", "input[type=password]", "not-a-secret").returncode != 0
+            assert session_call("click", "#save").returncode == 0
+            result = session_call("get", "text", "output")
+            assert result.returncode == 0 and "owner@example.test" in result.stdout, (
+                f"Background page interaction failed: {result.stdout} {result.stderr}"
             )
-            assert call(9, "open", origin + "/one.html").returncode == 0
-            deadline = time.monotonic() + 5
-            while time.monotonic() < deadline:
-                if "Unshared decoy" in call(9, "get", "title").stdout:
-                    break
-                time.sleep(0.1)
-            else:
-                raise AssertionError("Same-tab navigation did not complete")
+            assert read_session(session_path)["windows"][0]["active_tab"] == before, (
+                "Background page interaction changed the browser's active tab"
+            )
             print(
-                "PASS selected saved ID, same-tab navigation, email, click, snapshot, text, denied alternate IDs/origin/password"
+                "PASS ordinary restore, exact shared JSON rows, unloaded-tab discovery, "
+                "invalid ID rejection, 0-based background session switching, and "
+                "background interaction without changing active tab"
             )
     finally:
         server.shutdown()
