@@ -157,10 +157,11 @@ def check_copy_case(seat, mode, text, state):
             lambda: event(state(), "copy", prevented=canceled),
             "trusted copy event with expected cancellation",
         )
+        wait_for(lambda: clipboard_matches(seat, expected), "exact system clipboard")
         # Remove the selected source before pasting to prove actual insertion.
         seat.key("BackSpace")
         wait_for(lambda: state().get("value") == "", "selected source removed")
-        wait_for(lambda: clipboard_matches(seat, expected), "exact system clipboard")
+        assert clipboard_matches(seat, expected), "system clipboard changed before paste"
         seat.key("v", ("ctrl",))
         wait_for(
             lambda: pasted(state(), expected),
