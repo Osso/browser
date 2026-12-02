@@ -125,7 +125,7 @@ pub enum Command {
     FillLogin {
         tab: TabId,
         query: u64,
-        account: enpass::LoginAccount,
+        selection: crate::browser::NativeLoginSelection,
     },
     CancelLogins {
         tab: TabId,
@@ -605,11 +605,45 @@ struct PendingPasskey {
     _slot: PasskeySlot,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct LoginBinding {
+    origin: String,
+    document: String,
+}
+
+struct LoginChoices {
+    accounts: Vec<enpass::LoginAccount>,
+    ticket: Option<enpass::SecretString>,
+}
+
 struct LoginOperation {
     query: u64,
+    binding: LoginBinding,
     inline: Option<InlineLogin>,
-    approving: bool,
+    choices: Option<LoginChoices>,
     task: glib::JoinHandle<()>,
+}
+
+impl LoginOperation {
+    fn take_selection(
+        &mut self,
+        query: u64,
+        binding: &LoginBinding,
+        account_id: &str,
+    ) -> Option<(enpass::LoginAccount, Option<enpass::SecretString>)> {
+        if self.query != query || &self.binding != binding {
+            return None;
+        }
+        let choices = self.choices.as_ref()?;
+        let account = choices
+            .accounts
+            .iter()
+            .find(|a| a.id == account_id)?
+            .clone();
+        // Clear the entire selection (including the ticket) before starting the fill.
+        let choices = self.choices.take()?;
+        Some((account, choices.ticket))
+    }
 }
 
 #[derive(Default)]
@@ -647,6 +681,14 @@ impl ViewPasskeys {
         let uri = view.uri()?;
         let origin = enpass::origin_of(&uri)?;
         (self.committed_origin.as_ref() == Some(&origin)).then_some(uri)
+    }
+
+    fn login_binding(&self, view: &WebView) -> Option<LoginBinding> {
+        let uri = self.committed_uri(view)?;
+        Some(LoginBinding {
+            origin: enpass::origin_of(&uri)?,
+            document: self.document_id.clone()?,
+        })
     }
 }
 
@@ -906,14 +948,106 @@ const LOGIN_FILL_BODY: &str = concat!(
     "(origin, documentId, ...JSON.parse(login), inline);",
 );
 
+async fn query_login_choices(
+    binding: &LoginBinding,
+    username_only: bool,
+) -> Result<LoginChoices, enpass::LoginList> {
+    if username_only {
+        return match enpass::query_logins(&binding.origin).await {
+            enpass::LoginList::Accounts(accounts) => Ok(LoginChoices {
+                accounts,
+                ticket: None,
+            }),
+            other => Err(other),
+        };
+    }
+    match enpass::query_picker_logins(&binding.origin, &binding.document).await {
+        Ok(Some(enpass::PickerLoginsReply::PickerLogins { accounts, ticket })) => {
+            Ok(LoginChoices {
+                accounts,
+                ticket: Some(ticket),
+            })
+        }
+        Ok(Some(enpass::PickerLoginsReply::Locked)) => Err(enpass::LoginList::Locked),
+        Ok(Some(enpass::PickerLoginsReply::Error) | None) => Err(enpass::LoginList::Unavailable),
+        Err(error) => {
+            log::warn!("Enpass picker query: {error:#}");
+            Err(enpass::LoginList::Unavailable)
+        }
+    }
+}
+
+fn spawn_login_query(
+    state: &ViewPasskeyState,
+    binding: LoginBinding,
+    tab: TabId,
+    query: u64,
+    username_only: bool,
+    events: UnboundedSender<Event>,
+) -> glib::JoinHandle<()> {
+    let state = Rc::downgrade(state);
+    glib::MainContext::ref_thread_default().spawn_local(async move {
+        let result = query_login_choices(&binding, username_only).await;
+        let Some(state) = state.upgrade() else { return };
+        let mut state = state.borrow_mut();
+        let Some(operation) = state
+            .logins
+            .as_mut()
+            .filter(|op| op.query == query && op.binding == binding)
+        else {
+            return;
+        };
+        let result = match result {
+            Ok(choices) => {
+                let accounts = choices.accounts.clone();
+                operation.choices = Some(choices);
+                enpass::LoginList::Accounts(accounts)
+            }
+            Err(result) => result,
+        };
+        send_event(&events, Event::Logins { tab, query, result });
+    })
+}
+
+async fn fill_selected_login(
+    view: glib::WeakRef<WebView>,
+    binding: LoginBinding,
+    account: enpass::LoginAccount,
+    ticket: Option<enpass::SecretString>,
+    inline: bool,
+    username_only: bool,
+) -> LoginFillOutcome {
+    if username_only {
+        let Some(view) = view.upgrade() else {
+            return LoginFillOutcome::Unavailable;
+        };
+        return evaluate_login_fill(
+            &view,
+            &binding.origin,
+            &binding.document,
+            account.username_argument(),
+            true,
+        )
+        .await;
+    }
+    let Some(ticket) = ticket else {
+        return LoginFillOutcome::Unavailable;
+    };
+    request_login_fill(view, binding, ticket, account.id, inline).await
+}
+
 async fn request_login_fill(
     view: glib::WeakRef<WebView>,
-    origin: String,
-    document_id: String,
+    binding: LoginBinding,
+    ticket: enpass::SecretString,
     id: String,
     inline: bool,
 ) -> LoginFillOutcome {
-    let credentials = match enpass::request_password(&origin, &id).await {
+    let LoginBinding {
+        origin,
+        document: document_id,
+    } = binding;
+    let credentials = match enpass::request_picker_fill(&origin, &document_id, ticket, &id).await {
         Ok(Some(enpass::PasswordReply::Password(credentials))) => credentials,
         Ok(Some(enpass::PasswordReply::Denied)) => return LoginFillOutcome::Denied,
         Ok(Some(enpass::PasswordReply::Error) | None) => return LoginFillOutcome::Unavailable,
@@ -993,10 +1127,12 @@ impl EngineTab {
     ) {
         let mut state = self.passkeys.borrow_mut();
         state.cancel_logins();
-        let bound = inline
-            .as_ref()
-            .is_none_or(|target| state.document_id.as_ref() == Some(&target.document));
-        let Some(origin) = state.committed_origin.clone().filter(|_| bound) else {
+        let binding = state.login_binding(&self.web_view).filter(|binding| {
+            inline
+                .as_ref()
+                .is_none_or(|target| target.document == binding.document)
+        });
+        let Some(binding) = binding else {
             send_event(
                 &events,
                 Event::Logins {
@@ -1007,14 +1143,20 @@ impl EngineTab {
             );
             return;
         };
-        let task = glib::MainContext::ref_thread_default().spawn_local(async move {
-            let result = enpass::query_logins(&origin).await;
-            send_event(&events, Event::Logins { tab, query, result });
-        });
+        let username_only = inline.as_ref().is_some_and(|target| target.username_only);
+        let task = spawn_login_query(
+            &self.passkeys,
+            binding.clone(),
+            tab,
+            query,
+            username_only,
+            events,
+        );
         state.logins = Some(LoginOperation {
             query,
+            binding,
             inline,
-            approving: false,
+            choices: None,
             task,
         });
     }
@@ -1023,23 +1165,21 @@ impl EngineTab {
         &self,
         tab: TabId,
         query: u64,
-        account: enpass::LoginAccount,
+        selection: crate::browser::NativeLoginSelection,
         events: UnboundedSender<Event>,
     ) {
         let mut state = self.passkeys.borrow_mut();
-        let (Some(origin), Some(document_id)) =
-            (state.committed_origin.clone(), state.document_id.clone())
+        let Some(binding) = state.login_binding(&self.web_view) else {
+            return;
+        };
+        let Some(operation) = state.logins.as_mut() else {
+            return;
+        };
+        let Some((account, ticket)) =
+            operation.take_selection(query, &binding, selection.account_id())
         else {
             return;
         };
-        let Some(operation) = state
-            .logins
-            .as_mut()
-            .filter(|op| op.query == query && !op.approving)
-        else {
-            return;
-        };
-        operation.approving = true;
         operation.task.abort();
         let view = self.web_view.downgrade();
         let inline = operation.inline.is_some();
@@ -1048,23 +1188,8 @@ impl EngineTab {
             .as_ref()
             .is_some_and(|target| target.username_only);
         operation.task = glib::MainContext::ref_thread_default().spawn_local(async move {
-            let outcome = if username_only {
-                match view.upgrade() {
-                    Some(view) => {
-                        evaluate_login_fill(
-                            &view,
-                            &origin,
-                            &document_id,
-                            account.username_argument(),
-                            true,
-                        )
-                        .await
-                    }
-                    None => LoginFillOutcome::Unavailable,
-                }
-            } else {
-                request_login_fill(view, origin, document_id, account.id, inline).await
-            };
+            let outcome =
+                fill_selected_login(view, binding, account, ticket, inline, username_only).await;
             send_event(
                 &events,
                 Event::LoginFillFinished {
@@ -1386,10 +1511,10 @@ impl EngineState {
             Command::FillLogin {
                 tab,
                 query,
-                account,
+                selection,
             } => {
                 self.with_tab(tab, |t| {
-                    t.fill_login(tab, query, account, self.events.clone())
+                    t.fill_login(tab, query, selection, self.events.clone())
                 });
             }
             Command::CancelLogins { tab, query } => {
@@ -2383,6 +2508,93 @@ mod tests {
         drop(second);
         drop(third);
         assert!(PasskeySlot::acquire().is_some());
+    }
+
+    fn fixture_login_operation(
+        context: &glib::MainContext,
+        binding: LoginBinding,
+        ticket: Option<enpass::SecretString>,
+    ) -> LoginOperation {
+        LoginOperation {
+            query: 7,
+            binding,
+            inline: None,
+            choices: Some(LoginChoices {
+                accounts: vec![enpass::LoginAccount {
+                    id: "fixture-id".into(),
+                    title: "Fixture".into(),
+                    username: "fixture-user".into(),
+                }],
+                ticket,
+            }),
+            task: context.spawn_local(async {}),
+        }
+    }
+
+    #[test]
+    fn picker_ticket_is_consumed_once_for_the_listed_account_and_bound_document() {
+        let context = glib::MainContext::new();
+        let _guard = context.acquire().unwrap();
+        let binding = LoginBinding {
+            origin: "https://example.com".into(),
+            document: "document-1".into(),
+        };
+        let ticket = serde_json::from_str(r#""synthetic-ticket""#).unwrap();
+        let mut operation = fixture_login_operation(&context, binding.clone(), Some(ticket));
+        let different_origin = LoginBinding {
+            origin: "https://other.example".into(),
+            ..binding.clone()
+        };
+        let replacement_document = LoginBinding {
+            document: "document-2".into(),
+            ..binding.clone()
+        };
+        assert!(
+            operation
+                .take_selection(7, &different_origin, "fixture-id")
+                .is_none()
+        );
+        assert!(
+            operation
+                .take_selection(7, &replacement_document, "fixture-id")
+                .is_none()
+        );
+        assert!(
+            operation
+                .take_selection(8, &binding, "fixture-id")
+                .is_none()
+        );
+        assert!(
+            operation
+                .take_selection(7, &binding, "unlisted-account")
+                .is_none()
+        );
+        let (account, ticket) = operation.take_selection(7, &binding, "fixture-id").unwrap();
+        assert_eq!(account.username, "fixture-user");
+        assert_eq!(ticket.unwrap().as_str(), "synthetic-ticket");
+        assert!(
+            operation
+                .take_selection(7, &binding, "fixture-id")
+                .is_none()
+        );
+        operation.task.abort();
+    }
+
+    #[test]
+    fn cancel_login_operation_discards_metadata_and_ticket() {
+        let context = glib::MainContext::new();
+        let _guard = context.acquire().unwrap();
+        let binding = LoginBinding {
+            origin: "https://example.com".into(),
+            document: "document-1".into(),
+        };
+        let ticket = serde_json::from_str(r#""synthetic-ticket""#).unwrap();
+        let mut state = ViewPasskeys {
+            logins: Some(fixture_login_operation(&context, binding, Some(ticket))),
+            ..Default::default()
+        };
+        state.cancel_logins();
+        assert!(state.logins.is_none());
     }
 
     #[test]

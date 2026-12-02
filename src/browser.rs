@@ -69,6 +69,7 @@ use bookmarks_panel::BookmarksPanel;
 use config_page::{ConfigEvent, ConfigPage};
 use history_panel::HistoryPanel;
 use logins::Logins;
+pub use logins::NativeLoginSelection;
 use panel_manager::{PanelPopup, PanelSettings, is_panel_settings_url};
 use panel_nav::NavPopups;
 use sidebar::{DraggedTab, DropMarker};

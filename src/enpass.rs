@@ -1,7 +1,9 @@
 //! Enpass's one-request-per-connection browser sign-in protocol.
 use std::ffi::OsString;
 use std::fmt;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use anyhow::{Context, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -231,17 +233,53 @@ impl fmt::Debug for LoginList {
     }
 }
 
+/// One comparison code for this browser process, never obtained from a page.
+pub fn picker_code() -> &'static str {
+    static CODE: OnceLock<String> = OnceLock::new();
+    CODE.get_or_init(|| {
+        let mut bytes = [0; 4];
+        std::fs::File::open("/dev/urandom")
+            .and_then(|mut file| file.read_exact(&mut bytes))
+            .expect("read random Enpass pairing code");
+        format!("{:08x}", u32::from_be_bytes(bytes))
+    })
+}
+
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum LoginRequest<'a> {
-    Logins { origin: &'a str },
-    Password { origin: &'a str, id: &'a str },
+    Logins {
+        origin: &'a str,
+    },
+    PickerLogins {
+        origin: &'a str,
+        document: &'a str,
+        code: &'a str,
+    },
+    PickerFill {
+        origin: &'a str,
+        document: &'a str,
+        ticket: &'a str,
+        id: &'a str,
+    },
 }
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum LoginsReply {
     Logins { accounts: Vec<LoginAccount> },
+    Locked,
+    Error,
+}
+
+// Deliberately not Debug; the engine must keep the ticket out of UI events.
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum PickerLoginsReply {
+    PickerLogins {
+        accounts: Vec<LoginAccount>,
+        ticket: SecretString,
+    },
     Locked,
     Error,
 }
@@ -299,8 +337,31 @@ pub async fn query_logins(origin: &str) -> LoginList {
     }
 }
 
-pub async fn request_password(origin: &str, id: &str) -> Result<Option<PasswordReply>> {
-    request(&LoginRequest::Password { origin, id }).await
+pub async fn query_picker_logins(
+    origin: &str,
+    document: &str,
+) -> Result<Option<PickerLoginsReply>> {
+    request(&LoginRequest::PickerLogins {
+        origin,
+        document,
+        code: picker_code(),
+    })
+    .await
+}
+
+pub async fn request_picker_fill(
+    origin: &str,
+    document: &str,
+    ticket: SecretString,
+    id: &str,
+) -> Result<Option<PasswordReply>> {
+    request(&LoginRequest::PickerFill {
+        origin,
+        document,
+        ticket: ticket.as_str(),
+        id,
+    })
+    .await
 }
 
 fn encode_frame(value: &impl Serialize) -> Result<Vec<u8>> {
@@ -713,11 +774,21 @@ mod tests {
                 serde_json::json!({"type":"logins", "origin":origin}),
             ),
             (
-                LoginRequest::Password {
+                LoginRequest::PickerLogins {
                     origin,
+                    document: "document-a",
+                    code: "1234abcd",
+                },
+                serde_json::json!({"type":"picker_logins", "origin":origin, "document":"document-a", "code":"1234abcd"}),
+            ),
+            (
+                LoginRequest::PickerFill {
+                    origin,
+                    document: "document-a",
+                    ticket: "synthetic-ticket",
                     id: "account-2",
                 },
-                serde_json::json!({"type":"password", "origin":origin, "id":"account-2"}),
+                serde_json::json!({"type":"picker_fill", "origin":origin, "document":"document-a", "ticket":"synthetic-ticket", "id":"account-2"}),
             ),
         ] {
             let frame = encode_frame(&request).unwrap();
@@ -761,6 +832,41 @@ mod tests {
         assert!(matches!(
             serde_json::from_str(r#"{"type":"error","message":"bad origin"}"#).unwrap(),
             LoginsReply::Error
+        ));
+    }
+
+    #[test]
+    fn picker_code_is_eight_hex_digits_and_stable_in_process() {
+        let code = picker_code();
+        assert_eq!(code.len(), 8);
+        assert!(code.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        assert_eq!(code, picker_code());
+    }
+
+    #[test]
+    fn picker_list_requires_a_ticket_and_rejects_metadata_only_replies() {
+        let reply = serde_json::from_str::<PickerLoginsReply>(
+            r#"{"type":"picker_logins","accounts":[{"id":"one","title":"Test","username":"fixture-user"}],"ticket":"synthetic-ticket"}"#,
+        )
+        .unwrap();
+        let PickerLoginsReply::PickerLogins { accounts, ticket } = reply else {
+            panic!("expected picker accounts and ticket");
+        };
+        assert_eq!(accounts[0].id, "one");
+        assert_eq!(ticket.as_str(), "synthetic-ticket");
+        for invalid in [
+            r#"{"type":"picker_logins","accounts":[]}"#,
+            r#"{"type":"logins","accounts":[]}"#,
+        ] {
+            assert!(serde_json::from_str::<PickerLoginsReply>(invalid).is_err());
+        }
+        assert!(matches!(
+            serde_json::from_str(r#"{"type":"locked"}"#).unwrap(),
+            PickerLoginsReply::Locked
+        ));
+        assert!(matches!(
+            serde_json::from_str(r#"{"type":"error"}"#).unwrap(),
+            PickerLoginsReply::Error
         ));
     }
 

@@ -23,13 +23,32 @@ pub(super) struct Logins {
 struct Popup {
     tab: TabId,
     query: u64,
+    password_picker: bool,
     content: Content,
+}
+
+/// Constructed only by the native account row selection handler.
+/// The engine resolves the account from its own list, not client-supplied metadata.
+pub struct NativeLoginSelection {
+    account_id: String,
+}
+
+impl NativeLoginSelection {
+    pub(crate) fn account_id(&self) -> &str {
+        &self.account_id
+    }
+}
+
+impl std::fmt::Debug for NativeLoginSelection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("NativeLoginSelection(<redacted>)")
+    }
 }
 
 enum Content {
     Loading,
     Accounts(Vec<LoginAccount>),
-    Approving,
+    Filling,
     Message(&'static str),
 }
 
@@ -111,6 +130,7 @@ impl Browser {
         self.logins.popup = Some(Popup {
             tab,
             query,
+            password_picker: !inline.as_ref().is_some_and(|target| target.username_only),
             content: Content::Loading,
         });
         self.logins.focus.focus(window, cx);
@@ -160,7 +180,7 @@ impl Browser {
     fn select_login(
         &mut self,
         query: u64,
-        account: LoginAccount,
+        account_id: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -170,12 +190,12 @@ impl Browser {
         if !matches!(popup.content, Content::Accounts(_)) {
             return;
         }
-        popup.content = Content::Approving;
+        popup.content = Content::Filling;
         self.logins.focus.focus(window, cx);
         self.engine.send(Command::FillLogin {
             tab: popup.tab,
             query,
-            account,
+            selection: NativeLoginSelection { account_id },
         });
         cx.notify();
     }
@@ -209,24 +229,34 @@ impl Browser {
                     .p_1()
                     .shadow_lg()
                     .occlude()
-                    .child(
-                        div()
-                            .px_2()
-                            .py_1()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child("Enpass logins"),
-                    )
+                    .child(render_header(popup))
                     .child(render_content(popup, cx)),
             ),
         ))
     }
 }
 
+fn render_header(popup: &Popup) -> Div {
+    let title = div()
+        .flex()
+        .justify_between()
+        .items_center()
+        .px_2()
+        .py_1()
+        .text_sm()
+        .font_weight(FontWeight::MEDIUM)
+        .child("Enpass logins");
+    if popup.password_picker {
+        title.child(format!("Browser code: {}", crate::enpass::picker_code()))
+    } else {
+        title
+    }
+}
+
 fn render_content(popup: &Popup, cx: &mut Context<Browser>) -> AnyElement {
     let message = match &popup.content {
         Content::Loading => "Looking up saved logins…",
-        Content::Approving => "Approve fill in Enpass",
+        Content::Filling => "Filling login…",
         Content::Message(message) => message,
         Content::Accounts(accounts) => {
             return div()
@@ -257,7 +287,7 @@ fn render_account(
     account: &LoginAccount,
     cx: &mut Context<Browser>,
 ) -> Button {
-    let selected = account.clone();
+    let selected = account.id.clone();
     Button::new(("enpass-account", index))
         .ghost()
         .accessibility_label(format!("{}, {}", account.title, account.username))
