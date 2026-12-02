@@ -170,7 +170,7 @@ the helper. `scripts/security_key_check.py` verifies that cancelling a pending s
 | `Event::LoginEligibility { tab, eligible }` | Reports whether the tab has a supported committed origin. Navigation start clears eligibility; commit sets it from the new origin. |
 | `Command::QueryLogins { tab, query }` | Replaces the previous query for the tab and sends `logins` for its committed origin. |
 | `Event::Logins { tab, query, result }` | Returns `Accounts`, `Locked`, or `Unavailable`. The picker ignores results for a different tab or query. |
-| `Command::FillLogin { tab, query, id }` | Starts `password` for the selected ID if the query still matches, has not started approval, and has a bound document. |
+| `Command::FillLogin` | A native row selection names an account from the current lookup. Username-only selection uses metadata; password selection spends the engine-held ticket through `picker_fill`. Enpass controls session pairing; the engine checks the document again before filling. |
 | `Command::CancelLogins { tab, query }` | Aborts the matching operation. |
 | `Event::LoginFillFinished { tab, query, outcome }` | Reports `Filled`, `Denied`, `NoField`, or `Unavailable` for a completed fill operation. |
 
