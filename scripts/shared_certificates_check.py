@@ -105,7 +105,7 @@ def run(out, binary):
                 check.navigate(url)
                 private_accepted = received.wait(3)
                 if not private_accepted:
-                    check.tls_error_page()
+                    page_text(check, "This connection is not private")
                 check.navigate("about:certificates")
                 page_text(check, "normal browser window")
             # Recreate the previous on-disk format in a fresh profile. Start the
