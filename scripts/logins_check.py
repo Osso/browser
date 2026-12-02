@@ -138,6 +138,7 @@ def check_key(seat, origin, fixture):
         present = seat.screenshot("key-visible-on-localhost")
         after = icon_brightness(present, KEY)
         if after > before + 40:
+            wait_text(seat, "login-form-ready", "Waiting for credentials")
             print(
                 f"PASS key icon brightness {before} -> {after}: {present}", flush=True
             )
@@ -230,6 +231,7 @@ def check_inline(seat, origin, fake):
 
 def check_fill(seat, origin, fake):
     navigate(seat, origin + "/logins-form.html?escaped")
+    wait_text(seat, "toolbar-form-ready", "Login fixture")
     seat.click(*KEY)
     expect_request(fake, origin, "logins")
     popup_text(
