@@ -8,7 +8,7 @@ class Input {
   #value = '';
   events = [];
   constructor(type, form = {}, options = {}) {
-    Object.assign(this, { type, form, ...options });
+    Object.assign(this, { type, form, isConnected: true, ...options });
   }
   get value() { return this.#value; }
   set value(value) { this.#value = value; }
@@ -18,15 +18,19 @@ class Input {
   dispatchEvent(event) { this.events.push([event.type, this.#value, event.bubbles]); }
 }
 
-function run(inputs, { pageOrigin = 'https://example.test', documentId = 'doc', subframe = false } = {}) {
+function run(inputs, {
+  pageOrigin = 'https://example.test', documentId = 'doc', subframe = false,
+  inline = false, target, targetType, username = 'alex@test', password = 'pass"word',
+} = {}) {
   const self = { origin: pageOrigin };
   inputs.forEach((input, index) => {
     const left = 10 + index * 50;
     input.rect ??= { left, right: left + 40, top: 10, bottom: 40 };
   });
-  return vm.runInNewContext(`${source}('https://example.test', 'doc', 'alex@test', 'pass"word')`, {
+  return vm.runInNewContext(`${source}('https://example.test', 'doc', ${JSON.stringify(username)}, ${JSON.stringify(password)}, ${inline})`, {
     document: {
       querySelectorAll: () => inputs,
+      contains: (input) => inputs.includes(input),
       elementFromPoint(x, y) {
         if (x < 0 || x >= 500 || y < 0 || y >= 500) return null;
         const input = inputs.find(({ rect }) =>
@@ -39,6 +43,8 @@ function run(inputs, { pageOrigin = 'https://example.test', documentId = 'doc', 
     self,
     top: subframe ? {} : self,
     __enpassDocument: documentId,
+    __enpassFillTarget: target,
+    __enpassFillTargetType: targetType,
     innerWidth: 500,
     innerHeight: 500,
     getComputedStyle: (node) => ({
@@ -123,6 +129,71 @@ test('hit-tests the viewport intersection and accepts the field’s label', () =
   password.hit = { localName: 'label', control: password };
   assert.equal(run([password]), true);
   assert.equal(password.value, 'pass"word');
+});
+
+test('inline username selection fills only the exact selected username', () => {
+  const form = {};
+  const username = new Input('email', form);
+  const password = new Input('password', form);
+  assert.equal(run([username, password], {
+    inline: true, target: username, targetType: 'email', password: null,
+  }), true);
+  assert.equal(username.value, 'alex@test');
+  assert.deepEqual(username.events.map(([type]) => type), ['input', 'change']);
+  assert.equal(password.value, '');
+  assert.deepEqual(password.events, []);
+});
+
+test('inline password selection fills only its preceding same-form username and target', () => {
+  const form = {};
+  const otherFormUsername = new Input('text', {});
+  const username = new Input('email', form);
+  const password = new Input('password', form);
+  const laterPassword = new Input('password', form);
+  assert.equal(run([otherFormUsername, username, password, laterPassword], {
+    inline: true, target: password, targetType: 'password',
+  }), true);
+  assert.equal(otherFormUsername.value, '');
+  assert.equal(username.value, 'alex@test');
+  assert.equal(password.value, 'pass"word');
+  assert.equal(laterPassword.value, '');
+  assert.deepEqual(laterPassword.events, []);
+});
+
+test('inline fill rejects a detached, replaced, retyped, or hidden target', () => {
+  const detached = new Input('password', {}, { isConnected: false });
+  const selected = new Input('password');
+  const replacement = new Input('password');
+  const retyped = new Input('email');
+  const hidden = new Input('password', {}, { visibility: 'hidden' });
+  for (const [inputs, target, targetType] of [
+    [[detached], detached, 'password'],
+    [[replacement], selected, 'password'],
+    [[retyped], retyped, 'password'],
+    [[hidden], hidden, 'password'],
+  ]) {
+    assert.equal(run(inputs, { inline: true, target, targetType }), false);
+    for (const input of inputs) {
+      assert.equal(input.value, '');
+      assert.deepEqual(input.events, []);
+    }
+  }
+});
+
+test('inline mode requires credentials to match the selected field kind', () => {
+  const username = new Input('text');
+  assert.equal(run([username], {
+    inline: true, target: username, targetType: 'text', password: 'unexpected',
+  }), false);
+  assert.equal(username.value, '');
+  assert.deepEqual(username.events, []);
+
+  const password = new Input('password');
+  assert.equal(run([password], {
+    inline: true, target: password, targetType: 'password',
+  }), false);
+  assert.equal(password.value, '');
+  assert.deepEqual(password.events, []);
 });
 
 test('does not fill anything if no password field is exposed', () => {
