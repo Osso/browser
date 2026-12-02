@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import re
+import tempfile
 from collections import defaultdict
 from pathlib import Path
 
@@ -158,8 +159,11 @@ def build(input_file, output_dir):
         if path.exists() and path.samefile(input_file):
             raise ValueError(f"output would overwrite the input snapshot: {path}")
     output_dir.mkdir(parents=True, exist_ok=True)
-    for path, value in outputs.items():
-        write_json(path, value)
+    with tempfile.TemporaryDirectory(dir=output_dir) as staging:
+        for path, value in outputs.items():
+            write_json(Path(staging) / path.name, value)
+        for path in outputs:
+            (Path(staging) / path.name).replace(path)
 
 
 def main():

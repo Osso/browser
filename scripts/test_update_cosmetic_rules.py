@@ -1,5 +1,6 @@
 import hashlib
 import json
+import resource
 import subprocess
 import sys
 import tempfile
@@ -256,6 +257,32 @@ class CosmeticRulesTest(unittest.TestCase):
                     self.assertEqual(
                         {p.name: p.read_bytes() for p in output.iterdir()}, previous
                     )
+
+    def test_failed_asset_write_preserves_the_complete_previous_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, output = root / "list.txt", root / "assets"
+            args = [sys.executable, SCRIPT, source, "--output-dir", output]
+            source.write_text("reddit.com##shreddit-ad-post\n")
+            subprocess.run(args, check=True)
+            previous = {p.name: p.read_bytes() for p in output.iterdir()}
+            source.write_text(
+                "example.org##.new\n"
+                + "".join(f"@@||domain{i}.example^$elemhide\n" for i in range(65))
+            )
+            result = subprocess.run(
+                args,
+                capture_output=True,
+                text=True,
+                preexec_fn=lambda: resource.setrlimit(
+                    resource.RLIMIT_FSIZE, (512, 512)
+                ),
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("File too large", result.stderr)
+            self.assertEqual(
+                {p.name: p.read_bytes() for p in output.iterdir()}, previous
+            )
 
     def test_bundled_list_contains_reddit_feed_selector(self):
         rules = json.loads((ASSETS / "cosmetic-rules.json").read_text())
