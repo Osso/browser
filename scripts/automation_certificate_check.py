@@ -115,17 +115,17 @@ def check_automation(binary, out, env, http_url, tls_url, received):
                 for window in windows
             ), windows
 
-            status, value = webdriver_request(
-                base, path + "/url", "POST", {"url": tls_url}
-            )
-            assert status == 400 and value.get("error") == "insecure certificate", (
-                status,
-                value,
-            )
+            # WebKit handles the TLS failure by loading our local error document,
+            # so WebDriver reports successful navigation to that document (not
+            # successful TLS). Require the rendered error and no server request.
+            webdriver_ok(base, path + "/url", "POST", {"url": tls_url})
+            check = SiteCheck(seat, "")
+            check.label = "tls-rejection"
+            check.tls_error_page()
             assert not received.is_set(), "automation inherited the normal TLS approval"
-            seat.screenshot("tls-rejection")
             print(
-                f"PASS WebDriver TLS navigation rejected: {value['error']}", flush=True
+                "PASS WebDriver navigation displayed the TLS error page; no HTTPS request reached the fixture",
+                flush=True,
             )
 
             webdriver_ok(base, path + "/url", "POST", {"url": http_url})
@@ -133,7 +133,6 @@ def check_automation(binary, out, env, http_url, tls_url, received):
 
             # Native internal pages are not WebKit DOM documents. Exercise the
             # browser's address bar in the same automation process instead.
-            check = SiteCheck(seat, "")
             check.label = "native-admin-denied"
             check.navigate(ADMIN_URL)
 
