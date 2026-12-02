@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import sqlite3
+import stat
 import struct
 import sys
 import tempfile
@@ -292,6 +293,31 @@ def render_toml(entries):
     return "".join(result).rstrip() + "\n" if result else ""
 
 
+def write_config(path, contents):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    mode = 0o600
+    try:
+        existing = os.open(path, os.O_WRONLY)
+    except FileNotFoundError:
+        pass
+    else:
+        with os.fdopen(existing, "wb") as file:
+            current = os.fstat(file.fileno()).st_mode
+            if not stat.S_ISREG(current):
+                file.write(contents)
+                return
+            mode = current & 0o777
+
+    with tempfile.TemporaryDirectory(dir=path.parent) as directory:
+        pending = Path(directory) / "containers.toml"
+        with pending.open("xb") as file:
+            file.write(contents)
+            file.flush()
+            os.fchmod(file.fileno(), mode)
+            os.fsync(file.fileno())
+        pending.replace(path)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     default_config = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
@@ -300,18 +326,13 @@ def main():
         "--out", type=Path, default=Path(default_config) / "browser/containers.toml"
     )
     args = parser.parse_args()
-    profile, out = args.profile.expanduser().resolve(), args.out.expanduser()
-    if out.resolve().is_relative_to(profile):
+    profile, out = args.profile.expanduser().resolve(), args.out.expanduser().resolve()
+    if out.is_relative_to(profile):
         parser.error("the output cannot be inside the read-only Firefox profile")
     try:
         entries, nonpublic, unreadable = import_containers(profile)
         contents = render_toml(entries).encode("utf-8")
-        out.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with os.fdopen(
-            os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600),
-            "wb",
-        ) as file:
-            file.write(contents)
+        write_config(out, contents)
     except (KeyError, OSError, ValueError, sqlite3.Error) as error:
         parser.exit(1, f"Import failed: {error}\n")
     for entry in entries:

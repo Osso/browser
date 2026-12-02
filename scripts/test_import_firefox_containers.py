@@ -1,5 +1,6 @@
 import json
 import os
+import resource
 import sqlite3
 import subprocess
 import sys
@@ -109,10 +110,14 @@ class ImportFirefoxContainersTest(unittest.TestCase):
             PRAGMA wal_autocheckpoint = 0;
         """)
 
-    def run_import(self, *args):
+    def run_import(self, *args, file_limit=None):
+        def limit_file_size():
+            resource.setrlimit(resource.RLIMIT_FSIZE, (file_limit, file_limit))
+
         return subprocess.run(
             [sys.executable, SCRIPT, "--profile", self.profile, *args],
             env={**os.environ, "XDG_CONFIG_HOME": str(self.config)},
+            preexec_fn=limit_file_size if file_limit is not None else None,
             capture_output=True,
             check=False,
             text=True,
@@ -212,6 +217,38 @@ class ImportFirefoxContainersTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Import failed:", result.stderr)
         self.assertEqual(output.read_bytes(), original)
+
+    def test_write_failure_keeps_the_complete_previous_config(self):
+        containers = self.profile / "containers.json"
+        data = json.loads(containers.read_bytes())
+        # This name appears twice in the output (display name and generated ID).
+        data["identities"][0]["name"] = "a" * 40000
+        containers.write_text(json.dumps(data), encoding="utf-8")
+        self.config.mkdir()
+        output = self.config / "containers.toml"
+        original = b'[[container]]\nid = "original"\n'
+        output.write_bytes(original)
+
+        result = self.run_import("--out", output, file_limit=65536)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("File too large", result.stderr)
+        self.assertEqual(output.read_bytes(), original)
+        self.assertEqual(list(self.config.iterdir()), [output])
+
+    def test_replaces_symlink_target_and_preserves_mode(self):
+        self.config.mkdir()
+        target = self.config / "actual.toml"
+        target.write_bytes(b"# previous config")
+        target.chmod(0o640)
+        link = self.config / "linked.toml"
+        link.symlink_to(target.name)
+        result = self.run_import("--out", link)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(link.readlink(), Path(target.name))
+        self.assertEqual(
+            tomllib.loads(target.read_text())["container"][0]["id"], "google"
+        )
+        self.assertEqual(target.stat().st_mode & 0o777, 0o640)
 
     def test_explicit_output_leaves_default_unused_and_refuses_profile_output(self):
         output = self.config.parent / "custom.toml"
