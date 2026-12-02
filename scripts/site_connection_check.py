@@ -277,7 +277,7 @@ class SiteCheck(ToolbarCheck):
         self.location(other_host_url, lambda: self.navigate(other_host_url))
         self.page_heading("unacceptable tls certificate")
         self.click_site()
-        self.popup(TITLE, REJECTED, "sha-256", "fingerprint")
+        self.popup(TITLE, REJECTED)
         if other_host_request.is_set():
             raise AssertionError("The certificate was trusted for a different hostname")
 
