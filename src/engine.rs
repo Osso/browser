@@ -48,6 +48,12 @@ use windows::WindowLayout;
 
 pub type TabId = u64;
 
+#[derive(Clone, Debug)]
+pub struct InlineLogin {
+    document: String,
+    pub username_only: bool,
+}
+
 #[derive(Debug)]
 pub enum Command {
     /// Creates a tab whose frames go to `surface`, a `wl_surface` GPUI keeps
@@ -107,11 +113,12 @@ pub enum Command {
     QueryLogins {
         tab: TabId,
         query: u64,
+        inline: Option<InlineLogin>,
     },
     FillLogin {
         tab: TabId,
         query: u64,
-        id: String,
+        account: enpass::LoginAccount,
     },
     CancelLogins {
         tab: TabId,
@@ -237,6 +244,10 @@ pub enum Event {
     Cursor {
         tab: TabId,
         cursor: PageCursor,
+    },
+    OpenInlineLogins {
+        tab: TabId,
+        target: InlineLogin,
     },
     LoginEligibility {
         tab: TabId,
@@ -520,6 +531,14 @@ fn enpass_content_manager() -> UserContentManager {
         &[],
         &[],
     ));
+    manager.add_script(&UserScript::for_world(
+        include_str!("../assets/enpass/inline.js"),
+        frames,
+        timing,
+        ENPASS_WORLD,
+        &[],
+        &[],
+    ));
     manager
 }
 
@@ -533,6 +552,10 @@ struct BoundPasskeyMessage {
 #[derive(serde::Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum PasskeyMessage {
+    OpenLogins {
+        document_origin: String,
+        username_only: bool,
+    },
     Get {
         id: String,
         #[serde(flatten)]
@@ -577,6 +600,7 @@ struct PendingPasskey {
 
 struct LoginOperation {
     query: u64,
+    inline: Option<InlineLogin>,
     approving: bool,
     task: glib::JoinHandle<()>,
 }
@@ -630,11 +654,17 @@ type ViewPasskeyState = Rc<RefCell<ViewPasskeys>>;
 type PasskeyRouter = Rc<RefCell<HashMap<String, BoundPasskeyView>>>;
 
 struct BoundPasskeyView {
+    tab: TabId,
     view: glib::WeakRef<WebView>,
     state: std::rc::Weak<RefCell<ViewPasskeys>>,
 }
 
-fn bind_passkey_document(view: &WebView, state: &ViewPasskeyState, router: &PasskeyRouter) {
+fn bind_passkey_document(
+    tab: TabId,
+    view: &WebView,
+    state: &ViewPasskeyState,
+    router: &PasskeyRouter,
+) {
     let id = glib::uuid_string_random().to_string();
     let mut passkeys = state.borrow_mut();
     passkeys.invalidate_document(router);
@@ -643,6 +673,7 @@ fn bind_passkey_document(view: &WebView, state: &ViewPasskeyState, router: &Pass
     router.borrow_mut().insert(
         id.clone(),
         BoundPasskeyView {
+            tab,
             view: view.downgrade(),
             state: Rc::downgrade(state),
         },
@@ -672,22 +703,26 @@ fn connect_enpass(
     let state = ViewPasskeyState::default();
     let navigation = state.clone();
     let documents = router.clone();
+    connect_passkey_messages(web_view, router, events.clone());
     let events = events.clone();
     web_view.connect_load_changed(move |view, event| {
         use wpe_webkit::LoadEvent;
         match event {
             LoadEvent::Started => navigation.borrow_mut().invalidate_document(&documents),
-            LoadEvent::Committed => bind_passkey_document(view, &navigation, &documents),
+            LoadEvent::Committed => bind_passkey_document(tab, view, &navigation, &documents),
             _ => return,
         }
         let eligible = navigation.borrow().committed_origin.is_some();
         send_event(&events, Event::LoginEligibility { tab, eligible });
     });
-    connect_passkey_messages(web_view, router);
     state
 }
 
-fn connect_passkey_messages(web_view: &WebView, router: &PasskeyRouter) {
+fn connect_passkey_messages(
+    web_view: &WebView,
+    router: &PasskeyRouter,
+    events: UnboundedSender<Event>,
+) {
     let manager = web_view
         .user_content_manager()
         .expect("WebView content manager");
@@ -712,7 +747,7 @@ fn connect_passkey_messages(web_view: &WebView, router: &PasskeyRouter) {
                 reply.return_error_message("Invalid Enpass message");
                 return true;
             };
-            route_passkey_message(&documents, &json, respond);
+            route_passkey_message(&documents, &json, respond, &events);
             true
         },
     );
@@ -721,7 +756,12 @@ fn connect_passkey_messages(web_view: &WebView, router: &PasskeyRouter) {
     }
 }
 
-fn route_passkey_message(router: &PasskeyRouter, json: &str, respond: PasskeyResponder) {
+fn route_passkey_message(
+    router: &PasskeyRouter,
+    json: &str,
+    respond: PasskeyResponder,
+    events: &UnboundedSender<Event>,
+) {
     if !enpass::page_message_within_bounds(json) {
         respond(serde_json::json!({"type": "not_allowed"}));
         return;
@@ -733,23 +773,39 @@ fn route_passkey_message(router: &PasskeyRouter, json: &str, respond: PasskeyRes
     let binding = router
         .borrow()
         .get(&message.document_id)
-        .and_then(|binding| Some((binding.view.upgrade()?, binding.state.upgrade()?)));
-    let Some((view, state)) = binding else {
+        .and_then(|binding| {
+            Some((
+                binding.tab,
+                binding.view.upgrade()?,
+                binding.state.upgrade()?,
+            ))
+        });
+    let Some((tab, view, state)) = binding else {
         respond(serde_json::json!({"type": "cancelled"}));
         return;
     };
-    dispatch_passkey_message(&state, &view, message.message, respond);
-}
-
-fn dispatch_passkey_message(
-    state: &ViewPasskeyState,
-    view: &WebView,
-    message: PasskeyMessage,
-    respond: PasskeyResponder,
-) {
-    match message {
+    match message.message {
+        PasskeyMessage::OpenLogins {
+            document_origin,
+            username_only,
+        } => {
+            let origin = state
+                .borrow()
+                .committed_uri(&view)
+                .and_then(|uri| enpass::origin_of(&uri));
+            if origin.as_deref() != Some(&document_origin) {
+                respond(serde_json::json!({"type":"not_allowed"}));
+                return;
+            }
+            let target = InlineLogin {
+                document: message.document_id,
+                username_only,
+            };
+            send_event(events, Event::OpenInlineLogins { tab, target });
+            respond(serde_json::json!({}));
+        }
         PasskeyMessage::Get { id, page } => {
-            start_passkey_request(state, view, id, page, respond);
+            start_passkey_request(&state, &view, id, page, respond);
         }
         PasskeyMessage::Cancel { id } => {
             let mut state = state.borrow_mut();
@@ -839,7 +895,7 @@ fn passkey_reply(result: anyhow::Result<enpass::Reply>, client_data: &str) -> se
 const LOGIN_FILL_BODY: &str = concat!(
     "return ",
     include_str!("../assets/enpass/fill.js"),
-    "(origin, documentId, ...JSON.parse(login));",
+    "(origin, documentId, ...JSON.parse(login), inline);",
 );
 
 async fn request_login_fill(
@@ -847,6 +903,7 @@ async fn request_login_fill(
     origin: String,
     document_id: String,
     id: String,
+    inline: bool,
 ) -> LoginFillOutcome {
     let credentials = match enpass::request_password(&origin, &id).await {
         Ok(Some(enpass::PasswordReply::Password(credentials))) => credentials,
@@ -864,20 +921,28 @@ async fn request_login_fill(
     if current_origin.as_ref() != Some(&origin) {
         return LoginFillOutcome::Unavailable;
     }
-    evaluate_login_fill(&view, &origin, &document_id, credentials).await
+    evaluate_login_fill(
+        &view,
+        &origin,
+        &document_id,
+        credentials.into_json_argument(),
+        inline,
+    )
+    .await
 }
 
 async fn evaluate_login_fill(
     view: &WebView,
     origin: &str,
     document_id: &str,
-    credentials: enpass::LoginPassword,
+    login: enpass::SecretString,
+    inline: bool,
 ) -> LoginFillOutcome {
     let evaluation = {
         let args = glib::VariantDict::new(None);
         args.insert("origin", origin);
         args.insert("documentId", document_id);
-        let login = credentials.into_json_argument();
+        args.insert("inline", inline);
         args.insert("login", login.as_str());
         view.call_async_javascript_function_future(
             LOGIN_FILL_BODY,
@@ -910,10 +975,19 @@ struct EngineTab {
 }
 
 impl EngineTab {
-    fn query_logins(&self, tab: TabId, query: u64, events: UnboundedSender<Event>) {
+    fn query_logins(
+        &self,
+        tab: TabId,
+        query: u64,
+        inline: Option<InlineLogin>,
+        events: UnboundedSender<Event>,
+    ) {
         let mut state = self.passkeys.borrow_mut();
         state.cancel_logins();
-        let Some(origin) = state.committed_origin.clone() else {
+        let bound = inline
+            .as_ref()
+            .is_none_or(|target| state.document_id.as_ref() == Some(&target.document));
+        let Some(origin) = state.committed_origin.clone().filter(|_| bound) else {
             send_event(
                 &events,
                 Event::Logins {
@@ -930,12 +1004,19 @@ impl EngineTab {
         });
         state.logins = Some(LoginOperation {
             query,
+            inline,
             approving: false,
             task,
         });
     }
 
-    fn fill_login(&self, tab: TabId, query: u64, id: String, events: UnboundedSender<Event>) {
+    fn fill_login(
+        &self,
+        tab: TabId,
+        query: u64,
+        account: enpass::LoginAccount,
+        events: UnboundedSender<Event>,
+    ) {
         let mut state = self.passkeys.borrow_mut();
         let (Some(origin), Some(document_id)) =
             (state.committed_origin.clone(), state.document_id.clone())
@@ -952,8 +1033,29 @@ impl EngineTab {
         operation.approving = true;
         operation.task.abort();
         let view = self.web_view.downgrade();
+        let inline = operation.inline.is_some();
+        let username_only = operation
+            .inline
+            .as_ref()
+            .is_some_and(|target| target.username_only);
         operation.task = glib::MainContext::ref_thread_default().spawn_local(async move {
-            let outcome = request_login_fill(view, origin, document_id, id).await;
+            let outcome = if username_only {
+                match view.upgrade() {
+                    Some(view) => {
+                        evaluate_login_fill(
+                            &view,
+                            &origin,
+                            &document_id,
+                            account.username_argument(),
+                            true,
+                        )
+                        .await
+                    }
+                    None => LoginFillOutcome::Unavailable,
+                }
+            } else {
+                request_login_fill(view, origin, document_id, account.id, inline).await
+            };
             send_event(
                 &events,
                 Event::LoginFillFinished {
@@ -1132,11 +1234,19 @@ impl EngineState {
             Command::TabSnapshot { tab, request, crop } => self.with_tab(tab, |t| {
                 request_tab_snapshot(&t.web_view, tab, request, crop, self.events.clone());
             }),
-            Command::QueryLogins { tab, query } => {
-                self.with_tab(tab, |t| t.query_logins(tab, query, self.events.clone()));
+            Command::QueryLogins { tab, query, inline } => {
+                self.with_tab(tab, |t| {
+                    t.query_logins(tab, query, inline, self.events.clone())
+                });
             }
-            Command::FillLogin { tab, query, id } => {
-                self.with_tab(tab, |t| t.fill_login(tab, query, id, self.events.clone()));
+            Command::FillLogin {
+                tab,
+                query,
+                account,
+            } => {
+                self.with_tab(tab, |t| {
+                    t.fill_login(tab, query, account, self.events.clone())
+                });
             }
             Command::CancelLogins { tab, query } => {
                 if let Some(engine_tab) = self.tabs.get(&tab) {

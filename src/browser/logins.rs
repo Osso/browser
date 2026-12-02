@@ -5,7 +5,7 @@ use gpui_kit::*;
 
 use super::Browser;
 use super::style::{self, scaled_px};
-use crate::engine::{Command, LoginFillOutcome, TabId};
+use crate::engine::{Command, InlineLogin, LoginFillOutcome, TabId};
 use crate::enpass::{LoginAccount, LoginList};
 
 const POPUP_WIDTH: f32 = 308.;
@@ -86,8 +86,19 @@ impl Browser {
         if self.close_logins(cx) {
             return;
         }
-        let tab = self.active;
-        if self.is_internal_tab(tab)
+        self.open_logins(self.active, None, window, cx);
+    }
+
+    pub(super) fn open_logins(
+        &mut self,
+        tab: TabId,
+        inline: Option<InlineLogin>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.logins.popup.is_some()
+            || tab != self.active
+            || self.is_internal_tab(tab)
             || !self
                 .tabs
                 .get(&tab)
@@ -103,7 +114,8 @@ impl Browser {
             content: Content::Loading,
         });
         self.logins.focus.focus(window, cx);
-        self.engine.send(Command::QueryLogins { tab, query });
+        self.engine
+            .send(Command::QueryLogins { tab, query, inline });
         cx.notify();
     }
 
@@ -139,7 +151,7 @@ impl Browser {
                 return;
             }
             LoginFillOutcome::Denied => "Enpass did not approve the fill",
-            LoginFillOutcome::NoField => "No visible password field on this page",
+            LoginFillOutcome::NoField => "No visible login field is available to fill",
             LoginFillOutcome::Unavailable => "Enpass could not fill this login",
         };
         popup.content = Content::Message(message);
@@ -148,7 +160,7 @@ impl Browser {
     fn select_login(
         &mut self,
         query: u64,
-        id: String,
+        account: LoginAccount,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -163,7 +175,7 @@ impl Browser {
         self.engine.send(Command::FillLogin {
             tab: popup.tab,
             query,
-            id,
+            account,
         });
         cx.notify();
     }
@@ -245,7 +257,7 @@ fn render_account(
     account: &LoginAccount,
     cx: &mut Context<Browser>,
 ) -> Button {
-    let id = account.id.clone();
+    let selected = account.clone();
     Button::new(("enpass-account", index))
         .ghost()
         .accessibility_label(format!("{}, {}", account.title, account.username))
@@ -254,11 +266,9 @@ fn render_account(
         .px(scaled_px(ACCOUNT_ROW_PADDING))
         .cursor_pointer()
         .child(render_account_text(account))
-        .on_click(
-            cx.listener(move |this, _, window, cx| {
-                this.select_login(query, id.clone(), window, cx)
-            }),
-        )
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.select_login(query, selected.clone(), window, cx)
+        }))
 }
 
 fn render_account_text(account: &LoginAccount) -> Div {

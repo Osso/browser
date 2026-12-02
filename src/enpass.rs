@@ -192,6 +192,20 @@ pub struct LoginAccount {
     pub username: String,
 }
 
+impl fmt::Debug for LoginAccount {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("LoginAccount(<redacted>)")
+    }
+}
+
+impl LoginAccount {
+    pub fn username_argument(&self) -> SecretString {
+        let login = serde_json::to_string(&(&self.username, Option::<&str>::None))
+            .expect("serializing a username cannot fail");
+        SecretString(login)
+    }
+}
+
 pub enum LoginList {
     Accounts(Vec<LoginAccount>),
     Locked,

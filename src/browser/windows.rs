@@ -185,6 +185,7 @@ impl Browser {
             | Event::SessionHistory { tab, .. }
             | Event::Navigation { tab, .. }
             | Event::Cursor { tab, .. }
+            | Event::OpenInlineLogins { tab, .. }
             | Event::LoginEligibility { tab, .. }
             | Event::TabSnapshot { tab, .. }
             | Event::Logins { tab, .. }
