@@ -87,15 +87,15 @@ window.addEventListener('load', async () => {{
         pass
 
 
-def wait_for_pixels(session_path, expected, label, timeout=15):
+def wait_for_pixels(session_path, url, expected, label, timeout=15):
     deadline = time.monotonic() + timeout
-    last_key = None
+    last_url = last_key = None
     while time.monotonic() < deadline:
         try:
             saved = json.loads(session_path.read_text())
             tab = saved["windows"][0]["tabs"][0]
-            last_key = tab.get("favicon_key")
-            if tab.get("pinned") and last_key:
+            last_url, last_key = tab["url"], tab.get("favicon_key")
+            if tab.get("pinned") and last_url == url and last_key:
                 icon = session_path.parent / "session-icons" / f"{last_key}.png"
                 with Image.open(icon) as image:
                     colors = image.convert("RGB").getcolors(32 * 32) or []
@@ -107,7 +107,9 @@ def wait_for_pixels(session_path, expected, label, timeout=15):
         except (FileNotFoundError, json.JSONDecodeError, KeyError):
             pass
         time.sleep(0.1)
-    raise AssertionError(f"{label} favicon pixels not saved; last key: {last_key}")
+    raise AssertionError(
+        f"{label} favicon not saved for {url}; last URL: {last_url}; last key: {last_key}"
+    )
 
 
 def wait_for_painted_icon(seat, expected, label):
@@ -137,6 +139,8 @@ def check(out, binary):
         thread.start()
         origin = f"http://127.0.0.1:{server.server_port}"
         url = origin + "/management.html#/"
+        login_url = url + "login"
+        normal_url = origin + "/normal.html"
         session_path = out / "data/browser/session.json"
         session_path.parent.mkdir(parents=True, exist_ok=True)
         session_path.write_text(
@@ -164,16 +168,21 @@ def check(out, binary):
         try:
             with Seat([str(binary)], out, scale=1.0) as seat:
                 seat.wait_for_window("browser")
-                wait_for_pixels(session_path, SVG_COLOR, "static SVG")
+                wait_for_pixels(session_path, url, SVG_COLOR, "static SVG")
                 wait_for_painted_icon(seat, SVG_COLOR, "svg")
                 server.checked["/svg-checked"].set()
-                wait_for_pixels(session_path, JPEG_COLOR, "script-selected JPEG")
+                wait_for_pixels(
+                    session_path, login_url, JPEG_COLOR, "script-selected JPEG"
+                )
+                wait_for_painted_icon(seat, JPEG_COLOR, "login-jpeg")
                 server.checked["/jpeg-checked"].set()
-                initial_key = wait_for_pixels(session_path, INITIAL, "initial")
+                initial_key = wait_for_pixels(
+                    session_path, login_url, INITIAL, "initial"
+                )
                 wait_for_painted_icon(seat, INITIAL, "initial-png")
                 server.checked["/png-checked"].set()
                 replacement_key = wait_for_pixels(
-                    session_path, REPLACEMENT, "replacement"
+                    session_path, login_url, REPLACEMENT, "replacement"
                 )
                 wait_for_painted_icon(seat, REPLACEMENT, "replacement-png")
                 if initial_key == replacement_key:
@@ -181,10 +190,12 @@ def check(out, binary):
                         "replacing the favicon did not update the saved icon"
                     )
                 seat.key("l", ("ctrl",))
-                seat.type(origin + "/normal.html")
+                seat.type(normal_url)
                 seat.key("Return")
                 normal_color = (255, 0, 224)  # sidebar-maple.png
-                wait_for_pixels(session_path, normal_color, "normal linked PNG")
+                wait_for_pixels(
+                    session_path, normal_url, normal_color, "normal linked PNG"
+                )
                 wait_for_painted_icon(seat, normal_color, "normal-linked-png")
         finally:
             for event in server.checked.values():
