@@ -1,8 +1,8 @@
 """Probe page-level WebGPU adapter discovery.
 
---canvas is the historical closed-device control: check unconfigured canvases
-and require rejection of a normal device request. --device instead requires a
-working device; it does not configure canvases or run the closed control.
+--canvas checks unconfigured canvas contexts. --device requests a page device
+and checks transfers and validation. Together they also check texture identity
+on a configured HTML canvas.
 """
 
 import argparse
@@ -367,7 +367,12 @@ SURFACE_EXPECTED = {
 
 
 def require_surface(report, label):
-    if report != SURFACE_EXPECTED:
+    # Python equality treats JSON 1 and 1.0 as true.
+    if report != SURFACE_EXPECTED or any(
+        report[key] is not True
+        for key, value in SURFACE_EXPECTED.items()
+        if value is True
+    ):
         raise RuntimeError(f"{label} surface check failed: {report}")
 
 

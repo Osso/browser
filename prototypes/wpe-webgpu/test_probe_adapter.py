@@ -107,6 +107,16 @@ class AdapterProbeTest(unittest.TestCase):
                     with self.assertRaises(RuntimeError):
                         require_page(result, canvas=True)
 
+    def test_numeric_surface_observations_are_not_booleans(self):
+        for value in (1, 1.0):
+            result = canvas_result()
+            result["htmlCanvas"]["sameContext"] = value
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex(RuntimeError, "HTMLCanvasElement"),
+            ):
+                require_page(result, canvas=True)
+
     def test_worker_capability_is_not_a_surface_pass(self):
         result = canvas_result()
         result["worker"] = {"status": "unavailable"}
