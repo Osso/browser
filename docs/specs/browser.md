@@ -691,7 +691,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - `scripts/toolbar_check.py` — private seat; navigation, reload, history selection, Escape and address resolution
 - `scripts/audio_check.py` — private seat; playback state, badge and mute/unmute
 - `examples/cookie_sessions.rs` — two ephemeral sessions do not share cookies (headless WebKit)
-- `scripts/scale_check.py` — renders a local fixture on nested niri at scale 13/12 and confirms its heading is visible before testing window closure. No public website is needed.
+- `scripts/scale_check.py` — renders a local fixture on nested niri at scale 13/12. It checks that the requested browser executable is running in the private seat before closing the window and is absent afterward. Pass the binary by path or by name on `PATH`, not a launcher that starts a different executable.
 - `scripts/chrome_scale_check.py` — physical chrome dimensions and page zoom at text factors 1.0 and 1.35 on a private fractional-scale output
 - `scripts/sidebar_header_check.py` — background edges, glyph centers, wrapped row pitch and navigation modes at both text factors
 - `scripts/cursor_check.py` — captures cursor screenshots only after the fixture link is visible. Check the cursor shapes by eye.

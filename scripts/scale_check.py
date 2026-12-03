@@ -6,12 +6,14 @@ then confirms that closing the last window exits the app with status 0.
     python scripts/scale_check.py /tmp/browser-scale target/release/browser
 """
 
+import argparse
 import re
 import sys
 import time
 from pathlib import Path
 
 from layout import PAGE_INSET, PAGE_X, PAGE_Y, SCREEN_HEIGHT, SCREEN_WIDTH
+from perf import browser_executable
 from seat import FIXTURES, Seat, seat_processes
 
 SCALE = 13 / 12
@@ -20,20 +22,24 @@ SCALE = 13 / 12
 def app_running(seat: Seat, binary: str) -> bool:
     for pid in seat_processes(seat.runtime):
         try:
-            if Path(f"/proc/{pid}/exe").resolve() == Path(binary).resolve():
+            if Path(f"/proc/{pid}/exe").readlink() == Path(binary):
                 return True
         except OSError:
             continue
     return False
 
 
-out = Path(sys.argv[1])
-binary = sys.argv[2]
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("out", type=Path)
+parser.add_argument("binary")
+args = parser.parse_args()
+out = args.out
+binary = browser_executable(parser, args.binary)
 with Seat([binary], out, env={"RUST_LOG": "browser=info,warn"}, scale=SCALE) as seat:
     seat.wait_for_window("browser")
-    seat.key("l", ("ctrl",))
-    seat.type((FIXTURES / "history-cedar.html").as_uri())
-    seat.key("Return")
+    if not app_running(seat, binary):
+        raise RuntimeError(f"no running process matches {binary} in the private seat")
+    seat.navigate((FIXTURES / "history-cedar.html").as_uri())
     deadline = time.monotonic() + 10
     while "LANDING THREE" not in seat.text(seat.screenshot("scaled-page")).upper():
         if time.monotonic() >= deadline:
