@@ -75,11 +75,18 @@ def check_panel(checks, seat):
                  action=lambda: click_word(seat, image, HISTORY_ROWS, "Mar"))
 
 
+def executable_path(value):
+    path = Path(value).resolve()
+    if not path.is_file() or not os.access(path, os.X_OK):
+        raise argparse.ArgumentTypeError(f"not an executable file: {path}")
+    return path
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("out", type=Path)
-    parser.add_argument("--binary", type=Path, default=TARGET / "debug/browser")
-    parser.add_argument("--importer", type=Path, default=TARGET / "debug/examples/import_history")
+    parser.add_argument("--binary", type=executable_path, default=str(TARGET / "debug/browser"))
+    parser.add_argument("--importer", type=executable_path, default=str(TARGET / "debug/examples/import_history"))
     args = parser.parse_args()
     out = args.out.resolve()
     if (out / "data").exists() or (out / "config").exists() or (out / "places.sqlite").exists():
@@ -87,18 +94,17 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     source = out / "places.sqlite"
     create_places(source)
-    importer = args.importer.resolve()
     env = dict(os.environ, XDG_DATA_HOME=str(out / "data"), TZ="UTC")
-    run_import(importer, source, env, out / "import.log").check_returncode()
+    run_import(args.importer, source, env, out / "import.log").check_returncode()
     prefs = out / "config/browser/prefs.toml"
     prefs.parent.mkdir(parents=True)
     prefs.write_text(TOP_HISTORY_PREF)
     checks = Checks()
     try:
-        with Seat([str(args.binary.resolve())], out, scale=1.0, env={"TZ": "UTC"}) as seat:
+        with Seat([str(args.binary)], out, scale=1.0, env={"TZ": "UTC"}) as seat:
             seat.wait_for_window("browser")
             checks.check(seat, "import refuses to replace a running browser profile",
-                         lambda _: check_locked(out, importer, source, env), timeout=0)
+                         lambda _: check_locked(out, args.importer, source, env), timeout=0)
             check_panel(checks, seat)
     finally:
         (out / "results.json").write_text(json.dumps(checks.results, indent=2))

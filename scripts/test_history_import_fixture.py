@@ -1,4 +1,7 @@
+import os
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import closing
@@ -12,6 +15,50 @@ def open_fixture_descriptors(path):
 
 
 class PlacesFixtureTest(unittest.TestCase):
+    def test_unusable_tools_leave_the_fixture_directory_unused(self):
+        script = Path(__file__).with_name("history_import_check.py")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            out = root / "proof"
+            no_exec = root / "not-executable"
+            no_exec.touch(mode=0o600)
+            for option, other in (
+                ("--binary", "--importer"),
+                ("--importer", "--binary"),
+            ):
+                for invalid in (root / "missing", no_exec, root):
+                    with self.subTest(option=option, invalid=invalid):
+                        result = subprocess.run(
+                            [
+                                sys.executable,
+                                script,
+                                out,
+                                other,
+                                sys.executable,
+                                option,
+                                invalid,
+                            ],
+                            capture_output=True,
+                            text=True,
+                            timeout=5,
+                        )
+                        self.assertEqual(result.returncode, 2, result.stderr)
+                        self.assertIn(
+                            f"{option}: not an executable file: {invalid}",
+                            result.stderr,
+                        )
+                        self.assertFalse(out.exists())
+            result = subprocess.run(
+                [sys.executable, script, out],
+                env={**os.environ, "CARGO_TARGET_DIR": str(root / "unbuilt")},
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("not an executable file", result.stderr)
+            self.assertFalse(out.exists())
+
     def test_closes_the_places_file_on_success_and_schema_error(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "places.sqlite"
