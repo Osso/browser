@@ -2145,6 +2145,10 @@ fn connect_signals(
     let private = hooks.private_window.is_some() || hooks.automation;
     let tx = events.clone();
     web_view.connect_title_notify(move |web_view| {
+        // A terminated process clears both properties without navigating.
+        if web_view.uri().is_none() {
+            return;
+        }
         let title = web_view.title().map(String::from).unwrap_or_default();
         send_page_identity(&tx, Event::Title { tab, title }, private);
     });
@@ -2175,8 +2179,16 @@ fn connect_navigation_signals(
 ) {
     let tx = events.clone();
     web_view.connect_uri_notify(move |web_view| {
-        let uri = web_view.uri().map(String::from).unwrap_or_default();
-        send_page_identity(&tx, Event::Uri { tab, uri }, private);
+        if let Some(uri) = web_view.uri() {
+            send_page_identity(
+                &tx,
+                Event::Uri {
+                    tab,
+                    uri: uri.into(),
+                },
+                private,
+            );
+        }
         send_navigation(tab, web_view, &tx);
     });
     let tx = events.clone();

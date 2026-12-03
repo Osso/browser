@@ -259,7 +259,8 @@ pub(super) fn connect_signals(
     });
     let tx = events.clone();
     let pending = rejected_load.clone();
-    let terminated = view.connect_web_process_terminated(move |_, _| {
+    let terminated = view.connect_web_process_terminated(move |_, reason| {
+        log::warn!("tab {tab}: web process terminated: {reason:?}");
         pending.take();
         publish(&tx, tab, SiteConnection::Unavailable);
     });
