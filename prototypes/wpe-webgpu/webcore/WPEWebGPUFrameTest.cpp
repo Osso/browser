@@ -1,0 +1,229 @@
+// Standalone private WebCore producer. The presenter and its external harness
+// are responsible for checking the actual displayed pixels, not this process.
+#include "config.h"
+#include "WPEWebGPUCommandEncoder.h"
+#include "WPEWebGPUDevice.h"
+#include "WPEWebGPUQueue.h"
+
+#include <WebCore/WebGPUCommandBufferDescriptor.h>
+#include <WebCore/WebGPURenderPassDescriptor.h>
+#include <WebCore/WebGPURenderPipelineDescriptor.h>
+#include <WebCore/WebGPUShaderModuleDescriptor.h>
+#include <WebCore/WebGPUTextureViewDescriptor.h>
+#include <cstdio>
+#include <cstring>
+#include <fcntl.h>
+#include <gio/gio.h>
+#include <memory>
+#include <string>
+#include <sys/stat.h>
+#include <wpe_webgpu_dmabuf.h>
+#include <wtf/MainThread.h>
+#include <wtf/glib/GRefPtr.h>
+#include <wtf/glib/GUniquePtr.h>
+#include <wtf/unix/UnixFileDescriptor.h>
+
+using namespace WebCore::WebGPU;
+
+namespace {
+
+constexpr uint32_t width = 96;
+constexpr uint32_t height = 64;
+
+bool fail(const char* message)
+{
+    std::fprintf(stderr, "ERROR: %s\n", message);
+    return false;
+}
+
+RefPtr<RenderPipeline> quadrantPipeline(WPEPrototypeDeviceState& state)
+{
+    ShaderModuleDescriptor shader;
+    // Same fullscreen triangle and fragment colors as dmabuf-frame/src/quadrants.wgsl.
+    shader.code = R"wgsl(
+        @vertex fn vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
+            let vertices = array<vec2<f32>, 3>(
+                vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
+            return vec4<f32>(vertices[index], 0.0, 1.0);
+        }
+        @fragment fn fs(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+            if position.y < 32.0 {
+                if position.x < 48.0 { return vec4<f32>(1.0, 0.0, 0.0, 1.0); }
+                return vec4<f32>(0.0, 1.0, 0.0, 1.0);
+            }
+            if position.x < 48.0 { return vec4<f32>(0.0, 0.0, 1.0, 1.0); }
+            return vec4<f32>(1.0, 1.0, 0.0, 1.0);
+        }
+    )wgsl"_s;
+    auto module = state.createShaderModule(shader);
+    if (!module)
+        return nullptr;
+    RenderPipelineDescriptor descriptor { { }, { { *module, "vs"_s, { } }, { } }, std::nullopt, std::nullopt, std::nullopt,
+        FragmentState { { *module, "fs"_s, { } }, { ColorTargetState { TextureFormat::Rgba8unorm, std::nullopt } } } };
+    return state.createRenderPipeline(descriptor);
+}
+
+bool popSuccessfulScope(WPEPrototypeDeviceState& state)
+{
+    bool success = false;
+    state.popErrorScope([&](bool ok, std::optional<Error>&& error) { success = ok && !error; });
+    return success;
+}
+
+bool render(WPEPrototypeDeviceState& state, Queue& queue, Texture& texture, RenderPipeline* pipeline)
+{
+    auto view = texture.createView(std::nullopt);
+    auto encoder = createWPEPrototypeCommandEncoder(state);
+    if (!view || !encoder)
+        return fail("frame view or command encoder creation failed");
+
+    RenderPassDescriptor descriptor;
+    descriptor.colorAttachments.append(RenderPassColorAttachment { WeakRef<TextureView> { *view }, std::nullopt, std::nullopt,
+        ColorDict { 1, 0, 1, 1 }, LoadOp::Clear, StoreOp::Store });
+    auto pass = encoder->beginRenderPass(descriptor);
+    if (!pass)
+        return fail("frame render pass creation failed");
+
+    state.pushErrorScope(ErrorFilter::Validation);
+    state.pushErrorScope(ErrorFilter::Internal);
+    if (pipeline) {
+        pass->setPipeline(*pipeline);
+        pass->draw(3, 1, 0, 0);
+    }
+    pass->end();
+    auto commands = encoder->finish({ });
+    if (commands)
+        queue.submit({ *commands });
+    bool internalOK = popSuccessfulScope(state);
+    bool validationOK = popSuccessfulScope(state);
+    if (!commands || !internalOK || !validationOK)
+        return fail("frame encoding or queue submission failed");
+    return state.waitForQueue() || fail("frame submission did not complete");
+}
+
+struct ExportedFrame {
+    wpe_webgpu_dmabuf_frame metadata { -1, 0, 0, 0, 0, 0, 0 };
+    UnixFileDescriptor fd;
+};
+
+bool exportFrame(WPEPrototypeDeviceState& state, Texture& texture, ExportedFrame& frame)
+{
+    if (!state.exportSubmittedFrame(texture, frame.metadata))
+        return fail("submitted frame DMA-BUF export failed");
+    frame.fd = UnixFileDescriptor { frame.metadata.fd, UnixFileDescriptor::Adopt };
+    int flags = fcntl(frame.fd.value(), F_GETFD);
+    if (flags < 0 || !(flags & FD_CLOEXEC))
+        return fail("frame export did not return a valid close-on-exec FD");
+
+    wpe_webgpu_dmabuf_frame repeated { -1, 0, 0, 0, 0, 0, 0 };
+    if (state.exportSubmittedFrame(texture, repeated)) {
+        UnixFileDescriptor unexpected { repeated.fd, UnixFileDescriptor::Adopt };
+        return fail("already exported texture allowed a second export");
+    }
+    if (repeated.fd != -1 || texture.createView(std::nullopt))
+        return fail("already exported texture returned another frame FD or view");
+    return true;
+}
+
+bool verifyPair(const ExportedFrame& first, const ExportedFrame& second)
+{
+    const auto& a = first.metadata;
+    const auto& b = second.metadata;
+    if (a.width != width || a.height != height || b.width != width || b.height != height
+        || a.format != b.format || a.stride != b.stride || a.offset != b.offset || a.modifier != b.modifier)
+        return fail("exported frames have incorrect or different geometry");
+
+    struct stat firstStat { }, secondStat { };
+    if (fstat(first.fd.value(), &firstStat) || fstat(second.fd.value(), &secondStat)) {
+        std::perror("fstat DMA-BUF");
+        return false;
+    }
+    if (firstStat.st_dev == secondStat.st_dev && firstStat.st_ino == secondStat.st_ino)
+        return fail("exported frames alias the same DMA-BUF");
+    return true;
+}
+
+bool presentPair(const char* program, const char* renderPath, const ExportedFrame& first, const ExportedFrame& second)
+{
+    // Independent open, not a duplicate of the producer's DRM file description.
+    UnixFileDescriptor renderNode { open(renderPath, O_RDWR | O_CLOEXEC), UnixFileDescriptor::Adopt };
+    auto firstFD = first.fd.duplicate();
+    auto secondFD = second.fd.duplicate();
+    if (!renderNode || !firstFD || !secondFD) {
+        std::perror("prepare presenter FDs");
+        return false;
+    }
+
+    // Without INHERIT_FDS, GLib closes all unrelated descriptors in the child.
+    // The launcher owns these three descriptors; the producer retains its own.
+    auto launcher = adoptGRef(g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_NONE));
+    g_subprocess_launcher_take_fd(launcher.get(), renderNode.release(), 3);
+    g_subprocess_launcher_take_fd(launcher.get(), firstFD.release(), 4);
+    g_subprocess_launcher_take_fd(launcher.get(), secondFD.release(), 5);
+
+    const auto& frame = first.metadata;
+    auto format = std::to_string(frame.format);
+    auto frameWidth = std::to_string(frame.width);
+    auto frameHeight = std::to_string(frame.height);
+    auto stride = std::to_string(frame.stride);
+    auto offset = std::to_string(frame.offset);
+    auto modifier = std::to_string(frame.modifier);
+    const char* arguments[] = { program, "3", "4", "5", format.c_str(), frameWidth.c_str(), frameHeight.c_str(), stride.c_str(), offset.c_str(), modifier.c_str(), nullptr };
+    GUniqueOutPtr<GError> error;
+    auto process = adoptGRef(g_subprocess_launcher_spawnv(launcher.get(), arguments, &error.outPtr()));
+    if (!process) {
+        std::fprintf(stderr, "ERROR: start presenter: %s\n", error->message);
+        return false;
+    }
+    launcher = nullptr;
+    if (!g_subprocess_wait_check(process.get(), nullptr, &error.outPtr())) {
+        std::fprintf(stderr, "ERROR: presenter: %s\n", error->message);
+        return false;
+    }
+    return true;
+}
+
+bool producePair(const char* renderPath, const char* presenter)
+{
+    UnixFileDescriptor renderNode { open(renderPath, O_RDWR | O_CLOEXEC), UnixFileDescriptor::Adopt };
+    if (!renderNode) {
+        std::perror("open producer render node");
+        return false;
+    }
+
+    std::unique_ptr<wpe_webgpu_adapter, decltype(&wpe_webgpu_adapter_destroy)> adapter(wpe_webgpu_adapter_create(WPE_WEBGPU_POWER_DEFAULT, false), wpe_webgpu_adapter_destroy);
+    if (!adapter)
+        return fail("hardware adapter unavailable");
+    auto state = createWPEPresentDeviceState(adapter.get(), renderNode.value());
+    if (!state)
+        return fail("present-capable device creation failed");
+    auto queue = createWPEPrototypeQueue(*state);
+    auto control = state->createPresentTexture(width, height);
+    auto pattern = state->createPresentTexture(width, height);
+    auto pipeline = quadrantPipeline(*state);
+    if (!control || !pattern || !pipeline)
+        return fail("present texture or quadrant shader pipeline creation failed");
+
+    if (!render(*state, queue, *control, nullptr) || !render(*state, queue, *pattern, pipeline.get()))
+        return false;
+    ExportedFrame first, second;
+    if (!exportFrame(*state, *control, first) || !exportFrame(*state, *pattern, second) || !verifyPair(first, second))
+        return false;
+    // Both textures and both exported FDs remain alive through the child's exit.
+    return presentPair(presenter, renderPath, first, second);
+}
+
+} // anonymous namespace
+
+int main(int argc, char** argv)
+{
+    if (argc != 4 || std::strcmp(argv[2], "--present-pair")) {
+        std::fprintf(stderr, "usage: WPEWebGPUFrameTest RENDER_NODE --present-pair PRESENTER\n");
+        return 2;
+    }
+    WTF::initializeMainThread();
+    if (!producePair(argv[1], argv[3]))
+        return 1;
+    std::puts("PASS: WebCore submitted and exported two distinct frames; presenter exited successfully");
+    return 0;
+}
