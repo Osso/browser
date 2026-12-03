@@ -1,0 +1,42 @@
+#ifndef WPE_WEBGPU_DMABUF_H
+#define WPE_WEBGPU_DMABUF_H
+
+#include "wpe_webgpu_texture.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct wpe_webgpu_dmabuf_frame {
+    int fd;
+    uint32_t format, width, height, offset, stride;
+    uint64_t modifier;
+} wpe_webgpu_dmabuf_frame;
+
+/* Private native API only. The trusted caller supplies a borrowed, read/write
+ * DRM render-node fd. It must match the selected physical Vulkan adapter.
+ * The device duplicates this fd and uses the normal device destruction API.
+ * All operations on this device, its queue and resources must be serialized. */
+wpe_webgpu_device *wpe_webgpu_dmabuf_device_create(const wpe_webgpu_adapter *, int render_fd);
+
+/* Allocates a single-plane linear DRM_FORMAT_ABGR8888 buffer as a RGBA8Unorm
+ * render attachment only: 2D, one layer, mip and sample. NULL on failure or
+ * for a non-presentation device. Use the normal texture/view ABI. */
+wpe_webgpu_texture *wpe_webgpu_dmabuf_texture_create(const wpe_webgpu_device *, uint32_t width, uint32_t height);
+
+/* Trusted internal one-way handoff. Requires a successfully submitted stored
+ * color pass on this target (render-only usage). Waits for queue completion,
+ * releases Vulkan ownership to the foreign queue and destroys the texture.
+ * The caller must exclusively own the queue throughout this operation. On
+ * success, out receives an owning CLOEXEC fd (caller closes it), dimensions,
+ * DRM format, byte stride/offset and modifier. On failure, out is untouched;
+ * once the handoff begins, the texture is invalidated even on failure.
+ * The texture and all views remain releasable but cannot be used again.
+ * Never overwrite an out struct containing an fd that is still owned. */
+bool wpe_webgpu_dmabuf_texture_export_after_render(const wpe_webgpu_device *, wpe_webgpu_texture *, wpe_webgpu_dmabuf_frame *out);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* WPE_WEBGPU_DMABUF_H */

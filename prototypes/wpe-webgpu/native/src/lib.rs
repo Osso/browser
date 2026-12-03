@@ -1,10 +1,12 @@
 mod buffer;
 mod command;
+mod dmabuf;
 mod shader;
 mod texture;
 mod upload;
 
 use std::ffi::{CString, c_char};
+use std::os::fd::OwnedFd;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 use std::sync::{
@@ -250,22 +252,28 @@ pub struct NativeDevice {
     queue: wgpu::Queue,
     device: wgpu::Device,
     identity: DeviceIdentity,
+    render_node: Option<OwnedFd>,
 }
 
 impl NativeDevice {
     fn request(adapter: &NativeAdapter) -> Result<Self, wgpu::RequestDeviceError> {
         let descriptor = wgpu::DeviceDescriptor::default();
         let (device, queue) = pollster::block_on(adapter.adapter.request_device(&descriptor))?;
+        Ok(Self::from_parts(device, queue, None))
+    }
+
+    fn from_parts(device: wgpu::Device, queue: wgpu::Queue, render_node: Option<OwnedFd>) -> Self {
         let identity = DeviceIdentity::new();
         let lost = identity.clone();
         device.set_device_lost_callback(move |_, _| {
             lost.mark_destroyed();
         });
-        Ok(Self {
+        Self {
             queue,
             device,
             identity,
-        })
+            render_node,
+        }
     }
 
     fn wait_idle(&self, timeout: Duration) -> bool {

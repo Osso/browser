@@ -8,5 +8,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
+ash = { version = "=0.38.0", default-features = false }
+libc = "=0.2.191"
 pollster = "=0.4.0"
 wgpu = { version = "=30.0.2", default-features = false, features = ["std", "vulkan", "wgsl"] }

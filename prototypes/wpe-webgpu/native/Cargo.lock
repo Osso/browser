@@ -931,6 +931,8 @@ dependencies = [
 name = "wpe-webgpu-native"
 version = "0.1.0"
 dependencies = [
+ "ash",
+ "libc",
  "pollster",
  "wgpu",
 ]

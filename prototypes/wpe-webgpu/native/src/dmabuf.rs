@@ -1,0 +1,652 @@
+//! Private, one-way Linux presentation handoff. No foreign fd import API.
+use super::texture::NativeTexture;
+use super::{NativeAdapter, NativeDevice};
+use ash::vk;
+use std::ffi::{CStr, c_int, c_uint, c_void};
+use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::ptr::{self, NonNull};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+use wgpu::hal::{self, api::Vulkan};
+
+const ABGR8888: u32 = u32::from_le_bytes(*b"AB24");
+const LINEAR: u64 = 0;
+const GBM_BO_USE_RENDERING: u32 = 1 << 2;
+const DRM_MAJOR: u32 = 226;
+const DRM_RENDER_MINORS: std::ops::Range<u32> = 128..192;
+
+// The same GBM allocation contract as dmabuf-frame/frame.c, without linking
+// the proof's EGL readback or other harness code into the native library.
+#[link(name = "gbm")]
+unsafe extern "C" {
+    fn gbm_create_device(fd: c_int) -> *mut c_void;
+    fn gbm_device_destroy(device: *mut c_void);
+    fn gbm_bo_create_with_modifiers2(
+        device: *mut c_void,
+        width: u32,
+        height: u32,
+        format: u32,
+        modifiers: *const u64,
+        count: c_uint,
+        flags: u32,
+    ) -> *mut c_void;
+    fn gbm_bo_destroy(bo: *mut c_void);
+    fn gbm_bo_get_plane_count(bo: *mut c_void) -> c_int;
+    fn gbm_bo_get_format(bo: *mut c_void) -> u32;
+    fn gbm_bo_get_width(bo: *mut c_void) -> u32;
+    fn gbm_bo_get_height(bo: *mut c_void) -> u32;
+    fn gbm_bo_get_modifier(bo: *mut c_void) -> u64;
+    fn gbm_bo_get_offset(bo: *mut c_void, plane: c_int) -> u32;
+    fn gbm_bo_get_stride_for_plane(bo: *mut c_void, plane: c_int) -> u32;
+    fn gbm_bo_get_fd_for_plane(bo: *mut c_void, plane: c_int) -> c_int;
+}
+
+struct GbmDevice(NonNull<c_void>);
+impl Drop for GbmDevice {
+    fn drop(&mut self) {
+        unsafe { gbm_device_destroy(self.0.as_ptr()) };
+    }
+}
+struct GbmBo(NonNull<c_void>);
+impl Drop for GbmBo {
+    fn drop(&mut self) {
+        unsafe { gbm_bo_destroy(self.0.as_ptr()) };
+    }
+}
+
+#[repr(C)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct FrameMetadata {
+    pub fd: c_int,
+    pub format: u32,
+    pub width: u32,
+    pub height: u32,
+    pub offset: u32,
+    pub stride: u32,
+    pub modifier: u64,
+}
+
+/// The dma-buf fd independently retains the allocation after the GBM BO dies.
+pub(crate) struct Frame {
+    fd: OwnedFd,
+    metadata: FrameMetadata,
+}
+
+impl Frame {
+    fn allocate(node: &OwnedFd, width: u32, height: u32) -> Option<Self> {
+        let device = GbmDevice(NonNull::new(unsafe {
+            gbm_create_device(node.as_raw_fd())
+        })?);
+        let bo = GbmBo(NonNull::new(unsafe {
+            gbm_bo_create_with_modifiers2(
+                device.0.as_ptr(),
+                width,
+                height,
+                ABGR8888,
+                &LINEAR,
+                1,
+                GBM_BO_USE_RENDERING,
+            )
+        })?);
+        let metadata = bo.read_layout(width, height)?;
+        let fd = bo.export_fd()?;
+        Some(Self { fd, metadata })
+    }
+
+    pub(crate) fn into_metadata(self) -> FrameMetadata {
+        FrameMetadata {
+            fd: self.fd.into_raw_fd(),
+            ..self.metadata
+        }
+    }
+}
+
+impl GbmBo {
+    fn read_layout(&self, width: u32, height: u32) -> Option<FrameMetadata> {
+        let bo = self.0.as_ptr();
+        if unsafe { gbm_bo_get_plane_count(bo) } != 1 {
+            return None;
+        }
+        let metadata = unsafe {
+            FrameMetadata {
+                fd: -1,
+                format: gbm_bo_get_format(bo),
+                width: gbm_bo_get_width(bo),
+                height: gbm_bo_get_height(bo),
+                offset: gbm_bo_get_offset(bo, 0),
+                stride: gbm_bo_get_stride_for_plane(bo, 0),
+                modifier: gbm_bo_get_modifier(bo),
+            }
+        };
+        let matches_layout = metadata.format == ABGR8888 && metadata.modifier == LINEAR;
+        let matches_size = (metadata.width, metadata.height) == (width, height);
+        let valid_stride = metadata.stride >= width.checked_mul(4)?;
+        (matches_layout && matches_size && valid_stride).then_some(metadata)
+    }
+
+    fn export_fd(&self) -> Option<OwnedFd> {
+        let raw = unsafe { gbm_bo_get_fd_for_plane(self.0.as_ptr(), 0) };
+        if raw < 0 {
+            return None;
+        }
+        let fd = unsafe { OwnedFd::from_raw_fd(raw) };
+        let result = unsafe { libc::fcntl(raw, libc::F_SETFD, libc::FD_CLOEXEC) };
+        (result == 0).then_some(fd)
+    }
+}
+
+/// Shared by the texture, its views, and commands that record color writes.
+pub(crate) struct PresentState {
+    destroyed: Arc<AtomicBool>,
+    submitted: AtomicBool,
+}
+
+impl PresentState {
+    pub(crate) fn new(destroyed: Arc<AtomicBool>) -> Self {
+        Self {
+            destroyed,
+            submitted: AtomicBool::new(false),
+        }
+    }
+
+    pub(crate) fn can_submit(&self) -> bool {
+        !self.destroyed.load(Ordering::Relaxed)
+    }
+
+    // Called only after a successful queue submission with a stored color pass.
+    pub(crate) fn did_submit(&self) {
+        self.submitted.store(true, Ordering::Relaxed);
+    }
+
+    pub(crate) fn can_export(&self) -> bool {
+        self.can_submit() && self.submitted.load(Ordering::Relaxed)
+    }
+}
+
+fn duplicate_render_node(fd: c_int) -> Option<(OwnedFd, (u32, u32))> {
+    let raw = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 0) };
+    if raw < 0 {
+        return None;
+    }
+    let fd = unsafe { OwnedFd::from_raw_fd(raw) };
+    let mut state = std::mem::MaybeUninit::<libc::stat>::uninit();
+    if unsafe { libc::fstat(raw, state.as_mut_ptr()) } != 0 {
+        return None;
+    }
+    let state = unsafe { state.assume_init() };
+    let major = libc::major(state.st_rdev);
+    let minor = libc::minor(state.st_rdev);
+    let is_character = state.st_mode & libc::S_IFMT == libc::S_IFCHR;
+    let is_render = major == DRM_MAJOR && DRM_RENDER_MINORS.contains(&minor);
+    let access = unsafe { libc::fcntl(raw, libc::F_GETFL) };
+    let writable = access >= 0 && access & libc::O_ACCMODE == libc::O_RDWR;
+    (is_character && is_render && writable).then_some((fd, (major, minor)))
+}
+
+fn matches_node(adapter: &hal::vulkan::Adapter, node: (u32, u32)) -> bool {
+    let instance = adapter.shared_instance().raw_instance();
+    let physical = adapter.raw_physical_device();
+    let Ok(extensions) = (unsafe { instance.enumerate_device_extension_properties(physical) })
+    else {
+        return false;
+    };
+    let supports = |name: &CStr| {
+        extensions
+            .iter()
+            .any(|ext| ext.extension_name_as_c_str().ok() == Some(name))
+    };
+    if !supports(ash::ext::physical_device_drm::NAME)
+        || !supports(ash::ext::queue_family_foreign::NAME)
+    {
+        return false;
+    }
+    let mut drm = vk::PhysicalDeviceDrmPropertiesEXT::default();
+    let mut properties = vk::PhysicalDeviceProperties2::default().push_next(&mut drm);
+    unsafe { instance.get_physical_device_properties2(physical, &mut properties) };
+    drm.has_render == vk::TRUE
+        && (drm.render_major, drm.render_minor) == (i64::from(node.0), i64::from(node.1))
+}
+
+fn open_present_device(adapter: &NativeAdapter, render_fd: c_int) -> Option<NativeDevice> {
+    let (render_node, node) = duplicate_render_node(render_fd)?;
+    let features = wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF;
+    if !adapter.adapter.features().contains(features) {
+        return None;
+    }
+    let desc = wgpu::DeviceDescriptor {
+        required_features: features,
+        ..Default::default()
+    };
+    let hal_device = {
+        let hal = unsafe { adapter.adapter.as_hal::<Vulkan>() }?;
+        if !matches_node(&hal, node) {
+            return None;
+        }
+        // The selected physical device was checked for the extension above.
+        report("open Vulkan presentation device", unsafe {
+            hal.open_with_callback(
+                desc.required_features,
+                &desc.required_limits,
+                &desc.memory_hints,
+                Some(Box::new(|args| {
+                    args.extensions.push(ash::ext::queue_family_foreign::NAME)
+                })),
+            )
+        })?
+    };
+    let (device, queue) = report("wrap Vulkan presentation device", unsafe {
+        adapter
+            .adapter
+            .create_device_from_hal::<Vulkan>(hal_device, &desc)
+    })?;
+    Some(NativeDevice::from_parts(device, queue, Some(render_node)))
+}
+
+fn import_texture(
+    device: &wgpu::Device,
+    frame: &Frame,
+    desc: &wgpu::TextureDescriptor<'_>,
+) -> Option<wgpu::Texture> {
+    let hal_desc = hal::TextureDescriptor {
+        label: desc.label,
+        size: desc.size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: desc.dimension,
+        format: desc.format,
+        usage: wgpu::TextureUses::COLOR_TARGET,
+        memory_flags: hal::MemoryFlags::empty(),
+        view_formats: vec![],
+    };
+    let image = {
+        let hal = unsafe { device.as_hal::<Vulkan>() }?;
+        let m = &frame.metadata;
+        let fd = report("duplicate dma-buf for Vulkan", frame.fd.try_clone())?;
+        // This fd belongs to our fresh GBM allocation and matches the descriptor.
+        report("Vulkan dma-buf import", unsafe {
+            hal.texture_from_dmabuf_fd(fd, &hal_desc, m.modifier, m.stride.into(), m.offset.into())
+        })?
+    };
+    // Fresh contents are uninitialized; only a render attachment may use them.
+    Some(unsafe {
+        device.create_texture_from_hal::<Vulkan>(image, desc, wgpu::TextureUses::UNINITIALIZED)
+    })
+}
+
+fn create_texture(device: &NativeDevice, width: u32, height: u32) -> Option<NativeTexture> {
+    let node = device.render_node.as_ref()?;
+    let valid_dimension =
+        |size| (1..=device.device.limits().max_texture_dimension_2d).contains(&size);
+    if !device.identity.is_live() || !valid_dimension(width) || !valid_dimension(height) {
+        return None;
+    }
+    let frame = Frame::allocate(node, width, height)?;
+    let desc = wgpu::TextureDescriptor {
+        label: Some("GBM presentation target"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    };
+    let texture = import_texture(&device.device, &frame, &desc)?;
+    Some(NativeTexture::from_texture(device, texture, Some(frame)))
+}
+
+/// Caller has confirmed a stored color submission, waited for all wgpu work,
+/// invalidated the texture for future use, and exclusively owns the device queue.
+pub(crate) fn release_to_foreign(
+    device: &wgpu::Device,
+    texture: &wgpu::Texture,
+) -> Result<(), ReleaseFailure> {
+    let hal = unsafe { device.as_hal::<Vulkan>() }.ok_or(ReleaseFailure::NotPending)?;
+    let image = unsafe { texture.as_hal::<Vulkan>() }.ok_or(ReleaseFailure::NotPending)?;
+    let family = hal.queue_family_index();
+    let barrier = vk::ImageMemoryBarrier::default()
+        .src_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
+        .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+        .new_layout(vk::ImageLayout::GENERAL)
+        .src_queue_family_index(family)
+        .dst_queue_family_index(vk::QUEUE_FAMILY_FOREIGN_EXT)
+        .image(unsafe { image.raw_handle() })
+        .subresource_range(
+            vk::ImageSubresourceRange::default()
+                .aspect_mask(vk::ImageAspectFlags::COLOR)
+                .level_count(1)
+                .layer_count(1),
+        );
+    // Same single-queue foreign release as dmabuf-frame/src/vulkan.rs.
+    unsafe { submit_release(hal.raw_device(), hal.raw_queue(), family, barrier) }
+}
+
+#[derive(Debug)]
+pub(crate) enum ReleaseFailure {
+    NotPending,
+    CompletionUnknown,
+}
+
+fn release_error(error: vk::Result) -> ReleaseFailure {
+    eprintln!("WPE WebGPU dma-buf Vulkan foreign release: {error:?}");
+    ReleaseFailure::NotPending
+}
+
+unsafe fn submit_release(
+    raw: &ash::Device,
+    queue: vk::Queue,
+    family: u32,
+    barrier: vk::ImageMemoryBarrier<'_>,
+) -> Result<(), ReleaseFailure> {
+    let pool_info = vk::CommandPoolCreateInfo::default().queue_family_index(family);
+    let pool = unsafe { raw.create_command_pool(&pool_info, None) }.map_err(release_error)?;
+    let result = unsafe { record_release(raw, pool, barrier) }.and_then(|command| {
+        let commands = [command];
+        let submit = vk::SubmitInfo::default().command_buffers(&commands);
+        unsafe { raw.queue_submit(queue, &[submit], vk::Fence::null()) }
+    });
+    if let Err(error) = result {
+        unsafe { raw.destroy_command_pool(pool, None) };
+        return Err(release_error(error));
+    }
+    let waited = unsafe { raw.queue_wait_idle(queue) };
+    match waited {
+        Ok(()) => unsafe { raw.destroy_command_pool(pool, None) },
+        Err(vk::Result::ERROR_DEVICE_LOST) => {
+            unsafe { raw.destroy_command_pool(pool, None) };
+            return Err(release_error(vk::Result::ERROR_DEVICE_LOST));
+        }
+        Err(error) => {
+            // We cannot destroy a potentially still-in-flight pool or image.
+            eprintln!("WPE WebGPU dma-buf foreign release completion unknown: {error:?}");
+            return Err(ReleaseFailure::CompletionUnknown);
+        }
+    }
+    Ok(())
+}
+
+unsafe fn record_release(
+    raw: &ash::Device,
+    pool: vk::CommandPool,
+    barrier: vk::ImageMemoryBarrier<'_>,
+) -> Result<vk::CommandBuffer, vk::Result> {
+    let allocate = vk::CommandBufferAllocateInfo::default()
+        .command_pool(pool)
+        .command_buffer_count(1);
+    let command = unsafe { raw.allocate_command_buffers(&allocate) }?[0];
+    unsafe {
+        raw.begin_command_buffer(command, &vk::CommandBufferBeginInfo::default())?;
+        raw.cmd_pipeline_barrier(
+            command,
+            vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
+            vk::PipelineStageFlags::BOTTOM_OF_PIPE,
+            vk::DependencyFlags::empty(),
+            &[],
+            &[],
+            &[barrier],
+        );
+        raw.end_command_buffer(command)?;
+    }
+    Ok(command)
+}
+
+fn report<T, E: std::fmt::Debug>(operation: &str, result: Result<T, E>) -> Option<T> {
+    result
+        .map_err(|error| eprintln!("WPE WebGPU dma-buf {operation}: {error:?}"))
+        .ok()
+}
+
+fn ffi<T>(default: T, operation: impl FnOnce() -> Option<T>) -> T {
+    match catch_unwind(AssertUnwindSafe(operation)) {
+        Ok(Some(result)) => result,
+        Ok(None) => {
+            eprintln!("WPE WebGPU dma-buf operation rejected");
+            default
+        }
+        Err(payload) => {
+            eprintln!("WPE WebGPU dma-buf native operation panicked");
+            std::mem::forget(payload);
+            default
+        }
+    }
+}
+
+/// # Safety
+/// Adapter must be live, render_fd must be a trusted borrowed DRM render fd.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wpe_webgpu_dmabuf_device_create(
+    adapter: *const NativeAdapter,
+    render_fd: c_int,
+) -> *mut NativeDevice {
+    ffi(ptr::null_mut(), || {
+        let device = open_present_device(unsafe { adapter.as_ref() }?, render_fd)?;
+        Some(Box::into_raw(Box::new(device)))
+    })
+}
+
+/// # Safety
+/// Device must be live; calls on this private device are serialized.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wpe_webgpu_dmabuf_texture_create(
+    device: *const NativeDevice,
+    width: u32,
+    height: u32,
+) -> *mut NativeTexture {
+    ffi(ptr::null_mut(), || {
+        let texture = create_texture(unsafe { device.as_ref() }?, width, height)?;
+        Some(Box::into_raw(Box::new(texture)))
+    })
+}
+
+/// # Safety
+/// Trusted internal caller exclusively owns the queue and texture operations.
+/// Non-null pointers must be live, and out must point to writable metadata storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wpe_webgpu_dmabuf_texture_export_after_render(
+    device: *const NativeDevice,
+    texture: *mut NativeTexture,
+    out: *mut FrameMetadata,
+) -> bool {
+    ffi(false, || {
+        if out.is_null() {
+            return None;
+        }
+        let device = unsafe { device.as_ref() }?;
+        let texture = unsafe { texture.as_mut() }?;
+        let metadata = texture.export_after_render(device)?;
+        unsafe { out.write(metadata) };
+        Some(true)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::command::*;
+    use crate::texture::*;
+    use crate::{POWER_HIGH, wpe_webgpu_adapter_create, wpe_webgpu_device_create};
+    use std::fs::{File, OpenOptions};
+    use std::os::unix::process::CommandExt;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+
+    const WIDTH: u32 = 96;
+    const HEIGHT: u32 = 64;
+    const RGBA: [u8; 4] = [33, 101, 195, 135];
+    const EMPTY: FrameMetadata = FrameMetadata {
+        fd: -1,
+        format: 0,
+        width: 0,
+        height: 0,
+        offset: 0,
+        stride: 0,
+        modifier: 0,
+    };
+
+    fn test_node_path() -> PathBuf {
+        std::env::var_os("WPE_WEBGPU_TEST_RENDER_NODE")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/dev/dri/renderD128"))
+    }
+
+    fn open_node() -> File {
+        OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(test_node_path())
+            .unwrap()
+    }
+
+    fn adapter() -> Box<NativeAdapter> {
+        let adapter = wpe_webgpu_adapter_create(POWER_HIGH, false);
+        assert!(!adapter.is_null(), "physical adapter required");
+        unsafe { Box::from_raw(adapter) }
+    }
+
+    fn present_device(adapter: &NativeAdapter) -> Box<NativeDevice> {
+        let node = open_node();
+        let ptr = unsafe { wpe_webgpu_dmabuf_device_create(adapter, node.as_raw_fd()) };
+        assert!(!ptr.is_null(), "presentation device required");
+        let device = unsafe { Box::from_raw(ptr) };
+        assert_eq!(
+            device.device.features(),
+            wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF
+        );
+        assert_eq!(device.device.limits(), wgpu::Limits::default());
+        println!("DMA-BUF test GPU: {}", device.device.adapter_info().name);
+        // node closes here; the device retains its own fd.
+        device
+    }
+
+    fn shareable_texture(device: &NativeDevice) -> Box<NativeTexture> {
+        let texture = unsafe { wpe_webgpu_dmabuf_texture_create(device, WIDTH, HEIGHT) };
+        assert!(!texture.is_null());
+        unsafe { Box::from_raw(texture) }
+    }
+
+    fn encode_clear(device: &NativeDevice, view: &NativeTextureView) -> Box<NativeCommandBuffer> {
+        let encoder = unsafe { wpe_webgpu_command_encoder_create(device) };
+        assert!(!encoder.is_null());
+        let mut encoder = unsafe { Box::from_raw(encoder) };
+        let [r, g, b, a] = RGBA.map(|channel| f64::from(channel) / 255.0);
+        assert!(unsafe { wpe_webgpu_command_encoder_clear_color(&mut *encoder, view, r, g, b, a) });
+        let buffer = unsafe { wpe_webgpu_command_encoder_finish(&mut *encoder) };
+        assert!(!buffer.is_null());
+        unsafe { Box::from_raw(buffer) }
+    }
+
+    fn verify_external_consumer(metadata: &FrameMetadata, fd: &OwnedFd) {
+        let consumer =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/dmabuf-consumer/consumer");
+        assert!(
+            consumer.is_file(),
+            "build the existing dmabuf-consumer first: make -C prototypes/wpe-webgpu/dmabuf-consumer"
+        );
+        // Fresh DRM open, not a duplicate of the producer's GBM file description.
+        let node = open_node();
+        let child_fds = [node.as_raw_fd(), fd.as_raw_fd()];
+        let mut command = Command::new(consumer);
+        command.args(child_fds.map(|fd| fd.to_string())).args([
+            metadata.format.to_string(),
+            metadata.width.to_string(),
+            metadata.height.to_string(),
+            metadata.stride.to_string(),
+            metadata.offset.to_string(),
+            metadata.modifier.to_string(),
+            format!("0x{:08x}", u32::from_be_bytes(RGBA)),
+        ]);
+        unsafe {
+            command.pre_exec(move || {
+                for fd in child_fds {
+                    if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                }
+                Ok(())
+            });
+        }
+        let status = command.status().expect("launch independent EGL consumer");
+        assert!(status.success(), "EGL consumer status: {status}");
+    }
+
+    #[test]
+    fn rejects_invalid_node_device_and_target() {
+        let adapter = adapter();
+        let file = File::open("/dev/null").unwrap();
+        unsafe {
+            assert!(wpe_webgpu_dmabuf_device_create(&*adapter, -1).is_null());
+            assert!(wpe_webgpu_dmabuf_device_create(&*adapter, file.as_raw_fd()).is_null());
+            let ordinary = wpe_webgpu_device_create(&*adapter);
+            assert!(!ordinary.is_null());
+            let ordinary = Box::from_raw(ordinary);
+            assert!(wpe_webgpu_dmabuf_texture_create(&*ordinary, WIDTH, HEIGHT).is_null());
+            assert!(wpe_webgpu_dmabuf_texture_create(ptr::null(), WIDTH, HEIGHT).is_null());
+        }
+        let device = present_device(&adapter);
+        assert!(unsafe { wpe_webgpu_dmabuf_texture_create(&*device, 0, HEIGHT) }.is_null());
+        let too_large = device.device.limits().max_texture_dimension_2d + 1;
+        assert!(unsafe { wpe_webgpu_dmabuf_texture_create(&*device, WIDTH, too_large) }.is_null());
+    }
+
+    #[test]
+    fn exported_render_target_retains_pixels_and_invalidates_commands() {
+        let adapter = adapter();
+        let device = present_device(&adapter);
+        let mut texture = shareable_texture(&device);
+        let render = wgpu::TextureUsages::RENDER_ATTACHMENT;
+        assert!(texture.for_device(&device.identity, render).is_some());
+        for usage in [
+            wgpu::TextureUsages::COPY_SRC,
+            wgpu::TextureUsages::COPY_DST,
+            wgpu::TextureUsages::TEXTURE_BINDING,
+        ] {
+            assert!(texture.for_device(&device.identity, usage).is_none());
+        }
+        let view = unsafe { wpe_webgpu_texture_create_view(&*texture) };
+        assert!(!view.is_null());
+        let view = unsafe { Box::from_raw(view) };
+        let mut submitted = encode_clear(&device, &view);
+        let mut pending = encode_clear(&device, &view);
+        let mut output = EMPTY;
+        // A recorded but unsubmitted color command does not establish layout.
+        assert!(!unsafe {
+            wpe_webgpu_dmabuf_texture_export_after_render(&*device, &mut *texture, &mut output)
+        });
+        assert_eq!(output, EMPTY);
+        assert!(unsafe { wpe_webgpu_queue_submit(&*device, &mut (&mut *submitted as *mut _), 1) });
+        assert!(unsafe {
+            wpe_webgpu_dmabuf_texture_export_after_render(&*device, &mut *texture, &mut output)
+        });
+        let fd = unsafe { OwnedFd::from_raw_fd(output.fd) };
+        println!("exported {output:?}");
+        assert_eq!((output.format, output.modifier), (ABGR8888, LINEAR));
+        assert_eq!((output.width, output.height), (WIDTH, HEIGHT));
+        assert!(output.stride >= WIDTH * 4);
+        let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFD) };
+        assert!(flags >= 0 && flags & libc::FD_CLOEXEC != 0);
+        assert!(view.attachment(&device.identity).is_none());
+        assert!(texture.for_device(&device.identity, render).is_none());
+        assert!(unsafe { wpe_webgpu_texture_create_view(&*texture) }.is_null());
+        assert!(!unsafe { wpe_webgpu_queue_submit(&*device, &mut (&mut *pending as *mut _), 1) });
+        let mut again = EMPTY;
+        assert!(!unsafe {
+            wpe_webgpu_dmabuf_texture_export_after_render(&*device, &mut *texture, &mut again)
+        });
+        assert_eq!(again, EMPTY);
+        // Exported fd has its own lifetime; no producer resource is required.
+        drop(pending);
+        drop(submitted);
+        drop(view);
+        drop(texture);
+        drop(device);
+        drop(adapter);
+        verify_external_consumer(&output, &fd);
+    }
+}

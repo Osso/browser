@@ -1,3 +1,4 @@
+use super::dmabuf::{Frame, FrameMetadata, PresentState, ReleaseFailure, release_to_foreign};
 use super::{DeviceIdentity, NativeDevice};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
@@ -5,6 +6,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+use std::time::Duration;
 
 const DIMENSION_2D: u32 = 2;
 const FORMAT_RGBA8_UNORM: u32 = 1;
@@ -78,6 +80,7 @@ pub struct NativeTexture {
     device: wgpu::Device,
     identity: DeviceIdentity,
     destroyed: Arc<AtomicBool>,
+    present: Option<(Frame, Arc<PresentState>)>,
 }
 
 /// The view retains its texture and shares its logical destruction state.
@@ -85,9 +88,14 @@ pub struct NativeTextureView {
     view: wgpu::TextureView,
     identity: DeviceIdentity,
     destroyed: Arc<AtomicBool>,
+    present: Option<Arc<PresentState>>,
 }
 
 impl NativeTextureView {
+    pub(crate) fn present_state(&self) -> Option<&Arc<PresentState>> {
+        self.present.as_ref()
+    }
+
     pub(crate) fn attachment(&self, identity: &DeviceIdentity) -> Option<&wgpu::TextureView> {
         if self.destroyed.load(Ordering::Relaxed) || !self.identity.same_live_device(identity) {
             return None;
@@ -133,12 +141,60 @@ impl NativeTexture {
         let descriptor = descriptor.native_descriptor(&device.device.limits())?;
         let texture =
             with_error_scopes(&device.device, || device.device.create_texture(&descriptor))?;
-        Some(Self {
+        Some(Self::from_texture(device, texture, None))
+    }
+
+    pub(crate) fn from_texture(
+        device: &NativeDevice,
+        texture: wgpu::Texture,
+        frame: Option<Frame>,
+    ) -> Self {
+        let destroyed = Arc::new(AtomicBool::new(false));
+        let present = frame.map(|frame| {
+            let state = Arc::new(PresentState::new(Arc::clone(&destroyed)));
+            (frame, state)
+        });
+        Self {
             texture,
             device: device.device.clone(),
             identity: device.identity.clone(),
-            destroyed: Arc::new(AtomicBool::new(false)),
-        })
+            destroyed,
+            present,
+        }
+    }
+
+    pub(crate) fn export_after_render(&mut self, device: &NativeDevice) -> Option<FrameMetadata> {
+        if !self.identity.same_live_device(&device.identity) {
+            return None;
+        }
+        let (_, state) = self.present.as_ref()?;
+        if !state.can_export() {
+            return None;
+        }
+        // Irreversible once begun, even if the release or wait fails.
+        self.destroyed.store(true, Ordering::Relaxed);
+        let (frame, _) = self.present.take()?;
+        let released = self.finish_export(device);
+        released.then(|| frame.into_metadata())
+    }
+
+    fn finish_export(&self, device: &NativeDevice) -> bool {
+        if !ffi(false, || device.wait_idle(Duration::from_secs(10))) {
+            self.texture.destroy();
+            return false;
+        }
+        let result = ffi(Err(ReleaseFailure::CompletionUnknown), || {
+            release_to_foreign(&device.device, &self.texture)
+        });
+        if matches!(result, Err(ReleaseFailure::CompletionUnknown)) {
+            // Fail closed. Raw Vulkan work might still reference the image;
+            // keep it alive rather than free it in flight.
+            device.identity.mark_destroyed();
+            std::mem::forget(self.texture.clone());
+            return false;
+        }
+        self.texture.destroy();
+        result.is_ok()
     }
 
     pub(crate) fn for_device(
@@ -167,6 +223,7 @@ impl NativeTexture {
             view,
             identity: self.identity.clone(),
             destroyed: Arc::clone(&self.destroyed),
+            present: self.present.as_ref().map(|(_, state)| Arc::clone(state)),
         })
     }
 
@@ -174,6 +231,7 @@ impl NativeTexture {
         if !self.destroyed.swap(true, Ordering::Relaxed) && self.identity.is_live() {
             self.texture.destroy();
         }
+        self.present = None;
     }
 }
 
