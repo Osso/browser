@@ -391,15 +391,24 @@ impl Bookmarks {
         added: i64,
         reuse: bool,
     ) -> Result<Vec<BookmarkId>> {
-        let mut old: Vec<_> = self
-            .children(parent)
-            .into_iter()
-            .map(|node| node.id)
-            .collect();
+        let (matches, old) = if reuse {
+            match_saved_entries(&self.children(parent), entries)
+        } else {
+            (vec![None; entries.len()], Vec::new())
+        };
         let mut order = Vec::with_capacity(old.len() + entries.len());
         let mut unused = Vec::new();
-        for entry in entries {
-            let id = self.reuse_or_insert(parent, entry, &mut old, added, reuse)?;
+        for (entry, matched) in entries.iter().zip(matches) {
+            let id = match matched {
+                Some(id) => id,
+                None => self.insert(
+                    parent,
+                    entry.kind,
+                    entry.title.clone(),
+                    entry.url.clone(),
+                    added,
+                )?,
+            };
             if let Some(node) = self.nodes.iter_mut().find(|node| node.id == id) {
                 node.tab = entry.details.clone();
                 node.folder_only = entry.folder_only;
@@ -415,32 +424,6 @@ impl Bookmarks {
             unused.extend(old);
         }
         Ok(unused)
-    }
-
-    fn reuse_or_insert(
-        &mut self,
-        parent: BookmarkId,
-        entry: &SavedBookmark,
-        old: &mut Vec<BookmarkId>,
-        added: i64,
-        reuse: bool,
-    ) -> Result<BookmarkId> {
-        if reuse && let Some(index) = old.iter().position(|&id| self.entry_matches(id, entry)) {
-            return Ok(old.remove(index));
-        }
-        self.insert(
-            parent,
-            entry.kind,
-            entry.title.clone(),
-            entry.url.clone(),
-            added,
-        )
-    }
-
-    fn entry_matches(&self, id: BookmarkId, entry: &SavedBookmark) -> bool {
-        self.node(id).is_some_and(|node| {
-            node.kind == entry.kind && node.title == entry.title && node.url == entry.url
-        })
     }
 
     pub fn is_folder_parent_page(&self, id: BookmarkId) -> bool {
@@ -485,6 +468,32 @@ impl Bookmarks {
         }
         tabs
     }
+}
+
+fn match_saved_entries(
+    siblings: &[&Node],
+    entries: &[SavedBookmark],
+) -> (Vec<Option<BookmarkId>>, Vec<BookmarkId>) {
+    let mut candidates: HashMap<_, Vec<_>> = HashMap::new();
+    // Pop duplicate matches in the folder's display order.
+    for node in siblings.iter().rev() {
+        let key = (node.kind, node.title.as_str(), node.url.as_deref());
+        candidates.entry(key).or_default().push(node.id);
+    }
+    let matches: Vec<_> = entries
+        .iter()
+        .map(|entry| {
+            let key = (entry.kind, entry.title.as_str(), entry.url.as_deref());
+            candidates.get_mut(&key).and_then(Vec::pop)
+        })
+        .collect();
+    let reused: HashSet<_> = matches.iter().flatten().copied().collect();
+    let unused = siblings
+        .iter()
+        .map(|node| node.id)
+        .filter(|id| !reused.contains(id))
+        .collect();
+    (matches, unused)
 }
 
 fn is_first_matching_link(folder: &Node, child: &Node) -> bool {
@@ -1093,6 +1102,28 @@ mod tests {
                 (first, 1)
             ]
         );
+    }
+
+    #[test]
+    fn refresh_reuses_duplicate_links_in_display_order() {
+        let mut tree = Bookmarks::default();
+        let duplicate = SavedBookmark::link("Map".into(), "https://example.test/map".into());
+        let other = SavedBookmark::link("Map".into(), "https://example.test/other".into());
+        let entries = [
+            duplicate.clone(),
+            other.clone(),
+            duplicate.clone(),
+            duplicate.clone(),
+        ];
+        tree.insert_saved(OTHER, &entries, 1).unwrap();
+        let ids: Vec<_> = tree.children(OTHER).iter().map(|node| node.id).collect();
+        tree.move_to(ids[3], Drop::Before(ids[0])).unwrap();
+        let unused = tree
+            .refresh_saved(OTHER, &[other, duplicate.clone(), duplicate], 2)
+            .unwrap();
+        assert_eq!(unused, [ids[2]]);
+        let refreshed: Vec<_> = tree.children(OTHER).iter().map(|node| node.id).collect();
+        assert_eq!(refreshed, [ids[1], ids[3], ids[0], ids[2]]);
     }
 
     #[test]
