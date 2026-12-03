@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, BufWriter, Write};
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -142,13 +142,12 @@ impl Bookmarks {
         path: &Path,
         install: impl FnOnce(&Path, &Path) -> io::Result<()>,
     ) -> Result<()> {
-        let bytes = serde_json::to_vec_pretty(self)?;
         let folder = path
             .parent()
             .context("bookmark store has no parent directory")?;
         fs::create_dir_all(folder).with_context(|| format!("create {}", folder.display()))?;
         let (temp, file) = create_snapshot_temp(folder)?;
-        let result = flush_snapshot(file, &bytes).and_then(|()| install(&temp, path));
+        let result = flush_snapshot(file, self).and_then(|()| install(&temp, path));
         remove_snapshot_temp(&temp);
         result.with_context(|| format!("write {}", path.display()))
     }
@@ -451,9 +450,11 @@ fn create_snapshot_temp(folder: &Path) -> Result<(PathBuf, File)> {
     }
 }
 
-fn flush_snapshot(mut file: File, bytes: &[u8]) -> io::Result<()> {
-    file.write_all(bytes)?;
-    file.sync_all()
+fn flush_snapshot(file: File, tree: &Bookmarks) -> io::Result<()> {
+    let mut writer = BufWriter::new(file);
+    serde_json::to_writer_pretty(&mut writer, tree)?;
+    writer.flush()?;
+    writer.get_ref().sync_all()
 }
 
 fn remove_snapshot_temp(path: &Path) {
@@ -481,6 +482,16 @@ mod tests {
     fn link(tree: &mut Bookmarks, title: &str, url: &str) -> BookmarkId {
         tree.insert(OTHER, Kind::Bookmark, title.into(), Some(url.into()), 456)
             .unwrap()
+    }
+
+    #[test]
+    fn bookmark_snapshot_reports_a_buffered_write_failure() {
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .unwrap();
+        let error = super::flush_snapshot(file, &Bookmarks::default()).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::StorageFull);
     }
 
     #[test]
