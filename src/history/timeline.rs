@@ -60,14 +60,21 @@ impl Timeline {
         visits: &'a [Visit],
         filter: &str,
         domain: Option<&'a str>,
+        offset: usize,
     ) -> impl Iterator<Item = &'a Visit> + 'a {
         let needle = filter.to_lowercase();
-        self.ordered
+        let unfiltered = needle.is_empty() && domain.is_none();
+        let (end, skip_matches) = if unfiltered {
+            (self.ordered.len().saturating_sub(offset), 0)
+        } else {
+            (self.ordered.len(), offset)
+        };
+        self.ordered[..end]
             .iter()
             .rev()
-            .copied()
-            .filter(move |&index| self.terms[index].matches(&needle, domain))
-            .map(|index| &visits[index])
+            .filter(move |&&index| self.terms[index].matches(&needle, domain))
+            .skip(skip_matches)
+            .map(|&index| &visits[index])
     }
 }
 

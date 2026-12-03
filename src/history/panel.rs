@@ -22,8 +22,7 @@ impl History {
     ) -> (Vec<Day>, bool) {
         let mut visits = self
             .timeline
-            .matching(&self.visits, filter, domain)
-            .skip(range.start);
+            .matching(&self.visits, filter, domain, range.start);
         let mut days = group_days(visits.by_ref().take(range.len()), now, &offset_at);
         let more = visits.next().is_some();
         if filter.is_empty() && domain.is_none() {

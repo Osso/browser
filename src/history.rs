@@ -635,6 +635,43 @@ mod tests {
     }
 
     #[test]
+    fn unfiltered_offsets_preserve_ties_and_boundary_day_counts() {
+        let temp = TempHistory::new();
+        let mut history = temp.open();
+        for (timestamp, title) in [
+            (1000, "oldest"),
+            (86_401_000, "first tie"),
+            (86_401_000, "second tie"),
+            (172_801_000, "newest"),
+        ] {
+            let path = title.replace(' ', "-");
+            history
+                .record_visit(&format!("https://notes.test/{path}"), title, at(timestamp))
+                .unwrap();
+        }
+        let now = at(172_802_000);
+        let (days, more) = history.page("", None, 1..4, now, |_| 0);
+        assert!(!more);
+        assert_eq!(
+            days[0]
+                .visits
+                .iter()
+                .map(|visit| visit.title.as_str())
+                .collect::<Vec<_>>(),
+            ["first tie", "second tie"]
+        );
+        assert_eq!(days[0].total_visits, Some(2));
+        assert_eq!(days[1].visits[0].title, "oldest");
+        assert_eq!(days[1].total_visits, None);
+        assert_eq!(history.page("", None, 2..2, now, |_| 0), (vec![], true));
+        assert_eq!(history.page("", None, 4..5, now, |_| 0), (vec![], false));
+        assert_eq!(
+            history.page("", None, usize::MAX..usize::MAX, now, |_| 0),
+            (vec![], false)
+        );
+    }
+
+    #[test]
     fn extreme_millisecond_visits_keep_their_order_and_local_day_counts() {
         for (older, offset_seconds, local_day) in [
             (i64::MIN, -3600, -106_751_991_168),
