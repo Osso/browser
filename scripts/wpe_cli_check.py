@@ -26,6 +26,11 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         pass
 
 
+def require_text(actual, expected, command):
+    if expected not in actual:
+        raise AssertionError(f"{command}: expected {expected!r}, got {actual!r}")
+
+
 def check(out):
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fixture)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -70,18 +75,23 @@ def check(out):
 
             call("open", url)
             call("wait", "#name")
-            assert url in call("get", "url")
-            assert "WPE CLI fixture" in call("get", "title")
+            require_text(call("get", "url"), url, "get url")
+            require_text(call("get", "title"), "WPE CLI fixture", "get title")
             windows = json.loads(seat.run("niri", "msg", "--json", "windows"))
-            assert any(
+            if not any(
                 window["app_id"] == "browser"
                 and os.path.samefile(f"/proc/{window['pid']}/exe", binary)
                 for window in windows
+            ):
+                raise AssertionError(f"no browser window for {binary}: {windows!r}")
+            require_text(
+                call("snapshot", "--interactive", "--compact"), "Save", "snapshot"
             )
-            assert "Save" in call("snapshot", "--interactive", "--compact")
             call("fill", "#name", "private-seat")
             call("click", "button")
-            assert "private-seat" in call("get", "text", "output")
+            require_text(
+                call("get", "text", "output"), "private-seat", "get text output"
+            )
             call("close")
             print(
                 "PASS: installed CLI navigated, inspected and interacted with the canonical release browser."
