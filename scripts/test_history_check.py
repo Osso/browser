@@ -8,7 +8,7 @@ from unittest.mock import patch
 from pathlib import Path
 from types import SimpleNamespace
 
-from history_check import history_path, main, read_visit_titles, read_visits
+from history_check import history_path, iter_records, main, read_visit_titles, read_visits
 from recent_check import count_title
 
 
@@ -85,6 +85,28 @@ class HistoryTitleEvidenceTest(unittest.TestCase):
             final = {**visit, "title": "Revision 4999"}
             self.assertEqual((visits, latest), ([final], {visit["url"]: final}))
             self.assertLess(peak, 1024 * 1024)
+
+    def test_bad_utf8_does_not_hide_an_earlier_valid_record(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            path = history_path(out)
+            path.parent.mkdir(parents=True)
+            first = {"t": 1, "url": "https://notes.test/", "title": "Café"}
+            prefix = '{"title":"café'.encode("utf-8")
+            path.write_bytes(
+                json.dumps(first, ensure_ascii=False).encode("utf-8")
+                + b"\r\n"
+                + prefix
+                + b'\xff"}'
+            )
+            rows = iter_records(out)
+            self.assertEqual(next(rows), first)
+            with self.assertRaises(ValueError) as error:
+                next(rows)
+            self.assertEqual(
+                str(error.exception),
+                f"{path}:2: invalid UTF-8 at byte {len(prefix) + 1}",
+            )
 
     def test_malformed_record_reports_its_file_line_and_column(self):
         with tempfile.TemporaryDirectory() as directory:

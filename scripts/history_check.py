@@ -58,11 +58,17 @@ def parse_history_line(path, number, line):
 def iter_records(out):
     path = history_path(out)
     try:
-        source = path.open(encoding="utf-8", newline="\n")
+        source = path.open("rb")
     except FileNotFoundError:
         return
     with source:
-        for number, line in enumerate(source, 1):
+        for number, raw in enumerate(source, 1):
+            try:
+                line = raw.decode("utf-8")
+            except UnicodeDecodeError as error:
+                raise ValueError(
+                    f"{path}:{number}: invalid UTF-8 at byte {error.start + 1}"
+                ) from error
             yield parse_history_line(path, number, line)
 
 
