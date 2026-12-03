@@ -38,7 +38,7 @@
     try {
       return await Promise.race([
         Promise.resolve().then(operation).catch((error) => {
-          throw new Error(`${stage} REJECTED: ${error.message || error}`);
+          throw new Error(`${stage} REJECTED: ${error?.message ?? String(error)}`);
         }),
         new Promise((_, reject) => {
           timer = setTimeout(() => reject(new Error(`${stage} TIMEOUT`)), timeoutMs);

@@ -7,13 +7,12 @@ reading the fixture's GPU texture readback status. Requires Pillow and tesseract
 """
 
 import argparse
-from pathlib import Path
 import time
-
-from PIL import Image
+from pathlib import Path
 
 from layout import ROOT, page_crop, page_point
 from perf import browser_executable
+from PIL import Image
 from seat import Seat, is_unused_tmp_directory
 
 FIXTURE = ROOT / "scripts/fixtures/webgpu-render.html"
@@ -35,8 +34,13 @@ def wait_for_frame(seat, name, expected_status, expected_color, timeout):
         image = seat.screenshot(name)
         text = seat.text(image)
         pixels = read_canvas_pixels(image)
-        if "FAIL " in text:
-            raise RuntimeError(f"fixture reported failure: {text.strip()}; see {image}")
+        failure = next(
+            (line for line in text.splitlines() if line.startswith("FAIL ")), None
+        )
+        if failure:
+            raise RuntimeError(
+                f"{failure}; compositor RGB {sorted(pixels)}; see {image}"
+            )
         if expected_status in text and pixels == {expected_color}:
             print(f"{expected_status}: compositor RGB {expected_color}; {image}")
             return

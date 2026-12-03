@@ -28,6 +28,7 @@ for (const [name, gpu, expected] of [
   ['missing API', undefined, 'FAIL WEBGPU UNAVAILABLE'],
   ['null adapter', { requestAdapter: unavailable }, 'FAIL ADAPTER UNAVAILABLE'],
   ['rejected adapter', { requestAdapter: rejected }, 'FAIL ADAPTER REJECTED: denied'],
+  ['null rejection', { requestAdapter: () => Promise.reject(null) }, 'FAIL ADAPTER REJECTED: null'],
   ['pending adapter', { requestAdapter: pending }, 'FAIL ADAPTER TIMEOUT'],
   ['null device', gpuWithDeviceRequest(unavailable), 'FAIL DEVICE UNAVAILABLE'],
   ['rejected device', gpuWithDeviceRequest(rejected), 'FAIL DEVICE REJECTED: denied'],
