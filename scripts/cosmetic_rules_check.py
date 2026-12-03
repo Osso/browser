@@ -208,7 +208,7 @@ def main():
     args = parser.parse_args()
     out = args.out.resolve()
     if not is_unused_tmp_directory(out):
-        parser.error("out must be a new or empty directory under /tmp")
+        parser.error("out must be a writable new or empty directory under /tmp")
     binary = args.binary.resolve()
     if args.inside_netns:
         if {name for _, name in socket.if_nameindex()} != {"lo"}:

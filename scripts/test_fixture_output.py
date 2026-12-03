@@ -54,6 +54,40 @@ class FixtureOutputTest(unittest.TestCase):
                 locked.chmod(0o700)
             self.assertEqual(list(locked.iterdir()), [])
 
+    def test_read_only_directory_rejects_existing_and_nested_output(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+            root = Path(directory)
+            read_only = root / "read-only"
+            read_only.mkdir(mode=0o555)
+            try:
+                try:
+                    (read_only / "probe").touch()
+                except PermissionError:
+                    pass
+                else:
+                    self.skipTest("current user can write to a mode-0555 directory")
+                for out in (read_only, read_only / "nested" / "result"):
+                    with self.subTest(out=out):
+                        result = subprocess.run(
+                            [
+                                sys.executable,
+                                Path(__file__).with_name("ca_ui_check.py"),
+                                out,
+                                "--binary",
+                                root / "missing-browser",
+                            ],
+                            capture_output=True,
+                            text=True,
+                            timeout=5,
+                        )
+                        self.assertEqual(result.returncode, 2, result.stderr)
+                        self.assertIn(
+                            "new or empty directory under /tmp", result.stderr
+                        )
+                self.assertEqual(list(read_only.iterdir()), [])
+            finally:
+                read_only.chmod(0o700)
+
     def test_file_at_or_above_output_gets_usage_error_before_fixtures_start(self):
         with tempfile.TemporaryDirectory(dir="/tmp") as directory:
             out = Path(directory) / "evidence"

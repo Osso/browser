@@ -263,7 +263,7 @@ def main() -> int:
     out = args.out.resolve()
     binary = args.binary.resolve()
     if not is_unused_tmp_directory(out):
-        parser.error("out must be a new or empty directory under /tmp")
+        parser.error("out must be a writable new or empty directory under /tmp")
     if not binary.is_file():
         parser.error(f"browser binary does not exist: {binary}")
     out.mkdir(parents=True, exist_ok=True)

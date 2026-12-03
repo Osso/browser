@@ -143,7 +143,7 @@ animations {{
 
 
 def is_unused_tmp_directory(path: Path) -> bool:
-    """Accept only a new or empty directory strictly below /tmp."""
+    """Accept only a writable new or empty directory strictly below /tmp."""
     path = path.resolve()
     if Path("/tmp") not in path.parents:
         return False
@@ -151,6 +151,8 @@ def is_unused_tmp_directory(path: Path) -> bool:
     while True:
         try:
             if not stat.S_ISDIR(candidate.stat().st_mode):
+                return False
+            if not os.access(candidate, os.W_OK | os.X_OK, effective_ids=True):
                 return False
             return candidate != path or not any(path.iterdir())
         except FileNotFoundError:

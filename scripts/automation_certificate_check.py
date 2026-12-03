@@ -210,7 +210,7 @@ def main():
     args = parser.parse_args()
     out, binary = args.out.resolve(), args.binary.resolve()
     if not is_unused_tmp_directory(out):
-        parser.error("out must be a new or empty directory under /tmp")
+        parser.error("out must be a writable new or empty directory under /tmp")
     if not binary.is_file():
         parser.error(f"browser binary does not exist: {binary}")
     if args.worker:
