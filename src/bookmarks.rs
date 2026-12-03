@@ -122,6 +122,7 @@ impl Bookmarks {
         };
         let tree: Self =
             serde_json::from_slice(&data).with_context(|| format!("decode {}", path.display()))?;
+        drop(data);
         tree.validate()
             .with_context(|| format!("validate {}", path.display()))?;
         Ok(tree)
