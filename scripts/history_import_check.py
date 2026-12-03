@@ -7,6 +7,7 @@ Build first: cargo build --bin browser --example vpointer --example import_histo
 import argparse
 import json
 import os
+import re
 import sqlite3
 import subprocess
 from contextlib import closing
@@ -18,6 +19,21 @@ from seat import TARGET, Seat
 
 APRIL = "sun 21 apr 2024"
 MARCH = "tue 19 mar 2024"
+FIXTURE_MARKERS = re.compile(
+    "|".join(
+        map(
+            re.escape,
+            (
+                APRIL,
+                MARCH,
+                "atlas notes",
+                "birch grove",
+                "cedar meadow",
+                "hidden download",
+            ),
+        )
+    )
+)
 
 
 def create_places(path):
@@ -50,9 +66,7 @@ def run_import(importer, source, env, log):
 def ordered_text(*markers):
     def observe(image):
         text = region(image, HISTORY_ROWS)
-        positions = [text.find(marker) for marker in markers]
-        ok = -1 not in positions and positions == sorted(positions)
-        return ok and "hidden download" not in text, text
+        return FIXTURE_MARKERS.findall(text) == list(markers), text
     return observe
 
 

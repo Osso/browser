@@ -6,8 +6,9 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
-from history_import_check import create_places
+from history_import_check import APRIL, MARCH, create_places, ordered_text
 
 
 def open_fixture_descriptors(path):
@@ -15,6 +16,24 @@ def open_fixture_descriptors(path):
 
 
 class PlacesFixtureTest(unittest.TestCase):
+    def test_panel_evidence_requires_exact_visible_fixture_rows(self):
+        april_open = (APRIL, "atlas notes", "birch grove", MARCH)
+        both_open = (*april_open, "cedar meadow")
+        for expected, visible, matches in (
+            (april_open, april_open, True),
+            (both_open, both_open, True),
+            (april_open, (*april_open, "cedar meadow"), False),
+            (both_open, (*both_open, "cedar meadow"), False),
+            (both_open, (*april_open[:-1], "cedar meadow", MARCH), False),
+            (both_open, (*both_open, "hidden download"), False),
+        ):
+            text = "\n".join(visible)
+            with (
+                self.subTest(visible=visible, expected=expected),
+                patch("history_import_check.region", return_value=text),
+            ):
+                self.assertEqual(ordered_text(*expected)(None), (matches, text))
+
     def test_unusable_tools_leave_the_fixture_directory_unused(self):
         script = Path(__file__).with_name("history_import_check.py")
         with tempfile.TemporaryDirectory() as directory:
