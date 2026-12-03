@@ -1,6 +1,7 @@
 """Run: python scripts/hard_reload_check.py FRESH_OUT [--binary PATH]."""
 
 import argparse
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from queue import Queue
@@ -73,11 +74,22 @@ def expect(server, page, version, remembered):
     print("PASS", *actual, flush=True)
 
 
-def check(out, binary):
+@contextmanager
+def reload_server():
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         server.version = 1
         server.seen = Queue()
-        Thread(target=server.serve_forever, daemon=True).start()
+        worker = Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            yield server
+        finally:
+            server.shutdown()
+            worker.join()
+
+
+def check(out, binary):
+    with reload_server() as server:
         seed_tabs(out, f"http://127.0.0.1:{server.server_port}")
         with Seat([str(binary)], out, scale=1.0) as seat:
             seat.wait_for_window("browser")
@@ -97,7 +109,6 @@ def check(out, binary):
             seat.key("r", ("ctrl",))
             # The first report after switching back must be from this explicit reload.
             expect(server, "/second.html", None, "saved")
-        server.shutdown()
 
 
 if __name__ == "__main__":
