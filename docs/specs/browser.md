@@ -13,6 +13,8 @@ Start `WPEWebDriver --host=127.0.0.1 --port=4444` on the intended display. Set `
 
 A WebDriver close command or a JavaScript `window.close()` on a WebDriver-controlled view must close only that view immediately, independent of the tab-tree close policy. The browser must not wait for a tab-tree prompt or close the view's children. Other views keep their ordinary close policy. `python scripts/webdriver_close_check.py` checks the returned handles and session teardown.
 
+**Known gap on stock WPE 2.54.3:** In the release-browser check, closing the folded parent preserved both children. Closing a child opened by the page with `target="_blank"` left that child's handle in the close response and in a later handle query. The same child-close check passed in the installed WPE MiniBrowser. The regression test still requires the child handle to disappear; successful closure of driver-created views does not cover this case.
+
 ### Shared browser
 
 An ordinary browser launch accepts `browser-cli` commands on a same-user Unix socket. No browser startup option is required. Use `browser-cli --browser shared tabs list` to obtain current target IDs. `--tab ID` addresses that tab. `--session KEY tabs switch INDEX` binds the session to the listed tab at the zero-based index without bringing it to the foreground. A CLI selection is not the browser window’s selection. The list includes unloaded ordinary tabs, not private windows or native Enpass prompts.
