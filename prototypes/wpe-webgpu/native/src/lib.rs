@@ -1,12 +1,13 @@
 use std::ffi::{CString, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
+use std::time::Duration;
 
 /// Opaque owning handle. The adapter is dropped before its instance.
 pub struct NativeAdapter {
     name: CString,
     limits: NativeLimits,
-    _adapter: wgpu::Adapter,
+    adapter: wgpu::Adapter,
     _instance: wgpu::Instance,
 }
 
@@ -143,7 +144,7 @@ fn discover_hardware_adapter(power_preference: u32) -> Option<NativeAdapter> {
     Some(NativeAdapter {
         name,
         limits,
-        _adapter: adapter,
+        adapter,
         _instance: instance,
     })
 }
@@ -212,6 +213,94 @@ pub unsafe extern "C" fn wpe_webgpu_adapter_destroy(adapter: *mut NativeAdapter)
     }
 }
 
+/// Opaque owning handle. The queue is dropped before its device.
+pub struct NativeDevice {
+    queue: wgpu::Queue,
+    device: wgpu::Device,
+}
+
+impl NativeDevice {
+    fn request(adapter: &NativeAdapter) -> Result<Self, wgpu::RequestDeviceError> {
+        let descriptor = wgpu::DeviceDescriptor::default();
+        let (device, queue) = pollster::block_on(adapter.adapter.request_device(&descriptor))?;
+        Ok(Self { queue, device })
+    }
+
+    fn wait_idle(&self, timeout: Duration) -> bool {
+        // Flush any scheduled writes and wait for this submission, not future work.
+        let submission = self.queue.submit([]);
+        let poll = wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: Some(timeout),
+        };
+        match self.device.poll(poll) {
+            Ok(status) => status.wait_finished(),
+            Err(_) => false,
+        }
+    }
+}
+
+/// Creates a device and queue on the supplied adapter with the default WebGPU
+/// limits and no optional features. Returns null on failure.
+///
+/// # Safety
+/// A non-null adapter must remain live throughout the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wpe_webgpu_device_create(
+    adapter: *const NativeAdapter,
+) -> *mut NativeDevice {
+    let Some(adapter) = (unsafe { adapter.as_ref() }) else {
+        return ptr::null_mut();
+    };
+    match catch_unwind(AssertUnwindSafe(|| NativeDevice::request(adapter))) {
+        Ok(Ok(device)) => Box::into_raw(Box::new(device)),
+        Ok(Err(_)) => ptr::null_mut(),
+        Err(payload) => {
+            std::mem::forget(payload);
+            ptr::null_mut()
+        }
+    }
+}
+
+/// Submits a queue marker and waits up to timeout_ms for its completion.
+/// Returns false if the device is null, polling fails, or the wait times out.
+///
+/// # Safety
+/// A non-null device must remain live throughout the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wpe_webgpu_device_wait_idle(
+    device: *mut NativeDevice,
+    timeout_ms: u32,
+) -> bool {
+    let Some(device) = (unsafe { device.as_ref() }) else {
+        return false;
+    };
+    let timeout = Duration::from_millis(u64::from(timeout_ms));
+    match catch_unwind(AssertUnwindSafe(|| device.wait_idle(timeout))) {
+        Ok(completed) => completed,
+        Err(payload) => {
+            std::mem::forget(payload);
+            false
+        }
+    }
+}
+
+/// Releases both the device and the queue. A null handle is a no-op.
+///
+/// # Safety
+/// A non-null handle must have come from create and must not have been destroyed.
+/// No concurrent use is allowed during destruction.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wpe_webgpu_device_destroy(device: *mut NativeDevice) {
+    if device.is_null() {
+        return;
+    }
+    let destroy = AssertUnwindSafe(|| drop(unsafe { Box::from_raw(device) }));
+    if let Err(payload) = catch_unwind(destroy) {
+        std::mem::forget(payload);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,6 +312,9 @@ mod tests {
             assert!(wpe_webgpu_adapter_name(ptr::null()).is_null());
             assert!(wpe_webgpu_adapter_limits(ptr::null()).is_null());
             wpe_webgpu_adapter_destroy(ptr::null_mut());
+            assert!(wpe_webgpu_device_create(ptr::null()).is_null());
+            assert!(!wpe_webgpu_device_wait_idle(ptr::null_mut(), 1));
+            wpe_webgpu_device_destroy(ptr::null_mut());
         }
     }
 
@@ -233,13 +325,13 @@ mod tests {
     }
 
     #[test]
-    fn discovers_physical_vulkan_adapter_and_requests_device() {
+    fn discovers_physical_vulkan_adapter() {
         let handle = wpe_webgpu_adapter_create(POWER_HIGH, false);
         assert!(!handle.is_null(), "no physical Vulkan GPU found");
         // Own the handle even if an assertion fails.
         let adapter = unsafe { Box::from_raw(handle) };
         let handle = ptr::from_ref(adapter.as_ref());
-        let info = adapter._adapter.get_info();
+        let info = adapter.adapter.get_info();
         assert_eq!(info.backend, wgpu::Backend::Vulkan);
         assert!(matches!(
             info.device_type,
@@ -249,7 +341,7 @@ mod tests {
         assert_eq!(name, unsafe { wpe_webgpu_adapter_name(handle) });
         assert_eq!(unsafe { CStr::from_ptr(name) }.to_str().unwrap(), info.name);
         let limits = unsafe { wpe_webgpu_adapter_limits(handle).as_ref() }.unwrap();
-        let actual_limits = adapter._adapter.limits();
+        let actual_limits = adapter.adapter.limits();
         assert_eq!(
             limits.max_texture_dimension_2d,
             actual_limits.max_texture_dimension_2d
@@ -260,14 +352,62 @@ mod tests {
             actual_limits.max_inter_stage_shader_variables
         );
         println!("Vulkan adapter: {} ({:?})", info.name, info.device_type);
-        let (_device, _queue) = pollster::block_on(
-            adapter
-                ._adapter
-                .request_device(&wgpu::DeviceDescriptor::default()),
-        )
-        .expect("physical Vulkan GPU could not create a device");
-        println!("Device and queue acquired");
         // Transfer the owning handle back to the C ABI for destruction.
         unsafe { wpe_webgpu_adapter_destroy(Box::into_raw(adapter)) };
+    }
+
+    #[test]
+    fn creates_default_device_and_completes_real_buffer_copy() {
+        const TIMEOUT_MS: u32 = 5_000;
+        const DATA: [u8; 8] = [41, 8, 19, 61, 10, 20, 30, 40];
+        let adapter = wpe_webgpu_adapter_create(POWER_HIGH, false);
+        assert!(!adapter.is_null(), "no physical Vulkan GPU found");
+        let adapter = unsafe { Box::from_raw(adapter) };
+        let device = unsafe { wpe_webgpu_device_create(ptr::from_ref(adapter.as_ref())) };
+        assert!(!device.is_null(), "could not create default Vulkan device");
+        let device = unsafe { Box::from_raw(device) };
+        assert_eq!(device.device.adapter_info(), adapter.adapter.get_info());
+        assert_eq!(device.device.features(), wgpu::Features::empty());
+        assert_eq!(device.device.limits(), wgpu::Limits::default());
+        println!("Default device: {}", device.device.adapter_info().name);
+        unsafe { wpe_webgpu_adapter_destroy(Box::into_raw(adapter)) };
+
+        let size = DATA.len() as u64;
+        let source = device.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let destination = device.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        device.queue.write_buffer(&source, 0, &DATA);
+        let mut encoder = device.device.create_command_encoder(&Default::default());
+        encoder.copy_buffer_to_buffer(&source, 0, &destination, 0, size);
+        device.queue.submit([encoder.finish()]);
+
+        let (sender, receiver) = std::sync::mpsc::channel();
+        destination
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                sender.send(result).expect("map result receiver dropped");
+            });
+        let handle = Box::into_raw(device);
+        let completed = unsafe { wpe_webgpu_device_wait_idle(handle, TIMEOUT_MS) };
+        let device = unsafe { Box::from_raw(handle) };
+        assert!(completed, "GPU submission did not complete");
+        receiver
+            .try_recv()
+            .expect("map callback missing")
+            .expect("map failed");
+        assert_eq!(&*destination.slice(..).get_mapped_range(), &DATA);
+        destination.unmap();
+        drop(destination);
+        drop(source);
+        unsafe { wpe_webgpu_device_destroy(Box::into_raw(device)) };
     }
 }

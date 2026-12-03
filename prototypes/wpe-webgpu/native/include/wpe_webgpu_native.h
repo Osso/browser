@@ -9,6 +9,7 @@ extern "C" {
 #endif
 
 typedef struct wpe_webgpu_adapter wpe_webgpu_adapter;
+typedef struct wpe_webgpu_device wpe_webgpu_device;
 
 enum {
     WPE_WEBGPU_POWER_DEFAULT = 0,
@@ -68,6 +69,19 @@ const wpe_webgpu_limits *wpe_webgpu_adapter_limits(const wpe_webgpu_adapter *ada
  * All non-NULL handles must come from create. Do not use a destroyed handle
  * or its name, destroy twice, or use either concurrently with destruction. */
 void wpe_webgpu_adapter_destroy(wpe_webgpu_adapter *adapter);
+
+/* Creates an owning device and queue on adapter with default WebGPU limits
+ * and no optional features. NULL on failure or for NULL adapter. The adapter
+ * must remain live during creation but can be destroyed after this call. */
+wpe_webgpu_device *wpe_webgpu_device_create(const wpe_webgpu_adapter *adapter);
+
+/* Submits a queue marker and waits up to timeout_ms for its completion.
+ * Returns false on NULL, polling failure or timeout. */
+bool wpe_webgpu_device_wait_idle(wpe_webgpu_device *device, uint32_t timeout_ms);
+
+/* Releases the device and queue. NULL is a no-op. All non-NULL handles must
+ * come from create. Do not destroy twice or use concurrently with destroy. */
+void wpe_webgpu_device_destroy(wpe_webgpu_device *device);
 
 #ifdef __cplusplus
 }
