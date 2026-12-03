@@ -65,8 +65,19 @@ def digit(image, box):
 
 
 def pixels(image, box):
-    data = command("magick", "png:-", "-alpha", "off", "-depth", "8", "rgb:-",
-                   input=crop(image, box))
+    x, y, width, height = box
+    data = command(
+        "magick",
+        str(image),
+        "-crop",
+        f"{width}x{height}+{x}+{y}",
+        "+repage",
+        "-alpha",
+        "off",
+        "-depth",
+        "8",
+        "rgb:-",
+    )
     return list(zip(data[0::3], data[1::3], data[2::3]))
 
 
