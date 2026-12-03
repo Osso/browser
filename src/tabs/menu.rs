@@ -135,6 +135,38 @@ mod tests {
     }
 
     #[test]
+    fn transferring_panel_batches_matches_individual_branch_moves() {
+        for limit in [None, Some(0), Some(1), Some(2)] {
+            for (from, to) in [(0, 1), (1, 0), (0, 3), (0, 0), (1, 1), (2, 2), (3, 0)] {
+                let mut tree = TabTree::new();
+                for (root, panel) in [(1, 0), (4, 1), (7, 0), (10, 2)] {
+                    tree.insert(root, panel, Placement::PanelEnd);
+                    tree.insert(root + 1, panel, Placement::LastChildOf(root));
+                    tree.insert(root + 2, panel, Placement::LastChildOf(root + 1));
+                    tree.fold(root);
+                }
+                tree.insert(99, 0, Placement::PanelEnd);
+                tree.set_pinned(99, true);
+                tree.set_depth_limit(limit);
+                let mut expected = tree.clone();
+                let regular = expected.panel_tab_ids(from, false);
+                for root in expected.branch_roots(&regular) {
+                    expected.move_to_panel(root, to, false);
+                }
+                for node in expected
+                    .nodes
+                    .iter_mut()
+                    .filter(|node| node.pinned && node.panel == from)
+                {
+                    node.panel = to;
+                }
+                tree.transfer_panel_tabs(from, to);
+                assert_eq!(tree, expected, "from={from}, to={to}, limit={limit:?}");
+            }
+        }
+    }
+
+    #[test]
     fn removing_a_panel_can_transfer_branches_and_pins_without_recreating_tabs() {
         let mut tree = TabTree::new();
         tree.insert(101, 41, Placement::PanelStart);
@@ -191,9 +223,23 @@ impl TabTree {
     }
 
     pub fn transfer_panel_tabs(&mut self, from: PanelId, to: PanelId) {
-        let regular = self.panel_tab_ids(from, false);
-        for root in self.branch_roots(&regular) {
-            self.move_to_panel(root, to, false);
+        let moves = |node: &Node| !node.pinned && node.panel == from;
+        let destination = self.transfer_destination_end(from, to);
+        let insert_at = self.nodes[..destination]
+            .iter()
+            .filter(|node| !moves(node))
+            .count();
+        let moved: Vec<_> = self
+            .nodes
+            .extract_if(.., |node| moves(node))
+            .map(|mut node| {
+                node.panel = to;
+                node
+            })
+            .collect();
+        if !moved.is_empty() {
+            self.nodes.splice(insert_at..insert_at, moved);
+            self.enforce_depth_limit();
         }
         for pinned in self
             .nodes
@@ -202,6 +248,20 @@ impl TabTree {
         {
             pinned.panel = to;
         }
+    }
+
+    fn transfer_destination_end(&self, from: PanelId, to: PanelId) -> usize {
+        if from == to {
+            let roots = self
+                .nodes
+                .iter()
+                .filter(|node| !node.pinned && node.panel == from && node.parent.is_none());
+            // Moving the only branch within its panel leaves an empty destination.
+            if roots.take(2).count() < 2 {
+                return self.nodes.len();
+            }
+        }
+        self.panel_end(to)
     }
 
     fn root_of(&self, id: TabId) -> TabId {
