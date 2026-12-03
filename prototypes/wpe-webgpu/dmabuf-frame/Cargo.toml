@@ -1,0 +1,14 @@
+[package]
+name = "wpe-webgpu-dmabuf-frame"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+ash = { version = "=0.38.0", default-features = false }
+libc = "=0.2.191"
+pollster = "=0.4.0"
+wgpu = { version = "=30.0.2", default-features = false, features = ["std", "vulkan", "wgsl"] }
+
+[build-dependencies]
+cc = "=1.2.65"
