@@ -205,6 +205,39 @@ class ImportFirefoxContainersTest(unittest.TestCase):
         self.assertIn("Undecodable assignment records: 1", result.stdout)
         self.assertEqual(result.stderr, "  1: truncated binary data\n")
 
+    def test_assignment_prefixes_exclude_neighboring_keys_and_other_stores(self):
+        for name in ("siteContainerMap@@", "wildcardMap@@"):
+            for suffix in ("^", "`", "`other.example"):
+                add_record(self.db, b"\x30" + idb_ascii(name + suffix), b"unrelated")
+        add_record(self.db, site_key(""), integer_assignment(8))
+        add_record(self.db, site_key("docs.example"), integer_assignment(8))
+        wildcard = b"\x30" + idb_ascii("wildcardMap@@_*.example")
+        add_record(self.db, wildcard, b"wildcard")
+        self.db.execute("INSERT INTO object_store VALUES (2, 'other')")
+        self.db.executemany(
+            "INSERT INTO object_data VALUES (2, ?, NULL, ?)",
+            [
+                (wildcard, b"other wildcard"),
+                (site_key("skip.example"), integer_assignment(8)),
+            ],
+        )
+        self.db.commit()
+
+        result = self.run_import()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        entries = tomllib.loads((self.config / "browser/containers.toml").read_text())[
+            "container"
+        ]
+        self.assertEqual([e["sites"] for e in entries], [["docs.example"], [], []])
+        self.assertIn("Undecodable assignment records: 2", result.stdout)
+        self.assertEqual(
+            result.stderr.splitlines(),
+            [
+                "  1: site record has no hostname in its key",
+                "  1: unsupported wildcard assignment record",
+            ],
+        )
+
     def test_missing_assignment_store_is_not_an_empty_import(self):
         output = self.config.parent / "containers.toml"
         add_record(self.db, site_key("docs.example"), integer_assignment(8))
