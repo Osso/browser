@@ -18,7 +18,7 @@ import time
 from PIL import Image
 
 from history_check import (
-    Checks, PAGE, click_word, history_path, navigate, read_log, records, region,
+    Checks, PAGE, click_word, history_path, navigate, read_log, read_visits, region,
     tab_for_url, url, word_point,
 )
 from layout import (
@@ -385,7 +385,8 @@ def deletion_visible(seat, title, expected):
 
 def count_title(seat, title, expected):
     def observe(_):
-        relevant = [record for record in records(seat.out) if record["title"] == title]
+        visits, _ = read_visits(seat.out)
+        relevant = [visit for visit in visits if visit["title"] == title]
         return len(relevant) == expected, repr(relevant)
     return observe
 

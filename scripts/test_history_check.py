@@ -5,8 +5,10 @@ import threading
 import unittest
 from unittest.mock import patch
 from pathlib import Path
+from types import SimpleNamespace
 
 from history_check import history_path, main, read_visit_titles, read_visits
+from recent_check import count_title
 
 
 class HistoryFixtureLifecycleTest(unittest.TestCase):
@@ -40,6 +42,23 @@ class HistoryTitleEvidenceTest(unittest.TestCase):
             visits, latest = read_visit_titles(out)
             self.assertEqual(visits, rows)
             self.assertEqual(latest, {row["url"]: row["title"] for row in rows})
+
+    def test_recent_history_counts_visits_not_intermediate_titles(self):
+        with tempfile.TemporaryDirectory() as directory:
+            seat = SimpleNamespace(out=Path(directory))
+            path = history_path(seat.out)
+            path.parent.mkdir(parents=True)
+            visit = {"t": 1, "url": "https://notes.test/", "title": "Draft"}
+            rows = [
+                visit,
+                {**visit, "kind": "title", "title": "Review"},
+                {**visit, "kind": "title", "title": "Final"},
+                {**visit, "t": 2, "title": "Final"},
+            ]
+            path.write_text("\n".join(map(json.dumps, rows)))
+            for title, expected in (("Draft", 0), ("Review", 0), ("Final", 2)):
+                ok, detail = count_title(seat, title, expected)(None)
+                self.assertTrue(ok, (title, detail))
 
     def test_malformed_record_reports_its_file_line_and_column(self):
         with tempfile.TemporaryDirectory() as directory:
