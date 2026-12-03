@@ -396,7 +396,9 @@ fn invalid_or_abandoned_pass_never_encodes_its_clear() {
     let mut encoder = NativeCommandEncoder::create(&device).unwrap();
     assert!(encoder.clear_color(&view, [1.0, 0.0, 0.0, 1.0]).is_some());
     let mut invalid = begin(&mut encoder, &view, false);
+    let pipeline = pipeline(&device, b"red");
     unsafe {
+        assert!(wpe_webgpu_pass_set_pipeline(&mut *invalid, &*pipeline));
         assert!(!wpe_webgpu_pass_draw(&mut *invalid, 2, 1, u32::MAX, 0));
         assert!(!wpe_webgpu_pass_set_scissor(&mut *invalid, 0, 0, 1, 1));
         assert!(!wpe_webgpu_pass_end(&mut *invalid, &mut encoder));
@@ -452,15 +454,44 @@ fn device_loss_consumes_recording_without_encoding() {
 }
 
 #[test]
-fn backend_invalid_draw_invalidates_encoder() {
+fn draw_without_pipeline_or_index_buffer_is_rejected_before_encoding() {
+    let device = device();
+    let texture = texture(&device);
+    let view = view(&texture);
+    let mut encoder = NativeCommandEncoder::create(&device).unwrap();
+    let mut missing_pipeline = begin(&mut encoder, &view, false);
+    let mut missing_indices = begin(&mut encoder, &view, false);
+    let pipeline = pipeline(&device, b"red");
+    unsafe {
+        assert!(!wpe_webgpu_pass_draw(&mut *missing_pipeline, 3, 1, 0, 0));
+        assert!(!wpe_webgpu_pass_end(&mut *missing_pipeline, &mut encoder));
+        assert!(wpe_webgpu_pass_set_pipeline(
+            &mut *missing_indices,
+            &*pipeline
+        ));
+        assert!(!wpe_webgpu_pass_draw_indexed(
+            &mut *missing_indices,
+            3,
+            1,
+            0,
+            0,
+            0
+        ));
+        assert!(!wpe_webgpu_pass_end(&mut *missing_indices, &mut encoder));
+    }
+    assert!(encoder.finish().is_some());
+}
+
+#[test]
+fn deferred_backend_rejection_prevents_finishing_encoder() {
     let device = device();
     let texture = texture(&device);
     let view = view(&texture);
     let mut encoder = NativeCommandEncoder::create(&device).unwrap();
     let mut pass = begin(&mut encoder, &view, false);
     unsafe {
-        assert!(wpe_webgpu_pass_draw(&mut *pass, 3, 1, 0, 0));
-        assert!(!wpe_webgpu_pass_end(&mut *pass, &mut encoder));
+        assert!(wpe_webgpu_pass_set_scissor(&mut *pass, WIDTH, 0, 1, HEIGHT));
+        assert!(wpe_webgpu_pass_end(&mut *pass, &mut encoder));
     }
     assert!(encoder.finish().is_none());
 }

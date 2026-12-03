@@ -75,6 +75,8 @@ struct Recording {
     view: NativeTextureView,
     load: wgpu::LoadOp<wgpu::Color>,
     operations: Vec<Operation>,
+    has_pipeline: bool,
+    has_index_buffer: bool,
 }
 
 /// Holds only owned Rust resources, not caller-owned C handles or byte spans.
@@ -112,6 +114,8 @@ impl NativeRenderPass {
                 view: view.clone(),
                 load,
                 operations: Vec::new(),
+                has_pipeline: false,
+                has_index_buffer: false,
             }),
         })
     }
@@ -122,7 +126,7 @@ impl NativeRenderPass {
         if !self.identity.is_live() {
             return None;
         }
-        recording.operations.push(build(self)?);
+        recording.append(build(self)?)?;
         self.recording = Some(recording);
         Some(())
     }
@@ -140,6 +144,20 @@ impl NativeRenderPass {
 }
 
 impl Recording {
+    fn append(&mut self, operation: Operation) -> Option<()> {
+        match operation {
+            Operation::Pipeline(_) => self.has_pipeline = true,
+            Operation::IndexBuffer(..) => self.has_index_buffer = true,
+            Operation::Draw(..) if !self.has_pipeline => return None,
+            Operation::DrawIndexed(..) if !self.has_pipeline || !self.has_index_buffer => {
+                return None;
+            }
+            _ => {}
+        }
+        self.operations.push(operation);
+        Some(())
+    }
+
     fn encode(self, encoder: &mut NativeCommandEncoder) -> Option<()> {
         let view = self.view.attachment(&encoder.identity)?;
         if !attachment_is_live(&self.view) {

@@ -37,7 +37,8 @@ bool wpe_webgpu_pass_draw(wpe_webgpu_render_pass *, uint32_t vertices, uint32_t 
 bool wpe_webgpu_pass_draw_indexed(wpe_webgpu_render_pass *, uint32_t indices, uint32_t instances,
     uint32_t first_index, int32_t base_vertex, uint32_t first_instance);
 /* End consumes the recording even on failure, but does not release the handle.
- * Must supply the original encoder. Backend rejection invalidates the encoder. */
+ * Must supply the original encoder. Backend validation can be deferred until
+ * encoder finish or queue submission. A backend rejection prevents submission. */
 bool wpe_webgpu_pass_end(wpe_webgpu_render_pass *, wpe_webgpu_command_encoder *);
 /* NULL is a no-op. Abandoning a recorder does not encode a pass. */
 void wpe_webgpu_pass_release(wpe_webgpu_render_pass *);
