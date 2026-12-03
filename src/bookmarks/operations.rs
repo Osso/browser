@@ -402,6 +402,11 @@ impl Bookmarks {
         added: i64,
         reuse: bool,
     ) -> Result<Vec<BookmarkId>> {
+        ensure!(
+            entries.is_empty() || self.is_folder(parent),
+            "destination is not a bookmark folder"
+        );
+        let mut index = self.child_count(parent);
         let (matches, old) = if reuse {
             match_saved_entries(&self.children(parent), entries)
         } else {
@@ -410,20 +415,8 @@ impl Bookmarks {
         let mut order = Vec::with_capacity(old.len() + entries.len());
         let mut unused = Vec::new();
         for (entry, matched) in entries.iter().zip(matches) {
-            let id = match matched {
-                Some(id) => id,
-                None => self.insert(
-                    parent,
-                    entry.kind,
-                    entry.title.clone(),
-                    entry.url.clone(),
-                    added,
-                )?,
-            };
-            if let Some(node) = self.nodes.iter_mut().find(|node| node.id == id) {
-                node.tab = entry.details.clone();
-                node.folder_only = entry.folder_only;
-            }
+            let id = self.save_entry(parent, index, entry, added, matched)?;
+            index += usize::from(matched.is_none());
             order.push(id);
             if entry.kind == Kind::Folder {
                 unused.extend(self.save_entries(id, &entry.children, added, reuse)?);
@@ -435,6 +428,34 @@ impl Bookmarks {
             unused.extend(old);
         }
         Ok(unused)
+    }
+
+    fn save_entry(
+        &mut self,
+        parent: BookmarkId,
+        index: usize,
+        entry: &SavedBookmark,
+        added: i64,
+        matched: Option<BookmarkId>,
+    ) -> Result<BookmarkId> {
+        let node = match matched {
+            Some(id) => self
+                .nodes
+                .iter_mut()
+                .find(|node| node.id == id)
+                .expect("matched bookmark"),
+            None => self.append_bookmark(
+                parent,
+                index,
+                entry.kind,
+                entry.title.clone(),
+                entry.url.clone(),
+                added,
+            )?,
+        };
+        node.tab = entry.details.clone();
+        node.folder_only = entry.folder_only;
+        Ok(node.id)
     }
 
     pub fn is_folder_parent_page(&self, id: BookmarkId) -> bool {
@@ -673,6 +694,50 @@ mod tests {
             assert_eq!(children.len(), 1);
             assert_eq!(children[0].title, "child");
         }
+    }
+
+    #[test]
+    fn appending_saved_entries_preserves_indices_and_partial_failure() {
+        let mut tree = Bookmarks::default();
+        let existing = tree
+            .insert(
+                OTHER,
+                Kind::Bookmark,
+                "existing".into(),
+                Some("https://existing.test".into()),
+                1,
+            )
+            .unwrap();
+        let mut group = page(10, None, "group");
+        group.url = None;
+        let mut child = page(11, Some(10), "child");
+        child.details = Some(TabBookmarkDetails {
+            pinned: true,
+            ..Default::default()
+        });
+        let mut entries = SavedBookmark::from_tabs(&[group, child, page(12, None, "last")], true);
+        entries.push(SavedBookmark::link("invalid".into(), "not a URL".into()));
+        assert!(tree.insert_saved(OTHER, &entries, 2).is_err());
+        let roots = tree.children(OTHER);
+        assert_eq!(
+            roots
+                .iter()
+                .map(|node| (node.id, node.index, node.title.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (existing, 0, "existing"),
+                (existing + 1, 1, "group"),
+                (existing + 3, 2, "last")
+            ]
+        );
+        let child = tree.children(existing + 1)[0];
+        assert_eq!((child.id, child.index, child.added), (existing + 2, 0, 2));
+        assert!(child.tab.as_ref().unwrap().pinned);
+        let next = tree
+            .insert(OTHER, Kind::Folder, "next".into(), None, 3)
+            .unwrap();
+        assert_eq!(next, existing + 4);
+        tree.validate().unwrap();
     }
 
     #[test]

@@ -209,14 +209,31 @@ impl Bookmarks {
             self.is_folder(parent),
             "destination is not a bookmark folder"
         );
+        let index = self.child_count(parent);
+        Ok(self
+            .append_bookmark(parent, index, kind, title, url, added)?
+            .id)
+    }
+
+    fn child_count(&self, parent: BookmarkId) -> usize {
+        self.nodes
+            .iter()
+            .filter(|node| node.parent == Some(parent))
+            .count()
+    }
+
+    fn append_bookmark(
+        &mut self,
+        parent: BookmarkId,
+        index: usize,
+        kind: Kind,
+        title: String,
+        url: Option<String>,
+        added: i64,
+    ) -> Result<&mut Node> {
         validate_content(kind, &title, url.as_deref())?;
         let id = self.next_id;
         self.next_id = id.checked_add(1).context("bookmark IDs exhausted")?;
-        let index = self
-            .nodes
-            .iter()
-            .filter(|node| node.parent == Some(parent))
-            .count();
         self.nodes.push(Node {
             id,
             kind,
@@ -228,7 +245,7 @@ impl Bookmarks {
             index,
             added,
         });
-        Ok(id)
+        Ok(self.nodes.last_mut().expect("appended bookmark"))
     }
 
     pub fn edit(&mut self, id: BookmarkId, title: String, url: Option<String>) -> Result<()> {
@@ -309,13 +326,7 @@ impl Bookmarks {
 
     fn drop_slot(&self, target: Drop) -> Result<usize> {
         let (anchor, offset) = match target {
-            Drop::Inside(parent) => {
-                return Ok(self
-                    .nodes
-                    .iter()
-                    .filter(|node| node.parent == Some(parent))
-                    .count());
-            }
+            Drop::Inside(parent) => return Ok(self.child_count(parent)),
             Drop::Before(id) => (id, 0),
             Drop::After(id) => (id, 1),
         };
