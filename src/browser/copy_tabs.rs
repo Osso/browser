@@ -109,6 +109,9 @@ fn format_selection<'a>(
     let mut depths = HashMap::new();
     tabs.into_iter()
         .map(|(id, values)| {
+            if indent.is_empty() {
+                return substitute(template, bullet, values);
+            }
             let depth = copy_depth(tree, &depths, id);
             depths.insert(id, depth);
             indent.repeat(depth) + &substitute(template, bullet, values)
@@ -205,6 +208,10 @@ mod tests {
         assert_eq!(
             format_selection(&tree, &[88], TITLES, "  ", "- ", values),
             "Child"
+        );
+        assert_eq!(
+            format_selection(&tree, &[88, 12], template, "", "- ", values),
+            "- [Root %U](https://example.com/%20)\n- [Child](https://example.com/child)"
         );
     }
 }

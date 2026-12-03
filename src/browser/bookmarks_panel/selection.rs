@@ -212,6 +212,9 @@ fn format_bookmarks(tree: &Bookmarks, ids: &[BookmarkId], format: BookmarkCopy<'
     visible
         .into_iter()
         .map(|node| {
+            if format.indent.is_empty() {
+                return format_bookmark_line(format.template, node, bullet);
+            }
             let depth = copied_bookmark_depth(tree, node.parent, &depths);
             depths.insert(node.id, depth);
             format.indent.repeat(depth) + &format_bookmark_line(format.template, node, bullet)
@@ -319,6 +322,15 @@ mod tests {
         assert_eq!(
             format_bookmarks(&tree, &[folder], title),
             "- Sources\n  - Chapter"
+        );
+        let unindented = BookmarkCopy {
+            template: "%B%CT",
+            bullet: "- ",
+            indent: "",
+        };
+        assert_eq!(
+            format_bookmarks(&tree, &[folder], unindented),
+            "- Sources\n- Chapter"
         );
         let url = BookmarkCopy {
             template: "%B%U",
