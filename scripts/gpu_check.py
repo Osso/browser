@@ -74,9 +74,8 @@ with (
     serve_fixtures(out / "clips") as clips,
     Seat([binary], out, env=env, scale=1.0) as seat,
 ):
-    time.sleep(4)
-    seat.type(f"http://127.0.0.1:{fixtures.server_port}/gpu.html")
-    seat.key("Return")
+    seat.wait_for_window("browser")
+    seat.navigate(f"http://127.0.0.1:{fixtures.server_port}/gpu.html")
     time.sleep(4)
     text = seat.text(seat.screenshot("gpu")).upper()
     checks.check("WebGL is available", "WEBGL YES" in text, text)
