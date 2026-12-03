@@ -1,3 +1,4 @@
+mod pass;
 mod pipeline;
 
 #[cfg(test)]
@@ -21,6 +22,7 @@ struct PresentUse {
 }
 
 pub struct NativeCommandEncoder {
+    pass_identity: Arc<()>,
     encoder: Option<wgpu::CommandEncoder>,
     device: wgpu::Device,
     identity: DeviceIdentity,
@@ -78,6 +80,7 @@ impl NativeCommandEncoder {
             device.device.create_command_encoder(&Default::default())
         })?;
         Some(Self {
+            pass_identity: Arc::new(()),
             encoder: Some(encoder),
             device: device.device.clone(),
             identity: device.identity.clone(),
