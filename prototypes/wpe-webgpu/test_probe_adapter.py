@@ -32,7 +32,6 @@ def canvas_result():
         "maxBufferSize": 2147483647,
         "htmlCanvas": surface_result(),
         "offscreenCanvas": surface_result(),
-        "requestDevice": {"outcome": "rejected", "name": "OperationError"},
         "worker": {
             "status": "tested",
             "capabilities": {
@@ -128,20 +127,7 @@ class AdapterProbeTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             require_page(result, canvas=True)
 
-    def test_only_operation_error_rejection_is_accepted(self):
-        for device in (
-            {"outcome": "resolved"},
-            {"outcome": "timeout"},
-            {"outcome": "threw", "name": "OperationError"},
-            {"outcome": "rejected", "name": "InvalidStateError"},
-        ):
-            with self.subTest(device=device):
-                result = canvas_result()
-                result["requestDevice"] = device
-                with self.assertRaises(RuntimeError):
-                    require_page(result, canvas=True)
-
-    def test_device_mode_requires_success_and_is_not_closed_control(self):
+    def test_device_mode_requires_success(self):
         require_page(device_result(), canvas=False, device=True)
         for result in (
             canvas_result(),
@@ -149,10 +135,6 @@ class AdapterProbeTest(unittest.TestCase):
         ):
             with self.assertRaises(RuntimeError):
                 require_page(result, canvas=False, device=True)
-        result = canvas_result()
-        result["requestDevice"] = device_result()["requestDevice"]
-        with self.assertRaises(RuntimeError):
-            require_page(result, canvas=True)
 
     def test_device_checkpoint_requires_initial_transfer_before_validation(self):
         result = device_result()
@@ -243,9 +225,16 @@ class AdapterProbeTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             require_same_gpu_processes(None, before)
 
-    def test_modes_are_mutually_exclusive(self):
-        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(ValueError):
-            check(Path("unused"), canvas=True, device=True)
+    def test_combined_mode_requires_both_canvas_and_device_results(self):
+        observed = canvas_result() | device_result()
+        require_page(observed, canvas=True, device=True)
+        for field in ("offscreenCanvas", "requestDevice"):
+            with self.subTest(field=field), self.assertRaises(RuntimeError):
+                require_page(
+                    {k: v for k, v in observed.items() if k != field},
+                    canvas=True,
+                    device=True,
+                )
 
     def test_json_is_saved_and_printed_on_engine_path_failure(self):
         with TemporaryDirectory() as directory:

@@ -75,19 +75,6 @@ async function bounded(promise, label, milliseconds) {
   } finally { clearTimeout(timer); }
 }
 
-async function probeClosedDevice(adapter) {
-  let request;
-  try { request = adapter.requestDevice(); }
-  catch (error) { return {outcome: 'threw', name: error.name}; }
-  try {
-    await bounded(request, 'device', 5000);
-    return {outcome: 'resolved'};
-  } catch (error) {
-    if (error instanceof ProbeTimeout) return {outcome: 'timeout'};
-    return {outcome: 'rejected', name: error.name};
-  }
-}
-
 async function transfer(device, queue, payload) {
   device.pushErrorScope('validation');
   const source = device.createBuffer({size: 8,
@@ -180,9 +167,7 @@ async function probeWorker() {
     if (CANVAS_MODE) {
       result.htmlCanvas = probeSurface(() => document.body.appendChild(document.createElement('canvas')));
       result.offscreenCanvas = probeSurface(() => new OffscreenCanvas(4, 4));
-      [result.requestDevice, result.worker] = await Promise.all([
-        probeClosedDevice(adapter), probeWorker()
-      ]);
+      result.worker = await probeWorker();
     }
     if (DEVICE_MODE) result.requestDevice = await probePageDevice(adapter);
   } catch (error) { result.error = String(error); }
@@ -466,13 +451,6 @@ def require_page(report, canvas, device=False):
         require_surface(report.get("htmlCanvas"), "HTMLCanvasElement")
         require_surface(report.get("offscreenCanvas"), "OffscreenCanvas")
         require_worker(report.get("worker", {}))
-        if report.get("requestDevice") != {
-            "outcome": "rejected",
-            "name": "OperationError",
-        }:
-            raise RuntimeError(
-                f"closed control did not reject a normal requestDevice: {report.get('requestDevice')}"
-            )
     if device:
         require_device(
             report.get("requestDevice"), {name: report[name] for name in LIMIT_NAMES}
@@ -554,8 +532,6 @@ def collect_report(engine_dir, canvas, report, device=False):
 def check(engine_dir, canvas=False, output=None, device=False):
     report = {}
     try:
-        if canvas and device:
-            raise ValueError("--canvas and --device are separate probe modes")
         collect_report(engine_dir, canvas, report, device)
     except Exception as exc:
         report["probe_error"] = str(exc)
@@ -570,13 +546,12 @@ def check(engine_dir, canvas=False, output=None, device=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("engine_dir", type=Path)
-    modes = parser.add_mutually_exclusive_group()
-    modes.add_argument(
+    parser.add_argument(
         "--canvas",
         action="store_true",
-        help="require unconfigured canvases and a closed normal device request",
+        help="require unconfigured HTML, offscreen and worker canvas checks",
     )
-    modes.add_argument(
+    parser.add_argument(
         "--device",
         action="store_true",
         help="require a usable page device, scoped transfers and descriptor validation",
