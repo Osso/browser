@@ -5,11 +5,16 @@
 #include "WPEWebGPUDevice.h"
 #include "WPEWebGPUQueue.h"
 
+#include <WebCore/WebGPUBufferDescriptor.h>
 #include <WebCore/WebGPUCommandBufferDescriptor.h>
+#include <WebCore/WebGPUImageCopyBuffer.h>
+#include <WebCore/WebGPUImageCopyTexture.h>
 #include <WebCore/WebGPURenderPassDescriptor.h>
 #include <WebCore/WebGPURenderPipelineDescriptor.h>
 #include <WebCore/WebGPUShaderModuleDescriptor.h>
 #include <WebCore/WebGPUTextureViewDescriptor.h>
+#include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
@@ -125,6 +130,89 @@ bool exportFrame(WPEPrototypeDeviceState& state, Texture& texture, ExportedFrame
     return true;
 }
 
+using Readback = std::array<uint8_t, 12>;
+constexpr Readback guardedReadback { 11, 22, 33, 44, 0, 0, 0, 0, 55, 66, 77, 88 };
+
+RefPtr<CommandBuffer> recordCenterCopy(WPEPrototypeDeviceState& state, Texture& texture, Buffer& buffer, uint64_t offset)
+{
+    auto encoder = createWPEPrototypeCommandEncoder(state);
+    if (!encoder)
+        return nullptr;
+    const Extent3D pixel = Extent3DDict { 1, 1, 1 };
+    encoder->copyTextureToBuffer({ texture, 0, Origin3DDict { width / 2, height / 2, 0 } }, { { offset, std::nullopt, std::nullopt }, buffer }, pixel);
+    return encoder->finish({ });
+}
+
+bool verifyReadback(Buffer& buffer, const Readback& expected)
+{
+    bool mapped = false;
+    buffer.mapAsync(MapMode::Read, 0, expected.size(), [&](bool ok) { mapped = ok; });
+    if (!mapped)
+        return fail("frame readback mapping failed");
+    bool matches = false;
+    buffer.getMappedRange(0, expected.size(), [&](auto data) {
+        matches = std::ranges::equal(data, expected);
+        if (!matches) {
+            std::fputs("ERROR: frame readback bytes:", stderr);
+            for (auto byte : data)
+                std::fprintf(stderr, " %u", static_cast<unsigned>(byte));
+            std::fputs("; expected:", stderr);
+            for (auto byte : expected)
+                std::fprintf(stderr, " %u", static_cast<unsigned>(byte));
+            std::fputc('\n', stderr);
+        }
+    });
+    buffer.unmap();
+    return matches;
+}
+
+bool validateAndExportFrame(WPEPrototypeDeviceState& state, Queue& queue, Texture& texture, const std::array<uint8_t, 4>& rgba, ExportedFrame& frame)
+{
+    // Only the readback buffer receives CPU data. The exported texture is the
+    // original render attachment, never a copy or upload of the mapped bytes.
+    BufferDescriptor descriptor;
+    descriptor.size = guardedReadback.size();
+    descriptor.usage = static_cast<BufferUsageFlags>(BufferUsage::MapRead) | static_cast<BufferUsageFlags>(BufferUsage::CopyDestination);
+    auto buffer = state.createBuffer(descriptor);
+    if (!buffer)
+        return fail("frame readback buffer creation failed");
+    state.pushErrorScope(ErrorFilter::Validation);
+    state.pushErrorScope(ErrorFilter::Internal);
+    queue.writeBuffer(*buffer, 0, guardedReadback, 0, std::nullopt);
+    auto commands = recordCenterCopy(state, texture, *buffer, 4);
+    if (commands)
+        queue.submit({ *commands });
+    bool internalOK = popSuccessfulScope(state);
+    bool validationOK = popSuccessfulScope(state);
+    if (!commands || !internalOK || !validationOK || !state.waitForQueue())
+        return fail("frame center copy submission failed");
+
+    auto expected = guardedReadback;
+    std::copy(rgba.begin(), rgba.end(), expected.begin() + 4);
+    if (!verifyReadback(*buffer, expected))
+        return false;
+
+    // Finish a second copy targeting the trailing guard before export. Its
+    // submission must be rejected after export and must leave the guard intact.
+    state.pushErrorScope(ErrorFilter::Validation);
+    auto pending = recordCenterCopy(state, texture, *buffer, 8);
+    bool recorded = popSuccessfulScope(state);
+    if (!pending || !recorded)
+        return fail("pre-export pending texture copy encoding failed");
+    if (!exportFrame(state, texture, frame))
+        return false;
+
+    state.pushErrorScope(ErrorFilter::Validation);
+    queue.submit({ *pending });
+    bool rejected = false;
+    state.popErrorScope([&](bool ok, std::optional<Error>&& error) {
+        rejected = ok && error && std::holds_alternative<Ref<ValidationError>>(*error);
+    });
+    if (!rejected)
+        return fail("stale texture copy submission was not rejected with a validation error");
+    return (state.waitForQueue() || fail("queue did not complete after rejected texture copy")) && verifyReadback(*buffer, expected);
+}
+
 bool verifyPair(const ExportedFrame& first, const ExportedFrame& second)
 {
     const auto& a = first.metadata;
@@ -198,8 +286,8 @@ bool producePair(const char* renderPath, const char* presenter)
     if (!state)
         return fail("present-capable device creation failed");
     auto queue = createWPEPrototypeQueue(*state);
-    auto control = state->createPresentTexture(width, height);
-    auto pattern = state->createPresentTexture(width, height);
+    auto control = state->createPresentTexture(width, height, { TextureUsage::RenderAttachment, TextureUsage::CopySource });
+    auto pattern = state->createPresentTexture(width, height, { TextureUsage::RenderAttachment, TextureUsage::CopySource });
     auto pipeline = quadrantPipeline(*state);
     if (!control || !pattern || !pipeline)
         return fail("present texture or quadrant shader pipeline creation failed");
@@ -207,7 +295,8 @@ bool producePair(const char* renderPath, const char* presenter)
     if (!render(*state, queue, *control, nullptr) || !render(*state, queue, *pattern, pipeline.get()))
         return false;
     ExportedFrame first, second;
-    if (!exportFrame(*state, *control, first) || !exportFrame(*state, *pattern, second) || !verifyPair(first, second))
+    if (!validateAndExportFrame(*state, queue, *control, { 255, 0, 255, 255 }, first)
+        || !validateAndExportFrame(*state, queue, *pattern, { 255, 255, 0, 255 }, second) || !verifyPair(first, second))
         return false;
     // Both textures and both exported FDs remain alive through the child's exit.
     return presentPair(presenter, renderPath, first, second);
@@ -224,6 +313,6 @@ int main(int argc, char** argv)
     WTF::initializeMainThread();
     if (!producePair(argv[1], argv[3]))
         return 1;
-    std::puts("PASS: WebCore submitted and exported two distinct frames; presenter exited successfully");
+    std::puts("PASS: WebCore center RGBA and readback guards verified; stale copies rejected; two distinct frames exported; presenter exited successfully");
     return 0;
 }
