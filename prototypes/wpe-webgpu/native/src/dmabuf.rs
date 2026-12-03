@@ -359,9 +359,7 @@ fn create_texture(
         view_formats: view_format.as_slice(),
     };
     let texture = import_texture(&device.device, &frame, &desc)?;
-    if usage == RENDER_AND_COPY {
-        submit_texture_commands(device, |encoder| clear_import(encoder, &texture))?;
-    }
+    submit_texture_commands(device, |encoder| clear_import(encoder, &texture))?;
     Some(NativeTexture::from_texture(
         device,
         texture,
@@ -370,8 +368,8 @@ fn create_texture(
     ))
 }
 
-// wgpu does not initialize imported images. Clear before allowing a copy,
-// without counting this internal clear as a caller's stored color submission.
+// Imported images have no wgpu initialization tracking. Clear every target
+// before a load pass or copy can observe it. This is not a caller's stored pass.
 fn clear_import(encoder: &mut wgpu::CommandEncoder, texture: &wgpu::Texture) {
     let view = texture.create_view(&Default::default());
     let attachment = wgpu::RenderPassColorAttachment {

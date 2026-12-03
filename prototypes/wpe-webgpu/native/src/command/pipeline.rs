@@ -85,6 +85,12 @@ struct Stage<'a> {
 }
 
 impl NativeRenderPipeline {
+    pub(super) fn for_device(&self, identity: &DeviceIdentity) -> Option<&wgpu::RenderPipeline> {
+        self.identity
+            .same_live_device(identity)
+            .then_some(&self.pipeline)
+    }
+
     fn create(
         device: &NativeDevice,
         vertex: Stage<'_>,
@@ -135,7 +141,7 @@ impl NativeRenderPipeline {
         count: u32,
         clear: wgpu::Color,
     ) -> Option<()> {
-        if !self.identity.same_live_device(&encoder.identity) {
+        if self.for_device(&encoder.identity).is_none() {
             return None;
         }
         if view.format() != self.format {

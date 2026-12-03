@@ -92,6 +92,7 @@ pub struct NativeTexture {
 }
 
 /// The view retains its texture and shares its logical destruction state.
+#[derive(Clone)]
 pub struct NativeTextureView {
     view: wgpu::TextureView,
     format: wgpu::TextureFormat,
