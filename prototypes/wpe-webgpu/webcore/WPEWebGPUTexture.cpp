@@ -167,6 +167,11 @@ RefPtr<Texture> WPEPrototypeDeviceState::createPresentTexture(uint32_t width, ui
     return texture;
 }
 
+bool WPEPrototypeDeviceState::isPresentTextureLive(const Texture& texture) const
+{
+    return wpe_webgpu_dmabuf_texture_is_live(native(), nativeTexture(texture));
+}
+
 bool WPEPrototypeDeviceState::exportSubmittedFrame(Texture& texture, wpe_webgpu_dmabuf_frame& frame)
 {
     return wpe_webgpu_dmabuf_texture_export_after_render(native(), nativeTexture(texture), &frame);

@@ -27,6 +27,9 @@ wpe_webgpu_device *wpe_webgpu_dmabuf_device_create(const wpe_webgpu_adapter *, i
  * unsupported formats or a non-presentation device. Use the normal texture/view ABI. */
 wpe_webgpu_texture *wpe_webgpu_dmabuf_texture_create(const wpe_webgpu_device *, uint32_t width, uint32_t height, uint32_t usage, uint32_t format);
 
+/* True only for an unexported, undestroyed target owned by this live device. */
+bool wpe_webgpu_dmabuf_texture_is_live(const wpe_webgpu_device *, const wpe_webgpu_texture *);
+
 /* Trusted internal one-way handoff. Requires a successfully submitted stored
  * color pass on this target. A copy-only submission does not qualify. Waits
  * for queue completion, releases Vulkan ownership to the foreign queue and

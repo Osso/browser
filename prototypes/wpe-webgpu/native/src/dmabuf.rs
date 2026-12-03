@@ -534,6 +534,23 @@ pub unsafe extern "C" fn wpe_webgpu_dmabuf_texture_create(
 }
 
 /// # Safety
+/// Non-null handles must remain allocated for this serialized call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wpe_webgpu_dmabuf_texture_is_live(
+    device: *const NativeDevice,
+    texture: *const NativeTexture,
+) -> bool {
+    let (Some(device), Some(texture)) = (unsafe { device.as_ref() }, unsafe { texture.as_ref() })
+    else {
+        return false;
+    };
+    texture
+        .present_state()
+        .is_some_and(|state| state.can_submit())
+        && texture.for_device(&device.identity, RENDER_ONLY).is_some()
+}
+
+/// # Safety
 /// Trusted internal caller exclusively owns the queue and texture operations.
 /// Non-null pointers must be live, and out must point to writable metadata storage.
 #[unsafe(no_mangle)]
@@ -804,6 +821,7 @@ mod tests {
         let adapter = adapter();
         let device = present_device(&adapter);
         let mut texture = shareable_texture(&device, RENDER_ONLY, format);
+        assert!(unsafe { wpe_webgpu_dmabuf_texture_is_live(&*device, &*texture) });
         let render = wgpu::TextureUsages::RENDER_ATTACHMENT;
         assert!(texture.for_device(&device.identity, render).is_some());
         for usage in [
@@ -827,6 +845,7 @@ mod tests {
             wpe_webgpu_dmabuf_texture_export_after_render(&*device, &mut *texture, &mut output)
         });
         let fd = unsafe { OwnedFd::from_raw_fd(output.fd) };
+        assert!(!unsafe { wpe_webgpu_dmabuf_texture_is_live(&*device, &*texture) });
         println!("exported {output:?}");
         assert_eq!((output.format, output.modifier), (fourcc, LINEAR));
         assert_eq!((output.width, output.height), (WIDTH, HEIGHT));
@@ -959,6 +978,7 @@ mod tests {
     fn verify_copyable_target_export(format: u32, fourcc: u32, expected_bytes: [u8; 4]) {
         let device = present_device(&adapter());
         let mut texture = shareable_texture(&device, RENDER_AND_COPY, format);
+        assert!(unsafe { wpe_webgpu_dmabuf_texture_is_live(&*device, &*texture) });
         let mut ordinary = ordinary_texture(&device);
         let ordinary_view = create_view(&ordinary);
         const CONTROL: [u8; 4] = [211, 180, 103, 255];
