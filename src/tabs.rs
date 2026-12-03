@@ -491,7 +491,12 @@ impl TabTree {
         level
     }
     fn branch_end_index(&self, id: TabId) -> usize {
-        let start = self.index(id).unwrap() + 1;
+        self.branch_end_at(self.index(id).unwrap())
+    }
+
+    fn branch_end_at(&self, index: usize) -> usize {
+        let id = self.nodes[index].id;
+        let start = index + 1;
         if self.nodes.get(start).and_then(|node| node.parent) != Some(id) {
             return start;
         }
@@ -518,18 +523,17 @@ impl TabTree {
             .map_or(self.nodes.len(), |index| index + 1)
     }
     fn visible_unpinned(&self) -> Vec<(usize, &Node)> {
-        let mut folded_ends = Vec::new();
         let mut visible = Vec::new();
-        for (index, node) in self.nodes.iter().enumerate() {
-            while folded_ends.last().is_some_and(|end| index >= *end) {
-                folded_ends.pop();
-            }
-            if !node.pinned && folded_ends.is_empty() {
+        let mut index = 0;
+        while let Some(node) = self.nodes.get(index) {
+            if !node.pinned {
                 visible.push((index, node));
             }
-            if node.folded {
-                folded_ends.push(self.branch_end_index(node.id));
-            }
+            index = if node.folded {
+                self.branch_end_at(index)
+            } else {
+                index + 1
+            };
         }
         visible
     }
@@ -683,6 +687,22 @@ mod tests {
                 branch_len: 0,
             })
             .collect()
+    }
+
+    #[test]
+    fn visible_tab_scan_skips_nested_folds_and_preserves_panel_order() {
+        let mut tree = tree();
+        tree.fold(2);
+        tree.fold(1);
+        tree.insert(6, 1, Placement::PanelEnd);
+        tree.insert(7, 1, Placement::LastChildOf(6));
+        tree.insert(8, 1, Placement::PanelEnd);
+        tree.set_pinned(8, true);
+        assert_eq!(tree.ordered_unpinned(None, true), [1, 5, 6, 7]);
+        assert_eq!(tree.ordered_unpinned(Some(1), true), [6, 7]);
+        assert_eq!(tree.ordered_unpinned(None, false), [1, 2, 3, 4, 5, 6, 7]);
+        tree.set_folded(1, false);
+        assert_eq!(tree.ordered_unpinned(None, true), [1, 2, 4, 5, 6, 7]);
     }
 
     #[test]
