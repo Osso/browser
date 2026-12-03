@@ -1,0 +1,381 @@
+diff --git a/Source/WebCore/Modules/WebGPU/GPUPresentationContext.cpp b/Source/WebCore/Modules/WebGPU/GPUPresentationContext.cpp
+--- a/Source/WebCore/Modules/WebGPU/GPUPresentationContext.cpp
++++ b/Source/WebCore/Modules/WebGPU/GPUPresentationContext.cpp
+@@ -49,7 +49,9 @@
+     };
+ 
+     if (!m_backing->configure(canvasConfiguration.convertToBacking(reportValidationErrors))) {
++#if !(PLATFORM(WPE) && USE(GBM))
+         ASSERT_NOT_REACHED();
++#endif
+         return false;
+     }
+ 
+diff --git a/Source/WebCore/Modules/WebGPU/InternalAPI/WebGPUCompositorIntegration.h b/Source/WebCore/Modules/WebGPU/InternalAPI/WebGPUCompositorIntegration.h
+--- a/Source/WebCore/Modules/WebGPU/InternalAPI/WebGPUCompositorIntegration.h
++++ b/Source/WebCore/Modules/WebGPU/InternalAPI/WebGPUCompositorIntegration.h
+@@ -36,6 +36,10 @@
+ #include <wtf/WeakPtr.h>
+ #include <wtf/text/WTFString.h>
+ 
++#if PLATFORM(WPE) && USE(GBM)
++#include <WebCore/DMABufBufferAttributes.h>
++#endif
++
+ #if PLATFORM(COCOA)
+ #include <wtf/MachSendRight.h>
+ #include <wtf/Vector.h>
+@@ -61,6 +65,11 @@
+     virtual Vector<MachSendRight> recreateRenderBuffers(int width, int height, WebCore::DestinationColorSpace&&, WebCore::AlphaPremultiplication, WebCore::WebGPU::TextureFormat, unsigned bufferCount, Device&) = 0;
+ #endif
+ 
++#if PLATFORM(WPE) && USE(GBM)
++    virtual bool setDrawingBufferSize(uint32_t width, uint32_t height) = 0;
++    virtual std::optional<WebCore::DMABufBufferAttributes> takeDisplayBuffer() = 0;
++#endif
++
+     virtual void prepareForDisplay(uint32_t frameIndex, CompletionHandler<void()>&&) = 0;
+     virtual void withDisplayBufferAsNativeImage(uint32_t bufferIndex, Function<void(WebCore::NativeImage*)>) = 0;
+     virtual void paintCompositedResultsToCanvas(WebCore::ImageBuffer&, uint32_t bufferIndex) = 0;
+diff --git a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.cpp b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.cpp
+--- a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.cpp
++++ b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.cpp
+@@ -86,6 +86,18 @@
+ }
+ #endif
+ 
++#if PLATFORM(WPE) && USE(GBM)
++void RemoteCompositorIntegration::setDrawingBufferSize(uint32_t width, uint32_t height, CompletionHandler<void(bool)>&& completionHandler)
++{
++    completionHandler(protect(m_backing)->setDrawingBufferSize(width, height));
++}
++
++void RemoteCompositorIntegration::takeDisplayBuffer(CompletionHandler<void(std::optional<WebCore::DMABufBufferAttributes>&&)>&& completionHandler)
++{
++    completionHandler(protect(m_backing)->takeDisplayBuffer());
++}
++#endif
++
+ void RemoteCompositorIntegration::prepareForDisplay(uint32_t frameIndex, CompletionHandler<void(bool)>&& completionHandler)
+ {
+     protect(m_backing)->prepareForDisplay(frameIndex, [completionHandler = WTF::move(completionHandler)]() mutable {
+diff --git a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.h b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.h
+--- a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.h
++++ b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.h
+@@ -37,6 +37,10 @@
+ #include <wtf/TZoneMalloc.h>
+ #include <wtf/WeakRef.h>
+ #include <wtf/text/WTFString.h>
++
++#if PLATFORM(WPE) && USE(GBM)
++#include <WebCore/DMABufBufferAttributes.h>
++#endif
+ 
+ #if PLATFORM(COCOA)
+ #include <wtf/MachSendRight.h>
+@@ -99,6 +103,11 @@
+     void recreateRenderBuffers(int width, int height, WebCore::DestinationColorSpace&&, WebCore::AlphaPremultiplication, WebCore::WebGPU::TextureFormat, unsigned bufferCount, WebKit::WebGPUIdentifier deviceIdentifier, CompletionHandler<void(Vector<MachSendRight>&&)>&&);
+ #endif
+ 
++#if PLATFORM(WPE) && USE(GBM)
++    void setDrawingBufferSize(uint32_t width, uint32_t height, CompletionHandler<void(bool)>&&);
++    void takeDisplayBuffer(CompletionHandler<void(std::optional<WebCore::DMABufBufferAttributes>&&)>&&);
++#endif
++
+     void prepareForDisplay(uint32_t frameIndex, CompletionHandler<void(bool)>&&);
+     void updateContentsHeadroom(float);
+ 
+diff --git a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.messages.in b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.messages.in
+--- a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.messages.in
++++ b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.messages.in
+@@ -32,6 +32,10 @@
+ #if PLATFORM(COCOA)
+     void RecreateRenderBuffers(int width, int height, WebCore::DestinationColorSpace destinationColorSpace, enum:uint8_t WebCore::AlphaPremultiplication alphaMode, WebCore::WebGPU::TextureFormat textureFormat, unsigned bufferCount, WebKit::WebGPUIdentifier deviceIdentifier) -> (Vector<MachSendRight> renderBuffers) Synchronous NotStreamEncodableReply
+ #endif
++#if PLATFORM(WPE) && USE(GBM)
++    void SetDrawingBufferSize(uint32_t width, uint32_t height) -> (bool success) Synchronous
++    void TakeDisplayBuffer() -> (std::optional<WebCore::DMABufBufferAttributes> attributes) Synchronous NotStreamEncodableReply
++#endif
+     void PrepareForDisplay(uint32_t frameIndex) -> (bool dummy) Synchronous NotStreamEncodableReply // Because CanvasRenderingContext::prepareForDisplay() requires the layer contents synchronously, this needs to be Synchronous.
+     void PaintCompositedResultsToCanvas(WebCore::RenderingResourceIdentifier imageBuffer, uint32_t bufferIndex) -> () Synchronous
+     void Destruct()
+diff --git a/Source/WebKit/GPUProcess/graphics/WebGPU/RemotePresentationContext.cpp b/Source/WebKit/GPUProcess/graphics/WebGPU/RemotePresentationContext.cpp
+--- a/Source/WebKit/GPUProcess/graphics/WebGPU/RemotePresentationContext.cpp
++++ b/Source/WebKit/GPUProcess/graphics/WebGPU/RemotePresentationContext.cpp
+@@ -29,6 +29,7 @@
+ #if ENABLE(GPU_PROCESS)
+ 
+ #include "GPUConnectionToWebProcess.h"
++#include "Logging.h"
+ #include "RemotePresentationContextMessages.h"
+ #include "RemoteTexture.h"
+ #include "StreamServerConnection.h"
+@@ -60,6 +61,20 @@
+     protect(m_streamConnection)->stopReceivingMessages(Messages::RemotePresentationContext::messageReceiverName(), m_identifier.toUInt64());
+ }
+ 
++#if PLATFORM(WPE) && USE(GBM)
++void RemotePresentationContext::configureSync(const WebGPU::CanvasConfiguration& canvasConfiguration, CompletionHandler<void(bool)>&& completionHandler)
++{
++    auto convertedConfiguration = protect(m_objectHeap)->convertFromBacking(canvasConfiguration);
++    MESSAGE_CHECK_COMPLETION_BASE(convertedConfiguration, m_streamConnection, completionHandler(false));
++
++    completionHandler(protect(m_backing)->configure(*convertedConfiguration));
++}
++
++void RemotePresentationContext::destruct()
++{
++    protect(m_objectHeap)->removeObject(m_identifier);
++}
++#else
+ void RemotePresentationContext::configure(const WebGPU::CanvasConfiguration& canvasConfiguration)
+ {
+     auto convertedConfiguration = m_objectHeap->convertFromBacking(canvasConfiguration);
+@@ -70,6 +85,7 @@
+     bool success = protect(m_backing)->configure(*convertedConfiguration);
+     ASSERT_UNUSED(success, success);
+ }
++#endif
+ 
+ void RemotePresentationContext::unconfigure()
+ {
+@@ -81,6 +97,22 @@
+     protect(m_backing)->present(frameIndex);
+ }
+ 
++#if PLATFORM(WPE) && USE(GBM)
++void RemotePresentationContext::getCurrentTextureSync(WebGPUIdentifier identifier, uint32_t frameIndex, CompletionHandler<void(bool)>&& completionHandler)
++{
++    auto connection = m_gpuConnectionToWebProcess.get();
++    auto texture = protect(m_backing)->getCurrentTexture(frameIndex);
++    if (!connection || !texture) {
++        completionHandler(false);
++        return;
++    }
++
++    Ref objectHeap = m_objectHeap.get();
++    auto remoteTexture = RemoteTexture::create(*connection, protect(m_gpu), *texture, objectHeap, protect(m_streamConnection), identifier);
++    objectHeap->addObject(identifier, remoteTexture);
++    completionHandler(true);
++}
++#else
+ void RemotePresentationContext::getCurrentTexture(WebGPUIdentifier identifier, uint32_t frameIndex)
+ {
+     auto texture = protect(m_backing)->getCurrentTexture(frameIndex);
+@@ -101,6 +133,7 @@
+     auto remoteTexture = RemoteTexture::create(*connection, protect(m_gpu), *texture, objectHeap, protect(m_streamConnection), identifier);
+     objectHeap->addObject(identifier, remoteTexture);
+ }
++#endif
+ 
+ } // namespace WebKit
+ 
+diff --git a/Source/WebKit/GPUProcess/graphics/WebGPU/RemotePresentationContext.h b/Source/WebKit/GPUProcess/graphics/WebGPU/RemotePresentationContext.h
+--- a/Source/WebKit/GPUProcess/graphics/WebGPU/RemotePresentationContext.h
++++ b/Source/WebKit/GPUProcess/graphics/WebGPU/RemotePresentationContext.h
+@@ -80,11 +80,16 @@
+ 
+     void didReceiveStreamMessage(IPC::StreamServerConnection&, IPC::Decoder&) final;
+ 
++#if PLATFORM(WPE) && USE(GBM)
++    void configureSync(const WebGPU::CanvasConfiguration&, CompletionHandler<void(bool)>&&);
++    void getCurrentTextureSync(WebGPUIdentifier, uint32_t frameIndex, CompletionHandler<void(bool)>&&);
++    void destruct();
++#else
+     void configure(const WebGPU::CanvasConfiguration&);
++    void getCurrentTexture(WebGPUIdentifier, uint32_t frameIndex);
++#endif
+     void unconfigure();
+     void present(uint32_t frameIndex);
+-
+-    void getCurrentTexture(WebGPUIdentifier, uint32_t frameIndex);
+ 
+     const Ref<WebCore::WebGPU::PresentationContext> m_backing;
+     WeakRef<WebGPU::ObjectHeap> m_objectHeap;
+diff --git a/Source/WebKit/GPUProcess/graphics/WebGPU/RemotePresentationContext.messages.in b/Source/WebKit/GPUProcess/graphics/WebGPU/RemotePresentationContext.messages.in
+--- a/Source/WebKit/GPUProcess/graphics/WebGPU/RemotePresentationContext.messages.in
++++ b/Source/WebKit/GPUProcess/graphics/WebGPU/RemotePresentationContext.messages.in
+@@ -29,9 +29,16 @@
+     EnabledBy=WebGPUEnabled
+ ]
+ messages -> RemotePresentationContext Stream {
++#if PLATFORM(WPE) && USE(GBM)
++    void ConfigureSync(WebKit::WebGPU::CanvasConfiguration configuration) -> (bool success) Synchronous
++    void GetCurrentTextureSync(WebKit::WebGPUIdentifier identifier, uint32_t frameIndex) -> (bool success) Synchronous
++    void Destruct()
++#endif
++#if !(PLATFORM(WPE) && USE(GBM))
+     void Configure(WebKit::WebGPU::CanvasConfiguration configuration)
++    void GetCurrentTexture(WebKit::WebGPUIdentifier identifier, uint32_t frameIndex)
++#endif
+     void Unconfigure()
+-    void GetCurrentTexture(WebKit::WebGPUIdentifier identifier, uint32_t frameIndex)
+     void Present(uint32_t frameIndex)
+ }
+ 
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.cpp
+--- a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.cpp
++++ b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.cpp
+@@ -66,11 +66,39 @@
+ }
+ #endif
+ 
++#if PLATFORM(WPE) && USE(GBM)
++bool RemoteCompositorIntegrationProxy::setDrawingBufferSize(uint32_t width, uint32_t height)
++{
++    auto sendResult = sendSync(Messages::RemoteCompositorIntegration::SetDrawingBufferSize(width, height));
++    if (!sendResult.succeeded())
++        return false;
++
++    auto [success] = sendResult.takeReply();
++    return success;
++}
++
++std::optional<WebCore::DMABufBufferAttributes> RemoteCompositorIntegrationProxy::takeDisplayBuffer()
++{
++    auto sendResult = sendSync(Messages::RemoteCompositorIntegration::TakeDisplayBuffer());
++    if (!sendResult.succeeded())
++        return std::nullopt;
++
++    auto [attributes] = sendResult.takeReply();
++    return WTF::move(attributes);
++}
++#endif
++
+ void RemoteCompositorIntegrationProxy::prepareForDisplay(uint32_t frameIndex, CompletionHandler<void()>&& completionHandler)
+ {
+     auto sendResult = sendSync(Messages::RemoteCompositorIntegration::PrepareForDisplay(frameIndex));
++#if PLATFORM(WPE) && USE(GBM)
++    // The GPU-side compositor already presented; expire the local cache without sending Present again.
++    if (sendResult.succeeded())
++        protect(m_presentationContext)->present(frameIndex, false);
++#else
+     UNUSED_VARIABLE(sendResult);
+     protect(m_presentationContext)->present(frameIndex);
++#endif
+ 
+     completionHandler();
+ }
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.h b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.h
+--- a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.h
++++ b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.h
+@@ -96,6 +96,11 @@
+     Vector<MachSendRight> recreateRenderBuffers(int width, int height, WebCore::DestinationColorSpace&&, WebCore::AlphaPremultiplication, WebCore::WebGPU::TextureFormat, unsigned bufferCount, WebCore::WebGPU::Device&) override;
+ #endif
+ 
++#if PLATFORM(WPE) && USE(GBM)
++    bool setDrawingBufferSize(uint32_t width, uint32_t height) final;
++    std::optional<WebCore::DMABufBufferAttributes> takeDisplayBuffer() final;
++#endif
++
+     void prepareForDisplay(uint32_t frameIndex, CompletionHandler<void()>&&) override;
+     void updateContentsHeadroom(float) override;
+ 
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemotePresentationContextProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemotePresentationContextProxy.cpp
+--- a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemotePresentationContextProxy.cpp
++++ b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemotePresentationContextProxy.cpp
+@@ -45,16 +45,37 @@
+ {
+ }
+ 
++#if PLATFORM(WPE) && USE(GBM)
++RemotePresentationContextProxy::~RemotePresentationContextProxy()
++{
++    m_currentTexture.fill(nullptr);
++    auto sendResult = send(Messages::RemotePresentationContext::Destruct());
++    UNUSED_VARIABLE(sendResult);
++}
++#else
+ RemotePresentationContextProxy::~RemotePresentationContextProxy() = default;
++#endif
+ 
+ bool RemotePresentationContextProxy::configure(const WebCore::WebGPU::CanvasConfiguration& canvasConfiguration)
+ {
++#if PLATFORM(WPE) && USE(GBM)
++    m_currentTexture.fill(nullptr);
++#endif
+     auto convertedConfiguration = m_convertToBackingContext->convertToBacking(canvasConfiguration);
+     if (!convertedConfiguration)
+         return false;
+ 
++#if PLATFORM(WPE) && USE(GBM)
++    auto sendResult = sendSync(Messages::RemotePresentationContext::ConfigureSync(*convertedConfiguration));
++    if (!sendResult.succeeded())
++        return false;
++
++    auto [success] = sendResult.takeReply();
++    return success;
++#else
+     auto sendResult = send(Messages::RemotePresentationContext::Configure(*convertedConfiguration));
+     return sendResult == IPC::Error::NoError;
++#endif
+ }
+ 
+ void RemotePresentationContextProxy::unconfigure()
+@@ -71,16 +92,29 @@
+     if (frameIndex >= textureCount)
+         return nullptr;
+ 
+-    if (!m_currentTexture[frameIndex]) {
+-        auto identifier = WebGPUIdentifier::generate();
+-        auto sendResult = send(Messages::RemotePresentationContext::GetCurrentTexture(identifier, frameIndex));
+-        if (sendResult != IPC::Error::NoError)
+-            return nullptr;
++    if (m_currentTexture[frameIndex]) {
++#if !(PLATFORM(WPE) && USE(GBM))
++        protect(m_currentTexture[frameIndex])->undestroy();
++#endif
++        return m_currentTexture[frameIndex];
++    }
+ 
+-        m_currentTexture[frameIndex] = RemoteTextureProxy::create(protect(root()), m_convertToBackingContext, identifier, true);
+-    } else
+-        protect(m_currentTexture[frameIndex])->undestroy();
++    auto identifier = WebGPUIdentifier::generate();
++#if PLATFORM(WPE) && USE(GBM)
++    auto sendResult = sendSync(Messages::RemotePresentationContext::GetCurrentTextureSync(identifier, frameIndex));
++    if (!sendResult.succeeded())
++        return nullptr;
+ 
++    auto [success] = sendResult.takeReply();
++    if (!success)
++        return nullptr;
++#else
++    auto sendResult = send(Messages::RemotePresentationContext::GetCurrentTexture(identifier, frameIndex));
++    if (sendResult != IPC::Error::NoError)
++        return nullptr;
++#endif
++
++    m_currentTexture[frameIndex] = RemoteTextureProxy::create(protect(root()), m_convertToBackingContext, identifier, true);
+     return m_currentTexture[frameIndex];
+ }
+ 
+@@ -90,6 +124,10 @@
+         auto sendResult = send(Messages::RemotePresentationContext::Present(frameIndex));
+         UNUSED_VARIABLE(sendResult);
+     }
++#if PLATFORM(WPE) && USE(GBM)
++    if (frameIndex < textureCount)
++        m_currentTexture[frameIndex] = nullptr;
++#endif
+ }
+ 
+ RefPtr<WebCore::NativeImage> RemotePresentationContextProxy::getMetalTextureAsNativeImage(uint32_t, bool&)
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemotePresentationContextProxy.h b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemotePresentationContextProxy.h
+--- a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemotePresentationContextProxy.h
++++ b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemotePresentationContextProxy.h
+@@ -80,6 +80,14 @@
+         return protect(root().streamClientConnection())->send(WTF::move(message), backing());
+     }
+ 
++#if PLATFORM(WPE) && USE(GBM)
++    template<typename T>
++    [[nodiscard]] IPC::Connection::SendSyncResult<T> sendSync(T&& message)
++    {
++        return protect(root().streamClientConnection())->sendSync(WTF::move(message), backing());
++    }
++#endif
++
+     bool configure(const WebCore::WebGPU::CanvasConfiguration&) final;
+     void unconfigure() final;
+ 
