@@ -27,7 +27,6 @@ cmake -S "$S" -B "$T/build" -G Ninja -DPORT=WPE -DCMAKE_BUILD_TYPE=Release \
 cmake --build "$T/build" -j6 --target install
 python prototypes/wpe-webgpu/probe_adapter.py --canvas --device "$T"
 python prototypes/wpe-webgpu/probe_shared_memory.py --engine prototype "$T"
-# Upcoming probe; the script is being added separately.
 python prototypes/wpe-webgpu/probe_halcyon.py "$T"
 ```
 
@@ -96,7 +95,7 @@ The saved `target/halcyon-engine/offscreen-canvas-probe.json` records actual Jav
 
 The page-level adapter probe passed on the Radeon 890M: `maxTextureDimension2D=16384`, `maxBufferSize=2147483647`. The browser, web process, network process and GPU process all mapped the prototype WPE library.
 
-**Public-site acceptance:** `target/halcyon-engine/halcyon-scroll-cb6dq0fq/` records the release browser using the private WPE engine on the public Halcyon homepage. `home.png`, `scrolled.png` and `return.png` show the homepage, the lower examples, and the return to the top. `interaction.json` records wheel steps `[8, -8]`, OCR for each state, and the same GPU PID and sandbox observations before and after. `app.log` records the homepage navigation and canvas configuration. This is a render and wheel-interaction pass for this site and run, not proof of all site features, full WebGPU support, or a daily deployment. Earlier loading and pipeline-rejection captures are historical and predate this result. These artifacts are local, not tracked fixtures.
+**Public-site acceptance:** `target/halcyon-engine/halcyon-public-tw1sqta3/` records the release browser using the private WPE engine on the public Halcyon homepage. `home.png`, `scrolled.png` and `return.png` show the homepage, the lower examples, and the return to the top. `interaction.json` records wheel steps `[8, -8]`, OCR for each state, and the same GPU PID and sandbox observations before and after. `app.log` records the homepage navigation and the HTML WebGPU canvas handing a 1073×676 AR24 DMA-BUF to the display delegate. The public probe requires this handoff as well as the visible changes. This is a render and wheel-interaction pass for this site and run, not proof of all site features, full WebGPU support, or a daily deployment. Earlier loading and pipeline-rejection captures are historical and predate this result. These artifacts are local, not tracked fixtures.
 
 Run `probe_adapter.py` before testing a public page in the prototype. The unpatched GPU launcher shared the browser's mount, PID and network namespaces and had `Seccomp: 0`. With `gpu-sandbox.patch`, the probe still obtained an adapter and verified separate namespaces, `Seccomp: 2`, `NoNewPrivs: 1`, a hidden private-profile marker, and a render node without a primary display node. These checks are not a full sandbox security audit.
 
