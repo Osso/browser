@@ -196,7 +196,7 @@ impl Bookmarks {
 
     pub fn folders(&self, hide_inside: &[BookmarkId]) -> Vec<(&Node, usize)> {
         let excluded: HashSet<_> = hide_inside.iter().copied().collect();
-        let children = self.child_lists();
+        let children = self.child_lists_matching(|node| node.kind == Kind::Folder);
         let mut result = Vec::new();
         let mut stack: Vec<_> = ROOTS
             .iter()
@@ -205,7 +205,7 @@ impl Bookmarks {
             .map(|root| (root, 0))
             .collect();
         while let Some((node, depth)) = stack.pop() {
-            if node.kind != Kind::Folder || excluded.contains(&node.id) {
+            if excluded.contains(&node.id) {
                 continue;
             }
             result.push((node, depth));
@@ -932,6 +932,44 @@ mod tests {
         assert_eq!(tree.folder_counts()[&OTHER], 4);
         let open = tree.open_rows(&HashSet::from(["https://example.test/third"]));
         assert_eq!(open, HashSet::from([third, nested, folder, OTHER]));
+    }
+
+    #[test]
+    fn folder_picker_preserves_display_order_depth_and_branch_exclusions() {
+        let mut tree = Bookmarks::default();
+        let [first, hidden, last] = ["First", "Hidden", "Last"].map(|title| {
+            tree.insert(OTHER, Kind::Folder, title.into(), None, 1)
+                .unwrap()
+        });
+        tree.move_to(last, Drop::Before(first)).unwrap();
+        tree.insert(hidden, Kind::Folder, "Invisible".into(), None, 2)
+            .unwrap();
+        tree.insert(
+            last,
+            Kind::Bookmark,
+            "Leaf".into(),
+            Some("https://example.test/".into()),
+            3,
+        )
+        .unwrap();
+        let nested = tree
+            .insert(last, Kind::Folder, "Nested".into(), None, 4)
+            .unwrap();
+        let rows: Vec<_> = tree
+            .folders(&[hidden, super::super::MENU])
+            .into_iter()
+            .map(|(folder, depth)| (folder.id, depth))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (super::super::TOOLBAR, 0),
+                (OTHER, 0),
+                (last, 1),
+                (nested, 2),
+                (first, 1)
+            ]
+        );
     }
 
     #[test]

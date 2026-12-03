@@ -167,8 +167,15 @@ impl Bookmarks {
     }
 
     pub fn child_lists(&self) -> HashMap<BookmarkId, Vec<&Node>> {
+        self.child_lists_matching(|_| true)
+    }
+
+    fn child_lists_matching(
+        &self,
+        include: impl Fn(&Node) -> bool,
+    ) -> HashMap<BookmarkId, Vec<&Node>> {
         let mut lists: HashMap<_, Vec<_>> = HashMap::new();
-        for node in &self.nodes {
+        for node in self.nodes.iter().filter(|node| include(node)) {
             if let Some(parent) = node.parent {
                 lists.entry(parent).or_default().push(node);
             }
