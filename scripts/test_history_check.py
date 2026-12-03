@@ -12,6 +12,9 @@ from history_check import (
     appended_title_update,
     history_path,
     iter_records,
+    log_offset,
+    read_log,
+    tab_for_url,
     main,
     read_visit_titles,
     read_visits,
@@ -30,6 +33,24 @@ class HistoryFixtureLifecycleTest(unittest.TestCase):
                     main()
             self.assertEqual(out.read_bytes(), b"keep")
             self.assertEqual(set(threading.enumerate()) - before, set())
+
+
+class BrowserLogTest(unittest.TestCase):
+    def test_only_events_after_the_byte_offset_are_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            seat = SimpleNamespace(out=Path(tmp))
+            path = seat.out / "app.log"
+            url = "https://notes.test/café"
+            path.write_bytes(
+                b"old\xff\r\n" + f'Uri {{ tab: 9, uri: "{url}" }}\r\n'.encode()
+            )
+            offset = log_offset(seat)
+            self.assertIsNone(tab_for_url(seat, url, offset))
+            suffix = f'Uri {{ tab: 12, uri: "{url}" }}\r\n'
+            with path.open("ab") as log:
+                log.write(suffix.encode())
+            self.assertEqual(read_log(seat, offset), suffix.replace("\r\n", "\n"))
+            self.assertEqual(tab_for_url(seat, url, offset), "12")
 
 
 class HistoryTitleEvidenceTest(unittest.TestCase):

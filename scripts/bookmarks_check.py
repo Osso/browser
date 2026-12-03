@@ -15,7 +15,7 @@ import time
 
 from PIL import Image
 
-from history_check import Checks, click_word, enlarged_crop, navigate, read_log, region, tab_for_url
+from history_check import Checks, click_word, enlarged_crop, log_offset, navigate, read_log, region, tab_for_url
 from layout import (
     BOOKMARK_ROWS, BOOKMARK_STAR, BOOKMARK_STAR_REGION, BOOKMARKS_BUTTON,
     MENU_WIDTH, PANEL_REDDIT, PANEL_TABS, ROOT, SCREEN_HEIGHT, SIDEBAR_WIDTH,
@@ -132,10 +132,10 @@ def check_open(checks, seat, panel, birch, cedar):
     navigate(seat, cedar)
     checks.check(seat, "different page is visible", page_text("landing three"))
     active = tab_for_url(seat, cedar)
-    offset = len(read_log(seat))
+    offset = log_offset(seat)
     checks.check(seat, "middle-click loads a new background tab", opens_tab(seat, birch, "landing three", old, offset),
                  action=lambda: click_word(seat, panel, BOOKMARK_ROWS, "Birch", button="middle"))
-    offset = len(read_log(seat))
+    offset = log_offset(seat)
 
     def reused(image):
         tab = tab_for_url(seat, birch, offset)
@@ -301,11 +301,11 @@ def check_restart(checks, seat, before, cedar):
 
 def check_cached_icon(checks, seat, icon_url, birch):
     seat.click(*PANEL_TABS)
-    offset = len(read_log(seat))
+    offset = log_offset(seat)
 
     def loaded(image):
         tab = tab_for_url(seat, icon_url, offset)
-        favicon = f"Favicon {{ tab: {tab}, present: true }}" in read_log(seat)[offset:]
+        favicon = f"Favicon {{ tab: {tab}, present: true }}" in read_log(seat, offset)
         seen = region(image, PAGE)
         return favicon and "middle click link" in seen, f"tab={tab}, favicon={favicon}; {seen}"
 
@@ -316,10 +316,10 @@ def check_cached_icon(checks, seat, icon_url, birch):
                  lambda _: (node(seat, "Link probe").get("url") == icon_url, str(snapshot(seat))))
     checks.check(seat, "navigate away before querying the favicon database", page_text("landing two"),
                  action=lambda: navigate(seat, birch))
-    offset = len(read_log(seat))
+    offset = log_offset(seat)
 
     def restored(image):
-        found = f'BookmarkIcon {{ url: "{icon_url}" }}' in read_log(seat)[offset:]
+        found = f'BookmarkIcon {{ url: "{icon_url}" }}' in read_log(seat, offset)
         with Image.open(image) as screenshot:
             rows = screenshot.convert("RGB").crop(BOOKMARK_ROWS).tobytes()
         red = sum(r > 95 and r > 2 * g and r > 2 * b
@@ -384,7 +384,7 @@ def check_open_in_panel(checks, seat, panel, cedar):
     destinations = checks.check(seat, "Open in lists named tab panels next to window actions",
                                 popup_text(bounds, "new window", "reddit", "youtube", "globalcomix"),
                                 action=lambda: seat.click(*bookmark_menu_item(bounds, 0)))
-    offset = len(read_log(seat))
+    offset = log_offset(seat)
     checks.check(seat, "Open in Reddit loads the URL without replacing the active page", opens_tab(seat, cedar, "landing two", None, offset),
                  action=lambda: click_word(seat, destinations, bounds, "Reddit"))
     checks.check(seat, "the opened tab is in Reddit", panel_text("cedar meadow", absent=("bookmarks toolbar",)),

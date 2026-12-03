@@ -18,7 +18,7 @@ import time
 from PIL import Image
 
 from history_check import (
-    Checks, PAGE, click_word, history_path, navigate, read_log, read_visits, region,
+    Checks, PAGE, click_word, history_path, log_offset, navigate, read_log, read_visits, region,
     tab_for_url, url, word_point,
 )
 from layout import (
@@ -101,7 +101,7 @@ def check_single(checks, seat, base):
 
     image = checks.check(seat, "Recently closed shows Birch with its favicon and close time", listed,
                          action=lambda: open_recent(seat))
-    offset = len(read_log(seat))
+    offset = log_offset(seat)
 
     def restored(frame):
         text = region(frame, PAGE)
@@ -116,7 +116,7 @@ def check_single(checks, seat, base):
     seat.key("Escape")
     checks.check(seat, "close the restored tab again", titles_in_order("New Tab"),
                  action=lambda: seat.click(*FIRST_TAB_ROW, button="middle"))
-    offset = len(read_log(seat))
+    offset = log_offset(seat)
     checks.check(seat, "Ctrl+Shift+T restores the same newest entry", restored,
                  action=lambda: seat.key("t", ("ctrl", "shift")))
     checks.check(seat, "shortcut consumes the Recently closed entry", contains(RECENT_ROWS, "no closed tabs"),
@@ -182,7 +182,7 @@ def check_branch(checks, seat, base):
     checks.check(seat, "closing folded parent removes its branch", contains(TAB_LIST_REGION, "alpine", absent=("cedar", "birch")))
     image = checks.check(seat, "closed branch exposes parent child and branch action", contains(RECENT_ROWS, "cedar", "birch", "branch"),
                          action=lambda: open_recent(seat))
-    offset = len(read_log(seat))
+    offset = log_offset(seat)
     checks.check(seat, "Branch button restores both tabs with their work container", opened_tabs(seat, [cedar, birch], offset, "work"),
                  action=lambda: click_word(seat, image, RECENT_ROWS, "Branch"))
     seat.key("Escape")
@@ -192,7 +192,7 @@ def check_branch(checks, seat, base):
     image = checks.check(seat, "Recently closed lists the branch again",
                          contains(RECENT_ROWS, "recently closed", "cedar", "birch", "branch"),
                          action=lambda: open_recent(seat))
-    offset = len(read_log(seat))
+    offset = log_offset(seat)
     checks.check(seat, "drag restores the whole branch with its work container", opened_tabs(seat, [cedar, birch], offset, "work"),
                  action=lambda: seat.drag(recent_row(image, "Cedar"), PANEL_TABS))
     image = checks.check(seat, "dragged branch appears after New Tab in Tabs and stays folded", titles_in_order("New Tab", "Cedar Meadow"),
@@ -211,7 +211,7 @@ def recent_row(image, title):
 def opened_tabs(seat, targets, offset, container=None):
     def observe(_):
         ids = [tab_for_url(seat, target, offset) for target in targets]
-        log = read_log(seat)[offset:]
+        log = read_log(seat, offset)
         sessions = [f'ContainerChanged {{ tab: {tab}, container: Some("{container}") }}' in log for tab in ids]
         distinct = all(ids) and len(set(ids)) == len(targets)
         return distinct and (container is None or all(sessions)), f"ids={ids}, expected container={container}, match={sessions}"
@@ -407,7 +407,7 @@ def check_prefix_delete_keeps_search(checks, seat):
 
 def check_history_row_drop(checks, seat, base, image):
     cedar = url(base.replace("127.0.0.1", "localhost"), "cedar")
-    offset = len(read_log(seat))
+    offset = log_offset(seat)
     checks.check(seat, "dropping on a tab row opens a new tab", opened_tabs(seat, [cedar], offset),
                  action=lambda: seat.drag(word_point(image, HISTORY_DAYS, "Cedar"), FIRST_TAB_ROW))
     both = title_count(TAB_LIST_REGION, "Cedar Meadow", 2)
@@ -471,7 +471,7 @@ def check_paging_and_drag(checks, seat, base):
     image = checks.check(seat, "scrolling at bottom loads the next history page", contains(HISTORY_DAYS, "Bottom Birch"),
                          action=lambda: scroll_down(seat))
     point = word_point(image, HISTORY_DAYS, "Birch")
-    offset = len(read_log(seat))
+    offset = log_offset(seat)
     checks.check(seat, "selected history visits drop as tabs on the Tabs panel", opened_tabs(
         seat, [url(base, "birch"), url(base, "cedar")], offset),
         action=lambda: drag_selected(seat, image, point))

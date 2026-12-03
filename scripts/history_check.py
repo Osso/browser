@@ -284,12 +284,21 @@ def check_visits(checks, seat, base):
     checks.check(seat, "exactly three visits have their final titles in history.jsonl", observe)
 
 
-def read_log(seat):
-    return (seat.out / "app.log").read_text(errors="replace")
+def log_offset(seat):
+    """Byte position where the next browser log write will start."""
+    return (seat.out / "app.log").stat().st_size
+
+
+def read_log(seat, offset=0):
+    with (seat.out / "app.log").open(encoding="utf-8", errors="replace") as log:
+        log.seek(offset)
+        return log.read()
 
 
 def tab_for_url(seat, target, offset=0):
-    ids = re.findall(r'Uri \{ tab: (\d+), uri: "' + re.escape(target) + r'"', read_log(seat)[offset:])
+    ids = re.findall(
+        r'Uri \{ tab: (\d+), uri: "' + re.escape(target) + r'"', read_log(seat, offset)
+    )
     return ids[-1] if ids else None
 
 
@@ -307,7 +316,7 @@ def check_panel(checks, seat, base):
 
     image = checks.check(seat, "filter retains only matching visit", filtered, action=set_filter)
     existing = tab_for_url(seat, url(base, "cedar"))
-    left_offset = len(read_log(seat))
+    left_offset = log_offset(seat)
 
     def opened(image):
         text = region(image, PAGE)
@@ -334,7 +343,7 @@ def check_panel(checks, seat, base):
     image = checks.check(seat, "clearing filter restores all visit titles", panel_contains(*(title for _, title, _ in PAGES)),
                          action=clear_filter)
 
-    middle_offset = len(read_log(seat))
+    middle_offset = log_offset(seat)
 
     def middle_opened(image):
         text = region(image, PAGE)
