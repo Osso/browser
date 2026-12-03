@@ -100,35 +100,43 @@ fn format_selection<'a>(
     values: impl Fn(TabId) -> Option<CopyValues<'a>>,
 ) -> String {
     let selected: HashSet<_> = ids.iter().copied().collect();
-    let tabs: Vec<_> = tree
-        .ordered_ids()
-        .filter(|id| selected.contains(id))
-        .filter_map(|id| Some((id, values(id)?)))
-        .collect();
+    let tabs = copy_rows(tree, &selected, !indent.is_empty(), values);
     let bullet = if tabs.len() > 1 { multi_bullet } else { "" };
-    let mut depths = HashMap::new();
     tabs.into_iter()
-        .map(|(id, values)| {
-            if indent.is_empty() {
-                return substitute(template, bullet, values);
-            }
-            let depth = copy_depth(tree, &depths, id);
-            depths.insert(id, depth);
-            indent.repeat(depth) + &substitute(template, bullet, values)
-        })
+        .map(|(depth, values)| indent.repeat(depth) + &substitute(template, bullet, values))
         .collect::<Vec<_>>()
         .join("\n")
 }
 
-fn copy_depth(tree: &TabTree, depths: &HashMap<TabId, usize>, id: TabId) -> usize {
-    let mut parent = tree.parent_tab(id);
-    while let Some(id) = parent {
-        if let Some(depth) = depths.get(&id) {
-            return depth + 1;
+fn copy_rows<'a>(
+    tree: &TabTree,
+    selected: &HashSet<TabId>,
+    indented: bool,
+    values: impl Fn(TabId) -> Option<CopyValues<'a>>,
+) -> Vec<(usize, CopyValues<'a>)> {
+    let mut child_depths = HashMap::new();
+    let mut rows = Vec::new();
+    for node in tree.session_nodes() {
+        let value = selected
+            .contains(&node.id)
+            .then(|| values(node.id))
+            .flatten();
+        let depth = if indented {
+            let depth = node
+                .parent
+                .and_then(|parent| child_depths.get(&parent).copied())
+                .unwrap_or(0);
+            // An omitted tab passes its inherited depth to its children unchanged.
+            child_depths.insert(node.id, depth + usize::from(value.is_some()));
+            depth
+        } else {
+            0
+        };
+        if let Some(value) = value {
+            rows.push((depth, value));
         }
-        parent = tree.parent_tab(id);
     }
-    0
+    rows
 }
 
 pub(in crate::browser) fn substitute(
@@ -177,6 +185,41 @@ mod tests {
             custom_title: None,
         };
         assert_eq!(substitute(templates[0].1, "", values), "//about:blank");
+    }
+
+    #[test]
+    fn copy_indentation_counts_only_emitted_ancestors() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        for id in 2..=5 {
+            tree.insert(id, 0, Placement::LastChildOf(id - 1));
+        }
+        tree.insert(6, 1, Placement::PanelEnd);
+        tree.set_pinned(6, true);
+        tree.fold(1);
+        let values = |id| {
+            (id != 2).then_some(CopyValues {
+                url: "https://example.test/",
+                title: match id {
+                    1 => "Root",
+                    3 => "Child",
+                    5 => "Leaf",
+                    _ => "Pin",
+                },
+                custom_title: None,
+            })
+        };
+        let ids = [5, 3, 2, 1, 6, 99, 3];
+        let expected = "- Pin\n- Root\n  - Child\n    - Leaf";
+        assert_eq!(
+            format_selection(&tree, &ids, "%B%T", "  ", "- ", values),
+            expected
+        );
+        tree.set_flat(true);
+        assert_eq!(
+            format_selection(&tree, &ids, "%B%T", "  ", "- ", values),
+            expected
+        );
     }
 
     #[test]
