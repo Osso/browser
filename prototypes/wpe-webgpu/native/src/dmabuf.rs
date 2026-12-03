@@ -531,18 +531,32 @@ mod tests {
         unsafe { Box::from_raw(texture) }
     }
 
-    fn encode_clear(device: &NativeDevice, view: &NativeTextureView) -> Box<NativeCommandBuffer> {
+    fn encode_clear(
+        device: &NativeDevice,
+        view: &NativeTextureView,
+        color: [u8; 4],
+    ) -> Box<NativeCommandBuffer> {
         let encoder = unsafe { wpe_webgpu_command_encoder_create(device) };
         assert!(!encoder.is_null());
         let mut encoder = unsafe { Box::from_raw(encoder) };
-        let [r, g, b, a] = RGBA.map(|channel| f64::from(channel) / 255.0);
+        let [r, g, b, a] = color.map(|channel| f64::from(channel) / 255.0);
         assert!(unsafe { wpe_webgpu_command_encoder_clear_color(&mut *encoder, view, r, g, b, a) });
         let buffer = unsafe { wpe_webgpu_command_encoder_finish(&mut *encoder) };
         assert!(!buffer.is_null());
         unsafe { Box::from_raw(buffer) }
     }
 
-    fn verify_external_consumer(metadata: &FrameMetadata, fd: &OwnedFd) {
+    fn create_view(texture: &NativeTexture) -> Box<NativeTextureView> {
+        let view = unsafe { wpe_webgpu_texture_create_view(texture) };
+        assert!(!view.is_null());
+        unsafe { Box::from_raw(view) }
+    }
+
+    fn submit(device: &NativeDevice, buffer: &mut NativeCommandBuffer) -> bool {
+        unsafe { wpe_webgpu_queue_submit(device, &mut (buffer as *mut _), 1) }
+    }
+
+    fn verify_external_consumer(metadata: &FrameMetadata, fd: &OwnedFd, expected: [u8; 4]) {
         let consumer =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/dmabuf-consumer/consumer");
         assert!(
@@ -560,7 +574,7 @@ mod tests {
             metadata.stride.to_string(),
             metadata.offset.to_string(),
             metadata.modifier.to_string(),
-            format!("0x{:08x}", u32::from_be_bytes(RGBA)),
+            format!("0x{:08x}", u32::from_be_bytes(expected)),
         ]);
         unsafe {
             command.pre_exec(move || {
@@ -609,18 +623,16 @@ mod tests {
         ] {
             assert!(texture.for_device(&device.identity, usage).is_none());
         }
-        let view = unsafe { wpe_webgpu_texture_create_view(&*texture) };
-        assert!(!view.is_null());
-        let view = unsafe { Box::from_raw(view) };
-        let mut submitted = encode_clear(&device, &view);
-        let mut pending = encode_clear(&device, &view);
+        let view = create_view(&texture);
+        let mut submitted = encode_clear(&device, &view, RGBA);
+        let mut pending = encode_clear(&device, &view, RGBA);
         let mut output = EMPTY;
         // A recorded but unsubmitted color command does not establish layout.
         assert!(!unsafe {
             wpe_webgpu_dmabuf_texture_export_after_render(&*device, &mut *texture, &mut output)
         });
         assert_eq!(output, EMPTY);
-        assert!(unsafe { wpe_webgpu_queue_submit(&*device, &mut (&mut *submitted as *mut _), 1) });
+        assert!(submit(&device, &mut submitted));
         assert!(unsafe {
             wpe_webgpu_dmabuf_texture_export_after_render(&*device, &mut *texture, &mut output)
         });
@@ -634,7 +646,7 @@ mod tests {
         assert!(view.attachment(&device.identity).is_none());
         assert!(texture.for_device(&device.identity, render).is_none());
         assert!(unsafe { wpe_webgpu_texture_create_view(&*texture) }.is_null());
-        assert!(!unsafe { wpe_webgpu_queue_submit(&*device, &mut (&mut *pending as *mut _), 1) });
+        assert!(!submit(&device, &mut pending));
         let mut again = EMPTY;
         assert!(!unsafe {
             wpe_webgpu_dmabuf_texture_export_after_render(&*device, &mut *texture, &mut again)
@@ -647,6 +659,41 @@ mod tests {
         drop(texture);
         drop(device);
         drop(adapter);
-        verify_external_consumer(&output, &fd);
+        verify_external_consumer(&output, &fd, RGBA);
+    }
+
+    #[test]
+    fn exported_target_rejects_mixed_submission_without_altering_other_frame() {
+        const CONTROL: [u8; 4] = [217, 42, 103, 255];
+        let adapter = adapter();
+        let device = present_device(&adapter);
+        let mut target = shareable_texture(&device);
+        let target_view = create_view(&target);
+        let mut control = shareable_texture(&device);
+        let control_view = create_view(&control);
+        assert!(submit(
+            &device,
+            &mut encode_clear(&device, &target_view, RGBA)
+        ));
+        assert!(submit(
+            &device,
+            &mut encode_clear(&device, &control_view, CONTROL)
+        ));
+        let mut forbidden = encode_clear(&device, &target_view, CONTROL);
+        let mut unrelated = encode_clear(&device, &control_view, RGBA);
+        let mut target_out = EMPTY;
+        assert!(unsafe {
+            wpe_webgpu_dmabuf_texture_export_after_render(&*device, &mut *target, &mut target_out)
+        });
+        let target_fd = unsafe { OwnedFd::from_raw_fd(target_out.fd) };
+        let batch = [&mut *unrelated as *mut _, &mut *forbidden as *mut _];
+        assert!(!unsafe { wpe_webgpu_queue_submit(&*device, batch.as_ptr(), batch.len()) });
+        let mut control_out = EMPTY;
+        assert!(unsafe {
+            wpe_webgpu_dmabuf_texture_export_after_render(&*device, &mut *control, &mut control_out)
+        });
+        let control_fd = unsafe { OwnedFd::from_raw_fd(control_out.fd) };
+        verify_external_consumer(&target_out, &target_fd, RGBA);
+        verify_external_consumer(&control_out, &control_fd, CONTROL);
     }
 }
