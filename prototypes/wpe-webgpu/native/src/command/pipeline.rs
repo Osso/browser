@@ -203,7 +203,7 @@ unsafe fn stage<'a>(
     })
 }
 
-mod vertex_input;
+pub(super) mod vertex_input;
 use vertex_input::{VertexBufferInput, resolve_buffers};
 
 /// # Safety
