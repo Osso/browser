@@ -1,0 +1,443 @@
+use super::NativeDevice;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::ptr;
+
+const DIMENSION_2D: u32 = 2;
+const FORMAT_RGBA8_UNORM: u32 = 1;
+const FORMAT_BGRA8_UNORM: u32 = 2;
+const SUPPORTED_USAGE: wgpu::TextureUsages = wgpu::TextureUsages::COPY_SRC
+    .union(wgpu::TextureUsages::COPY_DST)
+    .union(wgpu::TextureUsages::TEXTURE_BINDING)
+    .union(wgpu::TextureUsages::RENDER_ATTACHMENT);
+
+/// Layout matches wpe_webgpu_texture_descriptor in the C header.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct NativeTextureDescriptor {
+    width: u32,
+    height: u32,
+    depth_or_array_layers: u32,
+    mip_level_count: u32,
+    sample_count: u32,
+    dimension: u32,
+    format: u32,
+    usage: u32,
+}
+
+impl NativeTextureDescriptor {
+    fn is_single_2d_image(&self) -> bool {
+        self.dimension == DIMENSION_2D
+            && self.depth_or_array_layers == 1
+            && self.mip_level_count == 1
+            && self.sample_count == 1
+    }
+
+    fn native_descriptor(&self, limits: &wgpu::Limits) -> Option<wgpu::TextureDescriptor<'static>> {
+        if !self.is_single_2d_image() {
+            return None;
+        }
+        let valid_dimension = |size| (1..=limits.max_texture_dimension_2d).contains(&size);
+        if !valid_dimension(self.width) || !valid_dimension(self.height) {
+            return None;
+        }
+        let format = match self.format {
+            FORMAT_RGBA8_UNORM => wgpu::TextureFormat::Rgba8Unorm,
+            FORMAT_BGRA8_UNORM => wgpu::TextureFormat::Bgra8Unorm,
+            _ => return None,
+        };
+        let usage = wgpu::TextureUsages::from_bits(self.usage)?;
+        if usage.is_empty() || !SUPPORTED_USAGE.contains(usage) {
+            return None;
+        }
+        Some(wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: self.width,
+                height: self.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage,
+            view_formats: &[],
+        })
+    }
+}
+
+/// Owning texture handle. Release and logical destruction are distinct.
+pub struct NativeTexture {
+    texture: wgpu::Texture,
+    device: wgpu::Device,
+    destroyed: bool,
+}
+
+/// wgpu's owning view retains a reference to the texture itself.
+pub type NativeTextureView = wgpu::TextureView;
+
+fn with_error_scopes<T>(device: &wgpu::Device, operation: impl FnOnce() -> T) -> Option<T> {
+    let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
+    let allocation = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+    let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let result = operation();
+    let mut succeeded = true;
+    for error in [validation.pop(), allocation.pop(), internal.pop()] {
+        if let Some(error) = pollster::block_on(error) {
+            eprintln!("WPE WebGPU texture: {error}");
+            succeeded = false;
+        }
+    }
+    succeeded.then_some(result)
+}
+
+fn ffi<T>(default: T, operation: impl FnOnce() -> T) -> T {
+    match catch_unwind(AssertUnwindSafe(operation)) {
+        Ok(result) => result,
+        Err(payload) => {
+            eprintln!("WPE WebGPU texture: native operation panicked");
+            std::mem::forget(payload);
+            default
+        }
+    }
+}
+
+impl NativeTexture {
+    fn create(device: &NativeDevice, descriptor: &NativeTextureDescriptor) -> Option<Self> {
+        let descriptor = descriptor.native_descriptor(&device.device.limits())?;
+        let texture =
+            with_error_scopes(&device.device, || device.device.create_texture(&descriptor))?;
+        Some(Self {
+            texture,
+            device: device.device.clone(),
+            destroyed: false,
+        })
+    }
+
+    fn create_view(&self) -> Option<NativeTextureView> {
+        if self.destroyed {
+            return None;
+        }
+        with_error_scopes(&self.device, || {
+            self.texture
+                .create_view(&wgpu::TextureViewDescriptor::default())
+        })
+    }
+
+    fn destroy(&mut self) {
+        if !self.destroyed {
+            self.destroyed = true;
+            self.texture.destroy();
+        }
+    }
+}
+
+/// # Safety
+/// Non-null pointers must refer to live device and descriptor objects for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wpe_webgpu_texture_create(
+    device: *const NativeDevice,
+    descriptor: *const NativeTextureDescriptor,
+) -> *mut NativeTexture {
+    ffi(ptr::null_mut(), || {
+        let Some(device) = (unsafe { device.as_ref() }) else {
+            return ptr::null_mut();
+        };
+        let Some(descriptor) = (unsafe { descriptor.as_ref() }) else {
+            return ptr::null_mut();
+        };
+        match NativeTexture::create(device, descriptor) {
+            Some(texture) => Box::into_raw(Box::new(texture)),
+            None => ptr::null_mut(),
+        }
+    })
+}
+
+/// # Safety
+/// A non-null texture must be live for this call and not concurrently modified.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wpe_webgpu_texture_create_view(
+    texture: *const NativeTexture,
+) -> *mut NativeTextureView {
+    ffi(ptr::null_mut(), || {
+        let Some(texture) = (unsafe { texture.as_ref() }) else {
+            return ptr::null_mut();
+        };
+        match texture.create_view() {
+            Some(view) => Box::into_raw(Box::new(view)),
+            None => ptr::null_mut(),
+        }
+    })
+}
+
+/// # Safety
+/// A non-null texture must be live and not concurrently used.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wpe_webgpu_texture_destroy(texture: *mut NativeTexture) {
+    ffi((), || {
+        if let Some(texture) = unsafe { texture.as_mut() } {
+            texture.destroy();
+        }
+    });
+}
+
+unsafe fn release<T>(handle: *mut T) {
+    if !handle.is_null() {
+        ffi((), || drop(unsafe { Box::from_raw(handle) }));
+    }
+}
+
+/// # Safety
+/// A non-null texture must be a live owning handle, never released or used concurrently.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wpe_webgpu_texture_release(texture: *mut NativeTexture) {
+    unsafe { release(texture) };
+}
+
+/// # Safety
+/// A non-null view must be a live owning handle, never released or used concurrently.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wpe_webgpu_texture_view_release(view: *mut NativeTextureView) {
+    unsafe { release(view) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{POWER_HIGH, wpe_webgpu_adapter_create, wpe_webgpu_device_create};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    const WIDTH: u32 = 3;
+    const HEIGHT: u32 = 2;
+    const RGBA: [u8; 4] = [19, 83, 147, 211];
+    const BGRA: [u8; 4] = [147, 83, 19, 211];
+    const ROW_STRIDE: u32 = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    const DEFAULT_DESCRIPTOR: NativeTextureDescriptor = NativeTextureDescriptor {
+        width: WIDTH,
+        height: HEIGHT,
+        depth_or_array_layers: 1,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: DIMENSION_2D,
+        format: FORMAT_RGBA8_UNORM,
+        usage: SUPPORTED_USAGE.bits(),
+    };
+
+    fn hardware_device() -> Box<NativeDevice> {
+        let adapter = wpe_webgpu_adapter_create(POWER_HIGH, false);
+        assert!(!adapter.is_null(), "physical Vulkan adapter unavailable");
+        let adapter = unsafe { Box::from_raw(adapter) };
+        let device = unsafe { wpe_webgpu_device_create(&*adapter) };
+        assert!(!device.is_null(), "could not request Vulkan device");
+        let device = unsafe { Box::from_raw(device) };
+        println!("Texture test GPU: {}", device.device.adapter_info().name);
+        device
+    }
+
+    fn create_texture(device: &NativeDevice, format: u32) -> Box<NativeTexture> {
+        let descriptor = NativeTextureDescriptor {
+            format,
+            ..DEFAULT_DESCRIPTOR
+        };
+        let texture = unsafe { wpe_webgpu_texture_create(device, &descriptor) };
+        assert!(!texture.is_null());
+        unsafe { Box::from_raw(texture) }
+    }
+
+    fn create_view(texture: &NativeTexture) -> Box<NativeTextureView> {
+        let view = unsafe { wpe_webgpu_texture_create_view(texture) };
+        assert!(!view.is_null());
+        unsafe { Box::from_raw(view) }
+    }
+
+    fn encode_clear(encoder: &mut wgpu::CommandEncoder, view: &NativeTextureView) {
+        let [r, g, b, a] = RGBA.map(|channel| f64::from(channel) / 255.0);
+        let attachment = wgpu::RenderPassColorAttachment {
+            view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a }),
+                store: wgpu::StoreOp::Store,
+            },
+        };
+        let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            color_attachments: &[Some(attachment)],
+            ..Default::default()
+        });
+    }
+
+    fn clear_and_copy(device: &NativeDevice, view: &NativeTextureView) -> wgpu::Buffer {
+        let buffer = device.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(ROW_STRIDE * HEIGHT),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.device.create_command_encoder(&Default::default());
+        encode_clear(&mut encoder, view);
+        encoder.copy_texture_to_buffer(
+            view.texture().as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(ROW_STRIDE),
+                    rows_per_image: Some(HEIGHT),
+                },
+            },
+            wgpu::Extent3d {
+                width: WIDTH,
+                height: HEIGHT,
+                depth_or_array_layers: 1,
+            },
+        );
+        device.queue.submit([encoder.finish()]);
+        buffer
+    }
+
+    fn assert_pixels(device: &NativeDevice, buffer: &wgpu::Buffer, expected: [u8; 4]) {
+        let (sender, receiver) = mpsc::channel();
+        buffer
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                sender.send(result).expect("map receiver missing");
+            });
+        assert!(device.wait_idle(Duration::from_secs(5)));
+        receiver
+            .try_recv()
+            .expect("map callback missing")
+            .expect("map failed");
+        let bytes = buffer
+            .slice(..)
+            .get_mapped_range()
+            .expect("readback unavailable");
+        for row in bytes.chunks_exact(ROW_STRIDE as usize) {
+            let pixels = &row[..WIDTH as usize * expected.len()];
+            for pixel in pixels.chunks_exact(expected.len()) {
+                assert_eq!(pixel, expected);
+            }
+        }
+        drop(bytes);
+        buffer.unmap();
+    }
+
+    #[test]
+    fn default_views_render_and_read_back_both_linear_formats() {
+        let device = hardware_device();
+        for (format, expected) in [(FORMAT_RGBA8_UNORM, RGBA), (FORMAT_BGRA8_UNORM, BGRA)] {
+            let texture = create_texture(&device, format);
+            let view = create_view(&texture);
+            // Release does not destroy a texture retained by a native view.
+            unsafe { wpe_webgpu_texture_release(Box::into_raw(texture)) };
+            let buffer = clear_and_copy(&device, &view);
+            assert_pixels(&device, &buffer, expected);
+            unsafe { wpe_webgpu_texture_view_release(Box::into_raw(view)) };
+        }
+    }
+
+    #[test]
+    fn rejects_unsupported_descriptors_and_null_handles() {
+        let device = hardware_device();
+        let oversized = device.device.limits().max_texture_dimension_2d + 1;
+        let invalid = [
+            NativeTextureDescriptor {
+                width: 0,
+                ..DEFAULT_DESCRIPTOR
+            },
+            NativeTextureDescriptor {
+                height: 0,
+                ..DEFAULT_DESCRIPTOR
+            },
+            NativeTextureDescriptor {
+                width: oversized,
+                ..DEFAULT_DESCRIPTOR
+            },
+            NativeTextureDescriptor {
+                height: oversized,
+                ..DEFAULT_DESCRIPTOR
+            },
+            NativeTextureDescriptor {
+                depth_or_array_layers: 2,
+                ..DEFAULT_DESCRIPTOR
+            },
+            NativeTextureDescriptor {
+                mip_level_count: 2,
+                ..DEFAULT_DESCRIPTOR
+            },
+            NativeTextureDescriptor {
+                sample_count: 4,
+                ..DEFAULT_DESCRIPTOR
+            },
+            NativeTextureDescriptor {
+                dimension: 3,
+                ..DEFAULT_DESCRIPTOR
+            },
+            NativeTextureDescriptor {
+                format: 3,
+                ..DEFAULT_DESCRIPTOR
+            },
+            NativeTextureDescriptor {
+                usage: 0,
+                ..DEFAULT_DESCRIPTOR
+            },
+            NativeTextureDescriptor {
+                usage: wgpu::TextureUsages::STORAGE_BINDING.bits(),
+                ..DEFAULT_DESCRIPTOR
+            },
+            NativeTextureDescriptor {
+                usage: SUPPORTED_USAGE.bits() | (1 << 31),
+                ..DEFAULT_DESCRIPTOR
+            },
+        ];
+        for descriptor in invalid {
+            assert!(unsafe { wpe_webgpu_texture_create(&*device, &descriptor) }.is_null());
+        }
+        unsafe {
+            assert!(wpe_webgpu_texture_create(ptr::null(), &DEFAULT_DESCRIPTOR).is_null());
+            assert!(wpe_webgpu_texture_create(&*device, ptr::null()).is_null());
+            assert!(wpe_webgpu_texture_create_view(ptr::null()).is_null());
+            wpe_webgpu_texture_destroy(ptr::null_mut());
+            wpe_webgpu_texture_release(ptr::null_mut());
+            wpe_webgpu_texture_view_release(ptr::null_mut());
+        }
+    }
+
+    #[test]
+    fn logical_destroy_invalidates_existing_and_new_views() {
+        let device = hardware_device();
+        let mut texture = create_texture(&device, FORMAT_RGBA8_UNORM);
+        let view = create_view(&texture);
+        unsafe {
+            wpe_webgpu_texture_destroy(&mut *texture);
+            wpe_webgpu_texture_destroy(&mut *texture);
+            assert!(wpe_webgpu_texture_create_view(&*texture).is_null());
+        }
+        assert!(
+            with_error_scopes(&device.device, || {
+                let mut encoder = device.device.create_command_encoder(&Default::default());
+                encode_clear(&mut encoder, &view);
+                device.queue.submit([encoder.finish()]);
+            })
+            .is_none(),
+            "destroyed texture accepted as an attachment"
+        );
+        unsafe {
+            wpe_webgpu_texture_release(Box::into_raw(texture));
+            wpe_webgpu_texture_view_release(Box::into_raw(view));
+        }
+    }
+
+    #[test]
+    fn texture_can_create_view_after_device_handle_release() {
+        let device = hardware_device();
+        let texture = create_texture(&device, FORMAT_BGRA8_UNORM);
+        unsafe { crate::wpe_webgpu_device_destroy(Box::into_raw(device)) };
+        let view = create_view(&texture);
+        unsafe {
+            wpe_webgpu_texture_release(Box::into_raw(texture));
+            wpe_webgpu_texture_view_release(Box::into_raw(view));
+        }
+    }
+}
