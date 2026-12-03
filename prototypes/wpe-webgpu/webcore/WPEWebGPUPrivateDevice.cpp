@@ -1,0 +1,202 @@
+#include "config.h"
+#include "WPEWebGPUPrivateDevice.h"
+
+#include "WPEWebGPUCommandEncoder.h"
+#include "WPEWebGPUDevice.h"
+#include "WPEWebGPULimits.h"
+#include "WPEWebGPUQueue.h"
+#include <WebCore/WebGPUBindGroup.h>
+#include <WebCore/WebGPUBindGroupLayoutDescriptor.h>
+#include <WebCore/WebGPUCommandEncoderDescriptor.h>
+#include <WebCore/WebGPUDeviceDescriptor.h>
+#include <WebCore/WebGPUExternalTexture.h>
+#include <WebCore/WebGPUQuerySet.h>
+#include <WebCore/WebGPURenderBundleEncoder.h>
+#include <WebCore/WebGPUSampler.h>
+#include <WebCore/WebGPUXRBinding.h>
+#include <wtf/Scope.h>
+
+namespace WebCore::WebGPU {
+
+namespace {
+
+struct DeviceBackings {
+    Ref<Queue> queue;
+    Ref<CommandEncoder> invalidEncoder;
+    Ref<RenderPassEncoder> invalidRenderPass;
+    Ref<ComputePassEncoder> invalidComputePass;
+    Ref<CommandBuffer> invalidCommands;
+    Ref<BindGroupLayout> emptyLayout;
+};
+
+std::optional<DeviceBackings> createDeviceBackings(WPEPrototypeDeviceState& state)
+{
+    auto queue = createWPEPrototypeQueue(state);
+    // Mirror the private startup sequence: the empty render pass invalidates
+    // the encoder before finish, so the resulting commands are not executable.
+    state.pauseAllErrorReporting(true);
+    auto resumeReporting = makeScopeExit([&] { state.pauseAllErrorReporting(false); });
+    auto encoder = createWPEPrototypeCommandEncoder(state);
+    if (!encoder)
+        return std::nullopt;
+    auto render = encoder->beginRenderPass({ });
+    auto compute = encoder->beginComputePass(std::nullopt);
+    auto commands = encoder->finish({ });
+    auto empty = state.createBindGroupLayout({ });
+    if (!render || !compute || !commands || !empty || !state.isValidBindGroupLayout(*empty))
+        return std::nullopt;
+
+    render->end();
+    compute->end();
+    queue->submit({ *commands });
+    return DeviceBackings { WTF::move(queue), encoder.releaseNonNull(), render.releaseNonNull(), compute.releaseNonNull(), commands.releaseNonNull(), empty.releaseNonNull() };
+}
+
+class WPEPrivateDevice final : public Device {
+public:
+    WPEPrivateDevice(Ref<WPEPrototypeDeviceState>&& state, Ref<SupportedLimits>&& limits, DeviceBackings&& backings)
+        : Device(SupportedFeatures::create(Vector<String> { }), WTF::move(limits))
+        , m_state(WTF::move(state))
+        , m_backings(WTF::move(backings))
+    {
+    }
+
+private:
+    Ref<Queue> queue() final { return m_backings.queue; }
+    void destroy() final
+    {
+        Ref state = m_state;
+        state->lose(DeviceLostReason::Destroyed);
+    }
+
+    RefPtr<Buffer> createBuffer(const BufferDescriptor& descriptor) final { return m_state->createBuffer(descriptor); }
+    RefPtr<Texture> createTexture(const TextureDescriptor& descriptor) final { return m_state->createTexture(descriptor); }
+    RefPtr<BindGroupLayout> createBindGroupLayout(const BindGroupLayoutDescriptor& descriptor) final { return m_state->createBindGroupLayout(descriptor); }
+    RefPtr<PipelineLayout> createPipelineLayout(const PipelineLayoutDescriptor& descriptor) final { return m_state->createPipelineLayout(descriptor); }
+
+    RefPtr<ShaderModule> createShaderModule(const ShaderModuleDescriptor& descriptor) final
+    {
+        auto module = m_state->createShaderModule(descriptor);
+        if (!module)
+            m_state->reportValidationError("WPE WebGPU shader module creation was rejected"_s);
+        return module;
+    }
+
+    RefPtr<RenderPipeline> createRenderPipeline(const RenderPipelineDescriptor& descriptor) final
+    {
+        auto pipeline = m_state->createRenderPipeline(descriptor);
+        if (!pipeline)
+            m_state->reportValidationError("WPE WebGPU render pipeline creation was rejected"_s);
+        return pipeline;
+    }
+
+    void createRenderPipelineAsync(const RenderPipelineDescriptor& descriptor, CompletionHandler<void(RefPtr<RenderPipeline>&&, String&&)>&& callback) final
+    {
+        auto pipeline = m_state->createRenderPipeline(descriptor);
+        if (!pipeline) {
+            callback(nullptr, "WPE WebGPU render pipeline creation was rejected"_s);
+            return;
+        }
+        callback(WTF::move(pipeline), ""_s);
+    }
+
+    RefPtr<CommandEncoder> createCommandEncoder(const std::optional<CommandEncoderDescriptor>& descriptor) final
+    {
+        auto encoder = createWPEPrototypeCommandEncoder(m_state);
+        if (encoder && descriptor)
+            encoder->setLabel(String { descriptor->label });
+        return encoder;
+    }
+
+    RefPtr<XRBinding> createXRBinding() final
+    {
+        m_state->reportValidationError("WPE WebGPU XR bindings are not supported"_s);
+        return nullptr;
+    }
+
+    RefPtr<Sampler> createSampler(const SamplerDescriptor&) final
+    {
+        m_state->reportValidationError("WPE WebGPU samplers are not supported"_s);
+        return nullptr;
+    }
+
+    RefPtr<ExternalTexture> importExternalTexture(const ExternalTextureDescriptor&) final
+    {
+        m_state->reportValidationError("WPE WebGPU external textures are not supported"_s);
+        return nullptr;
+    }
+
+    RefPtr<BindGroup> createBindGroup(const BindGroupDescriptor&) final
+    {
+        m_state->reportValidationError("WPE WebGPU bind groups are not supported"_s);
+        return nullptr;
+    }
+
+    RefPtr<ComputePipeline> createComputePipeline(const ComputePipelineDescriptor&) final
+    {
+        m_state->reportValidationError("WPE WebGPU compute pipelines are not supported"_s);
+        return nullptr;
+    }
+
+    void createComputePipelineAsync(const ComputePipelineDescriptor&, CompletionHandler<void(RefPtr<ComputePipeline>&&, String&&)>&& callback) final
+    {
+        callback(nullptr, "WPE WebGPU compute pipelines are not supported"_s);
+    }
+
+    RefPtr<RenderBundleEncoder> createRenderBundleEncoder(const RenderBundleEncoderDescriptor&) final
+    {
+        m_state->reportValidationError("WPE WebGPU render bundles are not supported"_s);
+        return nullptr;
+    }
+
+    RefPtr<QuerySet> createQuerySet(const QuerySetDescriptor&) final
+    {
+        m_state->reportValidationError("WPE WebGPU query sets are not supported"_s);
+        return nullptr;
+    }
+
+    void pushErrorScope(ErrorFilter filter) final { m_state->pushErrorScope(filter); }
+    void popErrorScope(WPEPrototypeDeviceState::ErrorCallback&& callback) final { m_state->popErrorScope(WTF::move(callback)); }
+    void resolveUncapturedErrorEvent(WPEPrototypeDeviceState::ErrorCallback&& callback) final
+    {
+        m_state->resolveUncapturedErrorEvent(WTF::move(callback));
+    }
+    void resolveDeviceLostPromise(WPEPrototypeDeviceState::LostCallback&& callback) final
+    {
+        m_state->resolveDeviceLostPromise(WTF::move(callback));
+    }
+    void pauseAllErrorReporting(bool pause) final { m_state->pauseAllErrorReporting(pause); }
+
+    Ref<CommandEncoder> invalidCommandEncoder() final { return m_backings.invalidEncoder; }
+    Ref<CommandBuffer> invalidCommandBuffer() final { return m_backings.invalidCommands; }
+    Ref<RenderPassEncoder> invalidRenderPassEncoder() final { return m_backings.invalidRenderPass; }
+    Ref<ComputePassEncoder> invalidComputePassEncoder() final { return m_backings.invalidComputePass; }
+    Ref<BindGroupLayout> emptyBindGroupLayout() const final { return m_backings.emptyLayout; }
+
+    void setLabelInternal(const String&) final { } // WebCore retains the label.
+
+    // The backings may retain state, but state does not own the backings or device.
+    const Ref<WPEPrototypeDeviceState> m_state;
+    const DeviceBackings m_backings;
+};
+
+} // anonymous namespace
+
+RefPtr<Device> createWPEPrivateDevice(wpe_webgpu_adapter* adapter, const DeviceDescriptor& descriptor)
+{
+    auto state = createWPEPrototypeDeviceState(adapter, descriptor);
+    if (!state)
+        return nullptr;
+    auto* nativeLimits = wpe_webgpu_device_limits(state->native());
+    if (!nativeLimits)
+        return nullptr;
+    auto limits = createWPESupportedLimits(*nativeLimits);
+    auto backings = createDeviceBackings(*state);
+    if (!backings)
+        return nullptr;
+    auto device = adoptRef(*new WPEPrivateDevice(state.releaseNonNull(), WTF::move(limits), WTF::move(*backings)));
+    device->setLabel(String { descriptor.label });
+    return device;
+}
+
+} // namespace WebCore::WebGPU
