@@ -6,22 +6,19 @@ The Enpass checkout is read-only; its build uses ../enpass/target.
 
 import argparse
 from contextlib import contextmanager
-import functools
-import http.server
 import json
 import os
 from pathlib import Path
 import socket
 import subprocess
 import tempfile
-import threading
 import time
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 
 from layout import ROOT, tab_row
 from links_check import navigate
-from seat import FIXTURES, RangeHandler, Seat, read_image_text, serve_fixtures
+from seat import RangeHandler, Seat, read_image_text, serve_fixtures
 
 ENPASS = ROOT.parent / 'enpass'
 TARGET = ENPASS / 'target'
@@ -78,13 +75,6 @@ class SandboxHandler(RangeHandler):
     def end_headers(self):
         self.send_header('Content-Security-Policy', 'sandbox allow-scripts')
         super().end_headers()
-
-
-def serve_sandbox():
-    handler = functools.partial(SandboxHandler, directory=str(FIXTURES))
-    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    return server
 
 
 def focus(seat, app_id):
@@ -346,43 +336,33 @@ def main():
         check=True,
         timeout=600,
     )
-    server = serve_fixtures()
-    popup_server = serve_fixtures()
-    sandbox_server = serve_sandbox()
     credential = json.loads((RP / 'fixture.json').read_text())['credential_id']
-    popup_port = popup_server.server_address[1]
-    popup_url = f'http://localhost:{popup_port}'
-    fixture_url = (
-        f'http://localhost:{server.server_address[1]}/enpass-abort.html'
-        f'?credential={credential}&popup_port={popup_port}'
-    )
-    try:
-        with (
-            tempfile.TemporaryDirectory(prefix='browser-enpass-home-') as home,
-            relying_party(out) as (url, log),
-        ):
-            prepare_vault(Path(home))
-            with Seat(
-                [str(args.binary.resolve())],
-                out,
-                scale=1,
-                env={'HOME': home, 'RUST_LOG': 'browser=debug,warn'},
-            ) as seat:
-                check_roundtrip(seat, url, log, args.enpass.resolve())
-                check_abort(seat, fixture_url, popup_url)
-                sandbox_url = fixture_url.replace(
-                    f':{server.server_address[1]}/',
-                    f':{sandbox_server.server_address[1]}/',
-                )
-                check_opaque_origin(seat, sandbox_url)
-                second_url = fixture_url.replace(
-                    f':{server.server_address[1]}/', f':{popup_port}/'
-                )
-                check_browser_cap(seat, fixture_url, second_url)
-    finally:
-        sandbox_server.shutdown()
-        popup_server.shutdown()
-        server.shutdown()
+    with (
+        serve_fixtures() as server,
+        serve_fixtures() as popup_server,
+        serve_fixtures(handler=SandboxHandler) as sandbox_server,
+        tempfile.TemporaryDirectory(prefix='browser-enpass-home-') as home,
+        relying_party(out) as (url, log),
+    ):
+        popup_port = popup_server.server_port
+        popup_url = f'http://localhost:{popup_port}'
+        fixture_path = (
+            f'/enpass-abort.html?credential={credential}&popup_port={popup_port}'
+        )
+        fixture_url = f'http://localhost:{server.server_port}{fixture_path}'
+        prepare_vault(Path(home))
+        with Seat(
+            [str(args.binary.resolve())],
+            out,
+            scale=1,
+            env={'HOME': home, 'RUST_LOG': 'browser=debug,warn'},
+        ) as seat:
+            check_roundtrip(seat, url, log, args.enpass.resolve())
+            check_abort(seat, fixture_url, popup_url)
+            check_opaque_origin(
+                seat, f'http://localhost:{sandbox_server.server_port}{fixture_path}'
+            )
+            check_browser_cap(seat, fixture_url, popup_url + fixture_path)
 
 
 if __name__ == '__main__':
