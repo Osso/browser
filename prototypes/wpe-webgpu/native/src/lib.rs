@@ -256,10 +256,15 @@ impl NativeDevice {
     fn request(adapter: &NativeAdapter) -> Result<Self, wgpu::RequestDeviceError> {
         let descriptor = wgpu::DeviceDescriptor::default();
         let (device, queue) = pollster::block_on(adapter.adapter.request_device(&descriptor))?;
+        let identity = DeviceIdentity::new();
+        let lost = identity.clone();
+        device.set_device_lost_callback(move |_, _| {
+            lost.mark_destroyed();
+        });
         Ok(Self {
             queue,
             device,
-            identity: DeviceIdentity::new(),
+            identity,
         })
     }
 
