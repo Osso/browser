@@ -269,6 +269,28 @@ class PageExitTest(unittest.TestCase):
             wait_for_document(seat, path, 2, scroll=True)
             self.assertEqual(server.counts(), {path: 2})
 
+    def test_navigating_away_from_stopped_page_does_not_reload_it(self):
+        victim, destination = "/victim.html", "/survivor.html"
+        binary = (TARGET / "release/browser").resolve()
+        with (
+            tempfile.TemporaryDirectory(dir=TARGET) as directory,
+            ExitFixtureServer() as server,
+            Seat([str(binary)], Path(directory), scale=1) as seat,
+        ):
+            seat.wait_for_window("browser")
+            navigate(seat, server.url(victim))
+            wait_for_document(seat, victim, 1)
+            stop_fixture_page(seat)
+            stopped_page(seat, server, {victim: 1})
+            navigate(seat, server.url(destination))
+            wait_for_document(seat, destination, 1, scroll=True)
+            self.assertEqual(server.counts(), {victim: 1, destination: 1})
+            seat.run("niri", "msg", "action", "close-window")
+            seat.wait_for_app_exit()
+            session = json.loads((seat.out / "data/browser/session.json").read_bytes())
+            (tab,) = session["windows"][0]["tabs"]
+            self.assertEqual(tab["url"], server.url(destination))
+
     def test_stopped_page_is_local_to_its_tab(self):
         binary = (TARGET / "release/browser").resolve()
         victim = "/victim.html"
