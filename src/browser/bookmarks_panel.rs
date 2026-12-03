@@ -140,8 +140,7 @@ impl BookmarksPanel {
 
     fn sync_tree(&mut self, cx: &App) {
         self.tree = self.store.read(cx).tree.clone();
-        self.icons.retain(|url, _| self.tree.contains_url(url));
-        self.queried.retain(|url| self.tree.contains_url(url));
+        prune_bookmark_icon_cache(&self.tree, &mut self.icons, &mut self.queried);
         self.selection.retain_existing(&self.tree);
     }
 
@@ -186,6 +185,24 @@ impl BookmarksPanel {
     pub(super) fn clear_marker(&mut self) {
         self.marker = None;
     }
+}
+
+fn prune_bookmark_icon_cache<T>(
+    tree: &Bookmarks,
+    icons: &mut HashMap<String, T>,
+    queried: &mut HashSet<String>,
+) {
+    if icons.len() + queried.len() <= 1 {
+        icons.retain(|url, _| tree.contains_url(url));
+        queried.retain(|url| tree.contains_url(url));
+        return;
+    }
+    let urls: HashSet<_> = tree
+        .urls()
+        .filter(|&url| icons.contains_key(url) || queried.contains(url))
+        .collect();
+    icons.retain(|url, _| urls.contains(url.as_str()));
+    queried.retain(|url| urls.contains(url.as_str()));
 }
 
 fn walk_bookmark_rows(
@@ -748,8 +765,9 @@ impl Browser {
 mod tests {
     use std::rc::Rc;
 
-    use super::{BookmarkStore, count_bookmark_search_results};
+    use super::{BookmarkStore, count_bookmark_search_results, prune_bookmark_icon_cache};
     use crate::bookmarks::{Bookmarks, Kind, MENU, OTHER};
+    use std::collections::{HashMap, HashSet};
 
     #[test]
     fn search_count_treats_a_matched_folder_as_one_tree_result() {
@@ -821,6 +839,42 @@ mod tests {
             count_bookmark_search_results(&tree, Some(999), "orchid", false),
             0
         );
+    }
+
+    #[test]
+    fn pruning_bookmark_icons_preserves_duplicate_urls_and_independent_queries() {
+        let mut tree = Bookmarks::default();
+        let duplicate = "https://example.test/duplicate";
+        let removed = "https://example.test/removed";
+        let queried_only = "https://example.test/queried";
+        let [first, second, deleted, _] = [
+            (OTHER, duplicate),
+            (MENU, duplicate),
+            (OTHER, removed),
+            (OTHER, queried_only),
+        ]
+        .map(|(parent, url)| {
+            tree.insert(parent, Kind::Bookmark, url.into(), Some(url.into()), 1)
+                .unwrap()
+        });
+        let mut icons = HashMap::from([(duplicate.to_owned(), 11), (removed.to_owned(), 22)]);
+        let mut queried = HashSet::from([
+            duplicate.to_owned(),
+            removed.to_owned(),
+            queried_only.to_owned(),
+        ]);
+        tree.delete(first).unwrap();
+        tree.delete(deleted).unwrap();
+        prune_bookmark_icon_cache(&tree, &mut icons, &mut queried);
+        assert_eq!(icons, HashMap::from([(duplicate.to_owned(), 11)]));
+        assert_eq!(
+            queried,
+            HashSet::from([duplicate.to_owned(), queried_only.to_owned()])
+        );
+        tree.delete(second).unwrap();
+        prune_bookmark_icon_cache(&tree, &mut icons, &mut queried);
+        assert!(icons.is_empty());
+        assert_eq!(queried, HashSet::from([queried_only.to_owned()]));
     }
 
     #[test]

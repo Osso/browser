@@ -199,6 +199,10 @@ impl Bookmarks {
         lists
     }
 
+    pub fn urls(&self) -> impl Iterator<Item = &str> {
+        self.nodes.iter().filter_map(|node| node.url.as_deref())
+    }
+
     pub fn contains_url(&self, url: &str) -> bool {
         self.find_url(url).is_some()
     }
