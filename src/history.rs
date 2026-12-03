@@ -180,8 +180,7 @@ impl History {
         let visits = records
             .into_iter()
             .enumerate()
-            .map(|(id, record)| Visit::from_record(id, record))
-            .collect();
+            .map(|(id, record)| Visit::from_record(id, record));
         history.replace_visits(visits);
         Ok(history)
     }
@@ -213,8 +212,10 @@ impl History {
         Ok(())
     }
 
-    fn replace_visits(&mut self, visits: Vec<Visit>) {
+    fn replace_visits(&mut self, visits: impl IntoIterator<Item = Visit>) {
+        let visits = visits.into_iter();
         self.visits.clear();
+        self.visits.reserve(visits.size_hint().0);
         self.urls.clear();
         for visit in visits {
             self.push_visit(visit);
