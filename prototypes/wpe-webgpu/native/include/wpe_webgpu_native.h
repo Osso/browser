@@ -83,6 +83,10 @@ bool wpe_webgpu_default_limit_supports(const uint8_t *name, size_t length, uint6
  * must remain live during creation but can be destroyed after this call. */
 wpe_webgpu_device *wpe_webgpu_device_create(const wpe_webgpu_adapter *adapter);
 
+/* Borrowed granted device limits, valid until the handle is released with
+ * wpe_webgpu_device_destroy, even after mark_destroyed. NULL for NULL. */
+const wpe_webgpu_limits *wpe_webgpu_device_limits(const wpe_webgpu_device *device);
+
 /* Submits a queue marker and waits up to timeout_ms for its completion.
  * Returns false on NULL, polling failure or timeout. */
 bool wpe_webgpu_device_wait_idle(wpe_webgpu_device *device, uint32_t timeout_ms);

@@ -25,6 +25,7 @@ pub struct NativeAdapter {
 
 /// Layout matches wpe_webgpu_limits in the public C header.
 #[repr(C)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct NativeLimits {
     max_texture_dimension_1d: u32,
     max_texture_dimension_2d: u32,
@@ -65,8 +66,10 @@ pub struct NativeLimits {
 
 impl NativeLimits {
     fn from_adapter(adapter: &wgpu::Adapter) -> Self {
-        let limits = adapter.limits();
-        let flags = adapter.get_downlevel_capabilities().flags;
+        Self::from_limits(adapter.limits(), adapter.get_downlevel_capabilities().flags)
+    }
+
+    fn from_limits(limits: wgpu::Limits, flags: wgpu::DownlevelFlags) -> Self {
         // wgpu reports common per-stage storage binding limits. Buffer stage
         // availability is restricted by downlevel flags; storage texture
         // binding access modes are validated separately by wgpu.
@@ -251,6 +254,7 @@ impl DeviceIdentity {
 pub struct NativeDevice {
     queue: wgpu::Queue,
     device: wgpu::Device,
+    limits: NativeLimits,
     identity: DeviceIdentity,
     render_node: Option<OwnedFd>,
 }
@@ -259,10 +263,19 @@ impl NativeDevice {
     fn request(adapter: &NativeAdapter) -> Result<Self, wgpu::RequestDeviceError> {
         let descriptor = wgpu::DeviceDescriptor::default();
         let (device, queue) = pollster::block_on(adapter.adapter.request_device(&descriptor))?;
-        Ok(Self::from_parts(device, queue, None))
+        Ok(Self::from_parts(adapter, device, queue, None))
     }
 
-    fn from_parts(device: wgpu::Device, queue: wgpu::Queue, render_node: Option<OwnedFd>) -> Self {
+    fn from_parts(
+        adapter: &NativeAdapter,
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        render_node: Option<OwnedFd>,
+    ) -> Self {
+        let limits = NativeLimits::from_limits(
+            device.limits(),
+            adapter.adapter.get_downlevel_capabilities().flags,
+        );
         let identity = DeviceIdentity::new();
         let lost = identity.clone();
         device.set_device_lost_callback(move |_, _| {
@@ -271,6 +284,7 @@ impl NativeDevice {
         Self {
             queue,
             device,
+            limits,
             identity,
             render_node,
         }
@@ -393,6 +407,21 @@ pub unsafe extern "C" fn wpe_webgpu_device_create(
             std::mem::forget(payload);
             ptr::null_mut()
         }
+    }
+}
+
+/// Returns the borrowed granted device limits, or null for a null handle.
+/// Explicit device destruction does not invalidate this snapshot.
+///
+/// # Safety
+/// A non-null handle must be live for this call and all uses of the returned pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wpe_webgpu_device_limits(
+    device: *const NativeDevice,
+) -> *const NativeLimits {
+    match unsafe { device.as_ref() } {
+        Some(device) => ptr::from_ref(&device.limits),
+        None => ptr::null(),
     }
 }
 
@@ -579,6 +608,7 @@ mod tests {
             assert!(wpe_webgpu_adapter_limits(ptr::null()).is_null());
             wpe_webgpu_adapter_destroy(ptr::null_mut());
             assert!(wpe_webgpu_device_create(ptr::null()).is_null());
+            assert!(wpe_webgpu_device_limits(ptr::null()).is_null());
             assert!(!wpe_webgpu_device_wait_idle(ptr::null_mut(), 1));
             wpe_webgpu_device_destroy(ptr::null_mut());
         }
@@ -620,6 +650,45 @@ mod tests {
         println!("Vulkan adapter: {} ({:?})", info.name, info.device_type);
         // Transfer the owning handle back to the C ABI for destruction.
         unsafe { wpe_webgpu_adapter_destroy(Box::into_raw(adapter)) };
+    }
+
+    #[test]
+    fn device_limits_report_granted_defaults_and_outlive_adapter() {
+        let adapter = wpe_webgpu_adapter_create(POWER_HIGH, false);
+        assert!(!adapter.is_null(), "no physical Vulkan GPU found");
+        let adapter = unsafe { Box::from_raw(adapter) };
+        let adapter_handle = ptr::from_ref(adapter.as_ref());
+        let device = unsafe { wpe_webgpu_device_create(adapter_handle) };
+        assert!(!device.is_null(), "could not create default Vulkan device");
+        let device = unsafe { Box::from_raw(device) };
+        let device_handle = ptr::from_ref(device.as_ref());
+        let flags = adapter.adapter.get_downlevel_capabilities().flags;
+        let adapter_limits = unsafe { &*wpe_webgpu_adapter_limits(adapter_handle) };
+        assert_eq!(
+            adapter_limits,
+            &NativeLimits::from_limits(adapter.adapter.limits(), flags)
+        );
+
+        let granted = device.device.limits();
+        assert_eq!(granted, wgpu::Limits::default());
+        let expected = NativeLimits::from_limits(granted, flags);
+        let snapshot = unsafe { wpe_webgpu_device_limits(device_handle) };
+        assert!(!snapshot.is_null());
+        assert_eq!(unsafe { &*snapshot }, &expected);
+        assert!(expected.max_buffer_size <= adapter_limits.max_buffer_size);
+        assert!(expected.max_texture_dimension_2d <= adapter_limits.max_texture_dimension_2d);
+        println!(
+            "Adapter/device max buffer size: {}/{}",
+            adapter_limits.max_buffer_size, expected.max_buffer_size
+        );
+
+        unsafe { wpe_webgpu_adapter_destroy(Box::into_raw(adapter)) };
+        assert_eq!(unsafe { wpe_webgpu_device_limits(device_handle) }, snapshot);
+        assert_eq!(unsafe { &*snapshot }, &expected);
+        unsafe { wpe_webgpu_device_mark_destroyed(device_handle.cast_mut()) };
+        assert_eq!(unsafe { wpe_webgpu_device_limits(device_handle) }, snapshot);
+        assert_eq!(unsafe { &*snapshot }, &expected);
+        unsafe { wpe_webgpu_device_destroy(Box::into_raw(device)) };
     }
 
     #[test]

@@ -247,7 +247,12 @@ fn open_present_device(adapter: &NativeAdapter, render_fd: c_int) -> Option<Nati
             .adapter
             .create_device_from_hal::<Vulkan>(hal_device, &desc)
     })?;
-    Some(NativeDevice::from_parts(device, queue, Some(render_node)))
+    Some(NativeDevice::from_parts(
+        adapter,
+        device,
+        queue,
+        Some(render_node),
+    ))
 }
 
 fn import_texture(
@@ -665,6 +670,22 @@ mod tests {
         }
         let status = command.status().expect("launch independent EGL consumer");
         assert!(status.success(), "EGL consumer status: {status}");
+    }
+
+    #[test]
+    fn present_device_limits_report_granted_defaults_and_outlive_adapter() {
+        let adapter = adapter();
+        let device = present_device(&adapter);
+        let flags = adapter.adapter.get_downlevel_capabilities().flags;
+        let expected = crate::NativeLimits::from_limits(device.device.limits(), flags);
+        let handle = ptr::from_ref(device.as_ref());
+        let snapshot = unsafe { crate::wpe_webgpu_device_limits(handle) };
+        assert!(!snapshot.is_null());
+        assert_eq!(unsafe { &*snapshot }, &expected);
+        unsafe { crate::wpe_webgpu_adapter_destroy(Box::into_raw(adapter)) };
+        assert_eq!(unsafe { crate::wpe_webgpu_device_limits(handle) }, snapshot);
+        assert_eq!(unsafe { &*snapshot }, &expected);
+        unsafe { crate::wpe_webgpu_device_destroy(Box::into_raw(device)) };
     }
 
     #[test]

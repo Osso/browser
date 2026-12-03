@@ -1,6 +1,8 @@
 #include "config.h"
 #include "WPEWebGPUAdapterPrototype.h"
 
+#include "WPEWebGPULimits.h"
+
 #include <WebCore/WebGPUAdapter.h>
 #include <WebCore/WebGPUCompositorIntegration.h>
 #include <WebCore/WebGPUDevice.h>
@@ -15,46 +17,6 @@ namespace WebCore::WebGPU {
 namespace {
 
 using NativeAdapter = std::unique_ptr<wpe_webgpu_adapter, decltype(&wpe_webgpu_adapter_destroy)>;
-
-Ref<SupportedLimits> supportedLimits(const wpe_webgpu_limits& limits)
-{
-    return SupportedLimits::create(
-        limits.maxTextureDimension1D,
-        limits.maxTextureDimension2D,
-        limits.maxTextureDimension3D,
-        limits.maxTextureArrayLayers,
-        limits.maxBindGroups,
-        limits.maxBindGroupsPlusVertexBuffers,
-        limits.maxBindingsPerBindGroup,
-        limits.maxDynamicUniformBuffersPerPipelineLayout,
-        limits.maxDynamicStorageBuffersPerPipelineLayout,
-        limits.maxSampledTexturesPerShaderStage,
-        limits.maxSamplersPerShaderStage,
-        limits.maxStorageBuffersPerShaderStage,
-        limits.maxStorageTexturesPerShaderStage,
-        limits.maxUniformBuffersPerShaderStage,
-        limits.maxUniformBufferBindingSize,
-        limits.maxStorageBufferBindingSize,
-        limits.minUniformBufferOffsetAlignment,
-        limits.minStorageBufferOffsetAlignment,
-        limits.maxVertexBuffers,
-        limits.maxBufferSize,
-        limits.maxVertexAttributes,
-        limits.maxVertexBufferArrayStride,
-        limits.maxInterStageShaderVariables,
-        limits.maxColorAttachments,
-        limits.maxColorAttachmentBytesPerSample,
-        limits.maxComputeWorkgroupStorageSize,
-        limits.maxComputeInvocationsPerWorkgroup,
-        limits.maxComputeWorkgroupSizeX,
-        limits.maxComputeWorkgroupSizeY,
-        limits.maxComputeWorkgroupSizeZ,
-        limits.maxComputeWorkgroupsPerDimension,
-        limits.maxStorageBuffersInFragmentStage,
-        limits.maxStorageTexturesInFragmentStage,
-        limits.maxStorageBuffersInVertexStage,
-        limits.maxStorageTexturesInVertexStage);
-}
 
 class WPEPrototypeAdapter final : public Adapter {
 public:
@@ -81,7 +43,7 @@ public:
             return nullptr;
 
         auto features = SupportedFeatures::create(Vector<String> { });
-        auto limits = supportedLimits(*nativeLimits);
+        auto limits = createWPESupportedLimits(*nativeLimits);
         return adoptRef(*new WPEPrototypeAdapter(WTF::move(backing), WTF::move(name), features, limits));
     }
 
