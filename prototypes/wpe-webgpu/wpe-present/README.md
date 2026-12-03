@@ -7,20 +7,20 @@ libdrm development libraries:
 make -C prototypes/wpe-webgpu/wpe-present
 ```
 
-The executable is `target/wpe-present/present`. It takes exactly the
-[DMA-BUF consumer arguments](../dmabuf-consumer/README.md#producer-contract):
+The executable is `target/wpe-present/present`. It accepts two completed frames
+with common [DMA-BUF geometry](../dmabuf-consumer/README.md#producer-contract):
 
 ```text
-present RENDER_FD DMA_FD FOURCC WIDTH HEIGHT STRIDE OFFSET MODIFIER RRGGBBAA
+present RENDER_FD FIRST_DMA_FD SECOND_DMA_FD FOURCC WIDTH HEIGHT STRIDE OFFSET MODIFIER
 ```
 
-The producer verifies single-plane metadata for AB24 (RGBA8) or AR24 (BGRA8),
-completes all GPU writes and retains the allocation until the presenter exits.
-Both inherited descriptors must be valid; the presenter validates the render
-node but does not open a graphics device. It duplicates the DMA-BUF descriptor
-and transfers ownership of the duplicate to `wpe_buffer_dma_buf_new()`. The
-original producer bytes, stride, offset and modifier are unchanged. The final
-pixel expectation is validated as a number but not used by the presenter.
+The producer verifies identical single-plane metadata for AB24 (RGBA8) or AR24
+(BGRA8), completes all GPU writes to two distinct allocations, and retains both
+allocations until the presenter exits. All three inherited descriptors must be
+valid and distinct. The presenter validates the render node but does not open
+a graphics device. It duplicates each DMA-BUF descriptor and transfers ownership
+of each duplicate to a separate `wpe_buffer_dma_buf_new()` buffer. The original
+producer bytes, stride, offset and modifier are unchanged.
 
 ## Private harness
 
@@ -40,16 +40,19 @@ source pixel dimensions; if the compositor maximizes it or makes it fullscreen,
 its configured view size must match the source. There is no viewport scaling,
 resampling, CPU readback, or test painting.
 
-The presenter calls `wpe_view_render_buffer()` once. In the signal handler for
-`buffer-rendered`, it connects to the harness socket, prints `READY` on stdout,
-and sends the bytes `READY\n`. The harness captures the actual private compositor
-output and checks its pixels before replying `OK\n` on the same connection.
-The presenter keeps the view and buffer alive until it receives this reply.
-The initial display/presentation phase and the acknowledgment phase each have a
-15-second deadline. The presenter does not start, stop, or configure any
-compositor or system service.
+The presenter calls `wpe_view_render_buffer()` twice on the same WPE view,
+toplevel and Wayland surface. For each frame it requires a `buffer-rendered`
+signal for that specific WPE buffer; an unexpected or duplicate signal fails
+the test. After the signal and render call have returned, it opens a new harness
+connection, prints `READY` on stdout, and sends `READY\n`. The harness captures
+the actual private compositor output and checks the frame's pixels before
+replying `OK\n` on that connection. Only after the first acknowledgment does
+the presenter submit the second frame. Both buffer references and the view stay
+alive until both acknowledgments arrive. Display setup, each render phase and
+each acknowledgment phase have 15-second deadlines. The presenter does not
+start, stop, or configure any compositor or system service.
 
-Exit status: `0` after acknowledgment, `2` for invalid arguments or endpoints,
+Exit status: `0` after both acknowledgments, `2` for invalid arguments or endpoints,
 `3` for a WPE or handshake failure, and `124` for a deadline exceeded.
 
 The signal and acknowledgment prove only that the private harness allowed the
