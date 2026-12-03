@@ -252,12 +252,17 @@ class PageExitTest(unittest.TestCase):
             ) as seat,
         ):
             seat.wait_for_window("browser")
-            navigate(seat, server.url(path))
+            url = server.url(path) + "#feed-position"
+            navigate(seat, url)
             wait_for_document(seat, path, 1)
             self.assertEqual(server.counts(), {path: 1})
             stop_fixture_page(seat)
             wait_for(seat.out, "web process terminated:")
             reload_button = stopped_page(seat, server, {path: 1})
+            seat.key("l", ("ctrl",))
+            seat.key("c", ("ctrl",))
+            self.assertEqual(seat.run("wl-paste", "--no-newline"), url)
+            seat.key("Escape")
             self.assertEqual(server.counts(), {path: 1})
             seat.click(*reload_button)
             wait_for_document(seat, path, 2)
