@@ -1395,6 +1395,34 @@ impl AutomationHooks {
     }
 }
 
+struct AutomationStartup {
+    ready: glib::MainLoop,
+    hooks: std::cell::OnceCell<AutomationHooks>,
+}
+
+impl AutomationStartup {
+    fn listen(context: &WebContext) -> Rc<Self> {
+        let startup = Rc::new(Self {
+            ready: glib::MainLoop::new(None, false),
+            hooks: std::cell::OnceCell::new(),
+        });
+        let pending = startup.clone();
+        context.connect_automation_started(move |_, session| {
+            session.set_application_info(&automation_application_info());
+            // WebKit expects the create-view handler when this signal returns.
+            // Dispatch the filter-store callbacks if the driver arrived first.
+            if pending.hooks.get().is_none() {
+                pending.ready.run();
+            }
+            if let Some(hooks) = pending.hooks.get().cloned() {
+                session.connect_create_web_view(None, move |_| hooks.create_web_view());
+            }
+        });
+        context.set_automation_allowed(true);
+        startup
+    }
+}
+
 fn automation_application_info() -> ApplicationInfo {
     let application = ApplicationInfo::new();
     application.set_name("Browser");
@@ -1421,12 +1449,14 @@ impl EngineState {
         routes: UnboundedSender<SiteRoute>,
     ) -> Result<Self, String> {
         let display = wpe_display::new_display()?;
-        let sessions = Sessions::open(&containers).await?;
         let automation = crate::automation::Profile::is_enabled();
         let web_context = WebContext::new();
-        if automation {
-            web_context.set_automation_allowed(true);
-        }
+        let startup = automation.then(|| AutomationStartup::listen(&web_context));
+        let sessions = Sessions::open(&containers).await.inspect_err(|_| {
+            if let Some(startup) = &startup {
+                startup.ready.quit();
+            }
+        })?;
         let automation_opener = Rc::new(std::cell::Cell::new(None));
         let automation_waiting = Rc::new(RefCell::new(Vec::new()));
         let state = Self {
@@ -1452,20 +1482,13 @@ impl EngineState {
             paste_clipboard: None,
             copy_clipboard: None,
         };
-        if automation {
-            state.connect_automation();
+        if let Some(startup) = startup {
+            startup
+                .hooks
+                .get_or_init(|| AutomationHooks::from_state(&state));
+            startup.ready.quit();
         }
         Ok(state)
-    }
-
-    fn connect_automation(&self) {
-        let hooks = AutomationHooks::from_state(self);
-        self.web_context
-            .connect_automation_started(move |_, session| {
-                session.set_application_info(&automation_application_info());
-                let hooks = hooks.clone();
-                session.connect_create_web_view(None, move |_| hooks.create_web_view());
-            });
     }
 
     fn recommit(&self, tab: TabId) {
