@@ -2146,7 +2146,7 @@ fn connect_signals(
     let tx = events.clone();
     web_view.connect_title_notify(move |web_view| {
         // A terminated process clears both properties without navigating.
-        if web_view.uri().is_none() {
+        if web_view.uri().is_none_or(|uri| uri.is_empty()) {
             return;
         }
         let title = web_view.title().map(String::from).unwrap_or_default();
@@ -2179,7 +2179,7 @@ fn connect_navigation_signals(
 ) {
     let tx = events.clone();
     web_view.connect_uri_notify(move |web_view| {
-        if let Some(uri) = web_view.uri() {
+        if let Some(uri) = web_view.uri().filter(|uri| !uri.is_empty()) {
             send_page_identity(
                 &tx,
                 Event::Uri {
