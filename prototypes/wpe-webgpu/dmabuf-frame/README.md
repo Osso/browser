@@ -74,7 +74,7 @@ make -C prototypes/wpe-webgpu/wpe-present
 python prototypes/wpe-webgpu/probe_presented_frame.py
 ```
 
-On this host, `target/wpe-visible-m_ezsub6` records a full 96×64 compositor pixel match for the control and quadrant frames, in two independent windows and presenter invocations using linear AB24. This does not prove DOM or browser canvas presentation, scanout, or the absence of driver-internal copies.
+On this host, `target/wpe-visible-yjd5pie3` records a match for all 6,144 pixels of each 96×64 control and quadrant frame from separate linear AB24 DMA-BUFs on the same WPE view: PID 1499674, Niri window 2, with identical bounds. The independent EGL consumer above is a separate test. This does not prove DOM or browser canvas presentation, site rendering, scanout, or the absence of driver-internal copies; no deployment is claimed.
 
 ## Verification and limits
 
