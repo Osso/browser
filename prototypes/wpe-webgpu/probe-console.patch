@@ -1,0 +1,11 @@
+--- a/Source/WebKit/UIProcess/API/glib/WebKitSettings.cpp
++++ b/Source/WebKit/UIProcess/API/glib/WebKitSettings.cpp
+@@ -1390,7 +1390,7 @@
+             "enable-write-console-messages-to-stdout",
+             _("Write console messages on stdout"),
+             _("Whether to write console messages on stdout"),
+-            FEATURE_DEFAULT(LogsPageMessagesToSystemConsoleEnabled),
++            g_strcmp0(g_getenv("WPE_WEBGPU_PROBE_CONSOLE"), "1") == 0 || FEATURE_DEFAULT(LogsPageMessagesToSystemConsoleEnabled),
+             readWriteConstructParamFlags);
+ 
+     /**
