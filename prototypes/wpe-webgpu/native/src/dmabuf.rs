@@ -3,7 +3,9 @@ use super::texture::{NativeTexture, color_format, with_error_scopes};
 use super::{NativeAdapter, NativeDevice};
 use ash::vk;
 use std::ffi::{CStr, c_int, c_uint, c_void};
+use std::fs::OpenOptions;
 use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
+use std::os::unix::fs::OpenOptionsExt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::{self, NonNull};
 use std::sync::{
@@ -192,13 +194,12 @@ fn duplicate_render_node(fd: c_int) -> Option<(OwnedFd, (u32, u32))> {
     (is_character && is_render && writable).then_some((fd, (major, minor)))
 }
 
-fn matches_node(adapter: &hal::vulkan::Adapter, node: (u32, u32)) -> bool {
+fn query_render_node(adapter: &hal::vulkan::Adapter) -> Option<(u32, u32)> {
     let instance = adapter.shared_instance().raw_instance();
     let physical = adapter.raw_physical_device();
-    let Ok(extensions) = (unsafe { instance.enumerate_device_extension_properties(physical) })
-    else {
-        return false;
-    };
+    let extensions = report("query Vulkan presentation extensions", unsafe {
+        instance.enumerate_device_extension_properties(physical)
+    })?;
     let supports = |name: &CStr| {
         extensions
             .iter()
@@ -207,13 +208,39 @@ fn matches_node(adapter: &hal::vulkan::Adapter, node: (u32, u32)) -> bool {
     if !supports(ash::ext::physical_device_drm::NAME)
         || !supports(ash::ext::queue_family_foreign::NAME)
     {
-        return false;
+        return None;
     }
     let mut drm = vk::PhysicalDeviceDrmPropertiesEXT::default();
     let mut properties = vk::PhysicalDeviceProperties2::default().push_next(&mut drm);
     unsafe { instance.get_physical_device_properties2(physical, &mut properties) };
-    drm.has_render == vk::TRUE
-        && (drm.render_major, drm.render_minor) == (i64::from(node.0), i64::from(node.1))
+    supported_render_node(&drm)
+}
+
+fn supported_render_node(drm: &vk::PhysicalDeviceDrmPropertiesEXT<'_>) -> Option<(u32, u32)> {
+    if drm.has_render != vk::TRUE {
+        return None;
+    }
+    let major = u32::try_from(drm.render_major).ok()?;
+    let minor = u32::try_from(drm.render_minor).ok()?;
+    let supported = major == DRM_MAJOR && DRM_RENDER_MINORS.contains(&minor);
+    supported.then_some((major, minor))
+}
+
+fn open_present_device_for_adapter(adapter: &NativeAdapter) -> Option<NativeDevice> {
+    let (_, minor) = {
+        let hal = unsafe { adapter.adapter.as_hal::<Vulkan>() }?;
+        query_render_node(&hal)?
+    };
+    let path = format!("/dev/dri/renderD{minor}");
+    let node = report(
+        &format!("open render node {path}"),
+        OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(libc::O_CLOEXEC)
+            .open(&path),
+    )?;
+    open_present_device(adapter, node.as_raw_fd())
 }
 
 fn open_present_device(adapter: &NativeAdapter, render_fd: c_int) -> Option<NativeDevice> {
@@ -228,7 +255,7 @@ fn open_present_device(adapter: &NativeAdapter, render_fd: c_int) -> Option<Nati
     };
     let hal_device = {
         let hal = unsafe { adapter.adapter.as_hal::<Vulkan>() }?;
-        if !matches_node(&hal, node) {
+        if query_render_node(&hal)? != node {
             return None;
         }
         // The selected physical device was checked for the extension above.
@@ -516,6 +543,18 @@ pub unsafe extern "C" fn wpe_webgpu_dmabuf_device_create(
 }
 
 /// # Safety
+/// A non-null adapter must be live and borrowed for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wpe_webgpu_dmabuf_device_create_for_adapter(
+    adapter: *const NativeAdapter,
+) -> *mut NativeDevice {
+    ffi(ptr::null_mut(), || {
+        let device = open_present_device_for_adapter(unsafe { adapter.as_ref() }?)?;
+        Some(Box::into_raw(Box::new(device)))
+    })
+}
+
+/// # Safety
 /// A non-null handle must be allocated and borrowed for this call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wpe_webgpu_dmabuf_device_is_live(device: *const NativeDevice) -> bool {
@@ -587,7 +626,7 @@ mod tests {
     use crate::shader::wpe_webgpu_shader_module_create;
     use crate::texture::*;
     use crate::{POWER_HIGH, wpe_webgpu_adapter_create, wpe_webgpu_device_create};
-    use std::fs::{File, OpenOptions};
+    use std::fs::File;
     use std::os::unix::process::CommandExt;
     use std::path::{Path, PathBuf};
     use std::process::Command;
@@ -712,6 +751,101 @@ mod tests {
         }
         let status = command.status().expect("launch independent EGL consumer");
         assert!(status.success(), "EGL consumer status: {status}");
+    }
+
+    #[test]
+    fn adapter_render_node_requires_supported_drm_identity() {
+        let mut drm = vk::PhysicalDeviceDrmPropertiesEXT {
+            has_primary: vk::TRUE,
+            primary_major: i64::from(DRM_MAJOR),
+            primary_minor: 1,
+            render_major: i64::from(DRM_MAJOR),
+            render_minor: 129,
+            ..Default::default()
+        };
+        assert_eq!(supported_render_node(&drm), None);
+        drm.has_render = vk::TRUE;
+        assert_eq!(supported_render_node(&drm), Some((DRM_MAJOR, 129)));
+        for minor in [-1, 127, 192, i64::from(u32::MAX) + 129] {
+            drm.render_minor = minor;
+            assert_eq!(supported_render_node(&drm), None);
+        }
+        drm.render_minor = 191;
+        assert_eq!(supported_render_node(&drm), Some((DRM_MAJOR, 191)));
+        for major in [-1, 225, i64::from(u32::MAX) + 227] {
+            drm.render_major = major;
+            assert_eq!(supported_render_node(&drm), None);
+        }
+    }
+
+    #[test]
+    fn adapter_selected_device_renders_and_exports() {
+        let adapter = adapter();
+        let ptr = unsafe { wpe_webgpu_dmabuf_device_create_for_adapter(&*adapter) };
+        assert!(
+            !ptr.is_null(),
+            "adapter-selected presentation device required"
+        );
+        let device = unsafe { Box::from_raw(ptr) };
+        assert!(unsafe { wpe_webgpu_dmabuf_device_is_live(&*device) });
+        let node = device.render_node.as_ref().unwrap();
+        let (_, identity) = duplicate_render_node(node.as_raw_fd()).unwrap();
+        let hal = unsafe { adapter.adapter.as_hal::<Vulkan>() }.unwrap();
+        assert_eq!(query_render_node(&hal), Some(identity));
+        drop(hal);
+        let flags = unsafe { libc::fcntl(node.as_raw_fd(), libc::F_GETFD) };
+        assert!(flags >= 0 && flags & libc::FD_CLOEXEC != 0);
+        println!(
+            "GPU: {}, DRM node: {identity:?}",
+            device.device.adapter_info().name
+        );
+        drop(adapter);
+
+        let mut texture = shareable_texture(&device, RENDER_AND_COPY, RGBA8_UNORM);
+        let view = create_view(&texture);
+        assert!(submit(
+            &device,
+            &mut encode_draw(&device, &view, RGBA8_UNORM)
+        ));
+        let pixels = copy_texel(&device, &texture);
+        assert_eq!(pixels, RGBA);
+        let mut output = EMPTY;
+        assert!(unsafe {
+            wpe_webgpu_dmabuf_texture_export_after_render(&*device, &mut *texture, &mut output)
+        });
+        let fd = unsafe { OwnedFd::from_raw_fd(output.fd) };
+        assert_eq!((output.format, output.modifier), (ABGR8888, LINEAR));
+        assert_eq!((output.width, output.height), (WIDTH, HEIGHT));
+        println!("Drawn texel: {pixels:?}, exported {output:?}");
+        drop(fd);
+    }
+
+    #[test]
+    fn adapter_selected_device_rejects_null() {
+        assert!(unsafe { wpe_webgpu_dmabuf_device_create_for_adapter(ptr::null()) }.is_null());
+        assert!(unsafe { wpe_webgpu_dmabuf_device_create(ptr::null(), -1) }.is_null());
+    }
+
+    #[test]
+    #[ignore = "requires a software Vulkan adapter (e.g. lavapipe)"]
+    fn adapter_selected_device_rejects_software_adapter() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::VULKAN,
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        let adapter = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::VULKAN))
+            .into_iter()
+            .find(|adapter| adapter.get_info().device_type == wgpu::DeviceType::Cpu)
+            .expect("incompatible software Vulkan adapter required");
+        let info = adapter.get_info();
+        println!("Incompatible GPU: {}", info.name);
+        let adapter = NativeAdapter {
+            name: std::ffi::CString::new(info.name).unwrap(),
+            limits: crate::NativeLimits::from_adapter(&adapter),
+            adapter,
+            _instance: instance,
+        };
+        assert!(unsafe { wpe_webgpu_dmabuf_device_create_for_adapter(&adapter) }.is_null());
     }
 
     #[test]

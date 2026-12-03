@@ -19,6 +19,12 @@ typedef struct wpe_webgpu_dmabuf_frame {
  * All operations on this device, its queue and resources must be serialized. */
 wpe_webgpu_device *wpe_webgpu_dmabuf_device_create(const wpe_webgpu_adapter *, int render_fd);
 
+/* Opens and owns the selected physical Vulkan adapter's DRM render node.
+ * Returns NULL for a NULL or incompatible adapter, or if its render node
+ * cannot be opened and validated. No primary node or alternate adapter is used.
+ * The same serialization and destruction requirements apply. */
+wpe_webgpu_device *wpe_webgpu_dmabuf_device_create_for_adapter(const wpe_webgpu_adapter *);
+
 /* False for NULL, ordinary devices and native device loss. */
 bool wpe_webgpu_dmabuf_device_is_live(const wpe_webgpu_device *);
 
