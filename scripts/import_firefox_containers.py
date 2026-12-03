@@ -210,13 +210,17 @@ def read_assignments(database):
     assignments = {}
     unreadable = Counter()
     with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
-        query = """
-            FROM object_data JOIN object_store ON object_store.id = object_store_id
-            WHERE object_store.name = 'storage-local-data' AND substr(key, 1, ?) = ?
-        """
+        store = db.execute(
+            "SELECT id FROM object_store WHERE name = 'storage-local-data'"
+        ).fetchone()
+        if store is None:
+            raise ValueError(
+                "Firefox assignment database has no storage-local-data store"
+            )
+        query = "FROM object_data WHERE object_store_id = ? AND substr(key, 1, ?) = ?"
         prefix = idb_prefix(SITE_PREFIX)
         for key, data, file_ids in db.execute(
-            "SELECT key, data, file_ids " + query, (len(prefix), prefix)
+            "SELECT key, data, file_ids " + query, (store[0], len(prefix), prefix)
         ):
             try:
                 if file_ids or not isinstance(data, bytes):
@@ -230,7 +234,7 @@ def read_assignments(database):
                 unreadable[str(error)] += 1
         prefix = idb_prefix(WILDCARD_PREFIX)
         (wildcards,) = db.execute(
-            "SELECT count(*) " + query, (len(prefix), prefix)
+            "SELECT count(*) " + query, (store[0], len(prefix), prefix)
         ).fetchone()
         if wildcards:
             unreadable["unsupported wildcard assignment record"] = wildcards

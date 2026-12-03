@@ -205,6 +205,22 @@ class ImportFirefoxContainersTest(unittest.TestCase):
         self.assertIn("Undecodable assignment records: 1", result.stdout)
         self.assertEqual(result.stderr, "  1: truncated binary data\n")
 
+    def test_missing_assignment_store_is_not_an_empty_import(self):
+        output = self.config.parent / "containers.toml"
+        add_record(self.db, site_key("docs.example"), integer_assignment(8))
+        self.db.commit()
+        result = self.run_import("--out", output)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        original = output.read_bytes()
+        self.assertIn(b'"docs.example"', original)
+
+        self.db.execute("UPDATE object_store SET name = 'unrelated-store'")
+        self.db.commit()
+        result = self.run_import("--out", output)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no storage-local-data store", result.stderr)
+        self.assertEqual(output.read_bytes(), original)
+
     def test_malformed_extension_uuid_preference_preserves_existing_config(self):
         output = self.config.parent / "existing.toml"
         output.write_bytes(b"# existing configuration\n")
