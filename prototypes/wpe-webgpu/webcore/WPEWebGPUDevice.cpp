@@ -8,6 +8,7 @@
 #include "WPEWebGPUTexture.h"
 #include <WebCore/WebGPUBufferDescriptor.h>
 #include <WebCore/WebGPUDeviceDescriptor.h>
+#include <glib.h>
 #include <wtf/text/CString.h>
 
 namespace WebCore::WebGPU {
