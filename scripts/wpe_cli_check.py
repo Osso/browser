@@ -33,14 +33,14 @@ def require_value(actual, expected, command):
 def check(out):
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fixture)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    with socket.socket() as reserve:
-        reserve.bind(("127.0.0.1", 0))
-        port = reserve.getsockname()[1]
-    url = f"http://localhost:{server.server_port}/"
-    binary = ROOT / "target/release/browser"
-    cli = str(Path.home() / ".cargo/bin/browser-cli")
-    env = {"BROWSER_CLI_WPE_BINARY": str(binary)}
     try:
+        with socket.socket() as reserve:
+            reserve.bind(("127.0.0.1", 0))
+            port = reserve.getsockname()[1]
+        url = f"http://localhost:{server.server_port}/"
+        binary = ROOT / "target/release/browser"
+        cli = str(Path.home() / ".cargo/bin/browser-cli")
+        env = {"BROWSER_CLI_WPE_BINARY": str(binary)}
         with Seat(
             ["/usr/bin/WPEWebDriver", "--host=127.0.0.1", f"--port={port}"],
             out,

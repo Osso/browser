@@ -1,5 +1,6 @@
 import json
 import os
+import socket
 import subprocess
 import sys
 import unittest
@@ -10,6 +11,26 @@ import wpe_cli_check as probe
 
 
 class WpeCliEvidenceTest(unittest.TestCase):
+    def test_failed_driver_port_reservation_releases_fixture_listener(self):
+        server = probe.http.server.ThreadingHTTPServer(("127.0.0.1", 0), probe.Fixture)
+        address = server.server_address
+        self.addCleanup(server.server_close)
+        with (
+            patch.object(probe.http.server, "ThreadingHTTPServer", return_value=server),
+            patch.object(probe, "socket") as driver_socket,
+        ):
+            reserve = driver_socket.socket.return_value.__enter__.return_value
+            reserve.bind.side_effect = OSError("driver port unavailable")
+            with self.assertRaisesRegex(OSError, "driver port unavailable"):
+                probe.check(Path("."))
+        try:
+            with socket.socket() as replacement:
+                replacement.bind(address)
+                replacement.listen()
+        finally:
+            if server.fileno() != -1:
+                server.shutdown()
+
     def test_optimized_probe_rejects_wrong_values_and_missing_browser(self):
         subprocess.run(
             [sys.executable, "-O", __file__, "--controls"], check=True, timeout=10
