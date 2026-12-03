@@ -267,6 +267,7 @@ pub enum Event {
         container: Option<ContainerId>,
     },
     CloseRequested(TabId),
+    ControlledViewClosing(TabId),
     SessionHistory {
         tab: TabId,
         url: String,
@@ -497,17 +498,24 @@ async fn run_commands(
     mut commands: UnboundedReceiver<Command>,
     main_loop: glib::MainLoop,
 ) {
-    let (routes, mut pending_routes) = unbounded();
-    let mut state =
-        match EngineState::open(containers, presenter, events.clone(), tab_ids, routes).await {
-            Ok(state) => state,
-            Err(error) => {
-                report_failure(&events, error);
-                main_loop.quit();
-                return;
-            }
-        };
-    while let Some(input) = next_engine_input(&mut commands, &mut pending_routes).await {
+    let (view_inputs, mut pending_views) = unbounded();
+    let mut state = match EngineState::open(
+        containers,
+        presenter,
+        events.clone(),
+        tab_ids,
+        view_inputs,
+    )
+    .await
+    {
+        Ok(state) => state,
+        Err(error) => {
+            report_failure(&events, error);
+            main_loop.quit();
+            return;
+        }
+    };
+    while let Some(input) = next_engine_input(&mut commands, &mut pending_views).await {
         match input {
             EngineInput::Command(Command::UpdateContainers(config)) => {
                 if let Err(error) = state.update_containers(config).await {
@@ -516,6 +524,10 @@ async fn run_commands(
             }
             EngineInput::Command(command) => state.handle(command),
             EngineInput::SiteRoute(route) => state.route_tab(route),
+            EngineInput::CloseControlled(tab) => {
+                send_event(&events, Event::ControlledViewClosing(tab));
+                state.handle(Command::Close(tab));
+            }
         }
     }
     state.close_all();
@@ -525,14 +537,15 @@ async fn run_commands(
 enum EngineInput {
     Command(Command),
     SiteRoute(SiteRoute),
+    CloseControlled(TabId),
 }
 
 async fn next_engine_input(
     commands: &mut UnboundedReceiver<Command>,
-    routes: &mut UnboundedReceiver<SiteRoute>,
+    views: &mut UnboundedReceiver<EngineInput>,
 ) -> Option<EngineInput> {
     futures::select_biased! {
-        route = routes.next().fuse() => route.map(EngineInput::SiteRoute),
+        view = views.next().fuse() => view,
         command = commands.next().fuse() => command.map(EngineInput::Command),
     }
 }
@@ -1290,7 +1303,7 @@ struct EngineState {
     keycodes: Keycodes,
     sessions: Sessions,
     containers: Rc<RefCell<Arc<Containers>>>,
-    routes: UnboundedSender<SiteRoute>,
+    view_inputs: UnboundedSender<EngineInput>,
     tabs: HashMap<TabId, EngineTab>,
     unloaded: HashMap<TabId, UnloadedTab>,
     windows: HashMap<WindowId, WindowLayout>,
@@ -1316,7 +1329,7 @@ struct AutomationHooks {
     tab_ids: Arc<AtomicU64>,
     passkey_router: PasskeyRouter,
     containers: Rc<RefCell<Arc<Containers>>>,
-    routes: UnboundedSender<SiteRoute>,
+    view_inputs: UnboundedSender<EngineInput>,
     opener: Rc<std::cell::Cell<Option<TabId>>>,
     waiting: Rc<RefCell<Vec<TabId>>>,
 }
@@ -1333,7 +1346,7 @@ impl AutomationHooks {
             tab_ids: state.tab_ids.clone(),
             passkey_router: state.passkey_router.clone(),
             containers: state.containers.clone(),
-            routes: state.routes.clone(),
+            view_inputs: state.view_inputs.clone(),
             opener: state.automation_opener.clone(),
             waiting: state.automation_waiting.clone(),
         }
@@ -1364,7 +1377,7 @@ impl AutomationHooks {
             container: None,
             private_window: None,
             containers: self.containers.clone(),
-            routes: self.routes.clone(),
+            view_inputs: self.view_inputs.clone(),
             events: self.events.clone(),
             tab_ids: self.tab_ids.clone(),
             pending: self.pending.clone(),
@@ -1446,7 +1459,7 @@ impl EngineState {
         presenter: Rc<RefCell<Presenter>>,
         events: UnboundedSender<Event>,
         tab_ids: Arc<AtomicU64>,
-        routes: UnboundedSender<SiteRoute>,
+        view_inputs: UnboundedSender<EngineInput>,
     ) -> Result<Self, String> {
         let display = wpe_display::new_display()?;
         let automation = crate::automation::Profile::is_enabled();
@@ -1468,7 +1481,7 @@ impl EngineState {
             presenter,
             sessions,
             containers: Rc::new(RefCell::new(containers)),
-            routes,
+            view_inputs,
             tabs: HashMap::new(),
             unloaded: HashMap::new(),
             windows: HashMap::new(),
@@ -2048,7 +2061,7 @@ impl EngineState {
             container,
             private_window,
             containers: self.containers.clone(),
-            routes: self.routes.clone(),
+            view_inputs: self.view_inputs.clone(),
             events: self.events.clone(),
             tab_ids: self.tab_ids.clone(),
             pending: self.pending.clone(),
@@ -2079,7 +2092,7 @@ struct OpenHooks {
     container: Option<ContainerId>,
     private_window: Option<WindowId>,
     containers: Rc<RefCell<Arc<Containers>>>,
-    routes: UnboundedSender<SiteRoute>,
+    view_inputs: UnboundedSender<EngineInput>,
     events: UnboundedSender<Event>,
     tab_ids: Arc<AtomicU64>,
     pending: Rc<RefCell<HashMap<TabId, EngineTab>>>,
@@ -2193,10 +2206,21 @@ fn connect_signals(
     if !private {
         hooks.connect_site_routes(tab, web_view);
     }
+    let inputs = hooks.view_inputs.clone();
     connect_open_signals(tab, web_view, hooks);
     let tx = events.clone();
-    web_view.connect_close(move |_| {
-        send_event(&tx, Event::CloseRequested(tab));
+    web_view.connect_close(move |view| {
+        // The driver enumerates views again without waiting for the GPUI thread.
+        if view.is_controlled_by_automation() {
+            if inputs
+                .unbounded_send(EngineInput::CloseControlled(tab))
+                .is_err()
+            {
+                log::warn!("cannot close controlled tab {tab}; engine stopped");
+            }
+        } else {
+            send_event(&tx, Event::CloseRequested(tab));
+        }
     })
 }
 

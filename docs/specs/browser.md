@@ -11,7 +11,7 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 
 Start `WPEWebDriver --host=127.0.0.1 --port=4444` on the intended display. Set `BROWSER_CLI_WPE_BINARY` to this browser's absolute release path. Use `browser-cli --browser wpe --port 4444 --session <name> open <url>`. Commands in that named session control a separate browser profile, not the daily browser. The first session request on a cold profile must succeed without a retry, with the same content filters as later requests. `scripts/wpe_cli_check.py` tests the installed CLI: open, wait, URL, title, interactive snapshot, fill, click, read text, and close. The test checks the running browser's executable. The WPE snapshot lists DOM controls; it is not the Chromium accessibility tree. The automation target does not control Enpass or approve credentials.
 
-**Known gap — closing multiple WebDriver views:** `python scripts/webdriver_close_check.py` checks the handles returned by each window close and the status of session deletion. A close response can still list the handle just closed. A session delete can return `404 no such window` even though the session is no longer active. The single-view CLI check does not cover this case.
+A close signal from a WebDriver-controlled view closes only that view, including when JavaScript calls `window.close()`. The browser must not wait for a tab-tree prompt or close the view's children. Other views keep their ordinary close policy. `python scripts/webdriver_close_check.py` checks the returned handles and session teardown.
 
 ### Shared browser
 

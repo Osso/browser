@@ -294,6 +294,11 @@ impl Browser {
     }
 
     pub(super) fn remove_tab_surface(&mut self, id: TabId, cx: &mut Context<Self>) {
+        self.retire_tab_surface(id, cx);
+        self.engine.send(Command::Close(id));
+    }
+
+    fn retire_tab_surface(&mut self, id: TabId, cx: &mut Context<Self>) {
         self.selection.forget(id);
         self.pinned_groups
             .retain(|&(opener, _), group| opener != id && *group != id);
@@ -302,8 +307,36 @@ impl Browser {
         self.schedule_idle_sleep(cx);
         self.panel_settings.remove(&id);
         self.panel_tabs.retain(|_, tab| *tab != id);
-        self.engine.send(Command::Close(id));
         self.page.update(cx, |page, _| page.remove_tab(id));
+    }
+
+    pub(super) fn retire_controlled_tab(
+        &mut self,
+        id: TabId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.tabs.len() == 1 {
+            self.close_browser_window(window, cx);
+            return;
+        }
+        let children = Some(CloseChildren::None);
+        let policy = self.tab_close_policy(children);
+        let Some(plan) = self.tree.plan_close(id, policy) else {
+            return;
+        };
+        let next = (id == self.active)
+            .then(|| self.tree.successor(id, self.active_panel, |tab| tab != id))
+            .flatten();
+        self.record_closed_tabs(&[id]);
+        self.tree.remove(plan);
+        self.retire_tab_surface(id, cx);
+        if let Some(next) = next {
+            self.select_tab(next, window, cx);
+        }
+        self.fill_empty_panels(window, cx);
+        self.session_changed(cx);
+        cx.notify();
     }
 
     fn confirm_tab_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {

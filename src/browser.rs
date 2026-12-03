@@ -453,6 +453,7 @@ impl Browser {
                 self.route_tab_to_panel(tab, window, cx);
             }
             Event::CloseRequested(tab) => self.close_tab(tab, window, cx),
+            Event::ControlledViewClosing(tab) => self.retire_controlled_tab(tab, window, cx),
             Event::Navigation {
                 tab,
                 can_back,

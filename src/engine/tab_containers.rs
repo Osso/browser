@@ -9,7 +9,7 @@ use wpe_webkit::{WebView, WebViewExt as _};
 use crate::containers::{ContainerId, Containers};
 use crate::presenter::WaylandObject;
 
-use super::{EngineState, OpenHooks, TabId, report_failure};
+use super::{EngineInput, EngineState, OpenHooks, TabId, report_failure};
 
 // WPE 2.54 exposes this through load-failed as WebKitPolicyError 104,
 // but omits the content-blocker case from the public enum.
@@ -230,7 +230,11 @@ impl OpenHooks {
             container: container.clone(),
             url: url.into(),
         };
-        if self.routes.unbounded_send(route).is_err() {
+        if self
+            .view_inputs
+            .unbounded_send(EngineInput::SiteRoute(route))
+            .is_err()
+        {
             log::warn!("webkit engine: cannot route tab {tab}; engine stopped");
         }
         true

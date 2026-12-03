@@ -172,6 +172,7 @@ impl Browser {
             Event::Opened { opener, .. } => self.tabs.contains_key(opener),
             Event::Closed(tab) => self.page.read(cx).has_tab_surface(*tab),
             Event::CloseRequested(tab)
+            | Event::ControlledViewClosing(tab)
             | Event::Unloaded(tab)
             | Event::Title { tab, .. }
             | Event::Uri { tab, .. }
