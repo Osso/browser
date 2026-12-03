@@ -176,12 +176,13 @@ impl Bookmarks {
     }
 
     fn mark_open_branch(&self, node: &Node, open: &mut HashSet<BookmarkId>) {
-        let mut next = Some(node);
-        while let Some(node) = next {
-            if !open.insert(node.id) {
+        open.insert(node.id);
+        let mut next = node.parent;
+        while let Some(parent) = next {
+            if !open.insert(parent) {
                 break;
             }
-            next = node.parent.and_then(|id| self.node(id));
+            next = self.node(parent).and_then(|folder| folder.parent);
         }
     }
 
@@ -934,6 +935,35 @@ mod tests {
         assert_eq!(tree.folder_counts()[&OTHER], 4);
         let open = tree.open_rows(&HashSet::from(["https://example.test/third"]));
         assert_eq!(open, HashSet::from([third, nested, folder, OTHER]));
+    }
+
+    #[test]
+    fn open_rows_highlights_duplicate_links_and_their_shared_ancestors_only() {
+        let mut tree = Bookmarks::default();
+        let folder = tree
+            .insert(OTHER, Kind::Folder, "Shared".into(), None, 1)
+            .unwrap();
+        let nested = tree
+            .insert(folder, Kind::Folder, "Nested".into(), None, 1)
+            .unwrap();
+        let url = "https://example.test/open";
+        let links = [nested, nested, folder].map(|parent| {
+            tree.insert(parent, Kind::Bookmark, "Open".into(), Some(url.into()), 2)
+                .unwrap()
+        });
+        tree.insert(
+            folder,
+            Kind::Bookmark,
+            "Closed".into(),
+            Some("https://example.test/closed".into()),
+            2,
+        )
+        .unwrap();
+        let [first, second, third] = links;
+        assert_eq!(
+            tree.open_rows(&HashSet::from([url])),
+            HashSet::from([OTHER, folder, nested, first, second, third])
+        );
     }
 
     #[test]
