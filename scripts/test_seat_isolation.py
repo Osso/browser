@@ -87,6 +87,21 @@ class CompositorIsolationTest(unittest.TestCase):
                         self.fail("regular file accepted as a compositor socket")
                 self.assertIn("not a socket", (directory / "app.log").read_text())
 
+    def test_nested_ipc_without_a_display_is_not_ready(self):
+        niri = self.out / "niri"
+        niri.write_text(
+            f"#!{sys.executable}\nimport os, socket, time\nfrom pathlib import Path\n"
+            "ipc = socket.socket(socket.AF_UNIX)\n"
+            "ipc.bind(str(Path(os.environ['XDG_RUNTIME_DIR']) / 'niri.wayland-77.123.sock'))\n"
+            "ipc.listen(); print('IPC listening', flush=True); time.sleep(0.6)\n"
+        )
+        niri.chmod(0o700)
+        env = {"PATH": str(self.out) + os.pathsep + os.environ["PATH"]}
+        with self.assertRaisesRegex(RuntimeError, "before nested niri was ready"):
+            with Seat(["true"], self.out, renderer="pixman", scale=1, env=env):
+                self.fail("IPC socket alone was accepted as a ready display")
+        self.assertIn("IPC listening", (self.out / "app.log").read_text())
+
     def test_nested_startup_reports_early_compositor_exit(self):
         niri = self.out / "niri"
         niri.write_text(

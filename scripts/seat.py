@@ -304,18 +304,14 @@ class Seat:
                     f"cage exited {self.proc.returncode} before nested niri was ready; "
                     f"see {self.out / 'app.log'}"
                 )
-            sockets = [
-                p.name
-                for p in self.runtime.iterdir()
-                if p.name.startswith("niri.wayland-") and p.is_socket()
-            ]
-            if sockets:
-                self.env["NIRI_SOCKET"] = str(self.runtime / sockets[0])
-                self.env["WAYLAND_DISPLAY"] = sockets[0].split(".")[1]
-                return
+            for ipc in self.runtime.glob("niri.wayland-*.sock"):
+                display = ipc.name.split(".")[1]
+                if ipc.is_socket() and (self.runtime / display).is_socket():
+                    self.env.update(NIRI_SOCKET=str(ipc), WAYLAND_DISPLAY=display)
+                    return
             time.sleep(0.1)
         raise RuntimeError(
-            f"nested niri socket did not appear; see {self.out / 'app.log'}"
+            f"nested niri IPC and display sockets did not appear; see {self.out / 'app.log'}"
         )
 
     def window_ids(self, app_id: str) -> list[int]:
