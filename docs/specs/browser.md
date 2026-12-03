@@ -517,7 +517,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] With multiple visits selected, the History menu’s Open action opens one new active tab for the first selected visit in list order, not click order (`recent_check.py`: `check_open_selection`).
 - [x] The History menu shows action icons by default. Turn off `menu.show_icons` to remove both the icons and their gutters (`menu_parity_check.py`: History menu labels).
 - [x] Delete sites keeps the active filter, matches the selected URL's scheme-and-site prefix, and can cancel before it commits. Deletions survive reopening the store (`recent_check.py`, `history.rs`).
-- [ ] Delete visits removes only the selected visit IDs and also keeps the filter.
+- [x] Delete visits removes only the selected visits and keeps the filter. An unselected visit to the same URL remains visible if it matches, and a nonmatching visit stays in the history file (`recent_check.py`: `check_delete_selection`).
 - [x] History selects the next 50 visits from a 205,000-visit timeline. Deleting an imported visit preserves the distinct microsecond timestamps of retained visits (`history.rs`).
 - [x] Mouse preferences select current tab, new tab, or delete-visit actions, and set activation and placement for new tabs (`history_panel/visit_rows.rs`: `history_mouse_defaults_and_overrides_choose_the_expected_action`).
 - [x] A page process exit does not append a visit or overwrite the recorded title of the stopped page (`test_page_process_exit.py`: `test_stopped_page_reload_button`).

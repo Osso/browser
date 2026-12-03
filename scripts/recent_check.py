@@ -307,9 +307,75 @@ def check_open_selection(checks, seat, base):
     checks.check(seat, "Open adds only the first visible selected visit", only_cedar)
 
 
+def check_delete_selection(checks, seat):
+    def search():
+        seat.click(*TOP_HISTORY_BUTTON)
+        seat.key("f", ("ctrl",))
+        seat.type("Archive")
+
+    image = checks.check(
+        seat,
+        "filter shows three matching visits",
+        contains(HISTORY_SEARCH_ROWS, "Birch", "Cedar", "Maple", absent=("Alpine",)),
+        action=search,
+    )
+    before, _ = read_visits(seat.out)
+    for word in ("Birch", "Cedar"):
+        modifier_click(seat, word_point(image, HISTORY_SEARCH_ROWS, word), "ctrl")
+
+    def retained(frame):
+        visits, _ = read_visits(seat.out)
+        expected = [
+            row for row in before if row["title"] in ("Archive Maple", "Alpine Notes")
+        ]
+        query = region(frame, SIDEBAR_SEARCH_REGION, psm=7)
+        rows = region(frame, HISTORY_SEARCH_ROWS)
+        ok = (
+            len(expected) == 2
+            and visits == expected
+            and "archive" in query
+            and "maple" in rows
+            and all(word not in rows for word in ("birch", "cedar", "alpine"))
+        )
+        return ok, f"query={query!r}; rows={rows!r}; persisted={visits!r}"
+
+    history_menu_action(
+        checks,
+        seat,
+        "Birch",
+        "Delete visits",
+        "visits",
+        retained,
+        visits_region=HISTORY_SEARCH_ROWS,
+    )
+
+
+def delete_selection_fixture(profile, base):
+    now = datetime.now().replace(hour=12, minute=0, second=0, microsecond=0)
+    # Birch and Maple have the same URL but are distinct visits.
+    pages = [
+        ("birch", "Archive Birch"),
+        ("cedar", "Archive Cedar"),
+        ("birch", "Archive Maple"),
+        ("alpine", "Alpine Notes"),
+    ]
+    seed_history(
+        profile,
+        [
+            (now + timedelta(minutes=i), url(base, name), title)
+            for i, (name, title) in enumerate(pages)
+        ],
+    )
+    history_preferences(profile)
+
+
 def check_footer(checks, seat, base):
-    checks.check(seat, "the Tabs tree contains Cedar before opening footer controls",
-                 contains(TAB_LIST_REGION, "Cedar Meadow"), action=lambda: navigate(seat, url(base, "cedar")))
+    checks.check(
+        seat,
+        "the Tabs tree contains Cedar before opening footer controls",
+        contains(TAB_LIST_REGION, "Cedar Meadow"),
+        action=lambda: navigate(seat, url(base, "cedar")),
+    )
     overlay = (0, SCREEN_HEIGHT // 4, SIDEBAR_WIDTH, FOOTER_TOP)
     checks.check(seat, "bottom History opens an overlay over the surviving Tabs tree", contains(overlay, "History", "Today", "Cedar Meadow"),
                  action=lambda: seat.click(*BOTTOM_HISTORY))
@@ -490,6 +556,7 @@ def run_suite(out, app, fixtures):
         seed_history(out / "open-selection", [(now, url(base, "birch"), "Birch Grove"),
                                               (now + timedelta(minutes=1), url(base, "cedar"), "Cedar Meadow")])
         history_preferences(out / "open-selection")
+        delete_selection_fixture(out / "delete-selection", base)
         paging_fixture(out / "paging", base)
         history_preferences(out / "paging")
         return (
@@ -497,6 +564,7 @@ def run_suite(out, app, fixtures):
             run_case(app, out / "branch", lambda c, s: check_branch(c, s, base)),
             run_case(app, out / "history", lambda c, s: (check_domain_and_folding(c, s), check_menu(c, s, base))),
             run_case(app, out / "open-selection", lambda c, s: check_open_selection(c, s, base)),
+            run_case(app, out / "delete-selection", check_delete_selection),
             run_case(app, out / "paging", lambda c, s: check_paging_and_drag(c, s, base)),
             run_case(app, out / "footer", lambda c, s: check_footer(c, s, base)),
         )
