@@ -69,9 +69,6 @@ static std::optional<wpe_webgpu_texture_descriptor> resolveDescriptor(const Text
     auto format = nativeFormat(descriptor.format);
     if (!extent || !extent->width || !extent->height || extent->depthOrArrayLayers != 1 || !format)
         return std::nullopt;
-    // BGRA8 sRGB is supported here only as a declared canvas view format.
-    if (descriptor.format == TextureFormat::Bgra8unormSRGB)
-        return std::nullopt;
     if (descriptor.dimension != TextureDimension::_2d || descriptor.mipLevelCount != 1 || descriptor.sampleCount != 1)
         return std::nullopt;
     if (!descriptor.usage || !descriptor.usage.containsOnly(supportedUsage) || !descriptor.viewFormats.isEmpty())
