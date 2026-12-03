@@ -2,7 +2,7 @@
 
 Run: python scripts/ca_ui_check.py /tmp/NEW-OUTPUT
        --binary target/release/browser
-Requires the existing release browser, bwrap, OpenSSL, Zenity, ImageMagick,
+Requires the existing release browser, bwrap, OpenSSL, Zenity, Pillow,
 Tesseract and normal Seat tools. The CA and profile are synthetic and private
 to this run.
 """
@@ -16,9 +16,11 @@ import sys
 import time
 from pathlib import Path
 
+from PIL import Image, ImageOps
+
 from history_check import word_point
 from layout import ROOT
-from seat import Seat, is_unused_tmp_directory
+from seat import Seat, is_unused_tmp_directory, read_image_text
 
 WIDTH = 1280
 HEIGHT = 720
@@ -96,38 +98,14 @@ def certificate_fingerprint(pem: Path) -> str:
 def preview_fingerprint(seat: Seat, image: Path) -> str:
     crop = seat.out / "fingerprint-line.png"
     _, y = word_point(image, (210, 140, WIDTH, HEIGHT), "256")
-    subprocess.run(
-        [
-            "magick",
-            str(image),
-            "-crop",
-            f"700x30+230+{y - 15}",
-            "+repage",
-            "-resize",
-            "200%",
-            str(crop),
-        ],
-        check=True,
-        timeout=15,
-        capture_output=True,
-    )
-    result = subprocess.run(
-        [
-            "tesseract",
-            str(crop),
-            "stdout",
-            "--psm",
-            "7",
-            "-c",
-            "tessedit_char_whitelist=0123456789abcdefABCDEF",
-        ],
-        check=True,
-        timeout=15,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
-    recognized = "".join(char for char in result if char in "0123456789abcdefABCDEF")
-    return recognized.removeprefix("A256").lower()
+    # Isolate the digest, not its SHA-256 label, and read dark text on white.
+    with Image.open(image) as screen:
+        line = screen.crop((300, y - 12, 1000, y + 12)).convert("L")
+    line = ImageOps.invert(ImageOps.autocontrast(line))
+    line.resize((line.width * 3, line.height * 3), Image.Resampling.LANCZOS).save(crop)
+    return read_image_text(
+        crop, "--psm", "7", "-c", "tessedit_char_whitelist=0123456789abcdef"
+    ).strip()
 
 
 def click_label(seat: Seat, word: str):
