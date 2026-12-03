@@ -142,9 +142,11 @@ animations {{
 def is_unused_tmp_directory(path: Path) -> bool:
     """Accept only a new or empty directory strictly below /tmp."""
     path = path.resolve()
-    return Path("/tmp") in path.parents and (
-        not path.exists() or (path.is_dir() and not any(path.iterdir()))
-    )
+    if Path("/tmp") not in path.parents:
+        return False
+    if path.exists():
+        return path.is_dir() and not any(path.iterdir())
+    return next(parent for parent in path.parents if parent.exists()).is_dir()
 
 
 OCR_TIMEOUT_SECONDS = 15
