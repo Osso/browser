@@ -20,7 +20,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from layout import GRID_INSET, MARGIN, PAGE_X, PAGE_Y, PANEL_REDDIT, PINNED_SIZE, ROOT
 from layout import SCREEN_HEIGHT, SCREEN_WIDTH, SIDEBAR_WIDTH, TAB_LIST_TOP, TAB_PITCH
 from seat import FIXTURES, Seat
-from sidebar_check import Check, pixels, require, words
+from sidebar_check import TABS, Check, panel_button, pixels, require, words
 from tab_menu_check import Probe, text_positions
 
 ORANGE = (255, 159, 0)
@@ -237,6 +237,26 @@ def restart_and_read(check):
     check.requests.expect_one("beta-restart", cookie="identity=BETA")
 
 
+def check_moved_branch_containers(check):
+    child = check.requests.probe("Delta", assigned=True, tag="branch-child-before")
+    check.go("Ember", "BETA", open=child)
+    click_open(check)
+    check.storage("ALPHA")
+    check.requests.expect_one("branch-child-before", cookie="identity=ALPHA")
+    _, rows = check.expect_rows("Ember", "Delta")
+    check.drag("Ember", rows, lambda image, _: panel_button(image, TABS))
+    check.seat.click(*panel_button(check.snap("after-branch-drop"), TABS))
+    image, rows = check.expect_rows("Cedar", "Ember", "Delta", label="moved-container-branch")
+    check.mark(image, rows["Ember"], GREEN, 3)
+    check.mark(image, rows["Delta"], ORANGE, 3)
+    # Both requests use the same unassigned host: site routing cannot repair a lost assignment.
+    for title, identity in (("Ember", "BETA"), ("Delta", "ALPHA")):
+        check.seat.click(135, rows[title][1])
+        tag = f"moved-branch-{title.lower()}"
+        check.go(title, identity, tag=tag)
+        check.requests.expect_one(tag, cookie=f"identity={identity}")
+
+
 def check_live_container_edit(check):
     seat = check.seat
     menu = Probe(seat, None)
@@ -338,7 +358,7 @@ def main():
         run_seat(args.binary, out / "01-write", profile, requests, actions, itp="true")
         prefs = profile / "config/browser/prefs.toml"
         prefs.write_text(PREFS + '"privacy.tracking_prevention" = false\n')
-        run_seat(args.binary, out / "02-read", profile, requests, (restart_and_read,), itp="false")
+        run_seat(args.binary, out / "02-read", profile, requests, (restart_and_read, check_moved_branch_containers), itp="false")
         edited = out / "edited-profile"
         write_first_profile(edited)
         prefs = edited / "config/browser/prefs.toml"

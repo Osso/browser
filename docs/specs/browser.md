@@ -213,7 +213,8 @@ Local evidence (not tracked): `/tmp/firefox-sizes-live/measurements.md`, `pixel-
 - [x] A direct close cannot close the last tab, by button or middle-click (`smoke.py`: "the last tab cannot be closed"; `sidebar_check.py`: `close_button`)
 - [x] Right-clicking the close button on a branch that contains every tab leaves its parent and child open. With another root tab present, the same gesture closes the branch and leaves that root open (`sidebar_check.py`: `close_last_branch`).
 - [x] Dragging a parent to another panel keeps the child nested. Both pages retain text changed by a click before the move. The saved session records the same two tab IDs and parent link in the destination panel (`tree_check.py`: `panel_drop_start`).
-- [ ] Moving a branch across panels preserves its container assignments and rendering surfaces.
+- [x] Moving a branch across panels preserves distinct container assignments on its parent and child. On the same unassigned host, each tab sends its own cookie and reads its own local storage (`containers_check.py`: `check_moved_branch_containers`).
+- [ ] Moving a branch across panels preserves its rendering surfaces.
 
 ### Sidebar header alignment
 
