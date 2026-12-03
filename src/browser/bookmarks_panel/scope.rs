@@ -284,8 +284,10 @@ pub(super) fn bookmark_months<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::bookmarks::{Bookmarks, OTHER};
+    use chrono::TimeZone as _;
+
+    use super::bookmark_months;
+    use crate::bookmarks::{Bookmarks, Kind, OTHER};
 
     #[test]
     fn recent_months_group_prepared_entries_without_reordering_ties() {
