@@ -21,16 +21,16 @@ const COMPARE_ALWAYS: u32 = 8;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct NativeSamplerDescriptor {
-    address_mode_u: u32,
-    address_mode_v: u32,
-    address_mode_w: u32,
-    mag_filter: u32,
-    min_filter: u32,
-    mipmap_filter: u32,
-    lod_min_clamp: f32,
-    lod_max_clamp: f32,
-    compare: u32,
-    max_anisotropy: u16,
+    pub(crate) address_mode_u: u32,
+    pub(crate) address_mode_v: u32,
+    pub(crate) address_mode_w: u32,
+    pub(crate) mag_filter: u32,
+    pub(crate) min_filter: u32,
+    pub(crate) mipmap_filter: u32,
+    pub(crate) lod_min_clamp: f32,
+    pub(crate) lod_max_clamp: f32,
+    pub(crate) compare: u32,
+    pub(crate) max_anisotropy: u16,
 }
 
 fn address_mode(value: u32) -> Option<wgpu::AddressMode> {

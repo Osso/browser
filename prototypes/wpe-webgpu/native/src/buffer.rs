@@ -69,13 +69,17 @@ impl NativeBuffer {
         identity: &DeviceIdentity,
         usage: wgpu::BufferUsages,
     ) -> Option<&wgpu::Buffer> {
+        let buffer = self.for_device(identity)?;
+        buffer.usage().contains(usage).then_some(buffer)
+    }
+
+    pub(crate) fn for_device(&self, identity: &DeviceIdentity) -> Option<&wgpu::Buffer> {
         if self.destroyed || self.mapping.is_some() {
             return None;
         }
-        if !self.identity.same_live_device(identity) || !self.buffer.usage().contains(usage) {
-            return None;
-        }
-        Some(&self.buffer)
+        self.identity
+            .same_live_device(identity)
+            .then_some(&self.buffer)
     }
 
     fn create(device: &NativeDevice, size: u64, usage: u32, mapped: bool) -> Option<Self> {

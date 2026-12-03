@@ -111,12 +111,29 @@ impl NativeTextureView {
     }
 
     pub(crate) fn attachment(&self, identity: &DeviceIdentity) -> Option<&wgpu::TextureView> {
+        self.for_device(identity, wgpu::TextureUsages::RENDER_ATTACHMENT)
+    }
+
+    pub(crate) fn sampled_view(&self, identity: &DeviceIdentity) -> Option<&wgpu::TextureView> {
+        // One-way DMA-BUF render targets never support sampling.
+        if self.present.is_some() {
+            return None;
+        }
+        self.for_device(identity, wgpu::TextureUsages::TEXTURE_BINDING)
+    }
+
+    fn for_device(
+        &self,
+        identity: &DeviceIdentity,
+        usage: wgpu::TextureUsages,
+    ) -> Option<&wgpu::TextureView> {
         if self.destroyed.load(Ordering::Relaxed) || !self.identity.same_live_device(identity) {
             return None;
         }
-        let usage = self.view.texture().usage();
-        usage
-            .contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
+        self.view
+            .texture()
+            .usage()
+            .contains(usage)
             .then_some(&self.view)
     }
 }

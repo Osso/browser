@@ -1,4 +1,7 @@
+mod bind_group;
 mod layout_entries;
+
+pub(crate) use bind_group::NativeBindGroup;
 
 use super::{
     DeviceIdentity, NativeCommandEncoder, NativeDevice, ffi, ffi_handle, ffi_success, release,
@@ -23,6 +26,12 @@ pub struct NativeBindGroupLayout {
 }
 
 impl NativeBindGroupLayout {
+    fn for_device(&self, identity: &DeviceIdentity) -> Option<&wgpu::BindGroupLayout> {
+        self.identity
+            .same_live_device(identity)
+            .then_some(&self.layout)
+    }
+
     fn create(
         device: &NativeDevice,
         operation: impl FnOnce() -> wgpu::BindGroupLayout,
@@ -249,10 +258,7 @@ unsafe fn pipeline_groups<'a>(
         .iter()
         .map(|group| {
             let group = unsafe { group.as_ref() }?;
-            if !group.identity.same_live_device(&device.identity) {
-                return None;
-            }
-            Some(Some(&group.layout))
+            Some(Some(group.for_device(&device.identity)?))
         })
         .collect()
 }
