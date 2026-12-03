@@ -15,33 +15,39 @@ impl Bookmarks {
         descending: bool,
     ) -> anyhow::Result<()> {
         let collator = Collator::try_new(read_collation_preferences(), Default::default())?;
-        let orders = self.sorted_bookmark_orders(
+        let positions = self.sorted_bookmark_positions(
             ids,
             expanded,
             |left, right| compare_bookmarks(&collator, left, right, by, descending),
             by,
         );
-        for (parent, order) in orders {
-            self.set_order(parent, &order);
+        if positions.is_empty() {
+            return Ok(());
+        }
+        for node in &mut self.nodes {
+            if let Some(&index) = positions.get(&node.id) {
+                node.index = index;
+            }
         }
         Ok(())
     }
 
-    fn sorted_bookmark_orders(
+    fn sorted_bookmark_positions(
         &self,
         ids: &[BookmarkId],
         expanded: impl Fn(BookmarkId) -> bool,
         compare: impl Fn(&Node, &Node) -> Ordering,
         by: Sort,
-    ) -> Vec<(BookmarkId, Vec<BookmarkId>)> {
+    ) -> HashMap<BookmarkId, usize> {
         let children = self.child_lists();
         let mut groups = selected_groups(self, ids, expanded, &children, by);
         groups.retain(|_, nodes| nodes.len() > 1);
         groups
             .into_iter()
-            .map(|(parent, nodes)| {
-                let order = sorted_siblings(&children[&parent], nodes, &compare);
-                (parent, order)
+            .flat_map(|(parent, nodes)| {
+                sorted_siblings(&children[&parent], nodes, &compare)
+                    .into_iter()
+                    .zip(0..)
             })
             .collect()
     }
@@ -181,6 +187,28 @@ mod tests {
         assert_eq!(ids(&tree, OTHER), [open, alpha, zulu, separator]);
         assert_eq!(ids(&tree, open), [closed, open_a, open_z]);
         assert_eq!(ids(&tree, closed), [closed_z, closed_a]);
+    }
+
+    #[test]
+    fn partial_sorts_in_separate_folders_keep_independent_positions_after_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bookmarks.json");
+        let mut tree = Bookmarks::default();
+        let [left, right] = ["Left", "Right"].map(|name| {
+            tree.insert(OTHER, Kind::Folder, name.into(), None, 1)
+                .unwrap()
+        });
+        let [z, middle, a] =
+            ["Z", "Middle", "A"].map(|name| link(&mut tree, left, name, "https://left.test"));
+        let [first, y, b] =
+            ["First", "Y", "B"].map(|name| link(&mut tree, right, name, "https://right.test"));
+        tree.sort_selected(&[y, z, b, a], |_| false, Sort::Title, false)
+            .unwrap();
+        tree.save(&path).unwrap();
+        let tree = Bookmarks::load(&path).unwrap();
+        assert_eq!(ids(&tree, left), [a, z, middle]);
+        assert_eq!(ids(&tree, right), [first, b, y]);
+        assert_eq!(ids(&tree, OTHER), [left, right]);
     }
 
     #[test]
