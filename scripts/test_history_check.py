@@ -2,6 +2,7 @@ import json
 import sys
 import tempfile
 import threading
+import tracemalloc
 import unittest
 from unittest.mock import patch
 from pathlib import Path
@@ -59,6 +60,31 @@ class HistoryTitleEvidenceTest(unittest.TestCase):
             for title, expected in (("Draft", 0), ("Review", 0), ("Final", 2)):
                 ok, detail = count_title(seat, title, expected)(None)
                 self.assertTrue(ok, (title, detail))
+
+    def test_replay_does_not_retain_intermediate_title_updates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            path = history_path(out)
+            path.parent.mkdir(parents=True)
+            visit = {"t": 1, "url": "https://notes.test/", "title": "Draft"}
+            with path.open("w", encoding="utf-8") as file:
+                print(json.dumps(visit), file=file)
+                for i in range(5000):
+                    print(
+                        json.dumps(
+                            {**visit, "kind": "title", "title": f"Revision {i}"}
+                        ),
+                        file=file,
+                    )
+            tracemalloc.start()
+            try:
+                visits, latest = read_visits(out)
+                peak = tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+            final = {**visit, "title": "Revision 4999"}
+            self.assertEqual((visits, latest), ([final], {visit["url"]: final}))
+            self.assertLess(peak, 1024 * 1024)
 
     def test_malformed_record_reports_its_file_line_and_column(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -41,22 +41,25 @@ def parse_history_line(path, number, line):
         raise ValueError(f"{path}:{number}:{error.colno}: {error.msg}") from error
 
 
-def records(out):
+def iter_records(out):
     path = history_path(out)
     try:
-        with path.open(encoding="utf-8", newline="\n") as source:
-            return [
-                parse_history_line(path, number, line)
-                for number, line in enumerate(source, 1)
-            ]
+        source = path.open(encoding="utf-8", newline="\n")
     except FileNotFoundError:
-        return []
+        return
+    with source:
+        for number, line in enumerate(source, 1):
+            yield parse_history_line(path, number, line)
+
+
+def records(out):
+    return list(iter_records(out))
 
 
 def read_visits(out):
     visits = []
     latest = {}
-    for line, record in enumerate(records(out), 1):
+    for line, record in enumerate(iter_records(out), 1):
         url = record["url"]
         kind = record.get("kind")
         if kind == "title":
