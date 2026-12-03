@@ -3,7 +3,13 @@ use crate::buffer::{
     wpe_webgpu_buffer_create, wpe_webgpu_buffer_map, wpe_webgpu_buffer_read_mapped,
     wpe_webgpu_buffer_write,
 };
-use crate::command::pipeline::wpe_webgpu_render_pipeline_create;
+use crate::command::pipeline::{
+    bind_group::{BindGroupEntry, wpe_webgpu_bind_group_create},
+    layout_entries::{BindGroupLayoutEntry, UNIFORM_BUFFER},
+    vertex_input::{VertexAttributeInput, VertexBufferInput},
+    wpe_webgpu_bind_group_layout_create, wpe_webgpu_pipeline_layout_create,
+    wpe_webgpu_render_pipeline_create, wpe_webgpu_render_pipeline_create_with_inputs,
+};
 use crate::command::{
     NativeCommandBuffer, wpe_webgpu_command_encoder_copy_texture_to_buffer, wpe_webgpu_queue_submit,
 };
@@ -204,6 +210,184 @@ fn ordered_draws_and_load_preserve_pixels_after_resource_release() {
     }
 }
 
+const DYNAMIC_SHADER: &str = r#"
+@group(0) @binding(0) var<uniform> color: vec4<f32>;
+@vertex fn vs(@location(0) position: vec2<f32>) -> @builtin(position) vec4<f32> {
+    return vec4(position, 0.0, 1.0);
+}
+@fragment fn fs() -> @location(0) vec4<f32> { return color; }
+"#;
+
+fn dynamic_group(
+    device: &NativeDevice,
+    uniforms: &NativeBuffer,
+) -> (Box<NativeBindGroup>, Box<NativeRenderPipeline>) {
+    let entry = BindGroupLayoutEntry {
+        binding: 0,
+        visibility: wgpu::ShaderStages::FRAGMENT.bits(),
+        kind: UNIFORM_BUFFER,
+        has_dynamic_offset: 1,
+        min_binding_size: 16,
+    };
+    let binding = BindGroupEntry {
+        binding: 0,
+        buffer: uniforms,
+        offset: 0,
+        size: 16,
+        has_size: true,
+        texture_view: ptr::null(),
+        sampler: ptr::null(),
+    };
+    unsafe {
+        let layout = wpe_webgpu_bind_group_layout_create(device, &entry, 1, ptr::null_mut());
+        assert!(!layout.is_null());
+        let layout = Box::from_raw(layout);
+        let pipeline_layout =
+            wpe_webgpu_pipeline_layout_create(device, [ptr::from_ref(&*layout)].as_ptr(), 1);
+        assert!(!pipeline_layout.is_null());
+        let pipeline_layout = Box::from_raw(pipeline_layout);
+        let group = wpe_webgpu_bind_group_create(device, &*layout, &binding, 1, ptr::null_mut());
+        assert!(!group.is_null());
+        (
+            Box::from_raw(group),
+            position_pipeline(device, &pipeline_layout),
+        )
+    }
+}
+
+fn position_pipeline(
+    device: &NativeDevice,
+    layout: &super::super::pipeline::NativePipelineLayout,
+) -> Box<NativeRenderPipeline> {
+    let attribute = VertexAttributeInput {
+        format: 2,
+        offset: 0,
+        shader_location: 0,
+    };
+    let input = VertexBufferInput {
+        array_stride: 8,
+        per_instance: false,
+        attributes: &attribute,
+        attribute_count: 1,
+    };
+    unsafe {
+        let shader =
+            wpe_webgpu_shader_module_create(device, DYNAMIC_SHADER.as_ptr(), DYNAMIC_SHADER.len());
+        assert!(!shader.is_null());
+        let shader = Box::from_raw(shader);
+        let pipeline = wpe_webgpu_render_pipeline_create_with_inputs(
+            device,
+            &*shader,
+            b"vs".as_ptr(),
+            2,
+            &*shader,
+            b"fs".as_ptr(),
+            2,
+            1,
+            layout,
+            &input,
+            1,
+            false,
+        );
+        assert!(!pipeline.is_null());
+        Box::from_raw(pipeline)
+    }
+}
+
+fn upload<const N: usize>(
+    device: &NativeDevice,
+    buffer: &mut NativeBuffer,
+    offset: u64,
+    data: [[u8; 4]; N],
+) {
+    let bytes = data.as_flattened();
+    assert!(unsafe {
+        wpe_webgpu_buffer_write(device, buffer, offset, bytes.as_ptr(), bytes.len())
+    });
+}
+
+#[test]
+fn dynamic_offsets_are_copied_for_each_draw_and_vertex_and_uint32_index_ranges_are_used() {
+    let device = device();
+    let texture = texture(&device);
+    let view = view(&texture);
+    let mut encoder = NativeCommandEncoder::create(&device).unwrap();
+    let mut pass = begin(&mut encoder, &view, false);
+    let stride = device.device.limits().min_uniform_buffer_offset_alignment;
+    let usage = wgpu::BufferUsages::COPY_DST;
+    let mut uniforms = buffer(
+        &device,
+        u64::from(stride) + 16,
+        usage | wgpu::BufferUsages::UNIFORM,
+    );
+    let mut vertices = buffer(&device, 32, usage | wgpu::BufferUsages::VERTEX);
+    let mut indices = buffer(&device, 16, usage | wgpu::BufferUsages::INDEX);
+    upload(
+        &device,
+        &mut uniforms,
+        0,
+        [1.0f32, 0.0, 0.0, 1.0].map(f32::to_le_bytes),
+    );
+    upload(
+        &device,
+        &mut uniforms,
+        u64::from(stride),
+        [0.0f32, 1.0, 0.0, 1.0].map(f32::to_le_bytes),
+    );
+    upload(
+        &device,
+        &mut vertices,
+        8,
+        [-1.0f32, -1.0, 3.0, -1.0, -1.0, 3.0].map(f32::to_le_bytes),
+    );
+    upload(&device, &mut indices, 4, [0u32, 1, 2].map(u32::to_le_bytes));
+    let (group, pipeline) = dynamic_group(&device, &uniforms);
+    unsafe {
+        assert!(wpe_webgpu_pass_set_pipeline(&mut *pass, &*pipeline));
+        assert!(wpe_webgpu_pass_set_vertex_buffer(
+            &mut *pass, 0, &*vertices, 8, 0, false
+        ));
+        assert!(wpe_webgpu_pass_set_index_buffer(
+            &mut *pass, &*indices, 4, 4, 0, false
+        ));
+        let mut offsets = [0u32];
+        assert!(wpe_webgpu_pass_set_bind_group(
+            &mut *pass,
+            0,
+            &*group,
+            offsets.as_ptr(),
+            1
+        ));
+        assert!(wpe_webgpu_pass_draw_indexed(&mut *pass, 3, 1, 0, 0, 0));
+        assert!(wpe_webgpu_pass_set_scissor(&mut *pass, 2, 0, 2, 2));
+        offsets[0] = stride;
+        assert!(wpe_webgpu_pass_set_bind_group(
+            &mut *pass,
+            0,
+            &*group,
+            offsets.as_ptr(),
+            1
+        ));
+        assert!(wpe_webgpu_pass_draw(&mut *pass, 3, 1, 0, 0));
+        assert!(wpe_webgpu_pass_set_bind_group(
+            &mut *pass,
+            0,
+            ptr::null(),
+            ptr::null(),
+            0
+        ));
+        drop((uniforms, group, pipeline, vertices, indices));
+        assert!(wpe_webgpu_pass_end(&mut *pass, &mut encoder));
+    }
+    let bytes = read_pixels(&device, &mut encoder, &texture);
+    assert_eq!(
+        &bytes[..16],
+        &[
+            255, 0, 0, 255, 255, 0, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255
+        ]
+    );
+}
+
 #[test]
 fn invalid_or_abandoned_pass_never_encodes_its_clear() {
     let device = device();
@@ -249,6 +433,22 @@ fn foreign_resources_and_destroyed_attachment_reject_before_encoding() {
         assert!(!wpe_webgpu_pass_end(&mut *destroyed, &mut encoder));
     }
     assert!(encoder.finish().is_some());
+}
+
+#[test]
+fn device_loss_consumes_recording_without_encoding() {
+    let device = device();
+    let texture = texture(&device);
+    let view = view(&texture);
+    let mut encoder = NativeCommandEncoder::create(&device).unwrap();
+    let mut pass = begin(&mut encoder, &view, false);
+    device.identity.mark_destroyed();
+    unsafe {
+        assert!(!wpe_webgpu_pass_set_scissor(&mut *pass, 0, 0, 1, 1));
+        assert!(!wpe_webgpu_pass_end(&mut *pass, &mut encoder));
+        assert!(wpe_webgpu_pass_create(&mut encoder, &*view, true, 0.0, 0.0, 0.0, 0.0).is_null());
+    }
+    assert!(encoder.finish().is_none());
 }
 
 #[test]
