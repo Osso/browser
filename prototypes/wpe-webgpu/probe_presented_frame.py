@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 from seat import Seat
 
-PRODUCER = ROOT / "target/halcyon-engine/dmabuf-frame/debug/wpe-webgpu-dmabuf-frame"
+PRODUCER = ROOT / "target/halcyon-engine/build/bin/WPEWebGPUFrameTest"
 PRESENTER = ROOT / "target/wpe-present/present"
 SIZE = (96, 64)
 MAGENTA = (255, 0, 255)

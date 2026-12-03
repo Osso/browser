@@ -276,6 +276,14 @@ RefPtr<WPEPrototypeDeviceState> createWPEPrototypeDeviceState(wpe_webgpu_adapter
     return adoptRef(*new WPEPrototypeDeviceState(WTF::move(native)));
 }
 
+RefPtr<WPEPrototypeDeviceState> createWPEPresentDeviceState(wpe_webgpu_adapter* adapter, int renderNodeFD)
+{
+    WPEPrototypeDeviceState::NativeDevice native(wpe_webgpu_dmabuf_device_create(adapter, renderNodeFD), wpe_webgpu_device_destroy);
+    if (!native)
+        return nullptr;
+    return adoptRef(*new WPEPrototypeDeviceState(WTF::move(native)));
+}
+
 RefPtr<Device> createWPEPrototypeDevice(wpe_webgpu_adapter*, const DeviceDescriptor&)
 {
     // RemoteDevice requires nonnull resource results, while this subset can

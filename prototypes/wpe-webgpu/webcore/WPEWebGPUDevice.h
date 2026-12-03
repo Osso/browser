@@ -8,6 +8,7 @@
 #include <WebCore/WebGPUTexture.h>
 #include <WebCore/WebGPUTextureView.h>
 #include <memory>
+#include <wpe_webgpu_dmabuf.h>
 #include <wpe_webgpu_pipeline.h>
 #include <wtf/WeakHashSet.h>
 
@@ -35,6 +36,8 @@ public:
     bool waitForQueue();
     RefPtr<Buffer> createBuffer(const BufferDescriptor&);
     RefPtr<Texture> createTexture(const TextureDescriptor&);
+    RefPtr<Texture> createPresentTexture(uint32_t width, uint32_t height);
+    bool exportSubmittedFrame(Texture&, wpe_webgpu_dmabuf_frame&);
     bool ownsBuffer(const Buffer& buffer) const { return m_buffers.contains(buffer); }
     wpe_webgpu_buffer* nativeBuffer(const Buffer&) const;
     wpe_webgpu_texture* nativeTexture(const Texture&) const;
@@ -81,6 +84,9 @@ private:
 // No optional features or explicit limits except supported maxBufferSize.
 // Creates real native device state for the bounded C++ prototype only.
 RefPtr<WPEPrototypeDeviceState> createWPEPrototypeDeviceState(wpe_webgpu_adapter*, const DeviceDescriptor&);
+
+// Private compositor integration test: borrow a trusted DRM render node for the chosen adapter.
+RefPtr<WPEPrototypeDeviceState> createWPEPresentDeviceState(wpe_webgpu_adapter*, int renderNodeFD);
 
 // Intentionally rejects requests until there is a complete, safe WebCore
 // Device implementation and IPC support for failed resource creation.
