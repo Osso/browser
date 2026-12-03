@@ -9,7 +9,6 @@ shared between runs. Each run uses a new private profile.
 
 import argparse
 import hashlib
-import os
 import shutil
 import subprocess
 import sys
@@ -23,6 +22,7 @@ from seat import Seat, is_unused_tmp_directory, read_image_text
 
 WIDTH = 1280
 HEIGHT = 720
+PREVIEW_CA = ROOT / "scripts/fixtures/ca-preview.pem"
 
 
 def wait_for_text(seat: Seat, expected: str, timeout: float = 12) -> str:
@@ -52,36 +52,6 @@ def wait_for_text_absent(
             return last
         time.sleep(0.2)
     raise AssertionError(f"Expected {expected!r} without {absent!r}; saw {last!r}")
-
-
-def create_ca(directory: Path) -> tuple[Path, str]:
-    pem = directory / "synthetic-ca.pem"
-    subprocess.run(
-        [
-            "openssl",
-            "req",
-            "-config",
-            os.devnull,
-            "-addext",
-            "basicConstraints=critical,CA:TRUE",
-            "-x509",
-            "-newkey",
-            "rsa:2048",
-            "-nodes",
-            "-days",
-            "2",
-            "-subj",
-            "/CN=Private Seat CA",
-            "-keyout",
-            os.devnull,
-            "-out",
-            str(pem),
-        ],
-        check=True,
-        timeout=30,
-        capture_output=True,
-    )
-    return pem, certificate_fingerprint(pem)
 
 
 def certificate_fingerprint(pem: Path) -> str:
@@ -154,7 +124,7 @@ def run_check(binary: Path, out: Path) -> None:
     profile = workspace / "profile"
     profile.mkdir()
     pem = profile / "synthetic-ca.pem"
-    shutil.copyfile(ROOT / "scripts/fixtures/ca-preview.pem", pem)
+    shutil.copyfile(PREVIEW_CA, pem)
     fingerprint = certificate_fingerprint(pem)
     config = profile / "config"
     authority = config / "browser/authorities" / f"{fingerprint}.pem"
