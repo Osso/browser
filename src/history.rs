@@ -115,7 +115,7 @@ impl UrlStats {
         let points: u64 = self
             .recent_ms
             .iter()
-            .map(|&at| age_points(now_ms - at))
+            .map(|&at| age_points(now_ms.saturating_sub(at)))
             .sum();
         (self.count as u64 * points).div_ceil(self.recent_ms.len().max(1) as u64)
     }
@@ -839,6 +839,16 @@ mod tests {
             .map(|visit| (visit.timestamp_ms, visit.title.as_str()))
             .collect();
         assert_eq!(visits, [(i64::MIN, "Old"), (0, "New")]);
+    }
+
+    #[test]
+    fn oldest_timestamp_does_not_score_as_a_recent_visit() {
+        let temp = TempHistory::new();
+        let old = serde_json::json!({"t": i64::MIN, "url": "https://old.test/", "title": "Match"});
+        let recent = serde_json::json!({"t": 0, "url": "https://recent.test/", "title": "Match"});
+        fs::write(&temp.path, format!("{old}\n{old}\n{recent}\n")).unwrap();
+        let result = temp.open().suggestions("match", 1, UNIX_EPOCH);
+        assert_eq!(result.visits[0].url, "https://recent.test/");
     }
 
     #[test]
