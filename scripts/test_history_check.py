@@ -1,9 +1,25 @@
 import json
+import sys
 import tempfile
+import threading
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
-from history_check import history_path, read_visit_titles, read_visits
+from history_check import history_path, main, read_visit_titles, read_visits
+
+
+class HistoryFixtureLifecycleTest(unittest.TestCase):
+    def test_profile_setup_failure_leaves_no_server_worker(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / "evidence"
+            out.write_bytes(b"keep")
+            before = set(threading.enumerate())
+            with patch.object(sys, "argv", ["history_check.py", str(out)]):
+                with self.assertRaises(NotADirectoryError):
+                    main()
+            self.assertEqual(out.read_bytes(), b"keep")
+            self.assertEqual(set(threading.enumerate()) - before, set())
 
 
 class HistoryTitleEvidenceTest(unittest.TestCase):

@@ -373,15 +373,15 @@ def main():
     out = args.out.resolve()
     if (out / "data").exists() or (out / "config").exists() or (out / "disabled").exists():
         parser.error("OUT_DIR must have no existing browser profile")
-    server = serve_fixtures()
-    base = f"http://127.0.0.1:{server.server_address[1]}"
     checks = Checks()
     app = [str(args.binary.resolve())]
     env = {"RUST_LOG": "browser=debug,warn"}
     preferences = out / "config/browser/prefs.toml"
     preferences.parent.mkdir(parents=True)
     preferences.write_text(TOP_HISTORY_PREF + '"session.restore" = false\n')
+    server = serve_fixtures()
     try:
+        base = f"http://127.0.0.1:{server.server_port}"
         with Seat(app, out, scale=1.0, env=env) as seat:
             seat.wait_for_window("browser", timeout=45)
             check_visits(checks, seat, base)
@@ -406,7 +406,6 @@ def main():
             check_disabled(checks, seat, base)
     finally:
         server.shutdown()
-        server.server_close()
         (out / "results.json").write_text(json.dumps(checks.results, indent=2))
     passed = sum(r["ok"] for r in checks.results)
     total = len(checks.results)
