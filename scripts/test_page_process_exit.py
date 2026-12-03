@@ -17,6 +17,7 @@ from PIL import Image
 
 from layout import FIRST_TAB_ROW, PAGE_MIDDLE, PAGE_X, PAGE_Y, SECOND_TAB_ROW
 from ca_ui_check import wait_for_text
+from history_check import history_path, read_visit_titles
 from links_check import navigate, wait_for
 from seat import FixtureServer, Seat, TARGET, seat_processes, serve_fixtures
 from sidebar_check import words
@@ -256,9 +257,18 @@ class PageExitTest(unittest.TestCase):
             navigate(seat, url)
             wait_for_document(seat, path, 1)
             self.assertEqual(server.counts(), {path: 1})
+            deadline = time.monotonic() + 5
+            while read_visit_titles(seat.out)[1].get(url) != DOCUMENTS[path][0]:
+                self.assertLess(
+                    time.monotonic(), deadline, "visit title was not recorded"
+                )
+                time.sleep(0.1)
+            history = history_path(seat.out)
+            before_exit = history.read_bytes()
             stop_fixture_page(seat)
             wait_for(seat.out, "web process terminated:")
             reload_button = stopped_page(seat, server, {path: 1})
+            self.assertEqual(history.read_bytes(), before_exit)
             seat.key("l", ("ctrl",))
             seat.key("c", ("ctrl",))
             self.assertEqual(seat.run("wl-paste", "--no-newline"), url)

@@ -520,6 +520,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [ ] Delete visits removes only the selected visit IDs and also keeps the filter.
 - [x] History selects the next 50 visits from a 205,000-visit timeline. Deleting an imported visit preserves the distinct microsecond timestamps of retained visits (`history.rs`).
 - [x] Mouse preferences select current tab, new tab, or delete-visit actions, and set activation and placement for new tabs (`history_panel/visit_rows.rs`: `history_mouse_defaults_and_overrides_choose_the_expected_action`).
+- [x] A page process exit does not append a visit or overwrite the recorded title of the stopped page (`test_page_process_exit.py`: `test_stopped_page_reload_button`).
 - [x] Refresh changed titles on a fixed cadence while History is visible (default 1,100 ms; `history_panel.rs`: title tick test). The profile history index can persist the new title before the view updates.
 - [ ] A zero title interval refreshes immediately.
 - [x] Clearing history requires confirmation and empties the panel and file (`history_check.py`: `first Clear history click requests confirmation without erasing`, `second Clear history click empties panel and file`)
