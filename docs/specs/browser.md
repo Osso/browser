@@ -84,6 +84,7 @@ Site information can offer **Trust this certificate** for an inspected rejected 
 - [x] A right-click on an editable webpage field shows WebKit's available actions unless the page cancels its context menu. Selecting Paste inserts text in that field (`scripts/web_edit_check.py`: `menu`, `suppressed`).
 - [x] Ctrl+V inserts system clipboard text, including multiline text, through WebKit's native paste event. A page can cancel the shortcut (`scripts/web_edit_check.py`: `keyboard`, `canceled`).
 - [ ] Native webpage copy and cut gestures, including applicable context-menu actions, transfer the page's offered plain text to the system clipboard. A canceled action, an empty selection, and staging or clearing a paste do not overwrite the system clipboard.
+- [ ] A website Copy button activated by the user transfers the offered text to the system clipboard without weakening clipboard isolation. `scripts/web_edit_check.py --case button-copy` is a known-gap probe: WebKit reports success, but the system clipboard remains unchanged.
 
 The `copy` and `canceled-copy` cases also verify a page selection copied to the system clipboard and pasted back, and an unchanged clipboard after a canceled copy. These cases do not test every Cut or menu-copy gesture. Sidebar **Paste tabs** is a separate action.
 

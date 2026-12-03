@@ -10,13 +10,27 @@
 <h1>Web edit probe</h1>
 <script>
   const mode = new URLSearchParams(location.search).get('case');
-  const field = document.createElement(mode === 'keyboard' ? 'textarea' : 'input');
+  const field = document.createElement(mode === 'button-copy' ? 'button' :
+      mode === 'keyboard' ? 'textarea' : 'input');
+  let copyResult = null;
   field.id = 'field';
   field.setAttribute('aria-label', 'Editing field');
   if (mode === 'copy' || mode === 'canceled-copy') {
     field.value = 'Juniper page text';
     field.addEventListener('copy', e => {
       if (mode === 'canceled-copy') e.preventDefault();
+      report(e);
+    });
+  }
+  if (mode === 'button-copy') {
+    field.textContent = 'Copy text';
+    field.addEventListener('click', async e => {
+      try {
+        await navigator.clipboard.writeText('Website copy sample');
+        copyResult = 'copied';
+      } catch (error) {
+        copyResult = error.name;
+      }
       report(e);
     });
   }
@@ -29,7 +43,7 @@
                    clipboard: e.clipboardData?.getData('text/plain')});
     }
     fetch('/web-edit-state', {method: 'POST', body: JSON.stringify({
-      mode, events, value: field.value, focused: document.activeElement === field
+      mode, events, value: field.value, copyResult, focused: document.activeElement === field
     })});
   }
   field.addEventListener('contextmenu', e => {

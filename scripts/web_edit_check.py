@@ -26,6 +26,7 @@ CASES = {
     "canceled": "Aspen canceled keyboard paste",
     "copy": "Juniper page text",
     "canceled-copy": "Juniper page text",
+    "button-copy": "Website copy sample",
 }
 UNRELATED_CLIPBOARD = "Unrelated clipboard text"
 FIELD = page_point(100, 136)
@@ -161,7 +162,9 @@ def check_copy_case(seat, mode, text, state):
         # Remove the selected source before pasting to prove actual insertion.
         seat.key("BackSpace")
         wait_for(lambda: state().get("value") == "", "selected source removed")
-        assert clipboard_matches(seat, expected), "system clipboard changed before paste"
+        assert clipboard_matches(seat, expected), (
+            "system clipboard changed before paste"
+        )
         seat.key("v", ("ctrl",))
         wait_for(
             lambda: pasted(state(), expected),
@@ -170,8 +173,19 @@ def check_copy_case(seat, mode, text, state):
         assert clipboard_matches(seat, expected), "system clipboard changed after paste"
 
 
+def check_button_copy(seat, text, state):
+    with clipboard(seat, UNRELATED_CLIPBOARD):
+        seat.click(*FIELD)
+        wait_for(lambda: event(state(), "click"), "trusted button click")
+        assert state().get("copyResult") == "copied", state()
+        wait_for(lambda: clipboard_matches(seat, text), "exact system clipboard")
+
+
 def check_case(seat, mode, text, state):
     wait_for(lambda: state(), "fixture reports initial state")
+    if mode == "button-copy":
+        check_button_copy(seat, text, state)
+        return
     seat.click(*FIELD)
     wait_for(lambda: state().get("focused"), "editing field has DOM focus")
     if mode in ("copy", "canceled-copy"):
@@ -248,7 +262,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
     parser.add_argument("--binary", type=Path, default=ROOT / "target/release/browser")
-    parser.add_argument("--case", choices=CASES)
+    parser.add_argument(
+        "--case", choices=CASES, help="button-copy is an explicit known-gap probe"
+    )
     args = parser.parse_args()
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -260,6 +276,8 @@ def main():
         server.state_lock = threading.Lock()
         for mode, text in CASES.items():
             if args.case and mode != args.case:
+                continue
+            if not args.case and mode == "button-copy":
                 continue
             try:
                 run_case(args.binary.resolve(), out / mode, server, mode, text)
