@@ -8,6 +8,7 @@
 #include <WebCore/WebGPURenderPipeline.h>
 #include <WebCore/WebGPUShaderModule.h>
 #include <WebCore/WebGPUTexture.h>
+#include <WebCore/WebGPUTextureFormat.h>
 #include <WebCore/WebGPUTextureUsage.h>
 #include <WebCore/WebGPUTextureView.h>
 #include <memory>
@@ -41,7 +42,7 @@ public:
     bool waitForQueue();
     RefPtr<Buffer> createBuffer(const BufferDescriptor&);
     RefPtr<Texture> createTexture(const TextureDescriptor&);
-    RefPtr<Texture> createPresentTexture(uint32_t width, uint32_t height, TextureUsageFlags usage = TextureUsage::RenderAttachment);
+    RefPtr<Texture> createPresentTexture(uint32_t width, uint32_t height, TextureUsageFlags, TextureFormat);
     bool exportSubmittedFrame(Texture&, wpe_webgpu_dmabuf_frame&);
     bool ownsBuffer(const Buffer& buffer) const { return m_buffers.contains(buffer); }
     wpe_webgpu_buffer* nativeBuffer(const Buffer&) const;
