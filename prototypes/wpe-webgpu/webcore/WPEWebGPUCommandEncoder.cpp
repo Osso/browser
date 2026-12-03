@@ -3,14 +3,52 @@
 
 #include "WPEWebGPUDevice.h"
 #include "WPEWebGPUTexture.h"
+#include <WebCore/WebGPURenderPipeline.h>
+#include <cmath>
+#include <limits>
 #include <memory>
+#include <utility>
 #include <wpe_webgpu_command.h>
+#include <wpe_webgpu_pipeline.h>
 
 namespace WebCore::WebGPU {
 
 namespace {
 
 using NativeEncoder = std::unique_ptr<wpe_webgpu_command_encoder, decltype(&wpe_webgpu_command_encoder_release)>;
+
+struct DrawRange {
+    Size32 firstVertex;
+    Size32 vertexCount;
+};
+
+static std::optional<ColorDict> resolveClearColor(const std::optional<Color>& color)
+{
+    if (!color)
+        return ColorDict { };
+    auto channels = WTF::switchOn(*color, [](const Vector<double>& values) -> std::optional<ColorDict> {
+        if (values.size() != 4)
+            return std::nullopt;
+        return ColorDict { values[0], values[1], values[2], values[3] };
+    }, [](const ColorDict& value) -> std::optional<ColorDict> {
+        return value;
+    });
+    if (!channels || !std::isfinite(channels->r) || !std::isfinite(channels->g) || !std::isfinite(channels->b) || !std::isfinite(channels->a))
+        return std::nullopt;
+    return channels;
+}
+
+static bool supportsRenderPass(const RenderPassDescriptor& descriptor)
+{
+    if (descriptor.colorAttachments.size() != 1 || !descriptor.colorAttachments[0]
+        || descriptor.depthStencilAttachment || descriptor.occlusionQuerySet || descriptor.timestampWrites)
+        return false;
+    const auto& attachment = *descriptor.colorAttachments[0];
+    return !attachment.depthSlice && !attachment.resolveTarget
+        && attachment.loadOp == LoadOp::Clear && attachment.storeOp == StoreOp::Store;
+}
+
+class WPEPrototypeRenderPass;
 
 class WPEPrototypeCommandEncoder final : public CommandEncoder {
 public:
@@ -21,18 +59,53 @@ public:
     }
 
 private:
+    friend class WPEPrototypeRenderPass;
+
     void invalidate(const String& message)
     {
         m_encoder.reset();
         m_state->reportValidationError(message);
     }
 
-    bool validateRecording()
+    bool validatePassRecording()
     {
         if (m_encoder && m_state->native())
             return true;
         invalidate("WPE WebGPU command encoder is invalid, finished, or its device is lost"_s);
         return false;
+    }
+
+    bool validateRecording()
+    {
+        if (!m_renderPassOpen)
+            return validatePassRecording();
+        invalidate("WPE WebGPU command encoder is locked by an open render pass"_s);
+        return false;
+    }
+
+    void abandonRenderPass()
+    {
+        m_renderPassOpen = false;
+        m_encoder.reset();
+    }
+
+    void completeRenderPass(const TextureView& view, const RenderPipeline* pipeline, std::optional<DrawRange> draw, ColorDict clear)
+    {
+        m_renderPassOpen = false;
+        if (!validateRecording())
+            return;
+        auto* nativeView = m_state->nativeView(view);
+        if (!nativeView) {
+            invalidate("Invalid WPE WebGPU render attachment"_s);
+            return;
+        }
+        bool recorded;
+        if (draw)
+            recorded = wpe_webgpu_command_encoder_draw(m_encoder.get(), m_state->nativePipeline(*pipeline), nativeView, draw->firstVertex, draw->vertexCount, clear.r, clear.g, clear.b, clear.a);
+        else
+            recorded = wpe_webgpu_command_encoder_clear_color(m_encoder.get(), nativeView, clear.r, clear.g, clear.b, clear.a);
+        if (!recorded)
+            invalidate("Native WPE WebGPU render pass was rejected"_s);
     }
 
     void copyBufferToBuffer(const Buffer& source, Size64 sourceOffset, const Buffer& destination, Size64 destinationOffset, Size64 size) final
@@ -65,11 +138,7 @@ private:
         return commandBuffer;
     }
 
-    RefPtr<RenderPassEncoder> beginRenderPass(const RenderPassDescriptor&) final
-    {
-        invalidate("WPE WebGPU render passes are not supported"_s);
-        return nullptr;
-    }
+    RefPtr<RenderPassEncoder> beginRenderPass(const RenderPassDescriptor&) final;
 
     RefPtr<ComputePassEncoder> beginComputePass(const std::optional<ComputePassDescriptor>&) final
     {
@@ -134,7 +203,140 @@ private:
 
     const Ref<WPEPrototypeDeviceState> m_state;
     NativeEncoder m_encoder;
+    bool m_renderPassOpen { false };
 };
+
+class WPEPrototypeRenderPass final : public RenderPassEncoder {
+public:
+    WPEPrototypeRenderPass(WPEPrototypeCommandEncoder& encoder, TextureView& view, ColorDict clear, bool allowsDraw)
+        : m_state(encoder.m_state)
+        , m_encoder(&encoder)
+        , m_view(&view)
+        , m_clear(clear)
+        , m_allowsDraw(allowsDraw)
+    {
+    }
+
+    ~WPEPrototypeRenderPass() final
+    {
+        if (m_encoder)
+            m_encoder->abandonRenderPass();
+    }
+
+private:
+    void invalidate(const String& message)
+    {
+        if (RefPtr encoder = m_encoder)
+            encoder->invalidate(message);
+        else {
+            Ref state = m_state;
+            state->reportValidationError(message);
+        }
+    }
+
+    bool validateRecording()
+    {
+        if (RefPtr encoder = m_encoder)
+            return encoder->validatePassRecording();
+        invalidate("WPE WebGPU render pass has ended"_s);
+        return false;
+    }
+
+    void setPipeline(const RenderPipeline& pipeline) final
+    {
+        if (!validateRecording())
+            return;
+        if (m_pipeline || !m_state->nativePipeline(pipeline)) {
+            invalidate("WPE WebGPU render pass requires one pipeline from the encoder device"_s);
+            return;
+        }
+        m_pipeline = &pipeline;
+    }
+
+    void draw(Size32 vertexCount, Size32 instanceCount, Size32 firstVertex, Size32 firstInstance) final
+    {
+        if (!validateRecording())
+            return;
+        if (!m_pipeline || m_draw || !m_allowsDraw || instanceCount != 1 || firstInstance
+            || vertexCount > std::numeric_limits<Size32>::max() - firstVertex) {
+            invalidate("WPE WebGPU render pass requires one non-instanced draw with a valid vertex range and a pipeline"_s);
+            return;
+        }
+        m_draw = DrawRange { firstVertex, vertexCount };
+    }
+
+    void end() final
+    {
+        if (!m_encoder) {
+            invalidate("WPE WebGPU render pass has already ended"_s);
+            return;
+        }
+        // Detach before reporting errors so this pass cannot affect later encoder work.
+        auto encoder = std::exchange(m_encoder, nullptr);
+        auto view = std::exchange(m_view, nullptr);
+        auto pipeline = std::exchange(m_pipeline, nullptr);
+        if (pipeline && !m_draw) {
+            encoder->abandonRenderPass();
+            m_state->reportValidationError("WPE WebGPU does not support setting a pipeline without drawing"_s);
+            return;
+        }
+        encoder->completeRenderPass(*view, pipeline.get(), m_draw, m_clear);
+    }
+
+    void rejectUnsupported()
+    {
+        invalidate("WPE WebGPU render pass operation is not supported"_s);
+    }
+
+    void setIndexBuffer(const Buffer&, IndexFormat, Size64, std::optional<Size64>) final { rejectUnsupported(); }
+    void setVertexBuffer(Index32, const Buffer*, Size64, std::optional<Size64>) final { rejectUnsupported(); }
+    void drawIndexed(Size32, Size32, Size32, SignedOffset32, Size32) final { rejectUnsupported(); }
+    void drawIndirect(const Buffer&, Size64) final { rejectUnsupported(); }
+    void drawIndexedIndirect(const Buffer&, Size64) final { rejectUnsupported(); }
+    void setBindGroup(Index32, const BindGroup*, std::optional<Vector<BufferDynamicOffset>>&&) final { rejectUnsupported(); }
+    void setBindGroup(Index32, const BindGroup*, std::span<const uint32_t>, Size64, Size32) final { rejectUnsupported(); }
+    void pushDebugGroup(String&&) final { rejectUnsupported(); }
+    void popDebugGroup() final { rejectUnsupported(); }
+    void insertDebugMarker(String&&) final { rejectUnsupported(); }
+    void setViewport(float, float, float, float, float, float) final { rejectUnsupported(); }
+    void setScissorRect(IntegerCoordinate, IntegerCoordinate, IntegerCoordinate, IntegerCoordinate) final { rejectUnsupported(); }
+    void setBlendConstant(Color) final { rejectUnsupported(); }
+    void setStencilReference(StencilValue) final { rejectUnsupported(); }
+    void beginOcclusionQuery(Size32) final { rejectUnsupported(); }
+    void endOcclusionQuery() final { rejectUnsupported(); }
+    void executeBundles(Vector<Ref<RenderBundle>>&&) final { rejectUnsupported(); }
+    void setLabelInternal(const String&) final { }
+
+    const Ref<WPEPrototypeDeviceState> m_state;
+    RefPtr<WPEPrototypeCommandEncoder> m_encoder;
+    RefPtr<TextureView> m_view;
+    RefPtr<const RenderPipeline> m_pipeline;
+    const ColorDict m_clear;
+    const bool m_allowsDraw;
+    std::optional<DrawRange> m_draw;
+};
+
+RefPtr<RenderPassEncoder> WPEPrototypeCommandEncoder::beginRenderPass(const RenderPassDescriptor& descriptor)
+{
+    if (!validateRecording())
+        return nullptr;
+    if (!supportsRenderPass(descriptor)) {
+        invalidate("WPE WebGPU render passes require one color view with clear load and store"_s);
+        return nullptr;
+    }
+    const auto& attachment = *descriptor.colorAttachments[0];
+    auto* weakView = std::get_if<const WeakRef<TextureView>>(&attachment.view);
+    RefPtr<TextureView> view = weakView ? WeakPtr<TextureView> { *weakView }.get() : nullptr;
+    auto clear = resolveClearColor(attachment.clearValue);
+    if (!view || !m_state->nativeView(*view) || !clear) {
+        invalidate("Invalid WPE WebGPU render attachment or clear color"_s);
+        return nullptr;
+    }
+    m_renderPassOpen = true;
+    auto pass = adoptRef(*new WPEPrototypeRenderPass(*this, *view, *clear, descriptor.maxDrawCount.value_or(1) > 0));
+    pass->setLabel(String { descriptor.label });
+    return pass;
+}
 
 } // anonymous namespace
 
