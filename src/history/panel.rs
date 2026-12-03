@@ -1,7 +1,7 @@
 //! Queries and deletes visits selected in the history panel.
 
 use std::collections::HashSet;
-use std::io::Write;
+use std::io::{BufWriter, Write};
 use std::ops::Range;
 use std::path::Path;
 use std::sync::LazyLock;
@@ -177,11 +177,39 @@ fn write_history_snapshot(path: &Path, visits: &[Visit]) -> Result<(), String> {
     let error =
         |error: &dyn std::fmt::Display| format!("rewrite history {}: {error}", path.display());
     let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|err| error(&err))?;
-    for visit in visits {
-        serde_json::to_writer(&mut temp, visit).map_err(|err| error(&err))?;
-        temp.write_all(b"\n").map_err(|err| error(&err))?;
-    }
+    write_visit_lines(temp.as_file_mut(), visits).map_err(|err| error(&err))?;
     temp.as_file().sync_all().map_err(|err| error(&err))?;
     temp.persist(path).map_err(|err| error(&err))?;
     Ok(())
+}
+
+fn write_visit_lines(file: &mut std::fs::File, visits: &[Visit]) -> std::io::Result<()> {
+    let mut writer = BufWriter::new(file);
+    for visit in visits {
+        serde_json::to_writer(&mut writer, visit)?;
+        writer.write_all(b"\n")?;
+    }
+    writer.flush()
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reports_write_failure_even_for_a_single_buffered_visit() {
+        let visit = Visit {
+            id: 0,
+            timestamp_ms: 1,
+            t_us: None,
+            url: "https://example.test/".into(),
+            title: "First".into(),
+        };
+        let mut full = std::fs::File::options()
+            .write(true)
+            .open("/dev/full")
+            .unwrap();
+        let error = write_visit_lines(&mut full, &[visit]).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(libc::ENOSPC));
+    }
 }
