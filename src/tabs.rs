@@ -959,6 +959,29 @@ mod tests {
     }
 
     #[test]
+    fn auto_fold_keeps_recent_descendant_activity_and_later_equal_age_branch() {
+        let mut tree = tree();
+        tree.insert(6, 0, Placement::LastChildOf(5));
+        for (root, child) in [(7, 8), (9, 10), (11, 12)] {
+            tree.insert(root, 0, Placement::PanelEnd);
+            tree.insert(child, 0, Placement::LastChildOf(root));
+        }
+        tree.fold(7);
+        tree.activate(3, 5, Expansion::default(), false);
+        tree.expand(
+            7,
+            Expansion {
+                auto_fold: true,
+                keep_recent: 2,
+            },
+        );
+        assert_eq!(tree.folded_parents().collect::<Vec<_>>(), [5, 9]);
+        assert!(!tree.is_hidden(3));
+        assert!(!tree.is_hidden(12));
+        assert!(!tree.is_hidden(8));
+    }
+
+    #[test]
     fn activation_reveals_hidden_ancestors_and_expands_parent_only_from_outside() {
         let mut tree = tree();
         tree.fold(1);

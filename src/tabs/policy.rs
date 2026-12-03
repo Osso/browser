@@ -1,4 +1,4 @@
-use super::{Node, PanelId, TabId, TabTree};
+use super::{PanelId, TabId, TabTree};
 
 #[derive(Clone, Copy, Default)]
 pub struct Expansion {
@@ -128,38 +128,37 @@ impl TabTree {
     }
 
     fn fold_other_branches(&mut self, id: TabId, keep_recent: usize) {
-        let level = self.level(id);
-        let panel = self.panel(id);
-        let mut branches: Vec<_> = self
-            .nodes
-            .iter()
-            .filter(|node| self.is_other_open_branch(node, id, panel, level))
-            .map(|node| node.id)
-            .collect();
-        branches.sort_by_key(|branch| self.branch_recency(*branch));
+        if self.flat {
+            return;
+        }
+        let mut branches = self.open_peer_recencies(id);
+        branches.sort_by_key(|&(_, recency)| recency);
         let count = branches.len().saturating_sub(keep_recent);
-        for branch in branches.into_iter().take(count) {
-            self.fold(branch);
+        for (index, _) in branches.into_iter().take(count) {
+            self.nodes[index].folded = true;
         }
     }
 
-    fn is_other_open_branch(
-        &self,
-        node: &Node,
-        id: TabId,
-        panel: Option<PanelId>,
-        level: usize,
-    ) -> bool {
-        let same_level = Some(node.panel) == panel && self.level(node.id) == level;
-        node.id != id && same_level && !node.folded && self.is_parent(node.id)
+    fn open_peer_recencies(&self, id: TabId) -> Vec<(usize, u64)> {
+        let level = self.level(id);
+        let panel = self.panel(id).expect("expanded tab exists");
+        let rows = self.unfolded_rows(panel);
+        let indices = self
+            .nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, node)| !node.pinned && node.panel == panel);
+        rows.into_iter()
+            .zip(indices)
+            .filter(|(row, _)| row.id != id && row.level == level && row.is_parent && !row.folded)
+            .map(|(row, (index, _))| (index, self.branch_recency_at(index, row.branch_len)))
+            .collect()
     }
 
-    fn branch_recency(&self, id: TabId) -> u64 {
-        let branch = self.branch(id);
-        branch
+    fn branch_recency_at(&self, index: usize, descendants: usize) -> u64 {
+        self.nodes[index..=index + descendants]
             .iter()
-            .filter_map(|id| self.index(*id))
-            .map(|index| self.nodes[index].last_used)
+            .map(|node| node.last_used)
             .max()
             .unwrap_or(0)
     }
