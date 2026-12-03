@@ -19,6 +19,7 @@
 
 using namespace WebCore::WebGPU;
 
+void testWPEPrototypeShaderModule(wpe_webgpu_device*);
 void testWPEPrototypeTexture(wpe_webgpu_device*);
 void testWPEPrototypeTextureCopy(WPEPrototypeDeviceState&, Queue&);
 
@@ -144,6 +145,7 @@ int main()
         RELEASE_ASSERT(success && error && std::holds_alternative<Ref<ValidationError>>(*error));
     });
 
+    testWPEPrototypeShaderModule(state->native());
     testWPEPrototypeTexture(state->native());
     testWPEPrototypeTextureCopy(*state, queue);
     TextureDescriptor image;
