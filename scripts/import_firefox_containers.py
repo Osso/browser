@@ -36,11 +36,13 @@ BROWSER_COLORS = (
 
 
 def find_database(profile, prefs):
-    match = re.search(
-        r'^user_pref\("extensions\.webextensions\.uuids", (.+)\);$',
-        prefs.read_text(encoding="utf-8"),
-        re.MULTILINE,
-    )
+    uuid_pref = re.compile(r'^user_pref\("extensions\.webextensions\.uuids", (.+)\);$')
+    match = None
+    with prefs.open(encoding="utf-8") as source:
+        for line in source:
+            # Keep the first match, but validate UTF-8 through the end of the file.
+            if match is None:
+                match = uuid_pref.match(line)
     if not match:
         raise ValueError("Firefox extension UUID preference not found")
     encoded = json.loads(match[1])

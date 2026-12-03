@@ -6,11 +6,12 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+import tracemalloc
 import unittest
 from unittest.mock import patch
 from pathlib import Path
 
-from import_firefox_containers import decompress_snappy
+from import_firefox_containers import decompress_snappy, find_database
 
 SCRIPT = Path(__file__).with_name("import_firefox_containers.py")
 UUID = "c8531cc4-7b8f-4a85-b7bf-19ce725d0245"
@@ -270,6 +271,34 @@ class ImportFirefoxContainersTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("no storage-local-data store", result.stderr)
         self.assertEqual(output.read_bytes(), original)
+
+    def test_preference_lookup_uses_the_first_match_without_buffering_the_file(self):
+        prefs = self.profile / "prefs.js"
+        first = prefs.read_bytes()
+        with prefs.open("wb") as file:
+            for _ in range(20_000):
+                file.write(b'user_pref("fixture.unrelated", "value");\r\n')
+            file.write(first)
+            file.write(b'user_pref("extensions.webextensions.uuids", null);')
+        tracemalloc.start()
+        try:
+            database = find_database(self.profile, prefs)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertEqual(database, self.database)
+        self.assertLess(peak, 256 * 1024)
+
+    def test_invalid_utf8_after_uuid_preserves_existing_config(self):
+        prefs = self.profile / "prefs.js"
+        with prefs.open("ab") as file:
+            file.write(b"// padding\n" * 2000 + b"\xff")
+        output = self.config.parent / "existing.toml"
+        output.write_bytes(b"# existing configuration\n")
+        result = self.run_import("--out", output)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("utf-8", result.stderr)
+        self.assertEqual(output.read_bytes(), b"# existing configuration\n")
 
     def test_malformed_extension_uuid_preference_preserves_existing_config(self):
         output = self.config.parent / "existing.toml"
