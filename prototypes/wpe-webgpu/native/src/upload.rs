@@ -67,7 +67,7 @@ pub unsafe extern "C" fn wpe_webgpu_queue_write_texture(
     let operation = || {
         let device = unsafe { device.as_ref() }?;
         let texture = unsafe { texture.as_ref() }?;
-        let texture = texture.for_device(&device.device, wgpu::TextureUsages::COPY_DST)?;
+        let texture = texture.for_device(&device.identity, wgpu::TextureUsages::COPY_DST)?;
         let data = unsafe { source_bytes(data, data_size) }?;
         let origin = wgpu::Origin3d { x, y, z: 0 };
         let extent = wgpu::Extent3d {
@@ -158,7 +158,7 @@ mod tests {
 
     fn copy_to_readback(device: &NativeDevice, texture: &NativeTexture) -> wgpu::Buffer {
         let texture = texture
-            .for_device(&device.device, wgpu::TextureUsages::COPY_SRC)
+            .for_device(&device.identity, wgpu::TextureUsages::COPY_SRC)
             .unwrap();
         let buffer = device.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
@@ -218,6 +218,36 @@ mod tests {
     }
 
     #[test]
+    fn separate_native_instance_cannot_upload_to_foreign_texture() {
+        let first_adapter =
+            discover_hardware_adapter(POWER_HIGH).expect("physical Vulkan adapter unavailable");
+        let second_adapter =
+            discover_hardware_adapter(POWER_HIGH).expect("physical Vulkan adapter unavailable");
+        let owner = NativeDevice::request(&first_adapter).expect("could not request Vulkan device");
+        let foreign =
+            NativeDevice::request(&second_adapter).expect("could not request Vulkan device");
+        let target = texture(&owner, FORMAT_RGBA8, COPY_USAGE);
+        let initial = BASE_PIXEL.repeat((WIDTH * HEIGHT) as usize);
+        assert!(upload(
+            &owner,
+            &target,
+            [0, 0, WIDTH, HEIGHT],
+            &initial,
+            0,
+            WIDTH * 4
+        ));
+        assert!(!upload(
+            &foreign,
+            &target,
+            [0, 0, 1, 1],
+            &[50, 60, 70, 80],
+            0,
+            0
+        ));
+        assert_eq!(read_pixels(&owner, &target), initial);
+    }
+
+    #[test]
     fn partial_unaligned_upload_and_tight_row_read_back_exact_pixels() {
         let adapter =
             discover_hardware_adapter(POWER_HIGH).expect("physical Vulkan adapter unavailable");
@@ -249,7 +279,17 @@ mod tests {
                 0,
                 WIDTH * 4
             ));
-            assert!(upload(&device, &target, [1, 0, 2, 2], &padded_rows, 3, 11));
+            let mut mutable_source = padded_rows;
+            assert!(upload(
+                &device,
+                &target,
+                [1, 0, 2, 2],
+                &mutable_source,
+                3,
+                11
+            ));
+            // The native ABI promises the source can be reused immediately.
+            mutable_source.fill(255);
             assert!(upload(&device, &target, [0, 2, 2, 1], &tight_row, 0, 0));
             reject_invalid_uploads(&device, &target);
             assert_eq!(read_pixels(&device, &target), expected);
