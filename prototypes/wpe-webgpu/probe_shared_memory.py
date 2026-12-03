@@ -36,8 +36,9 @@ self.onmessage = ({data}) => {
   try {
     const state = context();
     const result = {state};
-    // Only exercise the shared buffer in an explicitly isolated worker.
-    if (state.isolated === true && state.sab === 'function' && data.buffer) {
+    if (data.buffer) {
+      if (state.secure !== true || state.isolated !== true || state.sab !== 'function')
+        throw Error('worker not isolated');
       const values = new Int32Array(data.buffer);
       result.previous = Atomics.add(values, 1, 17);
       result.readback = Array.from(values);
@@ -56,32 +57,39 @@ PAGE = (
 """
     + CONTEXT
     + """
+function exchange(worker, message) {
+  let timer;
+  return new Promise((resolve, reject) => {
+    worker.onmessage = event => resolve(event.data);
+    worker.onerror = event => reject(Error(event.message || 'worker error'));
+    worker.onmessageerror = () => reject(Error('worker message error'));
+    timer = setTimeout(() => reject(Error('worker timeout')), 5000);
+    worker.postMessage(message);
+  }).finally(() => clearTimeout(timer));
+}
+function canShare(state) {
+  return state.secure === true && state.isolated === true &&
+         state.sab === 'function' && state.origin === location.origin;
+}
 (async () => {
   const result = {page: context(), path: location.pathname};
-  let worker, timer;
+  let worker;
   try {
     worker = new Worker(location.pathname + '/worker.js');
-    const reply = new Promise((resolve, reject) => {
-      worker.onmessage = event => resolve(event.data);
-      worker.onerror = event => reject(Error(event.message || 'worker error'));
-      worker.onmessageerror = () => reject(Error('worker message error'));
-      timer = setTimeout(() => reject(Error('worker timeout')), 5000);
-    });
-    let buffer, values;
-    if (location.pathname.startsWith('/isolated/') &&
-        result.page.isolated === true && result.page.sab === 'function') {
-      buffer = new SharedArrayBuffer(12);
-      values = new Int32Array(buffer);
+    result.worker = await exchange(worker, {});
+    // Do not send a shared buffer until both contexts report real isolation.
+    if (location.pathname.startsWith('/isolated/') && canShare(result.page) &&
+        !result.worker.error && canShare(result.worker.state)) {
+      const buffer = new SharedArrayBuffer(12);
+      const values = new Int32Array(buffer);
       values.set([3, 11, -7]);
       result.before = Array.from(values);
+      result.worker = await exchange(worker, {buffer});
+      result.after = [0, 1, 2].map(i => Atomics.load(values, i));
     }
-    worker.postMessage({buffer});
-    result.worker = await reply;
-    if (values) result.after = [0, 1, 2].map(i => Atomics.load(values, i));
   } catch (error) {
     result.error = String(error);
   } finally {
-    clearTimeout(timer);
     if (worker) worker.terminate();
   }
   document.querySelector('output').textContent = JSON.stringify(result);
@@ -240,11 +248,17 @@ def check(label, binary, library, web_process, libdir):
             (origin, results, "/isolated/positive"),
             (reset_origin, reset_results, "/ordinary/reset"),
         ):
+            passed = False
             try:
                 check_page(seat, url, queue, path)
+                passed = True
             except RuntimeError as error:
                 failures.append(f"{path}: {error}")
             check_engine(seat, binary, library, web_process)
+            if passed:
+                print(
+                    f"PASS {label} {path} (engine and web sandbox verified)", flush=True
+                )
     if failures:
         raise RuntimeError("\n".join(failures))
     print(f"PASS {label}: page and worker exposure, shared update, navigation reset")
