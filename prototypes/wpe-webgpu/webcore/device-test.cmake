@@ -1,15 +1,6 @@
-# Both private tests use the same WebCore resource backings. No page-facing
-# device factory or installation target uses them.
-set(device_sources "${WPE_WEBGPU_PROTOTYPE}/webcore")
-add_library(WPEWebGPUTestBackings OBJECT EXCLUDE_FROM_ALL
-    "${device_sources}/WPEWebGPUDevice.cpp"
-    "${device_sources}/WPEWebGPUCommandEncoder.cpp"
-    "${device_sources}/WPEWebGPUBuffer.cpp"
-    "${device_sources}/WPEWebGPUQueue.cpp"
-    "${device_sources}/WPEWebGPUShaderModule.cpp"
-    "${device_sources}/WPEWebGPURenderPipeline.cpp"
-    "${device_sources}/WPEWebGPUTexture.cpp"
-)
+# WebKit's private symbols are hidden. Link the same backings into the probes.
+include("${WPE_WEBGPU_PROTOTYPE}/webcore/surface-sources.cmake")
+add_library(WPEWebGPUTestBackings OBJECT EXCLUDE_FROM_ALL ${WPEWebGPUSurface_SOURCES})
 target_include_directories(WPEWebGPUTestBackings PUBLIC $<TARGET_PROPERTY:WebKit,INCLUDE_DIRECTORIES>)
 target_compile_definitions(WPEWebGPUTestBackings PUBLIC $<TARGET_PROPERTY:WebKit,COMPILE_DEFINITIONS>)
 target_link_libraries(WPEWebGPUTestBackings PUBLIC WTF bmalloc "${WPE_WEBGPU_NATIVE}")
@@ -17,7 +8,6 @@ add_dependencies(WPEWebGPUTestBackings WebKit)
 
 add_executable(WPEWebGPUDeviceTest EXCLUDE_FROM_ALL
     "${device_sources}/WPEWebGPUDeviceTest.cpp"
-    "${device_sources}/WPEWebGPUPrivateDevice.cpp"
     "${device_sources}/WPEWebGPUPrivateDeviceTest.cpp"
     "${device_sources}/WPEWebGPUShaderModuleTest.cpp"
     "${device_sources}/WPEWebGPUPipelineTest.cpp"

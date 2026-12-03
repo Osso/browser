@@ -1,0 +1,48 @@
+--- a/Source/WebCore/Modules/WebGPU/InternalAPI/WebGPUDevice.h
++++ b/Source/WebCore/Modules/WebGPU/InternalAPI/WebGPUDevice.h
+@@ -142,6 +142,9 @@
+     virtual Ref<ComputePassEncoder> invalidComputePassEncoder() = 0;
+     virtual void pauseAllErrorReporting(bool pause) = 0;
+ 
++#if PLATFORM(WPE) && USE(GBM)
++    virtual bool isWPEPresentDevice() const { return false; }
++#endif
+     virtual bool isRemoteDeviceProxy() const { return false; }
+     virtual bool isDeviceImpl() const { return false; }
+     virtual Ref<BindGroupLayout> emptyBindGroupLayout() const = 0;
+--- a/Source/WebKit/PlatformWPE.cmake
++++ b/Source/WebKit/PlatformWPE.cmake
+@@ -19,7 +19,8 @@
+     message(FATAL_ERROR "The WPE WebGPU prototype requires the GPU process")
+ endif ()
+ find_library(WPE_WEBGPU_NATIVE wpe_webgpu_native REQUIRED NO_DEFAULT_PATH PATHS "${WPE_WEBGPU_NATIVE_DIR}")
+-list(APPEND WebKit_SOURCES "${WPE_WEBGPU_PROTOTYPE}/webcore/WPEWebGPUAdapterPrototype.cpp")
++include("${WPE_WEBGPU_PROTOTYPE}/webcore/surface-sources.cmake")
++list(APPEND WebKit_SOURCES "${WPE_WEBGPU_PROTOTYPE}/webcore/WPEWebGPUAdapterPrototype.cpp" ${WPEWebGPUSurface_SOURCES})
+ list(APPEND WebKit_PRIVATE_INCLUDE_DIRECTORIES "${WPE_WEBGPU_PROTOTYPE}/webcore" "${WPE_WEBGPU_PROTOTYPE}/native/include")
+ list(APPEND WebKit_LIBRARIES "${WPE_WEBGPU_NATIVE}")
+ install(FILES "${WPE_WEBGPU_NATIVE}" DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+--- a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteGPUProxy.cpp
++++ b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteGPUProxy.cpp
+@@ -272,19 +272,14 @@
+ 
+ RefPtr<WebCore::WebGPU::CompositorIntegration> RemoteGPUProxy::createCompositorIntegration()
+ {
+-#if PLATFORM(WPE)
+-    // The adapter-only prototype has no canvas backing. Do not request one over IPC.
+-    return nullptr;
+-#else
+-    // FIXME: Should we be consulting m_lost?
+-
++    if (m_lost)
++        return nullptr;
+     auto identifier = WebGPUIdentifier::generate();
+     auto sendResult = send(Messages::RemoteGPU::CreateCompositorIntegration(identifier));
+     if (sendResult != IPC::Error::NoError)
+         return nullptr;
+ 
+     return WebGPU::RemoteCompositorIntegrationProxy::create(*this, m_convertToBackingContext, identifier);
+-#endif
+ }
+ 
+ void RemoteGPUProxy::paintToCanvas(WebCore::NativeImage&, const WebCore::IntSize&, WebCore::GraphicsContext&)

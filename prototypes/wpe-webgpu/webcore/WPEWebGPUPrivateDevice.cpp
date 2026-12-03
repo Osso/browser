@@ -54,14 +54,18 @@ std::optional<DeviceBackings> createDeviceBackings(WPEPrototypeDeviceState& stat
 
 class WPEPrivateDevice final : public Device {
 public:
-    WPEPrivateDevice(Ref<WPEPrototypeDeviceState>&& state, Ref<SupportedLimits>&& limits, DeviceBackings&& backings)
+    WPEPrivateDevice(Ref<WPEPrototypeDeviceState>&& state, Ref<SupportedLimits>&& limits, DeviceBackings&& backings, bool canPresent)
         : Device(SupportedFeatures::create(Vector<String> { }), WTF::move(limits))
         , m_state(WTF::move(state))
         , m_backings(WTF::move(backings))
+        , m_canPresent(canPresent)
     {
     }
 
+    WPEPrototypeDeviceState* presentState() const { return m_canPresent && m_state->native() ? m_state.ptr() : nullptr; }
+
 private:
+    bool isWPEPresentDevice() const final { return m_canPresent; }
     Ref<Queue> queue() final { return m_backings.queue; }
     void destroy() final
     {
@@ -178,13 +182,11 @@ private:
     // The backings may retain state, but state does not own the backings or device.
     const Ref<WPEPrototypeDeviceState> m_state;
     const DeviceBackings m_backings;
+    const bool m_canPresent;
 };
 
-} // anonymous namespace
-
-RefPtr<Device> createWPEPrivateDevice(wpe_webgpu_adapter* adapter, const DeviceDescriptor& descriptor)
+RefPtr<Device> wrapPrivateDevice(RefPtr<WPEPrototypeDeviceState>&& state, const String& label, bool canPresent)
 {
-    auto state = createWPEPrototypeDeviceState(adapter, descriptor);
     if (!state)
         return nullptr;
     auto* nativeLimits = wpe_webgpu_device_limits(state->native());
@@ -194,9 +196,26 @@ RefPtr<Device> createWPEPrivateDevice(wpe_webgpu_adapter* adapter, const DeviceD
     auto backings = createDeviceBackings(*state);
     if (!backings)
         return nullptr;
-    auto device = adoptRef(*new WPEPrivateDevice(state.releaseNonNull(), WTF::move(limits), WTF::move(*backings)));
-    device->setLabel(String { descriptor.label });
+    auto device = adoptRef(*new WPEPrivateDevice(state.releaseNonNull(), WTF::move(limits), WTF::move(*backings), canPresent));
+    device->setLabel(String { label });
     return device;
+}
+
+} // anonymous namespace
+
+RefPtr<Device> createWPEPrivateDevice(wpe_webgpu_adapter* adapter, const DeviceDescriptor& descriptor)
+{
+    return wrapPrivateDevice(createWPEPrototypeDeviceState(adapter, descriptor), descriptor.label, false);
+}
+
+RefPtr<Device> createWPEPrivatePresentDevice(wpe_webgpu_adapter* adapter, int renderNodeFD)
+{
+    return wrapPrivateDevice(createWPEPresentDeviceState(adapter, renderNodeFD), { }, true);
+}
+
+WPEPrototypeDeviceState* wpePresentDeviceState(Device& device)
+{
+    return device.isWPEPresentDevice() ? static_cast<WPEPrivateDevice&>(device).presentState() : nullptr;
 }
 
 } // namespace WebCore::WebGPU

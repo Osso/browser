@@ -1,5 +1,7 @@
 #include "config.h"
 #include "WPEWebGPUAdapterPrototype.h"
+#include "WPEWebGPUSurface.h"
+#include <WebCore/WebGPUPresentationContextDescriptor.h>
 
 #include "WPEWebGPULimits.h"
 
@@ -75,13 +77,28 @@ private:
         callback(WTF::move(adapter));
     }
 
-    RefPtr<PresentationContext> createPresentationContext(const PresentationContextDescriptor&) final { return nullptr; }
-    RefPtr<CompositorIntegration> createCompositorIntegration() final { return nullptr; }
-    // There is no presentation context or image to paint in the prototype.
+    RefPtr<PresentationContext> createPresentationContext(const PresentationContextDescriptor& descriptor) final
+    {
+        if (!m_compositors.contains(descriptor.compositorIntegration.get()))
+            return nullptr;
+        auto context = createWPEPresentationContext(descriptor.compositorIntegration.get());
+        if (context)
+            m_surfaces.add(*context);
+        return context;
+    }
+
+    RefPtr<CompositorIntegration> createCompositorIntegration() final
+    {
+        auto compositor = createWPECompositorIntegration();
+        m_compositors.add(compositor.get());
+        return compositor;
+    }
+
+    // WPE displays the exported DMA-BUF rather than painting a CPU snapshot.
     void paintToCanvas(NativeImage&, const IntSize&, GraphicsContext&) final { }
 
     bool isValid(const Adapter& adapter) const final { return m_adapters.contains(adapter); }
-    bool isValid(const CompositorIntegration&) const final { return false; }
+    bool isValid(const CompositorIntegration& integration) const final { return m_compositors.contains(integration); }
     bool isValid(const Buffer&) const final { return false; }
     bool isValid(const BindGroup&) const final { return false; }
     bool isValid(const BindGroupLayout&) const final { return false; }
@@ -92,7 +109,7 @@ private:
     bool isValid(const Device&) const final { return false; }
     bool isValid(const ExternalTexture&) const final { return false; }
     bool isValid(const PipelineLayout&) const final { return false; }
-    bool isValid(const PresentationContext&) const final { return false; }
+    bool isValid(const PresentationContext& context) const final { return m_surfaces.contains(context); }
     bool isValid(const QuerySet&) const final { return false; }
     bool isValid(const Queue&) const final { return false; }
     bool isValid(const RenderBundleEncoder&) const final { return false; }
@@ -109,6 +126,8 @@ private:
     bool isValid(const XRView&) const final { return false; }
 
     WeakHashSet<Adapter> m_adapters;
+    WeakHashSet<CompositorIntegration> m_compositors;
+    WeakHashSet<PresentationContext> m_surfaces;
 };
 
 } // anonymous namespace
