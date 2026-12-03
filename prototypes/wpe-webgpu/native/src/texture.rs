@@ -26,10 +26,8 @@ pub struct NativeTextureDescriptor {
 
 impl NativeTextureDescriptor {
     fn is_single_2d_image(&self) -> bool {
-        self.dimension == DIMENSION_2D
-            && self.depth_or_array_layers == 1
-            && self.mip_level_count == 1
-            && self.sample_count == 1
+        let single_subresource = self.depth_or_array_layers == 1 && self.mip_level_count == 1;
+        self.dimension == DIMENSION_2D && single_subresource && self.sample_count == 1
     }
 
     fn native_descriptor(&self, limits: &wgpu::Limits) -> Option<wgpu::TextureDescriptor<'static>> {
@@ -130,6 +128,25 @@ impl NativeTexture {
             self.texture.destroy();
         }
     }
+}
+
+/// # Safety
+/// Non-null pointers must refer to live device and descriptor objects for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wpe_webgpu_texture_descriptor_supported(
+    device: *const NativeDevice,
+    descriptor: *const NativeTextureDescriptor,
+) -> bool {
+    ffi(false, || {
+        let (Some(device), Some(descriptor)) =
+            (unsafe { device.as_ref() }, unsafe { descriptor.as_ref() })
+        else {
+            return false;
+        };
+        descriptor
+            .native_descriptor(&device.device.limits())
+            .is_some()
+    })
 }
 
 /// # Safety
@@ -340,7 +357,15 @@ mod tests {
     #[test]
     fn rejects_unsupported_descriptors_and_null_handles() {
         let device = hardware_device();
-        let oversized = device.device.limits().max_texture_dimension_2d + 1;
+        let max_dimension = device.device.limits().max_texture_dimension_2d;
+        let largest = NativeTextureDescriptor {
+            width: max_dimension,
+            height: max_dimension,
+            ..DEFAULT_DESCRIPTOR
+        };
+        assert!(unsafe { wpe_webgpu_texture_descriptor_supported(&*device, &largest) });
+        assert!(unsafe { wpe_webgpu_texture_descriptor_supported(&*device, &DEFAULT_DESCRIPTOR) });
+        let oversized = max_dimension + 1;
         let invalid = [
             NativeTextureDescriptor {
                 width: 0,
@@ -392,9 +417,18 @@ mod tests {
             },
         ];
         for descriptor in invalid {
+            assert!(!unsafe { wpe_webgpu_texture_descriptor_supported(&*device, &descriptor) });
             assert!(unsafe { wpe_webgpu_texture_create(&*device, &descriptor) }.is_null());
         }
         unsafe {
+            assert!(!wpe_webgpu_texture_descriptor_supported(
+                ptr::null(),
+                &DEFAULT_DESCRIPTOR
+            ));
+            assert!(!wpe_webgpu_texture_descriptor_supported(
+                &*device,
+                ptr::null()
+            ));
             assert!(wpe_webgpu_texture_create(ptr::null(), &DEFAULT_DESCRIPTOR).is_null());
             assert!(wpe_webgpu_texture_create(&*device, ptr::null()).is_null());
             assert!(wpe_webgpu_texture_create_view(ptr::null()).is_null());

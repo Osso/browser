@@ -42,6 +42,11 @@ typedef struct wpe_webgpu_texture_descriptor {
  * a native device reference independently of the caller's device handle. */
 wpe_webgpu_texture *wpe_webgpu_texture_create(const wpe_webgpu_device *, const wpe_webgpu_texture_descriptor *);
 
+/* Checks the same descriptor constraints against the supplied device limits
+ * without allocation. Does not guarantee creation succeeds (e.g. device loss
+ * or insufficient memory). Returns false for NULL or unsupported descriptors. */
+bool wpe_webgpu_texture_descriptor_supported(const wpe_webgpu_device *, const wpe_webgpu_texture_descriptor *);
+
 /* Creates an owning default view of the full texture, in its original format.
  * NULL on failure, including when the texture has been destroyed. The view
  * retains the native texture; releasing the texture handle does not destroy it. */
