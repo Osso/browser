@@ -520,7 +520,7 @@ def run_case(case, binary, base, out, prefs=""):
             try:
                 seat.wait_for_window("browser")
                 case(check)
-                require(seat.alive(), "seat exited")
+                require(seat.window_ids("browser"), "no browser window at the end of the case")
                 result["ok"] = True
             except Exception as error:
                 result["error"] = str(error)

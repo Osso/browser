@@ -8,7 +8,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from seat import Seat
+from seat import Seat, TARGET
+from sidebar_check import run_case
 from smoke import check_browser_window, main
 
 
@@ -51,6 +52,27 @@ class SmokeWindowTest(unittest.TestCase):
             self.assertFalse(results["browser window still open at the end"]["ok"])
             linkage = results["binary links no GTK"]
             self.assertTrue(linkage["ok"], linkage["seen"])
+
+    @unittest.skipUnless(
+        (TARGET / "release/browser").is_file(), "release browser required"
+    )
+    def test_sidebar_case_cannot_pass_after_its_browser_window_closes(self):
+        def close_browser(check):
+            check.seat.run("niri", "msg", "action", "close-window")
+            check.seat.wait_for_app_exit()
+            self.assertTrue(check.seat.alive())
+
+        with tempfile.TemporaryDirectory() as directory:
+            result = run_case(
+                close_browser,
+                str((TARGET / "release/browser").resolve()),
+                "",
+                Path(directory) / "run",
+            )
+            self.assertFalse(result["ok"])
+            self.assertEqual(
+                result["error"], "no browser window at the end of the case"
+            )
 
     def test_live_compositor_without_the_app_cannot_pass(self):
         with tempfile.TemporaryDirectory() as directory:

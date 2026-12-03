@@ -307,6 +307,10 @@ class Seat:
             f"nested niri socket did not appear; see {self.out / 'app.log'}"
         )
 
+    def window_ids(self, app_id: str) -> list[int]:
+        windows = json.loads(self.run("niri", "msg", "--json", "windows"))
+        return [window["id"] for window in windows if window["app_id"] == app_id]
+
     def wait_for_window(self, app_id: str, timeout=20.0):
         """Wait for the private compositor to focus the app before sending input."""
         if "NIRI_SOCKET" not in self.env:

@@ -326,14 +326,11 @@ def check_shared_session(s: Smoke, fixtures: str):
 
 
 def check_browser_window(seat):
-    windows = json.loads(seat.run("niri", "msg", "--json", "windows"))
-    browser_ids = [
-        str(window["id"]) for window in windows if window["app_id"] == "browser"
-    ]
+    browser_ids = seat.window_ids("browser")
     return {
         "step": "browser window still open at the end",
         "ok": bool(browser_ids),
-        "seen": ", ".join(browser_ids) or "no browser window",
+        "seen": ", ".join(map(str, browser_ids)) or "no browser window",
     }
 
 
