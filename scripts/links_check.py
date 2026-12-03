@@ -86,18 +86,26 @@ def opened_lines(text: str) -> list[str]:
     return [line for line in text.splitlines() if "webkit event: Opened {" in line]
 
 
-def wait_for_opened_count(path: Path, count: int, background: bool) -> str:
+def uri_event(tab: int, url: str) -> str:
+    return f'webkit event: Uri {{ tab: {tab}, uri: "{url}" }}'
+
+
+def wait_for_opened_url(path: Path, count: int, background: bool, url: str) -> int:
+    opened_tab = re.compile(
+        rf"Opened \{{ tab: (\d+), opener: 0, background: {str(background).lower()} \}}$"
+    )
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         text = app_log(path)
         opened = opened_lines(text)
-        if (
-            len(opened) == count
-            and f"background: {str(background).lower()}" in opened[-1]
-        ):
-            return text
+        if len(opened) == count and (match := opened_tab.search(opened[-1])):
+            tab = int(match[1])
+            if tab != 0 and uri_event(tab, url) in text:
+                return tab
         time.sleep(0.1)
-    raise AssertionError(f"expected {count} Opened events; log:\n{app_log(path)}")
+    raise AssertionError(
+        f"expected Opened event {count} to navigate its tab to {url}; see {path / 'app.log'}"
+    )
 
 
 def main():
@@ -106,7 +114,8 @@ def main():
     parser.add_argument("--binary", default=str(ROOT / "target/release/browser"))
     args = parser.parse_args()
     server = serve_fixtures()
-    fixture_url = f"http://127.0.0.1:{server.server_address[1]}/links.html"
+    origin = f"http://127.0.0.1:{server.server_port}"
+    fixture_url = origin + "/links.html"
     try:
         with Seat(
             [args.binary],
@@ -126,37 +135,34 @@ def main():
                 raise AssertionError(
                     f"unexpected favicon bytes; see {args.out / 'app.log'}"
                 )
-            wait_for(args.out, r"webkit event: Uri \{ tab: 0, uri: .*links\.html")
+            wait_for(args.out, re.escape(uri_event(0, fixture_url)))
             seat.screenshot("links")
 
             click_open_link(seat, LINK_X, PAGE_Y + 32)
-            wait_for_opened_count(args.out, 1, False)
+            wait_for_opened_url(args.out, 1, False, origin + "/target.html")
 
             select_opener(seat, "middle")
             click_open_link(seat, LINK_X, PAGE_Y + 152, button="middle")
-            text = wait_for_opened_count(args.out, 2, True)
-            if re.search(r"Uri \{ tab: 0, uri: .*middle\.html", text):
+            wait_for_opened_url(args.out, 2, True, origin + "/middle.html")
+            if uri_event(0, origin + "/middle.html") in app_log(args.out):
                 raise AssertionError("middle click navigated the opener")
 
             select_opener(seat, "control")
             control_click(seat, LINK_X, PAGE_Y + 212)
-            text = wait_for_opened_count(args.out, 3, True)
-            if re.search(r"Uri \{ tab: 0, uri: .*control\.html", text):
+            wait_for_opened_url(args.out, 3, True, origin + "/control.html")
+            if uri_event(0, origin + "/control.html") in app_log(args.out):
                 raise AssertionError("Ctrl-click navigated the opener")
 
             select_opener(seat, "window")
             click_open_link(seat, LINK_X, PAGE_Y + 100)
-            text = wait_for_opened_count(args.out, 4, False)
-            window_tabs = re.findall(
-                r"Opened \{ tab: (\d+), opener: 0, background: false \}", text
+            window_tab = wait_for_opened_url(
+                args.out, 4, False, origin + "/window.html"
             )
-            if len(window_tabs) != 2:
-                raise AssertionError(f"expected two foreground tabs; got {window_tabs}")
-            wait_for(args.out, rf"CloseRequested\({window_tabs[-1]}\)", timeout=15)
+            wait_for(args.out, rf"CloseRequested\({window_tab}\)", timeout=15)
 
             select_opener(seat, "plain")
             click_open_link(seat, LINK_X, PAGE_Y + 272)
-            text = wait_for(args.out, r"Uri \{ tab: 0, uri: .*plain\.html")
+            text = wait_for(args.out, re.escape(uri_event(0, origin + "/plain.html")))
             if len(opened_lines(text)) != 4:
                 raise AssertionError(
                     f"unexpected tabs after plain click: {opened_lines(text)}"
