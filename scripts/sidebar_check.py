@@ -13,7 +13,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from seat import Seat, serve_fixtures
+from seat import Seat, read_image_text, serve_fixtures
 from layout import (SIDEBAR_WIDTH as SIDEBAR, TAB_HEIGHT as ROW,
                     TAB_PITCH as PITCH, NAV_BUTTON, NAV_HEIGHT, GRID_GAP,
                     GRID_INSET, HIDDEN_PANELS_BUTTON, PINNED_SIZE, SIDEBAR_TOP, TAB_LIST_TOP,
@@ -45,8 +45,7 @@ def crop(image, box, factor=1):
 
 
 def words(image, box, factor=3, psm=11):
-    data = command("tesseract", "stdin", "stdout", "--psm", str(psm), "tsv",
-                   input=crop(image, box, factor)).decode()
+    data = read_image_text(image, "--psm", str(psm), "tsv", crop=crop(image, box, factor))
     result = []
     for line in data.splitlines()[1:]:
         cols = line.split("\t")
@@ -61,8 +60,8 @@ def words(image, box, factor=3, psm=11):
 def digit(image, box):
     data = command("magick", "png:-", "-colorspace", "gray", "-negate", "png:-",
                    input=crop(image, box, 6))
-    return command("tesseract", "stdin", "stdout", "--psm", "10", "-c",
-                   "tessedit_char_whitelist=0123456789", input=data).decode().strip()
+    return read_image_text(image, "--psm", "10", "-c",
+                           "tessedit_char_whitelist=0123456789", crop=data).strip()
 
 
 def pixels(image, box):

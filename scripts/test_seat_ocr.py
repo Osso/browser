@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from history_check import history_row_time
 from seat import Seat
+from sidebar_check import digit, words
 
 
 class ScreenshotTextTest(unittest.TestCase):
@@ -32,15 +33,22 @@ class ScreenshotTextTest(unittest.TestCase):
             image = root / "page.pgm"
             image.write_bytes(b"P5\n128 64\n255\n" + b"\xff" * (128 * 64))
             with (
-                patch.dict(os.environ, {"PATH": directory}),
+                patch.dict(
+                    os.environ, {"PATH": directory + os.pathsep + os.environ["PATH"]}
+                ),
                 patch("seat.OCR_TIMEOUT_SECONDS", 1),
             ):
-                for read in (Seat.text, lambda path: history_row_time(path, "Browser")):
+                for read, args in (
+                    (Seat.text, ()),
+                    (history_row_time, ("Browser",)),
+                    (words, ((0, 0, 32, 32),)),
+                    (digit, ((0, 0, 32, 32),)),
+                ):
                     with self.subTest(reader=read.__name__):
                         with self.assertRaisesRegex(
                             RuntimeError, "OCR timed out"
                         ) as error:
-                            read(image)
+                            read(image, *args)
                         self.assertIn(str(image), str(error.exception))
                         with self.assertRaises(ProcessLookupError):
                             os.kill(int(pid_file.read_text()), 0)
