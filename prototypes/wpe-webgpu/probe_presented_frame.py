@@ -21,6 +21,7 @@ NATIVE_LIBRARY = ROOT / "target/halcyon-engine/native/debug/libwpe_webgpu_native
 SIZE = (96, 64)
 MAGENTA = (255, 0, 255)
 QUADRANTS = ((255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0))
+FORMATS = {"rgba8": b"AB24", "bgra8": b"AR24"}
 
 
 def color_bounds(image, color):
@@ -73,16 +74,35 @@ def wait_for_presenter(listener, seat):
     )
 
 
-def presenter_window(seat, connection):
+def presented_fourcc(peer, texture_format):
+    # The presenter receives the actual exported DRM fourcc as argv[4].
+    # Check the running process rather than copying the requested format into
+    # the evidence. The producer independently checks both exported frames.
+    args = (peer / "cmdline").read_bytes().rstrip(b"\0").split(b"\0")
+    if len(args) != 10:
+        raise RuntimeError(f"unexpected presenter arguments: {args!r}")
+    fourcc = int(args[4])
+    expected = int.from_bytes(FORMATS[texture_format], "little")
+    if fourcc != expected:
+        raise RuntimeError(
+            f"presenter DRM fourcc {fourcc}, expected {expected} for {texture_format}"
+        )
+    return {
+        "format": texture_format,
+        "drm_fourcc": fourcc,
+        "drm_fourcc_name": fourcc.to_bytes(4, "little").decode("ascii"),
+    }
+
+
+def presenter_window(seat, connection, texture_format):
     peer_pid, _, _ = struct.unpack(
         "3i",
         connection.getsockopt(
             socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")
         ),
     )
-    if (Path("/proc") / str(peer_pid) / "exe").resolve(
-        strict=True
-    ) != PRESENTER.resolve(strict=True):
+    peer = Path("/proc") / str(peer_pid)
+    if (peer / "exe").resolve(strict=True) != PRESENTER.resolve(strict=True):
         raise RuntimeError(
             f"frame notification did not come from the WPE presenter: PID {peer_pid}"
         )
@@ -91,7 +111,7 @@ def presenter_window(seat, connection):
         raise RuntimeError(f"expected only the presenter's window; got {windows!r}")
     # Verify the running producer, not just the program named at launch. The
     # child stays alive while its parent waits for the compositor checks.
-    status = (Path("/proc") / str(peer_pid) / "status").read_text().splitlines()
+    status = (peer / "status").read_text().splitlines()
     parent_pid = int(
         next(line.split()[1] for line in status if line.startswith("PPid:"))
     )
@@ -111,10 +131,11 @@ def presenter_window(seat, connection):
         "producer_pid": parent_pid,
         "producer": str(executable),
         "native_library": str(library),
+        **presented_fourcc(peer, texture_format),
     }
 
 
-def capture_frame(seat, listener, name, pattern):
+def capture_frame(seat, listener, name, pattern, texture_format):
     expected = expected_frame(pattern)
     with wait_for_presenter(listener, seat) as connection:
         connection.settimeout(5)
@@ -127,9 +148,9 @@ def capture_frame(seat, listener, name, pattern):
             with Image.open(path) as screen:
                 frame = locate_frame(screen.convert("RGB"), expected, pattern)
             if frame is not None:
-                identity = presenter_window(seat, connection)
+                identity = presenter_window(seat, connection, texture_format)
                 print(
-                    f"{name}: {SIZE[0] * SIZE[1]} matching compositor pixels at {frame}; PID {identity['pid']}, window {identity['window']}; {path}",
+                    f"{name}: {SIZE[0] * SIZE[1]} matching compositor pixels at {frame}; PID {identity['pid']}, window {identity['window']}; {identity['drm_fourcc_name']}; {path}",
                     flush=True,
                 )
                 connection.sendall(b"OK\n")
@@ -141,7 +162,7 @@ def capture_frame(seat, listener, name, pattern):
             time.sleep(0.1)
 
 
-def check(out, node):
+def check(out, node, texture_format):
     for tool in (PRODUCER, PRESENTER, NATIVE_LIBRARY):
         if not tool.is_file():
             raise FileNotFoundError(tool)
@@ -155,13 +176,20 @@ def check(out, node):
         listener.settimeout(0.25)
         env = {"HOME": private, "WPE_PRESENT_SOCKET": path}
         with Seat(
-            [str(PRODUCER), str(node), "--present-pair", str(PRESENTER)],
+            [
+                str(PRODUCER),
+                str(node),
+                "--present-pair",
+                str(PRESENTER),
+                "--format",
+                texture_format,
+            ],
             out,
             scale=1,
             env=env,
         ) as seat:
-            control = capture_frame(seat, listener, "control", False)
-            pattern = capture_frame(seat, listener, "pattern", True)
+            control = capture_frame(seat, listener, "control", False, texture_format)
+            pattern = capture_frame(seat, listener, "pattern", True, texture_format)
             if control != pattern:
                 raise RuntimeError(
                     f"presenter, window or bounds changed: {control} -> {pattern}"
@@ -175,7 +203,8 @@ def check(out, node):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--render-node", type=Path, default=Path("/dev/dri/renderD128"))
+    parser.add_argument("--format", choices=FORMATS, required=True)
     options = parser.parse_args()
-    evidence = Path(mkdtemp(prefix="wpe-visible-", dir=ROOT / "target"))
+    evidence = Path(mkdtemp(prefix=f"wpe-visible-{options.format}-", dir=ROOT / "target"))
     print(f"Evidence: {evidence}", flush=True)
-    check(evidence, options.render_node)
+    check(evidence, options.render_node, options.format)

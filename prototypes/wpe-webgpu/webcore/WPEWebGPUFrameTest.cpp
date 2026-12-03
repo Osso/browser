@@ -41,7 +41,7 @@ bool fail(const char* message)
     return false;
 }
 
-RefPtr<RenderPipeline> quadrantPipeline(WPEPrototypeDeviceState& state)
+RefPtr<RenderPipeline> quadrantPipeline(WPEPrototypeDeviceState& state, TextureFormat format)
 {
     ShaderModuleDescriptor shader;
     // Same fullscreen triangle and fragment colors as dmabuf-frame/src/quadrants.wgsl.
@@ -64,7 +64,7 @@ RefPtr<RenderPipeline> quadrantPipeline(WPEPrototypeDeviceState& state)
     if (!module)
         return nullptr;
     RenderPipelineDescriptor descriptor { { }, { { *module, "vs"_s, { } }, { } }, std::nullopt, std::nullopt, std::nullopt,
-        FragmentState { { *module, "fs"_s, { } }, { ColorTargetState { TextureFormat::Rgba8unorm, std::nullopt } } } };
+        FragmentState { { *module, "fs"_s, { } }, { ColorTargetState { format, std::nullopt } } } };
     return state.createRenderPipeline(descriptor);
 }
 
@@ -166,7 +166,7 @@ bool verifyReadback(Buffer& buffer, const Readback& expected)
     return matches;
 }
 
-bool validateAndExportFrame(WPEPrototypeDeviceState& state, Queue& queue, Texture& texture, const std::array<uint8_t, 4>& rgba, ExportedFrame& frame)
+bool validateAndExportFrame(WPEPrototypeDeviceState& state, Queue& queue, Texture& texture, const std::array<uint8_t, 4>& texelBytes, ExportedFrame& frame)
 {
     // Only the readback buffer receives CPU data. The exported texture is the
     // original render attachment, never a copy or upload of the mapped bytes.
@@ -188,7 +188,7 @@ bool validateAndExportFrame(WPEPrototypeDeviceState& state, Queue& queue, Textur
         return fail("frame center copy submission failed");
 
     auto expected = guardedReadback;
-    std::copy(rgba.begin(), rgba.end(), expected.begin() + 4);
+    std::copy(texelBytes.begin(), texelBytes.end(), expected.begin() + 4);
     if (!verifyReadback(*buffer, expected))
         return false;
 
@@ -213,12 +213,21 @@ bool validateAndExportFrame(WPEPrototypeDeviceState& state, Queue& queue, Textur
     return (state.waitForQueue() || fail("queue did not complete after rejected texture copy")) && verifyReadback(*buffer, expected);
 }
 
-bool verifyPair(const ExportedFrame& first, const ExportedFrame& second)
+bool verifyPair(const ExportedFrame& first, const ExportedFrame& second, TextureFormat format)
 {
+    // DRM_FORMAT_ARGB8888 (AR24) stores BGRA bytes; DRM_FORMAT_ABGR8888
+    // (AB24) stores RGBA bytes on little-endian Linux.
+    constexpr uint32_t ar24 = 0x34325241;
+    constexpr uint32_t ab24 = 0x34324241;
+    const auto expectedFourcc = format == TextureFormat::Bgra8unorm ? ar24 : ab24;
     const auto& a = first.metadata;
     const auto& b = second.metadata;
+    if (a.format != expectedFourcc || b.format != expectedFourcc) {
+        std::fprintf(stderr, "ERROR: exported frame fourccs %u and %u; expected %u\n", a.format, b.format, expectedFourcc);
+        return false;
+    }
     if (a.width != width || a.height != height || b.width != width || b.height != height
-        || a.format != b.format || a.stride != b.stride || a.offset != b.offset || a.modifier != b.modifier)
+        || a.stride != b.stride || a.offset != b.offset || a.modifier != b.modifier)
         return fail("exported frames have incorrect or different geometry");
 
     struct stat firstStat { }, secondStat { };
@@ -271,7 +280,7 @@ bool presentPair(const char* program, const char* renderPath, const ExportedFram
     return true;
 }
 
-bool producePair(const char* renderPath, const char* presenter)
+bool producePair(const char* renderPath, const char* presenter, TextureFormat format)
 {
     UnixFileDescriptor renderNode { open(renderPath, O_RDWR | O_CLOEXEC), UnixFileDescriptor::Adopt };
     if (!renderNode) {
@@ -286,18 +295,24 @@ bool producePair(const char* renderPath, const char* presenter)
     if (!state)
         return fail("present-capable device creation failed");
     auto queue = createWPEPrototypeQueue(*state);
-    auto control = state->createPresentTexture(width, height, { TextureUsage::RenderAttachment, TextureUsage::CopySource });
-    auto pattern = state->createPresentTexture(width, height, { TextureUsage::RenderAttachment, TextureUsage::CopySource });
-    auto pipeline = quadrantPipeline(*state);
+    auto control = state->createPresentTexture(width, height, { TextureUsage::RenderAttachment, TextureUsage::CopySource }, format);
+    auto pattern = state->createPresentTexture(width, height, { TextureUsage::RenderAttachment, TextureUsage::CopySource }, format);
+    auto pipeline = quadrantPipeline(*state, format);
     if (!control || !pattern || !pipeline)
         return fail("present texture or quadrant shader pipeline creation failed");
 
     if (!render(*state, queue, *control, nullptr) || !render(*state, queue, *pattern, pipeline.get()))
         return false;
+    // The visible center is yellow in both formats, but its stored red and
+    // blue channels have different byte positions. Magenta is unchanged.
+    const std::array<uint8_t, 4> yellow = format == TextureFormat::Bgra8unorm
+        ? std::array<uint8_t, 4> { 0, 255, 255, 255 }
+        : std::array<uint8_t, 4> { 255, 255, 0, 255 };
     ExportedFrame first, second;
     if (!validateAndExportFrame(*state, queue, *control, { 255, 0, 255, 255 }, first)
-        || !validateAndExportFrame(*state, queue, *pattern, { 255, 255, 0, 255 }, second) || !verifyPair(first, second))
+        || !validateAndExportFrame(*state, queue, *pattern, yellow, second) || !verifyPair(first, second, format))
         return false;
+    std::printf("Verified exported DRM fourcc: %u\n", first.metadata.format);
     // Both textures and both exported FDs remain alive through the child's exit.
     return presentPair(presenter, renderPath, first, second);
 }
@@ -306,13 +321,15 @@ bool producePair(const char* renderPath, const char* presenter)
 
 int main(int argc, char** argv)
 {
-    if (argc != 4 || std::strcmp(argv[2], "--present-pair")) {
-        std::fprintf(stderr, "usage: WPEWebGPUFrameTest RENDER_NODE --present-pair PRESENTER\n");
+    if (argc != 6 || std::strcmp(argv[2], "--present-pair") || std::strcmp(argv[4], "--format")
+        || (std::strcmp(argv[5], "rgba8") && std::strcmp(argv[5], "bgra8"))) {
+        std::fprintf(stderr, "usage: WPEWebGPUFrameTest RENDER_NODE --present-pair PRESENTER --format rgba8|bgra8\n");
         return 2;
     }
+    auto format = !std::strcmp(argv[5], "bgra8") ? TextureFormat::Bgra8unorm : TextureFormat::Rgba8unorm;
     WTF::initializeMainThread();
-    if (!producePair(argv[1], argv[3]))
+    if (!producePair(argv[1], argv[3], format))
         return 1;
-    std::puts("PASS: WebCore center RGBA and readback guards verified; stale copies rejected; two distinct frames exported; presenter exited successfully");
+    std::printf("PASS: WebCore %s center bytes and readback guards verified; stale copies rejected; two distinct frames exported; presenter exited successfully\n", argv[5]);
     return 0;
 }
