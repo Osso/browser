@@ -25,9 +25,11 @@ class SharedTabFixtureTest(unittest.TestCase):
                 listeners.append(server.server_address)
                 return server
 
-            with patch.object(shared_tab_check, "serve_fixtures", start):
-                with self.assertRaises(FileExistsError) as caught:
-                    shared_tab_check.check(out)
+            with (
+                patch.object(shared_tab_check, "serve_fixtures", start),
+                self.assertRaises(FileExistsError) as caught,
+            ):
+                shared_tab_check.check(out)
             self.assertEqual(caught.exception.filename, str(session.parent))
             self.assertEqual(session.read_bytes(), b"existing session")
             self.assertFalse(set(threading.enumerate()) - before)
