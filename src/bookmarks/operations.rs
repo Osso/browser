@@ -225,12 +225,15 @@ impl Bookmarks {
     }
 
     fn selection_roots(&self, ids: &[BookmarkId]) -> Vec<BookmarkId> {
-        self.ordered_selection(ids, false)
+        let branches = self.ordered_selection(ids, true);
+        let folders: HashSet<_> = branches
+            .iter()
+            .filter(|node| node.kind == Kind::Folder)
+            .map(|node| node.id)
+            .collect();
+        branches
             .into_iter()
-            .filter(|node| {
-                node.parent
-                    .is_some_and(|parent| ids.iter().all(|&id| !self.ancestors_include(parent, id)))
-            })
+            .filter(|node| node.parent.is_some_and(|parent| !folders.contains(&parent)))
             .map(|node| node.id)
             .collect()
     }
@@ -786,6 +789,33 @@ mod tests {
         );
         assert_eq!(tree.node(b).unwrap().parent, Some(a));
         tree.validate().unwrap();
+    }
+
+    #[test]
+    fn move_selection_keeps_a_grandchild_inside_its_selected_branch() {
+        let mut tree = Bookmarks::default();
+        let [branch, separate, target] = ["Branch", "Separate", "Target"].map(|title| {
+            tree.insert(OTHER, Kind::Folder, title.into(), None, 1)
+                .unwrap()
+        });
+        let middle = tree
+            .insert(branch, Kind::Folder, "Middle".into(), None, 2)
+            .unwrap();
+        let leaf = tree
+            .insert(
+                middle,
+                Kind::Bookmark,
+                "Leaf".into(),
+                Some("https://example.test/leaf".into()),
+                3,
+            )
+            .unwrap();
+        tree.move_selected(&[leaf, separate, leaf, branch], Drop::Inside(target))
+            .unwrap();
+        let moved: Vec<_> = tree.children(target).iter().map(|node| node.id).collect();
+        assert_eq!(moved, [branch, separate]);
+        assert_eq!(tree.children(branch)[0].id, middle);
+        assert_eq!(tree.children(middle)[0].id, leaf);
     }
 
     #[test]
