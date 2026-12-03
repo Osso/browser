@@ -1053,6 +1053,26 @@ mod tests {
     }
 
     #[test]
+    fn lowering_depth_limit_keeps_preorder_and_clears_folds_without_children() {
+        let mut tree = tree();
+        tree.insert(6, 0, Placement::LastChildOf(3));
+        tree.insert(7, 0, Placement::LastChildOf(6));
+        tree.insert(8, 0, Placement::LastChildOf(5));
+        for id in [1, 2, 3, 6] {
+            tree.fold(id);
+        }
+        assert!(tree.set_depth_limit(Some(2)));
+        assert_eq!(ids(&tree), [1, 2, 3, 6, 7, 4, 5, 8]);
+        assert_eq!([3, 6, 7].map(|id| tree.parent(id)), [Some(2); 3]);
+        assert_eq!(tree.parent(4), Some(1));
+        assert_eq!(tree.parent(8), Some(5));
+        assert_eq!(tree.folded_parents().collect::<Vec<_>>(), [1, 2]);
+        assert!(tree.set_depth_limit(Some(0)));
+        assert!(tree.ordered_ids().all(|id| tree.parent(id).is_none()));
+        assert!(tree.folded_parents().next().is_none());
+    }
+
+    #[test]
     fn all_children_close_and_warning_policies_distinguish_visible_from_hidden() {
         let mut tree = tree();
         let policy = ClosePolicy {

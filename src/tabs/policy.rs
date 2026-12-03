@@ -34,12 +34,8 @@ impl TabTree {
         };
         let mut path = Vec::new();
         for node in &mut self.nodes {
-            match node
-                .parent
-                .and_then(|parent| path.iter().position(|id| *id == parent))
-            {
-                Some(depth) => path.truncate(depth + 1),
-                None => path.clear(),
+            while path.last().is_some_and(|&id| Some(id) != node.parent) {
+                path.pop();
             }
             // Keep the original path for later descendants, but cap the resulting depth.
             let depth = path.len().min(limit);
