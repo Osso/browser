@@ -104,15 +104,26 @@ fn compile_wgsl(device: &wgpu::Device, source: &str) -> Option<wgpu::ShaderModul
     succeeded.then_some(module)
 }
 
+// Device loss bypasses wgpu error scopes and compilation diagnostics.
+// Poll the device to deliver pending loss notifications to the shared identity.
+fn poll_live_device(device: &NativeDevice) -> bool {
+    if !device.identity.is_live() {
+        return false;
+    }
+    if let Err(error) = device.device.poll(wgpu::PollType::Poll) {
+        eprintln!("WPE WebGPU shader: device poll failed: {error}");
+        return false;
+    }
+    device.identity.is_live()
+}
+
 impl NativeShaderModule {
     fn create(device: &NativeDevice, source: &str) -> Option<Self> {
-        if !device.identity.is_live() {
+        if !poll_live_device(device) {
             return None;
         }
         let module = compile_wgsl(&device.device, source)?;
         let compilation = pollster::block_on(module.get_compilation_info());
-        // Device loss bypasses error scopes in wgpu; the failed compilation
-        // still has an error diagnostic instead of a usable shader module.
         if compilation
             .messages
             .iter()
@@ -130,6 +141,9 @@ impl NativeShaderModule {
             messages,
             identity: device.identity.clone(),
         };
+        if !poll_live_device(device) {
+            return None;
+        }
         shader.for_device(&device.identity)?;
         Some(shader)
     }
@@ -247,6 +261,21 @@ mod tests {
         assert!(!shader.is_null());
         let native = unsafe { &*shader }.for_device(&device.identity).unwrap();
         let compilation = pollster::block_on(native.get_compilation_info());
+        let validation = device
+            .device
+            .push_error_scope(wgpu::ErrorFilter::Validation);
+        let pipeline = device
+            .device
+            .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: None,
+                layout: None,
+                module: native,
+                entry_point: Some("main"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+        assert!(pollster::block_on(validation.pop()).is_none());
+        drop(pipeline);
         let count = unsafe { wpe_webgpu_shader_module_message_count(shader) };
         assert_eq!(count, compilation.messages.len());
         for (index, expected) in compilation.messages.into_iter().enumerate() {
