@@ -127,7 +127,13 @@ def page_observation(seat, label):
     image = seat.screenshot(label)
     with Image.open(image) as source:
         bounds = (PAGE_X, PAGE_Y, source.width, source.height)
-        colors = Counter(source.crop(bounds).convert("RGB").getdata())
+        viewport = source.crop(bounds).convert("RGB")
+        colors = Counter(
+            {
+                rgb: count
+                for count, rgb in viewport.getcolors(viewport.width * viewport.height)
+            }
+        )
     entries = words(
         image, (PAGE_X, PAGE_Y, bounds[2] - PAGE_X, bounds[3] - PAGE_Y), factor=2
     )
