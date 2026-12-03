@@ -40,9 +40,20 @@ pub fn read_visits(source: &Path) -> Result<Vec<PlacesVisit>> {
     )
 }
 
+pub fn is_database_path(source: &Path, output: &Path) -> bool {
+    output == source
+        || ["-wal", "-shm", "-journal"]
+            .iter()
+            .any(|suffix| output == sidecar_path(source, suffix))
+}
+
 pub fn wal_path(path: &Path) -> PathBuf {
+    sidecar_path(path, "-wal")
+}
+
+fn sidecar_path(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.as_os_str().to_os_string();
-    name.push("-wal");
+    name.push(suffix);
     PathBuf::from(name)
 }
 

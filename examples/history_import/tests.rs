@@ -121,6 +121,31 @@ fn imports_every_eligible_visit_and_merges_idempotently() {
 }
 
 #[test]
+fn refuses_places_sidecar_destinations_before_creating_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("places.sqlite");
+    sqlite(&db, &[SCHEMA, VISITS]);
+    let original = fs::read(&db).unwrap();
+    for filename in [
+        "places.sqlite",
+        "places.sqlite-wal",
+        "places.sqlite-shm",
+        "places.sqlite-journal",
+    ] {
+        let output = dir.path().join(filename);
+        let error = import_history(&db, &output).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("must not replace Firefox Places"),
+            "{error:#}"
+        );
+    }
+    assert_eq!(fs::read(&db).unwrap(), original);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
 fn refuses_to_replace_open_history_until_the_browser_closes() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("places.sqlite");

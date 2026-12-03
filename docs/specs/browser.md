@@ -523,7 +523,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] Refresh changed titles on a fixed cadence while History is visible (default 1,100 ms; `history_panel.rs`: title tick test). The profile history index can persist the new title before the view updates.
 - [ ] A zero title interval refreshes immediately.
 - [x] Clearing history requires confirmation and empties the panel and file (`history_check.py`: `first Clear history click requests confirmation without erasing`, `second Clear history click empties panel and file`)
-- [x] `import_history` merges eligible HTTP(S) visits from a Firefox Places copy at their original times without losing existing visits or adding duplicates; it refuses to replace history in use (`examples/import_history.rs`, `scripts/history_import_check.py`).
+- [x] `import_history` merges eligible HTTP(S) visits from a Firefox Places copy at their original times without losing existing visits or adding duplicates; it refuses to replace history in use. The output cannot be the source database or its `-wal`, `-shm`, or `-journal` path, even when the sidecar does not yet exist (`examples/history_import/tests.rs`, `scripts/history_import_check.py`).
 
 ### Bookmarks
 

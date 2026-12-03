@@ -102,8 +102,8 @@ fn import_history(source: &Path, output: &Path) -> Result<Counts> {
     let output = canonical_history_path(output)
         .with_context(|| format!("resolve output {}", output.display()))?;
     ensure!(
-        output != source && output != places::wal_path(&source),
-        "output must not replace Firefox Places or its WAL"
+        !places::is_database_path(&source, &output),
+        "output must not replace Firefox Places or its SQLite sidecar files"
     );
     running::refuse_running_browser(&output)?;
     let _lock = lock_history(&output, HistoryAccess::Import).map_err(anyhow::Error::msg)?;
