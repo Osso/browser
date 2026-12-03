@@ -19,6 +19,10 @@
   const status = document.getElementById("status");
   const detail = document.getElementById("detail");
   const timeoutMs = 8000;
+  const srgbView = new URLSearchParams(location.search).has('srgb-view');
+  // Linear 0.25 encodes as 137 in an 8-bit sRGB attachment, not 64.
+  const intensity = srgbView ? 0.25 : 1;
+  const encoded = srgbView ? 137 : 255;
   let failed = false;
 
   function updateStatus(message, explanation = "") {
@@ -56,11 +60,11 @@
     }
 
     @fragment fn red() -> @location(0) vec4f {
-      return vec4f(1, 0, 0, 1);
+      return vec4f(${intensity}, 0, 0, 1);
     }
 
     @fragment fn green() -> @location(0) vec4f {
-      return vec4f(0, 1, 0, 1);
+      return vec4f(0, ${intensity}, 0, 1);
     }
   `;
 
@@ -86,7 +90,7 @@
       const texture = context.getCurrentTexture();
       const encoder = device.createCommandEncoder();
       const pass = encoder.beginRenderPass({ colorAttachments: [{
-        view: texture.createView(),
+        view: srgbView ? texture.createView({format: `${texture.format}-srgb`}) : texture.createView(),
         clearValue: { r: 0, g: 0, b: 0, a: 1 },
         loadOp: "clear",
         storeOp: "store",
@@ -121,7 +125,7 @@
 
   async function acceptClick(device, context, pipeline, format) {
     const pixel = await renderAndRead(device, context, pipeline);
-    updateStatus("PASS GREEN", verifyPixel(pixel, format, [0, 255, 0, 255]));
+    updateStatus("PASS GREEN", verifyPixel(pixel, format, [0, encoded, 0, 255]));
   }
 
   async function initialize() {
@@ -136,11 +140,12 @@
     const format = navigator.gpu.getPreferredCanvasFormat();
     context.configure({
       device, format, alphaMode: "opaque",
+      viewFormats: srgbView ? [`${format}-srgb`] : [],
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
     });
-    const [red, green] = await createPipelines(device, format);
+    const [red, green] = await createPipelines(device, srgbView ? `${format}-srgb` : format);
     const pixel = await renderAndRead(device, context, red);
-    updateStatus("READY RED", verifyPixel(pixel, format, [255, 0, 0, 255]));
+    updateStatus("READY RED", verifyPixel(pixel, format, [encoded, 0, 0, 255]));
 
     let clicked = false;
     canvas.addEventListener("click", (event) => {

@@ -52,16 +52,17 @@ def wait_for_frame(seat, name, expected_status, expected_color, timeout):
         time.sleep(0.25)
 
 
-def check(out, binary):
+def check(out, binary, srgb_view=False):
     with Seat([binary], out, scale=1) as seat:
         seat.wait_for_window("browser")
         seat.key("l", ("ctrl",))
-        seat.type(FIXTURE.as_uri())
+        seat.type(FIXTURE.as_uri() + ("?srgb-view" if srgb_view else ""))
         seat.key("Return")
-        wait_for_frame(seat, "before", "READY RED", RED, 45)
+        red, green = ((137, 0, 0), (0, 137, 0)) if srgb_view else (RED, GREEN)
+        wait_for_frame(seat, "before", "READY RED", red, 45)
         seat.click(*page_point(*CENTER))
         seat.move(1200, 670)
-        wait_for_frame(seat, "after", "PASS GREEN", GREEN, 15)
+        wait_for_frame(seat, "after", "PASS GREEN", green, 15)
     print("PASS: GPU readback and compositor pixels changed after a trusted click")
 
 
@@ -71,11 +72,16 @@ def main():
     parser.add_argument(
         "binary", nargs="?", default=str(ROOT / "target/release/browser")
     )
+    parser.add_argument(
+        "--srgb-view",
+        action="store_true",
+        help="draw through a declared sRGB view and verify nonlinear color bytes",
+    )
     args = parser.parse_args()
     binary = browser_executable(parser, args.binary)
     if not is_unused_tmp_directory(args.out):
         parser.error("output must be a new or empty directory below /tmp")
-    check(args.out.resolve(), binary)
+    check(args.out.resolve(), binary, args.srgb_view)
 
 
 if __name__ == "__main__":
