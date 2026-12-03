@@ -3,6 +3,7 @@
 
 #include "WPEWebGPUDevice.h"
 #include <WebCore/WebGPUBindGroupLayoutDescriptor.h>
+#include <WebCore/WebGPUPipelineLayoutDescriptor.h>
 #include <WebCore/WebGPURenderPipelineDescriptor.h>
 #include <memory>
 #include <wpe_webgpu_pipeline.h>
@@ -14,6 +15,7 @@ namespace {
 
 using NativePipeline = std::unique_ptr<wpe_webgpu_render_pipeline, decltype(&wpe_webgpu_render_pipeline_release)>;
 using NativeBindGroupLayout = std::unique_ptr<wpe_webgpu_bind_group_layout, decltype(&wpe_webgpu_bind_group_layout_release)>;
+using NativePipelineLayout = std::unique_ptr<wpe_webgpu_pipeline_layout, decltype(&wpe_webgpu_pipeline_layout_release)>;
 
 class WPEWebGPUBindGroupLayout final : public BindGroupLayout {
 public:
@@ -28,6 +30,22 @@ private:
     void setLabelInternal(const String&) final { } // WebCore retains the label.
 
     NativeBindGroupLayout m_backing;
+};
+
+class WPEWebGPUPipelineLayout final : public PipelineLayout {
+public:
+    explicit WPEWebGPUPipelineLayout(NativePipelineLayout&& backing)
+        : m_backing(WTF::move(backing))
+    {
+    }
+
+    const wpe_webgpu_pipeline_layout* native() const { return m_backing.get(); }
+
+private:
+    void setLabelInternal(const String&) final { } // WebCore retains the label.
+
+    // Only automatic layouts have a null backing.
+    NativePipelineLayout m_backing;
 };
 
 bool isDefaultPrimitive(const PrimitiveState& primitive)
@@ -48,7 +66,7 @@ bool isReplaceBlend(const BlendComponent& component)
 
 std::optional<uint32_t> resolveFormat(const RenderPipelineDescriptor& descriptor)
 {
-    if (descriptor.layout || descriptor.depthStencil || !descriptor.vertex.buffers.isEmpty() || !descriptor.fragment)
+    if (descriptor.depthStencil || !descriptor.vertex.buffers.isEmpty() || !descriptor.fragment)
         return std::nullopt;
     if ((descriptor.primitive && !isDefaultPrimitive(*descriptor.primitive)) || (descriptor.multisample && !isDefaultMultisample(*descriptor.multisample)))
         return std::nullopt;
@@ -128,11 +146,14 @@ RefPtr<RenderPipeline> createWPEPrototypeRenderPipeline(WPEPrototypeDeviceState&
     auto format = resolveFormat(descriptor);
     if (!state.native() || !format)
         return nullptr;
+    auto layout = state.resolvePipelineLayout(descriptor.layout);
+    if (!layout)
+        return nullptr;
     auto vertex = resolveStage(state, descriptor.vertex);
     auto fragment = resolveStage(state, *descriptor.fragment);
     if (!vertex || !fragment)
         return nullptr;
-    NativePipeline backing(wpe_webgpu_render_pipeline_create(state.native(), vertex->module, vertex->entryBytes(), vertex->entry.length(), fragment->module, fragment->entryBytes(), fragment->entry.length(), *format), wpe_webgpu_render_pipeline_release);
+    NativePipeline backing(wpe_webgpu_render_pipeline_create(state.native(), vertex->module, vertex->entryBytes(), vertex->entry.length(), fragment->module, fragment->entryBytes(), fragment->entry.length(), *format, *layout), wpe_webgpu_render_pipeline_release);
     if (!backing)
         return nullptr;
     auto pipeline = adoptRef(*new WPEWebGPURenderPipeline(state, WTF::move(backing)));
@@ -176,6 +197,48 @@ bool WPEPrototypeDeviceState::isValidBindGroupLayout(const BindGroupLayout& layo
 {
     return m_bindGroupLayouts.contains(layout)
         && wpe_webgpu_bind_group_layout_is_valid(native(), static_cast<const WPEWebGPUBindGroupLayout&>(layout).native());
+}
+
+RefPtr<PipelineLayout> WPEPrototypeDeviceState::createPipelineLayout(const PipelineLayoutDescriptor& descriptor)
+{
+    if (!native()) {
+        reportValidationError("Cannot create WPE WebGPU pipeline layout on a lost device"_s);
+        return nullptr;
+    }
+
+    NativePipelineLayout backing(nullptr, wpe_webgpu_pipeline_layout_release);
+    if (descriptor.bindGroupLayouts) {
+        Vector<const wpe_webgpu_bind_group_layout*> groups;
+        for (auto& group : *descriptor.bindGroupLayouts) {
+            if (!isValidBindGroupLayout(group.get())) {
+                reportValidationError("Invalid WPE WebGPU pipeline bind group layout"_s);
+                return nullptr;
+            }
+            groups.append(static_cast<const WPEWebGPUBindGroupLayout&>(group.get()).native());
+        }
+        backing.reset(wpe_webgpu_pipeline_layout_create(native(), groups.span().data(), groups.size()));
+        if (!backing) {
+            reportInternalError("Native WPE WebGPU pipeline layout creation failed"_s);
+            return nullptr;
+        }
+    }
+
+    auto layout = adoptRef(*new WPEWebGPUPipelineLayout(WTF::move(backing)));
+    layout->setLabel(String { descriptor.label });
+    m_pipelineLayouts.add(layout.get());
+    return layout;
+}
+
+std::optional<const wpe_webgpu_pipeline_layout*> WPEPrototypeDeviceState::resolvePipelineLayout(const WeakPtr<PipelineLayout>& layout) const
+{
+    if (!native())
+        return std::nullopt;
+    // An unassigned WeakPtr has no implementation; an expired one still does.
+    if (layout.isHashTableEmptyValue())
+        return nullptr;
+    if (!layout || !m_pipelineLayouts.contains(*layout))
+        return std::nullopt;
+    return static_cast<const WPEWebGPUPipelineLayout&>(*layout).native();
 }
 
 } // namespace WebCore::WebGPU
