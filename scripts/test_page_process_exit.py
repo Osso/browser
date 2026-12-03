@@ -81,6 +81,33 @@ class PageExitTest(unittest.TestCase):
                 seat.key("Left", ("alt",))
                 wait_for_text(seat, "LANDING THREE")
 
+    def test_navigation_to_untitled_document_replaces_previous_identity(self):
+        binary = (TARGET / "release/browser").resolve()
+        with tempfile.TemporaryDirectory(dir=TARGET) as directory:
+            root = Path(directory)
+            pages = root / "pages"
+            pages.mkdir()
+            (pages / "first.html").write_text(
+                "<title>Original title</title><h1>FIRST DOCUMENT</h1>"
+            )
+            (pages / "next.html").write_text("<!doctype html><h1>NEXT DOCUMENT</h1>")
+            profile = root / "profile"
+            with (
+                serve_fixtures(pages) as server,
+                Seat([str(binary)], profile, scale=1) as seat,
+            ):
+                seat.wait_for_window("browser")
+                base = f"http://127.0.0.1:{server.server_port}"
+                navigate(seat, f"{base}/first.html")
+                wait_for_text(seat, "FIRST DOCUMENT")
+                navigate(seat, f"{base}/next.html")
+                wait_for_text(seat, "NEXT DOCUMENT")
+                seat.run("niri", "msg", "action", "close-window")
+                seat.wait_for_app_exit()
+            session = json.loads((profile / "data/browser/session.json").read_bytes())
+            (tab,) = session["windows"][0]["tabs"]
+            self.assertEqual((tab["url"], tab["title"]), (f"{base}/next.html", ""))
+
     def test_manual_reload_after_exit(self):
         binary = (TARGET / "release/browser").resolve()
         with (
