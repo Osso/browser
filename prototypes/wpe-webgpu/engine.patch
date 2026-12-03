@@ -53,15 +53,41 @@
  namespace WebGPU {
  class GPU;
  }
-@@ -466,7 +466,7 @@
+@@ -466,8 +466,8 @@
  #if ENABLE(WEBGL)
      WEBCORE_EXPORT virtual RefPtr<GraphicsContextGL> createGraphicsContextGL(const GraphicsContextGLAttributes&) const;
  #endif
 -#if HAVE(WEBGPU_IMPLEMENTATION)
+-    virtual RefPtr<WebGPU::GPU> createGPUForWebGPU() const { return nullptr; }
 +#if HAVE(WEBGPU_IMPLEMENTATION) || (PLATFORM(WPE) && ENABLE(GPU_PROCESS))
-     virtual RefPtr<WebGPU::GPU> createGPUForWebGPU() const { return nullptr; }
++    WEBCORE_EXPORT virtual RefPtr<WebGPU::GPU> createGPUForWebGPU() const;
  #endif
      virtual RefPtr<ShapeDetection::BarcodeDetector> createBarcodeDetector(const ShapeDetection::BarcodeDetectorOptions&) const;
+     virtual void getBarcodeDetectorSupportedFormats(CompletionHandler<void(Vector<ShapeDetection::BarcodeFormat>&&)>&&) const;
+--- a/Source/WebCore/page/ChromeClient.cpp
++++ b/Source/WebCore/page/ChromeClient.cpp
+@@ -39,6 +39,7 @@
+ #include "ScrollbarsController.h"
+ #include "ScrollingCoordinator.h"
+ #include "TextDetectorInterface.h"
++#include "WebGPU.h"
+ #include "WorkerClient.h"
+ 
+ #if ENABLE(WEBGL)
+@@ -50,6 +51,13 @@
+ ChromeClient::ChromeClient() = default;
+ 
+ ChromeClient::~ChromeClient() = default;
++
++#if HAVE(WEBGPU_IMPLEMENTATION) || (PLATFORM(WPE) && ENABLE(GPU_PROCESS))
++RefPtr<WebGPU::GPU> ChromeClient::createGPUForWebGPU() const
++{
++    return nullptr;
++}
++#endif
+ 
+ void ChromeClient::transcodeChosenFiles(Vector<String>&& transcodingPaths, String&& destinationUTI, String&& destinationExtension, CompletionHandler<void(Vector<String>&&)>&& completion)
+ {
 --- a/Source/WebCore/platform/GraphicsClient.h
 +++ b/Source/WebCore/platform/GraphicsClient.h
 @@ -57,7 +57,7 @@
