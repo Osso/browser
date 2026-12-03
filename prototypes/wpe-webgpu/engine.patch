@@ -244,3 +244,13 @@
      RefPtr<GPU> m_gpuForWebGPU;
  #endif
  };
+--- a/Source/WebKit/CMakeLists.txt
++++ b/Source/WebKit/CMakeLists.txt
+@@ -1534,3 +1534,7 @@
+         )
+     endif ()
+ endif ()
++
++if (WPE_WEBGPU_PROTOTYPE)
++    include("${WPE_WEBGPU_PROTOTYPE}/webcore/device-test.cmake")
++endif ()
