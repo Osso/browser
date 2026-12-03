@@ -63,6 +63,20 @@ fn ffi<T>(default: T, operation: impl FnOnce() -> T) -> T {
 }
 
 impl NativeBuffer {
+    pub(crate) fn copy_buffer(
+        &self,
+        device: &wgpu::Device,
+        usage: wgpu::BufferUsages,
+    ) -> Option<&wgpu::Buffer> {
+        if self.destroyed || self.mapping.is_some() {
+            return None;
+        }
+        if device != &self.device || !self.buffer.usage().contains(usage) {
+            return None;
+        }
+        Some(&self.buffer)
+    }
+
     fn create(device: &NativeDevice, size: u64, usage: u32, mapped: bool) -> Option<Self> {
         let usage = wgpu::BufferUsages::from_bits(usage)?;
         let descriptor = wgpu::BufferDescriptor {

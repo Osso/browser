@@ -1,6 +1,10 @@
 use super::NativeDevice;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 const DIMENSION_2D: u32 = 2;
 const FORMAT_RGBA8_UNORM: u32 = 1;
@@ -14,14 +18,14 @@ const SUPPORTED_USAGE: wgpu::TextureUsages = wgpu::TextureUsages::COPY_SRC
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct NativeTextureDescriptor {
-    width: u32,
-    height: u32,
-    depth_or_array_layers: u32,
-    mip_level_count: u32,
-    sample_count: u32,
-    dimension: u32,
-    format: u32,
-    usage: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) depth_or_array_layers: u32,
+    pub(crate) mip_level_count: u32,
+    pub(crate) sample_count: u32,
+    pub(crate) dimension: u32,
+    pub(crate) format: u32,
+    pub(crate) usage: u32,
 }
 
 impl NativeTextureDescriptor {
@@ -68,11 +72,27 @@ impl NativeTextureDescriptor {
 pub struct NativeTexture {
     texture: wgpu::Texture,
     device: wgpu::Device,
-    destroyed: bool,
+    destroyed: Arc<AtomicBool>,
 }
 
-/// wgpu's owning view retains a reference to the texture itself.
-pub type NativeTextureView = wgpu::TextureView;
+/// The view retains its texture and shares its logical destruction state.
+pub struct NativeTextureView {
+    view: wgpu::TextureView,
+    device: wgpu::Device,
+    destroyed: Arc<AtomicBool>,
+}
+
+impl NativeTextureView {
+    pub(crate) fn attachment(&self, device: &wgpu::Device) -> Option<&wgpu::TextureView> {
+        if self.destroyed.load(Ordering::Relaxed) || device != &self.device {
+            return None;
+        }
+        let usage = self.view.texture().usage();
+        usage
+            .contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
+            .then_some(&self.view)
+    }
+}
 
 fn with_error_scopes<T>(device: &wgpu::Device, operation: impl FnOnce() -> T) -> Option<T> {
     let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
@@ -108,23 +128,41 @@ impl NativeTexture {
         Some(Self {
             texture,
             device: device.device.clone(),
-            destroyed: false,
+            destroyed: Arc::new(AtomicBool::new(false)),
         })
     }
 
-    fn create_view(&self) -> Option<NativeTextureView> {
-        if self.destroyed {
+    pub(crate) fn for_device(
+        &self,
+        device: &wgpu::Device,
+        usage: wgpu::TextureUsages,
+    ) -> Option<&wgpu::Texture> {
+        if self.destroyed.load(Ordering::Relaxed) || device != &self.device {
             return None;
         }
-        with_error_scopes(&self.device, || {
+        self.texture
+            .usage()
+            .contains(usage)
+            .then_some(&self.texture)
+    }
+
+    fn create_view(&self) -> Option<NativeTextureView> {
+        if self.destroyed.load(Ordering::Relaxed) {
+            return None;
+        }
+        let view = with_error_scopes(&self.device, || {
             self.texture
                 .create_view(&wgpu::TextureViewDescriptor::default())
+        })?;
+        Some(NativeTextureView {
+            view,
+            device: self.device.clone(),
+            destroyed: Arc::clone(&self.destroyed),
         })
     }
 
     fn destroy(&mut self) {
-        if !self.destroyed {
-            self.destroyed = true;
+        if !self.destroyed.swap(true, Ordering::Relaxed) {
             self.texture.destroy();
         }
     }
@@ -271,7 +309,7 @@ mod tests {
     fn encode_clear(encoder: &mut wgpu::CommandEncoder, view: &NativeTextureView) {
         let [r, g, b, a] = RGBA.map(|channel| f64::from(channel) / 255.0);
         let attachment = wgpu::RenderPassColorAttachment {
-            view,
+            view: &view.view,
             depth_slice: None,
             resolve_target: None,
             ops: wgpu::Operations {
@@ -295,7 +333,7 @@ mod tests {
         let mut encoder = device.device.create_command_encoder(&Default::default());
         encode_clear(&mut encoder, view);
         encoder.copy_texture_to_buffer(
-            view.texture().as_image_copy(),
+            view.view.texture().as_image_copy(),
             wgpu::TexelCopyBufferInfo {
                 buffer: &buffer,
                 layout: wgpu::TexelCopyBufferLayout {
@@ -348,6 +386,7 @@ mod tests {
             let view = create_view(&texture);
             // Release does not destroy a texture retained by a native view.
             unsafe { wpe_webgpu_texture_release(Box::into_raw(texture)) };
+            assert!(view.attachment(&device.device).is_some());
             let buffer = clear_and_copy(&device, &view);
             assert_pixels(&device, &buffer, expected);
             unsafe { wpe_webgpu_texture_view_release(Box::into_raw(view)) };
@@ -448,6 +487,7 @@ mod tests {
             wpe_webgpu_texture_destroy(&mut *texture);
             assert!(wpe_webgpu_texture_create_view(&*texture).is_null());
         }
+        assert!(view.attachment(&device.device).is_none());
         assert!(
             with_error_scopes(&device.device, || {
                 let mut encoder = device.device.create_command_encoder(&Default::default());

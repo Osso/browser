@@ -1,4 +1,5 @@
 mod buffer;
+mod command;
 mod texture;
 
 use std::ffi::{CString, c_char};
