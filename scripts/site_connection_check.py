@@ -8,6 +8,7 @@ The test CA is trusted only inside this test's mount namespace.
 import argparse
 import functools
 import json
+import os
 import ssl
 import sys
 import tempfile
@@ -61,23 +62,30 @@ def make_certificate(directory):
             capture_output=True,
         )
 
+    def create_root(common_name, key, pem):
+        openssl(
+            "req",
+            "-config",
+            os.devnull,
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-days",
+            "2",
+            "-subj",
+            f"/CN={common_name}",
+            "-addext",
+            "basicConstraints=critical,CA:TRUE",
+            "-keyout",
+            key,
+            "-out",
+            pem,
+        )
+
     anchors = directory / "anchors"
     anchors.mkdir()
-    openssl(
-        "req",
-        "-x509",
-        "-newkey",
-        "rsa:2048",
-        "-nodes",
-        "-days",
-        "2",
-        "-subj",
-        "/CN=Private Seat CA",
-        "-keyout",
-        "root.key",
-        "-out",
-        "anchors/root.pem",
-    )
+    create_root("Private Seat CA", "root.key", "anchors/root.pem")
     for name, hostname in [
         ("valid", "localhost"),
         ("wrong-host", "wrong.localhost"),
@@ -115,20 +123,8 @@ def make_certificate(directory):
             "-out",
             f"{name}.pem",
         )
-    openssl(
-        "req",
-        "-x509",
-        "-newkey",
-        "rsa:2048",
-        "-nodes",
-        "-days",
-        "2",
-        "-subj",
-        "/CN=Untrusted Session Fixture CA",
-        "-keyout",
-        "untrusted-root.key",
-        "-out",
-        "untrusted-root.pem",
+    create_root(
+        "Untrusted Session Fixture CA", "untrusted-root.key", "untrusted-root.pem"
     )
     for name in ("trust-first", "trust-replacement"):
         openssl(
