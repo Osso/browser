@@ -3,6 +3,7 @@
 
 #include "WPEWebGPUDevice.h"
 #include "WPEWebGPUBindingLayoutEntries.h"
+#include "WPEWebGPUVertexInput.h"
 #include <WebCore/WebGPUBindGroupLayoutDescriptor.h>
 #include <WebCore/WebGPUPipelineLayoutDescriptor.h>
 #include <WebCore/WebGPURenderPipelineDescriptor.h>
@@ -60,24 +61,23 @@ bool isDefaultMultisample(const MultisampleState& multisample)
     return multisample.count == 1 && multisample.mask == 0xFFFFFFFF && !multisample.alphaToCoverageEnabled;
 }
 
-bool isReplaceBlend(const BlendComponent& component)
+bool matchesBlend(const BlendComponent& component, BlendFactor destination)
 {
-    return component.operation == BlendOperation::Add && component.srcFactor == BlendFactor::One && component.dstFactor == BlendFactor::Zero;
+    return component.operation == BlendOperation::Add && component.srcFactor == BlendFactor::One && component.dstFactor == destination;
 }
 
-std::optional<uint32_t> resolveFormat(const RenderPipelineDescriptor& descriptor)
+std::optional<bool> resolveBlend(const std::optional<BlendState>& blend)
 {
-    if (descriptor.depthStencil || !descriptor.vertex.buffers.isEmpty() || !descriptor.fragment)
-        return std::nullopt;
-    if ((descriptor.primitive && !isDefaultPrimitive(*descriptor.primitive)) || (descriptor.multisample && !isDefaultMultisample(*descriptor.multisample)))
-        return std::nullopt;
-    auto& targets = descriptor.fragment->targets;
-    if (targets.size() != 1 || !targets[0])
-        return std::nullopt;
-    auto& target = *targets[0];
-    if (target.writeMask != ColorWriteFlags_All || (target.blend && (!isReplaceBlend(target.blend->color) || !isReplaceBlend(target.blend->alpha))))
-        return std::nullopt;
-    switch (target.format) {
+    if (!blend || (matchesBlend(blend->color, BlendFactor::Zero) && matchesBlend(blend->alpha, BlendFactor::Zero)))
+        return false;
+    if (matchesBlend(blend->color, BlendFactor::OneMinusSrcAlpha) && matchesBlend(blend->alpha, BlendFactor::OneMinusSrcAlpha))
+        return true;
+    return std::nullopt;
+}
+
+std::optional<uint32_t> resolveFormat(TextureFormat format)
+{
+    switch (format) {
     case TextureFormat::Rgba8unorm:
         return WPE_WEBGPU_TEXTURE_FORMAT_RGBA8_UNORM;
     case TextureFormat::Bgra8unorm:
@@ -91,6 +91,27 @@ std::optional<uint32_t> resolveFormat(const RenderPipelineDescriptor& descriptor
     default:
         return std::nullopt;
     }
+}
+
+struct NativeColorTarget {
+    uint32_t format;
+    bool premultipliedBlend;
+};
+
+std::optional<NativeColorTarget> resolveColorTarget(const RenderPipelineDescriptor& descriptor)
+{
+    if (descriptor.depthStencil || !descriptor.fragment)
+        return std::nullopt;
+    if ((descriptor.primitive && !isDefaultPrimitive(*descriptor.primitive)) || (descriptor.multisample && !isDefaultMultisample(*descriptor.multisample)))
+        return std::nullopt;
+    auto& targets = descriptor.fragment->targets;
+    if (targets.size() != 1 || !targets[0] || targets[0]->writeMask != ColorWriteFlags_All)
+        return std::nullopt;
+    auto format = resolveFormat(targets[0]->format);
+    auto blend = resolveBlend(targets[0]->blend);
+    if (!format || !blend)
+        return std::nullopt;
+    return NativeColorTarget { *format, *blend };
 }
 
 struct NativeStage {
@@ -150,8 +171,11 @@ private:
 
 RefPtr<RenderPipeline> createWPEPrototypeRenderPipeline(WPEPrototypeDeviceState& state, const RenderPipelineDescriptor& descriptor)
 {
-    auto format = resolveFormat(descriptor);
-    if (!state.native() || !format)
+    auto target = resolveColorTarget(descriptor);
+    if (!state.native() || !target)
+        return nullptr;
+    auto vertexInput = WPEWebGPUVertexInput::convert(descriptor.vertex);
+    if (!vertexInput)
         return nullptr;
     auto layout = state.resolvePipelineLayout(descriptor.layout);
     if (!layout)
@@ -160,7 +184,8 @@ RefPtr<RenderPipeline> createWPEPrototypeRenderPipeline(WPEPrototypeDeviceState&
     auto fragment = resolveStage(state, *descriptor.fragment);
     if (!vertex || !fragment)
         return nullptr;
-    NativePipeline backing(wpe_webgpu_render_pipeline_create(state.native(), vertex->module, vertex->entryBytes(), vertex->entry.length(), fragment->module, fragment->entryBytes(), fragment->entry.length(), *format, *layout), wpe_webgpu_render_pipeline_release);
+    auto buffers = vertexInput->nativeBuffers();
+    NativePipeline backing(wpe_webgpu_render_pipeline_create_with_inputs(state.native(), vertex->module, vertex->entryBytes(), vertex->entry.length(), fragment->module, fragment->entryBytes(), fragment->entry.length(), target->format, *layout, buffers.span().data(), buffers.size(), target->premultipliedBlend), wpe_webgpu_render_pipeline_release);
     if (!backing)
         return nullptr;
     auto pipeline = adoptRef(*new WPEWebGPURenderPipeline(state, WTF::move(backing)));
