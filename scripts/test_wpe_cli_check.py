@@ -1,5 +1,3 @@
-import io
-import json
 import subprocess
 import sys
 import unittest
@@ -36,11 +34,7 @@ def check_control(title, diagnostic):
     seat.__enter__.return_value.run.side_effect = reply
     with (
         patch.object(probe, "Seat", return_value=seat),
-        patch.object(
-            probe,
-            "urlopen",
-            return_value=io.BytesIO(json.dumps({"value": {"ready": True}}).encode()),
-        ),
+        patch.object(probe, "wait_for_driver"),
         unittest.TestCase().assertRaisesRegex(AssertionError, diagnostic),
     ):
         probe.check(Path("."))

@@ -7,10 +7,9 @@ import os
 from pathlib import Path
 import socket
 import threading
-import time
-from urllib.request import urlopen
 
 from seat import ROOT, Seat
+from webdriver_fixture import wait_for_driver
 
 
 class Fixture(http.server.BaseHTTPRequestHandler):
@@ -48,18 +47,7 @@ def check(out):
             env=env,
             scale=1,
         ) as seat:
-            deadline = time.monotonic() + 10
-            while time.monotonic() < deadline:
-                try:
-                    with urlopen(
-                        f"http://127.0.0.1:{port}/status", timeout=1
-                    ) as response:
-                        if json.load(response)["value"]["ready"]:
-                            break
-                except OSError:
-                    time.sleep(0.1)
-            else:
-                raise RuntimeError("private WPEWebDriver did not become ready")
+            wait_for_driver(f"http://127.0.0.1:{port}")
             command = [
                 cli,
                 "--browser",

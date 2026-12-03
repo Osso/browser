@@ -13,19 +13,16 @@ import socket
 import subprocess
 import sys
 import tempfile
-import time
 from pathlib import Path
-from urllib.error import HTTPError, URLError
-from urllib.request import ProxyHandler, Request, build_opener
 
 from layout import ROOT, page_crop
 from seat import Seat, is_unused_tmp_directory
 from site_connection_check import SiteCheck, make_certificate, serve_page
 from toolbar_check import ocr
+from webdriver_fixture import wait_for_driver, webdriver_ok
 
 ADMIN_URL = "about:certificates"
 ADMIN_DENIED = "open a normal browser window to manage site certificate approvals"
-OPENER = build_opener(ProxyHandler({}))
 
 
 def profile_environment(profile):
@@ -34,38 +31,6 @@ def profile_environment(profile):
         for name in ("DATA", "CONFIG", "CACHE", "STATE")
     }
     return dict(env, HOME=str(profile), RUST_LOG="browser=debug,warn")
-
-
-def webdriver_request(base, path, method="GET", body=None, timeout=30):
-    request = Request(
-        base + path,
-        data=json.dumps(body).encode() if body is not None else None,
-        headers={"Content-Type": "application/json"},
-        method=method,
-    )
-    try:
-        response = OPENER.open(request, timeout=timeout)
-    except HTTPError as error:
-        response = error
-    with response:
-        return response.status, json.load(response)["value"]
-
-
-def webdriver_ok(base, path, method="GET", body=None, timeout=30):
-    status, value = webdriver_request(base, path, method, body, timeout)
-    assert status == 200, (path, status, value)
-    return value
-
-
-def wait_for_driver(base):
-    deadline = time.monotonic() + 10
-    while time.monotonic() < deadline:
-        try:
-            if webdriver_ok(base, "/status", timeout=1)["ready"]:
-                return
-        except URLError:
-            time.sleep(0.1)
-    raise AssertionError("private WPEWebDriver did not become ready")
 
 
 def check_automation(binary, out, env, http_url, tls_url, received):
