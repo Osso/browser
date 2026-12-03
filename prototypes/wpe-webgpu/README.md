@@ -17,7 +17,8 @@ cmake -S "$S" -B "$T/build" -G Ninja -DPORT=WPE -DCMAKE_BUILD_TYPE=Release \
   -DENABLE_INTROSPECTION=OFF -DENABLE_DOCUMENTATION=OFF -DENABLE_SPEECH_SYNTHESIS=OFF \
   -DENABLE_BUBBLEWRAP_SANDBOX=ON -DENABLE_MINIBROWSER=ON \
   -DWPE_WEBGPU_PROTOTYPE="$P" -DWPE_WEBGPU_NATIVE_DIR="$T/native/debug"
-cmake --build "$T/build" -j6 --target MiniBrowser WebProcess NetworkProcess GPUProcess
+cmake --build "$T/build" -j6 --target install
+python prototypes/wpe-webgpu/probe_adapter.py "$T"
 ```
 
 Do not set `ENABLE_WEBGPU=ON` to select the Linux backend: in this upstream tree that switch builds the separate Apple WebGPU library. The prototype uses WebCore's existing WebGPU DOM and WebKit's GPU process instead. Only the patched engine changes the default runtime feature. The release browser continues to use its normal engine unless launched explicitly against the test build.
@@ -31,7 +32,9 @@ Do not set `ENABLE_WEBGPU=ON` to select the Linux backend: in this upstream tree
 
 ## Capability matrix
 
-This matrix describes inspected code, not a new runtime result. The saved site files under `target/halcyon-engine/` are local audit artifacts, not tracked fixtures.
+The page-level adapter probe passed on the Radeon 890M: `maxTextureDimension2D=16384`, `maxBufferSize=2147483647`. The browser, web process, network process and GPU process all mapped the prototype WPE library. In a separate loopback run `requestDevice()` rejected with `OperationError`. No site-rendering pass is claimed. The saved site files under `target/halcyon-engine/` are local audit artifacts, not tracked fixtures.
+
+Do not load public pages in this prototype yet. In the loopback run, `/proc` showed that the GPU process shared the browser's mount, PID and network namespaces and had `Seccomp: 0`. The web process had distinct namespaces and `Seccomp: 2`. Enabling the WebKit bubblewrap build option alone did not confine the GPU process.
 
 | Capability | Evidence and status |
 | --- | --- |
