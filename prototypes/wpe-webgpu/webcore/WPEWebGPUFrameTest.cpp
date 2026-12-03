@@ -3,12 +3,16 @@
 #include "config.h"
 #include "WPEWebGPUCommandEncoder.h"
 #include "WPEWebGPUDevice.h"
-#include "WPEWebGPUQueue.h"
+#include "WPEWebGPUPrivateDevice.h"
+#include "WPEWebGPUSurface.h"
 
+#include <WebCore/DMABufBufferAttributes.h>
 #include <WebCore/WebGPUBufferDescriptor.h>
+#include <WebCore/WebGPUCanvasConfiguration.h>
 #include <WebCore/WebGPUCommandBufferDescriptor.h>
 #include <WebCore/WebGPUImageCopyBuffer.h>
 #include <WebCore/WebGPUImageCopyTexture.h>
+#include <WebCore/WebGPUQueue.h>
 #include <WebCore/WebGPURenderPassDescriptor.h>
 #include <WebCore/WebGPURenderPipelineDescriptor.h>
 #include <WebCore/WebGPUShaderModuleDescriptor.h>
@@ -111,22 +115,28 @@ struct ExportedFrame {
     UnixFileDescriptor fd;
 };
 
-bool exportFrame(WPEPrototypeDeviceState& state, Texture& texture, ExportedFrame& frame)
+bool takeFrame(CompositorIntegration& compositor, PresentationContext& surface, Texture& texture, ExportedFrame& frame)
 {
-    if (!state.exportSubmittedFrame(texture, frame.metadata))
-        return fail("submitted frame DMA-BUF export failed");
-    frame.fd = UnixFileDescriptor { frame.metadata.fd, UnixFileDescriptor::Adopt };
+    auto attributes = compositor.takeDisplayBuffer();
+    if (!attributes)
+        return fail("compositor did not export the submitted frame");
+    if (attributes->fds.size() != 1 || attributes->offsets.size() != 1 || attributes->strides.size() != 1 || attributes->size.isEmpty())
+        return fail("compositor exported invalid single-plane DMA-BUF attributes");
+
+    frame.fd = WTF::move(attributes->fds[0]);
+    frame.metadata = { frame.fd.value(), attributes->fourcc.value,
+        static_cast<uint32_t>(attributes->size.width()), static_cast<uint32_t>(attributes->size.height()),
+        attributes->offsets[0], attributes->strides[0], attributes->modifier };
     int flags = fcntl(frame.fd.value(), F_GETFD);
     if (flags < 0 || !(flags & FD_CLOEXEC))
         return fail("frame export did not return a valid close-on-exec FD");
 
-    wpe_webgpu_dmabuf_frame repeated { -1, 0, 0, 0, 0, 0, 0 };
-    if (state.exportSubmittedFrame(texture, repeated)) {
-        UnixFileDescriptor unexpected { repeated.fd, UnixFileDescriptor::Adopt };
+    if (compositor.takeDisplayBuffer())
         return fail("already exported texture allowed a second export");
-    }
-    if (repeated.fd != -1 || texture.createView(std::nullopt))
-        return fail("already exported texture returned another frame FD or view");
+    if (surface.getCurrentTexture(0))
+        return fail("surface allocated another texture before presentation");
+    if (texture.createView(std::nullopt))
+        return fail("already exported texture allowed another view");
     return true;
 }
 
@@ -166,7 +176,7 @@ bool verifyReadback(Buffer& buffer, const Readback& expected)
     return matches;
 }
 
-bool validateAndExportFrame(WPEPrototypeDeviceState& state, Queue& queue, Texture& texture, const std::array<uint8_t, 4>& texelBytes, ExportedFrame& frame)
+bool validateAndPresentFrame(WPEPrototypeDeviceState& state, Queue& queue, CompositorIntegration& compositor, PresentationContext& surface, Texture& texture, const std::array<uint8_t, 4>& texelBytes, ExportedFrame& frame)
 {
     // Only the readback buffer receives CPU data. The exported texture is the
     // original render attachment, never a copy or upload of the mapped bytes.
@@ -199,8 +209,9 @@ bool validateAndExportFrame(WPEPrototypeDeviceState& state, Queue& queue, Textur
     bool recorded = popSuccessfulScope(state);
     if (!pending || !recorded)
         return fail("pre-export pending texture copy encoding failed");
-    if (!exportFrame(state, texture, frame))
+    if (!takeFrame(compositor, surface, texture, frame))
         return false;
+    surface.present(0, true);
 
     state.pushErrorScope(ErrorFilter::Validation);
     queue.submit({ *pending });
@@ -280,6 +291,47 @@ bool presentPair(const char* program, const char* renderPath, const ExportedFram
     return true;
 }
 
+RefPtr<Texture> currentFrame(PresentationContext& surface)
+{
+    auto texture = surface.getCurrentTexture(0);
+    if (!texture || surface.getCurrentTexture(0).get() != texture.get() || !texture->createView(std::nullopt)) {
+        fail("surface did not return the same live current texture twice");
+        return nullptr;
+    }
+    return texture;
+}
+
+bool verifyUnconfigured(CompositorIntegration& compositor, PresentationContext& surface)
+{
+    return (!surface.getCurrentTexture(0) && !compositor.takeDisplayBuffer())
+        || fail("unconfigured surface returned a texture or display buffer");
+}
+
+bool verifyConfigurationReset(CompositorIntegration& compositor, PresentationContext& surface, const CanvasConfiguration& configuration)
+{
+    auto texture = currentFrame(surface);
+    if (!texture)
+        return false;
+    auto incompatible = configuration;
+    incompatible.format = TextureFormat::R8unorm;
+    if (surface.configure(incompatible))
+        return fail("surface accepted an incompatible format");
+    if (texture->createView(std::nullopt))
+        return fail("failed configuration did not invalidate the previous texture");
+    if (!verifyUnconfigured(compositor, surface))
+        return false;
+
+    if (!surface.configure(configuration))
+        return fail("surface did not recover after failed configuration");
+    auto recovered = currentFrame(surface);
+    if (!recovered || recovered.get() == texture.get())
+        return fail("reconfigured surface did not allocate a fresh texture");
+    surface.unconfigure();
+    if (recovered->createView(std::nullopt))
+        return fail("unconfigure did not invalidate the current texture");
+    return verifyUnconfigured(compositor, surface);
+}
+
 bool producePair(const char* renderPath, const char* presenter, TextureFormat format)
 {
     UnixFileDescriptor renderNode { open(renderPath, O_RDWR | O_CLOEXEC), UnixFileDescriptor::Adopt };
@@ -291,27 +343,52 @@ bool producePair(const char* renderPath, const char* presenter, TextureFormat fo
     std::unique_ptr<wpe_webgpu_adapter, decltype(&wpe_webgpu_adapter_destroy)> adapter(wpe_webgpu_adapter_create(WPE_WEBGPU_POWER_DEFAULT, false), wpe_webgpu_adapter_destroy);
     if (!adapter)
         return fail("hardware adapter unavailable");
-    auto state = createWPEPresentDeviceState(adapter.get(), renderNode.value());
+    auto device = createWPEPrivatePresentDevice(adapter.get(), renderNode.value());
+    auto* state = device ? wpePresentDeviceState(*device) : nullptr;
     if (!state)
         return fail("present-capable device creation failed");
-    auto queue = createWPEPrototypeQueue(*state);
-    auto control = state->createPresentTexture(width, height, { TextureUsage::RenderAttachment, TextureUsage::CopySource }, format);
-    auto pattern = state->createPresentTexture(width, height, { TextureUsage::RenderAttachment, TextureUsage::CopySource }, format);
-    auto pipeline = quadrantPipeline(*state, format);
-    if (!control || !pattern || !pipeline)
-        return fail("present texture or quadrant shader pipeline creation failed");
-
-    if (!render(*state, queue, *control, nullptr) || !render(*state, queue, *pattern, pipeline.get()))
+    auto queue = device->queue();
+    auto compositor = createWPECompositorIntegration();
+    auto surface = createWPEPresentationContext(compositor);
+    if (!surface || !compositor->setDrawingBufferSize(width / 2, height / 2))
+        return fail("surface creation or initial size failed");
+    if (!verifyUnconfigured(compositor, *surface))
         return false;
+
+    const CanvasConfiguration configuration { *device, format, { TextureUsage::RenderAttachment, TextureUsage::CopySource }, { },
+        PredefinedColorSpace::SRGB, CanvasToneMappingMode::Standard, CanvasAlphaMode::Opaque };
+    if (!surface->configure(configuration))
+        return fail("surface configuration failed");
+    auto beforeResize = currentFrame(*surface);
+    if (!beforeResize || !compositor->setDrawingBufferSize(width, height))
+        return fail("configured surface resize failed");
+    if (beforeResize->createView(std::nullopt))
+        return fail("resize did not invalidate the previous texture");
+
+    auto control = currentFrame(*surface);
+    auto pipeline = quadrantPipeline(*state, format);
+    if (!control || control.get() == beforeResize.get() || !pipeline)
+        return fail("resized frame or quadrant shader pipeline creation failed");
+    ExportedFrame first, second;
+    if (!render(*state, queue, *control, nullptr)
+        || !validateAndPresentFrame(*state, queue, compositor, *surface, *control, { 255, 0, 255, 255 }, first))
+        return false;
+
+    auto pattern = currentFrame(*surface);
+    if (!pattern || pattern.get() == control.get())
+        return fail("surface did not allocate a distinct texture after presentation");
     // The visible center is yellow in both formats, but its stored red and
     // blue channels have different byte positions. Magenta is unchanged.
     const std::array<uint8_t, 4> yellow = format == TextureFormat::Bgra8unorm
         ? std::array<uint8_t, 4> { 0, 255, 255, 255 }
         : std::array<uint8_t, 4> { 255, 255, 0, 255 };
-    ExportedFrame first, second;
-    if (!validateAndExportFrame(*state, queue, *control, { 255, 0, 255, 255 }, first)
-        || !validateAndExportFrame(*state, queue, *pattern, yellow, second) || !verifyPair(first, second, format))
+    if (!render(*state, queue, *pattern, pipeline.get())
+        || !validateAndPresentFrame(*state, queue, compositor, *surface, *pattern, yellow, second)
+        || !verifyPair(first, second, format))
         return false;
+    if (!verifyConfigurationReset(compositor, *surface, configuration))
+        return false;
+    std::printf("Verified surface lifecycle\n");
     std::printf("Verified exported DRM fourcc: %u\n", first.metadata.format);
     // Both textures and both exported FDs remain alive through the child's exit.
     return presentPair(presenter, renderPath, first, second);
