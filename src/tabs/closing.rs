@@ -112,10 +112,19 @@ impl TabTree {
         }
         let parent = self.nodes[plan.removed.start].parent;
         self.nodes.drain(plan.removed);
-        self.recent_tabs.retain(|id| !plan.doomed.contains(id));
+        self.forget_closed_tabs(&plan.doomed);
         self.clear_empty_fold(parent);
         self.enforce_depth_limit();
         plan.doomed
+    }
+
+    fn forget_closed_tabs(&mut self, doomed: &[TabId]) {
+        if let [id] = doomed {
+            self.recent_tabs.retain(|recent| recent != id);
+            return;
+        }
+        let closed: HashSet<_> = doomed.iter().copied().collect();
+        self.recent_tabs.retain(|id| !closed.contains(id));
     }
 
     pub fn replace_parent(&mut self, id: TabId, replacement: TabId) {

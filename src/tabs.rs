@@ -1122,6 +1122,25 @@ mod tests {
     }
 
     #[test]
+    fn closing_branch_prunes_only_its_tabs_from_recent_history() {
+        let mut tree = tree();
+        tree.insert(6, 0, Placement::PanelEnd);
+        for id in [5, 1, 3, 6, 2, 4, 5] {
+            tree.activate(id, id, Expansion::default(), false);
+        }
+        let policy = ClosePolicy {
+            children: CloseChildren::All,
+            ..ClosePolicy::default()
+        };
+        let plan = tree.plan_close(1, policy).unwrap();
+        assert_eq!(tree.remove(plan), [1, 2, 3, 4]);
+        assert_eq!(tree.recent_in_panel(0).collect::<Vec<_>>(), [5, 6]);
+        let plan = tree.plan_close(5, policy).unwrap();
+        assert_eq!(tree.remove(plan), [5]);
+        assert_eq!(tree.recent_in_panel(0).collect::<Vec<_>>(), [6]);
+    }
+
+    #[test]
     fn close_warning_detects_folds_above_and_inside_removal_range() {
         let mut tree = tree();
         let all = ClosePolicy {
