@@ -112,8 +112,8 @@ async function transfer(device, queue, payload) {
 
 async function probePageDevice(adapter) {
   const requiredLimits = {
-    maxTextureDimension2D: adapter.limits.maxTextureDimension2D,
-    maxBufferSize: adapter.limits.maxBufferSize
+    maxTextureDimension2D: 8192,
+    maxBufferSize: 268435456
   };
   const device = await bounded(adapter.requestDevice({requiredLimits}), 'device', 5000);
   const queue = device.queue;
@@ -139,7 +139,8 @@ async function probePageDevice(adapter) {
   // Wait for the host to identify and inspect the GPU process before the
   // ordinary descriptor validation check. No operations use the invalid buffer.
   const ready = await bounded(fetch('/device-ready', {
-    method: 'POST', body: JSON.stringify({...requiredLimits, requestDevice: report})
+    method: 'POST', body: JSON.stringify({maxTextureDimension2D: adapter.limits.maxTextureDimension2D,
+      maxBufferSize: adapter.limits.maxBufferSize, requestDevice: report})
   }), 'host inspection', 15000);
   if (!ready.ok) throw Error('host inspection failed');
   device.pushErrorScope('validation');
@@ -420,7 +421,12 @@ def require_device_start(report, adapter_limits):
         if report.get(name) is not True:
             raise RuntimeError(f"device {name} check failed: {report}")
     limits = report.get("limits")
-    if not valid_limits(limits) or limits != adapter_limits:
+    expected = {"maxTextureDimension2D": 8192, "maxBufferSize": 268435456}
+    if (
+        not valid_limits(limits)
+        or limits != expected
+        or any(limits[name] > adapter_limits[name] for name in LIMIT_NAMES)
+    ):
         raise RuntimeError(f"device did not grant the requested limits: {limits}")
     require_transfer(report.get("before"), "before")
     if report.get("lost") is not False or report.get("uncapturedErrors") != []:
@@ -450,8 +456,12 @@ def require_device_checkpoint(report):
 
 
 def require_page(report, canvas, device=False):
-    if not valid_limits(report) or "error" in report:
+    if not valid_limits(report):
         raise RuntimeError(f"page did not obtain adapter limits: {report}")
+    if "error" in report:
+        raise RuntimeError(
+            f"page operation failed after adapter discovery: {report['error']}"
+        )
     if canvas:
         require_surface(report.get("htmlCanvas"), "HTMLCanvasElement")
         require_surface(report.get("offscreenCanvas"), "OffscreenCanvas")

@@ -55,7 +55,7 @@ def device_result():
             "limitsInstance": True,
             "queueInstance": True,
             "stableQueue": True,
-            "limits": {"maxTextureDimension2D": 16384, "maxBufferSize": 2147483647},
+            "limits": {"maxTextureDimension2D": 8192, "maxBufferSize": 268435456},
             "before": {
                 "bytes": [170, 187, 204, 221, 1, 2, 3, 4, 5, 6, 7, 8, 17, 34, 51, 68],
                 "scopeClear": True,
@@ -176,7 +176,8 @@ class AdapterProbeTest(unittest.TestCase):
             ("limits", {}),
             ("limits", {"maxTextureDimension2D": 8192, "maxBufferSize": 2147483647}),
             ("limits", {"maxTextureDimension2D": 16384, "maxBufferSize": 0}),
-            ("limits", {"maxTextureDimension2D": 16384, "maxBufferSize": 2147483647.0}),
+            ("limits", {"maxTextureDimension2D": 8192, "maxBufferSize": 268435456.0}),
+            ("limits", {"maxTextureDimension2D": 16384, "maxBufferSize": 2147483647}),
         ):
             with self.subTest(name=name, value=value):
                 result = device_result()
