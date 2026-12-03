@@ -119,9 +119,10 @@ def click_label(seat: Seat, word: str):
 def choose_ca(seat: Seat, pem: Path) -> tuple[str, str]:
     click_label(seat, "Choose")
     wait_for_text(seat, "Choose a CA certificate")
-    seat.key("l", ("ctrl",))
-    seat.type(str(pem))
-    seat.key("Return")
+    click_label(seat, "Home")
+    wait_for_text(seat, pem.name)
+    click_label(seat, pem.name)
+    seat.click(1230, 22)  # Zenity's OK button on the 1280x720 private seat.
     preview = wait_for_text(seat, "Review certificate before import")
     image = seat.screenshot("certificate-preview")
     return preview, preview_fingerprint(seat, image)
