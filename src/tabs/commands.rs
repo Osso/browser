@@ -112,14 +112,26 @@ impl TabTree {
     }
 
     pub fn fold_inactive(&mut self, panel: PanelId, active: TabId) {
-        let parents: Vec<_> = self
-            .rows(panel)
-            .into_iter()
-            .filter(|row| row.is_parent && !self.branch(row.id).contains(&active))
-            .map(|row| row.id)
-            .collect();
-        for id in parents {
-            self.set_folded(id, true);
+        let rows = self.unfolded_rows(panel);
+        let active_index = rows.iter().position(|row| row.id == active);
+        let nodes = self
+            .nodes
+            .iter_mut()
+            .filter(|node| !node.pinned && node.panel == panel);
+        let mut hidden_end = 0;
+        for (index, (row, node)) in rows.into_iter().zip(nodes).enumerate() {
+            if index < hidden_end {
+                continue;
+            }
+            let branch = index..=index + row.branch_len;
+            if row.folded {
+                hidden_end = branch.end() + 1;
+            }
+            // Only branches visible before this command are eligible for folding.
+            let contains_active = active_index.is_some_and(|active| branch.contains(&active));
+            if row.is_parent && !contains_active {
+                node.folded = true;
+            }
         }
     }
 
@@ -280,6 +292,30 @@ mod tests {
         assert_eq!(tree.ordered_unpinned(Some(0), false), [2, 4, 3, 1]);
         assert!(tree.reposition(2, TreeMove::Down));
         assert_eq!(tree.ordered_unpinned(Some(0), false), [1, 2, 4, 3]);
+    }
+
+    #[test]
+    fn fold_inactive_respects_original_visibility_and_hidden_active_tab() {
+        let mut tree = TabTree::new();
+        for root in [1, 4, 7] {
+            tree.insert(root, 0, Placement::PanelEnd);
+            tree.insert(root + 1, 0, Placement::LastChildOf(root));
+            tree.insert(root + 2, 0, Placement::LastChildOf(root + 1));
+        }
+        tree.fold(1);
+        tree.fold(4);
+        tree.insert(10, 1, Placement::PanelEnd);
+        tree.insert(11, 1, Placement::LastChildOf(10));
+        tree.fold_inactive(0, 3);
+        assert_eq!(tree.folded_parents().collect::<Vec<_>>(), [1, 4, 7, 8]);
+        tree.set_flat(true);
+        tree.fold_inactive(1, 3);
+        tree.set_flat(false);
+        assert!(!tree.is_folded(10));
+        tree.set_folded(1, false);
+        assert!(!tree.is_folded(2));
+        tree.set_folded(4, false);
+        assert!(!tree.is_folded(5));
     }
 
     #[test]
