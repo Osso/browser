@@ -57,9 +57,9 @@ make -C prototypes/wpe-webgpu/dmabuf-consumer test
 
 Override `RENDER_NODE` to select another existing render node. The fixture
 allocates two real single-plane linear GBM buffers (ABGR8888 and ARGB8888),
-checks their plane count and modifier, writes a nonuniform 17×11 pixel pattern
-through GBM, and exports the actual descriptor and plane metadata to a separate
-consumer process. The marked center has RGBA `0x2165c387` in both formats.
+checks their plane count and modifier, renders a nonuniform 17×11 pixel pattern
+with GLES, waits for completion, and exports the actual descriptor and plane
+metadata to a separate consumer process. The marked center has RGBA `0x2165c387` in both formats.
 Each consumer must accept the correct pixel and reject a red/blue-swapped
 expectation. The complete fixture test has a 45-second outer timeout.
 

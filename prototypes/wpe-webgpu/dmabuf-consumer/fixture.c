@@ -1,3 +1,8 @@
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <GLES3/gl3.h>
+
+#include <GLES2/gl2ext.h>
 #include <drm_fourcc.h>
 #include <gbm.h>
 
@@ -47,8 +52,64 @@ static void check_consumer(const char *consumer, int render_fd,
           "unexpected consumer exit status");
 }
 
+static void render_fixture(EGLDisplay display, struct gbm_bo *bo) {
+  int fd = gbm_bo_get_fd_for_plane(bo, 0);
+  require(fd >= 0, "fixture export failed");
+  const EGLAttrib attributes[] = {
+      EGL_WIDTH,
+      gbm_bo_get_width(bo),
+      EGL_HEIGHT,
+      gbm_bo_get_height(bo),
+      EGL_LINUX_DRM_FOURCC_EXT,
+      gbm_bo_get_format(bo),
+      EGL_DMA_BUF_PLANE0_FD_EXT,
+      fd,
+      EGL_DMA_BUF_PLANE0_PITCH_EXT,
+      gbm_bo_get_stride_for_plane(bo, 0),
+      EGL_DMA_BUF_PLANE0_OFFSET_EXT,
+      gbm_bo_get_offset(bo, 0),
+      EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT,
+      0,
+      EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT,
+      0,
+      EGL_NONE,
+  };
+  EGLImage image = eglCreateImage(display, EGL_NO_CONTEXT,
+                                  EGL_LINUX_DMA_BUF_EXT, NULL, attributes);
+  close(fd);
+  require(image != EGL_NO_IMAGE, "fixture EGLImage import failed");
+  PFNGLEGLIMAGETARGETTEXTURE2DOESPROC attach =
+      (PFNGLEGLIMAGETARGETTEXTURE2DOESPROC)eglGetProcAddress(
+          "glEGLImageTargetTexture2DOES");
+  require(attach != NULL, "fixture texture attach unavailable");
+  GLuint texture, framebuffer;
+  glGenTextures(1, &texture);
+  glBindTexture(GL_TEXTURE_2D, texture);
+  attach(GL_TEXTURE_2D, image);
+  glGenFramebuffers(1, &framebuffer);
+  glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                         texture, 0);
+  require(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE,
+          "fixture framebuffer incomplete");
+  glDisable(GL_DITHER);
+  glClearColor(0, 0, 0, 1);
+  glClear(GL_COLOR_BUFFER_BIT);
+  glEnable(GL_SCISSOR_TEST);
+  glScissor(gbm_bo_get_width(bo) / 2, gbm_bo_get_height(bo) / 2, 1, 1);
+  glClearColor(0x21 / 255.0f, 0x65 / 255.0f, 0xc3 / 255.0f, 0x87 / 255.0f);
+  glClear(GL_COLOR_BUFFER_BIT);
+  glDisable(GL_SCISSOR_TEST);
+  glFinish();
+  require(glGetError() == GL_NO_ERROR, "fixture rendering failed");
+  glDeleteFramebuffers(1, &framebuffer);
+  glDeleteTextures(1, &texture);
+  require(eglDestroyImage(display, image), "fixture image destruction failed");
+}
+
 static void test_format(const char *consumer, int render_fd,
-                        struct gbm_device *gbm, uint32_t format) {
+                        struct gbm_device *gbm, EGLDisplay display,
+                        uint32_t format) {
   const uint64_t linear = DRM_FORMAT_MOD_LINEAR;
   const uint32_t width = 17, height = 11;
   struct gbm_bo *bo = gbm_bo_create_with_modifiers2(
@@ -56,22 +117,7 @@ static void test_format(const char *consumer, int render_fd,
   require(bo != NULL, "linear allocation failed");
   require(gbm_bo_get_plane_count(bo) == 1 && gbm_bo_get_modifier(bo) == linear,
           "unexpected plane count or modifier");
-  uint32_t map_stride;
-  void *map_data;
-  uint8_t *pixels = gbm_bo_map(bo, 0, 0, width, height, GBM_BO_TRANSFER_WRITE,
-                               &map_stride, &map_data);
-  require(pixels != NULL, "map failed");
-  for (uint32_t y = 0; y < height; ++y) {
-    for (uint32_t x = 0; x < width; ++x) {
-      uint8_t *p = pixels + y * map_stride + x * 4;
-      int center = x == width / 2 && y == height / 2;
-      p[0] = center ? (format == DRM_FORMAT_ABGR8888 ? 0x21 : 0xc3) : 0;
-      p[1] = center ? 0x65 : 0;
-      p[2] = center ? (format == DRM_FORMAT_ABGR8888 ? 0xc3 : 0x21) : 0;
-      p[3] = center ? 0x87 : 0xff;
-    }
-  }
-  gbm_bo_unmap(bo, map_data);
+  render_fixture(display, bo);
   printf("fixture FourCC=0x%08" PRIx32 "\n", format);
   fflush(stdout);
   check_consumer(consumer, render_fd, bo, "0x2165c387", 0);
@@ -85,8 +131,30 @@ int main(int argc, char **argv) {
   require(render_fd >= 0, "open render node failed");
   struct gbm_device *gbm = gbm_create_device(render_fd);
   require(gbm != NULL, "gbm_create_device failed");
-  test_format(argv[1], render_fd, gbm, DRM_FORMAT_ABGR8888);
-  test_format(argv[1], render_fd, gbm, DRM_FORMAT_ARGB8888);
+  EGLDisplay display = eglGetPlatformDisplay(EGL_PLATFORM_GBM_KHR, gbm, NULL);
+  require(display != EGL_NO_DISPLAY && eglInitialize(display, NULL, NULL),
+          "fixture EGL initialization failed");
+  require(eglBindAPI(EGL_OPENGL_ES_API), "fixture EGL API binding failed");
+  const EGLint config_attributes[] = {EGL_SURFACE_TYPE, 0, EGL_RENDERABLE_TYPE,
+                                      EGL_OPENGL_ES3_BIT, EGL_NONE};
+  EGLConfig config;
+  EGLint count;
+  require(eglChooseConfig(display, config_attributes, &config, 1, &count) &&
+              count == 1,
+          "fixture EGL config unavailable");
+  const EGLint context_attributes[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
+  EGLContext context =
+      eglCreateContext(display, config, EGL_NO_CONTEXT, context_attributes);
+  require(context != EGL_NO_CONTEXT &&
+              eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, context),
+          "fixture context unavailable");
+  test_format(argv[1], render_fd, gbm, display, DRM_FORMAT_ABGR8888);
+  test_format(argv[1], render_fd, gbm, display, DRM_FORMAT_ARGB8888);
+  require(
+      eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT),
+      "fixture context release failed");
+  require(eglDestroyContext(display, context) && eglTerminate(display),
+          "fixture EGL cleanup failed");
   gbm_device_destroy(gbm);
   close(render_fd);
   return 0;
