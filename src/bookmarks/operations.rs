@@ -147,16 +147,18 @@ impl Bookmarks {
     }
 
     pub fn folder_counts(&self) -> HashMap<BookmarkId, usize> {
-        let roots: Vec<_> = ROOTS.iter().map(|(id, _)| *id).collect();
-        let ordered = self.ordered_selection(&roots, true);
         let mut counts = HashMap::new();
-        for node in ordered.into_iter().rev() {
-            let count = match node.kind {
-                Kind::Bookmark => 1,
-                Kind::Folder => *counts.entry(node.id).or_default(),
-                Kind::Separator => 0,
-            };
-            if let Some(parent) = node.parent {
+        for node in &self.nodes {
+            if node.kind == Kind::Bookmark
+                && let Some(parent) = node.parent
+            {
+                *counts.entry(parent).or_default() += 1;
+            }
+        }
+        // Add each folder's total to its parent after counting all its descendants.
+        for (folder, _) in self.folders(&[]).into_iter().rev() {
+            let count = *counts.entry(folder.id).or_default();
+            if let Some(parent) = folder.parent {
                 *counts.entry(parent).or_default() += count;
             }
         }
@@ -932,6 +934,42 @@ mod tests {
         assert_eq!(tree.folder_counts()[&OTHER], 4);
         let open = tree.open_rows(&HashSet::from(["https://example.test/third"]));
         assert_eq!(open, HashSet::from([third, nested, folder, OTHER]));
+    }
+
+    #[test]
+    fn folder_counts_follow_moved_branches_and_include_empty_folders() {
+        use super::super::{MENU, TOOLBAR};
+
+        let mut tree = Bookmarks::default();
+        let branch = tree
+            .insert(OTHER, Kind::Folder, "Branch".into(), None, 1)
+            .unwrap();
+        for title in ["First", "Second"] {
+            tree.insert(
+                branch,
+                Kind::Bookmark,
+                title.into(),
+                Some("https://example.test/same".into()),
+                2,
+            )
+            .unwrap();
+        }
+        let destination = tree
+            .insert(MENU, Kind::Folder, "Destination".into(), None, 3)
+            .unwrap();
+        tree.move_to(branch, Drop::Inside(destination)).unwrap();
+        tree.insert(OTHER, Kind::Separator, String::new(), None, 4)
+            .unwrap();
+        assert_eq!(
+            tree.folder_counts(),
+            HashMap::from([
+                (TOOLBAR, 0),
+                (MENU, 2),
+                (OTHER, 0),
+                (branch, 2),
+                (destination, 2)
+            ])
+        );
     }
 
     #[test]
