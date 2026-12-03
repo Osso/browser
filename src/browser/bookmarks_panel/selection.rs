@@ -196,45 +196,47 @@ struct BookmarkCopy<'a> {
 }
 
 fn format_bookmarks(tree: &Bookmarks, ids: &[BookmarkId], format: BookmarkCopy<'_>) -> String {
-    let needs_url = format.template.contains("%U");
-    let needs_title = format.template.contains("%T") || format.template.contains("%CT");
     let nodes = tree.ordered_selection(ids, true);
-    let visible: Vec<_> = nodes
-        .into_iter()
-        .filter(|node| {
-            node.kind != Kind::Separator
-                && (!needs_url || node.url.is_some())
-                && (!needs_title || !node.title.is_empty())
-        })
-        .collect();
+    let visible = bookmark_copy_rows(nodes, &format);
     let bullet = if visible.len() > 1 { format.bullet } else { "" };
-    let mut depths = HashMap::new();
     visible
         .into_iter()
-        .map(|node| {
-            if format.indent.is_empty() {
-                return format_bookmark_line(format.template, node, bullet);
-            }
-            let depth = copied_bookmark_depth(tree, node.parent, &depths);
-            depths.insert(node.id, depth);
+        .map(|(depth, node)| {
             format.indent.repeat(depth) + &format_bookmark_line(format.template, node, bullet)
         })
         .collect::<Vec<_>>()
         .join("\n")
 }
 
-fn copied_bookmark_depth(
-    tree: &Bookmarks,
-    mut parent: Option<BookmarkId>,
-    depths: &HashMap<BookmarkId, usize>,
-) -> usize {
-    while let Some(id) = parent {
-        if let Some(depth) = depths.get(&id) {
-            return depth + 1;
+fn bookmark_copy_rows<'a>(
+    nodes: Vec<&'a Node>,
+    format: &BookmarkCopy<'_>,
+) -> Vec<(usize, &'a Node)> {
+    let needs_url = format.template.contains("%U");
+    let needs_title = format.template.contains("%T") || format.template.contains("%CT");
+    let mut child_depths = HashMap::new();
+    let mut rows = Vec::new();
+    for node in nodes {
+        let emitted = node.kind != Kind::Separator
+            && (!needs_url || node.url.is_some())
+            && (!needs_title || !node.title.is_empty());
+        let depth = if format.indent.is_empty() {
+            0
+        } else {
+            // The selection includes whole subtrees, so excluded ancestors outside
+            // this traversal cannot have an emitted ancestor inside it.
+            let depth = node
+                .parent
+                .and_then(|id| child_depths.get(&id).copied())
+                .unwrap_or(0);
+            child_depths.insert(node.id, depth + usize::from(emitted));
+            depth
+        };
+        if emitted {
+            rows.push((depth, node));
         }
-        parent = tree.node(id).and_then(|node| node.parent);
     }
-    0
+    rows
 }
 
 fn format_bookmark_line(template: &str, node: &Node, bullet: &str) -> String {
@@ -340,6 +342,48 @@ mod tests {
         assert_eq!(
             format_bookmarks(&tree, &[folder], url),
             "https://example.test/chapter"
+        );
+    }
+
+    #[test]
+    fn copy_depth_ignores_omitted_folders_and_unselected_ancestors() {
+        let mut tree = Bookmarks::default();
+        let outer = tree
+            .insert(3, Kind::Folder, "Outer".into(), None, 1)
+            .unwrap();
+        let nested = tree
+            .insert(outer, Kind::Folder, "Nested".into(), None, 1)
+            .unwrap();
+        let deeper = tree
+            .insert(nested, Kind::Folder, "Deeper".into(), None, 1)
+            .unwrap();
+        let [first, second] = ["First", "Second"].map(|name| {
+            tree.insert(
+                deeper,
+                Kind::Bookmark,
+                name.into(),
+                Some(format!("https://example.test/{name}")),
+                2,
+            )
+            .unwrap()
+        });
+        let url_format = BookmarkCopy {
+            template: "%B%U",
+            bullet: "- ",
+            indent: "  ",
+        };
+        assert_eq!(
+            format_bookmarks(&tree, &[nested], url_format),
+            "- https://example.test/First\n- https://example.test/Second"
+        );
+        let title_format = BookmarkCopy {
+            template: "%B%T",
+            bullet: "- ",
+            indent: "  ",
+        };
+        assert_eq!(
+            format_bookmarks(&tree, &[second, deeper, first], title_format),
+            "- Deeper\n  - First\n  - Second"
         );
     }
 
