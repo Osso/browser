@@ -11,7 +11,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from presenter_lifetime_check import measure_buffers, navigate
+from presenter_lifetime_check import measure_buffers
 from seat import Seat, serve_fixtures
 
 FAILURE_PREFIX = "browser: shared Wayland display failed:"
@@ -44,7 +44,7 @@ def disconnect(out: Path, binary: Path, url: str) -> tuple[int, str]:
                                   stderr=subprocess.STDOUT) as child:
                 try:
                     seat.wait_for_window("browser")
-                    navigate(seat, url)
+                    seat.navigate(url)
                     wait_for_page(log, child)
                     display.shutdown(socket.SHUT_RDWR)
                     try:

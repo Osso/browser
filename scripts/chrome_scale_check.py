@@ -66,12 +66,6 @@ def wait_for_pixels(seat, name, color):
     raise AssertionError(f"No {color} pixels in {seat.out / (name + '.png')}")
 
 
-def navigate(seat, url):
-    seat.key("l", ("ctrl",))
-    seat.type(url)
-    seat.key("Return")
-
-
 def assert_near(label, actual, expected, tolerance=2):
     assert abs(actual - expected) <= tolerance, f"{label}: {actual} px, expected {expected} ±{tolerance} px"
     print(f"PASS {label}: {actual} physical px (target {expected})", flush=True)
@@ -164,7 +158,7 @@ def point(x, y):
 def capture(seat, url):
     image, _ = wait_for_pixels(seat, "new-tab", (255, 255, 255))
     chrome = measure_chrome(image)
-    navigate(seat, url + "/main.html")
+    seat.navigate(url + "/main.html")
     _, main = wait_for_pixels(seat, "main", MARKERS["main"])
     # The fixture link starts 40 CSS px from the left, below the marker.
     dx, dy = round(42 * OUTPUT_SCALE), round(136 * OUTPUT_SCALE)
@@ -182,7 +176,7 @@ def capture(seat, url):
 
 
 def capture_replacement(seat, url):
-    navigate(seat, url.replace("127.0.0.1", "localhost") + "/main.html")
+    seat.navigate(url.replace("127.0.0.1", "localhost") + "/main.html")
     _, marker = wait_for_pixels(seat, "container", MARKERS["main"])
     log = (seat.out / "app.log").read_text()
     changed = r'ContainerChanged \{ tab: \d+, container: Some\("scaled"\) \}'

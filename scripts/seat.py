@@ -454,6 +454,11 @@ class Seat:
         # loading its keymap drop the first key, so lead with a harmless one.
         self.run("wtype", "-d", "15", "-k", "Shift_L", "--", text)
 
+    def navigate(self, address: str):
+        self.key("l", ("ctrl",))
+        self.type(address)
+        self.key("Return")
+
     def key(self, key: str, mods: tuple[str, ...] = ()):
         args = ["wtype", "-k", "Shift_L"]
         for m in mods:

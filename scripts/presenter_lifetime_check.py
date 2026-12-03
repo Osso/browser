@@ -32,12 +32,6 @@ def browser_pid(seat: Seat, binary: Path) -> int:
     return pid
 
 
-def navigate(seat: Seat, url: str):
-    seat.key("l", ("ctrl",))
-    seat.type(url)
-    seat.key("Return")
-
-
 def churn(seat: Seat, fd_dir: Path) -> list[int]:
     counts = [len(os.listdir(fd_dir))]
     for cycle in range(CYCLES):
@@ -77,10 +71,10 @@ def exercise(out: Path, binary: Path, url: str) -> tuple[list[int], int, int]:
     with Seat(app, out, scale=13 / 12) as seat:
         seat.wait_for_window("browser")
         fd_dir = Path(f"/proc/{browser_pid(seat, binary)}/fd")
-        navigate(seat, f"{url}&tab=1")
+        seat.navigate(f"{url}&tab=1")
         time.sleep(3)
         seat.key("t", ("ctrl",))
-        navigate(seat, f"{url}&tab=2")
+        seat.navigate(f"{url}&tab=2")
         time.sleep(3)
         log = out / "app.log"
         churn_start = log.stat().st_size

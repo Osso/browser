@@ -10,7 +10,7 @@ import json
 import time
 from pathlib import Path
 
-from chrome_scale_check import color_box, image_at, navigate
+from chrome_scale_check import color_box, image_at
 from layout import PAGE_X, PAGE_Y, tab_row
 from seat import TARGET, Seat, serve_fixtures
 from windows_check import browser_windows, close, focus, wait_for
@@ -63,7 +63,7 @@ class ZoomCheck:
         if new:
             seat.key("t", CTRL)
         host = "127.0.0.1" if other else "localhost"
-        navigate(seat, f"http://{host}:{self.port}/{page}.html")
+        seat.navigate(f"http://{host}:{self.port}/{page}.html")
 
     def width(self, seat, label, page, expected):
         """Measure the rendered marker, not the DOM or a stored zoom value.

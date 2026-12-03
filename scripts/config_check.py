@@ -39,12 +39,6 @@ QUERY = "configcheck"
 SEARCH_URL = f"https://www.google.com/search?q={QUERY}"
 
 
-def navigate(seat, text):
-    seat.key("l", ("ctrl",))
-    seat.type(text)
-    seat.key("Return")
-
-
 def filter_rows(seat, name):
     seat.click(*CONFIG_FILTER)
     seat.key("a", ("ctrl",))
@@ -322,7 +316,7 @@ class Checks:
             seat,
             prefix + "web-probe-loaded",
             lambda image: web_position(seat, image),
-            lambda: navigate(seat, probe),
+            lambda: seat.navigate(probe),
         )
         self.check(
             seat,
