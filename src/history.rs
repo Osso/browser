@@ -83,7 +83,8 @@ impl UrlStats {
             count: 0,
             first_seen: index,
             latest: index,
-            recent_ms: Vec::with_capacity(FRECENCY_SAMPLE),
+            // Start with half a sample; a URL with more visits needs only one growth.
+            recent_ms: Vec::with_capacity(FRECENCY_SAMPLE.div_ceil(2)),
             haystack: String::new(),
         }
     }
