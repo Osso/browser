@@ -2,6 +2,7 @@
 #include "WPEWebGPURenderPipeline.h"
 
 #include "WPEWebGPUDevice.h"
+#include "WPEWebGPUBindingLayoutEntries.h"
 #include <WebCore/WebGPUBindGroupLayoutDescriptor.h>
 #include <WebCore/WebGPUPipelineLayoutDescriptor.h>
 #include <WebCore/WebGPURenderPipelineDescriptor.h>
@@ -183,13 +184,18 @@ Ref<BindGroupLayout> WPEPrototypeDeviceState::adoptBindGroupLayout(wpe_webgpu_bi
 
 RefPtr<BindGroupLayout> WPEPrototypeDeviceState::createBindGroupLayout(const BindGroupLayoutDescriptor& descriptor)
 {
-    if (!native() || !descriptor.entries.isEmpty()) {
+    auto entries = convertWPEPrototypeBindGroupLayoutEntries(descriptor);
+    if (!native() || !entries) {
         reportValidationError("Invalid WPE WebGPU bind group layout descriptor or lost device"_s);
         return nullptr;
     }
-    auto* backing = wpe_webgpu_empty_bind_group_layout_create(native());
+    bool descriptorRejected = false;
+    auto* backing = wpe_webgpu_bind_group_layout_create(native(), entries->span().data(), entries->size(), &descriptorRejected);
     if (!backing) {
-        reportInternalError("Native WPE WebGPU bind group layout creation failed"_s);
+        if (descriptorRejected)
+            reportValidationError("Native WPE WebGPU bind group layout descriptor was rejected"_s);
+        else
+            reportInternalError("Native WPE WebGPU bind group layout creation failed"_s);
         return nullptr;
     }
     auto layout = adoptBindGroupLayout(backing);

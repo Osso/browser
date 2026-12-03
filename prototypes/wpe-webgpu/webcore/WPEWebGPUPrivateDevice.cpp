@@ -147,9 +147,11 @@ private:
         return nullptr;
     }
 
-    RefPtr<Sampler> createSampler(const SamplerDescriptor&) final
+    RefPtr<Sampler> createSampler(const SamplerDescriptor& descriptor) final
     {
-        m_state->reportValidationError("WPE WebGPU samplers are not supported"_s);
+        if (auto sampler = m_state->createSampler(descriptor))
+            return sampler;
+        m_state->reportValidationError("WPE WebGPU sampler creation was rejected"_s);
         return createWPEInvalidSampler();
     }
 

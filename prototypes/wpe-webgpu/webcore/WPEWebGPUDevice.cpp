@@ -4,6 +4,7 @@
 #include "WPEWebGPUBuffer.h"
 #include "WPEWebGPURenderPipeline.h"
 #include "WPEWebGPUShaderModule.h"
+#include "WPEWebGPUSampler.h"
 #include "WPEWebGPUTexture.h"
 #include <WebCore/WebGPUBufferDescriptor.h>
 #include <WebCore/WebGPUDeviceDescriptor.h>
@@ -101,6 +102,7 @@ void WPEPrototypeDeviceState::lose(DeviceLostReason reason)
     m_textures.clear();
     m_views.clear();
     m_shaders.clear();
+    m_samplers.clear();
     m_pipelines.clear();
     m_commands.clear();
     wpe_webgpu_device_mark_destroyed(m_native.get());
@@ -192,6 +194,14 @@ RefPtr<Texture> WPEPrototypeDeviceState::createTexture(const TextureDescriptor& 
     }
     m_textures.add(*texture);
     return texture;
+}
+
+RefPtr<Sampler> WPEPrototypeDeviceState::createSampler(const SamplerDescriptor& descriptor)
+{
+    auto sampler = createWPEPrototypeSampler(native(), descriptor);
+    if (sampler)
+        m_samplers.add(*sampler);
+    return sampler;
 }
 
 RefPtr<ShaderModule> WPEPrototypeDeviceState::createShaderModule(const ShaderModuleDescriptor& descriptor)

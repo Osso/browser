@@ -7,6 +7,8 @@
 #include <WebCore/WebGPUPipelineLayout.h>
 #include <WebCore/WebGPURenderPipeline.h>
 #include <WebCore/WebGPUShaderModule.h>
+#include <WebCore/WebGPUSampler.h>
+#include <wpe_webgpu_sampler.h>
 #include <WebCore/WebGPUTexture.h>
 #include <WebCore/WebGPUTextureFormat.h>
 #include <WebCore/WebGPUTextureUsage.h>
@@ -49,6 +51,8 @@ public:
     wpe_webgpu_buffer* nativeBuffer(const Buffer&) const;
     wpe_webgpu_texture* nativeTexture(const Texture&) const;
     wpe_webgpu_texture_view* nativeView(const TextureView&) const;
+    wpe_webgpu_sampler* nativeSampler(const Sampler&) const;
+    RefPtr<Sampler> createSampler(const SamplerDescriptor&);
     wpe_webgpu_shader_module* nativeShader(const ShaderModule&) const;
     wpe_webgpu_render_pipeline* nativePipeline(const RenderPipeline&) const;
     RefPtr<ShaderModule> createShaderModule(const ShaderModuleDescriptor&);
@@ -83,6 +87,7 @@ private:
     friend class WPEWebGPUTexture;
     WeakHashSet<TextureView> m_views;
     WeakHashSet<ShaderModule> m_shaders;
+    WeakHashSet<Sampler> m_samplers;
     WeakHashSet<RenderPipeline> m_pipelines;
     friend class WPEWebGPURenderPipeline;
     Ref<BindGroupLayout> adoptBindGroupLayout(wpe_webgpu_bind_group_layout*);

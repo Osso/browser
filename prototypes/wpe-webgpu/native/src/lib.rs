@@ -2,6 +2,7 @@ mod buffer;
 mod command;
 mod dmabuf;
 mod shader;
+mod sampler;
 mod texture;
 mod upload;
 
