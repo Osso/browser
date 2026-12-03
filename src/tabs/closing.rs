@@ -66,13 +66,7 @@ impl TabTree {
     pub fn plan_close(&self, id: TabId, policy: ClosePolicy) -> Option<ClosePlan> {
         let start = self.index(id)?;
         let branch_end = self.branch_end_at(start);
-        let remove_children = !self.flat
-            && match policy.children {
-                CloseChildren::All => true,
-                CloseChildren::Folded => self.is_folded(id),
-                CloseChildren::None => false,
-            };
-        let end = if remove_children {
+        let end = if self.closes_children_at(start, policy.children) {
             branch_end
         } else {
             start + 1
@@ -88,6 +82,15 @@ impl TabTree {
             branch_end,
             promote_first_child: policy.promote_first_child,
         })
+    }
+
+    pub(super) fn closes_children_at(&self, index: usize, children: CloseChildren) -> bool {
+        !self.flat
+            && match children {
+                CloseChildren::All => true,
+                CloseChildren::Folded => self.nodes[index].folded,
+                CloseChildren::None => false,
+            }
     }
 
     fn close_range_has_hidden_tabs(&self, root: TabId, removed: &Range<usize>) -> bool {

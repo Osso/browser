@@ -812,6 +812,38 @@ mod tests {
     }
 
     #[test]
+    fn closing_selection_retains_input_order_and_child_policy() {
+        let mut tree = tree();
+        tree.fold(2);
+        tree.set_pinned(5, true);
+        let requested = [3, 99, 2, 3, 1, 5];
+        for (children, roots, doomed) in [
+            (CloseChildren::All, vec![3, 2, 1, 5], vec![1, 2, 3, 4, 5]),
+            (CloseChildren::Folded, vec![3, 2, 1, 5], vec![1, 2, 3, 5]),
+            (CloseChildren::None, vec![3, 2, 1, 5], vec![1, 2, 3, 5]),
+        ] {
+            let policy = ClosePolicy {
+                children,
+                ..ClosePolicy::default()
+            };
+            assert_eq!(
+                tree.close_targets(&requested, policy),
+                (roots, doomed.into_iter().collect())
+            );
+        }
+        tree.set_flat(true);
+        let policy = ClosePolicy {
+            children: CloseChildren::All,
+            ..ClosePolicy::default()
+        };
+        assert_eq!(
+            tree.close_targets(&[1, 3], policy),
+            (vec![1, 3], HashSet::from([1, 3]))
+        );
+        assert_eq!(tree.close_targets(&[99], policy), (vec![], HashSet::new()));
+    }
+
+    #[test]
     fn panel_selection_includes_folded_descendants_and_excludes_pins() {
         let mut tree = tree();
         tree.insert(6, 1, Placement::PanelEnd);

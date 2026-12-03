@@ -338,16 +338,33 @@ impl TabTree {
         ids: &[TabId],
         policy: ClosePolicy,
     ) -> (Vec<TabId>, HashSet<TabId>) {
+        let positions: HashMap<_, _> = match ids {
+            [] => return (Vec::new(), HashSet::new()),
+            [id] => self
+                .index(*id)
+                .map(|index| (*id, index))
+                .into_iter()
+                .collect(),
+            _ => self
+                .nodes
+                .iter()
+                .enumerate()
+                .map(|(index, node)| (node.id, index))
+                .collect(),
+        };
         let mut doomed = HashSet::new();
         let mut roots = Vec::new();
         for &id in ids {
-            if let Some(plan) = self
-                .plan_close(id, policy)
-                .filter(|_| !doomed.contains(&id))
-            {
-                doomed.extend(plan.doomed);
-                roots.push(id);
-            }
+            let Some(&start) = positions.get(&id).filter(|_| !doomed.contains(&id)) else {
+                continue;
+            };
+            let end = if self.closes_children_at(start, policy.children) {
+                self.branch_end_at(start)
+            } else {
+                start + 1
+            };
+            doomed.extend(self.nodes[start..end].iter().map(|node| node.id));
+            roots.push(id);
         }
         (roots, doomed)
     }
