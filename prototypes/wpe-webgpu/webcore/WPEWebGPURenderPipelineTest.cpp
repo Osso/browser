@@ -4,12 +4,15 @@
 
 #include "WPEWebGPUDevice.h"
 #include "WPEWebGPUShaderModule.h"
+#include <WebCore/WebGPUBindGroupLayout.h>
+#include <WebCore/WebGPUBindGroupLayoutDescriptor.h>
 #include <WebCore/WebGPURenderPipelineDescriptor.h>
 #include <WebCore/WebGPUShaderModuleDescriptor.h>
 #include <array>
 #include <memory>
 #include <wpe_webgpu_pipeline.h>
 #include <wtf/Assertions.h>
+#include <wtf/text/MakeString.h>
 
 using namespace WebCore::WebGPU;
 
@@ -118,6 +121,38 @@ void assertGreenDraw(WPEPrototypeDeviceState& state, const RenderPipeline& pipel
 }
 
 } // anonymous namespace
+
+void testWPEPrototypeBindGroupLayouts(WPEPrototypeDeviceState& state, WPEPrototypeDeviceState& other)
+{
+    BindGroupLayoutDescriptor empty;
+    empty.label = "No bindings"_s;
+    auto layout = state.createBindGroupLayout(empty);
+    RELEASE_ASSERT(layout && layout->label() == empty.label);
+    RELEASE_ASSERT(state.isValidBindGroupLayout(*layout) && !other.isValidBindGroupLayout(*layout));
+
+    // A fragment shader with a uniform forces automatic layout 0 to exist.
+    auto source = shaderDescriptor();
+    source.code = makeString(source.code, "@group(0) @binding(0) var<uniform> color: vec4f; @fragment fn uniformColor() -> @location(0) vec4f { return color; }"_s);
+    auto shader = state.createShaderModule(source);
+    RELEASE_ASSERT(shader);
+    auto descriptor = pipelineDescriptor(*shader);
+    descriptor.fragment->entryPoint = "uniformColor"_s;
+    auto pipeline = state.createRenderPipeline(descriptor);
+    RELEASE_ASSERT(pipeline);
+    auto first = pipeline->getBindGroupLayout(0);
+    first->setLabel("First query"_s);
+    auto second = pipeline->getBindGroupLayout(0);
+    RELEASE_ASSERT(first.ptr() != second.ptr() && second->label().isEmpty());
+    RELEASE_ASSERT(state.isValidBindGroupLayout(first) && !other.isValidBindGroupLayout(first));
+    state.pushErrorScope(ErrorFilter::Validation);
+    auto invalid = pipeline->getBindGroupLayout(0xFFFFFFFFu);
+    RELEASE_ASSERT(!state.isValidBindGroupLayout(invalid));
+    state.popErrorScope([](bool ok, std::optional<Error>&& error) {
+        RELEASE_ASSERT(ok && error && std::holds_alternative<Ref<ValidationError>>(*error));
+    });
+    pipeline = nullptr;
+    RELEASE_ASSERT(state.isValidBindGroupLayout(second));
+}
 
 void testWPEPrototypePipelineDescriptor(WPEPrototypeDeviceState& state)
 {
