@@ -16,6 +16,7 @@ import sys
 import time
 from pathlib import Path
 
+from history_check import word_point
 from layout import ROOT
 from seat import Seat, is_unused_tmp_directory
 
@@ -94,12 +95,13 @@ def certificate_fingerprint(pem: Path) -> str:
 
 def preview_fingerprint(seat: Seat, image: Path) -> str:
     crop = seat.out / "fingerprint-line.png"
+    _, y = word_point(image, (210, 140, WIDTH, HEIGHT), "256")
     subprocess.run(
         [
             "magick",
             str(image),
             "-crop",
-            "700x30+230+371",
+            f"700x30+230+{y - 15}",
             "+repage",
             "-resize",
             "200%",
@@ -128,13 +130,20 @@ def preview_fingerprint(seat: Seat, image: Path) -> str:
     return recognized.removeprefix("A256").lower()
 
 
+def click_label(seat: Seat, word: str):
+    image = seat.screenshot("settings-control")
+    point = seat.find_text(image, word)
+    if point is None:
+        raise AssertionError(f"Could not locate {word!r}; see {image}")
+    seat.click(*point)
+
+
 def choose_ca(seat: Seat, pem: Path) -> tuple[str, str]:
-    seat.click(740, 265)
+    click_label(seat, "Choose")
     wait_for_text(seat, "Choose a CA certificate")
-    seat.click(68, 108)
-    wait_for_text(seat, pem.name)
-    seat.click(260, 254)
-    seat.click(1230, 22)
+    seat.key("l", ("ctrl",))
+    seat.type(str(pem))
+    seat.key("Return")
     preview = wait_for_text(seat, "Review certificate before import")
     image = seat.screenshot("certificate-preview")
     return preview, preview_fingerprint(seat, image)
@@ -209,7 +218,7 @@ def run_check(binary: Path, out: Path) -> None:
                 f"subject text={preview!r}; fingerprint OCR={shown_fingerprint!r}; "
                 f"expected={fingerprint}"
             )
-        seat.click(480, 445)
+        click_label(seat, "Cancel")
         wait_for_text_absent(
             seat,
             "No browser-only CA roots are installed",
@@ -222,7 +231,7 @@ def run_check(binary: Path, out: Path) -> None:
         preview, shown_fingerprint = choose_ca(seat, pem)
         if "cn=private seat ca" not in preview or shown_fingerprint != fingerprint:
             raise AssertionError("Import preview did not match the synthetic CA")
-        seat.click(330, 445)
+        click_label(seat, "Trust")
         imported = wait_for_text(seat, "Imported CN=Private Seat CA")
         if not authority.is_file():
             raise AssertionError(f"Import did not create the profile PEM: {authority}")
@@ -235,10 +244,10 @@ def run_check(binary: Path, out: Path) -> None:
             )
         seat.screenshot("ca-imported")
 
-        seat.click(258, 371)
+        click_label(seat, "Remove")
         wait_for_text(seat, "Confirm remove")
         seat.screenshot("remove-confirmation")
-        seat.click(282, 371)
+        click_label(seat, "Confirm")
         wait_for_text_absent(
             seat,
             "No browser-only CA roots are installed",
