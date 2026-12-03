@@ -1,0 +1,200 @@
+#include "config.h"
+#include "WPEWebGPUDevice.h"
+
+#include "WPEWebGPUBuffer.h"
+#include <WebCore/WebGPUBufferDescriptor.h>
+#include <WebCore/WebGPUDeviceDescriptor.h>
+
+namespace WebCore::WebGPU {
+
+namespace {
+
+// wgpu 30.0.2 Limits::defaults(), requested by the native device ABI.
+constexpr uint64_t defaultMaxBufferSize = 256 * 1024 * 1024;
+constexpr uint32_t queueWaitTimeoutMs = 5000;
+
+bool supportsDescriptor(const DeviceDescriptor& descriptor)
+{
+    if (!descriptor.requiredFeatures.isEmpty())
+        return false;
+
+    for (const auto& limit : descriptor.requiredLimits) {
+        if (limit.key != "maxBufferSize"_s || limit.value > defaultMaxBufferSize)
+            return false;
+    }
+    return true;
+}
+
+bool validBufferDescriptor(const BufferDescriptor& descriptor)
+{
+    constexpr auto mapRead = static_cast<BufferUsageFlags>(BufferUsage::MapRead);
+    constexpr auto mapWrite = static_cast<BufferUsageFlags>(BufferUsage::MapWrite);
+    constexpr auto copySource = static_cast<BufferUsageFlags>(BufferUsage::CopySource);
+    constexpr auto copyDestination = static_cast<BufferUsageFlags>(BufferUsage::CopyDestination);
+    constexpr auto knownUsageBits = (static_cast<BufferUsageFlags>(BufferUsage::QueryResolve) << 1) - 1;
+    auto usage = descriptor.usage;
+    if (!usage || (usage & ~knownUsageBits) || descriptor.size > defaultMaxBufferSize)
+        return false;
+    if ((usage & mapRead) && (usage & ~(mapRead | copyDestination)))
+        return false;
+    if ((usage & mapWrite) && (usage & ~(mapWrite | copySource)))
+        return false;
+    return !descriptor.mappedAtCreation || !(descriptor.size % 4);
+}
+
+} // anonymous namespace
+
+WPEPrototypeDeviceState::WPEPrototypeDeviceState(NativeDevice&& native)
+    : m_native(WTF::move(native))
+{
+}
+
+WPEPrototypeDeviceState::~WPEPrototypeDeviceState()
+{
+    // Abandoning the wrapper releases its native reference, rather than
+    // explicitly destroying resources that may still own native references.
+    if (m_uncapturedCallback)
+        m_uncapturedCallback(false, std::nullopt);
+    if (m_lostCallback)
+        m_lostCallback(DeviceLostReason::Unknown);
+}
+
+void WPEPrototypeDeviceState::lose(DeviceLostReason reason)
+{
+    if (m_lostReason)
+        return;
+    m_lostReason = reason;
+    // Clear WebCore staging mappings before destroying the underlying device.
+    m_buffers.forEach([](Buffer& buffer) { buffer.destroy(); });
+    m_buffers.clear();
+    wpe_webgpu_device_mark_destroyed(m_native.get());
+    m_native.reset();
+    if (auto callback = std::exchange(m_lostCallback, { }))
+        callback(reason);
+    if (auto callback = std::exchange(m_uncapturedCallback, { }))
+        callback(false, std::nullopt);
+}
+
+bool WPEPrototypeDeviceState::waitForQueue()
+{
+    if (!m_native)
+        return false;
+    if (wpe_webgpu_device_wait_idle(m_native.get(), queueWaitTimeoutMs))
+        return true;
+
+    reportInternalError("WPE WebGPU queue completion failed or timed out"_s);
+    lose(DeviceLostReason::Unknown);
+    return false;
+}
+
+RefPtr<Buffer> WPEPrototypeDeviceState::createBuffer(const BufferDescriptor& descriptor)
+{
+    if (!m_native || !validBufferDescriptor(descriptor)) {
+        reportValidationError("Invalid WPE WebGPU buffer descriptor or lost device"_s);
+        return nullptr;
+    }
+
+    auto buffer = WPEWebGPUBuffer::create(m_native.get(), descriptor);
+    if (!buffer) {
+        // The native C ABI does not distinguish allocation failures from
+        // other device errors. Do not misreport these as validation or OOM.
+        reportInternalError("Native WPE WebGPU buffer creation failed"_s);
+        return nullptr;
+    }
+    m_buffers.add(*buffer);
+    return buffer;
+}
+
+void WPEPrototypeDeviceState::pushErrorScope(ErrorFilter filter)
+{
+    m_scopes.append({ filter, std::nullopt });
+}
+
+void WPEPrototypeDeviceState::popErrorScope(ErrorCallback&& callback)
+{
+    if (m_scopes.isEmpty()) {
+        callback(false, std::nullopt);
+        return;
+    }
+    auto scope = m_scopes.takeLast();
+    callback(true, WTF::move(scope.error));
+}
+
+void WPEPrototypeDeviceState::resolveUncapturedErrorEvent(ErrorCallback&& callback)
+{
+    if (m_uncapturedError) {
+        auto error = std::exchange(m_uncapturedError, std::nullopt);
+        callback(true, WTF::move(error));
+        return;
+    }
+    if (m_lostReason || m_uncapturedCallback) {
+        callback(false, std::nullopt);
+        return;
+    }
+    m_uncapturedCallback = WTF::move(callback);
+}
+
+void WPEPrototypeDeviceState::resolveDeviceLostPromise(LostCallback&& callback)
+{
+    if (m_lostReason) {
+        callback(*m_lostReason);
+        return;
+    }
+    if (m_lostCallback) {
+        callback(DeviceLostReason::Unknown);
+        return;
+    }
+    m_lostCallback = WTF::move(callback);
+}
+
+void WPEPrototypeDeviceState::reportValidationError(const String& message)
+{
+    reportError(ErrorFilter::Validation, ValidationError::create(message));
+}
+
+void WPEPrototypeDeviceState::reportInternalError(const String& message)
+{
+    reportError(ErrorFilter::Internal, InternalError::create(message));
+}
+
+void WPEPrototypeDeviceState::reportError(ErrorFilter filter, Error&& error)
+{
+    if (m_paused)
+        return;
+    for (size_t index = m_scopes.size(); index; --index) {
+        auto& scope = m_scopes[index - 1];
+        if (scope.filter != filter)
+            continue;
+        if (!scope.error)
+            scope.error = WTF::move(error);
+        return;
+    }
+    if (auto callback = std::exchange(m_uncapturedCallback, { })) {
+        callback(true, { WTF::move(error) });
+        return;
+    }
+    if (!m_uncapturedError)
+        m_uncapturedError = WTF::move(error);
+}
+
+RefPtr<WPEPrototypeDeviceState> createWPEPrototypeDeviceState(wpe_webgpu_adapter* adapter, const DeviceDescriptor& descriptor)
+{
+    if (!adapter || !supportsDescriptor(descriptor))
+        return nullptr;
+
+    WPEPrototypeDeviceState::NativeDevice native(wpe_webgpu_device_create(adapter), wpe_webgpu_device_destroy);
+    if (!native)
+        return nullptr;
+    return adoptRef(*new WPEPrototypeDeviceState(WTF::move(native)));
+}
+
+RefPtr<Device> createWPEPrototypeDevice(wpe_webgpu_adapter*, const DeviceDescriptor&)
+{
+    // RemoteDevice requires nonnull resource results, while this subset can
+    // only return real buffers. An unrestricted page can call other creation
+    // methods or supply invalid/OOM buffer descriptors. Keep requestDevice
+    // rejected until those paths have safe error semantics on both sides.
+    return nullptr;
+}
+
+} // namespace WebCore::WebGPU

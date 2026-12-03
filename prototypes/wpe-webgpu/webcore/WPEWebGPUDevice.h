@@ -1,0 +1,65 @@
+#pragma once
+
+#include <WebCore/WebGPUBuffer.h>
+#include <WebCore/WebGPUDevice.h>
+#include <memory>
+#include <wpe_webgpu_native.h>
+#include <wtf/WeakHashSet.h>
+
+namespace WebCore::WebGPU {
+
+struct DeviceDescriptor;
+
+// Native-backed subset, usable without exposing a WebCore Device. All state
+// access takes place on the owning WebGPU stream thread. Queue references can
+// outlive other owners of the state but may never use a released handle.
+class WPEPrototypeDeviceState final : public RefCounted<WPEPrototypeDeviceState> {
+public:
+    using NativeDevice = std::unique_ptr<wpe_webgpu_device, decltype(&wpe_webgpu_device_destroy)>;
+    using ErrorCallback = CompletionHandler<void(bool, std::optional<Error>&&)>;
+    using LostCallback = CompletionHandler<void(DeviceLostReason)>;
+
+    explicit WPEPrototypeDeviceState(NativeDevice&&);
+    ~WPEPrototypeDeviceState();
+
+    wpe_webgpu_device* native() const { return m_native.get(); }
+    void lose(DeviceLostReason);
+    bool waitForQueue();
+    RefPtr<Buffer> createBuffer(const BufferDescriptor&);
+    bool ownsBuffer(const Buffer& buffer) const { return m_buffers.contains(buffer); }
+
+    void pushErrorScope(ErrorFilter);
+    void popErrorScope(ErrorCallback&&);
+    void resolveUncapturedErrorEvent(ErrorCallback&&);
+    void resolveDeviceLostPromise(LostCallback&&);
+    void pauseAllErrorReporting(bool pause) { m_paused = pause; }
+    void reportValidationError(const String&);
+    void reportInternalError(const String&);
+
+private:
+    struct ErrorScope {
+        ErrorFilter filter;
+        std::optional<Error> error;
+    };
+
+    void reportError(ErrorFilter, Error&&);
+
+    NativeDevice m_native;
+    WeakHashSet<Buffer> m_buffers;
+    Vector<ErrorScope> m_scopes;
+    std::optional<Error> m_uncapturedError;
+    ErrorCallback m_uncapturedCallback;
+    LostCallback m_lostCallback;
+    std::optional<DeviceLostReason> m_lostReason;
+    bool m_paused { false };
+};
+
+// No optional features or explicit limits except supported maxBufferSize.
+// Creates real native device state for the bounded C++ prototype only.
+RefPtr<WPEPrototypeDeviceState> createWPEPrototypeDeviceState(wpe_webgpu_adapter*, const DeviceDescriptor&);
+
+// Intentionally rejects requests until there is a complete, safe WebCore
+// Device implementation and IPC support for failed resource creation.
+RefPtr<Device> createWPEPrototypeDevice(wpe_webgpu_adapter*, const DeviceDescriptor&);
+
+} // namespace WebCore::WebGPU
