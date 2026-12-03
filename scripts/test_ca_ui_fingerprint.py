@@ -64,6 +64,7 @@ class CertificateFingerprintTest(unittest.TestCase):
                                 f"{leaf}.pem",
                             ],
                             cwd=directory,
+                            check=False,
                             capture_output=True,
                             text=True,
                             timeout=10,
