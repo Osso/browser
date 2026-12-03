@@ -527,7 +527,8 @@ fn signed_timestamp_ms(time: SystemTime) -> i64 {
 }
 
 fn local_day(timestamp_ms: i64, offset_seconds: i32) -> i64 {
-    (timestamp_ms + i64::from(offset_seconds) * 1000).div_euclid(MS_PER_DAY)
+    let local_seconds = timestamp_ms.div_euclid(1000) + i64::from(offset_seconds);
+    local_seconds.div_euclid(MS_PER_DAY / 1000)
 }
 
 fn format_day(day: i64) -> String {
@@ -629,6 +630,29 @@ mod tests {
         let (next, more) = history.page("notes.test", Some("notes.test"), 1..2, at(4000), |_| 0);
         assert!(!more);
         assert_eq!(next[0].visits[0].title, "Older note");
+    }
+
+    #[test]
+    fn extreme_millisecond_visits_keep_their_order_and_local_day_counts() {
+        for (older, offset_seconds, local_day) in [
+            (i64::MIN, -3600, -106_751_991_168),
+            (i64::MAX - 1, 3600, 106_751_991_167),
+        ] {
+            let temp = TempHistory::new();
+            let newer = older + 1;
+            let row =
+                |t| serde_json::json!({"t": t, "url": "https://clock.test/", "title": "Clock"});
+            fs::write(&temp.path, format!("{}\n{}\n", row(older), row(newer))).unwrap();
+            let history = temp.open();
+            for (index, expected) in [newer, older].into_iter().enumerate() {
+                let (days, more) =
+                    history.page("", None, index..index + 1, UNIX_EPOCH, |_| offset_seconds);
+                assert_eq!(days[0].date_key, local_day);
+                assert_eq!(days[0].visits[0].timestamp_ms, expected);
+                assert_eq!(days[0].total_visits, Some(2));
+                assert_eq!(more, index == 0);
+            }
+        }
     }
 
     #[test]

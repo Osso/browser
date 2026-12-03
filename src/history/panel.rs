@@ -53,8 +53,8 @@ impl History {
     fn count_day_visits(&self, day: i64, offset_at: impl Fn(i64) -> i32) -> usize {
         // A local day can overlap the preceding or following UTC day. Check
         // the offset per visit so that a clock change does not skew the total.
-        let start = (day - 1) * MS_PER_DAY;
-        let end = (day + 2) * MS_PER_DAY;
+        let start = i128::from(day - 1) * i128::from(MS_PER_DAY);
+        let end = i128::from(day + 2) * i128::from(MS_PER_DAY);
         self.timeline
             .between(&self.visits, start..end)
             .filter(|visit| local_day(visit.timestamp_ms, offset_at(visit.timestamp_ms)) == day)

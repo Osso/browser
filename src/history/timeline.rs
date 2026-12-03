@@ -43,10 +43,10 @@ impl Timeline {
     pub(super) fn between<'a>(
         &self,
         visits: &'a [Visit],
-        range: std::ops::Range<i64>,
+        range: std::ops::Range<i128>,
     ) -> impl Iterator<Item = &'a Visit> {
-        let split = |timestamp_ms: i64| {
-            let timestamp_us = timestamp_ms.saturating_mul(1000);
+        let split = |timestamp_ms: i128| {
+            let timestamp_us = timestamp_ms * 1000;
             self.ordered
                 .partition_point(|&index| time_key(&visits[index]).0 < timestamp_us)
         };
@@ -90,9 +90,9 @@ impl SearchTerms {
     }
 }
 
-fn time_key(visit: &Visit) -> (i64, Reverse<usize>) {
+fn time_key(visit: &Visit) -> (i128, Reverse<usize>) {
     let timestamp = visit
         .t_us
-        .unwrap_or_else(|| visit.timestamp_ms.saturating_mul(1000));
+        .map_or_else(|| i128::from(visit.timestamp_ms) * 1000, i128::from);
     (timestamp, Reverse(visit.id))
 }
