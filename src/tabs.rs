@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use crate::engine::TabId;
 
 mod commands;
@@ -477,14 +479,19 @@ impl TabTree {
         level
     }
     fn branch_end_index(&self, id: TabId) -> usize {
-        let index = self.index(id).unwrap();
-        let level = self.level(id);
-        self.nodes
-            .iter()
-            .enumerate()
-            .skip(index + 1)
-            .find(|(_, node)| self.level(node.id) <= level)
-            .map_or(self.nodes.len(), |(i, _)| i)
+        let start = self.index(id).unwrap() + 1;
+        if self.nodes.get(start).and_then(|node| node.parent) != Some(id) {
+            return start;
+        }
+        // Preorder makes every descendant contiguous, with its parent already visited.
+        let mut branch = HashSet::from([id]);
+        for (index, node) in self.nodes.iter().enumerate().skip(start) {
+            if !node.parent.is_some_and(|parent| branch.contains(&parent)) {
+                return index;
+            }
+            branch.insert(node.id);
+        }
+        self.nodes.len()
     }
     fn panel_start(&self, panel: PanelId) -> usize {
         self.nodes
@@ -664,6 +671,34 @@ mod tests {
                 branch_len: 0,
             })
             .collect()
+    }
+
+    #[test]
+    fn branch_boundaries_include_nested_siblings_but_not_adjacent_subtrees() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelStart);
+        for (id, parent) in [(2, 1), (3, 2), (4, 3), (5, 1), (6, 5)] {
+            tree.insert(id, 0, Placement::LastChildOf(parent));
+        }
+        tree.fold(1);
+        tree.insert(7, 1, Placement::PanelEnd);
+        tree.insert(8, 1, Placement::LastChildOf(7));
+        tree.insert(90, 1, Placement::PanelEnd);
+        tree.set_pinned(90, true);
+        for (id, expected) in [
+            (90, vec![90]),
+            (1, vec![1, 2, 3, 4, 5, 6]),
+            (2, vec![2, 3, 4]),
+            (3, vec![3, 4]),
+            (4, vec![4]),
+            (5, vec![5, 6]),
+            (6, vec![6]),
+            (7, vec![7, 8]),
+            (8, vec![8]),
+        ] {
+            assert_eq!(tree.branch(id), expected);
+        }
+        assert!(tree.branch(999).is_empty());
     }
 
     #[test]
