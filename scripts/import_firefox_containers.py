@@ -289,9 +289,22 @@ def import_containers(profile):
     return entries, nonpublic, unreadable
 
 
+def allocate_identifier(name, next_suffix):
+    ascii_name = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
+    base = re.sub(r"[^a-z0-9]+", "-", ascii_name.lower()).strip("-") or "container"
+    identifier = base
+    if base in next_suffix:
+        suffix = next_suffix[base]
+        while (identifier := f"{base}-{suffix}") in next_suffix:
+            suffix += 1
+        next_suffix[base] = suffix + 1
+    next_suffix[identifier] = 2
+    return identifier
+
+
 def make_entries(public, sites):
     entries = []
-    used = set()
+    next_suffix = {}
     for context_id, item in sorted(public.items()):
         name = item.get("name") or item.get("l10nId")
         if not isinstance(name, str) or not name.strip():
@@ -310,19 +323,9 @@ def make_entries(public, sites):
             raise ValueError(
                 f"containers.json: public container {context_id} needs a string icon"
             )
-        ascii_name = (
-            unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
-        )
-        base = re.sub(r"[^a-z0-9]+", "-", ascii_name.lower()).strip("-") or "container"
-        identifier = base
-        suffix = 2
-        while identifier in used:
-            identifier = f"{base}-{suffix}"
-            suffix += 1
-        used.add(identifier)
         entries.append(
             {
-                "id": identifier,
+                "id": allocate_identifier(name, next_suffix),
                 "name": name,
                 "color": color,
                 "icon": icon,

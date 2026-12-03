@@ -129,6 +129,32 @@ class ImportFirefoxContainersTest(unittest.TestCase):
             timeout=10,
         )
 
+    def test_generated_ids_skip_names_that_already_use_a_numbered_suffix(self):
+        names = ["Work-2", "Work", "Wörk", "Work-2", "日本語", "中文"]
+        identities = [
+            {
+                "userContextId": i,
+                "public": True,
+                "name": name,
+                "color": "blue",
+                "icon": "circle",
+            }
+            for i, name in enumerate(names, 1)
+        ]
+        (self.profile / "containers.json").write_text(
+            json.dumps({"identities": identities})
+        )
+        result = self.run_import()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        entries = tomllib.loads((self.config / "browser/containers.toml").read_text())[
+            "container"
+        ]
+        self.assertEqual(
+            [row["id"] for row in entries],
+            ["work-2", "work", "work-3", "work-2-2", "container", "container-2"],
+        )
+        self.assertEqual([row["name"] for row in entries], names)
+
     def test_imports_assignments_from_wal_and_reports_only_assignment_errors(self):
         add_record(self.db, site_key("www.redacted.example"), REDACTED_ASSIGNMENT)
         add_record(self.db, site_key("split.example"), integer_assignment(8))
