@@ -25,3 +25,23 @@
  std::unique_ptr<GPUCanvasContext> GPUCanvasContext::create(CanvasBase&, GPU&, Document*)
  {
      return nullptr;
+--- a/Source/WebCore/html/OffscreenCanvas.cpp
++++ b/Source/WebCore/html/OffscreenCanvas.cpp
+@@ -65,7 +65,7 @@
+ #include "WebGL2RenderingContext.h"
+ #endif // ENABLE(WEBGL)
+ 
+-#if HAVE(WEBGPU_IMPLEMENTATION)
++#if HAVE(WEBGPU_IMPLEMENTATION) || (PLATFORM(WPE) && ENABLE(GPU_PROCESS) && USE(GBM) && USE(COORDINATED_GRAPHICS))
+ #include "LocalDOMWindow.h"
+ #include "Navigator.h"
+ #endif
+@@ -227,7 +227,7 @@
+         return { { std::nullopt } };
+     }
+     if (contextType == RenderingContextType::Webgpu) {
+-#if HAVE(WEBGPU_IMPLEMENTATION)
++#if HAVE(WEBGPU_IMPLEMENTATION) || (PLATFORM(WPE) && ENABLE(GPU_PROCESS) && USE(GBM) && USE(COORDINATED_GRAPHICS))
+         if (!m_context) {
+             auto scope = DECLARE_THROW_SCOPE(state.vm());
+             RETURN_IF_EXCEPTION(scope, Exception { ExceptionCode::ExistingExceptionError });

@@ -13,6 +13,7 @@
 #include "GPUPresentationContext.h"
 #include "GPUPresentationContextDescriptor.h"
 #include "HTMLCanvasElement.h"
+#include "Settings.h"
 #include <wtf/TZoneMallocInlines.h>
 
 namespace WebCore {
@@ -223,6 +224,9 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(WPEGPUCanvasContext);
 
 std::unique_ptr<GPUCanvasContext> GPUCanvasContext::create(CanvasBase& canvas, GPU& gpu, Document*)
 {
+    auto* contextOwner = canvas.scriptExecutionContext();
+    if (!contextOwner || !contextOwner->isSecureContext() || !contextOwner->settingsValues().webGPUEnabled)
+        return nullptr;
     auto compositor = gpu.createCompositorIntegration();
     if (!compositor)
         return nullptr;
