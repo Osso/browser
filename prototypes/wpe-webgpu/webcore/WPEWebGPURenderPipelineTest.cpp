@@ -153,6 +153,24 @@ void testWPEPrototypeBindGroupLayouts(WPEPrototypeDeviceState& state, WPEPrototy
     RELEASE_ASSERT(explicitEmpty);
     descriptor.layout = explicitEmpty.get();
     RELEASE_ASSERT(!state.createRenderPipeline(descriptor)); // Missing the uniform.
+
+    BindGroupLayoutEntry uniform;
+    uniform.binding = 0;
+    uniform.visibility = ShaderStage::Fragment;
+    uniform.buffer.emplace();
+    uniform.buffer->hasDynamicOffset = true;
+    uniform.buffer->minBindingSize = 32;
+    BindGroupLayoutDescriptor groupDescriptor;
+    groupDescriptor.entries.append(uniform);
+    auto group = state.createBindGroupLayout(groupDescriptor);
+    RELEASE_ASSERT(group && state.isValidBindGroupLayout(*group));
+    explicitDescriptor.bindGroupLayouts->append(*group);
+    auto withUniform = state.createPipelineLayout(explicitDescriptor);
+    RELEASE_ASSERT(withUniform);
+    descriptor.layout = withUniform.get();
+    RELEASE_ASSERT(state.createRenderPipeline(descriptor));
+
+    descriptor.layout = explicitEmpty.get();
     descriptor.fragment->entryPoint = "green"_s;
     auto green = state.createRenderPipeline(descriptor);
     RELEASE_ASSERT(green);
