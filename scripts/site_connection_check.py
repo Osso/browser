@@ -209,8 +209,10 @@ def serve_page(directory, *, redirect_to=None, cert=None, request_agents=None):
 
 class SiteCheck(ToolbarCheck):
     def popup(self, *expected, absent=()):
-        # Exclude the contrasting action surface when reading certificate detail labels.
-        bounds = (POPUP[0], POPUP[1], POPUP[2], POPUP[1] + 300) if "fingerprint" in expected else POPUP
+        # Keep OCR on the dark certificate fields, not the white page or trust button.
+        bounds = POPUP
+        if VERIFIED in expected or "fingerprint" in expected:
+            bounds = (*POPUP[:3], POPUP[1] + seat_px(300))
 
         def probe():
             text = ocr(self.snapshot(), bounds, psm=6)
