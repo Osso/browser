@@ -23,7 +23,8 @@ RefPtr<RenderPipeline> trianglePipeline(WPEPrototypeDeviceState& state)
     shader.code = R"wgsl(
         @vertex fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
             let positions = array(vec2f(-1,-1), vec2f(0,-1), vec2f(-1,3));
-            return vec4f(positions[i],0,1);
+            if i < 3 { return vec4f(2,2,0,1); }
+            return vec4f(positions[i-3],0,1);
         }
         @fragment fn fill() -> @location(0) vec4f { return vec4f(1,0,1,1); }
     )wgsl"_s;
@@ -67,7 +68,7 @@ void testWPEPrototypeRenderPass(WPEPrototypeDeviceState& state, Queue& queue)
     auto pass = encoder->beginRenderPass(source);
     RELEASE_ASSERT(pass);
     pass->setPipeline(*pipeline);
-    pass->draw(3, 1, 0, 0);
+    pass->draw(3, 1, 3, 0);
     pipeline = nullptr; // The pass must retain resources until end().
     pass->end();
     state.pushErrorScope(ErrorFilter::Validation);
@@ -90,6 +91,27 @@ void testWPEPrototypeRenderPass(WPEPrototypeDeviceState& state, Queue& queue)
     buffer->getMappedRange(0, 8, [&](auto bytes) { RELEASE_ASSERT(std::ranges::equal(bytes, expected)); });
     buffer->unmap();
 
+    auto clearEncoder = createWPEPrototypeCommandEncoder(state);
+    auto clearOnly = clearEncoder->beginRenderPass(source);
+    RELEASE_ASSERT(clearOnly);
+    clearOnly->end();
+    clearEncoder->copyTextureToBuffer({ *texture, 0, Origin3DDict { 0, 2, 0 } }, { { 0, std::nullopt, std::nullopt }, *buffer }, pixel);
+    auto clearCommands = clearEncoder->finish({ });
+    RELEASE_ASSERT(clearCommands);
+    queue.submit({ *clearCommands });
+    buffer->mapAsync(MapMode::Read, 0, 8, [](bool ok) { RELEASE_ASSERT(ok); });
+    constexpr std::array<uint8_t, 8> cleared { 0, 255, 255, 255, 0, 255, 255, 255 };
+    buffer->getMappedRange(0, 8, [&](auto bytes) { RELEASE_ASSERT(std::ranges::equal(bytes, cleared)); });
+    buffer->unmap();
+
+    auto abandonedEncoder = createWPEPrototypeCommandEncoder(state);
+    {
+        auto abandoned = abandonedEncoder->beginRenderPass(source);
+        RELEASE_ASSERT(abandoned);
+    }
+    state.pushErrorScope(ErrorFilter::Validation);
+    RELEASE_ASSERT(!abandonedEncoder->finish({ }));
+    assertError(state);
     auto unfinished = createWPEPrototypeCommandEncoder(state);
     auto openPass = unfinished->beginRenderPass(source);
     RELEASE_ASSERT(openPass);
