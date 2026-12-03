@@ -15,7 +15,7 @@ from pathlib import Path
 
 from history_check import Checks, click_word, history_path, region
 from layout import HISTORY_ROWS, TOP_HISTORY_BUTTON, TOP_HISTORY_PREF
-from seat import TARGET, Seat
+from seat import TARGET, Seat, executable_path
 
 APRIL = "sun 21 apr 2024"
 MARCH = "tue 19 mar 2024"
@@ -87,13 +87,6 @@ def check_panel(checks, seat):
     checks.check(seat, "March lists its imported title under March only",
                  ordered_text(APRIL, "atlas notes", "birch grove", MARCH, "cedar meadow"),
                  action=lambda: click_word(seat, image, HISTORY_ROWS, "Mar"))
-
-
-def executable_path(value):
-    path = Path(value).resolve()
-    if not path.is_file() or not os.access(path, os.X_OK):
-        raise argparse.ArgumentTypeError(f"not an executable file: {path}")
-    return path
 
 
 def main():

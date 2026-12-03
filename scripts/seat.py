@@ -6,6 +6,7 @@ Input goes through the virtual pointer/keyboard protocols (wlrctl, wtype);
 screenshots through wlr-screencopy (grim).
 """
 
+import argparse
 import functools
 import http.server
 import json
@@ -28,6 +29,13 @@ TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
 VPOINTER = TARGET.resolve() / "debug/examples/vpointer"
 POINTER_REPLY_TIMEOUT = 20
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
+
+
+def executable_path(value: str) -> Path:
+    path = Path(value).resolve()
+    if not path.is_file() or not os.access(path, os.X_OK):
+        raise argparse.ArgumentTypeError(f"not an executable file: {path}")
+    return path
 
 
 def bounded_byte_offset(digits: str, size: int) -> int:

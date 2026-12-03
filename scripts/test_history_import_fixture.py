@@ -78,6 +78,31 @@ class PlacesFixtureTest(unittest.TestCase):
             self.assertIn("not an executable file", result.stderr)
             self.assertFalse(out.exists())
 
+    def test_scale_probe_rejects_unusable_binaries_before_seeding_history(self):
+        script = Path(__file__).with_name("history_search_scale_check.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out = root / "proof"
+            not_executable = root / "not-executable"
+            not_executable.touch(mode=0o600)
+            default = root / "unbuilt/debug/browser"
+            for binary in (default, not_executable, root):
+                with self.subTest(binary=binary):
+                    args = [] if binary == default else ["--binary", binary]
+                    result = subprocess.run(
+                        [sys.executable, script, out, *args],
+                        env={**os.environ, "CARGO_TARGET_DIR": str(root / "unbuilt")},
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                        timeout=10,
+                    )
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn(
+                        f"--binary: not an executable file: {binary}", result.stderr
+                    )
+                    self.assertFalse(out.exists())
+
     def test_closes_the_places_file_on_success_and_schema_error(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "places.sqlite"

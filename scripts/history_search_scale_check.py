@@ -6,18 +6,17 @@ From scripts/: python history_search_scale_check.py OUT (CARGO_TARGET_DIR select
 import argparse
 import datetime as dt
 import json
-import os
 import tempfile
 import time
 from pathlib import Path
 
 from history_check import Checks, region
 from layout import (
-    HISTORY_CLEAR, MARGIN, ROOT, SIDEBAR_SEARCH_REGION, SIDEBAR_SEARCH_RESULTS,
+    HISTORY_CLEAR, MARGIN, SIDEBAR_SEARCH_REGION, SIDEBAR_SEARCH_RESULTS,
     TAB_LIST_REGION, TAB_PITCH, TOP_HISTORY_BUTTON, TOP_HISTORY_PREF,
 )
 from search_check import accent_pixels, page_text, press_search, start_browser
-from seat import serve_fixtures
+from seat import TARGET, executable_path, serve_fixtures
 
 VISITS = 205_000
 MAX_OBSERVATION_SECONDS = 4
@@ -97,8 +96,9 @@ def check_history_search(checks, seat):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
-    target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
-    parser.add_argument("--binary", type=Path, default=target / "debug/browser")
+    parser.add_argument(
+        "--binary", type=executable_path, default=str(TARGET / "debug/browser")
+    )
     args = parser.parse_args()
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -116,7 +116,7 @@ def main():
         base = f"http://127.0.0.1:{server.server_address[1]}"
         try:
             seed_imported_history(history, base)
-            with start_browser(args.binary.resolve(), out) as seat:
+            with start_browser(args.binary, out) as seat:
                 seat.wait_for_window("browser")
                 check_history_search(checks, seat)
         finally:
