@@ -102,6 +102,24 @@ class CompositorIsolationTest(unittest.TestCase):
                 self.assertEqual(child.stdout.readline().strip(), "ready")
         self.assertEqual(child.wait(timeout=2), -signal.SIGKILL)
 
+    def test_partial_pointer_reply_cannot_block_input_or_teardown(self):
+        pointer = self.out / "partial-pointer"
+        pointer.write_text(
+            f"#!{sys.executable}\nimport sys, time\n"
+            "sys.stdin.readline(); print('o', end='', flush=True); time.sleep(15)\n"
+        )
+        pointer.chmod(0o700)
+        with patch("seat.VPOINTER", pointer), patch("seat.POINTER_REPLY_TIMEOUT", 1):
+            with Seat(["sleep", "30"], self.out, renderer="pixman") as seat:
+                start = time.monotonic()
+                with self.assertRaisesRegex(
+                    RuntimeError, "move 12 34.*no complete reply"
+                ):
+                    seat.move(12, 34)
+                self.assertLess(time.monotonic() - start, 5)
+                self.assertIsNotNone(seat.vpointer.poll())
+        self.assertFalse(seat.runtime.exists())
+
     def test_stuck_pointer_cannot_skip_display_cleanup(self):
         pointer = self.out / "pointer"
         pointer.write_text(

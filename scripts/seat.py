@@ -11,6 +11,7 @@ import http.server
 import json
 import os
 import re
+import selectors
 import shutil
 import signal
 import subprocess
@@ -24,6 +25,7 @@ from layout import ROOT, TEXT_SCALE
 # Built by `cargo build --example vpointer`.
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
 VPOINTER = TARGET.resolve() / "debug/examples/vpointer"
+POINTER_REPLY_TIMEOUT = 20
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
@@ -372,9 +374,33 @@ class Seat:
             )
         self.vpointer.stdin.write(command + "\n")
         self.vpointer.stdin.flush()
-        reply = self.vpointer.stdout.readline().strip()
-        if reply != "ok":
-            raise RuntimeError(f"vpointer {command!r}: {reply or 'exited'}")
+        self._wait_pointer_reply(command)
+
+    def _wait_pointer_reply(self, command: str):
+        deadline = time.monotonic() + POINTER_REPLY_TIMEOUT
+        reply = bytearray()
+        with selectors.DefaultSelector() as selector:
+            selector.register(self.vpointer.stdout, selectors.EVENT_READ)
+            while (remaining := deadline - time.monotonic()) > 0 and selector.select(
+                remaining
+            ):
+                chunk = os.read(self.vpointer.stdout.fileno(), 4096)
+                if not chunk:
+                    raise RuntimeError(
+                        f"vpointer {command!r}: exited before completing its reply"
+                    )
+                reply.extend(chunk)
+                if reply.endswith(b"\n"):
+                    if reply == b"ok\n":
+                        return
+                    raise RuntimeError(
+                        f"vpointer {command!r}: {reply.decode(errors='replace').strip()}"
+                    )
+        self.vpointer.kill()
+        self.vpointer.wait()
+        raise RuntimeError(
+            f"vpointer {command!r}: no complete reply within {POINTER_REPLY_TIMEOUT}s"
+        )
 
     def move(self, x: int, y: int):
         self._pointer(f"move {x} {y}")
