@@ -37,7 +37,7 @@ class CertificateFingerprintTest(unittest.TestCase):
         self.assertIn("X509v3 Basic Constraints: critical", lines)
         self.assertIn("CA:TRUE", lines)
 
-    def test_site_fixture_leaves_verify_only_with_their_own_root(self):
+    def test_site_certificates_verify_only_for_their_issuer_and_names(self):
         with (
             tempfile.TemporaryDirectory() as tmp,
             patch.dict(os.environ, {"OPENSSL_CONF": os.devnull}),
@@ -45,14 +45,30 @@ class CertificateFingerprintTest(unittest.TestCase):
             directory = Path(tmp)
             make_certificate(directory)
             roots = ("anchors/root.pem", "untrusted-root.pem")
-            for leaf, issuer in (
-                ("valid", roots[0]),
-                ("wrong-host", roots[0]),
-                ("trust-first", roots[1]),
-                ("trust-replacement", roots[1]),
+            for leaf, issuer, hostname, loopback_ip in (
+                ("valid", roots[0], "localhost", False),
+                ("wrong-host", roots[0], "wrong.localhost", False),
+                ("trust-first", roots[1], "localhost", True),
+                ("trust-replacement", roots[1], "localhost", True),
             ):
-                for root in roots:
-                    with self.subTest(leaf=leaf, root=root):
+                checks = (
+                    (
+                        next(root for root in roots if root != issuer),
+                        "-verify_hostname",
+                        hostname,
+                        False,
+                    ),
+                    (issuer, "-verify_hostname", "localhost", hostname == "localhost"),
+                    (
+                        issuer,
+                        "-verify_hostname",
+                        "wrong.localhost",
+                        hostname == "wrong.localhost",
+                    ),
+                    (issuer, "-verify_ip", "127.0.0.1", loopback_ip),
+                )
+                for root, option, address, expected in checks:
+                    with self.subTest(leaf=leaf, root=root, address=address):
                         result = subprocess.run(
                             [
                                 "openssl",
@@ -61,6 +77,8 @@ class CertificateFingerprintTest(unittest.TestCase):
                                 root,
                                 "-purpose",
                                 "sslserver",
+                                option,
+                                address,
                                 f"{leaf}.pem",
                             ],
                             cwd=directory,
@@ -70,7 +88,7 @@ class CertificateFingerprintTest(unittest.TestCase):
                             timeout=10,
                         )
                         self.assertEqual(
-                            result.returncode == 0, root == issuer, result.stderr
+                            result.returncode == 0, expected, result.stderr
                         )
 
     def test_fingerprints_match_der_without_replacing_other_files(self):

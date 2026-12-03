@@ -83,13 +83,7 @@ def make_certificate(directory):
             pem,
         )
 
-    anchors = directory / "anchors"
-    anchors.mkdir()
-    create_root("Private Seat CA", "root.key", "anchors/root.pem")
-    for name, hostname in [
-        ("valid", "localhost"),
-        ("wrong-host", "wrong.localhost"),
-    ]:
+    def issue_leaf(name, hostname, ca_key, ca_pem, *, loopback_ip=False):
         openssl(
             "req",
             "-new",
@@ -103,8 +97,9 @@ def make_certificate(directory):
             "-out",
             f"{name}.csr",
         )
+        names = f"DNS:{hostname}" + (",IP:127.0.0.1" if loopback_ip else "")
         (directory / "site.ext").write_text(
-            f"subjectAltName=DNS:{hostname}\nextendedKeyUsage=serverAuth\n"
+            f"subjectAltName={names}\nextendedKeyUsage=serverAuth\n"
         )
         openssl(
             "x509",
@@ -112,9 +107,9 @@ def make_certificate(directory):
             "-in",
             f"{name}.csr",
             "-CA",
-            "anchors/root.pem",
+            ca_pem,
             "-CAkey",
-            "root.key",
+            ca_key,
             "-CAcreateserial",
             "-days",
             "1",
@@ -123,43 +118,18 @@ def make_certificate(directory):
             "-out",
             f"{name}.pem",
         )
-    create_root(
-        "Untrusted Session Fixture CA", "untrusted-root.key", "untrusted-root.pem"
-    )
+
+    anchors = directory / "anchors"
+    anchors.mkdir()
+    trusted = ("root.key", "anchors/root.pem")
+    create_root("Private Seat CA", *trusted)
+    issue_leaf("valid", "localhost", *trusted)
+    issue_leaf("wrong-host", "wrong.localhost", *trusted)
+
+    untrusted = ("untrusted-root.key", "untrusted-root.pem")
+    create_root("Untrusted Session Fixture CA", *untrusted)
     for name in ("trust-first", "trust-replacement"):
-        openssl(
-            "req",
-            "-new",
-            "-newkey",
-            "rsa:2048",
-            "-nodes",
-            "-subj",
-            "/CN=localhost",
-            "-keyout",
-            f"{name}.key",
-            "-out",
-            f"{name}.csr",
-        )
-        (directory / "site.ext").write_text(
-            "subjectAltName=DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n"
-        )
-        openssl(
-            "x509",
-            "-req",
-            "-in",
-            f"{name}.csr",
-            "-CA",
-            "untrusted-root.pem",
-            "-CAkey",
-            "untrusted-root.key",
-            "-CAcreateserial",
-            "-days",
-            "1",
-            "-extfile",
-            "site.ext",
-            "-out",
-            f"{name}.pem",
-        )
+        issue_leaf(name, "localhost", *untrusted, loopback_ip=True)
     return anchors
 
 
