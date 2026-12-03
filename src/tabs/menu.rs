@@ -87,6 +87,24 @@ mod tests {
     }
 
     #[test]
+    fn sort_subtrees_orders_folded_descendants_without_sorting_unselected_branches() {
+        let mut tree = TabTree::new();
+        for parent in [1, 4, 7] {
+            tree.insert(parent, 0, Placement::PanelEnd);
+            for child in [parent + 1, parent + 2] {
+                tree.insert(child, 0, Placement::LastChildOf(parent));
+            }
+        }
+        tree.fold(1);
+        tree.sort_subtrees(&[2, 7, 1, 7, 99], |a, b| b.cmp(&a));
+        assert_eq!(
+            tree.ordered_ids().collect::<Vec<_>>(),
+            [7, 9, 8, 1, 3, 2, 4, 5, 6]
+        );
+        assert!(tree.is_folded(1));
+    }
+
+    #[test]
     fn removing_a_panel_can_transfer_branches_and_pins_without_recreating_tabs() {
         let mut tree = TabTree::new();
         tree.insert(101, 41, Placement::PanelStart);
@@ -446,28 +464,31 @@ impl TabTree {
                 .map(|index| sibling_key(&self.nodes[index], panel_pins)),
             _ => None,
         };
-        self.apply_branch_sort(&visible, peers, panel_pins, compare);
+        let selected = visible.into_iter().collect();
+        self.apply_branch_sort(&selected, peers, panel_pins, compare);
     }
 
     /// Sorts only the chosen branches and all of their descendants, including folded rows.
     pub fn sort_subtrees(&mut self, ids: &[TabId], compare: impl Fn(TabId, TabId) -> Ordering) {
-        let included: Vec<_> = self
-            .branch_roots(ids)
-            .into_iter()
-            .flat_map(|id| self.branch(id))
-            .collect();
+        let mut included: HashSet<_> = ids.iter().copied().collect();
+        // Parents precede descendants in display order, including folded branches.
+        for node in &self.nodes {
+            if node.parent.is_some_and(|parent| included.contains(&parent)) {
+                included.insert(node.id);
+            }
+        }
         self.apply_branch_sort(&included, None, false, compare);
     }
 
     fn apply_branch_sort(
         &mut self,
-        ids: &[TabId],
+        selected: &HashSet<TabId>,
         peers: Option<Siblings>,
         panel_pins: bool,
         compare: impl Fn(TabId, TabId) -> Ordering,
     ) {
         let mut order = HashMap::new();
-        for mut siblings in self.sort_slots(ids, peers, panel_pins).into_values() {
+        for mut siblings in self.sort_slots(selected, peers, panel_pins).into_values() {
             let first = siblings[0];
             order.extend(siblings[1..].iter().map(|&slot| (slot, Vec::new())));
             siblings.sort_by(|&left, &right| compare(self.nodes[left].id, self.nodes[right].id));
@@ -485,11 +506,10 @@ impl TabTree {
 
     fn sort_slots(
         &self,
-        ids: &[TabId],
+        selected: &HashSet<TabId>,
         peers: Option<Siblings>,
         panel_pins: bool,
     ) -> HashMap<Siblings, Vec<usize>> {
-        let selected: HashSet<_> = ids.iter().copied().collect();
         let mut slots: HashMap<Siblings, Vec<usize>> = HashMap::new();
         for (index, node) in self.nodes.iter().enumerate() {
             let key = sibling_key(node, panel_pins);
