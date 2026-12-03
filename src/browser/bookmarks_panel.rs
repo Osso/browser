@@ -193,22 +193,33 @@ fn walk_bookmark_rows(
     root: Option<BookmarkId>,
     descend: impl Fn(&Node) -> bool,
 ) -> Vec<(&Node, usize)> {
+    let mut rows = Vec::new();
+    visit_bookmark_rows(tree, root, |node, depth, has_children| {
+        rows.push((node, depth));
+        has_children && descend(node)
+    });
+    rows
+}
+
+fn visit_bookmark_rows<'a>(
+    tree: &'a Bookmarks,
+    root: Option<BookmarkId>,
+    mut visit: impl FnMut(&'a Node, usize, bool) -> bool,
+) {
     let children = tree.child_lists();
     let roots = match root {
         Some(root) => children.get(&root).cloned().unwrap_or_default(),
         None => ROOTS.iter().filter_map(|&(id, _)| tree.node(id)).collect(),
     };
     let mut pending: Vec<_> = roots.into_iter().rev().map(|root| (root, 0)).collect();
-    let mut rows = Vec::new();
     while let Some((node, depth)) = pending.pop() {
-        rows.push((node, depth));
-        if let Some(list) = children.get(&node.id)
-            && descend(node)
+        let list = children.get(&node.id);
+        if visit(node, depth, list.is_some())
+            && let Some(list) = list
         {
             pending.extend(list.iter().rev().map(|&child| (child, depth + 1)));
         }
     }
-    rows
 }
 
 fn count_bookmark_search_results(
@@ -221,10 +232,13 @@ fn count_bookmark_search_results(
         return tree.count_matching_links(root, |node| bookmark_matches(node, needle));
     }
     // A matching folder is one result. Expanding it reveals content, not more results.
-    walk_bookmark_rows(tree, root, |node| !bookmark_matches(node, needle))
-        .into_iter()
-        .filter(|(node, _)| bookmark_matches(node, needle))
-        .count()
+    let mut count = 0;
+    visit_bookmark_rows(tree, root, |node, _, _| {
+        let matched = bookmark_matches(node, needle);
+        count += usize::from(matched);
+        !matched
+    });
+    count
 }
 
 fn bookmark_matches(node: &Node, needle: &str) -> bool {
@@ -791,6 +805,20 @@ mod tests {
         );
         assert_eq!(
             count_bookmark_search_results(&tree, Some(999), "orchid", true),
+            0
+        );
+        tree.insert(OTHER, Kind::Separator, String::new(), None, 2)
+            .unwrap();
+        assert_eq!(
+            count_bookmark_search_results(&tree, Some(OTHER), "", false),
+            3
+        );
+        assert_eq!(
+            count_bookmark_search_results(&tree, Some(OTHER), "", true),
+            3
+        );
+        assert_eq!(
+            count_bookmark_search_results(&tree, Some(999), "orchid", false),
             0
         );
     }
