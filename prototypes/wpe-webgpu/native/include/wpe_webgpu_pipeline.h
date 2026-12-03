@@ -27,6 +27,8 @@ wpe_webgpu_render_pipeline *wpe_webgpu_render_pipeline_create(const wpe_webgpu_d
 wpe_webgpu_bind_group_layout *wpe_webgpu_empty_bind_group_layout_create(const wpe_webgpu_device *);
 wpe_webgpu_bind_group_layout *wpe_webgpu_render_pipeline_get_bind_group_layout(const wpe_webgpu_device *,
     const wpe_webgpu_render_pipeline *, uint32_t index);
+/* False for NULL, a foreign device, or loss reported by the backend. */
+bool wpe_webgpu_bind_group_layout_is_valid(const wpe_webgpu_device *, const wpe_webgpu_bind_group_layout *);
 void wpe_webgpu_bind_group_layout_release(wpe_webgpu_bind_group_layout *);
 
 /* Record one draw in one color pass, clearing to the supplied RGBA color first.

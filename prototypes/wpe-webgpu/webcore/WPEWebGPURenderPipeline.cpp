@@ -22,6 +22,8 @@ public:
     {
     }
 
+    wpe_webgpu_bind_group_layout* native() const { return m_backing.get(); }
+
 private:
     void setLabelInternal(const String&) final { } // WebCore retains the label.
 
@@ -172,7 +174,8 @@ RefPtr<BindGroupLayout> WPEPrototypeDeviceState::createBindGroupLayout(const Bin
 
 bool WPEPrototypeDeviceState::isValidBindGroupLayout(const BindGroupLayout& layout) const
 {
-    return native() && m_bindGroupLayouts.contains(layout);
+    return m_bindGroupLayouts.contains(layout)
+        && wpe_webgpu_bind_group_layout_is_valid(native(), static_cast<const WPEWebGPUBindGroupLayout&>(layout).native());
 }
 
 } // namespace WebCore::WebGPU

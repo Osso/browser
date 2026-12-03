@@ -211,6 +211,11 @@ int main()
         RELEASE_ASSERT(success && error && std::holds_alternative<Ref<ValidationError>>(*error));
     });
 
+    auto layoutBeforeLoss = otherState->createBindGroupLayout({ });
+    RELEASE_ASSERT(layoutBeforeLoss && otherState->isValidBindGroupLayout(*layoutBeforeLoss));
+    wpe_webgpu_device_mark_destroyed(otherState->native()); // Wrapper still owns a native handle.
+    RELEASE_ASSERT(!otherState->isValidBindGroupLayout(*layoutBeforeLoss));
+
     bool lost = false;
     state->resolveDeviceLostPromise([&](DeviceLostReason reason) { lost = reason == DeviceLostReason::Destroyed; });
     state->lose(DeviceLostReason::Destroyed);

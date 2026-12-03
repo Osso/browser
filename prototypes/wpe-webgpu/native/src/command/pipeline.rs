@@ -15,7 +15,7 @@ pub struct NativeRenderPipeline {
 /// resource and retain its originating device identity until release.
 pub struct NativeBindGroupLayout {
     _layout: wgpu::BindGroupLayout,
-    _identity: DeviceIdentity,
+    identity: DeviceIdentity,
 }
 
 impl NativeBindGroupLayout {
@@ -32,7 +32,7 @@ impl NativeBindGroupLayout {
         }
         Some(Self {
             _layout: layout,
-            _identity: device.identity.clone(),
+            identity: device.identity.clone(),
         })
     }
 }
@@ -209,6 +209,20 @@ pub unsafe extern "C" fn wpe_webgpu_render_pipeline_get_bind_group_layout(
         }
         NativeBindGroupLayout::create(device, || pipeline.pipeline.get_bind_group_layout(index))
     })
+}
+
+/// # Safety
+/// Non-null handles must be borrowed and allocated for the duration of the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wpe_webgpu_bind_group_layout_is_valid(
+    device: *const NativeDevice,
+    layout: *const NativeBindGroupLayout,
+) -> bool {
+    let (Some(device), Some(layout)) = (unsafe { device.as_ref() }, unsafe { layout.as_ref() })
+    else {
+        return false;
+    };
+    layout.identity.same_live_device(&device.identity)
 }
 
 /// # Safety
@@ -389,7 +403,11 @@ mod tests {
             wpe_webgpu_render_pipeline_release(pipeline);
         }
         // Exercise wgpu's device-loss callback, not just the ABI's explicit flag.
+        let before_loss = unsafe { wpe_webgpu_empty_bind_group_layout_create(&foreign) };
+        assert!(unsafe { wpe_webgpu_bind_group_layout_is_valid(&foreign, before_loss) });
         foreign.device.destroy();
         assert!(unsafe { wpe_webgpu_empty_bind_group_layout_create(&foreign) }.is_null());
+        assert!(!unsafe { wpe_webgpu_bind_group_layout_is_valid(&foreign, before_loss) });
+        unsafe { wpe_webgpu_bind_group_layout_release(before_loss) };
     }
 }
