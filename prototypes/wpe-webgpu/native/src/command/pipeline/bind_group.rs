@@ -204,6 +204,11 @@ mod tests {
     use crate::buffer::{
         wpe_webgpu_buffer_create, wpe_webgpu_buffer_destroy, wpe_webgpu_buffer_write,
     };
+    use crate::command::{NativeCommandEncoder, wpe_webgpu_queue_submit};
+    use crate::dmabuf::{
+        FrameMetadata, wpe_webgpu_dmabuf_device_create, wpe_webgpu_dmabuf_texture_create,
+        wpe_webgpu_dmabuf_texture_export_after_render,
+    };
     use crate::sampler::{NativeSamplerDescriptor, wpe_webgpu_sampler_create};
     use crate::shader::wpe_webgpu_shader_module_create;
     use crate::texture::{
@@ -211,6 +216,8 @@ mod tests {
         wpe_webgpu_texture_create_view, wpe_webgpu_texture_destroy,
     };
     use crate::{POWER_HIGH, discover_hardware_adapter, wpe_webgpu_device_mark_destroyed};
+    use std::fs::OpenOptions;
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     use std::sync::mpsc;
     use std::time::Duration;
     use wgpu::{BufferUsages, TextureUsages};
@@ -377,6 +384,29 @@ mod tests {
         owned(unsafe { wpe_webgpu_render_pipeline_get_bind_group_layout(device, pipeline, 0) })
     }
 
+    fn record_draw(
+        encoder: &mut wgpu::CommandEncoder,
+        pipeline: &NativeRenderPipeline,
+        group: &wgpu::BindGroup,
+        view: &wgpu::TextureView,
+    ) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view,
+                resolve_target: None,
+                depth_slice: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        pass.set_pipeline(&pipeline.pipeline);
+        pass.set_bind_group(0, group, &[]);
+        pass.draw(0..3, 0..1);
+    }
+
     fn render_pixel(
         device: &NativeDevice,
         pipeline: &NativeRenderPipeline,
@@ -399,23 +429,7 @@ mod tests {
         let readback = readback.for_device(&device.identity).unwrap();
         let group = group.for_device(&device.identity).unwrap();
         let mut encoder = device.device.create_command_encoder(&Default::default());
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    resolve_target: None,
-                    depth_slice: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            });
-            pass.set_pipeline(&pipeline.pipeline);
-            pass.set_bind_group(0, group, &[]);
-            pass.draw(0..3, 0..1);
-        }
+        record_draw(&mut encoder, pipeline, group, &view);
         encoder.copy_texture_to_buffer(
             color.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
@@ -429,6 +443,10 @@ mod tests {
             color.size(),
         );
         device.queue.submit([encoder.finish()]);
+        read_pixel(device, readback)
+    }
+
+    fn read_pixel(device: &NativeDevice, readback: &wgpu::Buffer) -> [u8; 4] {
         let (sender, receiver) = mpsc::channel();
         readback
             .slice(..)
@@ -438,7 +456,51 @@ mod tests {
         assert!(device.wait_idle(Duration::from_secs(5)));
         receiver.try_recv().unwrap().unwrap();
         let bytes = readback.slice(..).get_mapped_range().unwrap();
-        bytes[..].try_into().unwrap()
+        let pixel = bytes[..].try_into().unwrap();
+        drop(bytes);
+        readback.unmap();
+        pixel
+    }
+
+    #[test]
+    fn destroyed_buffer_in_existing_group_fails_on_use() {
+        let device = hardware_device();
+        let pipeline = pipeline(
+            &device,
+            "
+            @group(0) @binding(0) var<uniform> color: vec4f;
+            @fragment fn fs() -> @location(0) vec4f { return color; }",
+        );
+        let layout = derived_layout(&device, &pipeline);
+        let mut buffer = create_buffer(&device, 16, BufferUsages::UNIFORM, false);
+        let group = group(
+            &device,
+            &layout,
+            &[BindGroupEntry {
+                buffer: &*buffer,
+                ..EMPTY
+            }],
+        );
+        let view = create_view(&create_texture(&device, TextureUsages::RENDER_ATTACHMENT));
+        let view = view.attachment(&device.identity).unwrap();
+        let group = group.for_device(&device.identity).unwrap();
+        assert!(
+            super::super::with_error_scopes(&device.device, || {
+                let mut encoder = device.device.create_command_encoder(&Default::default());
+                record_draw(&mut encoder, &pipeline, group, view);
+                device.queue.submit([encoder.finish()]);
+            })
+            .is_some()
+        );
+        unsafe { wpe_webgpu_buffer_destroy(&mut *buffer) };
+        assert!(
+            super::super::with_error_scopes(&device.device, || {
+                let mut encoder = device.device.create_command_encoder(&Default::default());
+                record_draw(&mut encoder, &pipeline, group, view);
+                device.queue.submit([encoder.finish()]);
+            })
+            .is_none()
+        );
     }
 
     #[test]
@@ -621,6 +683,57 @@ mod tests {
         let handle =
             unsafe { wpe_webgpu_bind_group_create(&device, &*layout, &valid, 1, &mut rejected) };
         assert!(handle.is_null() && !rejected);
+    }
+
+    fn present_device() -> Box<NativeDevice> {
+        let adapter = discover_hardware_adapter(POWER_HIGH).expect("physical Vulkan GPU");
+        let render_node = std::env::var_os("WPE_WEBGPU_TEST_RENDER_NODE")
+            .unwrap_or_else(|| "/dev/dri/renderD128".into());
+        let node = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(render_node)
+            .unwrap();
+        owned(unsafe { wpe_webgpu_dmabuf_device_create(&adapter, node.as_raw_fd()) })
+    }
+
+    fn export_after_clear(
+        device: &NativeDevice,
+        texture: &mut NativeTexture,
+        view: &NativeTextureView,
+    ) -> OwnedFd {
+        let mut encoder = NativeCommandEncoder::create(device).unwrap();
+        encoder.clear_color(view, [0.0, 0.0, 0.0, 1.0]).unwrap();
+        let mut commands = encoder.finish().unwrap();
+        assert!(unsafe { wpe_webgpu_queue_submit(device, &mut ptr::from_mut(&mut commands), 1) });
+        let mut output = std::mem::MaybeUninit::<FrameMetadata>::uninit();
+        assert!(unsafe {
+            wpe_webgpu_dmabuf_texture_export_after_render(device, texture, output.as_mut_ptr())
+        });
+        unsafe { OwnedFd::from_raw_fd(output.assume_init().fd) }
+    }
+
+    #[test]
+    fn rejects_shareable_dma_buf_view_before_and_after_one_way_export() {
+        let device = present_device();
+        let layout = create_layout(&device, &[(0, FLOAT_TEXTURE_2D, 0)]);
+        let mut texture = owned(unsafe {
+            wpe_webgpu_dmabuf_texture_create(
+                &*device,
+                16,
+                16,
+                TextureUsages::RENDER_ATTACHMENT.bits(),
+                1,
+            )
+        });
+        let view = create_view(&texture);
+        let entries = [BindGroupEntry {
+            texture_view: &*view,
+            ..EMPTY
+        }];
+        assert_rejected(&device, &layout, &entries);
+        let _fd = export_after_clear(&device, &mut texture, &view);
+        assert_rejected(&device, &layout, &entries);
     }
 
     #[test]
