@@ -1,0 +1,84 @@
+diff --git a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteDevice.cpp b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteDevice.cpp
+--- a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteDevice.cpp
++++ b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteDevice.cpp
+@@ -127,6 +127,7 @@
+     protect(m_objectHeap)->removeObject(m_identifier);
+ }
+ 
++#if !PLATFORM(WPE)
+ void RemoteDevice::createXRBinding(WebGPUIdentifier identifier)
+ {
+     Ref objectHeap = m_objectHeap.get();
+@@ -134,6 +135,7 @@
+     auto remoteBinding = RemoteXRBinding::create(*m_gpuConnectionToWebProcess.get(), *binding, objectHeap, protect(m_gpu), protect(m_streamConnection), identifier);
+     objectHeap->addObject(identifier, remoteBinding);
+ }
++#endif
+ 
+ void RemoteDevice::createBuffer(const WebGPU::BufferDescriptor& descriptor, WebGPUIdentifier identifier)
+ {
+diff --git a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteDevice.h b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteDevice.h
+--- a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteDevice.h
++++ b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteDevice.h
+@@ -121,7 +121,9 @@
+     void destroy();
+     void destruct();
+ 
++#if !PLATFORM(WPE)
+     void createXRBinding(WebGPUIdentifier);
++#endif
+     void createBuffer(const WebGPU::BufferDescriptor&, WebGPUIdentifier);
+     void createTexture(const WebGPU::TextureDescriptor&, WebGPUIdentifier);
+     void createSampler(const WebGPU::SamplerDescriptor&, WebGPUIdentifier);
+diff --git a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteDevice.messages.in b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteDevice.messages.in
+--- a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteDevice.messages.in
++++ b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteDevice.messages.in
+@@ -31,7 +31,9 @@
+ messages -> RemoteDevice Stream {
+     void Destroy()
+     void Destruct()
++#if !PLATFORM(WPE)
+     void CreateXRBinding(WebKit::WebGPUIdentifier identifier)
++#endif
+     void CreateBuffer(WebKit::WebGPU::BufferDescriptor descriptor, WebKit::WebGPUIdentifier identifier)
+     void CreateTexture(WebKit::WebGPU::TextureDescriptor descriptor, WebKit::WebGPUIdentifier identifier)
+     void CreateSampler(WebKit::WebGPU::SamplerDescriptor descriptor, WebKit::WebGPUIdentifier identifier)
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteDeviceProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteDeviceProxy.cpp
+--- a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteDeviceProxy.cpp
++++ b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteDeviceProxy.cpp
+@@ -117,12 +117,16 @@
+ 
+ RefPtr<WebCore::WebGPU::XRBinding> RemoteDeviceProxy::createXRBinding()
+ {
++#if PLATFORM(WPE)
++    return nullptr;
++#else
+     auto identifier = WebGPUIdentifier::generate();
+     auto sendResult = send(Messages::RemoteDevice::CreateXRBinding(identifier));
+     if (sendResult != IPC::Error::NoError)
+         return nullptr;
+ 
+     return RemoteXRBindingProxy::create(*this, m_convertToBackingContext, identifier);
++#endif
+ }
+ 
+ RefPtr<WebCore::WebGPU::Buffer> RemoteDeviceProxy::createBuffer(const WebCore::WebGPU::BufferDescriptor& descriptor)
+@@ -175,6 +179,10 @@
+ 
+ RefPtr<WebCore::WebGPU::ExternalTexture> RemoteDeviceProxy::importExternalTexture(const WebCore::WebGPU::ExternalTextureDescriptor& descriptor)
+ {
++#if PLATFORM(WPE)
++    UNUSED_PARAM(descriptor);
++    return nullptr;
++#else
+     auto identifier = WebGPUIdentifier::generate();
+ 
+     auto convertedDescriptor = m_convertToBackingContext->convertToBacking(descriptor);
+@@ -204,6 +212,7 @@
+     auto result = RemoteExternalTextureProxy::create(*this, m_convertToBackingContext, identifier);
+     result->setLabel(WTF::move(convertedDescriptor->label));
+     return result;
++#endif
+ }
+ 
+ #if PLATFORM(COCOA) && ENABLE(VIDEO)
