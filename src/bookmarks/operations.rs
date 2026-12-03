@@ -109,6 +109,17 @@ fn encode_tabs(
 impl Bookmarks {
     /// Walk the selected branches in tree order, even when an ancestor and child are both selected.
     pub fn ordered_selection(&self, ids: &[BookmarkId], descendants: bool) -> Vec<&Node> {
+        if ids.is_empty() {
+            return Vec::new();
+        }
+        if let [id] = ids {
+            let Some(node) = self.node(*id) else {
+                return Vec::new();
+            };
+            if !descendants || node.kind != Kind::Folder {
+                return vec![node];
+            }
+        }
         let ids: HashSet<_> = ids.iter().copied().collect();
         let children = self.child_lists();
         let mut ordered = Vec::new();
@@ -709,6 +720,38 @@ mod tests {
                 (Some(roots[1]), "Last", Some("https://example.test/Last")),
             ]
         );
+    }
+
+    #[test]
+    fn single_selection_only_expands_a_folder_when_requested() {
+        let mut tree = Bookmarks::default();
+        let folder = tree
+            .insert(OTHER, Kind::Folder, "Maps".into(), None, 1)
+            .unwrap();
+        let link = tree
+            .insert(
+                folder,
+                Kind::Bookmark,
+                "Atlas".into(),
+                Some("https://example.test/map".into()),
+                2,
+            )
+            .unwrap();
+        let separator = tree
+            .insert(folder, Kind::Separator, String::new(), None, 3)
+            .unwrap();
+        let selected = |ids: &[u64], descendants| {
+            tree.ordered_selection(ids, descendants)
+                .into_iter()
+                .map(|node| node.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(selected(&[folder], false), [folder]);
+        assert_eq!(selected(&[folder], true), [folder, link, separator]);
+        assert_eq!(selected(&[link], true), [link]);
+        assert_eq!(selected(&[separator], true), [separator]);
+        assert!(selected(&[999], true).is_empty());
+        assert!(selected(&[], true).is_empty());
     }
 
     #[test]
