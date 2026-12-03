@@ -1,6 +1,6 @@
 # Linux WebGPU experiment for WPE 2.54.3
 
-This is an isolated engine port, not a browser setting or a deployable fix. The patch uses WebKit's existing WebGPU IPC to request a `wgpu` Vulkan adapter in the GPU process. It does not grant the web process new device access. The current C++ adapter rejects `requestDevice()`; canvas presentation is not implemented. A working native device is not proof that a page can use it.
+This is an isolated engine port, not a browser setting or a deployable fix. The patch uses WebKit's existing WebGPU IPC to request a `wgpu` Vulkan adapter in the GPU process. It does not grant the web process new device access. The public adapter still rejects `requestDevice()`. The committed canvas backings and IPC have private and unconfigured-context proofs, not a public page-rendering proof. A working native device is not proof that a page can use it.
 
 ## Build in the repository's `target` directory
 
@@ -14,13 +14,16 @@ cargo build --manifest-path "$P/native/Cargo.toml" --locked --target-dir "$T/nat
 patch -d "$S" -p1 < "$P/engine.patch"
 patch -d "$S" -p1 < "$P/gpu-sandbox.patch"
 patch -d "$S" -p1 < "$P/isolated-shared-memory.patch"
+patch -d "$S" -p1 < "$P/canvas-factories.patch"
+patch -d "$S" -p1 < "$P/canvas-ipc.patch"
+patch -d "$S" -p1 < "$P/canvas-context.patch"
 cmake -S "$S" -B "$T/build" -G Ninja -DPORT=WPE -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX="$T/prefix" -DENABLE_WPE_PLATFORM=ON -DENABLE_WPE_LEGACY_API=OFF \
   -DENABLE_INTROSPECTION=OFF -DENABLE_DOCUMENTATION=OFF -DENABLE_SPEECH_SYNTHESIS=OFF \
   -DENABLE_BUBBLEWRAP_SANDBOX=ON -DENABLE_MINIBROWSER=ON \
   -DWPE_WEBGPU_PROTOTYPE="$P" -DWPE_WEBGPU_NATIVE_DIR="$T/native/debug"
 cmake --build "$T/build" -j6 --target install
-python prototypes/wpe-webgpu/probe_adapter.py "$T"
+python prototypes/wpe-webgpu/probe_adapter.py --canvas "$T"
 python prototypes/wpe-webgpu/probe_shared_memory.py --engine prototype "$T"
 ```
 
@@ -49,7 +52,7 @@ The WebCore pass accepts one color attachment with clear/store, optional finite 
 
 The private device test also exercises the command-error startup sequence: typed invalid command objects can be returned while error reporting is paused, and later use or submission produces validation errors. The saved `target/halcyon-engine/device-bootstrap-test.log` and `device-layout-test.log` both record exit 0; the latter includes the explicit-layout missing-binding validation error. These are private tests, not public device access.
 
-This private slice does not enable Halcyon page device access or canvas presentation, and does not implement the broader site workload below. No live-page rerun or deployment is claimed.
+This private slice does not enable Halcyon page device access or prove page canvas presentation, and does not implement the broader site workload below. No deployment is claimed.
 
 ## Private WebCore-to-WPE presentation
 
@@ -62,11 +65,15 @@ python prototypes/wpe-webgpu/probe_presented_frame.py --render-node /dev/dri/ren
 python prototypes/wpe-webgpu/probe_presented_frame.py --render-node /dev/dri/renderD128 --format rgba8
 ```
 
-This uses the configured WebKit/WebCore build and native Rust library above, WPEPlatform Wayland and libdrm development libraries, a Vulkan/GBM-capable render node, Python Pillow, and the private seat tools (including cage, Niri and grim). The probe launches the test and presenter inside a private compositor; it does not deploy anything.
+This uses the configured WebKit/WebCore build and native Rust library above, WPEPlatform Wayland and libdrm development libraries, a Vulkan/GBM-capable render node, Python Pillow, and the private seat tools (including cage, Niri and grim). The frame test uses the committed WebCore surface backing, not a page canvas. The probe launches the test and presenter inside a private compositor; it does not deploy anything.
 
 Presentable DMA-BUF textures support `COPY_SRC` for readback before export. The private executable submits WebCore render passes to two distinct DMA-BUF-backed textures, copies each texture's center texel to a buffer, and checks format-ordered bytes and untouched guard bytes before exporting that same allocation to the [WPE presenter](wpe-present/README.md). The control center is `[255, 0, 255, 255]` in both formats; the pattern center is `[0, 255, 255, 255]` for BGRA8 and `[255, 255, 0, 255]` for RGBA8. The probe also rejects stale copies after export.
 
-The saved probes are `target/wpe-visible-bgra8-ur_gn8fr` (BGRA8, DRM fourcc `AR24`) and `target/wpe-visible-rgba8-qzom6nvx` (RGBA8, `AB24`). Each `app.log` reports that the byte and guard checks passed, two distinct frames were exported, stale copies were rejected, and the presenter exited successfully; the logs do not print the readback bytes. Each `frames.json` records both 96×64 captures in the same presenter window and identifies the producer as `target/halcyon-engine/build/bin/WPEWebGPUFrameTest` and its native library as `target/halcyon-engine/native/debug/libwpe_webgpu_native.so`. The probe checks each captured frame against the complete expected image; the PNG captures alone do not establish the source byte layout. This joins the render and presentation path; the earlier [standalone Rust producer](dmabuf-frame/README.md) was a separate proof. This private executable is not JavaScript, DOM canvas, a browser/engine process, or the actual site. Queue access is exclusive and synchronization is synchronous; export is one-way, with no reacquire or reuse. It does not prove scanout or absence of driver-internal copies, and is not a public deployment.
+The saved probes are `target/wpe-visible-bgra8-agdx8bwd` (BGRA8, DRM fourcc `AR24`) and `target/wpe-visible-rgba8-0dc55vzm` (RGBA8, `AB24`). Each `app.log` reports that the byte and guard checks passed, two distinct frames were exported, stale copies were rejected, and the presenter exited successfully; the logs do not print the readback bytes. Each `frames.json` records both 96×64 captures in the same presenter window and identifies the producer as `target/halcyon-engine/build/bin/WPEWebGPUFrameTest` and its native library as `target/halcyon-engine/native/debug/libwpe_webgpu_native.so`. The probe checks each captured frame against the complete expected image; the PNG captures alone do not establish the source byte layout. This joins the render and presentation path; the earlier [standalone Rust producer](dmabuf-frame/README.md) was a separate proof. This private executable is not JavaScript, DOM canvas, a browser/engine process, or the actual site. Queue access is exclusive and synchronization is synchronous; export is one-way, with no reacquire or reuse. It does not prove scanout or absence of driver-internal copies, and is not a public deployment.
+
+## Unconfigured JavaScript canvas contexts
+
+The saved `target/halcyon-engine/offscreen-canvas-probe.json` records actual JavaScript checks for an HTML canvas, an OffscreenCanvas, and an OffscreenCanvas in a worker. Each returned a `GPUCanvasContext`, preserved canvas identity and repeated context identity, and excluded a competing 2D context. Before and after `unconfigure()`, configuration was absent and `getCurrentTexture()` raised `InvalidStateError`. The same probe recorded public `requestDevice()` rejecting with `OperationError`. It does not prove successful configuration, DOM pixels, or an OffscreenCanvas placeholder CPU copy.
 
 ## Acceptance
 
@@ -77,7 +84,7 @@ The saved probes are `target/wpe-visible-bgra8-ur_gn8fr` (BGRA8, DRM fourcc `AR2
 
 ## Capability matrix
 
-The page-level adapter probe passed on the Radeon 890M: `maxTextureDimension2D=16384`, `maxBufferSize=2147483647`. The browser, web process, network process and GPU process all mapped the prototype WPE library. In a separate loopback run `requestDevice()` rejected with `OperationError`. No site-rendering pass is claimed. The saved site files under `target/halcyon-engine/` are local audit artifacts, not tracked fixtures.
+The page-level adapter probe passed on the Radeon 890M: `maxTextureDimension2D=16384`, `maxBufferSize=2147483647`. The browser, web process, network process and GPU process all mapped the prototype WPE library. In a separate loopback run `requestDevice()` rejected with `OperationError`. No site-rendering pass is claimed. The latest live site capture, `target/halcyon-engine/halcyon-surface-fctzb_id/site-ocr.txt`, reports “Unable to create the GPU device.” Rendering and input remain unverified. The saved site files under `target/halcyon-engine/` are local audit artifacts, not tracked fixtures.
 
 Run `probe_adapter.py` before testing a public page in the prototype. The unpatched GPU launcher shared the browser's mount, PID and network namespaces and had `Seccomp: 0`. With `gpu-sandbox.patch`, the probe still obtained an adapter and verified separate namespaces, `Seccomp: 2`, `NoNewPrivs: 1`, a hidden private-profile marker, and a render node without a primary display node. These checks are not a full sandbox security audit.
 
@@ -85,7 +92,7 @@ Run `probe_adapter.py` before testing a public page in the prototype. The unpatc
 | --- | --- |
 | Native adapter and device | `native/src/lib.rs` implements Vulkan hardware adapter selection and native device/queue creation; its test includes buffer copy and readback. This does not establish page access. |
 | Page adapter and device | Pages can obtain the hardware adapter. The isolated [CMake test](webcore/WPEWebGPUDeviceTest.cpp) verifies the private WebCore `Device`, including granted limits, offscreen async-pipeline rendering and explicit loss as described above. This is not a page device. `requestDevice()` still rejects: WebKit's GPU-process resource receivers require actual typed resources even on validation-error paths. The private WebCore encoder handles buffer-to-buffer and 2D texture-to-buffer copies, plus the restricted render pipeline and pass described above. This does not expose them to a page. |
-| GPU frame transport | The private WebCore frame test renders into DMA-BUF allocations and passes those allocations to the [WPE presenter](wpe-present/README.md); the [probe](probe_presented_frame.py) captured both frames in one window after same-allocation center-texel readback and stale-copy rejection (`target/wpe-visible-umi4jlen`). The earlier [Rust producer](dmabuf-frame/README.md) and [EGL consumer](dmabuf-consumer/README.md) are separate tests. No DOM or browser canvas uses this path. |
-| Canvas and presentation | WPE 2.54.3 `Source/WebCore/html/canvas/GPUCanvasContext.cpp` defines `GPUCanvasContext::create` under `#if !PLATFORM(COCOA)` to return `nullptr`. The prototype also returns `nullptr` for presentation and compositor integration. |
-| Site startup | Upstream WebKit change `104506cdb2c4` enables shared memory in a web process created for an isolated browsing context group. The isolated page observed its dedicated worker change `[3, 11, -7]` to `[3, 28, -7]`. The ordinary page and its worker had no `SharedArrayBuffer` constructor before or after isolated navigation. The last live site test advanced to **Unable to create the GPU surface**; this is not a rendered frame. The same-window smoke is not site rendering, and no deployment is claimed. |
+| GPU frame transport | The private WebCore frame test renders into DMA-BUF allocations and passes those allocations to the [WPE presenter](wpe-present/README.md); the [probe](probe_presented_frame.py) captured both frames in one window after same-allocation center-texel readback and stale-copy rejection (`target/wpe-visible-bgra8-agdx8bwd` and `target/wpe-visible-rgba8-0dc55vzm`). The earlier [Rust producer](dmabuf-frame/README.md) and [EGL consumer](dmabuf-consumer/README.md) are separate tests. No DOM or browser canvas uses this path. |
+| Canvas and presentation | The committed WPE backings create DMA-BUF-backed textures for limited RGBA8/BGRA8 configurations. Canvas IPC carries configuration, drawing-buffer size, display-buffer attributes, current-texture retrieval and destruction between processes. The private frame test exercises the surface separately from JavaScript. It does not prove DOM canvas pixels or an OffscreenCanvas placeholder CPU copy. |
+| Site startup | Upstream WebKit change `104506cdb2c4` enables shared memory in a web process created for an isolated browsing context group. The isolated page observed its dedicated worker change `[3, 11, -7]` to `[3, 28, -7]`. The ordinary page and its worker had no `SharedArrayBuffer` constructor before or after isolated navigation. An earlier live site test reported **Unable to create the GPU surface**; this is historical, not the latest site result or a rendered frame. The same-window smoke is not site rendering, and no deployment is claimed. |
 | Site workload | A separate Chromium/Vulkan control observed the live homepage request HTML and offscreen WebGPU contexts, create 19 render pipelines, use indexed and non-indexed draws, copy between buffers and between textures, and call `GPUQueue.submit()` 372 times during one startup sample. These counts are not stable thresholds. They show why returning a canvas object or hard-coding a colored frame cannot fix this page. A newer Chromium control capture, `target/halcyon-engine/halcyon-descriptors-2rh0yri5/descriptors.json`, records 31 explicitly named required limits, no optional features, and configure calls for `rgba16float` and `rgba8unorm`. It does not prove both configurations succeeded and is not WPE evidence. The control is not a WPE rendering or input pass. |
