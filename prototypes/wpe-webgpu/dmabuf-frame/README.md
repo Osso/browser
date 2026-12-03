@@ -1,6 +1,6 @@
 # Hardware dma-buf frame proof
 
-Standalone Linux harness. It does not build or load WebKit, open a window, change a sandbox, or use a browser profile. Run as an ordinary user with access to a DRM render node. No primary DRM device or display master is needed.
+Standalone Linux producer harness. It does not build or load WebKit, change a sandbox, or use a browser profile. Its optional consumer can open a window. Run as an ordinary user with access to a DRM render node. No primary DRM device or display master is needed.
 
 ## Run
 
@@ -45,12 +45,24 @@ The expected center pixel is magenta for the clear control and yellow for the qu
 2. GBM allocates a single-plane linear `DRM_FORMAT_ABGR8888` (`AB24`, byte layout RGBA on little-endian Linux). Import an owned duplicate via `hal::vulkan::Device::texture_from_dmabuf_fd(fd, &hal_desc, modifier, stride, offset)`. The HAL consumes that fd. Wrap it with `Device::create_texture_from_hal::<Vulkan>(texture, &desc, TextureUses::UNINITIALIZED)`, using `Rgba8Unorm` and render-attachment usage.
 3. Render by wgpu into the imported texture, submit, and poll the submission. Then on the same, exclusively accessed native Vulkan queue, issue an image ownership release from the Vulkan queue family to `VK_QUEUE_FAMILY_FOREIGN_EXT`, transitioning `COLOR_ATTACHMENT_OPTIMAL` to `GENERAL`. Wait for that queue to finish. Do not submit any further wgpu use of the released texture; the wgpu tracker does not know about the raw Vulkan barrier. The producer can drop the Vulkan texture while the GBM frame keeps the memory alive.
 
-An EGL consumer can import the fd and metadata via `eglCreateImage(..., EGL_LINUX_DMA_BUF_EXT, ...)` with the explicit plane and modifier attributes (see `frame.c`). In the local WPE 2.54.3 source, `WPEBufferDMABuf.h` declares `wpe_buffer_dma_buf_new(display, width, height, format, planeCount, fds, offsets, strides, modifier)`; it takes ownership of the supplied fds, so pass an owning duplicate and one plane. That is a candidate consumer API, not an implemented WebKit presentation path.
+An EGL consumer can import the fd and metadata via `eglCreateImage(..., EGL_LINUX_DMA_BUF_EXT, ...)` with the explicit plane and modifier attributes (see `frame.c`). In the local WPE 2.54.3 source, `WPEBufferDMABuf.h` declares `wpe_buffer_dma_buf_new(display, width, height, format, planeCount, fds, offsets, strides, modifier)`; it takes ownership of the supplied fds, so pass an owning duplicate and one plane. The [standalone WPEPlatform Wayland presenter](../wpe-present/README.md) uses this API; it is not a WebKit DOM or browser canvas presentation path.
+
+## WPE presentation probe
+
+Build the producer and [presenter](../wpe-present/README.md), then run the [private compositor probe](../probe_presented_frame.py) from the repository root (no deploy):
+
+```sh
+cargo build --offline --locked --manifest-path prototypes/wpe-webgpu/dmabuf-frame/Cargo.toml --target-dir target/halcyon-engine/dmabuf-frame
+make -C prototypes/wpe-webgpu/wpe-present
+python prototypes/wpe-webgpu/probe_presented_frame.py
+```
+
+On this host, `target/wpe-visible-m_ezsub6` records a full 96×64 compositor pixel match for the control and quadrant frames, in two independent windows and presenter invocations using linear AB24. This does not prove DOM or browser canvas presentation, scanout, or the absence of driver-internal copies.
 
 ## Verification and limits
 
 VERIFIED on this host with `/dev/dri/renderD128` (226:128), AMD Radeon 890M, RADV and radeonsi, Mesa 26.3.1: both producer allocations were 96×64, fourcc `875708993` (`AB24`), offset 0, stride 512, modifier 0 (`LINEAR`). The separate executable sampled magenta `0xff00ffff` and yellow `0xffff00ff` through EGL/GLES and exited zero both times. The standalone EGL test then compared **every pixel**: 6,144 opaque magenta pixels in the control, 6,144 pixels in a WGSL red/green/blue/yellow quadrant pattern, and all 6,144 control pixels again unchanged. The in-process consumer requires EGL to report the matching non-software DRM render node; it rejects software renderers. No wgpu CPU readback or staging upload is involved.
 
-This proves a direct shared allocation handoff and actual GPU-produced contents, not a measurement of driver-internal copies or compositor scanout. The EGL readback and the independent consumer's sampling render are verification operations, not a zero-copy display path. Only this hardware/driver, linear single-plane RGBA8, fixed dimensions, one mip and one sample were tested. No BGRA8, tiled/compressed modifiers, format negotiation, resizing, fence fd propagation, asynchronous scheduling, reuse/acquire back to Vulkan, IPC fd transport, WebKit DOM/canvas binding or on-screen presentation is proven. The queue-wide wait is deliberately synchronous and not a production frame scheduler. The independent test uses inherited fds, not untrusted metadata or cross-process sandbox changes.
+This proves a direct shared allocation handoff and actual GPU-produced contents, not a measurement of driver-internal copies or compositor scanout. The EGL readback and the independent consumer's sampling render are verification operations, not a zero-copy display path. Only this hardware/driver, linear single-plane RGBA8, fixed dimensions, one mip and one sample were tested. No BGRA8, tiled/compressed modifiers, format negotiation, resizing, fence fd propagation, asynchronous scheduling, reuse/acquire back to Vulkan, IPC fd transport, or WebKit DOM/canvas binding is proven. The queue-wide wait is deliberately synchronous and not a production frame scheduler. The independent test uses inherited fds, not untrusted metadata or cross-process sandbox changes.
 
 Dependencies: pinned `wgpu`/its re-exported HAL for Vulkan and WGSL rendering; `ash` (same version as wgpu-hal) for DRM identity query and explicit ownership release; `pollster` for adapter enumeration; `libc` (already in the wgpu lock graph) for child-only fd inheritance; `cc` for the small GBM/EGL C bridge. The lockfile starts from the existing native prototype's local pinned dependency graph. No window toolkit, GBM Rust wrapper, EGL Rust wrapper, or extra graphics backend is needed.
