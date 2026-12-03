@@ -121,6 +121,38 @@ fn imports_every_eligible_visit_and_merges_idempotently() {
 }
 
 #[test]
+fn fresh_import_orders_by_microsecond_then_places_visit_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("places.sqlite");
+    let output = dir.path().join("history.jsonl");
+    sqlite(
+        &db,
+        &[
+            SCHEMA,
+            "
+        INSERT INTO moz_places VALUES (1, 'https://a.test/', 'A'), (2, 'https://b.test/', 'B');
+        INSERT INTO moz_historyvisits VALUES
+            (1, 1, 1234999, 1), (2, 2, 1234001, 1), (3, 1, 1234001, 1), (4, 2, 1234001, 1);",
+        ],
+    );
+    let counts = import_history(&db, &output).unwrap();
+    assert_eq!((counts.imported, counts.duplicate), (3, 1));
+    let records = read_existing(&output).unwrap().unwrap();
+    let ordered: Vec<_> = records
+        .iter()
+        .map(|record| (record.t_us, record.title.as_str()))
+        .collect();
+    assert_eq!(
+        ordered,
+        [
+            (Some(1234001), "B"),
+            (Some(1234001), "A"),
+            (Some(1234999), "A")
+        ]
+    );
+}
+
+#[test]
 fn refuses_places_sidecar_destinations_before_creating_files() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("places.sqlite");
