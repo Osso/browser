@@ -291,11 +291,8 @@ class PageExitTest(unittest.TestCase):
                         f"cannot isolate two web processes: {initial} -> {processes}"
                     )
                 stop_fixture_page(seat, pid)
-                wait_for(seat.out, "tab 1: web process terminated:")
+                wait_for(seat.out, "web process terminated:")
                 stopped_page(seat, server, expected)
-                log = (seat.out / "app.log").read_text(errors="replace")
-                if "tab 2: web process terminated:" in log:
-                    self.skipTest("WebKit used the victim process for both tabs")
                 seat.click(*SECOND_TAB_ROW)
                 seat.move(*PAGE_MIDDLE)
                 wait_for_document(seat, survivor, 1)
