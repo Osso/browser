@@ -434,6 +434,9 @@ def run_case(binary, out, base, action, values=None, panel_layout=""):
             action(check, checks)
         finally:
             (out / "observations.json").write_text(json.dumps(check.observations + checks.results, indent=2))
+    failed = [result["step"] for result in checks.results if not result["ok"]]
+    if failed:
+        raise AssertionError(f"{out.name}: failed checks: {', '.join(failed)}; see {out / 'observations.json'}")
     print(f"PASS {out.name}: {check.n} sidebar screenshots", flush=True)
 
 
