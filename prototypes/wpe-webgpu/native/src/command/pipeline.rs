@@ -1,5 +1,5 @@
-mod bind_group;
-mod layout_entries;
+pub(super) mod bind_group;
+pub(super) mod layout_entries;
 
 pub(crate) use bind_group::NativeBindGroup;
 
