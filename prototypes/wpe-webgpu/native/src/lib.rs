@@ -285,6 +285,20 @@ pub unsafe extern "C" fn wpe_webgpu_device_wait_idle(
     }
 }
 
+/// Implements explicit WebGPU device destruction without freeing the handle.
+///
+/// # Safety
+/// The pointer must be null or refer to a live device created by this ABI.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wpe_webgpu_device_mark_destroyed(device: *mut NativeDevice) {
+    if let Some(handle) = unsafe { device.as_ref() } {
+        if let Err(payload) = catch_unwind(AssertUnwindSafe(|| handle.device.destroy())) {
+            eprintln!("wgpu device destruction failed");
+            std::mem::forget(payload);
+        }
+    }
+}
+
 /// Releases both the device and the queue. A null handle is a no-op.
 ///
 /// # Safety
@@ -413,6 +427,18 @@ mod tests {
         destination.unmap();
         drop(destination);
         drop(source);
+        let (lost, reason) = std::sync::mpsc::channel();
+        device.device.set_device_lost_callback(move |value, _| {
+            lost.send(value).expect("device-lost receiver dropped");
+        });
+        let handle = Box::into_raw(device);
+        unsafe { wpe_webgpu_device_mark_destroyed(handle) };
+        let device = unsafe { Box::from_raw(handle) };
+        let _ = device.device.poll(wgpu::PollType::Poll);
+        assert_eq!(
+            reason.recv_timeout(Duration::from_secs(2)).unwrap(),
+            wgpu::DeviceLostReason::Destroyed
+        );
         unsafe { wpe_webgpu_device_destroy(Box::into_raw(device)) };
     }
 }

@@ -79,6 +79,10 @@ wpe_webgpu_device *wpe_webgpu_device_create(const wpe_webgpu_adapter *adapter);
  * Returns false on NULL, polling failure or timeout. */
 bool wpe_webgpu_device_wait_idle(wpe_webgpu_device *device, uint32_t timeout_ms);
 
+/* Invalidates resources when the page explicitly destroys its device.
+ * The handle remains owned by the caller. NULL is a no-op. */
+void wpe_webgpu_device_mark_destroyed(wpe_webgpu_device *device);
+
 /* Releases the device and queue. NULL is a no-op. All non-NULL handles must
  * come from create. Do not destroy twice or use concurrently with destroy. */
 void wpe_webgpu_device_destroy(wpe_webgpu_device *device);
