@@ -43,6 +43,19 @@ class ArchiveRetryTest(unittest.TestCase):
         self.assertEqual(tls.download(), b"archive bytes")
         self.assertEqual(requests, ["/archive", "/archive"])
 
+    def test_underscore_in_seconds_is_not_a_long_retry_delay(self):
+        requests = self.serve_archive("1_000")
+        self.assertEqual(tls.download(), b"archive bytes")
+        self.assertEqual(requests, ["/archive", "/archive"])
+
+    def test_long_decimal_delay_does_not_retry_early(self):
+        requests = self.serve_archive("9" * 5000)
+        with self.assertRaises(HTTPError) as caught:
+            tls.download()
+        caught.exception.close()
+        self.assertEqual(caught.exception.code, 503)
+        self.assertEqual(requests, ["/archive"])
+
     def test_distant_asctime_date_does_not_retry_early(self):
         requests = self.serve_archive("Fri Jan  1 00:00:00 2100")
         with self.assertRaises(HTTPError) as caught:

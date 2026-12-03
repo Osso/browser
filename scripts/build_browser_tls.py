@@ -40,10 +40,10 @@ def transient(error):
 def retry_delay(error, attempt):
     delay = 2 ** attempt + random.random()
     if isinstance(error, HTTPError) and error.headers.get('Retry-After'):
-        value = error.headers['Retry-After']
-        try:
-            seconds = int(value)
-        except ValueError:
+        value = error.headers['Retry-After'].strip(' \t')
+        if value.isascii() and value.isdecimal():
+            seconds = float(value)
+        else:
             try:
                 when = parsedate_to_datetime(value)
             except ValueError:
