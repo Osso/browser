@@ -62,7 +62,7 @@ fn selected_groups<'a>(
 ) -> HashMap<BookmarkId, Vec<&'a Node>> {
     let mut groups: HashMap<_, Vec<_>> = HashMap::new();
     let mut seen = HashSet::new();
-    let mut todo: Vec<_> = ids.iter().filter_map(|id| tree.node(*id)).collect();
+    let mut todo = selected_nodes(tree, ids);
     while let Some(node) = todo.pop() {
         if !seen.insert(node.id) {
             continue;
@@ -78,6 +78,22 @@ fn selected_groups<'a>(
         }
     }
     groups
+}
+
+fn selected_nodes<'a>(tree: &'a Bookmarks, ids: &[BookmarkId]) -> Vec<&'a Node> {
+    if let [id] = ids {
+        return tree.node(*id).into_iter().collect();
+    }
+    let wanted: HashSet<_> = ids.iter().copied().collect();
+    let matches: HashMap<_, _> = tree
+        .nodes
+        .iter()
+        .filter(|node| wanted.contains(&node.id))
+        .map(|node| (node.id, node))
+        .collect();
+    ids.iter()
+        .filter_map(|id| matches.get(id).copied())
+        .collect()
 }
 
 fn sorted_siblings(
@@ -209,6 +225,24 @@ mod tests {
         assert_eq!(ids(&tree, left), [a, z, middle]);
         assert_eq!(ids(&tree, right), [first, b, y]);
         assert_eq!(ids(&tree, OTHER), [left, right]);
+    }
+
+    #[test]
+    fn duplicate_and_missing_selections_preserve_equal_key_order() {
+        let mut tree = Bookmarks::default();
+        let zulu = link(&mut tree, OTHER, "Zulu", "https://z.test");
+        let first = link(&mut tree, OTHER, "Alpha", "https://first.test");
+        let untouched = link(&mut tree, OTHER, "Untouched", "https://untouched.test");
+        let second = link(&mut tree, OTHER, "Alpha", "https://second.test");
+        tree.sort_selected(
+            &[second, zulu, 999, first, second],
+            |_| false,
+            Sort::Title,
+            false,
+        )
+        .unwrap();
+        assert_eq!(ids(&tree, OTHER), [first, second, zulu, untouched]);
+        tree.validate().unwrap();
     }
 
     #[test]
