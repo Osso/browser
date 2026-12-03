@@ -22,7 +22,7 @@ cargo run --offline --locked \
   -- /dev/dri/renderD128 target/dmabuf-consumer/consumer
 ```
 
-The producer executes the consumer twice before its own EGL readback. Each child receives two close-on-exec duplicates (render fd and dma-buf fd); only in the child, before `exec`, are their close-on-exec flags cleared. The parent waits for exit status zero. The executable protocol is:
+The producer executes the consumer twice before its own EGL readback. For each consumer it opens a fresh `O_RDWR | O_CLOEXEC` render-node fd and checks the same DRM major/minor as the producer, rather than duplicating the producer's DRM file description. It also duplicates the dma-buf fd. Only in the child, before `exec`, are the two close-on-exec flags cleared. The parent waits for exit status zero. The executable protocol is:
 
 ```text
 CONSUMER RENDER_FD DMA_FD FOURCC WIDTH HEIGHT STRIDE OFFSET MODIFIER 0xRRGGBBAA

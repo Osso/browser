@@ -95,19 +95,21 @@ impl<'a> Frame<'a> {
         pixels
     }
 
-    pub fn check_external_consumer(&self, executable: &Path, rgba: [u8; 4]) {
-        let render_fd = self
-            .node
-            .fd
-            .try_clone()
-            .expect("duplicate render fd for child");
+    pub fn check_external_consumer(&self, executable: &Path, render_path: &str, rgba: [u8; 4]) {
+        // A fresh open creates an independent DRM file, not a duplicate of the
+        // producer's GBM file description and per-file GPU object handles.
+        let render_node = RenderNode::open(render_path);
+        assert_eq!(
+            (render_node.major, render_node.minor),
+            (self.node.major, self.node.minor)
+        );
         let dma_fd = self.duplicate_fd();
-        let child_fds = [render_fd.as_raw_fd(), dma_fd.as_raw_fd()];
+        let child_fds = [render_node.fd.as_raw_fd(), dma_fd.as_raw_fd()];
         assert!(child_fds.iter().all(|&fd| fd >= 3));
         let mut command = Command::new(executable);
         command.args(self.consumer_args(child_fds, rgba));
         // Only fcntl runs after fork and before exec. The parent and all other
-        // child processes retain CLOEXEC on the original and duplicate fds.
+        // child processes retain CLOEXEC on both descriptors.
         unsafe {
             command.pre_exec(move || {
                 for fd in child_fds {

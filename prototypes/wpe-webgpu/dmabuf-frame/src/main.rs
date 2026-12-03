@@ -126,8 +126,8 @@ fn main() {
     render_frame(&device, &queue, &pattern, Some(&pipeline));
     let magenta = [255, 0, 255, 255];
     if let Some(executable) = consumer {
-        control.check_external_consumer(&executable, magenta);
-        pattern.check_external_consumer(&executable, quadrant_pixel(WIDTH / 2, HEIGHT / 2));
+        control.check_external_consumer(&executable, &path, magenta);
+        pattern.check_external_consumer(&executable, &path, quadrant_pixel(WIDTH / 2, HEIGHT / 2));
     }
     assert_pixels(&control.read_pixels(), |_, _| magenta);
     assert_pixels(&pattern.read_pixels(), quadrant_pixel);
