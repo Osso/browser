@@ -20,6 +20,7 @@
 using namespace WebCore::WebGPU;
 
 void testWPEPrototypeTexture(wpe_webgpu_device*);
+void testWPEPrototypeTextureCopy(WPEPrototypeDeviceState&, Queue&);
 
 static void expectValidationError(WPEPrototypeDeviceState& state)
 {
@@ -144,6 +145,7 @@ int main()
     });
 
     testWPEPrototypeTexture(state->native());
+    testWPEPrototypeTextureCopy(*state, queue);
     TextureDescriptor image;
     image.size = Extent3DDict { 31, 19, 1 };
     image.format = TextureFormat::Bgra8unorm;

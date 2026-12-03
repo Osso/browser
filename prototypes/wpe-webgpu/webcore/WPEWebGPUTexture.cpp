@@ -1,6 +1,9 @@
 #include "config.h"
 #include "WPEWebGPUTexture.h"
 
+#include "WPEWebGPUDevice.h"
+#include <WebCore/WebGPUImageCopyTexture.h>
+
 #include <WebCore/WebGPUTextureDescriptor.h>
 #include <WebCore/WebGPUTextureView.h>
 #include <WebCore/WebGPUTextureViewDescriptor.h>
@@ -15,10 +18,24 @@ static std::optional<Extent3DDict> resolveExtent(const Extent3D& extent)
     return WTF::switchOn(extent, [](const Vector<IntegerCoordinate>& coordinates) -> std::optional<Extent3DDict> {
         if (coordinates.isEmpty() || coordinates.size() > 3)
             return std::nullopt;
-        return Extent3DDict { coordinates[0], coordinates.size() > 1 ? coordinates[1] : 1, coordinates.size() > 2 ? coordinates[2] : 1 };
-    }, [](const Extent3DDict& dimensions) -> std::optional<Extent3DDict> {
-        return dimensions;
-    });
+        return Extent3DDict { coordinates[0], coordinates.size() > 1 ? coordinates[1] : 1, coordinates.size() > 2 ? coordinates[2] : 1 }; }, [](const Extent3DDict& dimensions) -> std::optional<Extent3DDict> { return dimensions; });
+}
+
+static std::optional<Origin3DDict> resolveOrigin(const Origin3D& origin)
+{
+    return WTF::switchOn(origin, [](const Vector<IntegerCoordinate>& coords) -> std::optional<Origin3DDict> {
+        if (coords.size() > 3)
+            return std::nullopt;
+        return Origin3DDict { coords.size() ? coords[0] : 0, coords.size() > 1 ? coords[1] : 0, coords.size() > 2 ? coords[2] : 0 }; }, [](const Origin3DDict& coords) -> std::optional<Origin3DDict> { return coords; });
+}
+
+std::optional<WPEPrototypeTextureRegion> resolveWPEPrototypeTextureRegion(const ImageCopyTexture& copy, const Extent3D& size)
+{
+    auto extent = resolveExtent(size);
+    auto origin = copy.origin ? resolveOrigin(*copy.origin) : Origin3DDict { };
+    if (copy.mipLevel || copy.aspect != TextureAspect::All || !origin || origin->z || !extent || extent->depthOrArrayLayers != 1)
+        return std::nullopt;
+    return WPEPrototypeTextureRegion { origin->x, origin->y, extent->width, extent->height };
 }
 
 static std::optional<uint32_t> nativeFormat(TextureFormat format)
@@ -92,6 +109,8 @@ public:
     {
     }
 
+    wpe_webgpu_texture* native() const { return m_backing.get(); }
+
 private:
     RefPtr<TextureView> createView(const std::optional<TextureViewDescriptor>& descriptor) final
     {
@@ -114,6 +133,13 @@ private:
     TextureFormat m_format;
     TextureUsageFlags m_usage;
 };
+
+wpe_webgpu_texture* WPEPrototypeDeviceState::nativeTexture(const Texture& texture) const
+{
+    if (!native() || !m_textures.contains(texture))
+        return nullptr;
+    return static_cast<const WPEWebGPUTexture&>(texture).native();
+}
 
 bool supportsWPEPrototypeTextureDescriptor(wpe_webgpu_device* device, const TextureDescriptor& descriptor)
 {

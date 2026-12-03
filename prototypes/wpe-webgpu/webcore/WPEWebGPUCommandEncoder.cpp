@@ -2,6 +2,7 @@
 #include "WPEWebGPUCommandEncoder.h"
 
 #include "WPEWebGPUDevice.h"
+#include "WPEWebGPUTexture.h"
 #include <memory>
 #include <wpe_webgpu_command.h>
 
@@ -81,9 +82,17 @@ private:
         invalidate("WPE WebGPU buffer-to-texture copies are not supported"_s);
     }
 
-    void copyTextureToBuffer(const ImageCopyTexture&, const ImageCopyBuffer&, const Extent3D&) final
+    void copyTextureToBuffer(const ImageCopyTexture& source, const ImageCopyBuffer& destination, const Extent3D& size) final
     {
-        invalidate("WPE WebGPU texture-to-buffer copies are not supported"_s);
+        if (!validateRecording())
+            return;
+        auto region = resolveWPEPrototypeTextureRegion(source, size);
+        if (!region || (destination.rowsPerImage && *destination.rowsPerImage < region->height) || (destination.bytesPerRow && !*destination.bytesPerRow)) {
+            invalidate("Invalid WPE WebGPU 2D texture copy layout"_s);
+            return;
+        }
+        if (!wpe_webgpu_command_encoder_copy_texture_to_buffer(m_encoder.get(), m_state->nativeTexture(source.texture.get()), m_state->nativeBuffer(destination.buffer.get()), region->x, region->y, region->width, region->height, destination.offset, destination.bytesPerRow.value_or(0)))
+            invalidate("Native WPE WebGPU texture copy was rejected"_s);
     }
 
     void copyTextureToTexture(const ImageCopyTexture&, const ImageCopyTexture&, const Extent3D&) final

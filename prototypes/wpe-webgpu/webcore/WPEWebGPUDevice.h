@@ -32,6 +32,7 @@ public:
     RefPtr<Texture> createTexture(const TextureDescriptor&);
     bool ownsBuffer(const Buffer& buffer) const { return m_buffers.contains(buffer); }
     wpe_webgpu_buffer* nativeBuffer(const Buffer&) const;
+    wpe_webgpu_texture* nativeTexture(const Texture&) const;
     RefPtr<CommandBuffer> adoptCommandBuffer(wpe_webgpu_command_buffer*);
     void submit(const Vector<Ref<CommandBuffer>>&);
 
