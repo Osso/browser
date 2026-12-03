@@ -30,10 +30,11 @@ Do not set `ENABLE_WEBGPU=ON` to select the Linux backend: in this upstream tree
 
 The native slice supports single-layer, single-mip, single-sample 2D RGBA8/BGRA8 textures and default views, with copy, texture-binding and render-attachment usages. Other formats, dimensions, layers, mip levels, multisampling, storage usage, alternate view formats and non-default views are unsupported.
 
-Rust tests clear offscreen textures and read back every pixel; this proves native texture/view rendering and readback, not page rendering. The integrated CMake C++ device test passed on the device, checking texture/view creation, rejection and lifecycle alongside device state; it does not test pixel clears or public-page rendering. To build the opt-in, non-installed target after configuring above:
+Rust tests clear offscreen textures and read their pixels back. The opt-in WebCore device test submits one-shot buffer and texture copy commands through the native queue. It uploads a 3×2 image, changes one texel, and checks two selected texels at distinct buffer offsets with their neighbors untouched. These tests do not display a frame or expose a device to a page. To build and run the test after configuring above:
 
 ```sh
 cmake --build "$T/build" -j6 --target WPEWebGPUDeviceTest
+"$T/build/bin/WPEWebGPUDeviceTest"
 ```
 
 ## Acceptance
@@ -52,7 +53,7 @@ Run `probe_adapter.py` before testing a public page in the prototype. The unpatc
 | Capability | Evidence and status |
 | --- | --- |
 | Native adapter and device | `native/src/lib.rs` implements Vulkan hardware adapter selection and native device/queue creation; its test includes buffer copy and readback. This does not establish page access. |
-| Page adapter and device | Pages can obtain the hardware adapter. An earlier standalone C++ device-state test verified native buffer writes, mapped readback, queue completion, and explicit device loss; the expanded isolated [CMake test](webcore/WPEWebGPUDeviceTest.cpp) also passed. This is not a page device. `requestDevice()` still rejects: WebKit's GPU-process resource receivers require actual typed resources even on validation-error paths. Command encoders and pipelines remain unimplemented; null handles cannot replace typed resources. |
+| Page adapter and device | Pages can obtain the hardware adapter. An earlier standalone C++ device-state test verified native buffer writes, mapped readback, queue completion, and explicit device loss; the expanded isolated [CMake test](webcore/WPEWebGPUDeviceTest.cpp) also passed. This is not a page device. `requestDevice()` still rejects: WebKit's GPU-process resource receivers require actual typed resources even on validation-error paths. The private WebCore encoder handles buffer-to-buffer and 2D texture-to-buffer copies. It does not implement render pipelines or draw calls. The native command encoder can record a stored color clear; WebCore does not yet expose that render pass. |
 | GPU frame transport | A [native Vulkan producer](dmabuf-frame/README.md) and a [separate EGL consumer](dmabuf-consumer/README.md) verified magenta and yellow center pixels in two DMA-BUF allocations. The producer also verified every pixel in the 96×64 quadrant pattern. No WebKit canvas uses this path yet. |
 | Canvas and presentation | WPE 2.54.3 `Source/WebCore/html/canvas/GPUCanvasContext.cpp` defines `GPUCanvasContext::create` under `#if !PLATFORM(COCOA)` to return `nullptr`. The prototype also returns `nullptr` for presentation and compositor integration. |
 | Site startup | Upstream WebKit change `104506cdb2c4` enables shared memory in a web process created for an isolated browsing context group. The isolated page observed its dedicated worker change `[3, 11, -7]` to `[3, 28, -7]`. The ordinary page and its worker had no `SharedArrayBuffer` constructor before or after isolated navigation. The public site advanced to **Unable to create the GPU surface**; this is not a rendered frame. |
