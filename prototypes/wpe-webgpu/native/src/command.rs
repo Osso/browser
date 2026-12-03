@@ -1,5 +1,11 @@
 mod pipeline;
 
+#[cfg(test)]
+pub(crate) use pipeline::{
+    wpe_webgpu_command_encoder_draw, wpe_webgpu_render_pipeline_create,
+    wpe_webgpu_render_pipeline_release,
+};
+
 use super::buffer::NativeBuffer;
 use super::dmabuf::PresentState;
 use super::texture::{NativeTexture, NativeTextureView};
