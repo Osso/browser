@@ -174,12 +174,26 @@ def drag_modifier(c):
         c.expect_rows("Atlas", "Cedar", "Birch", label="modifier-release-keeps-branch-open")
 
 
+def page_word(c, word):
+    def locate(image):
+        entries = words(image, (SIDEBAR, 45, 1020, 300), factor=1)
+        c.observe(image, page_words=entries)
+        return next(((x + 6, y) for text, x, y in entries if text == word), None)
+
+    _, point = c.wait(f"page-{word}", locate)
+    return point
+
+
 def panel_drop_start(c):
     c.panel_setup()
     c.add("Cedar")
     _, rows = c.expect_rows("Atlas", "Cedar")
     c.child("Cedar", "Delta", rows)
     _, rows = c.expect_rows("Atlas", "Cedar", "Delta")
+    for title in ("Delta", "Cedar"):
+        c.select(title, rows)
+        c.seat.click(*page_word(c, "Mark"))
+        page_word(c, f"Marked{title}")
     c.select("Atlas", rows)
     c.drag("Cedar", rows, lambda image, _: panel_button(image, REDDIT))
     image, _ = c.expect_rows("Atlas", label="start-drop-source")
@@ -187,6 +201,9 @@ def panel_drop_start(c):
     image, rows = c.expect_rows("Cedar", "Delta", "Ember", label="start-drop-target")
     c.indent(image, rows, "Delta", "Cedar", STYLE["INDENT"])
     c.page("Atlas")
+    for title in ("Cedar", "Delta"):
+        c.select(title, rows)
+        page_word(c, f"Marked{title}")
 
 
 def hover_switches_panel(c):

@@ -212,7 +212,8 @@ Local evidence (not tracked): `/tmp/firefox-sizes-live/measurements.md`, `pixel-
 - [x] Click a parent's favicon to fold or unfold the branch. Its count includes descendants inside an already folded child, but excludes other roots. Unfolding the parent preserves the child's fold (`sidebar_check.py`: `folding`).
 - [x] A direct close cannot close the last tab, by button or middle-click (`smoke.py`: "the last tab cannot be closed"; `sidebar_check.py`: `close_button`)
 - [x] Right-clicking the close button on a branch that contains every tab leaves its parent and child open. With another root tab present, the same gesture closes the branch and leaves that root open (`sidebar_check.py`: `close_last_branch`).
-- [ ] Moving a branch across panels preserves its pages, containers, tab IDs and surfaces
+- [x] Dragging a parent to another panel keeps the child nested. Both pages retain text changed by a click before the move (`tree_check.py`: `panel_drop_start`).
+- [ ] Moving a branch across panels preserves its container assignments, tab IDs and surfaces.
 
 ### Sidebar header alignment
 
