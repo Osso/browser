@@ -1,5 +1,5 @@
 use std::ffi::{CString, c_char};
-use std::panic::catch_unwind;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 
 /// Opaque owning handle. The adapter is dropped before its instance.
@@ -205,7 +205,9 @@ pub unsafe extern "C" fn wpe_webgpu_adapter_destroy(adapter: *mut NativeAdapter)
     if adapter.is_null() {
         return;
     }
-    if let Err(payload) = catch_unwind(|| drop(unsafe { Box::from_raw(adapter) })) {
+    // Destruction consumes the handle; no state is reused after unwinding.
+    let destroy = AssertUnwindSafe(|| drop(unsafe { Box::from_raw(adapter) }));
+    if let Err(payload) = catch_unwind(destroy) {
         std::mem::forget(payload);
     }
 }
