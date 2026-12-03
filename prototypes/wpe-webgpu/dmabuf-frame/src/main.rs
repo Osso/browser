@@ -108,13 +108,30 @@ fn quadrant_pixel(x: u32, y: u32) -> [u8; 4] {
     }
 }
 
+enum Mode {
+    Standalone,
+    Consumer(PathBuf),
+    PresentPair(PathBuf),
+}
+
+fn parse_mode(mut args: impl Iterator<Item = String>) -> Mode {
+    let mode = match args.next() {
+        None => Mode::Standalone,
+        Some(flag) if flag == "--present-pair" => {
+            Mode::PresentPair(args.next().expect("--present-pair requires PROGRAM").into())
+        }
+        Some(executable) => Mode::Consumer(executable.into()),
+    };
+    assert!(args.next().is_none(), "unexpected extra argument");
+    mode
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
-    let path = args
-        .next()
-        .expect("usage: wpe-webgpu-dmabuf-frame RENDER_NODE [CONSUMER_EXECUTABLE]");
-    let consumer = args.next().map(PathBuf::from);
-    assert!(args.next().is_none(), "unexpected extra argument");
+    let path = args.next().expect(
+        "usage: wpe-webgpu-dmabuf-frame RENDER_NODE [CONSUMER_EXECUTABLE | --present-pair PROGRAM]",
+    );
+    let mode = parse_mode(args);
     let node = frame::RenderNode::open(&path);
     let (device, queue) = vulkan::create_device(&node);
     let pipeline = create_pipeline(&device);
@@ -125,10 +142,22 @@ fn main() {
     render_frame(&device, &queue, &control, None);
     render_frame(&device, &queue, &pattern, Some(&pipeline));
     let magenta = [255, 0, 255, 255];
-    if let Some(executable) = consumer {
-        control.check_external_consumer(&executable, &path, magenta);
-        pattern.check_external_consumer(&executable, &path, quadrant_pixel(WIDTH / 2, HEIGHT / 2));
+    match mode {
+        Mode::Standalone => {}
+        Mode::Consumer(executable) => {
+            control.check_external_consumer(&executable, &path, magenta);
+            pattern.check_external_consumer(
+                &executable,
+                &path,
+                quadrant_pixel(WIDTH / 2, HEIGHT / 2),
+            );
+        }
+        Mode::PresentPair(executable) => control.present_pair(&pattern, &executable, &path),
     }
+    assert_frame_contents(&control, &pattern, magenta);
+}
+
+fn assert_frame_contents(control: &frame::Frame, pattern: &frame::Frame, magenta: [u8; 4]) {
     assert_pixels(&control.read_pixels(), |_, _| magenta);
     assert_pixels(&pattern.read_pixels(), quadrant_pixel);
     assert_pixels(&control.read_pixels(), |_, _| magenta);

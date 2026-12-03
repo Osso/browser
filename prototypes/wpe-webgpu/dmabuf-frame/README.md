@@ -30,6 +30,23 @@ CONSUMER RENDER_FD DMA_FD FOURCC WIDTH HEIGHT STRIDE OFFSET MODIFIER 0xRRGGBBAA
 
 The expected center pixel is magenta for the clear control and yellow for the quadrant frame. Fd numbers printed by the harness are process-local, not handles that another shell can open by number.
 
+For a two-frame presentation test, use a pair-capable presenter:
+
+```sh
+cargo run --offline --locked \
+  --manifest-path prototypes/wpe-webgpu/dmabuf-frame/Cargo.toml \
+  --target-dir target/halcyon-engine/dmabuf-frame \
+  -- /dev/dri/renderD128 --present-pair target/wpe-present/present
+```
+
+This mode launches the program once, with the following executable protocol (no expected-color argument):
+
+```text
+present RENDER_FD FIRST_DMA_FD SECOND_DMA_FD FOURCC WIDTH HEIGHT STRIDE OFFSET MODIFIER
+```
+
+The first frame is the opaque magenta control; the second is the quadrant pattern. Both frames have completed GPU rendering and ownership release before launch. The producer rejects different layouts or matching DMA-BUF device/inode identities. Both frames use the same DRM render node, with a fresh independent open for the presenter. As in single-frame mode, only the child clears close-on-exec on its inherited descriptors. The producer retains both original allocations until the presenter exits, then checks every pixel of both frames and rechecks the control. A successful child exit alone does not establish same-window presentation; the private compositor harness must check both displayed frames.
+
 ## Interfaces and ownership
 
 `frame.h` defines the local C ABI used by the Rust producer:

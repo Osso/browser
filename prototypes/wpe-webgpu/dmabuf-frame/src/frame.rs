@@ -17,6 +17,32 @@ pub struct Metadata {
     pub modifier: u64,
 }
 
+impl Metadata {
+    fn layout_args(&self) -> [String; 6] {
+        [
+            self.format.to_string(),
+            self.width.to_string(),
+            self.height.to_string(),
+            self.stride.to_string(),
+            self.offset.to_string(),
+            self.modifier.to_string(),
+        ]
+    }
+
+    fn read_dma_buf_identity(&self) -> (libc::dev_t, libc::ino_t) {
+        let mut state = std::mem::MaybeUninit::<libc::stat>::uninit();
+        let result = unsafe { libc::fstat(self.fd, state.as_mut_ptr()) };
+        assert_eq!(
+            result,
+            0,
+            "fstat dma-buf: {}",
+            std::io::Error::last_os_error()
+        );
+        let state = unsafe { state.assume_init() };
+        (state.st_dev, state.st_ino)
+    }
+}
+
 unsafe extern "C" {
     fn open_render_node(path: *const c_char, major: *mut u32, minor: *mut u32) -> c_int;
     fn allocate_frame(fd: c_int, width: u32, height: u32, metadata: *mut Metadata) -> *mut c_void;
@@ -39,6 +65,13 @@ impl RenderNode {
         let fd = unsafe { OwnedFd::from_raw_fd(raw_fd) };
         println!("DRM render node {path:?}: {major}:{minor}");
         Self { fd, major, minor }
+    }
+
+    fn open_independent(&self, path: &str) -> Self {
+        // A fresh open creates an independent DRM file description and GPU handles.
+        let node = Self::open(path);
+        assert_eq!((node.major, node.minor), (self.major, self.minor));
+        node
     }
 }
 
@@ -96,51 +129,64 @@ impl<'a> Frame<'a> {
     }
 
     pub fn check_external_consumer(&self, executable: &Path, render_path: &str, rgba: [u8; 4]) {
-        // A fresh open creates an independent DRM file, not a duplicate of the
-        // producer's GBM file description and per-file GPU object handles.
-        let render_node = RenderNode::open(render_path);
-        assert_eq!(
-            (render_node.major, render_node.minor),
-            (self.node.major, self.node.minor)
-        );
+        let render_node = self.node.open_independent(render_path);
         let dma_fd = self.duplicate_fd();
         let child_fds = [render_node.fd.as_raw_fd(), dma_fd.as_raw_fd()];
-        assert!(child_fds.iter().all(|&fd| fd >= 3));
-        let mut command = Command::new(executable);
-        command.args(self.consumer_args(child_fds, rgba));
-        // Only fcntl runs after fork and before exec. The parent and all other
-        // child processes retain CLOEXEC on both descriptors.
-        unsafe {
-            command.pre_exec(move || {
-                for fd in child_fds {
-                    if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
-                        return Err(std::io::Error::last_os_error());
-                    }
-                }
-                Ok(())
-            });
-        }
-        let status = command.status().expect("execute independent EGL consumer");
-        assert!(
-            status.success(),
-            "independent EGL consumer exited with {status}"
-        );
+        let expected = format!("0x{:08x}", u32::from_be_bytes(rgba));
+        let args = self.metadata.layout_args().into_iter().chain([expected]);
+        run_child(executable, child_fds, args);
     }
 
-    fn consumer_args(&self, fds: [c_int; 2], rgba: [u8; 4]) -> [String; 9] {
-        let m = &self.metadata;
-        [
-            fds[0].to_string(),
-            fds[1].to_string(),
-            m.format.to_string(),
-            m.width.to_string(),
-            m.height.to_string(),
-            m.stride.to_string(),
-            m.offset.to_string(),
-            m.modifier.to_string(),
-            format!("0x{:08x}", u32::from_be_bytes(rgba)),
-        ]
+    pub fn present_pair(&self, second: &Frame<'_>, executable: &Path, render_path: &str) {
+        assert!(
+            std::ptr::eq(self.node, second.node),
+            "different producer render nodes"
+        );
+        let layout = self.metadata.layout_args();
+        assert_eq!(
+            layout,
+            second.metadata.layout_args(),
+            "different frame layouts"
+        );
+        assert_ne!(
+            self.metadata.read_dma_buf_identity(),
+            second.metadata.read_dma_buf_identity(),
+            "frames alias the same dma-buf"
+        );
+        let render_node = self.node.open_independent(render_path);
+        let first_fd = self.duplicate_fd();
+        let second_fd = second.duplicate_fd();
+        let child_fds = [
+            render_node.fd.as_raw_fd(),
+            first_fd.as_raw_fd(),
+            second_fd.as_raw_fd(),
+        ];
+        run_child(executable, child_fds, layout);
     }
+}
+
+fn run_child<const N: usize>(
+    executable: &Path,
+    child_fds: [c_int; N],
+    args: impl IntoIterator<Item = String>,
+) {
+    assert!(child_fds.iter().all(|&fd| fd >= 3));
+    let mut command = Command::new(executable);
+    command.args(child_fds.map(|fd| fd.to_string())).args(args);
+    // Only fcntl runs after fork and before exec. The parent and all other
+    // child processes retain CLOEXEC on the descriptors.
+    unsafe {
+        command.pre_exec(move || {
+            for fd in child_fds {
+                if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
+    }
+    let status = command.status().expect("execute independent consumer");
+    assert!(status.success(), "{executable:?} exited with {status}");
 }
 
 impl Drop for Frame<'_> {
