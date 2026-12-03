@@ -65,6 +65,17 @@ class CosmeticRulesTest(unittest.TestCase):
         )
         self.assertEqual(rules, {"first.example": [".ad-banner"]})
 
+    def test_delimiters_in_attribute_values_are_part_of_the_selector(self):
+        selector = '[data-label="#@#"]'
+        self.assertEqual(
+            extract_rules(f"sample.example##{selector}"),
+            ({"sample.example": [selector]}, []),
+        )
+        self.assertEqual(
+            extract_rules(f"sample.example##{selector}\nsample.example#@#{selector}"),
+            ({}, []),
+        )
+
     def test_native_selectors_and_unsupported_extensions(self):
         supported = [
             "shreddit-ad-post",

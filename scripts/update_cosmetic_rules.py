@@ -93,22 +93,21 @@ def extract_rules(text):
             raise ValueError(f"unsupported EasyList directive: {line}")
         if not line or line.startswith(("!", "[Adblock")):
             continue
-        if "#@#" in line:
-            excepted_selectors.add(line.split("#@#", 1)[1].strip())
         if line.startswith("@@"):
             host = exception_hostname(line)
             if host:
                 disabled_domains.add(host)
             continue
-        if "#@#" in line:
+        marker = re.search(r"#@?#", line)
+        if not marker:
             continue
-        domains, separator, selector = line.partition("##")
-        if not separator:
+        selector = line[marker.end() :].strip()
+        if marker[0] == "#@#":
+            excepted_selectors.add(selector)
             continue
-        hosts = domains.split(",")
+        hosts = line[: marker.start()].split(",")
         if not all(literal_hostname(host) for host in hosts):
             continue
-        selector = selector.strip()
         if native_selector(selector):
             for host in hosts:
                 candidates[host.lower()].add(selector)
