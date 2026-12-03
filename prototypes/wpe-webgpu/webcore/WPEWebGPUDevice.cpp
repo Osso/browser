@@ -8,6 +8,7 @@
 #include "WPEWebGPUTexture.h"
 #include <WebCore/WebGPUBufferDescriptor.h>
 #include <WebCore/WebGPUDeviceDescriptor.h>
+#include <WebCore/WebGPUTextureDescriptor.h>
 #include <glib.h>
 #include <wtf/text/CString.h>
 
@@ -185,6 +186,11 @@ void WPEPrototypeDeviceState::submit(const Vector<Ref<CommandBuffer>>& commands)
 RefPtr<Texture> WPEPrototypeDeviceState::createTexture(const TextureDescriptor& descriptor)
 {
     if (!m_native || !supportsWPEPrototypeTextureDescriptor(m_native.get(), descriptor)) {
+        if (g_strcmp0(g_getenv("WPE_WEBGPU_PROBE_CONSOLE"), "1") == 0) {
+            static thread_local unsigned rejected = 0;
+            if (rejected++ < 8)
+                g_printerr("WPE WebGPU rejected texture format=%u usage=%u mips=%u samples=%u viewCount=%zu firstView=%u\n", static_cast<unsigned>(descriptor.format), descriptor.usage.toRaw(), descriptor.mipLevelCount, descriptor.sampleCount, static_cast<size_t>(descriptor.viewFormats.size()), descriptor.viewFormats.isEmpty() ? 0 : static_cast<unsigned>(descriptor.viewFormats[0]));
+        }
         reportValidationError("Invalid WPE WebGPU texture descriptor or lost device"_s);
         return nullptr;
     }
