@@ -3,6 +3,7 @@ import time
 import unittest
 from http.client import IncompleteRead
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from itertools import pairwise
 
 from webdriver_fixture import wait_for_driver, webdriver_request
 
@@ -54,5 +55,5 @@ class DriverReadinessTest(unittest.TestCase):
 
         wait_for_driver(self.serve(Status))
         self.assertEqual(len(arrivals), 3)
-        for earlier, later in zip(arrivals, arrivals[1:]):
+        for earlier, later in pairwise(arrivals):
             self.assertGreaterEqual(later - earlier, 0.09)
