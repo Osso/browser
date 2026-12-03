@@ -260,6 +260,7 @@ int main(int argc, char **argv) {
   egl_check(context != EGL_NO_CONTEXT, "eglCreateContext");
   egl_check(eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, context),
             "eglMakeCurrent surfaceless");
+  fprintf(stderr, "renderer: %s\n", (const char *)glGetString(GL_RENDERER));
   EGLImage image = create_image(display, f);
   uint32_t actual = sample_image(image, f);
   egl_check(eglDestroyImage(display, image), "eglDestroyImage");

@@ -148,8 +148,12 @@ int main(int argc, char **argv) {
   require(context != EGL_NO_CONTEXT &&
               eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, context),
           "fixture context unavailable");
-  test_format(argv[1], render_fd, gbm, display, DRM_FORMAT_ABGR8888);
-  test_format(argv[1], render_fd, gbm, display, DRM_FORMAT_ARGB8888);
+  int consumer_render_fd = open(argv[2], O_RDWR | O_CLOEXEC);
+  require(consumer_render_fd >= 0,
+          "open independent consumer render node failed");
+  test_format(argv[1], consumer_render_fd, gbm, display, DRM_FORMAT_ABGR8888);
+  test_format(argv[1], consumer_render_fd, gbm, display, DRM_FORMAT_ARGB8888);
+  close(consumer_render_fd);
   require(
       eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT),
       "fixture context release failed");
