@@ -3,16 +3,18 @@
 #include <WebCore/WebGPUBuffer.h>
 #include <memory>
 #include <wpe_webgpu_buffer.h>
+#include <wtf/RefPtr.h>
 #include <wtf/Vector.h>
 
 namespace WebCore::WebGPU {
 
 struct BufferDescriptor;
+class WPEPrototypeDeviceState;
 
 class WPEWebGPUBuffer final : public Buffer {
 public:
-    static RefPtr<WPEWebGPUBuffer> create(wpe_webgpu_device*, const BufferDescriptor&);
-    ~WPEWebGPUBuffer() final = default;
+    static RefPtr<WPEWebGPUBuffer> create(wpe_webgpu_device*, const BufferDescriptor&, WPEPrototypeDeviceState* owner = nullptr);
+    ~WPEWebGPUBuffer() final;
 
     wpe_webgpu_buffer* native() const { return m_backing.get(); }
     bool write(wpe_webgpu_device*, uint64_t offset, std::span<const uint8_t>) const;
@@ -25,7 +27,7 @@ private:
         Size64 size;
     };
 
-    WPEWebGPUBuffer(NativeBuffer&&, Size64);
+    WPEWebGPUBuffer(NativeBuffer&&, Size64, WPEPrototypeDeviceState*);
     bool allocateMapping(Mapping);
     bool containsMappedRange(Size64 offset, Size64 size) const;
 
@@ -40,6 +42,7 @@ private:
 
     NativeBuffer m_backing;
     Size64 m_size;
+    RefPtr<WPEPrototypeDeviceState> m_owner;
     std::optional<Mapping> m_mapping;
     // RemoteBuffer copies with absolute buffer offsets. Keep the initialized
     // prefix so its spans can use those offsets, but upload only the mapped range.

@@ -2,6 +2,7 @@
 #include "WPEWebGPUTexture.h"
 
 #include "WPEWebGPUDevice.h"
+#include "WPEWebGPUStorageErrors.h"
 #include <WebCore/WebGPUImageCopyTexture.h>
 
 #include <WebCore/WebGPUTextureDescriptor.h>
@@ -118,16 +119,23 @@ private:
     RefPtr<TextureView> createView(const std::optional<TextureViewDescriptor>& descriptor) final
     {
         if (descriptor && !isDefaultView(*descriptor, m_format, m_usage))
-            return nullptr;
+            return invalidView(descriptor);
         NativeTextureView backing(wpe_webgpu_texture_create_view(m_backing.get()), wpe_webgpu_texture_view_release);
         if (!backing)
-            return nullptr;
+            return invalidView(descriptor);
         auto view = adoptRef(*new WPEWebGPUTextureView(WTF::move(backing)));
         if (m_owner)
             m_owner->m_views.add(view.get());
         if (descriptor)
             view->setLabel(String { descriptor->label });
         return view;
+    }
+
+    RefPtr<TextureView> invalidView(const std::optional<TextureViewDescriptor>& descriptor)
+    {
+        if (!m_owner)
+            return nullptr;
+        return createWPEInvalidTextureView(*m_owner, descriptor);
     }
 
     void destroy() final { wpe_webgpu_texture_destroy(m_backing.get()); }

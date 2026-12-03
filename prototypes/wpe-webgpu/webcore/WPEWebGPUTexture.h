@@ -19,7 +19,8 @@ struct WPEPrototypeTextureRegion {
 std::optional<WPEPrototypeTextureRegion> resolveWPEPrototypeTextureRegion(const ImageCopyTexture&, const Extent3D&);
 
 // Only single-layer, single-mip, single-sample 2D RGBA8/BGRA8 textures and
-// default-equivalent views. Unsupported or invalid descriptors return null.
+// default-equivalent views. Unsupported or invalid texture descriptors return
+// null. View creation errors return typed invalid views when owner is non-null.
 bool supportsWPEPrototypeTextureDescriptor(wpe_webgpu_device*, const TextureDescriptor&);
 RefPtr<Texture> createWPEPrototypeTexture(wpe_webgpu_device*, const TextureDescriptor&, WPEPrototypeDeviceState* owner = nullptr);
 

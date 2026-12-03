@@ -1,6 +1,7 @@
 #include "config.h"
 #include "WPEWebGPUBuffer.h"
 
+#include "WPEWebGPUDevice.h"
 #include <WebCore/WebGPUBufferDescriptor.h>
 #include <limits>
 #include <wtf/Assertions.h>
@@ -13,24 +14,27 @@ static bool validMappedRange(Size64 offset, Size64 size, Size64 limit)
     return !(offset % 8) && !(size % 4) && offset <= limit && size <= limit - offset;
 }
 
-RefPtr<WPEWebGPUBuffer> WPEWebGPUBuffer::create(wpe_webgpu_device* device, const BufferDescriptor& descriptor)
+RefPtr<WPEWebGPUBuffer> WPEWebGPUBuffer::create(wpe_webgpu_device* device, const BufferDescriptor& descriptor, WPEPrototypeDeviceState* owner)
 {
     NativeBuffer backing(wpe_webgpu_buffer_create(device, descriptor.size, descriptor.usage, descriptor.mappedAtCreation), wpe_webgpu_buffer_release);
     if (!backing)
         return nullptr;
 
-    auto buffer = adoptRef(*new WPEWebGPUBuffer(WTF::move(backing), descriptor.size));
+    auto buffer = adoptRef(*new WPEWebGPUBuffer(WTF::move(backing), descriptor.size, owner));
     if (descriptor.mappedAtCreation && !buffer->allocateMapping({ MapMode::Write, 0, descriptor.size }))
         return nullptr;
     buffer->setLabel(String { descriptor.label });
     return buffer;
 }
 
-WPEWebGPUBuffer::WPEWebGPUBuffer(NativeBuffer&& backing, Size64 size)
+WPEWebGPUBuffer::WPEWebGPUBuffer(NativeBuffer&& backing, Size64 size, WPEPrototypeDeviceState* owner)
     : m_backing(WTF::move(backing))
     , m_size(size)
+    , m_owner(owner)
 {
 }
+
+WPEWebGPUBuffer::~WPEWebGPUBuffer() = default;
 
 bool WPEWebGPUBuffer::allocateMapping(Mapping mapping)
 {
@@ -130,7 +134,10 @@ void WPEWebGPUBuffer::destroy()
 
 void WPEWebGPUBuffer::generateAValidationError()
 {
-    // The prototype does not yet dispatch native error scopes to WebCore.
+    if (m_owner) {
+        m_owner->reportValidationError("WPE WebGPU buffer validation failed"_s);
+        return;
+    }
     WTFLogAlways("WPE WebGPU buffer validation failed");
 }
 
