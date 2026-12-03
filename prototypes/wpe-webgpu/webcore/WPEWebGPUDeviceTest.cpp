@@ -1,0 +1,103 @@
+// Standalone, hardware-only smoke test of the bounded C++ backing; it does not
+// initialize a page, enable WebGPU in WebKit, or test the RemoteDevice IPC.
+#include "config.h"
+#include "WPEWebGPUDevice.h"
+#include "WPEWebGPUQueue.h"
+
+#include <WebCore/WebGPUBufferDescriptor.h>
+#include <WebCore/WebGPUDeviceDescriptor.h>
+#include <array>
+#include <cstdio>
+#include <wtf/Assertions.h>
+#include <wtf/MainThread.h>
+
+using namespace WebCore::WebGPU;
+
+int main()
+{
+    WTF::initializeMainThread();
+    std::unique_ptr<wpe_webgpu_adapter, decltype(&wpe_webgpu_adapter_destroy)> adapter(wpe_webgpu_adapter_create(WPE_WEBGPU_POWER_DEFAULT, false), wpe_webgpu_adapter_destroy);
+    RELEASE_ASSERT(adapter);
+
+    DeviceDescriptor descriptor;
+    RELEASE_ASSERT(!createWPEPrototypeDevice(adapter.get(), descriptor));
+    descriptor.requiredFeatures.append(FeatureName::TimestampQuery);
+    RELEASE_ASSERT(!createWPEPrototypeDeviceState(adapter.get(), descriptor));
+    descriptor.requiredFeatures.clear();
+    descriptor.requiredLimits.append({ "maxTextureDimension2D"_s, 8192 });
+    RELEASE_ASSERT(!createWPEPrototypeDeviceState(adapter.get(), descriptor));
+    descriptor.requiredLimits.clear();
+    descriptor.requiredLimits.append({ "maxBufferSize"_s, 256 * 1024 * 1024 + 1 });
+    RELEASE_ASSERT(!createWPEPrototypeDeviceState(adapter.get(), descriptor));
+    descriptor.requiredLimits[0].value = 16;
+
+    auto state = createWPEPrototypeDeviceState(adapter.get(), descriptor);
+    RELEASE_ASSERT(state);
+    auto queue = createWPEPrototypeQueue(*state);
+
+    BufferDescriptor bufferDescriptor;
+    bufferDescriptor.size = 16;
+    bufferDescriptor.usage = static_cast<BufferUsageFlags>(BufferUsage::MapRead) | static_cast<BufferUsageFlags>(BufferUsage::CopyDestination);
+    auto buffer = state->createBuffer(bufferDescriptor);
+    RELEASE_ASSERT(buffer);
+
+    std::array<uint8_t, 12> bytes { 0xff, 0xff, 0xff, 0xff, 1, 2, 3, 4, 5, 6, 7, 8 };
+    queue->writeBuffer(*buffer, 8, bytes, 4, 8);
+    queue->writeBufferNoCopy(*buffer, 0, bytes, 4, 4);
+    queue->submit({ });
+    bool completed = false;
+    queue->onSubmittedWorkDone([&] { completed = true; });
+    RELEASE_ASSERT(completed);
+
+    bool mapped = false;
+    buffer->mapAsync(MapMode::Read, 0, 16, [&](bool success) { mapped = success; });
+    RELEASE_ASSERT(mapped);
+    constexpr std::array<uint8_t, 16> expected { 1, 2, 3, 4, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8 };
+    buffer->getMappedRange(0, 16, [&](std::span<uint8_t> actual) {
+        RELEASE_ASSERT(std::ranges::equal(actual, expected));
+    });
+    buffer->unmap();
+
+    state->pushErrorScope(ErrorFilter::Validation);
+    state->pushErrorScope(ErrorFilter::Internal);
+    queue->writeBuffer(*buffer, 0, bytes, 13, std::nullopt);
+    state->popErrorScope([](bool success, std::optional<Error>&& error) {
+        RELEASE_ASSERT(success && !error);
+    });
+    state->popErrorScope([](bool success, std::optional<Error>&& error) {
+        RELEASE_ASSERT(success && error && std::holds_alternative<Ref<ValidationError>>(*error));
+    });
+
+    std::unique_ptr<wpe_webgpu_adapter, decltype(&wpe_webgpu_adapter_destroy)> otherAdapter(wpe_webgpu_adapter_create(WPE_WEBGPU_POWER_DEFAULT, false), wpe_webgpu_adapter_destroy);
+    RELEASE_ASSERT(otherAdapter);
+    auto otherState = createWPEPrototypeDeviceState(otherAdapter.get(), descriptor);
+    RELEASE_ASSERT(otherState);
+    auto otherQueue = createWPEPrototypeQueue(*otherState);
+    otherState->pushErrorScope(ErrorFilter::Validation);
+    otherQueue->writeBuffer(*buffer, 0, bytes, 4, 4);
+    otherState->popErrorScope([](bool success, std::optional<Error>&& error) {
+        RELEASE_ASSERT(success && error && std::holds_alternative<Ref<ValidationError>>(*error));
+    });
+
+    state->pushErrorScope(ErrorFilter::Validation);
+    bufferDescriptor.usage = 0;
+    RELEASE_ASSERT(!state->createBuffer(bufferDescriptor));
+    state->popErrorScope([](bool success, std::optional<Error>&& error) {
+        RELEASE_ASSERT(success && error && std::holds_alternative<Ref<ValidationError>>(*error));
+    });
+
+    bool lost = false;
+    state->resolveDeviceLostPromise([&](DeviceLostReason reason) { lost = reason == DeviceLostReason::Destroyed; });
+    state->lose(DeviceLostReason::Destroyed);
+    RELEASE_ASSERT(lost && !state->native());
+    bool callbackCalled = false;
+    buffer->mapAsync(MapMode::Read, 0, 16, [&](bool success) {
+        RELEASE_ASSERT(!success);
+        callbackCalled = true;
+    });
+    RELEASE_ASSERT(callbackCalled);
+    completed = false;
+    queue->onSubmittedWorkDone([&] { completed = true; });
+    RELEASE_ASSERT(completed);
+    std::puts("WPE native-backed buffer, queue, error scope and loss smoke passed");
+}
