@@ -477,7 +477,7 @@ fn is_recordable_url(url: &str) -> bool {
 fn can_merge_visit(last: &Visit, url: &str, timestamp_ms: i64) -> bool {
     last.url == url
         && timestamp_ms >= last.timestamp_ms
-        && timestamp_ms - last.timestamp_ms <= MERGE_WINDOW_MS
+        && timestamp_ms <= last.timestamp_ms.saturating_add(MERGE_WINDOW_MS)
 }
 
 /// Split `scheme://host[:port]/...` into the origin and the lower-case host.
@@ -820,6 +820,25 @@ mod tests {
             "read history file {} line 2:",
             temp.path.display()
         )));
+    }
+
+    #[test]
+    fn a_visit_at_the_epoch_does_not_merge_with_the_oldest_timestamp() {
+        let temp = TempHistory::new();
+        let url = "https://clock.test/";
+        fs::write(
+            &temp.path,
+            serde_json::json!({"t": i64::MIN, "url": url, "title": "Old"}).to_string(),
+        )
+        .unwrap();
+        temp.open().record_visit(url, "New", UNIX_EPOCH).unwrap();
+        let history = temp.open();
+        let visits: Vec<_> = history
+            .visits
+            .iter()
+            .map(|visit| (visit.timestamp_ms, visit.title.as_str()))
+            .collect();
+        assert_eq!(visits, [(i64::MIN, "Old"), (0, "New")]);
     }
 
     #[test]
