@@ -229,20 +229,39 @@ def visit_page(seat, base, name, marker, title):
     return observe
 
 
+def appended_title_update(before, after, target):
+    if after[: len(before)] != before:
+        return False
+    draft = next((row for row in reversed(before) if row["url"] == target), None)
+    if draft is None or draft["title"] != "Alpine Draft":
+        return False
+    added = [row for row in after[len(before) :] if row["url"] == target]
+    return (
+        bool(added)
+        and added[-1]["title"] == "Alpine Final"
+        and all(row.get("kind") == "title" and row["t"] == draft["t"] for row in added)
+    )
+
+
 def check_title_update(checks, seat, base):
     target = url(base, "alpine")
+    before = records(seat.out)
 
     def observe(image):
         rows = records(seat.out)
         text = region(image, SIDEBAR)
-        draft = [r for r in rows if r["url"] == target and r["title"] == "Alpine Draft"]
-        updates = [r for r in rows if r.get("kind") == "title" and r["url"] == target and r["title"] == "Alpine Final"]
-        updated = bool(draft and updates and draft[0]["t"] == updates[-1]["t"])
+        updated = appended_title_update(before, rows, target)
         _, titles = read_visit_titles(seat.out)
-        return updated and titles.get(target) == "Alpine Final" and "alpine final" in text, repr(rows) + "\n" + text
+        return updated and titles.get(
+            target
+        ) == "Alpine Final" and "alpine final" in text, repr(rows) + "\n" + text
 
-    checks.check(seat, "title change after load appends an update", observe,
-                 action=lambda: seat.click(*ALPINE_RENAME))
+    checks.check(
+        seat,
+        "title change after load appends an update",
+        observe,
+        action=lambda: seat.click(*ALPINE_RENAME),
+    )
 
 
 def check_visits(checks, seat, base):

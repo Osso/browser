@@ -8,7 +8,14 @@ from unittest.mock import patch
 from pathlib import Path
 from types import SimpleNamespace
 
-from history_check import history_path, iter_records, main, read_visit_titles, read_visits
+from history_check import (
+    appended_title_update,
+    history_path,
+    iter_records,
+    main,
+    read_visit_titles,
+    read_visits,
+)
 from recent_check import count_title
 
 
@@ -43,6 +50,22 @@ class HistoryTitleEvidenceTest(unittest.TestCase):
             visits, latest = read_visit_titles(out)
             self.assertEqual(visits, rows)
             self.assertEqual(latest, {row["url"]: row["title"] for row in rows})
+
+    def test_rename_requires_a_new_title_record_for_the_existing_visit(self):
+        visit = {"t": 10, "url": "https://notes.test/", "title": "New Tab"}
+        draft = {**visit, "title": "Alpine Draft", "kind": "title"}
+        final = {**draft, "title": "Alpine Final"}
+        for before, after, expected in (
+            ([visit, draft], [visit, draft, final], True),
+            ([visit, draft, final], [visit, draft, final], False),
+            ([visit, draft], [visit, final], False),
+            ([visit, draft], [visit, draft, {**final, "kind": "visit"}], False),
+            ([visit, draft], [visit, draft, {**final, "t": 11}], False),
+        ):
+            with self.subTest(before=before, after=after):
+                self.assertEqual(
+                    appended_title_update(before, after, visit["url"]), expected
+                )
 
     def test_recent_history_counts_visits_not_intermediate_titles(self):
         with tempfile.TemporaryDirectory() as directory:
