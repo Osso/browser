@@ -30,6 +30,7 @@ from layout import (
     ADDRESS_REGION, SEARCH_ROW, TAB_LIST_REGION, PROBE_FIELD_TEXT,
     SCREEN_WIDTH, SCREEN_HEIGHT, page_crop,
 )
+from perf import browser_executable
 from seat import TARGET, Seat, read_image_text, serve_fixtures
 
 PROBE = (ROOT / "scripts/fixtures/input.html").as_uri()
@@ -361,9 +362,10 @@ def main():
     parser.add_argument("--binary", default=str(TARGET / "debug/browser"))
     parser.add_argument("--scale", type=float, default=1.0, help="nested niri output scale")
     args = parser.parse_args()
+    binary = browser_executable(parser, args.binary)
     with (
         serve_fixtures() as server,
-        Seat([args.binary], args.out, env={"RUST_LOG": "browser=debug,warn"}, scale=args.scale) as seat,
+        Seat([binary], args.out, env={"RUST_LOG": "browser=debug,warn"}, scale=args.scale) as seat,
     ):
         results = run(seat, f"http://127.0.0.1:{server.server_port}")
         results.append(check_browser_window(seat))
@@ -380,7 +382,7 @@ def main():
             "seen": "\n".join(problems[:5]),
         }
     )
-    results.append(check_gtk_linkage(args.binary))
+    results.append(check_gtk_linkage(binary))
     imports = [l for l in log.splitlines() if "browser::presenter] imported" in l]
     results.append(
         {

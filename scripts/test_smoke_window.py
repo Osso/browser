@@ -1,3 +1,5 @@
+import json
+import os
 import sys
 import tempfile
 import threading
@@ -16,13 +18,39 @@ class SmokeWindowTest(unittest.TestCase):
             log = Path(directory) / "app.log"
             log.mkdir()
             before = set(threading.enumerate())
-            with patch.object(sys, "argv", ["smoke.py", directory]):
+            with patch.object(
+                sys, "argv", ["smoke.py", directory, "--binary", sys.executable]
+            ):
                 with self.assertRaises(IsADirectoryError) as error:
                     main()
             self.assertEqual(Path(error.exception.filename), log)
             for worker in set(threading.enumerate()) - before:
                 worker.join(timeout=1)
                 self.assertFalse(worker.is_alive(), worker.name)
+
+    def test_path_only_binary_is_inspected_after_the_seat_exits(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "smoke-path-only").symlink_to("/usr/bin/true")
+            out = root / "run"
+            with (
+                patch.dict(
+                    os.environ, {"PATH": directory + os.pathsep + os.environ["PATH"]}
+                ),
+                patch.object(
+                    sys, "argv", ["smoke.py", str(out), "--binary", "smoke-path-only"]
+                ),
+                patch("smoke.run", return_value=[]),
+                self.assertRaises(SystemExit),
+            ):
+                main()
+            results = {
+                item["step"]: item
+                for item in json.loads((out / "results.json").read_bytes())
+            }
+            self.assertFalse(results["browser window still open at the end"]["ok"])
+            linkage = results["binary links no GTK"]
+            self.assertTrue(linkage["ok"], linkage["seen"])
 
     def test_live_compositor_without_the_app_cannot_pass(self):
         with tempfile.TemporaryDirectory() as directory:
