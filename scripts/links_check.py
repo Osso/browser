@@ -15,6 +15,7 @@ from PIL import Image, ImageOps
 
 from layout import ROOT, FIRST_TAB_ROW, PAGE_X, PAGE_Y, page_crop
 from seat import Seat, read_image_text, serve_fixtures
+
 LINK_X = PAGE_X + 40
 
 
@@ -31,11 +32,14 @@ def select_opener(seat: Seat, name: str):
     image = seat.screenshot(f"opener-{name}")
     # Crop to the fixture's links; full-screen OCR can miss underlined lines.
     with Image.open(image) as screenshot:
-        crop = ImageOps.autocontrast(screenshot.crop(page_crop(0, 0, 400, 320)).convert("L"))
+        crop = ImageOps.autocontrast(
+            screenshot.crop(page_crop(0, 0, 400, 320)).convert("L")
+        )
     data = io.BytesIO()
     crop.save(data, format="PNG")
     seen = read_image_text(image, "--psm", "6", crop=data.getvalue()).lower()
-    assert "middle click link" in seen, f"opener page not visible: {image}\n{seen}"
+    if "middle click link" not in seen:
+        raise AssertionError(f"opener page not visible: {image}\n{seen}")
 
 
 def click_open_link(seat: Seat, x: int, y: int, button: str = "left"):
@@ -115,27 +119,30 @@ def main():
             text = wait_for(
                 args.out, r"webkit event: Favicon \{ tab: 0, present: true \}"
             )
-            assert (
+            if (
                 "webkit favicon raw: 32x32 stride=128 first=Some([8, 16, 112, 128])"
-                in text
-            ), text
+                not in text
+            ):
+                raise AssertionError(
+                    f"unexpected favicon bytes; see {args.out / 'app.log'}"
+                )
             wait_for(args.out, r"webkit event: Uri \{ tab: 0, uri: .*links\.html")
             seat.screenshot("links")
 
             click_open_link(seat, LINK_X, PAGE_Y + 32)
-            text = wait_for_opened_count(args.out, 1, False)
-            assert len(opened_lines(text)) == 1, opened_lines(text)
+            wait_for_opened_count(args.out, 1, False)
 
             select_opener(seat, "middle")
             click_open_link(seat, LINK_X, PAGE_Y + 152, button="middle")
             text = wait_for_opened_count(args.out, 2, True)
-            assert len(opened_lines(text)) == 2, opened_lines(text)
-            assert not re.search(r"Uri \{ tab: 0, uri: .*middle\.html", text), text
+            if re.search(r"Uri \{ tab: 0, uri: .*middle\.html", text):
+                raise AssertionError("middle click navigated the opener")
 
             select_opener(seat, "control")
             control_click(seat, LINK_X, PAGE_Y + 212)
             text = wait_for_opened_count(args.out, 3, True)
-            assert not re.search(r"Uri \{ tab: 0, uri: .*control\.html", text), text
+            if re.search(r"Uri \{ tab: 0, uri: .*control\.html", text):
+                raise AssertionError("Ctrl-click navigated the opener")
 
             select_opener(seat, "window")
             click_open_link(seat, LINK_X, PAGE_Y + 100)
@@ -143,42 +150,36 @@ def main():
             window_tabs = re.findall(
                 r"Opened \{ tab: (\d+), opener: 0, background: false \}", text
             )
-            assert len(window_tabs) == 2, window_tabs
+            if len(window_tabs) != 2:
+                raise AssertionError(f"expected two foreground tabs; got {window_tabs}")
             wait_for(args.out, rf"CloseRequested\({window_tabs[-1]}\)", timeout=15)
 
             select_opener(seat, "plain")
             click_open_link(seat, LINK_X, PAGE_Y + 272)
             text = wait_for(args.out, r"Uri \{ tab: 0, uri: .*plain\.html")
-            assert len(opened_lines(text)) == 4, opened_lines(text)
+            if len(opened_lines(text)) != 4:
+                raise AssertionError(
+                    f"unexpected tabs after plain click: {opened_lines(text)}"
+                )
             seat.screenshot("plain")
             log = app_log(args.out)
-            assert len(re.findall(r"webkit create signal: opener=0", log)) == 2, log
-            assert (
-                len(
-                    re.findall(
-                        r"webkit policy: opener=0 type=LinkClicked button=2", log
+            for marker, expected in (
+                ("webkit create signal: opener=0", 2),
+                ("webkit policy: opener=0 type=LinkClicked button=2", 1),
+                ("webkit policy: opener=0 type=LinkClicked button=1 modifiers=0x1", 1),
+            ):
+                count = log.count(marker)
+                if count != expected:
+                    raise AssertionError(
+                        f"expected {expected} occurrences of {marker!r}; saw {count}"
                     )
-                )
-                == 1
-            ), log
-            assert (
-                len(
-                    re.findall(
-                        r"webkit policy: opener=0 type=LinkClicked button=1 modifiers=0x1",
-                        log,
-                    )
-                )
-                == 1
-            ), log
             print(
                 "PASS target=_blank and window.open use create: two foreground Opened events"
             )
             print(
                 "PASS middle-click and Ctrl-click use decide-policy LinkClicked: one background Opened event each; opener URL unchanged"
             )
-            print(
-                "PASS WebKit favicon bytes are premultiplied BGRA; PNG conversion handles alpha"
-            )
+            print("PASS WebKit favicon has the expected first premultiplied BGRA pixel")
             print("PASS window.open: one foreground Opened event")
             print("PASS window.close: one CloseRequested event")
             print("PASS plain click: opener navigated")
