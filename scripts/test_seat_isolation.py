@@ -64,6 +64,29 @@ class CompositorIsolationTest(unittest.TestCase):
         self.assertEqual(list(scratch.iterdir()), [])
         self.assertTrue((artifacts / "app.log").is_file())
 
+    def test_regular_files_cannot_signal_compositor_readiness(self):
+        for launcher, endpoint, scale in (
+            ("cage", "wayland-7", None),
+            ("niri", "niri.wayland-7.123.sock", 1),
+        ):
+            with self.subTest(launcher=launcher):
+                directory = self.out / launcher
+                directory.mkdir()
+                stub = directory / launcher
+                stub.write_text(
+                    f"#!{sys.executable}\nimport os, time\nfrom pathlib import Path\n"
+                    f"(Path(os.environ['XDG_RUNTIME_DIR']) / {endpoint!r}).touch()\n"
+                    "print('not a socket', flush=True)\ntime.sleep(0.5)\nraise SystemExit(19)\n"
+                )
+                stub.chmod(0o700)
+                env = {"PATH": str(directory) + os.pathsep + os.environ["PATH"]}
+                with self.assertRaisesRegex(RuntimeError, "cage exited"):
+                    with Seat(
+                        ["true"], directory, renderer="pixman", env=env, scale=scale
+                    ):
+                        self.fail("regular file accepted as a compositor socket")
+                self.assertIn("not a socket", (directory / "app.log").read_text())
+
     def test_nested_startup_reports_early_compositor_exit(self):
         niri = self.out / "niri"
         niri.write_text(

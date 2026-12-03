@@ -285,13 +285,13 @@ class Seat:
         return Path(self.env["XDG_STATE_HOME"]) / "enpass-gui/socket"
 
     def _wait_socket(self, timeout=15.0) -> str:
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            for p in self.runtime.iterdir():
-                if p.name.startswith("wayland-") and not p.name.endswith(".lock"):
-                    return p.name
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
             if self.proc.poll() is not None:
                 raise RuntimeError(f"cage exited {self.proc.returncode}; see {self.out/'app.log'}")
+            for p in self.runtime.glob("wayland-*"):
+                if p.is_socket():
+                    return p.name
             time.sleep(0.1)
         raise RuntimeError("cage socket did not appear")
 
@@ -307,7 +307,7 @@ class Seat:
             sockets = [
                 p.name
                 for p in self.runtime.iterdir()
-                if p.name.startswith("niri.wayland-")
+                if p.name.startswith("niri.wayland-") and p.is_socket()
             ]
             if sockets:
                 self.env["NIRI_SOCKET"] = str(self.runtime / sockets[0])
