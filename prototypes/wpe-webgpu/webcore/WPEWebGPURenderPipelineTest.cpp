@@ -104,7 +104,7 @@ void assertGreenDraw(WPEPrototypeDeviceState& state, const RenderPipeline& pipel
     auto view = own<wpe_webgpu_texture_view_release>(wpe_webgpu_texture_create_view(texture.get()));
     auto output = own<wpe_webgpu_buffer_release>(wpe_webgpu_buffer_create(device, 4, 1 | 8, false));
     auto encoder = own<wpe_webgpu_command_encoder_release>(wpe_webgpu_command_encoder_create(device));
-    RELEASE_ASSERT(wpe_webgpu_command_encoder_draw(encoder.get(), native, view.get(), 0, 3));
+    RELEASE_ASSERT(wpe_webgpu_command_encoder_draw(encoder.get(), native, view.get(), 0, 3, 0, 0, 0, 0));
     RELEASE_ASSERT(wpe_webgpu_command_encoder_copy_texture_to_buffer(encoder.get(), texture.get(), output.get(), 0, 0, 1, 1, 0, 0));
     auto commands = own<wpe_webgpu_command_buffer_release>(wpe_webgpu_command_encoder_finish(encoder.get()));
     auto* raw = commands.get();
@@ -139,6 +139,14 @@ void testWPEPrototypePipelineDescriptor(WPEPrototypeDeviceState& state)
     descriptor.fragment->targets[0]->blend.emplace();
     RELEASE_ASSERT(state.createRenderPipeline(descriptor));
     descriptor.fragment->targets[0]->format = TextureFormat::Bgra8unorm;
+    RELEASE_ASSERT(state.createRenderPipeline(descriptor));
+
+    ShaderModuleDescriptor fragmentDescriptor;
+    fragmentDescriptor.code = "@fragment fn onlyFragment() -> @location(0) vec4f { return vec4f(0, 1, 0, 1); }"_s;
+    auto fragment = state.createShaderModule(fragmentDescriptor);
+    RELEASE_ASSERT(fragment);
+    descriptor.fragment->module = WeakRef<ShaderModule> { *fragment };
+    descriptor.fragment->entryPoint = String { };
     RELEASE_ASSERT(state.createRenderPipeline(descriptor));
 
     shader = nullptr; // Successful pipelines retain their native compiled stages.
