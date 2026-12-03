@@ -11,9 +11,16 @@ DEBUG = SCRIPT.parents[1] / "target/debug"
 
 
 class SessionBuildDirectoryTest(unittest.TestCase):
-    def run_case(self, root, env):
+    def run_case(self, root, env, *extra_args):
         return subprocess.run(
-            [sys.executable, SCRIPT, root / "out", "--case", "certificates"],
+            [
+                sys.executable,
+                SCRIPT,
+                root / "out",
+                "--case",
+                "certificates",
+                *extra_args,
+            ],
             cwd=root,
             env=env,
             capture_output=True,
@@ -25,13 +32,14 @@ class SessionBuildDirectoryTest(unittest.TestCase):
         (DEBUG / "browser").is_file() and (DEBUG / "examples/vpointer").is_file(),
         "requires debug browser and vpointer",
     )
-    def test_default_build_is_found_from_another_working_directory(self):
+    def test_default_build_runs_a_repeated_case_once_from_another_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             env = os.environ.copy()
             env.pop("CARGO_TARGET_DIR", None)
-            result = self.run_case(root, env)
+            result = self.run_case(root, env, "--case", "certificates")
             self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            self.assertEqual(result.stdout.count("certificates: {"), 1)
             self.assertEqual(
                 json.loads((root / "out/results.json").read_text())["certificates"][
                     "result"

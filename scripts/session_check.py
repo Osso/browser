@@ -369,7 +369,8 @@ def perf_case(binary, out):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
-    parser.add_argument("--case", action="append", choices=("restore", "certificates", "perf"))
+    parser.add_argument("--case", action="append", choices=("restore", "certificates", "perf"),
+                        help="run each selected case once, in the order given")
     args = parser.parse_args()
     target = seat.TARGET.resolve() / "debug"
     binary = target / "browser"
@@ -378,7 +379,7 @@ def main():
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     results = {}
-    for name in args.case or cases:
+    for name in dict.fromkeys(args.case or cases):
         try:
             results[name] = cases[name](binary, out / name)
         except (AssertionError, RuntimeError, OSError, subprocess.SubprocessError) as error:
