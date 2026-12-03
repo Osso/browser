@@ -30,6 +30,18 @@ def require_value(actual, expected, command):
         raise AssertionError(f"{command}: expected {expected!r}, got {actual!r}")
 
 
+def require_save_button(snapshot):
+    # The CLI prints a description on the first line, then the JSON control list.
+    controls = json.loads(snapshot.partition("\n")[2])
+    if not isinstance(controls, list) or not any(
+        isinstance(control, dict)
+        and control.get("tag") == "button"
+        and control.get("label") == "Save"
+        for control in controls
+    ):
+        raise AssertionError(f"snapshot: missing Save button: {snapshot!r}")
+
+
 def check(out):
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fixture)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -72,9 +84,7 @@ def check(out):
                 for window in windows
             ):
                 raise AssertionError(f"no browser window for {binary}: {windows!r}")
-            snapshot = call("snapshot", "--interactive", "--compact")
-            if "Save" not in snapshot:
-                raise AssertionError(f"snapshot: missing Save control: {snapshot!r}")
+            require_save_button(call("snapshot", "--interactive", "--compact"))
             call("fill", "#name", "private-seat")
             call("click", "button")
             require_value(

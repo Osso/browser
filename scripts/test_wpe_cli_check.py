@@ -61,7 +61,14 @@ def check_control(command_name, diagnostic):
                 else "WPE CLI fixture"
             )
         if command[0] == "snapshot":
-            return "Save"
+            controls = [
+                {"tag": "input", "label": "Save"},
+                {
+                    "tag": "button",
+                    "label": "Save later" if command_name == "snapshot" else "Save",
+                },
+            ]
+            return "Interactive DOM labels:\n" + json.dumps(controls)
         if command == ("get", "text", "output"):
             return "private-seat-error"
         return ""
@@ -81,6 +88,7 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["--controls"]:
         check_control("url", "get url:.*wrong-page")
         check_control("title", "get title:.*Not the WPE CLI fixture")
+        check_control("snapshot", "snapshot: missing Save button")
         check_control("output", "get text output:.*private-seat-error")
         check_control("windows", "no browser window")
     else:
