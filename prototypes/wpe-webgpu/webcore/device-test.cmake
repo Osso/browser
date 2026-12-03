@@ -9,6 +9,7 @@ add_executable(WPEWebGPUDeviceTest EXCLUDE_FROM_ALL
     "${device_sources}/WPEWebGPUQueue.cpp"
     "${device_sources}/WPEWebGPUShaderModule.cpp"
     "${device_sources}/WPEWebGPUShaderModuleTest.cpp"
+    "${device_sources}/WPEWebGPUPipelineTest.cpp"
     "${device_sources}/WPEWebGPUTexture.cpp"
     "${device_sources}/WPEWebGPUTextureTest.cpp"
     "${device_sources}/WPEWebGPUTextureCopyTest.cpp"

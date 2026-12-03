@@ -1,3 +1,5 @@
+mod pipeline;
+
 use super::buffer::NativeBuffer;
 use super::texture::{NativeTexture, NativeTextureView};
 use super::{DeviceIdentity, NativeDevice};

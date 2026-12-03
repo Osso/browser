@@ -14,6 +14,14 @@ const SUPPORTED_USAGE: wgpu::TextureUsages = wgpu::TextureUsages::COPY_SRC
     .union(wgpu::TextureUsages::TEXTURE_BINDING)
     .union(wgpu::TextureUsages::RENDER_ATTACHMENT);
 
+pub(crate) fn color_format(value: u32) -> Option<wgpu::TextureFormat> {
+    match value {
+        FORMAT_RGBA8_UNORM => Some(wgpu::TextureFormat::Rgba8Unorm),
+        FORMAT_BGRA8_UNORM => Some(wgpu::TextureFormat::Bgra8Unorm),
+        _ => None,
+    }
+}
+
 /// Layout matches wpe_webgpu_texture_descriptor in the C header.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -42,11 +50,7 @@ impl NativeTextureDescriptor {
         if !valid_dimension(self.width) || !valid_dimension(self.height) {
             return None;
         }
-        let format = match self.format {
-            FORMAT_RGBA8_UNORM => wgpu::TextureFormat::Rgba8Unorm,
-            FORMAT_BGRA8_UNORM => wgpu::TextureFormat::Bgra8Unorm,
-            _ => return None,
-        };
+        let format = color_format(self.format)?;
         let usage = wgpu::TextureUsages::from_bits(self.usage)?;
         if usage.is_empty() || !SUPPORTED_USAGE.contains(usage) {
             return None;

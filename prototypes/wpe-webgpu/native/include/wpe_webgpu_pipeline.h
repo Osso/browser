@@ -1,0 +1,32 @@
+#ifndef WPE_WEBGPU_PIPELINE_H
+#define WPE_WEBGPU_PIPELINE_H
+
+#include "wpe_webgpu_command.h"
+#include "wpe_webgpu_shader.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct wpe_webgpu_render_pipeline wpe_webgpu_render_pipeline;
+
+/* The prototype accepts triangle lists with no vertex buffers, automatic
+ * layout, one RGBA8/BGRA8 color target, no blending, depth or multisampling.
+ * Entry point names are nonempty UTF-8 byte spans, borrowed during creation.
+ * Shader handles may be released after successful creation. */
+wpe_webgpu_render_pipeline *wpe_webgpu_render_pipeline_create(const wpe_webgpu_device *,
+    const wpe_webgpu_shader_module *vertex, const uint8_t *vertex_entry, size_t vertex_len,
+    const wpe_webgpu_shader_module *fragment, const uint8_t *fragment_entry, size_t fragment_len,
+    uint32_t format);
+
+/* Record one draw in one color pass, clearing to transparent black first.
+ * A finished encoder, incompatible device or attachment is rejected. This is
+ * an internal fixed-state operation, not WebCore's general render pass API. */
+bool wpe_webgpu_command_encoder_draw(wpe_webgpu_command_encoder *, const wpe_webgpu_render_pipeline *,
+    const wpe_webgpu_texture_view *, uint32_t first_vertex, uint32_t vertex_count);
+void wpe_webgpu_render_pipeline_release(wpe_webgpu_render_pipeline *);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

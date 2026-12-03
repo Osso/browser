@@ -20,6 +20,7 @@
 using namespace WebCore::WebGPU;
 
 void testWPEPrototypeShaderModule(wpe_webgpu_device*);
+void testWPEPrototypePipeline(wpe_webgpu_device*);
 void testWPEPrototypeTexture(wpe_webgpu_device*);
 void testWPEPrototypeTextureCopy(WPEPrototypeDeviceState&, Queue&);
 
@@ -146,6 +147,7 @@ int main()
     });
 
     testWPEPrototypeShaderModule(state->native());
+    testWPEPrototypePipeline(state->native());
     testWPEPrototypeTexture(state->native());
     testWPEPrototypeTextureCopy(*state, queue);
     TextureDescriptor image;
