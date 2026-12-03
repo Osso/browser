@@ -241,11 +241,13 @@ def check(label, binary, library, web_process, libdir):
         Seat(command, Path(profile), env={"HOME": profile}, scale=1) as seat,
     ):
         seat.wait_for_window("browser", timeout=20)
-        # First negative has no prior document at this origin; then navigate
-        # the same tab to the isolated page and out to a new loopback origin.
+        # Check both transitions out of isolation: staying on the same origin
+        # must clear the capability just as navigating to another origin does.
         for url, queue, path in (
             (origin, results, "/ordinary/initial"),
             (origin, results, "/isolated/positive"),
+            (origin, results, "/ordinary/same-origin-reset"),
+            (origin, results, "/isolated/reenter"),
             (reset_origin, reset_results, "/ordinary/reset"),
         ):
             passed = False
