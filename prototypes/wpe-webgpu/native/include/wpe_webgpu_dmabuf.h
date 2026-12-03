@@ -19,6 +19,9 @@ typedef struct wpe_webgpu_dmabuf_frame {
  * All operations on this device, its queue and resources must be serialized. */
 wpe_webgpu_device *wpe_webgpu_dmabuf_device_create(const wpe_webgpu_adapter *, int render_fd);
 
+/* False for NULL, ordinary devices and native device loss. */
+bool wpe_webgpu_dmabuf_device_is_live(const wpe_webgpu_device *);
+
 /* Allocates a single-plane linear buffer as a 2D texture with one layer, one
  * mip level and one sample. Format must be WPE_WEBGPU_TEXTURE_FORMAT_RGBA8_UNORM
  * (DRM_FORMAT_ABGR8888 / AB24) or WPE_WEBGPU_TEXTURE_FORMAT_BGRA8_UNORM

@@ -62,7 +62,7 @@ public:
     {
     }
 
-    WPEPrototypeDeviceState* presentState() const { return m_canPresent && m_state->native() ? m_state.ptr() : nullptr; }
+    WPEPrototypeDeviceState* presentState() const { return wpe_webgpu_dmabuf_device_is_live(m_state->native()) ? m_state.ptr() : nullptr; }
 
 private:
     bool isWPEPresentDevice() const final { return m_canPresent; }

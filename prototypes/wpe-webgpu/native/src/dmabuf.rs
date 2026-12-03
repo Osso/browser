@@ -516,6 +516,14 @@ pub unsafe extern "C" fn wpe_webgpu_dmabuf_device_create(
 }
 
 /// # Safety
+/// A non-null handle must be allocated and borrowed for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wpe_webgpu_dmabuf_device_is_live(device: *const NativeDevice) -> bool {
+    unsafe { device.as_ref() }
+        .is_some_and(|device| device.render_node.is_some() && device.identity.is_live())
+}
+
+/// # Safety
 /// Device must be live; calls on this private device are serialized.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wpe_webgpu_dmabuf_texture_create(
@@ -732,6 +740,7 @@ mod tests {
             let ordinary = wpe_webgpu_device_create(&*adapter);
             assert!(!ordinary.is_null());
             let ordinary = Box::from_raw(ordinary);
+            assert!(!wpe_webgpu_dmabuf_device_is_live(&*ordinary));
             assert!(
                 wpe_webgpu_dmabuf_texture_create(
                     &*ordinary,
@@ -753,7 +762,8 @@ mod tests {
                 .is_null()
             );
         }
-        let device = present_device(&adapter);
+        let mut device = present_device(&adapter);
+        assert!(unsafe { wpe_webgpu_dmabuf_device_is_live(&*device) });
         assert!(
             unsafe {
                 wpe_webgpu_dmabuf_texture_create(
@@ -809,6 +819,8 @@ mod tests {
                 );
             }
         }
+        unsafe { crate::wpe_webgpu_device_mark_destroyed(&mut *device) };
+        assert!(!unsafe { wpe_webgpu_dmabuf_device_is_live(&*device) });
     }
 
     #[test]
