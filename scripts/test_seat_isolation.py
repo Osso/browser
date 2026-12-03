@@ -120,6 +120,14 @@ class CompositorIsolationTest(unittest.TestCase):
         self.assertFalse(seat.alive())
         self.assertFalse(seat.runtime.exists())
 
+    def test_capture_uses_private_display_with_stale_parent_socket_fd(self):
+        with (
+            patch.dict(os.environ, {"WAYLAND_SOCKET": "98765"}),
+            Seat(["sleep", "30"], self.out, renderer="pixman") as seat,
+        ):
+            image = seat.screenshot("private-display")
+            self.assertEqual(image.read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
+
     def test_cage_only_has_no_niri_endpoint(self):
         with Seat(["sleep", "30"], self.out, renderer="pixman") as seat:
             inherited = seat.run(

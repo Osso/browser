@@ -215,7 +215,13 @@ class Seat:
 
     def _launch(self, app, renderer, env, scale):
         out = self.out
-        desktop_endpoints = {"DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "NIRI_SOCKET"}
+        desktop_endpoints = {
+            "DISPLAY",
+            "WAYLAND_DISPLAY",
+            "WAYLAND_SOCKET",
+            "DBUS_SESSION_BUS_ADDRESS",
+            "NIRI_SOCKET",
+        }
         base = {k: v for k, v in os.environ.items() if k not in desktop_endpoints}
         base.update(
             XDG_RUNTIME_DIR=str(self.runtime),
