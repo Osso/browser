@@ -26,6 +26,7 @@ void testWPEPrototypeShaderModule(wpe_webgpu_device*);
 void testWPEPrototypePipeline(wpe_webgpu_device*);
 void testWPEPrototypePipelineDescriptor(WPEPrototypeDeviceState&);
 void testWPEPrototypeBindGroupLayouts(WPEPrototypeDeviceState&, WPEPrototypeDeviceState&);
+void testWPEPrivateDevice(wpe_webgpu_adapter*, const DeviceDescriptor&);
 void testWPEPrototypeRenderPass(WPEPrototypeDeviceState&, Queue&);
 void testWPEPrototypeTexture(wpe_webgpu_device*);
 void testWPEPrototypeTextureCopy(WPEPrototypeDeviceState&, Queue&);
@@ -151,6 +152,7 @@ int main()
         { "maxComputeWorkgroupSizeY"_s, 256 }, { "maxComputeWorkgroupSizeZ"_s, 64 }, { "maxComputeWorkgroupsPerDimension"_s, 65535 }
     };
 
+    testWPEPrivateDevice(adapter.get(), descriptor);
     auto state = createWPEPrototypeDeviceState(adapter.get(), descriptor);
     RELEASE_ASSERT(state);
     auto queue = createWPEPrototypeQueue(*state);

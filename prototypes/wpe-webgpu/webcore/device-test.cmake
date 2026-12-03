@@ -17,6 +17,8 @@ add_dependencies(WPEWebGPUTestBackings WebKit)
 
 add_executable(WPEWebGPUDeviceTest EXCLUDE_FROM_ALL
     "${device_sources}/WPEWebGPUDeviceTest.cpp"
+    "${device_sources}/WPEWebGPUPrivateDevice.cpp"
+    "${device_sources}/WPEWebGPUPrivateDeviceTest.cpp"
     "${device_sources}/WPEWebGPUShaderModuleTest.cpp"
     "${device_sources}/WPEWebGPUPipelineTest.cpp"
     "${device_sources}/WPEWebGPURenderPipelineTest.cpp"
