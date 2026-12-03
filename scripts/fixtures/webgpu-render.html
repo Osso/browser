@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>WebGPU Render Acceptance</title>
+<style>
+  body { font: 24px sans-serif; margin: 20px; color: black; background: white; }
+  canvas { display: block; background: #222; cursor: pointer; }
+  #status { font-weight: bold; margin: 12px 0; }
+  #detail { font: 18px monospace; }
+</style>
+</head>
+<body>
+<canvas id="frame" width="256" height="160" aria-label="Click to change the WebGPU frame from red to green"></canvas>
+<div id="status" role="status">STARTING WEBGPU</div>
+<div id="detail">Click the red frame when ready.</div>
+<script>
+  const canvas = document.getElementById("frame");
+  const status = document.getElementById("status");
+  const detail = document.getElementById("detail");
+  const timeoutMs = 8000;
+  let failed = false;
+
+  function updateStatus(message, explanation = "") {
+    if (failed) return;
+    status.textContent = message;
+    detail.textContent = explanation;
+  }
+
+  function reportFailure(error) {
+    updateStatus(`FAIL ${error.message}`);
+    failed = true;
+  }
+
+  async function request(stage, operation) {
+    updateStatus(`WAIT ${stage}`);
+    let timer;
+    try {
+      return await Promise.race([
+        Promise.resolve().then(operation).catch((error) => {
+          throw new Error(`${stage} REJECTED: ${error.message || error}`);
+        }),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`${stage} TIMEOUT`)), timeoutMs);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  const wgsl = `
+    @vertex fn vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+      var positions = array<vec2f, 3>(vec2f(-1, -1), vec2f(3, -1), vec2f(-1, 3));
+      return vec4f(positions[index], 0, 1);
+    }
+
+    @fragment fn red() -> @location(0) vec4f {
+      return vec4f(1, 0, 0, 1);
+    }
+
+    @fragment fn green() -> @location(0) vec4f {
+      return vec4f(0, 1, 0, 1);
+    }
+  `;
+
+  async function createPipelines(device, format) {
+    const module = device.createShaderModule({ code: wgsl });
+    const createPipeline = (entryPoint) => device.createRenderPipelineAsync({
+      layout: "auto",
+      vertex: { module, entryPoint: "vertex" },
+      fragment: { module, entryPoint, targets: [{ format }] },
+    });
+    return await request("PIPELINE", () => Promise.all([
+      createPipeline("red"),
+      createPipeline("green"),
+    ]));
+  }
+
+  async function renderAndRead(device, context, pipeline) {
+    const buffer = device.createBuffer({
+      size: 4,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+    try {
+      const texture = context.getCurrentTexture();
+      const encoder = device.createCommandEncoder();
+      const pass = encoder.beginRenderPass({ colorAttachments: [{
+        view: texture.createView(),
+        clearValue: { r: 0, g: 0, b: 0, a: 1 },
+        loadOp: "clear",
+        storeOp: "store",
+      }] });
+      pass.setPipeline(pipeline);
+      pass.draw(3);
+      pass.end();
+      // Read the same texture that is submitted for presentation, not a side target.
+      encoder.copyTextureToBuffer(
+        { texture, origin: { x: canvas.width / 2, y: canvas.height / 2 } },
+        { buffer },
+        { width: 1, height: 1, depthOrArrayLayers: 1 },
+      );
+      device.queue.submit([encoder.finish()]);
+      await request("READBACK", () => buffer.mapAsync(GPUMapMode.READ));
+      return Array.from(new Uint8Array(buffer.getMappedRange()));
+    } finally {
+      buffer.destroy();
+    }
+  }
+
+  function verifyPixel(bytes, format, expected) {
+    const [first, green, third, alpha] = bytes;
+    const rgba = format === "bgra8unorm"
+      ? [third, green, first, alpha]
+      : [first, green, third, alpha];
+    if (!rgba.every((value, index) => value === expected[index])) {
+      throw new Error(`PIXEL MISMATCH: got RGBA ${rgba}, expected ${expected}`);
+    }
+    return `GPU readback RGBA ${rgba.join(", ")}`;
+  }
+
+  async function acceptClick(device, context, pipeline, format) {
+    const pixel = await renderAndRead(device, context, pipeline);
+    updateStatus("PASS GREEN", verifyPixel(pixel, format, [0, 255, 0, 255]));
+  }
+
+  async function initialize() {
+    if (!navigator.gpu) throw new Error("WEBGPU UNAVAILABLE");
+    const adapter = await request("ADAPTER", () => navigator.gpu.requestAdapter());
+    if (!adapter) throw new Error("ADAPTER UNAVAILABLE");
+    const device = await request("DEVICE", () => adapter.requestDevice());
+    if (!device) throw new Error("DEVICE UNAVAILABLE");
+    device.lost.then((info) => reportFailure(new Error(`DEVICE LOST: ${info.message}`)));
+    const context = canvas.getContext("webgpu");
+    if (!context) throw new Error("CANVAS UNAVAILABLE");
+    const format = navigator.gpu.getPreferredCanvasFormat();
+    context.configure({
+      device, format, alphaMode: "opaque",
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+    });
+    const [red, green] = await createPipelines(device, format);
+    const pixel = await renderAndRead(device, context, red);
+    updateStatus("READY RED", verifyPixel(pixel, format, [255, 0, 0, 255]));
+
+    let clicked = false;
+    canvas.addEventListener("click", (event) => {
+      if (!event.isTrusted || clicked || failed) return;
+      clicked = true;
+      acceptClick(device, context, green, format).catch(reportFailure);
+    });
+  }
+
+  initialize().catch(reportFailure);
+</script>
+</body>
+</html>
