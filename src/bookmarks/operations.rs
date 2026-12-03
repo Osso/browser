@@ -263,17 +263,15 @@ impl Bookmarks {
     }
 
     pub fn copy_selected(&mut self, ids: &[BookmarkId], target: Drop) -> Result<()> {
-        if ids.is_empty() {
+        let Some((&first, rest)) = ids.split_first() else {
             return Ok(());
-        }
-        for &id in ids {
-            self.parent(id)?;
-            self.drop_parent(id, target)?;
-        }
-        let parent = self.drop_parent(self.next_id, target)?;
+        };
+        self.parent(first)?;
+        let parent = self.drop_parent(first, target)?;
+        let originals = self.ordered_selection(ids, true);
+        self.validate_remaining_copies(rest, target, parent, &originals)?;
         let mut order = self.child_ids_without(parent, self.next_id);
         let index = Self::drop_index(&order, target)?;
-        let originals = self.ordered_selection(ids, true);
         let next_id = self
             .next_id
             .checked_add(originals.len() as u64)
@@ -284,6 +282,38 @@ impl Bookmarks {
         self.nodes.extend(copies);
         self.next_id = next_id;
         self.set_order(parent, &order);
+        Ok(())
+    }
+
+    fn validate_remaining_copies(
+        &self,
+        ids: &[BookmarkId],
+        target: Drop,
+        parent: BookmarkId,
+        originals: &[&Node],
+    ) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        // The first source already validated the destination. Check remaining
+        // sources in request order with the same error precedence.
+        let anchor = match target {
+            Drop::Inside(id) | Drop::Before(id) | Drop::After(id) => id,
+        };
+        let valid: HashSet<_> = originals
+            .iter()
+            .filter(|node| node.parent.is_some())
+            .map(|node| node.id)
+            .collect();
+        let ancestors: HashSet<_> = self.folder_path(parent).into_iter().collect();
+        for id in ids {
+            ensure!(valid.contains(id), "bookmark is missing or is a root");
+            ensure!(*id != anchor, "cannot drop a bookmark on itself");
+            ensure!(
+                !ancestors.contains(id),
+                "cannot move a folder into its own branch"
+            );
+        }
         Ok(())
     }
 
@@ -993,6 +1023,47 @@ mod tests {
         reopened.restore_deleted(&deleted).unwrap();
         assert_eq!(siblings(&reopened), [a, e, b, c, d]);
         assert_eq!(reopened.children(b)[0].id, nested);
+    }
+
+    #[test]
+    fn copying_selection_preserves_validation_order_and_leaves_tree_unchanged() {
+        let mut tree = Bookmarks::default();
+        let root = tree
+            .insert(OTHER, Kind::Folder, "Outer".into(), None, 1)
+            .unwrap();
+        let nested = tree
+            .insert(root, Kind::Folder, "Nested".into(), None, 1)
+            .unwrap();
+        let link = tree
+            .insert(
+                OTHER,
+                Kind::Bookmark,
+                "Page".into(),
+                Some("https://example.test/".into()),
+                1,
+            )
+            .unwrap();
+        let snapshot = serde_json::to_vec(&tree).unwrap();
+        for (ids, expected) in [
+            (
+                vec![link, root, nested],
+                "cannot move a folder into its own branch",
+            ),
+            (vec![link, nested, root], "cannot drop a bookmark on itself"),
+            (vec![link, 999, root], "bookmark is missing or is a root"),
+            (
+                vec![link, OTHER, nested],
+                "bookmark is missing or is a root",
+            ),
+        ] {
+            assert_eq!(
+                tree.copy_selected(&ids, Drop::Inside(nested))
+                    .unwrap_err()
+                    .to_string(),
+                expected
+            );
+            assert_eq!(serde_json::to_vec(&tree).unwrap(), snapshot);
+        }
     }
 
     #[test]
