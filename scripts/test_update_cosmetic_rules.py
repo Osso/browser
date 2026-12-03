@@ -8,7 +8,7 @@ import tracemalloc
 import unittest
 from pathlib import Path
 
-from update_cosmetic_rules import extract_rules
+from update_cosmetic_rules import extract_rules, write_json
 
 SCRIPT = Path(__file__).with_name("update_cosmetic_rules.py")
 ASSETS = SCRIPT.resolve().parents[1] / "assets" / "easylist"
@@ -207,6 +207,20 @@ class CosmeticRulesTest(unittest.TestCase):
         ):
             with self.subTest(line=line), self.assertRaises(ValueError):
                 extract_rules(f"example.org##.ad\n{line}")
+
+    def test_writing_many_selectors_does_not_buffer_the_whole_json(self):
+        rules = {"ads.example": [f".sponsor-{i}" for i in range(50_000)]}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "rules.json"
+            tracemalloc.start()
+            try:
+                write_json(path, rules)
+                peak = tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+            self.assertGreater(path.stat().st_size, 1024 * 1024)
+            self.assertLess(peak, 256 * 1024)
+            self.assertEqual(json.loads(path.read_bytes()), rules)
 
     def test_cli_writes_deterministic_json_with_provenance(self):
         with tempfile.TemporaryDirectory() as tmp:

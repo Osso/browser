@@ -149,10 +149,9 @@ def provenance(data, text):
 
 
 def write_json(path, value):
-    path.write_text(
-        json.dumps(value, ensure_ascii=True, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
+    with path.open("w", encoding="utf-8") as output:
+        json.dump(value, output, ensure_ascii=True, indent=2, sort_keys=True)
+        output.write("\n")
 
 
 def build(input_file, output_dir):
