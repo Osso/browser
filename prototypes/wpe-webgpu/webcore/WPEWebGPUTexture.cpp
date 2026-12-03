@@ -48,6 +48,8 @@ static std::optional<uint32_t> nativeFormat(TextureFormat format)
         return WPE_WEBGPU_TEXTURE_FORMAT_BGRA8_UNORM;
     case TextureFormat::Rgba8unormSRGB:
         return WPE_WEBGPU_TEXTURE_FORMAT_RGBA8_UNORM_SRGB;
+    case TextureFormat::Bgra8unormSRGB:
+        return WPE_WEBGPU_TEXTURE_FORMAT_BGRA8_UNORM_SRGB;
     case TextureFormat::Rgba16float:
         return WPE_WEBGPU_TEXTURE_FORMAT_RGBA16_FLOAT;
     default:
@@ -67,6 +69,9 @@ static std::optional<wpe_webgpu_texture_descriptor> resolveDescriptor(const Text
     auto format = nativeFormat(descriptor.format);
     if (!extent || !extent->width || !extent->height || extent->depthOrArrayLayers != 1 || !format)
         return std::nullopt;
+    // BGRA8 sRGB is supported here only as a declared canvas view format.
+    if (descriptor.format == TextureFormat::Bgra8unormSRGB)
+        return std::nullopt;
     if (descriptor.dimension != TextureDimension::_2d || descriptor.mipLevelCount != 1 || descriptor.sampleCount != 1)
         return std::nullopt;
     if (!descriptor.usage || !descriptor.usage.containsOnly(supportedUsage) || !descriptor.viewFormats.isEmpty())
@@ -79,10 +84,9 @@ static std::optional<wpe_webgpu_texture_descriptor> resolveDescriptor(const Text
     };
 }
 
-static bool isDefaultView(const TextureViewDescriptor& descriptor, TextureFormat format, TextureUsageFlags usage)
+static bool isFullTextureView(const TextureViewDescriptor& descriptor, TextureUsageFlags usage)
 {
-    return descriptor.format.value_or(format) == format
-        && descriptor.dimension.value_or(TextureViewDimension::_2d) == TextureViewDimension::_2d
+    return descriptor.dimension.value_or(TextureViewDimension::_2d) == TextureViewDimension::_2d
         && (!descriptor.usage || descriptor.usage == usage)
         && descriptor.aspect == TextureAspect::All
         && !descriptor.baseMipLevel && descriptor.mipLevelCount.value_or(1) == 1
@@ -109,9 +113,10 @@ private:
 
 class WPEWebGPUTexture final : public Texture {
 public:
-    WPEWebGPUTexture(NativeTexture&& backing, TextureFormat format, TextureUsageFlags usage, WPEPrototypeDeviceState* owner)
+    WPEWebGPUTexture(NativeTexture&& backing, TextureFormat format, TextureUsageFlags usage, WPEPrototypeDeviceState* owner, std::optional<TextureFormat> viewFormat = std::nullopt)
         : m_backing(WTF::move(backing))
         , m_format(format)
+        , m_viewFormat(viewFormat)
         , m_usage(usage)
         , m_owner(owner)
     {
@@ -122,9 +127,10 @@ public:
 private:
     RefPtr<TextureView> createView(const std::optional<TextureViewDescriptor>& descriptor) final
     {
-        if (descriptor && !isDefaultView(*descriptor, m_format, m_usage))
+        auto format = descriptor ? descriptor->format.value_or(m_format) : m_format;
+        if ((format != m_format && format != m_viewFormat) || (descriptor && !isFullTextureView(*descriptor, m_usage)))
             return invalidView(descriptor);
-        NativeTextureView backing(wpe_webgpu_texture_create_view(m_backing.get()), wpe_webgpu_texture_view_release);
+        NativeTextureView backing(wpe_webgpu_texture_create_view_with_format(m_backing.get(), *nativeFormat(format)), wpe_webgpu_texture_view_release);
         if (!backing)
             return invalidView(descriptor);
         auto view = adoptRef(*new WPEWebGPUTextureView(WTF::move(backing)));
@@ -148,6 +154,7 @@ private:
 
     NativeTexture m_backing;
     TextureFormat m_format;
+    std::optional<TextureFormat> m_viewFormat;
     TextureUsageFlags m_usage;
     RefPtr<WPEPrototypeDeviceState> m_owner;
 };
@@ -166,15 +173,16 @@ wpe_webgpu_texture_view* WPEPrototypeDeviceState::nativeView(const TextureView& 
     return static_cast<const WPEWebGPUTextureView&>(view).native();
 }
 
-RefPtr<Texture> WPEPrototypeDeviceState::createPresentTexture(uint32_t width, uint32_t height, TextureUsageFlags usage, TextureFormat format)
+RefPtr<Texture> WPEPrototypeDeviceState::createPresentTexture(uint32_t width, uint32_t height, TextureUsageFlags usage, TextureFormat format, std::optional<TextureFormat> viewFormat)
 {
-    if (format != TextureFormat::Rgba8unorm && format != TextureFormat::Bgra8unorm)
+    if (!supportsWPEPresentTextureFormat(format, viewFormat))
         return nullptr;
     auto resolved = nativeFormat(format);
-    NativeTexture backing(wpe_webgpu_dmabuf_texture_create(native(), width, height, usage.toRaw(), *resolved), wpe_webgpu_texture_release);
+    auto resolvedView = viewFormat ? *nativeFormat(*viewFormat) : 0;
+    NativeTexture backing(wpe_webgpu_dmabuf_texture_create_with_view_format(native(), width, height, usage.toRaw(), *resolved, resolvedView), wpe_webgpu_texture_release);
     if (!backing)
         return nullptr;
-    auto texture = adoptRef(*new WPEWebGPUTexture(WTF::move(backing), format, usage, this));
+    auto texture = adoptRef(*new WPEWebGPUTexture(WTF::move(backing), format, usage, this, viewFormat));
     m_textures.add(texture.get());
     return texture;
 }

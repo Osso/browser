@@ -84,6 +84,8 @@ std::optional<uint32_t> resolveFormat(const RenderPipelineDescriptor& descriptor
         return WPE_WEBGPU_TEXTURE_FORMAT_BGRA8_UNORM;
     case TextureFormat::Rgba8unormSRGB:
         return WPE_WEBGPU_TEXTURE_FORMAT_RGBA8_UNORM_SRGB;
+    case TextureFormat::Bgra8unormSRGB:
+        return WPE_WEBGPU_TEXTURE_FORMAT_BGRA8_UNORM_SRGB;
     case TextureFormat::Rgba16float:
         return WPE_WEBGPU_TEXTURE_FORMAT_RGBA16_FLOAT;
     default:

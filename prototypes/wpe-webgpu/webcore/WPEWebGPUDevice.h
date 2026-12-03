@@ -27,6 +27,18 @@ struct TextureDescriptor;
 struct ShaderModuleDescriptor;
 struct RenderPipelineDescriptor;
 
+inline bool supportsWPEPresentTextureFormat(TextureFormat format, std::optional<TextureFormat> viewFormat)
+{
+    switch (format) {
+    case TextureFormat::Rgba8unorm:
+        return !viewFormat || *viewFormat == TextureFormat::Rgba8unormSRGB;
+    case TextureFormat::Bgra8unorm:
+        return !viewFormat || *viewFormat == TextureFormat::Bgra8unormSRGB;
+    default:
+        return false;
+    }
+}
+
 // Native-backed subset, usable without exposing a WebCore Device. All state
 // access takes place on the owning WebGPU stream thread. Queue references can
 // outlive other owners of the state but may never use a released handle.
@@ -44,7 +56,7 @@ public:
     bool waitForQueue();
     RefPtr<Buffer> createBuffer(const BufferDescriptor&);
     RefPtr<Texture> createTexture(const TextureDescriptor&);
-    RefPtr<Texture> createPresentTexture(uint32_t width, uint32_t height, TextureUsageFlags, TextureFormat);
+    RefPtr<Texture> createPresentTexture(uint32_t width, uint32_t height, TextureUsageFlags, TextureFormat, std::optional<TextureFormat> viewFormat = std::nullopt);
     bool isPresentTextureLive(const Texture&) const;
     bool exportSubmittedFrame(Texture&, wpe_webgpu_dmabuf_frame&);
     bool ownsBuffer(const Buffer& buffer) const { return m_buffers.contains(buffer); }

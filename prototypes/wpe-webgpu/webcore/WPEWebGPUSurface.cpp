@@ -21,12 +21,12 @@ bool supportsSize(const WPEPrototypeDeviceState& state, const IntSize& size)
         && static_cast<uint32_t>(size.height()) <= limits->maxTextureDimension2D;
 }
 
-bool supportsConfiguration(const CanvasConfiguration& configuration)
+bool supportsConfiguration(const CanvasConfiguration& configuration, std::optional<TextureFormat> viewFormat)
 {
     constexpr TextureUsageFlags renderAndCopy { TextureUsage::RenderAttachment, TextureUsage::CopySource };
-    return (configuration.format == TextureFormat::Rgba8unorm || configuration.format == TextureFormat::Bgra8unorm)
+    return configuration.viewFormats.size() <= 1
+        && supportsWPEPresentTextureFormat(configuration.format, viewFormat)
         && (configuration.usage == TextureUsageFlags { TextureUsage::RenderAttachment } || configuration.usage == renderAndCopy)
-        && configuration.viewFormats.isEmpty()
         && configuration.colorSpace == PredefinedColorSpace::SRGB
         && configuration.toneMappingMode == CanvasToneMappingMode::Standard
         && configuration.compositingAlphaMode == CanvasAlphaMode::Opaque;
@@ -106,6 +106,7 @@ private:
         WeakPtr<Device> device;
         TextureFormat format;
         TextureUsageFlags usage;
+        std::optional<TextureFormat> viewFormat;
     };
 
     RefPtr<WPEPrototypeDeviceState> liveDeviceState() const
@@ -122,10 +123,11 @@ private:
         WeakPtr<Device> weakDevice = configuration.device;
         RefPtr device = weakDevice.get();
         auto* state = device ? wpePresentDeviceState(*device) : nullptr;
-        if (!state || !supportsSize(*state, m_compositor->drawingBufferSize()) || !supportsConfiguration(configuration))
+        auto viewFormat = configuration.viewFormats.isEmpty() ? std::nullopt : std::optional { configuration.viewFormats[0] };
+        if (!state || !supportsSize(*state, m_compositor->drawingBufferSize()) || !supportsConfiguration(configuration, viewFormat))
             return false;
 
-        m_configuration = Configuration { WTF::move(weakDevice), configuration.format, configuration.usage };
+        m_configuration = Configuration { WTF::move(weakDevice), configuration.format, configuration.usage, viewFormat };
         return true;
     }
 
@@ -152,7 +154,7 @@ private:
 
         expireTexture();
         auto& size = m_compositor->drawingBufferSize();
-        m_currentTexture = state->createPresentTexture(size.width(), size.height(), m_configuration->usage, m_configuration->format);
+        m_currentTexture = state->createPresentTexture(size.width(), size.height(), m_configuration->usage, m_configuration->format, m_configuration->viewFormat);
         m_frameIndex = frameIndex;
         return m_currentTexture;
     }

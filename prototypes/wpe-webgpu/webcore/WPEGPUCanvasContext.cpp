@@ -49,14 +49,27 @@ private:
     bool m_pending { false };
 };
 
+static bool supportsCanvasFormats(const GPUCanvasConfiguration& configuration)
+{
+    if (configuration.viewFormats.size() > 1)
+        return false;
+    switch (configuration.format) {
+    case GPUTextureFormat::Rgba8unorm:
+        return configuration.viewFormats.isEmpty() || configuration.viewFormats[0] == GPUTextureFormat::Rgba8unormSRGB;
+    case GPUTextureFormat::Bgra8unorm:
+        return configuration.viewFormats.isEmpty() || configuration.viewFormats[0] == GPUTextureFormat::Bgra8unormSRGB;
+    default:
+        return false;
+    }
+}
+
 static bool supportsConfiguration(const GPUCanvasConfiguration& configuration)
 {
     constexpr auto supportedUsage = GPUTextureUsage::RENDER_ATTACHMENT | GPUTextureUsage::COPY_SRC;
-    return (configuration.format == GPUTextureFormat::Bgra8unorm || configuration.format == GPUTextureFormat::Rgba8unorm)
+    return supportsCanvasFormats(configuration)
         && configuration.alphaMode == GPUCanvasAlphaMode::Opaque
         && configuration.colorSpace == PredefinedColorSpace::SRGB
         && configuration.toneMapping.mode == GPUCanvasToneMappingMode::Standard
-        && configuration.viewFormats.isEmpty()
         && (configuration.usage & GPUTextureUsage::RENDER_ATTACHMENT)
         && !(configuration.usage & ~supportedUsage);
 }
@@ -86,7 +99,7 @@ private:
         if (g_strcmp0(g_getenv("WPE_WEBGPU_PROBE_CONSOLE"), "1") == 0)
             g_printerr("WPE WebGPU configure: format=%u usage=%u alpha=%u supported=%d\n", static_cast<unsigned>(configuration.format), configuration.usage, static_cast<unsigned>(configuration.alphaMode), supportsConfiguration(configuration));
         if (!supportsConfiguration(configuration))
-            return Exception { ExceptionCode::TypeError, "Unsupported WPE WebGPU canvas configuration (requires RGBA8 or BGRA8, opaque, sRGB, standard tone mapping, no view formats, and render attachment with optional copy source)"_s };
+            return Exception { ExceptionCode::TypeError, "Unsupported WPE WebGPU canvas configuration (requires RGBA8 or BGRA8, opaque, sRGB, standard tone mapping, no view formats or one matching sRGB view format, and render attachment with optional copy source)"_s };
         reset();
         if (!configureDrawingBuffer(configuration)) {
             markCanvasChanged();
