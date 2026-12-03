@@ -266,6 +266,47 @@ def check_menu(checks, seat, base):
     check_history_row_drop(checks, seat, base, image)
 
 
+def check_open_selection(checks, seat, base):
+    image = checks.check(
+        seat,
+        "both visits visible before selection",
+        contains(HISTORY_DAYS, "Birch Grove", "Cedar Meadow"),
+        action=lambda: seat.click(*TOP_HISTORY_BUTTON),
+    )
+
+    def select_both(frame):
+        # Select the older visit first. Open must use list order, not click order.
+        for word in ("Birch", "Cedar"):
+            modifier_click(seat, word_point(frame, HISTORY_DAYS, word), "ctrl")
+
+    select_both(image)
+    history_menu_action(
+        checks,
+        seat,
+        "Birch",
+        "Copy titles",
+        "titles",
+        clipboard_is(seat, "Cedar Meadow\nBirch Grove"),
+    )
+    select_both(seat.screenshot("before-open-selection"))
+    history_menu_action(
+        checks, seat, "Birch", "Open", "Open", contains(PAGE, "landing three")
+    )
+
+    def only_cedar(_):
+        state = json.loads((seat.out / "data/browser/session.json").read_bytes())[
+            "windows"
+        ][0]
+        tabs = state["tabs"]
+        urls = [tab["url"] for tab in tabs]
+        active = next(tab["url"] for tab in tabs if tab["id"] == state["active_tab"])
+        return len(tabs) == 2 and urls.count("") == 1 and active == url(
+            base, "cedar"
+        ), repr(urls)
+
+    checks.check(seat, "Open adds only the first visible selected visit", only_cedar)
+
+
 def check_footer(checks, seat, base):
     checks.check(seat, "the Tabs tree contains Cedar before opening footer controls",
                  contains(TAB_LIST_REGION, "Cedar Meadow"), action=lambda: navigate(seat, url(base, "cedar")))
@@ -444,12 +485,17 @@ def run_suite(out, app, fixtures):
         branch_container(out / "branch")
         history_fixture(out / "history", base)
         history_preferences(out / "history")
+        now = datetime.now().replace(hour=12, minute=0, second=0, microsecond=0)
+        seed_history(out / "open-selection", [(now, url(base, "birch"), "Birch Grove"),
+                                              (now + timedelta(minutes=1), url(base, "cedar"), "Cedar Meadow")])
+        history_preferences(out / "open-selection")
         paging_fixture(out / "paging", base)
         history_preferences(out / "paging")
         return (
             run_case(app, out / "closed", lambda c, s: check_single(c, s, base)),
             run_case(app, out / "branch", lambda c, s: check_branch(c, s, base)),
             run_case(app, out / "history", lambda c, s: (check_domain_and_folding(c, s), check_menu(c, s, base))),
+            run_case(app, out / "open-selection", lambda c, s: check_open_selection(c, s, base)),
             run_case(app, out / "paging", lambda c, s: check_paging_and_drag(c, s, base)),
             run_case(app, out / "footer", lambda c, s: check_footer(c, s, base)),
         )

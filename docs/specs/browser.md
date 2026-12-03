@@ -514,7 +514,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] Click a day header to toggle that day; Alt-click applies its new state to all loaded days. Scrolling to the bottom adds the next batch of visits (`history_panel.rs`, `recent_check.py`).
 - [x] In browsing mode, consecutive visits with the same title in one day can expand from a single row. The tooltip shows the title and URL; the row shows the favicon when available. Click the favicon to filter to the exact host (`recent_check.py`).
 - [x] Ctrl-click selects visits. Drag a selection to a tab panel or a tab-tree position to open background tabs (`recent_check.py`).
-- [ ] The History menu opens only the first selected visit.
+- [x] With multiple visits selected, the History menu’s Open action opens one new active tab for the first selected visit in list order, not click order (`recent_check.py`: `check_open_selection`).
 - [x] The History menu shows action icons by default. Turn off `menu.show_icons` to remove both the icons and their gutters (`menu_parity_check.py`: History menu labels).
 - [x] Delete sites keeps the active filter, matches the selected URL's scheme-and-site prefix, and can cancel before it commits. Deletions survive reopening the store (`recent_check.py`, `history.rs`).
 - [ ] Delete visits removes only the selected visit IDs and also keeps the filter.
