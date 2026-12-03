@@ -17,6 +17,7 @@ from seat import Seat
 
 PRODUCER = ROOT / "target/halcyon-engine/build/bin/WPEWebGPUFrameTest"
 PRESENTER = ROOT / "target/wpe-present/present"
+NATIVE_LIBRARY = ROOT / "target/halcyon-engine/native/debug/libwpe_webgpu_native.so"
 SIZE = (96, 64)
 MAGENTA = (255, 0, 255)
 QUADRANTS = ((255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0))
@@ -88,7 +89,29 @@ def presenter_window(seat, connection):
     windows = json.loads(seat.run("niri", "msg", "--json", "windows"))
     if len(windows) != 1 or windows[0]["pid"] != peer_pid:
         raise RuntimeError(f"expected only the presenter's window; got {windows!r}")
-    return peer_pid, windows[0]["id"]
+    # Verify the running producer, not just the program named at launch. The
+    # child stays alive while its parent waits for the compositor checks.
+    status = (Path("/proc") / str(peer_pid) / "status").read_text().splitlines()
+    parent_pid = int(
+        next(line.split()[1] for line in status if line.startswith("PPid:"))
+    )
+    parent = Path("/proc") / str(parent_pid)
+    executable = (parent / "exe").resolve(strict=True)
+    if executable != PRODUCER.resolve(strict=True):
+        raise RuntimeError(f"unexpected frame producer: {executable}")
+    library = NATIVE_LIBRARY.resolve(strict=True)
+    if not any(
+        line.split(maxsplit=5)[-1] == str(library)
+        for line in (parent / "maps").read_text().splitlines()
+    ):
+        raise RuntimeError(f"WebCore frame producer did not map {library}")
+    return {
+        "pid": peer_pid,
+        "window": windows[0]["id"],
+        "producer_pid": parent_pid,
+        "producer": str(executable),
+        "native_library": str(library),
+    }
 
 
 def capture_frame(seat, listener, name, pattern):
@@ -104,13 +127,13 @@ def capture_frame(seat, listener, name, pattern):
             with Image.open(path) as screen:
                 frame = locate_frame(screen.convert("RGB"), expected, pattern)
             if frame is not None:
-                pid, window = presenter_window(seat, connection)
+                identity = presenter_window(seat, connection)
                 print(
-                    f"{name}: {SIZE[0] * SIZE[1]} matching compositor pixels at {frame}; PID {pid}, window {window}; {path}",
+                    f"{name}: {SIZE[0] * SIZE[1]} matching compositor pixels at {frame}; PID {identity['pid']}, window {identity['window']}; {path}",
                     flush=True,
                 )
                 connection.sendall(b"OK\n")
-                return {"pid": pid, "window": window, "bounds": frame}
+                return {**identity, "bounds": frame}
             if time.monotonic() >= deadline:
                 raise RuntimeError(
                     f"{name}: compositor pixels did not match; see {path}"
@@ -119,7 +142,7 @@ def capture_frame(seat, listener, name, pattern):
 
 
 def check(out, node):
-    for tool in (PRODUCER, PRESENTER):
+    for tool in (PRODUCER, PRESENTER, NATIVE_LIBRARY):
         if not tool.is_file():
             raise FileNotFoundError(tool)
     with (
