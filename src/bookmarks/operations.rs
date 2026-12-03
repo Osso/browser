@@ -436,17 +436,14 @@ impl Bookmarks {
     }
 
     pub fn is_folder_parent_page(&self, id: BookmarkId) -> bool {
-        self.node(id)
-            .and_then(|node| self.parent_page(node))
-            .is_some()
-    }
-
-    fn parent_page(&self, node: &Node) -> Option<&Node> {
-        if node.kind != Kind::Folder || node.folder_only {
-            return None;
-        }
-        let first = self.children(node.id).into_iter().next()?;
-        (first.url.is_some() && first.title == node.title).then_some(first)
+        let Some(folder) = self.node(id).filter(|node| node.kind == Kind::Folder) else {
+            return false;
+        };
+        !folder.folder_only
+            && self
+                .nodes
+                .iter()
+                .any(|child| is_first_matching_link(folder, child))
     }
 
     pub fn restore_tabs(&self, ids: &[BookmarkId], preserve_tree: bool) -> Vec<TabBookmark> {
@@ -457,46 +454,36 @@ impl Bookmarks {
                 .filter_map(|node| restore_link(node, None))
                 .collect();
         }
-        let selection: HashSet<_> = nodes.iter().map(|node| node.id).collect();
-        let mut parents = HashMap::new();
+        let mut nodes = nodes.into_iter().peekable();
+        let mut folders = HashSet::new();
         let mut tabs = Vec::new();
-        for node in nodes {
-            let parent = node.parent.filter(|id| selection.contains(id));
-            let parent_tab = parent.and_then(|id| parents.get(&id).copied());
-            self.append_restored_tab(node, parent_tab, &mut parents, &mut tabs);
-        }
-        tabs
-    }
-
-    fn append_restored_tab(
-        &self,
-        node: &Node,
-        parent: Option<u64>,
-        parents: &mut HashMap<u64, u64>,
-        tabs: &mut Vec<TabBookmark>,
-    ) {
-        match node.kind {
-            Kind::Folder => {
-                let own_page = self.parent_page(node);
-                let url = own_page.and_then(|child| child.url.clone());
-                if let Some(child) = own_page {
-                    parents.insert(child.id, node.id);
-                }
-                parents.insert(node.id, node.id);
+        while let Some(node) = nodes.next() {
+            let parent = node.parent.filter(|id| folders.contains(id));
+            if node.kind == Kind::Folder {
+                folders.insert(node.id);
+                // In tree order the folder's own page, if present, is the next row.
+                let page =
+                    nodes.next_if(|child| !node.folder_only && is_first_matching_link(node, child));
                 tabs.push(TabBookmark {
                     id: node.id,
                     parent,
                     title: node.title.clone(),
-                    url,
+                    url: page.and_then(|child| child.url.clone()),
                     details: node.tab.clone(),
                 });
+            } else if let Some(link) = restore_link(node, parent) {
+                tabs.push(link);
             }
-            Kind::Bookmark if !parents.contains_key(&node.id) => {
-                tabs.extend(restore_link(node, parent))
-            }
-            _ => (),
         }
+        tabs
     }
+}
+
+fn is_first_matching_link(folder: &Node, child: &Node) -> bool {
+    child.parent == Some(folder.id)
+        && child.index == 0
+        && child.url.is_some()
+        && child.title == folder.title
 }
 
 fn clone_bookmark_branches(
@@ -703,6 +690,36 @@ mod tests {
                     Some("https://example.test/Shared")
                 ),
                 (Some(roots[1]), "Last", Some("https://example.test/Last")),
+            ]
+        );
+    }
+
+    #[test]
+    fn restoring_an_empty_folder_does_not_consume_a_matching_sibling() {
+        let mut tree = Bookmarks::default();
+        let folder = tree
+            .insert(OTHER, Kind::Folder, "Atlas".into(), None, 1)
+            .unwrap();
+        let link = tree
+            .insert(
+                OTHER,
+                Kind::Bookmark,
+                "Atlas".into(),
+                Some("https://example.test/map".into()),
+                2,
+            )
+            .unwrap();
+        assert!(!tree.is_folder_parent_page(folder));
+        let tabs = tree.restore_tabs(&[link, folder], true);
+        let rows: Vec<_> = tabs
+            .iter()
+            .map(|tab| (tab.id, tab.parent, tab.url.as_deref()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (folder, None, None),
+                (link, None, Some("https://example.test/map"))
             ]
         );
     }
