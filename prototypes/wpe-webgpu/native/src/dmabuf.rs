@@ -1,5 +1,5 @@
 //! Private, one-way Linux presentation handoff. No foreign fd import API.
-use super::texture::NativeTexture;
+use super::texture::{NativeTexture, with_error_scopes};
 use super::{NativeAdapter, NativeDevice};
 use ash::vk;
 use std::ffi::{CStr, c_int, c_uint, c_void};
@@ -10,6 +10,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+use std::time::Duration;
 use wgpu::hal::{self, api::Vulkan};
 
 const ABGR8888: u32 = u32::from_le_bytes(*b"AB24");
@@ -17,6 +18,10 @@ const LINEAR: u64 = 0;
 const GBM_BO_USE_RENDERING: u32 = 1 << 2;
 const DRM_MAJOR: u32 = 226;
 const DRM_RENDER_MINORS: std::ops::Range<u32> = 128..192;
+const RENDER_ONLY: wgpu::TextureUsages = wgpu::TextureUsages::RENDER_ATTACHMENT;
+const RENDER_AND_COPY: wgpu::TextureUsages = RENDER_ONLY.union(wgpu::TextureUsages::COPY_SRC);
+const HANDOFF_STATE: wgpu::TextureUses = wgpu::TextureUses::COLOR_TARGET;
+const HANDOFF_LAYOUT: vk::ImageLayout = vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL;
 
 // The same GBM allocation contract as dmabuf-frame/frame.c, without linking
 // the proof's EGL readback or other harness code into the native library.
@@ -138,7 +143,7 @@ impl GbmBo {
     }
 }
 
-/// Shared by the texture, its views, and commands that record color writes.
+/// Shared by the texture, its views, and commands that use the target.
 pub(crate) struct PresentState {
     destroyed: Arc<AtomicBool>,
     submitted: AtomicBool,
@@ -250,6 +255,10 @@ fn import_texture(
     frame: &Frame,
     desc: &wgpu::TextureDescriptor<'_>,
 ) -> Option<wgpu::Texture> {
+    let mut hal_usage = wgpu::TextureUses::COLOR_TARGET;
+    if desc.usage.contains(wgpu::TextureUsages::COPY_SRC) {
+        hal_usage |= wgpu::TextureUses::COPY_SRC;
+    }
     let hal_desc = hal::TextureDescriptor {
         label: desc.label,
         size: desc.size,
@@ -257,7 +266,7 @@ fn import_texture(
         sample_count: 1,
         dimension: desc.dimension,
         format: desc.format,
-        usage: wgpu::TextureUses::COLOR_TARGET,
+        usage: hal_usage,
         memory_flags: hal::MemoryFlags::empty(),
         view_formats: vec![],
     };
@@ -270,14 +279,22 @@ fn import_texture(
             hal.texture_from_dmabuf_fd(fd, &hal_desc, m.modifier, m.stride.into(), m.offset.into())
         })?
     };
-    // Fresh contents are uninitialized; only a render attachment may use them.
+    // The imported image starts in VK_IMAGE_LAYOUT_UNDEFINED.
     Some(unsafe {
         device.create_texture_from_hal::<Vulkan>(image, desc, wgpu::TextureUses::UNINITIALIZED)
     })
 }
 
-fn create_texture(device: &NativeDevice, width: u32, height: u32) -> Option<NativeTexture> {
+fn create_texture(
+    device: &NativeDevice,
+    width: u32,
+    height: u32,
+    usage: wgpu::TextureUsages,
+) -> Option<NativeTexture> {
     let node = device.render_node.as_ref()?;
+    if usage != RENDER_ONLY && usage != RENDER_AND_COPY {
+        return None;
+    }
     let valid_dimension =
         |size| (1..=device.device.limits().max_texture_dimension_2d).contains(&size);
     if !device.identity.is_live() || !valid_dimension(width) || !valid_dimension(height) {
@@ -295,15 +312,70 @@ fn create_texture(device: &NativeDevice, width: u32, height: u32) -> Option<Nati
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8Unorm,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        usage,
         view_formats: &[],
     };
     let texture = import_texture(&device.device, &frame, &desc)?;
+    if usage == RENDER_AND_COPY {
+        submit_texture_commands(device, |encoder| clear_import(encoder, &texture))?;
+    }
     Some(NativeTexture::from_texture(device, texture, Some(frame)))
 }
 
-/// Caller has confirmed a stored color submission, waited for all wgpu work,
-/// invalidated the texture for future use, and exclusively owns the device queue.
+// wgpu does not initialize imported images. Clear before allowing a copy,
+// without counting this internal clear as a caller's stored color submission.
+fn clear_import(encoder: &mut wgpu::CommandEncoder, texture: &wgpu::Texture) {
+    let view = texture.create_view(&Default::default());
+    let attachment = wgpu::RenderPassColorAttachment {
+        view: &view,
+        depth_slice: None,
+        resolve_target: None,
+        ops: wgpu::Operations {
+            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+            store: wgpu::StoreOp::Store,
+        },
+    };
+    let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        color_attachments: &[Some(attachment)],
+        ..Default::default()
+    });
+}
+
+fn submit_texture_commands(
+    device: &NativeDevice,
+    record: impl FnOnce(&mut wgpu::CommandEncoder),
+) -> Option<wgpu::SubmissionIndex> {
+    with_error_scopes(&device.device, || {
+        let mut encoder = device.device.create_command_encoder(&Default::default());
+        record(&mut encoder);
+        device.queue.submit([encoder.finish()])
+    })
+}
+
+pub(crate) fn transition_for_export(device: &NativeDevice, texture: &wgpu::Texture) -> Option<()> {
+    let submission = submit_texture_commands(device, |encoder| {
+        encoder.transition_resources(
+            std::iter::empty(),
+            std::iter::once(wgpu::TextureTransition {
+                texture,
+                selector: None,
+                state: HANDOFF_STATE,
+            }),
+        );
+    })?;
+    let poll = wgpu::PollType::Wait {
+        submission_index: Some(submission),
+        timeout: Some(Duration::from_secs(10)),
+    };
+    let status = report(
+        "wait for tracked handoff transition",
+        device.device.poll(poll),
+    )?;
+    (status.wait_finished() && device.identity.is_live()).then_some(())
+}
+
+/// Caller has confirmed a stored color submission and waited for the tracked
+/// handoff transition. The texture is invalidated and the queue is exclusive.
 pub(crate) fn release_to_foreign(
     device: &wgpu::Device,
     texture: &wgpu::Texture,
@@ -312,8 +384,8 @@ pub(crate) fn release_to_foreign(
     let image = unsafe { texture.as_hal::<Vulkan>() }.ok_or(ReleaseFailure::NotPending)?;
     let family = hal.queue_family_index();
     let barrier = vk::ImageMemoryBarrier::default()
-        .src_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
-        .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+        .src_access_mask(vk::AccessFlags::MEMORY_WRITE)
+        .old_layout(HANDOFF_LAYOUT)
         .new_layout(vk::ImageLayout::GENERAL)
         .src_queue_family_index(family)
         .dst_queue_family_index(vk::QUEUE_FAMILY_FOREIGN_EXT)
@@ -385,7 +457,7 @@ unsafe fn record_release(
         raw.begin_command_buffer(command, &vk::CommandBufferBeginInfo::default())?;
         raw.cmd_pipeline_barrier(
             command,
-            vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
+            vk::PipelineStageFlags::ALL_COMMANDS,
             vk::PipelineStageFlags::BOTTOM_OF_PIPE,
             vk::DependencyFlags::empty(),
             &[],
@@ -438,9 +510,11 @@ pub unsafe extern "C" fn wpe_webgpu_dmabuf_texture_create(
     device: *const NativeDevice,
     width: u32,
     height: u32,
+    usage: u32,
 ) -> *mut NativeTexture {
     ffi(ptr::null_mut(), || {
-        let texture = create_texture(unsafe { device.as_ref() }?, width, height)?;
+        let usage = wgpu::TextureUsages::from_bits(usage)?;
+        let texture = create_texture(unsafe { device.as_ref() }?, width, height, usage)?;
         Some(Box::into_raw(Box::new(texture)))
     })
 }
@@ -469,7 +543,9 @@ pub unsafe extern "C" fn wpe_webgpu_dmabuf_texture_export_after_render(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::buffer::*;
     use crate::command::*;
+    use crate::shader::wpe_webgpu_shader_module_create;
     use crate::texture::*;
     use crate::{POWER_HIGH, wpe_webgpu_adapter_create, wpe_webgpu_device_create};
     use std::fs::{File, OpenOptions};
@@ -525,8 +601,9 @@ mod tests {
         device
     }
 
-    fn shareable_texture(device: &NativeDevice) -> Box<NativeTexture> {
-        let texture = unsafe { wpe_webgpu_dmabuf_texture_create(device, WIDTH, HEIGHT) };
+    fn shareable_texture(device: &NativeDevice, usage: wgpu::TextureUsages) -> Box<NativeTexture> {
+        let texture =
+            unsafe { wpe_webgpu_dmabuf_texture_create(device, WIDTH, HEIGHT, usage.bits()) };
         assert!(!texture.is_null());
         unsafe { Box::from_raw(texture) }
     }
@@ -600,20 +677,46 @@ mod tests {
             let ordinary = wpe_webgpu_device_create(&*adapter);
             assert!(!ordinary.is_null());
             let ordinary = Box::from_raw(ordinary);
-            assert!(wpe_webgpu_dmabuf_texture_create(&*ordinary, WIDTH, HEIGHT).is_null());
-            assert!(wpe_webgpu_dmabuf_texture_create(ptr::null(), WIDTH, HEIGHT).is_null());
+            assert!(
+                wpe_webgpu_dmabuf_texture_create(&*ordinary, WIDTH, HEIGHT, RENDER_ONLY.bits())
+                    .is_null()
+            );
+            assert!(
+                wpe_webgpu_dmabuf_texture_create(ptr::null(), WIDTH, HEIGHT, RENDER_ONLY.bits())
+                    .is_null()
+            );
         }
         let device = present_device(&adapter);
-        assert!(unsafe { wpe_webgpu_dmabuf_texture_create(&*device, 0, HEIGHT) }.is_null());
+        assert!(
+            unsafe { wpe_webgpu_dmabuf_texture_create(&*device, 0, HEIGHT, RENDER_ONLY.bits()) }
+                .is_null()
+        );
         let too_large = device.device.limits().max_texture_dimension_2d + 1;
-        assert!(unsafe { wpe_webgpu_dmabuf_texture_create(&*device, WIDTH, too_large) }.is_null());
+        assert!(
+            unsafe {
+                wpe_webgpu_dmabuf_texture_create(&*device, WIDTH, too_large, RENDER_ONLY.bits())
+            }
+            .is_null()
+        );
+        for usage in [
+            0,
+            wgpu::TextureUsages::COPY_SRC.bits(),
+            (RENDER_ONLY | wgpu::TextureUsages::COPY_DST).bits(),
+            (RENDER_AND_COPY | wgpu::TextureUsages::TEXTURE_BINDING).bits(),
+            RENDER_ONLY.bits() | (1 << 31),
+        ] {
+            assert!(
+                unsafe { wpe_webgpu_dmabuf_texture_create(&*device, WIDTH, HEIGHT, usage) }
+                    .is_null()
+            );
+        }
     }
 
     #[test]
     fn exported_render_target_retains_pixels_and_invalidates_commands() {
         let adapter = adapter();
         let device = present_device(&adapter);
-        let mut texture = shareable_texture(&device);
+        let mut texture = shareable_texture(&device, RENDER_ONLY);
         let render = wgpu::TextureUsages::RENDER_ATTACHMENT;
         assert!(texture.for_device(&device.identity, render).is_some());
         for usage in [
@@ -662,14 +765,155 @@ mod tests {
         verify_external_consumer(&output, &fd, RGBA);
     }
 
+    fn encode_draw(device: &NativeDevice, view: &NativeTextureView) -> Box<NativeCommandBuffer> {
+        const SHADER: &[u8] = br#"
+            @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+                let p = array(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
+                return vec4f(p[i], 0.0, 1.0);
+            }
+            @fragment fn fs() -> @location(0) vec4f {
+                return vec4f(33.0, 101.0, 195.0, 135.0) / 255.0;
+            }"#;
+        let shader =
+            unsafe { wpe_webgpu_shader_module_create(device, SHADER.as_ptr(), SHADER.len()) };
+        assert!(!shader.is_null());
+        let shader = unsafe { Box::from_raw(shader) };
+        let pipeline = unsafe {
+            wpe_webgpu_render_pipeline_create(
+                device,
+                &*shader,
+                b"vs".as_ptr(),
+                2,
+                &*shader,
+                b"fs".as_ptr(),
+                2,
+                1,
+            )
+        };
+        assert!(!pipeline.is_null());
+        let encoder = unsafe { wpe_webgpu_command_encoder_create(device) };
+        assert!(!encoder.is_null());
+        let mut encoder = unsafe { Box::from_raw(encoder) };
+        assert!(unsafe {
+            wpe_webgpu_command_encoder_draw(&mut *encoder, pipeline, view, 0, 3, 1.0, 0.0, 0.0, 1.0)
+        });
+        let command = unsafe { wpe_webgpu_command_encoder_finish(&mut *encoder) };
+        assert!(!command.is_null());
+        unsafe { wpe_webgpu_render_pipeline_release(pipeline) };
+        unsafe { Box::from_raw(command) }
+    }
+
+    fn copy_texel(device: &NativeDevice, texture: &NativeTexture) -> [u8; 4] {
+        let usage = wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ;
+        let buffer = unsafe { wpe_webgpu_buffer_create(device, 4, usage.bits(), false) };
+        assert!(!buffer.is_null());
+        let mut buffer = unsafe { Box::from_raw(buffer) };
+        let encoder = unsafe { wpe_webgpu_command_encoder_create(device) };
+        assert!(!encoder.is_null());
+        let mut encoder = unsafe { Box::from_raw(encoder) };
+        assert!(unsafe {
+            wpe_webgpu_command_encoder_copy_texture_to_buffer(
+                &mut *encoder,
+                texture,
+                &*buffer,
+                WIDTH / 2,
+                HEIGHT / 2,
+                1,
+                1,
+                0,
+                0,
+            )
+        });
+        let command = unsafe { wpe_webgpu_command_encoder_finish(&mut *encoder) };
+        assert!(!command.is_null());
+        let mut command = unsafe { Box::from_raw(command) };
+        assert!(submit(device, &mut command));
+        let mut bytes = [0; 4];
+        unsafe {
+            assert!(wpe_webgpu_buffer_map(&mut *buffer, 1, 0, 4));
+            assert!(wpe_webgpu_buffer_read_mapped(
+                &mut *buffer,
+                0,
+                bytes.as_mut_ptr(),
+                bytes.len()
+            ));
+            wpe_webgpu_buffer_unmap(&mut *buffer);
+        }
+        bytes
+    }
+
+    fn ordinary_texture(device: &NativeDevice) -> Box<NativeTexture> {
+        let descriptor = NativeTextureDescriptor {
+            width: WIDTH,
+            height: HEIGHT,
+            depth_or_array_layers: 1,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: 2,
+            format: 1,
+            usage: RENDER_AND_COPY.bits(),
+        };
+        let texture = unsafe { wpe_webgpu_texture_create(device, &descriptor) };
+        assert!(!texture.is_null());
+        unsafe { Box::from_raw(texture) }
+    }
+
+    #[test]
+    fn copyable_target_requires_draw_then_exports_the_copied_pixels() {
+        let device = present_device(&adapter());
+        let mut texture = shareable_texture(&device, RENDER_AND_COPY);
+        let mut ordinary = ordinary_texture(&device);
+        let ordinary_view = create_view(&ordinary);
+        const CONTROL: [u8; 4] = [211, 180, 103, 255];
+        assert!(submit(
+            &device,
+            &mut encode_clear(&device, &ordinary_view, CONTROL)
+        ));
+        assert_eq!(copy_texel(&device, &texture), [0; 4]);
+        let mut output = EMPTY;
+        assert!(!unsafe {
+            wpe_webgpu_dmabuf_texture_export_after_render(&*device, &mut *texture, &mut output)
+        });
+        assert_eq!(output, EMPTY);
+
+        let view = create_view(&texture);
+        assert!(submit(&device, &mut encode_draw(&device, &view)));
+        let copied = copy_texel(&device, &texture);
+        println!("drawn texel: {copied:?}");
+        assert_eq!(copied, RGBA);
+        assert!(unsafe {
+            wpe_webgpu_dmabuf_texture_export_after_render(&*device, &mut *texture, &mut output)
+        });
+        let fd = unsafe { OwnedFd::from_raw_fd(output.fd) };
+        assert!(
+            texture
+                .for_device(&device.identity, wgpu::TextureUsages::COPY_SRC)
+                .is_none()
+        );
+        assert!(view.attachment(&device.identity).is_none());
+        verify_external_consumer(&output, &fd, copied);
+
+        assert_eq!(copy_texel(&device, &ordinary), CONTROL);
+        let mut ordinary_out = EMPTY;
+        assert!(!unsafe {
+            wpe_webgpu_dmabuf_texture_export_after_render(
+                &*device,
+                &mut *ordinary,
+                &mut ordinary_out,
+            )
+        });
+        assert_eq!(ordinary_out, EMPTY);
+        assert_eq!(copy_texel(&device, &ordinary), CONTROL);
+    }
+
     #[test]
     fn exported_target_rejects_mixed_submission_without_altering_other_frame() {
         const CONTROL: [u8; 4] = [217, 42, 103, 255];
         let adapter = adapter();
         let device = present_device(&adapter);
-        let mut target = shareable_texture(&device);
+        let mut target = shareable_texture(&device, RENDER_ONLY);
         let target_view = create_view(&target);
-        let mut control = shareable_texture(&device);
+        let mut control = shareable_texture(&device, RENDER_ONLY);
         let control_view = create_view(&control);
         assert!(submit(
             &device,

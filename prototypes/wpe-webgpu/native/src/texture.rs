@@ -1,4 +1,6 @@
-use super::dmabuf::{Frame, FrameMetadata, PresentState, ReleaseFailure, release_to_foreign};
+use super::dmabuf::{
+    Frame, FrameMetadata, PresentState, ReleaseFailure, release_to_foreign, transition_for_export,
+};
 use super::{DeviceIdentity, NativeDevice};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
@@ -6,7 +8,6 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
-use std::time::Duration;
 
 const DIMENSION_2D: u32 = 2;
 const FORMAT_RGBA8_UNORM: u32 = 1;
@@ -107,7 +108,10 @@ impl NativeTextureView {
     }
 }
 
-fn with_error_scopes<T>(device: &wgpu::Device, operation: impl FnOnce() -> T) -> Option<T> {
+pub(crate) fn with_error_scopes<T>(
+    device: &wgpu::Device,
+    operation: impl FnOnce() -> T,
+) -> Option<T> {
     let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
     let allocation = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
     let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -167,8 +171,7 @@ impl NativeTexture {
         if !self.identity.same_live_device(&device.identity) {
             return None;
         }
-        let (_, state) = self.present.as_ref()?;
-        if !state.can_export() {
+        if !self.present_state()?.can_export() {
             return None;
         }
         // Irreversible once begun, even if the release or wait fails.
@@ -179,7 +182,7 @@ impl NativeTexture {
     }
 
     fn finish_export(&self, device: &NativeDevice) -> bool {
-        if !ffi(false, || device.wait_idle(Duration::from_secs(10))) {
+        if ffi(None, || transition_for_export(device, &self.texture)).is_none() {
             self.texture.destroy();
             return false;
         }
@@ -195,6 +198,10 @@ impl NativeTexture {
         }
         self.texture.destroy();
         result.is_ok()
+    }
+
+    pub(crate) fn present_state(&self) -> Option<&Arc<PresentState>> {
+        self.present.as_ref().map(|(_, state)| state)
     }
 
     pub(crate) fn for_device(
@@ -223,7 +230,7 @@ impl NativeTexture {
             view,
             identity: self.identity.clone(),
             destroyed: Arc::clone(&self.destroyed),
-            present: self.present.as_ref().map(|(_, state)| Arc::clone(state)),
+            present: self.present_state().cloned(),
         })
     }
 

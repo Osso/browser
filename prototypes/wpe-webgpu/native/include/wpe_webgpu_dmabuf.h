@@ -19,14 +19,16 @@ typedef struct wpe_webgpu_dmabuf_frame {
  * All operations on this device, its queue and resources must be serialized. */
 wpe_webgpu_device *wpe_webgpu_dmabuf_device_create(const wpe_webgpu_adapter *, int render_fd);
 
-/* Allocates a single-plane linear DRM_FORMAT_ABGR8888 buffer as a RGBA8Unorm
- * render attachment only: 2D, one layer, mip and sample. NULL on failure or
- * for a non-presentation device. Use the normal texture/view ABI. */
-wpe_webgpu_texture *wpe_webgpu_dmabuf_texture_create(const wpe_webgpu_device *, uint32_t width, uint32_t height);
+/* Allocates a single-plane linear DRM_FORMAT_ABGR8888 buffer as an RGBA8Unorm
+ * texture: 2D, one layer, one mip level and one sample. Usage must be
+ * WPE_WEBGPU_TEXTURE_RENDER_ATTACHMENT, optionally with WPE_WEBGPU_TEXTURE_COPY_SRC.
+ * Returns NULL on failure or for a non-presentation device. Use the normal texture/view ABI. */
+wpe_webgpu_texture *wpe_webgpu_dmabuf_texture_create(const wpe_webgpu_device *, uint32_t width, uint32_t height, uint32_t usage);
 
 /* Trusted internal one-way handoff. Requires a successfully submitted stored
- * color pass on this target (render-only usage). Waits for queue completion,
- * releases Vulkan ownership to the foreign queue and destroys the texture.
+ * color pass on this target. A copy-only submission does not qualify. Waits
+ * for queue completion, releases Vulkan ownership to the foreign queue and
+ * destroys the texture.
  * The caller must exclusively own the queue throughout this operation. On
  * success, out receives an owning CLOEXEC fd (caller closes it), dimensions,
  * DRM format, byte stride/offset and modifier. On failure, out is untouched;
