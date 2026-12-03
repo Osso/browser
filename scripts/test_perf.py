@@ -138,12 +138,15 @@ class PerformanceProbeTest(unittest.TestCase):
                         timeout=45,
                     )
                     report = out / "perf.json"
+                    screenshot = out / "animated.png"
                     if name == "missed":
                         self.assertNotEqual(result.returncode, 0)
                         self.assertIn("animation did not start", result.stderr)
                         self.assertFalse(report.exists())
+                        self.assertFalse(screenshot.exists())
                     else:
                         self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertTrue(screenshot.is_file())
                         sample = json.loads(report.read_bytes())
                         self.assertIn("browser", sample["cpu_percent_of_one_core"])
                         marker = "browser::stats screenshot sentinel"

@@ -146,6 +146,7 @@ def main():
     binary = browser_executable(parser, args.binary)
     report = args.out / "perf.json"
     report.unlink(missing_ok=True)
+    (args.out / "animated.png").unlink(missing_ok=True)
     with (
         animation_fixture() as (animated, ready),
         Seat([binary], args.out, env={"RUST_LOG": "browser=info,warn"}) as seat,
