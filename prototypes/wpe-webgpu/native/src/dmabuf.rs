@@ -788,6 +788,7 @@ mod tests {
                 b"fs".as_ptr(),
                 2,
                 1,
+                std::ptr::null(),
             )
         };
         assert!(!pipeline.is_null());

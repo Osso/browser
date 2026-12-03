@@ -14,7 +14,7 @@ pub struct NativeRenderPipeline {
 /// Both explicit empty layouts and pipeline-derived layouts own the native
 /// resource and retain its originating device identity until release.
 pub struct NativeBindGroupLayout {
-    _layout: wgpu::BindGroupLayout,
+    layout: wgpu::BindGroupLayout,
     identity: DeviceIdentity,
 }
 
@@ -31,7 +31,33 @@ impl NativeBindGroupLayout {
             return None;
         }
         Some(Self {
-            _layout: layout,
+            layout,
+            identity: device.identity.clone(),
+        })
+    }
+}
+
+pub struct NativePipelineLayout {
+    layout: wgpu::PipelineLayout,
+    identity: DeviceIdentity,
+}
+
+impl NativePipelineLayout {
+    fn create(device: &NativeDevice, groups: &[Option<&wgpu::BindGroupLayout>]) -> Option<Self> {
+        let layout = with_error_scopes(&device.device, || {
+            device
+                .device
+                .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: None,
+                    bind_group_layouts: groups,
+                    immediate_size: 0,
+                })
+        })?;
+        if !poll_live_device(device) {
+            return None;
+        }
+        Some(Self {
+            layout,
             identity: device.identity.clone(),
         })
     }
@@ -43,7 +69,7 @@ fn poll_live_device(device: &NativeDevice) -> bool {
         return false;
     }
     if let Err(error) = device.device.poll(wgpu::PollType::Poll) {
-        eprintln!("WPE WebGPU bind group layout: device poll failed: {error}");
+        eprintln!("WPE WebGPU pipeline: device poll failed: {error}");
         return false;
     }
     device.identity.is_live()
@@ -60,13 +86,14 @@ impl NativeRenderPipeline {
         vertex: Stage<'_>,
         fragment: Stage<'_>,
         format: wgpu::TextureFormat,
+        layout: Option<&wgpu::PipelineLayout>,
     ) -> Option<Self> {
         let pipeline = with_error_scopes(&device.device, || {
             device
                 .device
                 .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: None,
-                    layout: None,
+                    layout,
                     vertex: wgpu::VertexState {
                         module: vertex.module,
                         entry_point: vertex.entry,
@@ -86,6 +113,9 @@ impl NativeRenderPipeline {
                     cache: None,
                 })
         })?;
+        if !poll_live_device(device) {
+            return None;
+        }
         Some(Self {
             pipeline,
             format,
@@ -164,14 +194,84 @@ pub unsafe extern "C" fn wpe_webgpu_render_pipeline_create(
     fragment_entry: *const u8,
     fragment_len: usize,
     format: u32,
+    layout: *const NativePipelineLayout,
 ) -> *mut NativeRenderPipeline {
     ffi_handle(|| {
         let device = unsafe { device.as_ref() }?;
+        if !poll_live_device(device) {
+            return None;
+        }
+        let layout = unsafe { layout.as_ref() };
+        if layout.is_some_and(|layout| !layout.identity.same_live_device(&device.identity)) {
+            return None;
+        }
         let format = color_format(format)?;
         let vertex = unsafe { stage(&device.identity, vertex, vertex_entry, vertex_len) }?;
         let fragment = unsafe { stage(&device.identity, fragment, fragment_entry, fragment_len) }?;
-        NativeRenderPipeline::create(device, vertex, fragment, format)
+        NativeRenderPipeline::create(
+            device,
+            vertex,
+            fragment,
+            format,
+            layout.map(|layout| &layout.layout),
+        )
     })
+}
+
+unsafe fn pipeline_groups<'a>(
+    device: &NativeDevice,
+    groups: *const *const NativeBindGroupLayout,
+    count: usize,
+) -> Option<Vec<Option<&'a wgpu::BindGroupLayout>>> {
+    if count > device.device.limits().max_bind_groups as usize
+        || count > isize::MAX as usize / std::mem::size_of::<*const NativeBindGroupLayout>()
+    {
+        return None;
+    }
+    if count == 0 {
+        return Some(Vec::new());
+    }
+    if groups.is_null() {
+        return None;
+    }
+    let groups = unsafe { std::slice::from_raw_parts(groups, count) };
+    groups
+        .iter()
+        .map(|group| {
+            let group = unsafe { group.as_ref() }?;
+            if !group.identity.same_live_device(&device.identity) {
+                return None;
+            }
+            Some(Some(&group.layout))
+        })
+        .collect()
+}
+
+/// # Safety
+/// Non-null device and group handles must be valid and borrowed for the call.
+/// For an accepted nonzero count, a non-null groups pointer must refer to an
+/// array of at least count elements.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wpe_webgpu_pipeline_layout_create(
+    device: *const NativeDevice,
+    groups: *const *const NativeBindGroupLayout,
+    count: usize,
+) -> *mut NativePipelineLayout {
+    ffi_handle(|| {
+        let device = unsafe { device.as_ref() }?;
+        if !poll_live_device(device) {
+            return None;
+        }
+        let groups = unsafe { pipeline_groups(device, groups, count) }?;
+        NativePipelineLayout::create(device, &groups)
+    })
+}
+
+/// # Safety
+/// A non-null handle must be owned and may only be released once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wpe_webgpu_pipeline_layout_release(layout: *mut NativePipelineLayout) {
+    unsafe { release(layout) };
 }
 
 /// # Safety
@@ -294,7 +394,10 @@ mod tests {
         device
     }
 
-    fn uniform_pipeline(device: &NativeDevice) -> *mut NativeRenderPipeline {
+    fn create_uniform_pipeline(
+        device: &NativeDevice,
+        layout: *const NativePipelineLayout,
+    ) -> *mut NativeRenderPipeline {
         let shader = unsafe {
             wpe_webgpu_shader_module_create(device, UNIFORM_SHADER.as_ptr(), UNIFORM_SHADER.len())
         };
@@ -309,10 +412,16 @@ mod tests {
                 ptr::null(),
                 0,
                 RGBA8,
+                layout,
             )
         };
-        assert!(!pipeline.is_null());
         unsafe { wpe_webgpu_shader_module_release(shader) };
+        pipeline
+    }
+
+    fn uniform_pipeline(device: &NativeDevice) -> *mut NativeRenderPipeline {
+        let pipeline = create_uniform_pipeline(device, ptr::null());
+        assert!(!pipeline.is_null());
         pipeline
     }
 
@@ -324,10 +433,114 @@ mod tests {
         with_error_scopes(&device.device, || {
             device.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: None,
-                layout: &layout._layout,
+                layout: &layout.layout,
                 entries,
             })
         })
+    }
+
+    #[test]
+    fn pipeline_layouts_distinguish_explicit_empty_from_automatic() {
+        let device = hardware_device();
+        unsafe {
+            let empty = wpe_webgpu_pipeline_layout_create(&device, ptr::null(), 0);
+            assert!(!empty.is_null());
+            assert!(create_uniform_pipeline(&device, empty).is_null());
+            let automatic = uniform_pipeline(&device);
+            wpe_webgpu_render_pipeline_release(automatic);
+            wpe_webgpu_pipeline_layout_release(empty);
+        }
+    }
+
+    #[test]
+    fn pipeline_layouts_preserve_group_order_and_reject_invalid_handles() {
+        let mut device = hardware_device();
+        let foreign = hardware_device();
+        let uniform = NativeBindGroupLayout::create(&device, || {
+            device
+                .device
+                .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: None,
+                    entries: &[wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: wgpu::BufferSize::new(16),
+                        },
+                        count: None,
+                    }],
+                })
+        })
+        .expect("explicit uniform layout");
+        unsafe {
+            let empty = wpe_webgpu_empty_bind_group_layout_create(&device);
+            assert!(!empty.is_null());
+            let groups = [ptr::from_ref(&uniform), empty.cast_const()];
+            let layout = wpe_webgpu_pipeline_layout_create(&device, groups.as_ptr(), groups.len());
+            assert!(!layout.is_null());
+            let reversed = [groups[1], groups[0]];
+            let wrong_order =
+                wpe_webgpu_pipeline_layout_create(&device, reversed.as_ptr(), reversed.len());
+            assert!(!wrong_order.is_null());
+            assert!(create_uniform_pipeline(&device, wrong_order).is_null());
+            wpe_webgpu_pipeline_layout_release(wrong_order);
+
+            assert!(
+                wpe_webgpu_pipeline_layout_create(&foreign, groups.as_ptr(), groups.len())
+                    .is_null()
+            );
+            assert!(create_uniform_pipeline(&foreign, layout).is_null());
+            assert!(wpe_webgpu_pipeline_layout_create(&device, ptr::null(), 1).is_null());
+            assert!(
+                wpe_webgpu_pipeline_layout_create(&device, [ptr::null()].as_ptr(), 1).is_null()
+            );
+            let over_limit = device.device.limits().max_bind_groups as usize + 1;
+            assert!(
+                wpe_webgpu_pipeline_layout_create(&device, groups.as_ptr(), over_limit).is_null()
+            );
+            assert!(
+                wpe_webgpu_pipeline_layout_create(&device, groups.as_ptr(), usize::MAX).is_null()
+            );
+            wpe_webgpu_bind_group_layout_release(empty);
+            drop(uniform);
+
+            let pipeline = create_uniform_pipeline(&device, layout);
+            assert!(!pipeline.is_null());
+            wpe_webgpu_render_pipeline_release(pipeline);
+            let shader = wpe_webgpu_shader_module_create(
+                &device,
+                UNIFORM_SHADER.as_ptr(),
+                UNIFORM_SHADER.len(),
+            );
+            assert!(!shader.is_null());
+            let before_loss = wpe_webgpu_empty_bind_group_layout_create(&device);
+            assert!(!before_loss.is_null());
+            wpe_webgpu_device_mark_destroyed(&mut device);
+            assert!(wpe_webgpu_pipeline_layout_create(&device, ptr::null(), 0).is_null());
+            assert!(
+                wpe_webgpu_pipeline_layout_create(&device, [before_loss.cast_const()].as_ptr(), 1)
+                    .is_null()
+            );
+            assert!(
+                wpe_webgpu_render_pipeline_create(
+                    &device,
+                    shader,
+                    ptr::null(),
+                    0,
+                    shader,
+                    ptr::null(),
+                    0,
+                    RGBA8,
+                    layout
+                )
+                .is_null()
+            );
+            wpe_webgpu_bind_group_layout_release(before_loss);
+            wpe_webgpu_shader_module_release(shader);
+            wpe_webgpu_pipeline_layout_release(layout);
+        }
     }
 
     #[test]

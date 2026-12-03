@@ -10,15 +10,24 @@ extern "C" {
 
 typedef struct wpe_webgpu_render_pipeline wpe_webgpu_render_pipeline;
 typedef struct wpe_webgpu_bind_group_layout wpe_webgpu_bind_group_layout;
+typedef struct wpe_webgpu_pipeline_layout wpe_webgpu_pipeline_layout;
 
-/* The prototype accepts triangle lists with no vertex buffers, automatic
- * layout, one RGBA8/BGRA8 color target, no blending, depth or multisampling.
+/* The prototype accepts triangle lists with no vertex buffers,
+ * one RGBA8/BGRA8 color target, no blending, depth or multisampling.
+ * A NULL layout requests native automatic layout; a non-NULL layout is explicit.
  * An entry point is a nonempty UTF-8 byte span or NULL/0 for automatic selection.
- * Shader handles may be released after successful creation. */
+ * Shader and layout handles may be released after successful creation. */
 wpe_webgpu_render_pipeline *wpe_webgpu_render_pipeline_create(const wpe_webgpu_device *,
     const wpe_webgpu_shader_module *vertex, const uint8_t *vertex_entry, size_t vertex_len,
     const wpe_webgpu_shader_module *fragment, const uint8_t *fragment_entry, size_t fragment_len,
-    uint32_t format);
+    uint32_t format, const wpe_webgpu_pipeline_layout *layout);
+
+/* Create an explicit pipeline layout from ordered bind group layouts.
+ * Zero count permits NULL groups and creates an empty explicit layout.
+ * Invalid counts, NULL elements, foreign or lost devices return NULL. */
+wpe_webgpu_pipeline_layout *wpe_webgpu_pipeline_layout_create(const wpe_webgpu_device *,
+    const wpe_webgpu_bind_group_layout * const *groups, size_t count);
+void wpe_webgpu_pipeline_layout_release(wpe_webgpu_pipeline_layout *);
 
 /* Each returned layout is an independently owned native handle. Creation or
  * lookup returns NULL on failure, including a lost or foreign device or an
