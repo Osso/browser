@@ -65,9 +65,26 @@ pub enum TabNavigation {
 type Siblings = (bool, Option<PanelId>, Option<TabId>);
 
 #[cfg(test)]
-mod panel_transfer_tests {
+mod tests {
     use super::*;
     use crate::tabs::Placement;
+
+    #[test]
+    fn branch_roots_omit_covered_tabs_but_preserve_requested_order() {
+        let mut tree = TabTree::new();
+        tree.insert(10, 1, Placement::PanelStart);
+        tree.insert(11, 1, Placement::LastChildOf(10));
+        tree.insert(12, 1, Placement::LastChildOf(11));
+        tree.insert(20, 2, Placement::PanelStart);
+        tree.insert(21, 2, Placement::PanelEnd);
+        tree.set_pinned(21, true);
+        tree.fold(10);
+        assert_eq!(
+            tree.branch_roots(&[12, 21, 20, 21, 99, 10, 12]),
+            [21, 20, 21, 99, 10]
+        );
+        assert_eq!(tree.branch_roots(&[12, 12]), [12, 12]);
+    }
 
     #[test]
     fn removing_a_panel_can_transfer_branches_and_pins_without_recreating_tabs() {
@@ -306,21 +323,22 @@ impl TabTree {
     /// Returns selected branches, omitting any tab already carried by a selected ancestor.
     pub fn branch_roots(&self, ids: &[TabId]) -> Vec<TabId> {
         let selected: HashSet<_> = ids.iter().copied().collect();
+        if selected.len() <= 1 {
+            return ids.to_vec();
+        }
+        let mut covered = HashSet::new();
+        // Parents precede their children, so coverage also passes through unselected rows.
+        for node in &self.nodes {
+            if let Some(parent) = node.parent
+                && (selected.contains(&parent) || covered.contains(&parent))
+            {
+                covered.insert(node.id);
+            }
+        }
         ids.iter()
             .copied()
-            .filter(|id| !self.has_selected_ancestor(*id, &selected))
+            .filter(|id| !covered.contains(id))
             .collect()
-    }
-
-    fn has_selected_ancestor(&self, id: TabId, selected: &HashSet<TabId>) -> bool {
-        let mut ancestor = self.parent(id);
-        while let Some(parent) = ancestor {
-            if selected.contains(&parent) {
-                return true;
-            }
-            ancestor = self.parent(parent);
-        }
-        false
     }
 
     pub fn children(&self, id: TabId) -> impl Iterator<Item = TabId> + '_ {
