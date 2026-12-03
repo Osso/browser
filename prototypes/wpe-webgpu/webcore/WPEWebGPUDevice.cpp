@@ -10,38 +10,52 @@ namespace WebCore::WebGPU {
 
 namespace {
 
-    // wgpu 30.0.2 Limits::defaults(), requested by the native device ABI.
-    constexpr uint64_t defaultMaxBufferSize = 256 * 1024 * 1024;
-    constexpr uint32_t queueWaitTimeoutMs = 5000;
-
-    bool supportsDescriptor(const DeviceDescriptor& descriptor)
+class WPEPrototypeCommandBuffer final : public CommandBuffer {
+public:
+    explicit WPEPrototypeCommandBuffer(wpe_webgpu_command_buffer* commands)
+        : m_commands(commands, wpe_webgpu_command_buffer_release)
     {
-        if (!descriptor.requiredFeatures.isEmpty())
-            return false;
-
-        for (const auto& limit : descriptor.requiredLimits) {
-            if (limit.key != "maxBufferSize"_s || limit.value > defaultMaxBufferSize)
-                return false;
-        }
-        return true;
     }
 
-    bool validBufferDescriptor(const BufferDescriptor& descriptor)
-    {
-        constexpr auto mapRead = static_cast<BufferUsageFlags>(BufferUsage::MapRead);
-        constexpr auto mapWrite = static_cast<BufferUsageFlags>(BufferUsage::MapWrite);
-        constexpr auto copySource = static_cast<BufferUsageFlags>(BufferUsage::CopySource);
-        constexpr auto copyDestination = static_cast<BufferUsageFlags>(BufferUsage::CopyDestination);
-        constexpr auto knownUsageBits = (static_cast<BufferUsageFlags>(BufferUsage::QueryResolve) << 1) - 1;
-        auto usage = descriptor.usage;
-        if (!usage || (usage & ~knownUsageBits) || descriptor.size > defaultMaxBufferSize)
+    wpe_webgpu_command_buffer* native() const { return m_commands.get(); }
+
+private:
+    void setLabelInternal(const String&) final { } // CommandBuffer retains the label.
+    std::unique_ptr<wpe_webgpu_command_buffer, decltype(&wpe_webgpu_command_buffer_release)> m_commands;
+};
+
+// wgpu 30.0.2 Limits::defaults(), requested by the native device ABI.
+constexpr uint64_t defaultMaxBufferSize = 256 * 1024 * 1024;
+constexpr uint32_t queueWaitTimeoutMs = 5000;
+
+bool supportsDescriptor(const DeviceDescriptor& descriptor)
+{
+    if (!descriptor.requiredFeatures.isEmpty())
+        return false;
+
+    for (const auto& limit : descriptor.requiredLimits) {
+        if (limit.key != "maxBufferSize"_s || limit.value > defaultMaxBufferSize)
             return false;
-        if ((usage & mapRead) && (usage & ~(mapRead | copyDestination)))
-            return false;
-        if ((usage & mapWrite) && (usage & ~(mapWrite | copySource)))
-            return false;
-        return !descriptor.mappedAtCreation || !(descriptor.size % 4);
     }
+    return true;
+}
+
+bool validBufferDescriptor(const BufferDescriptor& descriptor)
+{
+    constexpr auto mapRead = static_cast<BufferUsageFlags>(BufferUsage::MapRead);
+    constexpr auto mapWrite = static_cast<BufferUsageFlags>(BufferUsage::MapWrite);
+    constexpr auto copySource = static_cast<BufferUsageFlags>(BufferUsage::CopySource);
+    constexpr auto copyDestination = static_cast<BufferUsageFlags>(BufferUsage::CopyDestination);
+    constexpr auto knownUsageBits = (static_cast<BufferUsageFlags>(BufferUsage::QueryResolve) << 1) - 1;
+    auto usage = descriptor.usage;
+    if (!usage || (usage & ~knownUsageBits) || descriptor.size > defaultMaxBufferSize)
+        return false;
+    if ((usage & mapRead) && (usage & ~(mapRead | copyDestination)))
+        return false;
+    if ((usage & mapWrite) && (usage & ~(mapWrite | copySource)))
+        return false;
+    return !descriptor.mappedAtCreation || !(descriptor.size % 4);
+}
 
 } // anonymous namespace
 
@@ -70,6 +84,7 @@ void WPEPrototypeDeviceState::lose(DeviceLostReason reason)
     m_buffers.clear();
     m_textures.forEach([](Texture& texture) { texture.destroy(); });
     m_textures.clear();
+    m_commands.clear();
     wpe_webgpu_device_mark_destroyed(m_native.get());
     m_native.reset();
     if (auto callback = std::exchange(m_lostCallback, { }))
@@ -106,6 +121,38 @@ RefPtr<Buffer> WPEPrototypeDeviceState::createBuffer(const BufferDescriptor& des
     }
     m_buffers.add(*buffer);
     return buffer;
+}
+
+wpe_webgpu_buffer* WPEPrototypeDeviceState::nativeBuffer(const Buffer& buffer) const
+{
+    if (!m_native || !ownsBuffer(buffer))
+        return nullptr;
+    return static_cast<const WPEWebGPUBuffer&>(buffer).native();
+}
+
+RefPtr<CommandBuffer> WPEPrototypeDeviceState::adoptCommandBuffer(wpe_webgpu_command_buffer* commands)
+{
+    if (!commands)
+        return nullptr;
+    auto wrapper = adoptRef(*new WPEPrototypeCommandBuffer(commands));
+    if (!m_native)
+        return nullptr;
+    m_commands.add(wrapper.get());
+    return wrapper;
+}
+
+void WPEPrototypeDeviceState::submit(const Vector<Ref<CommandBuffer>>& commands)
+{
+    Vector<wpe_webgpu_command_buffer*> handles;
+    for (auto& command : commands) {
+        if (!m_commands.contains(command.get())) {
+            reportValidationError("WPE WebGPU command buffer does not belong to this live device"_s);
+            return;
+        }
+        handles.append(static_cast<const WPEPrototypeCommandBuffer&>(command.get()).native());
+    }
+    if (!wpe_webgpu_queue_submit(m_native.get(), handles.span().data(), handles.size()))
+        reportValidationError("WPE WebGPU queue submission rejected"_s);
 }
 
 RefPtr<Texture> WPEPrototypeDeviceState::createTexture(const TextureDescriptor& descriptor)

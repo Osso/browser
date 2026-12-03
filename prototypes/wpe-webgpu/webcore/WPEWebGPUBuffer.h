@@ -14,6 +14,7 @@ public:
     static RefPtr<WPEWebGPUBuffer> create(wpe_webgpu_device*, const BufferDescriptor&);
     ~WPEWebGPUBuffer() final = default;
 
+    wpe_webgpu_buffer* native() const { return m_backing.get(); }
     bool write(wpe_webgpu_device*, uint64_t offset, std::span<const uint8_t>) const;
 
 private:

@@ -19,11 +19,7 @@ public:
 private:
     void submit(Vector<Ref<CommandBuffer>>&& commands) final
     {
-        if (!commands.isEmpty()) {
-            m_state->reportValidationError("WPE WebGPU command buffers are not supported"_s);
-            return;
-        }
-        m_state->waitForQueue();
+        m_state->submit(commands);
     }
 
     void onSubmittedWorkDone(CompletionHandler<void()>&& callback) final

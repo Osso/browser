@@ -1,10 +1,13 @@
 // Standalone, hardware-only smoke test of the bounded C++ backing; it does not
 // initialize a page, enable WebGPU in WebKit, or test the RemoteDevice IPC.
 #include "config.h"
+#include "WPEWebGPUCommandEncoder.h"
 #include "WPEWebGPUDevice.h"
 #include "WPEWebGPUQueue.h"
 
 #include <WebCore/WebGPUBufferDescriptor.h>
+#include <WebCore/WebGPUCommandBufferDescriptor.h>
+#include <WebCore/WebGPUCommandEncoder.h>
 #include <WebCore/WebGPUDeviceDescriptor.h>
 #include <WebCore/WebGPUTextureDescriptor.h>
 #include <WebCore/WebGPUTextureView.h>
@@ -17,6 +20,54 @@
 using namespace WebCore::WebGPU;
 
 void testWPEPrototypeTexture(wpe_webgpu_device*);
+
+static void expectValidationError(WPEPrototypeDeviceState& state)
+{
+    state.popErrorScope([](bool success, std::optional<Error>&& error) {
+        RELEASE_ASSERT(success && error && std::holds_alternative<Ref<ValidationError>>(*error));
+    });
+}
+
+static void testCommandCopy(WPEPrototypeDeviceState& state, Queue& queue, Buffer& destination)
+{
+    BufferDescriptor descriptor;
+    descriptor.size = 12;
+    descriptor.usage = static_cast<BufferUsageFlags>(BufferUsage::CopySource) | static_cast<BufferUsageFlags>(BufferUsage::CopyDestination);
+    auto source = state.createBuffer(descriptor);
+    RELEASE_ASSERT(source);
+    constexpr std::array<uint8_t, 12> bytes { 30, 31, 32, 33, 90, 91, 92, 93, 17, 18, 19, 20 };
+    queue.writeBuffer(*source, 0, bytes, 0, std::nullopt);
+    auto encoder = createWPEPrototypeCommandEncoder(state);
+    RELEASE_ASSERT(encoder);
+    encoder->copyBufferToBuffer(*source, 4, destination, 4, 8);
+    auto command = encoder->finish({ });
+    RELEASE_ASSERT(command);
+    state.pushErrorScope(ErrorFilter::Validation);
+    RELEASE_ASSERT(!encoder->finish({ }));
+    expectValidationError(state);
+
+    state.pushErrorScope(ErrorFilter::Validation);
+    queue.submit({ *command, *command });
+    expectValidationError(state);
+    state.pushErrorScope(ErrorFilter::Validation);
+    queue.submit({ *command }); // Duplicate-list rejection did not consume it.
+    state.popErrorScope([](bool success, std::optional<Error>&& error) { RELEASE_ASSERT(success && !error); });
+    RELEASE_ASSERT(state.waitForQueue());
+    destination.mapAsync(MapMode::Read, 0, 16, [](bool success) { RELEASE_ASSERT(success); });
+    constexpr std::array<uint8_t, 16> expected { 1, 2, 3, 4, 90, 91, 92, 93, 17, 18, 19, 20, 5, 6, 7, 8 };
+    destination.getMappedRange(0, 16, [&](auto data) { RELEASE_ASSERT(std::ranges::equal(data, expected)); });
+    destination.unmap();
+    state.pushErrorScope(ErrorFilter::Validation);
+    queue.submit({ *command });
+    expectValidationError(state);
+
+    auto invalid = createWPEPrototypeCommandEncoder(state);
+    RELEASE_ASSERT(invalid);
+    state.pushErrorScope(ErrorFilter::Validation);
+    invalid->copyBufferToBuffer(*source, 3, destination, 0, 4);
+    RELEASE_ASSERT(!invalid->finish({ }));
+    expectValidationError(state);
+}
 
 int main()
 {
@@ -62,6 +113,7 @@ int main()
         RELEASE_ASSERT(std::ranges::equal(actual, expected));
     });
     buffer->unmap();
+    testCommandCopy(*state, queue, *buffer);
 
     state->pushErrorScope(ErrorFilter::Validation);
     state->pushErrorScope(ErrorFilter::Internal);
@@ -119,5 +171,5 @@ int main()
     completed = false;
     queue->onSubmittedWorkDone([&] { completed = true; });
     RELEASE_ASSERT(completed);
-    std::puts("WPE native-backed buffer, texture, view, queue, error scope and device loss passed");
+    std::puts("WPE native-backed buffer, texture, view, command copy, submission, error scope and device loss passed");
 }

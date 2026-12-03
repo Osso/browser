@@ -1,10 +1,11 @@
 #pragma once
 
 #include <WebCore/WebGPUBuffer.h>
+#include <WebCore/WebGPUCommandBuffer.h>
 #include <WebCore/WebGPUDevice.h>
 #include <WebCore/WebGPUTexture.h>
 #include <memory>
-#include <wpe_webgpu_native.h>
+#include <wpe_webgpu_command.h>
 #include <wtf/WeakHashSet.h>
 
 namespace WebCore::WebGPU {
@@ -30,6 +31,9 @@ public:
     RefPtr<Buffer> createBuffer(const BufferDescriptor&);
     RefPtr<Texture> createTexture(const TextureDescriptor&);
     bool ownsBuffer(const Buffer& buffer) const { return m_buffers.contains(buffer); }
+    wpe_webgpu_buffer* nativeBuffer(const Buffer&) const;
+    RefPtr<CommandBuffer> adoptCommandBuffer(wpe_webgpu_command_buffer*);
+    void submit(const Vector<Ref<CommandBuffer>>&);
 
     void pushErrorScope(ErrorFilter);
     void popErrorScope(ErrorCallback&&);
@@ -50,6 +54,7 @@ private:
     NativeDevice m_native;
     WeakHashSet<Buffer> m_buffers;
     WeakHashSet<Texture> m_textures;
+    WeakHashSet<CommandBuffer> m_commands;
     Vector<ErrorScope> m_scopes;
     std::optional<Error> m_uncapturedError;
     ErrorCallback m_uncapturedCallback;
