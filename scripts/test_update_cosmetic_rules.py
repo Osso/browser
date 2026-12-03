@@ -109,6 +109,8 @@ class CosmeticRulesTest(unittest.TestCase):
     def test_native_selectors_and_unsupported_extensions(self):
         supported = [
             "shreddit-ad-post",
+            "*",
+            "*:where(.card, div.banner) > span#footer.ad",
             '.feed > div[data-label="Promoted"]',
             r'[data-context*="\"promoted\":true"]',
             "[data-label='a:b']",

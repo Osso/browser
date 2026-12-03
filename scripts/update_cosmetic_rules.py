@@ -45,7 +45,10 @@ def selector_list(depth, relative=False, inside_has=False):
         if not inside_has:
             relatives = selector_list(depth - 1, relative=True, inside_has=True)
             qualifier = rf"(?:{qualifier}|:has\({relatives}\))"
-    compound = rf"(?:(?:{IDENT}|\*){qualifier}*|{qualifier}+)"
+    # A bare type, or one or more qualifiers with an optional type prefix.
+    # Include the recursive qualifier only once at each nesting level.
+    type_selector = rf"(?:{IDENT}|\*)"
+    compound = rf"(?:{type_selector}?{qualifier}+|{type_selector})"
     chain = rf"{compound}(?:(?:{SPACE}[>+~]{SPACE}|[ \t]+){compound})*"
     if relative:
         chain = rf"(?:[>+~]{SPACE})?{chain}"
