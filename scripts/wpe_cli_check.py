@@ -4,9 +4,9 @@ import argparse
 import http.server
 import json
 import os
-from pathlib import Path
 import socket
 import threading
+from pathlib import Path
 
 from seat import ROOT, Seat
 from webdriver_fixture import wait_for_driver
@@ -25,8 +25,8 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def require_text(actual, expected, command):
-    if expected not in actual:
+def require_value(actual, expected, command):
+    if actual != expected:
         raise AssertionError(f"{command}: expected {expected!r}, got {actual!r}")
 
 
@@ -63,8 +63,8 @@ def check(out):
 
             call("open", url)
             call("wait", "#name")
-            require_text(call("get", "url"), url, "get url")
-            require_text(call("get", "title"), "WPE CLI fixture", "get title")
+            require_value(call("get", "url"), url, "get url")
+            require_value(call("get", "title"), "WPE CLI fixture", "get title")
             windows = json.loads(seat.run("niri", "msg", "--json", "windows"))
             if not any(
                 window["app_id"] == "browser"
@@ -72,12 +72,12 @@ def check(out):
                 for window in windows
             ):
                 raise AssertionError(f"no browser window for {binary}: {windows!r}")
-            require_text(
-                call("snapshot", "--interactive", "--compact"), "Save", "snapshot"
-            )
+            snapshot = call("snapshot", "--interactive", "--compact")
+            if "Save" not in snapshot:
+                raise AssertionError(f"snapshot: missing Save control: {snapshot!r}")
             call("fill", "#name", "private-seat")
             call("click", "button")
-            require_text(
+            require_value(
                 call("get", "text", "output"), "private-seat", "get text output"
             )
             call("close")
