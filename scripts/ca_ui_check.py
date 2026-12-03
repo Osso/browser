@@ -171,6 +171,7 @@ def run_check(binary: Path, out: Path) -> None:
     authority = config / "browser/authorities" / f"{fingerprint}.pem"
     seat_out = out / "seat"
     environment = {
+        "TMPDIR": str(workspace),
         "HOME": str(profile),
         "XDG_CONFIG_HOME": str(config),
         "XDG_DATA_HOME": str(profile / "data"),
