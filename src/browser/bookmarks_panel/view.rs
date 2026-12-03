@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
+use super::scope::bookmark_months;
 use super::{Browser, Click};
 use crate::bookmarks::{BookmarkId, Kind, Node};
 use crate::browser::style::{self, scaled_px};
@@ -67,7 +68,8 @@ impl Browser {
                 .collect();
         }
         let mut visual = Vec::new();
-        for (index, month) in self.bookmark_months().into_iter().enumerate() {
+        let bookmarks = rows.iter().map(|&(node, _, _)| node);
+        for (index, month) in bookmark_months(bookmarks).into_iter().enumerate() {
             let open = self.bookmark_month_open(month.id, index);
             visual.push(VisualRow::Month {
                 id: month.id,

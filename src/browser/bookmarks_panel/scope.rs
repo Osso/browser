@@ -154,29 +154,6 @@ impl Browser {
         self.request_bookmark_icons();
     }
 
-    pub(super) fn bookmark_months(&self) -> Vec<BookmarkMonth<'_>> {
-        let bookmarks = self.bookmarks.tree.recent(self.bookmarks_view_root());
-        let mut months: Vec<BookmarkMonth<'_>> = Vec::new();
-        for node in bookmarks {
-            let date = Local.timestamp_micros(node.added).single();
-            let id = date.map_or(0, |date| date.year() * 12 + date.month0() as i32);
-            if let Some(last) = months.last_mut().filter(|month| month.id == id) {
-                last.entries.push(node);
-            } else {
-                let title = date.map_or_else(
-                    || "Unknown date".into(),
-                    |date| date.format("%B, %Y").to_string(),
-                );
-                months.push(BookmarkMonth {
-                    id,
-                    title,
-                    entries: vec![node],
-                });
-            }
-        }
-        months
-    }
-
     pub(in crate::browser) fn open_bookmarks_subpanel(
         &mut self,
         window: &mut Window,
@@ -276,6 +253,95 @@ impl Browser {
         self.bookmarks.scroll.set_offset(point(px(0.), px(0.)));
         self.replace_bookmark_selection(&[], None, cx);
         self.request_bookmark_icons();
+    }
+}
+
+pub(super) fn bookmark_months<'a>(
+    bookmarks: impl IntoIterator<Item = &'a Node>,
+) -> Vec<BookmarkMonth<'a>> {
+    let mut months: Vec<BookmarkMonth<'a>> = Vec::new();
+    for node in bookmarks {
+        let date = Local.timestamp_micros(node.added).single();
+        let id = date
+            .as_ref()
+            .map_or(0, |date| date.year() * 12 + date.month0() as i32);
+        if let Some(last) = months.last_mut().filter(|month| month.id == id) {
+            last.entries.push(node);
+        } else {
+            let title = date.map_or_else(
+                || "Unknown date".into(),
+                |date| date.format("%B, %Y").to_string(),
+            );
+            months.push(BookmarkMonth {
+                id,
+                title,
+                entries: vec![node],
+            });
+        }
+    }
+    months
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bookmarks::{Bookmarks, OTHER};
+
+    #[test]
+    fn recent_months_group_prepared_entries_without_reordering_ties() {
+        let mut tree = Bookmarks::default();
+        let folder = tree
+            .insert(OTHER, Kind::Folder, "Scope".into(), None, 1)
+            .unwrap();
+        let other = tree
+            .insert(OTHER, Kind::Folder, "Other".into(), None, 1)
+            .unwrap();
+        for (parent, title, month) in [
+            (folder, "January", 1),
+            (folder, "First March", 3),
+            (folder, "Second March", 3),
+            (other, "Excluded", 4),
+            (folder, "February", 2),
+        ] {
+            // Midmonth stays in the same calendar month in every local time zone.
+            let added = chrono::Utc
+                .with_ymd_and_hms(2025, month, 15, 12, 0, 0)
+                .unwrap()
+                .timestamp_micros();
+            tree.insert(
+                parent,
+                Kind::Bookmark,
+                title.into(),
+                Some(format!("https://example.test/{month}")),
+                added,
+            )
+            .unwrap();
+        }
+        let rows = tree.recent(Some(folder));
+        let months = bookmark_months(rows);
+        assert_eq!(
+            months
+                .iter()
+                .map(|month| (
+                    month.id,
+                    month.title.as_str(),
+                    month
+                        .entries
+                        .iter()
+                        .map(|node| node.title.as_str())
+                        .collect::<Vec<_>>()
+                ))
+                .collect::<Vec<_>>(),
+            [
+                (
+                    2025 * 12 + 2,
+                    "March, 2025",
+                    vec!["First March", "Second March"]
+                ),
+                (2025 * 12 + 1, "February, 2025", vec!["February"]),
+                (2025 * 12, "January, 2025", vec!["January"])
+            ]
+        );
     }
 }
 
