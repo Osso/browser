@@ -8,7 +8,7 @@ import tracemalloc
 import unittest
 from pathlib import Path
 
-from update_cosmetic_rules import extract_rules, write_json
+from update_cosmetic_rules import extract_rules, provenance, write_json
 
 SCRIPT = Path(__file__).with_name("update_cosmetic_rules.py")
 ASSETS = SCRIPT.resolve().parents[1] / "assets" / "easylist"
@@ -221,6 +221,29 @@ class CosmeticRulesTest(unittest.TestCase):
             self.assertGreater(path.stat().st_size, 1024 * 1024)
             self.assertLess(peak, 256 * 1024)
             self.assertEqual(json.loads(path.read_bytes()), rules)
+
+    def test_provenance_keeps_first_fields_and_hashes_the_complete_input(self):
+        partial = (
+            b"! Version: first\r! Version: second\nsite.example##.ad\r\n! Commit: abc"
+        )
+        for ending, extra in (
+            (b"", {}),
+            (
+                b"\n! Last modified: late\r! Commit: ignored\nsite.example##.footer",
+                {"last_modified": "late"},
+            ),
+        ):
+            with self.subTest(ending=ending):
+                data = partial + ending
+                self.assertEqual(
+                    provenance(data, data.decode()),
+                    {
+                        "input_sha256": hashlib.sha256(data).hexdigest(),
+                        "version": "first",
+                        "commit": "abc",
+                        **extra,
+                    },
+                )
 
     def test_cli_writes_deterministic_json_with_provenance(self):
         with tempfile.TemporaryDirectory() as tmp:

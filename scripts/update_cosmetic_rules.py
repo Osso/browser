@@ -143,8 +143,12 @@ def extract_rules(text):
 def provenance(data, text):
     metadata = {"input_sha256": hashlib.sha256(data).hexdigest()}
     for line in nonempty_lines(text):
+        if not line.startswith("! "):
+            continue
         if match := re.fullmatch(r"! (Version|Last modified|Commit): (.+)", line):
             metadata.setdefault(match[1].lower().replace(" ", "_"), match[2])
+            if {"version", "last_modified", "commit"} <= metadata.keys():
+                break
     return metadata
 
 
