@@ -720,7 +720,7 @@ mod tests {
             assert!(!submit(&device, &[]));
             let mut output = [0_u8; 4];
             assert!(!wpe_webgpu_buffer_read_mapped(
-                &*dest,
+                &mut *dest,
                 0,
                 output.as_mut_ptr(),
                 output.len()
