@@ -197,6 +197,23 @@ impl Bookmarks {
         }
     }
 
+    /// Counts links without sorting them by their addition timestamps.
+    pub fn count_matching_links(
+        &self,
+        root: Option<BookmarkId>,
+        matches: impl Fn(&Node) -> bool,
+    ) -> usize {
+        let matches = |node: &&Node| node.kind == Kind::Bookmark && matches(node);
+        match root {
+            Some(root) => self
+                .ordered_selection(&[root], true)
+                .into_iter()
+                .filter(matches)
+                .count(),
+            None => self.nodes.iter().filter(matches).count(),
+        }
+    }
+
     pub fn recent(&self, root: Option<BookmarkId>) -> Vec<&Node> {
         let roots = root.map_or_else(
             || ROOTS.iter().map(|&(id, _)| id).collect(),

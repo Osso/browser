@@ -218,11 +218,7 @@ fn count_bookmark_search_results(
     recent: bool,
 ) -> usize {
     if recent {
-        return tree
-            .recent(root)
-            .into_iter()
-            .filter(|node| bookmark_matches(node, needle))
-            .count();
+        return tree.count_matching_links(root, |node| bookmark_matches(node, needle));
     }
     // A matching folder is one result. Expanding it reveals content, not more results.
     walk_bookmark_rows(tree, root, |node| !bookmark_matches(node, needle))
@@ -783,6 +779,18 @@ mod tests {
         );
         assert_eq!(
             count_bookmark_search_results(&tree, Some(OTHER), "folder", true),
+            0
+        );
+        assert_eq!(
+            count_bookmark_search_results(&tree, None, "orchid", true),
+            3
+        );
+        assert_eq!(
+            count_bookmark_search_results(&tree, Some(folder), "orchid", true),
+            1
+        );
+        assert_eq!(
+            count_bookmark_search_results(&tree, Some(999), "orchid", true),
             0
         );
     }
