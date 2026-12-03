@@ -1,5 +1,5 @@
 //! Private, one-way Linux presentation handoff. No foreign fd import API.
-use super::texture::{NativeTexture, with_error_scopes};
+use super::texture::{NativeTexture, color_format, with_error_scopes};
 use super::{NativeAdapter, NativeDevice};
 use ash::vk;
 use std::ffi::{CStr, c_int, c_uint, c_void};
@@ -14,6 +14,7 @@ use std::time::Duration;
 use wgpu::hal::{self, api::Vulkan};
 
 const ABGR8888: u32 = u32::from_le_bytes(*b"AB24");
+const ARGB8888: u32 = u32::from_le_bytes(*b"AR24");
 const LINEAR: u64 = 0;
 const GBM_BO_USE_RENDERING: u32 = 1 << 2;
 const DRM_MAJOR: u32 = 226;
@@ -81,7 +82,7 @@ pub(crate) struct Frame {
 }
 
 impl Frame {
-    fn allocate(node: &OwnedFd, width: u32, height: u32) -> Option<Self> {
+    fn allocate(node: &OwnedFd, width: u32, height: u32, drm_format: u32) -> Option<Self> {
         let device = GbmDevice(NonNull::new(unsafe {
             gbm_create_device(node.as_raw_fd())
         })?);
@@ -90,13 +91,13 @@ impl Frame {
                 device.0.as_ptr(),
                 width,
                 height,
-                ABGR8888,
+                drm_format,
                 &LINEAR,
                 1,
                 GBM_BO_USE_RENDERING,
             )
         })?);
-        let metadata = bo.read_layout(width, height)?;
+        let metadata = bo.read_layout(width, height, drm_format)?;
         let fd = bo.export_fd()?;
         Some(Self { fd, metadata })
     }
@@ -110,7 +111,7 @@ impl Frame {
 }
 
 impl GbmBo {
-    fn read_layout(&self, width: u32, height: u32) -> Option<FrameMetadata> {
+    fn read_layout(&self, width: u32, height: u32, drm_format: u32) -> Option<FrameMetadata> {
         let bo = self.0.as_ptr();
         if unsafe { gbm_bo_get_plane_count(bo) } != 1 {
             return None;
@@ -126,7 +127,7 @@ impl GbmBo {
                 modifier: gbm_bo_get_modifier(bo),
             }
         };
-        let matches_layout = metadata.format == ABGR8888 && metadata.modifier == LINEAR;
+        let matches_layout = metadata.format == drm_format && metadata.modifier == LINEAR;
         let matches_size = (metadata.width, metadata.height) == (width, height);
         let valid_stride = metadata.stride >= width.checked_mul(4)?;
         (matches_layout && matches_size && valid_stride).then_some(metadata)
@@ -295,7 +296,13 @@ fn create_texture(
     width: u32,
     height: u32,
     usage: wgpu::TextureUsages,
+    format: wgpu::TextureFormat,
 ) -> Option<NativeTexture> {
+    let drm_format = match format {
+        wgpu::TextureFormat::Rgba8Unorm => ABGR8888,
+        wgpu::TextureFormat::Bgra8Unorm => ARGB8888,
+        _ => return None,
+    };
     let node = device.render_node.as_ref()?;
     if usage != RENDER_ONLY && usage != RENDER_AND_COPY {
         return None;
@@ -305,7 +312,7 @@ fn create_texture(
     if !device.identity.is_live() || !valid_dimension(width) || !valid_dimension(height) {
         return None;
     }
-    let frame = Frame::allocate(node, width, height)?;
+    let frame = Frame::allocate(node, width, height, drm_format)?;
     let desc = wgpu::TextureDescriptor {
         label: Some("GBM presentation target"),
         size: wgpu::Extent3d {
@@ -316,7 +323,7 @@ fn create_texture(
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
+        format,
         usage,
         view_formats: &[],
     };
@@ -516,10 +523,12 @@ pub unsafe extern "C" fn wpe_webgpu_dmabuf_texture_create(
     width: u32,
     height: u32,
     usage: u32,
+    format: u32,
 ) -> *mut NativeTexture {
     ffi(ptr::null_mut(), || {
         let usage = wgpu::TextureUsages::from_bits(usage)?;
-        let texture = create_texture(unsafe { device.as_ref() }?, width, height, usage)?;
+        let format = color_format(format)?;
+        let texture = create_texture(unsafe { device.as_ref() }?, width, height, usage, format)?;
         Some(Box::into_raw(Box::new(texture)))
     })
 }
@@ -560,7 +569,10 @@ mod tests {
 
     const WIDTH: u32 = 96;
     const HEIGHT: u32 = 64;
+    const RGBA8_UNORM: u32 = 1;
+    const BGRA8_UNORM: u32 = 2;
     const RGBA: [u8; 4] = [33, 101, 195, 135];
+    const BGRA: [u8; 4] = [195, 101, 33, 135];
     const EMPTY: FrameMetadata = FrameMetadata {
         fd: -1,
         format: 0,
@@ -606,9 +618,14 @@ mod tests {
         device
     }
 
-    fn shareable_texture(device: &NativeDevice, usage: wgpu::TextureUsages) -> Box<NativeTexture> {
-        let texture =
-            unsafe { wpe_webgpu_dmabuf_texture_create(device, WIDTH, HEIGHT, usage.bits()) };
+    fn shareable_texture(
+        device: &NativeDevice,
+        usage: wgpu::TextureUsages,
+        format: u32,
+    ) -> Box<NativeTexture> {
+        let texture = unsafe {
+            wpe_webgpu_dmabuf_texture_create(device, WIDTH, HEIGHT, usage.bits(), format)
+        };
         assert!(!texture.is_null());
         unsafe { Box::from_raw(texture) }
     }
@@ -699,23 +716,49 @@ mod tests {
             assert!(!ordinary.is_null());
             let ordinary = Box::from_raw(ordinary);
             assert!(
-                wpe_webgpu_dmabuf_texture_create(&*ordinary, WIDTH, HEIGHT, RENDER_ONLY.bits())
-                    .is_null()
+                wpe_webgpu_dmabuf_texture_create(
+                    &*ordinary,
+                    WIDTH,
+                    HEIGHT,
+                    RENDER_ONLY.bits(),
+                    RGBA8_UNORM
+                )
+                .is_null()
             );
             assert!(
-                wpe_webgpu_dmabuf_texture_create(ptr::null(), WIDTH, HEIGHT, RENDER_ONLY.bits())
-                    .is_null()
+                wpe_webgpu_dmabuf_texture_create(
+                    ptr::null(),
+                    WIDTH,
+                    HEIGHT,
+                    RENDER_ONLY.bits(),
+                    RGBA8_UNORM
+                )
+                .is_null()
             );
         }
         let device = present_device(&adapter);
         assert!(
-            unsafe { wpe_webgpu_dmabuf_texture_create(&*device, 0, HEIGHT, RENDER_ONLY.bits()) }
-                .is_null()
+            unsafe {
+                wpe_webgpu_dmabuf_texture_create(
+                    &*device,
+                    0,
+                    HEIGHT,
+                    RENDER_ONLY.bits(),
+                    RGBA8_UNORM,
+                )
+            }
+            .is_null()
         );
         let too_large = device.device.limits().max_texture_dimension_2d + 1;
         assert!(
             unsafe {
-                wpe_webgpu_dmabuf_texture_create(&*device, WIDTH, too_large, RENDER_ONLY.bits())
+                wpe_webgpu_dmabuf_texture_create(
+                    &*device,
+                    WIDTH,
+                    too_large,
+                    RENDER_ONLY.bits(),
+                    RGBA8_UNORM,
+                )
             }
             .is_null()
         );
@@ -727,17 +770,40 @@ mod tests {
             RENDER_ONLY.bits() | (1 << 31),
         ] {
             assert!(
-                unsafe { wpe_webgpu_dmabuf_texture_create(&*device, WIDTH, HEIGHT, usage) }
-                    .is_null()
+                unsafe {
+                    wpe_webgpu_dmabuf_texture_create(&*device, WIDTH, HEIGHT, usage, BGRA8_UNORM)
+                }
+                .is_null()
             );
+        }
+        for format in [0, 3, u32::MAX] {
+            for usage in [RENDER_ONLY, RENDER_AND_COPY] {
+                assert!(
+                    unsafe {
+                        wpe_webgpu_dmabuf_texture_create(
+                            &*device,
+                            WIDTH,
+                            HEIGHT,
+                            usage.bits(),
+                            format,
+                        )
+                    }
+                    .is_null()
+                );
+            }
         }
     }
 
     #[test]
     fn exported_render_target_retains_pixels_and_invalidates_commands() {
+        verify_render_target_export(RGBA8_UNORM, ABGR8888);
+        verify_render_target_export(BGRA8_UNORM, ARGB8888);
+    }
+
+    fn verify_render_target_export(format: u32, fourcc: u32) {
         let adapter = adapter();
         let device = present_device(&adapter);
-        let mut texture = shareable_texture(&device, RENDER_ONLY);
+        let mut texture = shareable_texture(&device, RENDER_ONLY, format);
         let render = wgpu::TextureUsages::RENDER_ATTACHMENT;
         assert!(texture.for_device(&device.identity, render).is_some());
         for usage in [
@@ -762,7 +828,7 @@ mod tests {
         });
         let fd = unsafe { OwnedFd::from_raw_fd(output.fd) };
         println!("exported {output:?}");
-        assert_eq!((output.format, output.modifier), (ABGR8888, LINEAR));
+        assert_eq!((output.format, output.modifier), (fourcc, LINEAR));
         assert_eq!((output.width, output.height), (WIDTH, HEIGHT));
         assert!(output.stride >= WIDTH * 4);
         let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFD) };
@@ -786,7 +852,11 @@ mod tests {
         verify_external_consumer(&output, &fd, RGBA);
     }
 
-    fn encode_draw(device: &NativeDevice, view: &NativeTextureView) -> Box<NativeCommandBuffer> {
+    fn encode_draw(
+        device: &NativeDevice,
+        view: &NativeTextureView,
+        format: u32,
+    ) -> Box<NativeCommandBuffer> {
         const SHADER: &[u8] = br#"
             @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
                 let p = array(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
@@ -808,7 +878,7 @@ mod tests {
                 &*shader,
                 b"fs".as_ptr(),
                 2,
-                1,
+                format,
                 std::ptr::null(),
             )
         };
@@ -872,7 +942,7 @@ mod tests {
             mip_level_count: 1,
             sample_count: 1,
             dimension: 2,
-            format: 1,
+            format: RGBA8_UNORM,
             usage: RENDER_AND_COPY.bits(),
         };
         let texture = unsafe { wpe_webgpu_texture_create(device, &descriptor) };
@@ -882,8 +952,13 @@ mod tests {
 
     #[test]
     fn copyable_target_requires_draw_then_exports_the_copied_pixels() {
+        verify_copyable_target_export(RGBA8_UNORM, ABGR8888, RGBA);
+        verify_copyable_target_export(BGRA8_UNORM, ARGB8888, BGRA);
+    }
+
+    fn verify_copyable_target_export(format: u32, fourcc: u32, expected_bytes: [u8; 4]) {
         let device = present_device(&adapter());
-        let mut texture = shareable_texture(&device, RENDER_AND_COPY);
+        let mut texture = shareable_texture(&device, RENDER_AND_COPY, format);
         let mut ordinary = ordinary_texture(&device);
         let ordinary_view = create_view(&ordinary);
         const CONTROL: [u8; 4] = [211, 180, 103, 255];
@@ -899,21 +974,22 @@ mod tests {
         assert_eq!(output, EMPTY);
 
         let view = create_view(&texture);
-        assert!(submit(&device, &mut encode_draw(&device, &view)));
+        assert!(submit(&device, &mut encode_draw(&device, &view, format)));
         let copied = copy_texel(&device, &texture);
         println!("drawn texel: {copied:?}");
-        assert_eq!(copied, RGBA);
+        assert_eq!(copied, expected_bytes);
         assert!(unsafe {
             wpe_webgpu_dmabuf_texture_export_after_render(&*device, &mut *texture, &mut output)
         });
         let fd = unsafe { OwnedFd::from_raw_fd(output.fd) };
+        assert_eq!((output.format, output.modifier), (fourcc, LINEAR));
         assert!(
             texture
                 .for_device(&device.identity, wgpu::TextureUsages::COPY_SRC)
                 .is_none()
         );
         assert!(view.attachment(&device.identity).is_none());
-        verify_external_consumer(&output, &fd, copied);
+        verify_external_consumer(&output, &fd, RGBA);
 
         assert_eq!(copy_texel(&device, &ordinary), CONTROL);
         let mut ordinary_out = EMPTY;
@@ -933,9 +1009,9 @@ mod tests {
         const CONTROL: [u8; 4] = [217, 42, 103, 255];
         let adapter = adapter();
         let device = present_device(&adapter);
-        let mut target = shareable_texture(&device, RENDER_ONLY);
+        let mut target = shareable_texture(&device, RENDER_ONLY, BGRA8_UNORM);
         let target_view = create_view(&target);
-        let mut control = shareable_texture(&device, RENDER_ONLY);
+        let mut control = shareable_texture(&device, RENDER_ONLY, RGBA8_UNORM);
         let control_view = create_view(&control);
         assert!(submit(
             &device,

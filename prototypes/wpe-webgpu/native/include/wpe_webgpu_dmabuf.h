@@ -19,11 +19,13 @@ typedef struct wpe_webgpu_dmabuf_frame {
  * All operations on this device, its queue and resources must be serialized. */
 wpe_webgpu_device *wpe_webgpu_dmabuf_device_create(const wpe_webgpu_adapter *, int render_fd);
 
-/* Allocates a single-plane linear DRM_FORMAT_ABGR8888 buffer as an RGBA8Unorm
- * texture: 2D, one layer, one mip level and one sample. Usage must be
- * WPE_WEBGPU_TEXTURE_RENDER_ATTACHMENT, optionally with WPE_WEBGPU_TEXTURE_COPY_SRC.
- * Returns NULL on failure or for a non-presentation device. Use the normal texture/view ABI. */
-wpe_webgpu_texture *wpe_webgpu_dmabuf_texture_create(const wpe_webgpu_device *, uint32_t width, uint32_t height, uint32_t usage);
+/* Allocates a single-plane linear buffer as a 2D texture with one layer, one
+ * mip level and one sample. Format must be WPE_WEBGPU_TEXTURE_FORMAT_RGBA8_UNORM
+ * (DRM_FORMAT_ABGR8888 / AB24) or WPE_WEBGPU_TEXTURE_FORMAT_BGRA8_UNORM
+ * (DRM_FORMAT_ARGB8888 / AR24). Usage must be WPE_WEBGPU_TEXTURE_RENDER_ATTACHMENT,
+ * optionally with WPE_WEBGPU_TEXTURE_COPY_SRC. Returns NULL on failure, including
+ * unsupported formats or a non-presentation device. Use the normal texture/view ABI. */
+wpe_webgpu_texture *wpe_webgpu_dmabuf_texture_create(const wpe_webgpu_device *, uint32_t width, uint32_t height, uint32_t usage, uint32_t format);
 
 /* Trusted internal one-way handoff. Requires a successfully submitted stored
  * color pass on this target. A copy-only submission does not qualify. Waits
