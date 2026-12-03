@@ -55,10 +55,15 @@ start, stop, or configure any compositor or system service.
 Exit status: `0` after both acknowledgments, `2` for invalid arguments or endpoints,
 `3` for a WPE or handshake failure, and `124` for a deadline exceeded.
 
-The smoke at `target/wpe-visible-yjd5pie3` matched all 6,144 pixels of each
-96×64 control and quadrant frame from separate DMA-BUFs on the same WPE view:
-PID 1499674, Niri window 2, with identical bounds. The independent EGL consumer
-is a separate test. This smoke is not site rendering; no deployment is claimed.
+The earlier `target/wpe-visible-yjd5pie3` smoke used the standalone Rust
+producer. The current [probe](../probe_presented_frame.py) uses the private C++
+`WPEWebGPUFrameTest`: WebCore render passes write the same two distinct DMA-BUF
+allocations passed to this presenter. `target/wpe-visible-ptn57ecl` matched all
+6,144 pixels of each 96×64 frame in the same window. See the [build and run
+instructions](../README.md#private-webcore-to-wpe-presentation). The independent
+EGL consumer is a separate test. The handoff uses exclusive queue access and
+synchronous completion, is one-way, and does not reacquire or reuse textures.
+This is not site rendering or an engine process; no public deployment is claimed.
 
 The signal and acknowledgment prove only that the private harness allowed the
 presentation to finish. The harness must verify actual compositor output to

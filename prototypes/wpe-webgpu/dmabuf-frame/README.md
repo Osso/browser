@@ -66,15 +66,9 @@ An EGL consumer can import the fd and metadata via `eglCreateImage(..., EGL_LINU
 
 ## WPE presentation probe
 
-Build the producer and [presenter](../wpe-present/README.md), then run the [private compositor probe](../probe_presented_frame.py) from the repository root (no deploy):
+The earlier `target/wpe-visible-yjd5pie3` smoke used this standalone Rust producer. The current [private compositor probe](../probe_presented_frame.py) instead runs the private C++ `WPEWebGPUFrameTest`, which renders through WebCore and exports those same DMA-BUF allocations to the [presenter](../wpe-present/README.md). See the [build and run instructions](../README.md#private-webcore-to-wpe-presentation). `target/wpe-visible-ptn57ecl` matched all 6,144 pixels of each 96×64 frame in the same window. The EGL consumer above remains a separate test.
 
-```sh
-cargo build --offline --locked --manifest-path prototypes/wpe-webgpu/dmabuf-frame/Cargo.toml --target-dir target/halcyon-engine/dmabuf-frame
-make -C prototypes/wpe-webgpu/wpe-present
-python prototypes/wpe-webgpu/probe_presented_frame.py
-```
-
-On this host, `target/wpe-visible-yjd5pie3` records a match for all 6,144 pixels of each 96×64 control and quadrant frame from separate linear AB24 DMA-BUFs on the same WPE view: PID 1499674, Niri window 2, with identical bounds. The independent EGL consumer above is a separate test. This does not prove DOM or browser canvas presentation, site rendering, scanout, or the absence of driver-internal copies; no deployment is claimed.
+This is not JavaScript, DOM canvas, or an engine process. The handoff uses exclusive queue access and synchronous completion, is one-way, and does not reacquire or reuse the textures. It does not prove site rendering, scanout, or the absence of driver-internal copies; no public deployment is claimed.
 
 ## Verification and limits
 
