@@ -83,6 +83,8 @@ private:
 
     ExceptionOr<void> configure(GPUCanvasConfiguration&& configuration) final
     {
+        if (g_strcmp0(g_getenv("WPE_WEBGPU_PROBE_CONSOLE"), "1") == 0)
+            g_printerr("WPE WebGPU configure: format=%u usage=%u alpha=%u supported=%d\n", static_cast<unsigned>(configuration.format), configuration.usage, static_cast<unsigned>(configuration.alphaMode), supportsConfiguration(configuration));
         if (!supportsConfiguration(configuration))
             return Exception { ExceptionCode::TypeError, "Unsupported WPE WebGPU canvas configuration (requires RGBA8 or BGRA8, opaque, sRGB, standard tone mapping, no view formats, and render attachment with optional copy source)"_s };
         reset();

@@ -278,6 +278,15 @@ void WPEPrototypeDeviceState::reportError(ErrorFilter filter, Error&& error)
 {
     if (m_paused)
         return;
+    if (g_strcmp0(g_getenv("WPE_WEBGPU_PROBE_CONSOLE"), "1") == 0) {
+        // A failing animation can repeat a validation error every frame.
+        static thread_local unsigned reported = 0;
+        if (reported < 20) {
+            ++reported;
+            WTF::switchOn(error, [](const Ref<OutOfMemoryError>&) { g_printerr("WPE WebGPU allocation failed\n"); },
+                [](const auto& failure) { g_printerr("WPE WebGPU error: %s\n", failure->message().utf8().data()); });
+        }
+    }
     for (size_t index = m_scopes.size(); index; --index) {
         auto& scope = m_scopes[index - 1];
         if (scope.filter != filter)
