@@ -404,7 +404,12 @@ mod tests {
             .try_recv()
             .expect("map callback missing")
             .expect("map failed");
-        assert_eq!(&*destination.slice(..).get_mapped_range(), &DATA);
+        let mapped = destination
+            .slice(..)
+            .get_mapped_range()
+            .expect("readback range unavailable");
+        assert_eq!(&*mapped, &DATA);
+        drop(mapped);
         destination.unmap();
         drop(destination);
         drop(source);
