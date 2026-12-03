@@ -52,6 +52,7 @@ public:
     RefPtr<BindGroupLayout> createBindGroupLayout(const BindGroupLayoutDescriptor&);
     bool isValidBindGroupLayout(const BindGroupLayout&) const;
     RefPtr<CommandBuffer> adoptCommandBuffer(wpe_webgpu_command_buffer*);
+    Ref<CommandBuffer> createInvalidCommandBuffer();
     void submit(const Vector<Ref<CommandBuffer>>&);
 
     void pushErrorScope(ErrorFilter);

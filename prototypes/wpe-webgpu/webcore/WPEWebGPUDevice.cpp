@@ -26,6 +26,11 @@ private:
     std::unique_ptr<wpe_webgpu_command_buffer, decltype(&wpe_webgpu_command_buffer_release)> m_commands;
 };
 
+class WPEPrototypeInvalidCommandBuffer final : public CommandBuffer {
+private:
+    void setLabelInternal(const String&) final { }
+};
+
 // wgpu 30.0.2 Limits::defaults(), requested by the native device ABI.
 constexpr uint64_t defaultMaxBufferSize = 256 * 1024 * 1024;
 constexpr uint32_t queueWaitTimeoutMs = 5000;
@@ -144,6 +149,12 @@ RefPtr<CommandBuffer> WPEPrototypeDeviceState::adoptCommandBuffer(wpe_webgpu_com
         return nullptr;
     m_commands.add(wrapper.get());
     return wrapper;
+}
+
+Ref<CommandBuffer> WPEPrototypeDeviceState::createInvalidCommandBuffer()
+{
+    // Error objects have no native commands and never enter m_commands.
+    return adoptRef(*new WPEPrototypeInvalidCommandBuffer);
 }
 
 void WPEPrototypeDeviceState::submit(const Vector<Ref<CommandBuffer>>& commands)
