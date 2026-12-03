@@ -233,3 +233,14 @@
        "ENABLE(WEBGPU_BY_DEFAULT)": true
        default: false
      WebCore:
+--- a/Source/WebCore/page/WorkerNavigator.h
++++ b/Source/WebCore/page/WorkerNavigator.h
+@@ -59,7 +59,7 @@
+     mutable RefPtr<NavigatorUAData> m_navigatorUAData;
+     String m_userAgent;
+     bool m_isOnline;
+-#if HAVE(WEBGPU_IMPLEMENTATION)
++#if HAVE(WEBGPU_IMPLEMENTATION) || (PLATFORM(WPE) && ENABLE(GPU_PROCESS))
+     RefPtr<GPU> m_gpuForWebGPU;
+ #endif
+ };
