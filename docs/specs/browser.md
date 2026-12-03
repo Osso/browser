@@ -214,7 +214,7 @@ Local evidence (not tracked): `/tmp/firefox-sizes-live/measurements.md`, `pixel-
 - [x] Right-clicking the close button on a branch that contains every tab leaves its parent and child open. With another root tab present, the same gesture closes the branch and leaves that root open (`sidebar_check.py`: `close_last_branch`).
 - [x] Dragging a parent to another panel keeps the child nested. Both pages retain text changed by a click before the move. The saved session records the same two tab IDs and parent link in the destination panel (`tree_check.py`: `panel_drop_start`).
 - [x] Moving a branch across panels preserves distinct container assignments on its parent and child. On the same unassigned host, each tab sends its own cookie and reads its own local storage (`containers_check.py`: `check_moved_branch_containers`).
-- [ ] Moving a branch across panels preserves its rendering surfaces.
+- [x] Moving a parent and child between panels in the same window preserves each tab’s Wayland rendering surface. A one-off `WAYLAND_DEBUG=client` trace of `tree_check.py`’s `panel_drop_start` on December 2, 2026 identified each page by pointer entry and DMA-BUF attachment. Cedar remained on `wl_surface#77` and Delta on `wl_surface#81`; neither surface was destroyed or recreated across the move. The standard case does not check protocol IDs.
 
 ### Sidebar header alignment
 
