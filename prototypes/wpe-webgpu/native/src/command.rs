@@ -315,6 +315,59 @@ pub unsafe extern "C" fn wpe_webgpu_command_encoder_clear_color(
     })
 }
 
+/// # Safety
+/// All non-null handles must be live and serialized for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wpe_webgpu_command_encoder_copy_texture_to_texture(
+    encoder: *mut NativeCommandEncoder,
+    source: *const NativeTexture,
+    destination: *const NativeTexture,
+    sx: u32,
+    sy: u32,
+    dx: u32,
+    dy: u32,
+    width: u32,
+    height: u32,
+) -> bool {
+    ffi_success(|| {
+        let encoder = unsafe { encoder.as_mut() }?;
+        let source = unsafe { source.as_ref() }?;
+        let target = source.present_state();
+        let source = source.for_device(&encoder.identity, wgpu::TextureUsages::COPY_SRC)?;
+        let destination = unsafe { destination.as_ref() }?
+            .for_device(&encoder.identity, wgpu::TextureUsages::COPY_DST)?;
+        let extent = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        let region = |x, y| TextureCopyRegion {
+            origin: wgpu::Origin3d { x, y, z: 0 },
+            extent,
+        };
+        let from = region(sx, sy);
+        let to = region(dx, dy);
+        if !from.fits(source.size())
+            || !to.fits(destination.size())
+            || source == destination
+            || source.format().remove_srgb_suffix() != destination.format().remove_srgb_suffix()
+        {
+            return None;
+        }
+        let input = wgpu::TexelCopyTextureInfo {
+            origin: from.origin,
+            ..source.as_image_copy()
+        };
+        let output = wgpu::TexelCopyTextureInfo {
+            origin: to.origin,
+            ..destination.as_image_copy()
+        };
+        encoder.record(|commands| commands.copy_texture_to_texture(input, output, extent))?;
+        encoder.track_present_use(target, false);
+        Some(())
+    })
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wpe_webgpu_command_encoder_copy_texture_to_buffer(
     encoder: *mut NativeCommandEncoder,

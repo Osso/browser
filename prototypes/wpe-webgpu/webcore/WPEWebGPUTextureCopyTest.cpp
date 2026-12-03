@@ -39,7 +39,15 @@ void testWPEPrototypeTextureCopy(WPEPrototypeDeviceState& state, Queue& queue)
     RELEASE_ASSERT(encoder);
     ImageCopyTexture bottomCenter { *texture, 0, Origin3DDict { 1, 1, 0 } };
     encoder->copyTextureToBuffer(bottomCenter, { { 4, std::nullopt, std::nullopt }, *buffer }, one);
-    encoder->copyTextureToBuffer(corner, { { 8, std::nullopt, std::nullopt }, *buffer }, one);
+    // Copy raw bytes from a linear texture into an sRGB texture at a different
+    // origin, then read the changed texel and its untouched neighbor.
+    image.format = TextureFormat::Rgba8unormSRGB;
+    auto copied = state.createTexture(image);
+    RELEASE_ASSERT(copied);
+    ImageCopyTexture moved { *copied, 0, Origin3DDict { 1, 0, 0 } };
+    encoder->copyTextureToTexture(corner, moved, one);
+    encoder->copyTextureToBuffer(moved, { { 8, std::nullopt, std::nullopt }, *buffer }, one);
+    encoder->copyTextureToBuffer({ *copied, 0, Origin3DDict { 0, 0, 0 } }, { { 12, std::nullopt, std::nullopt }, *buffer }, one);
     auto commands = encoder->finish({ });
     RELEASE_ASSERT(commands);
     queue.submit({ *commands });

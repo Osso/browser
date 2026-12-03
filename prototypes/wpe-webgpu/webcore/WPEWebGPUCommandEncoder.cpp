@@ -192,9 +192,14 @@ private:
             invalidate("Native WPE WebGPU texture copy was rejected"_s);
     }
 
-    void copyTextureToTexture(const ImageCopyTexture&, const ImageCopyTexture&, const Extent3D&) final
+    void copyTextureToTexture(const ImageCopyTexture& source, const ImageCopyTexture& destination, const Extent3D& size) final
     {
-        invalidate("WPE WebGPU texture-to-texture copies are not supported"_s);
+        if (!validateRecording())
+            return;
+        auto from = resolveWPEPrototypeTextureRegion(source, size);
+        auto to = resolveWPEPrototypeTextureRegion(destination, size);
+        if (!from || !to || !wpe_webgpu_command_encoder_copy_texture_to_texture(m_encoder.get(), m_state->nativeTexture(source.texture.get()), m_state->nativeTexture(destination.texture.get()), from->x, from->y, to->x, to->y, from->width, from->height))
+            invalidate("Invalid WPE WebGPU 2D texture-to-texture copy"_s);
     }
 
     void clearBuffer(const Buffer&, Size64, std::optional<Size64>) final

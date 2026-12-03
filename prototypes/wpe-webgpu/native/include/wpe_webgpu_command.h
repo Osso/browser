@@ -29,10 +29,15 @@ bool wpe_webgpu_command_encoder_copy_buffer_to_buffer(wpe_webgpu_command_encoder
 bool wpe_webgpu_command_encoder_clear_color(wpe_webgpu_command_encoder *,
     const wpe_webgpu_texture_view *, double r, double g, double b, double a);
 
+/* Record a single-mip 2D copy between distinct, copy-compatible textures. */
+bool wpe_webgpu_command_encoder_copy_texture_to_texture(wpe_webgpu_command_encoder *,
+    const wpe_webgpu_texture *source, const wpe_webgpu_texture *destination,
+    uint32_t sx, uint32_t sy, uint32_t dx, uint32_t dy, uint32_t width, uint32_t height);
+
 /* Copies a nonempty rectangle at mip 0, layer 0 into the destination buffer.
- * offset is 4-byte aligned; bytes_per_row is a multiple of 256 and at least
- * width * 4. Zero stride means omitted and is supported only for a single row.
- * The final row needs only width * 4 bytes in the destination. */
+ * offset is texel-aligned. bytes_per_row covers the source width and is a
+ * multiple of 256. Zero stride is supported only for a single row. The final
+ * row does not require trailing padding. */
 bool wpe_webgpu_command_encoder_copy_texture_to_buffer(wpe_webgpu_command_encoder *,
     const wpe_webgpu_texture *source, const wpe_webgpu_buffer *destination,
     uint32_t x, uint32_t y, uint32_t width, uint32_t height,
