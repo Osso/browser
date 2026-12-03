@@ -36,9 +36,20 @@ def history_path(out):
 
 def parse_history_line(path, number, line):
     try:
-        return json.loads(line)
+        record = json.loads(line)
     except json.JSONDecodeError as error:
         raise ValueError(f"{path}:{number}:{error.colno}: {error.msg}") from error
+    if not isinstance(record, dict):
+        raise ValueError(f"{path}:{number}: expected a history record object")
+    for field in ("t", "t_us"):
+        timestamp = record.get(field)
+        if field == "t_us" and timestamp is None:
+            continue
+        if type(timestamp) is not int or not -(2**63) <= timestamp < 2**63:
+            raise ValueError(
+                f"{path}:{number}: {field} must be a signed 64-bit integer"
+            )
+    return record
 
 
 def iter_records(out):
@@ -239,7 +250,7 @@ def check_visits(checks, seat, base):
         visits, titles = read_visit_titles(seat.out)
         expected = {url(base, name): title for name, title, _ in PAGES}
         return len(visits) == 3 and titles == expected and all(
-            isinstance(r["t"], int) and r["t"] > 0 for r in visits
+            r["t"] > 0 for r in visits
         ), repr(records(seat.out))
 
     checks.check(seat, "exactly three visits have their final titles in history.jsonl", observe)

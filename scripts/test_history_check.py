@@ -99,6 +99,31 @@ class HistoryTitleEvidenceTest(unittest.TestCase):
             self.assertIn(f"{path}:3:2:", str(error.exception))
             self.assertIn("property name", str(error.exception))
 
+    def test_timestamps_match_native_signed_integer_fields(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            path = history_path(out)
+            path.parent.mkdir(parents=True)
+            visit = {"t": 1, "url": "https://notes.test/", "title": "Notes"}
+            limits = [-(2**63), 2**63 - 1]
+            valid = [
+                visit,
+                {**visit, "t_us": None},
+                *({**visit, "t": n, "t_us": n} for n in limits),
+            ]
+            path.write_text("\n".join(map(json.dumps, valid)))
+            self.assertEqual(read_visits(out)[0], valid)
+            for field in ("t", "t_us"):
+                for value in (True, 1.0, "1", limits[0] - 1, limits[1] + 1):
+                    with self.subTest(field=field, value=value):
+                        update = {**visit, "kind": "title", field: value}
+                        path.write_text(json.dumps(visit) + "\n" + json.dumps(update))
+                        with self.assertRaises(ValueError) as error:
+                            read_visits(out)
+                        self.assertIn(
+                            f"{path}:2: {field} must be", str(error.exception)
+                        )
+
     def test_invalid_records_are_not_accepted_as_visit_evidence(self):
         with tempfile.TemporaryDirectory() as directory:
             out = Path(directory)
