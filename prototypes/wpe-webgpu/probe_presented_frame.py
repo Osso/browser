@@ -1,8 +1,10 @@
 """Verify a WPE Wayland surface shows the producer's DMA-BUF, not a CPU image."""
 
 import argparse
+import json
 from pathlib import Path
 import socket
+import struct
 import sys
 from tempfile import TemporaryDirectory, mkdtemp
 import time
@@ -70,6 +72,25 @@ def wait_for_presenter(listener, seat):
     )
 
 
+def presenter_window(seat, connection):
+    peer_pid, _, _ = struct.unpack(
+        "3i",
+        connection.getsockopt(
+            socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")
+        ),
+    )
+    if (Path("/proc") / str(peer_pid) / "exe").resolve(
+        strict=True
+    ) != PRESENTER.resolve(strict=True):
+        raise RuntimeError(
+            f"frame notification did not come from the WPE presenter: PID {peer_pid}"
+        )
+    windows = json.loads(seat.run("niri", "msg", "--json", "windows"))
+    if len(windows) != 1 or windows[0]["pid"] != peer_pid:
+        raise RuntimeError(f"expected only the presenter's window; got {windows!r}")
+    return peer_pid, windows[0]["id"]
+
+
 def capture_frame(seat, listener, name, pattern):
     expected = expected_frame(pattern)
     with wait_for_presenter(listener, seat) as connection:
@@ -83,12 +104,13 @@ def capture_frame(seat, listener, name, pattern):
             with Image.open(path) as screen:
                 frame = locate_frame(screen.convert("RGB"), expected, pattern)
             if frame is not None:
+                pid, window = presenter_window(seat, connection)
                 print(
-                    f"{name}: {SIZE[0] * SIZE[1]} matching compositor pixels at {frame}; {path}",
+                    f"{name}: {SIZE[0] * SIZE[1]} matching compositor pixels at {frame}; PID {pid}, window {window}; {path}",
                     flush=True,
                 )
                 connection.sendall(b"OK\n")
-                return
+                return {"pid": pid, "window": window, "bounds": frame}
             if time.monotonic() >= deadline:
                 raise RuntimeError(
                     f"{name}: compositor pixels did not match; see {path}"
@@ -110,11 +132,21 @@ def check(out, node):
         listener.settimeout(0.25)
         env = {"HOME": private, "WPE_PRESENT_SOCKET": path}
         with Seat(
-            [str(PRODUCER), str(node), str(PRESENTER)], out, scale=1, env=env
+            [str(PRODUCER), str(node), "--present-pair", str(PRESENTER)],
+            out,
+            scale=1,
+            env=env,
         ) as seat:
-            capture_frame(seat, listener, "control", False)
-            capture_frame(seat, listener, "pattern", True)
+            control = capture_frame(seat, listener, "control", False)
+            pattern = capture_frame(seat, listener, "pattern", True)
+            if control != pattern:
+                raise RuntimeError(
+                    f"presenter, window or bounds changed: {control} -> {pattern}"
+                )
             seat.wait_for_app_exit()
+            (out / "frames.json").write_text(
+                json.dumps({"control": control, "pattern": pattern}, indent=2) + "\n"
+            )
 
 
 if __name__ == "__main__":
