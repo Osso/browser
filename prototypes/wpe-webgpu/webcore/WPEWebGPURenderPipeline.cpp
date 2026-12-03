@@ -2,10 +2,10 @@
 #include "WPEWebGPURenderPipeline.h"
 
 #include "WPEWebGPUDevice.h"
+#include <WebCore/WebGPUBindGroupLayoutDescriptor.h>
 #include <WebCore/WebGPURenderPipelineDescriptor.h>
 #include <memory>
 #include <wpe_webgpu_pipeline.h>
-#include <wtf/Assertions.h>
 #include <wtf/text/CString.h>
 
 namespace WebCore::WebGPU {
@@ -13,6 +13,20 @@ namespace WebCore::WebGPU {
 namespace {
 
 using NativePipeline = std::unique_ptr<wpe_webgpu_render_pipeline, decltype(&wpe_webgpu_render_pipeline_release)>;
+using NativeBindGroupLayout = std::unique_ptr<wpe_webgpu_bind_group_layout, decltype(&wpe_webgpu_bind_group_layout_release)>;
+
+class WPEWebGPUBindGroupLayout final : public BindGroupLayout {
+public:
+    explicit WPEWebGPUBindGroupLayout(wpe_webgpu_bind_group_layout* backing)
+        : m_backing(backing, wpe_webgpu_bind_group_layout_release)
+    {
+    }
+
+private:
+    void setLabelInternal(const String&) final { } // WebCore retains the label.
+
+    NativeBindGroupLayout m_backing;
+};
 
 bool isDefaultPrimitive(const PrimitiveState& primitive)
 {
@@ -80,28 +94,32 @@ std::optional<NativeStage> resolveStage(WPEPrototypeDeviceState& state, const Pr
     return NativeStage { native, WTF::move(*entry) };
 }
 
+} // anonymous namespace
+
 class WPEWebGPURenderPipeline final : public RenderPipeline {
 public:
-    explicit WPEWebGPURenderPipeline(NativePipeline&& backing)
-        : m_backing(WTF::move(backing))
+    WPEWebGPURenderPipeline(WPEPrototypeDeviceState& owner, NativePipeline&& backing)
+        : m_owner(owner)
+        , m_backing(WTF::move(backing))
     {
     }
 
     wpe_webgpu_render_pipeline* native() const { return m_backing.get(); }
 
 private:
-    Ref<BindGroupLayout> getBindGroupLayout(uint32_t) final
+    Ref<BindGroupLayout> getBindGroupLayout(uint32_t index) final
     {
-        // This non-nullable WebCore API has no private-prototype equivalent.
-        RELEASE_ASSERT_NOT_REACHED();
+        auto* backing = m_owner->native() ? wpe_webgpu_render_pipeline_get_bind_group_layout(m_owner->native(), native(), index) : nullptr;
+        if (!backing)
+            m_owner->reportValidationError("Invalid WPE WebGPU pipeline bind group layout index or lost device"_s);
+        return m_owner->adoptBindGroupLayout(backing);
     }
 
     void setLabelInternal(const String&) final { } // WebCore retains the label.
 
+    Ref<WPEPrototypeDeviceState> m_owner;
     NativePipeline m_backing;
 };
-
-} // anonymous namespace
 
 RefPtr<RenderPipeline> createWPEPrototypeRenderPipeline(WPEPrototypeDeviceState& state, const RenderPipelineDescriptor& descriptor)
 {
@@ -115,7 +133,7 @@ RefPtr<RenderPipeline> createWPEPrototypeRenderPipeline(WPEPrototypeDeviceState&
     NativePipeline backing(wpe_webgpu_render_pipeline_create(state.native(), vertex->module, vertex->entryBytes(), vertex->entry.length(), fragment->module, fragment->entryBytes(), fragment->entry.length(), *format), wpe_webgpu_render_pipeline_release);
     if (!backing)
         return nullptr;
-    auto pipeline = adoptRef(*new WPEWebGPURenderPipeline(WTF::move(backing)));
+    auto pipeline = adoptRef(*new WPEWebGPURenderPipeline(state, WTF::move(backing)));
     pipeline->setLabel(String { descriptor.label });
     return pipeline;
 }
@@ -125,6 +143,36 @@ wpe_webgpu_render_pipeline* WPEPrototypeDeviceState::nativePipeline(const Render
     if (!native() || !m_pipelines.contains(pipeline))
         return nullptr;
     return static_cast<const WPEWebGPURenderPipeline&>(pipeline).native();
+}
+
+Ref<BindGroupLayout> WPEPrototypeDeviceState::adoptBindGroupLayout(wpe_webgpu_bind_group_layout* backing)
+{
+    auto layout = adoptRef(*new WPEWebGPUBindGroupLayout(backing));
+    // Invalid query results must never enter the set of usable layouts.
+    if (backing)
+        m_bindGroupLayouts.add(layout.get());
+    return layout;
+}
+
+RefPtr<BindGroupLayout> WPEPrototypeDeviceState::createBindGroupLayout(const BindGroupLayoutDescriptor& descriptor)
+{
+    if (!native() || !descriptor.entries.isEmpty()) {
+        reportValidationError("Invalid WPE WebGPU bind group layout descriptor or lost device"_s);
+        return nullptr;
+    }
+    auto* backing = wpe_webgpu_empty_bind_group_layout_create(native());
+    if (!backing) {
+        reportInternalError("Native WPE WebGPU bind group layout creation failed"_s);
+        return nullptr;
+    }
+    auto layout = adoptBindGroupLayout(backing);
+    layout->setLabel(String { descriptor.label });
+    return layout;
+}
+
+bool WPEPrototypeDeviceState::isValidBindGroupLayout(const BindGroupLayout& layout) const
+{
+    return native() && m_bindGroupLayouts.contains(layout);
 }
 
 } // namespace WebCore::WebGPU
