@@ -157,6 +157,18 @@ impl Bookmarks {
         self.nodes.iter().find(|node| node.id == id)
     }
 
+    pub fn retain_existing_ids(&self, ids: &mut HashSet<BookmarkId>) {
+        if ids.len() <= 1 {
+            ids.retain(|id| self.node(*id).is_some());
+            return;
+        }
+        *ids = self
+            .nodes
+            .iter()
+            .filter_map(|node| ids.contains(&node.id).then_some(node.id))
+            .collect();
+    }
+
     pub fn children(&self, parent: BookmarkId) -> Vec<&Node> {
         let mut children: Vec<_> = self
             .nodes

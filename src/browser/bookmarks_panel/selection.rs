@@ -34,8 +34,8 @@ impl BookmarkSelection {
     }
 
     pub(super) fn retain_existing(&mut self, tree: &Bookmarks) {
-        self.ids.retain(|id| tree.node(*id).is_some());
-        self.locked.retain(|id| tree.node(*id).is_some());
+        tree.retain_existing_ids(&mut self.ids);
+        tree.retain_existing_ids(&mut self.locked);
     }
 
     fn replace_normal(&mut self, ids: &[BookmarkId], anchor: Option<BookmarkId>) {
@@ -267,6 +267,24 @@ mod tests {
         selection.replace_normal(&[], None);
         assert!(!selection.contains(12));
         assert!(selection.contains(16));
+    }
+
+    #[test]
+    fn syncing_selection_removes_missing_normal_and_locked_rows_independently() {
+        let mut tree = Bookmarks::default();
+        let [a, b, c] = ["First", "Second", "Third"]
+            .map(|title| tree.insert(3, Kind::Folder, title.into(), None, 1).unwrap());
+        let mut selection = BookmarkSelection::default();
+        selection.replace_normal(&[a, b], Some(b));
+        selection.toggle_locked(a);
+        selection.replace_normal(&[b, c], Some(b));
+        tree.delete(b).unwrap();
+        selection.retain_existing(&tree);
+        assert_eq!(selection.ids, HashSet::from([c]));
+        assert_eq!(selection.locked, HashSet::from([a]));
+        assert_eq!(selection.anchor, Some(b));
+        assert_eq!(selection.extend(c, &[(0, a), (1, c)]), Some(1));
+        assert_eq!(selection.anchor, Some(c));
     }
 
     #[test]
