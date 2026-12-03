@@ -1,0 +1,30 @@
+# Linux WebGPU experiment for WPE 2.54.3
+
+This is an isolated engine port, not a browser setting or a deployable fix. The patch uses WebKit's existing WebGPU IPC to request a `wgpu` Vulkan adapter in the GPU process. It does not grant the web process new device access. The current C++ adapter rejects `requestDevice()`; canvas presentation is not implemented. A working native device is not proof that a page can use it.
+
+## Build in the repository's `target` directory
+
+From the repository root, unpack the official `wpewebkit-2.54.3.tar.xz` under `target/halcyon-engine/` after checking its SHA-256: `787afd32ae23eac061621465390f44a462e874a9ebaba0b65521d7237fa8a5e4`. Use the prefix below, not `/usr`. No system package replacement is needed.
+
+```sh
+P="$PWD/prototypes/wpe-webgpu"
+T="$PWD/target/halcyon-engine"
+S="$T/wpewebkit-2.54.3"
+cargo build --manifest-path "$P/native/Cargo.toml" --locked --target-dir "$T/native"
+patch -d "$S" -p1 < "$P/engine.patch"
+cmake -S "$S" -B "$T/build" -G Ninja -DPORT=WPE -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_INSTALL_PREFIX="$T/prefix" -DENABLE_WPE_PLATFORM=ON -DENABLE_WPE_LEGACY_API=OFF \
+  -DENABLE_INTROSPECTION=OFF -DENABLE_DOCUMENTATION=OFF -DENABLE_SPEECH_SYNTHESIS=OFF \
+  -DENABLE_BUBBLEWRAP_SANDBOX=ON -DENABLE_MINIBROWSER=ON \
+  -DWPE_WEBGPU_PROTOTYPE="$P" -DWPE_WEBGPU_NATIVE_DIR="$T/native/debug"
+cmake --build "$T/build" -j6 --target MiniBrowser WebProcess NetworkProcess GPUProcess
+```
+
+Do not set `ENABLE_WEBGPU=ON` to select the Linux backend: in this upstream tree that switch builds the separate Apple WebGPU library. The prototype uses WebCore's existing WebGPU DOM and WebKit's GPU process instead. Only the patched engine changes the default runtime feature. The release browser continues to use its normal engine unless launched explicitly against the test build.
+
+## Acceptance
+
+1. Native only: `cargo test --manifest-path "$P/native/Cargo.toml" --locked --target-dir "$T/native"` requests a real hardware adapter and device.
+2. Engine: a page in an isolated browser must obtain an adapter and device. Verify the library loaded by the UI and the child processes; success in an external browser does not count.
+3. Rendering: `scripts/webgpu_render_check.py` requires GPU readback and visible canvas pixels to change after a trusted click. Do not count adapter discovery as a rendering pass.
+4. Site: load the public Halcyon homepage in the same isolated build and verify that it renders and responds to input. Do not deploy an adapter-only implementation.

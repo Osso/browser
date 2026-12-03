@@ -1,0 +1,209 @@
+--- a/Source/WebCore/page/Navigator.cpp
++++ b/Source/WebCore/page/Navigator.cpp
+@@ -373,7 +373,7 @@
+ 
+ GPU* Navigator::gpu()
+ {
+-#if HAVE(WEBGPU_IMPLEMENTATION)
++#if HAVE(WEBGPU_IMPLEMENTATION) || (PLATFORM(WPE) && ENABLE(GPU_PROCESS))
+     if (!m_gpuForWebGPU) {
+         RefPtr frame = this->frame();
+         if (!frame)
+--- a/Source/WebCore/page/WorkerNavigator.cpp
++++ b/Source/WebCore/page/WorkerNavigator.cpp
+@@ -67,7 +67,7 @@
+ 
+ GPU* WorkerNavigator::gpu()
+ {
+-#if HAVE(WEBGPU_IMPLEMENTATION)
++#if HAVE(WEBGPU_IMPLEMENTATION) || (PLATFORM(WPE) && ENABLE(GPU_PROCESS))
+     if (!m_gpuForWebGPU) {
+         Ref context = downcast<WorkerGlobalScope>(*this->scriptExecutionContext());
+         if (!context->graphicsClient())
+--- a/Source/WebCore/page/Chrome.h
++++ b/Source/WebCore/page/Chrome.h
+@@ -136,7 +136,7 @@
+ #if ENABLE(WEBGL)
+     RefPtr<GraphicsContextGL> createGraphicsContextGL(const GraphicsContextGLAttributes&) const override;
+ #endif
+-#if HAVE(WEBGPU_IMPLEMENTATION)
++#if HAVE(WEBGPU_IMPLEMENTATION) || (PLATFORM(WPE) && ENABLE(GPU_PROCESS))
+     RefPtr<WebGPU::GPU> createGPUForWebGPU() const override;
+ #endif
+     RefPtr<ShapeDetection::BarcodeDetector> createBarcodeDetector(const ShapeDetection::BarcodeDetectorOptions&) const;
+--- a/Source/WebCore/page/Chrome.cpp
++++ b/Source/WebCore/page/Chrome.cpp
+@@ -549,7 +549,7 @@
+     return m_client->createGraphicsContextGL(attributes);
+ }
+ #endif
+-#if HAVE(WEBGPU_IMPLEMENTATION)
++#if HAVE(WEBGPU_IMPLEMENTATION) || (PLATFORM(WPE) && ENABLE(GPU_PROCESS))
+ RefPtr<WebGPU::GPU> Chrome::createGPUForWebGPU() const
+ {
+     return m_client->createGPUForWebGPU();
+--- a/Source/WebCore/page/ChromeClient.h
++++ b/Source/WebCore/page/ChromeClient.h
+@@ -220,7 +220,7 @@
+ enum class TextSuggestionState : uint8_t;
+ }
+ 
+-#if HAVE(WEBGPU_IMPLEMENTATION)
++#if HAVE(WEBGPU_IMPLEMENTATION) || (PLATFORM(WPE) && ENABLE(GPU_PROCESS))
+ namespace WebGPU {
+ class GPU;
+ }
+@@ -466,7 +466,7 @@
+ #if ENABLE(WEBGL)
+     WEBCORE_EXPORT virtual RefPtr<GraphicsContextGL> createGraphicsContextGL(const GraphicsContextGLAttributes&) const;
+ #endif
+-#if HAVE(WEBGPU_IMPLEMENTATION)
++#if HAVE(WEBGPU_IMPLEMENTATION) || (PLATFORM(WPE) && ENABLE(GPU_PROCESS))
+     virtual RefPtr<WebGPU::GPU> createGPUForWebGPU() const { return nullptr; }
+ #endif
+     virtual RefPtr<ShapeDetection::BarcodeDetector> createBarcodeDetector(const ShapeDetection::BarcodeDetectorOptions&) const;
+--- a/Source/WebCore/platform/GraphicsClient.h
++++ b/Source/WebCore/platform/GraphicsClient.h
+@@ -57,7 +57,7 @@
+ #if ENABLE(WEBGL)
+     virtual RefPtr<GraphicsContextGL> createGraphicsContextGL(const GraphicsContextGLAttributes&) const = 0;
+ #endif
+-#if HAVE(WEBGPU_IMPLEMENTATION)
++#if HAVE(WEBGPU_IMPLEMENTATION) || (PLATFORM(WPE) && ENABLE(GPU_PROCESS))
+     virtual RefPtr<WebCore::WebGPU::GPU> createGPUForWebGPU() const = 0;
+ #endif
+ 
+--- a/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.h
++++ b/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.h
+@@ -281,7 +281,7 @@
+ #if ENABLE(WEBGL)
+     RefPtr<WebCore::GraphicsContextGL> createGraphicsContextGL(const WebCore::GraphicsContextGLAttributes&) const final;
+ #endif
+-#if HAVE(WEBGPU_IMPLEMENTATION)
++#if HAVE(WEBGPU_IMPLEMENTATION) || (PLATFORM(WPE) && ENABLE(GPU_PROCESS))
+     RefPtr<WebCore::WebGPU::GPU> createGPUForWebGPU() const final;
+ #endif
+     RefPtr<WebCore::ShapeDetection::BarcodeDetector> createBarcodeDetector(const WebCore::ShapeDetection::BarcodeDetectorOptions&) const final;
+--- a/Source/WebKit/WebProcess/WebCoreSupport/WebWorkerClient.cpp
++++ b/Source/WebKit/WebProcess/WebCoreSupport/WebWorkerClient.cpp
+@@ -61,7 +61,7 @@
+ #if ENABLE(WEBGL)
+     RefPtr<WebCore::GraphicsContextGL> createGraphicsContextGL(const WebCore::GraphicsContextGLAttributes&) const final;
+ #endif
+-#if HAVE(WEBGPU_IMPLEMENTATION)
++#if HAVE(WEBGPU_IMPLEMENTATION) || (PLATFORM(WPE) && ENABLE(GPU_PROCESS))
+     RefPtr<WebCore::WebGPU::GPU> createGPUForWebGPU() const override;
+ #endif
+ private:
+@@ -128,7 +128,7 @@
+ }
+ #endif
+ 
+-#if HAVE(WEBGPU_IMPLEMENTATION)
++#if HAVE(WEBGPU_IMPLEMENTATION) || (PLATFORM(WPE) && ENABLE(GPU_PROCESS))
+ RefPtr<WebCore::WebGPU::GPU> GPUProcessWebWorkerClient::createGPUForWebGPU() const
+ {
+     RefPtr dispatcher = this->dispatcher();
+@@ -194,7 +194,7 @@
+ }
+ #endif
+ 
+-#if HAVE(WEBGPU_IMPLEMENTATION)
++#if HAVE(WEBGPU_IMPLEMENTATION) || (PLATFORM(WPE) && ENABLE(GPU_PROCESS))
+ RefPtr<WebCore::WebGPU::GPU> WebWorkerClient::createGPUForWebGPU() const
+ {
+     return nullptr;
+--- a/Source/WebKit/WebProcess/WebCoreSupport/WebWorkerClient.h
++++ b/Source/WebKit/WebProcess/WebCoreSupport/WebWorkerClient.h
+@@ -64,7 +64,7 @@
+     RefPtr<WebCore::GraphicsContextGL> createGraphicsContextGL(const WebCore::GraphicsContextGLAttributes&) const override;
+ #endif
+ 
+-#if HAVE(WEBGPU_IMPLEMENTATION)
++#if HAVE(WEBGPU_IMPLEMENTATION) || (PLATFORM(WPE) && ENABLE(GPU_PROCESS))
+     RefPtr<WebCore::WebGPU::GPU> createGPUForWebGPU() const override;
+ #endif
+ 
+--- a/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp
++++ b/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp
+@@ -1236,7 +1236,7 @@
+ }
+ #endif
+ 
+-#if HAVE(WEBGPU_IMPLEMENTATION)
++#if HAVE(WEBGPU_IMPLEMENTATION) || (PLATFORM(WPE) && ENABLE(GPU_PROCESS))
+ RefPtr<WebCore::WebGPU::GPU> WebChromeClient::createGPUForWebGPU() const
+ {
+ #if ENABLE(GPU_PROCESS)
+--- a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteGPU.cpp
++++ b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteGPU.cpp
+@@ -50,7 +50,9 @@
+ #include <WebCore/WebGPUPresentationContextDescriptor.h>
+ #include <wtf/threads/BinarySemaphore.h>
+ 
+-#if HAVE(WEBGPU_IMPLEMENTATION)
++#if PLATFORM(WPE)
++#include "WPEWebGPUAdapterPrototype.h"
++#elif HAVE(WEBGPU_IMPLEMENTATION)
+ #include <WebCore/ProcessIdentity.h>
+ #include <WebCore/WebGPUCreateImpl.h>
+ #endif
+@@ -107,7 +109,9 @@
+     streamConnection->open(*this, workQueue);
+     streamConnection->startReceivingMessages(*this, Messages::RemoteGPU::messageReceiverName(), m_identifier.toUInt64());
+ 
+-#if HAVE(WEBGPU_IMPLEMENTATION)
++#if PLATFORM(WPE)
++    auto backing = WebCore::WebGPU::createWPEPrototypeGPU();
++#elif HAVE(WEBGPU_IMPLEMENTATION)
+     // BEWARE: This is a retain cycle.
+     // this owns m_backing, but m_backing contains a callback which has a stong reference to this.
+     // The retain cycle is required because callbacks need to execute even if this is disowned
+--- a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteGPUProxy.cpp
++++ b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteGPUProxy.cpp
+@@ -272,6 +272,10 @@
+ 
+ RefPtr<WebCore::WebGPU::CompositorIntegration> RemoteGPUProxy::createCompositorIntegration()
+ {
++#if PLATFORM(WPE)
++    // The adapter-only prototype has no canvas backing. Do not request one over IPC.
++    return nullptr;
++#else
+     // FIXME: Should we be consulting m_lost?
+ 
+     auto identifier = WebGPUIdentifier::generate();
+@@ -280,6 +284,7 @@
+         return nullptr;
+ 
+     return WebGPU::RemoteCompositorIntegrationProxy::create(*this, m_convertToBackingContext, identifier);
++#endif
+ }
+ 
+ void RemoteGPUProxy::paintToCanvas(WebCore::NativeImage&, const WebCore::IntSize&, WebCore::GraphicsContext&)
+--- a/Source/WebKit/PlatformWPE.cmake
++++ b/Source/WebKit/PlatformWPE.cmake
+@@ -11,6 +11,14 @@
+ if (ENABLE_PDFJS)
+     include(PdfJSGResources.cmake)
+ endif ()
++
++if (NOT ENABLE_GPU_PROCESS)
++    message(FATAL_ERROR "The WPE WebGPU prototype requires the GPU process")
++endif ()
++find_library(WPE_WEBGPU_NATIVE wpe_webgpu_native REQUIRED NO_DEFAULT_PATH PATHS "${WPE_WEBGPU_NATIVE_DIR}")
++list(APPEND WebKit_SOURCES "${WPE_WEBGPU_PROTOTYPE}/webcore/WPEWebGPUAdapterPrototype.cpp")
++list(APPEND WebKit_PRIVATE_INCLUDE_DIRECTORIES "${WPE_WEBGPU_PROTOTYPE}/webcore" "${WPE_WEBGPU_PROTOTYPE}/native/include")
++list(APPEND WebKit_LIBRARIES "${WPE_WEBGPU_NATIVE}")
+ 
+ set(WebKit_OUTPUT_NAME WPEWebKit-${WPE_API_VERSION})
+ set(WebProcess_OUTPUT_NAME WPEWebProcess)
+--- a/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml
++++ b/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml
+@@ -10172,6 +10172,7 @@
+       "ENABLE(WEBGPU_BY_DEFAULT)": true
+       default: false
+     WebKit:
++      "PLATFORM(WPE) && ENABLE(GPU_PROCESS)": true
+       "ENABLE(WEBGPU_BY_DEFAULT)": true
+       default: false
+     WebCore:
