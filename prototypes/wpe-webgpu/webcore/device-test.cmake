@@ -6,6 +6,8 @@ add_executable(WPEWebGPUDeviceTest EXCLUDE_FROM_ALL
     "${device_sources}/WPEWebGPUDevice.cpp"
     "${device_sources}/WPEWebGPUBuffer.cpp"
     "${device_sources}/WPEWebGPUQueue.cpp"
+    "${device_sources}/WPEWebGPUTexture.cpp"
+    "${device_sources}/WPEWebGPUTextureTest.cpp"
 )
 target_include_directories(WPEWebGPUDeviceTest PRIVATE $<TARGET_PROPERTY:WebKit,INCLUDE_DIRECTORIES>)
 target_compile_definitions(WPEWebGPUDeviceTest PRIVATE $<TARGET_PROPERTY:WebKit,COMPILE_DEFINITIONS>)

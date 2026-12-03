@@ -2,6 +2,7 @@
 #include "WPEWebGPUDevice.h"
 
 #include "WPEWebGPUBuffer.h"
+#include "WPEWebGPUTexture.h"
 #include <WebCore/WebGPUBufferDescriptor.h>
 #include <WebCore/WebGPUDeviceDescriptor.h>
 
@@ -9,38 +10,38 @@ namespace WebCore::WebGPU {
 
 namespace {
 
-// wgpu 30.0.2 Limits::defaults(), requested by the native device ABI.
-constexpr uint64_t defaultMaxBufferSize = 256 * 1024 * 1024;
-constexpr uint32_t queueWaitTimeoutMs = 5000;
+    // wgpu 30.0.2 Limits::defaults(), requested by the native device ABI.
+    constexpr uint64_t defaultMaxBufferSize = 256 * 1024 * 1024;
+    constexpr uint32_t queueWaitTimeoutMs = 5000;
 
-bool supportsDescriptor(const DeviceDescriptor& descriptor)
-{
-    if (!descriptor.requiredFeatures.isEmpty())
-        return false;
-
-    for (const auto& limit : descriptor.requiredLimits) {
-        if (limit.key != "maxBufferSize"_s || limit.value > defaultMaxBufferSize)
+    bool supportsDescriptor(const DeviceDescriptor& descriptor)
+    {
+        if (!descriptor.requiredFeatures.isEmpty())
             return false;
-    }
-    return true;
-}
 
-bool validBufferDescriptor(const BufferDescriptor& descriptor)
-{
-    constexpr auto mapRead = static_cast<BufferUsageFlags>(BufferUsage::MapRead);
-    constexpr auto mapWrite = static_cast<BufferUsageFlags>(BufferUsage::MapWrite);
-    constexpr auto copySource = static_cast<BufferUsageFlags>(BufferUsage::CopySource);
-    constexpr auto copyDestination = static_cast<BufferUsageFlags>(BufferUsage::CopyDestination);
-    constexpr auto knownUsageBits = (static_cast<BufferUsageFlags>(BufferUsage::QueryResolve) << 1) - 1;
-    auto usage = descriptor.usage;
-    if (!usage || (usage & ~knownUsageBits) || descriptor.size > defaultMaxBufferSize)
-        return false;
-    if ((usage & mapRead) && (usage & ~(mapRead | copyDestination)))
-        return false;
-    if ((usage & mapWrite) && (usage & ~(mapWrite | copySource)))
-        return false;
-    return !descriptor.mappedAtCreation || !(descriptor.size % 4);
-}
+        for (const auto& limit : descriptor.requiredLimits) {
+            if (limit.key != "maxBufferSize"_s || limit.value > defaultMaxBufferSize)
+                return false;
+        }
+        return true;
+    }
+
+    bool validBufferDescriptor(const BufferDescriptor& descriptor)
+    {
+        constexpr auto mapRead = static_cast<BufferUsageFlags>(BufferUsage::MapRead);
+        constexpr auto mapWrite = static_cast<BufferUsageFlags>(BufferUsage::MapWrite);
+        constexpr auto copySource = static_cast<BufferUsageFlags>(BufferUsage::CopySource);
+        constexpr auto copyDestination = static_cast<BufferUsageFlags>(BufferUsage::CopyDestination);
+        constexpr auto knownUsageBits = (static_cast<BufferUsageFlags>(BufferUsage::QueryResolve) << 1) - 1;
+        auto usage = descriptor.usage;
+        if (!usage || (usage & ~knownUsageBits) || descriptor.size > defaultMaxBufferSize)
+            return false;
+        if ((usage & mapRead) && (usage & ~(mapRead | copyDestination)))
+            return false;
+        if ((usage & mapWrite) && (usage & ~(mapWrite | copySource)))
+            return false;
+        return !descriptor.mappedAtCreation || !(descriptor.size % 4);
+    }
 
 } // anonymous namespace
 
@@ -67,6 +68,8 @@ void WPEPrototypeDeviceState::lose(DeviceLostReason reason)
     // Clear WebCore staging mappings before destroying the underlying device.
     m_buffers.forEach([](Buffer& buffer) { buffer.destroy(); });
     m_buffers.clear();
+    m_textures.forEach([](Texture& texture) { texture.destroy(); });
+    m_textures.clear();
     wpe_webgpu_device_mark_destroyed(m_native.get());
     m_native.reset();
     if (auto callback = std::exchange(m_lostCallback, { }))
@@ -103,6 +106,21 @@ RefPtr<Buffer> WPEPrototypeDeviceState::createBuffer(const BufferDescriptor& des
     }
     m_buffers.add(*buffer);
     return buffer;
+}
+
+RefPtr<Texture> WPEPrototypeDeviceState::createTexture(const TextureDescriptor& descriptor)
+{
+    if (!m_native || !supportsWPEPrototypeTextureDescriptor(m_native.get(), descriptor)) {
+        reportValidationError("Invalid WPE WebGPU texture descriptor or lost device"_s);
+        return nullptr;
+    }
+    auto texture = createWPEPrototypeTexture(m_native.get(), descriptor);
+    if (!texture) {
+        reportInternalError("Native WPE WebGPU texture creation failed"_s);
+        return nullptr;
+    }
+    m_textures.add(*texture);
+    return texture;
 }
 
 void WPEPrototypeDeviceState::pushErrorScope(ErrorFilter filter)

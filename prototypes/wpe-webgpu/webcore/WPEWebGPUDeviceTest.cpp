@@ -6,12 +6,17 @@
 
 #include <WebCore/WebGPUBufferDescriptor.h>
 #include <WebCore/WebGPUDeviceDescriptor.h>
+#include <WebCore/WebGPUTextureDescriptor.h>
+#include <WebCore/WebGPUTextureView.h>
+#include <WebCore/WebGPUTextureViewDescriptor.h>
 #include <array>
 #include <cstdio>
 #include <wtf/Assertions.h>
 #include <wtf/MainThread.h>
 
 using namespace WebCore::WebGPU;
+
+void testWPEPrototypeTexture(wpe_webgpu_device*);
 
 int main()
 {
@@ -86,10 +91,25 @@ int main()
         RELEASE_ASSERT(success && error && std::holds_alternative<Ref<ValidationError>>(*error));
     });
 
+    testWPEPrototypeTexture(state->native());
+    TextureDescriptor image;
+    image.size = Extent3DDict { 31, 19, 1 };
+    image.format = TextureFormat::Bgra8unorm;
+    image.usage = TextureUsage::RenderAttachment;
+    auto texture = state->createTexture(image);
+    RELEASE_ASSERT(texture && texture->createView(std::nullopt));
+    state->pushErrorScope(ErrorFilter::Validation);
+    image.sampleCount = 4;
+    RELEASE_ASSERT(!state->createTexture(image));
+    state->popErrorScope([](bool success, std::optional<Error>&& error) {
+        RELEASE_ASSERT(success && error && std::holds_alternative<Ref<ValidationError>>(*error));
+    });
+
     bool lost = false;
     state->resolveDeviceLostPromise([&](DeviceLostReason reason) { lost = reason == DeviceLostReason::Destroyed; });
     state->lose(DeviceLostReason::Destroyed);
     RELEASE_ASSERT(lost && !state->native());
+    RELEASE_ASSERT(!texture->createView(std::nullopt));
     bool callbackCalled = false;
     buffer->mapAsync(MapMode::Read, 0, 16, [&](bool success) {
         RELEASE_ASSERT(!success);
@@ -99,5 +119,5 @@ int main()
     completed = false;
     queue->onSubmittedWorkDone([&] { completed = true; });
     RELEASE_ASSERT(completed);
-    std::puts("WPE native-backed buffer, queue, error scope and loss smoke passed");
+    std::puts("WPE native-backed buffer, texture, view, queue, error scope and device loss passed");
 }

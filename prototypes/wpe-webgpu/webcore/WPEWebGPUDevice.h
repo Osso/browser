@@ -2,6 +2,7 @@
 
 #include <WebCore/WebGPUBuffer.h>
 #include <WebCore/WebGPUDevice.h>
+#include <WebCore/WebGPUTexture.h>
 #include <memory>
 #include <wpe_webgpu_native.h>
 #include <wtf/WeakHashSet.h>
@@ -9,6 +10,7 @@
 namespace WebCore::WebGPU {
 
 struct DeviceDescriptor;
+struct TextureDescriptor;
 
 // Native-backed subset, usable without exposing a WebCore Device. All state
 // access takes place on the owning WebGPU stream thread. Queue references can
@@ -26,6 +28,7 @@ public:
     void lose(DeviceLostReason);
     bool waitForQueue();
     RefPtr<Buffer> createBuffer(const BufferDescriptor&);
+    RefPtr<Texture> createTexture(const TextureDescriptor&);
     bool ownsBuffer(const Buffer& buffer) const { return m_buffers.contains(buffer); }
 
     void pushErrorScope(ErrorFilter);
@@ -46,6 +49,7 @@ private:
 
     NativeDevice m_native;
     WeakHashSet<Buffer> m_buffers;
+    WeakHashSet<Texture> m_textures;
     Vector<ErrorScope> m_scopes;
     std::optional<Error> m_uncapturedError;
     ErrorCallback m_uncapturedCallback;
