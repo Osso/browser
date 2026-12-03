@@ -211,7 +211,7 @@ Local evidence (not tracked): `/tmp/firefox-sizes-live/measurements.md`, `pixel-
 - [ ] The pinned grid is shared across panels; drag a pinned tab back to the tree to unpin it
 - [x] Click a parent's favicon to fold or unfold the branch; show the folded descendant count (`sidebar_check.py`: `folding`)
 - [x] A direct close cannot close the last tab, by button or middle-click (`smoke.py`: "the last tab cannot be closed"; `sidebar_check.py`: `close_button`)
-- [ ] Branch close cannot close the last tab
+- [x] Right-clicking the close button on a branch that contains every tab leaves its parent and child open. With another root tab present, the same gesture closes the branch and leaves that root open (`sidebar_check.py`: `close_last_branch`).
 - [ ] Moving a branch across panels preserves its pages, containers, tab IDs and surfaces
 
 ### Sidebar header alignment

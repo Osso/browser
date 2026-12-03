@@ -413,6 +413,32 @@ def close_parents(c):
     c.indent(image, rows, "Birch", "Cedar", 0)
 
 
+def close_last_branch(c):
+    c.start("Atlas")
+    _, rows = c.expect_rows("Atlas")
+    c.child("Atlas", "Cedar", rows)
+    image, rows = c.expect_rows("Atlas", "Cedar")
+    c.indent(image, rows, "Cedar", "Atlas", 10)
+
+    def close_atlas_branch(rows):
+        y = rows["Atlas"][1]
+        c.seat.move(135, y)
+        time.sleep(0.3)
+        c.seat.click(SIDEBAR - 17, y, button="right")
+        c.seat.move(*PARK)
+
+    close_atlas_branch(rows)
+    image, rows = c.expect_rows("Atlas", "Cedar", label="last-branch-retained")
+    c.indent(image, rows, "Cedar", "Atlas", 10)
+    c.page("Cedar")
+    # The same gesture must close the branch once another root can survive it.
+    c.add("Birch")
+    _, rows = c.expect_rows("Atlas", "Cedar", "Birch")
+    close_atlas_branch(rows)
+    c.expect_rows("Birch", label="branch-closed-with-sibling")
+    c.page("Birch")
+
+
 def close_button(c):
     c.start()
     c.add("Cedar")
@@ -446,7 +472,7 @@ def close_button(c):
 
 CASES = [ctrl_t, middle_link, middle_plus, folding, dragging, move_panel,
          address_in_empty_panel, pin,
-         wheel, close_parents, close_button]
+         wheel, close_parents, close_button, close_last_branch]
 
 
 def run_case(case, binary, base, out, prefs=""):
