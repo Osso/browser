@@ -102,12 +102,19 @@ def measure_churn(startup: str, churn_log: str) -> dict[str, bool]:
     print(f"{startup_registries} registry requests at startup, {churn_registries} during "
           f"{resizes} size changes ({CYCLES} churn cycles, {churn_imports} DMA-BUF imports)")
     return {
-        "Mesa Vulkan queried formats and present modes at startup":
-            set(VULKAN_QUERY.findall(startup)) == {"formats", "present modes"},
+        "Mesa Vulkan queried formats and present modes at startup": set(
+            VULKAN_QUERY.findall(startup)
+        )
+        == {"formats", "present modes"},
         "DMA-BUF imports during resize and tab churn": churn_imports >= CYCLES,
         "compositor applied size changes": resizes >= CYCLES,
         "no new registries during resize and tab churn": churn_registries == 0,
     }
+
+
+def first_presenter_error(log):
+    return next((line for line in log.splitlines()
+                 if "presenter events:" in line or "Failed to render frame:" in line), None)
 
 
 def main():
@@ -129,11 +136,14 @@ def main():
     imports, frames, peak = measure_buffers(log)
     print(f"attachments by surface: {dict(frames)}; {imports} imports; {peak} live at peak")
     print(f"FD count: {fds[0]} before, {fds[-1]} after, {max(fds)} at peak ({len(fds)} samples)")
+    error = first_presenter_error(log)
+    if error:
+        print(f"First presenter error: {error}")
     checks = {
         "both tab surfaces presented repeatedly": both_surfaces_presented_repeatedly(frames),
         "live DMA-BUFs stayed bounded": peak <= MAX_LIVE_BUFFERS,
         "FD count stayed bounded": max(fds) <= fds[0] + FD_HEADROOM,
-        "no presenter errors during close": "presenter events:" not in log,
+        "no presenter or frame errors from startup through close": error is None,
         **measure_churn(startup, churn_log),
     }
     for name, ok in checks.items():

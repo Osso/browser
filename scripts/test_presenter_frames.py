@@ -3,12 +3,24 @@ import unittest
 from presenter_lifetime_check import (
     CYCLES,
     both_surfaces_presented_repeatedly,
+    first_presenter_error,
     measure_buffers,
     measure_churn,
 )
 
 
 class PresenterFrameEvidenceTest(unittest.TestCase):
+    def test_frame_and_event_failures_report_the_first_diagnostic(self):
+        frame = "Failed to render frame: view has no surface"
+        event = "[ERROR browser::presenter] presenter events: broken pipe"
+        healthy = "[INFO browser::stats] present: 60.0 frames/s, 0.1 ms/frame"
+        self.assertIsNone(first_presenter_error(healthy))
+        for first, second in ((frame, event), (event, frame)):
+            with self.subTest(first=first):
+                self.assertEqual(
+                    first_presenter_error("\n".join((healthy, first, second))), first
+                )
+
     def test_startup_imports_do_not_count_toward_the_resize_check(self):
         imports = "".join(
             f"zwp_linux_buffer_params_v1#3.created(new id wl_buffer#{i})\n"
