@@ -364,21 +364,32 @@ impl Bookmarks {
     }
 
     fn validate(&self) -> Result<()> {
-        let ids: HashSet<_> = self.nodes.iter().map(|node| node.id).collect();
-        ensure!(!ids.contains(&0), "invalid bookmark ID");
-        ensure!(ids.len() == self.nodes.len(), "duplicate bookmark ID");
+        let by_id: HashMap<_, _> = self.nodes.iter().map(|node| (node.id, node)).collect();
+        ensure!(!by_id.contains_key(&0), "invalid bookmark ID");
+        ensure!(by_id.len() == self.nodes.len(), "duplicate bookmark ID");
         ensure!(
-            ids.iter().all(|&id| id < self.next_id),
+            by_id.keys().all(|&id| id < self.next_id),
             "invalid next bookmark ID"
         );
         let roots = Self::default();
         for root in &roots.nodes {
-            ensure!(self.node(root.id) == Some(root), "invalid bookmark root");
+            ensure!(
+                by_id.get(&root.id).copied() == Some(root),
+                "invalid bookmark root"
+            );
         }
         for node in self.nodes.iter().filter(|node| node.id > OTHER) {
-            self.validate_child(node)?;
+            validate_content(node.kind, &node.title, node.url.as_deref())?;
+            let parent = node.parent.context("bookmark is missing or is a root")?;
+            ensure!(
+                by_id
+                    .get(&parent)
+                    .is_some_and(|node| node.kind == Kind::Folder),
+                "bookmark parent is not a folder"
+            );
         }
-        for (parent, children) in self.child_lists() {
+        let child_lists = self.child_lists();
+        for (parent, children) in &child_lists {
             let contiguous = children
                 .iter()
                 .enumerate()
@@ -388,21 +399,25 @@ impl Bookmarks {
                 "invalid child order in bookmark folder {parent}"
             );
         }
+        // With a valid parent for each nonroot, a disconnected branch must contain a cycle.
+        ensure!(
+            count_rooted_nodes(&child_lists) == self.nodes.len(),
+            "cyclic bookmark ancestry"
+        );
         Ok(())
     }
+}
 
-    fn validate_child(&self, node: &Node) -> Result<()> {
-        validate_content(node.kind, &node.title, node.url.as_deref())?;
-        let mut seen = HashSet::from([node.id]);
-        let mut id = node.id;
-        while id > OTHER {
-            let parent = self.parent(id)?;
-            ensure!(self.is_folder(parent), "bookmark parent is not a folder");
-            ensure!(seen.insert(parent), "cyclic bookmark ancestry");
-            id = parent;
+fn count_rooted_nodes(children: &HashMap<BookmarkId, Vec<&Node>>) -> usize {
+    let mut pending: Vec<_> = ROOTS.iter().map(|&(id, _)| id).collect();
+    let mut count = 0;
+    while let Some(id) = pending.pop() {
+        count += 1;
+        if let Some(branch) = children.get(&id) {
+            pending.extend(branch.iter().map(|node| node.id));
         }
-        Ok(())
     }
+    count
 }
 
 fn validate_content(kind: Kind, title: &str, url: Option<&str>) -> Result<()> {
@@ -493,6 +508,33 @@ mod tests {
         assert_eq!((entry.title.as_str(), entry.added), ("New", 456));
         assert!(saved.contains_url("https://example.net"));
         assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn loading_rejects_disconnected_cycles_and_invalid_parents() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bookmarks.json");
+        let mut tree = Bookmarks::default();
+        let bookmark = link(&mut tree, "Link", "https://example.org");
+        let outer = folder(&mut tree, OTHER, "Outer");
+        let inner = folder(&mut tree, outer, "Inner");
+        for (parent, message) in [
+            (inner, "cyclic bookmark ancestry"),
+            (bookmark, "bookmark parent is not a folder"),
+            (999, "bookmark parent is not a folder"),
+        ] {
+            let mut broken = tree.clone();
+            let moved = broken
+                .nodes
+                .iter_mut()
+                .find(|node| node.id == outer)
+                .unwrap();
+            moved.parent = Some(parent);
+            moved.index = 0;
+            broken.save(&path).unwrap();
+            let error = Bookmarks::load(&path).unwrap_err();
+            assert!(format!("{error:#}").contains(message), "{error:#}");
+        }
     }
 
     #[test]
