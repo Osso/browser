@@ -290,19 +290,34 @@ def middle_plus(c):
 
 
 def folding(c):
-    c.start()
-    _, rows = c.expect_rows("Atlas")
+    c.start("Birch")
+    c.add("Atlas")
+    _, rows = c.expect_rows("Birch", "Atlas")
     c.child("Atlas", "Cedar", rows)
-    _, rows = c.expect_rows("Atlas", "Cedar")
+    _, rows = c.expect_rows("Birch", "Atlas", "Cedar")
+    c.child("Cedar", "Delta", rows)
+    image, rows = c.expect_rows("Birch", "Atlas", "Cedar", "Delta")
+    c.indent(image, rows, "Delta", "Cedar", 10)
+
+    def expect_count(image, row, expected):
+        x, y = row
+        value = digit(image, (x - 14, y + 4, 12, 12))
+        c.observe(image, descendant_count=value)
+        require(value == str(expected), f"expected {expected} folded descendants, saw {value!r}")
+
+    c.fold("Cedar", rows)
+    image, rows = c.expect_rows("Birch", "Atlas", "Cedar", label="child-folded")
+    expect_count(image, rows["Cedar"], 1)
     c.fold("Atlas", rows)
-    image, rows = c.expect_rows("Atlas", label="folded")
-    x, y = rows["Atlas"]
-    value = digit(image, (x - 14, y + 4, 12, 12))
-    c.observe(image, child_count=value)
-    require(value == "1", f"folded child count OCR was {value!r}")
+    image, rows = c.expect_rows("Birch", "Atlas", label="parent-folded")
+    expect_count(image, rows["Atlas"], 2)
     c.fold("Atlas", rows)
-    image, rows = c.expect_rows("Atlas", "Cedar", label="unfolded")
+    image, rows = c.expect_rows("Birch", "Atlas", "Cedar", label="child-still-folded")
+    expect_count(image, rows["Cedar"], 1)
+    c.fold("Cedar", rows)
+    image, rows = c.expect_rows("Birch", "Atlas", "Cedar", "Delta", label="unfolded")
     c.indent(image, rows, "Cedar", "Atlas", 10)
+    c.indent(image, rows, "Delta", "Cedar", 10)
 
 
 def dragging(c):
