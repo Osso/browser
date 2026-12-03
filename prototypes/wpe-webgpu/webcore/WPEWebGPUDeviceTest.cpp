@@ -5,7 +5,10 @@
 #include "WPEWebGPUDevice.h"
 #include "WPEWebGPUQueue.h"
 
+#include <WebCore/WebGPUBindGroupLayoutDescriptor.h>
 #include <WebCore/WebGPUBufferDescriptor.h>
+#include <WebCore/WebGPUComputePassEncoder.h>
+#include <WebCore/WebGPURenderPassEncoder.h>
 #include <WebCore/WebGPUCommandBufferDescriptor.h>
 #include <WebCore/WebGPUCommandEncoder.h>
 #include <WebCore/WebGPUDeviceDescriptor.h>
@@ -34,6 +37,36 @@ static void expectValidationError(WPEPrototypeDeviceState& state)
     });
 }
 
+// Mirror RemoteDeviceProxy's startup order. Error objects must survive use and
+// destruction without doing GPU work or leaving a validation error at startup.
+static void testDeviceBootstrap(WPEPrototypeDeviceState& state, Queue& queue)
+{
+    state.pushErrorScope(ErrorFilter::Validation);
+    state.pauseAllErrorReporting(true);
+    auto encoder = createWPEPrototypeCommandEncoder(state);
+    RELEASE_ASSERT(encoder);
+    auto render = encoder->beginRenderPass({ });
+    auto compute = encoder->beginComputePass(std::nullopt);
+    auto commands = encoder->finish({ });
+    auto empty = state.createBindGroupLayout({ });
+    RELEASE_ASSERT(render && compute && commands && empty && state.isValidBindGroupLayout(*empty));
+    render->end();
+    compute->end();
+    queue.submit({ *commands });
+    state.pauseAllErrorReporting(false);
+    state.popErrorScope([](bool ok, std::optional<Error>&& error) { RELEASE_ASSERT(ok && !error); });
+
+    state.pushErrorScope(ErrorFilter::Validation);
+    render->draw(3, 1, 0, 0);
+    expectValidationError(state);
+    state.pushErrorScope(ErrorFilter::Validation);
+    compute->dispatch(1, 1, 1);
+    expectValidationError(state);
+    state.pushErrorScope(ErrorFilter::Validation);
+    queue.submit({ *commands });
+    expectValidationError(state);
+}
+
 static void testCommandCopy(WPEPrototypeDeviceState& state, Queue& queue, Buffer& destination)
 {
     BufferDescriptor descriptor;
@@ -49,8 +82,16 @@ static void testCommandCopy(WPEPrototypeDeviceState& state, Queue& queue, Buffer
     auto command = encoder->finish({ });
     RELEASE_ASSERT(command);
     state.pushErrorScope(ErrorFilter::Validation);
-    RELEASE_ASSERT(!encoder->finish({ }));
+    auto invalidCommands = encoder->finish({ });
+    RELEASE_ASSERT(invalidCommands);
     expectValidationError(state);
+    state.pushErrorScope(ErrorFilter::Validation);
+    queue.submit({ *command, *invalidCommands });
+    expectValidationError(state);
+    destination.mapAsync(MapMode::Read, 0, 16, [](bool ok) { RELEASE_ASSERT(ok); });
+    constexpr std::array<uint8_t, 16> before { 1, 2, 3, 4, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8 };
+    destination.getMappedRange(0, 16, [&](auto data) { RELEASE_ASSERT(std::ranges::equal(data, before)); });
+    destination.unmap();
 
     state.pushErrorScope(ErrorFilter::Validation);
     queue.submit({ *command, *command });
@@ -71,7 +112,7 @@ static void testCommandCopy(WPEPrototypeDeviceState& state, Queue& queue, Buffer
     RELEASE_ASSERT(invalid);
     state.pushErrorScope(ErrorFilter::Validation);
     invalid->copyBufferToBuffer(*source, 3, destination, 0, 4);
-    RELEASE_ASSERT(!invalid->finish({ }));
+    RELEASE_ASSERT(invalid->finish({ })); // Typed error buffer, not executable commands.
     expectValidationError(state);
 }
 
@@ -96,6 +137,7 @@ int main()
     auto state = createWPEPrototypeDeviceState(adapter.get(), descriptor);
     RELEASE_ASSERT(state);
     auto queue = createWPEPrototypeQueue(*state);
+    testDeviceBootstrap(*state, queue);
 
     BufferDescriptor bufferDescriptor;
     bufferDescriptor.size = 16;

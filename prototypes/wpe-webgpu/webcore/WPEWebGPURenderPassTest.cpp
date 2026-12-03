@@ -110,13 +110,21 @@ void testWPEPrototypeRenderPass(WPEPrototypeDeviceState& state, Queue& queue)
         RELEASE_ASSERT(abandoned);
     }
     state.pushErrorScope(ErrorFilter::Validation);
-    RELEASE_ASSERT(!abandonedEncoder->finish({ }));
+    auto abandonedCommands = abandonedEncoder->finish({ });
+    RELEASE_ASSERT(abandonedCommands);
+    assertError(state);
+    state.pushErrorScope(ErrorFilter::Validation);
+    queue.submit({ *abandonedCommands });
     assertError(state);
     auto unfinished = createWPEPrototypeCommandEncoder(state);
     auto openPass = unfinished->beginRenderPass(source);
     RELEASE_ASSERT(openPass);
     state.pushErrorScope(ErrorFilter::Validation);
-    RELEASE_ASSERT(!unfinished->finish({ }));
+    auto unfinishedCommands = unfinished->finish({ });
+    RELEASE_ASSERT(unfinishedCommands);
+    assertError(state);
+    state.pushErrorScope(ErrorFilter::Validation);
+    queue.submit({ *unfinishedCommands });
     assertError(state);
     openPass->end();
 }
