@@ -2,6 +2,8 @@
 #include "WPEWebGPUDevice.h"
 
 #include "WPEWebGPUBuffer.h"
+#include "WPEWebGPURenderPipeline.h"
+#include "WPEWebGPUShaderModule.h"
 #include "WPEWebGPUTexture.h"
 #include <WebCore/WebGPUBufferDescriptor.h>
 #include <WebCore/WebGPUDeviceDescriptor.h>
@@ -84,6 +86,9 @@ void WPEPrototypeDeviceState::lose(DeviceLostReason reason)
     m_buffers.clear();
     m_textures.forEach([](Texture& texture) { texture.destroy(); });
     m_textures.clear();
+    m_views.clear();
+    m_shaders.clear();
+    m_pipelines.clear();
     m_commands.clear();
     wpe_webgpu_device_mark_destroyed(m_native.get());
     m_native.reset();
@@ -161,13 +166,31 @@ RefPtr<Texture> WPEPrototypeDeviceState::createTexture(const TextureDescriptor& 
         reportValidationError("Invalid WPE WebGPU texture descriptor or lost device"_s);
         return nullptr;
     }
-    auto texture = createWPEPrototypeTexture(m_native.get(), descriptor);
+    auto texture = createWPEPrototypeTexture(m_native.get(), descriptor, this);
     if (!texture) {
         reportInternalError("Native WPE WebGPU texture creation failed"_s);
         return nullptr;
     }
     m_textures.add(*texture);
     return texture;
+}
+
+RefPtr<ShaderModule> WPEPrototypeDeviceState::createShaderModule(const ShaderModuleDescriptor& descriptor)
+{
+    auto module = createWPEPrototypeShaderModule(native(), descriptor);
+    if (module)
+        m_shaders.add(*module);
+    return module;
+}
+
+RefPtr<RenderPipeline> WPEPrototypeDeviceState::createRenderPipeline(const RenderPipelineDescriptor& descriptor)
+{
+    if (!native())
+        return nullptr;
+    auto pipeline = createWPEPrototypeRenderPipeline(*this, descriptor);
+    if (pipeline)
+        m_pipelines.add(*pipeline);
+    return pipeline;
 }
 
 void WPEPrototypeDeviceState::pushErrorScope(ErrorFilter filter)

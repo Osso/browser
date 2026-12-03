@@ -21,6 +21,8 @@ using namespace WebCore::WebGPU;
 
 void testWPEPrototypeShaderModule(wpe_webgpu_device*);
 void testWPEPrototypePipeline(wpe_webgpu_device*);
+void testWPEPrototypePipelineDescriptor(WPEPrototypeDeviceState&);
+void testWPEPrototypeRenderPass(WPEPrototypeDeviceState&, Queue&);
 void testWPEPrototypeTexture(wpe_webgpu_device*);
 void testWPEPrototypeTextureCopy(WPEPrototypeDeviceState&, Queue&);
 
@@ -148,6 +150,8 @@ int main()
 
     testWPEPrototypeShaderModule(state->native());
     testWPEPrototypePipeline(state->native());
+    testWPEPrototypePipelineDescriptor(*state);
+    testWPEPrototypeRenderPass(*state, queue);
     testWPEPrototypeTexture(state->native());
     testWPEPrototypeTextureCopy(*state, queue);
     TextureDescriptor image;
@@ -177,5 +181,5 @@ int main()
     completed = false;
     queue->onSubmittedWorkDone([&] { completed = true; });
     RELEASE_ASSERT(completed);
-    std::puts("WPE native-backed buffer, texture, view, command copy, submission, error scope and device loss passed");
+    std::puts("WPE native-backed shader, pipeline, render pass, pixel readback, queue and device checks passed");
 }

@@ -94,6 +94,8 @@ public:
     {
     }
 
+    wpe_webgpu_texture_view* native() const { return m_backing.get(); }
+
 private:
     void setLabelInternal(const String&) final { } // WebCore retains the label.
 
@@ -102,10 +104,11 @@ private:
 
 class WPEWebGPUTexture final : public Texture {
 public:
-    WPEWebGPUTexture(NativeTexture&& backing, TextureFormat format, TextureUsageFlags usage)
+    WPEWebGPUTexture(NativeTexture&& backing, TextureFormat format, TextureUsageFlags usage, WPEPrototypeDeviceState* owner)
         : m_backing(WTF::move(backing))
         , m_format(format)
         , m_usage(usage)
+        , m_owner(owner)
     {
     }
 
@@ -120,6 +123,8 @@ private:
         if (!backing)
             return nullptr;
         auto view = adoptRef(*new WPEWebGPUTextureView(WTF::move(backing)));
+        if (m_owner)
+            m_owner->m_views.add(view.get());
         if (descriptor)
             view->setLabel(String { descriptor->label });
         return view;
@@ -132,6 +137,7 @@ private:
     NativeTexture m_backing;
     TextureFormat m_format;
     TextureUsageFlags m_usage;
+    RefPtr<WPEPrototypeDeviceState> m_owner;
 };
 
 wpe_webgpu_texture* WPEPrototypeDeviceState::nativeTexture(const Texture& texture) const
@@ -141,13 +147,20 @@ wpe_webgpu_texture* WPEPrototypeDeviceState::nativeTexture(const Texture& textur
     return static_cast<const WPEWebGPUTexture&>(texture).native();
 }
 
+wpe_webgpu_texture_view* WPEPrototypeDeviceState::nativeView(const TextureView& view) const
+{
+    if (!native() || !m_views.contains(view))
+        return nullptr;
+    return static_cast<const WPEWebGPUTextureView&>(view).native();
+}
+
 bool supportsWPEPrototypeTextureDescriptor(wpe_webgpu_device* device, const TextureDescriptor& descriptor)
 {
     auto resolved = resolveDescriptor(descriptor);
     return resolved && wpe_webgpu_texture_descriptor_supported(device, &*resolved);
 }
 
-RefPtr<Texture> createWPEPrototypeTexture(wpe_webgpu_device* device, const TextureDescriptor& descriptor)
+RefPtr<Texture> createWPEPrototypeTexture(wpe_webgpu_device* device, const TextureDescriptor& descriptor, WPEPrototypeDeviceState* owner)
 {
     auto resolved = resolveDescriptor(descriptor);
     if (!resolved)
@@ -155,7 +168,7 @@ RefPtr<Texture> createWPEPrototypeTexture(wpe_webgpu_device* device, const Textu
     NativeTexture backing(wpe_webgpu_texture_create(device, &*resolved), wpe_webgpu_texture_release);
     if (!backing)
         return nullptr;
-    auto texture = adoptRef(*new WPEWebGPUTexture(WTF::move(backing), descriptor.format, descriptor.usage));
+    auto texture = adoptRef(*new WPEWebGPUTexture(WTF::move(backing), descriptor.format, descriptor.usage, owner));
     texture->setLabel(String { descriptor.label });
     return texture;
 }

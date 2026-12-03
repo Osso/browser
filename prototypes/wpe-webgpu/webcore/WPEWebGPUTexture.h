@@ -6,6 +6,7 @@
 
 namespace WebCore::WebGPU {
 
+class WPEPrototypeDeviceState;
 struct ImageCopyTexture;
 struct TextureDescriptor;
 
@@ -20,6 +21,6 @@ std::optional<WPEPrototypeTextureRegion> resolveWPEPrototypeTextureRegion(const 
 // Only single-layer, single-mip, single-sample 2D RGBA8/BGRA8 textures and
 // default-equivalent views. Unsupported or invalid descriptors return null.
 bool supportsWPEPrototypeTextureDescriptor(wpe_webgpu_device*, const TextureDescriptor&);
-RefPtr<Texture> createWPEPrototypeTexture(wpe_webgpu_device*, const TextureDescriptor&);
+RefPtr<Texture> createWPEPrototypeTexture(wpe_webgpu_device*, const TextureDescriptor&, WPEPrototypeDeviceState* owner = nullptr);
 
 } // namespace WebCore::WebGPU

@@ -1,6 +1,8 @@
 #include "config.h"
 #include "WPEWebGPUShaderModule.h"
 
+#include "WPEWebGPUDevice.h"
+
 #include <WebCore/WebGPUCompilationInfo.h>
 #include <WebCore/WebGPUShaderModuleDescriptor.h>
 #include <memory>
@@ -33,6 +35,8 @@ public:
     {
     }
 
+    wpe_webgpu_shader_module* native() const { return m_backing.get(); }
+
 private:
     void compilationInfo(CompletionHandler<void(Ref<CompilationInfo>&&)>&& callback) final
     {
@@ -53,6 +57,13 @@ private:
 };
 
 } // anonymous namespace
+
+wpe_webgpu_shader_module* WPEPrototypeDeviceState::nativeShader(const ShaderModule& module) const
+{
+    if (!native() || !m_shaders.contains(module))
+        return nullptr;
+    return static_cast<const WPEWebGPUShaderModule&>(module).native();
+}
 
 RefPtr<ShaderModule> createWPEPrototypeShaderModule(wpe_webgpu_device* device, const ShaderModuleDescriptor& descriptor)
 {

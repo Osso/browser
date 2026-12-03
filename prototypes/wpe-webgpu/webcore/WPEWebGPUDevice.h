@@ -3,15 +3,20 @@
 #include <WebCore/WebGPUBuffer.h>
 #include <WebCore/WebGPUCommandBuffer.h>
 #include <WebCore/WebGPUDevice.h>
+#include <WebCore/WebGPURenderPipeline.h>
+#include <WebCore/WebGPUShaderModule.h>
 #include <WebCore/WebGPUTexture.h>
+#include <WebCore/WebGPUTextureView.h>
 #include <memory>
-#include <wpe_webgpu_command.h>
+#include <wpe_webgpu_pipeline.h>
 #include <wtf/WeakHashSet.h>
 
 namespace WebCore::WebGPU {
 
 struct DeviceDescriptor;
 struct TextureDescriptor;
+struct ShaderModuleDescriptor;
+struct RenderPipelineDescriptor;
 
 // Native-backed subset, usable without exposing a WebCore Device. All state
 // access takes place on the owning WebGPU stream thread. Queue references can
@@ -33,6 +38,11 @@ public:
     bool ownsBuffer(const Buffer& buffer) const { return m_buffers.contains(buffer); }
     wpe_webgpu_buffer* nativeBuffer(const Buffer&) const;
     wpe_webgpu_texture* nativeTexture(const Texture&) const;
+    wpe_webgpu_texture_view* nativeView(const TextureView&) const;
+    wpe_webgpu_shader_module* nativeShader(const ShaderModule&) const;
+    wpe_webgpu_render_pipeline* nativePipeline(const RenderPipeline&) const;
+    RefPtr<ShaderModule> createShaderModule(const ShaderModuleDescriptor&);
+    RefPtr<RenderPipeline> createRenderPipeline(const RenderPipelineDescriptor&);
     RefPtr<CommandBuffer> adoptCommandBuffer(wpe_webgpu_command_buffer*);
     void submit(const Vector<Ref<CommandBuffer>>&);
 
@@ -55,6 +65,10 @@ private:
     NativeDevice m_native;
     WeakHashSet<Buffer> m_buffers;
     WeakHashSet<Texture> m_textures;
+    friend class WPEWebGPUTexture;
+    WeakHashSet<TextureView> m_views;
+    WeakHashSet<ShaderModule> m_shaders;
+    WeakHashSet<RenderPipeline> m_pipelines;
     WeakHashSet<CommandBuffer> m_commands;
     Vector<ErrorScope> m_scopes;
     std::optional<Error> m_uncapturedError;
