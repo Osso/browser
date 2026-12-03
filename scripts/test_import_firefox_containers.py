@@ -88,6 +88,10 @@ class ImportFirefoxContainersTest(unittest.TestCase):
                 "icon": "briefcase",
             },
             {
+                "userContextId": 100,
+                "name": "Not marked public",
+            },
+            {
                 "userContextId": 99,
                 "name": "Private",
                 "public": False,
@@ -209,6 +213,15 @@ class ImportFirefoxContainersTest(unittest.TestCase):
             ([], "identities must be an array"),
             ({"identities": {}}, "identities must be an array"),
             ({"identities": [None]}, "identities[0] must be an object"),
+            (
+                {"identities": [{"public": "true"}]},
+                "identities[0].public must be a boolean",
+            ),
+            ({"identities": [{"public": 1}]}, "identities[0].public must be a boolean"),
+            (
+                {"identities": [{"public": None}]},
+                "identities[0].public must be a boolean",
+            ),
             (
                 {"identities": [{"public": True, "userContextId": True}]},
                 "identities[0].userContextId must be an integer",

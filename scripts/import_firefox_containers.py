@@ -246,7 +246,12 @@ def read_public_identities(path):
     for index, item in enumerate(identities):
         if not isinstance(item, dict):
             raise ValueError(f"containers.json: identities[{index}] must be an object")
-        if item.get("public") is not True:
+        visible = item.get("public", False)
+        if not isinstance(visible, bool):
+            raise ValueError(
+                f"containers.json: identities[{index}].public must be a boolean"
+            )
+        if not visible:
             continue
         context_id = item.get("userContextId")
         if type(context_id) is not int:
