@@ -207,8 +207,15 @@ RefPtr<BindGroupLayout> WPEPrototypeDeviceState::createBindGroupLayout(const Bin
 
 bool WPEPrototypeDeviceState::isValidBindGroupLayout(const BindGroupLayout& layout) const
 {
-    return m_bindGroupLayouts.contains(layout)
-        && wpe_webgpu_bind_group_layout_is_valid(native(), static_cast<const WPEWebGPUBindGroupLayout&>(layout).native());
+    return !!nativeLayout(layout);
+}
+
+wpe_webgpu_bind_group_layout* WPEPrototypeDeviceState::nativeLayout(const BindGroupLayout& layout) const
+{
+    if (!native() || !m_bindGroupLayouts.contains(layout))
+        return nullptr;
+    auto* backing = static_cast<const WPEWebGPUBindGroupLayout&>(layout).native();
+    return wpe_webgpu_bind_group_layout_is_valid(native(), backing) ? backing : nullptr;
 }
 
 RefPtr<PipelineLayout> WPEPrototypeDeviceState::createPipelineLayout(const PipelineLayoutDescriptor& descriptor)
@@ -222,11 +229,12 @@ RefPtr<PipelineLayout> WPEPrototypeDeviceState::createPipelineLayout(const Pipel
     if (descriptor.bindGroupLayouts) {
         Vector<const wpe_webgpu_bind_group_layout*> groups;
         for (auto& group : *descriptor.bindGroupLayouts) {
-            if (!isValidBindGroupLayout(group.get())) {
+            auto* nativeGroup = nativeLayout(group.get());
+            if (!nativeGroup) {
                 reportValidationError("Invalid WPE WebGPU pipeline bind group layout"_s);
                 return nullptr;
             }
-            groups.append(static_cast<const WPEWebGPUBindGroupLayout&>(group.get()).native());
+            groups.append(nativeGroup);
         }
         backing.reset(wpe_webgpu_pipeline_layout_create(native(), groups.span().data(), groups.size()));
         if (!backing) {

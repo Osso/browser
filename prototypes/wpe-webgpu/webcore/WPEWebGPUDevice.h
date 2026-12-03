@@ -1,5 +1,6 @@
 #pragma once
 
+#include <WebCore/WebGPUBindGroup.h>
 #include <WebCore/WebGPUBindGroupLayout.h>
 #include <WebCore/WebGPUBuffer.h>
 #include <WebCore/WebGPUCommandBuffer.h>
@@ -18,8 +19,11 @@
 #include <wpe_webgpu_pipeline.h>
 #include <wtf/WeakHashSet.h>
 
+struct wpe_webgpu_bind_group;
+
 namespace WebCore::WebGPU {
 
+struct BindGroupDescriptor;
 struct BindGroupLayoutDescriptor;
 struct DeviceDescriptor;
 struct PipelineLayoutDescriptor;
@@ -71,6 +75,9 @@ public:
     RefPtr<RenderPipeline> createRenderPipeline(const RenderPipelineDescriptor&);
     RefPtr<BindGroupLayout> createBindGroupLayout(const BindGroupLayoutDescriptor&);
     bool isValidBindGroupLayout(const BindGroupLayout&) const;
+    wpe_webgpu_bind_group_layout* nativeLayout(const BindGroupLayout&) const;
+    RefPtr<BindGroup> createBindGroup(const BindGroupDescriptor&);
+    wpe_webgpu_bind_group* nativeBindGroup(const BindGroup&) const;
     RefPtr<PipelineLayout> createPipelineLayout(const PipelineLayoutDescriptor&);
     std::optional<const wpe_webgpu_pipeline_layout*> resolvePipelineLayout(const WeakPtr<PipelineLayout>&) const;
     RefPtr<CommandBuffer> adoptCommandBuffer(wpe_webgpu_command_buffer*);
@@ -104,6 +111,7 @@ private:
     friend class WPEWebGPURenderPipeline;
     Ref<BindGroupLayout> adoptBindGroupLayout(wpe_webgpu_bind_group_layout*);
     WeakHashSet<BindGroupLayout> m_bindGroupLayouts;
+    WeakHashSet<BindGroup> m_bindGroups;
     WeakHashSet<PipelineLayout> m_pipelineLayouts;
     WeakHashSet<CommandBuffer> m_commands;
     Vector<ErrorScope> m_scopes;
