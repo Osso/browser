@@ -314,16 +314,26 @@ class Seat:
             window = json.loads(self.run("niri", "msg", "--json", "focused-window"))
             if window is not None and window["app_id"] == app_id:
                 return
+            if (status := self._app_exit_status()) is not None:
+                raise RuntimeError(
+                    f"app exited with status {status} before {app_id} was focused; "
+                    f"see {self.out / 'app.log'}"
+                )
             time.sleep(0.15)
         raise RuntimeError(f"no focused {app_id} window; see {self.out / 'app.log'}")
 
+    def _app_exit_status(self) -> int | None:
+        try:
+            line = (self.runtime / "app.status").read_text()
+        except FileNotFoundError:
+            return None
+        return int(line) if line.endswith("\n") else None
+
     def wait_for_app_exit(self, timeout=10.0):
         log = self.out / "app.log"
-        record = self.runtime / "app.status"
         deadline = time.monotonic() + timeout
         while True:
-            if record.exists() and (line := record.read_text()).endswith("\n"):
-                status = int(line)
+            if (status := self._app_exit_status()) is not None:
                 if status:
                     raise AssertionError(f"app exited with status {status}; see {log}")
                 return

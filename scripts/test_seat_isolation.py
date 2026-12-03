@@ -211,6 +211,26 @@ class CompositorIsolationTest(unittest.TestCase):
             self.assertIn("argument with spaces", lines)
             self.assertIn("app exit status 17", lines)
 
+    def test_window_wait_reports_early_app_exit_while_compositor_is_alive(self):
+        for status in (0, 17):
+            with (
+                self.subTest(status=status),
+                Seat(
+                    [sys.executable, "-c", f"raise SystemExit({status})"],
+                    self.out,
+                    renderer="pixman",
+                    scale=1,
+                ) as seat,
+            ):
+                start = time.monotonic()
+                with self.assertRaisesRegex(
+                    RuntimeError, f"status {status} before browser was focused"
+                ) as caught:
+                    seat.wait_for_window("browser", timeout=10)
+                self.assertLess(time.monotonic() - start, 5)
+                self.assertIn(str(self.out / "app.log"), str(caught.exception))
+                self.assertTrue(seat.alive())
+
     def test_running_app_has_no_exit_status(self):
         with Seat(["sleep", "30"], self.out, renderer="pixman", scale=1) as seat:
             with self.assertRaisesRegex(AssertionError, "no app exit status recorded"):
