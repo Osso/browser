@@ -6,8 +6,9 @@ import unittest
 from contextlib import closing
 from http.client import HTTPConnection
 from pathlib import Path
+from unittest.mock import patch
 
-from seat import serve_fixtures
+from seat import FixtureServer, serve_fixtures
 
 
 class FixtureRangeTest(unittest.TestCase):
@@ -26,6 +27,24 @@ class FixtureRangeTest(unittest.TestCase):
                 raise RuntimeError("probe failed")
         worker.join(timeout=1)
         self.assertFalse(worker.is_alive(), "fixture worker survived context exit")
+
+    def test_worker_start_failure_releases_the_listening_port(self):
+        server = FixtureServer(("127.0.0.1", 0), self.server.RequestHandlerClass)
+        self.addCleanup(server.server_close)
+        address = server.server_address
+        with (
+            patch("seat.FixtureServer", return_value=server),
+            patch.object(
+                threading.Thread,
+                "start",
+                side_effect=RuntimeError("worker unavailable"),
+            ),
+            self.assertRaisesRegex(RuntimeError, "worker unavailable"),
+        ):
+            serve_fixtures(self.directory)
+        with socket.socket() as replacement:
+            replacement.bind(address)
+            replacement.listen()
 
     def test_shutdown_releases_the_listening_port(self):
         address = self.server.server_address

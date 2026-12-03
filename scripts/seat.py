@@ -107,7 +107,12 @@ def serve_fixtures(
     until shutdown() or context exit."""
     factory = functools.partial(handler, directory=str(directory))
     server = FixtureServer(("127.0.0.1", 0), factory)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    except BaseException:
+        # shutdown() waits for serve_forever; no worker is running yet.
+        server.server_close()
+        raise
     return server
 
 
