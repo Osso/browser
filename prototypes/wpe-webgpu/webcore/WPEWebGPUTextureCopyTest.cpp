@@ -20,7 +20,7 @@ void testWPEPrototypeTextureCopy(WPEPrototypeDeviceState& state, Queue& queue)
     image.usage = { TextureUsage::CopyDestination, TextureUsage::CopySource };
     auto texture = state.createTexture(image);
     RELEASE_ASSERT(texture);
-    ImageCopyTexture whole { *texture };
+    ImageCopyTexture whole { *texture, 0, std::nullopt };
     // Two tightly packed rows. The first four source bytes are not image data.
     std::array<uint8_t, 28> upload { 240, 241, 242, 243, 1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255,
         10, 11, 12, 255, 13, 14, 15, 255, 16, 17, 18, 255 };
