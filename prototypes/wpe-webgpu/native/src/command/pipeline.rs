@@ -138,11 +138,11 @@ impl NativeRenderPipeline {
         if !self.identity.same_live_device(&encoder.identity) {
             return None;
         }
-        let target = view.present_state();
-        let view = view.attachment(&encoder.identity)?;
-        if view.texture().format() != self.format {
+        if view.format() != self.format {
             return None;
         }
+        let target = view.present_state();
+        let view = view.attachment(&encoder.identity)?;
         let end = first.checked_add(count)?;
         encoder.record_stored_color(target, |commands| {
             let mut pass = commands.begin_render_pass(&wgpu::RenderPassDescriptor {

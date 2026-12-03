@@ -36,6 +36,11 @@ bool wpe_webgpu_dmabuf_device_is_live(const wpe_webgpu_device *);
  * unsupported formats or a non-presentation device. Use the normal texture/view ABI. */
 wpe_webgpu_texture *wpe_webgpu_dmabuf_texture_create(const wpe_webgpu_device *, uint32_t width, uint32_t height, uint32_t usage, uint32_t format);
 
+/* Same linear storage and export format, with optional explicit sRGB views.
+ * view_format must be 0 (none) or the matching RGBA8/BGRA8_UNORM_SRGB peer.
+ * The default view still uses the original linear format. */
+wpe_webgpu_texture *wpe_webgpu_dmabuf_texture_create_with_view_format(const wpe_webgpu_device *, uint32_t width, uint32_t height, uint32_t usage, uint32_t format, uint32_t view_format);
+
 /* True only for an unexported, undestroyed target owned by this live device. */
 bool wpe_webgpu_dmabuf_texture_is_live(const wpe_webgpu_device *, const wpe_webgpu_texture *);
 

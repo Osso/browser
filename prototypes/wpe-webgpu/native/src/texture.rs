@@ -14,6 +14,7 @@ pub(crate) const FORMAT_RGBA8_UNORM: u32 = 1;
 pub(crate) const FORMAT_BGRA8_UNORM: u32 = 2;
 pub(crate) const FORMAT_RGBA8_UNORM_SRGB: u32 = 3;
 pub(crate) const FORMAT_RGBA16_FLOAT: u32 = 4;
+pub(crate) const FORMAT_BGRA8_UNORM_SRGB: u32 = 5;
 const SUPPORTED_USAGE: wgpu::TextureUsages = wgpu::TextureUsages::COPY_SRC
     .union(wgpu::TextureUsages::COPY_DST)
     .union(wgpu::TextureUsages::TEXTURE_BINDING)
@@ -25,6 +26,7 @@ pub(crate) fn color_format(value: u32) -> Option<wgpu::TextureFormat> {
         FORMAT_BGRA8_UNORM => Some(wgpu::TextureFormat::Bgra8Unorm),
         FORMAT_RGBA8_UNORM_SRGB => Some(wgpu::TextureFormat::Rgba8UnormSrgb),
         FORMAT_RGBA16_FLOAT => Some(wgpu::TextureFormat::Rgba16Float),
+        FORMAT_BGRA8_UNORM_SRGB => Some(wgpu::TextureFormat::Bgra8UnormSrgb),
         _ => None,
     }
 }
@@ -82,6 +84,7 @@ impl NativeTextureDescriptor {
 /// Owning texture handle. Release and logical destruction are distinct.
 pub struct NativeTexture {
     texture: wgpu::Texture,
+    view_format: Option<wgpu::TextureFormat>,
     device: wgpu::Device,
     identity: DeviceIdentity,
     destroyed: Arc<AtomicBool>,
@@ -91,12 +94,17 @@ pub struct NativeTexture {
 /// The view retains its texture and shares its logical destruction state.
 pub struct NativeTextureView {
     view: wgpu::TextureView,
+    format: wgpu::TextureFormat,
     identity: DeviceIdentity,
     destroyed: Arc<AtomicBool>,
     present: Option<Arc<PresentState>>,
 }
 
 impl NativeTextureView {
+    pub(crate) fn format(&self) -> wgpu::TextureFormat {
+        self.format
+    }
+
     pub(crate) fn present_state(&self) -> Option<&Arc<PresentState>> {
         self.present.as_ref()
     }
@@ -149,13 +157,14 @@ impl NativeTexture {
         let descriptor = descriptor.native_descriptor(&device.device.limits())?;
         let texture =
             with_error_scopes(&device.device, || device.device.create_texture(&descriptor))?;
-        Some(Self::from_texture(device, texture, None))
+        Some(Self::from_texture(device, texture, None, None))
     }
 
     pub(crate) fn from_texture(
         device: &NativeDevice,
         texture: wgpu::Texture,
         frame: Option<Frame>,
+        view_format: Option<wgpu::TextureFormat>,
     ) -> Self {
         let destroyed = Arc::new(AtomicBool::new(false));
         let present = frame.map(|frame| {
@@ -164,6 +173,7 @@ impl NativeTexture {
         });
         Self {
             texture,
+            view_format,
             device: device.device.clone(),
             identity: device.identity.clone(),
             destroyed,
@@ -222,16 +232,22 @@ impl NativeTexture {
             .then_some(&self.texture)
     }
 
-    fn create_view(&self) -> Option<NativeTextureView> {
+    fn create_view(&self, format: wgpu::TextureFormat) -> Option<NativeTextureView> {
         if self.destroyed.load(Ordering::Relaxed) || !self.identity.is_live() {
             return None;
         }
+        if format != self.texture.format() && self.view_format != Some(format) {
+            return None;
+        }
         let view = with_error_scopes(&self.device, || {
-            self.texture
-                .create_view(&wgpu::TextureViewDescriptor::default())
+            self.texture.create_view(&wgpu::TextureViewDescriptor {
+                format: Some(format),
+                ..Default::default()
+            })
         })?;
         Some(NativeTextureView {
             view,
+            format,
             identity: self.identity.clone(),
             destroyed: Arc::clone(&self.destroyed),
             present: self.present_state().cloned(),
@@ -297,11 +313,31 @@ pub unsafe extern "C" fn wpe_webgpu_texture_create_view(
         let Some(texture) = (unsafe { texture.as_ref() }) else {
             return ptr::null_mut();
         };
-        match texture.create_view() {
-            Some(view) => Box::into_raw(Box::new(view)),
-            None => ptr::null_mut(),
-        }
+        into_view_handle(texture.create_view(texture.texture.format()))
     })
+}
+
+/// # Safety
+/// A non-null texture must be live for this call and not concurrently modified.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wpe_webgpu_texture_create_view_with_format(
+    texture: *const NativeTexture,
+    format: u32,
+) -> *mut NativeTextureView {
+    ffi(ptr::null_mut(), || {
+        let (Some(texture), Some(format)) = (unsafe { texture.as_ref() }, color_format(format))
+        else {
+            return ptr::null_mut();
+        };
+        into_view_handle(texture.create_view(format))
+    })
+}
+
+fn into_view_handle(view: Option<NativeTextureView>) -> *mut NativeTextureView {
+    match view {
+        Some(view) => Box::into_raw(Box::new(view)),
+        None => ptr::null_mut(),
+    }
 }
 
 /// # Safety

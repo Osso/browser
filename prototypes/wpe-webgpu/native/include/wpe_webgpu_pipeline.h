@@ -13,7 +13,8 @@ typedef struct wpe_webgpu_bind_group_layout wpe_webgpu_bind_group_layout;
 typedef struct wpe_webgpu_pipeline_layout wpe_webgpu_pipeline_layout;
 
 /* The prototype accepts triangle lists with no vertex buffers,
- * one RGBA8/BGRA8 color target, no blending, depth or multisampling.
+ * one RGBA8/BGRA8 (linear or sRGB) or RGBA16_FLOAT color target,
+ * no blending, depth or multisampling.
  * A NULL layout requests native automatic layout; a non-NULL layout is explicit.
  * An entry point is a nonempty UTF-8 byte span or NULL/0 for automatic selection.
  * Shader and layout handles may be released after successful creation. */
@@ -70,7 +71,8 @@ bool wpe_webgpu_bind_group_layout_is_valid(const wpe_webgpu_device *, const wpe_
 void wpe_webgpu_bind_group_layout_release(wpe_webgpu_bind_group_layout *);
 
 /* Record one draw in one color pass, clearing to the supplied RGBA color first.
- * A finished encoder, incompatible device or attachment is rejected. This is
+ * The pipeline format must match the view format (not necessarily its texture's
+ * original format). A finished encoder, incompatible device or attachment is rejected. This is
  * an internal fixed-state operation, not WebCore's general render pass API. */
 bool wpe_webgpu_command_encoder_draw(wpe_webgpu_command_encoder *, const wpe_webgpu_render_pipeline *,
     const wpe_webgpu_texture_view *, uint32_t first_vertex, uint32_t vertex_count,
