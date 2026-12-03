@@ -13,7 +13,7 @@ use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui_kit::*;
 use raw_window_handle::{HasDisplayHandle as _, RawDisplayHandle, RawWindowHandle};
 
-use crate::engine::{Command, Engine, PageCursor, TabId};
+use crate::engine::{Command, Engine, TabId};
 use crate::input::{self, PageInput};
 use crate::presenter::WaylandObject;
 
@@ -27,7 +27,7 @@ pub struct Page {
     overlay: Option<CompositionSurfaceId>,
     /// Pointer input the composition delivered to a tab's surface.
     pointer: UnboundedSender<(TabId, PlatformInput)>,
-    cursor: CursorStyle,
+    cursors: HashMap<TabId, CursorStyle>,
     /// Whether the pointer is over the active surface. GPUI's hit test stops
     /// at native surfaces, so the page sets the window cursor itself.
     hovered: bool,
@@ -72,7 +72,7 @@ impl Page {
             surfaces: HashMap::new(),
             overlay: None,
             pointer,
-            cursor: CursorStyle::Arrow,
+            cursors: HashMap::new(),
             hovered: false,
             origin: Point::default(),
             sent_size: None,
@@ -162,7 +162,6 @@ impl Page {
         }
         self.covered = covered;
         self.active = Some(tab);
-        self.cursor = CursorStyle::Arrow;
         self.engine.send(Command::Activate(self.window, tab));
         self.show(tab, true);
         cx.notify();
@@ -190,6 +189,7 @@ impl Page {
         if self.active == Some(tab) {
             self.active = None;
         }
+        self.cursors.remove(&tab);
         let Some(surface) = self.surfaces.remove(&tab) else {
             return;
         };
@@ -201,16 +201,17 @@ impl Page {
         }
     }
 
-    pub fn set_cursor(&mut self, tab: TabId, cursor: PageCursor, cx: &mut Context<Self>) {
-        if self.active != Some(tab) {
-            return;
+    pub fn set_cursor(&mut self, tab: TabId, cursor: CursorStyle, cx: &mut Context<Self>) {
+        let previous = self.cursors.insert(tab, cursor);
+        if self.active == Some(tab) && previous != Some(cursor) {
+            cx.notify();
         }
-        self.cursor = match cursor {
-            PageCursor::Default => CursorStyle::Arrow,
-            PageCursor::Pointer => CursorStyle::PointingHand,
-            PageCursor::Text => CursorStyle::IBeam,
-        };
-        cx.notify();
+    }
+
+    fn active_cursor(&self) -> CursorStyle {
+        self.active
+            .and_then(|tab| self.cursors.get(&tab).copied())
+            .unwrap_or_default()
     }
 
     /// Shows or hides `tab`'s surface; a shown surface covers the page area.
@@ -506,7 +507,7 @@ impl Render for Page {
                     |_, page, window, cx| {
                         let page = page.read(cx);
                         if page.hovered {
-                            window.set_window_cursor_style(page.cursor);
+                            window.set_window_cursor_style(page.active_cursor());
                         }
                     },
                 )

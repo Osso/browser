@@ -17,7 +17,7 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use futures::{FutureExt as _, StreamExt as _};
 use glib::object::{Cast as _, ObjectExt as _};
-use gpui_kit::{WindowAppearance, WindowId};
+use gpui_kit::{CursorStyle, WindowAppearance, WindowId};
 use wpe_platform::{DisplayExt as _, ViewExt as _};
 use wpe_webkit::{
     ApplicationInfo, NavigationPolicyDecision, NavigationType, PolicyDecisionExt as _,
@@ -210,13 +210,6 @@ pub enum Command {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum PageCursor {
-    Default,
-    Pointer,
-    Text,
-}
-
 #[derive(Debug)]
 pub enum Event {
     PageStopped {
@@ -292,7 +285,7 @@ pub enum Event {
     },
     Cursor {
         tab: TabId,
-        cursor: PageCursor,
+        cursor: CursorStyle,
     },
     PageCopiedText {
         tab: TabId,
@@ -2147,6 +2140,10 @@ impl OpenHooks {
     }
 
     fn connect_tab(&self, tab: TabId, web_view: WebView, view: wpe_platform::View) -> EngineTab {
+        let tx = self.events.clone();
+        wpe_display::connect_cursor(&view, move |cursor| {
+            send_event(&tx, Event::Cursor { tab, cursor });
+        });
         let close_handler = connect_signals(tab, &web_view, &self.events, self.clone());
         let connection_signals = site_connection::connect_signals(
             tab,
@@ -2199,7 +2196,6 @@ fn connect_signals(
         session_history::connect_history_signals(tab, web_view, events);
         inline_favicon::connect(tab, web_view, events);
     }
-    connect_cursor_signal(tab, web_view, events);
     connect_state_signals(tab, web_view, events);
     tab_unload::connect_capture_signals(tab, web_view, events);
     send_navigation(tab, web_view, events);
@@ -2255,20 +2251,6 @@ fn connect_navigation_signals(
         if event == wpe_webkit::LoadEvent::Finished {
             restore_cached_favicon(tab, web_view, &tx);
         }
-    });
-}
-
-fn connect_cursor_signal(tab: TabId, web_view: &WebView, events: &UnboundedSender<Event>) {
-    let tx = events.clone();
-    web_view.connect_mouse_target_changed(move |_, hit, _| {
-        let cursor = if hit.context_is_link() {
-            PageCursor::Pointer
-        } else if hit.context_is_editable() {
-            PageCursor::Text
-        } else {
-            PageCursor::Default
-        };
-        send_event(&tx, Event::Cursor { tab, cursor });
     });
 }
 

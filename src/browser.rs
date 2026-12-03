@@ -60,7 +60,7 @@ use crate::Profile;
 use crate::browser_app::{self, StartWindow};
 use crate::closed_tabs::ClosedTabs;
 use crate::containers::{ContainerId, Containers};
-use crate::engine::{Command, Engine, Event, PageCursor, TabId};
+use crate::engine::{Command, Engine, Event, TabId};
 use crate::history::History;
 use crate::page::Page;
 use crate::prefs::Prefs;
@@ -530,7 +530,7 @@ impl Browser {
         self.remember_tab_history_icon(tab, cx);
     }
 
-    fn update_page_cursor(&mut self, tab: TabId, cursor: PageCursor, cx: &mut Context<Self>) {
+    fn update_page_cursor(&mut self, tab: TabId, cursor: CursorStyle, cx: &mut Context<Self>) {
         self.page
             .update(cx, |page, cx| page.set_cursor(tab, cursor, cx));
     }

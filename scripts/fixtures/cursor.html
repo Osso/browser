@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>CSS Cursor Probe</title>
+<style>
+  body { background: white; }
+  .tile { position: absolute; left: 40px; width: 220px; height: 90px;
+          background: white; color: black; font: 20px sans-serif; }
+  .tile div { margin: 8px 4px; }
+  #arrow { top: 40px; cursor: default; }
+  #hand { top: 160px; cursor: pointer; }
+  #text { top: 280px; cursor: text; }
+  #crosshair { top: 400px; cursor: crosshair; }
+</style>
+<div id="arrow" class="tile"><div>ARROW</div></div>
+<div id="hand" class="tile" role="button"><div>POINTER</div></div>
+<div id="text" class="tile"><div>TEXT</div></div>
+<div id="crosshair" class="tile"><div>CROSSHAIR</div></div>
+</html>

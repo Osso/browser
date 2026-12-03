@@ -8,7 +8,7 @@
 //! [`presenter`](crate::presenter), which shows it on a Wayland surface.
 
 use std::cell::Cell;
-use std::ffi::{CStr, c_uint};
+use std::ffi::{CStr, c_char, c_uint};
 use std::rc::Rc;
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -18,7 +18,7 @@ use glib::prelude::*;
 use glib::translate::{
     FromGlibPtrBorrow, FromGlibPtrFull, FromGlibPtrNone, IntoGlibPtr, ToGlibPtr,
 };
-use gpui_kit::WindowAppearance;
+use gpui_kit::{CursorStyle, WindowAppearance};
 use wpe_platform::{
     Clipboard, ClipboardContent, ClipboardExt as _, DisplayExt as _, SettingsSource, ffi,
 };
@@ -356,6 +356,101 @@ unsafe extern "C" fn view_class_init(class: glib::ffi::gpointer, _: glib::ffi::g
     let class = unsafe { &mut *class.cast::<ffi::WPEViewClass>() };
     class.render_buffer = Some(view_render_buffer);
     class.buffers_changed = Some(view_buffers_changed);
+    class.set_cursor_from_name = Some(view_set_cursor_from_name);
+}
+
+#[cfg(test)]
+mod cursor_tests {
+    use super::*;
+    use wpe_platform::ViewExt as _;
+
+    #[test]
+    fn named_cursor_requests_are_delivered_to_their_view_observer() {
+        let display = glib::Object::with_type(display_type())
+            .downcast::<wpe_platform::Display>()
+            .unwrap();
+        let view = glib::Object::builder_with_type(view_type())
+            .property("display", &display)
+            .build()
+            .downcast::<wpe_platform::View>()
+            .unwrap();
+        let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let output = seen.clone();
+        connect_cursor(&view, move |cursor| output.borrow_mut().push(cursor));
+        for name in [
+            "pointer",
+            "crosshair",
+            "text",
+            "grab",
+            "ew-resize",
+            "default",
+        ] {
+            view.set_cursor_from_name(name);
+        }
+        assert_eq!(
+            *seen.borrow(),
+            [
+                CursorStyle::PointingHand,
+                CursorStyle::Crosshair,
+                CursorStyle::IBeam,
+                CursorStyle::OpenHand,
+                CursorStyle::ResizeLeftRight,
+                CursorStyle::Arrow
+            ]
+        );
+    }
+}
+
+const CURSOR_OBSERVER: &str = "browser-cursor-observer";
+type CursorObserver = Box<dyn Fn(CursorStyle)>;
+
+pub fn connect_cursor(view: &wpe_platform::View, observer: impl Fn(CursorStyle) + 'static) {
+    let observer: CursorObserver = Box::new(observer);
+    // SAFETY: This private key stores only CursorObserver and is owned by the view.
+    unsafe { view.set_data(CURSOR_OBSERVER, observer) };
+}
+
+unsafe extern "C" fn view_set_cursor_from_name(view: *mut ffi::WPEView, name: *const c_char) {
+    // SAFETY: WPE supplies a live view and a null-terminated cursor name.
+    let (view, name) = unsafe {
+        (
+            wpe_platform::View::from_glib_borrow(view),
+            CStr::from_ptr(name),
+        )
+    };
+    let Ok(name) = name.to_str() else { return };
+    let cursor = named_cursor(name);
+    // SAFETY: The data has the registered type and stays alive for this view callback.
+    if let Some(observer) = unsafe { view.data::<CursorObserver>(CURSOR_OBSERVER) } {
+        unsafe { observer.as_ref()(cursor) };
+    }
+}
+
+fn named_cursor(name: &str) -> CursorStyle {
+    match name {
+        "default" => CursorStyle::Arrow,
+        "pointer" => CursorStyle::PointingHand,
+        "text" => CursorStyle::IBeam,
+        "vertical-text" => CursorStyle::IBeamCursorForVerticalLayout,
+        "crosshair" => CursorStyle::Crosshair,
+        "grab" => CursorStyle::OpenHand,
+        "grabbing" => CursorStyle::ClosedHand,
+        "w-resize" => CursorStyle::ResizeLeft,
+        "e-resize" => CursorStyle::ResizeRight,
+        "ew-resize" => CursorStyle::ResizeLeftRight,
+        "n-resize" => CursorStyle::ResizeUp,
+        "s-resize" => CursorStyle::ResizeDown,
+        "ns-resize" => CursorStyle::ResizeUpDown,
+        "ne-resize" | "sw-resize" | "nesw-resize" => CursorStyle::ResizeUpRightDownLeft,
+        "nw-resize" | "se-resize" | "nwse-resize" => CursorStyle::ResizeUpLeftDownRight,
+        "col-resize" => CursorStyle::ResizeColumn,
+        "row-resize" => CursorStyle::ResizeRow,
+        "not-allowed" | "no-drop" => CursorStyle::OperationNotAllowed,
+        "alias" => CursorStyle::DragLink,
+        "copy" => CursorStyle::DragCopy,
+        "context-menu" => CursorStyle::ContextualMenu,
+        _ => CursorStyle::Arrow,
+    }
 }
 
 fn inner_display(display: *mut ffi::WPEDisplay) -> *mut ffi::WPEDisplay {
