@@ -50,6 +50,34 @@ static bool supportsRenderPass(const RenderPassDescriptor& descriptor)
 
 class WPEPrototypeRenderPass;
 
+class WPEPrototypeInvalidComputePass final : public ComputePassEncoder {
+public:
+    explicit WPEPrototypeInvalidComputePass(WPEPrototypeDeviceState& state)
+        : m_state(state)
+    {
+    }
+
+private:
+    void rejectOperation()
+    {
+        Ref state = m_state;
+        state->reportValidationError("WPE WebGPU compute pass is invalid"_s);
+    }
+
+    void setPipeline(const ComputePipeline&) final { rejectOperation(); }
+    void dispatch(Size32, Size32, Size32) final { rejectOperation(); }
+    void dispatchIndirect(const Buffer&, Size64) final { rejectOperation(); }
+    void end() final { rejectOperation(); }
+    void setBindGroup(Index32, const BindGroup*, std::optional<Vector<BufferDynamicOffset>>&&) final { rejectOperation(); }
+    void setBindGroup(Index32, const BindGroup*, std::span<const uint32_t>, Size64, Size32) final { rejectOperation(); }
+    void pushDebugGroup(String&&) final { rejectOperation(); }
+    void popDebugGroup() final { rejectOperation(); }
+    void insertDebugMarker(String&&) final { rejectOperation(); }
+    void setLabelInternal(const String&) final { }
+
+    const Ref<WPEPrototypeDeviceState> m_state;
+};
+
 class WPEPrototypeCommandEncoder final : public CommandEncoder {
 public:
     WPEPrototypeCommandEncoder(WPEPrototypeDeviceState& state, NativeEncoder&& encoder)
@@ -122,28 +150,39 @@ private:
             invalidate("Native WPE WebGPU buffer copy was rejected"_s);
     }
 
+    Ref<CommandBuffer> invalidCommandBuffer(const CommandBufferDescriptor& descriptor)
+    {
+        auto commandBuffer = m_state->createInvalidCommandBuffer();
+        commandBuffer->setLabel(String { descriptor.label });
+        return commandBuffer;
+    }
+
     RefPtr<CommandBuffer> finish(const CommandBufferDescriptor& descriptor) final
     {
         if (!validateRecording())
-            return nullptr;
+            return invalidCommandBuffer(descriptor);
         auto* native = wpe_webgpu_command_encoder_finish(m_encoder.get());
         m_encoder.reset();
         if (!native) {
             m_state->reportValidationError("Native WPE WebGPU command encoder finish failed"_s);
-            return nullptr;
+            return invalidCommandBuffer(descriptor);
         }
         auto commandBuffer = m_state->adoptCommandBuffer(native);
-        if (commandBuffer)
-            commandBuffer->setLabel(String { descriptor.label });
+        if (!commandBuffer)
+            return invalidCommandBuffer(descriptor);
+        commandBuffer->setLabel(String { descriptor.label });
         return commandBuffer;
     }
 
     RefPtr<RenderPassEncoder> beginRenderPass(const RenderPassDescriptor&) final;
 
-    RefPtr<ComputePassEncoder> beginComputePass(const std::optional<ComputePassDescriptor>&) final
+    RefPtr<ComputePassEncoder> beginComputePass(const std::optional<ComputePassDescriptor>& descriptor) final
     {
         invalidate("WPE WebGPU compute passes are not supported"_s);
-        return nullptr;
+        auto pass = adoptRef(*new WPEPrototypeInvalidComputePass(m_state));
+        if (descriptor)
+            pass->setLabel(String { descriptor->label });
+        return pass;
     }
 
     void copyBufferToTexture(const ImageCopyBuffer&, const ImageCopyTexture&, const Extent3D&) final
@@ -208,6 +247,13 @@ private:
 
 class WPEPrototypeRenderPass final : public RenderPassEncoder {
 public:
+    explicit WPEPrototypeRenderPass(WPEPrototypeDeviceState& state)
+        : m_state(state)
+        , m_clear { }
+        , m_allowsDraw(false)
+    {
+    }
+
     WPEPrototypeRenderPass(WPEPrototypeCommandEncoder& encoder, TextureView& view, ColorDict clear, bool allowsDraw)
         : m_state(encoder.m_state)
         , m_encoder(&encoder)
@@ -238,7 +284,7 @@ private:
     {
         if (RefPtr encoder = m_encoder)
             return encoder->validatePassRecording();
-        invalidate("WPE WebGPU render pass has ended"_s);
+        invalidate("WPE WebGPU render pass is invalid or has ended"_s);
         return false;
     }
 
@@ -268,7 +314,7 @@ private:
     void end() final
     {
         if (!m_encoder) {
-            invalidate("WPE WebGPU render pass has already ended"_s);
+            invalidate("WPE WebGPU render pass is invalid or has already ended"_s);
             return;
         }
         // Detach before reporting errors so this pass cannot affect later encoder work.
@@ -316,13 +362,20 @@ private:
     std::optional<DrawRange> m_draw;
 };
 
+static Ref<RenderPassEncoder> createInvalidRenderPass(WPEPrototypeDeviceState& state, const RenderPassDescriptor& descriptor)
+{
+    auto pass = adoptRef(*new WPEPrototypeRenderPass(state));
+    pass->setLabel(String { descriptor.label });
+    return pass;
+}
+
 RefPtr<RenderPassEncoder> WPEPrototypeCommandEncoder::beginRenderPass(const RenderPassDescriptor& descriptor)
 {
     if (!validateRecording())
-        return nullptr;
+        return createInvalidRenderPass(m_state, descriptor);
     if (!supportsRenderPass(descriptor)) {
         invalidate("WPE WebGPU render passes require one color view with clear load and store"_s);
-        return nullptr;
+        return createInvalidRenderPass(m_state, descriptor);
     }
     const auto& attachment = *descriptor.colorAttachments[0];
     auto* weakView = std::get_if<const WeakRef<TextureView>>(&attachment.view);
@@ -330,7 +383,7 @@ RefPtr<RenderPassEncoder> WPEPrototypeCommandEncoder::beginRenderPass(const Rend
     auto clear = resolveClearColor(attachment.clearValue);
     if (!view || !m_state->nativeView(*view) || !clear) {
         invalidate("Invalid WPE WebGPU render attachment or clear color"_s);
-        return nullptr;
+        return createInvalidRenderPass(m_state, descriptor);
     }
     m_renderPassOpen = true;
     auto pass = adoptRef(*new WPEPrototypeRenderPass(*this, *view, *clear, descriptor.maxDrawCount.value_or(1) > 0));
