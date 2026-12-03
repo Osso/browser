@@ -155,6 +155,8 @@ class CosmeticRulesTest(unittest.TestCase):
             "example.org##.parent\n"
             "ads.example.org##.child\n"
             "deep.ads.example.org##.deep\n"
+            "nested.deep.ads.example.org##.nested\n"
+            "ads.example.org.other.test##.not-a-parent\n"
             "notads.example.org##.sibling\n"
             "other.example##.other\n"
             "document.example##.doc\n"
@@ -171,6 +173,7 @@ class CosmeticRulesTest(unittest.TestCase):
         self.assertEqual(
             rules,
             {
+                "ads.example.org.other.test": [".not-a-parent"],
                 "example.org": [".parent"],
                 "ignored.example": [".keep"],
                 "notads.example.org": [".sibling"],

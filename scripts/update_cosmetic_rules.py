@@ -88,6 +88,14 @@ def list_lines(text):
     return re.split(r"\r\n?|\n", text)
 
 
+def domain_disabled(host, disabled_domains):
+    while host:
+        if host in disabled_domains:
+            return True
+        host = host.partition(".")[2]
+    return False
+
+
 def extract_rules(text):
     candidates = defaultdict(set)
     excepted_selectors = set()
@@ -119,10 +127,7 @@ def extract_rules(text):
 
     rules = {}
     for host, selectors in sorted(candidates.items()):
-        if any(
-            host == disabled or host.endswith("." + disabled)
-            for disabled in disabled_domains
-        ):
+        if domain_disabled(host, disabled_domains):
             continue
         remaining = sorted(selectors - excepted_selectors)
         if remaining:
