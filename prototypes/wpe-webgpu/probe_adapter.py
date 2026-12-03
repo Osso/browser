@@ -66,7 +66,64 @@ def require_file(path):
     return path.resolve()
 
 
-def check_engine_processes(seat, binary, prefix, library):
+def check_gpu_sandbox(proc, browser_proc, sentinel):
+    namespaces = {}
+    for name in ("mnt", "pid", "net"):
+        gpu_ns = (proc / "ns" / name).readlink()
+        browser_ns = (browser_proc / "ns" / name).readlink()
+        if gpu_ns == browser_ns:
+            raise RuntimeError(f"GPU process {proc.name} shares UI {name} namespace")
+        namespaces[name] = {"gpu": str(gpu_ns), "ui": str(browser_ns)}
+
+    status = dict(
+        line.split(":", 1) for line in (proc / "status").read_text().splitlines()
+    )
+    seccomp = int(status["Seccomp"])
+    filters = int(status["Seccomp_filters"])
+    no_new_privs = int(status["NoNewPrivs"])
+    if seccomp != 2 or filters < 1 or no_new_privs != 1:
+        raise RuntimeError(
+            f"GPU process {proc.name} is not confined: "
+            f"Seccomp={seccomp}, Seccomp_filters={filters}, NoNewPrivs={no_new_privs}"
+        )
+
+    # Listing must succeed; an inaccessible /proc/PID/root is not proof that
+    # a device or the private profile is hidden from the GPU process.
+    root = proc / "root"
+    devices = sorted(entry.name for entry in (root / "dev/dri").iterdir())
+    render_nodes = [name for name in devices if name.startswith("renderD")]
+    if any(name.startswith("card") for name in devices) or not render_nodes:
+        raise RuntimeError(
+            f"GPU process {proc.name} has unexpected DRI nodes: {devices}"
+        )
+
+    relative_sentinel = sentinel.relative_to("/")
+    try:
+        (root / relative_sentinel).stat()
+    except (FileNotFoundError, PermissionError):
+        pass
+    else:
+        raise RuntimeError(f"GPU process {proc.name} can see private profile sentinel")
+
+    # A disappearing process could also make the sentinel lookup return ENOENT.
+    if str((proc / "ns/mnt").readlink()) != namespaces["mnt"]["gpu"]:
+        raise RuntimeError(
+            f"GPU process {proc.name} changed mount namespace during inspection"
+        )
+
+    return {
+        "pid": int(proc.name),
+        "namespaces": namespaces,
+        "Seccomp": seccomp,
+        "Seccomp_filters": filters,
+        "NoNewPrivs": no_new_privs,
+        "profile_sentinel_hidden": True,
+        "render_nodes": render_nodes,
+        "primary_nodes": [],
+    }
+
+
+def check_engine_processes(seat, binary, prefix, library, sentinel):
     browser = find_app(seat, str(binary))
     required = {
         binary,
@@ -75,22 +132,44 @@ def check_engine_processes(seat, binary, prefix, library):
             for name in ("Web", "Network", "GPU")
         ),
     }
+    browser_proc = Path("/proc") / str(browser)
+    if (
+        browser_proc / "root" / sentinel.relative_to("/")
+    ).read_bytes() != sentinel.read_bytes():
+        raise RuntimeError("private profile sentinel is not visible to the UI process")
+
+    gpu_executable = prefix / "libexec/wpe-webkit-2.0/WPEGPUProcess"
     seen = set()
-    for pid in process_tree(browser):
+    gpu_reports = []
+    for pid, name in process_tree(browser).items():
         proc = Path("/proc") / str(pid)
+        is_gpu = name == gpu_executable.name
         try:
             executable = (proc / "exe").readlink()
+            is_gpu = is_gpu or executable.name == gpu_executable.name
+            if is_gpu and executable != gpu_executable:
+                raise RuntimeError(f"GPU process {pid} is not from the isolated engine")
             if executable not in required:
                 continue
             maps = (proc / "maps").read_text().splitlines()
         except (FileNotFoundError, ProcessLookupError):
+            if is_gpu:
+                raise RuntimeError(f"GPU process {pid} exited during inspection")
             continue
-        if any(line.split(maxsplit=5)[-1] == str(library) for line in maps):
-            seen.add(executable)
-    if seen != required:
+        if not any(line.split(maxsplit=5)[-1] == str(library) for line in maps):
+            if is_gpu:
+                raise RuntimeError(
+                    f"GPU process {pid} did not map the prototype library"
+                )
+            continue
+        seen.add(executable)
+        if is_gpu:
+            gpu_reports.append(check_gpu_sandbox(proc, browser_proc, sentinel))
+    if seen != required or not gpu_reports:
         raise RuntimeError(
             f"did not verify the prototype library in: {required - seen}"
         )
+    return gpu_reports
 
 
 def check(engine_dir):
@@ -98,9 +177,8 @@ def check(engine_dir):
     # paths for a missing test subprocess or library.
     prefix = engine_dir / "prefix"
     libdir = prefix / "lib"
-    native = engine_dir / "native/debug"
     library = require_file(libdir / "libWPEWebKit-2.0.so.1")
-    require_file(native / "libwpe_webgpu_native.so")
+    require_file(libdir / "libwpe_webgpu_native.so")
     for process in ("Web", "GPU", "Network"):
         require_file(prefix / "libexec/wpe-webkit-2.0" / f"WPE{process}Process")
     binary = require_file(ROOT / "target/release/browser")
@@ -111,8 +189,10 @@ def check(engine_dir):
         try:
             with TemporaryDirectory(dir=engine_dir, prefix="adapter-seat-") as profile:
                 out = Path(profile)
+                sentinel = out / "private-profile-sentinel"
+                sentinel.write_bytes(b"WPE sandbox probe sentinel\n")
                 with Seat(
-                    ["/usr/bin/env", f"LD_LIBRARY_PATH={libdir}:{native}", str(binary)],
+                    ["/usr/bin/env", f"LD_LIBRARY_PATH={libdir}", str(binary)],
                     out,
                     scale=1,
                     env={"HOME": profile},
@@ -132,7 +212,9 @@ def check(engine_dir):
                         raise RuntimeError(
                             f"page did not obtain adapter limits: {report}"
                         )
-                    check_engine_processes(seat, binary, prefix, library)
+                    report["gpu_sandbox"] = check_engine_processes(
+                        seat, binary, prefix, library, sentinel
+                    )
                     print(json.dumps(report, sort_keys=True))
         finally:
             server.shutdown()
