@@ -83,20 +83,34 @@ with (
     checks.check("WebGL2 is available", "WEBGL2 YES" in text, text)
     checks.check("navigator.gpu is absent", "WEBGPU NO" in text, text)
     browser_pid = find_app(seat, binary)
-    for clip in CLIPS:
-        seat.key("t", ("ctrl",))
-        time.sleep(1)
-        seat.type(f"http://127.0.0.1:{fixtures.server_port}/video.html#http://127.0.0.1:{clips.server_port}/{clip}")
-        seat.key("Return")
+    for clip, decoder in DECODERS.items():
+        log = out / "app.log"
+        offset = log.stat().st_size
+        # A distinct document replaces the previous player instead of leaving it looping in another tab.
+        seat.navigate(
+            f"http://127.0.0.1:{fixtures.server_port}/video.html?clip={clip}#http://127.0.0.1:{clips.server_port}/{clip}"
+        )
         time.sleep(6)
         usage = sample_cpu(browser_pid, 3.0)
         if "WPEWebProcess" not in usage:
-            raise RuntimeError(f"no web process CPU sample for {clip} in this test browser")
+            raise RuntimeError(
+                f"no web process CPU sample for {clip} in this test browser"
+            )
         cpu = usage["WPEWebProcess"]
         text = seat.text(seat.screenshot(clip))
         checks.check(f"{clip} plays at 1280x720", "STATE PLAYING" in text.upper(), text)
         print(f"     web process CPU while playing {clip}: {cpu:.1f}% of one core")
-created = set(re.findall(r'creating element "([^"]+)"', (out / "app.log").read_text(errors="replace")))
-for clip, decoder in DECODERS.items():
-    checks.check(f"{clip} decodes with {decoder}", decoder in created, " ".join(sorted(created)))
+        with log.open("rb") as stream:
+            stream.seek(offset)
+            created = set(
+                re.findall(
+                    r'creating element "([^"]+)"',
+                    stream.read().decode(errors="replace"),
+                )
+            )
+        checks.check(
+            f"{clip} decodes with {decoder}",
+            decoder in created,
+            " ".join(sorted(created)),
+        )
 raise SystemExit(1 if checks.failed else 0)

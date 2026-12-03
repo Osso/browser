@@ -72,6 +72,66 @@ class ClipCacheTest(unittest.TestCase):
                 worker.join(timeout=1)
                 self.assertFalse(worker.is_alive(), worker.name)
 
+    @unittest.skipUnless(
+        os.environ.get("BROWSER_GPU_TESTS") == "1",
+        "requires the release browser and VA-API",
+    )
+    def test_swapped_webm_clips_fail_only_their_decoder_checks(self):
+        target = SCRIPT.parents[1] / "target"
+        with tempfile.TemporaryDirectory(dir=target) as tmp:
+            out = Path(tmp)
+            clips = out / "clips"
+            clips.mkdir()
+            for name, encoder in (
+                ("h264.mp4", "libx264"),
+                ("vp9.webm", "libsvtav1"),
+                ("av1.webm", "libvpx-vp9"),
+            ):
+                subprocess.run(
+                    [
+                        "ffmpeg",
+                        "-loglevel",
+                        "error",
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        "color=c=teal:s=1280x720:r=10",
+                        "-t",
+                        "20",
+                        "-pix_fmt",
+                        "yuv420p",
+                        "-c:v",
+                        encoder,
+                        "-threads",
+                        "3",
+                        str(clips / name),
+                    ],
+                    check=True,
+                    capture_output=True,
+                    timeout=120,
+                )
+            run = subprocess.run(
+                [sys.executable, SCRIPT, out, target / "release/browser"],
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            self.assertEqual(run.returncode, 1, run.stderr + run.stdout)
+            failures = [
+                line.partition("  [")[0]
+                for line in run.stdout.splitlines()
+                if line.startswith("FAIL ")
+            ]
+            self.assertEqual(
+                failures,
+                [
+                    "FAIL vp9.webm decodes with vavp9dec",
+                    "FAIL av1.webm decodes with vaav1dec",
+                ],
+                run.stdout,
+            )
+            self.assertIn("PASS av1.webm plays at 1280x720", run.stdout)
+
     def test_retry_rebuilds_failed_clip_and_preserves_completed_clip(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
