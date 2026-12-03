@@ -1,16 +1,14 @@
 """Check shared CLI tab discovery and background control on a private seat."""
 
 import argparse
-from functools import partial
 import http.server
 import json
-from pathlib import Path
 import subprocess
-import threading
 import time
+from pathlib import Path
 
-from seat import ROOT, Seat
 from links_check import navigate
+from seat import ROOT, Seat, serve_fixtures
 
 
 class RequestHandler(http.server.SimpleHTTPRequestHandler):
@@ -41,25 +39,7 @@ def cli_command(cli, seat, *args):
     )
 
 
-def check(out):
-    root = out / "web"
-    root.mkdir(parents=True)
-    (root / "decoy.html").write_text(
-        """<title>Background decoy</title>
-        <label>Identifier<input type=email></label>
-        <button id=save onclick="document.querySelector('output').textContent=document.querySelector('input').value">Save</button>
-        <output>Waiting</output><p id=key>Waiting for key</p>
-        <script>document.addEventListener('keydown', e => { if (e.isTrusted) document.querySelector('#key').textContent=e.key; });</script>"""
-    )
-    (root / "selected.html").write_text("<title>Selected restored document</title>")
-    (root / "private.html").write_text("<title>Private fixture</title>Private fixture")
-    RequestHandler.requests = []
-    server = http.server.ThreadingHTTPServer(
-        ("127.0.0.1", 0), partial(RequestHandler, directory=root)
-    )
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    origin = f"http://localhost:{server.server_port}"
-    session_path = out / "data/browser/session.json"
+def write_restored_session(session_path, origin):
     session_path.parent.mkdir(parents=True)
     session_path.write_text(
         json.dumps(
@@ -88,7 +68,25 @@ def check(out):
             }
         )
     )
-    try:
+
+
+def check(out):
+    root = out / "web"
+    root.mkdir(parents=True)
+    (root / "decoy.html").write_text(
+        """<title>Background decoy</title>
+        <label>Identifier<input type=email></label>
+        <button id=save onclick="document.querySelector('output').textContent=document.querySelector('input').value">Save</button>
+        <output>Waiting</output><p id=key>Waiting for key</p>
+        <script>document.addEventListener('keydown', e => { if (e.isTrusted) document.querySelector('#key').textContent=e.key; });</script>"""
+    )
+    (root / "selected.html").write_text("<title>Selected restored document</title>")
+    (root / "private.html").write_text("<title>Private fixture</title>Private fixture")
+    RequestHandler.requests = []
+    session_path = out / "data/browser/session.json"
+    with serve_fixtures(root, handler=RequestHandler) as server:
+        origin = f"http://localhost:{server.server_port}"
+        write_restored_session(session_path, origin)
         # Ordinary startup must restore the saved window without sharing a tab.
         with Seat([str(ROOT / "target/release/browser")], out, scale=1) as seat:
             cli = str(Path.home() / ".cargo/bin/browser-cli")
@@ -216,9 +214,6 @@ def check(out):
                 "invalid ID rejection, 0-based background session switching, and "
                 "background interaction without changing active tab"
             )
-    finally:
-        server.shutdown()
-        server.server_close()
 
 
 if __name__ == "__main__":
