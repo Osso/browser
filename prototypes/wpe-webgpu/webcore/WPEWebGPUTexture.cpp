@@ -154,12 +154,12 @@ wpe_webgpu_texture_view* WPEPrototypeDeviceState::nativeView(const TextureView& 
     return static_cast<const WPEWebGPUTextureView&>(view).native();
 }
 
-RefPtr<Texture> WPEPrototypeDeviceState::createPresentTexture(uint32_t width, uint32_t height)
+RefPtr<Texture> WPEPrototypeDeviceState::createPresentTexture(uint32_t width, uint32_t height, TextureUsageFlags usage)
 {
-    NativeTexture backing(wpe_webgpu_dmabuf_texture_create(native(), width, height), wpe_webgpu_texture_release);
+    NativeTexture backing(wpe_webgpu_dmabuf_texture_create(native(), width, height, usage.toRaw()), wpe_webgpu_texture_release);
     if (!backing)
         return nullptr;
-    auto texture = adoptRef(*new WPEWebGPUTexture(WTF::move(backing), TextureFormat::Rgba8unorm, TextureUsage::RenderAttachment, this));
+    auto texture = adoptRef(*new WPEWebGPUTexture(WTF::move(backing), TextureFormat::Rgba8unorm, usage, this));
     m_textures.add(texture.get());
     return texture;
 }

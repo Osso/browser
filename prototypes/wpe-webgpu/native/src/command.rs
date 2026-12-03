@@ -9,17 +9,22 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 use std::sync::Arc;
 
+struct PresentUse {
+    target: Arc<PresentState>,
+    writes_color: bool,
+}
+
 pub struct NativeCommandEncoder {
     encoder: Option<wgpu::CommandEncoder>,
     device: wgpu::Device,
     identity: DeviceIdentity,
-    present_targets: Vec<Arc<PresentState>>,
+    present_targets: Vec<PresentUse>,
 }
 
 pub struct NativeCommandBuffer {
     buffer: Option<wgpu::CommandBuffer>,
     identity: DeviceIdentity,
-    present_targets: Vec<Arc<PresentState>>,
+    present_targets: Vec<PresentUse>,
 }
 
 fn with_error_scopes<T>(device: &wgpu::Device, operation: impl FnOnce() -> T) -> Option<T> {
@@ -155,16 +160,26 @@ impl NativeCommandEncoder {
         operation: impl FnOnce(&mut wgpu::CommandEncoder),
     ) -> Option<()> {
         self.record(operation)?;
-        if let Some(target) = target {
-            if !self
-                .present_targets
-                .iter()
-                .any(|other| Arc::ptr_eq(target, other))
-            {
-                self.present_targets.push(Arc::clone(target));
-            }
-        }
+        self.track_present_use(target, true);
         Some(())
+    }
+
+    fn track_present_use(&mut self, target: Option<&Arc<PresentState>>, writes_color: bool) {
+        let Some(target) = target else {
+            return;
+        };
+        if let Some(usage) = self
+            .present_targets
+            .iter_mut()
+            .find(|usage| Arc::ptr_eq(&usage.target, target))
+        {
+            usage.writes_color |= writes_color;
+        } else {
+            self.present_targets.push(PresentUse {
+                target: Arc::clone(target),
+                writes_color,
+            });
+        }
     }
 
     fn copy_texture_to_buffer(
@@ -174,6 +189,7 @@ impl NativeCommandEncoder {
         region: TextureCopyRegion,
         layout: wgpu::TexelCopyBufferLayout,
     ) -> Option<()> {
+        let target = source.present_state();
         let source = source.for_device(&self.identity, wgpu::TextureUsages::COPY_SRC)?;
         let destination = destination.copy_buffer(&self.identity, wgpu::BufferUsages::COPY_DST)?;
         if !region.fits(source.size()) {
@@ -196,7 +212,9 @@ impl NativeCommandEncoder {
                 },
                 region.extent,
             );
-        })
+        })?;
+        self.track_present_use(target, false);
+        Some(())
     }
 }
 
@@ -351,7 +369,7 @@ unsafe fn validate_list(
             || buffer
                 .present_targets
                 .iter()
-                .any(|target| !target.can_submit())
+                .any(|usage| !usage.target.can_submit())
         {
             return None;
         }
@@ -370,8 +388,10 @@ unsafe fn submit_list(device: &NativeDevice, handles: &[*mut NativeCommandBuffer
     // any commands. On backend rejection all command buffers are invalidated.
     with_error_scopes(&device.device, || device.queue.submit(buffers))?;
     for &handle in handles {
-        for target in &unsafe { &*handle }.present_targets {
-            target.did_submit();
+        for usage in &unsafe { &*handle }.present_targets {
+            if usage.writes_color {
+                usage.target.did_submit();
+            }
         }
     }
     Some(())
