@@ -4,6 +4,7 @@
 #include <WebCore/WebGPUPresentationContextDescriptor.h>
 
 #include "WPEWebGPULimits.h"
+#include "WPEWebGPUPrivateDevice.h"
 
 #include <WebCore/WebGPUAdapter.h>
 #include <WebCore/WebGPUCompositorIntegration.h>
@@ -58,7 +59,10 @@ private:
     }
 
     bool xrCompatible() final { return false; }
-    void requestDevice(const DeviceDescriptor&, CompletionHandler<void(RefPtr<Device>&&)>&& callback) final { callback(nullptr); }
+    void requestDevice(const DeviceDescriptor& descriptor, CompletionHandler<void(RefPtr<Device>&&)>&& callback) final
+    {
+        callback(createWPEPageDevice(m_backing.get(), descriptor));
+    }
 
     NativeAdapter m_backing;
 };

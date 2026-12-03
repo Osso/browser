@@ -242,6 +242,11 @@ RefPtr<Device> createWPEPrivatePresentDevice(wpe_webgpu_adapter* adapter, int re
     return wrapPrivateDevice(createWPEPresentDeviceState(adapter, renderNodeFD), { }, true);
 }
 
+RefPtr<Device> createWPEPageDevice(wpe_webgpu_adapter* adapter, const DeviceDescriptor& descriptor)
+{
+    return wrapPrivateDevice(createWPEPresentDeviceState(adapter, descriptor), descriptor.label, true);
+}
+
 WPEPrototypeDeviceState* wpePresentDeviceState(Device& device)
 {
     return device.isWPEPresentDevice() ? static_cast<WPEPrivateDevice&>(device).presentState() : nullptr;

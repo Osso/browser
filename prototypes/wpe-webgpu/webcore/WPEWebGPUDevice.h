@@ -104,8 +104,7 @@ RefPtr<WPEPrototypeDeviceState> createWPEPrototypeDeviceState(wpe_webgpu_adapter
 // Private compositor integration test: borrow a trusted DRM render node for the chosen adapter.
 RefPtr<WPEPrototypeDeviceState> createWPEPresentDeviceState(wpe_webgpu_adapter*, int renderNodeFD);
 
-// Intentionally rejects requests until there is a complete, safe WebCore
-// Device implementation and IPC support for failed resource creation.
-RefPtr<Device> createWPEPrototypeDevice(wpe_webgpu_adapter*, const DeviceDescriptor&);
+// Opens only the selected adapter's matching render node in the GPU process.
+RefPtr<WPEPrototypeDeviceState> createWPEPresentDeviceState(wpe_webgpu_adapter*, const DeviceDescriptor&);
 
 } // namespace WebCore::WebGPU

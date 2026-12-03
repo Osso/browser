@@ -124,7 +124,6 @@ int main()
     RELEASE_ASSERT(adapter);
 
     DeviceDescriptor descriptor;
-    RELEASE_ASSERT(!createWPEPrototypeDevice(adapter.get(), descriptor));
     descriptor.requiredFeatures.append(FeatureName::TimestampQuery);
     RELEASE_ASSERT(!createWPEPrototypeDeviceState(adapter.get(), descriptor));
     descriptor.requiredFeatures.clear();

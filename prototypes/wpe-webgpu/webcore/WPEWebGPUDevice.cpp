@@ -303,11 +303,14 @@ RefPtr<WPEPrototypeDeviceState> createWPEPresentDeviceState(wpe_webgpu_adapter* 
     return adoptRef(*new WPEPrototypeDeviceState(WTF::move(native)));
 }
 
-RefPtr<Device> createWPEPrototypeDevice(wpe_webgpu_adapter*, const DeviceDescriptor&)
+RefPtr<WPEPrototypeDeviceState> createWPEPresentDeviceState(wpe_webgpu_adapter* adapter, const DeviceDescriptor& descriptor)
 {
-    // RemoteDevice requires typed resource results even on error. Keep page
-    // requests disabled until all reachable creation paths satisfy that contract.
-    return nullptr;
+    if (!adapter || !supportsDescriptor(descriptor))
+        return nullptr;
+    WPEPrototypeDeviceState::NativeDevice native(wpe_webgpu_dmabuf_device_create_for_adapter(adapter), wpe_webgpu_device_destroy);
+    if (!native)
+        return nullptr;
+    return adoptRef(*new WPEPrototypeDeviceState(WTF::move(native)));
 }
 
 } // namespace WebCore::WebGPU

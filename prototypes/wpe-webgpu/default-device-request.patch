@@ -1,0 +1,13 @@
+--- a/Source/WebCore/Modules/WebGPU/GPUAdapter.cpp
++++ b/Source/WebCore/Modules/WebGPU/GPUAdapter.cpp
+@@ -132,8 +132,8 @@
+         if (!device)
+             promise.reject(Exception(ExceptionCode::OperationError));
+         else {
+-            auto queueLabel = deviceDescriptor->defaultQueue.label;
+-            Ref<GPUDevice> gpuDevice = GPUDevice::create(scriptExecutionContextRef.ptr(), device.releaseNonNull(), deviceDescriptor ? WTF::move(queueLabel) : ""_s, GPUAdapterInfo::create(protectedThis->name(), protectedThis->m_info->subgroupMinSize(), protectedThis->m_info->subgroupMaxSize()));
++            auto queueLabel = deviceDescriptor ? deviceDescriptor->defaultQueue.label : String { };
++            Ref<GPUDevice> gpuDevice = GPUDevice::create(scriptExecutionContextRef.ptr(), device.releaseNonNull(), WTF::move(queueLabel), GPUAdapterInfo::create(protectedThis->name(), protectedThis->m_info->subgroupMinSize(), protectedThis->m_info->subgroupMaxSize()));
+             gpuDevice->suspendIfNeeded();
+             promise.resolve(WTF::move(gpuDevice));
+         }

@@ -4,7 +4,7 @@
 
 namespace WebCore::WebGPU {
 
-// Adapter discovery only. Device creation and rendering are not implemented.
+// GPU-process entry point for the private WPE engine build.
 RefPtr<GPU> createWPEPrototypeGPU();
 
 } // namespace WebCore::WebGPU
