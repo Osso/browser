@@ -37,6 +37,14 @@ cmake --build "$T/build" -j6 --target WPEWebGPUDeviceTest
 "$T/build/bin/WPEWebGPUDeviceTest"
 ```
 
+## Private render test
+
+The integrated `WPEWebGPUDeviceTest` built and exited 0 at the current source. It uses real native and WebCore WGSL modules, not a page device. Its private pipeline accepts automatic layout, no vertex buffers or depth/stencil, and one RGBA8/BGRA8 unorm target with all channels enabled. Primitive state is triangle-list, CCW, no culling or unclipped depth; multisampling is count 1, full mask, without alpha-to-coverage. Blend is absent or replace (Add/One/Zero). Shader modules must be live and device-owned, with no constants; entry points may be omitted for native selection or supplied as nonempty names. Other pipeline states are rejected.
+
+The WebCore pass accepts one color attachment with clear/store, optional finite clear color, and no depth/stencil, resolve target, depth slice or queries. It supports a clear alone or one non-indexed, non-instanced draw after setting a device-owned pipeline; setting a pipeline without drawing is rejected. In [the pass test](webcore/WPEWebGPURenderPassTest.cpp), an 8×4 RGBA8 target is cleared cyan and a magenta triangle is drawn. Readback checks `(0, 2)` is magenta `[255, 0, 255, 255]` and `(7, 2)` remains cyan `[0, 255, 255, 255]`; a separate clear-only pass checks the first pixel becomes cyan. These are selected-pixel checks, not a full-image comparison. A separate native pipeline control reads back green `[0, 255, 0, 255]`.
+
+This private slice does not enable Halcyon page device access or canvas presentation, and does not implement the broader site workload below. No live-page rerun or deployment is claimed.
+
 ## Acceptance
 
 1. Native only: `cargo test --manifest-path "$P/native/Cargo.toml" --locked --target-dir "$T/native"` requests a real hardware adapter and device.
@@ -53,7 +61,7 @@ Run `probe_adapter.py` before testing a public page in the prototype. The unpatc
 | Capability | Evidence and status |
 | --- | --- |
 | Native adapter and device | `native/src/lib.rs` implements Vulkan hardware adapter selection and native device/queue creation; its test includes buffer copy and readback. This does not establish page access. |
-| Page adapter and device | Pages can obtain the hardware adapter. An earlier standalone C++ device-state test verified native buffer writes, mapped readback, queue completion, and explicit device loss; the expanded isolated [CMake test](webcore/WPEWebGPUDeviceTest.cpp) also passed. This is not a page device. `requestDevice()` still rejects: WebKit's GPU-process resource receivers require actual typed resources even on validation-error paths. The private WebCore encoder handles buffer-to-buffer and 2D texture-to-buffer copies. It does not implement render pipelines or draw calls. The native command encoder can record a stored color clear; WebCore does not yet expose that render pass. |
+| Page adapter and device | Pages can obtain the hardware adapter. An earlier standalone C++ device-state test verified native buffer writes, mapped readback, queue completion, and explicit device loss; the expanded isolated [CMake test](webcore/WPEWebGPUDeviceTest.cpp) also passed. This is not a page device. `requestDevice()` still rejects: WebKit's GPU-process resource receivers require actual typed resources even on validation-error paths. The private WebCore encoder handles buffer-to-buffer and 2D texture-to-buffer copies, plus the restricted render pipeline and pass described above. This does not expose them to a page. |
 | GPU frame transport | A [native Vulkan producer](dmabuf-frame/README.md) and a [separate EGL consumer](dmabuf-consumer/README.md) verified magenta and yellow center pixels in two DMA-BUF allocations. The producer also verified every pixel in the 96×64 quadrant pattern. No WebKit canvas uses this path yet. |
 | Canvas and presentation | WPE 2.54.3 `Source/WebCore/html/canvas/GPUCanvasContext.cpp` defines `GPUCanvasContext::create` under `#if !PLATFORM(COCOA)` to return `nullptr`. The prototype also returns `nullptr` for presentation and compositor integration. |
 | Site startup | Upstream WebKit change `104506cdb2c4` enables shared memory in a web process created for an isolated browsing context group. The isolated page observed its dedicated worker change `[3, 11, -7]` to `[3, 28, -7]`. The ordinary page and its worker had no `SharedArrayBuffer` constructor before or after isolated navigation. The public site advanced to **Unable to create the GPU surface**; this is not a rendered frame. |
