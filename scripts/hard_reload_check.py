@@ -62,7 +62,14 @@ class Handler(BaseHTTPRequestHandler):
 
 def expect(server, page, version, remembered):
     actual = server.seen.get(timeout=10)
-    assert actual == (page, str(version), remembered), actual
+    actual_page, actual_version, actual_memory = actual
+    if (actual_page, actual_memory) != (page, remembered) or (
+        version is not None and actual_version != str(version)
+    ):
+        expected_version = "any" if version is None else str(version)
+        raise AssertionError(
+            f"expected page={page}, version={expected_version}, storage={remembered}; got {actual!r}"
+        )
     print("PASS", *actual, flush=True)
 
 
@@ -89,8 +96,7 @@ def check(out, binary):
             seat.click(650, 330)
             seat.key("r", ("ctrl",))
             # The first report after switching back must be from this explicit reload.
-            page, _, remembered = server.seen.get(timeout=10)
-            assert (page, remembered) == ("/second.html", "saved")
+            expect(server, "/second.html", None, "saved")
         server.shutdown()
 
 
