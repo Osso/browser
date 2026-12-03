@@ -132,12 +132,24 @@ impl TabSelection {
     }
 
     pub fn toggle(&mut self, tree: &TabTree, id: TabId) {
-        let scope = tree.selection_scope(id);
-        self.selected.retain(|tab| scope.contains(tab));
+        self.retain_selection_scope(tree, id);
         if !self.selected.shift_remove(&id) {
             self.selected.insert(id);
         }
         self.anchor = Some(id);
+    }
+
+    fn retain_selection_scope(&mut self, tree: &TabTree, id: TabId) {
+        if self.selected.is_empty() {
+            return;
+        }
+        let scope = tree.selection_scope(id);
+        if self.selected.len() == 1 {
+            self.selected.retain(|tab| scope.contains(tab));
+            return;
+        }
+        let visible: HashSet<_> = scope.into_iter().collect();
+        self.selected.retain(|tab| visible.contains(tab));
     }
 
     pub fn select_range(&mut self, tree: &TabTree, active: TabId, id: TabId) {
@@ -724,6 +736,27 @@ mod tests {
         assert!(selection.contains(4));
         selection.forget(4);
         assert!(!selection.contains(4));
+    }
+
+    #[test]
+    fn toggling_a_tab_filters_hidden_and_other_panel_selections_in_place() {
+        let mut tree = tree();
+        tree.insert(6, 1, Placement::PanelEnd);
+        tree.insert(7, 1, Placement::PanelEnd);
+        tree.set_pinned(7, true);
+        tree.fold(2);
+        let mut selection = TabSelection::default();
+        selection.select_ids(vec![5, 3, 6, 1, 7, 4]);
+        selection.toggle(&tree, 4);
+        assert_eq!(selection.in_selection_order().collect::<Vec<_>>(), [5, 1]);
+        selection.select_range(&tree, 1, 2);
+        assert_eq!(selection.in_selection_order().collect::<Vec<_>>(), [2, 4]);
+        selection.toggle(&tree, 7);
+        assert_eq!(selection.in_selection_order().collect::<Vec<_>>(), [7]);
+        selection.toggle(&tree, 7);
+        assert!(selection.is_empty());
+        selection.toggle(&tree, 6);
+        assert_eq!(selection.in_selection_order().collect::<Vec<_>>(), [6]);
     }
 
     #[test]
