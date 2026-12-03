@@ -49,6 +49,9 @@ def parse_history_line(path, number, line):
             raise ValueError(
                 f"{path}:{number}: {field} must be a signed 64-bit integer"
             )
+    for field in ("url", "title"):
+        if not isinstance(record.get(field), str):
+            raise ValueError(f"{path}:{number}: {field} must be a string")
     return record
 
 

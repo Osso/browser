@@ -124,6 +124,34 @@ class HistoryTitleEvidenceTest(unittest.TestCase):
                             f"{path}:2: {field} must be", str(error.exception)
                         )
 
+    def test_visit_and_title_update_require_url_and_title_strings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            path = history_path(out)
+            path.parent.mkdir(parents=True)
+            visit = {"t": 1, "url": "https://notes.test/café", "title": ""}
+            update = {**visit, "title": "Résumé", "kind": "title"}
+            path.write_text("\n".join(map(json.dumps, (visit, update))))
+            self.assertEqual(read_visit_titles(out)[1], {visit["url"]: "Résumé"})
+            for field in ("url", "title"):
+                for row in (visit, update):
+                    missing = {k: v for k, v in row.items() if k != field}
+                    for invalid in (
+                        missing,
+                        {**row, field: False},
+                        {**row, field: None},
+                    ):
+                        with self.subTest(record=invalid):
+                            path.write_text(
+                                "\n".join(map(json.dumps, (visit, invalid)))
+                            )
+                            with self.assertRaises(ValueError) as caught:
+                                read_visits(out)
+                            self.assertEqual(
+                                str(caught.exception),
+                                f"{path}:2: {field} must be a string",
+                            )
+
     def test_invalid_records_are_not_accepted_as_visit_evidence(self):
         with tempfile.TemporaryDirectory() as directory:
             out = Path(directory)
