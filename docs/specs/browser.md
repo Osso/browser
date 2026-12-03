@@ -208,7 +208,7 @@ Local evidence (not tracked): `/tmp/firefox-sizes-live/measurements.md`, `pixel-
 - [x] Show the top document’s percent-encoded `data:image/svg+xml,` favicon on a pinned tab, including on a URL with a fragment (`favicon_replacement_check.py`).
 - [x] When the top document inserts and then replaces an inline PNG favicon after load, the same pinned tile shows first the red icon and then the blue icon without repinning. The saved session points to the matching PNG at each step (`favicon_replacement_check.py`).
 - [x] After navigating the same pinned tab from an inline favicon to a page with a normal linked PNG, the tile displays the linked icon and the saved tab references it (`favicon_replacement_check.py`).
-- [ ] The pinned grid is shared across panels; drag a pinned tab back to the tree to unpin it
+- [x] With default settings, the same pinned tile appears in the Tabs and Reddit panels. Dragging it below a root tab returns it to the tree and removes the empty pinned grid (`sidebar_check.py`: `pin`).
 - [x] Click a parent's favicon to fold or unfold the branch; show the folded descendant count (`sidebar_check.py`: `folding`)
 - [x] A direct close cannot close the last tab, by button or middle-click (`smoke.py`: "the last tab cannot be closed"; `sidebar_check.py`: `close_button`)
 - [x] Right-clicking the close button on a branch that contains every tab leaves its parent and child open. With another root tab present, the same gesture closes the branch and leaves that root open (`sidebar_check.py`: `close_last_branch`).

@@ -351,7 +351,7 @@ def address_in_empty_panel(c):
 
 
 def pin(c):
-    c.start()
+    c.panel_setup()
     c.add("Maple")
     before, rows = c.expect_rows("Atlas", "Maple")
     old_y = rows["Atlas"][1]
@@ -362,17 +362,33 @@ def pin(c):
     require(abs(rows["Atlas"][1] - old_y - shift) <= 2,
             "remaining tab did not move beneath the pinned grid")
     tile = (GRID_INSET, TAB_LIST_TOP, PINNED_SIZE, PINNED_SIZE)
-    magenta = sum(r > 200 and g < 60 and b > 150 for r, g, b in pixels(image, tile))
-    c.observe(image, pinned_tile=tile, magenta_pixels=magenta)
-    require(magenta >= 150, f"Maple favicon not visible in pinned tile: {magenta} magenta pixels")
+    def expect_maple_tile(image):
+        magenta = sum(r > 200 and g < 60 and b > 150 for r, g, b in pixels(image, tile))
+        c.observe(image, pinned_tile=tile, magenta_pixels=magenta)
+        require(magenta >= 150, f"Maple favicon not visible in pinned tile: {magenta} magenta pixels")
+
+    expect_maple_tile(image)
     c.select("Atlas", rows)
     image = c.snap("inactive-pinned")
     stripe_pixels = pixels(image, (tile[0], tile[1] + PINNED_SIZE - 4, PINNED_SIZE, 4))
     require(stripe_pixels.count(TABS) >= 30, "pinned tab lacks its panel colour underline")
     require(pixels(image, (tile[0] + 2, tile[1] + 2, 1, 1)) == [(40, 40, 40)],
             "inactive pinned tab has a visible tile background")
-    c.seat.click(tile[0] + PINNED_SIZE // 2, tile[1] + PINNED_SIZE // 2)
+    center = (tile[0] + PINNED_SIZE // 2, tile[1] + PINNED_SIZE // 2)
+    c.seat.click(*center)
     c.page("Maple")
+    c.seat.click(*panel_button(image, REDDIT))
+    image, _ = c.expect_rows("Ember", label="shared-pin")
+    c.page("Ember")
+    expect_maple_tile(image)
+    c.seat.click(*panel_button(image, TABS))
+    _, rows = c.expect_rows("Atlas")
+    c.seat.drag(center, (140, rows["Atlas"][1] + 11))
+    c.seat.move(*PARK)
+    image, rows = c.expect_rows("Atlas", "Maple", label="unpinned")
+    require(abs(rows["Atlas"][1] - old_y) <= 2, "empty pinned grid still occupies space")
+    c.indent(image, rows, "Maple", "Atlas", 0)
+    c.select("Maple", rows)
 
 
 def wheel(c):
