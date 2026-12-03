@@ -1,4 +1,6 @@
 import socket
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -10,6 +12,23 @@ from seat import serve_fixtures
 
 
 class SharedTabFixtureTest(unittest.TestCase):
+    @unittest.skipUnless(
+        (shared_tab_check.ROOT / "target/release/browser").is_file(),
+        "requires the release browser",
+    )
+    def test_optimized_probe_rejects_unhandled_enter(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = subprocess.run(
+                [sys.executable, "-O", __file__, "--unhandled-enter", tmp],
+                capture_output=True,
+                text=True,
+                timeout=90,
+                check=False,
+            )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Unexpected key: 'Waiting for key'", result.stderr)
+        self.assertNotIn("PASS", result.stdout)
+
     def test_existing_session_survives_setup_failure_and_releases_server(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
@@ -37,3 +56,22 @@ class SharedTabFixtureTest(unittest.TestCase):
                 with socket.socket() as replacement:
                     replacement.bind(address)
                     replacement.listen()
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--unhandled-enter"]:
+
+        def serve_without_key_handler(root, **kwargs):
+            decoy = root / "decoy.html"
+            html, separator, _ = decoy.read_text().partition("<script>")
+            if not separator:
+                raise ValueError("missing fixture key handler")
+            decoy.write_text(html)
+            return serve_fixtures(root, **kwargs)
+
+        with patch.object(
+            shared_tab_check, "serve_fixtures", serve_without_key_handler
+        ):
+            shared_tab_check.check(Path(sys.argv[2]))
+    else:
+        unittest.main()

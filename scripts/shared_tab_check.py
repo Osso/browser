@@ -22,6 +22,16 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
         pass
 
 
+def require(condition, detail):
+    if not condition:
+        raise AssertionError(detail)
+
+
+def checked_output(result):
+    require(result.returncode == 0, f"{result.args}: {result.stderr}")
+    return result.stdout.strip()
+
+
 def read_session(path):
     return json.loads(path.read_text())
 
@@ -108,17 +118,18 @@ def check(out):
                     f"Shared tab list did not restore: {rows_result.stdout} {rows_result.stderr}"
                 )
 
-            assert len(rows) == 2, f"Expected only the two regular tabs: {rows!r}"
-            assert all(
-                set(row) == {"id", "title", "url", "selected"} for row in rows
-            ), f"Unexpected shared tab row fields: {rows!r}"
-            assert all(isinstance(row["id"], str) for row in rows), rows
+            require(len(rows) == 2, f"Expected only the two regular tabs: {rows!r}")
+            require(
+                all(set(row) == {"id", "title", "url", "selected"} for row in rows),
+                f"Unexpected shared tab row fields: {rows!r}",
+            )
+            require(all(isinstance(row["id"], str) for row in rows), rows)
             decoy = next(row for row in rows if row["url"].endswith("/decoy.html"))
             selected = next(
                 row for row in rows if row["url"].endswith("/selected.html")
             )
-            assert all(row["selected"] is False for row in rows), rows
-            assert rows.index(decoy) == 0, f"Decoy must be tab index 0: {rows!r}"
+            require(all(row["selected"] is False for row in rows), rows)
+            require(rows[0] is decoy, f"Decoy must be tab index 0: {rows!r}")
             deadline = time.monotonic() + 5
             while time.monotonic() < deadline:
                 before = read_session(session_path)["windows"][0]["active_tab"]
@@ -130,34 +141,39 @@ def check(out):
                 raise AssertionError(
                     f"Persisted active tab {before!r} did not identify the selected row: {rows!r}"
                 )
-            assert "/decoy.html" not in RequestHandler.requests, (
-                "The decoy loaded before CLI inspection; it was not an unloaded-tab check"
+            require(
+                "/decoy.html" not in RequestHandler.requests,
+                "The decoy loaded before CLI inspection; it was not an unloaded-tab check",
             )
 
             bad_id = cli_command(
                 cli, seat, "--tab", "invalid-runtime-tab-id", "get", "title"
             )
-            assert bad_id.returncode != 0, "An invalid runtime tab ID was accepted"
+            require(bad_id.returncode != 0, "An invalid runtime tab ID was accepted")
 
             switched = cli_command(
                 cli, seat, "--session", "fixture", "tabs", "switch", "0"
             )
-            assert switched.returncode == 0, f"tabs switch 0 failed: {switched.stderr}"
-            assert read_session(session_path)["windows"][0]["active_tab"] == before, (
-                "Binding a CLI session changed the browser's active tab"
+            checked_output(switched)
+            require(
+                read_session(session_path)["windows"][0]["active_tab"] == before,
+                "Binding a CLI session changed the browser's active tab",
             )
             marked_rows = json.loads(
-                cli_command(
-                    cli, seat, "--session", "fixture", "--json", "tabs", "list"
-                ).stdout
+                checked_output(
+                    cli_command(
+                        cli, seat, "--session", "fixture", "--json", "tabs", "list"
+                    )
+                )
             )
             marked_decoy = next(
                 row for row in marked_rows if row["url"].endswith("/decoy.html")
             )
-            assert (
+            require(
                 marked_decoy["selected"] is True
-                and sum(row["selected"] is True for row in marked_rows) == 1
-            ), marked_rows
+                and sum(row["selected"] is True for row in marked_rows) == 1,
+                marked_rows,
+            )
 
             def session_call(*args):
                 return cli_command(cli, seat, "--session", "fixture", *args)
@@ -173,25 +189,25 @@ def check(out):
                     f"Session index 0 did not bind to the background decoy: "
                     f"{title.stdout} {title.stderr}"
                 )
-            assert (
-                "Save" in session_call("snapshot", "--interactive", "--compact").stdout
+            snapshot = checked_output(
+                session_call("snapshot", "--interactive", "--compact")
             )
-            assert (
-                session_call(
-                    "fill", "input[type=email]", "owner@example.test"
-                ).returncode
-                == 0
+            require("Save" in snapshot, f"Missing Save control: {snapshot}")
+            checked_output(
+                session_call("fill", "input[type=email]", "owner@example.test")
             )
-            assert session_call("click", "#save").returncode == 0
-            result = session_call("get", "text", "output")
-            assert result.returncode == 0 and "owner@example.test" in result.stdout, (
-                f"Background page interaction failed: {result.stdout} {result.stderr}"
+            checked_output(session_call("click", "#save"))
+            result = checked_output(session_call("get", "text", "output"))
+            require(
+                "owner@example.test" in result,
+                f"Background page interaction failed: {result}",
             )
-            assert session_call("press", "Enter").returncode == 0
-            key = session_call("get", "text", "#key")
-            assert key.returncode == 0 and key.stdout.strip() == "Enter", key
-            assert read_session(session_path)["windows"][0]["active_tab"] == before, (
-                "Background page interaction changed the browser's active tab"
+            checked_output(session_call("press", "Enter"))
+            key = checked_output(session_call("get", "text", "#key"))
+            require(key == "Enter", f"Unexpected key: {key!r}")
+            require(
+                read_session(session_path)["windows"][0]["active_tab"] == before,
+                "Background page interaction changed the browser's active tab",
             )
             seat.key("p", ("ctrl", "shift"))
             deadline = time.monotonic() + 8
@@ -204,11 +220,13 @@ def check(out):
             navigate(seat, origin + "/private.html")
             deadline = time.monotonic() + 8
             while "/private.html" not in RequestHandler.requests:
-                assert time.monotonic() < deadline, "Private page failed to load"
+                require(time.monotonic() < deadline, "Private page failed to load")
                 time.sleep(0.1)
-            public = json.loads(cli_command(cli, seat, "--json", "tabs", "list").stdout)
-            assert {r["id"] for r in public} == {decoy["id"], selected["id"]}, public
-            assert all("/private.html" not in r["url"] for r in public), public
+            public = json.loads(
+                checked_output(cli_command(cli, seat, "--json", "tabs", "list"))
+            )
+            require({r["id"] for r in public} == {decoy["id"], selected["id"]}, public)
+            require(all("/private.html" not in r["url"] for r in public), public)
             print(
                 "PASS private-window exclusion, trusted Enter, ordinary restore, exact shared JSON rows, unloaded-tab discovery, "
                 "invalid ID rejection, 0-based background session switching, and "
