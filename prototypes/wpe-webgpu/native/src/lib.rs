@@ -1,3 +1,5 @@
+mod buffer;
+
 use std::ffi::{CString, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
