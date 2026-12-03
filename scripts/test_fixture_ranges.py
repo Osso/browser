@@ -64,6 +64,11 @@ class FixtureRangeTest(unittest.TestCase):
             ("bytes=10-", 416, "bytes */10", b""),
             ("bytes=-0", 416, "bytes */10", b""),
             ("bytes=-", 200, None, b"0123456789"),
+            (f"bytes={'0' * 40}2-{'0' * 40}5", 206, "bytes 2-5/10", b"2345"),
+            (f"bytes=-{'0' * 40}3", 206, "bytes 7-9/10", b"789"),
+            (f"bytes={'9' * 5000}-", 416, "bytes */10", b""),
+            (f"bytes=8-{'9' * 5000}", 206, "bytes 8-9/10", b"89"),
+            (f"bytes=-{'9' * 5000}", 206, "bytes 0-9/10", b"0123456789"),
         ]:
             with self.subTest(spec=spec):
                 with closing(

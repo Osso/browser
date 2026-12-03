@@ -30,6 +30,13 @@ POINTER_REPLY_TIMEOUT = 20
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
+def bounded_byte_offset(digits: str, size: int) -> int:
+    significant = digits.lstrip("0") or "0"
+    if len(significant) > len(str(size)):
+        return size
+    return min(int(significant), size)
+
+
 class RangeHandler(http.server.SimpleHTTPRequestHandler):
     """Static files with single byte-range requests, as media servers have.
     GStreamer's qtdemux needs them to find an MP4's index and position."""
@@ -43,13 +50,13 @@ class RangeHandler(http.server.SimpleHTTPRequestHandler):
             return super().do_GET()
         size = path.stat().st_size
         first, last = match.groups()
-        if size == 0 or not (first or last) or max(len(first), len(last)) > 20:
+        if size == 0 or not (first or last):
             return super().do_GET()
         if first:
-            start = int(first)
-            end = min(int(last), size - 1) if last else size - 1
+            start = bounded_byte_offset(first, size)
+            end = bounded_byte_offset(last, size - 1) if last else size - 1
         else:
-            start = max(0, size - int(last))
+            start = size - bounded_byte_offset(last, size)
             end = size - 1
         if start > end:
             self.send_response(416)
