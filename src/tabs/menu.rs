@@ -87,6 +87,36 @@ mod tests {
     }
 
     #[test]
+    fn sorting_hidden_selections_preserves_peer_scope_and_flat_mode() {
+        let mut tree = TabTree::new();
+        for id in [1, 4, 7] {
+            tree.insert(id, 0, Placement::PanelEnd);
+            tree.insert(id + 1, 0, Placement::LastChildOf(id));
+            tree.insert(id + 2, 0, Placement::LastChildOf(id));
+        }
+        tree.fold(1);
+        let mut duplicate = tree.clone();
+        duplicate.sort_branches(&[2, 4, 4], false, |a, b| b.cmp(&a));
+        assert_eq!(
+            duplicate.ordered_ids().collect::<Vec<_>>(),
+            [1, 2, 3, 4, 5, 6, 7, 8, 9]
+        );
+        tree.sort_branches(&[2, 4], false, |a, b| b.cmp(&a));
+        assert_eq!(
+            tree.ordered_ids().collect::<Vec<_>>(),
+            [7, 8, 9, 4, 5, 6, 1, 2, 3]
+        );
+        tree.set_flat(true);
+        tree.sort_branches(&[2, 3, 99], false, |a, b| b.cmp(&a));
+        assert_eq!(
+            tree.ordered_ids().collect::<Vec<_>>(),
+            [7, 8, 9, 4, 5, 6, 1, 3, 2]
+        );
+        tree.set_flat(false);
+        assert!(tree.is_folded(1));
+    }
+
+    #[test]
     fn sort_subtrees_orders_folded_descendants_without_sorting_unselected_branches() {
         let mut tree = TabTree::new();
         for parent in [1, 4, 7] {
@@ -453,11 +483,7 @@ impl TabTree {
         panel_pins: bool,
         compare: impl Fn(TabId, TabId) -> Ordering,
     ) {
-        let visible: Vec<_> = ids
-            .iter()
-            .copied()
-            .filter(|id| !self.is_hidden(*id))
-            .collect();
+        let visible = self.visible_sort_ids(ids);
         let peers = match visible.as_slice() {
             [id] => self
                 .index(*id)
@@ -466,6 +492,32 @@ impl TabTree {
         };
         let selected = visible.into_iter().collect();
         self.apply_branch_sort(&selected, peers, panel_pins, compare);
+    }
+
+    fn visible_sort_ids(&self, ids: &[TabId]) -> Vec<TabId> {
+        if self.flat {
+            return ids.to_vec();
+        }
+        if ids.len() <= 1 {
+            return ids
+                .iter()
+                .copied()
+                .filter(|id| !self.is_hidden(*id))
+                .collect();
+        }
+        let mut hidden = HashSet::new();
+        let mut hidden_end = 0;
+        for (index, node) in self.nodes.iter().enumerate() {
+            if index < hidden_end {
+                hidden.insert(node.id);
+            } else if node.folded {
+                hidden_end = self.branch_end_at(index);
+            }
+        }
+        ids.iter()
+            .copied()
+            .filter(|id| !hidden.contains(id))
+            .collect()
     }
 
     /// Sorts only the chosen branches and all of their descendants, including folded rows.
