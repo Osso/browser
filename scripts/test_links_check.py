@@ -30,7 +30,6 @@ class LinkEvidenceTest(unittest.TestCase):
             out = root / "seat"
             result = subprocess.run(
                 [sys.executable, "-O", __file__, "--fixture", str(fixtures), str(out)],
-                env={**os.environ, "HOME": tmp},
                 capture_output=True,
                 text=True,
                 check=False,
@@ -45,6 +44,7 @@ class LinkEvidenceTest(unittest.TestCase):
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--fixture"]:
         fixture = Path(sys.argv[2])
+        os.environ["HOME"] = str(fixture.parent)
         links_check.serve_fixtures = lambda: serve_fixtures(fixture)
         del sys.argv[1:3]
         links_check.main()
