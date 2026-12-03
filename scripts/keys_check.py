@@ -164,6 +164,18 @@ def panel_local_pins(check, _):
     check.page("Atlas")
     seat.key("o", CHORD)
     check.expect_rows("Atlas", "Cedar", "Birch", label="close-other-does-not-act-on-a-pin")
+    seat.key("period", ALT)
+    seat.key("space", ("ctrl",))
+    check.navigate("Ember")
+    check.expect_rows("Ember", label="other-panel-hides-local-pins")
+    seat.key("j", CHORD)
+    check.page("Ember")
+    seat.key("comma", ALT)
+    check.expect_rows("Atlas", "Cedar", "Birch", label="local-pins-return-with-owning-panel")
+    seat.key("s", CHORD)
+    check.page("Birch")
+    seat.key("j", CHORD)
+    check.page("Atlas")
 
 
 def history_bottom(check, _):
