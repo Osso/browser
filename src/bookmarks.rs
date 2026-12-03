@@ -253,15 +253,24 @@ impl Bookmarks {
     }
 
     pub fn move_to(&mut self, id: BookmarkId, target: Drop) -> Result<()> {
-        let from = self.parent(id)?;
-        let (parent, order) = self.drop_order(id, target)?;
-        if let Some(node) = self.nodes.iter_mut().find(|node| node.id == id) {
-            node.parent = Some(parent);
-        }
-        self.set_order(parent, &order);
-        if from != parent {
-            let order = self.child_ids_without(from, id);
-            self.set_order(from, &order);
+        let source = self
+            .node(id)
+            .filter(|node| node.parent.is_some())
+            .context("bookmark is missing or is a root")?;
+        let (from, old_index) = (source.parent, source.index);
+        let parent = self.drop_parent(id, target)?;
+        let slot = self.drop_slot(target)?;
+        // The drop slot is measured before the source is removed.
+        let new_index = slot - usize::from(from == Some(parent) && old_index < slot);
+        for node in &mut self.nodes {
+            if node.id == id {
+                node.parent = Some(parent);
+                node.index = new_index;
+            } else {
+                let close_gap = node.parent == from && node.index > old_index;
+                let make_room = node.parent == Some(parent) && node.index >= slot;
+                node.index = node.index - usize::from(close_gap) + usize::from(make_room);
+            }
         }
         Ok(())
     }
@@ -297,12 +306,22 @@ impl Bookmarks {
         Ok(parent)
     }
 
-    fn drop_order(&self, id: BookmarkId, target: Drop) -> Result<(BookmarkId, Vec<BookmarkId>)> {
-        let parent = self.drop_parent(id, target)?;
-        let mut order = self.child_ids_without(parent, id);
-        let index = Self::drop_index(&order, target)?;
-        order.insert(index, id);
-        Ok((parent, order))
+    fn drop_slot(&self, target: Drop) -> Result<usize> {
+        let (anchor, offset) = match target {
+            Drop::Inside(parent) => {
+                return Ok(self
+                    .nodes
+                    .iter()
+                    .filter(|node| node.parent == Some(parent))
+                    .count());
+            }
+            Drop::Before(id) => (id, 0),
+            Drop::After(id) => (id, 1),
+        };
+        let node = self
+            .node(anchor)
+            .context("bookmark drop target is missing")?;
+        Ok(node.index + offset)
     }
 
     fn drop_index(order: &[BookmarkId], target: Drop) -> Result<usize> {
@@ -581,6 +600,35 @@ mod tests {
             .collect();
         assert_eq!(siblings, [(before, 0), (after, 1)]);
         assert_eq!(saved.children(after)[0].id, kept);
+    }
+
+    #[test]
+    fn moving_within_a_folder_matches_removal_then_insertion_at_each_anchor() {
+        let mut base = Bookmarks::default();
+        let ids = ["A", "B", "C", "D"].map(|title| folder(&mut base, OTHER, title));
+        for moved in ids {
+            for target in ids
+                .iter()
+                .filter(|&&id| id != moved)
+                .flat_map(|&id| [Drop::Before(id), Drop::After(id)])
+                .chain([Drop::Inside(OTHER)])
+            {
+                let mut expected: Vec<_> = ids.into_iter().filter(|&id| id != moved).collect();
+                let slot = match target {
+                    Drop::Inside(_) => expected.len(),
+                    Drop::Before(anchor) | Drop::After(anchor) => {
+                        expected.iter().position(|&id| id == anchor).unwrap()
+                            + usize::from(matches!(target, Drop::After(_)))
+                    }
+                };
+                expected.insert(slot, moved);
+                let mut tree = base.clone();
+                tree.move_to(moved, target).unwrap();
+                tree.validate().unwrap();
+                let actual: Vec<_> = tree.children(OTHER).iter().map(|node| node.id).collect();
+                assert_eq!(actual, expected, "move {moved} to {target:?}");
+            }
+        }
     }
 
     #[test]
