@@ -575,7 +575,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--canvas",
         action="store_true",
-        help="require unconfigured HTML, offscreen and worker canvas checks",
+        help="check unconfigured HTML and offscreen canvases; check the worker canvas when supported",
     )
     parser.add_argument(
         "--device",

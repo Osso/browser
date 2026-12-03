@@ -117,6 +117,15 @@ class AdapterProbeTest(unittest.TestCase):
             ):
                 require_page(result, canvas=True)
 
+    def test_worker_without_navigator_gpu_still_checks_its_canvas(self):
+        result = canvas_result()
+        worker = result["worker"]
+        worker["capabilities"]["webgpu"] = False
+        require_page(result, canvas=True)
+        worker["surface"]["sameContext"] = False
+        with self.assertRaisesRegex(RuntimeError, "worker OffscreenCanvas"):
+            require_page(result, canvas=True)
+
     def test_worker_capability_is_not_a_surface_pass(self):
         result = canvas_result()
         result["worker"] = {"status": "unavailable"}

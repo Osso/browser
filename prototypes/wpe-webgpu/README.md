@@ -80,6 +80,8 @@ The saved probes are `target/wpe-visible-bgra8-ur_gn8fr` (BGRA8, DRM fourcc `AR2
 
 ## Unconfigured JavaScript canvas contexts
 
+`--canvas` requires both page canvas checks. For the worker, inspect `worker.status`: `tested` means its unconfigured canvas passed, `unavailable` means the page had no `Worker` constructor, and `unsupported` means the worker lacked `OffscreenCanvas` or `GPUCanvasContext`. The last two statuses do not fail the probe. `worker.capabilities.webgpu` records whether `navigator.gpu` was present; the probe requests an adapter only on the page, not in the worker.
+
 The saved `target/halcyon-engine/offscreen-canvas-probe.json` records actual JavaScript checks for an HTML canvas, an OffscreenCanvas, and an OffscreenCanvas in a worker. Each returned a `GPUCanvasContext`, preserved canvas identity and repeated context identity, and excluded a competing 2D context. Before and after `unconfigure()`, configuration was absent and `getCurrentTexture()` raised `InvalidStateError`. This was the `--canvas` control from before the device factory was connected; it expected `requestDevice()` to reject. It does not prove successful configuration, DOM pixels, or an OffscreenCanvas placeholder CPU copy.
 
 ## Page device and trusted click
