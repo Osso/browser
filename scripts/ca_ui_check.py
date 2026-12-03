@@ -3,8 +3,8 @@
 Run: python scripts/ca_ui_check.py /tmp/NEW-OUTPUT
        --binary target/release/browser
 Requires the existing release browser, bwrap, OpenSSL, Zenity, Pillow,
-Tesseract and normal Seat tools. The CA and profile are synthetic and private
-to this run.
+Tesseract and normal Seat tools. Only the synthetic public certificate is
+shared between runs. Each run uses a new private profile.
 """
 
 import argparse
@@ -16,10 +16,9 @@ import sys
 import time
 from pathlib import Path
 
-from PIL import Image, ImageOps
-
 from history_check import word_point
 from layout import ROOT
+from PIL import Image, ImageOps
 from seat import Seat, is_unused_tmp_directory, read_image_text
 
 WIDTH = 1280
@@ -154,7 +153,9 @@ def run_check(binary: Path, out: Path) -> None:
     workspace.mkdir()
     profile = workspace / "profile"
     profile.mkdir()
-    pem, fingerprint = create_ca(profile)
+    pem = profile / "synthetic-ca.pem"
+    shutil.copyfile(ROOT / "scripts/fixtures/ca-preview.pem", pem)
+    fingerprint = certificate_fingerprint(pem)
     config = profile / "config"
     authority = config / "browser/authorities" / f"{fingerprint}.pem"
     seat_out = out / "seat"
