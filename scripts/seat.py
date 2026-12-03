@@ -330,8 +330,14 @@ class Seat:
         if "NIRI_SOCKET" not in self.env:
             raise RuntimeError("window readiness requires nested niri")
         deadline = time.monotonic() + timeout
-        while self.alive() and time.monotonic() < deadline:
-            window = json.loads(self.run("niri", "msg", "--json", "focused-window"))
+        while self.alive() and (remaining := deadline - time.monotonic()) > 0:
+            try:
+                reply = self.run(
+                    "niri", "msg", "--json", "focused-window", timeout=remaining
+                )
+            except subprocess.TimeoutExpired:
+                break
+            window = json.loads(reply)
             if window is not None and window["app_id"] == app_id:
                 return
             if (status := self._app_exit_status()) is not None:
@@ -339,7 +345,7 @@ class Seat:
                     f"app exited with status {status} before {app_id} was focused; "
                     f"see {self.out / 'app.log'}"
                 )
-            time.sleep(0.15)
+            time.sleep(max(0, min(0.15, deadline - time.monotonic())))
         raise RuntimeError(f"no focused {app_id} window; see {self.out / 'app.log'}")
 
     def _app_exit_status(self) -> int | None:
@@ -369,8 +375,10 @@ class Seat:
     def alive(self) -> bool:
         return self.proc.poll() is None
 
-    def run(self, *cmd: str):
-        r = subprocess.run(cmd, env=self.env, capture_output=True, text=True, timeout=20)
+    def run(self, *cmd: str, timeout: float = 20):
+        r = subprocess.run(
+            cmd, env=self.env, capture_output=True, text=True, timeout=timeout
+        )
         if r.returncode != 0:
             raise RuntimeError(f"{' '.join(cmd)} failed: {r.stderr.strip()}")
         return r.stdout

@@ -287,6 +287,28 @@ class CompositorIsolationTest(unittest.TestCase):
                 self.assertIn(str(self.out / "app.log"), str(caught.exception))
                 self.assertTrue(seat.alive())
 
+    def test_window_wait_deadline_includes_compositor_query(self):
+        with (
+            Seat(["sleep", "30"], self.out, renderer="pixman") as seat,
+            socket.socket(socket.AF_UNIX) as listener,
+        ):
+            endpoint = seat.runtime / "silent.sock"
+            listener.bind(str(endpoint))
+            listener.listen()
+            listener.settimeout(2)
+            seat.env["NIRI_SOCKET"] = str(endpoint)
+            start = time.monotonic()
+            with self.assertRaisesRegex(
+                RuntimeError, "no focused browser window"
+            ) as caught:
+                seat.wait_for_window("browser", timeout=0.5)
+            self.assertLess(time.monotonic() - start, 2)
+            self.assertIn(str(self.out / "app.log"), str(caught.exception))
+            connection, _ = listener.accept()
+            with connection, connection.makefile("rb") as request:
+                connection.settimeout(2)
+                self.assertEqual(json.loads(request.read()), "FocusedWindow")
+
     def test_running_app_has_no_exit_status(self):
         with Seat(["sleep", "30"], self.out, renderer="pixman", scale=1) as seat:
             with self.assertRaisesRegex(AssertionError, "no app exit status recorded"):
