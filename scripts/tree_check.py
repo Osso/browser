@@ -8,6 +8,7 @@ from contextlib import contextmanager
 import time
 
 from layout import SCREEN_HEIGHT, STYLE, TAB_LIST_TOP, TAB_HEIGHT, sidebar_button
+from session_check import window_state, wait_until
 from sidebar_check import (PARK, PITCH, REDDIT, SIDEBAR, TABS, ctrl_t, main,
                            middle_link, panel_button, require, words)
 
@@ -184,6 +185,18 @@ def page_word(c, word):
     return point
 
 
+def saved_branch_ids(c, panel):
+    def read_branch():
+        tabs = {tab["title"]: tab for tab in window_state(c.seat.out)["tabs"]
+                if tab["panel"] == panel}
+        parent, child = tabs.get("Cedar"), tabs.get("Delta")
+        if parent and child and child["parent"] == parent["id"]:
+            return parent["id"], child["id"]
+        return None
+
+    return wait_until(read_branch, f"session did not record Cedar with child Delta in {panel}")
+
+
 def panel_drop_start(c):
     c.panel_setup()
     c.add("Cedar")
@@ -195,6 +208,7 @@ def panel_drop_start(c):
         c.seat.click(*page_word(c, "Mark"))
         page_word(c, f"Marked{title}")
     c.select("Atlas", rows)
+    original_ids = saved_branch_ids(c, "tabs")
     c.drag("Cedar", rows, lambda image, _: panel_button(image, REDDIT))
     image, _ = c.expect_rows("Atlas", label="start-drop-source")
     c.seat.click(*panel_button(image, REDDIT))
@@ -204,6 +218,9 @@ def panel_drop_start(c):
     for title in ("Cedar", "Delta"):
         c.select(title, rows)
         page_word(c, f"Marked{title}")
+    moved_ids = saved_branch_ids(c, "reddit")
+    c.observe(image, source_ids=original_ids, destination_ids=moved_ids)
+    require(moved_ids == original_ids, f"branch IDs changed: {original_ids} -> {moved_ids}")
 
 
 def hover_switches_panel(c):
