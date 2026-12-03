@@ -35,7 +35,7 @@ const uint8_t* bytes(std::string_view text)
 wpe_webgpu_render_pipeline* pipeline(wpe_webgpu_device* device, wpe_webgpu_shader_module* module, std::string_view fragment)
 {
     constexpr std::string_view vertex = "vertex";
-    return wpe_webgpu_render_pipeline_create(device, module, bytes(vertex), vertex.size(), module, bytes(fragment), fragment.size(), WPE_WEBGPU_TEXTURE_FORMAT_RGBA8_UNORM);
+    return wpe_webgpu_render_pipeline_create(device, module, bytes(vertex), vertex.size(), module, bytes(fragment), fragment.size(), WPE_WEBGPU_TEXTURE_FORMAT_RGBA8_UNORM, nullptr);
 }
 
 void drawAndRead(wpe_webgpu_device* device, wpe_webgpu_texture* texture, wpe_webgpu_render_pipeline* pipeline, uint32_t vertices, std::array<uint8_t, 8> expected)

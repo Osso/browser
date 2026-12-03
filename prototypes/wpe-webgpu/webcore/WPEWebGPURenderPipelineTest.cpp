@@ -6,6 +6,7 @@
 #include "WPEWebGPUShaderModule.h"
 #include <WebCore/WebGPUBindGroupLayout.h>
 #include <WebCore/WebGPUBindGroupLayoutDescriptor.h>
+#include <WebCore/WebGPUPipelineLayoutDescriptor.h>
 #include <WebCore/WebGPURenderPipelineDescriptor.h>
 #include <WebCore/WebGPUShaderModuleDescriptor.h>
 #include <array>
@@ -137,8 +138,31 @@ void testWPEPrototypeBindGroupLayouts(WPEPrototypeDeviceState& state, WPEPrototy
     RELEASE_ASSERT(shader);
     auto descriptor = pipelineDescriptor(*shader);
     descriptor.fragment->entryPoint = "uniformColor"_s;
+    // GPUDevice::createAutoPipelineLayout sends nullopt, not an empty vector.
+    PipelineLayoutDescriptor autoDescriptor { { "autoLayout"_s }, std::nullopt };
+    auto automatic = state.createPipelineLayout(autoDescriptor);
+    RELEASE_ASSERT(automatic && automatic->label() == autoDescriptor.label);
+    descriptor.layout = automatic.get();
     auto pipeline = state.createRenderPipeline(descriptor);
     RELEASE_ASSERT(pipeline);
+
+    // The same label must not turn an explicit empty layout into inferred bindings.
+    auto explicitDescriptor = autoDescriptor;
+    explicitDescriptor.bindGroupLayouts.emplace();
+    auto explicitEmpty = state.createPipelineLayout(explicitDescriptor);
+    RELEASE_ASSERT(explicitEmpty);
+    descriptor.layout = explicitEmpty.get();
+    RELEASE_ASSERT(!state.createRenderPipeline(descriptor)); // Missing the uniform.
+    descriptor.fragment->entryPoint = "green"_s;
+    auto green = state.createRenderPipeline(descriptor);
+    RELEASE_ASSERT(green);
+    assertGreenDraw(state, *green);
+
+    auto foreignAuto = other.createPipelineLayout(autoDescriptor);
+    RELEASE_ASSERT(foreignAuto);
+    descriptor.layout = foreignAuto.get();
+    RELEASE_ASSERT(!state.createRenderPipeline(descriptor));
+
     auto first = pipeline->getBindGroupLayout(0);
     first->setLabel("First query"_s);
     auto second = pipeline->getBindGroupLayout(0);
