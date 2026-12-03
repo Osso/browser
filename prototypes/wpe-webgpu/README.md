@@ -1,6 +1,6 @@
 # Linux WebGPU experiment for WPE 2.54.3
 
-This is an isolated engine port, not a browser setting or a deployable fix. The patch uses WebKit's existing WebGPU IPC to request a `wgpu` Vulkan adapter in the GPU process. It does not grant the web process new device access. A local page obtained a device, rendered a red canvas, and rendered it green after a trusted click. The public Halcyon homepage rendered and responded to wheel down/up in a release browser launched with this private engine; this is not a daily deployment or complete WebGPU implementation.
+This is an experimental engine port, not a browser setting. The patch uses WebKit's existing WebGPU IPC to request a `wgpu` Vulkan adapter in the GPU process. It does not grant the web process new device access. A local page obtained a device, rendered a red canvas, and rendered it green after a trusted click. The public Halcyon homepage rendered and responded to wheel down/up in a release browser launched with this private engine; this is not a complete WebGPU implementation.
 
 ## Build in the repository's `target` directory
 
@@ -35,6 +35,10 @@ The combined `--canvas --device` probe also checks JavaScript texture identity. 
 For optional page-console diagnostics, apply `patch -d "$S" -p1 < "$P/probe-console.patch"` before building and set `WPE_WEBGPU_PROBE_CONSOLE=1` when launching the probe browser.
 
 Do not set `ENABLE_WEBGPU=ON` to select the Linux backend: in this upstream tree that switch builds the separate Apple WebGPU library. The prototype uses WebCore's existing WebGPU DOM and WebKit's GPU process instead. Only the patched engine changes the default runtime feature. The release browser continues to use its normal engine unless launched explicitly against the test build.
+
+## Try it in the daily browser
+
+After building the private engine and passing `probe_halcyon.py`, run `./deploy.sh --halcyon`. This restarts the `browser-gpui-try` user service with the normal profile and sets the library path for that service only. Open `https://halcyon-framework.org/` in the restarted window. Run `./deploy.sh` without the option to restart with stock WebKit. Neither command replaces system WebKit.
 
 ## Offscreen texture test
 
