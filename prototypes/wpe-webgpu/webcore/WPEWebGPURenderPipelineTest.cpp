@@ -56,7 +56,7 @@ void testRejectedDescriptors(WPEPrototypeDeviceState& state, const RenderPipelin
     };
     auto layout = adoptRef(*new TestPipelineLayout);
     reject([&](auto& descriptor) { descriptor.layout = layout.get(); });
-    reject([](auto& descriptor) { descriptor.vertex.buffers.append(VertexBufferLayout { }); });
+    reject([](auto& descriptor) { descriptor.vertex.buffers.append(std::nullopt); });
     reject([](auto& descriptor) { descriptor.vertex.constants.append({ "override"_s, 2 }); });
     reject([](auto& descriptor) { descriptor.fragment->constants.append({ "override"_s, 2 }); });
     reject([](auto& descriptor) { descriptor.vertex.entryPoint = "missing"_s; });

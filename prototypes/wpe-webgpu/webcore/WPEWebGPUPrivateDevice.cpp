@@ -161,9 +161,10 @@ private:
         return nullptr;
     }
 
-    RefPtr<BindGroup> createBindGroup(const BindGroupDescriptor&) final
+    RefPtr<BindGroup> createBindGroup(const BindGroupDescriptor& descriptor) final
     {
-        m_state->reportValidationError("WPE WebGPU bind groups are not supported"_s);
+        if (auto group = m_state->createBindGroup(descriptor))
+            return group;
         return createWPEInvalidBindGroup();
     }
 

@@ -6,6 +6,8 @@ set(WPEWebGPUSurface_SOURCES
     "${device_sources}/WPEWebGPUCommandEncoder.cpp"
     "${device_sources}/WPEWebGPUBuffer.cpp"
     "${device_sources}/WPEWebGPUBindingLayoutEntries.cpp"
+    "${device_sources}/WPEWebGPUBindGroup.cpp"
+    "${device_sources}/WPEWebGPUVertexInput.cpp"
     "${device_sources}/WPEWebGPUSampler.cpp"
     "${device_sources}/WPEWebGPUBundleErrors.cpp"
     "${device_sources}/WPEWebGPUPipelineErrors.cpp"
