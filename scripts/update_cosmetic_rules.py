@@ -87,7 +87,8 @@ def extract_rules(text):
     candidates = defaultdict(set)
     excepted_selectors = set()
     disabled_domains = set()
-    for raw_line in text.splitlines():
+    # Unicode separators can occur inside CSS strings and list comments.
+    for raw_line in re.split(r"\r\n?|\n", text):
         line = raw_line.strip()
         if line.startswith("!#"):
             raise ValueError(f"unsupported EasyList directive: {line}")

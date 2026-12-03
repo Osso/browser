@@ -49,6 +49,23 @@ class CosmeticRulesTest(unittest.TestCase):
         )
         self.assertEqual(disabled, [])
 
+    def test_unicode_separators_do_not_split_rules_or_end_comments(self):
+        for separator in ("\u0085", "\u2028", "\u2029"):
+            for newline in ("\n", "\r\n", "\r"):
+                with self.subTest(separator=repr(separator), newline=repr(newline)):
+                    selector = f'[data-label="First{separator}Second"]'
+                    text = newline.join(
+                        (
+                            f"! comment{separator}other.example##.ordinary",
+                            f"site.example##{selector}",
+                            "site.example##.banner",
+                        )
+                    )
+                    self.assertEqual(
+                        extract_rules(text),
+                        ({"site.example": [".banner", selector]}, []),
+                    )
+
     def test_exact_cosmetic_exceptions_are_global_and_order_independent(self):
         rules, _ = extract_rules(
             "first.example##.ad\n"
