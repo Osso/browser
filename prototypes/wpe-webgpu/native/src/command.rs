@@ -1,21 +1,25 @@
 mod pipeline;
 
 use super::buffer::NativeBuffer;
+use super::dmabuf::PresentState;
 use super::texture::{NativeTexture, NativeTextureView};
 use super::{DeviceIdentity, NativeDevice};
 use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
+use std::sync::Arc;
 
 pub struct NativeCommandEncoder {
     encoder: Option<wgpu::CommandEncoder>,
     device: wgpu::Device,
     identity: DeviceIdentity,
+    present_targets: Vec<Arc<PresentState>>,
 }
 
 pub struct NativeCommandBuffer {
     buffer: Option<wgpu::CommandBuffer>,
     identity: DeviceIdentity,
+    present_targets: Vec<Arc<PresentState>>,
 }
 
 fn with_error_scopes<T>(device: &wgpu::Device, operation: impl FnOnce() -> T) -> Option<T> {
@@ -66,6 +70,7 @@ impl NativeCommandEncoder {
             encoder: Some(encoder),
             device: device.device.clone(),
             identity: device.identity.clone(),
+            present_targets: Vec::new(),
         })
     }
 
@@ -89,6 +94,7 @@ impl NativeCommandEncoder {
         Some(NativeCommandBuffer {
             buffer: Some(buffer),
             identity: self.identity.clone(),
+            present_targets: std::mem::take(&mut self.present_targets),
         })
     }
 
@@ -120,6 +126,7 @@ impl NativeCommandEncoder {
     }
 
     fn clear_color(&mut self, view: &NativeTextureView, channels: [f64; 4]) -> Option<()> {
+        let target = view.present_state();
         let view = view.attachment(&self.identity)?;
         if !channels.iter().all(|channel| channel.is_finite()) {
             return None;
@@ -134,12 +141,30 @@ impl NativeCommandEncoder {
                 store: wgpu::StoreOp::Store,
             },
         };
-        self.record(|encoder| {
+        self.record_stored_color(target, |encoder| {
             let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 color_attachments: &[Some(attachment)],
                 ..Default::default()
             });
         })
+    }
+
+    fn record_stored_color(
+        &mut self,
+        target: Option<&Arc<PresentState>>,
+        operation: impl FnOnce(&mut wgpu::CommandEncoder),
+    ) -> Option<()> {
+        self.record(operation)?;
+        if let Some(target) = target {
+            if !self
+                .present_targets
+                .iter()
+                .any(|other| Arc::ptr_eq(target, other))
+            {
+                self.present_targets.push(Arc::clone(target));
+            }
+        }
+        Some(())
     }
 
     fn copy_texture_to_buffer(
@@ -323,6 +348,10 @@ unsafe fn validate_list(
         if !seen.insert(handle)
             || !buffer.identity.same_live_device(identity)
             || buffer.buffer.is_none()
+            || buffer
+                .present_targets
+                .iter()
+                .any(|target| !target.can_submit())
         {
             return None;
         }
@@ -340,6 +369,11 @@ unsafe fn submit_list(device: &NativeDevice, handles: &[*mut NativeCommandBuffer
     // wgpu validates all resource lifetimes and mapping states before scheduling
     // any commands. On backend rejection all command buffers are invalidated.
     with_error_scopes(&device.device, || device.queue.submit(buffers))?;
+    for &handle in handles {
+        for target in &unsafe { &*handle }.present_targets {
+            target.did_submit();
+        }
+    }
     Some(())
 }
 
