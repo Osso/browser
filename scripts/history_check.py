@@ -34,11 +34,21 @@ def history_path(out):
     return out / "data/browser/history.jsonl"
 
 
+def parse_history_line(path, number, line):
+    try:
+        return json.loads(line)
+    except json.JSONDecodeError as error:
+        raise ValueError(f"{path}:{number}:{error.colno}: {error.msg}") from error
+
+
 def records(out):
     path = history_path(out)
     try:
         with path.open(encoding="utf-8", newline="\n") as source:
-            return [json.loads(line) for line in source]
+            return [
+                parse_history_line(path, number, line)
+                for number, line in enumerate(source, 1)
+            ]
     except FileNotFoundError:
         return []
 

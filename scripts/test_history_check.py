@@ -41,6 +41,19 @@ class HistoryTitleEvidenceTest(unittest.TestCase):
             self.assertEqual(visits, rows)
             self.assertEqual(latest, {row["url"]: row["title"] for row in rows})
 
+    def test_malformed_record_reports_its_file_line_and_column(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            path = history_path(out)
+            path.parent.mkdir(parents=True)
+            record = {"t": 1, "url": "https://notes.test/", "title": "Two\u2028parts"}
+            row = json.dumps(record, ensure_ascii=False)
+            path.write_text(f"{row}\n{row}\n{{broken\n", encoding="utf-8")
+            with self.assertRaises(ValueError) as error:
+                read_visits(out)
+            self.assertIn(f"{path}:3:2:", str(error.exception))
+            self.assertIn("property name", str(error.exception))
+
     def test_invalid_records_are_not_accepted_as_visit_evidence(self):
         with tempfile.TemporaryDirectory() as directory:
             out = Path(directory)
