@@ -21,6 +21,32 @@ using namespace WebCore::WebGPU;
 
 namespace {
 
+void checkBootstrapObjects(Device& device)
+{
+    // A leftover bootstrap error would invoke this callback immediately.
+    bool delivered = false;
+    device.resolveUncapturedErrorEvent([&](bool ok, std::optional<Error>&& error) {
+        RELEASE_ASSERT(ok && error && std::holds_alternative<Ref<ValidationError>>(*error));
+        delivered = true;
+    });
+    RELEASE_ASSERT(!delivered);
+    device.queue()->submit({ device.invalidCommandBuffer() });
+    RELEASE_ASSERT(delivered);
+
+    auto expectError = [&](auto useInvalid) {
+        device.pushErrorScope(ErrorFilter::Validation);
+        useInvalid();
+        device.popErrorScope([](bool ok, std::optional<Error>&& error) {
+            RELEASE_ASSERT(ok && error && std::holds_alternative<Ref<ValidationError>>(*error));
+        });
+    };
+    expectError([&] { device.invalidRenderPassEncoder()->draw(3, 1, 0, 0); });
+    expectError([&] { device.invalidComputePassEncoder()->dispatch(1, 1, 1); });
+    expectError([&] { RELEASE_ASSERT(device.invalidCommandEncoder()->finish({ })); });
+    PipelineLayoutDescriptor layout { { }, Vector<Ref<BindGroupLayout>> { device.emptyBindGroupLayout() } };
+    RELEASE_ASSERT(device.createPipelineLayout(layout));
+}
+
 void drawAndRead(Device& device, RenderPipeline& pipeline, Texture& target, const std::array<uint8_t, 4>& expected)
 {
     BufferDescriptor readback;
@@ -57,6 +83,7 @@ void testWPEPrivateDevice(wpe_webgpu_adapter* adapter, const DeviceDescriptor& r
     RELEASE_ASSERT(device && device->features().features().isEmpty());
     RELEASE_ASSERT(device->limits().maxTextureDimension2D() == 8192 && device->limits().maxBufferSize() == 268435456);
     RELEASE_ASSERT(device->queue().ptr() == device->queue().ptr());
+    checkBootstrapObjects(*device);
     auto automatic = device->createPipelineLayout({ { "autoLayout"_s }, std::nullopt });
     RELEASE_ASSERT(automatic);
     ShaderModuleDescriptor shader;
