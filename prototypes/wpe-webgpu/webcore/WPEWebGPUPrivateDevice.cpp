@@ -1,7 +1,10 @@
 #include "config.h"
 #include "WPEWebGPUPrivateDevice.h"
 
+#include "WPEWebGPUBundleErrors.h"
 #include "WPEWebGPUCommandEncoder.h"
+#include "WPEWebGPUPipelineErrors.h"
+#include "WPEWebGPUStorageErrors.h"
 #include "WPEWebGPUDevice.h"
 #include "WPEWebGPULimits.h"
 #include "WPEWebGPUQueue.h"
@@ -73,25 +76,49 @@ private:
         state->lose(DeviceLostReason::Destroyed);
     }
 
-    RefPtr<Buffer> createBuffer(const BufferDescriptor& descriptor) final { return m_state->createBuffer(descriptor); }
-    RefPtr<Texture> createTexture(const TextureDescriptor& descriptor) final { return m_state->createTexture(descriptor); }
-    RefPtr<BindGroupLayout> createBindGroupLayout(const BindGroupLayoutDescriptor& descriptor) final { return m_state->createBindGroupLayout(descriptor); }
-    RefPtr<PipelineLayout> createPipelineLayout(const PipelineLayoutDescriptor& descriptor) final { return m_state->createPipelineLayout(descriptor); }
+    RefPtr<Buffer> createBuffer(const BufferDescriptor& descriptor) final
+    {
+        if (auto buffer = m_state->createBuffer(descriptor))
+            return buffer;
+        return createWPEInvalidBuffer(m_state, descriptor);
+    }
+
+    RefPtr<Texture> createTexture(const TextureDescriptor& descriptor) final
+    {
+        if (auto texture = m_state->createTexture(descriptor))
+            return texture;
+        return createWPEInvalidTexture(m_state, descriptor);
+    }
+
+    RefPtr<BindGroupLayout> createBindGroupLayout(const BindGroupLayoutDescriptor& descriptor) final
+    {
+        if (auto layout = m_state->createBindGroupLayout(descriptor))
+            return layout;
+        return createWPEInvalidBindGroupLayout();
+    }
+
+    RefPtr<PipelineLayout> createPipelineLayout(const PipelineLayoutDescriptor& descriptor) final
+    {
+        if (auto layout = m_state->createPipelineLayout(descriptor))
+            return layout;
+        return createWPEInvalidPipelineLayout();
+    }
 
     RefPtr<ShaderModule> createShaderModule(const ShaderModuleDescriptor& descriptor) final
     {
-        auto module = m_state->createShaderModule(descriptor);
-        if (!module)
-            m_state->reportValidationError("WPE WebGPU shader module creation was rejected"_s);
-        return module;
+        if (auto module = m_state->createShaderModule(descriptor))
+            return module;
+        constexpr auto reason = "WPE WebGPU shader module creation was rejected"_s;
+        m_state->reportValidationError(reason);
+        return createWPEInvalidShaderModule(reason);
     }
 
     RefPtr<RenderPipeline> createRenderPipeline(const RenderPipelineDescriptor& descriptor) final
     {
-        auto pipeline = m_state->createRenderPipeline(descriptor);
-        if (!pipeline)
-            m_state->reportValidationError("WPE WebGPU render pipeline creation was rejected"_s);
-        return pipeline;
+        if (auto pipeline = m_state->createRenderPipeline(descriptor))
+            return pipeline;
+        m_state->reportValidationError("WPE WebGPU render pipeline creation was rejected"_s);
+        return createWPEInvalidRenderPipeline(m_state);
     }
 
     void createRenderPipelineAsync(const RenderPipelineDescriptor& descriptor, CompletionHandler<void(RefPtr<RenderPipeline>&&, String&&)>&& callback) final
@@ -107,7 +134,9 @@ private:
     RefPtr<CommandEncoder> createCommandEncoder(const std::optional<CommandEncoderDescriptor>& descriptor) final
     {
         auto encoder = createWPEPrototypeCommandEncoder(m_state);
-        if (encoder && descriptor)
+        if (!encoder)
+            return invalidCommandEncoder();
+        if (descriptor)
             encoder->setLabel(String { descriptor->label });
         return encoder;
     }
@@ -121,7 +150,7 @@ private:
     RefPtr<Sampler> createSampler(const SamplerDescriptor&) final
     {
         m_state->reportValidationError("WPE WebGPU samplers are not supported"_s);
-        return nullptr;
+        return createWPEInvalidSampler();
     }
 
     RefPtr<ExternalTexture> importExternalTexture(const ExternalTextureDescriptor&) final
@@ -133,13 +162,13 @@ private:
     RefPtr<BindGroup> createBindGroup(const BindGroupDescriptor&) final
     {
         m_state->reportValidationError("WPE WebGPU bind groups are not supported"_s);
-        return nullptr;
+        return createWPEInvalidBindGroup();
     }
 
     RefPtr<ComputePipeline> createComputePipeline(const ComputePipelineDescriptor&) final
     {
         m_state->reportValidationError("WPE WebGPU compute pipelines are not supported"_s);
-        return nullptr;
+        return createWPEInvalidComputePipeline(m_state);
     }
 
     void createComputePipelineAsync(const ComputePipelineDescriptor&, CompletionHandler<void(RefPtr<ComputePipeline>&&, String&&)>&& callback) final
@@ -150,13 +179,13 @@ private:
     RefPtr<RenderBundleEncoder> createRenderBundleEncoder(const RenderBundleEncoderDescriptor&) final
     {
         m_state->reportValidationError("WPE WebGPU render bundles are not supported"_s);
-        return nullptr;
+        return createWPEInvalidRenderBundleEncoder(m_state);
     }
 
     RefPtr<QuerySet> createQuerySet(const QuerySetDescriptor&) final
     {
         m_state->reportValidationError("WPE WebGPU query sets are not supported"_s);
-        return nullptr;
+        return createWPEInvalidQuerySet();
     }
 
     void pushErrorScope(ErrorFilter filter) final { m_state->pushErrorScope(filter); }

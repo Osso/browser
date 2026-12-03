@@ -115,7 +115,18 @@ struct ExportedFrame {
     UnixFileDescriptor fd;
 };
 
-bool takeFrame(CompositorIntegration& compositor, PresentationContext& surface, Texture& texture, ExportedFrame& frame)
+bool rejectsView(WPEPrototypeDeviceState& state, Texture& texture)
+{
+    state.pushErrorScope(ErrorFilter::Validation);
+    auto view = texture.createView(std::nullopt);
+    bool rejected = false;
+    state.popErrorScope([&](bool ok, std::optional<Error>&& error) {
+        rejected = ok && error && std::holds_alternative<Ref<ValidationError>>(*error);
+    });
+    return rejected && view && !state.nativeView(*view);
+}
+
+bool takeFrame(WPEPrototypeDeviceState& state, CompositorIntegration& compositor, PresentationContext& surface, Texture& texture, ExportedFrame& frame)
 {
     auto attributes = compositor.takeDisplayBuffer();
     if (!attributes)
@@ -135,7 +146,7 @@ bool takeFrame(CompositorIntegration& compositor, PresentationContext& surface, 
         return fail("already exported texture allowed a second export");
     if (surface.getCurrentTexture(0))
         return fail("surface allocated another texture before presentation");
-    if (texture.createView(std::nullopt))
+    if (!rejectsView(state, texture))
         return fail("already exported texture allowed another view");
     return true;
 }
@@ -209,7 +220,7 @@ bool validateAndPresentFrame(WPEPrototypeDeviceState& state, Queue& queue, Compo
     bool recorded = popSuccessfulScope(state);
     if (!pending || !recorded)
         return fail("pre-export pending texture copy encoding failed");
-    if (!takeFrame(compositor, surface, texture, frame))
+    if (!takeFrame(state, compositor, surface, texture, frame))
         return false;
     surface.present(0, true);
 
@@ -307,7 +318,7 @@ bool verifyUnconfigured(CompositorIntegration& compositor, PresentationContext& 
         || fail("unconfigured surface returned a texture or display buffer");
 }
 
-bool verifyConfigurationReset(CompositorIntegration& compositor, PresentationContext& surface, const CanvasConfiguration& configuration)
+bool verifyConfigurationReset(WPEPrototypeDeviceState& state, CompositorIntegration& compositor, PresentationContext& surface, const CanvasConfiguration& configuration)
 {
     auto texture = currentFrame(surface);
     if (!texture)
@@ -316,7 +327,7 @@ bool verifyConfigurationReset(CompositorIntegration& compositor, PresentationCon
     incompatible.format = TextureFormat::R8unorm;
     if (surface.configure(incompatible))
         return fail("surface accepted an incompatible format");
-    if (texture->createView(std::nullopt))
+    if (!rejectsView(state, *texture))
         return fail("failed configuration did not invalidate the previous texture");
     if (!verifyUnconfigured(compositor, surface))
         return false;
@@ -327,7 +338,7 @@ bool verifyConfigurationReset(CompositorIntegration& compositor, PresentationCon
     if (!recovered || recovered.get() == texture.get())
         return fail("reconfigured surface did not allocate a fresh texture");
     surface.unconfigure();
-    if (recovered->createView(std::nullopt))
+    if (!rejectsView(state, *recovered))
         return fail("unconfigure did not invalidate the current texture");
     return verifyUnconfigured(compositor, surface);
 }
@@ -362,7 +373,7 @@ bool producePair(const char* renderPath, const char* presenter, TextureFormat fo
     auto beforeResize = currentFrame(*surface);
     if (!beforeResize || !compositor->setDrawingBufferSize(width, height))
         return fail("configured surface resize failed");
-    if (beforeResize->createView(std::nullopt))
+    if (!rejectsView(*state, *beforeResize))
         return fail("resize did not invalidate the previous texture");
 
     auto control = currentFrame(*surface);
@@ -386,7 +397,7 @@ bool producePair(const char* renderPath, const char* presenter, TextureFormat fo
         || !validateAndPresentFrame(*state, queue, compositor, *surface, *pattern, yellow, second)
         || !verifyPair(first, second, format))
         return false;
-    if (!verifyConfigurationReset(compositor, *surface, configuration))
+    if (!verifyConfigurationReset(*state, compositor, *surface, configuration))
         return false;
     std::printf("Verified surface lifecycle\n");
     std::printf("Verified exported DRM fourcc: %u\n", first.metadata.format);

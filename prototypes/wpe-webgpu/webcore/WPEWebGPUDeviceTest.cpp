@@ -239,7 +239,10 @@ int main()
     state->resolveDeviceLostPromise([&](DeviceLostReason reason) { lost = reason == DeviceLostReason::Destroyed; });
     state->lose(DeviceLostReason::Destroyed);
     RELEASE_ASSERT(lost && !state->native());
-    RELEASE_ASSERT(!texture->createView(std::nullopt));
+    state->pushErrorScope(ErrorFilter::Validation);
+    auto invalidView = texture->createView(std::nullopt);
+    RELEASE_ASSERT(invalidView && !state->nativeView(*invalidView));
+    expectValidationError(*state);
     bool callbackCalled = false;
     buffer->mapAsync(MapMode::Read, 0, 16, [&](bool success) {
         RELEASE_ASSERT(!success);

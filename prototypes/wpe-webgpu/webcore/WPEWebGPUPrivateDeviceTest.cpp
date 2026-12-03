@@ -120,6 +120,11 @@ void testWPEPrivateDevice(wpe_webgpu_adapter* adapter, const DeviceDescriptor& r
     bool lost = false;
     device->resolveDeviceLostPromise([&](DeviceLostReason reason) { lost = reason == DeviceLostReason::Destroyed; });
     device->destroy();
-    RELEASE_ASSERT(lost && !target->createView(std::nullopt));
+    RELEASE_ASSERT(lost);
+    device->pushErrorScope(ErrorFilter::Validation);
+    RELEASE_ASSERT(target->createView(std::nullopt)); // The stream still needs a typed error result.
+    device->popErrorScope([](bool ok, std::optional<Error>&& error) {
+        RELEASE_ASSERT(ok && error && std::holds_alternative<Ref<ValidationError>>(*error));
+    });
     std::puts("Private WebCore Device: read BGRA [0,0,255,255] then [0,255,0,255]; explicit device loss observed");
 }

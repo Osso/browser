@@ -130,7 +130,7 @@ RefPtr<Buffer> WPEPrototypeDeviceState::createBuffer(const BufferDescriptor& des
         return nullptr;
     }
 
-    auto buffer = WPEWebGPUBuffer::create(m_native.get(), descriptor);
+    auto buffer = WPEWebGPUBuffer::create(m_native.get(), descriptor, this);
     if (!buffer) {
         // The native C ABI does not distinguish allocation failures from
         // other device errors. Do not misreport these as validation or OOM.
