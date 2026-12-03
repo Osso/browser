@@ -322,13 +322,15 @@ impl Bookmarks {
         } else {
             OTHER
         };
-        let index = node.index.min(self.children(destination).len());
+        let mut index = 0;
         for sibling in self
             .nodes
             .iter_mut()
             .filter(|node| node.parent == Some(destination))
         {
-            if sibling.index >= index {
+            if sibling.index < node.index {
+                index += 1;
+            } else {
                 sibling.index += 1;
             }
         }
@@ -783,6 +785,29 @@ mod tests {
             [a, c, later]
         );
         assert_eq!(tree.node(b).unwrap().parent, Some(a));
+        tree.validate().unwrap();
+    }
+
+    #[test]
+    fn undo_appends_after_surviving_siblings_when_the_original_folder_is_gone() {
+        let mut tree = Bookmarks::default();
+        let [original, survivor] = ["Original", "Survivor"].map(|title| {
+            tree.insert(OTHER, Kind::Folder, title.into(), None, 1)
+                .unwrap()
+        });
+        let [_, _, last] = ["First", "Second", "Last"].map(|title| {
+            tree.insert(original, Kind::Folder, title.into(), None, 2)
+                .unwrap()
+        });
+        let deleted = tree.delete_selected(&[last]).unwrap();
+        tree.delete(original).unwrap();
+        tree.restore_deleted(&deleted).unwrap();
+        let siblings: Vec<_> = tree
+            .children(OTHER)
+            .into_iter()
+            .map(|node| (node.id, node.index))
+            .collect();
+        assert_eq!(siblings, [(survivor, 0), (last, 1)]);
         tree.validate().unwrap();
     }
 
