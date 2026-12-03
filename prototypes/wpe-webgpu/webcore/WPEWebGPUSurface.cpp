@@ -149,7 +149,7 @@ private:
 
         if (m_frameConsumed)
             return nullptr;
-        if (m_currentTexture && m_frameIndex == frameIndex && state->isPresentTextureLive(*m_currentTexture))
+        if (m_currentTexture && m_frameIndex == frameIndex)
             return m_currentTexture;
 
         expireTexture();

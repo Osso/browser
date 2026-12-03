@@ -30,6 +30,8 @@ python prototypes/wpe-webgpu/probe_shared_memory.py --engine prototype "$T"
 python prototypes/wpe-webgpu/probe_halcyon.py "$T"
 ```
 
+The combined `--canvas --device` probe also checks JavaScript texture identity. Calling `destroy()` does not replace the current canvas texture within the same task. Unconfiguring and reconfiguring the canvas gives it a new texture.
+
 For optional page-console diagnostics, apply `patch -d "$S" -p1 < "$P/probe-console.patch"` before building and set `WPE_WEBGPU_PROBE_CONSOLE=1` when launching the probe browser.
 
 Do not set `ENABLE_WEBGPU=ON` to select the Linux backend: in this upstream tree that switch builds the separate Apple WebGPU library. The prototype uses WebCore's existing WebGPU DOM and WebKit's GPU process instead. Only the patched engine changes the default runtime feature. The release browser continues to use its normal engine unless launched explicitly against the test build.

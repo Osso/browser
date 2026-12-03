@@ -227,6 +227,10 @@ class AdapterProbeTest(unittest.TestCase):
 
     def test_combined_mode_requires_both_canvas_and_device_results(self):
         observed = canvas_result() | device_result()
+        observed["requestDevice"]["currentTexture"] = {
+            "retained": True,
+            "replaced": True,
+        }
         require_page(observed, canvas=True, device=True)
         for field in ("offscreenCanvas", "requestDevice"):
             with self.subTest(field=field), self.assertRaises(RuntimeError):
@@ -235,6 +239,19 @@ class AdapterProbeTest(unittest.TestCase):
                     canvas=True,
                     device=True,
                 )
+
+    def test_combined_mode_rejects_incorrect_texture_lifetime(self):
+        for retained, replaced in ((True, False), (False, True)):
+            observed = canvas_result() | device_result()
+            observed["requestDevice"]["currentTexture"] = {
+                "retained": retained,
+                "replaced": replaced,
+            }
+            with (
+                self.subTest(retained=retained, replaced=replaced),
+                self.assertRaisesRegex(RuntimeError, "current texture lifetime"),
+            ):
+                require_page(observed, canvas=True, device=True)
 
     def test_json_is_saved_and_printed_on_engine_path_failure(self):
         with TemporaryDirectory() as directory:

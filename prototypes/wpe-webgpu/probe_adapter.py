@@ -97,6 +97,20 @@ async function transfer(device, queue, payload) {
   return {bytes, scopeClear: error === null};
 }
 
+function checkCurrentTexture(device) {
+  const context = document.createElement('canvas').getContext('webgpu');
+  const config = {device, format: navigator.gpu.getPreferredCanvasFormat()};
+  context.configure(config);
+  const first = context.getCurrentTexture();
+  first.destroy();
+  const retained = context.getCurrentTexture() === first;
+  context.unconfigure();
+  context.configure(config);
+  const replaced = context.getCurrentTexture() !== first;
+  context.unconfigure();
+  return {retained, replaced};
+}
+
 async function probePageDevice(adapter) {
   const requiredLimits = {
     maxTextureDimension2D: 8192,
@@ -107,6 +121,7 @@ async function probePageDevice(adapter) {
   const report = {
     outcome: 'resolved',
     deviceInstance: device instanceof GPUDevice,
+    ...(CANVAS_MODE ? {currentTexture: checkCurrentTexture(device)} : {}),
     limitsInstance: device.limits instanceof GPUSupportedLimits,
     queueInstance: queue instanceof GPUQueue,
     limits: {
@@ -455,6 +470,12 @@ def require_page(report, canvas, device=False):
         require_device(
             report.get("requestDevice"), {name: report[name] for name in LIMIT_NAMES}
         )
+        if canvas:
+            lifetime = report["requestDevice"].get("currentTexture")
+            if not isinstance(lifetime, dict) or any(
+                lifetime.get(key) is not True for key in ("retained", "replaced")
+            ):
+                raise RuntimeError(f"unexpected current texture lifetime: {lifetime}")
 
 
 def require_same_gpu_processes(before, after):

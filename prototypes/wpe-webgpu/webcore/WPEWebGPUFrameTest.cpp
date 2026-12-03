@@ -370,6 +370,14 @@ bool producePair(const char* renderPath, const char* presenter, TextureFormat fo
         PredefinedColorSpace::SRGB, CanvasToneMappingMode::Standard, CanvasAlphaMode::Opaque };
     if (!surface->configure(configuration))
         return fail("surface configuration failed");
+    auto destroyed = currentFrame(*surface);
+    if (!destroyed)
+        return false;
+    destroyed->destroy();
+    if (surface->getCurrentTexture(0).get() != destroyed.get() || !rejectsView(*state, *destroyed))
+        return fail("destroying the current texture replaced it or restored view access");
+    surface->present(0, true);
+
     auto beforeResize = currentFrame(*surface);
     if (!beforeResize || !compositor->setDrawingBufferSize(width, height))
         return fail("configured surface resize failed");

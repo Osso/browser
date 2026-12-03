@@ -11,6 +11,18 @@ diff --git a/Source/WebCore/Modules/WebGPU/GPUPresentationContext.cpp b/Source/W
          return false;
      }
  
+@@ -66,6 +68,11 @@
+ 
+ RefPtr<GPUTexture> GPUPresentationContext::getCurrentTexture(uint32_t index)
+ {
++#if PLATFORM(WPE) && USE(GBM)
++    // Destroying the texture does not expire the canvas's current texture.
++    if (m_currentTexture)
++        return m_currentTexture;
++#endif
+     if ((!m_currentTexture || m_currentTexture->isDestroyed()) && m_device) {
+         if (auto currentTexture = m_backing->getCurrentTexture(index))
+             m_currentTexture = GPUTexture::create(*currentTexture, m_textureDescriptor, *protect(m_device)).ptr();
 diff --git a/Source/WebCore/Modules/WebGPU/InternalAPI/WebGPUCompositorIntegration.h b/Source/WebCore/Modules/WebGPU/InternalAPI/WebGPUCompositorIntegration.h
 --- a/Source/WebCore/Modules/WebGPU/InternalAPI/WebGPUCompositorIntegration.h
 +++ b/Source/WebCore/Modules/WebGPU/InternalAPI/WebGPUCompositorIntegration.h
