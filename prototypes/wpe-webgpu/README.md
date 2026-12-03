@@ -13,6 +13,7 @@ S="$T/wpewebkit-2.54.3"
 cargo build --manifest-path "$P/native/Cargo.toml" --locked --target-dir "$T/native"
 patch -d "$S" -p1 < "$P/engine.patch"
 patch -d "$S" -p1 < "$P/gpu-sandbox.patch"
+patch -d "$S" -p1 < "$P/isolated-shared-memory.patch"
 cmake -S "$S" -B "$T/build" -G Ninja -DPORT=WPE -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX="$T/prefix" -DENABLE_WPE_PLATFORM=ON -DENABLE_WPE_LEGACY_API=OFF \
   -DENABLE_INTROSPECTION=OFF -DENABLE_DOCUMENTATION=OFF -DENABLE_SPEECH_SYNTHESIS=OFF \
@@ -20,6 +21,7 @@ cmake -S "$S" -B "$T/build" -G Ninja -DPORT=WPE -DCMAKE_BUILD_TYPE=Release \
   -DWPE_WEBGPU_PROTOTYPE="$P" -DWPE_WEBGPU_NATIVE_DIR="$T/native/debug"
 cmake --build "$T/build" -j6 --target install
 python prototypes/wpe-webgpu/probe_adapter.py "$T"
+python prototypes/wpe-webgpu/probe_shared_memory.py --engine prototype "$T"
 ```
 
 Do not set `ENABLE_WEBGPU=ON` to select the Linux backend: in this upstream tree that switch builds the separate Apple WebGPU library. The prototype uses WebCore's existing WebGPU DOM and WebKit's GPU process instead. Only the patched engine changes the default runtime feature. The release browser continues to use its normal engine unless launched explicitly against the test build.
@@ -42,5 +44,5 @@ Run `probe_adapter.py` before testing a public page in the prototype. The unpatc
 | Native adapter and device | `native/src/lib.rs` implements Vulkan hardware adapter selection and native device/queue creation; its test includes buffer copy and readback. This does not establish page access. |
 | Page adapter and device | `webcore/WPEWebGPUAdapterPrototype.cpp` implements adapter requests, but its adapter returns `nullptr` for `requestDevice`. A page device is not implemented. |
 | Canvas and presentation | WPE 2.54.3 `Source/WebCore/html/canvas/GPUCanvasContext.cpp` defines `GPUCanvasContext::create` under `#if !PLATFORM(COCOA)` to return `nullptr`. The prototype also returns `nullptr` for presentation and compositor integration. |
-| Site startup | The saved `site.html` checks `navigator.gpu`, a secure context, `crossOriginIsolated`, and `SharedArrayBuffer` before loading its WebAssembly module and worker. The saved bindings create shared WebAssembly memory by default. |
+| Site startup | Upstream WebKit change `104506cdb2c4` enables shared memory in a web process created for an isolated browsing context group. The isolated page observed its dedicated worker change `[3, 11, -7]` to `[3, 28, -7]`. The ordinary page and its worker had no `SharedArrayBuffer` constructor before or after isolated navigation. The public site advanced to **Unable to create the GPU surface**; this is not a rendered frame. |
 | Site GPU and input bindings | The saved `site-bindings.js` contains bindings for adapter/device requests, canvas configuration, GPU resources and submission, and `Event.isTrusted`. These bindings show available operations, not that the site calls each one or that input is accepted. Acceptance requires a trusted click and observable rendering as described above. |
