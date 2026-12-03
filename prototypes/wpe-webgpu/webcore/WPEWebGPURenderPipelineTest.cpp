@@ -77,7 +77,7 @@ void testRejectedDescriptors(WPEPrototypeDeviceState& state, const RenderPipelin
     reject([](auto& descriptor) { descriptor.fragment->targets.clear(); });
     reject([](auto& descriptor) { descriptor.fragment->targets.append(descriptor.fragment->targets[0]); });
     reject([](auto& descriptor) { descriptor.fragment->targets[0].reset(); });
-    reject([](auto& descriptor) { descriptor.fragment->targets[0]->format = TextureFormat::Rgba8unormSRGB; });
+    reject([](auto& descriptor) { descriptor.fragment->targets[0]->format = TextureFormat::Depth24plus; });
     reject([](auto& descriptor) { descriptor.fragment->targets[0]->writeMask = static_cast<ColorWriteFlags>(ColorWrite::Red); });
     reject([](auto& descriptor) { descriptor.fragment->targets[0]->blend.emplace().color.dstFactor = BlendFactor::One; });
     reject([](auto& descriptor) { descriptor.fragment->targets[0]->blend.emplace().alpha.dstFactor = BlendFactor::One; });

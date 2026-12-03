@@ -201,7 +201,11 @@ impl NativeCommandEncoder {
         if !region.fits(source.size()) {
             return None;
         }
-        let size = texture_copy_size(region.extent, layout.bytes_per_row)?;
+        let texel_bytes = source.format().block_copy_size(None)?;
+        if layout.offset % u64::from(texel_bytes) != 0 {
+            return None;
+        }
+        let size = texture_copy_size(region.extent, layout.bytes_per_row, texel_bytes)?;
         if !copy_range_valid(destination, layout.offset, size) {
             return None;
         }
@@ -249,10 +253,12 @@ impl TextureCopyRegion {
     }
 }
 
-fn texture_copy_size(extent: wgpu::Extent3d, bytes_per_row: Option<u32>) -> Option<u64> {
-    // Native textures support only RGBA8 and BGRA8, a single 2D image.
-    const BYTES_PER_PIXEL: u32 = 4;
-    let row_bytes = extent.width.checked_mul(BYTES_PER_PIXEL)?;
+fn texture_copy_size(
+    extent: wgpu::Extent3d,
+    bytes_per_row: Option<u32>,
+    texel_bytes: u32,
+) -> Option<u64> {
+    let row_bytes = extent.width.checked_mul(texel_bytes)?;
     if row_bytes == 0 || extent.height == 0 {
         return None;
     }
