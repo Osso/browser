@@ -239,8 +239,7 @@ impl Bookmarks {
 
     pub fn delete(&mut self, id: BookmarkId) -> Result<()> {
         let parent = self.parent(id)?;
-        let mut removed = HashSet::new();
-        self.collect_branch(id, &mut removed);
+        let removed = self.branch_ids(id);
         self.nodes.retain(|node| !removed.contains(&node.id));
         let order = self.child_ids_without(parent, id);
         self.set_order(parent, &order);
@@ -332,11 +331,25 @@ impl Bookmarks {
         }
     }
 
-    fn collect_branch(&self, id: BookmarkId, removed: &mut HashSet<BookmarkId>) {
-        removed.insert(id);
-        for child in self.children(id) {
-            self.collect_branch(child.id, removed);
+    fn branch_ids(&self, root: BookmarkId) -> HashSet<BookmarkId> {
+        let mut ids = HashSet::from([root]);
+        if !self.is_folder(root) {
+            return ids;
         }
+        let children = self.child_lists();
+        let mut folders = vec![root];
+        while let Some(folder) = folders.pop() {
+            let Some(nodes) = children.get(&folder) else {
+                continue;
+            };
+            for node in nodes {
+                ids.insert(node.id);
+                if node.kind == Kind::Folder {
+                    folders.push(node.id);
+                }
+            }
+        }
+        ids
     }
 
     fn ancestors_include(&self, start: BookmarkId, needle: BookmarkId) -> bool {
@@ -480,6 +493,34 @@ mod tests {
         assert_eq!((entry.title.as_str(), entry.added), ("New", 456));
         assert!(saved.contains_url("https://example.net"));
         assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn deleting_a_folder_removes_nested_links_but_keeps_moved_siblings() {
+        let mut tree = Bookmarks::default();
+        let before = folder(&mut tree, OTHER, "Before");
+        let branch = folder(&mut tree, OTHER, "Remove");
+        let nested = folder(&mut tree, branch, "Nested");
+        let after = folder(&mut tree, OTHER, "After");
+        let removed = link(&mut tree, "Remove", "https://example.test/remove");
+        tree.move_to(removed, Drop::Inside(nested)).unwrap();
+        let kept = folder(&mut tree, branch, "Keep");
+        tree.move_to(kept, Drop::Inside(after)).unwrap();
+        tree.delete(branch).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bookmarks.json");
+        tree.save(&path).unwrap();
+        let saved = Bookmarks::load(&path).unwrap();
+        for id in [branch, nested, removed] {
+            assert!(saved.node(id).is_none());
+        }
+        let siblings: Vec<_> = saved
+            .children(OTHER)
+            .iter()
+            .map(|n| (n.id, n.index))
+            .collect();
+        assert_eq!(siblings, [(before, 0), (after, 1)]);
+        assert_eq!(saved.children(after)[0].id, kept);
     }
 
     #[test]
