@@ -2,6 +2,7 @@
 
 import json
 import time
+from http.client import IncompleteRead
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
 
@@ -36,7 +37,7 @@ def wait_for_driver(base):
         try:
             if webdriver_ok(base, "/status", timeout=1)["ready"] is True:
                 return
-        except (URLError, ConnectionError, TimeoutError):
-            pass  # The driver might not be accepting requests yet.
+        except (URLError, ConnectionError, TimeoutError, IncompleteRead):
+            pass  # A starting driver may not accept or finish the status request.
         time.sleep(0.1)
     raise RuntimeError("private WPEWebDriver did not become ready")
