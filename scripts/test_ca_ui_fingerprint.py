@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from ca_trust_check import imported_anchor
 from ca_ui_check import certificate_fingerprint, create_ca
 from site_connection_check import make_certificate
 
@@ -67,7 +68,12 @@ class CertificateFingerprintTest(unittest.TestCase):
             directory = Path(tmp)
             evidence = [
                 directory / name
-                for name in ("synthetic-ca.der", "imported-ca.der", "synthetic-ca.key")
+                for name in (
+                    "synthetic-ca.der",
+                    "imported-ca.der",
+                    "synthetic-ca.key",
+                    "authority.der",
+                )
             ]
             for file in evidence:
                 file.write_bytes(b"existing evidence")
@@ -79,5 +85,8 @@ class CertificateFingerprintTest(unittest.TestCase):
             ).hexdigest()
             self.assertEqual(generated, expected)
             self.assertEqual(certificate_fingerprint(imported), expected)
+            anchor = imported_anchor(imported, directory)
+            self.assertEqual(anchor.name, f"{expected}.pem")
+            self.assertEqual(anchor.read_bytes(), pem.read_bytes())
             for file in evidence:
                 self.assertEqual(file.read_bytes(), b"existing evidence")

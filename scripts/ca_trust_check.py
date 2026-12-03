@@ -7,13 +7,13 @@ visible only through the browser process's private mount namespace.
 """
 
 import argparse
-import hashlib
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
+from ca_ui_check import certificate_fingerprint
 from layout import ROOT, page_crop
 from seat import Seat, is_unused_tmp_directory
 from site_connection_check import make_certificate, serve_page
@@ -25,25 +25,7 @@ READY_PAGE = "tls ready"
 
 def imported_anchor(certificate: Path, directory: Path) -> Path:
     """Write one PEM trust anchor under its lowercase SHA-256 DER filename."""
-    der = directory / "authority.der"
-    subprocess.run(
-        [
-            "openssl",
-            "x509",
-            "-in",
-            str(certificate),
-            "-outform",
-            "DER",
-            "-out",
-            str(der),
-        ],
-        check=True,
-        timeout=15,
-        capture_output=True,
-    )
-    digest = hashlib.sha256(der.read_bytes()).hexdigest()
-    der.unlink()
-    authority = directory / f"{digest}.pem"
+    authority = directory / f"{certificate_fingerprint(certificate)}.pem"
     shutil.copyfile(certificate, authority)
     return authority
 
