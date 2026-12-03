@@ -94,7 +94,7 @@ def launch(
     return Seat(
         browser_command(binary, authorities, mountpoint, workspace),
         out,
-        env=profile_environment(profile),
+        env={**profile_environment(profile), "TMPDIR": str(workspace)},
         scale=1,
     )
 
