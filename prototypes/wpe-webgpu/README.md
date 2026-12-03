@@ -28,3 +28,15 @@ Do not set `ENABLE_WEBGPU=ON` to select the Linux backend: in this upstream tree
 2. Engine: a page in an isolated browser must obtain an adapter and device. Verify the library loaded by the UI and the child processes; success in an external browser does not count.
 3. Rendering: `scripts/webgpu_render_check.py` requires GPU readback and visible canvas pixels to change after a trusted click. Do not count adapter discovery as a rendering pass.
 4. Site: load the public Halcyon homepage in the same isolated build and verify that it renders and responds to input. Do not deploy an adapter-only implementation.
+
+## Capability matrix
+
+This matrix describes inspected code, not a new runtime result. The saved site files under `target/halcyon-engine/` are local audit artifacts, not tracked fixtures.
+
+| Capability | Evidence and status |
+| --- | --- |
+| Native adapter and device | `native/src/lib.rs` implements Vulkan hardware adapter selection and native device/queue creation; its test includes buffer copy and readback. This does not establish page access. |
+| Page adapter and device | `webcore/WPEWebGPUAdapterPrototype.cpp` implements adapter requests, but its adapter returns `nullptr` for `requestDevice`. A page device is not implemented. |
+| Canvas and presentation | WPE 2.54.3 `Source/WebCore/html/canvas/GPUCanvasContext.cpp` defines `GPUCanvasContext::create` under `#if !PLATFORM(COCOA)` to return `nullptr`. The prototype also returns `nullptr` for presentation and compositor integration. |
+| Site startup | The saved `site.html` checks `navigator.gpu`, a secure context, `crossOriginIsolated`, and `SharedArrayBuffer` before loading its WebAssembly module and worker. The saved bindings create shared WebAssembly memory by default. |
+| Site GPU and input bindings | The saved `site-bindings.js` contains bindings for adapter/device requests, canvas configuration, GPU resources and submission, and `Event.isTrusted`. These bindings show available operations, not that the site calls each one or that input is accepted. Acceptance requires a trusted click and observable rendering as described above. |
