@@ -93,6 +93,16 @@ pub fn import_texture(device: &Device, frame: &Frame) -> Texture {
         usage: TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
     };
+    let texture = import_hal_texture(device, frame, &desc);
+    // Fresh contents are discarded by the first render pass. HAL guard is gone.
+    unsafe { device.create_texture_from_hal::<Vulkan>(texture, &desc, TextureUses::UNINITIALIZED) }
+}
+
+fn import_hal_texture(
+    device: &Device,
+    frame: &Frame,
+    desc: &TextureDescriptor<'_>,
+) -> hal::vulkan::Texture {
     let hal_desc = hal::TextureDescriptor {
         label: desc.label,
         size: desc.size,
@@ -104,23 +114,19 @@ pub fn import_texture(device: &Device, frame: &Frame) -> Texture {
         memory_flags: hal::MemoryFlags::empty(),
         view_formats: vec![],
     };
-    let texture = {
-        let hal = unsafe { device.as_hal::<Vulkan>() }.expect("Vulkan device");
-        let m = &frame.metadata;
-        // GBM allocates a fresh single-plane RGBA8 image matching these descriptors.
-        unsafe {
-            hal.texture_from_dmabuf_fd(
-                frame.duplicate_fd(),
-                &hal_desc,
-                m.modifier,
-                m.stride.into(),
-                m.offset.into(),
-            )
-        }
-        .expect("Vulkan dma-buf import")
-    };
-    // Fresh contents are discarded by the first render pass. HAL guard is gone.
-    unsafe { device.create_texture_from_hal::<Vulkan>(texture, &desc, TextureUses::UNINITIALIZED) }
+    let hal = unsafe { device.as_hal::<Vulkan>() }.expect("Vulkan device");
+    let m = &frame.metadata;
+    // GBM allocates a fresh single-plane RGBA8 image matching these descriptors.
+    unsafe {
+        hal.texture_from_dmabuf_fd(
+            frame.duplicate_fd(),
+            &hal_desc,
+            m.modifier,
+            m.stride.into(),
+            m.offset.into(),
+        )
+    }
+    .expect("Vulkan dma-buf import")
 }
 
 /// One-way, synchronous handoff.

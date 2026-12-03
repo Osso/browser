@@ -45,29 +45,30 @@ fn create_pipeline(device: &Device) -> RenderPipeline {
 fn render(device: &Device, queue: &Queue, texture: &Texture, pipeline: Option<&RenderPipeline>) {
     let view = texture.create_view(&TextureViewDescriptor::default());
     let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor::default());
-    {
-        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-            color_attachments: &[Some(RenderPassColorAttachment {
-                view: &view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: Operations {
-                    load: LoadOp::Clear(Color {
-                        r: 1.0,
-                        g: 0.0,
-                        b: 1.0,
-                        a: 1.0,
-                    }),
-                    store: StoreOp::Store,
-                },
-            })],
-            ..Default::default()
-        });
-        if let Some(pipeline) = pipeline {
-            pass.set_pipeline(pipeline);
-            pass.draw(0..3, 0..1);
-        }
+    let magenta = Color {
+        r: 1.0,
+        g: 0.0,
+        b: 1.0,
+        a: 1.0,
+    };
+    let attachment = RenderPassColorAttachment {
+        view: &view,
+        depth_slice: None,
+        resolve_target: None,
+        ops: Operations {
+            load: LoadOp::Clear(magenta),
+            store: StoreOp::Store,
+        },
+    };
+    let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+        color_attachments: &[Some(attachment)],
+        ..Default::default()
+    });
+    if let Some(pipeline) = pipeline {
+        pass.set_pipeline(pipeline);
+        pass.draw(0..3, 0..1);
     }
+    drop(pass);
     let submission = queue.submit([encoder.finish()]);
     device
         .poll(PollType::Wait {
