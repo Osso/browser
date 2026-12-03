@@ -25,6 +25,34 @@ class HistoryTitleEvidenceTest(unittest.TestCase):
             self.assertEqual(visits, rows)
             self.assertEqual(latest, {row["url"]: row["title"] for row in rows})
 
+    def test_invalid_records_are_not_accepted_as_visit_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            path = history_path(out)
+            path.parent.mkdir(parents=True)
+            visit = {
+                "t": 1,
+                "url": "https://known.test/",
+                "title": "Known",
+                "kind": "visit",
+            }
+            for kind, message in (
+                ("other", "unknown history record kind"),
+                ("title", "no visit"),
+            ):
+                with self.subTest(kind=kind):
+                    invalid = {
+                        "t": 2,
+                        "url": "https://other.test/",
+                        "title": "Other",
+                        "kind": kind,
+                    }
+                    path.write_text(json.dumps(visit) + "\n" + json.dumps(invalid))
+                    with self.assertRaises(ValueError) as error:
+                        read_visits(out)
+                    self.assertIn(f"{path}:2:", str(error.exception))
+                    self.assertIn(message, str(error.exception))
+
     def test_title_changes_follow_visit_time_not_file_order(self):
         url = "https://clock.test/"
         with tempfile.TemporaryDirectory() as directory:
@@ -33,7 +61,7 @@ class HistoryTitleEvidenceTest(unittest.TestCase):
             path.parent.mkdir(parents=True)
             rows = [
                 {"t": 200000, "url": url, "title": "First"},
-                {"t": 100000, "url": url, "title": "Older"},
+                {"t": 100000, "url": url, "title": "Older", "kind": "visit"},
                 {"t": 200000, "url": url, "title": "Updated first", "kind": "title"},
                 {"t": 200000, "url": url, "title": "Same time"},
                 {"t": 200000, "url": url, "title": "Updated second", "kind": "title"},

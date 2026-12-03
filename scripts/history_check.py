@@ -46,12 +46,16 @@ def records(out):
 def read_visits(out):
     visits = []
     latest = {}
-    for record in records(out):
+    for line, record in enumerate(records(out), 1):
         url = record["url"]
-        if record.get("kind") == "title":
-            if url in latest:
-                latest[url]["title"] = record["title"]
+        kind = record.get("kind")
+        if kind == "title":
+            if url not in latest:
+                raise ValueError(f"{history_path(out)}:{line}: title update has no visit for {url!r}")
+            latest[url]["title"] = record["title"]
             continue
+        if kind not in (None, "visit"):
+            raise ValueError(f"{history_path(out)}:{line}: unknown history record kind {kind!r}")
         visits.append(record)
         if url not in latest or record["t"] >= latest[url]["t"]:
             latest[url] = record
