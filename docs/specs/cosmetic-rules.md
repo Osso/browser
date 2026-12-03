@@ -5,7 +5,7 @@ The offline EasyList generator prepares browser assets from a local text snapsho
 ## What it must do
 
 - [x] Emit deterministic hostname-to-selector JSON. Use only positive literal hostnames, and omit an entire rule if any domain it names is excluded or unsupported.
-- [x] Read LF, CRLF, and CR as line endings for both rules and source metadata. A Unicode separator inside a quoted selector or comment does not start another rule.
+- [x] Read LF, CRLF, and CR as line endings for both rules and source metadata. A Unicode separator inside a quoted selector or comment does not start another rule. Trim only spaces and tabs around selectors; a nonbreaking space must not turn an unsupported selector into a different rule or exception.
 - [x] Omit generic rules, network rules, and selectors outside the supported native CSS subset. Do not emit procedural selectors, scriptlets, styles, or selectors that can inject CSS syntax.
 - [x] Suppress exact `#@#` selectors across all hostnames. Widen supported site-level hiding exceptions to whole hostnames and subdomains, and stop the build when an exception cannot be scoped safely.
 - [x] Before writing any generated assets, reject an output path that is a directory or refers to the input snapshot.

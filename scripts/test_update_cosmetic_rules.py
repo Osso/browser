@@ -82,6 +82,19 @@ class CosmeticRulesTest(unittest.TestCase):
         )
         self.assertEqual(rules, {"first.example": [".ad-banner"]})
 
+    def test_nonbreaking_spaces_do_not_change_which_selector_is_emitted(self):
+        text = (
+            "site.example##.card\u00a0\n"
+            "site.example##\u00a0.banner\n"
+            "site.example## \t.sponsor\t \n"
+            "other.example#@#.sponsor\u00a0\n"
+            'site.example##[title="Ad\u00a0label"]\n'
+        )
+        self.assertEqual(
+            extract_rules(text),
+            ({"site.example": [".sponsor", '[title="Ad\u00a0label"]']}, []),
+        )
+
     def test_delimiters_in_attribute_values_are_part_of_the_selector(self):
         selector = '[data-label="#@#"]'
         self.assertEqual(
