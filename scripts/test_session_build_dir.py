@@ -39,6 +39,35 @@ class SessionBuildDirectoryTest(unittest.TestCase):
                 "pass",
             )
 
+    def test_case_setup_error_replaces_stale_success_and_runs_next_case(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            debug = root / "build/debug"
+            (debug / "examples").mkdir(parents=True)
+            for tool in (debug / "browser", debug / "examples/vpointer"):
+                tool.symlink_to(sys.executable)
+            out = root / "out"
+            out.mkdir()
+            cases = ("certificates", "restore")
+            for name in cases:
+                (out / name).write_bytes(b"keep")
+            report = out / "results.json"
+            report.write_text(json.dumps({name: {"result": "pass"} for name in cases}))
+            result = subprocess.run(
+                [sys.executable, SCRIPT, out, "--case", cases[0], "--case", cases[1]],
+                env={**os.environ, "CARGO_TARGET_DIR": str(debug.parent)},
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            self.assertEqual(result.returncode, 1, result.stderr)
+            recorded = json.loads(report.read_bytes())
+            self.assertEqual(list(recorded), list(cases))
+            for name in cases:
+                self.assertIn(str(out / name), recorded[name]["error"])
+                self.assertNotIn("result", recorded[name])
+                self.assertEqual((out / name).read_bytes(), b"keep")
+
     def test_custom_build_directory_is_respected(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -7,6 +7,7 @@ Build first: cargo build --bin browser --example vpointer. Set CARGO_TARGET_DIR 
 import argparse
 import json
 import re
+import subprocess
 from pathlib import Path
 from statistics import median, quantiles
 from threading import Thread
@@ -380,7 +381,7 @@ def main():
     for name in args.case or cases:
         try:
             results[name] = cases[name](binary, out / name)
-        except (AssertionError, RuntimeError) as error:
+        except (AssertionError, RuntimeError, OSError, subprocess.SubprocessError) as error:
             results[name] = {"error": str(error)}
         print(f"{name}: {results[name]}", flush=True)
     (out / "results.json").write_text(json.dumps(results, indent=2) + "\n")
