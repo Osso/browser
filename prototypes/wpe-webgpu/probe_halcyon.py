@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import re
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
 import time
@@ -47,7 +48,12 @@ def probe(engine):
         }
         env.update(HOME=profile, RUST_LOG="browser=debug,warn")
         with Seat(
-            ["/usr/bin/env", f"LD_LIBRARY_PATH={lib}", str(binary)],
+            [
+                "/usr/bin/env",
+                "WPE_WEBGPU_PROBE_CONSOLE=1",
+                f"LD_LIBRARY_PATH={lib}",
+                str(binary),
+            ],
             out,
             scale=1,
             env=env,
@@ -70,6 +76,20 @@ def probe(engine):
                 raise RuntimeError(
                     "GPU process or sandbox changed during site interaction"
                 )
+    handoff = re.search(
+        r"^WPE WebGPU HTML canvas display handoff: ([1-9]\d*)x([1-9]\d*) fourcc=(0x[0-9a-f]+)$",
+        (out / "app.log").read_text(errors="replace"),
+        re.MULTILINE,
+    )
+    if not handoff:
+        raise RuntimeError(
+            f"no GPU-backed HTML canvas handoff during the site run; see {out / 'app.log'}"
+        )
+    result["html_canvas_handoff"] = {
+        "width": int(handoff[1]),
+        "height": int(handoff[2]),
+        "fourcc": handoff[3],
+    }
     (out / "interaction.json").write_text(json.dumps(result, indent=2) + "\n")
     print(
         "PASS: public Halcyon overview → example cards → overview in the same confined WPE browser"

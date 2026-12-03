@@ -206,6 +206,10 @@ private:
             m_displayDelegate->setDisplayBuffer(nullptr);
             return;
         }
+        if (!m_reportedHandoff && g_strcmp0(g_getenv("WPE_WEBGPU_PROBE_CONSOLE"), "1") == 0) {
+            g_printerr("WPE WebGPU %s canvas display handoff: %dx%d fourcc=0x%x\n", htmlCanvas() ? "HTML" : "offscreen", attributes->size.width(), attributes->size.height(), attributes->fourcc.value);
+            m_reportedHandoff = true;
+        }
         m_displayDelegate->setDisplayBuffer(CoordinatedPlatformLayerBufferDMABuf::create(
             DMABufBuffer::create(WTF::move(*attributes)), { }, nullptr));
     }
@@ -228,6 +232,7 @@ private:
     bool m_hasDrawingBuffer { false };
     bool m_needsDisplay { false };
     bool m_hasDisplayedFrame { false };
+    bool m_reportedHandoff { false };
 #if ENABLE(OFFSCREEN_CANVAS)
     bool m_offscreenPrepareScheduled { false };
 #endif
