@@ -286,9 +286,6 @@ class PageExitTest(unittest.TestCase):
                 seat.click(*SECOND_TAB_ROW)
                 seat.move(*PAGE_MIDDLE)
                 wait_for_document(seat, survivor, 1)
-                seat.click(*FIRST_TAB_ROW)
-                seat.move(*PAGE_MIDDLE)
-                wait_for_document(seat, victim, 1)
                 expected = {victim: 1, survivor: 1}
                 self.assertEqual(server.counts(), expected)
                 processes = web_processes(seat)
@@ -298,15 +295,16 @@ class PageExitTest(unittest.TestCase):
                     )
                 stop_fixture_page(seat, pid)
                 wait_for(seat.out, "web process terminated:")
-                stopped_page(seat, server, expected)
-                seat.click(*SECOND_TAB_ROW)
-                seat.move(*PAGE_MIDDLE)
-                wait_for_document(seat, survivor, 1)
+                # Do not reselect the foreground tab: it must stay usable without intervention.
                 wait_for_document(seat, survivor, 1, scroll=True)
                 self.assertEqual(server.counts(), expected)
                 seat.click(*FIRST_TAB_ROW)
                 seat.move(*PAGE_MIDDLE)
                 stopped_page(seat, server, expected)
+                seat.click(*SECOND_TAB_ROW)
+                seat.move(*PAGE_MIDDLE)
+                wait_for_document(seat, survivor, 1, scroll=True)
+                self.assertEqual(server.counts(), expected)
 
     def test_session_keeps_page_after_process_exit(self):
         binary = (TARGET / "release/browser").resolve()
