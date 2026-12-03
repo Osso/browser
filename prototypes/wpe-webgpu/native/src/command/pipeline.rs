@@ -13,7 +13,7 @@ pub struct NativeRenderPipeline {
 
 struct Stage<'a> {
     module: &'a wgpu::ShaderModule,
-    entry: &'a str,
+    entry: Option<&'a str>,
 }
 
 impl NativeRenderPipeline {
@@ -31,13 +31,13 @@ impl NativeRenderPipeline {
                     layout: None,
                     vertex: wgpu::VertexState {
                         module: vertex.module,
-                        entry_point: Some(vertex.entry),
+                        entry_point: vertex.entry,
                         compilation_options: Default::default(),
                         buffers: &[],
                     },
                     fragment: Some(wgpu::FragmentState {
                         module: fragment.module,
-                        entry_point: Some(fragment.entry),
+                        entry_point: fragment.entry,
                         compilation_options: Default::default(),
                         targets: &[Some(format.into())],
                     }),
@@ -61,6 +61,7 @@ impl NativeRenderPipeline {
         view: &NativeTextureView,
         first: u32,
         count: u32,
+        clear: wgpu::Color,
     ) -> Option<()> {
         if !self.identity.same_live_device(&encoder.identity) {
             return None;
@@ -77,7 +78,7 @@ impl NativeRenderPipeline {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        load: wgpu::LoadOp::Clear(clear),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -95,14 +96,20 @@ unsafe fn stage<'a>(
     name: *const u8,
     len: usize,
 ) -> Option<Stage<'a>> {
-    if name.is_null() || len == 0 || len > isize::MAX as usize {
+    let module = unsafe { shader.as_ref() }?.for_device(identity)?;
+    if name.is_null() {
+        return (len == 0).then_some(Stage {
+            module,
+            entry: None,
+        });
+    }
+    if len == 0 || len > isize::MAX as usize {
         return None;
     }
-    let module = unsafe { shader.as_ref() }?.for_device(identity)?;
     let bytes = unsafe { std::slice::from_raw_parts(name, len) };
     Some(Stage {
         module,
-        entry: std::str::from_utf8(bytes).ok()?,
+        entry: Some(std::str::from_utf8(bytes).ok()?),
     })
 }
 
@@ -137,13 +144,21 @@ pub unsafe extern "C" fn wpe_webgpu_command_encoder_draw(
     view: *const NativeTextureView,
     first_vertex: u32,
     vertex_count: u32,
+    r: f64,
+    g: f64,
+    b: f64,
+    a: f64,
 ) -> bool {
     ffi_success(|| {
+        if ![r, g, b, a].iter().all(|c| c.is_finite()) {
+            return None;
+        }
         unsafe { pipeline.as_ref() }?.draw(
             unsafe { encoder.as_mut() }?,
             unsafe { view.as_ref() }?,
             first_vertex,
             vertex_count,
+            wgpu::Color { r, g, b, a },
         )
     })
 }

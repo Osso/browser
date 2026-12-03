@@ -44,7 +44,7 @@ void drawAndRead(wpe_webgpu_device* device, wpe_webgpu_texture* texture, wpe_web
     // MAP_READ | COPY_DST, same usage flags as WebCore's BufferUsage.
     auto output = own<wpe_webgpu_buffer_release>(wpe_webgpu_buffer_create(device, expected.size(), 1 | 8, false));
     auto encoder = own<wpe_webgpu_command_encoder_release>(wpe_webgpu_command_encoder_create(device));
-    RELEASE_ASSERT(wpe_webgpu_command_encoder_draw(encoder.get(), pipeline, view.get(), 0, vertices));
+    RELEASE_ASSERT(wpe_webgpu_command_encoder_draw(encoder.get(), pipeline, view.get(), 0, vertices, 0, 0, 0, 0));
     RELEASE_ASSERT(wpe_webgpu_command_encoder_copy_texture_to_buffer(encoder.get(), texture, output.get(), 0, 1, 1, 1, 0, 0));
     RELEASE_ASSERT(wpe_webgpu_command_encoder_copy_texture_to_buffer(encoder.get(), texture, output.get(), 3, 1, 1, 1, 4, 0));
     auto commands = own<wpe_webgpu_command_buffer_release>(wpe_webgpu_command_encoder_finish(encoder.get()));
