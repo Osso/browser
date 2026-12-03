@@ -3,7 +3,11 @@
 
 #include "WPEWebGPUBuffer.h"
 #include "WPEWebGPUDevice.h"
+#include "WPEWebGPUTexture.h"
 #include <WebCore/NativeImage.h>
+#include <WebCore/WebGPUImageCopyTexture.h>
+#include <WebCore/WebGPUImageDataLayout.h>
+#include <wpe_webgpu_upload.h>
 
 namespace WebCore::WebGPU {
 
@@ -62,14 +66,32 @@ private:
         writeBuffer(buffer, destinationOffset, source, dataOffset, size);
     }
 
-    void writeTexture(const ImageCopyTexture&, std::span<const uint8_t>, const ImageDataLayout&, const Extent3D&) final
+    void writeTexture(const ImageCopyTexture& destination, std::span<const uint8_t> source, const ImageDataLayout& layout, const Extent3D& size) final
     {
-        m_state->reportValidationError("WPE WebGPU textures are not supported"_s);
+        auto region = resolveWPEPrototypeTextureRegion(destination, size);
+        if (!region) {
+            m_state->reportValidationError("Unsupported WPE WebGPU writeTexture subresource"_s);
+            return;
+        }
+        auto* texture = m_state->nativeTexture(destination.texture.get());
+        if (!m_state->native() || !texture) {
+            m_state->reportValidationError("WPE WebGPU texture does not belong to this live device"_s);
+            return;
+        }
+        if ((layout.bytesPerRow && !*layout.bytesPerRow) || (layout.rowsPerImage && *layout.rowsPerImage < region->height)) {
+            m_state->reportValidationError("Invalid WPE WebGPU writeTexture source layout"_s);
+            return;
+        }
+        if (!wpe_webgpu_queue_write_texture(m_state->native(), texture, region->x, region->y, region->width, region->height,
+                source.data(), source.size(), layout.offset, layout.bytesPerRow.value_or(0)))
+            m_state->reportValidationError("Native WPE WebGPU texture write failed or was rejected"_s);
     }
 
-    void writeTexture(const ImageCopyTexture&, std::span<uint8_t>, const ImageDataLayout&, const Extent3D&) final
+    void writeTexture(const ImageCopyTexture& destination, std::span<uint8_t> source, const ImageDataLayout& layout, const Extent3D& size) final
     {
-        m_state->reportValidationError("WPE WebGPU textures are not supported"_s);
+        // The native queue copies source bytes before returning, so the shared
+        // memory used by this overload need not remain live after the call.
+        writeTexture(destination, std::span<const uint8_t>(source), layout, size);
     }
 
     void copyExternalImageToTexture(const ImageCopyExternalImage&, const ImageCopyTextureTagged&, const Extent3D&) final

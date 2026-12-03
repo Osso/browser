@@ -1,6 +1,7 @@
 mod buffer;
 mod command;
 mod texture;
+mod upload;
 
 use std::ffi::{CString, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
