@@ -12,6 +12,7 @@ T="$PWD/target/halcyon-engine"
 S="$T/wpewebkit-2.54.3"
 cargo build --manifest-path "$P/native/Cargo.toml" --locked --target-dir "$T/native"
 patch -d "$S" -p1 < "$P/engine.patch"
+patch -d "$S" -p1 < "$P/gpu-sandbox.patch"
 cmake -S "$S" -B "$T/build" -G Ninja -DPORT=WPE -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX="$T/prefix" -DENABLE_WPE_PLATFORM=ON -DENABLE_WPE_LEGACY_API=OFF \
   -DENABLE_INTROSPECTION=OFF -DENABLE_DOCUMENTATION=OFF -DENABLE_SPEECH_SYNTHESIS=OFF \
@@ -34,7 +35,7 @@ Do not set `ENABLE_WEBGPU=ON` to select the Linux backend: in this upstream tree
 
 The page-level adapter probe passed on the Radeon 890M: `maxTextureDimension2D=16384`, `maxBufferSize=2147483647`. The browser, web process, network process and GPU process all mapped the prototype WPE library. In a separate loopback run `requestDevice()` rejected with `OperationError`. No site-rendering pass is claimed. The saved site files under `target/halcyon-engine/` are local audit artifacts, not tracked fixtures.
 
-Do not load public pages in this prototype yet. In the loopback run, `/proc` showed that the GPU process shared the browser's mount, PID and network namespaces and had `Seccomp: 0`. The web process had distinct namespaces and `Seccomp: 2`. Enabling the WebKit bubblewrap build option alone did not confine the GPU process.
+Run `probe_adapter.py` before testing a public page in the prototype. The unpatched GPU launcher shared the browser's mount, PID and network namespaces and had `Seccomp: 0`. With `gpu-sandbox.patch`, the probe still obtained an adapter and verified separate namespaces, `Seccomp: 2`, `NoNewPrivs: 1`, a hidden private-profile marker, and a render node without a primary display node. These checks are not a full sandbox security audit.
 
 | Capability | Evidence and status |
 | --- | --- |
