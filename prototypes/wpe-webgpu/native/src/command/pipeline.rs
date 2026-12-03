@@ -1,9 +1,13 @@
+mod layout_entries;
+
 use super::{
-    DeviceIdentity, NativeCommandEncoder, NativeDevice, ffi_handle, ffi_success, release,
+    DeviceIdentity, NativeCommandEncoder, NativeDevice, ffi, ffi_handle, ffi_success, release,
     with_error_scopes,
 };
 use crate::shader::NativeShaderModule;
 use crate::texture::{NativeTextureView, color_format};
+use layout_entries::{BindGroupLayoutEntry, LayoutError, create_layout};
+use std::ptr;
 
 pub struct NativeRenderPipeline {
     pipeline: wgpu::RenderPipeline,
@@ -11,8 +15,8 @@ pub struct NativeRenderPipeline {
     identity: DeviceIdentity,
 }
 
-/// Both explicit empty layouts and pipeline-derived layouts own the native
-/// resource and retain its originating device identity until release.
+/// Explicit and pipeline-derived layouts own the native resource and retain
+/// its originating device identity until release.
 pub struct NativeBindGroupLayout {
     layout: wgpu::BindGroupLayout,
     identity: DeviceIdentity,
@@ -275,22 +279,34 @@ pub unsafe extern "C" fn wpe_webgpu_pipeline_layout_release(layout: *mut NativeP
 }
 
 /// # Safety
+/// A non-null device must be borrowed for the call. For an accepted nonzero
+/// count, entries must refer to an array of at least count elements. A non-null
+/// status pointer must be writable and must not overlap the device or entries.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wpe_webgpu_bind_group_layout_create(
+    device: *const NativeDevice,
+    entries: *const BindGroupLayoutEntry,
+    count: usize,
+    descriptor_rejected: *mut bool,
+) -> *mut NativeBindGroupLayout {
+    let result = ffi(Err(LayoutError::NativeFailure), || {
+        let device = unsafe { device.as_ref() }?;
+        let layout = unsafe { create_layout(device, entries, count) };
+        Some(layout.map(|layout| Box::into_raw(Box::new(layout))))
+    });
+    if let Some(rejected) = unsafe { descriptor_rejected.as_mut() } {
+        *rejected = matches!(result, Err(LayoutError::RejectedDescriptor));
+    }
+    result.unwrap_or(ptr::null_mut())
+}
+
+/// # Safety
 /// A non-null device must be live and borrowed for the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wpe_webgpu_empty_bind_group_layout_create(
     device: *const NativeDevice,
 ) -> *mut NativeBindGroupLayout {
-    ffi_handle(|| {
-        let device = unsafe { device.as_ref() }?;
-        NativeBindGroupLayout::create(device, || {
-            device
-                .device
-                .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                    label: None,
-                    entries: &[],
-                })
-        })
-    })
+    unsafe { wpe_webgpu_bind_group_layout_create(device, ptr::null(), 0, ptr::null_mut()) }
 }
 
 /// # Safety
@@ -398,9 +414,16 @@ mod tests {
         device: &NativeDevice,
         layout: *const NativePipelineLayout,
     ) -> *mut NativeRenderPipeline {
-        let shader = unsafe {
-            wpe_webgpu_shader_module_create(device, UNIFORM_SHADER.as_ptr(), UNIFORM_SHADER.len())
-        };
+        create_shader_pipeline(device, layout, UNIFORM_SHADER)
+    }
+
+    fn create_shader_pipeline(
+        device: &NativeDevice,
+        layout: *const NativePipelineLayout,
+        source: &str,
+    ) -> *mut NativeRenderPipeline {
+        let shader =
+            unsafe { wpe_webgpu_shader_module_create(device, source.as_ptr(), source.len()) };
         assert!(!shader.is_null());
         let pipeline = unsafe {
             wpe_webgpu_render_pipeline_create(
@@ -437,6 +460,391 @@ mod tests {
                 entries,
             })
         })
+    }
+
+    fn explicit_group(
+        device: &NativeDevice,
+        entries: &[BindGroupLayoutEntry],
+    ) -> Box<NativeBindGroupLayout> {
+        let mut rejected = true;
+        let group = unsafe {
+            wpe_webgpu_bind_group_layout_create(
+                device,
+                entries.as_ptr(),
+                entries.len(),
+                &mut rejected,
+            )
+        };
+        assert!(!rejected);
+        assert!(!group.is_null());
+        unsafe { Box::from_raw(group) }
+    }
+
+    fn explicit_pipeline(
+        device: &NativeDevice,
+        group: &NativeBindGroupLayout,
+        source: &str,
+    ) -> Option<Box<NativeRenderPipeline>> {
+        let groups = [ptr::from_ref(group)];
+        unsafe {
+            let layout = wpe_webgpu_pipeline_layout_create(device, groups.as_ptr(), 1);
+            assert!(!layout.is_null());
+            let pipeline = create_shader_pipeline(device, layout, source);
+            wpe_webgpu_pipeline_layout_release(layout);
+            (!pipeline.is_null()).then(|| Box::from_raw(pipeline))
+        }
+    }
+
+    fn layout_entry(binding: u32, visibility: u32, kind: u32) -> BindGroupLayoutEntry {
+        BindGroupLayoutEntry {
+            binding,
+            visibility,
+            kind,
+            has_dynamic_offset: 0,
+            min_binding_size: 0,
+        }
+    }
+
+    fn buffer_entry(
+        binding: u32,
+        visibility: u32,
+        kind: u32,
+        dynamic: bool,
+        size: u64,
+    ) -> BindGroupLayoutEntry {
+        BindGroupLayoutEntry {
+            has_dynamic_offset: u32::from(dynamic),
+            min_binding_size: size,
+            ..layout_entry(binding, visibility, kind)
+        }
+    }
+
+    #[test]
+    fn site_bind_group_layouts_create_all_ten_observed_shapes() {
+        use layout_entries::*;
+        let device = hardware_device();
+        let fragment_texture = layout_entry(0, 2, FLOAT_TEXTURE_2D);
+        let fragment_sampler = layout_entry(1, 2, FILTERING_SAMPLER);
+        let layouts = [
+            vec![buffer_entry(0, 3, UNIFORM_BUFFER, true, 0)],
+            vec![buffer_entry(0, 2, UNIFORM_BUFFER, true, 0)],
+            vec![
+                fragment_texture,
+                fragment_sampler,
+                buffer_entry(2, 2, UNIFORM_BUFFER, false, 0),
+            ],
+            vec![buffer_entry(0, 1, UNIFORM_BUFFER, true, 0)],
+            vec![
+                buffer_entry(0, 3, READ_ONLY_STORAGE_BUFFER, true, 0),
+                buffer_entry(1, 2, UNIFORM_BUFFER, true, 304),
+            ],
+            vec![
+                fragment_texture,
+                fragment_sampler,
+                buffer_entry(2, 2, UNIFORM_BUFFER, true, 0),
+            ],
+            vec![buffer_entry(0, 3, UNIFORM_BUFFER, true, 32)],
+            vec![buffer_entry(0, 3, UNIFORM_BUFFER, true, 256)],
+            vec![buffer_entry(0, 2, UNIFORM_BUFFER, false, 0)],
+            vec![
+                buffer_entry(0, 3, UNIFORM_BUFFER, false, 1360),
+                layout_entry(1, 2, UNFILTERABLE_FLOAT_TEXTURE_2D),
+                layout_entry(2, 2, UNFILTERABLE_FLOAT_TEXTURE_2D),
+            ],
+        ];
+        for entries in layouts {
+            let layout = explicit_group(&device, &entries);
+            assert!(unsafe { wpe_webgpu_bind_group_layout_is_valid(&device, &*layout) });
+            assert!(create_bind_group(&device, &layout, &[]).is_none());
+        }
+    }
+
+    #[test]
+    fn site_bind_group_layouts_reject_bad_descriptors_and_distinguish_device_loss() {
+        use layout_entries::*;
+        let mut device = hardware_device();
+        let entry = layout_entry(0, 3, UNIFORM_BUFFER);
+        let invalid_entries = [
+            vec![layout_entry(0, 16, UNIFORM_BUFFER)],
+            vec![layout_entry(0, 3, u32::MAX)],
+            vec![buffer_entry(0, 3, FILTERING_SAMPLER, true, 16)],
+            vec![entry, entry],
+        ];
+        let mut rejected = false;
+        for entries in invalid_entries {
+            let layout = unsafe {
+                wpe_webgpu_bind_group_layout_create(
+                    &device,
+                    entries.as_ptr(),
+                    entries.len(),
+                    &mut rejected,
+                )
+            };
+            assert!(layout.is_null() && rejected);
+        }
+        for (entries, count) in [(ptr::null(), 1), (&raw const entry, usize::MAX)] {
+            let layout = unsafe {
+                wpe_webgpu_bind_group_layout_create(&device, entries, count, &mut rejected)
+            };
+            assert!(layout.is_null() && rejected);
+        }
+        unsafe { wpe_webgpu_device_mark_destroyed(&mut device) };
+        let layout =
+            unsafe { wpe_webgpu_bind_group_layout_create(&device, &entry, 1, &mut rejected) };
+        assert!(layout.is_null() && !rejected);
+    }
+
+    fn test_buffer(device: &NativeDevice, usage: wgpu::BufferUsages, size: u64) -> wgpu::Buffer {
+        device.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size,
+            usage,
+            mapped_at_creation: false,
+        })
+    }
+
+    #[test]
+    fn site_bind_group_layouts_preserve_dynamic_storage_and_uniform_requirements() {
+        use layout_entries::*;
+        const SHADER: &str = "
+            @group(0) @binding(0) var<storage, read> pos: vec4<f32>;
+            @group(0) @binding(1) var<uniform> colors: array<vec4<f32>, 19>;
+            @vertex fn vs() -> @builtin(position) vec4<f32> { return pos; }
+            @fragment fn fs() -> @location(0) vec4<f32> { return pos + colors[18]; }
+        ";
+        let device = hardware_device();
+        let storage = buffer_entry(0, 3, READ_ONLY_STORAGE_BUFFER, true, 0);
+        let uniform = buffer_entry(1, 2, UNIFORM_BUFFER, true, 304);
+        let layout = explicit_group(&device, &[storage, uniform]);
+        let pipeline =
+            explicit_pipeline(&device, &layout, SHADER).expect("dynamic storage/uniform pipeline");
+        let storage_buffer = test_buffer(&device, wgpu::BufferUsages::STORAGE, 16);
+        let uniform_buffer = test_buffer(&device, wgpu::BufferUsages::UNIFORM, 304);
+        let short_uniform = test_buffer(&device, wgpu::BufferUsages::UNIFORM, 16);
+        let resources = [
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: storage_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: uniform_buffer.as_entire_binding(),
+            },
+        ];
+        let group = create_bind_group(&device, &layout, &resources).expect("matching resources");
+        assert!(draw_with_group(&device, &pipeline, &group, &[0, 0]).is_some());
+        assert!(draw_with_group(&device, &pipeline, &group, &[0]).is_none());
+        let mismatched = [
+            resources[0].clone(),
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: short_uniform.as_entire_binding(),
+            },
+        ];
+        assert!(create_bind_group(&device, &layout, &mismatched).is_none());
+        let wrong_visibility = explicit_group(
+            &device,
+            &[
+                BindGroupLayoutEntry {
+                    visibility: 2,
+                    ..storage
+                },
+                uniform,
+            ],
+        );
+        assert!(explicit_pipeline(&device, &wrong_visibility, SHADER).is_none());
+        let wrong_type = explicit_group(
+            &device,
+            &[
+                BindGroupLayoutEntry {
+                    kind: UNIFORM_BUFFER,
+                    ..storage
+                },
+                uniform,
+            ],
+        );
+        assert!(explicit_pipeline(&device, &wrong_type, SHADER).is_none());
+    }
+
+    fn test_texture(
+        device: &NativeDevice,
+        format: wgpu::TextureFormat,
+        usage: wgpu::TextureUsages,
+    ) -> wgpu::TextureView {
+        let texture = device.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage,
+            view_formats: &[],
+        });
+        texture.create_view(&Default::default())
+    }
+
+    fn draw_with_group(
+        device: &NativeDevice,
+        pipeline: &NativeRenderPipeline,
+        group: &wgpu::BindGroup,
+        offsets: &[u32],
+    ) -> Option<wgpu::CommandBuffer> {
+        let view = test_texture(
+            device,
+            pipeline.format,
+            wgpu::TextureUsages::RENDER_ATTACHMENT,
+        );
+        with_error_scopes(&device.device, || {
+            let mut encoder = device.device.create_command_encoder(&Default::default());
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+                pass.set_pipeline(&pipeline.pipeline);
+                pass.set_bind_group(0, group, offsets);
+                pass.draw(0..3, 0..1);
+            }
+            encoder.finish()
+        })
+    }
+
+    #[test]
+    fn site_bind_group_layouts_preserve_filterable_and_unfilterable_texture_types() {
+        use layout_entries::*;
+        const SHADER: &str = "
+            @group(0) @binding(0) var image_tex: texture_2d<f32>;
+            @group(0) @binding(1) var tex_sampler: sampler;
+            @group(0) @binding(2) var<uniform> scale: vec4<f32>;
+            @vertex fn vs() -> @builtin(position) vec4<f32> { return vec4<f32>(0.0); }
+            @fragment fn fs() -> @location(0) vec4<f32> { return textureSample(image_tex, tex_sampler, vec2<f32>(0.5)) * scale; }
+        ";
+        let device = hardware_device();
+        let texture = layout_entry(0, 2, FLOAT_TEXTURE_2D);
+        let sampler = layout_entry(1, 2, FILTERING_SAMPLER);
+        let uniform = buffer_entry(2, 2, UNIFORM_BUFFER, false, 0);
+        let layout = explicit_group(&device, &[texture, sampler, uniform]);
+        let pipeline =
+            explicit_pipeline(&device, &layout, SHADER).expect("sampled texture pipeline");
+        let filterable = test_texture(
+            &device,
+            wgpu::TextureFormat::Rgba8Unorm,
+            wgpu::TextureUsages::TEXTURE_BINDING,
+        );
+        let unfilterable = test_texture(
+            &device,
+            wgpu::TextureFormat::Rgba32Float,
+            wgpu::TextureUsages::TEXTURE_BINDING,
+        );
+        let linear_sampler = device.device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let buffer = test_buffer(&device, wgpu::BufferUsages::UNIFORM, 16);
+        let resources = [
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&filterable),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(&linear_sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: buffer.as_entire_binding(),
+            },
+        ];
+        let group = create_bind_group(&device, &layout, &resources)
+            .expect("filterable texture and sampler");
+        assert!(draw_with_group(&device, &pipeline, &group, &[]).is_some());
+        let resources = [
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&unfilterable),
+            },
+            resources[1].clone(),
+            resources[2].clone(),
+        ];
+        assert!(create_bind_group(&device, &layout, &resources).is_none());
+        let wrong_layout = explicit_group(
+            &device,
+            &[
+                BindGroupLayoutEntry {
+                    kind: UNFILTERABLE_FLOAT_TEXTURE_2D,
+                    ..texture
+                },
+                sampler,
+                uniform,
+            ],
+        );
+        assert!(explicit_pipeline(&device, &wrong_layout, SHADER).is_none());
+    }
+
+    #[test]
+    fn site_bind_group_layouts_accept_unfilterable_texture_load_pipeline() {
+        use layout_entries::*;
+        const SHADER: &str = "
+            @group(0) @binding(0) var<uniform> values: array<vec4<f32>, 85>;
+            @group(0) @binding(1) var a: texture_2d<f32>;
+            @group(0) @binding(2) var b: texture_2d<f32>;
+            @vertex fn vs() -> @builtin(position) vec4<f32> { return values[0]; }
+            @fragment fn fs() -> @location(0) vec4<f32> {
+                return values[84] + textureLoad(a, vec2<i32>(0), 0) + textureLoad(b, vec2<i32>(0), 0);
+            }
+        ";
+        let device = hardware_device();
+        let layout = explicit_group(
+            &device,
+            &[
+                buffer_entry(0, 3, UNIFORM_BUFFER, false, 1360),
+                layout_entry(1, 2, UNFILTERABLE_FLOAT_TEXTURE_2D),
+                layout_entry(2, 2, UNFILTERABLE_FLOAT_TEXTURE_2D),
+            ],
+        );
+        let pipeline =
+            explicit_pipeline(&device, &layout, SHADER).expect("unfilterable texture pipeline");
+        let first = test_texture(
+            &device,
+            wgpu::TextureFormat::Rgba32Float,
+            wgpu::TextureUsages::TEXTURE_BINDING,
+        );
+        let second = test_texture(
+            &device,
+            wgpu::TextureFormat::Rgba32Float,
+            wgpu::TextureUsages::TEXTURE_BINDING,
+        );
+        let uniform = test_buffer(&device, wgpu::BufferUsages::UNIFORM, 1360);
+        let entries = [
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(&first),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(&second),
+            },
+        ];
+        let group =
+            create_bind_group(&device, &layout, &entries).expect("unfilterable texture resources");
+        assert!(draw_with_group(&device, &pipeline, &group, &[]).is_some());
     }
 
     #[test]
