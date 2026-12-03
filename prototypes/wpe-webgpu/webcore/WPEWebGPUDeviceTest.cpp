@@ -127,12 +127,29 @@ int main()
     descriptor.requiredFeatures.append(FeatureName::TimestampQuery);
     RELEASE_ASSERT(!createWPEPrototypeDeviceState(adapter.get(), descriptor));
     descriptor.requiredFeatures.clear();
-    descriptor.requiredLimits.append({ "maxTextureDimension2D"_s, 8192 });
+    descriptor.requiredLimits.append({ "unknownLimit"_s, 1 });
     RELEASE_ASSERT(!createWPEPrototypeDeviceState(adapter.get(), descriptor));
     descriptor.requiredLimits.clear();
     descriptor.requiredLimits.append({ "maxBufferSize"_s, 256 * 1024 * 1024 + 1 });
     RELEASE_ASSERT(!createWPEPrototypeDeviceState(adapter.get(), descriptor));
-    descriptor.requiredLimits[0].value = 16;
+    descriptor.requiredLimits.clear();
+    descriptor.requiredLimits.append({ "minStorageBufferOffsetAlignment"_s, 128 });
+    RELEASE_ASSERT(!createWPEPrototypeDeviceState(adapter.get(), descriptor));
+
+    // A public-site control requested these core limits explicitly with no
+    // extensions. Use that descriptor here without depending on a live site.
+    descriptor.requiredLimits = {
+        { "maxTextureDimension1D"_s, 8192 }, { "maxTextureDimension2D"_s, 8192 }, { "maxTextureDimension3D"_s, 2048 },
+        { "maxTextureArrayLayers"_s, 256 }, { "maxBindGroups"_s, 4 }, { "maxBindGroupsPlusVertexBuffers"_s, 24 },
+        { "maxBindingsPerBindGroup"_s, 1000 }, { "maxDynamicUniformBuffersPerPipelineLayout"_s, 8 }, { "maxDynamicStorageBuffersPerPipelineLayout"_s, 4 },
+        { "maxSampledTexturesPerShaderStage"_s, 16 }, { "maxSamplersPerShaderStage"_s, 16 }, { "maxStorageBuffersPerShaderStage"_s, 8 },
+        { "maxStorageTexturesPerShaderStage"_s, 4 }, { "maxUniformBuffersPerShaderStage"_s, 12 }, { "maxUniformBufferBindingSize"_s, 65536 },
+        { "maxStorageBufferBindingSize"_s, 134217728 }, { "minUniformBufferOffsetAlignment"_s, 256 }, { "minStorageBufferOffsetAlignment"_s, 256 },
+        { "maxVertexBuffers"_s, 8 }, { "maxBufferSize"_s, 268435456 }, { "maxVertexAttributes"_s, 16 }, { "maxVertexBufferArrayStride"_s, 2048 },
+        { "maxInterStageShaderVariables"_s, 16 }, { "maxColorAttachments"_s, 8 }, { "maxColorAttachmentBytesPerSample"_s, 32 },
+        { "maxComputeWorkgroupStorageSize"_s, 16384 }, { "maxComputeInvocationsPerWorkgroup"_s, 256 }, { "maxComputeWorkgroupSizeX"_s, 256 },
+        { "maxComputeWorkgroupSizeY"_s, 256 }, { "maxComputeWorkgroupSizeZ"_s, 64 }, { "maxComputeWorkgroupsPerDimension"_s, 65535 }
+    };
 
     auto state = createWPEPrototypeDeviceState(adapter.get(), descriptor);
     RELEASE_ASSERT(state);

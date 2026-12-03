@@ -95,7 +95,7 @@ private:
     bool m_paused { false };
 };
 
-// No optional features or explicit limits except supported maxBufferSize.
+// No optional features. Explicit core limits must fit the native device defaults.
 // Creates real native device state for the bounded C++ prototype only.
 RefPtr<WPEPrototypeDeviceState> createWPEPrototypeDeviceState(wpe_webgpu_adapter*, const DeviceDescriptor&);
 

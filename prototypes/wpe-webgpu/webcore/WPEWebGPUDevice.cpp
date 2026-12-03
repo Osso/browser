@@ -7,6 +7,7 @@
 #include "WPEWebGPUTexture.h"
 #include <WebCore/WebGPUBufferDescriptor.h>
 #include <WebCore/WebGPUDeviceDescriptor.h>
+#include <wtf/text/CString.h>
 
 namespace WebCore::WebGPU {
 
@@ -31,9 +32,16 @@ private:
     void setLabelInternal(const String&) final { }
 };
 
-// wgpu 30.0.2 Limits::defaults(), requested by the native device ABI.
-constexpr uint64_t defaultMaxBufferSize = 256 * 1024 * 1024;
 constexpr uint32_t queueWaitTimeoutMs = 5000;
+
+bool supportsDefaultLimit(const String& name, uint64_t value)
+{
+    auto text = name.tryGetUTF8();
+    if (!text)
+        return false;
+    auto bytes = byteCast<uint8_t>(text->span());
+    return wpe_webgpu_default_limit_supports(bytes.data(), bytes.size(), value);
+}
 
 bool supportsDescriptor(const DeviceDescriptor& descriptor)
 {
@@ -41,7 +49,7 @@ bool supportsDescriptor(const DeviceDescriptor& descriptor)
         return false;
 
     for (const auto& limit : descriptor.requiredLimits) {
-        if (limit.key != "maxBufferSize"_s || limit.value > defaultMaxBufferSize)
+        if (!supportsDefaultLimit(limit.key, limit.value))
             return false;
     }
     return true;
@@ -55,7 +63,7 @@ bool validBufferDescriptor(const BufferDescriptor& descriptor)
     constexpr auto copyDestination = static_cast<BufferUsageFlags>(BufferUsage::CopyDestination);
     constexpr auto knownUsageBits = (static_cast<BufferUsageFlags>(BufferUsage::QueryResolve) << 1) - 1;
     auto usage = descriptor.usage;
-    if (!usage || (usage & ~knownUsageBits) || descriptor.size > defaultMaxBufferSize)
+    if (!usage || (usage & ~knownUsageBits) || !supportsDefaultLimit("maxBufferSize"_s, descriptor.size))
         return false;
     if ((usage & mapRead) && (usage & ~(mapRead | copyDestination)))
         return false;
@@ -297,10 +305,8 @@ RefPtr<WPEPrototypeDeviceState> createWPEPresentDeviceState(wpe_webgpu_adapter* 
 
 RefPtr<Device> createWPEPrototypeDevice(wpe_webgpu_adapter*, const DeviceDescriptor&)
 {
-    // RemoteDevice requires nonnull resource results, while this subset can
-    // only return real buffers. An unrestricted page can call other creation
-    // methods or supply invalid/OOM buffer descriptors. Keep requestDevice
-    // rejected until those paths have safe error semantics on both sides.
+    // RemoteDevice requires typed resource results even on error. Keep page
+    // requests disabled until all reachable creation paths satisfy that contract.
     return nullptr;
 }
 
