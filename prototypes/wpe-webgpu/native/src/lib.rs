@@ -1,5 +1,6 @@
 mod buffer;
 mod command;
+mod shader;
 mod texture;
 mod upload;
 

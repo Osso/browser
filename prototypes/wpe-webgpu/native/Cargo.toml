@@ -9,4 +9,4 @@ crate-type = ["cdylib"]
 
 [dependencies]
 pollster = "=0.4.0"
-wgpu = { version = "=30.0.2", default-features = false, features = ["std", "vulkan"] }
+wgpu = { version = "=30.0.2", default-features = false, features = ["std", "vulkan", "wgsl"] }
