@@ -1,0 +1,122 @@
+--- a/Source/WebKit/PlatformWPE.cmake
++++ b/Source/WebKit/PlatformWPE.cmake
+@@ -12,6 +12,9 @@
+     include(PdfJSGResources.cmake)
+ endif ()
+ 
++if (NOT ENABLE_BUBBLEWRAP_SANDBOX)
++    message(FATAL_ERROR "The WPE WebGPU prototype requires the bubblewrap sandbox")
++endif ()
+ if (NOT ENABLE_GPU_PROCESS)
+     message(FATAL_ERROR "The WPE WebGPU prototype requires the GPU process")
+ endif ()
+@@ -19,6 +22,7 @@
+ list(APPEND WebKit_SOURCES "${WPE_WEBGPU_PROTOTYPE}/webcore/WPEWebGPUAdapterPrototype.cpp")
+ list(APPEND WebKit_PRIVATE_INCLUDE_DIRECTORIES "${WPE_WEBGPU_PROTOTYPE}/webcore" "${WPE_WEBGPU_PROTOTYPE}/native/include")
+ list(APPEND WebKit_LIBRARIES "${WPE_WEBGPU_NATIVE}")
++install(FILES "${WPE_WEBGPU_NATIVE}" DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+ 
+ set(WebKit_OUTPUT_NAME WPEWebKit-${WPE_API_VERSION})
+ set(WebProcess_OUTPUT_NAME WPEWebProcess)
+--- a/Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp
++++ b/Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp
+@@ -255,6 +255,13 @@
+ #if OS(LINUX)
+     bool sandboxEnabled = m_launchOptions.extraInitializationData.get<HashTranslatorASCIILiteral>("enable-sandbox"_s) == "true"_s;
+ 
++    if (m_launchOptions.processType == ProcessLauncher::ProcessType::GPU) {
++        // This experimental Linux backend has only been integrated with bubblewrap.
++        if (isInsideFlatpak() || !shouldUseBubblewrap())
++            g_error("WPE WebGPU requires a confined GPU process");
++        sandboxEnabled = true;
++    }
++
+     if (sandboxEnabled && isInsideFlatpak() && isFlatpakSpawnUsable())
+         process = flatpakSpawn(launcher.get(), m_launchOptions, argv, webkitClientSocketValue, &error.outPtr());
+ #if ENABLE(BUBBLEWRAP_SANDBOX)
+--- a/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
++++ b/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
+@@ -492,6 +492,17 @@
+     });
+ }
+ 
++static void bindRenderNodes(Vector<CString>& args)
++{
++    constexpr auto prefix = "renderD"_s;
++    for (StringView name : FileSystem::listDirectory("/dev/dri"_s)) {
++        if (!name.startsWith(prefix) || name.length() == prefix.length() || !name.substring(prefix.length()).containsOnly<isASCIIDigit>())
++            continue;
++        CString path = FileSystem::pathByAppendingComponent("/dev/dri"_s, name).utf8();
++        args.appendList<CString>({ "--dev-bind-try", path, path });
++    }
++}
++
+ static void bindV4l(Vector<CString>& args)
+ {
+     args.appendList({
+@@ -552,7 +563,7 @@
+     return g_strerror(-negativeErrno);
+ }
+ 
+-static int setupSeccomp()
++static int setupSeccomp(bool allowDebugPermissions)
+ {
+     // NOTE: This is shared code (flatpak-run.c - LGPLv2.1+)
+     // There are today a number of different Linux container
+@@ -694,7 +705,7 @@
+             g_error("Failed to block syscall %d: %s", rule.scall, seccompStrerror(r));
+     }
+ 
+-    if (!enableDebugPermissions()) {
++    if (!allowDebugPermissions) {
+         for (auto& rule : nonDebugSyscallBlockList) {
+             int r;
+             if (rule.arg)
+@@ -845,7 +856,9 @@
+         "--ro-bind-try", PKGLIBEXECDIR, PKGLIBEXECDIR,
+     };
+ 
+-    if (enableDebugPermissions()) {
++    const bool isGPUProcess = launchOptions.processType == ProcessLauncher::ProcessType::GPU;
++    const bool allowDebugPermissions = !isGPUProcess && enableDebugPermissions();
++    if (allowDebugPermissions) {
+         const char* dataDir = g_get_user_data_dir();
+         GUniquePtr<char> rrOutputDir(g_build_filename(dataDir, "rr", nullptr));
+ 
+@@ -888,13 +901,14 @@
+ #endif
+     }
+ 
+-    if (shouldUnshareNetwork(launchOptions.processType, argv))
++    if (isGPUProcess || shouldUnshareNetwork(launchOptions.processType, argv))
+         sandboxArgs.append("--unshare-net");
+ 
+     // We would have to parse ld config files for more info.
+-    bindPathVar(sandboxArgs, "LD_LIBRARY_PATH");
+-
+-    const char* libraryPath = g_getenv("LD_LIBRARY_PATH");
++    if (!isGPUProcess)
++        bindPathVar(sandboxArgs, "LD_LIBRARY_PATH");
++
++    const char* libraryPath = isGPUProcess ? LIBDIR : g_getenv("LD_LIBRARY_PATH");
+     if (libraryPath && libraryPath[0]) {
+         // On distros using a suid bwrap it drops this env var
+         // so we have to pass it through to the children.
+@@ -971,6 +985,8 @@
+ #endif
+         dbusProxy.launch(launchOptions);
+     } else {
++        if (isGPUProcess)
++            bindRenderNodes(sandboxArgs);
+         // Only X11 users need this for XShm which is only the Web process.
+         sandboxArgs.append("--unshare-ipc");
+     }
+@@ -990,7 +1006,7 @@
+     }
+ #endif
+ 
+-    int seccompFd = setupSeccomp();
++    int seccompFd = setupSeccomp(allowDebugPermissions);
+     GUniquePtr<char> fdStr(g_strdup_printf("%d", seccompFd));
+     g_subprocess_launcher_take_fd(launcher, seccompFd, seccompFd);
+     sandboxArgs.appendList<CString>({ "--seccomp", fdStr.get() });
