@@ -106,7 +106,7 @@ impl NativeRenderPipeline {
         fragment: Stage<'_>,
         target: wgpu::ColorTargetState,
         layout: Option<&wgpu::PipelineLayout>,
-        buffers: &[wgpu::VertexBufferLayout<'_>],
+        buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
     ) -> Option<Self> {
         let format = target.format;
         let pipeline = with_error_scopes(&device.device, || {
@@ -269,7 +269,7 @@ pub unsafe extern "C" fn wpe_webgpu_render_pipeline_create_with_inputs(
         let vertex = unsafe { stage(&device.identity, vertex, vertex_entry, vertex_len) }?;
         let fragment = unsafe { stage(&device.identity, fragment, fragment_entry, fragment_len) }?;
         let buffers = unsafe { resolve_buffers(&device.device.limits(), buffers, buffer_count) }?;
-        let buffers: Vec<_> = buffers.iter().map(|buffer| buffer.layout()).collect();
+        let buffers: Vec<_> = buffers.iter().map(|buffer| Some(buffer.layout())).collect();
         let target = wgpu::ColorTargetState {
             format,
             blend: premultiplied_blend.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),

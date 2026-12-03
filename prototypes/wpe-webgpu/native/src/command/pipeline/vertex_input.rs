@@ -123,6 +123,7 @@ mod tests {
         NativeRenderPipeline, wpe_webgpu_render_pipeline_create_with_inputs,
     };
     use crate::shader::{NativeShaderModule, wpe_webgpu_shader_module_create};
+    use crate::texture::FORMAT_RGBA8_UNORM_SRGB;
     use crate::{NativeDevice, POWER_HIGH, discover_hardware_adapter};
     use std::ptr;
     use wgpu::util::DeviceExt;
@@ -206,7 +207,7 @@ mod tests {
                 shader,
                 ptr::null(),
                 0,
-                1,
+                FORMAT_RGBA8_UNORM_SRGB,
                 ptr::null(),
                 inputs,
                 count,
@@ -249,14 +250,14 @@ mod tests {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
         let view = texture.create_view(&Default::default());
         let readback = gpu.create_buffer(&wgpu::BufferDescriptor {
             label: None,
-            size: 256,
+            size: 4, // One RGBA8 pixel.
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
@@ -296,10 +297,10 @@ mod tests {
             },
             texture.size(),
         );
-        gpu_queue_read_pixel(device, encoder, &readback)
+        submit_and_read_pixel(device, encoder, &readback)
     }
 
-    fn gpu_queue_read_pixel(
+    fn submit_and_read_pixel(
         device: &NativeDevice,
         encoder: wgpu::CommandEncoder,
         readback: &wgpu::Buffer,
@@ -315,7 +316,7 @@ mod tests {
             .poll(wgpu::PollType::wait_indefinitely())
             .unwrap();
         receive.recv().unwrap().unwrap();
-        let bytes = slice.get_mapped_range();
+        let bytes = slice.get_mapped_range().unwrap();
         bytes[..4].try_into().unwrap()
     }
 
@@ -324,7 +325,8 @@ mod tests {
         let device = hardware_device();
         let shader = shader(&device);
         let inputs = [layout(&VERTEX, 12, false), layout(&INSTANCE, 28, true)];
-        for (blend, expected) in [(true, [64u8, 64, 128, 191]), (false, [64, 0, 0, 128])] {
+        // Linear RGB result is (0.25, 0.25, 0.5) with blending; readback is sRGB.
+        for (blend, expected) in [(true, [137u8, 137, 188, 191]), (false, [137, 0, 0, 128])] {
             let pipeline =
                 unsafe { create(&device, &shader, inputs.as_ptr(), inputs.len(), blend) }
                     .expect("input pipeline");
@@ -354,7 +356,10 @@ mod tests {
         }
         let invalid_format = [attribute(u32::MAX, 0, 0)];
         let invalid_offset = [attribute(FLOAT32X2, u64::MAX, 0)];
+        let invalid_location = [attribute(FLOAT32X2, 0, limits.max_vertex_attributes)];
+        let unaligned_offset = [attribute(FLOAT32X2, 1, 0)];
         let duplicate = [attribute(FLOAT32X2, 0, 0), attribute(FLOAT32, 8, 0)];
+        let wrong_shader_type = [attribute(UINT32, 0, 0), VERTEX[1]];
         let invalid = [
             VertexBufferInput {
                 attributes: ptr::null(),
@@ -375,9 +380,12 @@ mod tests {
             ),
             layout(&invalid_format, 12, false),
             layout(&invalid_offset, 12, false),
+            layout(&invalid_location, 12, false),
+            layout(&unaligned_offset, 12, false),
             layout(&VERTEX, 8, false),
             layout(&VERTEX, 13, false),
             layout(&duplicate, 12, false),
+            layout(&wrong_shader_type, 12, false),
         ];
         for input in invalid {
             let pair = [input, inputs[1]];
