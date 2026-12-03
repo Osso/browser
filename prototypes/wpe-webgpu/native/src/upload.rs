@@ -96,6 +96,7 @@ pub unsafe extern "C" fn wpe_webgpu_queue_write_texture(
 mod tests {
     use super::*;
     use crate::texture::{
+        FORMAT_BGRA8_UNORM, FORMAT_RGBA8_UNORM, FORMAT_RGBA8_UNORM_SRGB, FORMAT_RGBA16_FLOAT,
         NativeTextureDescriptor, wpe_webgpu_texture_create, wpe_webgpu_texture_destroy,
     };
     use crate::{POWER_HIGH, discover_hardware_adapter};
@@ -105,8 +106,6 @@ mod tests {
     const WIDTH: u32 = 3;
     const HEIGHT: u32 = 3;
     const ROW_STRIDE: u32 = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-    const FORMAT_RGBA8: u32 = 1;
-    const FORMAT_BGRA8: u32 = 2;
     const COPY_USAGE: wgpu::TextureUsages =
         wgpu::TextureUsages::COPY_SRC.union(wgpu::TextureUsages::COPY_DST);
     const BASE_PIXEL: [u8; 4] = [1, 2, 3, 4];
@@ -184,6 +183,12 @@ mod tests {
     }
 
     fn read_pixels(device: &NativeDevice, texture: &NativeTexture) -> Vec<u8> {
+        let format = texture
+            .for_device(&device.identity, wgpu::TextureUsages::COPY_SRC)
+            .unwrap()
+            .format();
+        let bytes_per_texel = format.block_copy_size(None).unwrap();
+        let row_bytes = (WIDTH * bytes_per_texel) as usize;
         let buffer = copy_to_readback(device, texture);
         let (sender, receiver) = mpsc::channel();
         buffer
@@ -196,7 +201,7 @@ mod tests {
         let data = buffer.slice(..).get_mapped_range().unwrap();
         let pixels = data
             .chunks_exact(ROW_STRIDE as usize)
-            .flat_map(|row| &row[..WIDTH as usize * 4])
+            .flat_map(|row| &row[..row_bytes])
             .copied()
             .collect();
         drop(data);
@@ -226,7 +231,7 @@ mod tests {
         let owner = NativeDevice::request(&first_adapter).expect("could not request Vulkan device");
         let foreign =
             NativeDevice::request(&second_adapter).expect("could not request Vulkan device");
-        let target = texture(&owner, FORMAT_RGBA8, COPY_USAGE);
+        let target = texture(&owner, FORMAT_RGBA8_UNORM, COPY_USAGE);
         let initial = BASE_PIXEL.repeat((WIDTH * HEIGHT) as usize);
         assert!(upload(
             &owner,
@@ -245,6 +250,46 @@ mod tests {
             0
         ));
         assert_eq!(read_pixels(&owner, &target), initial);
+    }
+
+    #[test]
+    fn private_float16_upload_preserves_full_texels_and_padded_rows() {
+        let adapter =
+            discover_hardware_adapter(POWER_HIGH).expect("physical Vulkan adapter unavailable");
+        let device = NativeDevice::request(&adapter).expect("could not request Vulkan device");
+        let target = texture(&device, FORMAT_RGBA16_FLOAT, COPY_USAGE);
+        // IEEE 754 binary16 little-endian, including negative and >1 values.
+        let base = [0, 0x3c, 0, 0x38, 0, 0xbc, 0, 0x40];
+        let first = [0, 0x34, 0, 0x40, 0, 0xc0, 0, 0x3c];
+        let second = [0, 0x30, 0, 0x44, 0, 0xb4, 0, 0x38];
+        let initial = base.repeat((WIDTH * HEIGHT) as usize);
+        assert!(upload(
+            &device,
+            &target,
+            [0, 0, WIDTH, HEIGHT],
+            &initial,
+            0,
+            WIDTH * 8
+        ));
+        let mut padded_rows = [0xff; 38];
+        padded_rows[3..11].copy_from_slice(&first);
+        padded_rows[11..19].copy_from_slice(&second);
+        padded_rows[22..30].copy_from_slice(&second);
+        padded_rows[30..38].copy_from_slice(&first);
+        assert!(upload(&device, &target, [1, 0, 2, 2], &padded_rows, 3, 19));
+        assert!(!upload(&device, &target, [1, 0, 2, 2], &padded_rows, 3, 15));
+        assert!(!upload(
+            &device,
+            &target,
+            [1, 0, 2, 2],
+            &padded_rows[..37],
+            3,
+            19
+        ));
+        assert!(!upload(&device, &target, [0, 0, 1, 1], &first[..7], 0, 0));
+        assert!(upload(&device, &target, [0, 2, 1, 1], &second, 0, 0));
+        let expected = [base, first, second, base, second, first, second, base, base].concat();
+        assert_eq!(read_pixels(&device, &target), expected);
     }
 
     #[test]
@@ -269,7 +314,11 @@ mod tests {
             BASE_PIXEL,
         ]
         .concat();
-        for format in [FORMAT_RGBA8, FORMAT_BGRA8] {
+        for format in [
+            FORMAT_RGBA8_UNORM,
+            FORMAT_BGRA8_UNORM,
+            FORMAT_RGBA8_UNORM_SRGB,
+        ] {
             let mut target = texture(&device, format, COPY_USAGE);
             assert!(upload(
                 &device,
@@ -296,7 +345,7 @@ mod tests {
             unsafe { wpe_webgpu_texture_destroy(&mut *target) };
             assert!(!upload(&device, &target, [0, 0, 2, 1], &tight_row, 0, 0));
         }
-        let wrong_usage = texture(&device, FORMAT_RGBA8, wgpu::TextureUsages::COPY_SRC);
+        let wrong_usage = texture(&device, FORMAT_RGBA8_UNORM, wgpu::TextureUsages::COPY_SRC);
         assert!(!upload(
             &device,
             &wrong_usage,

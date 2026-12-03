@@ -13,7 +13,9 @@ typedef struct wpe_webgpu_texture_view wpe_webgpu_texture_view;
 enum {
     WPE_WEBGPU_TEXTURE_DIMENSION_2D = 2,
     WPE_WEBGPU_TEXTURE_FORMAT_RGBA8_UNORM = 1,
-    WPE_WEBGPU_TEXTURE_FORMAT_BGRA8_UNORM = 2
+    WPE_WEBGPU_TEXTURE_FORMAT_BGRA8_UNORM = 2,
+    WPE_WEBGPU_TEXTURE_FORMAT_RGBA8_UNORM_SRGB = 3,
+    WPE_WEBGPU_TEXTURE_FORMAT_RGBA16_FLOAT = 4
 };
 
 /* Usage bits match WebGPU GPUTextureUsage. Only these four bits are supported. */
@@ -36,7 +38,7 @@ typedef struct wpe_webgpu_texture_descriptor {
 } wpe_webgpu_texture_descriptor;
 
 /* NULL on failure or unsupported descriptor: nonzero width and height within
- * device limits, dimension 2D, one layer/mip/sample, one of the linear formats
+ * device limits, dimension 2D, one layer/mip/sample, one of the formats
  * above, and nonzero supported usage only. Alternate view formats are not
  * supported. The descriptor is borrowed for the call only. The texture retains
  * a native device reference independently of the caller's device handle. */

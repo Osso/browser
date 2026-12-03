@@ -64,7 +64,7 @@ static void testTextureDescriptors(wpe_webgpu_device* device)
     descriptor.sampleCount = 0;
     assertRejected(device, descriptor);
     descriptor = rgbaDescriptor();
-    descriptor.format = TextureFormat::Rgba8unormSRGB;
+    descriptor.format = TextureFormat::Bgra8unormSRGB;
     assertRejected(device, descriptor);
     descriptor.format = TextureFormat::Depth24plus;
     assertRejected(device, descriptor);
@@ -97,7 +97,7 @@ static void testViewDescriptors(Texture& texture, const TextureDescriptor& descr
     RELEASE_ASSERT(view && view->label() == viewDescriptor.label);
 
     viewDescriptor = { };
-    viewDescriptor.format = TextureFormat::Rgba8unormSRGB;
+    viewDescriptor.format = descriptor.format == TextureFormat::Rgba8unormSRGB ? TextureFormat::Rgba8unorm : TextureFormat::Rgba8unormSRGB;
     RELEASE_ASSERT(!texture.createView(viewDescriptor));
     viewDescriptor = { };
     viewDescriptor.dimension = TextureViewDimension::_2dArray;
@@ -132,7 +132,7 @@ void testWPEPrototypeTexture(wpe_webgpu_device* device)
 {
     testTextureDescriptors(device);
     auto descriptor = rgbaDescriptor();
-    for (auto format : { TextureFormat::Rgba8unorm, TextureFormat::Bgra8unorm }) {
+    for (auto format : { TextureFormat::Rgba8unorm, TextureFormat::Bgra8unorm, TextureFormat::Rgba8unormSRGB, TextureFormat::Rgba16float }) {
         descriptor.format = format;
         RELEASE_ASSERT(supportsWPEPrototypeTextureDescriptor(device, descriptor));
         auto texture = createWPEPrototypeTexture(device, descriptor);

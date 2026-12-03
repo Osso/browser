@@ -46,6 +46,10 @@ static std::optional<uint32_t> nativeFormat(TextureFormat format)
         return WPE_WEBGPU_TEXTURE_FORMAT_RGBA8_UNORM;
     case TextureFormat::Bgra8unorm:
         return WPE_WEBGPU_TEXTURE_FORMAT_BGRA8_UNORM;
+    case TextureFormat::Rgba8unormSRGB:
+        return WPE_WEBGPU_TEXTURE_FORMAT_RGBA8_UNORM_SRGB;
+    case TextureFormat::Rgba16float:
+        return WPE_WEBGPU_TEXTURE_FORMAT_RGBA16_FLOAT;
     default:
         return std::nullopt;
     }
@@ -164,9 +168,9 @@ wpe_webgpu_texture_view* WPEPrototypeDeviceState::nativeView(const TextureView& 
 
 RefPtr<Texture> WPEPrototypeDeviceState::createPresentTexture(uint32_t width, uint32_t height, TextureUsageFlags usage, TextureFormat format)
 {
-    auto resolved = nativeFormat(format);
-    if (!resolved)
+    if (format != TextureFormat::Rgba8unorm && format != TextureFormat::Bgra8unorm)
         return nullptr;
+    auto resolved = nativeFormat(format);
     NativeTexture backing(wpe_webgpu_dmabuf_texture_create(native(), width, height, usage.toRaw(), *resolved), wpe_webgpu_texture_release);
     if (!backing)
         return nullptr;

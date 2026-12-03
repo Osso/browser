@@ -10,8 +10,10 @@ use std::sync::{
 };
 
 const DIMENSION_2D: u32 = 2;
-const FORMAT_RGBA8_UNORM: u32 = 1;
-const FORMAT_BGRA8_UNORM: u32 = 2;
+pub(crate) const FORMAT_RGBA8_UNORM: u32 = 1;
+pub(crate) const FORMAT_BGRA8_UNORM: u32 = 2;
+pub(crate) const FORMAT_RGBA8_UNORM_SRGB: u32 = 3;
+pub(crate) const FORMAT_RGBA16_FLOAT: u32 = 4;
 const SUPPORTED_USAGE: wgpu::TextureUsages = wgpu::TextureUsages::COPY_SRC
     .union(wgpu::TextureUsages::COPY_DST)
     .union(wgpu::TextureUsages::TEXTURE_BINDING)
@@ -21,6 +23,8 @@ pub(crate) fn color_format(value: u32) -> Option<wgpu::TextureFormat> {
     match value {
         FORMAT_RGBA8_UNORM => Some(wgpu::TextureFormat::Rgba8Unorm),
         FORMAT_BGRA8_UNORM => Some(wgpu::TextureFormat::Bgra8Unorm),
+        FORMAT_RGBA8_UNORM_SRGB => Some(wgpu::TextureFormat::Rgba8UnormSrgb),
+        FORMAT_RGBA16_FLOAT => Some(wgpu::TextureFormat::Rgba16Float),
         _ => None,
     }
 }
@@ -399,14 +403,22 @@ mod tests {
     }
 
     fn clear_and_copy(device: &NativeDevice, view: &NativeTextureView) -> wgpu::Buffer {
+        let mut encoder = device.device.create_command_encoder(&Default::default());
+        encode_clear(&mut encoder, view);
+        copy_and_submit(device, view, encoder)
+    }
+
+    fn copy_and_submit(
+        device: &NativeDevice,
+        view: &NativeTextureView,
+        mut encoder: wgpu::CommandEncoder,
+    ) -> wgpu::Buffer {
         let buffer = device.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: u64::from(ROW_STRIDE * HEIGHT),
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        let mut encoder = device.device.create_command_encoder(&Default::default());
-        encode_clear(&mut encoder, view);
         encoder.copy_texture_to_buffer(
             view.view.texture().as_image_copy(),
             wgpu::TexelCopyBufferInfo {
@@ -427,7 +439,7 @@ mod tests {
         buffer
     }
 
-    fn assert_pixels(device: &NativeDevice, buffer: &wgpu::Buffer, expected: [u8; 4]) {
+    fn assert_pixels(device: &NativeDevice, buffer: &wgpu::Buffer, expected: &[u8]) {
         let (sender, receiver) = mpsc::channel();
         buffer
             .slice(..)
@@ -463,8 +475,72 @@ mod tests {
             unsafe { wpe_webgpu_texture_release(Box::into_raw(texture)) };
             assert!(view.attachment(&device.identity).is_some());
             let buffer = clear_and_copy(&device, &view);
-            assert_pixels(&device, &buffer, expected);
+            assert_pixels(&device, &buffer, &expected);
             unsafe { wpe_webgpu_texture_view_release(Box::into_raw(view)) };
+        }
+    }
+
+    const DRAW_SHADER: &str = "
+        @vertex fn vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
+            let vertices = array(vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
+            return vec4(vertices[index], 0.0, 1.0);
+        }
+        @fragment fn fs() -> @location(0) vec4<f32> {
+            return vec4(0.25, 0.5, 2.0, 0.25);
+        }
+    ";
+
+    fn submit_draw(device: &NativeDevice, view: &NativeTextureView, format: u32) {
+        use crate::command::*;
+        use crate::shader::{wpe_webgpu_shader_module_create, wpe_webgpu_shader_module_release};
+        unsafe {
+            let shader =
+                wpe_webgpu_shader_module_create(device, DRAW_SHADER.as_ptr(), DRAW_SHADER.len());
+            assert!(!shader.is_null());
+            let pipeline = wpe_webgpu_render_pipeline_create(
+                device,
+                shader,
+                ptr::null(),
+                0,
+                shader,
+                ptr::null(),
+                0,
+                format,
+                ptr::null(),
+            );
+            assert!(!pipeline.is_null());
+            wpe_webgpu_shader_module_release(shader);
+            let encoder = wpe_webgpu_command_encoder_create(device);
+            assert!(!encoder.is_null());
+            assert!(wpe_webgpu_command_encoder_draw(
+                encoder, pipeline, view, 0, 3, 0.0, 0.0, 0.0, 1.0,
+            ));
+            let commands = wpe_webgpu_command_encoder_finish(encoder);
+            assert!(!commands.is_null());
+            wpe_webgpu_command_encoder_release(encoder);
+            assert!(wpe_webgpu_queue_submit(device, &commands, 1));
+            wpe_webgpu_command_buffer_release(commands);
+            wpe_webgpu_render_pipeline_release(pipeline);
+        }
+    }
+
+    #[test]
+    fn private_pipeline_draws_srgb_conversion_and_unclamped_float16() {
+        let device = hardware_device();
+        // sRGB encodes linear RGB, clamps blue and leaves alpha linear.
+        let srgb = [137, 188, 255, 64];
+        // IEEE 754 binary16 little-endian: 0.25, 0.5, 2.0, 0.25.
+        let float16 = [0x00, 0x34, 0x00, 0x38, 0x00, 0x40, 0x00, 0x34];
+        for (format, expected) in [
+            (FORMAT_RGBA8_UNORM_SRGB, srgb.as_slice()),
+            (FORMAT_RGBA16_FLOAT, float16.as_slice()),
+        ] {
+            let texture = create_texture(&device, format);
+            let view = create_view(&texture);
+            submit_draw(&device, &view, format);
+            let encoder = device.device.create_command_encoder(&Default::default());
+            let buffer = copy_and_submit(&device, &view, encoder);
+            assert_pixels(&device, &buffer, expected);
         }
     }
 
@@ -514,7 +590,7 @@ mod tests {
                 ..DEFAULT_DESCRIPTOR
             },
             NativeTextureDescriptor {
-                format: 3,
+                format: u32::MAX,
                 ..DEFAULT_DESCRIPTOR
             },
             NativeTextureDescriptor {
