@@ -1,0 +1,27 @@
+--- a/Source/WebCore/PlatformWPE.cmake
++++ b/Source/WebCore/PlatformWPE.cmake
+@@ -5,6 +5,13 @@
+ include(platform/Skia.cmake)
+ include(platform/Soup.cmake)
+ include(platform/TextureMapper.cmake)
++
++if (ENABLE_GPU_PROCESS AND USE_GBM AND USE_COORDINATED_GRAPHICS)
++    if (NOT WPE_WEBGPU_PROTOTYPE)
++        message(FATAL_ERROR "WPE WebGPU canvas prototype path is required")
++    endif ()
++    list(APPEND WebCore_SOURCES "${WPE_WEBGPU_PROTOTYPE}/webcore/WPEGPUCanvasContext.cpp")
++endif ()
+ 
+ if (USE_EXTERNAL_HOLEPUNCH)
+     include(platform/HolePunch.cmake)
+--- a/Source/WebCore/html/canvas/GPUCanvasContext.cpp
++++ b/Source/WebCore/html/canvas/GPUCanvasContext.cpp
+@@ -33,7 +33,7 @@
+ 
+ WTF_MAKE_TZONE_ALLOCATED_IMPL(GPUCanvasContext);
+ 
+-#if !PLATFORM(COCOA)
++#if !PLATFORM(COCOA) && !(PLATFORM(WPE) && ENABLE(GPU_PROCESS) && USE(GBM) && USE(COORDINATED_GRAPHICS))
+ std::unique_ptr<GPUCanvasContext> GPUCanvasContext::create(CanvasBase&, GPU&, Document*)
+ {
+     return nullptr;
