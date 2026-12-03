@@ -4,6 +4,7 @@ import resource
 import subprocess
 import sys
 import tempfile
+import tracemalloc
 import unittest
 from pathlib import Path
 
@@ -48,6 +49,17 @@ class CosmeticRulesTest(unittest.TestCase):
             },
         )
         self.assertEqual(disabled, [])
+
+    def test_skipped_lines_do_not_accumulate_during_extraction(self):
+        text = "! ordinary comment in a local snapshot\r\n" * 50000 + "example.org##.ad"
+        tracemalloc.start()
+        try:
+            result = extract_rules(text)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertEqual(result, ({"example.org": [".ad"]}, []))
+        self.assertLess(peak, 1024 * 1024)
 
     def test_unicode_separators_do_not_split_rules_or_end_comments(self):
         for separator in ("\u0085", "\u2028", "\u2029"):
