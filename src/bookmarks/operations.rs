@@ -339,19 +339,12 @@ impl Bookmarks {
             Drop::Inside(folder) => return self.insert_saved(folder, entries, added),
             Drop::Before(anchor) | Drop::After(anchor) => self.parent(anchor)?,
         };
-        let original = self.children(parent).len();
         self.insert_saved(parent, entries, added)?;
-        let inserted: Vec<_> = self
-            .children(parent)
-            .into_iter()
-            .skip(original)
-            .map(|node| node.id)
-            .collect();
-        let mut next = target;
-        for id in inserted {
-            self.move_to(id, next)?;
-            next = Drop::After(id);
-        }
+        let mut order: Vec<_> = self.children(parent).iter().map(|node| node.id).collect();
+        let index = Self::drop_index(&order, target)?;
+        // insert_saved appends one sibling per entry, including each folder with its subtree.
+        order[index..].rotate_right(entries.len());
+        self.set_order(parent, &order);
         Ok(())
     }
 
@@ -600,6 +593,53 @@ mod tests {
         assert_eq!(translated, tabs);
         assert_eq!(tree.restore_tabs(&ids, false).len(), 3);
         assert_eq!(SavedBookmark::from_tabs(&tabs, false).len(), 3);
+    }
+
+    #[test]
+    fn saved_branches_keep_their_order_on_both_sides_of_an_anchor() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bookmarks.json");
+        let mut base = Bookmarks::default();
+        let siblings = [
+            page(1, None, "left"),
+            page(2, None, "anchor"),
+            page(3, None, "right"),
+        ];
+        base.insert_saved(OTHER, &SavedBookmark::from_tabs(&siblings, true), 1)
+            .unwrap();
+        let anchor = base.children(OTHER)[1].id;
+        let mut folder = page(4, None, "group");
+        folder.url = None;
+        let batch = SavedBookmark::from_tabs(
+            &[folder, page(5, Some(4), "child"), page(6, None, "last")],
+            true,
+        );
+        for (target, expected) in [
+            (
+                Drop::Before(anchor),
+                ["left", "group", "last", "anchor", "right"],
+            ),
+            (
+                Drop::After(anchor),
+                ["left", "anchor", "group", "last", "right"],
+            ),
+        ] {
+            let mut tree = base.clone();
+            tree.insert_saved_at(target, &batch, 2).unwrap();
+            tree.save(&path).unwrap();
+            let reopened = Bookmarks::load(&path).unwrap();
+            let rows = reopened.children(OTHER);
+            assert_eq!(
+                rows.iter()
+                    .map(|node| node.title.as_str())
+                    .collect::<Vec<_>>(),
+                expected
+            );
+            let group = rows.iter().find(|node| node.title == "group").unwrap();
+            let children = reopened.children(group.id);
+            assert_eq!(children.len(), 1);
+            assert_eq!(children[0].title, "child");
+        }
     }
 
     #[test]
