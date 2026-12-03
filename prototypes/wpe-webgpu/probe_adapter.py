@@ -1,4 +1,9 @@
-"""Probe page-level adapter discovery and optional unconfigured WebGPU canvases."""
+"""Probe page-level WebGPU adapter discovery.
+
+--canvas is the historical closed-device control: check unconfigured canvases
+and require rejection of a normal device request. --device instead requires a
+working device; it does not configure canvases or run the closed control.
+"""
 
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -7,7 +12,7 @@ from pathlib import Path
 from queue import Empty, Queue
 import sys
 from tempfile import TemporaryDirectory
-from threading import Thread
+from threading import Event, Thread
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -70,7 +75,7 @@ async function bounded(promise, label, milliseconds) {
   } finally { clearTimeout(timer); }
 }
 
-async function probeDevice(adapter) {
+async function probeClosedDevice(adapter) {
   let request;
   try { request = adapter.requestDevice(); }
   catch (error) { return {outcome: 'threw', name: error.name}; }
@@ -81,6 +86,72 @@ async function probeDevice(adapter) {
     if (error instanceof ProbeTimeout) return {outcome: 'timeout'};
     return {outcome: 'rejected', name: error.name};
   }
+}
+
+async function transfer(device, queue, payload) {
+  device.pushErrorScope('validation');
+  const source = device.createBuffer({size: 8,
+    usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST});
+  const target = device.createBuffer({size: 16,
+    usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ});
+  queue.writeBuffer(source, 0, new Uint8Array(payload));
+  queue.writeBuffer(target, 0, new Uint8Array([
+    170, 187, 204, 221, 0, 0, 0, 0, 0, 0, 0, 0, 17, 34, 51, 68
+  ]));
+  const encoder = device.createCommandEncoder();
+  encoder.copyBufferToBuffer(source, 0, target, 4, 8);
+  queue.submit([encoder.finish()]);
+  await bounded(target.mapAsync(GPUMapMode.READ), 'map', 5000);
+  const bytes = Array.from(new Uint8Array(target.getMappedRange()));
+  target.unmap();
+  source.destroy();
+  target.destroy();
+  const error = await bounded(device.popErrorScope(), 'transfer scope', 5000);
+  return {bytes, scopeClear: error === null};
+}
+
+async function probePageDevice(adapter) {
+  const requiredLimits = {
+    maxTextureDimension2D: adapter.limits.maxTextureDimension2D,
+    maxBufferSize: adapter.limits.maxBufferSize
+  };
+  const device = await bounded(adapter.requestDevice({requiredLimits}), 'device', 5000);
+  const queue = device.queue;
+  const report = {
+    outcome: 'resolved',
+    deviceInstance: device instanceof GPUDevice,
+    limitsInstance: device.limits instanceof GPUSupportedLimits,
+    queueInstance: queue instanceof GPUQueue,
+    limits: {
+      maxTextureDimension2D: device.limits.maxTextureDimension2D,
+      maxBufferSize: device.limits.maxBufferSize
+    },
+    lost: false,
+    uncapturedErrors: []
+  };
+  device.lost.then(() => { report.lost = true; });
+  device.addEventListener('uncapturederror', event => {
+    report.uncapturedErrors.push(event.error.constructor.name);
+  });
+  report.stableQueue = device.queue === queue;
+  report.before = await transfer(device, queue, [1, 2, 3, 4, 5, 6, 7, 8]);
+
+  // Wait for the host to identify and inspect the GPU process before the
+  // ordinary descriptor validation check. No operations use the invalid buffer.
+  const ready = await bounded(fetch('/device-ready', {
+    method: 'POST', body: JSON.stringify({...requiredLimits, requestDevice: report})
+  }), 'host inspection', 15000);
+  if (!ready.ok) throw Error('host inspection failed');
+  device.pushErrorScope('validation');
+  const invalid = device.createBuffer({size: 16, usage: 0});
+  const error = await bounded(device.popErrorScope(), 'invalid descriptor scope', 5000);
+  report.badDescriptor = {
+    bufferInstance: invalid instanceof GPUBuffer,
+    validationError: error instanceof GPUValidationError
+  };
+  report.after = await transfer(device, queue, [19, 28, 37, 46, 55, 64, 73, 82]);
+  report.stableQueue = report.stableQueue && device.queue === queue;
+  return report;
 }
 
 async function probeWorker() {
@@ -109,9 +180,10 @@ async function probeWorker() {
       result.htmlCanvas = probeSurface(() => document.body.appendChild(document.createElement('canvas')));
       result.offscreenCanvas = probeSurface(() => new OffscreenCanvas(4, 4));
       [result.requestDevice, result.worker] = await Promise.all([
-        probeDevice(adapter), probeWorker()
+        probeClosedDevice(adapter), probeWorker()
       ]);
     }
+    if (DEVICE_MODE) result.requestDevice = await probePageDevice(adapter);
   } catch (error) { result.error = String(error); }
   document.querySelector('output').textContent = JSON.stringify(result);
   await fetch('/result', {method: 'POST', body: JSON.stringify(result)});
@@ -119,16 +191,16 @@ async function probeWorker() {
 """
 
 
-def page(canvas):
-    mode = json.dumps(canvas)
+def page(canvas, device=False):
     return (
         "<!doctype html><title>WPE GPU adapter probe</title><output>Starting</output>"
-        f"<script>const CANVAS_MODE = {mode};\n{SURFACE_JS}{PAGE_JS}</script>"
+        f"<script>const CANVAS_MODE = {json.dumps(canvas)};\n"
+        f"const DEVICE_MODE = {json.dumps(device)};\n{SURFACE_JS}{PAGE_JS}</script>"
     ).encode()
 
 
-def handler(results, canvas=False):
-    payload = page(canvas)
+def handler(results, canvas=False, device=False, device_ready=None):
+    payload = page(canvas, device)
 
     class Probe(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -147,14 +219,22 @@ def handler(results, canvas=False):
             self.wfile.write(body)
 
         def do_POST(self):
-            if self.path != "/result":
+            checkpoint = device and self.path == "/device-ready"
+            if not checkpoint and self.path != "/result":
                 self.send_error(404)
                 return
             size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= (8192 if canvas else 1024):
+            if not 0 < size <= (8192 if canvas or device else 1024):
                 self.send_error(400)
                 return
-            results.put(json.loads(self.rfile.read(size)))
+            result = json.loads(self.rfile.read(size))
+            if checkpoint:
+                results.put(("device-ready", result))
+                if not device_ready.wait(timeout=15):
+                    self.send_error(503)
+                    return
+            else:
+                results.put(result)
             self.send_response(204)
             self.end_headers()
 
@@ -270,7 +350,7 @@ def check_engine_processes(seat, binary, prefix, library, sentinel):
         raise RuntimeError(
             f"did not verify the prototype library in: {required - seen}"
         )
-    return gpu_reports
+    return sorted(gpu_reports, key=lambda report: report["pid"])
 
 
 SURFACE_EXPECTED = {
@@ -306,12 +386,71 @@ def require_worker(report):
     require_surface(report.get("surface"), "worker OffscreenCanvas")
 
 
-def require_page(report, canvas):
+LIMIT_NAMES = ("maxTextureDimension2D", "maxBufferSize")
+TRANSFER_EXPECTED = {
+    "before": [170, 187, 204, 221, 1, 2, 3, 4, 5, 6, 7, 8, 17, 34, 51, 68],
+    "after": [170, 187, 204, 221, 19, 28, 37, 46, 55, 64, 73, 82, 17, 34, 51, 68],
+}
+
+
+def valid_limits(limits):
+    return isinstance(limits, dict) and all(
+        type(limits.get(name)) is int and 0 < limits[name] <= 2**53 - 1
+        for name in LIMIT_NAMES
+    )
+
+
+def require_transfer(report, phase):
+    if not isinstance(report, dict):
+        raise RuntimeError(f"{phase} transfer missing: {report}")
+    data = report.get("bytes")
     if (
-        report.get("error")
-        or report.get("maxTextureDimension2D", 0) <= 0
-        or report.get("maxBufferSize", 0) <= 0
+        report.get("scopeClear") is not True
+        or not isinstance(data, list)
+        or any(type(value) is not int for value in data)
+        or data != TRANSFER_EXPECTED[phase]
     ):
+        raise RuntimeError(f"{phase} scoped transfer failed: {report}")
+
+
+def require_device_start(report, adapter_limits):
+    if not isinstance(report, dict) or report.get("outcome") != "resolved":
+        raise RuntimeError(f"device request did not resolve: {report}")
+    for name in ("deviceInstance", "limitsInstance", "queueInstance", "stableQueue"):
+        if report.get(name) is not True:
+            raise RuntimeError(f"device {name} check failed: {report}")
+    limits = report.get("limits")
+    if not valid_limits(limits) or limits != adapter_limits:
+        raise RuntimeError(f"device did not grant the requested limits: {limits}")
+    require_transfer(report.get("before"), "before")
+    if report.get("lost") is not False or report.get("uncapturedErrors") != []:
+        raise RuntimeError(f"device lost or uncaptured errors: {report}")
+
+
+def require_device(report, adapter_limits):
+    require_device_start(report, adapter_limits)
+    descriptor = report.get("badDescriptor")
+    if (
+        not isinstance(descriptor, dict)
+        or descriptor.get("bufferInstance") is not True
+        or descriptor.get("validationError") is not True
+    ):
+        raise RuntimeError(
+            f"descriptor did not deliver GPUValidationError: {descriptor}"
+        )
+    require_transfer(report.get("after"), "after")
+
+
+def require_device_checkpoint(report):
+    if not valid_limits(report) or "error" in report:
+        raise RuntimeError(f"device checkpoint did not obtain adapter limits: {report}")
+    require_device_start(
+        report.get("requestDevice"), {name: report[name] for name in LIMIT_NAMES}
+    )
+
+
+def require_page(report, canvas, device=False):
+    if not valid_limits(report) or "error" in report:
         raise RuntimeError(f"page did not obtain adapter limits: {report}")
     if canvas:
         require_surface(report.get("htmlCanvas"), "HTMLCanvasElement")
@@ -322,11 +461,31 @@ def require_page(report, canvas):
             "name": "OperationError",
         }:
             raise RuntimeError(
-                f"unexpected requestDevice result: {report.get('requestDevice')}"
+                f"closed control did not reject a normal requestDevice: {report.get('requestDevice')}"
             )
+    if device:
+        require_device(
+            report.get("requestDevice"), {name: report[name] for name in LIMIT_NAMES}
+        )
 
 
-def collect_report(engine_dir, canvas, report):
+def require_same_gpu_processes(before, after):
+    if not before or before != after:
+        raise RuntimeError(
+            f"GPU process or sandbox changed: before={before}, after={after}"
+        )
+
+
+def receive_result(results, out, timeout):
+    try:
+        return results.get(timeout=timeout)
+    except Empty as exc:
+        raise RuntimeError(
+            "no page result: " + (out / "app.log").read_text()[-3000:]
+        ) from exc
+
+
+def collect_report(engine_dir, canvas, report, device=False):
     # The installed prefix is private to this experiment. Never search system
     # paths for a missing test subprocess or library.
     prefix = engine_dir / "prefix"
@@ -337,7 +496,10 @@ def collect_report(engine_dir, canvas, report):
         require_file(prefix / "libexec/wpe-webkit-2.0" / f"WPE{process}Process")
     binary = require_file(ROOT / "target/release/browser")
     results = Queue()
-    with ThreadingHTTPServer(("127.0.0.1", 0), handler(results, canvas)) as server:
+    device_ready = Event()
+    with ThreadingHTTPServer(
+        ("127.0.0.1", 0), handler(results, canvas, device, device_ready)
+    ) as server:
         worker = Thread(target=server.serve_forever)
         worker.start()
         try:
@@ -353,25 +515,38 @@ def collect_report(engine_dir, canvas, report):
                 ) as seat:
                     seat.wait_for_window("browser", timeout=45)
                     navigate(seat, f"http://127.0.0.1:{server.server_port}/")
-                    try:
-                        report.update(results.get(timeout=30))
-                    except Empty as exc:
-                        raise RuntimeError(
-                            "no page result: " + (out / "app.log").read_text()[-3000:]
-                        ) from exc
-                    require_page(report, canvas)
+                    before = None
+                    result = receive_result(results, out, timeout=45 if device else 30)
+                    if device and isinstance(result, tuple):
+                        _, checkpoint = result
+                        report["device_checkpoint"] = checkpoint
+                        require_device_checkpoint(checkpoint)
+                        before = check_engine_processes(
+                            seat, binary, prefix, library, sentinel
+                        )
+                        report["gpu_sandbox_before_validation"] = before
+                        device_ready.set()
+                        result = receive_result(results, out, timeout=30)
+                    if not isinstance(result, dict):
+                        raise RuntimeError(f"unexpected page result: {result}")
+                    report.update(result)
+                    require_page(report, canvas, device)
                     report["gpu_sandbox"] = check_engine_processes(
                         seat, binary, prefix, library, sentinel
                     )
+                    if device:
+                        require_same_gpu_processes(before, report["gpu_sandbox"])
         finally:
             server.shutdown()
             worker.join()
 
 
-def check(engine_dir, canvas=False, output=None):
+def check(engine_dir, canvas=False, output=None, device=False):
     report = {}
     try:
-        collect_report(engine_dir, canvas, report)
+        if canvas and device:
+            raise ValueError("--canvas and --device are separate probe modes")
+        collect_report(engine_dir, canvas, report, device)
     except Exception as exc:
         report["probe_error"] = str(exc)
         raise
@@ -385,11 +560,19 @@ def check(engine_dir, canvas=False, output=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("engine_dir", type=Path)
-    parser.add_argument(
-        "--canvas", action="store_true", help="require unconfigured page canvases"
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument(
+        "--canvas",
+        action="store_true",
+        help="require unconfigured canvases and a closed normal device request",
+    )
+    modes.add_argument(
+        "--device",
+        action="store_true",
+        help="require a usable page device, scoped transfers and descriptor validation",
     )
     parser.add_argument(
         "--output", type=Path, help="also save the JSON report to this file"
     )
     args = parser.parse_args()
-    check(args.engine_dir.resolve(), args.canvas, args.output)
+    check(args.engine_dir.resolve(), args.canvas, args.output, device=args.device)
