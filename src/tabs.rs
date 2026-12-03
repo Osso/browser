@@ -1090,6 +1090,36 @@ mod tests {
     }
 
     #[test]
+    fn close_warning_detects_folds_above_and_inside_removal_range() {
+        let mut tree = tree();
+        let all = ClosePolicy {
+            children: CloseChildren::All,
+            ..Default::default()
+        };
+        tree.fold(1);
+        let plan = tree.plan_close(2, all).unwrap();
+        assert_eq!(plan.doomed, [2, 3]);
+        assert!(plan.requires_confirmation(CloseWarning::Hidden));
+        tree.set_folded(1, false);
+        tree.fold(2);
+        assert!(
+            tree.plan_close(1, all)
+                .unwrap()
+                .requires_confirmation(CloseWarning::Hidden)
+        );
+        assert!(
+            !tree
+                .plan_close(4, all)
+                .unwrap()
+                .requires_confirmation(CloseWarning::Hidden)
+        );
+        tree.set_flat(true);
+        let plan = tree.plan_close(1, all).unwrap();
+        assert_eq!(plan.doomed, [1]);
+        assert!(!plan.requires_confirmation(CloseWarning::Hidden));
+    }
+
+    #[test]
     fn promotion_and_group_replacement_preserve_child_branches() {
         let mut tree = tree();
         tree.replace_parent(1, 9);

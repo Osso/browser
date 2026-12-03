@@ -65,7 +65,7 @@ impl ClosePlan {
 impl TabTree {
     pub fn plan_close(&self, id: TabId, policy: ClosePolicy) -> Option<ClosePlan> {
         let start = self.index(id)?;
-        let branch_end = self.branch_end_index(id);
+        let branch_end = self.branch_end_at(start);
         let remove_children = !self.flat
             && match policy.children {
                 CloseChildren::All => true,
@@ -83,13 +83,23 @@ impl TabTree {
                 .iter()
                 .map(|node| node.id)
                 .collect(),
-            hidden: self.nodes[removed.clone()]
-                .iter()
-                .any(|node| self.is_hidden(node.id)),
+            hidden: self.close_range_has_hidden_tabs(id, &removed),
             removed,
             branch_end,
             promote_first_child: policy.promote_first_child,
         })
+    }
+
+    fn close_range_has_hidden_tabs(&self, root: TabId, removed: &Range<usize>) -> bool {
+        if self.flat {
+            return false;
+        }
+        // Any hidden descendant in a complete preorder branch either inherits a
+        // fold above the root or follows a folded ancestor inside the branch.
+        self.is_hidden(root)
+            || self.nodes[removed.clone()]
+                .windows(2)
+                .any(|pair| pair[0].folded && pair[1].parent == Some(pair[0].id))
     }
 
     /// Apply a plan immediately, without intervening changes to the tree.
