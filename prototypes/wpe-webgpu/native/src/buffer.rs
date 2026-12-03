@@ -1,4 +1,4 @@
-use super::NativeDevice;
+use super::{DeviceIdentity, NativeDevice};
 use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
@@ -19,6 +19,7 @@ pub struct NativeBuffer {
     buffer: wgpu::Buffer,
     queue: wgpu::Queue,
     device: wgpu::Device,
+    identity: DeviceIdentity,
     mapping: Option<Mapping>,
     destroyed: bool,
 }
@@ -65,19 +66,22 @@ fn ffi<T>(default: T, operation: impl FnOnce() -> T) -> T {
 impl NativeBuffer {
     pub(crate) fn copy_buffer(
         &self,
-        device: &wgpu::Device,
+        identity: &DeviceIdentity,
         usage: wgpu::BufferUsages,
     ) -> Option<&wgpu::Buffer> {
         if self.destroyed || self.mapping.is_some() {
             return None;
         }
-        if device != &self.device || !self.buffer.usage().contains(usage) {
+        if !self.identity.same_live_device(identity) || !self.buffer.usage().contains(usage) {
             return None;
         }
         Some(&self.buffer)
     }
 
     fn create(device: &NativeDevice, size: u64, usage: u32, mapped: bool) -> Option<Self> {
+        if !device.identity.is_live() {
+            return None;
+        }
         let usage = wgpu::BufferUsages::from_bits(usage)?;
         let descriptor = wgpu::BufferDescriptor {
             label: None,
@@ -95,13 +99,17 @@ impl NativeBuffer {
             buffer,
             queue: device.queue.clone(),
             device: device.device.clone(),
+            identity: device.identity.clone(),
             mapping,
             destroyed: false,
         })
     }
 
     fn write(&self, device: &NativeDevice, offset: u64, data: &[u8]) -> bool {
-        if self.destroyed || self.mapping.is_some() || device.device != self.device {
+        if self
+            .copy_buffer(&device.identity, wgpu::BufferUsages::COPY_DST)
+            .is_none()
+        {
             return false;
         }
         let size = data.len() as u64;
@@ -113,9 +121,6 @@ impl NativeBuffer {
         )
         .is_none()
         {
-            return false;
-        }
-        if !self.buffer.usage().contains(wgpu::BufferUsages::COPY_DST) {
             return false;
         }
         with_error_scopes(&self.device, || {
@@ -141,7 +146,7 @@ impl NativeBuffer {
     }
 
     fn map(&mut self, mode: wgpu::MapMode, offset: u64, size: u64) -> bool {
-        if self.destroyed || self.mapping.is_some() {
+        if !self.identity.is_live() || self.destroyed || self.mapping.is_some() {
             return false;
         }
         let usage = match mode {
@@ -164,6 +169,9 @@ impl NativeBuffer {
     }
 
     fn mapped_range(&self, mode: wgpu::MapMode, offset: u64, size: u64) -> Option<Range<u64>> {
+        if !self.identity.is_live() {
+            return None;
+        }
         let mapping = self.mapping.as_ref()?;
         if mapping.mode != mode || offset < mapping.range.start {
             return None;
@@ -200,7 +208,7 @@ impl NativeBuffer {
     }
 
     fn unmap(&mut self) {
-        if self.mapping.take().is_some() {
+        if self.mapping.take().is_some() && self.identity.is_live() {
             self.buffer.unmap();
         }
     }
@@ -208,8 +216,10 @@ impl NativeBuffer {
     fn destroy(&mut self) {
         if !self.destroyed {
             self.unmap();
-            self.buffer.destroy();
             self.destroyed = true;
+            if self.identity.is_live() {
+                self.buffer.destroy();
+            }
         }
     }
 }

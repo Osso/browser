@@ -6,6 +6,10 @@ mod upload;
 use std::ffi::{CString, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Duration;
 
 /// Opaque owning handle. The adapter is dropped before its instance.
@@ -218,20 +222,50 @@ pub unsafe extern "C" fn wpe_webgpu_adapter_destroy(adapter: *mut NativeAdapter)
     }
 }
 
+/// Identity is independent of wgpu's instance-local object IDs.
+#[derive(Clone)]
+pub(crate) struct DeviceIdentity(Arc<AtomicBool>);
+
+impl DeviceIdentity {
+    fn new() -> Self {
+        Self(Arc::new(AtomicBool::new(false)))
+    }
+
+    pub(crate) fn is_live(&self) -> bool {
+        !self.0.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn same_live_device(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) && self.is_live()
+    }
+
+    fn mark_destroyed(&self) -> bool {
+        !self.0.swap(true, Ordering::Relaxed)
+    }
+}
+
 /// Opaque owning handle. The queue is dropped before its device.
 pub struct NativeDevice {
     queue: wgpu::Queue,
     device: wgpu::Device,
+    identity: DeviceIdentity,
 }
 
 impl NativeDevice {
     fn request(adapter: &NativeAdapter) -> Result<Self, wgpu::RequestDeviceError> {
         let descriptor = wgpu::DeviceDescriptor::default();
         let (device, queue) = pollster::block_on(adapter.adapter.request_device(&descriptor))?;
-        Ok(Self { queue, device })
+        Ok(Self {
+            queue,
+            device,
+            identity: DeviceIdentity::new(),
+        })
     }
 
     fn wait_idle(&self, timeout: Duration) -> bool {
+        if !self.identity.is_live() {
+            return false;
+        }
         // Flush any scheduled writes and wait for this submission, not future work.
         let submission = self.queue.submit([]);
         let poll = wgpu::PollType::Wait {
@@ -297,6 +331,9 @@ pub unsafe extern "C" fn wpe_webgpu_device_wait_idle(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wpe_webgpu_device_mark_destroyed(device: *mut NativeDevice) {
     if let Some(handle) = unsafe { device.as_ref() } {
+        if !handle.identity.mark_destroyed() {
+            return;
+        }
         if let Err(payload) = catch_unwind(AssertUnwindSafe(|| handle.device.destroy())) {
             eprintln!("wgpu device destruction failed");
             std::mem::forget(payload);

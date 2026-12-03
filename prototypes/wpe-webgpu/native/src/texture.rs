@@ -1,4 +1,4 @@
-use super::NativeDevice;
+use super::{DeviceIdentity, NativeDevice};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 use std::sync::{
@@ -72,19 +72,20 @@ impl NativeTextureDescriptor {
 pub struct NativeTexture {
     texture: wgpu::Texture,
     device: wgpu::Device,
+    identity: DeviceIdentity,
     destroyed: Arc<AtomicBool>,
 }
 
 /// The view retains its texture and shares its logical destruction state.
 pub struct NativeTextureView {
     view: wgpu::TextureView,
-    device: wgpu::Device,
+    identity: DeviceIdentity,
     destroyed: Arc<AtomicBool>,
 }
 
 impl NativeTextureView {
-    pub(crate) fn attachment(&self, device: &wgpu::Device) -> Option<&wgpu::TextureView> {
-        if self.destroyed.load(Ordering::Relaxed) || device != &self.device {
+    pub(crate) fn attachment(&self, identity: &DeviceIdentity) -> Option<&wgpu::TextureView> {
+        if self.destroyed.load(Ordering::Relaxed) || !self.identity.same_live_device(identity) {
             return None;
         }
         let usage = self.view.texture().usage();
@@ -122,22 +123,26 @@ fn ffi<T>(default: T, operation: impl FnOnce() -> T) -> T {
 
 impl NativeTexture {
     fn create(device: &NativeDevice, descriptor: &NativeTextureDescriptor) -> Option<Self> {
+        if !device.identity.is_live() {
+            return None;
+        }
         let descriptor = descriptor.native_descriptor(&device.device.limits())?;
         let texture =
             with_error_scopes(&device.device, || device.device.create_texture(&descriptor))?;
         Some(Self {
             texture,
             device: device.device.clone(),
+            identity: device.identity.clone(),
             destroyed: Arc::new(AtomicBool::new(false)),
         })
     }
 
     pub(crate) fn for_device(
         &self,
-        device: &wgpu::Device,
+        identity: &DeviceIdentity,
         usage: wgpu::TextureUsages,
     ) -> Option<&wgpu::Texture> {
-        if self.destroyed.load(Ordering::Relaxed) || device != &self.device {
+        if self.destroyed.load(Ordering::Relaxed) || !self.identity.same_live_device(identity) {
             return None;
         }
         self.texture
@@ -147,7 +152,7 @@ impl NativeTexture {
     }
 
     fn create_view(&self) -> Option<NativeTextureView> {
-        if self.destroyed.load(Ordering::Relaxed) {
+        if self.destroyed.load(Ordering::Relaxed) || !self.identity.is_live() {
             return None;
         }
         let view = with_error_scopes(&self.device, || {
@@ -156,13 +161,13 @@ impl NativeTexture {
         })?;
         Some(NativeTextureView {
             view,
-            device: self.device.clone(),
+            identity: self.identity.clone(),
             destroyed: Arc::clone(&self.destroyed),
         })
     }
 
     fn destroy(&mut self) {
-        if !self.destroyed.swap(true, Ordering::Relaxed) {
+        if !self.destroyed.swap(true, Ordering::Relaxed) && self.identity.is_live() {
             self.texture.destroy();
         }
     }
@@ -181,9 +186,10 @@ pub unsafe extern "C" fn wpe_webgpu_texture_descriptor_supported(
         else {
             return false;
         };
-        descriptor
-            .native_descriptor(&device.device.limits())
-            .is_some()
+        device.identity.is_live()
+            && descriptor
+                .native_descriptor(&device.device.limits())
+                .is_some()
     })
 }
 
@@ -386,7 +392,7 @@ mod tests {
             let view = create_view(&texture);
             // Release does not destroy a texture retained by a native view.
             unsafe { wpe_webgpu_texture_release(Box::into_raw(texture)) };
-            assert!(view.attachment(&device.device).is_some());
+            assert!(view.attachment(&device.identity).is_some());
             let buffer = clear_and_copy(&device, &view);
             assert_pixels(&device, &buffer, expected);
             unsafe { wpe_webgpu_texture_view_release(Box::into_raw(view)) };
@@ -487,7 +493,7 @@ mod tests {
             wpe_webgpu_texture_destroy(&mut *texture);
             assert!(wpe_webgpu_texture_create_view(&*texture).is_null());
         }
-        assert!(view.attachment(&device.device).is_none());
+        assert!(view.attachment(&device.identity).is_none());
         assert!(
             with_error_scopes(&device.device, || {
                 let mut encoder = device.device.create_command_encoder(&Default::default());

@@ -1,6 +1,6 @@
-use super::NativeDevice;
 use super::buffer::NativeBuffer;
 use super::texture::{NativeTexture, NativeTextureView};
+use super::{DeviceIdentity, NativeDevice};
 use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
@@ -8,11 +8,12 @@ use std::ptr;
 pub struct NativeCommandEncoder {
     encoder: Option<wgpu::CommandEncoder>,
     device: wgpu::Device,
+    identity: DeviceIdentity,
 }
 
 pub struct NativeCommandBuffer {
     buffer: Option<wgpu::CommandBuffer>,
-    device: wgpu::Device,
+    identity: DeviceIdentity,
 }
 
 fn with_error_scopes<T>(device: &wgpu::Device, operation: impl FnOnce() -> T) -> Option<T> {
@@ -53,18 +54,25 @@ fn ffi_handle<T>(operation: impl FnOnce() -> Option<T>) -> *mut T {
 
 impl NativeCommandEncoder {
     fn create(device: &NativeDevice) -> Option<Self> {
+        if !device.identity.is_live() {
+            return None;
+        }
         let encoder = with_error_scopes(&device.device, || {
             device.device.create_command_encoder(&Default::default())
         })?;
         Some(Self {
             encoder: Some(encoder),
             device: device.device.clone(),
+            identity: device.identity.clone(),
         })
     }
 
     // A backend validation failure may invalidate the encoder; never reuse it.
     fn record(&mut self, operation: impl FnOnce(&mut wgpu::CommandEncoder)) -> Option<()> {
         let mut encoder = self.encoder.take()?;
+        if !self.identity.is_live() {
+            return None;
+        }
         with_error_scopes(&self.device, || operation(&mut encoder))?;
         self.encoder = Some(encoder);
         Some(())
@@ -72,10 +80,13 @@ impl NativeCommandEncoder {
 
     fn finish(&mut self) -> Option<NativeCommandBuffer> {
         let encoder = self.encoder.take()?;
+        if !self.identity.is_live() {
+            return None;
+        }
         let buffer = with_error_scopes(&self.device, || encoder.finish())?;
         Some(NativeCommandBuffer {
             buffer: Some(buffer),
-            device: self.device.clone(),
+            identity: self.identity.clone(),
         })
     }
 
@@ -87,8 +98,8 @@ impl NativeCommandEncoder {
         destination_offset: u64,
         size: u64,
     ) -> Option<()> {
-        let source = source.copy_buffer(&self.device, wgpu::BufferUsages::COPY_SRC)?;
-        let destination = destination.copy_buffer(&self.device, wgpu::BufferUsages::COPY_DST)?;
+        let source = source.copy_buffer(&self.identity, wgpu::BufferUsages::COPY_SRC)?;
+        let destination = destination.copy_buffer(&self.identity, wgpu::BufferUsages::COPY_DST)?;
         if source == destination || !copy_range_valid(source, source_offset, size) {
             return None;
         }
@@ -107,7 +118,7 @@ impl NativeCommandEncoder {
     }
 
     fn clear_color(&mut self, view: &NativeTextureView, channels: [f64; 4]) -> Option<()> {
-        let view = view.attachment(&self.device)?;
+        let view = view.attachment(&self.identity)?;
         if !channels.iter().all(|channel| channel.is_finite()) {
             return None;
         }
@@ -136,8 +147,8 @@ impl NativeCommandEncoder {
         region: TextureCopyRegion,
         layout: wgpu::TexelCopyBufferLayout,
     ) -> Option<()> {
-        let source = source.for_device(&self.device, wgpu::TextureUsages::COPY_SRC)?;
-        let destination = destination.copy_buffer(&self.device, wgpu::BufferUsages::COPY_DST)?;
+        let source = source.for_device(&self.identity, wgpu::TextureUsages::COPY_SRC)?;
+        let destination = destination.copy_buffer(&self.identity, wgpu::BufferUsages::COPY_DST)?;
         if !region.fits(source.size()) {
             return None;
         }
@@ -297,11 +308,20 @@ unsafe fn command_list<'a>(
     Some(unsafe { std::slice::from_raw_parts(buffers, count) })
 }
 
-unsafe fn validate_list(device: &wgpu::Device, handles: &[*mut NativeCommandBuffer]) -> Option<()> {
+unsafe fn validate_list(
+    identity: &DeviceIdentity,
+    handles: &[*mut NativeCommandBuffer],
+) -> Option<()> {
+    if !identity.is_live() {
+        return None;
+    }
     let mut seen = HashSet::with_capacity(handles.len());
     for &handle in handles {
         let buffer = unsafe { handle.as_ref() }?;
-        if !seen.insert(handle) || &buffer.device != device || buffer.buffer.is_none() {
+        if !seen.insert(handle)
+            || !buffer.identity.same_live_device(identity)
+            || buffer.buffer.is_none()
+        {
             return None;
         }
     }
@@ -310,7 +330,7 @@ unsafe fn validate_list(device: &wgpu::Device, handles: &[*mut NativeCommandBuff
 
 unsafe fn submit_list(device: &NativeDevice, handles: &[*mut NativeCommandBuffer]) -> Option<()> {
     // No handles are changed until every list entry has passed validation.
-    unsafe { validate_list(&device.device, handles) }?;
+    unsafe { validate_list(&device.identity, handles) }?;
     let buffers = handles
         .iter()
         .map(|&handle| unsafe { handle.as_mut() }?.buffer.take());
@@ -552,7 +572,7 @@ mod tests {
         let device = hardware_device();
         let texture = texture(&device, RGBA8);
         let image = texture
-            .for_device(&device.device, wgpu::TextureUsages::COPY_DST)
+            .for_device(&device.identity, wgpu::TextureUsages::COPY_DST)
             .unwrap();
         let texels = [COLOR_A, COLOR_A, COLOR_A, COLOR_A, COLOR_B, COLOR_A];
         let bytes = texels.concat();
@@ -655,6 +675,59 @@ mod tests {
         let mut retry = record_copy(&device, &source, &dest);
         assert!(submit(&device, &[&mut *retry]));
         assert_eq!(readback(&mut dest, 4), COLOR_A);
+    }
+
+    #[test]
+    fn foreign_device_cannot_write_or_clear_resources() {
+        let owner = hardware_device();
+        let foreign = hardware_device();
+        let mut dest = buffer(&owner, IMAGE_BYTES + 4, READBACK);
+        write_bytes(&owner, &mut dest, COLOR_A);
+        assert!(!unsafe {
+            wpe_webgpu_buffer_write(&*foreign, &mut *dest, 0, COLOR_B.as_ptr(), COLOR_B.len())
+        });
+        assert_eq!(readback(&mut dest, 4), COLOR_A);
+
+        let image = texture(&owner, RGBA8);
+        let mut clear_command = record_clear(&owner, &image, COLOR_A);
+        assert!(submit(&owner, &[&mut *clear_command]));
+        let view = view(&image);
+        let mut foreign_encoder = encoder(&foreign);
+        assert!(!clear(&mut foreign_encoder, &view, COLOR_B));
+        let mut rejected_clear = finish(&mut foreign_encoder);
+        assert!(submit(&foreign, &[&mut *rejected_clear]));
+        let mut copy = record_image_readback(&owner, &image, &dest);
+        assert!(submit(&owner, &[&mut *copy]));
+        assert_pixels(&mut dest, COLOR_A);
+    }
+
+    #[test]
+    fn explicit_device_destroy_invalidates_surviving_handles() {
+        let mut device = hardware_device();
+        let mut dest = buffer(&device, 4, READBACK);
+        let image = texture(&device, RGBA8);
+        let image_view = view(&image);
+        let mut unfinished = encoder(&device);
+        let mut finished = record_clear(&device, &image, COLOR_A);
+        unsafe {
+            assert!(wpe_webgpu_buffer_map(&mut *dest, 1, 0, 4));
+            crate::wpe_webgpu_device_mark_destroyed(&mut *device);
+            assert!(wpe_webgpu_command_encoder_create(&*device).is_null());
+            assert!(wpe_webgpu_texture_create_view(&*image).is_null());
+            assert!(!clear(&mut unfinished, &image_view, COLOR_B));
+            assert!(wpe_webgpu_command_encoder_finish(&mut *unfinished).is_null());
+            assert!(!submit(&device, &[&mut *finished]));
+            assert!(!submit(&device, &[]));
+            let mut output = [0_u8; 4];
+            assert!(!wpe_webgpu_buffer_read_mapped(
+                &*dest,
+                0,
+                output.as_mut_ptr(),
+                output.len()
+            ));
+            wpe_webgpu_buffer_unmap(&mut *dest);
+            assert!(!wpe_webgpu_buffer_map(&mut *dest, 1, 0, 4));
+        }
     }
 
     #[test]
