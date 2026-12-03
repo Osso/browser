@@ -158,8 +158,14 @@ def decompress_snappy(data):
             length, offset = read_copy_tag(stream, kind, parameter)
             if not 0 < offset <= len(out):
                 raise ValueError("invalid Snappy copy offset")
-            for _ in range(length):
-                out.append(out[-offset])
+            start = len(out) - offset
+            if length <= offset:
+                out.extend(out[start : start + length])
+            else:
+                # An overlapping copy repeats the bytes between start and the write position.
+                pattern = out[start:]
+                repeats = (length + offset - 1) // offset
+                out.extend((pattern * repeats)[:length])
         if len(out) > size:
             raise ValueError("invalid Snappy output length")
     if len(out) != size:

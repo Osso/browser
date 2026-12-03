@@ -10,6 +10,8 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 
+from import_firefox_containers import decompress_snappy
+
 SCRIPT = Path(__file__).with_name("import_firefox_containers.py")
 UUID = "c8531cc4-7b8f-4a85-b7bf-19ce725d0245"
 DATABASE = "3647222921wleabcEoxlt-eengsairo.sqlite"
@@ -46,6 +48,21 @@ def site_key(host):
 
 def add_record(db, key, value):
     db.execute("INSERT INTO object_data VALUES (1, ?, NULL, ?)", (key, value))
+
+
+class SnappyCopyTest(unittest.TestCase):
+    def test_copy_tags_read_the_requested_span_including_overlaps(self):
+        # Each block begins with the literal abcde. The first byte is the decoded size.
+        for copy, suffix in (
+            ("06 05 00", b"ab"),  # two bytes, distance five
+            ("12 05 00", b"abcde"),  # five bytes, distance five
+            ("09 03", b"cdecde"),  # six bytes, distance three
+            ("1f 03 00 00 00", b"cdecdecd"),  # eight bytes, distance three
+            ("fe 01 00", b"e" * 64),  # maximum copy length, distance one
+        ):
+            with self.subTest(copy=copy):
+                block = bytes([5 + len(suffix), 0x10]) + b"abcde" + bytes.fromhex(copy)
+                self.assertEqual(decompress_snappy(block), b"abcde" + suffix)
 
 
 class ImportFirefoxContainersTest(unittest.TestCase):
