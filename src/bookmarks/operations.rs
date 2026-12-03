@@ -271,18 +271,36 @@ impl Bookmarks {
     }
 
     pub fn delete_selected(&mut self, ids: &[BookmarkId]) -> Result<DeletedBookmarks> {
-        for &id in ids {
-            self.parent(id)?;
-        }
-        let nodes = self
-            .ordered_selection(ids, true)
-            .into_iter()
-            .cloned()
+        let selected = self.ordered_selection(ids, true);
+        let removed: HashSet<_> = selected
+            .iter()
+            .filter(|node| node.parent.is_some())
+            .map(|node| node.id)
             .collect();
-        for id in self.selection_roots(ids) {
-            self.delete(id)?;
+        ensure!(
+            ids.iter().all(|id| removed.contains(id)),
+            "bookmark is missing or is a root"
+        );
+        // Tree order gives each surviving parent a sorted list of the gaps to close.
+        let mut gaps: HashMap<_, Vec<usize>> = HashMap::new();
+        for node in &selected {
+            if let Some(parent) = node.parent
+                && !removed.contains(&parent)
+            {
+                gaps.entry(parent).or_default().push(node.index);
+            }
         }
-        Ok(DeletedBookmarks(nodes))
+        let deleted = DeletedBookmarks(selected.into_iter().cloned().collect());
+        self.nodes.retain_mut(|node| {
+            if removed.contains(&node.id) {
+                return false;
+            }
+            if let Some(indices) = node.parent.and_then(|parent| gaps.get(&parent)) {
+                node.index -= indices.partition_point(|&index| index < node.index);
+            }
+            true
+        });
+        Ok(deleted)
     }
 
     pub fn restore_deleted(&mut self, deleted: &DeletedBookmarks) -> Result<()> {
@@ -746,6 +764,40 @@ mod tests {
         );
         assert_eq!(tree.node(b).unwrap().parent, Some(a));
         tree.validate().unwrap();
+    }
+
+    #[test]
+    fn batch_delete_closes_gaps_in_display_order_and_rejects_invalid_selections() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bookmarks.json");
+        let mut tree = Bookmarks::default();
+        let [a, b, c, d, e] = ["a", "b", "c", "d", "e"].map(|title| {
+            tree.insert(OTHER, Kind::Folder, title.into(), None, 1)
+                .unwrap()
+        });
+        tree.move_to(e, Drop::Before(b)).unwrap();
+        let nested = tree
+            .insert(b, Kind::Folder, "nested".into(), None, 2)
+            .unwrap();
+        for invalid in [OTHER, 999] {
+            assert!(tree.delete_selected(&[c, invalid]).is_err());
+            assert!(tree.node(c).is_some());
+        }
+        let deleted = tree.delete_selected(&[d, nested, b, a, b]).unwrap();
+        assert_eq!(deleted.len(), 4);
+        tree.save(&path).unwrap();
+        let mut reopened = Bookmarks::load(&path).unwrap();
+        let siblings = |tree: &Bookmarks| {
+            tree.children(OTHER)
+                .iter()
+                .map(|node| node.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(siblings(&reopened), [e, c]);
+        assert!(reopened.node(nested).is_none());
+        reopened.restore_deleted(&deleted).unwrap();
+        assert_eq!(siblings(&reopened), [a, e, b, c, d]);
+        assert_eq!(reopened.children(b)[0].id, nested);
     }
 
     #[test]
