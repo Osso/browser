@@ -293,6 +293,87 @@ impl NativeDevice {
     }
 }
 
+/// Checks only the core WebGPU limits granted by the default device descriptor.
+/// Unknown names (including wgpu-specific limits) are not supported.
+///
+/// # Safety
+/// For non-null names of accepted length, `name` must point to `length` readable
+/// bytes in one allocation, which must not be modified during this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wpe_webgpu_default_limit_supports(
+    name: *const u8,
+    length: usize,
+    required: u64,
+) -> bool {
+    const MAX_NAME_LENGTH: usize = b"maxDynamicUniformBuffersPerPipelineLayout".len();
+    if name.is_null() || length == 0 || length > MAX_NAME_LENGTH {
+        return false;
+    }
+    let name = unsafe { std::slice::from_raw_parts(name, length) };
+    default_limit_supports(name, required)
+}
+
+fn default_limit_supports(name: &[u8], required: u64) -> bool {
+    let limits = wgpu::Limits::default();
+    let maximum = match name {
+        b"minUniformBufferOffsetAlignment" => {
+            return required >= u64::from(limits.min_uniform_buffer_offset_alignment);
+        }
+        b"minStorageBufferOffsetAlignment" => {
+            return required >= u64::from(limits.min_storage_buffer_offset_alignment);
+        }
+        b"maxTextureDimension1D" => u64::from(limits.max_texture_dimension_1d),
+        b"maxTextureDimension2D" => u64::from(limits.max_texture_dimension_2d),
+        b"maxTextureDimension3D" => u64::from(limits.max_texture_dimension_3d),
+        b"maxTextureArrayLayers" => u64::from(limits.max_texture_array_layers),
+        b"maxBindGroups" => u64::from(limits.max_bind_groups),
+        b"maxBindGroupsPlusVertexBuffers" => u64::from(limits.max_bind_groups_plus_vertex_buffers),
+        b"maxBindingsPerBindGroup" => u64::from(limits.max_bindings_per_bind_group),
+        b"maxDynamicUniformBuffersPerPipelineLayout" => {
+            u64::from(limits.max_dynamic_uniform_buffers_per_pipeline_layout)
+        }
+        b"maxDynamicStorageBuffersPerPipelineLayout" => {
+            u64::from(limits.max_dynamic_storage_buffers_per_pipeline_layout)
+        }
+        b"maxSampledTexturesPerShaderStage" => {
+            u64::from(limits.max_sampled_textures_per_shader_stage)
+        }
+        b"maxSamplersPerShaderStage" => u64::from(limits.max_samplers_per_shader_stage),
+        b"maxStorageBuffersPerShaderStage" => {
+            u64::from(limits.max_storage_buffers_per_shader_stage)
+        }
+        b"maxStorageTexturesPerShaderStage" => {
+            u64::from(limits.max_storage_textures_per_shader_stage)
+        }
+        b"maxUniformBuffersPerShaderStage" => {
+            u64::from(limits.max_uniform_buffers_per_shader_stage)
+        }
+        b"maxUniformBufferBindingSize" => limits.max_uniform_buffer_binding_size,
+        b"maxStorageBufferBindingSize" => limits.max_storage_buffer_binding_size,
+        b"maxVertexBuffers" => u64::from(limits.max_vertex_buffers),
+        b"maxBufferSize" => limits.max_buffer_size,
+        b"maxVertexAttributes" => u64::from(limits.max_vertex_attributes),
+        b"maxVertexBufferArrayStride" => u64::from(limits.max_vertex_buffer_array_stride),
+        b"maxInterStageShaderVariables" => u64::from(limits.max_inter_stage_shader_variables),
+        b"maxColorAttachments" => u64::from(limits.max_color_attachments),
+        b"maxColorAttachmentBytesPerSample" => {
+            u64::from(limits.max_color_attachment_bytes_per_sample)
+        }
+        b"maxComputeWorkgroupStorageSize" => u64::from(limits.max_compute_workgroup_storage_size),
+        b"maxComputeInvocationsPerWorkgroup" => {
+            u64::from(limits.max_compute_invocations_per_workgroup)
+        }
+        b"maxComputeWorkgroupSizeX" => u64::from(limits.max_compute_workgroup_size_x),
+        b"maxComputeWorkgroupSizeY" => u64::from(limits.max_compute_workgroup_size_y),
+        b"maxComputeWorkgroupSizeZ" => u64::from(limits.max_compute_workgroup_size_z),
+        b"maxComputeWorkgroupsPerDimension" => {
+            u64::from(limits.max_compute_workgroups_per_dimension)
+        }
+        _ => return false,
+    };
+    required <= maximum
+}
+
 /// Creates a device and queue on the supplied adapter with the default WebGPU
 /// limits and no optional features. Returns null on failure.
 ///
@@ -375,6 +456,121 @@ pub unsafe extern "C" fn wpe_webgpu_device_destroy(device: *mut NativeDevice) {
 mod tests {
     use super::*;
     use std::ffi::CStr;
+
+    fn supports_default_limit(name: &[u8], required: u64) -> bool {
+        unsafe { wpe_webgpu_default_limit_supports(name.as_ptr(), name.len(), required) }
+    }
+
+    #[test]
+    fn default_limit_query_recognizes_all_core_maximum_names() {
+        let names = [
+            "maxTextureDimension1D",
+            "maxTextureDimension2D",
+            "maxTextureDimension3D",
+            "maxTextureArrayLayers",
+            "maxBindGroups",
+            "maxBindGroupsPlusVertexBuffers",
+            "maxBindingsPerBindGroup",
+            "maxDynamicUniformBuffersPerPipelineLayout",
+            "maxDynamicStorageBuffersPerPipelineLayout",
+            "maxSampledTexturesPerShaderStage",
+            "maxSamplersPerShaderStage",
+            "maxStorageBuffersPerShaderStage",
+            "maxStorageTexturesPerShaderStage",
+            "maxUniformBuffersPerShaderStage",
+            "maxUniformBufferBindingSize",
+            "maxStorageBufferBindingSize",
+            "maxVertexBuffers",
+            "maxBufferSize",
+            "maxVertexAttributes",
+            "maxVertexBufferArrayStride",
+            "maxInterStageShaderVariables",
+            "maxColorAttachments",
+            "maxColorAttachmentBytesPerSample",
+            "maxComputeWorkgroupStorageSize",
+            "maxComputeInvocationsPerWorkgroup",
+            "maxComputeWorkgroupSizeX",
+            "maxComputeWorkgroupSizeY",
+            "maxComputeWorkgroupSizeZ",
+            "maxComputeWorkgroupsPerDimension",
+        ];
+        for name in names {
+            assert!(supports_default_limit(name.as_bytes(), 0), "{name}");
+            assert!(!supports_default_limit(name.as_bytes(), u64::MAX), "{name}");
+        }
+    }
+
+    #[test]
+    fn default_limit_query_maximum_boundaries_and_full_width_requests() {
+        let limits = wgpu::Limits::default();
+        let cases: &[(&[u8], u64)] = &[
+            (b"maxBindGroups", u64::from(limits.max_bind_groups)),
+            (b"maxBufferSize", limits.max_buffer_size),
+            (
+                b"maxUniformBufferBindingSize",
+                limits.max_uniform_buffer_binding_size,
+            ),
+            (
+                b"maxStorageBufferBindingSize",
+                limits.max_storage_buffer_binding_size,
+            ),
+        ];
+        for &(name, granted) in cases {
+            assert!(supports_default_limit(name, granted - 1));
+            assert!(supports_default_limit(name, granted));
+            assert!(!supports_default_limit(name, granted + 1));
+            assert!(!supports_default_limit(name, 1_u64 << 32));
+        }
+    }
+
+    #[test]
+    fn default_limit_query_alignment_boundaries_are_reversed() {
+        let limits = wgpu::Limits::default();
+        let cases: &[(&[u8], u64)] = &[
+            (
+                b"minUniformBufferOffsetAlignment",
+                u64::from(limits.min_uniform_buffer_offset_alignment),
+            ),
+            (
+                b"minStorageBufferOffsetAlignment",
+                u64::from(limits.min_storage_buffer_offset_alignment),
+            ),
+        ];
+        for &(name, granted) in cases {
+            assert!(!supports_default_limit(name, granted - 1));
+            assert!(supports_default_limit(name, granted));
+            assert!(supports_default_limit(name, granted + 1));
+            assert!(supports_default_limit(name, u64::MAX));
+        }
+    }
+
+    #[test]
+    fn default_limit_query_rejects_malformed_or_unknown_names() {
+        let invalid: &[&[u8]] = &[
+            b"",
+            b"MaxBindGroups",
+            b"max_bind_groups",
+            b"maxBindGroup",
+            b"maxBindGroups\0",
+            b"maxBindGroups ",
+            b"maxBindGroups\xff",
+            b"maxStorageBuffersInFragmentStage",
+            b"maxPushConstantSize",
+        ];
+        for name in invalid {
+            assert!(!supports_default_limit(name, 0), "{name:?}");
+            assert!(!supports_default_limit(name, u64::MAX), "{name:?}");
+        }
+        unsafe {
+            assert!(!wpe_webgpu_default_limit_supports(ptr::null(), 0, 0));
+            assert!(!wpe_webgpu_default_limit_supports(ptr::null(), 13, 0));
+            assert!(!wpe_webgpu_default_limit_supports(
+                b"x".as_ptr(),
+                usize::MAX,
+                0
+            ));
+        }
+    }
 
     #[test]
     fn null_handles_are_safe() {

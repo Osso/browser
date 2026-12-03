@@ -2,6 +2,7 @@
 #define WPE_WEBGPU_NATIVE_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -69,6 +70,13 @@ const wpe_webgpu_limits *wpe_webgpu_adapter_limits(const wpe_webgpu_adapter *ada
  * All non-NULL handles must come from create. Do not use a destroyed handle
  * or its name, destroy twice, or use either concurrently with destruction. */
 void wpe_webgpu_adapter_destroy(wpe_webgpu_adapter *adapter);
+
+/* Checks a core WebGPU limit against the default device limits, not adapter
+ * capabilities. Names are exact case-sensitive bytes, without a terminator.
+ * Maxima must not exceed the default; alignment minima must not be smaller.
+ * Unknown names, NULL and invalid lengths return false. For valid lengths,
+ * non-NULL name must point to length readable bytes. */
+bool wpe_webgpu_default_limit_supports(const uint8_t *name, size_t length, uint64_t required);
 
 /* Creates an owning device and queue on adapter with default WebGPU limits
  * and no optional features. NULL on failure or for NULL adapter. The adapter
