@@ -21,7 +21,7 @@ from urllib.request import urlopen
 
 from layout import ROOT, tab_row
 from links_check import navigate
-from seat import FIXTURES, RangeHandler, Seat, serve_fixtures
+from seat import FIXTURES, RangeHandler, Seat, read_image_text, serve_fixtures
 
 ENPASS = ROOT.parent / 'enpass'
 TARGET = ENPASS / 'target'
@@ -129,29 +129,13 @@ def sign_in(seat, page):
 def click_prompt_button(seat, prompt, label, bounds, center):
     # Read the small button's label at the observed scale-1 geometry before
     # clicking; full-screen OCR misses these labels.
-    with tempfile.TemporaryDirectory() as directory:
-        crop = Path(directory) / 'button.png'
-        subprocess.run(
-            [
-                'magick',
-                str(prompt),
-                '-crop',
-                bounds,
-                '+repage',
-                '-resize',
-                '400%',
-                '-colorspace',
-                'gray',
-                '-threshold',
-                '55%',
-                '-negate',
-                str(crop),
-            ],
-            check=True,
-        )
-        assert label in subprocess.check_output(
-            ['tesseract', str(crop), 'stdout', '--psm', '7'], text=True
-        ), prompt
+    crop = subprocess.run(
+        ['magick', str(prompt), '-crop', bounds, '+repage', '-resize', '400%',
+         '-colorspace', 'gray', '-threshold', '55%', '-negate', 'png:-'],
+        check=True, stdout=subprocess.PIPE,
+    ).stdout
+    if label not in read_image_text(prompt, '--psm', '7', crop=crop):
+        raise AssertionError(f'{label!r} not found on the button in {prompt}')
     seat.click(*center)
 
 
@@ -162,7 +146,8 @@ def wait_chooser(seat, name, url):
         windows = json.loads(seat.run('niri', 'msg', '--json', 'windows'))
         matches = [window for window in windows if window.get('title') == title]
         if matches:
-            assert len(matches) == 1, windows
+            if len(matches) != 1:
+                raise AssertionError(f'Expected one chooser, found {len(matches)}')
             image = seat.screenshot(name)
             text = seat.text(image)
             parsed = urlsplit(url)
@@ -193,7 +178,8 @@ def wait_prompt(seat, name, url):
     image = wait_text(seat, name, 'PASSKEY SIGN-IN')
     parsed = urlsplit(url)
     origin = f'{parsed.scheme}://{parsed.netloc}'
-    assert origin in seat.text(image), image
+    if origin not in seat.text(image):
+        raise AssertionError(f'Expected prompt origin {origin!r} in {image}')
     return image
 
 

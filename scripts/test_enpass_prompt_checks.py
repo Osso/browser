@@ -1,0 +1,60 @@
+"""Run the Enpass prompt guards with optimized Python and synthetic inputs."""
+
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from PIL import Image, ImageDraw, ImageFont
+
+from enpass_check import click_prompt_button, wait_chooser, wait_prompt
+
+
+def exercise_prompt_guards(root):
+    seat = Mock()
+    image = root / "prompt.png"
+    button = Image.new("RGB", (160, 42), "black")
+    ImageDraw.Draw(button).text(
+        (10, 4), "Deny", fill="white", font=ImageFont.truetype("DejaVuSans.ttf", 24)
+    )
+    button.save(image)
+    check = unittest.TestCase()
+    with check.assertRaisesRegex(AssertionError, "Approve"):
+        click_prompt_button(seat, image, "Approve", "160x42+0+0", (80, 21))
+    seat.click.assert_not_called()
+    click_prompt_button(seat, image, "Deny", "160x42+0+0", (80, 21))
+    seat.click.assert_called_once_with(80, 21)
+
+    url = "https://fixture.example"
+    with (
+        patch("enpass_check.focus"),
+        patch("enpass_check.wait_text", return_value=image),
+    ):
+        seat.text.return_value = "PASSKEY SIGN-IN https://other.example"
+        with check.assertRaisesRegex(AssertionError, "origin"):
+            wait_prompt(seat, "prompt", url)
+        seat.text.return_value = "PASSKEY SIGN-IN " + url
+        check.assertEqual(wait_prompt(seat, "prompt", url), image)
+
+    seat.run.return_value = (
+        '[{"title":"Choose a sign-in method"},{"title":"Choose a sign-in method"}]'
+    )
+    with check.assertRaisesRegex(AssertionError, "found 2"):
+        wait_chooser(seat, "chooser", url)
+
+
+class PromptChecks(unittest.TestCase):
+    def test_optimized_python_checks_before_clicking(self):
+        with tempfile.TemporaryDirectory() as directory:
+            subprocess.run(
+                [sys.executable, "-O", __file__, directory], check=True, timeout=25
+            )
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 2 and Path(sys.argv[1]).is_dir():
+        exercise_prompt_guards(Path(sys.argv[1]))
+    else:
+        unittest.main()
