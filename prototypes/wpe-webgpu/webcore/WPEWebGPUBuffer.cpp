@@ -103,7 +103,7 @@ void WPEWebGPUBuffer::copyFrom(std::span<const uint8_t> data, size_t offset)
     memcpySpan(m_staging.mutableSpan().subspan(offset, data.size()), data);
 }
 
-bool WPEWebGPUBuffer::write(wpe_webgpu_device* device, uint64_t offset, std::span<const uint8_t> data)
+bool WPEWebGPUBuffer::write(wpe_webgpu_device* device, uint64_t offset, std::span<const uint8_t> data) const
 {
     return wpe_webgpu_buffer_write(device, m_backing.get(), offset, data.data(), data.size());
 }
