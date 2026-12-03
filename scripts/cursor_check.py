@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 from layout import ROOT, PROBE_LINK, PROBE_FIELD, SIDEBAR_HOVER
+from perf import browser_executable
 from seat import Seat
 
 
@@ -33,7 +34,7 @@ parser.add_argument(
 )
 args = parser.parse_args()
 out = args.out
-binary = args.binary
+binary = browser_executable(parser, args.binary)
 hover_targets = {
     out / "link-hover.png": PROBE_LINK,
     out / "field-hover.png": PROBE_FIELD,

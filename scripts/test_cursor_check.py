@@ -31,6 +31,35 @@ class CursorCaptureTest(unittest.TestCase):
                     )
                     self.assertEqual(list(Path(tmp).iterdir()), [])
 
+    def test_invalid_browser_preserves_previous_captures(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out = root / "captures"
+            out.mkdir()
+            previous = {
+                f"{name}-hover.png": name.encode()
+                for name in ("link", "field", "sidebar")
+            }
+            for name, data in previous.items():
+                (out / name).write_bytes(data)
+            browser = root / "browser"
+            for exists in (False, True):
+                with self.subTest(exists=exists):
+                    if exists:
+                        browser.touch(mode=0o600)
+                    result = subprocess.run(
+                        [sys.executable, SCRIPT, out, browser],
+                        env={**os.environ, "HOME": tmp, "PATH": tmp},
+                        capture_output=True,
+                        text=True,
+                        timeout=5,
+                    )
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn(f"not executable: {browser}", result.stderr)
+                    self.assertEqual(
+                        {p.name: p.read_bytes() for p in out.iterdir()}, previous
+                    )
+
     def test_blank_display_does_not_produce_hover_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
