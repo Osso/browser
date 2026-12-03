@@ -9,6 +9,7 @@ extern "C" {
 #endif
 
 typedef struct wpe_webgpu_render_pipeline wpe_webgpu_render_pipeline;
+typedef struct wpe_webgpu_bind_group_layout wpe_webgpu_bind_group_layout;
 
 /* The prototype accepts triangle lists with no vertex buffers, automatic
  * layout, one RGBA8/BGRA8 color target, no blending, depth or multisampling.
@@ -18,6 +19,15 @@ wpe_webgpu_render_pipeline *wpe_webgpu_render_pipeline_create(const wpe_webgpu_d
     const wpe_webgpu_shader_module *vertex, const uint8_t *vertex_entry, size_t vertex_len,
     const wpe_webgpu_shader_module *fragment, const uint8_t *fragment_entry, size_t fragment_len,
     uint32_t format);
+
+/* Each returned layout is an independently owned native handle. Creation or
+ * lookup returns NULL on failure, including a lost or foreign device or an
+ * invalid index. Pipeline-derived layouts retain their native resource after
+ * pipeline release. Release each non-NULL result once. */
+wpe_webgpu_bind_group_layout *wpe_webgpu_empty_bind_group_layout_create(const wpe_webgpu_device *);
+wpe_webgpu_bind_group_layout *wpe_webgpu_render_pipeline_get_bind_group_layout(const wpe_webgpu_device *,
+    const wpe_webgpu_render_pipeline *, uint32_t index);
+void wpe_webgpu_bind_group_layout_release(wpe_webgpu_bind_group_layout *);
 
 /* Record one draw in one color pass, clearing to the supplied RGBA color first.
  * A finished encoder, incompatible device or attachment is rejected. This is
