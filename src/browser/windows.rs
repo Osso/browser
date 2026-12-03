@@ -177,6 +177,8 @@ impl Browser {
             | Event::Uri { tab, .. }
             | Event::Loading { tab, .. }
             | Event::SiteConnection { tab, .. }
+            | Event::PageStopped { tab }
+            | Event::PageStarted { tab }
             | Event::Audio { tab, .. }
             | Event::MediaCapture { tab, .. }
             | Event::MediaPlayback { tab, .. }

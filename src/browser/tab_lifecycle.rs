@@ -19,7 +19,7 @@ pub(super) enum ViewLifecycle {
 
 impl TabState {
     pub(super) fn can_unload(&self) -> bool {
-        self.view == ViewLifecycle::Live && !self.keep_loaded
+        self.view == ViewLifecycle::Live && !self.keep_loaded && !self.page_stopped
     }
 }
 
@@ -120,6 +120,7 @@ impl Browser {
         self.suspend_idle_sleep_tab(id);
         self.update_tab(id, |tab| {
             tab.view = ViewLifecycle::Unloaded;
+            tab.page_stopped = false;
             tab.site_connection = Default::default();
         });
     }
@@ -295,6 +296,8 @@ impl Browser {
             | Event::Uri { tab, .. }
             | Event::Loading { tab, .. }
             | Event::SiteConnection { tab, .. }
+            | Event::PageStopped { tab }
+            | Event::PageStarted { tab }
             | Event::Audio { tab, .. }
             | Event::MediaCapture { tab, .. }
             | Event::Favicon { tab, .. }

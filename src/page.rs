@@ -34,8 +34,8 @@ pub struct Page {
     origin: Point<Pixels>,
     sent_size: Option<(u32, u32, f32)>,
     device_bounds: Bounds<DevicePixels>,
-    /// The browser draws an internal page (about:config) over the page area,
-    /// so the active tab's surface stays hidden.
+    /// The browser draws an internal or stopped page in place of the active
+    /// tab's native surface.
     covered: bool,
     _focus_subscriptions: [Subscription; 2],
 }
@@ -117,6 +117,10 @@ impl Page {
         self.focus.focus(window, cx);
     }
 
+    pub fn focus_handle(&self) -> &FocusHandle {
+        &self.focus
+    }
+
     pub fn window_position(&self, x: i32, y: i32) -> Point<Pixels> {
         self.origin + point(px(x as f32), px(y as f32))
     }
@@ -165,7 +169,7 @@ impl Page {
     }
 
     /// Hides (or shows again) the active tab's surface while the browser
-    /// draws an internal page in its place.
+    /// draws an internal or stopped page in its place.
     pub fn set_covered(&mut self, covered: bool) {
         if self.covered == covered {
             return;
@@ -286,7 +290,7 @@ impl Page {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.active != Some(tab) {
+        if self.active != Some(tab) || self.covered {
             return;
         }
         let hovered = !matches!(event, PlatformInput::MouseExited(_));

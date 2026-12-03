@@ -155,7 +155,7 @@ impl Browser {
             return;
         }
         self.wake_tab(id, window, cx);
-        let covered = self.is_internal_tab(id);
+        let covered = self.covers_page_surface(id);
         self.page
             .update(cx, |page, cx| page.activate(id, covered, cx));
         self.focus_content(window, cx);

@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use std::time::SystemTime;
 
+use gpui_kit::component::button::Button;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -155,6 +156,7 @@ struct TabState {
     container: Option<ContainerId>,
     first_request_container: Option<ContainerId>,
     loading: bool,
+    page_stopped: bool,
     playing: bool,
     capturing: bool,
     muted: bool,
@@ -408,6 +410,8 @@ impl Browser {
                 self.update_tab(tab, |state| state.site_connection = connection);
                 self.sync_site_connection(tab, cx);
             }
+            Event::PageStopped { tab } => self.set_page_stopped(tab, true, cx),
+            Event::PageStarted { tab } => self.set_page_stopped(tab, false, cx),
             Event::Loading { tab, loading } => {
                 if loading && self.page_menu_is_for(tab) {
                     self.close_tab_menu(cx);
@@ -605,8 +609,7 @@ impl Browser {
         }
         if tab == self.active {
             self.refresh_certificates_page(cx);
-            let covered = self.is_internal_tab(tab);
-            self.page.update(cx, |page, _| page.set_covered(covered));
+            self.sync_page_coverage(cx);
         }
         self.sync_toolbar(tab, window, cx);
         cx.notify();
@@ -1058,7 +1061,7 @@ impl Browser {
         self.active = id;
         self.refresh_certificates_page(cx);
         self.update_activated_tab_visibility(id, cx);
-        let covered = self.is_internal_tab(id);
+        let covered = self.covers_page_surface(id);
         self.page
             .update(cx, |page, cx| page.activate(id, covered, cx));
         self.switch_idle_sleep_tabs(previous, id, now, cx);
@@ -1094,6 +1097,33 @@ impl Browser {
 
     fn is_internal_tab(&self, id: TabId) -> bool {
         self.tabs.get(&id).is_some_and(|t| is_internal_url(&t.url))
+    }
+
+    fn is_page_stopped(&self, id: TabId) -> bool {
+        self.tabs.get(&id).is_some_and(|tab| tab.page_stopped)
+    }
+
+    fn covers_page_surface(&self, id: TabId) -> bool {
+        self.is_internal_tab(id) || self.is_page_stopped(id)
+    }
+
+    fn sync_page_coverage(&self, cx: &mut Context<Self>) {
+        let covered = self.covers_page_surface(self.active);
+        self.page.update(cx, |page, _| page.set_covered(covered));
+    }
+
+    fn set_page_stopped(&mut self, id: TabId, stopped: bool, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get_mut(&id) else {
+            return;
+        };
+        if tab.page_stopped == stopped {
+            return;
+        }
+        tab.page_stopped = stopped;
+        self.refresh_idle_sleep_tabs([id], cx);
+        if id == self.active {
+            self.sync_page_coverage(cx);
+        }
     }
 
     /// Shows a panel and activates its last active tab (Sidebery
@@ -1390,7 +1420,7 @@ impl Browser {
     }
 
     fn render_page_column(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let internal_page = self.is_internal_tab(self.active);
+        let covered = self.covers_page_surface(self.active);
         let content = match self.active_url() {
             CONFIG_URL => self.config_page.clone().into_any_element(),
             CERTIFICATES_URL => div()
@@ -1406,6 +1436,9 @@ impl Browser {
                 .into_any_element(),
             GROUP_URL => self.render_group_page(cx).into_any_element(),
             url if is_panel_settings_url(url) => self.render_panel_settings_page(cx),
+            _ if self.is_page_stopped(self.active) => {
+                self.render_stopped_page(cx).into_any_element()
+            }
             _ => self.page.clone().into_any_element(),
         };
         v_flex()
@@ -1438,13 +1471,31 @@ impl Browser {
                             .border_color(rgb(style::PAGE_BORDER_COLOR))
                             .child(content),
                     )
-                    .when(!internal_page, |this| {
+                    .when(!covered, |this| {
                         this.children(self.page.read(cx).corner_overlay(
                             style::frame_bg(),
                             rgb(style::PAGE_BORDER_COLOR),
                             style::scaled_px(style::PAGE_BORDER),
                         ))
                     }),
+            )
+    }
+
+    fn render_stopped_page(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        v_flex()
+            .id("stopped-page")
+            .track_focus(self.page.read(cx).focus_handle())
+            .size_full()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .bg(style::frame_bg())
+            .text_color(style::frame_fg())
+            .child("Page stopped")
+            .child(
+                Button::new("reload-stopped-page")
+                    .label("Reload")
+                    .on_click(cx.listener(|this, _, _, _| this.reload())),
             )
     }
 }
