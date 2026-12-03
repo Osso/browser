@@ -83,12 +83,16 @@ def exception_hostname(line):
     return match[1].lower()
 
 
+def list_lines(text):
+    # Unicode separators can occur inside CSS strings and list comments.
+    return re.split(r"\r\n?|\n", text)
+
+
 def extract_rules(text):
     candidates = defaultdict(set)
     excepted_selectors = set()
     disabled_domains = set()
-    # Unicode separators can occur inside CSS strings and list comments.
-    for raw_line in re.split(r"\r\n?|\n", text):
+    for raw_line in list_lines(text):
         line = raw_line.strip()
         if line.startswith("!#"):
             raise ValueError(f"unsupported EasyList directive: {line}")
@@ -130,10 +134,9 @@ def extract_rules(text):
 
 def provenance(data, text):
     metadata = {"input_sha256": hashlib.sha256(data).hexdigest()}
-    for name in ("Version", "Last modified", "Commit"):
-        match = re.search(rf"^! {name}: ([^\r\n]+)", text, re.MULTILINE)
-        if match:
-            metadata[name.lower().replace(" ", "_")] = match[1]
+    for line in list_lines(text):
+        if match := re.fullmatch(r"! (Version|Last modified|Commit): (.+)", line):
+            metadata.setdefault(match[1].lower().replace(" ", "_"), match[2])
     return metadata
 
 
