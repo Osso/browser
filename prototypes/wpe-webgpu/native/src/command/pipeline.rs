@@ -104,9 +104,11 @@ impl NativeRenderPipeline {
         device: &NativeDevice,
         vertex: Stage<'_>,
         fragment: Stage<'_>,
-        format: wgpu::TextureFormat,
+        target: wgpu::ColorTargetState,
         layout: Option<&wgpu::PipelineLayout>,
+        buffers: &[wgpu::VertexBufferLayout<'_>],
     ) -> Option<Self> {
+        let format = target.format;
         let pipeline = with_error_scopes(&device.device, || {
             device
                 .device
@@ -117,13 +119,13 @@ impl NativeRenderPipeline {
                         module: vertex.module,
                         entry_point: vertex.entry,
                         compilation_options: Default::default(),
-                        buffers: &[],
+                        buffers,
                     },
                     fragment: Some(wgpu::FragmentState {
                         module: fragment.module,
                         entry_point: fragment.entry,
                         compilation_options: Default::default(),
-                        targets: &[Some(format.into())],
+                        targets: &[Some(target)],
                     }),
                     primitive: Default::default(),
                     depth_stencil: None,
@@ -201,6 +203,9 @@ unsafe fn stage<'a>(
     })
 }
 
+mod vertex_input;
+use vertex_input::{VertexBufferInput, resolve_buffers};
+
 /// # Safety
 /// Non-null handles and byte spans must be valid and borrowed for the call.
 #[unsafe(no_mangle)]
@@ -215,6 +220,42 @@ pub unsafe extern "C" fn wpe_webgpu_render_pipeline_create(
     format: u32,
     layout: *const NativePipelineLayout,
 ) -> *mut NativeRenderPipeline {
+    unsafe {
+        wpe_webgpu_render_pipeline_create_with_inputs(
+            device,
+            vertex,
+            vertex_entry,
+            vertex_len,
+            fragment,
+            fragment_entry,
+            fragment_len,
+            format,
+            layout,
+            ptr::null(),
+            0,
+            false,
+        )
+    }
+}
+
+/// # Safety
+/// Non-null handles and byte spans must be valid and borrowed for the call.
+/// Each accepted nonempty buffer or attribute span must refer to a valid array.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wpe_webgpu_render_pipeline_create_with_inputs(
+    device: *const NativeDevice,
+    vertex: *const NativeShaderModule,
+    vertex_entry: *const u8,
+    vertex_len: usize,
+    fragment: *const NativeShaderModule,
+    fragment_entry: *const u8,
+    fragment_len: usize,
+    format: u32,
+    layout: *const NativePipelineLayout,
+    buffers: *const VertexBufferInput,
+    buffer_count: usize,
+    premultiplied_blend: bool,
+) -> *mut NativeRenderPipeline {
     ffi_handle(|| {
         let device = unsafe { device.as_ref() }?;
         if !poll_live_device(device) {
@@ -227,12 +268,20 @@ pub unsafe extern "C" fn wpe_webgpu_render_pipeline_create(
         let format = color_format(format)?;
         let vertex = unsafe { stage(&device.identity, vertex, vertex_entry, vertex_len) }?;
         let fragment = unsafe { stage(&device.identity, fragment, fragment_entry, fragment_len) }?;
+        let buffers = unsafe { resolve_buffers(&device.device.limits(), buffers, buffer_count) }?;
+        let buffers: Vec<_> = buffers.iter().map(|buffer| buffer.layout()).collect();
+        let target = wgpu::ColorTargetState {
+            format,
+            blend: premultiplied_blend.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            write_mask: wgpu::ColorWrites::ALL,
+        };
         NativeRenderPipeline::create(
             device,
             vertex,
             fragment,
-            format,
+            target,
             layout.map(|layout| &layout.layout),
+            &buffers,
         )
     })
 }
