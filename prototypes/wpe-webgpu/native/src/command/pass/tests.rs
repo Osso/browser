@@ -10,7 +10,7 @@ use crate::command::{
 use crate::shader::wpe_webgpu_shader_module_create;
 use crate::texture::{
     NativeTexture, NativeTextureDescriptor, wpe_webgpu_texture_create,
-    wpe_webgpu_texture_create_view,
+    wpe_webgpu_texture_create_view, wpe_webgpu_texture_destroy,
 };
 use crate::{NativeDevice, POWER_HIGH, discover_hardware_adapter};
 use std::ptr;
@@ -121,7 +121,7 @@ fn read_pixels(
         assert!(wpe_webgpu_queue_submit(device, command_list.as_ptr(), 1));
         assert!(wpe_webgpu_buffer_map(&mut *destination, 1, 0, READ_SIZE));
         assert!(wpe_webgpu_buffer_read_mapped(
-            &*destination,
+            &mut *destination,
             0,
             bytes.as_mut_ptr(),
             bytes.len()
@@ -224,6 +224,31 @@ fn invalid_or_abandoned_pass_never_encodes_its_clear() {
     assert!(!unsafe { wpe_webgpu_pass_end(&mut *wrong, &mut encoder) });
     let bytes = read_pixels(&device, &mut encoder, &texture);
     assert_eq!(&bytes[..4], &[255, 0, 0, 255]);
+}
+
+#[test]
+fn foreign_resources_and_destroyed_attachment_reject_before_encoding() {
+    let foreign = device();
+    let device = device();
+    let texture = texture(&device);
+    let view = view(&texture);
+    let mut encoder = NativeCommandEncoder::create(&device).unwrap();
+    let foreign_pipeline = pipeline(&foreign, b"red");
+    let mut pass = begin(&mut encoder, &view, false);
+    unsafe {
+        assert!(!wpe_webgpu_pass_set_pipeline(
+            &mut *pass,
+            &*foreign_pipeline
+        ));
+        assert!(!wpe_webgpu_pass_end(&mut *pass, &mut encoder));
+    }
+    let mut destroyed = begin(&mut encoder, &view, false);
+    let mut texture = texture;
+    unsafe {
+        wpe_webgpu_texture_destroy(&mut *texture);
+        assert!(!wpe_webgpu_pass_end(&mut *destroyed, &mut encoder));
+    }
+    assert!(encoder.finish().is_some());
 }
 
 #[test]
