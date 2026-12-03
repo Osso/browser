@@ -14,6 +14,7 @@ import re
 import selectors
 import shutil
 import signal
+import stat
 import subprocess
 import tempfile
 import threading
@@ -146,9 +147,17 @@ def is_unused_tmp_directory(path: Path) -> bool:
     path = path.resolve()
     if Path("/tmp") not in path.parents:
         return False
-    if path.exists():
-        return path.is_dir() and not any(path.iterdir())
-    return next(parent for parent in path.parents if parent.exists()).is_dir()
+    candidate = path
+    while True:
+        try:
+            if not stat.S_ISDIR(candidate.stat().st_mode):
+                return False
+            return candidate != path or not any(path.iterdir())
+        except FileNotFoundError:
+            candidate = candidate.parent
+        except OSError:
+            # An unreadable directory or a symlink loop is not an unused destination.
+            return False
 
 
 OCR_TIMEOUT_SECONDS = 15

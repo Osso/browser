@@ -18,6 +18,42 @@ class FixtureOutputTest(unittest.TestCase):
             self.assertFalse(is_unused_tmp_directory(root))
             self.assertFalse(is_unused_tmp_directory(Path("/tmp")))
 
+    def test_inaccessible_outputs_get_usage_errors_without_starting_fixtures(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+            root = Path(directory)
+            loop = root / "loop"
+            loop.symlink_to(loop.name)
+            locked = root / "locked"
+            locked.mkdir(mode=0)
+            try:
+                destinations = [loop, loop / "run"]
+                try:
+                    list(locked.iterdir())
+                except PermissionError:
+                    destinations.extend((locked, locked / "run"))
+                for destination in destinations:
+                    with self.subTest(destination=destination):
+                        result = subprocess.run(
+                            [
+                                sys.executable,
+                                Path(__file__).with_name("ca_ui_check.py"),
+                                destination,
+                                "--binary",
+                                root / "absent-browser",
+                            ],
+                            capture_output=True,
+                            text=True,
+                            timeout=5,
+                        )
+                        self.assertEqual(result.returncode, 2, result.stderr)
+                        self.assertIn(
+                            "new or empty directory under /tmp", result.stderr
+                        )
+                self.assertEqual(loop.readlink(), Path("loop"))
+            finally:
+                locked.chmod(0o700)
+            self.assertEqual(list(locked.iterdir()), [])
+
     def test_file_at_or_above_output_gets_usage_error_before_fixtures_start(self):
         with tempfile.TemporaryDirectory(dir="/tmp") as directory:
             out = Path(directory) / "evidence"
