@@ -219,6 +219,12 @@ pub enum PageCursor {
 
 #[derive(Debug)]
 pub enum Event {
+    PageStopped {
+        tab: TabId,
+    },
+    PageStarted {
+        tab: TabId,
+    },
     Loading {
         tab: TabId,
         loading: bool,

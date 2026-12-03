@@ -230,6 +230,9 @@ pub(super) fn connect_signals(
     let tx = events.clone();
     let pending = rejected_load.clone();
     let load = view.connect_load_changed(move |view, event| {
+        if event == LoadEvent::Committed {
+            emit_event(&tx, Event::PageStarted { tab });
+        }
         if let Some(connection) = track_load(view, event, &mut pending.borrow_mut()) {
             publish(&tx, tab, connection);
         }
@@ -261,6 +264,7 @@ pub(super) fn connect_signals(
     let pending = rejected_load.clone();
     let terminated = view.connect_web_process_terminated(move |_, reason| {
         log::warn!("tab {tab}: web process terminated: {reason:?}");
+        emit_event(&tx, Event::PageStopped { tab });
         pending.take();
         publish(&tx, tab, SiteConnection::Unavailable);
     });
