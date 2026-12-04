@@ -610,6 +610,40 @@ mod tests {
     }
 
     #[test]
+    fn invalid_bookmark_urls_do_not_change_saved_rows_or_consume_an_id() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("bookmarks.json");
+        let mut tree = Bookmarks::default();
+        let id = link(&mut tree, "Saved", "https://example.org/research");
+        let original = tree.node(id).unwrap().clone();
+
+        let invalid_url = Some("research/notes".into());
+        let error = tree
+            .edit(id, "Rejected edit".into(), invalid_url.clone())
+            .unwrap_err();
+        assert_eq!(error.to_string(), "enter a complete URL");
+        let error = tree
+            .insert(
+                OTHER,
+                Kind::Bookmark,
+                "Rejected insert".into(),
+                invalid_url,
+                500,
+            )
+            .unwrap_err();
+        assert_eq!(error.to_string(), "enter a complete URL");
+
+        let next = link(&mut tree, "Next", "https://example.org/next");
+        assert_eq!(next, id + 1);
+        tree.save(&path).unwrap();
+        let reopened = Bookmarks::load(&path).unwrap();
+        let children = reopened.children(OTHER);
+        assert_eq!(children.len(), 2);
+        assert_eq!(children[0], &original);
+        assert_eq!((children[1].id, children[1].title.as_str()), (next, "Next"));
+    }
+
+    #[test]
     fn loading_rejects_disconnected_cycles_and_invalid_parents() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("bookmarks.json");
