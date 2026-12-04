@@ -863,6 +863,29 @@ mod tests {
     }
 
     #[test]
+    fn failed_history_rewrite_keeps_loaded_visits_and_indexes() {
+        let temp = TempHistory::new();
+        let mut history = temp.open();
+        history
+            .record_visit("https://notes.test/a", "First", at(1000))
+            .unwrap();
+        history
+            .record_visit("https://notes.test/b", "Second", at(2000))
+            .unwrap();
+        let selected = history.visits[0].clone();
+        let before = history.page("first", None, 0..10, at(3000), |_| 0);
+        let original = fs::read(&temp.path).unwrap();
+        // A directory at the replacement path prevents the snapshot from being installed.
+        let blocked = temp.dir.join("blocked");
+        fs::create_dir(&blocked).unwrap();
+        history.path = blocked;
+        assert!(history.delete_visits(&[selected]).is_err());
+        assert_eq!(history.visits.len(), 2);
+        assert_eq!(history.page("first", None, 0..10, at(3000), |_| 0), before);
+        assert_eq!(fs::read(&temp.path).unwrap(), original);
+    }
+
+    #[test]
     fn deleting_a_visit_then_a_site_keeps_other_visits_after_reopen() {
         let temp = TempHistory::new();
         let mut history = temp.open();

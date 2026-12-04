@@ -62,7 +62,7 @@ impl History {
 
     pub fn delete_visits(&mut self, visits: &[Visit]) -> Result<(), String> {
         let keys: HashSet<_> = visits.iter().map(|visit| visit.id).collect();
-        self.rewrite_without(|visit| keys.contains(&visit.id))
+        self.rewrite_without(&keys)
     }
 
     pub fn plan_site_deletion(&self, visits: &[Visit]) -> Option<SiteDeletion> {
@@ -78,17 +78,18 @@ impl History {
         })
     }
 
-    fn rewrite_without(&mut self, delete: impl Fn(&Visit) -> bool) -> Result<(), String> {
-        let kept: Vec<_> = self
+    fn rewrite_without(&mut self, deleted: &HashSet<usize>) -> Result<(), String> {
+        if !self.visits.iter().any(|visit| deleted.contains(&visit.id)) {
+            return Ok(());
+        }
+        let kept = self
             .visits
             .iter()
-            .filter(|visit| !delete(visit))
-            .cloned()
-            .collect();
-        if kept.len() != self.visits.len() {
-            write_history_snapshot(&self.path, &kept)?;
-            self.replace_visits(kept);
-        }
+            .filter(|visit| !deleted.contains(&visit.id));
+        write_history_snapshot(&self.path, kept)?;
+        let mut visits = std::mem::take(&mut self.visits);
+        visits.retain(|visit| !deleted.contains(&visit.id));
+        self.replace_visits(visits);
         Ok(())
     }
 }
@@ -126,7 +127,7 @@ impl SiteDeletion {
     }
 
     pub fn commit(self, history: &mut History) -> Result<(), String> {
-        history.rewrite_without(|visit| self.candidate_ids.contains(&visit.id))
+        history.rewrite_without(&self.candidate_ids)
     }
 }
 
@@ -168,7 +169,10 @@ fn group_days<'a>(
     days
 }
 
-fn write_history_snapshot(path: &Path, visits: &[Visit]) -> Result<(), String> {
+fn write_history_snapshot<'a>(
+    path: &Path,
+    visits: impl IntoIterator<Item = &'a Visit>,
+) -> Result<(), String> {
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -182,7 +186,10 @@ fn write_history_snapshot(path: &Path, visits: &[Visit]) -> Result<(), String> {
     Ok(())
 }
 
-fn write_visit_lines(file: &mut std::fs::File, visits: &[Visit]) -> std::io::Result<()> {
+fn write_visit_lines<'a>(
+    file: &mut std::fs::File,
+    visits: impl IntoIterator<Item = &'a Visit>,
+) -> std::io::Result<()> {
     let mut writer = BufWriter::new(file);
     for visit in visits {
         serde_json::to_writer(&mut writer, visit)?;
