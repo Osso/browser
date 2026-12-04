@@ -538,11 +538,20 @@ fn suggestion_haystack(visit: &Visit) -> String {
     let normalized = scheme_free_url
         .strip_prefix("www.")
         .unwrap_or(scheme_free_url);
-    format!(
-        "{}\n{}",
-        normalized.to_lowercase(),
-        visit.title.to_lowercase()
-    )
+    if normalized.is_ascii() && visit.title.is_ascii() {
+        let mut combined = String::with_capacity(normalized.len() + 1 + visit.title.len());
+        combined.push_str(normalized);
+        combined.push('\n');
+        combined.push_str(&visit.title);
+        combined.make_ascii_lowercase();
+        combined
+    } else {
+        format!(
+            "{}\n{}",
+            normalized.to_lowercase(),
+            visit.title.to_lowercase()
+        )
+    }
 }
 
 fn timestamp_ms(time: SystemTime) -> Result<i64, String> {
@@ -1628,6 +1637,26 @@ mod tests {
             matches.autofill.as_deref(),
             Some("http://[2001:db8::a]:8101/")
         );
+    }
+
+    #[test]
+    fn suggestions_match_ascii_and_unicode_titles_and_paths() {
+        let temp = TempHistory::new();
+        let mut history = temp.open();
+        history
+            .record_visit("https://www.notes.test/ARCHIVE", "Map OF Paris", at(1000))
+            .unwrap();
+        history
+            .record_visit("https://notes.test/İstanbul", "ΟΣ", at(2000))
+            .unwrap();
+        for (query, title) in [
+            ("notes archive paris", "Map OF Paris"),
+            ("i\u{0307}stanbul ος", "ΟΣ"),
+        ] {
+            let result = history.suggestions(query, 10, at(3000));
+            assert_eq!(result.visits.len(), 1);
+            assert_eq!(result.visits[0].title, title);
+        }
     }
 
     #[test]
