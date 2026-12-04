@@ -154,14 +154,30 @@ fn main() -> Result<()> {
 mod tests {
     use super::*;
 
+    const PLACES_SCHEMA: &str = "
+        CREATE TABLE moz_places (id INTEGER PRIMARY KEY, url TEXT);
+        CREATE TABLE moz_bookmarks (id INTEGER PRIMARY KEY, parent INTEGER, guid TEXT,
+            type INTEGER, title TEXT, fk INTEGER, position INTEGER, dateAdded INTEGER);";
+
+    fn create_places(path: &Path, rows: &str) {
+        let output = Command::new("sqlite3")
+            .args(["-batch", "-init", "/dev/null"])
+            .arg(path)
+            .args([PLACES_SCHEMA, rows])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
     #[test]
     fn imports_a_synthetic_places_copy_in_order_without_modifying_it() {
         let dir = tempfile::tempdir().unwrap();
         let database = dir.path().join("places.sqlite");
-        let schema = "
-            CREATE TABLE moz_places (id INTEGER PRIMARY KEY, url TEXT);
-            CREATE TABLE moz_bookmarks (id INTEGER PRIMARY KEY, parent INTEGER, guid TEXT,
-                type INTEGER, title TEXT, fk INTEGER, position INTEGER, dateAdded INTEGER);
+        let rows = "
             INSERT INTO moz_places VALUES
                 (1, 'https://example.org/atlas'), (2, 'https://example.org/birch'),
                 (3, 'https://example.org/cedar'), (4, 'https://example.org/dune'),
@@ -179,12 +195,7 @@ mod tests {
                 (13, 2, 'cedar_______', 1, 'Cedar', 3, 0, 104),
                 (14, 4, 'dune________', 1, 'Dune', 4, 0, 105),
                 (15, 5, 'fjord_______', 1, 'Fjord', 5, 0, 106);";
-        let status = Command::new("sqlite3")
-            .arg(&database)
-            .arg(schema)
-            .status()
-            .unwrap();
-        assert!(status.success());
+        create_places(&database, rows);
         let original = std::fs::read(&database).unwrap();
         let result = import_firefox_places(&database).unwrap();
         let output = dir.path().join("bookmarks.json");
@@ -208,5 +219,32 @@ mod tests {
         let mobile = tree.children(OTHER)[1];
         assert_eq!(mobile.title, "Mobile Bookmarks");
         assert_eq!(tree.children(mobile.id)[0].title, "Fjord");
+    }
+
+    #[test]
+    fn rejects_a_bookmark_without_a_joined_url_and_keeps_the_database_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let database = dir.path().join("places.sqlite");
+        create_places(
+            &database,
+            "INSERT INTO moz_bookmarks VALUES
+                (1, 0, 'root________', 2, '', NULL, 0, 0),
+                (2, 1, 'menu________', 2, '', NULL, 0, 0),
+                (3, 1, 'toolbar_____', 2, '', NULL, 1, 0),
+                (4, 1, 'unfiled_____', 2, '', NULL, 2, 0),
+                (42, 3, 'missing_____', 1, 'Missing URL', 99, 0, 100);",
+        );
+        let original = std::fs::read(&database).unwrap();
+
+        let error = import_firefox_places(&database)
+            .err()
+            .expect("reject a missing URL");
+
+        assert_eq!(error.to_string(), "import Firefox bookmark 42");
+        assert_eq!(
+            error.root_cause().to_string(),
+            "URL does not match bookmark type"
+        );
+        assert_eq!(std::fs::read(&database).unwrap(), original);
     }
 }
