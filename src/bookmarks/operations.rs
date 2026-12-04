@@ -175,12 +175,7 @@ impl Bookmarks {
         path: &mut Vec<BookmarkId>,
         mut parent: Option<BookmarkId>,
     ) {
-        let folders: HashMap<_, _> = self
-            .nodes
-            .iter()
-            .filter(|node| node.kind == Kind::Folder)
-            .map(|node| (node.id, node.parent))
-            .collect();
+        let folders = self.folder_parent_index();
         while let Some(id) = parent {
             let Some(&next) = folders.get(&id) else { break };
             path.push(id);
@@ -208,25 +203,37 @@ impl Bookmarks {
         counts
     }
 
+    fn folder_parent_index(&self) -> HashMap<BookmarkId, Option<BookmarkId>> {
+        self.nodes
+            .iter()
+            .filter(|node| node.kind == Kind::Folder)
+            .map(|node| (node.id, node.parent))
+            .collect()
+    }
+
     pub fn open_rows(&self, urls: &HashSet<&str>) -> HashSet<BookmarkId> {
         let mut open = HashSet::new();
+        // Short walks cost less than constructing the index.
+        const DIRECT_LOOKUPS: usize = 64;
+        let mut lookups = 0;
+        let mut index = None;
+        let mut parent_of = |id| {
+            if lookups < DIRECT_LOOKUPS {
+                lookups += 1;
+                return self.node(id).and_then(|folder| folder.parent);
+            }
+            index
+                .get_or_insert_with(|| self.folder_parent_index())
+                .get(&id)
+                .copied()
+                .flatten()
+        };
         for node in &self.nodes {
             if node.url.as_deref().is_some_and(|url| urls.contains(url)) {
-                self.mark_open_branch(node, &mut open);
+                mark_open_branch(node, &mut open, &mut parent_of);
             }
         }
         open
-    }
-
-    fn mark_open_branch(&self, node: &Node, open: &mut HashSet<BookmarkId>) {
-        open.insert(node.id);
-        let mut next = node.parent;
-        while let Some(parent) = next {
-            if !open.insert(parent) {
-                break;
-            }
-            next = self.node(parent).and_then(|folder| folder.parent);
-        }
     }
 
     /// Counts links without sorting them by their addition timestamps.
@@ -666,6 +673,21 @@ impl Bookmarks {
             }
         }
         tabs
+    }
+}
+
+fn mark_open_branch(
+    node: &Node,
+    open: &mut HashSet<BookmarkId>,
+    parent_of: &mut impl FnMut(BookmarkId) -> Option<BookmarkId>,
+) {
+    open.insert(node.id);
+    let mut next = node.parent;
+    while let Some(parent) = next {
+        if !open.insert(parent) {
+            break;
+        }
+        next = parent_of(parent);
     }
 }
 
@@ -1601,6 +1623,35 @@ mod tests {
         assert_eq!(tree.folder_counts()[&OTHER], 4);
         let open = tree.open_rows(&HashSet::from(["https://example.test/third"]));
         assert_eq!(open, HashSet::from([third, nested, folder, OTHER]));
+    }
+
+    #[test]
+    fn open_rows_highlights_many_distinct_nested_folders_after_ancestor_indexing() {
+        let mut tree = Bookmarks::default();
+        let mut expected = HashSet::from([OTHER]);
+        let url = "https://example.test/shared";
+        for index in 0..70 {
+            let folder = tree
+                .insert(OTHER, Kind::Folder, format!("Folder {index}"), None, 1)
+                .unwrap();
+            let inner = tree
+                .insert(folder, Kind::Folder, "Nested".into(), None, 1)
+                .unwrap();
+            let link = tree
+                .insert(inner, Kind::Bookmark, "Open".into(), Some(url.into()), 1)
+                .unwrap();
+            tree.insert(
+                inner,
+                Kind::Bookmark,
+                "Closed".into(),
+                Some("https://example.test/closed".into()),
+                1,
+            )
+            .unwrap();
+            expected.extend([folder, inner, link]);
+        }
+        assert_eq!(tree.open_rows(&HashSet::from([url])), expected);
+        assert!(tree.open_rows(&HashSet::new()).is_empty());
     }
 
     #[test]
