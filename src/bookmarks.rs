@@ -187,14 +187,22 @@ impl Bookmarks {
         &self,
         include: impl Fn(&Node) -> bool,
     ) -> HashMap<BookmarkId, Vec<&Node>> {
+        let mut lists = self.unordered_child_lists(include);
+        for list in lists.values_mut() {
+            list.sort_by_key(|node| node.index);
+        }
+        lists
+    }
+
+    fn unordered_child_lists(
+        &self,
+        include: impl Fn(&Node) -> bool,
+    ) -> HashMap<BookmarkId, Vec<&Node>> {
         let mut lists: HashMap<_, Vec<_>> = HashMap::new();
         for node in self.nodes.iter().filter(|node| include(node)) {
             if let Some(parent) = node.parent {
                 lists.entry(parent).or_default().push(node);
             }
-        }
-        for list in lists.values_mut() {
-            list.sort_by_key(|node| node.index);
         }
         lists
     }
@@ -399,7 +407,7 @@ impl Bookmarks {
         if !self.is_folder(root) {
             return ids;
         }
-        let children = self.child_lists();
+        let children = self.unordered_child_lists(|_| true);
         let mut folders = vec![root];
         while let Some(folder) = folders.pop() {
             let Some(nodes) = children.get(&folder) else {
@@ -634,6 +642,28 @@ mod tests {
             tree.delete(999).unwrap_err().to_string(),
             "bookmark is missing or is a root"
         );
+        tree.validate().unwrap();
+    }
+
+    #[test]
+    fn deleting_folder_handles_children_stored_before_their_parent() {
+        let mut tree = Bookmarks::default();
+        let early = link(&mut tree, "Early", "https://example.test/early");
+        let late = folder(&mut tree, OTHER, "Late");
+        let nested = folder(&mut tree, late, "Nested");
+        let keep = link(&mut tree, "Keep", "https://example.test/keep");
+        tree.move_to(early, Drop::Inside(nested)).unwrap();
+        tree.delete(late).unwrap();
+        assert_eq!(
+            tree.children(OTHER)
+                .iter()
+                .map(|node| (node.id, node.index))
+                .collect::<Vec<_>>(),
+            [(keep, 0)]
+        );
+        for id in [early, late, nested] {
+            assert!(tree.node(id).is_none());
+        }
         tree.validate().unwrap();
     }
 
