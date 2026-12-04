@@ -591,14 +591,16 @@ mod tests {
         }
         let id = link(&mut tree, "Old", "https://example.org");
         tree.save_new(&path).unwrap();
+        let original = fs::read(&path).unwrap();
         tree.edit(id, "New".into(), Some("https://example.net".into()))
             .unwrap();
-        assert!(tree.save_new(&path).is_err());
-        assert!(
-            Bookmarks::load(&path)
-                .unwrap()
-                .contains_url("https://example.org")
-        );
+
+        let error = tree.save_new(&path).unwrap_err();
+        let cause = error.root_cause().downcast_ref::<std::io::Error>().unwrap();
+        assert_eq!(cause.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+
         tree.save(&path).unwrap();
         let saved = Bookmarks::load(&path).unwrap();
         let entry = saved.node(id).unwrap();
