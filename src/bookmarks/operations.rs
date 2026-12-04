@@ -315,17 +315,21 @@ impl Bookmarks {
                 .into_iter()
                 .collect();
         }
-        let branches = self.ordered_selection(ids, true);
-        let folders: HashSet<_> = branches
-            .iter()
-            .filter(|node| node.kind == Kind::Folder)
-            .map(|node| node.id)
-            .collect();
-        branches
-            .into_iter()
-            .filter(|node| node.parent.is_some_and(|parent| !folders.contains(&parent)))
-            .map(|node| node.id)
-            .collect()
+        if ids.is_empty() {
+            return Vec::new();
+        }
+        let selected: HashSet<_> = ids.iter().copied().collect();
+        let mut roots = Vec::new();
+        self.visit_rows(None, |node, _, _| {
+            if !selected.contains(&node.id) {
+                return true;
+            }
+            if node.parent.is_some() {
+                roots.push(node.id);
+            }
+            false
+        });
+        roots
     }
 
     pub fn move_selected(&mut self, ids: &[BookmarkId], target: Drop) -> Result<()> {
@@ -1363,6 +1367,28 @@ mod tests {
         assert_eq!(tree.children(MENU)[0].id, branch);
         assert_eq!(tree.children(branch)[0].id, nested);
         assert_eq!(tree.children(nested)[0].id, leaf);
+        tree.validate().unwrap();
+    }
+
+    #[test]
+    fn moving_multiple_selections_skips_selected_fixed_root_and_its_descendants() {
+        use super::super::{MENU, TOOLBAR};
+
+        let mut tree = Bookmarks::default();
+        let kept = tree
+            .insert(OTHER, Kind::Folder, "Kept".into(), None, 1)
+            .unwrap();
+        let leaf = tree
+            .insert(kept, Kind::Separator, String::new(), None, 2)
+            .unwrap();
+        let moved = tree
+            .insert(TOOLBAR, Kind::Folder, "Moved".into(), None, 3)
+            .unwrap();
+        tree.move_selected(&[leaf, moved, OTHER, kept, moved, 999], Drop::Inside(MENU))
+            .unwrap();
+        assert_eq!(tree.children(MENU)[0].id, moved);
+        assert_eq!(tree.children(OTHER)[0].id, kept);
+        assert_eq!(tree.children(kept)[0].id, leaf);
         tree.validate().unwrap();
     }
 
