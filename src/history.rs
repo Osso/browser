@@ -688,6 +688,36 @@ mod tests {
     }
 
     #[test]
+    fn text_search_pages_skip_nonmatches_without_reordering_ties() {
+        let temp = TempHistory::new();
+        let mut history = temp.open();
+        for (time, path, title) in [
+            (5_000, "home", "Home"),
+            (3_000, "first", "Atlas first tie"),
+            (3_000, "second", "Atlas second tie"),
+            (2_000, "other", "Other"),
+            (1_000, "ATLAS-archive", "Archive"),
+            (0, "old", "Old"),
+        ] {
+            let url = format!("https://notes.test/{path}");
+            history.record_visit(&url, title, at(time)).unwrap();
+        }
+        let page = |range| {
+            let (days, more) = history.page("aTlAs", None, range, at(6_000), |_| 0);
+            let titles: Vec<_> = days
+                .into_iter()
+                .flat_map(|day| day.visits)
+                .map(|visit| visit.title)
+                .collect();
+            (titles, more)
+        };
+        assert_eq!(page(0..1), (vec!["Atlas first tie".into()], true));
+        assert_eq!(page(1..2), (vec!["Atlas second tie".into()], true));
+        assert_eq!(page(2..3), (vec!["Archive".into()], false));
+        assert_eq!(page(3..4), (vec![], false));
+    }
+
+    #[test]
     fn unfiltered_offsets_preserve_ties_and_boundary_day_counts() {
         let temp = TempHistory::new();
         let mut history = temp.open();
