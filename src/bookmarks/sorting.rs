@@ -89,16 +89,13 @@ fn selected_nodes<'a>(tree: &'a Bookmarks, ids: &[BookmarkId]) -> Vec<&'a Node> 
     if let [id] = ids {
         return tree.node(*id).into_iter().collect();
     }
-    let wanted: HashSet<_> = ids.iter().copied().collect();
-    let matches: HashMap<_, _> = tree
-        .nodes
-        .iter()
-        .filter(|node| wanted.contains(&node.id))
-        .map(|node| (node.id, node))
-        .collect();
-    ids.iter()
-        .filter_map(|id| matches.get(id).copied())
-        .collect()
+    let mut matches: HashMap<_, _> = ids.iter().map(|&id| (id, None)).collect();
+    for node in &tree.nodes {
+        if let Some(matched) = matches.get_mut(&node.id) {
+            *matched = Some(node);
+        }
+    }
+    ids.iter().filter_map(|id| matches[id]).collect()
 }
 
 fn sorted_siblings(
@@ -265,13 +262,18 @@ mod tests {
         let first = link(&mut tree, OTHER, "Alpha", "https://first.test");
         let untouched = link(&mut tree, OTHER, "Untouched", "https://untouched.test");
         let second = link(&mut tree, OTHER, "Alpha", "https://second.test");
+        let visits = std::cell::RefCell::new(Vec::new());
         tree.sort_selected(
             &[second, zulu, 999, first, second],
-            |_| false,
+            |id| {
+                visits.borrow_mut().push(id);
+                false
+            },
             Sort::Title,
             false,
         )
         .unwrap();
+        assert_eq!(visits.into_inner(), [second, first, zulu]);
         assert_eq!(ids(&tree, OTHER), [first, second, zulu, untouched]);
         tree.validate().unwrap();
     }
