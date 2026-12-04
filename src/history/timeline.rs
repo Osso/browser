@@ -73,7 +73,7 @@ impl Timeline {
         domain: Option<&'a str>,
         offset: usize,
     ) -> impl Iterator<Item = &'a Visit> + 'a {
-        let host = domain.and_then(|domain| self.hosts.get(domain));
+        let host = domain.filter(|domain| self.hosts.contains(*domain));
         let needle = if domain.is_none() {
             filter.to_lowercase()
         } else {
@@ -128,12 +128,9 @@ fn lowercase_search_key(text: &str) -> Option<String> {
 }
 
 impl SearchTerms {
-    fn matches(&self, visit: &Visit, needle: &str, host: Option<&Rc<str>>) -> bool {
+    fn matches(&self, visit: &Visit, needle: &str, host: Option<&str>) -> bool {
         if let Some(host) = host {
-            return self
-                .host
-                .as_ref()
-                .is_some_and(|candidate| Rc::ptr_eq(candidate, host));
+            return self.host.as_deref() == Some(host);
         }
         needle.is_empty()
             || self
