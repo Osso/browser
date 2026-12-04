@@ -66,10 +66,12 @@ impl History {
     }
 
     pub fn plan_site_deletion(&self, visits: &[Visit]) -> Option<SiteDeletion> {
-        let prefixes: HashSet<_> = visits
-            .iter()
-            .filter_map(|visit| site_prefix(&visit.url).map(str::to_owned))
-            .collect();
+        let prefixes = compact_site_prefixes(
+            visits
+                .iter()
+                .filter_map(|visit| site_prefix(&visit.url).map(str::to_owned))
+                .collect(),
+        );
         (!prefixes.is_empty()).then_some(SiteDeletion {
             prefixes,
             candidate_ids: HashSet::new(),
@@ -94,7 +96,7 @@ impl History {
 }
 
 pub struct SiteDeletion {
-    prefixes: HashSet<String>,
+    prefixes: Vec<String>,
     candidate_ids: HashSet<usize>,
     next: usize,
     end: usize,
@@ -110,11 +112,7 @@ impl SiteDeletion {
             .take(batch_size);
         for visit in batch {
             self.next = visit.id + 1;
-            if self
-                .prefixes
-                .iter()
-                .any(|prefix| visit.url.starts_with(prefix))
-            {
+            if matches_site_prefix(&self.prefixes, &visit.url) {
                 self.candidate_ids.insert(visit.id);
             }
         }
@@ -128,6 +126,31 @@ impl SiteDeletion {
     pub fn commit(self, history: &mut History) -> Result<(), String> {
         history.rewrite_without(&self.candidate_ids)
     }
+}
+
+fn compact_site_prefixes(mut prefixes: Vec<String>) -> Vec<String> {
+    prefixes.sort_unstable();
+    let mut disjoint: Vec<String> = Vec::new();
+    for prefix in prefixes {
+        if disjoint
+            .last()
+            .is_none_or(|previous| !prefix.starts_with(previous))
+        {
+            disjoint.push(prefix);
+        }
+    }
+    disjoint
+}
+
+fn matches_site_prefix(prefixes: &[String], url: &str) -> bool {
+    // A linear scan is cheaper for small selections.
+    if prefixes.len() <= 16 {
+        return prefixes.iter().any(|prefix| url.starts_with(prefix));
+    }
+    // No stored prefix covers another, so only the preceding prefix can match.
+    let end = prefixes.partition_point(|prefix| prefix.as_str() <= url);
+    end.checked_sub(1)
+        .is_some_and(|index| url.starts_with(&prefixes[index]))
 }
 
 fn site_prefix(url: &str) -> Option<&str> {

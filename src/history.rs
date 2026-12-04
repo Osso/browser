@@ -1026,6 +1026,50 @@ mod tests {
     }
 
     #[test]
+    fn deleting_many_sites_preserves_literal_prefixes_and_post_plan_visits() {
+        let temp = TempHistory::new();
+        let mut history = temp.open();
+        for i in 0..20 {
+            let url = format!("https://site{i}.test/page");
+            history
+                .record_visit(&url, "Selected", at(i * 1000))
+                .unwrap();
+        }
+        for (timestamp, url, title) in [
+            (20000, "https://site1.test.more/page", "Covered site"),
+            (
+                21000,
+                "https://site1.test.more-extra/page",
+                "Covered prefix",
+            ),
+            (22000, "https://site1.test/other", "Other page"),
+            (23000, "http://site1.test/page", "Other scheme"),
+            (24000, "https://site20.test/page", "Other site"),
+            (25000, "https://unrelated.test/site1.test", "Other path"),
+        ] {
+            history.record_visit(url, title, at(timestamp)).unwrap();
+        }
+        let selected = history.visits[..21].to_vec();
+        let mut deletion = history.plan_site_deletion(&selected).unwrap();
+        assert!(!deletion.scan_batch(&history, 10));
+        history
+            .record_visit("https://site1.test/new", "New visit", at(30000))
+            .unwrap();
+        assert!(!deletion.scan_batch(&history, 10));
+        assert!(deletion.scan_batch(&history, 10));
+        deletion.commit(&mut history).unwrap();
+        let remaining = temp.open();
+        assert_eq!(
+            remaining
+                .visits
+                .iter()
+                .map(|visit| visit.title.as_str())
+                .collect::<Vec<_>>(),
+            ["Other scheme", "Other site", "Other path", "New visit"]
+        );
+    }
+
+    #[test]
     fn record_load_round_trip() {
         let temp = TempHistory::new();
         let mut history = temp.open();
