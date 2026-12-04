@@ -40,26 +40,29 @@ impl SiteZoom {
     }
 
     pub(super) fn level(&self, uri: &str) -> f64 {
-        hostname(uri)
-            .and_then(|host| self.levels.get(&host).copied())
+        parse_web_url(uri)
+            .and_then(|url| self.levels.get(url.host_str()?).copied())
             .unwrap_or(DEFAULT_LEVEL)
     }
 
     pub(super) fn remember(&mut self, uri: &str, level: f64) -> Result<()> {
-        let Some(host) = hostname(uri) else {
+        let Some(url) = parse_web_url(uri) else {
+            return Ok(());
+        };
+        let Some(host) = url.host_str() else {
             return Ok(());
         };
         let level = normalize_level(level);
-        let previous = self.levels.get(&host).copied().unwrap_or(DEFAULT_LEVEL);
+        let previous = self.levels.get(host).copied().unwrap_or(DEFAULT_LEVEL);
         if previous == level {
             return Ok(());
         }
 
         let mut levels = self.levels.clone();
         if level == DEFAULT_LEVEL {
-            levels.remove(&host);
+            levels.remove(host);
         } else {
-            levels.insert(host, level);
+            levels.insert(host.to_owned(), level);
         }
         if let Some(path) = &self.path {
             crate::session::write_atomic(path, |file| Ok(serde_json::to_writer(file, &levels)?))?;
@@ -69,12 +72,9 @@ impl SiteZoom {
     }
 }
 
-fn hostname(uri: &str) -> Option<String> {
+fn parse_web_url(uri: &str) -> Option<Url> {
     let url = Url::parse(uri).ok()?;
-    if !matches!(url.scheme(), "http" | "https") {
-        return None;
-    }
-    url.host_str().map(str::to_owned)
+    matches!(url.scheme(), "http" | "https").then_some(url)
 }
 
 fn normalize_level(level: f64) -> f64 {
