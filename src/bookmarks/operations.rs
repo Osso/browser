@@ -488,13 +488,23 @@ impl Bookmarks {
         let destination = restore_destination(node, self.node(node.id).is_some(), |parent| {
             self.is_folder(parent)
         })?;
-        let mut siblings = self
+        let mut index = 0;
+        for sibling in self
             .nodes
-            .iter()
-            .enumerate()
-            .filter_map(|(position, node)| (node.parent == Some(destination)).then_some(position))
-            .collect();
-        self.restore_node(node, destination, &mut siblings);
+            .iter_mut()
+            .filter(|sibling| sibling.parent == Some(destination))
+        {
+            if sibling.index < node.index {
+                index += 1;
+            } else {
+                sibling.index += 1;
+            }
+        }
+        self.nodes.push(Node {
+            parent: Some(destination),
+            index,
+            ..node.clone()
+        });
         Ok(())
     }
 
@@ -1545,6 +1555,27 @@ mod tests {
             tree.restore_deleted(&deleted).unwrap_err().to_string(),
             "bookmark already exists"
         );
+    }
+
+    #[test]
+    fn undo_one_bookmark_appends_when_its_saved_position_is_no_longer_available() {
+        let mut tree = Bookmarks::default();
+        let [first, removed, survivor, saved] =
+            ["First", "Removed", "Survivor", "Saved"].map(|title| {
+                tree.insert(OTHER, Kind::Folder, title.into(), None, 1)
+                    .unwrap()
+            });
+        let undo = tree.delete_selected(&[saved]).unwrap();
+        tree.delete_selected(&[first, removed]).unwrap();
+        tree.restore_deleted(&undo).unwrap();
+
+        let children: Vec<_> = tree
+            .children(OTHER)
+            .into_iter()
+            .map(|node| (node.id, node.index))
+            .collect();
+        assert_eq!(children, [(survivor, 0), (saved, 1)]);
+        tree.validate().unwrap();
     }
 
     #[test]
