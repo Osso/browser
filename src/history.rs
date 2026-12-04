@@ -2143,15 +2143,50 @@ mod tests {
     }
 
     #[test]
-    fn clear_truncates_file_and_memory() {
+    fn clearing_history_resets_search_and_does_not_reuse_active_deletion_ids() {
         let temp = TempHistory::new();
         let mut history = temp.open();
+        let now = at(3_000);
+        let old_url = "https://archive.test/old";
         history
-            .record_visit("https://a", "A", at(1_000_000))
+            .record_visit(old_url, "Old visit", at(1_000))
             .unwrap();
+        let stale = history.days("old visit", now, |_| 0)[0].visits.clone();
+        assert_eq!(
+            history.suggestions("archive", 5, now).autofill.as_deref(),
+            Some("https://archive.test/")
+        );
+        let mut deletion = history.plan_site_deletion(&stale).unwrap();
+        assert!(deletion.scan_batch(&history, 1));
+
         history.clear().unwrap();
-        assert!(history.visits.is_empty());
         assert_eq!(fs::read_to_string(&temp.path).unwrap(), "");
-        assert!(temp.open().visits.is_empty());
+        assert!(history.days("", now, |_| 0).is_empty());
+        assert_eq!(
+            history.page("", Some("archive.test"), 0..1, now, |_| 0),
+            (vec![], false)
+        );
+        assert_eq!(
+            history.suggestions("archive", 5, now),
+            Suggestions::default()
+        );
+        assert!(temp.open().days("", now, |_| 0).is_empty());
+
+        history
+            .record_visit("https://archive.test/new", "New visit", at(2_000))
+            .unwrap();
+        assert!(deletion.scan_batch(&history, 1));
+        deletion.commit(&mut history).unwrap();
+        let reopened = temp.open();
+        for store in [&history, &reopened] {
+            assert!(store.days("old visit", now, |_| 0).is_empty());
+            let (days, more) = store.page("", Some("archive.test"), 0..1, now, |_| 0);
+            assert!(!more);
+            assert_eq!(days[0].visits[0].title, "New visit");
+            assert_eq!(
+                store.suggestions("archive", 5, now).visits[0].title,
+                "New visit"
+            );
+        }
     }
 }
