@@ -119,21 +119,18 @@ impl SiteDeletion {
     /// Scan at most one batch. Do not change history until the scan commits.
     pub fn scan_batch(&mut self, history: &History, batch_size: usize) -> bool {
         let start = history.visits.partition_point(|visit| visit.id < self.next);
-        let batch = history.visits[start..]
-            .iter()
-            .take_while(|visit| visit.id < self.end)
-            .take(batch_size);
+        let remaining = &history.visits[start..];
+        let (batch, rest) = remaining.split_at(batch_size.min(remaining.len()));
         for visit in batch {
+            if visit.id >= self.end {
+                return true;
+            }
             self.next = visit.id + 1;
             if matches_site_prefix(&self.prefixes, &visit.url) {
                 self.candidate_ids.insert(visit.id);
             }
         }
-        let remaining = history.visits.partition_point(|visit| visit.id < self.next);
-        history
-            .visits
-            .get(remaining)
-            .is_none_or(|visit| visit.id >= self.end)
+        rest.first().is_none_or(|visit| visit.id >= self.end)
     }
 
     pub fn commit(self, history: &mut History) -> Result<(), String> {

@@ -1201,6 +1201,43 @@ mod tests {
     }
 
     #[test]
+    fn site_deletion_resumes_after_visits_are_removed_between_batches() {
+        let temp = TempHistory::new();
+        let mut history = temp.open();
+        for (timestamp, url, title) in [
+            (1000, "https://notes.test/first", "Already scanned"),
+            (2000, "https://notes.test/second", "Removed before scan"),
+            (3000, "https://other.test/", "Other site"),
+            (4000, "https://notes.test/third", "Last planned match"),
+        ] {
+            history.record_visit(url, title, at(timestamp)).unwrap();
+        }
+        let removed = history.visits[..2].to_vec();
+        let mut deletion = history.plan_site_deletion(&removed[..1]).unwrap();
+        assert!(!deletion.scan_batch(&history, 1));
+        history.delete_visits(&removed).unwrap();
+        history
+            .record_visit("https://notes.test/new", "Added later", at(5000))
+            .unwrap();
+
+        assert!(!deletion.scan_batch(&history, 0));
+        assert!(!deletion.scan_batch(&history, 1));
+        assert!(deletion.scan_batch(&history, 1));
+        assert!(deletion.scan_batch(&history, 0));
+        assert!(deletion.scan_batch(&history, 1));
+        deletion.commit(&mut history).unwrap();
+        drop(history);
+
+        let reopened = temp.open();
+        let remaining: Vec<_> = reopened
+            .visits
+            .iter()
+            .map(|visit| visit.title.as_str())
+            .collect();
+        assert_eq!(remaining, ["Other site", "Added later"]);
+    }
+
+    #[test]
     fn record_load_round_trip() {
         let temp = TempHistory::new();
         let mut history = temp.open();
