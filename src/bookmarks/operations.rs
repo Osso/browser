@@ -488,37 +488,26 @@ impl Bookmarks {
         let destination = restore_destination(node, self.node(node.id).is_some(), |parent| {
             self.is_folder(parent)
         })?;
-        let mut index = 0;
-        for sibling in self
+        let index = self
             .nodes
             .iter_mut()
             .filter(|sibling| sibling.parent == Some(destination))
-        {
-            if sibling.index < node.index {
-                index += 1;
-            } else {
-                sibling.index += 1;
-            }
-        }
-        self.nodes.push(Node {
-            parent: Some(destination),
-            index,
-            ..node.clone()
-        });
+            .map(|sibling| shift_sibling_for_restore(sibling, node.index))
+            .sum();
+        self.append_restored_node(node, destination, index);
         Ok(())
     }
 
     fn restore_node(&mut self, node: &Node, destination: BookmarkId, siblings: &mut Vec<usize>) {
-        let mut index = 0;
-        for &position in siblings.iter() {
-            let sibling = &mut self.nodes[position];
-            if sibling.index < node.index {
-                index += 1;
-            } else {
-                sibling.index += 1;
-            }
-        }
+        let index = siblings
+            .iter()
+            .map(|&position| shift_sibling_for_restore(&mut self.nodes[position], node.index))
+            .sum();
         siblings.push(self.nodes.len());
+        self.append_restored_node(node, destination, index);
+    }
+
+    fn append_restored_node(&mut self, node: &Node, destination: BookmarkId, index: usize) {
         self.nodes.push(Node {
             parent: Some(destination),
             index,
@@ -741,6 +730,15 @@ fn mark_open_branch(
         }
         next = parent_of(parent);
     }
+}
+
+/// Makes room for a restored bookmark and counts this sibling if it stays before it.
+fn shift_sibling_for_restore(sibling: &mut Node, saved_index: usize) -> usize {
+    if sibling.index < saved_index {
+        return 1;
+    }
+    sibling.index += 1;
+    0
 }
 
 fn restore_destination(
