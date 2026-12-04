@@ -270,6 +270,48 @@ fn import_a_sidebery_snapshot_with_scoped_pins_and_a_folded_tree() {
 }
 
 #[test]
+fn markdown_keeps_panel_order_empty_headings_and_global_pins() {
+    let mut saved = snapshot(fixture_time());
+    let window = &mut saved.windows[0];
+    for id in ["empty", "work"] {
+        window.panels.push(PanelSession {
+            id: id.into(),
+            active_tab: None,
+            hidden: false,
+        });
+    }
+    let mut work_pin = window.tabs[0].clone();
+    work_pin.id = 13;
+    work_pin.panel = "work".into();
+    work_pin.title = "Work pin".into();
+    work_pin.url = "https://example.net/13".into();
+    window.tabs.insert(1, work_pin);
+    saved.global_pins.insert(TabKey(0, 2));
+
+    let rendered = saved.markdown(true);
+    let (_, body) = rendered.split_once('\n').unwrap();
+    assert_eq!(
+        body,
+        concat!(
+            "\n- ## Window 1\n",
+            "  - ### Global pinned tabs\n",
+            "    - 📌 [Pin](<https://example.net/2>)\n",
+            "  - ### Tabs\n",
+            "    - [Atlas](<https://example.net/7>)\n",
+            "      - [Birch](<https://example.net/9>)\n",
+            "        - [Cedar](<https://example.net/11>)\n",
+            "  - ### empty\n",
+            "  - ### work\n",
+            "    - 📌 [Work pin](<https://example.net/13>)\n",
+        )
+    );
+    saved.global_pins.clear();
+    let rendered = saved.markdown(false);
+    assert!(!rendered.contains("### Global pinned tabs"));
+    assert!(rendered.contains("### Tabs\n- 📌 [Pin](<https://example.net/2>)\n"));
+}
+
+#[test]
 fn automatic_snapshot_export_replaces_files_for_the_same_normalized_path() {
     let directory = tempfile::tempdir().unwrap();
     let mut prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
