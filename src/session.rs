@@ -180,6 +180,31 @@ mod tests {
     }
 
     #[test]
+    fn favicon_cache_reuses_identical_bytes_and_keeps_distinct_icons() -> Result<()> {
+        use std::os::unix::fs::MetadataExt as _;
+
+        let dir = tempfile::tempdir()?;
+        let session = dir.path().join("session.json");
+        let first = b"first favicon bytes";
+        let second = b"second favicon bytes";
+        let first_key = cache_favicon(&session, first)?;
+        let first_path = favicon_path(&session, &first_key).unwrap();
+        let original = File::open(&first_path)?;
+
+        assert_eq!(cache_favicon(&session, first)?, first_key);
+        assert_eq!(fs::metadata(&first_path)?.ino(), original.metadata()?.ino());
+        let second_key = cache_favicon(&session, second)?;
+        assert_ne!(second_key, first_key);
+        assert_eq!(fs::read(&first_path)?, first);
+        assert_eq!(
+            fs::read(favicon_path(&session, &second_key).unwrap())?,
+            second
+        );
+        assert_eq!(fs::read_dir(first_path.parent().unwrap())?.count(), 2);
+        Ok(())
+    }
+
+    #[test]
     fn failed_session_replacement_cleans_up_and_can_be_retried() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("session.json");
