@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use gpui_kit::{ClipboardItem, Context, Div, InteractiveElement, Stateful};
 
@@ -144,7 +144,7 @@ fn copy_rows<'a>(
     indented: bool,
     values: impl Fn(TabId) -> Option<CopyValues<'a>>,
 ) -> Vec<(usize, CopyValues<'a>)> {
-    let mut child_depths = HashMap::new();
+    let mut ancestors = Vec::new();
     let mut rows = Vec::new();
     let mut remaining = selected.len();
     for node in tree.session_nodes() {
@@ -155,12 +155,16 @@ fn copy_rows<'a>(
             None
         };
         let depth = if indented {
-            let depth = node
-                .parent
-                .and_then(|parent| child_depths.get(&parent).copied())
-                .unwrap_or(0);
+            // In preorder the parent, if any, is still on the current branch.
+            while ancestors
+                .last()
+                .is_some_and(|&(id, _)| Some(id) != node.parent)
+            {
+                ancestors.pop();
+            }
+            let depth = ancestors.last().map_or(0, |&(_, depth)| depth);
             // An omitted tab passes its inherited depth to its children unchanged.
-            child_depths.insert(node.id, depth + usize::from(value.is_some()));
+            ancestors.push((node.id, depth + usize::from(value.is_some())));
             depth
         } else {
             0
@@ -231,7 +235,9 @@ mod tests {
         tree.insert(6, 1, Placement::PanelEnd);
         tree.set_pinned(6, true);
         tree.fold(1);
-        tree.insert(7, 1, Placement::PanelEnd);
+        tree.insert(7, 0, Placement::LastChildOf(2));
+        tree.insert(8, 1, Placement::PanelEnd);
+        tree.insert(9, 1, Placement::PanelEnd);
         let requested = std::cell::RefCell::new(Vec::new());
         let values = |id| {
             requested.borrow_mut().push(id);
@@ -241,22 +247,24 @@ mod tests {
                     1 => "Root",
                     3 => "Child",
                     5 => "Leaf",
+                    7 => "Sibling",
+                    8 => "Other panel",
                     _ => "Pin",
                 },
                 custom_title: None,
             })
         };
-        let expected = "- Pin\n- Root\n  - Child\n    - Leaf";
+        let expected = "- Pin\n- Root\n  - Child\n    - Leaf\n  - Sibling\n- Other panel";
         let copy = |tree: &TabTree, ids: &[u64]| {
             assert_eq!(
                 format_selection(tree, ids, "%B%T", "  ", "- ", values),
                 expected
             );
-            assert_eq!(requested.take(), [6, 1, 2, 3, 5]);
+            assert_eq!(requested.take(), [6, 1, 2, 3, 5, 7, 8]);
         };
-        copy(&tree, &[5, 3, 2, 1, 6, 3]);
+        copy(&tree, &[8, 7, 5, 3, 2, 1, 6, 3]);
         tree.set_flat(true);
-        copy(&tree, &[5, 3, 2, 1, 6, 99, 3]);
+        copy(&tree, &[8, 7, 5, 3, 2, 1, 6, 99, 3]);
     }
 
     #[test]
