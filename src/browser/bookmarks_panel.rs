@@ -741,6 +741,7 @@ impl Browser {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::rc::Rc;
 
     use super::{BookmarkStore, count_bookmark_search_results, prune_bookmark_icon_cache};
@@ -853,6 +854,48 @@ mod tests {
         prune_bookmark_icon_cache(&tree, &mut icons, &mut queried);
         assert!(icons.is_empty());
         assert_eq!(queried, HashSet::from([queried_only.to_owned()]));
+    }
+
+    #[test]
+    fn failed_bookmark_save_keeps_the_live_snapshot_and_allows_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bookmarks.json");
+        let backup = dir.path().join("original.json");
+        let mut snapshot = Bookmarks::default();
+        let url = "https://example.test/saved";
+        let id = snapshot
+            .insert(
+                OTHER,
+                Kind::Bookmark,
+                "Original".into(),
+                Some(url.into()),
+                1,
+            )
+            .unwrap();
+        snapshot.save(&path).unwrap();
+        let bytes = fs::read(&path).unwrap();
+        let mut store = BookmarkStore {
+            tree: Rc::new(snapshot),
+            path: Ok(path.clone()),
+            loaded: true,
+        };
+        let edit = |tree: &mut Bookmarks| tree.edit(id, "Changed".into(), Some(url.into()));
+
+        // Block the replacement itself, not the creation of the staging file.
+        fs::rename(&path, &backup).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(store.update_and_save(edit).is_err());
+        assert_eq!(store.tree.node(id).unwrap().title, "Original");
+        assert_eq!(fs::read(&backup).unwrap(), bytes);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+
+        fs::remove_dir(&path).unwrap();
+        fs::rename(&backup, &path).unwrap();
+        store.update_and_save(edit).unwrap();
+        assert_eq!(store.tree.node(id).unwrap().title, "Changed");
+        let reloaded = Bookmarks::load(&path).unwrap();
+        assert_eq!(reloaded.node(id), store.tree.node(id));
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]
