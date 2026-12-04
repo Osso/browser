@@ -22,7 +22,8 @@ struct SearchTerms {
 impl Timeline {
     pub(super) fn new(visits: &[Visit]) -> Self {
         let mut ordered: Vec<_> = (0..visits.len()).collect();
-        ordered.sort_by_key(|&index| time_key(&visits[index]));
+        // Visit IDs are unique and break timestamp ties, so stability is unnecessary.
+        ordered.sort_unstable_by_key(|&index| time_key(&visits[index]));
         let mut hosts = HashSet::new();
         let terms = visits
             .iter()

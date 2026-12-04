@@ -700,6 +700,42 @@ mod tests {
     }
 
     #[test]
+    fn reopened_history_orders_out_of_order_records_and_equal_timestamps() {
+        let temp = TempHistory::new();
+        fs::write(
+            &temp.path,
+            concat!(
+                "{\"t\":3000,\"url\":\"https://notes.test/new\",\"title\":\"new\"}\n",
+                "{\"t\":2000,\"url\":\"https://notes.test/first\",\"title\":\"first tie\"}\n",
+                "{\"t\":1000,\"url\":\"https://notes.test/old\",\"title\":\"old\"}\n",
+                "{\"t\":2000,\"url\":\"https://notes.test/second\",\"title\":\"second tie\"}\n",
+            ),
+        )
+        .unwrap();
+        let history = temp.open();
+        let (first, more) = history.page("", None, 0..2, at(4000), |_| 0);
+        assert!(more);
+        assert_eq!(
+            first[0]
+                .visits
+                .iter()
+                .map(|v| v.title.as_str())
+                .collect::<Vec<_>>(),
+            ["new", "first tie"]
+        );
+        let (second, more) = history.page("", None, 2..4, at(4000), |_| 0);
+        assert!(!more);
+        assert_eq!(
+            second[0]
+                .visits
+                .iter()
+                .map(|v| v.title.as_str())
+                .collect::<Vec<_>>(),
+            ["second tie", "old"]
+        );
+    }
+
+    #[test]
     fn domain_filter_tracks_shared_hosts_across_ports_deletion_and_new_visits() {
         let temp = TempHistory::new();
         let mut history = temp.open();
