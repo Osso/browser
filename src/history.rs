@@ -229,10 +229,13 @@ impl History {
 
     fn push_visit(&mut self, visit: Visit) {
         let index = self.visits.len();
-        if !self.urls.contains_key(&visit.url) {
-            self.urls.insert(visit.url.clone(), UrlStats::new(index));
-        }
-        let stats = self.urls.get_mut(&visit.url).expect("inserted above");
+        let stats = match self.urls.get_mut(&visit.url) {
+            Some(stats) => stats,
+            None => self
+                .urls
+                .entry(visit.url.clone())
+                .or_insert_with(|| UrlStats::new(index)),
+        };
         let latest_ms = self
             .visits
             .get(stats.latest)
@@ -1474,6 +1477,9 @@ mod tests {
             ["Match final A", "Match final B"]
         );
         assert!(history.suggestions("https://", 5, at(3)).visits.is_empty());
+        drop(history);
+        let reopened = temp.open();
+        assert_eq!(reopened.suggestions("match ", 2, at(3)).visits, results);
     }
 
     #[test]
