@@ -230,6 +230,9 @@ mod tests {
             [21, 20, 21, 99, 10]
         );
         assert_eq!(tree.branch_roots(&[12, 12]), [12, 12]);
+        tree.insert(22, 2, Placement::LastChildOf(20));
+        assert_eq!(tree.branch_roots(&[22, 12, 20, 10, 20]), [20, 10, 20]);
+        assert_eq!(tree.branch_roots(&[12, 22, 11]), [22, 11]);
     }
 
     #[test]
@@ -634,22 +637,25 @@ impl TabTree {
 
     /// Returns selected branches, omitting any tab already carried by a selected ancestor.
     pub fn branch_roots(&self, ids: &[TabId]) -> Vec<TabId> {
-        let selected: HashSet<_> = ids.iter().copied().collect();
+        let mut selected: HashSet<_> = ids.iter().copied().collect();
         if selected.len() <= 1 {
             return ids.to_vec();
         }
-        let mut covered = HashSet::new();
-        // Parents precede their children, so coverage also passes through unselected rows.
-        for node in &self.nodes {
-            if let Some(parent) = node.parent
-                && (selected.contains(&parent) || covered.contains(&parent))
-            {
-                covered.insert(node.id);
+        let mut index = 0;
+        while let Some(node) = self.nodes.get(index) {
+            if !self.is_parent_at(index) || !selected.contains(&node.id) {
+                index += 1;
+                continue;
             }
+            let end = self.branch_end_at(index);
+            for descendant in &self.nodes[index + 1..end] {
+                selected.remove(&descendant.id);
+            }
+            index = end;
         }
         ids.iter()
             .copied()
-            .filter(|id| !covered.contains(id))
+            .filter(|id| selected.contains(id))
             .collect()
     }
 
