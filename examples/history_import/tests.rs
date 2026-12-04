@@ -178,19 +178,28 @@ fn refuses_places_sidecar_destinations_before_creating_files() {
 }
 
 #[test]
-fn refuses_to_replace_open_history_until_the_browser_closes() {
+fn refuses_to_replace_open_history_even_through_a_symlink() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("places.sqlite");
     let output = dir.path().join("history.jsonl");
+    let alias = dir.path().join("linked-history.jsonl");
     sqlite(&db, &[SCHEMA, VISITS]);
     write_existing(&output);
+    std::os::unix::fs::symlink(&output, &alias).unwrap();
     let before = fs::read(&output).unwrap();
-    let browser = History::open(output.clone()).unwrap();
-    let error = import_history(&db, &output).unwrap_err();
-    assert!(error.to_string().contains("close the browser"), "{error:#}");
-    assert_eq!(fs::read(&output).unwrap(), before);
-    drop(browser);
-    assert_eq!(import_history(&db, &output).unwrap().imported, 3);
+
+    for (browser_path, import_path) in [(&output, &output), (&alias, &output), (&output, &alias)] {
+        let browser = History::open(browser_path.clone()).unwrap();
+        let error = import_history(&db, import_path).unwrap_err();
+        assert!(error.to_string().contains("close the browser"), "{error:#}");
+        assert_eq!(fs::read(&output).unwrap(), before);
+        drop(browser);
+    }
+
+    assert_eq!(import_history(&db, &alias).unwrap().imported, 3);
+    assert_eq!(fs::read_link(&alias).unwrap(), output);
+    let updated = read_existing(&output).unwrap().unwrap();
+    assert_eq!(updated.len(), 5);
 }
 
 #[test]
