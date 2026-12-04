@@ -2143,6 +2143,35 @@ mod tests {
     }
 
     #[test]
+    fn failed_clear_keeps_history_and_search_results() {
+        let temp = TempHistory::new();
+        let mut history = temp.open();
+        history
+            .record_visit("https://notes.test/page", "Saved note", at(1_000))
+            .unwrap();
+        let now = at(2_000);
+        let original = fs::read(&temp.path).unwrap();
+        let (days, more) = history.page("", Some("notes.test"), 0..1, now, |_| 0);
+        assert!(!more);
+        assert_eq!(days[0].visits[0].title, "Saved note");
+        let suggestions = history.suggestions("saved note", 5, now);
+        assert_eq!(suggestions.visits[0].title, "Saved note");
+
+        let blocked = temp.dir.join("blocked");
+        fs::create_dir(&blocked).unwrap();
+        history.path = blocked;
+        assert!(history.clear().is_err());
+
+        assert_eq!(
+            history.page("", Some("notes.test"), 0..1, now, |_| 0),
+            (days.clone(), false)
+        );
+        assert_eq!(history.days("saved note", now, |_| 0), days);
+        assert_eq!(history.suggestions("saved note", 5, now), suggestions);
+        assert_eq!(fs::read(&temp.path).unwrap(), original);
+    }
+
+    #[test]
     fn clearing_history_resets_search_and_does_not_reuse_active_deletion_ids() {
         let temp = TempHistory::new();
         let mut history = temp.open();
