@@ -1063,6 +1063,63 @@ mod tests {
     }
 
     #[test]
+    fn container_cleanup_persists_legacy_and_converted_panel_settings_together() {
+        use crate::panel_layout::{AuxiliaryPanel, AuxiliaryPanelKind, Panel};
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("prefs.toml");
+        let mut prefs = Prefs::load(&path).unwrap();
+        prefs
+            .set(PANEL_CONTAINER_PREFS[1], PrefValue::Str("work".into()))
+            .unwrap();
+        prefs
+            .set(PANEL_CONTAINER_PREFS[2], PrefValue::Str("other".into()))
+            .unwrap();
+        let mut layout = prefs.panel_layout().clone();
+        let panel = Panel {
+            default_container: Some("work".into()),
+            drop_container: Some("other".into()),
+            ..Panel::default()
+        };
+        let live = layout.insert(panel.clone());
+        let converted = layout.insert(panel);
+        layout
+            .replace_tabs_with_bookmarks(
+                converted,
+                AuxiliaryPanel::new(AuxiliaryPanelKind::Bookmarks),
+            )
+            .unwrap();
+        prefs.save_panel_layout(layout.clone()).unwrap();
+        let original = fs::read(&path).unwrap();
+        let previous = directory.path().join("previous.toml");
+        fs::rename(&path, &previous).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(prefs.clear_panel_container("work").is_err());
+        assert_eq!(prefs.panel_layout(), &layout);
+        assert_eq!(prefs.str(PANEL_CONTAINER_PREFS[1]), "work");
+        assert_eq!(fs::read(&previous).unwrap(), original);
+
+        fs::remove_dir(&path).unwrap();
+        fs::rename(previous, &path).unwrap();
+        prefs.clear_panel_container("work").unwrap();
+        let reopened = Prefs::load(&path).unwrap();
+        for store in [&prefs, &reopened] {
+            assert_eq!(store.str(PANEL_CONTAINER_PREFS[1]), "");
+            assert_eq!(store.str(PANEL_CONTAINER_PREFS[2]), "other");
+            let layout = store.panel_layout();
+            let saved = layout
+                .find_auxiliary(converted)
+                .unwrap()
+                .source_tabs
+                .as_ref()
+                .unwrap();
+            for panel in [layout.find(live).unwrap(), saved] {
+                assert_eq!(panel.default_container, None);
+                assert_eq!(panel.drop_container.as_deref(), Some("other"));
+            }
+        }
+    }
+
+    #[test]
     fn failing_to_save_nav_order_preserves_the_layout_and_tokens() {
         let temp = TempDir::new();
         let path = temp.prefs_path();
