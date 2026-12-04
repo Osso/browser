@@ -374,7 +374,6 @@ impl History {
 
 #[derive(Default)]
 struct AutofillScores<'a> {
-    hosts: HashMap<&'a str, u64>,
     origins: HashMap<(&'a str, &'a str), u64>,
 }
 
@@ -388,15 +387,17 @@ impl<'a> AutofillScores<'a> {
 
     fn add(&mut self, url: &'a str, score: u64) {
         if let Some((origin, host)) = origin_and_host(url) {
-            *self.hosts.entry(host).or_default() += score;
             *self.origins.entry((host, origin)).or_default() += score;
         }
     }
 
     /// The most frecent host wins, then its most frecent origin (scheme and port).
     fn best_origin(self) -> Option<String> {
-        let (best_host, _) = self
-            .hosts
+        let mut hosts: HashMap<_, u64> = HashMap::new();
+        for (&(host, _), &score) in &self.origins {
+            *hosts.entry(host).or_default() += score;
+        }
+        let (best_host, _) = hosts
             .into_iter()
             .max_by_key(|&(host, score)| (score, Reverse(host)))?;
         let ((_, origin), _) = self
@@ -1609,6 +1610,23 @@ mod tests {
         let multiword = history.suggestions("atlas page", 3, at(600_000));
         assert!(multiword.autofill.is_none());
         assert_eq!(multiword.visits, result.visits);
+    }
+
+    #[test]
+    fn autofill_breaks_equal_host_and_origin_scores_by_string_order() {
+        let mut scores = AutofillScores::for_query("atlas").unwrap();
+        for url in [
+            "https://atlas-b.test/page",
+            "https://atlas-a.test:8102/page",
+            "https://atlas-b.test/other",
+            "http://atlas-a.test:8101/page",
+        ] {
+            scores.add(url, 100);
+        }
+        assert_eq!(
+            scores.best_origin().as_deref(),
+            Some("http://atlas-a.test:8101/")
+        );
     }
 
     #[test]
