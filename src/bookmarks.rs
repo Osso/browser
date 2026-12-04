@@ -312,18 +312,16 @@ impl Bookmarks {
     }
 
     pub fn delete(&mut self, id: BookmarkId) -> Result<()> {
-        let source = self
-            .node(id)
-            .filter(|node| node.parent.is_some())
-            .context("bookmark is missing or is a root")?;
+        let position = self.removable_position(id)?;
+        let source = &self.nodes[position];
+        if source.kind != Kind::Folder {
+            self.remove_leaf_at(position);
+            return Ok(());
+        }
         let (parent, index) = (source.parent, source.index);
-        let descendants = (source.kind == Kind::Folder).then(|| self.descendant_ids(id));
+        let descendants = self.descendant_ids(id);
         self.nodes.retain_mut(|node| {
-            let removed = node.id == id
-                || descendants
-                    .as_ref()
-                    .is_some_and(|ids| ids.contains(&node.id));
-            if removed {
+            if node.id == id || descendants.contains(&node.id) {
                 return false;
             }
             if node.parent == parent && node.index > index {
@@ -332,6 +330,23 @@ impl Bookmarks {
             true
         });
         Ok(())
+    }
+
+    fn removable_position(&self, id: BookmarkId) -> Result<usize> {
+        self.nodes
+            .iter()
+            .position(|node| node.id == id && node.parent.is_some())
+            .context("bookmark is missing or is a root")
+    }
+
+    fn remove_leaf_at(&mut self, position: usize) -> Node {
+        let removed = self.nodes.remove(position);
+        for node in &mut self.nodes {
+            if node.parent == removed.parent && node.index > removed.index {
+                node.index -= 1;
+            }
+        }
+        removed
     }
 
     pub fn move_to(&mut self, id: BookmarkId, target: Drop) -> Result<()> {

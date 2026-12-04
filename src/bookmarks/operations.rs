@@ -410,7 +410,16 @@ impl Bookmarks {
     }
 
     pub fn delete_selected(&mut self, ids: &[BookmarkId]) -> Result<DeletedBookmarks> {
-        let selected = self.ordered_selection(ids, true);
+        let selected = if let [id] = ids {
+            let position = self.removable_position(*id)?;
+            let node = &self.nodes[position];
+            if node.kind != Kind::Folder {
+                return Ok(DeletedBookmarks(vec![self.remove_leaf_at(position)]));
+            }
+            self.walk_ordered_selection(ids, true, vec![(node, true)])
+        } else {
+            self.ordered_selection(ids, true)
+        };
         let removed: HashMap<_, _> = selected
             .iter()
             .filter(|node| node.parent.is_some())
@@ -1505,8 +1514,25 @@ mod tests {
             false,
         );
         tree.insert_saved(OTHER, &entries, 5).unwrap();
+        let siblings = tree.children(OTHER);
+        let (first, saved, last) = (siblings[0].id, siblings[1].id, siblings[2].id);
+        tree.move_to(first, Drop::After(last)).unwrap();
         let before: Vec<_> = tree.children(OTHER).into_iter().cloned().collect();
-        let deleted = tree.delete_selected(&[before[1].id]).unwrap();
+        for invalid in [OTHER, 999] {
+            assert_eq!(
+                tree.delete_selected(&[invalid]).err().unwrap().to_string(),
+                "bookmark is missing or is a root"
+            );
+        }
+        let deleted = tree.delete_selected(&[saved]).unwrap();
+        assert_eq!(deleted.len(), 1);
+        assert_eq!(
+            tree.children(OTHER)
+                .iter()
+                .map(|node| (node.id, node.index))
+                .collect::<Vec<_>>(),
+            [(last, 0), (first, 1)]
+        );
         tree.restore_deleted(&deleted).unwrap();
         assert_eq!(
             tree.children(OTHER)
