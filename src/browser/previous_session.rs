@@ -60,7 +60,10 @@ impl Browser {
             tabs: self
                 .tree
                 .session_nodes()
-                .map(|node| self.snapshot_tab(node, linked_pins.get(&node.id).copied()))
+                .map(|node| {
+                    let linked_pin = linked_pins.get(&node.id).copied();
+                    self.snapshot_tab(node, linked_pin)
+                })
                 .collect(),
         }
     }
