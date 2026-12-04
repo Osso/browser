@@ -235,15 +235,22 @@ impl Bookmarks {
         root: Option<BookmarkId>,
         matches: impl Fn(&Node) -> bool,
     ) -> usize {
-        let matches = |node: &&Node| node.kind == Kind::Bookmark && matches(node);
-        match root {
-            Some(root) => self
-                .ordered_selection(&[root], true)
-                .into_iter()
-                .filter(matches)
-                .count(),
-            None => self.nodes.iter().filter(matches).count(),
+        let matches = |node: &Node| node.kind == Kind::Bookmark && matches(node);
+        let Some(root) = root else {
+            return self.nodes.iter().filter(|node| matches(node)).count();
+        };
+        let Some(node) = self.node(root) else {
+            return 0;
+        };
+        if node.kind != Kind::Folder {
+            return usize::from(matches(node));
         }
+        let mut count = 0;
+        self.visit_rows(Some(root), |node, _, _| {
+            count += usize::from(matches(node));
+            true
+        });
+        count
     }
 
     pub fn recent(&self, root: Option<BookmarkId>) -> Vec<&Node> {
@@ -1176,6 +1183,34 @@ mod tests {
             2
         );
         assert_eq!(visits.into_inner(), [child, early]);
+    }
+
+    #[test]
+    fn scoped_link_counts_handle_link_separator_empty_and_missing_roots() {
+        let mut tree = Bookmarks::default();
+        let entries =
+            SavedBookmark::from_tabs(&[page(1, None, "first"), page(2, None, "second")], false);
+        tree.insert_saved(OTHER, &entries, 1).unwrap();
+        let first = tree.children(OTHER)[0].id;
+        let sep = tree
+            .insert(OTHER, Kind::Separator, String::new(), None, 1)
+            .unwrap();
+        let empty = tree
+            .insert(OTHER, Kind::Folder, "empty".into(), None, 1)
+            .unwrap();
+        assert_eq!(
+            tree.count_matching_links(Some(first), |node| node.title == "first"),
+            1
+        );
+        assert_eq!(tree.count_matching_links(Some(first), |_| false), 0);
+        for root in [sep, empty, 999] {
+            assert_eq!(
+                tree.count_matching_links(Some(root), |_| panic!("not a link")),
+                0
+            );
+        }
+        assert_eq!(tree.count_matching_links(Some(OTHER), |_| true), 2);
+        assert_eq!(tree.count_matching_links(None, |_| true), 2);
     }
 
     #[test]
