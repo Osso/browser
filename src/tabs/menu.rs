@@ -446,9 +446,19 @@ impl TabTree {
         shown: PanelId,
         eligible: impl Fn(TabId) -> bool,
     ) -> Option<TabId> {
-        let shown_rows = self.rows(shown).into_iter().map(|row| row.id);
-        let pins = self.pinned();
-        let visible = self.visible_unpinned().into_iter().map(|(_, node)| node.id);
+        let shown_rows = self
+            .iter_visible_nodes(!self.flat)
+            .filter(|(_, node)| !node.pinned && node.panel == shown)
+            .map(|(_, node)| node.id);
+        let pins = self
+            .nodes
+            .iter()
+            .filter(|node| node.pinned)
+            .map(|node| node.id);
+        let visible = self
+            .iter_visible_nodes(true)
+            .filter(|(_, node)| !node.pinned)
+            .map(|(_, node)| node.id);
         shown_rows
             .chain(pins)
             .chain(visible)

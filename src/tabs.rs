@@ -989,6 +989,32 @@ mod tests {
     }
 
     #[test]
+    fn successor_fallback_visits_shown_rows_then_pins_then_visible_tree() {
+        let mut tree = tree();
+        tree.insert(6, 1, Placement::PanelStart);
+        tree.insert(7, 1, Placement::PanelEnd);
+        tree.set_pinned(7, true);
+        tree.fold(2);
+        for flat in [false, true] {
+            tree.set_flat(flat);
+            let visited = std::cell::RefCell::new(Vec::new());
+            assert_eq!(
+                tree.successor(999, 0, |id| {
+                    visited.borrow_mut().push(id);
+                    false
+                }),
+                None
+            );
+            let mut expected = vec![1, 2];
+            if flat {
+                expected.push(3);
+            }
+            expected.extend([4, 5, 7, 1, 2, 4, 5, 6]);
+            assert_eq!(visited.into_inner(), expected);
+        }
+    }
+
+    #[test]
     fn sort_moves_whole_subtrees_and_sorts_siblings_independently() {
         let mut tree = tree();
         tree.sort_branches(&[1, 2, 4, 5], false, |a, b| b.cmp(&a));
