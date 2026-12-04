@@ -74,12 +74,75 @@ pub enum TabNavigation {
     Last,
 }
 
+fn next_navigation_target(
+    mut candidates: impl Iterator<Item = TabId>,
+    active: TabId,
+) -> Option<TabId> {
+    let first = candidates.next()?;
+    if first == active || candidates.any(|id| id == active) {
+        candidates.next().or(Some(first))
+    } else {
+        Some(first)
+    }
+}
+
+fn previous_navigation_target(
+    mut candidates: impl Iterator<Item = TabId>,
+    active: TabId,
+) -> Option<TabId> {
+    let first = candidates.next()?;
+    if first == active {
+        return candidates.last().or(Some(first));
+    }
+    let mut previous = first;
+    for id in candidates {
+        if id == active {
+            break;
+        }
+        previous = id;
+    }
+    Some(previous)
+}
+
 type Siblings = (bool, Option<PanelId>, Option<TabId>);
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::tabs::Placement;
+
+    #[test]
+    fn navigation_wraps_and_uses_first_occurrence_including_duplicate_prefix_ids() {
+        use TabNavigation::*;
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::PanelEnd);
+        tree.fold(1);
+        let prefix = vec![3, 9, 3];
+        for (active, navigation, expected) in [
+            (3, Next, Some(9)),
+            (3, Previous, Some(3)),
+            (9, Previous, Some(3)),
+            (1, Previous, Some(3)),
+            (1, Next, Some(3)),
+            (99, Next, Some(3)),
+            (99, Previous, Some(3)),
+            (99, Number(4), Some(1)),
+            (99, Number(0), None),
+            (99, Number(6), None),
+            (99, Last, Some(3)),
+        ] {
+            assert_eq!(
+                tree.navigate(0, active, navigation, prefix.clone()),
+                expected
+            );
+        }
+        assert_eq!(tree.navigate(1, 99, Next, Vec::new()), None);
+        tree.set_flat(true);
+        assert_eq!(tree.navigate(0, 1, Next, Vec::new()), Some(2));
+        assert_eq!(tree.navigate(0, 3, Next, Vec::new()), Some(1));
+    }
 
     #[test]
     fn menu_primary_uses_earliest_selected_target_even_when_first_selection_is_absent() {
@@ -336,22 +399,19 @@ impl TabTree {
         panel: PanelId,
         active: TabId,
         navigation: TabNavigation,
-        mut visible: Vec<TabId>,
+        visible: Vec<TabId>,
     ) -> Option<TabId> {
-        visible.extend(self.rows(panel).into_iter().map(|row| row.id));
-        let last = visible.len().checked_sub(1)?;
-        let current = visible.iter().position(|&id| id == active);
-        let index = match navigation {
-            TabNavigation::Next => current
-                .filter(|&index| index < last)
-                .map_or(0, |index| index + 1),
-            TabNavigation::Previous => current
-                .and_then(|index| index.checked_sub(1))
-                .unwrap_or(last),
-            TabNavigation::Number(number) => number.checked_sub(1)?,
-            TabNavigation::Last => last,
-        };
-        visible.get(index).copied()
+        let rows = self
+            .iter_visible_nodes(!self.flat)
+            .filter(|(_, node)| !node.pinned && node.panel == panel)
+            .map(|(_, node)| node.id);
+        let mut candidates = visible.into_iter().chain(rows);
+        match navigation {
+            TabNavigation::Number(number) => candidates.nth(number.checked_sub(1)?),
+            TabNavigation::Last => candidates.last(),
+            TabNavigation::Next => next_navigation_target(candidates, active),
+            TabNavigation::Previous => previous_navigation_target(candidates, active),
+        }
     }
 
     pub fn position(&self, id: TabId) -> Option<TabPosition> {
