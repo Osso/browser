@@ -122,12 +122,13 @@ impl UrlStats {
     }
 }
 
-/// Updates URL statistics and returns them with the previous latest visit, if any.
-fn index_visit<'a>(
-    urls: &'a mut HashMap<String, UrlStats>,
+/// Updates URL statistics and returns the previous latest visit, if any.
+fn index_visit(
+    urls: &mut HashMap<String, UrlStats>,
     visits: &[Visit],
     index: usize,
-) -> (&'a mut UrlStats, Option<usize>) {
+    update_haystack: bool,
+) -> Option<usize> {
     let visit = &visits[index];
     let stats = match urls.get_mut(&visit.url) {
         Some(stats) => stats,
@@ -138,7 +139,10 @@ fn index_visit<'a>(
     let previous = (stats.latest < index).then_some(stats.latest);
     let latest_ms = previous.map(|previous| visits[previous].timestamp_ms);
     stats.add(index, visit.timestamp_ms, latest_ms);
-    (stats, previous)
+    if update_haystack && stats.latest == index {
+        stats.haystack = suggestion_haystack(visit);
+    }
+    previous
 }
 
 /// Firefox's default frecency buckets: 4, 14, 31 and 90 days.
@@ -233,8 +237,9 @@ impl History {
 
     fn rebuild_indexes(&mut self) {
         self.urls.clear();
+        // During replay, build each search key once after finding the latest visit.
         for index in 0..self.visits.len() {
-            index_visit(&mut self.urls, &self.visits, index);
+            index_visit(&mut self.urls, &self.visits, index, false);
         }
         for stats in self.urls.values_mut() {
             stats.haystack = suggestion_haystack(&self.visits[stats.latest]);
@@ -245,10 +250,7 @@ impl History {
     fn push_visit(&mut self, visit: Visit) {
         let index = self.visits.len();
         self.visits.push(visit);
-        let (stats, previous) = index_visit(&mut self.urls, &self.visits, index);
-        if stats.latest == index {
-            stats.haystack = suggestion_haystack(&self.visits[index]);
-        }
+        let previous = index_visit(&mut self.urls, &self.visits, index, true);
         self.timeline.insert_last(&self.visits, previous);
     }
 
