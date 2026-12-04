@@ -397,39 +397,52 @@ impl Bookmarks {
     }
 
     pub fn restore_deleted(&mut self, deleted: &DeletedBookmarks) -> Result<()> {
+        if deleted.is_empty() {
+            return Ok(());
+        }
+        let mut positions = HashMap::new();
+        let mut children: HashMap<_, Vec<_>> = HashMap::new();
+        for (position, node) in self.nodes.iter().enumerate() {
+            positions.insert(node.id, position);
+            if let Some(parent) = node.parent {
+                children.entry(parent).or_default().push(position);
+            }
+        }
         for node in &deleted.0 {
-            self.restore_node(node)?;
+            ensure!(!positions.contains_key(&node.id), "bookmark already exists");
+            let parent = node.parent.context("cannot restore a root bookmark")?;
+            // A different window can remove the original parent before Undo is pressed.
+            let destination = if positions
+                .get(&parent)
+                .is_some_and(|&position| self.nodes[position].kind == Kind::Folder)
+            {
+                parent
+            } else {
+                OTHER
+            };
+            let siblings = children.entry(destination).or_default();
+            self.restore_node(node, destination, siblings);
+            positions.insert(node.id, self.nodes.len() - 1);
         }
         Ok(())
     }
 
-    fn restore_node(&mut self, node: &Node) -> Result<()> {
-        ensure!(self.node(node.id).is_none(), "bookmark already exists");
-        let parent = node.parent.context("cannot restore a root bookmark")?;
-        // A different window can remove the original parent before Undo is pressed.
-        let destination = if self.is_folder(parent) {
-            parent
-        } else {
-            OTHER
-        };
+    fn restore_node(&mut self, node: &Node, destination: BookmarkId, siblings: &mut Vec<usize>) {
         let mut index = 0;
-        for sibling in self
-            .nodes
-            .iter_mut()
-            .filter(|node| node.parent == Some(destination))
-        {
+        for &position in siblings.iter() {
+            let sibling = &mut self.nodes[position];
             if sibling.index < node.index {
                 index += 1;
             } else {
                 sibling.index += 1;
             }
         }
+        siblings.push(self.nodes.len());
         self.nodes.push(Node {
             parent: Some(destination),
             index,
             ..node.clone()
         });
-        Ok(())
     }
 
     pub fn insert_saved(
@@ -1067,6 +1080,31 @@ mod tests {
             .map(|node| (node.id, node.index))
             .collect();
         assert_eq!(siblings, [(survivor, 0), (last, 1)]);
+        tree.validate().unwrap();
+    }
+
+    #[test]
+    fn undo_restores_rows_before_a_later_duplicate_error() {
+        let mut tree = Bookmarks::default();
+        let entries = ["A", "B", "C", "D", "E"].map(|title| {
+            tree.insert(OTHER, Kind::Folder, title.into(), None, 1)
+                .unwrap()
+        });
+        let [a, b, c, d, e] = entries;
+        let deleted = tree.delete_selected(&[b, d]).unwrap();
+        let last = deleted.0[1].clone();
+        tree.restore_deleted(&DeletedBookmarks(vec![last])).unwrap();
+        assert_eq!(
+            tree.restore_deleted(&deleted).unwrap_err().to_string(),
+            "bookmark already exists"
+        );
+        assert_eq!(
+            tree.children(OTHER)
+                .iter()
+                .map(|node| node.id)
+                .collect::<Vec<_>>(),
+            [a, b, c, e, d]
+        );
         tree.validate().unwrap();
     }
 
