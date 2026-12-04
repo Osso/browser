@@ -54,14 +54,16 @@ impl TabTree {
 
     pub fn expand_command_branch(&mut self, id: TabId, expansion: Expansion) {
         let mut path = vec![id];
-        let mut current = id;
-        while self.is_hidden(current) {
-            let Some(parent) = self.parent(current) else {
-                break;
-            };
-            path.push(parent);
-            current = parent;
+        let mut expansion_len = path.len();
+        if !self.flat {
+            for ancestor in self.ancestor_nodes(id) {
+                path.push(ancestor.id);
+                if ancestor.folded {
+                    expansion_len = path.len();
+                }
+            }
         }
+        path.truncate(expansion_len);
         for branch in path.into_iter().rev() {
             self.expand(branch, expansion);
         }
@@ -244,6 +246,52 @@ mod tests {
         assert_eq!(tree.ordered_unpinned(Some(0), true), [1, 2, 3, 4, 5]);
         assert!(!tree.is_folded(3));
         assert!(tree.is_folded(5));
+    }
+
+    #[test]
+    fn expansion_updates_activity_only_from_the_outermost_fold_to_the_target() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        for (id, parent) in [(2, 1), (3, 2), (4, 3), (5, 4)] {
+            tree.insert(id, 0, Placement::LastChildOf(parent));
+        }
+        tree.fold(2);
+        tree.fold(4);
+        tree.expand_command_branch(
+            5,
+            Expansion {
+                auto_fold: false,
+                keep_recent: 0,
+            },
+        );
+        assert_eq!(
+            tree.rows(0).iter().map(|row| row.id).collect::<Vec<_>>(),
+            [1, 2, 3, 4, 5]
+        );
+        assert_eq!(
+            tree.nodes
+                .iter()
+                .map(|node| node.last_used)
+                .collect::<Vec<_>>(),
+            [0, 1, 2, 3, 4]
+        );
+        tree.fold(2);
+        tree.set_flat(true);
+        tree.expand_command_branch(
+            5,
+            Expansion {
+                auto_fold: false,
+                keep_recent: 0,
+            },
+        );
+        assert_eq!(
+            tree.nodes
+                .iter()
+                .map(|node| node.last_used)
+                .collect::<Vec<_>>(),
+            [0, 1, 2, 3, 5]
+        );
+        assert!(tree.is_hidden_by_fold(5));
     }
 
     #[test]
