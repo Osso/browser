@@ -284,6 +284,33 @@ mod tests {
     }
 
     #[test]
+    fn sorting_subtrees_keeps_single_child_groups_attached_to_sorted_roots() {
+        let mut tree = TabTree::new();
+        for root in [1, 4] {
+            tree.insert(root, 0, Placement::PanelEnd);
+            tree.insert(root + 1, 0, Placement::LastChildOf(root));
+            tree.insert(root + 2, 0, Placement::LastChildOf(root + 1));
+        }
+        tree.fold(1);
+        let comparisons = std::cell::RefCell::new(Vec::new());
+        tree.sort_subtrees(&[1, 4], |a, b| {
+            comparisons.borrow_mut().push((a, b));
+            b.cmp(&a)
+        });
+        assert_eq!(tree.ordered_ids().collect::<Vec<_>>(), [4, 5, 6, 1, 2, 3]);
+        assert_eq!(tree.branch(1), [1, 2, 3]);
+        assert_eq!(tree.branch(4), [4, 5, 6]);
+        assert!(tree.is_folded(1));
+        assert!(!comparisons.borrow().is_empty());
+        assert!(
+            comparisons
+                .borrow()
+                .iter()
+                .all(|&(a, b)| [1, 4].contains(&a) && [1, 4].contains(&b))
+        );
+    }
+
+    #[test]
     fn transferring_panel_batches_matches_individual_branch_moves() {
         for limit in [None, Some(0), Some(1), Some(2)] {
             for (from, to) in [(0, 1), (1, 0), (0, 3), (0, 0), (1, 1), (2, 2), (3, 0)] {
@@ -811,6 +838,9 @@ impl TabTree {
     ) {
         let mut order = HashMap::new();
         for mut siblings in self.sort_slots(selected, peers, panel_pins).into_values() {
+            if siblings.len() < 2 {
+                continue;
+            }
             let first = siblings[0];
             order.extend(siblings[1..].iter().map(|&slot| (slot, Vec::new())));
             siblings.sort_by(|&left, &right| compare(self.nodes[left].id, self.nodes[right].id));
