@@ -426,6 +426,36 @@ mod tests {
     }
 
     #[test]
+    fn a_bad_favicon_digest_blocks_the_entire_selected_restore() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("prefs.toml");
+        let session = root.path().join("session.json");
+        let mut prefs = Prefs::load(&path).unwrap();
+        prefs.set("tabs.preview", PrefValue::Bool(true)).unwrap();
+        let key = crate::session::cache_favicon(&session, &test_icon()).unwrap();
+        let text = prefs
+            .export_backup(&[SETTINGS, FAVICONS], &session)
+            .unwrap();
+        let mut backup: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let sections = &mut backup["sections"];
+        sections[SETTINGS]["preferences"]["tabs.preview"] = false.into();
+        let icons = sections[FAVICONS]["favicons"].as_object_mut().unwrap();
+        let image = icons[&key].clone();
+        assert!(icons.insert("ff".repeat(32), image).is_none());
+        let cache = session.with_file_name("session-icons");
+        std::fs::remove_dir_all(&cache).unwrap();
+        let before = std::fs::read(&path).unwrap();
+
+        let error = prefs
+            .restore_backup(&backup.to_string(), &[SETTINGS, FAVICONS], &session)
+            .unwrap_err();
+        assert!(error.contains("matching SHA-256 key"), "{error}");
+        assert!(prefs.bool("tabs.preview"));
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert!(!cache.exists());
+    }
+
+    #[test]
     fn malformed_selected_values_leave_file_and_live_preferences_unchanged() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("prefs.toml");
