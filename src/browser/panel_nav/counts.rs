@@ -93,8 +93,8 @@ pub(super) fn count_badge(count: String, picker: bool, color: Rgba) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::bookmarks::{MENU, OTHER};
+    use super::BookmarkNavCounts;
+    use crate::bookmarks::{Bookmarks, Kind, MENU, OTHER};
 
     #[test]
     fn bookmark_badges_keep_unfiltered_totals_separate_from_search_counts() {
