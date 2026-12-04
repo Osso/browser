@@ -122,6 +122,20 @@ impl UrlStats {
     }
 }
 
+fn index_visit(urls: &mut HashMap<String, UrlStats>, visits: &[Visit], index: usize) {
+    let visit = &visits[index];
+    let stats = match urls.get_mut(&visit.url) {
+        Some(stats) => stats,
+        None => urls
+            .entry(visit.url.clone())
+            .or_insert_with(|| UrlStats::new(index)),
+    };
+    let latest_ms = visits[..index]
+        .get(stats.latest)
+        .map(|latest| latest.timestamp_ms);
+    stats.add(index, visit.timestamp_ms, latest_ms);
+}
+
 /// Firefox's default frecency buckets: 4, 14, 31 and 90 days.
 fn age_points(age_ms: i64) -> u64 {
     const DAY_MS: i64 = 86_400_000;
@@ -178,11 +192,12 @@ impl History {
             next_id: records.len(),
             _access: access,
         };
-        let visits = records
+        history.visits = records
             .into_iter()
             .enumerate()
-            .map(|(id, record)| Visit::from_record(id, record));
-        history.replace_visits(visits);
+            .map(|(id, record)| Visit::from_record(id, record))
+            .collect();
+        history.rebuild_indexes();
         Ok(history)
     }
 
@@ -213,13 +228,10 @@ impl History {
         Ok(())
     }
 
-    fn replace_visits(&mut self, visits: impl IntoIterator<Item = Visit>) {
-        let visits = visits.into_iter();
-        self.visits.clear();
-        self.visits.reserve(visits.size_hint().0);
+    fn rebuild_indexes(&mut self) {
         self.urls.clear();
-        for visit in visits {
-            self.push_visit(visit);
+        for index in 0..self.visits.len() {
+            index_visit(&mut self.urls, &self.visits, index);
         }
         for stats in self.urls.values_mut() {
             stats.haystack = suggestion_haystack(&self.visits[stats.latest]);
@@ -229,19 +241,8 @@ impl History {
 
     fn push_visit(&mut self, visit: Visit) {
         let index = self.visits.len();
-        let stats = match self.urls.get_mut(&visit.url) {
-            Some(stats) => stats,
-            None => self
-                .urls
-                .entry(visit.url.clone())
-                .or_insert_with(|| UrlStats::new(index)),
-        };
-        let latest_ms = self
-            .visits
-            .get(stats.latest)
-            .map(|latest| latest.timestamp_ms);
-        stats.add(index, visit.timestamp_ms, latest_ms);
         self.visits.push(visit);
+        index_visit(&mut self.urls, &self.visits, index);
     }
 
     fn refresh_haystack(&mut self, index: usize) {
@@ -859,6 +860,48 @@ mod tests {
         assert_eq!(filtered[0].visits[0].title, "Catalog 0");
         eprintln!(
             "205,000 visits: open/index={open_elapsed:?}; first 50={first_elapsed:?}; full-text scan={query_elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn deleting_latest_tied_visit_rebuilds_live_search_and_ranking() {
+        let temp = TempHistory::new();
+        fs::write(&temp.path, concat!(
+            "{\"t\":1000,\"t_us\":1000001,\"url\":\"https://notes.test/a\",\"title\":\"First map\"}\n",
+            "{\"t\":1000,\"t_us\":1000002,\"url\":\"https://notes.test/a\",\"title\":\"Second map\"}\n",
+            "{\"t\":2000,\"url\":\"https://other.test/b\",\"title\":\"Other map\"}\n",
+        )).unwrap();
+        let mut history = temp.open();
+        assert_eq!(
+            history.suggestions("notes.test", 10, at(3000)).visits[0].title,
+            "Second map"
+        );
+        let removed = history.visits[1].clone();
+        history.delete_visits(&[removed]).unwrap();
+        assert_eq!(
+            history.suggestions("notes.test", 10, at(3000)).visits[0].title,
+            "First map"
+        );
+        assert_eq!(
+            history.page("second map", None, 0..10, at(3000), |_| 0),
+            (Vec::new(), false)
+        );
+        let (days, _) = history.page("", Some("notes.test"), 0..10, at(3000), |_| 0);
+        assert_eq!(days[0].visits[0].title, "First map");
+        history
+            .record_visit("https://notes.test/a", "Third map", at(40000))
+            .unwrap();
+        assert_eq!(
+            history.suggestions("notes.test", 10, at(40001)).visits[0].title,
+            "Third map"
+        );
+        assert_eq!(
+            history
+                .visits
+                .iter()
+                .map(|visit| visit.id)
+                .collect::<Vec<_>>(),
+            [0, 2, 3]
         );
     }
 

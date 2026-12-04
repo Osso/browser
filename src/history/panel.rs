@@ -87,9 +87,8 @@ impl History {
             .iter()
             .filter(|visit| !deleted.contains(&visit.id));
         write_history_snapshot(&self.path, kept)?;
-        let mut visits = std::mem::take(&mut self.visits);
-        visits.retain(|visit| !deleted.contains(&visit.id));
-        self.replace_visits(visits);
+        self.visits.retain(|visit| !deleted.contains(&visit.id));
+        self.rebuild_indexes();
         Ok(())
     }
 }
