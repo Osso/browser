@@ -180,6 +180,28 @@ mod tests {
     }
 
     #[test]
+    fn failed_session_replacement_cleans_up_and_can_be_retried() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("session.json");
+        fs::create_dir(&path)?;
+        let marker = path.join("keep");
+        fs::write(&marker, "keep this directory intact")?;
+        let session = SessionFile { windows: vec![] };
+
+        let error = session.write(&path).unwrap_err();
+        assert_eq!(error.to_string(), format!("write {}", path.display()));
+        assert_eq!(fs::read_to_string(&marker)?, "keep this directory intact");
+        assert_eq!(fs::read_dir(dir.path())?.count(), 1);
+
+        fs::remove_file(marker)?;
+        fs::remove_dir(&path)?;
+        session.write(&path)?;
+        assert_eq!(SessionFile::read(&path)?, Some(session));
+        assert_eq!(fs::read_dir(dir.path())?.count(), 1);
+        Ok(())
+    }
+
+    #[test]
     fn older_sessions_allow_unloading_by_default() -> Result<()> {
         let tab: TabSession = serde_json::from_str(
             r#"{"id":12,"panel":"tabs","url":"https://example.org/research","title":"Research"}"#,
