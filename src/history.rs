@@ -1066,6 +1066,33 @@ mod tests {
     }
 
     #[test]
+    fn history_page_counts_a_local_day_across_a_midnight_rollback() {
+        let temp = TempHistory::new();
+        let mut history = temp.open();
+        const ROLLBACK_MS: i64 = 86_402_000;
+        for (timestamp, title) in [
+            (86_399_000, "Before first midnight"),
+            (86_401_000, "After first midnight"),
+            (86_403_000, "After rollback"),
+            (90_001_000, "After second midnight"),
+        ] {
+            let url = format!("https://clock.test/{timestamp}");
+            history.record_visit(&url, title, at(timestamp)).unwrap();
+        }
+        let offset = |timestamp| if timestamp < ROLLBACK_MS { 0 } else { -3_600 };
+        let page = |range| history.page("", None, range, at(90_002_000), offset);
+
+        // Each midnight separates visits with the same local date.
+        let (days, more) = page(1..3);
+        assert!(more);
+        assert_eq!(days.len(), 2);
+        assert_eq!((days[0].date_key, days[0].total_visits), (0, Some(2)));
+        assert_eq!(days[0].visits[0].title, "After rollback");
+        assert_eq!((days[1].date_key, days[1].total_visits), (1, Some(2)));
+        assert_eq!(days[1].visits[0].title, "After first midnight");
+    }
+
+    #[test]
     fn imported_microseconds_keep_local_day_counts_across_page_boundaries() {
         let temp = TempHistory::new();
         // At UTC+01:00, local midnight is 3,600 seconds before the Unix epoch.
