@@ -1,10 +1,10 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use gpui_kit::{Context, ScrollHandle};
 
 use super::{Browser, VisualRow};
 use crate::bookmarks::{BookmarkId, Bookmarks, Kind, Node};
-use crate::browser::copy_tabs::{CopyValues, format_copy_rows};
+use crate::browser::copy_tabs::{CopyDepth, CopyValues, format_copy_rows};
 
 #[derive(Default)]
 pub(super) struct BookmarkSelection {
@@ -215,7 +215,7 @@ fn bookmark_copy_rows<'a>(
 ) -> Vec<(usize, &'a Node)> {
     let needs_url = format.template.contains("%U");
     let needs_title = format.template.contains("%T") || format.template.contains("%CT");
-    let mut child_depths = HashMap::new();
+    let mut depths = CopyDepth::default();
     let mut rows = Vec::new();
     for node in nodes {
         let emitted = node.kind != Kind::Separator
@@ -224,14 +224,7 @@ fn bookmark_copy_rows<'a>(
         let depth = if format.indent.is_empty() {
             0
         } else {
-            // The selection includes whole subtrees, so excluded ancestors outside
-            // this traversal cannot have an emitted ancestor inside it.
-            let depth = node
-                .parent
-                .and_then(|id| child_depths.get(&id).copied())
-                .unwrap_or(0);
-            child_depths.insert(node.id, depth + usize::from(emitted));
-            depth
+            depths.visit(node.id, node.parent, emitted)
         };
         if emitted {
             rows.push((depth, node));
@@ -373,6 +366,51 @@ mod tests {
         assert_eq!(
             format_bookmarks(&tree, &[second, deeper, first], title_format),
             "- Deeper\n  - First\n  - Second"
+        );
+    }
+
+    #[test]
+    fn copies_separate_bookmark_branches_and_filters_empty_titles_only_when_needed() {
+        use crate::bookmarks::{MENU, OTHER};
+
+        let mut tree = Bookmarks::default();
+        let first = tree
+            .insert(MENU, Kind::Folder, "First".into(), None, 1)
+            .unwrap();
+        let second = tree
+            .insert(OTHER, Kind::Folder, "Second".into(), None, 1)
+            .unwrap();
+        for (parent, title, path) in [
+            (first, "", "untitled"),
+            (first, "Notes", "notes"),
+            (second, "Index", "index"),
+        ] {
+            tree.insert(
+                parent,
+                Kind::Bookmark,
+                title.into(),
+                Some(format!("https://example.test/{path}")),
+                2,
+            )
+            .unwrap();
+        }
+        let copy = |template| {
+            format_bookmarks(
+                &tree,
+                &[second, first],
+                BookmarkCopy {
+                    template,
+                    bullet: "- ",
+                    indent: "  ",
+                },
+            )
+        };
+        for token in ["%B%T", "%B%CT"] {
+            assert_eq!(copy(token), "- First\n  - Notes\n- Second\n  - Index");
+        }
+        assert_eq!(
+            copy("%B%U"),
+            "- https://example.test/untitled\n- https://example.test/notes\n- https://example.test/index"
         );
     }
 

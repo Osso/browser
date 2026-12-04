@@ -138,13 +138,33 @@ pub(in crate::browser) fn format_copy_rows<'a>(
     result
 }
 
+#[derive(Default)]
+pub(in crate::browser) struct CopyDepth(Vec<(u64, usize)>);
+
+impl CopyDepth {
+    /// Track emitted ancestors in a preorder walk of complete selected branches.
+    pub(in crate::browser) fn visit(
+        &mut self,
+        id: u64,
+        parent: Option<u64>,
+        emitted: bool,
+    ) -> usize {
+        while self.0.last().is_some_and(|&(id, _)| Some(id) != parent) {
+            self.0.pop();
+        }
+        let depth = self.0.last().map_or(0, |&(_, depth)| depth);
+        self.0.push((id, depth + usize::from(emitted)));
+        depth
+    }
+}
+
 fn copy_rows<'a>(
     tree: &TabTree,
     selected: &HashSet<TabId>,
     indented: bool,
     values: impl Fn(TabId) -> Option<CopyValues<'a>>,
 ) -> Vec<(usize, CopyValues<'a>)> {
-    let mut ancestors = Vec::new();
+    let mut depths = CopyDepth::default();
     let mut rows = Vec::new();
     let mut remaining = selected.len();
     for node in tree.session_nodes() {
@@ -155,17 +175,7 @@ fn copy_rows<'a>(
             None
         };
         let depth = if indented {
-            // In preorder the parent, if any, is still on the current branch.
-            while ancestors
-                .last()
-                .is_some_and(|&(id, _)| Some(id) != node.parent)
-            {
-                ancestors.pop();
-            }
-            let depth = ancestors.last().map_or(0, |&(_, depth)| depth);
-            // An omitted tab passes its inherited depth to its children unchanged.
-            ancestors.push((node.id, depth + usize::from(value.is_some())));
-            depth
+            depths.visit(node.id, node.parent, value.is_some())
         } else {
             0
         };
