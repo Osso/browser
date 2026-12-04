@@ -40,6 +40,26 @@ fn filters_folded_tab_trees_without_changing_the_fold() {
 }
 
 #[test]
+fn sidebar_text_matching_keeps_unicode_lowercase_expansions_and_word_context() {
+    let cases = [
+        ("münchen", "MÜNCHEN", "", true),
+        ("i\u{307}stanbul", "İSTANBUL", "", true),
+        ("istanbul", "İSTANBUL", "", false),
+        ("ος", "ΟΣ", "", true),
+        ("οσ", "ΟΣ", "", false),
+        ("café", "Reference", "https://example.test/CAFÉ", true),
+        ("cafÉ", "Reference", "https://example.test/CAFÉ", false),
+    ];
+    for (needle, title, url, expected) in cases {
+        assert_eq!(
+            matches_text(needle, title, url),
+            expected,
+            "{needle:?} in {title:?} or {url:?}"
+        );
+    }
+}
+
+#[test]
 fn parses_panel_queries_without_filtering_panel_contents() {
     assert_eq!(Query::parse(". yOuT"), Query::Panel("yout".into()));
     let mut layout = PanelLayout::default();
