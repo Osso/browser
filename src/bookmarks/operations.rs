@@ -150,11 +150,35 @@ impl Bookmarks {
     pub fn folder_path(&self, folder: BookmarkId) -> Vec<BookmarkId> {
         let mut path = Vec::new();
         let mut next = self.node(folder).filter(|node| node.kind == Kind::Folder);
+        // Ordinary folder paths are short. Index folders once for deep paths.
+        const DIRECT_LOOKUPS: usize = 16;
         while let Some(node) = next {
             path.push(node.id);
+            if path.len() == DIRECT_LOOKUPS {
+                self.extend_indexed_folder_path(&mut path, node.parent);
+                break;
+            }
             next = node.parent.and_then(|id| self.node(id));
         }
         path
+    }
+
+    fn extend_indexed_folder_path(
+        &self,
+        path: &mut Vec<BookmarkId>,
+        mut parent: Option<BookmarkId>,
+    ) {
+        let folders: HashMap<_, _> = self
+            .nodes
+            .iter()
+            .filter(|node| node.kind == Kind::Folder)
+            .map(|node| (node.id, node.parent))
+            .collect();
+        while let Some(id) = parent {
+            let Some(&next) = folders.get(&id) else { break };
+            path.push(id);
+            parent = next;
+        }
     }
 
     pub fn folder_counts(&self) -> HashMap<BookmarkId, usize> {
@@ -835,6 +859,39 @@ mod tests {
                 (Some(roots[1]), "Last", Some("https://example.test/Last")),
             ]
         );
+    }
+
+    #[test]
+    fn folder_path_preserves_deep_ancestry_after_a_move() {
+        let mut tree = Bookmarks::default();
+        let mut path = vec![OTHER];
+        for index in 0..40 {
+            let parent = *path.last().unwrap();
+            path.push(
+                tree.insert(parent, Kind::Folder, format!("Folder {index}"), None, 1)
+                    .unwrap(),
+            );
+        }
+        let leaf = *path.last().unwrap();
+        assert_eq!(
+            tree.folder_path(leaf),
+            path.iter().rev().copied().collect::<Vec<_>>()
+        );
+        tree.move_to(path[20], Drop::Inside(OTHER)).unwrap();
+        let expected: Vec<_> = path[20..].iter().rev().copied().chain([OTHER]).collect();
+        assert_eq!(tree.folder_path(leaf), expected);
+        assert_eq!(tree.folder_path(OTHER), [OTHER]);
+        let link = tree
+            .insert(
+                leaf,
+                Kind::Bookmark,
+                "Page".into(),
+                Some("https://example.test/page".into()),
+                2,
+            )
+            .unwrap();
+        assert!(tree.folder_path(link).is_empty());
+        assert!(tree.folder_path(999).is_empty());
     }
 
     #[test]
