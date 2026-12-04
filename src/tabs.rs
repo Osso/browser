@@ -293,7 +293,13 @@ impl TabTree {
 
     /// Returns whether the tab has direct children.
     pub fn is_parent(&self, id: TabId) -> bool {
-        self.nodes.iter().any(|node| node.parent == Some(id))
+        self.index(id).is_some_and(|index| self.is_parent_at(index))
+    }
+
+    fn is_parent_at(&self, index: usize) -> bool {
+        self.nodes
+            .get(index + 1)
+            .is_some_and(|next| next.parent == Some(self.nodes[index].id))
     }
 
     /// Returns the display index of a visible, unpinned tab in a panel.
@@ -776,6 +782,28 @@ mod tests {
             assert_eq!(tree.branch(id), expected);
         }
         assert!(tree.branch(999).is_empty());
+    }
+
+    #[test]
+    fn parent_status_and_fold_follow_child_promotion_and_relocation() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::LastChildOf(2));
+        tree.insert(4, 1, Placement::PanelEnd);
+        assert!(tree.is_parent(1));
+        assert!(tree.is_parent(2));
+        assert!(!tree.is_parent(3));
+        tree.fold(1);
+        tree.fold(2);
+        tree.set_pinned(2, true);
+        assert!(tree.is_parent(1));
+        assert!(!tree.is_parent(2));
+        assert_eq!(tree.parent(3), Some(1));
+        assert!(tree.move_single_tab_to_panel_end(3, 1));
+        assert!(!tree.is_parent(1));
+        assert!(!tree.is_folded(1));
+        assert!(!tree.is_parent(999));
     }
 
     #[test]

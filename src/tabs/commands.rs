@@ -104,8 +104,8 @@ impl TabTree {
     }
 
     pub fn set_folded(&mut self, id: TabId, folded: bool) {
-        if self.is_parent(id)
-            && let Some(index) = self.index(id)
+        if let Some(index) = self.index(id)
+            && self.is_parent_at(index)
         {
             self.nodes[index].folded = folded;
         }

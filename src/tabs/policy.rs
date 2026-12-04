@@ -51,7 +51,7 @@ impl TabTree {
 
     pub(super) fn clear_empty_fold(&mut self, id: Option<TabId>) {
         let Some(id) = id else { return };
-        if let Some(index) = self.index(id).filter(|_| !self.is_parent(id)) {
+        if let Some(index) = self.index(id).filter(|&index| !self.is_parent_at(index)) {
             self.nodes[index].folded = false;
         }
     }
@@ -111,7 +111,7 @@ impl TabTree {
             return;
         }
         let Some(index) = self.index(id) else { return };
-        self.nodes[index].folded = self.is_parent(id);
+        self.nodes[index].folded = self.is_parent_at(index);
     }
 
     pub fn expand(&mut self, id: TabId, expansion: Expansion) {
