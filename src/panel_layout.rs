@@ -557,6 +557,7 @@ impl PanelLayout {
     pub fn remove_auxiliary(&mut self, id: PanelId) {
         self.auxiliary.retain(|panel| panel.id != id);
         self.remove_from_nav_order(id);
+        self.clear_excluded_destination(id);
     }
 
     pub fn update(&mut self, panel: Panel) {
@@ -604,7 +605,15 @@ impl PanelLayout {
         }
         self.panels.retain(|panel| panel.id != id);
         self.remove_from_nav_order(id);
-        for panel in &mut self.panels {
+        self.clear_excluded_destination(id);
+    }
+
+    fn clear_excluded_destination(&mut self, id: PanelId) {
+        let saved = self
+            .auxiliary
+            .iter_mut()
+            .filter_map(|panel| panel.source_tabs.as_mut());
+        for panel in self.panels.iter_mut().chain(saved) {
             if panel.move_excluded_to == Some(id) {
                 panel.move_excluded_to = None;
             }
@@ -1020,6 +1029,54 @@ mod tests {
         assert_eq!(restored.new_tab_buttons.len(), 1);
         assert_eq!(restored.new_tab_buttons[0].url.as_deref(), Some(url));
         assert_eq!(restored.new_tab_buttons[0].container, None);
+    }
+
+    #[test]
+    fn removing_a_panel_clears_excluded_destinations_in_live_and_converted_panels() {
+        for convert_destination in [false, true] {
+            let mut layout = PanelLayout::default();
+            let destination = layout.insert(Panel::default());
+            let dependent = Panel {
+                move_excluded_to: Some(destination),
+                ..Panel::default()
+            };
+            let live = layout.insert(dependent.clone());
+            let converted = layout.insert(dependent);
+            let unrelated = layout.insert(Panel {
+                move_excluded_to: Some(live),
+                ..Panel::default()
+            });
+            layout
+                .replace_tabs_with_bookmarks(
+                    converted,
+                    AuxiliaryPanel::new(AuxiliaryPanelKind::Bookmarks),
+                )
+                .unwrap();
+            if convert_destination {
+                layout
+                    .replace_tabs_with_bookmarks(
+                        destination,
+                        AuxiliaryPanel::new(AuxiliaryPanelKind::Bookmarks),
+                    )
+                    .unwrap();
+                layout.remove_auxiliary(destination);
+            } else {
+                layout.remove(destination);
+            }
+            let mut layout: PanelLayout =
+                toml::from_str(&toml::to_string(&layout).unwrap()).unwrap();
+            let saved = layout
+                .find_auxiliary(converted)
+                .unwrap()
+                .source_tabs
+                .clone()
+                .unwrap();
+            layout.replace_bookmarks_with_tabs(saved).unwrap();
+            for id in [live, converted] {
+                assert_eq!(layout.find(id).unwrap().move_excluded_to, None);
+            }
+            assert_eq!(layout.find(unrelated).unwrap().move_excluded_to, Some(live));
+        }
     }
 
     #[test]
