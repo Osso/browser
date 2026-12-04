@@ -77,6 +77,8 @@ impl ClosedTabs {
         self.list()
             .flat_map(|entry| &entry.tabs)
             .filter(|tab| ids.contains(&tab.position.id))
+            // Reopened tabs receive new IDs, so each requested ID can match once.
+            .take(ids.len())
             .cloned()
             .collect()
     }
@@ -129,6 +131,39 @@ mod tests {
         }
         assert_eq!(tree.ids().collect::<Vec<_>>(), [100, 200, 30]);
         assert!(stack.is_empty());
+    }
+
+    #[test]
+    fn notice_snapshots_follow_close_order_not_request_order() {
+        let mut tree = TabTree::new();
+        for id in [10, 20, 30, 40, 50] {
+            tree.insert(id, 0, Placement::PanelEnd);
+        }
+        let mut stack = ClosedTabs::default();
+        for (closed_at, ids) in [(1000, [10, 20]), (2000, [30, 40])] {
+            let doomed = HashSet::from(ids);
+            stack.push(CloseEntry {
+                closed_at,
+                tabs: tree
+                    .closed_positions_in_tree_order(&doomed)
+                    .map(snapshot)
+                    .collect(),
+            });
+            for id in ids {
+                tree.remove(tree.plan_close(id, ClosePolicy::default()).unwrap());
+            }
+        }
+
+        let snapshot_ids = |ids: &[u64]| {
+            stack
+                .snapshots_for_ids(ids)
+                .into_iter()
+                .map(|tab| tab.position.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(snapshot_ids(&[20, 40, 30, 20]), [30, 40, 20]);
+        assert_eq!(snapshot_ids(&[20, 999]), [20]);
+        assert!(snapshot_ids(&[]).is_empty());
     }
 
     fn snapshot(position: ClosedPosition) -> ClosedTab {
