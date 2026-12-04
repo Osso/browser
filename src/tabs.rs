@@ -536,13 +536,19 @@ impl TabTree {
         if self.nodes.get(start).and_then(|node| node.parent) != Some(id) {
             return start;
         }
-        // Preorder makes every descendant contiguous, with its parent already visited.
-        let mut branch = HashSet::from([id]);
+        // In preorder, a descendant's parent is on the current ancestor path.
+        let mut ancestors = vec![id];
         for (index, node) in self.nodes.iter().enumerate().skip(start) {
-            if !node.parent.is_some_and(|parent| branch.contains(&parent)) {
+            while ancestors
+                .last()
+                .is_some_and(|&ancestor| Some(ancestor) != node.parent)
+            {
+                ancestors.pop();
+            }
+            if ancestors.is_empty() {
                 return index;
             }
-            branch.insert(node.id);
+            ancestors.push(node.id);
         }
         self.nodes.len()
     }
@@ -704,6 +710,25 @@ mod tests {
         tree.insert(4, 0, Placement::LastChildOf(1));
         tree.insert(5, 0, Placement::AfterOpenerBranch(1));
         tree
+    }
+
+    #[test]
+    fn branch_boundaries_survive_backtracking_and_adjacent_folded_branches() {
+        let mut tree = tree();
+        tree.insert(6, 0, Placement::LastChildOf(5));
+        tree.insert(7, 0, Placement::LastChildOf(6));
+        tree.insert(8, 0, Placement::LastChildOf(5));
+        assert_eq!(tree.branch(1), [1, 2, 3, 4]);
+        assert_eq!(tree.branch(2), [2, 3]);
+        assert_eq!(tree.branch(5), [5, 6, 7, 8]);
+        tree.set_folded(1, true);
+        tree.set_folded(5, true);
+        assert_eq!(tree.iter_visible_panel_ids(0).collect::<Vec<_>>(), [1, 5]);
+        tree.set_folded(5, false);
+        assert_eq!(
+            tree.iter_visible_panel_ids(0).collect::<Vec<_>>(),
+            [1, 5, 6, 7, 8]
+        );
     }
 
     fn ids(tree: &TabTree) -> Vec<TabId> {
