@@ -160,18 +160,35 @@ impl TabSelection {
     }
 
     pub fn select_range(&mut self, tree: &TabTree, active: TabId, id: TabId) {
-        let scope: Vec<_> = tree.selection_scope(id).collect();
-        let Some(end) = scope.iter().position(|tab| *tab == id) else {
+        let anchor = self.anchor.unwrap_or(active);
+        let Some((ids, anchor)) = collect_selection_range(tree.selection_scope(id), anchor, id)
+        else {
             return;
         };
-        let anchor = self.anchor.unwrap_or(active);
-        let start = scope.iter().position(|tab| *tab == anchor).unwrap_or(end);
-        self.selected = scope[start.min(end)..=start.max(end)]
-            .iter()
-            .copied()
-            .collect();
-        self.anchor = Some(scope[start]);
+        self.select_ids(ids);
+        self.anchor = Some(anchor);
     }
+}
+
+fn collect_selection_range(
+    mut scope: impl Iterator<Item = TabId>,
+    anchor: TabId,
+    target: TabId,
+) -> Option<(Vec<TabId>, TabId)> {
+    let first = scope.find(|&id| id == anchor || id == target)?;
+    if anchor == target {
+        return Some((vec![target], target));
+    }
+    let last = if first == anchor { target } else { anchor };
+    let mut selected = vec![first];
+    for id in scope {
+        selected.push(id);
+        if id == last {
+            return Some((selected, anchor));
+        }
+    }
+    // A missing target leaves selection unchanged; a missing anchor selects the target alone.
+    (first == target).then(|| (vec![target], target))
 }
 
 fn close_row_branches(rows: &mut [Row], ancestors: &mut Vec<usize>, parent: Option<TabId>) {
@@ -777,6 +794,29 @@ mod tests {
         assert_eq!(tree.visible_row_index(0, 3), Some(2));
         assert_eq!(tree.visible_row_index(0, 4), Some(3));
         assert_eq!(tree.visible_row_index(1, 6), Some(0));
+    }
+
+    #[test]
+    fn selecting_range_preserves_reverse_anchor_and_handles_absent_endpoints() {
+        let mut tree = tree();
+        tree.fold(2);
+        let mut selection = TabSelection::default();
+        selection.select_range(&tree, 5, 2);
+        assert_eq!(
+            selection.in_selection_order().collect::<Vec<_>>(),
+            [2, 4, 5]
+        );
+        selection.select_range(&tree, 1, 4);
+        assert_eq!(selection.in_selection_order().collect::<Vec<_>>(), [4, 5]);
+        selection.select_range(&tree, 1, 3);
+        assert_eq!(selection.in_selection_order().collect::<Vec<_>>(), [4, 5]);
+        assert_eq!(selection.anchor, Some(5));
+        selection.select_range(&tree, 1, 999);
+        assert_eq!(selection.in_selection_order().collect::<Vec<_>>(), [4, 5]);
+        selection.select_ids(vec![3]);
+        selection.select_range(&tree, 1, 2);
+        assert_eq!(selection.in_selection_order().collect::<Vec<_>>(), [2]);
+        assert_eq!(selection.anchor, Some(2));
     }
 
     #[test]
