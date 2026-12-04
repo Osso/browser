@@ -1489,6 +1489,44 @@ mod tests {
     }
 
     #[test]
+    fn filtered_recent_bookmarks_sort_newest_first_and_keep_display_order_for_ties() {
+        use super::super::{MENU, TOOLBAR};
+
+        let mut tree = Bookmarks::default();
+        for (parent, title, added) in [
+            (OTHER, "Atlas other tie", 20),
+            (TOOLBAR, "Atlas toolbar tie", 20),
+            (MENU, "Excluded newest", 40),
+            (MENU, "Atlas newest", 30),
+            (TOOLBAR, "Atlas oldest", 10),
+        ] {
+            tree.insert(
+                parent,
+                Kind::Bookmark,
+                title.into(),
+                Some("https://example.test/".into()),
+                added,
+            )
+            .unwrap();
+        }
+
+        let titles: Vec<_> = tree
+            .recent_matching(None, |node| node.title.starts_with("Atlas"))
+            .into_iter()
+            .map(|node| node.title.as_str())
+            .collect();
+        assert_eq!(
+            titles,
+            [
+                "Atlas newest",
+                "Atlas toolbar tie",
+                "Atlas other tie",
+                "Atlas oldest"
+            ]
+        );
+    }
+
+    #[test]
     fn moving_multiple_selections_skips_selected_fixed_root_and_its_descendants() {
         use super::super::{MENU, TOOLBAR};
 
