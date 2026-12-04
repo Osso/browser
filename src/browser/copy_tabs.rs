@@ -236,6 +236,24 @@ mod tests {
     }
 
     #[test]
+    fn copy_template_preserves_literal_percents_next_to_tokens() {
+        let rows = || {
+            std::iter::once((
+                0,
+                CopyValues {
+                    url: "https://example.test/A%20B",
+                    title: "Page %CT",
+                    custom_title: Some("Café %T"),
+                },
+            ))
+        };
+        assert_eq!(
+            format_copy_rows(rows(), "%%CT|%T|%U|%✓|%", "", ""),
+            "%Café %T|Page %CT|https://example.test/A%20B|%✓|%"
+        );
+    }
+
+    #[test]
     fn copy_indentation_counts_only_emitted_ancestors() {
         let mut tree = TabTree::new();
         tree.insert(1, 0, Placement::PanelEnd);
