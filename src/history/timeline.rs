@@ -54,7 +54,7 @@ impl Timeline {
     }
 
     /// Insert after equal or older timestamps; most live visits append here.
-    pub(super) fn insert_last(&mut self, visits: &[Visit]) {
+    pub(super) fn insert_last(&mut self, visits: &[Visit], previous_same_url: Option<usize>) {
         let index = visits.len() - 1;
         let visit = &visits[index];
         let key = time_key(visit);
@@ -69,7 +69,10 @@ impl Timeline {
                 .partition_point(|&other| time_key(&visits[other]) <= key)
         };
         self.ordered.insert(at, index);
-        let url = UrlSearchTerms::new(&visit.url, &mut self.hosts);
+        let url = match previous_same_url {
+            Some(previous) => self.terms[previous].url.clone(),
+            None => UrlSearchTerms::new(&visit.url, &mut self.hosts),
+        };
         self.terms.push(SearchTerms::new(visit, url));
     }
 

@@ -122,7 +122,12 @@ impl UrlStats {
     }
 }
 
-fn index_visit(urls: &mut HashMap<String, UrlStats>, visits: &[Visit], index: usize) {
+/// Updates URL statistics and returns an earlier visit to the same URL, if any.
+fn index_visit(
+    urls: &mut HashMap<String, UrlStats>,
+    visits: &[Visit],
+    index: usize,
+) -> Option<usize> {
     let visit = &visits[index];
     let stats = match urls.get_mut(&visit.url) {
         Some(stats) => stats,
@@ -130,10 +135,10 @@ fn index_visit(urls: &mut HashMap<String, UrlStats>, visits: &[Visit], index: us
             .entry(visit.url.clone())
             .or_insert_with(|| UrlStats::new(index)),
     };
-    let latest_ms = visits[..index]
-        .get(stats.latest)
-        .map(|latest| latest.timestamp_ms);
+    let previous = (stats.latest < index).then_some(stats.latest);
+    let latest_ms = previous.map(|previous| visits[previous].timestamp_ms);
     stats.add(index, visit.timestamp_ms, latest_ms);
+    previous
 }
 
 /// Firefox's default frecency buckets: 4, 14, 31 and 90 days.
@@ -223,7 +228,6 @@ impl History {
         self.append_record(&record)?;
         self.push_visit(Visit::from_record(self.next_id, record));
         self.next_id += 1;
-        self.timeline.insert_last(&self.visits);
         self.refresh_haystack(self.visits.len() - 1);
         Ok(())
     }
@@ -242,7 +246,8 @@ impl History {
     fn push_visit(&mut self, visit: Visit) {
         let index = self.visits.len();
         self.visits.push(visit);
-        index_visit(&mut self.urls, &self.visits, index);
+        let previous = index_visit(&mut self.urls, &self.visits, index);
+        self.timeline.insert_last(&self.visits, previous);
     }
 
     fn refresh_haystack(&mut self, index: usize) {
@@ -949,13 +954,38 @@ mod tests {
             titles(&matching(&history, "MÜNCHEN")),
             ["Page 5", "Page 3", "Page 1"]
         );
-        history.record_visit(ascii, "New", at(360_000)).unwrap();
+        history
+            .record_visit(ascii, "New atlas title", at(360_000))
+            .unwrap();
+        history
+            .record_visit("https://other.test/ATLAS", "Other atlas", at(420_000))
+            .unwrap();
+        assert_eq!(
+            titles(&matching(&history, "new atlas title")),
+            ["New atlas title"]
+        );
+        let (domain_days, more) =
+            history.page("ignored", Some("notes.test"), 0..2, at(600_000), |_| 0);
+        assert!(more);
+        assert_eq!(
+            titles(&domain_days[0].visits),
+            ["New atlas title", "Page 5"]
+        );
         let visits = matching(&history, "ATLAS");
-        assert_eq!(titles(&visits), ["New", "Page 4", "Page 2", "Page 0"]);
-        history.delete_visits(&visits[1..2]).unwrap();
+        assert_eq!(
+            titles(&visits),
+            [
+                "Other atlas",
+                "New atlas title",
+                "Page 4",
+                "Page 2",
+                "Page 0"
+            ]
+        );
+        history.delete_visits(&visits[2..3]).unwrap();
         assert_eq!(
             titles(&matching(&history, "atlas")),
-            ["New", "Page 2", "Page 0"]
+            ["Other atlas", "New atlas title", "Page 2", "Page 0"]
         );
         assert_eq!(
             titles(&matching(&history, "münchen")),
