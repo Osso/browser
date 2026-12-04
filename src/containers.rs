@@ -341,6 +341,30 @@ sites = ["ACCOUNTS.GOOGLE.COM.", "127.0.0.1"]
     }
 
     #[test]
+    fn removing_an_exact_site_rule_keeps_parent_and_unrelated_routes_after_reload() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("containers.toml");
+        let mut config = Containers::parse(CONFIG).unwrap();
+        let subdomain = "https://www.accounts.google.com/";
+        let assignment = |config: &Containers, uri| config.assigned(uri).cloned();
+        assert_eq!(assignment(&config, subdomain).as_deref(), Some("accounts"));
+
+        config.set_site("ACCOUNTS.GOOGLE.COM.", None).unwrap();
+        config.save(&path).unwrap();
+        let reopened = Containers::load_or_create(&path).unwrap();
+
+        assert_eq!(assignment(&reopened, subdomain).as_deref(), Some("google"));
+        assert_eq!(
+            assignment(&reopened, "https://google.com/").as_deref(),
+            Some("google")
+        );
+        assert_eq!(
+            assignment(&reopened, "http://127.0.0.1:8000/").as_deref(),
+            Some("accounts")
+        );
+    }
+
+    #[test]
     fn rejects_unsafe_ids_and_ambiguous_site_rules() {
         for text in [
             CONFIG.replace("id = \"google\"", "id = \"../../google\""),
