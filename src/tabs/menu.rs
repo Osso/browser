@@ -426,15 +426,18 @@ impl TabTree {
         shown: PanelId,
         eligible: impl Fn(TabId) -> bool,
     ) -> Option<TabId> {
-        let scope: Vec<_> = self.selection_scope(active).collect();
-        let neighbors = scope.iter().position(|&id| id == active).and_then(|index| {
-            scope[index + 1..]
-                .iter()
-                .chain(scope[..index].iter().rev())
-                .copied()
-                .find(|&id| eligible(id))
-        });
-        neighbors.or_else(|| self.successor_outside_scope(active, shown, eligible))
+        let mut scope = self.selection_scope(active);
+        let mut previous = Vec::new();
+        for id in scope.by_ref() {
+            if id == active {
+                return scope
+                    .chain(previous.into_iter().rev())
+                    .find(|&id| eligible(id))
+                    .or_else(|| self.successor_outside_scope(active, shown, eligible));
+            }
+            previous.push(id);
+        }
+        self.successor_outside_scope(active, shown, eligible)
     }
 
     fn successor_outside_scope(

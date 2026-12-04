@@ -964,6 +964,31 @@ mod tests {
     }
 
     #[test]
+    fn successor_consults_following_visible_tabs_before_earlier_tabs() {
+        let mut tree = tree();
+        tree.fold(2);
+        tree.insert(6, 1, Placement::PanelEnd);
+        let visited = std::cell::RefCell::new(Vec::new());
+        assert_eq!(
+            tree.successor(2, 0, |id| {
+                visited.borrow_mut().push(id);
+                id == 1
+            }),
+            Some(1)
+        );
+        assert_eq!(visited.into_inner(), [4, 5, 1]);
+        let visited = std::cell::RefCell::new(Vec::new());
+        assert_eq!(
+            tree.successor(3, 1, |id| {
+                visited.borrow_mut().push(id);
+                true
+            }),
+            Some(6)
+        );
+        assert_eq!(visited.into_inner(), [6]);
+    }
+
+    #[test]
     fn sort_moves_whole_subtrees_and_sorts_siblings_independently() {
         let mut tree = tree();
         tree.sort_branches(&[1, 2, 4, 5], false, |a, b| b.cmp(&a));
