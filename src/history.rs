@@ -875,6 +875,32 @@ mod tests {
     }
 
     #[test]
+    fn domain_filter_uses_parsed_host_for_international_and_ipv6_urls() {
+        let temp = TempHistory::new();
+        let mut history = temp.open();
+        for (time, url, title) in [
+            (1, "https://BÜCHER.test:8443/catalog", "International"),
+            (2, "http://[2001:0db8::1]:8080/catalog", "IPv6"),
+            (3, "https://other.test/xn--bcher-kva.test", "Unrelated"),
+        ] {
+            history.record_visit(url, title, at(time)).unwrap();
+        }
+        let check = |history: &History| {
+            for (host, title) in [
+                ("xn--bcher-kva.test", "International"),
+                ("[2001:db8::1]", "IPv6"),
+            ] {
+                let (days, more) = history.page("", Some(host), 0..1, at(4), |_| 0);
+                assert!(!more);
+                assert_eq!(days[0].visits[0].title, title);
+            }
+        };
+        check(&history);
+        drop(history);
+        check(&temp.open());
+    }
+
+    #[test]
     fn history_search_handles_ascii_unicode_and_updated_title_keys() {
         let temp = TempHistory::new();
         let mut history = temp.open();

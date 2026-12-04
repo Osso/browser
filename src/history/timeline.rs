@@ -4,7 +4,7 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use super::{Visit, visit_host};
+use super::Visit;
 
 #[derive(Default)]
 pub(super) struct Timeline {
@@ -158,7 +158,8 @@ fn lowercase_url_key(url: &str) -> Option<Rc<str>> {
 }
 
 fn parse_host(url: &str, hosts: &mut HashSet<Rc<str>>) -> Option<Rc<str>> {
-    visit_host(url).map(|host| intern_host(hosts, &host))
+    let url = url::Url::parse(url).ok()?;
+    url.host_str().map(|host| intern_host(hosts, host))
 }
 
 fn intern_host(hosts: &mut HashSet<Rc<str>>, host: &str) -> Rc<str> {
