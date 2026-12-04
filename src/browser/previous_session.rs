@@ -480,10 +480,14 @@ mod tests {
         tree.set_pinned(40, true);
         tree.insert(41, 12, Placement::PanelEnd);
         tree.insert(42, 13, Placement::PanelEnd);
-        let ids = HashMap::from([(1, 40), (2, 41), (3, 42)]);
+        tree.insert(43, 14, Placement::PanelStart);
+        tree.set_pinned(43, true);
+        tree.insert(44, 13, Placement::PanelEnd);
+        let ids = HashMap::from([(1, 40), (2, 41), (3, 42), (4, 43), (5, 44)]);
+        let saved = vec![(1, 2), (1, 5), (1, 4), (3, 2), (6, 3)];
         assert_eq!(
-            restore_pinned_group_links(&tree, &ids, vec![(1, 2), (4, 3), (3, 2)]),
-            HashMap::from([((40, 12), 41)])
+            restore_pinned_group_links(&tree, &ids, saved),
+            HashMap::from([((40, 12), 41), ((40, 13), 44)])
         );
     }
 
