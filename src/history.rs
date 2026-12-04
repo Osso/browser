@@ -1036,6 +1036,57 @@ mod tests {
     }
 
     #[test]
+    fn imported_microseconds_keep_local_day_counts_across_page_boundaries() {
+        let temp = TempHistory::new();
+        // At UTC+01:00, local midnight is 3,600 seconds before the Unix epoch.
+        let midnight_us = -3_600_000_000i64;
+        let records = [
+            (midnight_us + 999, "Newest"),
+            (midnight_us - 999, "Oldest"),
+            (midnight_us, "Midnight"),
+            (midnight_us - 1, "Before midnight"),
+        ];
+        let mut file = File::create(&temp.path).unwrap();
+        for (micros, title) in records {
+            let record = serde_json::json!({
+                "t": micros.div_euclid(1_000),
+                "t_us": micros,
+                "url": "https://clock.test/",
+                "title": title,
+            });
+            writeln!(file, "{record}").unwrap();
+        }
+        drop(file);
+        let history = temp.open();
+        let page = |range| history.page("", None, range, UNIX_EPOCH, |_| 3_600);
+
+        let (first, more) = page(0..1);
+        assert!(more);
+        assert_eq!(first[0].date_key, 0);
+        assert_eq!(first[0].total_visits, Some(2));
+        assert_eq!(first[0].visits[0].title, "Newest");
+
+        let (middle, more) = page(1..3);
+        assert!(more);
+        assert_eq!(middle.len(), 2);
+        for (day, (key, title)) in middle
+            .iter()
+            .zip([(0, "Midnight"), (-1, "Before midnight")])
+        {
+            assert_eq!(day.date_key, key);
+            assert_eq!(day.total_visits, Some(2));
+            assert_eq!(day.visits.len(), 1);
+            assert_eq!(day.visits[0].title, title);
+        }
+
+        let (last, more) = page(3..5);
+        assert!(!more);
+        assert_eq!(last[0].date_key, -1);
+        assert_eq!(last[0].total_visits, Some(2));
+        assert_eq!(last[0].visits[0].title, "Oldest");
+    }
+
+    #[test]
     fn imported_visits_in_the_same_millisecond_remain_distinct_after_deletion() {
         let temp = TempHistory::new();
         fs::write(&temp.path, concat!(
