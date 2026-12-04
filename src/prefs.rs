@@ -1063,6 +1063,38 @@ mod tests {
     }
 
     #[test]
+    fn failing_to_save_nav_order_preserves_the_layout_and_tokens() {
+        let temp = TempDir::new();
+        let path = temp.prefs_path();
+        let mut prefs = Prefs::load(&path).unwrap();
+        let original = "panel-0 panel-1 panels settings";
+        let changed = "panel-1 panel-0 panels settings";
+        prefs.save_nav_order(original.into()).unwrap();
+        let order = |prefs: &Prefs| {
+            prefs
+                .panel_layout()
+                .panels()
+                .iter()
+                .map(|panel| panel.id)
+                .collect::<Vec<_>>()
+        };
+        let previous_file = path.with_extension("previous");
+        fs::rename(&path, &previous_file).unwrap();
+        fs::create_dir(&path).unwrap();
+
+        assert!(prefs.save_nav_order(changed.into()).is_err());
+        assert_eq!(prefs.str(NAV_LAYOUT), original);
+        assert_eq!(order(&prefs), [0, 1, 2, 3]);
+
+        fs::remove_dir(&path).unwrap();
+        fs::rename(previous_file, &path).unwrap();
+        prefs.save_nav_order(changed.into()).unwrap();
+        let reloaded = Prefs::load(&path).unwrap();
+        assert_eq!(reloaded.str(NAV_LAYOUT), changed);
+        assert_eq!(order(&reloaded), [1, 0, 2, 3]);
+    }
+
+    #[test]
     fn failed_temp_creation_preserves_existing_file() {
         let temp = TempDir::new();
         let path = temp.0.join("prefs.toml");
