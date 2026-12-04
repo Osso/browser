@@ -20,29 +20,45 @@ impl TabTree {
     }
 
     pub(crate) fn from_session(nodes: impl IntoIterator<Item = SessionNode>) -> Self {
-        let (pinned, tree): (Vec<_>, Vec<_>) = nodes.into_iter().partition(|node| node.pinned);
-        let pins = pinned.into_iter().map(Node::from_pinned_session);
-        let mut ancestors: Vec<(PanelId, TabId)> = Vec::new();
-        let tree = tree.into_iter().map(|saved| {
-            let parent = saved.parent.map(|parent| (saved.panel, parent));
-            while ancestors.last().is_some_and(|last| Some(*last) != parent) {
-                ancestors.pop();
+        let mut saved_nodes = nodes.into_iter().peekable();
+        let mut restored = Vec::with_capacity(saved_nodes.size_hint().0);
+        while let Some(pin) = saved_nodes.next_if(|node| node.pinned) {
+            restored.push(Node::from_pinned_session(pin));
+        }
+        let pin_end = restored.len();
+        let mut later_pins = Vec::new();
+        let mut ancestors = Vec::new();
+        for saved in saved_nodes {
+            if saved.pinned {
+                later_pins.push(Node::from_pinned_session(saved));
+            } else {
+                restored.push(Node::from_unpinned_session(saved, &mut ancestors));
             }
-            let parent = ancestors.last().map(|&(_, id)| id);
-            ancestors.push((saved.panel, saved.id));
-            Node {
-                folded: saved.folded,
-                ..Node::new(saved.id, saved.panel, parent)
-            }
-        });
+        }
+        if !later_pins.is_empty() {
+            restored.splice(pin_end..pin_end, later_pins);
+        }
         Self {
-            nodes: pins.chain(tree).collect(),
+            nodes: restored,
             ..Self::new()
         }
     }
 }
 
 impl Node {
+    fn from_unpinned_session(saved: SessionNode, ancestors: &mut Vec<(PanelId, TabId)>) -> Self {
+        let parent = saved.parent.map(|parent| (saved.panel, parent));
+        while ancestors.last().is_some_and(|last| Some(*last) != parent) {
+            ancestors.pop();
+        }
+        let parent = ancestors.last().map(|&(_, id)| id);
+        ancestors.push((saved.panel, saved.id));
+        Self {
+            folded: saved.folded,
+            ..Self::new(saved.id, saved.panel, parent)
+        }
+    }
+
     fn from_pinned_session(node: SessionNode) -> Self {
         Self {
             pinned: true,
@@ -122,6 +138,41 @@ mod tests {
         let expected: Vec<_> = std::iter::once(depth + 1).chain(1..=depth).collect();
         assert_eq!(tree.ordered_ids().collect::<Vec<_>>(), expected);
         assert_eq!(tree.parent_tab(depth), Some(depth - 1));
+    }
+
+    #[test]
+    fn session_restore_places_interleaved_pins_first_and_repairs_parents() {
+        let pin = |id, parent| SessionNode {
+            pinned: true,
+            folded: true,
+            ..node(id, parent)
+        };
+        let tree = TabTree::from_session([
+            pin(1, None),
+            node(2, Some(7)),
+            pin(3, Some(2)),
+            node(4, Some(2)),
+            SessionNode {
+                panel: 1,
+                ..node(5, Some(4))
+            },
+            pin(6, None),
+            node(7, Some(3)),
+            node(8, Some(4)),
+        ]);
+        assert_eq!(
+            tree.ordered_ids().collect::<Vec<_>>(),
+            [1, 3, 6, 2, 4, 5, 7, 8]
+        );
+        assert_eq!(tree.branch(2), [2, 4]);
+        assert_eq!(tree.parent_tab(5), None);
+        assert_eq!(tree.parent_tab(7), None);
+        assert_eq!(tree.parent_tab(8), None);
+        for pin in [1, 3, 6] {
+            assert!(tree.is_pinned(pin));
+            assert!(!tree.is_folded(pin));
+            assert_eq!(tree.parent_tab(pin), None);
+        }
     }
 
     #[test]
