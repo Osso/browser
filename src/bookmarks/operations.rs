@@ -112,40 +112,39 @@ impl Bookmarks {
         if ids.is_empty() {
             return Vec::new();
         }
-        let stack = if let [id] = ids {
+        if let [id] = ids {
             let Some(node) = self.node(*id) else {
                 return Vec::new();
             };
             if !descendants || node.kind != Kind::Folder {
                 return vec![node];
             }
-            vec![(node, true)]
-        } else {
-            ROOTS
-                .iter()
-                .rev()
-                .filter_map(|(id, _)| self.node(*id))
-                .map(|node| (node, false))
-                .collect()
-        };
-        self.walk_ordered_selection(ids, descendants, stack)
+            return self.walk_ordered_selection(&HashSet::new(), true, vec![(node, true)]);
+        }
+        let stack = ROOTS
+            .iter()
+            .rev()
+            .filter_map(|(id, _)| self.node(*id))
+            .map(|node| (node, false))
+            .collect();
+        let explicit = ids.iter().copied().collect();
+        self.walk_ordered_selection(&explicit, descendants, stack)
     }
 
     fn walk_ordered_selection<'a>(
         &'a self,
-        ids: &[BookmarkId],
+        ids: &HashSet<BookmarkId>,
         descendants: bool,
         mut stack: Vec<(&'a Node, bool)>,
     ) -> Vec<&'a Node> {
-        let ids: HashSet<_> = ids.iter().copied().collect();
         let mut children = self.unordered_child_lists(|_| true);
         let mut ordered = Vec::new();
         while let Some((node, inherited)) = stack.pop() {
-            let selected = ids.contains(&node.id);
-            if selected || inherited {
+            let selected = inherited || ids.contains(&node.id);
+            if selected {
                 ordered.push(node);
             }
-            let include_children = descendants && (selected || inherited);
+            let include_children = descendants && selected;
             if let Some(branch) = children.get_mut(&node.id) {
                 branch.sort_by_key(|node| node.index);
                 stack.extend(branch.iter().rev().map(|&child| (child, include_children)));
@@ -416,7 +415,7 @@ impl Bookmarks {
             if node.kind != Kind::Folder {
                 return Ok(DeletedBookmarks(vec![self.remove_leaf_at(position)]));
             }
-            self.walk_ordered_selection(ids, true, vec![(node, true)])
+            self.walk_ordered_selection(&HashSet::new(), true, vec![(node, true)])
         } else {
             self.ordered_selection(ids, true)
         };
@@ -1246,6 +1245,7 @@ mod tests {
         assert_eq!(ids(&[folder]), [folder, child, early]);
         assert_eq!(ids(&[OTHER]), [OTHER, other, folder, child, early]);
         assert_eq!(ids(&[folder, other, early]), [other, folder, child, early]);
+        assert_eq!(ids(&[early, folder, folder, 999]), [folder, child, early]);
         let visits = std::cell::RefCell::new(Vec::new());
         assert_eq!(
             tree.count_matching_links(Some(folder), |node| {
