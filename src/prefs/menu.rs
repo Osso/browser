@@ -303,7 +303,7 @@ mod tests {
     use crate::prefs::{PrefValue, Prefs};
 
     #[test]
-    fn invalid_menu_layout_does_not_replace_the_defaults() {
+    fn layout_validation_checks_menu_actions_across_submenus() {
         assert!(read_layout(TAB_LAYOUT, TAB_DEFAULT).is_ok());
         assert!(read_layout(PANEL_LAYOUT, PANEL_DEFAULT).is_ok());
         assert!(
@@ -315,6 +315,25 @@ mod tests {
         );
         assert!(read_layout(TAB_LAYOUT, r#"["pin",{"name":"Work","items":["pin"]}]"#).is_err());
         assert!(read_layout(PANEL_LAYOUT, r#"["pin"]"#).is_err());
+    }
+
+    #[test]
+    fn a_rejected_submenu_edit_preserves_the_saved_layout() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("prefs.toml");
+        let mut prefs = Prefs::load(&path).unwrap();
+        let layout = r#"["pin",{"name":"Work","items":["reopen","-"]},"close"]"#;
+        prefs
+            .set(TAB_LAYOUT, PrefValue::Str(layout.into()))
+            .unwrap();
+
+        let duplicate = r#"["pin",{"name":"Work","items":["reopen","pin"]},"close"]"#;
+        let error = prefs
+            .set(TAB_LAYOUT, PrefValue::Str(duplicate.into()))
+            .unwrap_err();
+        assert_eq!(error, "Menu action appears twice: pin");
+        assert_eq!(prefs.str(TAB_LAYOUT), layout);
+        assert_eq!(Prefs::load(&path).unwrap().str(TAB_LAYOUT), layout);
     }
 
     #[test]
