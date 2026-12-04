@@ -867,6 +867,57 @@ mod tests {
     }
 
     #[test]
+    fn repeated_url_search_survives_reopen_append_and_deletion() {
+        let temp = TempHistory::new();
+        let ascii = "https://notes.test/ATLAS";
+        let unicode = "https://notes.test/MÜNCHEN";
+        let mut history = temp.open();
+        for (index, url) in [ascii, unicode, ascii, unicode, ascii, unicode]
+            .into_iter()
+            .enumerate()
+        {
+            history
+                .record_visit(url, &format!("Page {index}"), at(index as u64 * 60_000))
+                .unwrap();
+        }
+        drop(history);
+        let mut history = temp.open();
+        let matching = |history: &History, query| {
+            history
+                .days(query, at(600_000), |_| 0)
+                .into_iter()
+                .flat_map(|day| day.visits)
+                .collect::<Vec<_>>()
+        };
+        let titles = |visits: &[Visit]| {
+            visits
+                .iter()
+                .map(|visit| visit.title.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            titles(&matching(&history, "atlas")),
+            ["Page 4", "Page 2", "Page 0"]
+        );
+        assert_eq!(
+            titles(&matching(&history, "MÜNCHEN")),
+            ["Page 5", "Page 3", "Page 1"]
+        );
+        history.record_visit(ascii, "New", at(360_000)).unwrap();
+        let visits = matching(&history, "ATLAS");
+        assert_eq!(titles(&visits), ["New", "Page 4", "Page 2", "Page 0"]);
+        history.delete_visits(&visits[1..2]).unwrap();
+        assert_eq!(
+            titles(&matching(&history, "atlas")),
+            ["New", "Page 2", "Page 0"]
+        );
+        assert_eq!(
+            titles(&matching(&history, "münchen")),
+            ["Page 5", "Page 3", "Page 1"]
+        );
+    }
+
+    #[test]
     fn extreme_millisecond_visits_keep_their_order_and_local_day_counts() {
         for (older, offset_seconds, local_day) in [
             (i64::MIN, -3600, -106_751_991_168),

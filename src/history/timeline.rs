@@ -15,7 +15,12 @@ pub(super) struct Timeline {
 
 struct SearchTerms {
     title: Option<String>,
-    url: Option<String>,
+    url: UrlSearchTerms,
+}
+
+#[derive(Clone)]
+struct UrlSearchTerms {
+    lowercase: Option<Rc<str>>,
     host: Option<Rc<str>>,
 }
 
@@ -25,20 +30,20 @@ impl Timeline {
         // Visit IDs are unique and break timestamp ties, so stability is unnecessary.
         ordered.sort_unstable_by_key(|&index| time_key(&visits[index]));
         let mut hosts = HashSet::new();
-        // Reuse parsed hosts when visits substantially outnumber distinct URLs.
+        // Reuse URL search terms when visits substantially outnumber distinct URLs.
         let mut parsed =
             (distinct_urls < visits.len() / 2).then(|| HashMap::with_capacity(distinct_urls));
         let terms = visits
             .iter()
             .map(|visit| {
-                let host = match &mut parsed {
+                let url = match &mut parsed {
                     Some(cache) => cache
                         .entry(visit.url.as_str())
-                        .or_insert_with(|| parse_host(&visit.url, &mut hosts))
+                        .or_insert_with(|| UrlSearchTerms::new(&visit.url, &mut hosts))
                         .clone(),
-                    None => parse_host(&visit.url, &mut hosts),
+                    None => UrlSearchTerms::new(&visit.url, &mut hosts),
                 };
-                SearchTerms::new(visit, host)
+                SearchTerms::new(visit, url)
             })
             .collect();
         Self {
@@ -57,8 +62,8 @@ impl Timeline {
             .ordered
             .partition_point(|&other| time_key(&visits[other]) <= key);
         self.ordered.insert(at, index);
-        let host = parse_host(&visit.url, &mut self.hosts);
-        self.terms.push(SearchTerms::new(visit, host));
+        let url = UrlSearchTerms::new(&visit.url, &mut self.hosts);
+        self.terms.push(SearchTerms::new(visit, url));
     }
 
     pub(super) fn update_title(&mut self, index: usize, title: &str) {
@@ -111,13 +116,33 @@ impl Timeline {
 }
 
 impl SearchTerms {
-    fn new(visit: &Visit, host: Option<Rc<str>>) -> Self {
+    fn new(visit: &Visit, url: UrlSearchTerms) -> Self {
         Self {
             title: lowercase_search_key(&visit.title),
-            url: lowercase_search_key(&visit.url),
-            host,
+            url,
         }
     }
+}
+
+impl UrlSearchTerms {
+    fn new(url: &str, hosts: &mut HashSet<Rc<str>>) -> Self {
+        Self {
+            lowercase: lowercase_url_key(url),
+            host: parse_host(url, hosts),
+        }
+    }
+}
+
+fn lowercase_url_key(url: &str) -> Option<Rc<str>> {
+    if !url.is_ascii() {
+        return Some(Rc::from(url.to_lowercase()));
+    }
+    if !url.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        return None;
+    }
+    let mut key: Rc<str> = Rc::from(url);
+    Rc::make_mut(&mut key).make_ascii_lowercase();
+    Some(key)
 }
 
 fn parse_host(url: &str, hosts: &mut HashSet<Rc<str>>) -> Option<Rc<str>> {
@@ -148,7 +173,7 @@ fn lowercase_search_key(text: &str) -> Option<String> {
 impl SearchTerms {
     fn matches(&self, visit: &Visit, needle: &str, host: Option<&str>) -> bool {
         if let Some(host) = host {
-            return self.host.as_deref() == Some(host);
+            return self.url.host.as_deref() == Some(host);
         }
         needle.is_empty()
             || self
@@ -156,7 +181,12 @@ impl SearchTerms {
                 .as_deref()
                 .unwrap_or(&visit.title)
                 .contains(needle)
-            || self.url.as_deref().unwrap_or(&visit.url).contains(needle)
+            || self
+                .url
+                .lowercase
+                .as_deref()
+                .unwrap_or(&visit.url)
+                .contains(needle)
     }
 }
 
