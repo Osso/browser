@@ -599,12 +599,44 @@ fn next_title_tick(interval_ms: u64, since_open: Duration) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::{
-        Day, GroupFolding, HistoryRow, collect_icon_requests, format_time, next_title_tick,
-        update_visit_row_indices,
+        Day, GroupFolding, HistoryRow, append_days, collect_icon_requests, format_time,
+        next_title_tick, update_visit_row_indices,
     };
-    use crate::history::Visit;
+    use crate::history::{History, Visit};
     use std::collections::{HashMap, HashSet};
-    use std::time::Duration;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    #[test]
+    fn loading_the_next_page_merges_only_the_shared_day() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut history = History::open(directory.path().join("history.jsonl")).unwrap();
+        let at = |seconds| UNIX_EPOCH + Duration::from_secs(seconds);
+        for (title, seconds) in [("newest", 86_401), ("midnight", 86_400), ("older", 86_399)] {
+            history
+                .record_visit(&format!("https://example.org/{title}"), title, at(seconds))
+                .unwrap();
+        }
+        let now = at(86_402);
+        let (mut days, more) = history.page("", None, 0..1, now, |_| 0);
+        assert!(more);
+        let (next, more) = history.page("", None, 1..3, now, |_| 0);
+        assert!(!more);
+        append_days(&mut days, next);
+
+        assert_eq!(days.len(), 2);
+        assert_eq!(days[0].date_key, 1);
+        assert_eq!(days[0].total_visits, Some(2));
+        let titles: Vec<_> = days[0]
+            .visits
+            .iter()
+            .map(|visit| visit.title.as_str())
+            .collect();
+        assert_eq!(titles, ["newest", "midnight"]);
+        assert_eq!(days[1].date_key, 0);
+        assert_eq!(days[1].total_visits, None);
+        assert_eq!(days[1].visits.len(), 1);
+        assert_eq!(days[1].visits[0].title, "older");
+    }
 
     #[test]
     fn visit_row_indices_follow_visible_rows_after_repeat_and_day_changes() {
