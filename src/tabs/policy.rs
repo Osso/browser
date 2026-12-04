@@ -8,11 +8,21 @@ pub struct Expansion {
 
 impl TabTree {
     pub fn recent_in_panel(&self, panel: PanelId) -> impl Iterator<Item = TabId> + '_ {
-        self.recent_tabs
-            .iter()
-            .rev()
-            .copied()
-            .filter(move |&id| self.panel(id) == Some(panel))
+        let mut indexed = None;
+        let mut lookups = 0;
+        const DIRECT_LOOKUPS: usize = 32;
+        self.recent_tabs.iter().rev().copied().filter(move |&id| {
+            if lookups < DIRECT_LOOKUPS {
+                lookups += 1;
+                return self.panel(id) == Some(panel);
+            }
+            indexed
+                .get_or_insert_with(|| {
+                    self.iter_panel_tab_ids(panel, true)
+                        .collect::<std::collections::HashSet<_>>()
+                })
+                .contains(&id)
+        })
     }
 
     pub fn set_flat(&mut self, flat: bool) {

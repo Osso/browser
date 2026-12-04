@@ -278,9 +278,8 @@ impl Browser {
         }
         let remembered = self.panel_tabs.get(&panel).copied();
         remembered
-            .into_iter()
-            .chain(self.tree.recent_in_panel(panel))
-            .find(|&id| self.tree.panel(id) == Some(panel) && eligible(id))
+            .filter(|&id| self.tree.panel(id) == Some(panel) && eligible(id))
+            .or_else(|| self.tree.recent_in_panel(panel).find(|&id| eligible(id)))
     }
 
     pub(super) fn forget_panel_commands(&mut self, panel: PanelId) {

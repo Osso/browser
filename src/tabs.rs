@@ -1332,6 +1332,21 @@ mod tests {
     }
 
     #[test]
+    fn recent_panel_tabs_follow_current_panel_membership_and_activation_order() {
+        let mut tree = TabTree::new();
+        for id in 1..=50 {
+            tree.insert(id, if id <= 4 { 1 } else { 0 }, Placement::PanelEnd);
+            tree.activate(id, 0, Expansion::default(), false);
+        }
+        tree.set_pinned(3, true);
+        tree.move_to_panel(2, 0, false);
+        tree.move_to_panel(20, 1, false);
+        tree.activate(1, 20, Expansion::default(), false);
+        assert_eq!(tree.recent_in_panel(1).collect::<Vec<_>>(), [1, 20, 4, 3]);
+        assert!(tree.recent_in_panel(2).next().is_none());
+    }
+
+    #[test]
     fn closing_branch_prunes_only_its_tabs_from_recent_history() {
         let mut tree = tree();
         tree.insert(6, 0, Placement::PanelEnd);
