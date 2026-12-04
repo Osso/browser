@@ -1202,6 +1202,36 @@ mod tests {
     }
 
     #[test]
+    fn selection_across_fixed_roots_follows_display_order() {
+        use super::super::{MENU, TOOLBAR};
+
+        let mut tree = Bookmarks::default();
+        let [other, menu, toolbar] = [OTHER, MENU, TOOLBAR].map(|root| {
+            tree.insert(root, Kind::Folder, format!("Folder {root}"), None, 1)
+                .unwrap()
+        });
+        let nested = tree
+            .insert(toolbar, Kind::Separator, String::new(), None, 2)
+            .unwrap();
+        let moved = tree
+            .insert(OTHER, Kind::Folder, "Moved".into(), None, 3)
+            .unwrap();
+        tree.move_to(moved, Drop::Before(toolbar)).unwrap();
+        let requested = [other, menu, toolbar, TOOLBAR, moved, toolbar, 999];
+        let selected = |descendants| {
+            tree.ordered_selection(&requested, descendants)
+                .into_iter()
+                .map(|node| node.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(selected(false), [TOOLBAR, moved, toolbar, menu, other]);
+        assert_eq!(
+            selected(true),
+            [TOOLBAR, moved, toolbar, nested, menu, other]
+        );
+    }
+
+    #[test]
     fn scoped_selection_visits_moved_descendants_in_display_order() {
         let mut tree = Bookmarks::default();
         let early = tree
