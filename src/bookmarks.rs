@@ -278,11 +278,21 @@ impl Bookmarks {
     }
 
     pub fn delete(&mut self, id: BookmarkId) -> Result<()> {
-        let parent = self.parent(id)?;
+        let source = self
+            .node(id)
+            .filter(|node| node.parent.is_some())
+            .context("bookmark is missing or is a root")?;
+        let (parent, index) = (source.parent, source.index);
         let removed = self.branch_ids(id);
-        self.nodes.retain(|node| !removed.contains(&node.id));
-        let order = self.child_ids_without(parent, id);
-        self.set_order(parent, &order);
+        self.nodes.retain_mut(|node| {
+            if removed.contains(&node.id) {
+                return false;
+            }
+            if node.parent == parent && node.index > index {
+                node.index -= 1;
+            }
+            true
+        });
         Ok(())
     }
 
@@ -526,7 +536,7 @@ fn remove_snapshot_temp(path: &Path) {
 mod tests {
     use std::fs;
 
-    use super::{BookmarkId, Bookmarks, Drop, Kind, OTHER, ROOTS};
+    use super::{BookmarkId, Bookmarks, Drop, Kind, MENU, OTHER, ROOTS};
 
     fn folder(tree: &mut Bookmarks, parent: BookmarkId, title: &str) -> BookmarkId {
         tree.insert(parent, Kind::Folder, title.into(), None, 123)
@@ -600,6 +610,31 @@ mod tests {
             let error = Bookmarks::load(&path).unwrap_err();
             assert!(format!("{error:#}").contains(message), "{error:#}");
         }
+    }
+
+    #[test]
+    fn deleting_a_bookmark_closes_only_its_sibling_gap_after_reordering() {
+        let mut tree = Bookmarks::default();
+        let a = link(&mut tree, "A", "https://example.test/a");
+        let b = link(&mut tree, "B", "https://example.test/b");
+        let c = link(&mut tree, "C", "https://example.test/c");
+        let other = folder(&mut tree, MENU, "Other");
+        let child = folder(&mut tree, other, "Child");
+        tree.move_to(c, Drop::Before(a)).unwrap();
+        tree.delete(a).unwrap();
+        assert_eq!(
+            tree.children(OTHER)
+                .iter()
+                .map(|node| (node.id, node.index))
+                .collect::<Vec<_>>(),
+            [(c, 0), (b, 1)]
+        );
+        assert_eq!(tree.node(child).unwrap().index, 0);
+        assert_eq!(
+            tree.delete(999).unwrap_err().to_string(),
+            "bookmark is missing or is a root"
+        );
+        tree.validate().unwrap();
     }
 
     #[test]
