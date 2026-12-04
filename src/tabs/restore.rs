@@ -43,11 +43,12 @@ impl ClosedPosition {
     fn capture_anchors(&mut self, nodes: &[Node], doomed: &HashSet<TabId>) {
         let mut next_siblings = nodes[self.branch_end..]
             .iter()
-            .filter(|node| self.is_sibling(node));
+            .filter(|node| self.is_sibling(node))
+            .peekable();
         let surviving_child = nodes[self.index + 1..self.branch_end]
             .iter()
             .find(|child| child.parent == Some(self.id) && !doomed.contains(&child.id));
-        let before = surviving_child.or_else(|| next_siblings.clone().next());
+        let before = surviving_child.or_else(|| next_siblings.peek().copied());
         let before_survivor = next_siblings.find(|node| !doomed.contains(&node.id));
         let after = nodes[..self.index]
             .iter()
@@ -159,7 +160,42 @@ impl TabTree {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tabs::Placement;
+    use crate::tabs::{CloseChildren, ClosePolicy, Placement};
+
+    #[test]
+    fn restoring_a_closed_tab_places_it_before_its_promoted_child() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::PanelEnd);
+        let position = tree.closed_position(1, &HashSet::from([1]));
+        let policy = ClosePolicy {
+            children: CloseChildren::None,
+            ..ClosePolicy::default()
+        };
+        tree.remove(tree.plan_close(1, policy).unwrap());
+        tree.insert(4, 0, Placement::PanelEnd);
+        tree.restore_position(4, position, None);
+
+        assert_eq!(tree.panel_tab_ids(0, false), [4, 2, 3]);
+        assert_eq!(tree.parent_tab(2), None);
+    }
+
+    #[test]
+    fn restoring_a_closed_tab_skips_a_missing_next_sibling() {
+        let mut tree = TabTree::new();
+        for id in [1, 2, 3] {
+            tree.insert(id, 0, Placement::PanelEnd);
+        }
+        let position = tree.closed_position(1, &HashSet::from([1, 2]));
+        for id in [1, 2] {
+            tree.remove(tree.plan_close(id, ClosePolicy::default()).unwrap());
+        }
+        tree.insert(4, 0, Placement::PanelEnd);
+        tree.restore_position(4, position, None);
+
+        assert_eq!(tree.panel_tab_ids(0, false), [4, 3]);
+    }
 
     #[test]
     fn close_batch_captures_positions_in_tree_order() {
