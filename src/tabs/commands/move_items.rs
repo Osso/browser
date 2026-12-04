@@ -143,13 +143,16 @@ impl TabTree {
         items: &HashSet<TabId>,
         orphans: &HashMap<TabId, Option<TabId>>,
     ) -> Vec<Node> {
-        let (mut moving, staying): (Vec<_>, Vec<_>) = std::mem::take(&mut self.nodes)
-            .into_iter()
-            .partition(|node| items.contains(&node.id));
-        self.nodes = staying;
-        for node in &mut self.nodes {
-            node.parent = remaining_parent(node.parent, orphans);
-        }
+        let mut moving: Vec<_> = self
+            .nodes
+            .extract_if(.., |node| {
+                if items.contains(&node.id) {
+                    return true;
+                }
+                node.parent = remaining_parent(node.parent, orphans);
+                false
+            })
+            .collect();
         for node in &mut moving {
             node.panel = drop.panel;
             node.pinned = false;
@@ -210,6 +213,26 @@ mod tests {
         assert_eq!(tree.move_numbered_command_tabs(&[10], 1, false), [10]);
         assert_eq!(tree.panel_tab_ids(1, false), [10]);
         assert!(!tree.is_pinned(10));
+    }
+
+    #[test]
+    fn cutting_command_items_promotes_staying_children_and_preserves_moved_siblings() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::LastChildOf(2));
+        tree.insert(4, 0, Placement::LastChildOf(1));
+        tree.insert(5, 0, Placement::PanelEnd);
+        tree.insert(6, 1, Placement::PanelEnd);
+        assert_eq!(
+            tree.move_command_tabs_to_edge(&[4, 1, 2], 1, false),
+            [1, 2, 4]
+        );
+        assert_eq!(tree.panel_tab_ids(0, false), [3, 5]);
+        assert_eq!(tree.parent(3), None);
+        assert_eq!(tree.panel_tab_ids(1, false), [6, 1, 2, 4]);
+        assert_eq!(tree.parent(2), Some(1));
+        assert_eq!(tree.parent(4), Some(1));
     }
 
     #[test]
