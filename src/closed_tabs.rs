@@ -86,8 +86,11 @@ impl ClosedTabs {
     pub fn restore(&mut self, replacements: &HashMap<TabId, TabId>) {
         for entry in &mut self.0 {
             entry.tabs.retain_mut(|tab| {
+                if replacements.contains_key(&tab.position.id) {
+                    return false;
+                }
                 tab.position.remap_anchors(replacements);
-                !replacements.contains_key(&tab.position.id)
+                true
             });
         }
         self.0.retain(|entry| !entry.tabs.is_empty());
@@ -130,6 +133,32 @@ mod tests {
             stack.restore(&HashMap::from([(old, new)]));
         }
         assert_eq!(tree.ids().collect::<Vec<_>>(), [100, 200, 30]);
+        assert!(stack.is_empty());
+    }
+
+    #[test]
+    fn restoring_a_newer_close_updates_anchors_in_an_older_entry() {
+        let mut tree = TabTree::new();
+        for id in [10, 20, 30] {
+            tree.insert(id, 0, Placement::PanelEnd);
+        }
+        let mut stack = ClosedTabs::default();
+        for (closed_at, id) in [(1000, 10), (2000, 20)] {
+            let position = tree.closed_position(id, &HashSet::from([id]));
+            stack.push(CloseEntry {
+                closed_at,
+                tabs: vec![snapshot(position)],
+            });
+            tree.remove(tree.plan_close(id, ClosePolicy::default()).unwrap());
+        }
+        for (old, new) in [(20, 200), (10, 100)] {
+            let position = stack.snapshots_for_ids(&[old])[0].position;
+            tree.insert(new, position.panel, Placement::PanelEnd);
+            tree.restore_position(new, position, None);
+            stack.restore(&HashMap::from([(old, new)]));
+        }
+
+        assert_eq!(tree.panel_tab_ids(0, false), [100, 200, 30]);
         assert!(stack.is_empty());
     }
 
