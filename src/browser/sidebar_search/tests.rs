@@ -107,6 +107,35 @@ fn parses_panel_queries_without_filtering_panel_contents() {
 }
 
 #[test]
+fn panel_search_prefers_the_first_matching_tab_panel_then_auxiliary_panels() {
+    let mut layout = PanelLayout::default();
+    let first = layout.insert(Panel {
+        name: "Research A".into(),
+        ..Panel::default()
+    });
+    let second = layout.insert(Panel {
+        name: "Research B".into(),
+        ..Panel::default()
+    });
+    let auxiliary = layout.save_auxiliary(AuxiliaryPanel {
+        name: "Research archive".into(),
+        ..AuxiliaryPanel::new(AuxiliaryPanelKind::Bookmarks)
+    });
+    let tab = |id| Some(PanelShortcutTarget::View(Destination::Tabs(id)));
+    assert_eq!(named_panel("research", &layout), tab(first));
+    layout.reorder(second, first);
+    assert_eq!(named_panel("research", &layout), tab(second));
+    assert_eq!(
+        named_panel("archive", &layout),
+        Some(PanelShortcutTarget::Auxiliary(
+            auxiliary,
+            AuxiliaryPanelKind::Bookmarks
+        ))
+    );
+    assert_eq!(named_panel("", &layout), None);
+}
+
+#[test]
 fn query_normalization_preserves_utf16_length_and_unicode_whitespace_rules() {
     for (input, expected) in [
         ("  ATLAS\u{2003}", Query::Items("atlas".into())),
