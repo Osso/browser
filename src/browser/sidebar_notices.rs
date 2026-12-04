@@ -73,21 +73,11 @@ impl Browser {
         labels: Vec<(TabId, String)>,
         cx: &mut Context<Self>,
     ) {
-        let closed: Vec<_> = labels
-            .into_iter()
-            .filter(|(id, _)| !self.tabs.contains_key(id))
-            .collect();
-        if closed.len() < 2 {
+        let Some((details, ids)) = close_notice_details(labels, |id| self.tabs.contains_key(&id))
+        else {
             return;
-        }
-        let title = format!("{} tabs closed", closed.len());
-        let details = closed
-            .iter()
-            .take(2)
-            .map(|(_, text)| text.as_str())
-            .collect::<Vec<_>>()
-            .join(" · ");
-        let ids = closed.into_iter().map(|(id, _)| id).collect();
+        };
+        let title = format!("{} tabs closed", ids.len());
         self.enqueue_sidebar_notice(title, details, NoticeAction::Restore(ids), cx);
     }
 
@@ -387,6 +377,21 @@ impl Browser {
     }
 }
 
+fn close_notice_details(
+    labels: Vec<(TabId, String)>,
+    is_open: impl Fn(TabId) -> bool,
+) -> Option<(String, Vec<TabId>)> {
+    let mut closed = labels.into_iter().filter(|(id, _)| !is_open(*id));
+    let (first_id, first) = closed.next()?;
+    let (second_id, second) = closed.next()?;
+    let details = format!("{first} · {second}");
+    let ids = [first_id, second_id]
+        .into_iter()
+        .chain(closed.map(|(id, _)| id))
+        .collect();
+    Some((details, ids))
+}
+
 fn notice_progress_bar() -> Div {
     div()
         .h(scaled_px(4.))
@@ -399,4 +404,27 @@ fn notice_progress_bar() -> Div {
                 .w(relative(INDETERMINATE_MARKER_WIDTH))
                 .bg(style::accent()),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::close_notice_details;
+
+    #[test]
+    fn close_notice_uses_the_first_two_closed_titles_and_all_undo_ids() {
+        let labels = [
+            (1, "One"),
+            (2, "Two"),
+            (3, "Three"),
+            (4, "Four"),
+            (5, "Five"),
+        ]
+        .map(|(id, title)| (id, title.to_owned()));
+        assert_eq!(
+            close_notice_details(labels.to_vec(), |id| id == 1 || id == 3),
+            Some(("Two · Four".into(), vec![2, 4, 5]))
+        );
+        assert!(close_notice_details(labels.to_vec(), |id| id != 2).is_none());
+        assert!(close_notice_details(labels.to_vec(), |_| true).is_none());
+    }
 }
