@@ -438,12 +438,12 @@ pub fn replay_history_records(
     let mut visits = Vec::new();
     let mut latest_by_url = HashMap::new();
     let mut reader = BufReader::new(file);
-    let mut line = String::new();
+    let mut line = Vec::new();
     let mut line_number = 0;
     loop {
         line.clear();
         line_number += 1;
-        let bytes = reader.read_line(&mut line).map_err(|error| {
+        let bytes = reader.read_until(b'\n', &mut line).map_err(|error| {
             format!(
                 "read history file {} line {line_number}: {error}",
                 path.display()
@@ -452,12 +452,7 @@ pub fn replay_history_records(
         if bytes == 0 {
             break;
         }
-        // Match BufRead::lines: remove LF and its preceding CR, if present.
-        let record_line = line.strip_suffix('\n').map_or(line.as_str(), |line| {
-            line.strip_suffix('\r').unwrap_or(line)
-        });
-        let result = serde_json::from_str::<Record>(record_line)
-            .map_err(|error| format!("malformed JSON: {error}"))
+        let result = parse_history_line(&line)
             .and_then(|record| apply_history_record(&mut visits, &mut latest_by_url, record));
         if let Err(error) = result {
             on_invalid(format!(
@@ -467,6 +462,15 @@ pub fn replay_history_records(
         }
     }
     Ok(visits)
+}
+
+fn parse_history_line(line: &[u8]) -> Result<Record, String> {
+    let line = std::str::from_utf8(line).map_err(|error| format!("invalid UTF-8: {error}"))?;
+    // Match BufRead::lines: remove LF and its preceding CR, if present.
+    let record_line = line
+        .strip_suffix('\n')
+        .map_or(line, |line| line.strip_suffix('\r').unwrap_or(line));
+    serde_json::from_str(record_line).map_err(|error| format!("malformed JSON: {error}"))
 }
 
 fn apply_history_record(
@@ -1228,6 +1232,42 @@ mod tests {
         )
         .unwrap();
         assert_eq!(temp.open().visits.len(), 1);
+    }
+
+    #[test]
+    fn history_recovers_after_a_title_is_truncated_inside_a_utf8_character() {
+        let temp = TempHistory::new();
+        let mut data = b"{\"t\":1,\"url\":\"https://a.test/\",\"title\":\"First\"}\n".to_vec();
+        let incomplete = "{\"t\":2,\"url\":\"https://b.test/\",\"title\":\"Caf\u{e9}".as_bytes();
+        data.extend_from_slice(&incomplete[..incomplete.len() - 1]);
+        fs::write(&temp.path, &data).unwrap();
+        let mut history = temp.open();
+        assert_eq!(history.visits.len(), 1);
+        assert_eq!(history.visits[0].title, "First");
+        history
+            .record_visit("https://c.test/", "Third", at(3))
+            .unwrap();
+        drop(history);
+        let reopened = temp.open();
+        assert_eq!(
+            reopened
+                .visits
+                .iter()
+                .map(|visit| visit.title.as_str())
+                .collect::<Vec<_>>(),
+            ["First", "Third"]
+        );
+        let mut diagnostics = Vec::new();
+        let records =
+            replay_history_records(&temp.path, File::open(&temp.path).unwrap(), |error| {
+                diagnostics.push(error);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!(diagnostics.len(), 1);
+        assert!(diagnostics[0].contains("line 2: invalid UTF-8"));
+        assert!(replay_history_records(&temp.path, File::open(&temp.path).unwrap(), Err).is_err());
     }
 
     #[test]
