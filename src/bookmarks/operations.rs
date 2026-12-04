@@ -600,13 +600,13 @@ impl Bookmarks {
         let siblings = children.get(&parent).map(Vec::as_slice).unwrap_or_default();
         let mut index = siblings.len();
         let (matches, old) = match_saved_entries(&self.nodes, siblings, entries);
-        let mut order = Vec::with_capacity(old.len() + entries.len());
+        let mut saved = Vec::with_capacity(entries.len());
         let mut unused = Vec::new();
         for (entry, matched) in entries.iter().zip(matches) {
             let position = matched.unwrap_or(self.nodes.len());
             let id = self.save_entry(parent, index, entry, added, matched)?;
             index += usize::from(matched.is_none());
-            order.push(position);
+            saved.push(position);
             if entry.kind != Kind::Folder {
                 continue;
             }
@@ -616,8 +616,7 @@ impl Bookmarks {
                 self.append_saved_entries(id, &entry.children, added, 0)?;
             }
         }
-        order.extend(&old);
-        for (index, position) in order.into_iter().enumerate() {
+        for (index, position) in saved.into_iter().chain(old.iter().copied()).enumerate() {
             self.nodes[position].index = index;
         }
         unused.extend(old.into_iter().map(|position| self.nodes[position].id));
@@ -757,14 +756,15 @@ fn match_saved_entries(
     positions: &[usize],
     entries: &[SavedBookmark],
 ) -> (Vec<Option<usize>>, Vec<usize>) {
-    let mut siblings: Vec<_> = positions
-        .iter()
-        .map(|&position| (position, &nodes[position]))
-        .collect();
-    siblings.sort_by_key(|(_, node)| node.index);
+    let mut siblings = positions.to_vec();
+    siblings.sort_by_key(|&position| nodes[position].index);
+    if entries.is_empty() {
+        return (Vec::new(), siblings);
+    }
     let mut candidates: HashMap<_, Vec<_>> = HashMap::new();
     // Pop duplicate matches in the folder's display order.
-    for &(position, node) in siblings.iter().rev() {
+    for &position in siblings.iter().rev() {
+        let node = &nodes[position];
         let key = (node.kind, node.title.as_str(), node.url.as_deref());
         candidates.entry(key).or_default().push(position);
     }
@@ -778,7 +778,7 @@ fn match_saved_entries(
     let reused: HashSet<_> = matches.iter().flatten().copied().collect();
     let unused = siblings
         .into_iter()
-        .filter_map(|(position, _)| (!reused.contains(&position)).then_some(position))
+        .filter(|position| !reused.contains(position))
         .collect();
     (matches, unused)
 }
@@ -1994,6 +1994,27 @@ mod tests {
                 (first, 1)
             ]
         );
+    }
+
+    #[test]
+    fn empty_refresh_reports_unused_rows_in_display_order_without_changing_the_tree() {
+        let mut tree = Bookmarks::default();
+        let entries = ["First", "Second", "Third"]
+            .map(|title| SavedBookmark::link(title.into(), "https://example.test/page".into()));
+        tree.insert_saved(OTHER, &entries, 1).unwrap();
+        let ids: Vec<_> = tree
+            .children(OTHER)
+            .into_iter()
+            .map(|node| node.id)
+            .collect();
+        tree.move_to(ids[2], Drop::Before(ids[0])).unwrap();
+        let before = serde_json::to_vec(&tree).unwrap();
+
+        assert_eq!(
+            tree.refresh_saved(OTHER, &[], 2).unwrap(),
+            [ids[2], ids[0], ids[1]]
+        );
+        assert_eq!(serde_json::to_vec(&tree).unwrap(), before);
     }
 
     #[test]
