@@ -6,6 +6,7 @@ use super::{Drop, Node, PanelId, TabId, TabTree};
 
 /// Position of a closed row relative to its original siblings.
 #[derive(Clone, Copy)]
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub struct ClosedPosition {
     pub id: TabId,
     pub panel: PanelId,
@@ -59,14 +60,37 @@ impl ClosedPosition {
 }
 
 impl TabTree {
+    #[cfg(test)]
     pub fn closed_position(&self, id: TabId, doomed: &HashSet<TabId>) -> ClosedPosition {
         let index = self.index(id).expect("close plan contains a live tab");
+        self.closed_position_at(index, doomed)
+    }
+
+    pub fn closed_positions_in_tree_order<'a>(
+        &'a self,
+        doomed: &'a HashSet<TabId>,
+    ) -> impl Iterator<Item = ClosedPosition> + 'a {
+        let range = match doomed.len() {
+            0 => 0..0,
+            1 => {
+                let id = *doomed.iter().next().unwrap();
+                let index = self.index(id).expect("close plan contains a live tab");
+                index..index + 1
+            }
+            _ => 0..self.nodes.len(),
+        };
+        range
+            .filter(|&index| doomed.contains(&self.nodes[index].id))
+            .map(|index| self.closed_position_at(index, doomed))
+    }
+
+    fn closed_position_at(&self, index: usize, doomed: &HashSet<TabId>) -> ClosedPosition {
         let node = &self.nodes[index];
         let branch_end = self.branch_end_at(index);
         let mut position = ClosedPosition {
-            id,
+            id: node.id,
             panel: node.panel,
-            depth: self.level(id),
+            depth: self.ancestor_nodes_at(index).count(),
             parent: node.parent,
             pinned: node.pinned,
             folded: node.folded,
@@ -129,5 +153,36 @@ impl TabTree {
             parent: position.parent,
             before: None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tabs::Placement;
+
+    #[test]
+    fn close_batch_captures_positions_in_tree_order() {
+        let mut tree = TabTree::new();
+        for (id, panel) in [(10, 0), (20, 0), (30, 1), (40, 1)] {
+            tree.insert(id, panel, Placement::PanelEnd);
+        }
+        tree.set_pinned(30, true);
+        tree.insert(21, 0, Placement::LastChildOf(20));
+        tree.insert(22, 0, Placement::LastChildOf(21));
+        tree.fold(20);
+        for doomed in [
+            HashSet::new(),
+            HashSet::from([22]),
+            HashSet::from([20, 22, 30, 40]),
+        ] {
+            let ordered = tree.ordered_close_ids(&doomed);
+            let expected: Vec<_> = ordered
+                .iter()
+                .map(|&id| tree.closed_position(id, &doomed))
+                .collect();
+            let positions: Vec<_> = tree.closed_positions_in_tree_order(&doomed).collect();
+            assert_eq!(positions, expected);
+        }
     }
 }

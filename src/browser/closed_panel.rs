@@ -44,12 +44,13 @@ impl Browser {
             return;
         }
         let doomed = ordered.iter().copied().collect();
-        let tabs = ordered
-            .iter()
-            .map(|&id| {
-                let state = &self.tabs[&id];
+        let tabs = self
+            .tree
+            .closed_positions_in_tree_order(&doomed)
+            .map(|position| {
+                let state = &self.tabs[&position.id];
                 ClosedTab {
-                    position: self.tree.closed_position(id, &doomed),
+                    position,
                     title: state.display_title().clone(),
                     url: state.url.clone(),
                     container: state.container.clone(),
