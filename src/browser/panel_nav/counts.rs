@@ -14,13 +14,12 @@ impl Browser {
         let count = match filter {
             Some(query) => self
                 .tree
-                .panel_tab_ids(panel, false)
-                .into_iter()
+                .iter_panel_tab_ids(panel, false)
                 .filter(|&id| self.tab_matches_search(id, query))
                 .count(),
             None => {
                 let local_pins = prefs.str("tabs.pinned_position") == "panel";
-                self.tree.panel_tab_ids(panel, local_pins).len()
+                self.tree.iter_panel_tab_ids(panel, local_pins).count()
             }
         };
         nav_count_label(count)

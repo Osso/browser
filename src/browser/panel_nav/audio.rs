@@ -186,8 +186,7 @@ impl Browser {
 
     pub(super) fn panel_update_count(&self, panel: PanelId) -> usize {
         self.tree
-            .panel_tab_ids(panel, false)
-            .iter()
+            .iter_panel_tab_ids(panel, false)
             .filter(|id| self.tabs[id].adornments.unread)
             .count()
     }

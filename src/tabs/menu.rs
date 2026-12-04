@@ -189,6 +189,36 @@ mod tests {
     }
 
     #[test]
+    fn panel_iteration_includes_hidden_tabs_and_optionally_local_pins() {
+        let mut tree = TabTree::new();
+        tree.insert(7, 1, Placement::PanelEnd);
+        tree.insert(8, 1, Placement::LastChildOf(7));
+        tree.insert(9, 1, Placement::PanelEnd);
+        tree.insert(10, 2, Placement::PanelEnd);
+        tree.insert(11, 2, Placement::PanelEnd);
+        tree.set_pinned(9, true);
+        tree.set_pinned(11, true);
+        tree.fold(7);
+        assert_eq!(
+            tree.iter_panel_tab_ids(1, false).collect::<Vec<_>>(),
+            [7, 8]
+        );
+        let expected: Vec<_> = tree
+            .ordered_ids()
+            .filter(|id| [7, 8, 9].contains(id))
+            .collect();
+        assert_eq!(
+            tree.iter_panel_tab_ids(1, true).collect::<Vec<_>>(),
+            expected
+        );
+        assert_eq!(tree.iter_panel_tab_ids(3, true).count(), 0);
+        assert_eq!(
+            tree.iter_panel_tab_ids(1, false).find(|&id| id == 8),
+            Some(8)
+        );
+    }
+
+    #[test]
     fn removing_a_panel_can_transfer_branches_and_pins_without_recreating_tabs() {
         let mut tree = TabTree::new();
         tree.insert(101, 41, Placement::PanelStart);
@@ -217,11 +247,18 @@ mod tests {
 
 impl TabTree {
     pub fn panel_tab_ids(&self, panel: PanelId, include_pinned: bool) -> Vec<TabId> {
+        self.iter_panel_tab_ids(panel, include_pinned).collect()
+    }
+
+    pub fn iter_panel_tab_ids(
+        &self,
+        panel: PanelId,
+        include_pinned: bool,
+    ) -> impl Iterator<Item = TabId> + '_ {
         self.nodes
             .iter()
-            .filter(|node| node.panel == panel && (include_pinned || !node.pinned))
+            .filter(move |node| node.panel == panel && (include_pinned || !node.pinned))
             .map(|node| node.id)
-            .collect()
     }
 
     pub fn collapse_inactive(&mut self, panel: PanelId, active: TabId) {
