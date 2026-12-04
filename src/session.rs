@@ -119,7 +119,7 @@ pub(crate) fn write_atomic(path: &Path, write: impl FnOnce(&mut File) -> Result<
         let mut temp = tempfile::NamedTempFile::new_in(parent)?;
         write(temp.as_file_mut())?;
         temp.as_file().sync_all()?;
-        temp.persist(path)?;
+        temp.persist(path).map_err(io::Error::from)?;
         File::open(parent)?.sync_all()?;
         Ok(())
     };
