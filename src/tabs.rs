@@ -1568,6 +1568,32 @@ mod tests {
     }
 
     #[test]
+    fn next_close_prefers_loaded_parent_branch_over_adjacent_unrelated_tabs() {
+        let tree = tree();
+        let doomed = HashSet::from([3, 4]);
+        let calls = std::cell::RefCell::new(Vec::new());
+        let loaded = |id| {
+            calls.borrow_mut().push(id);
+            id != 2
+        };
+        assert_eq!(
+            tree.close_successor_for(4, &doomed, ClosePolicy::default(), loaded, None),
+            Some(1)
+        );
+        assert_eq!(calls.into_inner(), [5, 2, 1]);
+        assert_eq!(
+            tree.close_successor_for(
+                3,
+                &HashSet::from([1, 2, 3, 4]),
+                ClosePolicy::default(),
+                |_| true,
+                None
+            ),
+            Some(5)
+        );
+    }
+
+    #[test]
     fn close_successor_excludes_the_batch_and_prefers_eligible_loaded_tabs() {
         let mut tree = tree();
         tree.insert(6, 0, Placement::PanelEnd);

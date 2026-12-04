@@ -193,8 +193,8 @@ impl TabTree {
         if matches!(policy.successor, Successor::Native) {
             return self
                 .adjacent(removed, false)
-                .find(|(node, _)| available(node.id))
-                .map(|(node, _)| node.id);
+                .find(|(index, _)| available(self.nodes[*index].id))
+                .map(|(index, _)| self.nodes[index].id);
         }
         let closing = &self.nodes[removed.start];
         if matches!(policy.successor, Successor::RecentlyActive) {
@@ -207,7 +207,7 @@ impl TabTree {
         let previous_panel_tab = previous_panel_tab.filter(|&id| available(id) && loaded(id));
         let candidates = self.adjacent(removed, prefers_previous(policy));
         self.directional_successor(
-            candidates.filter(|(node, _)| available(node.id)),
+            candidates.filter(|(index, _)| available(self.nodes[*index].id)),
             policy,
             closing,
             loaded,
@@ -250,34 +250,37 @@ impl TabTree {
             .map(|node| node.id)
     }
 
-    fn directional_successor<'a>(
+    fn directional_successor(
         &self,
-        candidates: impl Iterator<Item = (&'a Node, bool)>,
+        candidates: impl Iterator<Item = (usize, bool)>,
         policy: ClosePolicy,
         closing: &Node,
         loaded: impl Fn(TabId) -> bool,
         previous_panel_tab: Option<TabId>,
     ) -> Option<TabId> {
         let hidden = self.hidden_tab_ids();
+        let branch = self.preferred_successor_branch(closing, policy);
         let candidates: Vec<_> = candidates
-            .map(|(node, backwards)| {
+            .map(|(index, backwards)| {
+                let node = &self.nodes[index];
                 let visible = (!backwards && policy.include_hidden) || !hidden.contains(&node.id);
-                (node, visible)
+                let same_branch = branch.as_ref().is_some_and(|range| range.contains(&index));
+                (node, visible, same_branch)
             })
             .collect();
         let visible = || {
             candidates
                 .iter()
-                .filter_map(|&(node, visible)| visible.then_some(node))
+                .filter_map(|&(node, visible, same_branch)| visible.then_some((node, same_branch)))
         };
-        let ready = || visible().filter(|node| loaded(node.id));
-        let local = self.local_successor(ready(), closing, policy);
+        let ready = || visible().filter(|(node, _)| loaded(node.id));
+        let local = self.local_successor(ready(), closing, policy, branch.is_some());
         let local_fallback = || {
-            self.local_successor(visible(), closing, policy)
+            self.local_successor(visible(), closing, policy, branch.is_some())
                 .or_else(|| {
                     candidates
                         .iter()
-                        .map(|&(node, _)| node)
+                        .map(|&(node, _, _)| node)
                         .find(|node| node.panel == closing.panel)
                 })
         };
@@ -291,9 +294,9 @@ impl TabTree {
             })
             .map(|node| node.id)
             .or(previous_panel_tab)
-            .or_else(|| ready().next().map(|node| node.id))
-            .or_else(|| visible().next().map(|node| node.id))
-            .or_else(|| candidates.first().map(|(node, _)| node.id))
+            .or_else(|| ready().next().map(|(node, _)| node.id))
+            .or_else(|| visible().next().map(|(node, _)| node.id))
+            .or_else(|| candidates.first().map(|(node, _, _)| node.id))
     }
 
     fn hidden_tab_ids(&self) -> HashSet<TabId> {
@@ -316,13 +319,17 @@ impl TabTree {
 
     fn local_successor<'a>(
         &self,
-        candidates: impl Iterator<Item = &'a Node> + Clone,
+        candidates: impl Iterator<Item = (&'a Node, bool)> + Clone,
         closing: &Node,
         policy: ClosePolicy,
+        prefer_branch: bool,
     ) -> Option<&'a Node> {
-        self.branch_successor(candidates.clone(), closing, policy)
+        let branch = prefer_branch
+            .then(|| candidates.clone().find(|(_, same_branch)| *same_branch))
+            .flatten();
+        branch
             .or_else(|| {
-                candidates.clone().find(|node| {
+                candidates.clone().find(|(node, _)| {
                     node.pinned == closing.pinned
                         && (node.panel == closing.panel
                             || (closing.pinned && !policy.stay_in_panel))
@@ -331,37 +338,30 @@ impl TabTree {
             .or_else(|| {
                 candidates
                     .into_iter()
-                    .find(|node| node.panel == closing.panel)
+                    .find(|(node, _)| node.panel == closing.panel)
             })
+            .map(|(node, _)| node)
     }
 
-    fn branch_successor<'a>(
+    fn preferred_successor_branch(
         &self,
-        mut candidates: impl Iterator<Item = &'a Node>,
         closing: &Node,
         policy: ClosePolicy,
-    ) -> Option<&'a Node> {
-        let parent = closing.parent?;
+    ) -> Option<Range<usize>> {
         if self.flat || !matches!(policy.successor, Successor::Next) {
             return None;
         }
-        candidates.find(|node| {
-            node.id == parent || self.ancestors(node.id).any(|ancestor| ancestor == parent)
-        })
+        let parent = self.index(closing.parent?)?;
+        Some(parent..self.branch_end_at(parent))
     }
 
     fn adjacent(
         &self,
         removed: &Range<usize>,
         backwards: bool,
-    ) -> impl Iterator<Item = (&Node, bool)> {
-        let after = self.nodes[removed.end..].iter().map(|node| (node, false));
-        let before = || {
-            self.nodes[..removed.start]
-                .iter()
-                .rev()
-                .map(|node| (node, true))
-        };
+    ) -> impl Iterator<Item = (usize, bool)> {
+        let after = (removed.end..self.nodes.len()).map(|index| (index, false));
+        let before = || (0..removed.start).rev().map(|index| (index, true));
         backwards
             .then(before)
             .into_iter()
