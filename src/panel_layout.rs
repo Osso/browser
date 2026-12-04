@@ -555,6 +555,9 @@ impl PanelLayout {
     }
 
     pub fn remove_auxiliary(&mut self, id: PanelId) {
+        if self.find_auxiliary(id).is_none() {
+            return;
+        }
         self.auxiliary.retain(|panel| panel.id != id);
         self.remove_from_nav_order(id);
         self.clear_excluded_destination(id);
@@ -1059,6 +1062,10 @@ mod tests {
                         AuxiliaryPanel::new(AuxiliaryPanelKind::Bookmarks),
                     )
                     .unwrap();
+                assert_eq!(
+                    layout.find(live).unwrap().move_excluded_to,
+                    Some(destination)
+                );
                 layout.remove_auxiliary(destination);
             } else {
                 layout.remove(destination);
