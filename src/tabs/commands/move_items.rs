@@ -109,15 +109,25 @@ impl TabTree {
     }
 
     fn command_orphan_parents(&self, items: &HashSet<TabId>) -> HashMap<TabId, Option<TabId>> {
-        items
-            .iter()
-            .map(|&id| {
-                let parent = self
-                    .ancestors(id)
-                    .find(|ancestor| !items.contains(ancestor));
-                (id, parent)
-            })
-            .collect()
+        const SMALL_SELECTION: usize = 32;
+        if items.len() <= SMALL_SELECTION {
+            return items
+                .iter()
+                .map(|&id| {
+                    let parent = self
+                        .ancestors(id)
+                        .find(|ancestor| !items.contains(ancestor));
+                    (id, parent)
+                })
+                .collect();
+        }
+        let mut orphans = HashMap::with_capacity(items.len());
+        // In preorder, any selected parent has already resolved its surviving ancestor.
+        for node in self.nodes.iter().filter(|node| items.contains(&node.id)) {
+            let parent = remaining_parent(node.parent, &orphans);
+            orphans.insert(node.id, parent);
+        }
+        orphans
     }
 
     fn valid_command_drop(
@@ -213,6 +223,28 @@ mod tests {
         assert_eq!(tree.move_numbered_command_tabs(&[10], 1, false), [10]);
         assert_eq!(tree.panel_tab_ids(1, false), [10]);
         assert!(!tree.is_pinned(10));
+    }
+
+    #[test]
+    fn moving_many_ancestor_pairs_promotes_remaining_descendants_to_nearest_survivor() {
+        let mut tree = TabTree::new();
+        let mut ids = Vec::new();
+        let mut expected = Vec::new();
+        for root in (1..=160).step_by(4) {
+            tree.insert(root, 0, Placement::PanelEnd);
+            tree.insert(root + 1, 0, Placement::LastChildOf(root));
+            tree.insert(root + 2, 0, Placement::LastChildOf(root + 1));
+            tree.insert(root + 3, 0, Placement::LastChildOf(root + 2));
+            ids.extend([root + 2, root + 1]);
+            expected.extend([root + 1, root + 2]);
+        }
+        ids.push(999);
+        assert_eq!(tree.move_command_tabs_to_edge(&ids, 1, false), expected);
+        for root in (1..=160).step_by(4) {
+            assert_eq!(tree.parent(root + 3), Some(root));
+            assert_eq!(tree.parent(root + 1), None);
+            assert_eq!(tree.parent(root + 2), Some(root + 1));
+        }
     }
 
     #[test]
