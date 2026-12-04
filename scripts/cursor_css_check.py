@@ -45,6 +45,13 @@ def check_cursors(seat):
 
         observed.add(wait_for(changed, f"distinct {name} cursor"))
 
+    # A change to another shape is not sufficient: leaving a CSS cursor region
+    # must restore the exact default cursor, with the same hotspot.
+    wait_for(
+        lambda: capture_cursor(seat, "return-arrow", TARGETS["arrow"]) == arrow,
+        "restored default cursor",
+    )
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -66,7 +73,7 @@ def main():
             "CSS cursor fixture",
         )
         check_cursors(seat)
-    print("PASS: four distinct CSS cursor shapes")
+    print("PASS: four distinct CSS cursor shapes and restored default cursor")
 
 
 if __name__ == "__main__":
