@@ -800,7 +800,8 @@ mod tests {
         assert!(tree.is_parent(1));
         assert!(!tree.is_parent(2));
         assert_eq!(tree.parent(3), Some(1));
-        assert!(tree.move_single_tab_to_panel_end(3, 1));
+        tree.move_to_panel(3, 1, false);
+        assert_eq!(tree.panel(3), Some(1));
         assert!(!tree.is_parent(1));
         assert!(!tree.is_folded(1));
         assert!(!tree.is_parent(999));
