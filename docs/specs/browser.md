@@ -115,7 +115,7 @@ The `copy` and `canceled-copy` cases also verify a page selection copied to the 
 - [x] The page has keyboard focus after loading a URL (smoke: "page has focus after loading")
 - [x] When the address field has keyboard focus, clicking a page text field sends subsequent typing to that field (`smoke.py`: `check_page_click_focus`).
 - [x] The release browser shows a pointing hand over the fixture link, an I-beam over its text input, and an arrow over the empty sidebar. Verified by visual inspection of the three `scripts/cursor_check.py` hover screenshots at output scale 1.
-- [ ] The webpage cursor follows WebKit's named cursor request, including CSS pointer, text and crosshair on non-link elements (`scripts/cursor_css_check.py`). Named styles not available through the window toolkit and custom cursor images are not covered.
+- [x] The webpage cursor follows WebKit's named cursor request for CSS default, pointer, text and crosshair on non-link elements (`scripts/cursor_css_check.py`: distinct cursor captures, stock and private Halcyon engines; shapes inspected). Named styles not available through the window toolkit and custom cursor images are not covered.
 
 ### Appearance
 
