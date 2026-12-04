@@ -58,8 +58,8 @@ impl TabTree {
         let before = start
             .then(|| self.first_command_root_after_cut(panel, &items))
             .flatten();
-        self.move_command_items(
-            ids,
+        self.move_selected_command_items(
+            &items,
             Drop {
                 panel,
                 parent: None,
@@ -88,11 +88,18 @@ impl TabTree {
     /// Relocate exactly these rows into the tab list. Preserve links within the moved block.
     pub fn move_command_items(&mut self, ids: &[TabId], drop: Drop) -> Vec<TabId> {
         let items: HashSet<_> = ids.iter().copied().collect();
-        let orphans = self.command_orphan_parents(&items);
-        if items.is_empty() || !self.valid_command_drop(drop, &items, &orphans) {
+        self.move_selected_command_items(&items, drop)
+    }
+
+    fn move_selected_command_items(&mut self, items: &HashSet<TabId>, drop: Drop) -> Vec<TabId> {
+        if items.is_empty() {
             return Vec::new();
         }
-        let moving = self.cut_command_items(drop, &items, &orphans);
+        let orphans = self.command_orphan_parents(items);
+        if !self.valid_command_drop(drop, items, &orphans) {
+            return Vec::new();
+        }
+        let moving = self.cut_command_items(drop, items, &orphans);
         let moved = moving.iter().map(|node| node.id).collect();
         let index = self.insertion_index(drop);
         self.nodes.splice(index..index, moving);
@@ -203,6 +210,29 @@ mod tests {
         assert_eq!(tree.move_numbered_command_tabs(&[10], 1, false), [10]);
         assert_eq!(tree.panel_tab_ids(1, false), [10]);
         assert!(!tree.is_pinned(10));
+    }
+
+    #[test]
+    fn edge_moves_deduplicate_selected_ids_and_keep_storage_order() {
+        let mut tree = TabTree::new();
+        tree.insert(10, 1, Placement::PanelEnd);
+        tree.insert(11, 1, Placement::LastChildOf(10));
+        tree.insert(20, 1, Placement::PanelEnd);
+        tree.insert(30, 2, Placement::PanelEnd);
+        assert_eq!(
+            tree.move_command_tabs_to_edge(&[20, 10, 999, 10], 2, false),
+            [10, 20]
+        );
+        assert_eq!(tree.panel_tab_ids(1, false), [11]);
+        assert_eq!(tree.panel_tab_ids(2, false), [30, 10, 20]);
+        assert_eq!(
+            tree.move_command_tabs_to_edge(&[20, 10, 10], 2, true),
+            [10, 20]
+        );
+        assert_eq!(tree.panel_tab_ids(2, false), [10, 20, 30]);
+        let before = tree.clone();
+        assert!(tree.move_command_tabs_to_edge(&[], 2, true).is_empty());
+        assert_eq!(tree, before);
     }
 
     #[test]
