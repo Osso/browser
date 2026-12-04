@@ -183,6 +183,25 @@ mod tests {
     }
 
     #[test]
+    fn restoring_a_closed_child_keeps_its_live_parent_and_sibling_position() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        for id in [2, 3, 4] {
+            tree.insert(id, 0, Placement::LastChildOf(1));
+        }
+        tree.insert(5, 0, Placement::PanelEnd);
+        let position = tree.closed_position(3, &HashSet::from([3]));
+        tree.remove(tree.plan_close(3, ClosePolicy::default()).unwrap());
+        assert_eq!(tree.panel_tab_ids(0, false), [1, 2, 4, 5]);
+
+        tree.insert(6, 0, Placement::PanelEnd);
+        tree.restore_position(6, position, None);
+
+        assert_eq!(tree.panel_tab_ids(0, false), [1, 2, 6, 4, 5]);
+        assert_eq!(tree.parent_tab(6), Some(1));
+    }
+
+    #[test]
     fn restoring_a_closed_tab_skips_a_missing_next_sibling() {
         let mut tree = TabTree::new();
         for id in [1, 2, 3] {
