@@ -319,6 +319,33 @@ sites = ["ACCOUNTS.GOOGLE.COM.", "127.0.0.1"]
     }
 
     #[test]
+    fn container_proxy_keeps_encoded_credentials_and_ipv6_port_after_reload() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("containers.toml");
+        let mut config = Containers::default();
+        let proxy = "socks5h://fixture:p%40ss%3Aword@[2001:db8::42]:1080";
+        let id = config
+            .edit(Container {
+                name: "Research".into(),
+                proxy: Some(proxy.into()),
+                ..Container::draft()
+            })
+            .unwrap();
+        config.save(&path).unwrap();
+
+        let mut reopened = Containers::load_or_create(&path).unwrap();
+        let mut edited = reopened.find(&id).unwrap().clone();
+        assert_eq!(edited.proxy.as_deref(), Some(proxy));
+        edited.proxy = Some(format!("{proxy}/unexpected"));
+        let error = reopened.edit(edited).unwrap_err();
+        assert_eq!(
+            error,
+            "A proxy URL cannot include a path, query or fragment."
+        );
+        assert_eq!(reopened.find(&id).unwrap().proxy.as_deref(), Some(proxy));
+    }
+
+    #[test]
     fn edited_containers_keep_ids_across_reload_and_retired_ids_are_not_reused() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("containers.toml");
