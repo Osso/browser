@@ -122,12 +122,12 @@ impl UrlStats {
     }
 }
 
-/// Updates URL statistics and returns an earlier visit to the same URL, if any.
-fn index_visit(
-    urls: &mut HashMap<String, UrlStats>,
+/// Updates URL statistics and returns them with the previous latest visit, if any.
+fn index_visit<'a>(
+    urls: &'a mut HashMap<String, UrlStats>,
     visits: &[Visit],
     index: usize,
-) -> Option<usize> {
+) -> (&'a mut UrlStats, Option<usize>) {
     let visit = &visits[index];
     let stats = match urls.get_mut(&visit.url) {
         Some(stats) => stats,
@@ -138,7 +138,7 @@ fn index_visit(
     let previous = (stats.latest < index).then_some(stats.latest);
     let latest_ms = previous.map(|previous| visits[previous].timestamp_ms);
     stats.add(index, visit.timestamp_ms, latest_ms);
-    previous
+    (stats, previous)
 }
 
 /// Firefox's default frecency buckets: 4, 14, 31 and 90 days.
@@ -228,7 +228,6 @@ impl History {
         self.append_record(&record)?;
         self.push_visit(Visit::from_record(self.next_id, record));
         self.next_id += 1;
-        self.refresh_haystack(self.visits.len() - 1);
         Ok(())
     }
 
@@ -246,7 +245,10 @@ impl History {
     fn push_visit(&mut self, visit: Visit) {
         let index = self.visits.len();
         self.visits.push(visit);
-        let previous = index_visit(&mut self.urls, &self.visits, index);
+        let (stats, previous) = index_visit(&mut self.urls, &self.visits, index);
+        if stats.latest == index {
+            stats.haystack = suggestion_haystack(&self.visits[index]);
+        }
         self.timeline.insert_last(&self.visits, previous);
     }
 
@@ -2059,6 +2061,7 @@ mod tests {
             ("https://a.test", "Match latest A", 2),
             ("https://b.test", "Match final B", 2),
             ("https://a.test", "Match final A", 2),
+            ("https://a.test", "Stale A", 1),
         ];
         for (url, title, time) in visits {
             history.record_visit(url, title, at(time)).unwrap();
@@ -2066,9 +2069,10 @@ mod tests {
         let results = history.suggestions("match ", 2, at(3)).visits;
         assert_eq!(
             results.iter().map(|v| v.title.as_str()).collect::<Vec<_>>(),
-            // a.test has four visits, b.test three; both match by latest title.
+            // a.test has five visits, b.test three; both match by latest title.
             ["Match final A", "Match final B"]
         );
+        assert!(history.suggestions("stale ", 5, at(3)).visits.is_empty());
         assert!(history.suggestions("https://", 5, at(3)).visits.is_empty());
         drop(history);
         let reopened = temp.open();
