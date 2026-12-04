@@ -39,8 +39,15 @@ impl Bookmarks {
         compare: impl Fn(&Node, &Node) -> Ordering,
         by: Sort,
     ) -> HashMap<BookmarkId, usize> {
+        if ids.is_empty() {
+            return HashMap::new();
+        }
+        let selected = selected_nodes(self, ids);
+        if selected.is_empty() {
+            return HashMap::new();
+        }
         let mut children = self.unordered_child_lists(|_| true);
-        let mut groups = selected_groups(self, ids, expanded, &mut children, by);
+        let mut groups = selected_groups(selected, expanded, &mut children, by);
         groups.retain(|_, nodes| nodes.len() > 1);
         groups
             .into_iter()
@@ -58,15 +65,13 @@ impl Bookmarks {
 }
 
 fn selected_groups<'a>(
-    tree: &'a Bookmarks,
-    ids: &[BookmarkId],
+    mut todo: Vec<&'a Node>,
     expanded: impl Fn(BookmarkId) -> bool,
     children: &mut HashMap<BookmarkId, Vec<&'a Node>>,
     by: Sort,
 ) -> HashMap<BookmarkId, Vec<&'a Node>> {
     let mut groups: HashMap<_, Vec<_>> = HashMap::new();
     let mut seen = HashSet::new();
-    let mut todo = selected_nodes(tree, ids);
     while let Some(node) = todo.pop() {
         if !seen.insert(node.id) {
             continue;
@@ -253,6 +258,24 @@ mod tests {
         assert_eq!(visits.into_inner(), [folder, a, z, middle]);
         assert_eq!(ids(&tree, folder), [a, middle, z]);
         tree.validate().unwrap();
+    }
+
+    #[test]
+    fn sorting_without_live_selected_bookmarks_leaves_the_tree_unchanged() {
+        let mut tree = Bookmarks::default();
+        link(&mut tree, OTHER, "Zulu", "https://z.test");
+        link(&mut tree, OTHER, "Alpha", "https://a.test");
+        let before = serde_json::to_value(&tree).unwrap();
+        for selection in [&[][..], &[999][..], &[999, 998, 999][..]] {
+            tree.sort_selected(
+                selection,
+                |_| panic!("no live selection"),
+                Sort::Title,
+                false,
+            )
+            .unwrap();
+            assert_eq!(serde_json::to_value(&tree).unwrap(), before);
+        }
     }
 
     #[test]
