@@ -113,11 +113,15 @@ fn sorted_siblings(
         .map(|node| node.index)
         .min()
         .expect("nonempty group");
-    let ids: HashSet<_> = selected.iter().map(|node| node.id).collect();
+    // Sibling indices are contiguous, independent of node storage order.
+    let mut included = vec![false; siblings.len()];
+    for node in &selected {
+        included[node.index] = true;
+    }
     selected.sort_by(|left, right| compare(left, right).then(left.index.cmp(&right.index)));
     let mut order: Vec<_> = siblings
         .iter()
-        .filter_map(|node| (!ids.contains(&node.id)).then_some(node.id))
+        .filter_map(|node| (!included[node.index]).then_some(node.id))
         .collect();
     order.splice(start..start, selected.into_iter().map(|node| node.id));
     order
@@ -298,6 +302,22 @@ mod tests {
         .unwrap();
         assert_eq!(visits.into_inner(), [second, first, zulu]);
         assert_eq!(ids(&tree, OTHER), [first, second, zulu, untouched]);
+        tree.validate().unwrap();
+    }
+
+    #[test]
+    fn partial_sort_uses_sibling_indices_after_storage_order_diverges() {
+        use super::super::Drop;
+
+        let mut tree = Bookmarks::default();
+        let [zulu, alpha, untouched, bravo] = ["Zulu", "Alpha", "Untouched", "Bravo"]
+            .map(|title| link(&mut tree, OTHER, title, "https://example.test"));
+        tree.move_to(bravo, Drop::Before(zulu)).unwrap();
+        tree.move_to(untouched, Drop::Before(zulu)).unwrap();
+        assert_eq!(ids(&tree, OTHER), [bravo, untouched, zulu, alpha]);
+        tree.sort_selected(&[alpha, zulu], |_| false, Sort::Title, false)
+            .unwrap();
+        assert_eq!(ids(&tree, OTHER), [bravo, untouched, alpha, zulu]);
         tree.validate().unwrap();
     }
 
