@@ -97,8 +97,7 @@ mod tests {
     use std::collections::{HashMap, HashSet};
 
     use super::{CloseEntry, ClosedTab, ClosedTabs, RestoreScope};
-    use crate::engine::TabId;
-    use crate::tabs::{ClosePolicy, Placement, TabTree};
+    use crate::tabs::{ClosePolicy, ClosedPosition, Placement, TabTree};
 
     #[test]
     fn restoring_part_of_a_close_keeps_the_remaining_sibling_anchors() {
@@ -107,9 +106,9 @@ mod tests {
             tree.insert(id, 2, Placement::PanelEnd);
         }
         let doomed = HashSet::from([10, 20]);
-        let tabs = [10, 20]
-            .into_iter()
-            .map(|id| snapshot(&tree, id, &doomed))
+        let tabs = tree
+            .closed_positions_in_tree_order(&doomed)
+            .map(snapshot)
             .collect();
         let mut stack = ClosedTabs::default();
         stack.push(CloseEntry {
@@ -132,15 +131,66 @@ mod tests {
         assert!(stack.is_empty());
     }
 
-    fn snapshot(tree: &TabTree, id: TabId, doomed: &HashSet<TabId>) -> ClosedTab {
+    fn snapshot(position: ClosedPosition) -> ClosedTab {
+        let id = position.id;
         ClosedTab {
-            position: tree.closed_position(id, doomed),
+            position,
             title: format!("Tab {id}").into(),
             url: format!("https://notes.test/{id}"),
             container: Some(format!("session-{id}")),
             favicon: None,
             history: Some(format!("history-{id}")),
         }
+    }
+
+    #[test]
+    fn undo_close_restores_one_entry_across_two_panels() {
+        let mut tree = TabTree::new();
+        for (panel, ids) in [(0, [10, 20, 30]), (1, [40, 50, 60])] {
+            for id in ids {
+                tree.insert(id, panel, Placement::PanelEnd);
+            }
+        }
+        tree.insert(21, 0, Placement::LastChildOf(20));
+        tree.fold(20);
+        let policy = ClosePolicy::default();
+        let (roots, doomed) = tree.close_targets(&[50, 20], policy);
+        let mut stack = ClosedTabs::default();
+        stack.push(CloseEntry {
+            closed_at: 1000,
+            tabs: tree
+                .closed_positions_in_tree_order(&doomed)
+                .map(snapshot)
+                .collect(),
+        });
+        for root in roots {
+            tree.remove(tree.plan_close(root, policy).unwrap());
+        }
+        assert_eq!(tree.panel_tab_ids(0, false), [10, 30]);
+        assert_eq!(tree.panel_tab_ids(1, false), [40, 60]);
+
+        let entry = stack.list().next().unwrap();
+        let snapshots = entry.selection(20, RestoreScope::Entry);
+        let saved_ids: Vec<_> = snapshots.iter().map(|tab| tab.position.id).collect();
+        assert_eq!(saved_ids, [20, 21, 50]);
+        let replacements = HashMap::from([(20, 200), (21, 210), (50, 500)]);
+        for tab in snapshots {
+            let mut position = tab.position;
+            let id = replacements[&position.id];
+            position.remap_anchors(&replacements);
+            tree.insert(id, position.panel, Placement::PanelEnd);
+            tree.restore_position(id, position, None);
+        }
+        for tab in snapshots {
+            tree.set_folded(replacements[&tab.position.id], tab.position.folded);
+        }
+        stack.restore(&replacements);
+
+        assert_eq!(tree.panel_tab_ids(0, false), [10, 200, 210, 30]);
+        assert_eq!(tree.panel_tab_ids(1, false), [40, 500, 60]);
+        assert_eq!(tree.parent_tab(210), Some(200));
+        assert!(tree.is_folded(200));
+        assert!(stack.is_empty());
     }
 
     #[test]
@@ -154,10 +204,9 @@ mod tests {
         let plan = tree.plan_close(20, ClosePolicy::default()).unwrap();
         let doomed = plan.doomed.iter().copied().collect();
         let mut stack = ClosedTabs::default();
-        let tabs = plan
-            .doomed
-            .iter()
-            .map(|&id| snapshot(&tree, id, &doomed))
+        let tabs = tree
+            .closed_positions_in_tree_order(&doomed)
+            .map(snapshot)
             .collect();
         stack.push(CloseEntry {
             closed_at: 1000,
