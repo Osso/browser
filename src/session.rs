@@ -180,6 +180,28 @@ mod tests {
     }
 
     #[test]
+    fn absent_unreadable_and_invalid_session_files_are_distinct() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("session.json");
+        assert_eq!(SessionFile::read(&path)?, None);
+
+        let invalid = br#"{"windows":"not a list"}"#;
+        fs::write(&path, invalid)?;
+        let error = SessionFile::read(&path).unwrap_err();
+        assert_eq!(error.to_string(), format!("decode {}", path.display()));
+        let cause = error.downcast_ref::<serde_json::Error>().unwrap();
+        assert_eq!(cause.classify(), serde_json::error::Category::Data);
+        assert_eq!(fs::read(&path)?, invalid);
+
+        let nested = path.join("session.json");
+        let error = SessionFile::read(&nested).unwrap_err();
+        assert_eq!(error.to_string(), format!("open {}", nested.display()));
+        let cause = error.downcast_ref::<io::Error>().unwrap();
+        assert_eq!(cause.kind(), io::ErrorKind::NotADirectory);
+        Ok(())
+    }
+
+    #[test]
     fn favicon_cache_reuses_identical_bytes_and_keeps_distinct_icons() -> Result<()> {
         use std::os::unix::fs::MetadataExt as _;
 
