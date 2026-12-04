@@ -124,6 +124,25 @@ fn only_the_capturing_store_trusts_local_provenance() {
 }
 
 #[test]
+fn reading_saved_and_imported_snapshots_discards_tab_profile_data() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::beside_session(&directory.path().join("session.json"));
+    let saved = snapshot(fixture_time());
+    let path = store.write_capture(&saved).unwrap();
+    let mut json: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let tab = &mut json["windows"][0]["tabs"][0];
+    tab["history"] = "AQID".into();
+    tab["favicon_key"] = "ab".repeat(32).into();
+    fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
+
+    let local = store.read(&path).unwrap();
+    assert!(local.is_local_capture());
+    assert_eq!(local.windows, saved.windows);
+    let imported = Store::read_import(&path).unwrap();
+    assert_eq!(imported, saved);
+}
+
+#[test]
 fn snapshot_retention_keeps_latest_even_if_it_alone_exceeds_the_limit() {
     for (limit, days) in [
         (Limit::Count(2), vec![0, 1]),
