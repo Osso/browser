@@ -170,9 +170,9 @@ mod tests {
         selection.select_ids(vec![5, 2, 4, 1, 3, 999]);
         assert_eq!(selection.menu_targets(&tree, 1), [1, 2]);
         assert_eq!(selection.menu_targets(&tree, 3), [3, 5]);
-        assert_eq!(selection.menu_targets(&tree, 999), []);
+        assert!(selection.menu_targets(&tree, 999).is_empty());
         selection.select_ids(vec![999]);
-        assert_eq!(selection.menu_targets(&tree, 999), []);
+        assert!(selection.menu_targets(&tree, 999).is_empty());
         assert_eq!(selection.menu_targets(&tree, 1), [1]);
     }
 
