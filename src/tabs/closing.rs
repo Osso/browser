@@ -258,11 +258,17 @@ impl TabTree {
         loaded: impl Fn(TabId) -> bool,
         previous_panel_tab: Option<TabId>,
     ) -> Option<TabId> {
-        let candidates: Vec<_> = candidates.collect();
-        let visible = || {
-            candidates.iter().filter_map(|&(node, backwards)| {
-                ((!backwards && policy.include_hidden) || !self.is_hidden(node.id)).then_some(node)
+        let hidden = self.hidden_tab_ids();
+        let candidates: Vec<_> = candidates
+            .map(|(node, backwards)| {
+                let visible = (!backwards && policy.include_hidden) || !hidden.contains(&node.id);
+                (node, visible)
             })
+            .collect();
+        let visible = || {
+            candidates
+                .iter()
+                .filter_map(|&(node, visible)| visible.then_some(node))
         };
         let ready = || visible().filter(|node| loaded(node.id));
         let local = self.local_successor(ready(), closing, policy);
@@ -288,6 +294,24 @@ impl TabTree {
             .or_else(|| ready().next().map(|node| node.id))
             .or_else(|| visible().next().map(|node| node.id))
             .or_else(|| candidates.first().map(|(node, _)| node.id))
+    }
+
+    fn hidden_tab_ids(&self) -> HashSet<TabId> {
+        let mut hidden = HashSet::new();
+        if self.flat {
+            return hidden;
+        }
+        let mut index = 0;
+        while let Some(node) = self.nodes.get(index) {
+            let end = if node.folded {
+                self.branch_end_at(index)
+            } else {
+                index + 1
+            };
+            hidden.extend(self.nodes[index + 1..end].iter().map(|node| node.id));
+            index = end;
+        }
+        hidden
     }
 
     fn local_successor<'a>(

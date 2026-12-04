@@ -1429,6 +1429,49 @@ mod tests {
     }
 
     #[test]
+    fn directional_close_successor_distinguishes_forward_and_backward_hidden_rows() {
+        let mut tree = tree();
+        tree.fold(2);
+        let policy = ClosePolicy {
+            include_hidden: true,
+            ..Default::default()
+        };
+        let doomed = std::collections::HashSet::from([2]);
+        assert_eq!(
+            tree.close_successor_for(2, &doomed, policy, |_| true, None),
+            Some(3)
+        );
+        let doomed = std::collections::HashSet::from([4]);
+        assert_eq!(
+            tree.close_successor_for(
+                4,
+                &doomed,
+                ClosePolicy {
+                    successor: Successor::Previous,
+                    ..policy
+                },
+                |_| true,
+                None
+            ),
+            Some(2)
+        );
+        tree.set_flat(true);
+        assert_eq!(
+            tree.close_successor_for(
+                4,
+                &doomed,
+                ClosePolicy {
+                    successor: Successor::Previous,
+                    ..policy
+                },
+                |_| true,
+                None
+            ),
+            Some(3)
+        );
+    }
+
+    #[test]
     fn recent_close_successor_skips_many_unavailable_and_hidden_tabs_in_activation_order() {
         let mut tree = TabTree::new();
         tree.insert(1, 0, Placement::PanelEnd);
