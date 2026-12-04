@@ -339,7 +339,11 @@ impl Bookmarks {
         let parent = self.drop_parent(id, target)?;
         let slot = self.drop_slot(target)?;
         // The drop slot is measured before the source is removed.
-        let new_index = slot - usize::from(from == Some(parent) && old_index < slot);
+        let same_parent = from == Some(parent);
+        let new_index = slot - usize::from(same_parent && old_index < slot);
+        if same_parent && new_index == old_index {
+            return Ok(());
+        }
         for node in &mut self.nodes {
             if node.id == id {
                 node.parent = Some(parent);
@@ -718,6 +722,8 @@ mod tests {
     fn moving_within_a_folder_matches_removal_then_insertion_at_each_anchor() {
         let mut base = Bookmarks::default();
         let ids = ["A", "B", "C", "D"].map(|title| folder(&mut base, OTHER, title));
+        folder(&mut base, ids[1], "Nested");
+        let original = serde_json::to_vec(&base).unwrap();
         for moved in ids {
             for target in ids
                 .iter()
@@ -739,6 +745,9 @@ mod tests {
                 tree.validate().unwrap();
                 let actual: Vec<_> = tree.children(OTHER).iter().map(|node| node.id).collect();
                 assert_eq!(actual, expected, "move {moved} to {target:?}");
+                if expected == ids {
+                    assert_eq!(serde_json::to_vec(&tree).unwrap(), original);
+                }
             }
         }
     }
