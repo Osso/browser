@@ -43,6 +43,7 @@ impl ClosedPosition {
     fn capture_anchors(&mut self, nodes: &[Node], doomed: &HashSet<TabId>) {
         let mut next_siblings = nodes[self.branch_end..]
             .iter()
+            .take_while(|node| !self.pinned || node.pinned)
             .filter(|node| self.is_sibling(node))
             .peekable();
         let surviving_child = nodes[self.index + 1..self.branch_end]
@@ -195,6 +196,27 @@ mod tests {
         tree.restore_position(4, position, None);
 
         assert_eq!(tree.panel_tab_ids(0, false), [4, 3]);
+    }
+
+    #[test]
+    fn restoring_last_pin_uses_a_preceding_pin_from_another_panel() {
+        let mut tree = TabTree::new();
+        for (id, panel) in [(1, 0), (2, 1), (3, 0), (4, 1)] {
+            tree.insert(id, panel, Placement::PanelEnd);
+        }
+        tree.set_pinned(1, true);
+        tree.set_pinned(2, true);
+        let policy = ClosePolicy::default();
+        let position = tree.closed_position(2, &HashSet::from([2]));
+        tree.remove(tree.plan_close(2, policy).unwrap());
+        tree.set_pinned(3, true);
+
+        tree.insert(5, 1, Placement::PanelEnd);
+        tree.restore_position(5, position, None);
+
+        assert_eq!(tree.pinned(), [1, 5, 3]);
+        assert_eq!(tree.pins_in_scope(Some(1)), [5]);
+        assert_eq!(tree.panel_tab_ids(1, false), [4]);
     }
 
     #[test]
