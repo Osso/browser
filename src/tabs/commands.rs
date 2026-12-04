@@ -83,9 +83,9 @@ impl TabTree {
         let includes_panel = |candidate| panel.is_none_or(|panel| candidate == panel);
         if visible_only {
             return self
-                .visible_unpinned()
-                .into_iter()
-                .filter_map(|(_, node)| includes_panel(node.panel).then_some(node.id))
+                .iter_visible_nodes(true)
+                .filter(|(_, node)| !node.pinned && includes_panel(node.panel))
+                .map(|(_, node)| node.id)
                 .collect();
         }
         self.nodes

@@ -564,12 +564,6 @@ impl TabTree {
             .rposition(|node| !node.pinned && node.panel == panel)
             .map_or(self.nodes.len(), |index| index + 1)
     }
-    fn visible_unpinned(&self) -> Vec<(usize, &Node)> {
-        self.iter_visible_nodes(true)
-            .filter(|(_, node)| !node.pinned)
-            .collect()
-    }
-
     fn iter_visible_nodes(&self, respect_folds: bool) -> impl Iterator<Item = (usize, &Node)> {
         let mut index = 0;
         std::iter::from_fn(move || {
@@ -749,6 +743,11 @@ mod tests {
         assert_eq!(tree.ordered_unpinned(None, false), [1, 2, 3, 4, 5, 6, 7]);
         tree.set_folded(1, false);
         assert_eq!(tree.ordered_unpinned(None, true), [1, 2, 4, 5, 6, 7]);
+        tree.set_flat(true);
+        // This command uses stored folds even when display rows are flat.
+        assert_eq!(tree.ordered_unpinned(None, true), [1, 2, 4, 5, 6, 7]);
+        assert_eq!(tree.ordered_unpinned(Some(0), true), [1, 2, 4, 5]);
+        assert!(tree.ordered_unpinned(Some(2), true).is_empty());
     }
 
     #[test]
