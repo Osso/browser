@@ -499,7 +499,18 @@ impl Bookmarks {
         entries: &[SavedBookmark],
         added: i64,
     ) -> Result<Vec<BookmarkId>> {
-        self.refresh_saved_entries(parent, entries, added)
+        ensure!(
+            entries.is_empty() || self.is_folder(parent),
+            "destination is not a bookmark folder"
+        );
+        let nested = entries.iter().any(|entry| entry.kind == Kind::Folder);
+        let mut children: HashMap<_, Vec<_>> = HashMap::new();
+        for (position, node) in self.nodes.iter().enumerate() {
+            if let Some(folder) = node.parent.filter(|&folder| nested || folder == parent) {
+                children.entry(folder).or_default().push(position);
+            }
+        }
+        self.refresh_saved_entries(parent, entries, added, &children)
     }
 
     fn append_saved_entries(
@@ -523,31 +534,32 @@ impl Bookmarks {
         parent: BookmarkId,
         entries: &[SavedBookmark],
         added: i64,
+        children: &HashMap<BookmarkId, Vec<usize>>,
     ) -> Result<Vec<BookmarkId>> {
-        ensure!(
-            entries.is_empty() || self.is_folder(parent),
-            "destination is not a bookmark folder"
-        );
-        let mut index = self.child_count(parent);
-        let (matches, old) = match_saved_entries(&self.nodes, parent, entries);
+        let siblings = children.get(&parent).map(Vec::as_slice).unwrap_or_default();
+        let mut index = siblings.len();
+        let (matches, old) = match_saved_entries(&self.nodes, siblings, entries);
         let mut order = Vec::with_capacity(old.len() + entries.len());
         let mut unused = Vec::new();
         for (entry, matched) in entries.iter().zip(matches) {
+            let position = matched.unwrap_or(self.nodes.len());
             let id = self.save_entry(parent, index, entry, added, matched)?;
             index += usize::from(matched.is_none());
-            order.push(id);
+            order.push(position);
             if entry.kind != Kind::Folder {
                 continue;
             }
             if matched.is_some() {
-                unused.extend(self.refresh_saved_entries(id, &entry.children, added)?);
+                unused.extend(self.refresh_saved_entries(id, &entry.children, added, children)?);
             } else {
                 self.append_saved_entries(id, &entry.children, added, 0)?;
             }
         }
         order.extend(&old);
-        self.set_order(parent, &order);
-        unused.extend(old);
+        for (index, position) in order.into_iter().enumerate() {
+            self.nodes[position].index = index;
+        }
+        unused.extend(old.into_iter().map(|position| self.nodes[position].id));
         Ok(unused)
     }
 
@@ -633,13 +645,12 @@ fn restore_destination(
 
 fn match_saved_entries(
     nodes: &[Node],
-    parent: BookmarkId,
+    positions: &[usize],
     entries: &[SavedBookmark],
-) -> (Vec<Option<usize>>, Vec<BookmarkId>) {
-    let mut siblings: Vec<_> = nodes
+) -> (Vec<Option<usize>>, Vec<usize>) {
+    let mut siblings: Vec<_> = positions
         .iter()
-        .enumerate()
-        .filter(|(_, node)| node.parent == Some(parent))
+        .map(|&position| (position, &nodes[position]))
         .collect();
     siblings.sort_by_key(|(_, node)| node.index);
     let mut candidates: HashMap<_, Vec<_>> = HashMap::new();
@@ -658,7 +669,7 @@ fn match_saved_entries(
     let reused: HashSet<_> = matches.iter().flatten().copied().collect();
     let unused = siblings
         .into_iter()
-        .filter_map(|(position, node)| (!reused.contains(&position)).then_some(node.id))
+        .filter_map(|(position, _)| (!reused.contains(&position)).then_some(position))
         .collect();
     (matches, unused)
 }
@@ -1588,6 +1599,57 @@ mod tests {
             children.iter().map(|node| node.id).collect::<Vec<_>>(),
             [ids[1], ids[1] + 1, ids[0]]
         );
+        tree.validate().unwrap();
+    }
+
+    #[test]
+    fn refreshing_matched_folders_reports_unused_children_in_refresh_order() {
+        let mut left = page(10, None, "left");
+        left.url = None;
+        let mut right = page(20, None, "right");
+        right.url = None;
+        let entries = SavedBookmark::from_tabs(
+            &[
+                left.clone(),
+                page(11, Some(10), "old left"),
+                page(12, Some(10), "keep left"),
+                right.clone(),
+                page(21, Some(20), "old right"),
+                page(22, Some(20), "keep right"),
+                page(30, None, "old root"),
+            ],
+            true,
+        );
+        let mut tree = Bookmarks::default();
+        tree.insert_saved(OTHER, &entries, 1).unwrap();
+        let roots = tree.children(OTHER);
+        let (left_id, right_id, old_root) = (roots[0].id, roots[1].id, roots[2].id);
+        let (old_left, keep_left) = (tree.children(left_id)[0].id, tree.children(left_id)[1].id);
+        let (old_right, keep_right) =
+            (tree.children(right_id)[0].id, tree.children(right_id)[1].id);
+        let updated = SavedBookmark::from_tabs(
+            &[
+                right,
+                page(22, Some(20), "keep right"),
+                page(23, Some(20), "new right"),
+                left,
+                page(12, Some(10), "keep left"),
+            ],
+            true,
+        );
+        assert_eq!(
+            tree.refresh_saved(OTHER, &updated, 2).unwrap(),
+            [old_right, old_left, old_root]
+        );
+        let ids = |tree: &Bookmarks, parent| {
+            tree.children(parent)
+                .iter()
+                .map(|node| node.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&tree, OTHER), [right_id, left_id, old_root]);
+        assert_eq!(ids(&tree, left_id), [keep_left, old_left]);
+        assert_eq!(ids(&tree, right_id), [keep_right, old_root + 1, old_right]);
         tree.validate().unwrap();
     }
 
