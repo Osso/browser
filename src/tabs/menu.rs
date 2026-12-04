@@ -426,7 +426,7 @@ impl TabTree {
         shown: PanelId,
         eligible: impl Fn(TabId) -> bool,
     ) -> Option<TabId> {
-        let scope = self.selection_scope(active);
+        let scope: Vec<_> = self.selection_scope(active).collect();
         let neighbors = scope.iter().position(|&id| id == active).and_then(|index| {
             scope[index + 1..]
                 .iter()

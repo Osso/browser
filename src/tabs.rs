@@ -143,17 +143,24 @@ impl TabSelection {
         if self.selected.is_empty() {
             return;
         }
-        let scope = tree.selection_scope(id);
+        let mut scope = tree.selection_scope(id);
         if self.selected.len() == 1 {
-            self.selected.retain(|tab| scope.contains(tab));
+            self.selected
+                .retain(|tab| scope.any(|visible| visible == *tab));
             return;
         }
-        let visible: HashSet<_> = scope.into_iter().collect();
-        self.selected.retain(|tab| visible.contains(tab));
+        let visible: Vec<_> = scope
+            .filter(|id| self.selected.contains(id))
+            .take(self.selected.len())
+            .collect();
+        if visible.len() != self.selected.len() {
+            let visible: HashSet<_> = visible.into_iter().collect();
+            self.selected.retain(|tab| visible.contains(tab));
+        }
     }
 
     pub fn select_range(&mut self, tree: &TabTree, active: TabId, id: TabId) {
-        let scope = tree.selection_scope(id);
+        let scope: Vec<_> = tree.selection_scope(id).collect();
         let Some(end) = scope.iter().position(|tab| *tab == id) else {
             return;
         };
@@ -181,17 +188,20 @@ fn close_row_branches(rows: &mut [Row], ancestors: &mut Vec<usize>, parent: Opti
 }
 
 impl TabTree {
-    fn selection_scope(&self, id: TabId) -> Vec<TabId> {
-        if self.is_pinned(id) {
-            return self.pinned();
-        }
-        let Some(panel) = self.panel(id) else {
-            return Vec::new();
-        };
-        self.iter_visible_unpinned(!self.flat)
-            .filter(|(_, node)| node.panel == panel)
+    fn selection_scope(&self, id: TabId) -> impl Iterator<Item = TabId> + '_ {
+        let target = self.index(id).map(|index| &self.nodes[index]);
+        let pinned = target.is_some_and(|node| node.pinned);
+        self.iter_visible_nodes(!pinned && !self.flat)
+            .filter(move |(_, node)| {
+                target.is_some_and(|target| {
+                    if pinned {
+                        node.pinned
+                    } else {
+                        !node.pinned && node.panel == target.panel
+                    }
+                })
+            })
             .map(|(_, node)| node.id)
-            .collect()
     }
 
     /// Creates an empty tree.
@@ -527,10 +537,12 @@ impl TabTree {
             .map_or(self.nodes.len(), |index| index + 1)
     }
     fn visible_unpinned(&self) -> Vec<(usize, &Node)> {
-        self.iter_visible_unpinned(true).collect()
+        self.iter_visible_nodes(true)
+            .filter(|(_, node)| !node.pinned)
+            .collect()
     }
 
-    fn iter_visible_unpinned(&self, respect_folds: bool) -> impl Iterator<Item = (usize, &Node)> {
+    fn iter_visible_nodes(&self, respect_folds: bool) -> impl Iterator<Item = (usize, &Node)> {
         let mut index = 0;
         std::iter::from_fn(move || {
             let current = index;
@@ -542,7 +554,6 @@ impl TabTree {
             };
             Some((current, node))
         })
-        .filter(|(_, node)| !node.pinned)
     }
 }
 
@@ -763,6 +774,26 @@ mod tests {
         assert!(selection.contains(4));
         selection.forget(4);
         assert!(!selection.contains(4));
+    }
+
+    #[test]
+    fn toggling_keeps_cross_panel_pins_but_clears_scope_for_missing_target() {
+        let mut tree = tree();
+        tree.insert(6, 1, Placement::PanelEnd);
+        tree.set_pinned(5, true);
+        tree.set_pinned(6, true);
+        let mut selection = TabSelection::default();
+        selection.select_ids(vec![6, 1, 5]);
+        selection.toggle(&tree, 5);
+        assert_eq!(selection.in_selection_order().collect::<Vec<_>>(), [6]);
+        selection.toggle(&tree, 5);
+        assert_eq!(selection.in_selection_order().collect::<Vec<_>>(), [6, 5]);
+        selection.toggle(&tree, 999);
+        assert_eq!(selection.in_selection_order().collect::<Vec<_>>(), [999]);
+        selection.toggle(&tree, 999);
+        assert_eq!(selection.in_selection_order().collect::<Vec<_>>(), [999]);
+        selection.toggle(&tree, 6);
+        assert_eq!(selection.in_selection_order().collect::<Vec<_>>(), [6]);
     }
 
     #[test]
