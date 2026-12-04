@@ -146,11 +146,14 @@ fn copy_rows<'a>(
 ) -> Vec<(usize, CopyValues<'a>)> {
     let mut child_depths = HashMap::new();
     let mut rows = Vec::new();
+    let mut remaining = selected.len();
     for node in tree.session_nodes() {
-        let value = selected
-            .contains(&node.id)
-            .then(|| values(node.id))
-            .flatten();
+        let value = if selected.contains(&node.id) {
+            remaining -= 1;
+            values(node.id)
+        } else {
+            None
+        };
         let depth = if indented {
             let depth = node
                 .parent
@@ -164,6 +167,9 @@ fn copy_rows<'a>(
         };
         if let Some(value) = value {
             rows.push((depth, value));
+        }
+        if remaining == 0 {
+            break;
         }
     }
     rows
@@ -225,7 +231,10 @@ mod tests {
         tree.insert(6, 1, Placement::PanelEnd);
         tree.set_pinned(6, true);
         tree.fold(1);
+        tree.insert(7, 1, Placement::PanelEnd);
+        let requested = std::cell::RefCell::new(Vec::new());
         let values = |id| {
+            requested.borrow_mut().push(id);
             (id != 2).then_some(CopyValues {
                 url: "https://example.test/",
                 title: match id {
@@ -237,17 +246,17 @@ mod tests {
                 custom_title: None,
             })
         };
-        let ids = [5, 3, 2, 1, 6, 99, 3];
         let expected = "- Pin\n- Root\n  - Child\n    - Leaf";
-        assert_eq!(
-            format_selection(&tree, &ids, "%B%T", "  ", "- ", values),
-            expected
-        );
+        let copy = |tree, ids: &[u64]| {
+            assert_eq!(
+                format_selection(tree, ids, "%B%T", "  ", "- ", values),
+                expected
+            );
+            assert_eq!(requested.take(), [6, 1, 2, 3, 5]);
+        };
+        copy(&tree, &[5, 3, 2, 1, 6, 3]);
         tree.set_flat(true);
-        assert_eq!(
-            format_selection(&tree, &ids, "%B%T", "  ", "- ", values),
-            expected
-        );
+        copy(&tree, &[5, 3, 2, 1, 6, 99, 3]);
     }
 
     #[test]
