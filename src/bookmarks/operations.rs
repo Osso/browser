@@ -261,12 +261,20 @@ impl Bookmarks {
     }
 
     pub fn recent(&self, root: Option<BookmarkId>) -> Vec<&Node> {
+        self.recent_matching(root, |_| true)
+    }
+
+    pub fn recent_matching(
+        &self,
+        root: Option<BookmarkId>,
+        matches: impl Fn(&Node) -> bool,
+    ) -> Vec<&Node> {
         if let Some(id) = root {
             let Some(node) = self.node(id) else {
                 return Vec::new();
             };
             if node.kind != Kind::Folder {
-                return (node.kind == Kind::Bookmark)
+                return (node.kind == Kind::Bookmark && matches(node))
                     .then_some(node)
                     .into_iter()
                     .collect();
@@ -274,7 +282,7 @@ impl Bookmarks {
         }
         let mut rows = Vec::new();
         self.visit_rows(root, |node, _, _| {
-            if node.kind == Kind::Bookmark {
+            if node.kind == Kind::Bookmark && matches(node) {
                 rows.push(node);
             }
             true
@@ -1465,6 +1473,19 @@ mod tests {
         assert_eq!(recent(Some(nested)), [nested]);
         assert!(recent(Some(separator)).is_empty());
         assert!(recent(Some(999)).is_empty());
+
+        let matching = |root| {
+            tree.recent_matching(root, |node| node.id != menu)
+                .into_iter()
+                .map(|node| node.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(matching(None), [nested, other]);
+        assert_eq!(matching(Some(folder)), [nested]);
+        assert_eq!(matching(Some(nested)), [nested]);
+        assert!(matching(Some(menu)).is_empty());
+        assert!(matching(Some(separator)).is_empty());
+        assert!(matching(Some(999)).is_empty());
     }
 
     #[test]

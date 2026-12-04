@@ -495,9 +495,8 @@ impl Browser {
         }
         self.bookmarks
             .tree
-            .recent(root)
+            .recent_matching(root, |node| bookmark_matches(node, needle))
             .into_iter()
-            .filter(|node| bookmark_matches(node, needle))
             .map(|node| (node, 0, true))
             .collect()
     }
