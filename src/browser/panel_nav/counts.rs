@@ -94,7 +94,7 @@ pub(super) fn count_badge(count: String, picker: bool, color: Rgba) -> Div {
 #[cfg(test)]
 mod tests {
     use super::BookmarkNavCounts;
-    use crate::bookmarks::{Bookmarks, Kind, MENU, OTHER};
+    use crate::bookmarks::{Bookmarks, Drop, Kind, MENU, OTHER};
 
     #[test]
     fn bookmark_badges_keep_unfiltered_totals_separate_from_search_counts() {
@@ -125,5 +125,35 @@ mod tests {
         assert_eq!(counts.count(Some(MENU), None, true), 2);
         assert_eq!(counts.count(None, None, false), 3);
         assert_eq!(counts.count(Some(999), None, false), 0);
+    }
+
+    #[test]
+    fn a_new_navigation_render_counts_moved_and_deleted_bookmarks() {
+        let mut tree = Bookmarks::default();
+        let folder = tree
+            .insert(MENU, Kind::Folder, "Notes".into(), None, 1)
+            .unwrap();
+        let link = tree
+            .insert(
+                folder,
+                Kind::Bookmark,
+                "Atlas".into(),
+                Some("https://example.test/atlas".into()),
+                2,
+            )
+            .unwrap();
+        let totals = |tree: &Bookmarks| {
+            let counts = BookmarkNavCounts::new(tree);
+            [
+                counts.count(Some(MENU), None, false),
+                counts.count(Some(OTHER), None, false),
+                counts.count(None, None, false),
+            ]
+        };
+        assert_eq!(totals(&tree), [1, 0, 1]);
+        tree.move_to(folder, Drop::Inside(OTHER)).unwrap();
+        assert_eq!(totals(&tree), [0, 1, 1]);
+        tree.delete(link).unwrap();
+        assert_eq!(totals(&tree), [0, 0, 0]);
     }
 }
