@@ -67,7 +67,25 @@ impl TabTree {
     }
 
     pub fn ancestors(&self, id: TabId) -> impl Iterator<Item = TabId> + '_ {
-        std::iter::successors(self.parent(id), |parent| self.parent(*parent))
+        self.ancestor_nodes(id).map(|node| node.id)
+    }
+
+    pub(super) fn ancestor_nodes(&self, id: TabId) -> impl Iterator<Item = &super::Node> + '_ {
+        self.ancestor_nodes_at(self.index(id).unwrap_or(self.nodes.len()))
+    }
+
+    pub(super) fn ancestor_nodes_at(
+        &self,
+        index: usize,
+    ) -> impl Iterator<Item = &super::Node> + '_ {
+        let mut parent = self.nodes.get(index).and_then(|node| node.parent);
+        let mut preceding = self.nodes[..index].iter().rev();
+        std::iter::from_fn(move || {
+            let wanted = parent?;
+            let node = preceding.find(|node| node.id == wanted)?;
+            parent = node.parent;
+            Some(node)
+        })
     }
 
     pub fn parent(&self, id: TabId) -> Option<TabId> {
@@ -86,7 +104,7 @@ impl TabTree {
     }
 
     pub fn is_hidden(&self, id: TabId) -> bool {
-        self.ancestors(id).any(|parent| self.is_folded(parent))
+        !self.flat && self.ancestor_nodes(id).any(|node| node.folded)
     }
 
     pub fn activate(
@@ -107,9 +125,13 @@ impl TabTree {
     }
 
     pub fn reveal_ancestors(&mut self, id: TabId, expansion: Expansion) {
+        if self.flat {
+            return;
+        }
         let folded: Vec<_> = self
-            .ancestors(id)
-            .filter(|parent| self.is_folded(*parent))
+            .ancestor_nodes(id)
+            .filter(|node| node.folded)
+            .map(|node| node.id)
             .collect();
         for parent in folded.into_iter().rev() {
             self.expand(parent, expansion);

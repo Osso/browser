@@ -524,13 +524,7 @@ impl TabTree {
         self.nodes.iter().position(|node| node.id == id)
     }
     fn level(&self, id: TabId) -> usize {
-        let mut level = 0;
-        let mut parent = self.nodes[self.index(id).unwrap()].parent;
-        while let Some(id) = parent {
-            level += 1;
-            parent = self.nodes[self.index(id).unwrap()].parent;
-        }
-        level
+        self.ancestor_nodes_at(self.index(id).unwrap()).count()
     }
     fn branch_end_index(&self, id: TabId) -> usize {
         self.branch_end_at(self.index(id).unwrap())
@@ -799,6 +793,25 @@ mod tests {
         assert!(!tree.is_parent(1));
         assert!(!tree.is_folded(1));
         assert!(!tree.is_parent(999));
+    }
+
+    #[test]
+    fn ancestor_walk_skips_preceding_siblings_and_retains_flat_mode_links() {
+        let mut tree = tree();
+        tree.insert(6, 1, Placement::PanelEnd);
+        tree.insert(7, 1, Placement::LastChildOf(6));
+        tree.insert(8, 0, Placement::LastChildOf(4));
+        tree.fold(1);
+        assert_eq!(tree.ancestors(8).collect::<Vec<_>>(), [4, 1]);
+        assert!(tree.is_hidden(8));
+        assert!(!tree.is_hidden(7));
+        tree.set_flat(true);
+        assert_eq!(tree.ancestors(8).collect::<Vec<_>>(), [4, 1]);
+        assert!(!tree.is_hidden(8));
+        tree.set_flat(false);
+        tree.reveal_ancestors(8, Expansion::default());
+        assert!(!tree.is_hidden(8));
+        assert!(tree.ancestors(999).next().is_none());
     }
 
     #[test]
