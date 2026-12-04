@@ -40,13 +40,19 @@ impl TabTree {
         if !local_pins {
             return self.move_command_tabs_to_edge(ids, panel, false);
         }
-        let regular: Vec<_> = ids
-            .iter()
-            .copied()
-            .filter(|&id| !self.is_pinned(id))
-            .collect();
-        let mut moved = self.move_command_tabs_to_edge(&regular, panel, false);
         let selected: HashSet<_> = ids.iter().copied().collect();
+        let mut regular = selected.clone();
+        for node in self.nodes.iter().take_while(|node| node.pinned) {
+            regular.remove(&node.id);
+        }
+        let mut moved = self.move_selected_command_items(
+            &regular,
+            Drop {
+                panel,
+                parent: None,
+                before: None,
+            },
+        );
         let selected_pins = self
             .nodes
             .iter_mut()
@@ -247,6 +253,28 @@ mod tests {
         assert_eq!(tree.parent(13), None);
         assert_eq!(tree.panel_tab_ids(1, false), [13]);
         assert_eq!(tree.panel_tab_ids(2, false), [20, 10, 11, 12]);
+    }
+
+    #[test]
+    fn numbered_move_orders_regular_tabs_before_local_pins_and_ignores_duplicate_ids() {
+        let mut tree = TabTree::new();
+        for id in 1..=4 {
+            tree.insert(id, 0, Placement::PanelEnd);
+        }
+        tree.set_pinned(3, true);
+        tree.set_pinned(1, true);
+        tree.insert(5, 1, Placement::PanelEnd);
+        assert!(
+            tree.move_numbered_command_tabs(&[999, 1], 1, true)
+                .is_empty()
+        );
+        assert_eq!(
+            tree.move_numbered_command_tabs(&[4, 1, 3, 2, 3, 999], 1, true),
+            [2, 4, 3, 1]
+        );
+        assert_eq!(tree.panel_tab_ids(1, false), [5, 2, 4]);
+        assert_eq!(tree.pins_in_scope(Some(1)), [3, 1]);
+        assert!(tree.move_numbered_command_tabs(&[5, 1], 1, true).is_empty());
     }
 
     #[test]
