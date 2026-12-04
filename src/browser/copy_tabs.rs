@@ -102,10 +102,17 @@ fn format_selection<'a>(
     let selected: HashSet<_> = ids.iter().copied().collect();
     let tabs = copy_rows(tree, &selected, !indent.is_empty(), values);
     let bullet = if tabs.len() > 1 { multi_bullet } else { "" };
-    tabs.into_iter()
-        .map(|(depth, values)| indent.repeat(depth) + &substitute(template, bullet, values))
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mut result = String::new();
+    for (index, (depth, values)) in tabs.into_iter().enumerate() {
+        if index > 0 {
+            result.push('\n');
+        }
+        for _ in 0..depth {
+            result.push_str(indent);
+        }
+        append_template(&mut result, template, bullet, values);
+    }
+    result
 }
 
 fn copy_rows<'a>(
@@ -140,22 +147,27 @@ fn copy_rows<'a>(
 }
 
 pub(in crate::browser) fn substitute(
-    mut template: &str,
+    template: &str,
     bullet: &str,
     values: CopyValues<'_>,
 ) -> String {
+    let mut result = String::new();
+    append_template(&mut result, template, bullet, values);
+    result
+}
+
+fn append_template(result: &mut String, mut template: &str, bullet: &str, values: CopyValues<'_>) {
     let tokens = [
         ("CT", values.custom_title.unwrap_or(values.title)),
         ("T", values.title),
         ("U", values.url),
         ("B", bullet),
     ];
-    let mut result = String::new();
     while let Some((prefix, suffix)) = template.split_once('%') {
         result.push_str(prefix);
-        template = append_token(&mut result, suffix, &tokens);
+        template = append_token(result, suffix, &tokens);
     }
-    result + template
+    result.push_str(template);
 }
 
 fn append_token<'a>(result: &mut String, suffix: &'a str, tokens: &[(&str, &str)]) -> &'a str {
@@ -219,6 +231,29 @@ mod tests {
         assert_eq!(
             format_selection(&tree, &ids, "%B%T", "  ", "- ", values),
             expected
+        );
+    }
+
+    #[test]
+    fn copy_preserves_empty_rows_but_does_not_emit_missing_tabs() {
+        let mut tree = TabTree::new();
+        for id in 1..=4 {
+            tree.insert(id, 0, Placement::PanelEnd);
+        }
+        let values = |id| {
+            (id != 2).then_some(CopyValues {
+                url: "https://example.test/",
+                title: if id == 3 { "Middle" } else { "" },
+                custom_title: None,
+            })
+        };
+        assert_eq!(
+            format_selection(&tree, &[4, 2, 1, 3], "%T", "  ", "- ", values),
+            "\nMiddle\n"
+        );
+        assert_eq!(
+            format_selection(&tree, &[2, 99], "%B%T", "  ", "- ", values),
+            ""
         );
     }
 
