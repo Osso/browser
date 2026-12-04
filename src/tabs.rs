@@ -1424,6 +1424,57 @@ mod tests {
     }
 
     #[test]
+    fn recent_close_successor_skips_many_unavailable_and_hidden_tabs_in_activation_order() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 1, Placement::PanelEnd);
+        tree.insert(4, 0, Placement::PanelEnd);
+        for id in 1..=50 {
+            if id > 4 {
+                tree.insert(id, 0, Placement::PanelEnd);
+            }
+            tree.activate(id, 0, Expansion::default(), false);
+        }
+        tree.fold(1);
+        let policy = ClosePolicy {
+            successor: Successor::RecentlyActive,
+            ..Default::default()
+        };
+        let doomed = std::collections::HashSet::from([50, 4]);
+        assert_eq!(
+            tree.close_successor_for(50, &doomed, policy, |id| id < 5, None),
+            Some(1)
+        );
+        assert_eq!(
+            tree.close_successor_for(
+                50,
+                &doomed,
+                ClosePolicy {
+                    include_hidden: true,
+                    ..policy
+                },
+                |id| id < 5,
+                None
+            ),
+            Some(2)
+        );
+        assert_eq!(
+            tree.close_successor_for(
+                50,
+                &doomed,
+                ClosePolicy {
+                    global_history: true,
+                    ..policy
+                },
+                |id| id < 5,
+                None
+            ),
+            Some(3)
+        );
+    }
+
+    #[test]
     fn close_succession_uses_direction_and_optional_global_activation_history() {
         let mut tree = tree();
         tree.insert(10, 1, Placement::PanelEnd);

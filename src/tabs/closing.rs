@@ -222,11 +222,25 @@ impl TabTree {
         policy: ClosePolicy,
         available: impl Fn(TabId) -> bool,
     ) -> Option<TabId> {
-        let candidates = self
-            .recent_tabs
-            .iter()
-            .rev()
-            .filter_map(|id| self.index(*id));
+        let mut indexed = None;
+        let mut lookups = 0;
+        const DIRECT_LOOKUPS: usize = 32;
+        let candidates = self.recent_tabs.iter().rev().filter_map(|id| {
+            if lookups < DIRECT_LOOKUPS {
+                lookups += 1;
+                return self.index(*id);
+            }
+            indexed
+                .get_or_insert_with(|| {
+                    self.nodes
+                        .iter()
+                        .enumerate()
+                        .map(|(index, node)| (node.id, index))
+                        .collect::<std::collections::HashMap<_, _>>()
+                })
+                .get(id)
+                .copied()
+        });
         let global = policy.global_history && !policy.stay_in_panel;
         candidates
             .filter(|index| !removed.contains(index))
