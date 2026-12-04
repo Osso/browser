@@ -462,8 +462,15 @@ impl Bookmarks {
         entries: &[SavedBookmark],
         added: i64,
     ) -> Result<()> {
-        self.save_entries(parent, entries, added, false)?;
-        Ok(())
+        if entries.is_empty() {
+            return Ok(());
+        }
+        ensure!(
+            self.is_folder(parent),
+            "destination is not a bookmark folder"
+        );
+        let index = self.child_count(parent);
+        self.append_saved_entries(parent, entries, added, index)
     }
 
     pub fn insert_saved_at(
@@ -492,41 +499,55 @@ impl Bookmarks {
         entries: &[SavedBookmark],
         added: i64,
     ) -> Result<Vec<BookmarkId>> {
-        self.save_entries(parent, entries, added, true)
+        self.refresh_saved_entries(parent, entries, added)
     }
 
-    fn save_entries(
+    fn append_saved_entries(
         &mut self,
         parent: BookmarkId,
         entries: &[SavedBookmark],
         added: i64,
-        reuse: bool,
+        start_index: usize,
+    ) -> Result<()> {
+        for (index, entry) in (start_index..).zip(entries) {
+            let id = self.save_entry(parent, index, entry, added, None)?;
+            if entry.kind == Kind::Folder {
+                self.append_saved_entries(id, &entry.children, added, 0)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn refresh_saved_entries(
+        &mut self,
+        parent: BookmarkId,
+        entries: &[SavedBookmark],
+        added: i64,
     ) -> Result<Vec<BookmarkId>> {
         ensure!(
             entries.is_empty() || self.is_folder(parent),
             "destination is not a bookmark folder"
         );
         let mut index = self.child_count(parent);
-        let (matches, old) = if reuse {
-            match_saved_entries(&self.nodes, parent, entries)
-        } else {
-            (vec![None; entries.len()], Vec::new())
-        };
+        let (matches, old) = match_saved_entries(&self.nodes, parent, entries);
         let mut order = Vec::with_capacity(old.len() + entries.len());
         let mut unused = Vec::new();
         for (entry, matched) in entries.iter().zip(matches) {
             let id = self.save_entry(parent, index, entry, added, matched)?;
             index += usize::from(matched.is_none());
             order.push(id);
-            if entry.kind == Kind::Folder {
-                unused.extend(self.save_entries(id, &entry.children, added, reuse)?);
+            if entry.kind != Kind::Folder {
+                continue;
+            }
+            if matched.is_some() {
+                unused.extend(self.refresh_saved_entries(id, &entry.children, added)?);
+            } else {
+                self.append_saved_entries(id, &entry.children, added, 0)?;
             }
         }
-        if reuse {
-            order.extend(&old);
-            self.set_order(parent, &order);
-            unused.extend(old);
-        }
+        order.extend(&old);
+        self.set_order(parent, &order);
+        unused.extend(old);
         Ok(unused)
     }
 
@@ -855,6 +876,48 @@ mod tests {
             .unwrap();
         assert_eq!(next, existing + 4);
         tree.validate().unwrap();
+    }
+
+    #[test]
+    fn saving_new_nested_folders_keeps_partial_children_on_error() {
+        let mut outer = page(20, None, "outer");
+        outer.url = None;
+        let mut inner = page(21, Some(20), "inner");
+        inner.url = None;
+        let mut entries =
+            SavedBookmark::from_tabs(&[outer, inner, page(22, Some(21), "kept")], true);
+        entries[0].children[0]
+            .children
+            .push(SavedBookmark::link("bad".into(), "invalid".into()));
+        for refresh in [false, true] {
+            let mut tree = Bookmarks::default();
+            let old = tree
+                .insert(OTHER, Kind::Folder, "old".into(), None, 1)
+                .unwrap();
+            let result = if refresh {
+                tree.refresh_saved(OTHER, &entries, 2).map(|_| ())
+            } else {
+                tree.insert_saved(OTHER, &entries, 2)
+            };
+            assert!(result.is_err());
+            let roots = tree.children(OTHER);
+            assert_eq!(
+                (roots[0].id, roots[1].id, roots[1].title.as_str()),
+                (old, old + 1, "outer")
+            );
+            let inner = tree.children(old + 1);
+            assert_eq!(
+                (inner[0].id, inner[0].index, inner[0].title.as_str()),
+                (old + 2, 0, "inner")
+            );
+            let kept = tree.children(old + 2);
+            assert_eq!(kept.len(), 1);
+            assert_eq!(
+                (kept[0].id, kept[0].index, kept[0].title.as_str()),
+                (old + 3, 0, "kept")
+            );
+            tree.validate().unwrap();
+        }
     }
 
     #[test]
