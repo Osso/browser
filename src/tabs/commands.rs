@@ -156,26 +156,17 @@ impl TabTree {
     fn command_drop(&self, index: usize, movement: TreeMove) -> Option<Drop> {
         let node = &self.nodes[index];
         let panel = node.panel;
-        let previous = self.nodes[..index]
-            .iter()
-            .rev()
-            .find(|item| same_siblings(item, node));
-        let end = self.branch_end_index(node.id);
+        let previous = || {
+            self.nodes[..index]
+                .iter()
+                .rev()
+                .find(|item| same_siblings(item, node))
+        };
         let (parent, before) = match movement {
-            TreeMove::Up => (node.parent, Some(previous?.id)),
-            TreeMove::Down
-                if self
-                    .nodes
-                    .get(end)
-                    .is_some_and(|next| same_siblings(next, node)) =>
-            {
-                (
-                    node.parent,
-                    self.sibling_at(self.branch_end_index(self.nodes[end].id), index),
-                )
-            }
-            TreeMove::Down | TreeMove::Outdent => self.outdent_destination(node.parent?)?,
-            TreeMove::Indent => (Some(previous?.id), None),
+            TreeMove::Up => (node.parent, Some(previous()?.id)),
+            TreeMove::Down => self.command_down_destination(index)?,
+            TreeMove::Outdent => self.outdent_destination(node.parent?)?,
+            TreeMove::Indent => (Some(previous()?.id), None),
             TreeMove::Start => (None, Some(self.nodes[self.panel_start(panel)].id)),
             TreeMove::End => (None, None),
         };
@@ -186,6 +177,19 @@ impl TabTree {
         })
     }
 
+    fn command_down_destination(&self, index: usize) -> Option<(Option<TabId>, Option<TabId>)> {
+        let node = &self.nodes[index];
+        let end = self.branch_end_at(index);
+        if self
+            .nodes
+            .get(end)
+            .is_some_and(|next| same_siblings(next, node))
+        {
+            return Some((node.parent, self.sibling_at(self.branch_end_at(end), index)));
+        }
+        self.outdent_destination(node.parent?)
+    }
+
     fn sibling_at(&self, candidate: usize, index: usize) -> Option<TabId> {
         let node = self.nodes.get(candidate)?;
         same_siblings(node, &self.nodes[index]).then_some(node.id)
@@ -193,7 +197,7 @@ impl TabTree {
 
     fn outdent_destination(&self, parent: TabId) -> Option<(Option<TabId>, Option<TabId>)> {
         let index = self.index(parent)?;
-        let before = self.sibling_at(self.branch_end_index(parent), index);
+        let before = self.sibling_at(self.branch_end_at(index), index);
         Some((self.nodes[index].parent, before))
     }
 
@@ -274,6 +278,27 @@ mod tests {
         tree.sort_branches(&[50], true, |left, right| left.cmp(&right));
         assert_eq!(tree.pinned(), [40, 50, 2, 1]);
         assert_eq!(tree.panel_tab_ids(1, false), [30, 10]);
+    }
+
+    #[test]
+    fn command_moves_handle_first_child_and_outdent_at_last_sibling() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::LastChildOf(2));
+        tree.insert(4, 0, Placement::PanelEnd);
+        let before = tree.clone();
+        assert!(!tree.reposition(2, TreeMove::Up));
+        assert!(!tree.reposition(2, TreeMove::Indent));
+        assert_eq!(tree, before);
+        assert!(tree.reposition(2, TreeMove::Down));
+        assert_eq!(tree.parent(2), None);
+        assert_eq!(tree.branch(2), [2, 3]);
+        assert_eq!(tree.ordered_unpinned(Some(0), false), [1, 2, 3, 4]);
+        assert!(tree.reposition(2, TreeMove::End));
+        assert_eq!(tree.ordered_unpinned(Some(0), false), [1, 4, 2, 3]);
+        assert!(tree.reposition(2, TreeMove::Start));
+        assert_eq!(tree.ordered_unpinned(Some(0), false), [2, 3, 1, 4]);
     }
 
     #[test]
