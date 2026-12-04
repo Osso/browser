@@ -474,14 +474,13 @@ fn apply_history_record(
         }
         None | Some("visit") => {
             let index = visits.len();
-            latest_by_url
-                .entry(record.url.clone())
-                .and_modify(|latest| {
-                    if record.timestamp_ms >= visits[*latest].timestamp_ms {
-                        *latest = index;
-                    }
-                })
-                .or_insert(index);
+            if let Some(latest) = latest_by_url.get_mut(&record.url) {
+                if record.timestamp_ms >= visits[*latest].timestamp_ms {
+                    *latest = index;
+                }
+            } else {
+                latest_by_url.insert(record.url.clone(), index);
+            }
             visits.push(record);
         }
         kind => return Err(format!("unknown record kind {kind:?}")),
@@ -894,6 +893,36 @@ mod tests {
                 .map(|v| v.title.as_str())
                 .collect::<Vec<_>>(),
             ["First", "Renamed"]
+        );
+    }
+
+    #[test]
+    fn replay_title_updates_last_visit_at_equal_timestamp() {
+        let temp = TempHistory::new();
+        fs::write(
+            &temp.path,
+            concat!(
+                "{\"t\":1000,\"url\":\"https://a\",\"title\":\"First\"}\n",
+                "{\"t\":1000,\"url\":\"https://b\",\"title\":\"Other\"}\n",
+                "{\"t\":1000,\"url\":\"https://a\",\"title\":\"Second\"}\n",
+                "{\"t\":500,\"url\":\"https://a\",\"title\":\"Older\"}\n",
+                "{\"t\":2000,\"url\":\"https://a\",\"title\":\"Renamed\",\"kind\":\"title\"}\n",
+            ),
+        )
+        .unwrap();
+        let history = temp.open();
+        assert_eq!(
+            history
+                .visits
+                .iter()
+                .map(|visit| (visit.timestamp_ms, visit.title.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (1000, "First"),
+                (1000, "Other"),
+                (1000, "Renamed"),
+                (500, "Older")
+            ]
         );
     }
 
