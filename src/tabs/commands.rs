@@ -198,10 +198,10 @@ impl TabTree {
     }
 
     fn reposition_pinned(&mut self, index: usize, movement: TreeMove) -> bool {
-        let count = self.nodes.iter().take_while(|node| node.pinned).count();
+        let next = index + 1;
         let target = match movement {
             TreeMove::Up => index.checked_sub(1),
-            TreeMove::Down if index + 1 < count => Some(index + 1),
+            TreeMove::Down if self.nodes.get(next).is_some_and(|node| node.pinned) => Some(next),
             TreeMove::Down => {
                 self.set_pinned(self.nodes[index].id, false);
                 return true;
@@ -274,6 +274,34 @@ mod tests {
         tree.sort_branches(&[50], true, |left, right| left.cmp(&right));
         assert_eq!(tree.pinned(), [40, 50, 2, 1]);
         assert_eq!(tree.panel_tab_ids(1, false), [30, 10]);
+    }
+
+    #[test]
+    fn moving_pins_swaps_neighbors_and_unpins_at_the_end() {
+        let mut tree = TabTree::new();
+        for (id, panel) in [(1, 0), (2, 1), (3, 0)] {
+            tree.insert(id, panel, Placement::PanelEnd);
+        }
+        tree.set_pinned(1, true);
+        tree.set_pinned(2, true);
+
+        assert!(!tree.reposition(1, TreeMove::Up));
+        assert!(tree.reposition(1, TreeMove::Down));
+        assert_eq!(tree.pinned(), [2, 1]);
+        assert!(tree.reposition(1, TreeMove::Down));
+        assert_eq!(tree.pinned(), [2]);
+        assert_eq!(tree.panel_tab_ids(0, false), [1, 3]);
+    }
+
+    #[test]
+    fn moving_down_unpins_when_the_last_pin_is_the_last_tab() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.set_pinned(1, true);
+
+        assert!(tree.reposition(1, TreeMove::Down));
+        assert!(tree.pinned().is_empty());
+        assert_eq!(tree.panel_tab_ids(0, false), [1]);
     }
 
     #[test]
