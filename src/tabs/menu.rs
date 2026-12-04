@@ -732,7 +732,7 @@ impl TabTree {
 
     fn flatten_branch(&mut self, id: TabId) {
         let Some(start) = self.index(id) else { return };
-        let end = self.branch_end_index(id);
+        let end = self.branch_end_at(start);
         let parent = self.nodes[start].parent;
         for node in &mut self.nodes[start..end] {
             node.parent = parent;

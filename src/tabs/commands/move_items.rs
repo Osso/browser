@@ -153,8 +153,9 @@ impl TabTree {
         valid_parent
             && drop.before.is_none_or(|id| {
                 !items.contains(&id)
-                    && self.eligible_opener(id, drop.panel).is_some()
-                    && remaining_parent(self.parent(id), orphans) == drop.parent
+                    && self.eligible_opener(id, drop.panel).is_some_and(|index| {
+                        remaining_parent(self.nodes[index].parent, orphans) == drop.parent
+                    })
             })
     }
 

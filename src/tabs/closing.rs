@@ -129,7 +129,7 @@ impl TabTree {
 
     pub fn replace_parent(&mut self, id: TabId, replacement: TabId) {
         let Some(index) = self.index(id) else { return };
-        let end = self.branch_end_index(id);
+        let end = self.branch_end_at(index);
         self.nodes[index].id = replacement;
         self.recent_tabs.retain(|recent| *recent != id);
         for child in &mut self.nodes[index + 1..end] {

@@ -255,22 +255,23 @@ impl TabTree {
         opener: TabId,
         placement: Placement,
     ) -> (Option<TabId>, usize) {
-        let Some(node) = self.eligible_opener(opener, panel) else {
+        let Some(index) = self.eligible_opener(opener, panel) else {
             return (None, self.panel_start(panel));
         };
+        let node = &self.nodes[index];
         match placement {
-            Placement::BeforeOpener(_) => (node.parent, self.index(opener).unwrap()),
-            Placement::AfterOpenerBranch(_) => (node.parent, self.branch_end_index(opener)),
-            Placement::FirstChildOf(_) => (Some(opener), self.index(opener).unwrap() + 1),
-            Placement::LastChildOf(_) => (Some(opener), self.branch_end_index(opener)),
+            Placement::BeforeOpener(_) => (node.parent, index),
+            Placement::AfterOpenerBranch(_) => (node.parent, self.branch_end_at(index)),
+            Placement::FirstChildOf(_) => (Some(opener), index + 1),
+            Placement::LastChildOf(_) => (Some(opener), self.branch_end_at(index)),
             Placement::PanelStart | Placement::PanelEnd => unreachable!("not a relative placement"),
         }
     }
 
-    fn eligible_opener(&self, id: TabId, panel: PanelId) -> Option<&Node> {
+    fn eligible_opener(&self, id: TabId, panel: PanelId) -> Option<usize> {
         let index = self.index(id)?;
         let node = &self.nodes[index];
-        (node.panel == panel && !node.pinned).then_some(node)
+        (node.panel == panel && !node.pinned).then_some(index)
     }
 
     /// Returns the tab's panel.
@@ -364,7 +365,7 @@ impl TabTree {
             return;
         }
         if pinned {
-            let end = self.branch_end_index(id);
+            let end = self.branch_end_at(index);
             let parent = self.nodes[index].parent;
             self.reparent_direct_children(index, end);
             let mut moved = self.nodes.remove(index);
@@ -407,7 +408,7 @@ impl TabTree {
         let Some(index) = self.index(id) else {
             return Vec::new();
         };
-        let end = self.branch_end_index(id);
+        let end = self.branch_end_at(index);
         self.nodes[index..end].iter().map(|node| node.id).collect()
     }
 
@@ -416,7 +417,7 @@ impl TabTree {
         let Some(index) = self.index(id) else {
             return false;
         };
-        let end = self.branch_end_index(id);
+        let end = self.branch_end_at(index);
         let ids: Vec<_> = self.nodes[index..end].iter().map(|node| node.id).collect();
         if !self.validate_drop(drop, &ids) {
             return false;
@@ -469,10 +470,7 @@ impl TabTree {
         self.nodes
             .iter()
             .rposition(|node| !node.pinned && node.panel == drop.panel)
-            .map_or_else(
-                || self.panel_start(drop.panel),
-                |i| self.branch_end_index(self.nodes[i].id),
-            )
+            .map_or_else(|| self.panel_start(drop.panel), |i| self.branch_end_at(i))
     }
 
     fn relocate_branch(&mut self, range: std::ops::Range<usize>, drop: Drop) {

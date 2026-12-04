@@ -62,7 +62,7 @@ impl TabTree {
     pub fn closed_position(&self, id: TabId, doomed: &HashSet<TabId>) -> ClosedPosition {
         let index = self.index(id).expect("close plan contains a live tab");
         let node = &self.nodes[index];
-        let branch_end = self.branch_end_index(id);
+        let branch_end = self.branch_end_at(index);
         let mut position = ClosedPosition {
             id,
             panel: node.panel,
@@ -116,7 +116,7 @@ impl TabTree {
             return next;
         }
         if let Some(previous) = position.after.and_then(sibling) {
-            return self.branch_end_index(self.nodes[previous].id);
+            return self.branch_end_at(previous);
         }
         if let Some(next) = position.before_survivor.and_then(sibling) {
             return next;
