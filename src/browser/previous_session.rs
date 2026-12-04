@@ -335,12 +335,27 @@ fn restore_pinned_group_links(
     ids: &HashMap<TabId, TabId>,
     saved_links: Vec<(TabId, TabId)>,
 ) -> HashMap<(TabId, PanelId), TabId> {
+    // Small batches need only a few lookups; larger batches benefit from one tree index.
+    const INDEX_LINK_THRESHOLD: usize = 32;
+    let indexed = (saved_links.len() > INDEX_LINK_THRESHOLD).then(|| {
+        tree.session_nodes()
+            .map(|node| (node.id, (node.panel, node.pinned)))
+            .collect::<HashMap<_, _>>()
+    });
+    let lookup = |id| match &indexed {
+        Some(nodes) => nodes.get(&id).copied(),
+        None => tree
+            .session_nodes()
+            .find(|node| node.id == id)
+            .map(|node| (node.panel, node.pinned)),
+    };
     saved_links
         .into_iter()
         .filter_map(|(saved_pin, saved_group)| {
             let (&pin, &group) = (ids.get(&saved_pin)?, ids.get(&saved_group)?);
-            let panel = tree.panel(group)?;
-            (tree.is_pinned(pin) && !tree.is_pinned(group)).then_some(((pin, panel), group))
+            let (panel, group_pinned) = lookup(group)?;
+            let (_, pin_pinned) = lookup(pin)?;
+            (pin_pinned && !group_pinned).then_some(((pin, panel), group))
         })
         .collect()
 }
@@ -470,6 +485,31 @@ mod tests {
             restore_pinned_group_links(&tree, &ids, vec![(1, 2), (4, 3), (3, 2)]),
             HashMap::from([((40, 12), 41)])
         );
+    }
+
+    #[test]
+    fn restoring_many_group_links_preserves_panel_keys_and_later_duplicate_links() {
+        let mut tree = TabTree::new();
+        let mut ids = HashMap::new();
+        let mut links = Vec::new();
+        let mut expected = HashMap::new();
+        for saved_pin in 1..=40 {
+            let pin = saved_pin + 1000;
+            let saved_group = saved_pin + 100;
+            let group = saved_group + 1000;
+            tree.insert(pin, 0, Placement::PanelEnd);
+            tree.set_pinned(pin, true);
+            tree.insert(group, 3, Placement::PanelEnd);
+            ids.insert(saved_pin, pin);
+            ids.insert(saved_group, group);
+            links.push((saved_pin, saved_group));
+            expected.insert((pin, 3), group);
+        }
+        // A later group in the same panel replaces the link for that pin.
+        links.extend([(1, 102), (101, 103), (2, 1), (999, 103)]);
+        ids.insert(999, 9999); // An ID mapping alone does not prove the tab exists.
+        expected.insert((1001, 3), 1102);
+        assert_eq!(restore_pinned_group_links(&tree, &ids, links), expected);
     }
 
     #[test]
