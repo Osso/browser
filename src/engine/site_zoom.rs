@@ -206,23 +206,43 @@ mod tests {
     }
 
     #[test]
-    fn reports_decode_read_and_write_errors() -> Result<()> {
+    fn reports_decode_and_read_errors() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("site-zoom.json");
         fs::write(&path, "not json")?;
         assert!(SiteZoom::open_path(path.clone()).is_err());
         fs::remove_file(&path)?;
-        let mut zoom = SiteZoom::open_path(path.clone())?;
         fs::create_dir(&path)?;
-        assert!(SiteZoom::open_path(path.clone()).is_err());
-        assert!(zoom.remember("https://example.test", 2.0).is_err());
-        assert_eq!(zoom.level("https://example.test"), DEFAULT_LEVEL);
+        assert!(SiteZoom::open_path(path).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn failed_save_preserves_zoom_levels_until_a_retry_succeeds() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("site-zoom.json");
+        let previous_file = dir.path().join("previous.json");
+        let site = "https://example.test";
+        let other = "https://other.test";
+        let mut zoom = SiteZoom::open_path(path.clone())?;
+        zoom.remember(site, 2.0)?;
+        zoom.remember(other, 1.5)?;
+        fs::rename(&path, &previous_file)?;
+        fs::create_dir(&path)?;
+
+        for rejected in [3.0, DEFAULT_LEVEL] {
+            assert!(zoom.remember(site, rejected).is_err());
+            assert_eq!(zoom.level(site), 2.0);
+            assert_eq!(zoom.level(other), 1.5);
+        }
+
         fs::remove_dir(&path)?;
-        zoom.remember("https://example.test", 2.0)?;
-        assert_eq!(
-            SiteZoom::open_path(path)?.level("https://example.test"),
-            2.0
-        );
+        fs::rename(previous_file, &path)?;
+        zoom.remember(site, DEFAULT_LEVEL)?;
+        let reopened = SiteZoom::open_path(path)?;
+        assert_eq!(zoom.level(site), DEFAULT_LEVEL);
+        assert_eq!(reopened.level(site), DEFAULT_LEVEL);
+        assert_eq!(reopened.level(other), 1.5);
         Ok(())
     }
 }
