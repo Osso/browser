@@ -101,9 +101,18 @@ fn format_selection<'a>(
 ) -> String {
     let selected: HashSet<_> = ids.iter().copied().collect();
     let tabs = copy_rows(tree, &selected, !indent.is_empty(), values);
-    let bullet = if tabs.len() > 1 { multi_bullet } else { "" };
+    format_copy_rows(tabs.into_iter(), template, indent, multi_bullet)
+}
+
+pub(in crate::browser) fn format_copy_rows<'a>(
+    rows: impl ExactSizeIterator<Item = (usize, CopyValues<'a>)>,
+    template: &str,
+    indent: &str,
+    multi_bullet: &str,
+) -> String {
+    let bullet = if rows.len() > 1 { multi_bullet } else { "" };
     let mut result = String::new();
-    for (index, (depth, values)) in tabs.into_iter().enumerate() {
+    for (index, (depth, values)) in rows.enumerate() {
         if index > 0 {
             result.push('\n');
         }
@@ -146,16 +155,6 @@ fn copy_rows<'a>(
     rows
 }
 
-pub(in crate::browser) fn substitute(
-    template: &str,
-    bullet: &str,
-    values: CopyValues<'_>,
-) -> String {
-    let mut result = String::new();
-    append_template(&mut result, template, bullet, values);
-    result
-}
-
 fn append_template(result: &mut String, mut template: &str, bullet: &str, values: CopyValues<'_>) {
     let tokens = [
         ("CT", values.custom_title.unwrap_or(values.title)),
@@ -183,7 +182,7 @@ fn append_token<'a>(result: &mut String, suffix: &'a str, tokens: &[(&str, &str)
 
 #[cfg(test)]
 mod tests {
-    use super::{CopyValues, TITLES, format_selection, named_templates, substitute};
+    use super::{CopyValues, TITLES, format_copy_rows, format_selection, named_templates};
     use crate::tabs::{Placement, TabTree};
 
     #[test]
@@ -196,7 +195,10 @@ mod tests {
             title: "Empty",
             custom_title: None,
         };
-        assert_eq!(substitute(templates[0].1, "", values), "//about:blank");
+        assert_eq!(
+            format_copy_rows(std::iter::once((0, values)), templates[0].1, "", ""),
+            "//about:blank"
+        );
     }
 
     #[test]

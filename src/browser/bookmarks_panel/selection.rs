@@ -4,7 +4,7 @@ use gpui_kit::{Context, ScrollHandle};
 
 use super::{Browser, VisualRow};
 use crate::bookmarks::{BookmarkId, Bookmarks, Kind, Node};
-use crate::browser::copy_tabs::{CopyValues, substitute};
+use crate::browser::copy_tabs::{CopyValues, format_copy_rows};
 
 #[derive(Default)]
 pub(super) struct BookmarkSelection {
@@ -198,14 +198,15 @@ struct BookmarkCopy<'a> {
 fn format_bookmarks(tree: &Bookmarks, ids: &[BookmarkId], format: BookmarkCopy<'_>) -> String {
     let nodes = tree.ordered_selection(ids, true);
     let visible = bookmark_copy_rows(nodes, &format);
-    let bullet = if visible.len() > 1 { format.bullet } else { "" };
-    visible
-        .into_iter()
-        .map(|(depth, node)| {
-            format.indent.repeat(depth) + &format_bookmark_line(format.template, node, bullet)
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    let rows = visible.into_iter().map(|(depth, node)| {
+        let values = CopyValues {
+            url: node.url.as_deref().unwrap_or_default(),
+            title: &node.title,
+            custom_title: None,
+        };
+        (depth, values)
+    });
+    format_copy_rows(rows, format.template, format.indent, format.bullet)
 }
 
 fn bookmark_copy_rows<'a>(
@@ -239,21 +240,9 @@ fn bookmark_copy_rows<'a>(
     rows
 }
 
-fn format_bookmark_line(template: &str, node: &Node, bullet: &str) -> String {
-    let values = CopyValues {
-        url: node.url.as_deref().unwrap_or_default(),
-        title: &node.title,
-        custom_title: None,
-    };
-    substitute(template, bullet, values)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{
-        BookmarkCopy, BookmarkSelection, Bookmarks, HashSet, Kind, Node, format_bookmark_line,
-        format_bookmarks,
-    };
+    use super::{BookmarkCopy, BookmarkSelection, Bookmarks, HashSet, Kind, format_bookmarks};
 
     #[test]
     fn locked_bookmarks_survive_replacing_and_clearing_the_normal_selection() {
@@ -389,20 +378,27 @@ mod tests {
 
     #[test]
     fn formats_values_literally_without_expanding_tokens_in_the_title() {
-        let node = Node {
-            id: 4,
-            kind: Kind::Bookmark,
-            folder_only: false,
-            tab: None,
-            parent: Some(3),
-            title: "Two %U".into(),
-            url: Some("https://example.test/%20".into()),
-            index: 0,
-            added: 10,
-        };
+        let mut tree = Bookmarks::default();
+        let bookmark = tree
+            .insert(
+                3,
+                Kind::Bookmark,
+                "Two %U".into(),
+                Some("https://example.test/%20".into()),
+                10,
+            )
+            .unwrap();
         assert_eq!(
-            format_bookmark_line("%B[%CT](%U) %X", &node, "- "),
-            "- [Two %U](https://example.test/%20) %X"
+            format_bookmarks(
+                &tree,
+                &[bookmark],
+                BookmarkCopy {
+                    template: "%B[%CT](%U) %X",
+                    bullet: "- ",
+                    indent: "  "
+                }
+            ),
+            "[Two %U](https://example.test/%20) %X"
         );
     }
 }
