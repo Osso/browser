@@ -304,23 +304,32 @@ impl History {
         let now_ms = signed_timestamp_ms(now);
         let needle = typed.to_lowercase();
         let words: Vec<&str> = needle.split_whitespace().collect();
-        let autofill = self.autofill_origin(&needle, now_ms);
+        let mut origin_scores = AutofillScores::for_query(&needle);
         // Plain integer keys: sorting must not chase pointers into `visits`.
         let mut ranked: Vec<(Reverse<u64>, Reverse<i64>, usize, usize)> = self
             .urls
             .values()
             .filter(|url| url.matches(&words))
-            .filter(|url| autofill.as_deref() != Some(self.visits[url.latest].url.as_str()))
             .map(|url| {
-                let latest_ms = self.visits[url.latest].timestamp_ms;
+                let score = url.frecency(now_ms);
+                let latest = &self.visits[url.latest];
+                if let Some(scores) = &mut origin_scores
+                    && url.haystack.starts_with(&needle)
+                {
+                    scores.add(&latest.url, score);
+                }
                 (
-                    Reverse(url.frecency(now_ms)),
-                    Reverse(latest_ms),
+                    Reverse(score),
+                    Reverse(latest.timestamp_ms),
                     url.first_seen,
                     url.latest,
                 )
             })
             .collect();
+        let autofill = origin_scores.and_then(AutofillScores::best_origin);
+        if let Some(origin) = &autofill {
+            ranked.retain(|&(_, _, _, index)| self.visits[index].url != *origin);
+        }
         if ranked.len() > limit {
             ranked.select_nth_unstable(limit);
             ranked.truncate(limit);
@@ -331,37 +340,6 @@ impl History {
             .map(|(.., latest)| self.visits[latest].clone())
             .collect();
         Suggestions { autofill, visits }
-    }
-
-    /// Firefox autofills only a host prefix: one word with no path or spaces.
-    /// The host with the highest total frecency wins; its most frecent origin
-    /// (scheme and port) is the target.
-    fn autofill_origin(&self, needle: &str, now_ms: i64) -> Option<String> {
-        if needle.is_empty() || needle.contains(char::is_whitespace) || needle.contains('/') {
-            return None;
-        }
-        let mut host_scores = HashMap::<_, u64>::new();
-        let mut origin_scores = HashMap::<_, u64>::new();
-        for url in self.urls.values() {
-            // The haystack starts with the host without `www.`.
-            if !url.haystack.starts_with(needle) {
-                continue;
-            }
-            let Some((origin, host)) = origin_and_host(&self.visits[url.latest].url) else {
-                continue;
-            };
-            let score = url.frecency(now_ms);
-            *host_scores.entry(host).or_default() += score;
-            *origin_scores.entry((host, origin)).or_default() += score;
-        }
-        let (best_host, _) = host_scores
-            .into_iter()
-            .max_by_key(|&(host, score)| (score, Reverse(host)))?;
-        let ((_, origin), _) = origin_scores
-            .into_iter()
-            .filter(|((host, _), _)| *host == best_host)
-            .max_by_key(|&((_, origin), score)| (score, Reverse(origin)))?;
-        Some(format!("{origin}/"))
     }
 
     fn append_record(&self, record: &Record) -> Result<(), String> {
@@ -383,6 +361,42 @@ impl History {
         line.push(b'\n');
         file.write_all(&line)
             .map_err(|error| format!("append history record to {}: {error}", self.path.display()))
+    }
+}
+
+#[derive(Default)]
+struct AutofillScores<'a> {
+    hosts: HashMap<&'a str, u64>,
+    origins: HashMap<(&'a str, &'a str), u64>,
+}
+
+impl<'a> AutofillScores<'a> {
+    /// Firefox autofills only a host prefix: one word with no path or spaces.
+    fn for_query(needle: &str) -> Option<Self> {
+        let eligible =
+            !needle.is_empty() && !needle.contains(char::is_whitespace) && !needle.contains('/');
+        eligible.then(Self::default)
+    }
+
+    fn add(&mut self, url: &'a str, score: u64) {
+        if let Some((origin, host)) = origin_and_host(url) {
+            *self.hosts.entry(host).or_default() += score;
+            *self.origins.entry((host, origin)).or_default() += score;
+        }
+    }
+
+    /// The most frecent host wins, then its most frecent origin (scheme and port).
+    fn best_origin(self) -> Option<String> {
+        let (best_host, _) = self
+            .hosts
+            .into_iter()
+            .max_by_key(|&(host, score)| (score, Reverse(host)))?;
+        let ((_, origin), _) = self
+            .origins
+            .into_iter()
+            .filter(|((host, _), _)| *host == best_host)
+            .max_by_key(|&((_, origin), score)| (score, Reverse(origin)))?;
+        Some(format!("{origin}/"))
     }
 }
 
@@ -1303,6 +1317,22 @@ mod tests {
         // atlas.test, three pages on port 8101 beat two visits on port 8102.
         let result = history.suggestions("atlas", 3, at(600_000));
         assert_eq!(result.autofill.as_deref(), Some("http://atlas.test:8101/"));
+        let ranked = result
+            .visits
+            .iter()
+            .map(|visit| visit.url.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            ranked,
+            [
+                "http://atlas-other.test/page",
+                "http://atlas.test:8102/one",
+                "http://atlas.test:8101/three"
+            ]
+        );
+        let multiword = history.suggestions("atlas page", 3, at(600_000));
+        assert!(multiword.autofill.is_none());
+        assert_eq!(multiword.visits, result.visits);
     }
 
     #[test]
