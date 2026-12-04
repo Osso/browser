@@ -153,6 +153,38 @@ fn fresh_import_orders_by_microsecond_then_places_visit_id() {
 }
 
 #[test]
+fn merging_exact_timestamp_ties_keeps_existing_visits_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("places.sqlite");
+    let output = dir.path().join("history.jsonl");
+    sqlite(
+        &db,
+        &[
+            SCHEMA,
+            "INSERT INTO moz_places VALUES
+                (1, 'https://a.test/', 'Imported A'), (2, 'https://b.test/', 'Imported B');
+             INSERT INTO moz_historyvisits VALUES (2, 1, 5000000, 1), (1, 2, 5000000, 1);",
+        ],
+    );
+    fs::write(
+        &output,
+        concat!(
+            "{\"t\":5000,\"url\":\"https://c.test/\",\"title\":\"Existing C\"}\n",
+            "{\"t\":5000,\"url\":\"https://d.test/\",\"title\":\"Existing D\"}\n",
+        ),
+    )
+    .unwrap();
+
+    assert_eq!(import_history(&db, &output).unwrap().imported, 2);
+    let records = read_existing(&output).unwrap().unwrap();
+    let titles: Vec<_> = records.iter().map(|record| record.title.as_str()).collect();
+    assert_eq!(
+        titles,
+        ["Existing C", "Existing D", "Imported B", "Imported A"]
+    );
+}
+
+#[test]
 fn refuses_places_sidecar_destinations_before_creating_files() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("places.sqlite");
