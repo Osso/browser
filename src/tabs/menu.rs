@@ -25,13 +25,24 @@ impl TabSelection {
         if !self.contains(clicked) {
             return vec![clicked];
         }
-        let ids = if tree.is_pinned(clicked) {
-            tree.pinned()
-        } else {
-            tree.panel(clicked)
-                .map_or_else(Vec::new, |panel| tree.panel_tab_ids(panel, false))
+        let Some(index) = tree.index(clicked) else {
+            return Vec::new();
         };
-        ids.into_iter().filter(|id| self.contains(*id)).collect()
+        if self.selected.len() == 1 {
+            return vec![clicked];
+        }
+        let target = &tree.nodes[index];
+        if target.pinned {
+            return tree
+                .nodes
+                .iter()
+                .filter(|node| node.pinned && self.contains(node.id))
+                .map(|node| node.id)
+                .collect();
+        }
+        tree.iter_panel_tab_ids(target.panel, false)
+            .filter(|&id| self.contains(id))
+            .collect()
     }
 
     pub fn first_menu_target(&self, targets: &[TabId]) -> Option<TabId> {
@@ -142,6 +153,27 @@ mod tests {
         tree.set_flat(true);
         assert_eq!(tree.navigate(0, 1, Next, Vec::new()), Some(2));
         assert_eq!(tree.navigate(0, 3, Next, Vec::new()), Some(1));
+    }
+
+    #[test]
+    fn menu_targets_include_hidden_selected_descendants_and_global_pins() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::PanelEnd);
+        tree.insert(4, 1, Placement::PanelEnd);
+        tree.insert(5, 1, Placement::PanelEnd);
+        tree.set_pinned(3, true);
+        tree.set_pinned(5, true);
+        tree.fold(1);
+        let mut selection = TabSelection::default();
+        selection.select_ids(vec![5, 2, 4, 1, 3, 999]);
+        assert_eq!(selection.menu_targets(&tree, 1), [1, 2]);
+        assert_eq!(selection.menu_targets(&tree, 3), [3, 5]);
+        assert_eq!(selection.menu_targets(&tree, 999), []);
+        selection.select_ids(vec![999]);
+        assert_eq!(selection.menu_targets(&tree, 999), []);
+        assert_eq!(selection.menu_targets(&tree, 1), [1]);
     }
 
     #[test]
