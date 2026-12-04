@@ -435,6 +435,11 @@ impl PanelLayout {
         for panel in &mut self.panels {
             panel.clear_container(id);
         }
+        for panel in &mut self.auxiliary {
+            if let Some(source) = &mut panel.source_tabs {
+                source.clear_container(id);
+            }
+        }
     }
 
     pub fn panels(&self) -> &[Panel] {
@@ -973,6 +978,48 @@ mod tests {
             layout.route_tab(DEFAULT_NAV_LAYOUT, 0, url, None, true),
             None
         );
+    }
+
+    #[test]
+    fn removing_a_container_clears_settings_saved_in_a_converted_panel() {
+        let mut layout = PanelLayout::default();
+        let work = Some("work".to_owned());
+        let url = "https://work.example/";
+        let id = layout.insert(Panel {
+            default_container: work.clone(),
+            drop_container: work.clone(),
+            move_rules: vec![MoveRule {
+                container: work.clone(),
+                url: url.into(),
+                ..MoveRule::default()
+            }],
+            new_tab_buttons: vec![NewTabButton {
+                container: work,
+                url: Some(url.into()),
+            }],
+            ..Panel::default()
+        });
+        layout
+            .replace_tabs_with_bookmarks(id, AuxiliaryPanel::new(AuxiliaryPanelKind::Bookmarks))
+            .unwrap();
+        layout.clear_container("work");
+        let mut layout: PanelLayout = toml::from_str(&toml::to_string(&layout).unwrap()).unwrap();
+        let saved = layout
+            .find_auxiliary(id)
+            .unwrap()
+            .source_tabs
+            .clone()
+            .unwrap();
+        layout.replace_bookmarks_with_tabs(saved).unwrap();
+        let restored = layout.find(id).unwrap();
+        assert_eq!(restored.default_container, None);
+        assert_eq!(restored.drop_container, None);
+        assert_eq!(restored.move_rules.len(), 1);
+        assert!(restored.move_rules[0].disabled);
+        assert_eq!(restored.move_rules[0].container, None);
+        assert_eq!(restored.new_tab_buttons.len(), 1);
+        assert_eq!(restored.new_tab_buttons[0].url.as_deref(), Some(url));
+        assert_eq!(restored.new_tab_buttons[0].container, None);
     }
 
     #[test]
