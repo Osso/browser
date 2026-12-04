@@ -1,6 +1,8 @@
 //! Keeps chronological and search keys outside the JSONL persistence model.
 
 use std::cmp::Reverse;
+use std::collections::HashSet;
+use std::rc::Rc;
 
 use super::{Visit, visit_host};
 
@@ -8,20 +10,29 @@ use super::{Visit, visit_host};
 pub(super) struct Timeline {
     ordered: Vec<usize>,
     terms: Vec<SearchTerms>,
+    hosts: HashSet<Rc<str>>,
 }
 
 struct SearchTerms {
     title: Option<String>,
     url: Option<String>,
-    host: Option<String>,
+    host: Option<Rc<str>>,
 }
 
 impl Timeline {
     pub(super) fn new(visits: &[Visit]) -> Self {
         let mut ordered: Vec<_> = (0..visits.len()).collect();
         ordered.sort_by_key(|&index| time_key(&visits[index]));
-        let terms = visits.iter().map(SearchTerms::from).collect();
-        Self { ordered, terms }
+        let mut hosts = HashSet::new();
+        let terms = visits
+            .iter()
+            .map(|visit| SearchTerms::new(visit, &mut hosts))
+            .collect();
+        Self {
+            ordered,
+            terms,
+            hosts,
+        }
     }
 
     /// Insert after equal or older timestamps; most live visits append here.
@@ -33,7 +44,7 @@ impl Timeline {
             .ordered
             .partition_point(|&other| time_key(&visits[other]) <= key);
         self.ordered.insert(at, index);
-        self.terms.push(SearchTerms::from(visit));
+        self.terms.push(SearchTerms::new(visit, &mut self.hosts));
     }
 
     pub(super) fn update_title(&mut self, index: usize, title: &str) {
@@ -78,14 +89,23 @@ impl Timeline {
     }
 }
 
-impl From<&Visit> for SearchTerms {
-    fn from(visit: &Visit) -> Self {
+impl SearchTerms {
+    fn new(visit: &Visit, hosts: &mut HashSet<Rc<str>>) -> Self {
         Self {
             title: lowercase_search_key(&visit.title),
             url: lowercase_search_key(&visit.url),
-            host: visit_host(&visit.url),
+            host: visit_host(&visit.url).map(|host| intern_host(hosts, &host)),
         }
     }
+}
+
+fn intern_host(hosts: &mut HashSet<Rc<str>>, host: &str) -> Rc<str> {
+    if let Some(existing) = hosts.get(host) {
+        return existing.clone();
+    }
+    let host: Rc<str> = Rc::from(host);
+    hosts.insert(host.clone());
+    host
 }
 
 // Lowercase ASCII text already has the representation needed for search.

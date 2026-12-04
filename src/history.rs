@@ -699,6 +699,49 @@ mod tests {
     }
 
     #[test]
+    fn domain_filter_tracks_shared_hosts_across_ports_deletion_and_new_visits() {
+        let temp = TempHistory::new();
+        let mut history = temp.open();
+        for (time, url, title) in [
+            (1000, "https://notes.test/a", "First"),
+            (2000, "http://NOTES.test:8080/b", "Second"),
+            (3000, "https://other.test/notes.test", "Other"),
+            (4000, "https://notes.test/c", "Third"),
+        ] {
+            history.record_visit(url, title, at(time)).unwrap();
+        }
+        let matched = |history: &History| {
+            history
+                .page("ignored", Some("notes.test"), 0..10, at(6000), |_| 0)
+                .0
+                .into_iter()
+                .flat_map(|day| day.visits)
+                .collect::<Vec<_>>()
+        };
+        let visits = matched(&history);
+        assert_eq!(
+            visits.iter().map(|v| v.title.as_str()).collect::<Vec<_>>(),
+            ["Third", "Second", "First"]
+        );
+        history.delete_visits(&visits).unwrap();
+        assert!(matched(&history).is_empty());
+        history
+            .record_visit("https://notes.test/d", "New", at(5000))
+            .unwrap();
+        let visits = matched(&history);
+        assert_eq!(visits.len(), 1);
+        assert_eq!(visits[0].title, "New");
+        drop(history);
+        assert_eq!(
+            matched(&temp.open())
+                .iter()
+                .map(|v| v.title.as_str())
+                .collect::<Vec<_>>(),
+            ["New"]
+        );
+    }
+
+    #[test]
     fn history_search_handles_ascii_unicode_and_updated_title_keys() {
         let temp = TempHistory::new();
         let mut history = temp.open();
