@@ -190,8 +190,9 @@ impl Bookmarks {
                 *counts.entry(parent).or_default() += 1;
             }
         }
-        // Add each folder's total to its parent after counting all its descendants.
-        for (folder, _) in self.folders(&[]).into_iter().rev() {
+        let children = self.unordered_child_lists(|node| node.kind == Kind::Folder);
+        // Reverse parent-first traversal so descendants contribute before their parents.
+        for (folder, _) in self.walk_folders(&children, &[]).into_iter().rev() {
             let count = *counts.entry(folder.id).or_default();
             if let Some(parent) = folder.parent {
                 *counts.entry(parent).or_default() += count;
@@ -250,8 +251,16 @@ impl Bookmarks {
     }
 
     pub fn folders(&self, hide_inside: &[BookmarkId]) -> Vec<(&Node, usize)> {
-        let excluded: HashSet<_> = hide_inside.iter().copied().collect();
         let children = self.child_lists_matching(|node| node.kind == Kind::Folder);
+        self.walk_folders(&children, hide_inside)
+    }
+
+    fn walk_folders<'a>(
+        &'a self,
+        children: &HashMap<BookmarkId, Vec<&'a Node>>,
+        hide_inside: &[BookmarkId],
+    ) -> Vec<(&'a Node, usize)> {
+        let excluded: HashSet<_> = hide_inside.iter().copied().collect();
         let mut result = Vec::new();
         let mut stack: Vec<_> = ROOTS
             .iter()
@@ -733,7 +742,7 @@ mod tests {
     use std::collections::{HashMap, HashSet};
 
     use super::{
-        Bookmarks, DeletedBookmarks, Drop, Kind, OTHER, SavedBookmark, TabBookmark,
+        Bookmarks, DeletedBookmarks, Drop, Kind, OTHER, ROOTS, SavedBookmark, TabBookmark,
         TabBookmarkDetails,
     };
 
@@ -1560,6 +1569,41 @@ mod tests {
                 (destination, 2)
             ])
         );
+    }
+
+    #[test]
+    fn folder_counts_include_empty_nested_folders_and_earlier_stored_children() {
+        let mut tree = Bookmarks::default();
+        let early = tree
+            .insert(OTHER, Kind::Folder, "early".into(), None, 1)
+            .unwrap();
+        let late = tree
+            .insert(OTHER, Kind::Folder, "late".into(), None, 1)
+            .unwrap();
+        let empty = tree
+            .insert(early, Kind::Folder, "empty".into(), None, 1)
+            .unwrap();
+        tree.insert(
+            early,
+            Kind::Bookmark,
+            "leaf".into(),
+            Some("https://example.test/leaf".into()),
+            1,
+        )
+        .unwrap();
+        tree.move_to(early, Drop::Inside(late)).unwrap();
+        assert_eq!(
+            tree.folder_counts(),
+            HashMap::from([
+                (ROOTS[0].0, 0),
+                (ROOTS[1].0, 0),
+                (OTHER, 1),
+                (early, 1),
+                (late, 1),
+                (empty, 0)
+            ])
+        );
+        tree.validate().unwrap();
     }
 
     #[test]
