@@ -367,12 +367,7 @@ impl HistoryPanel {
         if self.has_more {
             self.rows.push(HistoryRow::LoadMore);
         }
-        self.visit_rows = self
-            .rows
-            .iter()
-            .enumerate()
-            .filter_map(|(index, row)| matches!(row, HistoryRow::Visit { .. }).then_some(index))
-            .collect();
+        update_visit_row_indices(&self.rows, &mut self.visit_rows);
         self.selected = None;
         self.keyboard_anchor = None;
     }
@@ -511,6 +506,15 @@ fn clear_color(confirm: bool) -> Rgba {
     }
 }
 
+fn update_visit_row_indices(rows: &[HistoryRow], indices: &mut Vec<usize>) {
+    indices.clear();
+    indices.extend(
+        rows.iter()
+            .enumerate()
+            .filter_map(|(index, row)| matches!(row, HistoryRow::Visit { .. }).then_some(index)),
+    );
+}
+
 fn collect_icon_requests<'a, T>(
     urls: impl Iterator<Item = &'a String>,
     icons: &HashMap<String, T>,
@@ -594,10 +598,56 @@ fn next_title_tick(interval_ms: u64, since_open: Duration) -> Duration {
 
 #[cfg(test)]
 mod tests {
-    use super::{Day, GroupFolding, collect_icon_requests, format_time, next_title_tick};
+    use super::{
+        Day, GroupFolding, HistoryRow, collect_icon_requests, format_time, next_title_tick,
+        update_visit_row_indices,
+    };
     use crate::history::Visit;
     use std::collections::{HashMap, HashSet};
     use std::time::Duration;
+
+    #[test]
+    fn visit_row_indices_follow_visible_rows_after_repeat_and_day_changes() {
+        use HistoryRow::*;
+        let mut indices = Vec::new();
+        let header = Header {
+            day: 0,
+            expanded: true,
+        };
+        update_visit_row_indices(
+            &[
+                header,
+                Visit { day: 0, visit: 0 },
+                Repeat { id: 0, count: 1 },
+                Header {
+                    day: 1,
+                    expanded: true,
+                },
+                Visit { day: 1, visit: 0 },
+                LoadMore,
+            ],
+            &mut indices,
+        );
+        assert_eq!(indices, [1, 4]);
+        update_visit_row_indices(
+            &[
+                Header {
+                    day: 0,
+                    expanded: false,
+                },
+                Header {
+                    day: 1,
+                    expanded: true,
+                },
+                Visit { day: 1, visit: 0 },
+                LoadMore,
+            ],
+            &mut indices,
+        );
+        assert_eq!(indices, [2]);
+        update_visit_row_indices(&[], &mut indices);
+        assert!(indices.is_empty());
+    }
 
     #[test]
     fn icon_requests_keep_url_order_and_skip_previously_queried_urls() {
