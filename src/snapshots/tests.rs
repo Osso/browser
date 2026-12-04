@@ -189,6 +189,34 @@ fn snapshot_selection_reparents_to_nearest_selected_ancestor_per_window() {
 }
 
 #[test]
+fn snapshot_selection_links_groups_only_to_selected_pins_in_their_window() {
+    let mut saved = window();
+    let saved_pin = 42;
+    saved.tabs[0].id = saved_pin;
+    saved.tabs[1].linked_pin = Some(saved_pin);
+    let selected = HashSet::from([
+        TabKey(0, 7),
+        TabKey(1, saved_pin),
+        TabKey(1, 7),
+        TabKey(2, 7),
+    ]);
+    let tabs = select_tabs(&[saved.clone(), saved.clone(), saved], &selected);
+    let restored: Vec<_> = tabs
+        .iter()
+        .map(|tab| (tab.id, tab.title.as_str(), tab.pinned, tab.linked_pin))
+        .collect();
+    assert_eq!(
+        restored,
+        [
+            (1, "Atlas", false, None),
+            (2, "Pin", true, None),
+            (3, "Atlas", false, Some(2)),
+            (4, "Atlas", false, None),
+        ]
+    );
+}
+
+#[test]
 fn import_a_sidebery_snapshot_with_scoped_pins_and_a_folded_tree() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("sidebery.json");
