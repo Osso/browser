@@ -14,10 +14,11 @@ TARGETS = {"arrow": 90, "hand": 210, "text": 330, "crosshair": 450}
 RADIUS = 40
 
 
-def capture_cursor(seat, name, y):
+def capture_cursor(seat, name, y, *, move=True):
     x, y = page_point(210, y)
     rect = (x - RADIUS, y - RADIUS, x + RADIUS, y + RADIUS)
-    seat.move(x, y)
+    if move:
+        seat.move(x, y)
     background = seat.screenshot(f"{name}-base")
     capture = seat.out / f"{name}-hover.png"
     seat.run("grim", "-c", str(capture))
@@ -36,20 +37,58 @@ def check_cursors(seat):
     arrow = wait_for(
         lambda: capture_cursor(seat, "arrow", TARGETS["arrow"]), "arrow cursor"
     )
-    observed = {arrow}
+    observed = {"arrow": arrow}
     for name, y in list(TARGETS.items())[1:]:
 
         def changed(name=name, y=y):
             shape = capture_cursor(seat, name, y)
-            return shape if shape not in observed else None
+            return shape if shape not in observed.values() else None
 
-        observed.add(wait_for(changed, f"distinct {name} cursor"))
+        observed[name] = wait_for(changed, f"distinct {name} cursor")
 
     # A change to another shape is not sufficient: leaving a CSS cursor region
     # must restore the exact default cursor, with the same hotspot.
     wait_for(
         lambda: capture_cursor(seat, "return-arrow", TARGETS["arrow"]) == arrow,
         "restored default cursor",
+    )
+    return observed
+
+
+def check_tab_cursors(seat, url, observed):
+    seat.key("t", ("ctrl",))
+    navigate(seat, f"{url}#hand")
+    wait_for(
+        lambda: "ALTERNATE" in seat.text(seat.screenshot("alternate-page")).upper(),
+        "alternate tab visible",
+    )
+    y = TARGETS["hand"]
+    wait_for(
+        lambda: capture_cursor(seat, "alternate-crosshair", y) == observed["crosshair"],
+        "alternate tab crosshair",
+    )
+    seat.key("Tab", ("ctrl", "shift"))
+    wait_for(
+        lambda: "POINTER" in seat.text(seat.screenshot("original-page")).upper(),
+        "original tab visible",
+    )
+    wait_for(
+        lambda: (
+            capture_cursor(seat, "original-hand", y, move=False) == observed["hand"]
+        ),
+        "original tab hand without moving pointer",
+    )
+    seat.key("Tab", ("ctrl",))
+    wait_for(
+        lambda: "ALTERNATE" in seat.text(seat.screenshot("alternate-return")).upper(),
+        "alternate tab visible again",
+    )
+    wait_for(
+        lambda: (
+            capture_cursor(seat, "alternate-return-crosshair", y, move=False)
+            == observed["crosshair"]
+        ),
+        "alternate tab crosshair without moving pointer",
     )
 
 
@@ -67,13 +106,17 @@ def main():
         Seat([binary], args.out, env={"HOME": str(home)}, scale=1) as seat,
     ):
         seat.wait_for_window("browser")
-        navigate(seat, f"http://127.0.0.1:{server.server_port}/cursor.html")
+        url = f"http://127.0.0.1:{server.server_port}/cursor.html"
+        navigate(seat, url)
         wait_for(
             lambda: "CROSSHAIR" in seat.text(seat.screenshot("ready")).upper(),
             "CSS cursor fixture",
         )
-        check_cursors(seat)
-    print("PASS: four distinct CSS cursor shapes and restored default cursor")
+        observed = check_cursors(seat)
+        check_tab_cursors(seat, url, observed)
+    print(
+        "PASS: four distinct CSS cursor shapes, restored default cursor and tab switching"
+    )
 
 
 if __name__ == "__main__":

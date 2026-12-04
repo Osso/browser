@@ -9,6 +9,9 @@
   .tile div { margin: 8px 4px; }
   #arrow { top: 40px; cursor: default; }
   #hand { top: 160px; cursor: pointer; }
+  #hand:target { cursor: crosshair; }
+  #hand:target div { display: none; }
+  #hand:target::before { content: 'ALTERNATE'; }
   #text { top: 280px; cursor: text; }
   #crosshair { top: 400px; cursor: crosshair; }
 </style>
