@@ -11,7 +11,8 @@ impl TabTree {
     pub fn pins_in_scope(&self, panel: Option<PanelId>) -> Vec<TabId> {
         self.nodes
             .iter()
-            .filter(|node| node.pinned && panel.is_none_or(|panel| node.panel == panel))
+            .take_while(|node| node.pinned)
+            .filter(|node| panel.is_none_or(|panel| node.panel == panel))
             .map(|node| node.id)
             .collect()
     }
@@ -56,6 +57,14 @@ mod tests {
         assert_eq!(tree.pins_in_scope(Some(0)), [4, 6]);
         assert_eq!(tree.pins_in_scope(Some(1)), [5]);
         assert_eq!(tree.pins_in_scope(None), [4, 5, 6]);
+        tree.insert(7, 0, Placement::PanelStart);
+        tree.insert(8, 1, Placement::PanelEnd);
+        tree.set_pinned(5, false);
+        assert_eq!(tree.pins_in_scope(Some(0)), [4, 6]);
+        assert!(tree.pins_in_scope(Some(1)).is_empty());
+        tree.set_pinned(8, true);
+        assert_eq!(tree.pins_in_scope(None), [4, 6, 8]);
+        assert_eq!(tree.pins_in_scope(Some(1)), [8]);
     }
 
     #[test]
