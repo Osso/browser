@@ -40,6 +40,24 @@ fn filters_folded_tab_trees_without_changing_the_fold() {
 }
 
 #[test]
+fn retaining_search_ancestors_skips_unrelated_branches_and_preserves_match_visitation() {
+    use std::cell::RefCell;
+
+    let visited = RefCell::new(Vec::new());
+    let rows = vec![(1, 0), (2, 1), (3, 2), (4, 1), (5, 0), (6, 1)];
+    let kept = retain_matches_and_ancestors(
+        rows,
+        |row| row.1,
+        |row| {
+            visited.borrow_mut().push(row.0);
+            row.0 == 3
+        },
+    );
+    assert_eq!(kept, [(1, 0), (2, 1), (3, 2)]);
+    assert_eq!(visited.into_inner(), [6, 5, 4, 3]);
+}
+
+#[test]
 fn sidebar_text_matching_keeps_unicode_lowercase_expansions_and_word_context() {
     let cases = [
         ("münchen", "MÜNCHEN", "", true),
