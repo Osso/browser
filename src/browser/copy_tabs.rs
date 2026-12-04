@@ -247,7 +247,7 @@ mod tests {
             })
         };
         let expected = "- Pin\n- Root\n  - Child\n    - Leaf";
-        let copy = |tree, ids: &[u64]| {
+        let copy = |tree: &TabTree, ids: &[u64]| {
             assert_eq!(
                 format_selection(tree, ids, "%B%T", "  ", "- ", values),
                 expected
