@@ -571,7 +571,7 @@ impl Bookmarks {
                 children.entry(folder).or_default().push(position);
             }
         }
-        self.refresh_saved_entries(parent, entries, added, &children)
+        self.refresh_saved_entries(parent, entries, added, &mut children)
     }
 
     fn append_saved_entries(
@@ -595,9 +595,10 @@ impl Bookmarks {
         parent: BookmarkId,
         entries: &[SavedBookmark],
         added: i64,
-        children: &HashMap<BookmarkId, Vec<usize>>,
+        children: &mut HashMap<BookmarkId, Vec<usize>>,
     ) -> Result<Vec<BookmarkId>> {
-        let siblings = children.get(&parent).map(Vec::as_slice).unwrap_or_default();
+        // Each existing folder is matched at most once: its parent consumes its match.
+        let siblings = children.remove(&parent).unwrap_or_default();
         let mut index = siblings.len();
         let (matches, old) = match_saved_entries(&self.nodes, siblings, entries);
         let mut saved = Vec::with_capacity(entries.len());
@@ -753,10 +754,9 @@ fn restore_destination(
 
 fn match_saved_entries(
     nodes: &[Node],
-    positions: &[usize],
+    mut siblings: Vec<usize>,
     entries: &[SavedBookmark],
 ) -> (Vec<Option<usize>>, Vec<usize>) {
-    let mut siblings = positions.to_vec();
     siblings.sort_by_key(|&position| nodes[position].index);
     if entries.is_empty() {
         return (Vec::new(), siblings);
@@ -2123,10 +2123,12 @@ mod tests {
             ],
             true,
         );
-        assert_eq!(
-            tree.refresh_saved(OTHER, &updated, 2).unwrap(),
-            [old_right, old_left, old_root]
-        );
+        for added in [2, 3] {
+            assert_eq!(
+                tree.refresh_saved(OTHER, &updated, added).unwrap(),
+                [old_right, old_left, old_root]
+            );
+        }
         let ids = |tree: &Bookmarks, parent| {
             tree.children(parent)
                 .iter()
