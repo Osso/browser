@@ -1643,6 +1643,45 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_visit_append_is_not_visible_and_can_be_retried() {
+        let temp = TempHistory::new();
+        let mut history = temp.open();
+        let now = at(3_000);
+        let original = "https://archive.test/old";
+        let pending = "https://notes.test/new";
+        history.record_visit(original, "Saved", at(1_000)).unwrap();
+        let before = fs::read(&temp.path).unwrap();
+        let previous_file = temp.dir.join("previous.jsonl");
+        fs::rename(&temp.path, &previous_file).unwrap();
+        fs::create_dir(&temp.path).unwrap();
+
+        assert!(history.record_visit(pending, "Draft", at(2_000)).is_err());
+        let (days, more) = history.page("", None, 0..1, now, |_| 0);
+        assert!(!more);
+        assert_eq!(days[0].visits[0].url, original);
+        assert!(history.days("Draft", now, |_| 0).is_empty());
+        assert_eq!(history.suggestions("notes", 5, now), Suggestions::default());
+        assert_eq!(fs::read(&previous_file).unwrap(), before);
+
+        fs::remove_dir(&temp.path).unwrap();
+        fs::rename(previous_file, &temp.path).unwrap();
+        history.record_visit(pending, "Draft", at(2_000)).unwrap();
+        drop(history);
+        let reopened = temp.open();
+        let days = reopened.days("", now, |_| 0);
+        let urls: Vec<_> = days[0]
+            .visits
+            .iter()
+            .map(|visit| visit.url.as_str())
+            .collect();
+        assert_eq!(urls, [pending, original]);
+        assert_eq!(
+            reopened.suggestions("notes", 5, now).visits[0].title,
+            "Draft"
+        );
+    }
+
+    #[test]
     fn failed_title_append_leaves_history_search_and_suggestions_unchanged() {
         let temp = TempHistory::new();
         let mut history = temp.open();
