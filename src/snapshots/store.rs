@@ -1,5 +1,5 @@
 use std::fs::{self, File};
-use std::io::{BufReader, ErrorKind, Write};
+use std::io::{self, BufReader, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
@@ -95,8 +95,8 @@ impl Store {
         let result = write_new(&path, id.as_bytes());
         if let Err(error) = result {
             if error
-                .downcast_ref::<tempfile::PersistError>()
-                .is_some_and(|error| error.error.kind() == ErrorKind::AlreadyExists)
+                .downcast_ref::<io::Error>()
+                .is_some_and(|error| error.kind() == ErrorKind::AlreadyExists)
             {
                 return self
                     .read_profile_id()?
@@ -239,6 +239,6 @@ pub(super) fn write_auto_export(path: &Path, bytes: &[u8]) -> Result<()> {
 fn persist_new(mut temp: tempfile::NamedTempFile, path: &Path, bytes: &[u8]) -> Result<()> {
     temp.write_all(bytes)?;
     temp.as_file().sync_all()?;
-    temp.persist_noclobber(path)?;
+    temp.persist_noclobber(path).map_err(io::Error::from)?;
     Ok(())
 }

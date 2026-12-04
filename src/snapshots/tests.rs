@@ -80,6 +80,20 @@ fn snapshot_store_export_and_remove_never_replace_session() {
 }
 
 #[test]
+fn manual_export_collision_preserves_the_destination_without_staging_files() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("export.json");
+    fs::write(&path, b"previous export").unwrap();
+    let saved = snapshot(fixture_time());
+
+    let error = saved.export(&path, Format::Json, false).unwrap_err();
+    assert_eq!(fs::read(&path).unwrap(), b"previous export");
+    assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+    let cause = error.root_cause().downcast_ref::<std::io::Error>().unwrap();
+    assert_eq!(cause.kind(), std::io::ErrorKind::AlreadyExists);
+}
+
+#[test]
 fn only_the_capturing_store_trusts_local_provenance() {
     let directory = tempfile::tempdir().unwrap();
     let local_session = directory.path().join("local/session.json");
