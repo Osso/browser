@@ -69,6 +69,7 @@ pub struct HistoryPanel {
 
 impl EventEmitter<HistoryPanelEvent> for HistoryPanel {}
 
+#[derive(Debug, PartialEq, Eq)]
 enum HistoryRow {
     Header { day: usize, expanded: bool },
     Visit { day: usize, visit: usize },
@@ -361,12 +362,12 @@ impl HistoryPanel {
     }
 
     fn rebuild_rows(&mut self) {
-        self.rows = self
-            .days
-            .iter()
-            .enumerate()
-            .flat_map(|(day, group)| self.rows_for_day(day, group))
-            .collect();
+        let mut rows = std::mem::take(&mut self.rows);
+        rows.clear();
+        for (day, group) in self.days.iter().enumerate() {
+            self.append_rows_for_day(day, group, &mut rows);
+        }
+        self.rows = rows;
         if self.has_more {
             self.rows.push(HistoryRow::LoadMore);
         }

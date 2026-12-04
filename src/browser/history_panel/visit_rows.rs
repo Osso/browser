@@ -13,37 +13,10 @@ use super::{
 use crate::history::Visit;
 
 impl HistoryPanel {
-    pub(super) fn rows_for_day(&self, day: usize, group: &Day) -> Vec<HistoryRow> {
+    pub(super) fn append_rows_for_day(&self, day: usize, group: &Day, rows: &mut Vec<HistoryRow>) {
         let expanded = self.folding.expanded(group, self.filtering());
-        let mut rows = vec![HistoryRow::Header { day, expanded }];
-        if !expanded {
-            return rows;
-        }
-        // Every typed search match must stay reachable by keyboard.
-        if self.filtering() && self.domain.is_none() {
-            rows.extend((0..group.visits.len()).map(|visit| HistoryRow::Visit { day, visit }));
-        } else {
-            self.append_repeat_groups(day, group, &mut rows);
-        }
-        rows
-    }
-
-    fn append_repeat_groups(&self, day: usize, group: &Day, rows: &mut Vec<HistoryRow>) {
-        let mut first = 0;
-        for visits in group.visits.chunk_by(same_title) {
-            let end = first + visits.len();
-            let id = visits[0].id;
-            if visits.len() > 1 && !self.revealed.contains(&id) {
-                rows.push(HistoryRow::Visit { day, visit: first });
-                rows.push(HistoryRow::Repeat {
-                    id,
-                    count: visits.len() - 1,
-                });
-            } else {
-                rows.extend((first..end).map(|visit| HistoryRow::Visit { day, visit }));
-            }
-            first = end;
-        }
+        let typed_search = self.filtering() && self.domain.is_none();
+        append_day_rows(day, group, expanded, typed_search, &self.revealed, rows);
     }
 
     pub(super) fn render_visit(&self, visit: &Visit, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -194,6 +167,40 @@ fn click_mode(prefs: &crate::prefs::Prefs, middle: bool) -> Option<OpenMode> {
     })
 }
 
+fn append_day_rows(
+    day: usize,
+    group: &Day,
+    expanded: bool,
+    typed_search: bool,
+    revealed: &std::collections::HashSet<usize>,
+    rows: &mut Vec<HistoryRow>,
+) {
+    rows.push(HistoryRow::Header { day, expanded });
+    if !expanded {
+        return;
+    }
+    // Every typed search match must stay reachable by keyboard.
+    if typed_search {
+        rows.extend((0..group.visits.len()).map(|visit| HistoryRow::Visit { day, visit }));
+        return;
+    }
+    let mut first = 0;
+    for visits in group.visits.chunk_by(same_title) {
+        let end = first + visits.len();
+        let id = visits[0].id;
+        if visits.len() > 1 && !revealed.contains(&id) {
+            rows.push(HistoryRow::Visit { day, visit: first });
+            rows.push(HistoryRow::Repeat {
+                id,
+                count: visits.len() - 1,
+            });
+        } else {
+            rows.extend((first..end).map(|visit| HistoryRow::Visit { day, visit }));
+        }
+        first = end;
+    }
+}
+
 fn same_title(left: &Visit, right: &Visit) -> bool {
     !left.title.is_empty() && left.title == right.title
 }
@@ -233,7 +240,66 @@ fn visit_label(visit: &Visit, font_size: Pixels) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{OpenMode, click_mode};
+    use super::{Day, HistoryRow, OpenMode, append_day_rows, click_mode};
+    use std::collections::HashSet;
+
+    #[test]
+    fn appending_day_rows_keeps_headers_and_repeat_visibility() {
+        use HistoryRow::*;
+        let group = Day {
+            date_key: 0,
+            total_visits: None,
+            label: "Today".into(),
+            visits: ["Same", "Same", "", ""]
+                .into_iter()
+                .enumerate()
+                .map(|(id, title)| crate::history::Visit {
+                    id,
+                    title: title.into(),
+                    timestamp_ms: 0,
+                    t_us: None,
+                    url: format!("https://example.test/{id}"),
+                })
+                .collect(),
+        };
+        let mut rows = Vec::new();
+        append_day_rows(0, &group, false, false, &HashSet::new(), &mut rows);
+        append_day_rows(1, &group, true, false, &HashSet::new(), &mut rows);
+        assert_eq!(
+            rows,
+            [
+                Header {
+                    day: 0,
+                    expanded: false
+                },
+                Header {
+                    day: 1,
+                    expanded: true
+                },
+                Visit { day: 1, visit: 0 },
+                Repeat { id: 0, count: 1 },
+                Visit { day: 1, visit: 2 },
+                Visit { day: 1, visit: 3 }
+            ]
+        );
+        for (typed, revealed) in [(true, HashSet::new()), (false, HashSet::from([0]))] {
+            rows.clear();
+            append_day_rows(2, &group, true, typed, &revealed, &mut rows);
+            assert_eq!(
+                rows,
+                [
+                    Header {
+                        day: 2,
+                        expanded: true
+                    },
+                    Visit { day: 2, visit: 0 },
+                    Visit { day: 2, visit: 1 },
+                    Visit { day: 2, visit: 2 },
+                    Visit { day: 2, visit: 3 }
+                ]
+            );
+        }
+    }
     use crate::prefs::{PrefValue, Prefs};
 
     #[test]
