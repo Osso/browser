@@ -763,22 +763,25 @@ fn match_saved_entries(
     }
     let mut candidates: HashMap<_, Vec<_>> = HashMap::new();
     // Pop duplicate matches in the folder's display order.
-    for &position in siblings.iter().rev() {
+    for (slot, &position) in siblings.iter().enumerate().rev() {
         let node = &nodes[position];
         let key = (node.kind, node.title.as_str(), node.url.as_deref());
-        candidates.entry(key).or_default().push(position);
+        candidates.entry(key).or_default().push(slot);
     }
-    let matches: Vec<_> = entries
+    let mut reused = vec![false; siblings.len()];
+    let matches = entries
         .iter()
         .map(|entry| {
             let key = (entry.kind, entry.title.as_str(), entry.url.as_deref());
-            candidates.get_mut(&key).and_then(Vec::pop)
+            let slot = candidates.get_mut(&key).and_then(Vec::pop)?;
+            reused[slot] = true;
+            Some(siblings[slot])
         })
         .collect();
-    let reused: HashSet<_> = matches.iter().flatten().copied().collect();
     let unused = siblings
         .into_iter()
-        .filter(|position| !reused.contains(position))
+        .zip(reused)
+        .filter_map(|(position, reused)| (!reused).then_some(position))
         .collect();
     (matches, unused)
 }
@@ -2031,12 +2034,14 @@ mod tests {
         tree.insert_saved(OTHER, &entries, 1).unwrap();
         let ids: Vec<_> = tree.children(OTHER).iter().map(|node| node.id).collect();
         tree.move_to(ids[3], Drop::Before(ids[0])).unwrap();
+        let new = SavedBookmark::link("New".into(), "https://example.test/new".into());
         let unused = tree
-            .refresh_saved(OTHER, &[other, duplicate.clone(), duplicate], 2)
+            .refresh_saved(OTHER, &[duplicate.clone(), new, duplicate], 2)
             .unwrap();
-        assert_eq!(unused, [ids[2]]);
+        assert_eq!(unused, [ids[1], ids[2]]);
         let refreshed: Vec<_> = tree.children(OTHER).iter().map(|node| node.id).collect();
-        assert_eq!(refreshed, [ids[1], ids[3], ids[0], ids[2]]);
+        assert_eq!(refreshed, [ids[3], ids[3] + 1, ids[0], ids[1], ids[2]]);
+        tree.validate().unwrap();
     }
 
     #[test]
