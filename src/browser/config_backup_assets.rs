@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write as _};
 use std::path::Path;
 
 use base64::Engine as _;
@@ -91,8 +91,10 @@ fn validate_icon(key: &str, png: &[u8]) -> Result<(), String> {
 
 pub(super) fn restore_favicons(session: &Path, icons: DecodedFavicons) -> Result<(), String> {
     check_cache_directory(&session.with_file_name("session-icons"))?;
-    for png in icons.values() {
-        crate::session::cache_favicon(session, png).map_err(|error| error.to_string())?;
+    for (key, png) in icons {
+        let path = crate::session::favicon_path(session, &key).expect("validated favicon key");
+        crate::session::write_atomic(&path, |file| Ok(file.write_all(&png)?))
+            .map_err(|error| format!("{error:#}"))?;
     }
     Ok(())
 }

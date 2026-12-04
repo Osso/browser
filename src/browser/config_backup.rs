@@ -368,6 +368,26 @@ mod tests {
         assert!(reloaded.bool("tabs.preview"));
     }
 
+    #[test]
+    fn restoring_favicons_repairs_a_corrupt_cached_icon() {
+        let root = tempfile::tempdir().unwrap();
+        let prefs_path = root.path().join("prefs.toml");
+        let session = root.path().join("session.json");
+        let mut prefs = Prefs::load(&prefs_path).unwrap();
+        let png = test_icon();
+        let key = crate::session::cache_favicon(&session, &png).unwrap();
+        let icon = crate::session::favicon_path(&session, &key).unwrap();
+        let backup = prefs.export_backup(&[FAVICONS], &session).unwrap();
+        std::fs::write(&icon, b"truncated cache entry").unwrap();
+
+        prefs
+            .restore_backup(&backup, &[FAVICONS], &session)
+            .unwrap();
+
+        assert_eq!(std::fs::read(&icon).unwrap(), png);
+        assert_eq!(prefs.export_backup(&[FAVICONS], &session).unwrap(), backup);
+    }
+
     fn test_icon() -> Vec<u8> {
         let mut bytes = Vec::new();
         let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
