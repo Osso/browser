@@ -48,6 +48,7 @@ impl Browser {
     }
 
     pub fn session_snapshot(&self) -> WindowSession {
+        let linked_pins = linked_pins_by_group(&self.pinned_groups);
         WindowSession {
             active_panel: session_panel_key(self.active_panel),
             active_tab: self.tabs.contains_key(&self.active).then_some(self.active),
@@ -59,7 +60,7 @@ impl Browser {
             tabs: self
                 .tree
                 .session_nodes()
-                .map(|node| self.snapshot_tab(node))
+                .map(|node| self.snapshot_tab(node, linked_pins.get(&node.id).copied()))
                 .collect(),
         }
     }
@@ -74,7 +75,7 @@ impl Browser {
         }
     }
 
-    fn snapshot_tab(&self, node: SessionNode) -> TabSession {
+    fn snapshot_tab(&self, node: SessionNode, linked_pin: Option<TabId>) -> TabSession {
         let tab = &self.tabs[&node.id];
         TabSession {
             id: node.id,
@@ -83,10 +84,7 @@ impl Browser {
             pinned: node.pinned,
             folded: node.folded,
             keep_loaded: tab.keep_loaded,
-            linked_pin: self
-                .pinned_groups
-                .iter()
-                .find_map(|(&(pin, _), &group)| (group == node.id).then_some(pin)),
+            linked_pin,
             container: tab.container.clone(),
             custom_title: tab.custom_title.as_ref().map(ToString::to_string),
             color: tab.color,
@@ -320,6 +318,15 @@ fn restored_node(
     }
 }
 
+fn linked_pins_by_group(links: &PinnedGroups) -> HashMap<TabId, TabId> {
+    let mut by_group = HashMap::with_capacity(links.len());
+    for (&(pin, _), &group) in links {
+        // Preserve the first matching pin in the original map's iteration order.
+        by_group.entry(group).or_insert(pin);
+    }
+    by_group
+}
+
 fn restore_pinned_group_links(
     tree: &TabTree,
     ids: &HashMap<TabId, TabId>,
@@ -383,9 +390,9 @@ mod tests {
     use std::path::Path;
 
     use super::{
-        Containers, RestorePanelIds, TabSession, ViewLifecycle, restore_pinned_group_links,
-        restore_tab, restored_background_wake_targets, session_panel_key,
-        snapshot_panel_active_tab,
+        Containers, RestorePanelIds, TabSession, ViewLifecycle, linked_pins_by_group,
+        restore_pinned_group_links, restore_tab, restored_background_wake_targets,
+        session_panel_key, snapshot_panel_active_tab,
     };
     use crate::tabs::{Placement, TabTree};
 
@@ -432,6 +439,20 @@ mod tests {
         assert!(tabs[&1].keep_loaded);
         assert!(!tabs[&2].keep_loaded);
         assert_eq!(restored_background_wake_targets(&tabs, 1), [3]);
+    }
+
+    #[test]
+    fn snapshot_pin_index_preserves_first_matching_pin_and_absent_groups() {
+        let links = HashMap::from([((1, 3), 10), ((2, 3), 10), ((1, 4), 11), ((3, 4), 12)]);
+        let index = linked_pins_by_group(&links);
+        assert_eq!(index.get(&11), Some(&1));
+        assert_eq!(index.get(&12), Some(&3));
+        assert_eq!(index.get(&13), None);
+        let first = links
+            .iter()
+            .find_map(|(&(pin, _), &group)| (group == 10).then_some(pin));
+        assert_eq!(index.get(&10).copied(), first);
+        assert!(linked_pins_by_group(&HashMap::new()).is_empty());
     }
 
     #[test]
