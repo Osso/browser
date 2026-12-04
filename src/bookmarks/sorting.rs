@@ -52,13 +52,11 @@ impl Bookmarks {
         groups
             .into_iter()
             .flat_map(|(parent, nodes)| {
-                let siblings = children
-                    .get_mut(&parent)
+                let mut siblings = children
+                    .remove(&parent)
                     .expect("selected siblings have a parent");
                 siblings.sort_by_key(|node| node.index);
-                sorted_siblings(siblings, nodes, &compare)
-                    .into_iter()
-                    .zip(0..)
+                changed_sibling_positions(siblings, nodes, &compare)
             })
             .collect()
     }
@@ -103,33 +101,30 @@ fn selected_nodes<'a>(tree: &'a Bookmarks, ids: &[BookmarkId]) -> Vec<&'a Node> 
     ids.iter().filter_map(|id| matches[id]).collect()
 }
 
-fn sorted_siblings(
-    siblings: &[&Node],
-    mut selected: Vec<&Node>,
+fn changed_sibling_positions<'a>(
+    siblings: Vec<&'a Node>,
+    mut selected: Vec<&'a Node>,
     compare: impl Fn(&Node, &Node) -> Ordering,
-) -> Vec<BookmarkId> {
+) -> impl Iterator<Item = (BookmarkId, usize)> + 'a {
     let start = selected
         .iter()
         .map(|node| node.index)
         .min()
         .expect("nonempty group");
-    // Sibling indices are contiguous, independent of node storage order.
-    let mut included = vec![false; siblings.len()];
+    // No sibling before the first selection can move.
+    let mut included = vec![false; siblings.len() - start];
     for node in &selected {
-        included[node.index] = true;
+        included[node.index - start] = true;
     }
     selected.sort_by(|left, right| compare(left, right).then(left.index.cmp(&right.index)));
-    let (prefix, suffix) = siblings.split_at(start);
-    let mut order = Vec::with_capacity(siblings.len());
-    order.extend(prefix.iter().map(|node| node.id));
-    order.extend(selected.into_iter().map(|node| node.id));
-    order.extend(
-        suffix
-            .iter()
-            .filter(|node| !included[node.index])
-            .map(|node| node.id),
-    );
-    order
+    let unselected = siblings
+        .into_iter()
+        .skip(start)
+        .filter(move |node| !included[node.index - start]);
+    let reordered = selected.into_iter().chain(unselected);
+    reordered
+        .zip(start..)
+        .filter_map(|(node, index)| (node.index != index).then_some((node.id, index)))
 }
 
 fn compare_bookmarks(
@@ -315,14 +310,14 @@ mod tests {
         use super::super::Drop;
 
         let mut tree = Bookmarks::default();
-        let [zulu, alpha, untouched, bravo] = ["Zulu", "Alpha", "Untouched", "Bravo"]
+        let [zulu, alpha, untouched, bravo, tail] = ["Zulu", "Alpha", "Untouched", "Bravo", "Tail"]
             .map(|title| link(&mut tree, OTHER, title, "https://example.test"));
         tree.move_to(bravo, Drop::Before(zulu)).unwrap();
         tree.move_to(untouched, Drop::Before(alpha)).unwrap();
-        assert_eq!(ids(&tree, OTHER), [bravo, zulu, untouched, alpha]);
+        assert_eq!(ids(&tree, OTHER), [bravo, zulu, untouched, alpha, tail]);
         tree.sort_selected(&[alpha, zulu], |_| false, Sort::Title, false)
             .unwrap();
-        assert_eq!(ids(&tree, OTHER), [bravo, alpha, zulu, untouched]);
+        assert_eq!(ids(&tree, OTHER), [bravo, alpha, zulu, untouched, tail]);
         tree.validate().unwrap();
     }
 
