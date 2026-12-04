@@ -35,9 +35,21 @@ impl TabSelection {
     }
 
     pub fn first_menu_target(&self, targets: &[TabId]) -> Option<TabId> {
-        self.in_selection_order()
-            .find(|id| targets.contains(id))
-            .or_else(|| targets.first().copied())
+        let fallback = targets.first().copied();
+        if targets.len() <= 1 {
+            return fallback;
+        }
+        if let Some(&first) = self.selected.first()
+            && targets.contains(&first)
+        {
+            return Some(first);
+        }
+        targets
+            .iter()
+            .filter_map(|id| self.selected.get_index_of(id).map(|index| (index, *id)))
+            .min_by_key(|&(index, _)| index)
+            .map(|(_, id)| id)
+            .or(fallback)
     }
 
     pub fn in_selection_order(&self) -> impl Iterator<Item = TabId> + '_ {
@@ -68,6 +80,16 @@ type Siblings = (bool, Option<PanelId>, Option<TabId>);
 mod tests {
     use super::*;
     use crate::tabs::Placement;
+
+    #[test]
+    fn menu_primary_uses_earliest_selected_target_even_when_first_selection_is_absent() {
+        let mut selection = TabSelection::default();
+        selection.select_ids(vec![8, 9, 2, 4]);
+        assert_eq!(selection.first_menu_target(&[4, 77, 2, 4]), Some(2));
+        assert_eq!(selection.first_menu_target(&[77, 78]), Some(77));
+        assert_eq!(selection.first_menu_target(&[77]), Some(77));
+        assert_eq!(selection.first_menu_target(&[]), None);
+    }
 
     #[test]
     fn branch_roots_omit_covered_tabs_but_preserve_requested_order() {
