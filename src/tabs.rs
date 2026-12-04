@@ -185,9 +185,13 @@ impl TabTree {
         if self.is_pinned(id) {
             return self.pinned();
         }
-        self.panel(id).map_or_else(Vec::new, |panel| {
-            self.rows(panel).into_iter().map(|row| row.id).collect()
-        })
+        let Some(panel) = self.panel(id) else {
+            return Vec::new();
+        };
+        self.iter_visible_unpinned(!self.flat)
+            .filter(|(_, node)| node.panel == panel)
+            .map(|(_, node)| node.id)
+            .collect()
     }
 
     /// Creates an empty tree.
@@ -523,19 +527,22 @@ impl TabTree {
             .map_or(self.nodes.len(), |index| index + 1)
     }
     fn visible_unpinned(&self) -> Vec<(usize, &Node)> {
-        let mut visible = Vec::new();
+        self.iter_visible_unpinned(true).collect()
+    }
+
+    fn iter_visible_unpinned(&self, respect_folds: bool) -> impl Iterator<Item = (usize, &Node)> {
         let mut index = 0;
-        while let Some(node) = self.nodes.get(index) {
-            if !node.pinned {
-                visible.push((index, node));
-            }
-            index = if node.folded {
-                self.branch_end_at(index)
+        std::iter::from_fn(move || {
+            let current = index;
+            let node = self.nodes.get(current)?;
+            index = if respect_folds && node.folded {
+                self.branch_end_at(current)
             } else {
-                index + 1
+                current + 1
             };
-        }
-        visible
+            Some((current, node))
+        })
+        .filter(|(_, node)| !node.pinned)
     }
 }
 
@@ -756,6 +763,29 @@ mod tests {
         assert!(selection.contains(4));
         selection.forget(4);
         assert!(!selection.contains(4));
+    }
+
+    #[test]
+    fn selecting_in_flat_mode_includes_folded_descendants_but_not_other_panels_or_pins() {
+        let mut tree = tree();
+        tree.insert(6, 1, Placement::PanelEnd);
+        tree.insert(7, 0, Placement::PanelEnd);
+        tree.set_pinned(7, true);
+        tree.fold(2);
+        tree.set_flat(true);
+        let mut selection = TabSelection::default();
+        selection.select_range(&tree, 1, 5);
+        assert_eq!(
+            selection.in_selection_order().collect::<Vec<_>>(),
+            [1, 2, 3, 4, 5]
+        );
+        tree.set_flat(false);
+        selection.toggle(&tree, 5);
+        assert_eq!(
+            selection.in_selection_order().collect::<Vec<_>>(),
+            [1, 2, 4]
+        );
+        assert!(tree.is_folded(2));
     }
 
     #[test]
