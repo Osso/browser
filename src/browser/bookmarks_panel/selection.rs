@@ -78,11 +78,7 @@ impl Browser {
                 .map(|(_, id)| id)
                 .collect();
         }
-        self.bookmarks
-            .walk_rows(self.bookmarks_view_root(), |_| true)
-            .into_iter()
-            .filter_map(|(node, _)| select_bookmark_row(node, false, false).then_some(node.id))
-            .collect()
+        all_tree_selection_rows(&self.bookmarks.tree, self.bookmarks_view_root())
     }
 
     pub(in crate::browser) fn visible_bookmark_rows(&self) -> Vec<(usize, BookmarkId)> {
@@ -184,6 +180,17 @@ impl Browser {
     }
 }
 
+fn all_tree_selection_rows(tree: &Bookmarks, root: Option<BookmarkId>) -> Vec<BookmarkId> {
+    let mut ids = Vec::new();
+    tree.visit_rows(root, |node, _, has_children| {
+        if select_bookmark_row(node, false, false) {
+            ids.push(node.id);
+        }
+        has_children
+    });
+    ids
+}
+
 fn select_bookmark_row(node: &Node, filtering: bool, matched: bool) -> bool {
     let selectable = node.parent.is_some() && node.kind != Kind::Separator;
     selectable && (!filtering || matched)
@@ -235,7 +242,59 @@ fn bookmark_copy_rows<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{BookmarkCopy, BookmarkSelection, Bookmarks, HashSet, Kind, format_bookmarks};
+    use super::{
+        BookmarkCopy, BookmarkSelection, Bookmarks, HashSet, Kind, all_tree_selection_rows,
+        format_bookmarks,
+    };
+    use crate::bookmarks::{BookmarkFolds, BookmarkViewKey, MENU, OTHER};
+
+    #[test]
+    fn selecting_all_tree_rows_includes_folded_descendants_within_the_view() {
+        let mut tree = Bookmarks::default();
+        let folder = tree
+            .insert(OTHER, Kind::Folder, "Research".into(), None, 1)
+            .unwrap();
+        let nested = tree
+            .insert(folder, Kind::Folder, "Sources".into(), None, 1)
+            .unwrap();
+        let link = tree
+            .insert(
+                nested,
+                Kind::Bookmark,
+                "Article".into(),
+                Some("https://example.test/".into()),
+                1,
+            )
+            .unwrap();
+        tree.insert(folder, Kind::Separator, String::new(), None, 1)
+            .unwrap();
+        let outside = tree
+            .insert(
+                MENU,
+                Kind::Bookmark,
+                "Outside".into(),
+                Some("https://example.test/other".into()),
+                1,
+            )
+            .unwrap();
+        let folds = BookmarkFolds {
+            collapsed: true,
+            exceptions: Default::default(),
+        };
+        assert!(folds.is_folded(folder));
+        assert!(folds.is_folded(nested));
+        tree.set_folds(BookmarkViewKey::All, folds);
+        let ids = all_tree_selection_rows(&tree, Some(OTHER));
+        assert_eq!(ids, [folder, nested, link]);
+        assert_eq!(
+            all_tree_selection_rows(&tree, None),
+            [outside, folder, nested, link]
+        );
+        let mut selection = BookmarkSelection::default();
+        selection.replace_normal(&ids, ids.first().copied());
+        assert!(selection.contains(link));
+        assert!(!selection.contains(outside));
+    }
 
     #[test]
     fn locked_bookmarks_survive_replacing_and_clearing_the_normal_selection() {
