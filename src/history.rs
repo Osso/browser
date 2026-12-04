@@ -1032,6 +1032,17 @@ mod tests {
         let (second, more) = history.page("", None, 50..100, at(205_000), |_| 0);
         assert!(more);
         assert_eq!(second[0].visits[0].title, "Catalog 204949");
+        let (last, more) = history.page("", None, 204_975..205_025, at(205_000), |_| 0);
+        assert!(!more);
+        assert_eq!(last.len(), 1);
+        assert_eq!(last[0].total_visits, Some(205_000));
+        assert!(
+            last[0]
+                .visits
+                .iter()
+                .map(|visit| visit.id)
+                .eq((0..25).rev())
+        );
         let start = Instant::now();
         let (filtered, more) = history.page("catalog 0", None, 0..50, at(205_000), |_| 0);
         let query_elapsed = start.elapsed();

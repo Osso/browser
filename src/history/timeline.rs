@@ -116,7 +116,9 @@ impl Timeline {
         self.ordered[..end]
             .iter()
             .rev()
-            .filter(move |&&index| self.terms[index].matches(&visits[index], &needle, host))
+            .filter(move |&&index| {
+                unfiltered || self.terms[index].matches(&visits[index], &needle, host)
+            })
             .skip(skip_matches)
             .map(|&index| &visits[index])
     }
@@ -182,12 +184,10 @@ impl SearchTerms {
         if let Some(host) = host {
             return self.url.host.as_deref() == Some(host);
         }
-        needle.is_empty()
-            || self
-                .title
-                .as_deref()
-                .unwrap_or(&visit.title)
-                .contains(needle)
+        self.title
+            .as_deref()
+            .unwrap_or(&visit.title)
+            .contains(needle)
             || self
                 .url
                 .lowercase
