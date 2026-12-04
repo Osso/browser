@@ -75,24 +75,24 @@ mod tests {
             collapsed: true,
             exceptions: Default::default(),
         };
-        named.toggle(folder);
+        let panel = BookmarkViewKey::Panel(7);
+        let subpanel = BookmarkViewKey::Subpanel(7);
         tree.set_folds(BookmarkViewKey::All, all);
-        tree.set_folds(BookmarkViewKey::Panel(7), named);
+        tree.set_folds(panel, named.clone());
+        tree.set_folds(subpanel, named.clone());
         tree.save(&path).unwrap();
 
+        let mut reopened = Bookmarks::load(&path).unwrap();
+        assert!(reopened.folds(subpanel).unwrap().is_folded(folder));
+        named.toggle(folder);
+        reopened.set_folds(subpanel, named);
+        reopened.save(&path).unwrap();
+
         let reopened = Bookmarks::load(&path).unwrap();
-        assert!(
-            reopened
-                .folds(BookmarkViewKey::All)
-                .unwrap()
-                .is_folded(folder)
-        );
-        assert!(
-            !reopened
-                .folds(BookmarkViewKey::Panel(7))
-                .unwrap()
-                .is_folded(folder)
-        );
-        assert!(reopened.folds(BookmarkViewKey::Subpanel(7)).is_none());
+        let is_folded = |key| reopened.folds(key).unwrap().is_folded(folder);
+        assert!(is_folded(BookmarkViewKey::All));
+        assert!(is_folded(panel));
+        assert!(!is_folded(subpanel));
+        assert!(reopened.folds(BookmarkViewKey::Subpanel(8)).is_none());
     }
 }
