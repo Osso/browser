@@ -988,6 +988,34 @@ mod tests {
     }
 
     #[test]
+    fn deleting_stale_or_empty_selections_does_not_rewrite_history() {
+        let temp = TempHistory::new();
+        let mut history = temp.open();
+        for (time, title) in [(3000, "Latest"), (1000, "Removed"), (2000, "Middle")] {
+            history
+                .record_visit(&format!("https://notes.test/{time}"), title, at(time))
+                .unwrap();
+        }
+        let stale = history.visits[1].clone();
+        history.delete_visits(std::slice::from_ref(&stale)).unwrap();
+        let before = fs::read(&temp.path).unwrap();
+        let blocked = temp.dir.join("blocked");
+        fs::create_dir(&blocked).unwrap();
+        history.path = blocked;
+        history.delete_visits(&[]).unwrap();
+        history.delete_visits(&[stale]).unwrap();
+        assert_eq!(
+            history
+                .visits
+                .iter()
+                .map(|visit| visit.id)
+                .collect::<Vec<_>>(),
+            [0, 2]
+        );
+        assert_eq!(fs::read(&temp.path).unwrap(), before);
+    }
+
+    #[test]
     fn failed_history_rewrite_keeps_loaded_visits_and_indexes() {
         let temp = TempHistory::new();
         let mut history = temp.open();

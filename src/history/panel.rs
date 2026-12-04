@@ -80,8 +80,21 @@ impl History {
         })
     }
 
+    fn has_deleted_visit(&self, deleted: &HashSet<usize>) -> bool {
+        // Visit IDs increase in storage order, even when timestamps are out of order.
+        const SMALL_SELECTION: usize = 32;
+        if deleted.len() <= SMALL_SELECTION {
+            return deleted.iter().any(|id| {
+                self.visits
+                    .binary_search_by_key(id, |visit| visit.id)
+                    .is_ok()
+            });
+        }
+        self.visits.iter().any(|visit| deleted.contains(&visit.id))
+    }
+
     fn rewrite_without(&mut self, deleted: &HashSet<usize>) -> Result<(), String> {
-        if !self.visits.iter().any(|visit| deleted.contains(&visit.id)) {
+        if !self.has_deleted_visit(deleted) {
             return Ok(());
         }
         let kept = self
