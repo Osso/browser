@@ -949,22 +949,27 @@ mod tests {
     }
 
     #[test]
-    fn invalid_navigation_tokens_do_not_replace_the_configured_layout() {
+    fn invalid_navigation_layouts_leave_live_and_saved_preferences_unchanged() {
         let dir = TempDir::new();
-        let mut prefs = Prefs::load(dir.prefs_path()).unwrap();
+        let path = dir.prefs_path();
+        let mut prefs = Prefs::load(&path).unwrap();
         let layout = "panels sd-1 search sp-0 settings";
         prefs
-            .set("sidebar.nav_layout", PrefValue::Str(layout.into()))
+            .set(NAV_LAYOUT, PrefValue::Str(layout.into()))
             .unwrap();
-        assert!(
-            prefs
-                .set(
-                    "sidebar.nav_layout",
-                    PrefValue::Str("panels unknown".into())
-                )
-                .is_err()
-        );
-        assert_eq!(prefs.str("sidebar.nav_layout"), layout);
+
+        for (invalid, message) in [
+            ("panels unknown", "Unknown navigation item \"unknown\""),
+            ("panels sp-0 sp-0", "Duplicate navigation item \"sp-0\""),
+            ("search settings", "Navigation layout needs a 'panels' item"),
+        ] {
+            let error = prefs
+                .set(NAV_LAYOUT, PrefValue::Str(invalid.into()))
+                .unwrap_err();
+            assert_eq!(error, message);
+            assert_eq!(prefs.str(NAV_LAYOUT), layout);
+            assert_eq!(Prefs::load(&path).unwrap().str(NAV_LAYOUT), layout);
+        }
     }
 
     impl Drop for TempDir {
