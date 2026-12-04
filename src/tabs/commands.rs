@@ -68,15 +68,7 @@ impl TabTree {
     }
 
     pub fn is_hidden_by_fold(&self, id: TabId) -> bool {
-        let mut ancestor = self.parent(id);
-        while let Some(index) = ancestor.and_then(|id| self.index(id)) {
-            let node = &self.nodes[index];
-            if node.folded {
-                return true;
-            }
-            ancestor = node.parent;
-        }
-        false
+        self.ancestor_nodes(id).any(|node| node.folded)
     }
 
     pub fn ordered_unpinned(&self, panel: Option<PanelId>, visible_only: bool) -> Vec<TabId> {
@@ -96,10 +88,14 @@ impl TabTree {
     }
 
     pub fn reveal(&mut self, id: TabId) {
-        let mut ancestor = self.parent(id);
-        while let Some(index) = ancestor.and_then(|id| self.index(id)) {
-            self.nodes[index].folded = false;
-            ancestor = self.nodes[index].parent;
+        let Some(index) = self.index(id) else { return };
+        let mut parent = self.nodes[index].parent;
+        for node in self.nodes[..index].iter_mut().rev() {
+            let Some(wanted) = parent else { break };
+            if node.id == wanted {
+                node.folded = false;
+                parent = node.parent;
+            }
         }
     }
 
@@ -341,6 +337,29 @@ mod tests {
         assert!(!tree.is_folded(2));
         tree.set_folded(4, false);
         assert!(!tree.is_folded(5));
+    }
+
+    #[test]
+    fn explicit_reveal_clears_stored_ancestor_folds_even_in_flat_mode() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::LastChildOf(2));
+        tree.insert(4, 0, Placement::LastChildOf(1));
+        tree.insert(5, 0, Placement::LastChildOf(4));
+        for id in [1, 2, 4] {
+            tree.fold(id);
+        }
+        tree.set_flat(true);
+        assert!(!tree.is_hidden(5));
+        assert!(tree.is_hidden_by_fold(5));
+        tree.reveal(5);
+        assert!(!tree.is_hidden_by_fold(5));
+        assert!(tree.is_hidden_by_fold(3));
+        tree.set_flat(false);
+        assert_eq!(tree.ordered_unpinned(Some(0), true), [1, 2, 4, 5]);
+        tree.reveal(999);
+        assert!(tree.is_folded(2));
     }
 
     #[test]
