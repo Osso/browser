@@ -428,15 +428,26 @@ pub fn replay_history_records(
 ) -> Result<Vec<Record>, String> {
     let mut visits = Vec::new();
     let mut latest_by_url = HashMap::new();
-    for (index, line) in BufReader::new(file).lines().enumerate() {
-        let line_number = index + 1;
-        let line = line.map_err(|error| {
+    let mut reader = BufReader::new(file);
+    let mut line = String::new();
+    let mut line_number = 0;
+    loop {
+        line.clear();
+        line_number += 1;
+        let bytes = reader.read_line(&mut line).map_err(|error| {
             format!(
                 "read history file {} line {line_number}: {error}",
                 path.display()
             )
         })?;
-        let result = serde_json::from_str::<Record>(&line)
+        if bytes == 0 {
+            break;
+        }
+        // Match BufRead::lines: remove LF and its preceding CR, if present.
+        let record_line = line.strip_suffix('\n').map_or(line.as_str(), |line| {
+            line.strip_suffix('\r').unwrap_or(line)
+        });
+        let result = serde_json::from_str::<Record>(record_line)
             .map_err(|error| format!("malformed JSON: {error}"))
             .and_then(|record| apply_history_record(&mut visits, &mut latest_by_url, record));
         if let Err(error) = result {
@@ -884,6 +895,39 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["First", "Renamed"]
         );
+    }
+
+    #[test]
+    fn replay_reuses_lines_without_changing_line_numbers_or_final_record() {
+        let temp = TempHistory::new();
+        fs::write(
+            &temp.path,
+            concat!(
+                "{\"t\":1000,\"url\":\"https://example.test/a\",\"title\":\"Café\"}\r\n",
+                "{bad json}\r\n",
+                "{\"t\":2000,\"url\":\"https://example.test/b\",\"title\":\"Last\"}",
+            ),
+        )
+        .unwrap();
+        let mut errors = Vec::new();
+        let records =
+            replay_history_records(&temp.path, File::open(&temp.path).unwrap(), |error| {
+                errors.push(error);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(
+            records
+                .iter()
+                .map(|record| record.title.as_str())
+                .collect::<Vec<_>>(),
+            ["Café", "Last"]
+        );
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].starts_with(&format!(
+            "history {} line 2: malformed JSON:",
+            temp.path.display()
+        )));
     }
 
     #[test]
