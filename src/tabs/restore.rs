@@ -199,6 +199,32 @@ mod tests {
     }
 
     #[test]
+    fn restoring_skips_a_sibling_moved_to_another_panel() {
+        let mut tree = TabTree::new();
+        for id in [1, 3, 4, 5] {
+            tree.insert(id, 0, Placement::PanelEnd);
+        }
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        let position = tree.closed_position(3, &HashSet::from([3]));
+        tree.remove(tree.plan_close(3, ClosePolicy::default()).unwrap());
+        assert!(tree.move_branch(
+            4,
+            Drop {
+                panel: 1,
+                parent: None,
+                before: None
+            }
+        ));
+        tree.insert(6, 0, Placement::PanelEnd);
+        tree.restore_position(6, position, None);
+
+        assert_eq!(tree.panel_tab_ids(0, false), [1, 2, 6, 5]);
+        assert_eq!(tree.panel_tab_ids(1, false), [4]);
+        assert_eq!(tree.parent_tab(2), Some(1));
+        assert_eq!(tree.parent_tab(6), None);
+    }
+
+    #[test]
     fn restoring_last_pin_uses_a_preceding_pin_from_another_panel() {
         let mut tree = TabTree::new();
         for (id, panel) in [(1, 0), (2, 1), (3, 0), (4, 1)] {
