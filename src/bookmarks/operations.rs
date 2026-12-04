@@ -341,18 +341,26 @@ impl Bookmarks {
         let parent = self.drop_parent(first, target)?;
         let originals = self.ordered_selection(ids, true);
         self.validate_remaining_copies(rest, target, parent, &originals)?;
-        let mut order = self.child_ids_without(parent, self.next_id);
-        let index = Self::drop_index(&order, target)?;
+        let slot = self.drop_slot(target)?;
         let next_id = self
             .next_id
             .checked_add(originals.len() as u64)
             .context("bookmark IDs exhausted")?;
-        let copies = clone_bookmark_branches(originals, self.next_id..next_id, parent);
-        let copied_roots = copies.iter().filter(|node| node.parent == Some(parent));
-        order.splice(index..index, copied_roots.map(|node| node.id));
+        let mut copies = clone_bookmark_branches(originals, self.next_id..next_id, parent);
+        let mut end = slot;
+        for node in copies.iter_mut().filter(|node| node.parent == Some(parent)) {
+            node.index = end;
+            end += 1;
+        }
+        for node in self
+            .nodes
+            .iter_mut()
+            .filter(|node| node.parent == Some(parent) && node.index >= slot)
+        {
+            node.index += end - slot;
+        }
         self.nodes.extend(copies);
         self.next_id = next_id;
-        self.set_order(parent, &order);
         Ok(())
     }
 
@@ -1505,6 +1513,38 @@ mod tests {
                 expected
             );
             assert_eq!(serde_json::to_vec(&tree).unwrap(), snapshot);
+        }
+    }
+
+    #[test]
+    fn copying_within_a_reordered_folder_shifts_only_destination_siblings() {
+        let mut base = Bookmarks::default();
+        let entries = SavedBookmark::from_tabs(
+            &[page(1, None, "a"), page(2, None, "b"), page(3, None, "c")],
+            false,
+        );
+        base.insert_saved(OTHER, &entries, 1).unwrap();
+        let rows = base.children(OTHER);
+        let (a, b, c) = (rows[0].id, rows[1].id, rows[2].id);
+        base.move_to(c, Drop::Before(a)).unwrap();
+        let new_id = c + 1;
+        for (target, expected) in [
+            (Drop::Before(a), vec![c, new_id, new_id + 1, a, b]),
+            (Drop::After(a), vec![c, a, new_id, new_id + 1, b]),
+            (Drop::Inside(OTHER), vec![c, a, b, new_id, new_id + 1]),
+        ] {
+            let mut tree = base.clone();
+            tree.copy_selected(&[b, c], target).unwrap();
+            assert_eq!(
+                tree.children(OTHER)
+                    .iter()
+                    .map(|node| node.id)
+                    .collect::<Vec<_>>(),
+                expected
+            );
+            assert_eq!(tree.node(new_id).unwrap().title, "c");
+            assert_eq!(tree.node(new_id + 1).unwrap().title, "b");
+            tree.validate().unwrap();
         }
     }
 

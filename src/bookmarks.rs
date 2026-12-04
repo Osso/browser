@@ -396,38 +396,6 @@ impl Bookmarks {
         Ok(node.index + offset)
     }
 
-    fn drop_index(order: &[BookmarkId], target: Drop) -> Result<usize> {
-        let (anchor, offset) = match target {
-            Drop::Inside(_) => return Ok(order.len()),
-            Drop::Before(anchor) => (anchor, 0),
-            Drop::After(anchor) => (anchor, 1),
-        };
-        let index = order
-            .iter()
-            .position(|&sibling| sibling == anchor)
-            .context("bookmark drop target is missing")?;
-        Ok(index + offset)
-    }
-
-    fn child_ids_without(&self, parent: BookmarkId, excluded: BookmarkId) -> Vec<BookmarkId> {
-        self.children(parent)
-            .into_iter()
-            .map(|node| node.id)
-            .filter(|&id| id != excluded)
-            .collect()
-    }
-
-    fn set_order(&mut self, parent: BookmarkId, order: &[BookmarkId]) {
-        let indices: HashMap<_, _> = order.iter().zip(0..).collect();
-        for node in self
-            .nodes
-            .iter_mut()
-            .filter(|node| node.parent == Some(parent))
-        {
-            node.index = indices[&node.id];
-        }
-    }
-
     fn branch_ids(&self, root: BookmarkId) -> HashSet<BookmarkId> {
         let mut ids = HashSet::from([root]);
         if !self.is_folder(root) {
