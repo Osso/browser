@@ -65,12 +65,8 @@ impl Browser {
     }
 
     fn snapshot_panel(&self, panel: PanelId) -> PanelSession {
-        let active_tab = self
-            .panel_tabs
-            .get(&panel)
-            .copied()
-            .filter(|&id| self.tree.panel(id) == Some(panel) && !self.tree.is_pinned(id))
-            .or_else(|| self.tree.rows(panel).first().map(|row| row.id));
+        let active_tab =
+            snapshot_panel_active_tab(&self.tree, panel, self.panel_tabs.get(&panel).copied());
         PanelSession {
             id: session_panel_key(panel),
             active_tab,
@@ -371,6 +367,16 @@ fn favicon_key(path: &Path) -> Option<String> {
     path.file_stem()?.to_str().map(str::to_owned)
 }
 
+fn snapshot_panel_active_tab(
+    tree: &TabTree,
+    panel: PanelId,
+    selected: Option<TabId>,
+) -> Option<TabId> {
+    selected
+        .filter(|&id| tree.panel(id) == Some(panel) && !tree.is_pinned(id))
+        .or_else(|| tree.iter_panel_tab_ids(panel, false).next())
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -379,8 +385,31 @@ mod tests {
     use super::{
         Containers, RestorePanelIds, TabSession, ViewLifecycle, restore_pinned_group_links,
         restore_tab, restored_background_wake_targets, session_panel_key,
+        snapshot_panel_active_tab,
     };
     use crate::tabs::{Placement, TabTree};
+
+    #[test]
+    fn snapshot_panel_keeps_selected_tabs_or_uses_first_unpinned_row() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelStart);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::PanelEnd);
+        tree.insert(4, 1, Placement::PanelEnd);
+        tree.insert(5, 0, Placement::PanelEnd);
+        tree.set_pinned(5, true);
+        tree.fold(1);
+        for flat in [false, true] {
+            tree.set_flat(flat);
+            for selected in [None, Some(4), Some(5), Some(999)] {
+                assert_eq!(snapshot_panel_active_tab(&tree, 0, selected), Some(1));
+            }
+            assert_eq!(snapshot_panel_active_tab(&tree, 0, Some(2)), Some(2));
+            assert_eq!(snapshot_panel_active_tab(&tree, 0, Some(3)), Some(3));
+            assert_eq!(snapshot_panel_active_tab(&tree, 1, None), Some(4));
+            assert_eq!(snapshot_panel_active_tab(&tree, 2, None), None);
+        }
+    }
 
     #[test]
     fn restores_keep_loaded_flags_and_wakes_only_marked_unloaded_background_tabs() {
