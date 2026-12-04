@@ -99,9 +99,23 @@ fn format_selection<'a>(
     multi_bullet: &str,
     values: impl Fn(TabId) -> Option<CopyValues<'a>>,
 ) -> String {
-    let selected: HashSet<_> = ids.iter().copied().collect();
-    let tabs = copy_rows(tree, &selected, !indent.is_empty(), values);
-    format_copy_rows(tabs.into_iter(), template, indent, multi_bullet)
+    match ids {
+        [] => String::new(),
+        [id] => {
+            let row = tree.panel(*id).and_then(|_| values(*id));
+            format_copy_rows(
+                row.into_iter().map(|value| (0, value)),
+                template,
+                indent,
+                multi_bullet,
+            )
+        }
+        _ => {
+            let selected = ids.iter().copied().collect();
+            let tabs = copy_rows(tree, &selected, !indent.is_empty(), values);
+            format_copy_rows(tabs.into_iter(), template, indent, multi_bullet)
+        }
+    }
 }
 
 pub(in crate::browser) fn format_copy_rows<'a>(
@@ -257,6 +271,30 @@ mod tests {
             format_selection(&tree, &[2, 99], "%B%T", "  ", "- ", values),
             ""
         );
+    }
+
+    #[test]
+    fn copying_one_nested_tab_uses_no_bullet_or_indent() {
+        let mut tree = TabTree::new();
+        tree.insert(12, 0, Placement::PanelEnd);
+        tree.insert(43, 0, Placement::LastChildOf(12));
+        tree.fold(12);
+        let requested = std::cell::RefCell::new(Vec::new());
+        let values = |id| {
+            requested.borrow_mut().push(id);
+            (id == 43).then_some(CopyValues {
+                url: "https://example.test/leaf",
+                title: "Leaf",
+                custom_title: Some("Custom"),
+            })
+        };
+        let copy = |ids: &[u64]| format_selection(&tree, ids, "%B%CT | %T", "  ", "- ", values);
+
+        assert_eq!(copy(&[43]), "Custom | Leaf");
+        assert_eq!(copy(&[12]), "");
+        assert_eq!(copy(&[99]), "");
+        assert_eq!(copy(&[]), "");
+        assert_eq!(*requested.borrow(), [43, 12]);
     }
 
     #[test]
