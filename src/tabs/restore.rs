@@ -207,12 +207,12 @@ mod tests {
         tree.insert(21, 0, Placement::LastChildOf(20));
         tree.insert(22, 0, Placement::LastChildOf(21));
         tree.fold(20);
-        for doomed in [
-            HashSet::new(),
-            HashSet::from([22]),
-            HashSet::from([20, 22, 30, 40]),
+        for (doomed, ordered) in [
+            (HashSet::new(), &[][..]),
+            (HashSet::from([22]), &[22][..]),
+            (HashSet::from([20, 22, 30, 40]), &[30, 20, 22, 40][..]),
         ] {
-            let ordered = tree.ordered_close_ids(&doomed);
+            assert!(tree.ordered_close_ids(&doomed).eq(ordered.iter().copied()));
             let expected: Vec<_> = ordered
                 .iter()
                 .map(|&id| tree.closed_position(id, &doomed))

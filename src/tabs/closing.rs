@@ -174,12 +174,14 @@ impl TabTree {
         )
     }
 
-    pub fn ordered_close_ids(&self, doomed: &HashSet<TabId>) -> Vec<TabId> {
+    pub fn ordered_close_ids<'a>(
+        &'a self,
+        doomed: &'a HashSet<TabId>,
+    ) -> impl Iterator<Item = TabId> + 'a {
         self.nodes
             .iter()
-            .filter(|node| doomed.contains(&node.id))
+            .filter(move |node| doomed.contains(&node.id))
             .map(|node| node.id)
-            .collect()
     }
 
     fn close_successor(

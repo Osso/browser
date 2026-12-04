@@ -140,9 +140,8 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         let next = self.successor_for_pending_close(&pending, policy);
-        let ordered = self.tree.ordered_close_ids(&pending.doomed);
-        let labels = self.closed_notice_labels(ordered.iter().copied());
-        self.record_closed_tabs(&ordered);
+        let labels = self.closed_notice_labels(self.tree.ordered_close_ids(&pending.doomed));
+        self.record_closed_tabs(&pending.doomed);
         if pending.roots.len() > 1 || pending.children.is_some() {
             self.selection.clear();
         }
@@ -328,7 +327,7 @@ impl Browser {
         let next = (id == self.active)
             .then(|| self.tree.successor(id, self.active_panel, |tab| tab != id))
             .flatten();
-        self.record_closed_tabs(&[id]);
+        self.record_closed_tabs(&HashSet::from([id]));
         self.tree.remove(plan);
         self.retire_tab_surface(id, cx);
         if let Some(next) = next {

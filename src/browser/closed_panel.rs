@@ -1,6 +1,6 @@
 //! Recently Closed UI and integration with tab creation.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::browser::style::scaled_px;
 use chrono::Local;
@@ -39,14 +39,13 @@ impl RestoreOptions {
 }
 
 impl Browser {
-    pub(super) fn record_closed_tabs(&mut self, ordered: &[TabId]) {
+    pub(super) fn record_closed_tabs(&mut self, doomed: &HashSet<TabId>) {
         if self.private {
             return;
         }
-        let doomed = ordered.iter().copied().collect();
         let tabs = self
             .tree
-            .closed_positions_in_tree_order(&doomed)
+            .closed_positions_in_tree_order(doomed)
             .map(|position| {
                 let state = &self.tabs[&position.id];
                 ClosedTab {
