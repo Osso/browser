@@ -207,6 +207,32 @@ impl Bookmarks {
         lists
     }
 
+    /// Visits display rows in preorder, descending only when the visitor permits it.
+    pub fn visit_rows<'a>(
+        &'a self,
+        root: Option<BookmarkId>,
+        mut visit: impl FnMut(&'a Node, usize, bool) -> bool,
+    ) {
+        let mut children = self.unordered_child_lists(|_| true);
+        let mut roots = match root {
+            Some(root) => children.remove(&root).unwrap_or_default(),
+            None => ROOTS.iter().filter_map(|&(id, _)| self.node(id)).collect(),
+        };
+        if root.is_some() {
+            roots.sort_by_key(|node| node.index);
+        }
+        let mut pending: Vec<_> = roots.into_iter().rev().map(|node| (node, 0)).collect();
+        while let Some((node, depth)) = pending.pop() {
+            let list = children.get_mut(&node.id);
+            if visit(node, depth, list.is_some())
+                && let Some(list) = list
+            {
+                list.sort_by_key(|node| node.index);
+                pending.extend(list.iter().rev().map(|&child| (child, depth + 1)));
+            }
+        }
+    }
+
     pub fn urls(&self) -> impl Iterator<Item = &str> {
         self.nodes.iter().filter_map(|node| node.url.as_deref())
     }
@@ -642,6 +668,31 @@ mod tests {
             tree.delete(999).unwrap_err().to_string(),
             "bookmark is missing or is a root"
         );
+        tree.validate().unwrap();
+    }
+
+    #[test]
+    fn row_visitor_keeps_display_order_and_does_not_visit_collapsed_children() {
+        let mut tree = Bookmarks::default();
+        let a = folder(&mut tree, OTHER, "A");
+        let b = folder(&mut tree, OTHER, "B");
+        let early = link(&mut tree, "Early", "https://example.test/early");
+        let nested = folder(&mut tree, b, "Nested");
+        tree.move_to(early, Drop::Inside(nested)).unwrap();
+        tree.move_to(b, Drop::Before(a)).unwrap();
+        let mut rows = Vec::new();
+        tree.visit_rows(Some(OTHER), |node, depth, has_children| {
+            rows.push((node.id, depth, has_children));
+            node.id != nested
+        });
+        assert_eq!(rows, [(b, 0, true), (nested, 1, true), (a, 0, false)]);
+        rows.clear();
+        tree.visit_rows(None, |node, depth, has_children| {
+            rows.push((node.id, depth, has_children));
+            false
+        });
+        assert_eq!(rows, [(1, 0, false), (2, 0, false), (OTHER, 0, true)]);
+        tree.visit_rows(Some(999), |_, _, _| panic!("missing folder has no rows"));
         tree.validate().unwrap();
     }
 

@@ -18,8 +18,7 @@ use super::sidebar_search::{
 use super::style::{self, scaled_px};
 use super::{BookmarkCurrent, Browser};
 use crate::bookmarks::{
-    BookmarkFolds, BookmarkId, BookmarkViewKey, Bookmarks, Drop, Kind, Node, OTHER, ROOTS,
-    SavedBookmark,
+    BookmarkFolds, BookmarkId, BookmarkViewKey, Bookmarks, Drop, Kind, Node, OTHER, SavedBookmark,
 };
 use crate::engine::{Command, TabId};
 use crate::tabs::PanelId;
@@ -211,32 +210,11 @@ fn walk_bookmark_rows(
     descend: impl Fn(&Node) -> bool,
 ) -> Vec<(&Node, usize)> {
     let mut rows = Vec::new();
-    visit_bookmark_rows(tree, root, |node, depth, has_children| {
+    tree.visit_rows(root, |node, depth, has_children| {
         rows.push((node, depth));
         has_children && descend(node)
     });
     rows
-}
-
-fn visit_bookmark_rows<'a>(
-    tree: &'a Bookmarks,
-    root: Option<BookmarkId>,
-    mut visit: impl FnMut(&'a Node, usize, bool) -> bool,
-) {
-    let children = tree.child_lists();
-    let roots = match root {
-        Some(root) => children.get(&root).cloned().unwrap_or_default(),
-        None => ROOTS.iter().filter_map(|&(id, _)| tree.node(id)).collect(),
-    };
-    let mut pending: Vec<_> = roots.into_iter().rev().map(|root| (root, 0)).collect();
-    while let Some((node, depth)) = pending.pop() {
-        let list = children.get(&node.id);
-        if visit(node, depth, list.is_some())
-            && let Some(list) = list
-        {
-            pending.extend(list.iter().rev().map(|&child| (child, depth + 1)));
-        }
-    }
 }
 
 fn count_bookmark_search_results(
@@ -250,7 +228,7 @@ fn count_bookmark_search_results(
     }
     // A matching folder is one result. Expanding it reveals content, not more results.
     let mut count = 0;
-    visit_bookmark_rows(tree, root, |node, _, _| {
+    tree.visit_rows(root, |node, _, _| {
         let matched = bookmark_matches(node, needle);
         count += usize::from(matched);
         !matched
