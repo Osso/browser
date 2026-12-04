@@ -279,6 +279,17 @@ impl TabTree {
         self.nodes.iter().any(|node| node.parent == Some(id))
     }
 
+    /// Returns the display index of a visible, unpinned tab in a panel.
+    pub fn visible_row_index(&self, panel: PanelId, id: TabId) -> Option<usize> {
+        self.iter_visible_panel_ids(panel).position(|tab| tab == id)
+    }
+
+    fn iter_visible_panel_ids(&self, panel: PanelId) -> impl Iterator<Item = TabId> + '_ {
+        self.iter_visible_nodes(!self.flat)
+            .filter(move |(_, node)| !node.pinned && node.panel == panel)
+            .map(|(_, node)| node.id)
+    }
+
     /// Returns visible unpinned rows in a panel.
     pub fn rows(&self, panel: PanelId) -> Vec<Row> {
         let all = self.unfolded_rows(panel);
@@ -749,6 +760,23 @@ mod tests {
             assert_eq!(tree.branch(id), expected);
         }
         assert!(tree.branch(999).is_empty());
+    }
+
+    #[test]
+    fn visible_row_index_skips_pins_hidden_descendants_and_other_panels() {
+        let mut tree = tree();
+        tree.insert(6, 1, Placement::PanelStart);
+        tree.insert(7, 0, Placement::PanelEnd);
+        tree.set_pinned(7, true);
+        tree.fold(2);
+        assert_eq!(tree.visible_row_index(0, 4), Some(2));
+        for id in [3, 6, 7, 999] {
+            assert_eq!(tree.visible_row_index(0, id), None);
+        }
+        tree.set_flat(true);
+        assert_eq!(tree.visible_row_index(0, 3), Some(2));
+        assert_eq!(tree.visible_row_index(0, 4), Some(3));
+        assert_eq!(tree.visible_row_index(1, 6), Some(0));
     }
 
     #[test]

@@ -401,10 +401,7 @@ impl TabTree {
         navigation: TabNavigation,
         visible: Vec<TabId>,
     ) -> Option<TabId> {
-        let rows = self
-            .iter_visible_nodes(!self.flat)
-            .filter(|(_, node)| !node.pinned && node.panel == panel)
-            .map(|(_, node)| node.id);
+        let rows = self.iter_visible_panel_ids(panel);
         let mut candidates = visible.into_iter().chain(rows);
         match navigation {
             TabNavigation::Number(number) => candidates.nth(number.checked_sub(1)?),
@@ -506,10 +503,7 @@ impl TabTree {
         shown: PanelId,
         eligible: impl Fn(TabId) -> bool,
     ) -> Option<TabId> {
-        let shown_rows = self
-            .iter_visible_nodes(!self.flat)
-            .filter(|(_, node)| !node.pinned && node.panel == shown)
-            .map(|(_, node)| node.id);
+        let shown_rows = self.iter_visible_panel_ids(shown);
         let pins = self
             .nodes
             .iter()

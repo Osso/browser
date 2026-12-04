@@ -349,11 +349,7 @@ impl Browser {
                 let Some(tab) = self.shown_tab_targets().first().copied() else {
                     return;
                 };
-                let row = self
-                    .tree
-                    .rows(self.active_panel)
-                    .iter()
-                    .position(|row| row.id == tab);
+                let row = self.tree.visible_row_index(self.active_panel, tab);
                 let bounds = row.and_then(|row| self.commands.scroll.bounds_for_item(row));
                 let anchor = bounds.map_or_else(sidebar_menu_origin, |bounds| bounds.bottom_left());
                 (Target::Tab(tab), anchor)

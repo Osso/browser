@@ -505,12 +505,7 @@ impl Browser {
             self.reveal_filtered_tab(id, cx);
             return;
         }
-        if let Some(index) = self
-            .tree
-            .rows(self.active_panel)
-            .iter()
-            .position(|row| row.id == id)
-        {
+        if let Some(index) = self.tree.visible_row_index(self.active_panel, id) {
             super::sidebar::reveal_tab_list_item(&self.commands.scroll, index);
             cx.notify();
         }
