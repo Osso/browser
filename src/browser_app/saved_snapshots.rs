@@ -204,8 +204,47 @@ fn first_delay(interval: Duration, cx: &App) -> Duration {
 
 #[cfg(test)]
 mod tests {
-    use super::first_capture_delay;
+    use super::{Snapshot, Store, first_capture_delay, is_redundant};
+    use crate::session::{PanelSession, TabSession, WindowSession};
     use std::time::Duration;
+
+    #[test]
+    fn automatic_capture_skips_only_an_unchanged_local_snapshot() {
+        let directory = tempfile::tempdir().unwrap();
+        let session = directory.path().join("session.json");
+        let store = Store::beside_session(&session);
+        let created = "2026-07-15T16:58:48Z"
+            .parse::<chrono::DateTime<chrono::Utc>>()
+            .unwrap();
+        let window = WindowSession {
+            active_panel: "tabs".into(),
+            active_tab: Some(1),
+            panels: vec![PanelSession {
+                id: "tabs".into(),
+                active_tab: Some(1),
+                hidden: false,
+            }],
+            tabs: vec![TabSession {
+                id: 1,
+                panel: "tabs".into(),
+                url: "https://example.test/atlas".into(),
+                ..TabSession::default()
+            }],
+        };
+        let saved = Snapshot::new(created, false, vec![], vec![], vec![window.clone()]);
+        let next_time = created + chrono::TimeDelta::minutes(1);
+        let mut next = Snapshot::new(next_time, true, vec![], vec![], vec![window]);
+
+        assert!(!is_redundant(&next, &store).unwrap());
+        store.write_capture(&saved).unwrap();
+        assert!(is_redundant(&next, &store).unwrap());
+        next.windows[0].tabs[0].title = "Atlas".into();
+        assert!(!is_redundant(&next, &store).unwrap());
+        next.windows[0].tabs[0].title.clear();
+
+        std::fs::remove_file(session.with_file_name("snapshot-profile")).unwrap();
+        assert!(!is_redundant(&next, &store).unwrap());
+    }
 
     #[test]
     fn the_first_capture_follows_the_startup_wait_and_one_full_interval() {
