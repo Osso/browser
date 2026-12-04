@@ -119,11 +119,16 @@ fn sorted_siblings(
         included[node.index] = true;
     }
     selected.sort_by(|left, right| compare(left, right).then(left.index.cmp(&right.index)));
-    let mut order: Vec<_> = siblings
-        .iter()
-        .filter_map(|node| (!included[node.index]).then_some(node.id))
-        .collect();
-    order.splice(start..start, selected.into_iter().map(|node| node.id));
+    let (prefix, suffix) = siblings.split_at(start);
+    let mut order = Vec::with_capacity(siblings.len());
+    order.extend(prefix.iter().map(|node| node.id));
+    order.extend(selected.into_iter().map(|node| node.id));
+    order.extend(
+        suffix
+            .iter()
+            .filter(|node| !included[node.index])
+            .map(|node| node.id),
+    );
     order
 }
 
@@ -313,11 +318,11 @@ mod tests {
         let [zulu, alpha, untouched, bravo] = ["Zulu", "Alpha", "Untouched", "Bravo"]
             .map(|title| link(&mut tree, OTHER, title, "https://example.test"));
         tree.move_to(bravo, Drop::Before(zulu)).unwrap();
-        tree.move_to(untouched, Drop::Before(zulu)).unwrap();
-        assert_eq!(ids(&tree, OTHER), [bravo, untouched, zulu, alpha]);
+        tree.move_to(untouched, Drop::Before(alpha)).unwrap();
+        assert_eq!(ids(&tree, OTHER), [bravo, zulu, untouched, alpha]);
         tree.sort_selected(&[alpha, zulu], |_| false, Sort::Title, false)
             .unwrap();
-        assert_eq!(ids(&tree, OTHER), [bravo, untouched, alpha, zulu]);
+        assert_eq!(ids(&tree, OTHER), [bravo, alpha, zulu, untouched]);
         tree.validate().unwrap();
     }
 
