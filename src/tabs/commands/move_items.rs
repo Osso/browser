@@ -6,13 +6,23 @@ use crate::tabs::Node;
 impl TabTree {
     /// Include explicitly selected rows and descendants of selected folded branches.
     pub fn command_move_ids(&self, selected: &[TabId]) -> Vec<TabId> {
-        let mut included: HashSet<_> = selected.iter().copied().collect();
-        for &id in selected.iter().filter(|&&id| self.is_folded(id)) {
-            included.extend(self.branch(id));
+        let selected: HashSet<_> = selected.iter().copied().collect();
+        let mut included = Vec::new();
+        let mut index = 0;
+        while let Some(node) = self.nodes.get(index) {
+            if !selected.contains(&node.id) {
+                index += 1;
+                continue;
+            }
+            let end = if !self.flat && node.folded {
+                self.branch_end_at(index)
+            } else {
+                index + 1
+            };
+            included.extend(self.nodes[index..end].iter().map(|node| node.id));
+            index = end;
         }
-        self.ordered_ids()
-            .filter(|id| included.contains(id))
-            .collect()
+        included
     }
 
     pub fn move_numbered_command_tabs(
@@ -190,6 +200,37 @@ fn remaining_parent(
 mod tests {
     use super::{Drop, TabTree};
     use crate::tabs::Placement;
+
+    #[test]
+    fn command_move_scope_includes_selected_folded_branches_once_in_display_order() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::LastChildOf(2));
+        tree.insert(4, 0, Placement::LastChildOf(1));
+        tree.insert(5, 1, Placement::PanelEnd);
+        tree.insert(6, 1, Placement::LastChildOf(5));
+        tree.insert(7, 0, Placement::PanelEnd);
+        tree.set_pinned(7, true);
+        tree.fold(2);
+        for flat in [false, true] {
+            tree.set_flat(flat);
+            assert_eq!(
+                tree.command_move_ids(&[6, 7, 999, 3, 1, 2, 2]),
+                [7, 1, 2, 3, 6]
+            );
+            tree.set_folded(1, true);
+            let expected = if flat {
+                vec![1, 2, 3]
+            } else {
+                vec![1, 2, 3, 4]
+            };
+            assert_eq!(tree.command_move_ids(&[1, 2, 3]), expected);
+            let expected = if flat { vec![2] } else { vec![2, 3] };
+            assert_eq!(tree.command_move_ids(&[2]), expected);
+            tree.set_folded(1, false);
+        }
+    }
 
     #[test]
     fn numbered_move_leaves_open_descendants_and_carries_folded_descendants() {
