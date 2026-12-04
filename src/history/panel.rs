@@ -69,7 +69,7 @@ impl History {
         let prefixes = compact_site_prefixes(
             visits
                 .iter()
-                .filter_map(|visit| site_prefix(&visit.url).map(str::to_owned))
+                .filter_map(|visit| site_prefix(&visit.url))
                 .collect(),
         );
         (!prefixes.is_empty()).then_some(SiteDeletion {
@@ -141,18 +141,11 @@ impl SiteDeletion {
     }
 }
 
-fn compact_site_prefixes(mut prefixes: Vec<String>) -> Vec<String> {
+fn compact_site_prefixes(mut prefixes: Vec<&str>) -> Vec<String> {
     prefixes.sort_unstable();
-    let mut disjoint: Vec<String> = Vec::new();
-    for prefix in prefixes {
-        if disjoint
-            .last()
-            .is_none_or(|previous| !prefix.starts_with(previous))
-        {
-            disjoint.push(prefix);
-        }
-    }
-    disjoint
+    // A shorter prefix sorts immediately before the range it covers.
+    prefixes.dedup_by(|candidate, retained| candidate.starts_with(*retained));
+    prefixes.into_iter().map(str::to_owned).collect()
 }
 
 fn matches_site_prefix(prefixes: &[String], url: &str) -> bool {

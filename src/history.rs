@@ -1173,8 +1173,15 @@ mod tests {
         ] {
             history.record_visit(url, title, at(timestamp)).unwrap();
         }
-        let selected = history.visits[..21].to_vec();
+        // Select the longer site first and select the shorter site twice via different URLs.
+        let selected: Vec<_> = history.visits[..21]
+            .iter()
+            .rev()
+            .chain([&history.visits[22]])
+            .cloned()
+            .collect();
         let mut deletion = history.plan_site_deletion(&selected).unwrap();
+        drop(selected);
         assert!(!deletion.scan_batch(&history, 10));
         history
             .record_visit("https://site1.test/new", "New visit", at(30000))
