@@ -184,14 +184,15 @@ impl Bookmarks {
 
     pub fn folder_counts(&self) -> HashMap<BookmarkId, usize> {
         let mut counts = HashMap::new();
+        let mut children: HashMap<_, Vec<_>> = HashMap::new();
         for node in &self.nodes {
-            if node.kind == Kind::Bookmark
-                && let Some(parent) = node.parent
-            {
-                *counts.entry(parent).or_default() += 1;
+            let Some(parent) = node.parent else { continue };
+            match node.kind {
+                Kind::Bookmark => *counts.entry(parent).or_default() += 1,
+                Kind::Folder => children.entry(parent).or_default().push(node),
+                Kind::Separator => {}
             }
         }
-        let children = self.unordered_child_lists(|node| node.kind == Kind::Folder);
         // Reverse parent-first traversal so descendants contribute before their parents.
         for (folder, _) in self.walk_folders(&children, &[]).into_iter().rev() {
             let count = *counts.entry(folder.id).or_default();
@@ -1941,16 +1942,22 @@ mod tests {
         tree.move_to(branch, Drop::Inside(destination)).unwrap();
         tree.insert(OTHER, Kind::Separator, String::new(), None, 4)
             .unwrap();
+        let expected = HashMap::from([
+            (TOOLBAR, 0),
+            (MENU, 2),
+            (OTHER, 0),
+            (branch, 2),
+            (destination, 2),
+        ]);
+        assert_eq!(tree.folder_counts(), expected);
+
+        let deleted = tree.delete_selected(&[branch]).unwrap();
         assert_eq!(
             tree.folder_counts(),
-            HashMap::from([
-                (TOOLBAR, 0),
-                (MENU, 2),
-                (OTHER, 0),
-                (branch, 2),
-                (destination, 2)
-            ])
+            HashMap::from([(TOOLBAR, 0), (MENU, 0), (OTHER, 0), (destination, 0)])
         );
+        tree.restore_deleted(&deleted).unwrap();
+        assert_eq!(tree.folder_counts(), expected);
     }
 
     #[test]
