@@ -307,6 +307,14 @@ impl Bookmarks {
     }
 
     fn selection_roots(&self, ids: &[BookmarkId]) -> Vec<BookmarkId> {
+        if let [id] = ids {
+            return self
+                .node(*id)
+                .filter(|node| node.parent.is_some())
+                .map(|node| node.id)
+                .into_iter()
+                .collect();
+        }
         let branches = self.ordered_selection(ids, true);
         let folders: HashSet<_> = branches
             .iter()
@@ -1330,6 +1338,31 @@ mod tests {
             [a, c, later]
         );
         assert_eq!(tree.node(b).unwrap().parent, Some(a));
+        tree.validate().unwrap();
+    }
+
+    #[test]
+    fn moving_one_folder_preserves_its_branch_and_ignores_invalid_selections() {
+        use super::super::MENU;
+
+        let mut tree = Bookmarks::default();
+        let branch = tree
+            .insert(OTHER, Kind::Folder, "Branch".into(), None, 1)
+            .unwrap();
+        let nested = tree
+            .insert(branch, Kind::Folder, "Nested".into(), None, 2)
+            .unwrap();
+        let leaf = tree
+            .insert(nested, Kind::Separator, String::new(), None, 3)
+            .unwrap();
+        let before = serde_json::to_value(&tree).unwrap();
+        tree.move_selected(&[OTHER], Drop::Inside(MENU)).unwrap();
+        tree.move_selected(&[999], Drop::Inside(MENU)).unwrap();
+        assert_eq!(serde_json::to_value(&tree).unwrap(), before);
+        tree.move_selected(&[branch], Drop::Inside(MENU)).unwrap();
+        assert_eq!(tree.children(MENU)[0].id, branch);
+        assert_eq!(tree.children(branch)[0].id, nested);
+        assert_eq!(tree.children(nested)[0].id, leaf);
         tree.validate().unwrap();
     }
 
