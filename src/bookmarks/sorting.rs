@@ -93,9 +93,14 @@ fn selected_nodes<'a>(tree: &'a Bookmarks, ids: &[BookmarkId]) -> Vec<&'a Node> 
         return tree.node(*id).into_iter().collect();
     }
     let mut matches: HashMap<_, _> = ids.iter().map(|&id| (id, None)).collect();
+    let mut remaining = matches.len();
     for node in &tree.nodes {
-        if let Some(matched) = matches.get_mut(&node.id) {
-            *matched = Some(node);
+        let Some(matched) = matches.get_mut(&node.id) else {
+            continue;
+        };
+        remaining -= usize::from(matched.replace(node).is_none());
+        if remaining == 0 {
+            break;
         }
     }
     ids.iter().filter_map(|id| matches[id]).collect()
@@ -289,20 +294,27 @@ mod tests {
         let first = link(&mut tree, OTHER, "Alpha", "https://first.test");
         let untouched = link(&mut tree, OTHER, "Untouched", "https://untouched.test");
         let second = link(&mut tree, OTHER, "Alpha", "https://second.test");
-        let visits = std::cell::RefCell::new(Vec::new());
-        tree.sort_selected(
-            &[second, zulu, 999, first, second],
-            |id| {
-                visits.borrow_mut().push(id);
-                false
-            },
-            Sort::Title,
-            false,
-        )
-        .unwrap();
-        assert_eq!(visits.into_inner(), [second, first, zulu]);
-        assert_eq!(ids(&tree, OTHER), [first, second, zulu, untouched]);
-        tree.validate().unwrap();
+        for selection in [
+            &[second, zulu, first, second][..],
+            &[second, zulu, 999, first, second][..],
+        ] {
+            let mut sorted = tree.clone();
+            let visits = std::cell::RefCell::new(Vec::new());
+            sorted
+                .sort_selected(
+                    selection,
+                    |id| {
+                        visits.borrow_mut().push(id);
+                        false
+                    },
+                    Sort::Title,
+                    false,
+                )
+                .unwrap();
+            assert_eq!(visits.into_inner(), [second, first, zulu]);
+            assert_eq!(ids(&sorted, OTHER), [first, second, zulu, untouched]);
+            sorted.validate().unwrap();
+        }
     }
 
     #[test]
