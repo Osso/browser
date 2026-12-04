@@ -46,13 +46,13 @@ enum Query {
 
 impl Query {
     fn parse(text: &str) -> Self {
-        let text = text.trim_start().to_lowercase();
+        let mut text = text.trim_start().to_lowercase();
         if let Some(name) = text.strip_prefix(". ") {
             return Self::Panel(name.trim().to_owned());
         }
-        let text = text.trim_end();
+        text.truncate(text.trim_end().len());
         if text.encode_utf16().count() >= 2 || text.chars().any(is_cjk) {
-            Self::Items(text.to_owned())
+            Self::Items(text)
         } else {
             Self::Empty
         }

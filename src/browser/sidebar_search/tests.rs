@@ -69,6 +69,19 @@ fn parses_panel_queries_without_filtering_panel_contents() {
 }
 
 #[test]
+fn query_normalization_preserves_utf16_length_and_unicode_whitespace_rules() {
+    for (input, expected) in [
+        ("  ATLAS\u{2003}", Query::Items("atlas".into())),
+        ("  A\u{2003}", Query::Empty),
+        ("  猫\u{2003}", Query::Items("猫".into())),
+        ("  😀\u{2003}", Query::Items("😀".into())),
+        ("  . \u{2003}", Query::Panel(String::new())),
+    ] {
+        assert_eq!(Query::parse(input), expected);
+    }
+}
+
+#[test]
 fn chooses_results_in_display_order_without_wrapping() {
     assert_eq!(next_result(None, 3, Direction::Next), Some(0));
     assert_eq!(next_result(None, 3, Direction::Previous), Some(2));
