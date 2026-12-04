@@ -452,8 +452,20 @@ pub fn replay_history_records(
         if bytes == 0 {
             break;
         }
-        let result = parse_history_line(&line)
-            .and_then(|record| apply_history_record(&mut visits, &mut latest_by_url, record));
+        let result = match std::str::from_utf8(history_line_bytes(&line)) {
+            Ok(line) => serde_json::from_str::<Record>(line)
+                .map_err(|error| format!("malformed JSON: {error}")),
+            // An interrupted append can end inside a character. This is a
+            // truncated record, including after a subsequent newline append.
+            Err(error) if error.error_len().is_none() => Err(format!("truncated UTF-8: {error}")),
+            Err(error) => {
+                return Err(format!(
+                    "read history file {} line {line_number}: {error}",
+                    path.display()
+                ));
+            }
+        }
+        .and_then(|record| apply_history_record(&mut visits, &mut latest_by_url, record));
         if let Err(error) = result {
             on_invalid(format!(
                 "history {} line {line_number}: {error}",
@@ -464,13 +476,10 @@ pub fn replay_history_records(
     Ok(visits)
 }
 
-fn parse_history_line(line: &[u8]) -> Result<Record, String> {
-    let line = std::str::from_utf8(line).map_err(|error| format!("invalid UTF-8: {error}"))?;
+fn history_line_bytes(line: &[u8]) -> &[u8] {
     // Match BufRead::lines: remove LF and its preceding CR, if present.
-    let record_line = line
-        .strip_suffix('\n')
-        .map_or(line, |line| line.strip_suffix('\r').unwrap_or(line));
-    serde_json::from_str(record_line).map_err(|error| format!("malformed JSON: {error}"))
+    line.strip_suffix(b"\n")
+        .map_or(line, |line| line.strip_suffix(b"\r").unwrap_or(line))
 }
 
 fn apply_history_record(
@@ -1266,7 +1275,7 @@ mod tests {
             .unwrap();
         assert_eq!(records.len(), 2);
         assert_eq!(diagnostics.len(), 1);
-        assert!(diagnostics[0].contains("line 2: invalid UTF-8"));
+        assert!(diagnostics[0].contains("line 2: truncated UTF-8"));
         assert!(replay_history_records(&temp.path, File::open(&temp.path).unwrap(), Err).is_err());
     }
 
