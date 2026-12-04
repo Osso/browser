@@ -296,6 +296,23 @@ mod tests {
     }
 
     #[test]
+    fn sorting_single_selected_siblings_in_separate_branches_leaves_tree_unchanged() {
+        let mut tree = TabTree::new();
+        for (root, panel) in [(1, 0), (3, 0), (5, 1)] {
+            tree.insert(root, panel, Placement::PanelEnd);
+            tree.insert(root + 1, panel, Placement::LastChildOf(root));
+        }
+        tree.insert(7, 1, Placement::PanelEnd);
+        tree.set_pinned(7, true);
+        tree.fold(5);
+        let before = tree.clone();
+        tree.sort_branches(&[4, 6, 2, 7, 99], false, |_, _| {
+            panic!("selected siblings belong to different groups")
+        });
+        assert_eq!(tree, before);
+    }
+
+    #[test]
     fn sorting_subtrees_keeps_single_child_groups_attached_to_sorted_roots() {
         let mut tree = TabTree::new();
         for root in [1, 4] {
@@ -858,7 +875,9 @@ impl TabTree {
             siblings.sort_by(|&left, &right| compare(self.nodes[left].id, self.nodes[right].id));
             order.insert(first, siblings);
         }
-        self.rebuild_preorder(&order);
+        if !order.is_empty() {
+            self.rebuild_preorder(&order);
+        }
     }
 
     fn rebuild_preorder(&mut self, order: &HashMap<usize, Vec<usize>>) {
