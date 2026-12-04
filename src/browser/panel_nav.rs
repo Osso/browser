@@ -8,7 +8,7 @@ mod plan;
 mod popups;
 mod subpanels;
 
-use counts::count_badge;
+use counts::{BookmarkNavCounts, count_badge};
 use order::{control_token, panel_token};
 use plan::{Entry, NavPlan};
 
@@ -83,6 +83,7 @@ impl Browser {
         let height = window.viewport_size().height - scaled_px(style::SIDEBAR_TOP);
         self.nav_popups.vertical_height.set(height);
         let nav = self.plan_nav(mode);
+        let bookmark_counts = BookmarkNavCounts::new(&self.bookmarks.tree);
         let tokens = self.nav_layout_tokens();
         let has_picker = !nav.hidden.is_empty();
         let width = nav_button_width(nav.visible.len(), inline);
@@ -103,13 +104,16 @@ impl Browser {
             .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
                 this.sidebar_scroll(WheelZone::Navigation, event, window, cx);
             }))
-            .children(
-                nav.visible
-                    .into_iter()
-                    .map(|entry| self.render_nav_entry(entry, width, mode, &tokens, cx)),
-            )
+            .children(nav.visible.into_iter().map(|entry| {
+                self.render_nav_entry(entry, width, mode, &tokens, &bookmark_counts, cx)
+            }))
             .when(self.hidden_panels_open && has_picker, |bar| {
-                bar.child(deferred(self.render_nav_picker(nav.hidden, mode, cx)))
+                bar.child(deferred(self.render_nav_picker(
+                    nav.hidden,
+                    mode,
+                    &bookmark_counts,
+                    cx,
+                )))
             })
     }
 
@@ -144,11 +148,12 @@ impl Browser {
         width: f32,
         mode: NavMode,
         tokens: &[String],
+        bookmark_counts: &BookmarkNavCounts<'_>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let button = match entry {
             Entry::Panel(panel) => self.render_nav_panel(panel, false, cx),
-            Entry::Auxiliary(id) => self.render_auxiliary_nav(id, false, cx),
+            Entry::Auxiliary(id) => self.render_auxiliary_nav(id, false, bookmark_counts, cx),
             Entry::Control(control) => self.render_nav_control(control, ControlPlacement::Nav, cx),
             Entry::Picker => self.render_picker_toggle(cx),
             Entry::Spacer(index) | Entry::Delimiter(index) => {
@@ -328,11 +333,12 @@ impl Browser {
         &self,
         hidden: Vec<Entry>,
         mode: NavMode,
+        bookmark_counts: &BookmarkNavCounts<'_>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let button = |entry, cx: &mut Context<Self>| match entry {
             Entry::Panel(id) => self.render_nav_panel(id, true, cx),
-            Entry::Auxiliary(id) => self.render_auxiliary_nav(id, true, cx),
+            Entry::Auxiliary(id) => self.render_auxiliary_nav(id, true, bookmark_counts, cx),
             Entry::Control(control) => {
                 self.render_nav_control(control, ControlPlacement::Picker, cx)
             }
@@ -485,6 +491,7 @@ impl Browser {
         &self,
         id: PanelId,
         picker: bool,
+        bookmark_counts: &BookmarkNavCounts<'_>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let panel = self
@@ -494,7 +501,7 @@ impl Browser {
             .active_auxiliary_panel()
             .is_some_and(|current| current.id == id);
         let color = self.sidebar_appearance.marker_color(panel.color);
-        let count = self.nav_auxiliary_count(&panel, active);
+        let count = self.nav_auxiliary_count(&panel, active, bookmark_counts);
         let label = SharedString::from(panel.name);
         let button = nav_item_button(
             &self.sidebar_appearance,

@@ -1,8 +1,42 @@
+use std::{cell::OnceCell, collections::HashMap};
+
 use gpui_kit::*;
 
 use super::{Browser, style};
+use crate::bookmarks::{BookmarkId, Bookmarks, Kind, ROOTS};
+use crate::browser::bookmarks_panel::count_bookmark_search_results;
 use crate::panel_layout::{AuxiliaryPanel, AuxiliaryPanelKind};
 use crate::tabs::PanelId;
+
+pub(super) struct BookmarkNavCounts<'a> {
+    tree: &'a Bookmarks,
+    totals: OnceCell<HashMap<BookmarkId, usize>>,
+}
+
+impl<'a> BookmarkNavCounts<'a> {
+    pub(super) fn new(tree: &'a Bookmarks) -> Self {
+        Self {
+            tree,
+            totals: OnceCell::new(),
+        }
+    }
+
+    fn count(&self, root: Option<BookmarkId>, filter: Option<&str>, recent: bool) -> usize {
+        if let Some(needle) = filter {
+            let root = root.filter(|&id| {
+                self.tree
+                    .node(id)
+                    .is_some_and(|node| node.kind == Kind::Folder)
+            });
+            return count_bookmark_search_results(self.tree, root, needle, recent);
+        }
+        let counts = self.totals.get_or_init(|| self.tree.folder_counts());
+        match root {
+            Some(root) => counts.get(&root).copied().unwrap_or_default(),
+            None => ROOTS.iter().filter_map(|(id, _)| counts.get(id)).sum(),
+        }
+    }
+}
 
 impl Browser {
     pub(super) fn nav_panel_count(&self, panel: PanelId, active: bool) -> Option<String> {
@@ -29,6 +63,7 @@ impl Browser {
         &self,
         panel: &AuxiliaryPanel,
         active: bool,
+        bookmark_counts: &BookmarkNavCounts<'_>,
     ) -> Option<String> {
         if panel.kind != AuxiliaryPanelKind::Bookmarks
             || !self.prefs.borrow().bool("sidebar.nav_counts")
@@ -36,7 +71,7 @@ impl Browser {
             return None;
         }
         let filter = self.sidebar_search.needle().filter(|_| active);
-        nav_count_label(self.bookmark_nav_count(panel.root, filter, panel.recent))
+        nav_count_label(bookmark_counts.count(panel.root, filter, panel.recent))
     }
 }
 
@@ -54,4 +89,41 @@ pub(super) fn count_badge(count: String, picker: bool, color: Rgba) -> Div {
         .font_weight(FontWeight::MEDIUM)
         .text_color(color)
         .child(count)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bookmarks::{MENU, OTHER};
+
+    #[test]
+    fn bookmark_badges_keep_unfiltered_totals_separate_from_search_counts() {
+        let mut tree = Bookmarks::default();
+        let atlas = tree
+            .insert(MENU, Kind::Folder, "Atlas".into(), None, 1)
+            .unwrap();
+        for (parent, title, path) in [
+            (atlas, "Atlas notes", "notes"),
+            (atlas, "Atlas index", "index"),
+            (OTHER, "Other", "other"),
+        ] {
+            tree.insert(
+                parent,
+                Kind::Bookmark,
+                title.into(),
+                Some(format!("https://example.test/{path}")),
+                2,
+            )
+            .unwrap();
+        }
+        let counts = BookmarkNavCounts::new(&tree);
+
+        assert_eq!(counts.count(Some(MENU), Some("atlas"), false), 1);
+        assert_eq!(counts.count(Some(OTHER), None, false), 1);
+        assert_eq!(counts.count(Some(MENU), Some("atlas"), true), 2);
+        assert_eq!(counts.count(Some(MENU), None, false), 2);
+        assert_eq!(counts.count(Some(MENU), None, true), 2);
+        assert_eq!(counts.count(None, None, false), 3);
+        assert_eq!(counts.count(Some(999), None, false), 0);
+    }
 }

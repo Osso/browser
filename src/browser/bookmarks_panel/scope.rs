@@ -3,7 +3,7 @@ use gpui_kit::component::h_flex;
 use gpui_kit::*;
 
 use super::Browser;
-use crate::bookmarks::{BookmarkFolds, BookmarkId, BookmarkViewKey, Kind, Node, ROOTS};
+use crate::bookmarks::{BookmarkFolds, BookmarkId, BookmarkViewKey, Kind, Node};
 use crate::browser::SidebarView;
 use crate::browser::commands::PanelShortcutTarget;
 use crate::browser::sidebar_search::Destination;
@@ -110,25 +110,6 @@ impl Browser {
         }
         self.current_bookmarks_auxiliary()
             .and_then(|panel| panel.root)
-    }
-
-    pub(in crate::browser) fn bookmark_nav_count(
-        &self,
-        root: Option<BookmarkId>,
-        filter: Option<&str>,
-        recent: bool,
-    ) -> usize {
-        if let Some(needle) = filter {
-            let tree = &self.bookmarks.tree;
-            let root =
-                root.filter(|&id| tree.node(id).is_some_and(|node| node.kind == Kind::Folder));
-            return super::count_bookmark_search_results(tree, root, needle, recent);
-        }
-        let counts = self.bookmarks.tree.folder_counts();
-        match root {
-            Some(root) => counts.get(&root).copied().unwrap_or_default(),
-            None => ROOTS.iter().filter_map(|(id, _)| counts.get(id)).sum(),
-        }
     }
 
     pub(super) fn bookmarks_recent_view(&self) -> bool {

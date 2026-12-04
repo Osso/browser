@@ -217,7 +217,7 @@ fn walk_bookmark_rows(
     rows
 }
 
-fn count_bookmark_search_results(
+pub(super) fn count_bookmark_search_results(
     tree: &Bookmarks,
     root: Option<BookmarkId>,
     needle: &str,
