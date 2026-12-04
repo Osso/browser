@@ -124,6 +124,49 @@ fn only_the_capturing_store_trusts_local_provenance() {
 }
 
 #[test]
+fn concurrent_captures_share_one_profile_identity_and_keep_distinct_files() {
+    let directory = tempfile::tempdir().unwrap();
+    let session = directory.path().join("session.json");
+    let start = std::sync::Barrier::new(4);
+    let paths = std::thread::scope(|scope| {
+        let writers: Vec<_> = (0..4)
+            .map(|_| {
+                scope.spawn(|| {
+                    let saved = snapshot(fixture_time());
+                    start.wait();
+                    Store::beside_session(&session)
+                        .write_capture(&saved)
+                        .unwrap()
+                })
+            })
+            .collect();
+        writers
+            .into_iter()
+            .map(|writer| writer.join().unwrap())
+            .collect::<HashSet<_>>()
+    });
+    assert_eq!(paths.len(), 4);
+    let profile = fs::read_to_string(directory.path().join("snapshot-profile")).unwrap();
+    assert!(!profile.is_empty());
+    let store = Store::beside_session(&session);
+    assert_eq!(
+        store
+            .list()
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.path)
+            .collect::<HashSet<_>>(),
+        paths
+    );
+    for path in paths {
+        let captured = store.read(&path).unwrap();
+        assert!(captured.is_local_capture());
+        assert_eq!(captured.capture_profile.as_deref(), Some(profile.as_str()));
+        assert_eq!(captured.windows, snapshot(fixture_time()).windows);
+    }
+}
+
+#[test]
 fn reading_saved_and_imported_snapshots_discards_tab_profile_data() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::beside_session(&directory.path().join("session.json"));
