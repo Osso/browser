@@ -483,12 +483,26 @@ impl Bookmarks {
             Drop::Inside(folder) => return self.insert_saved(folder, entries, added),
             Drop::Before(anchor) | Drop::After(anchor) => self.parent(anchor)?,
         };
+        let first_new = self.nodes.len();
         self.insert_saved(parent, entries, added)?;
-        let mut order: Vec<_> = self.children(parent).iter().map(|node| node.id).collect();
-        let index = Self::drop_index(&order, target)?;
-        // insert_saved appends one sibling per entry, including each folder with its subtree.
-        order[index..].rotate_right(entries.len());
-        self.set_order(parent, &order);
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let slot = self.drop_slot(target)?;
+        let appended_at = self.nodes[first_new].index;
+        let (existing, appended) = self.nodes.split_at_mut(first_new);
+        for node in existing
+            .iter_mut()
+            .filter(|node| node.parent == Some(parent) && node.index >= slot)
+        {
+            node.index += entries.len();
+        }
+        for node in appended
+            .iter_mut()
+            .filter(|node| node.parent == Some(parent))
+        {
+            node.index = slot + (node.index - appended_at);
+        }
         Ok(())
     }
 
@@ -843,6 +857,56 @@ mod tests {
             assert_eq!(children.len(), 1);
             assert_eq!(children[0].title, "child");
         }
+    }
+
+    #[test]
+    fn inserting_at_anchor_leaves_appended_rows_at_end_on_partial_failure() {
+        let mut tree = Bookmarks::default();
+        let roots = SavedBookmark::from_tabs(
+            &[
+                page(1, None, "left"),
+                page(2, None, "anchor"),
+                page(3, None, "right"),
+            ],
+            false,
+        );
+        tree.insert_saved(OTHER, &roots, 1).unwrap();
+        let anchor = tree.children(OTHER)[1].id;
+        let entries = [
+            SavedBookmark::link("valid".into(), "https://example.test/valid".into()),
+            SavedBookmark::link("invalid".into(), "invalid URL".into()),
+        ];
+        assert!(
+            tree.insert_saved_at(Drop::Before(anchor), &entries, 2)
+                .is_err()
+        );
+        assert_eq!(
+            tree.children(OTHER)
+                .iter()
+                .map(|node| node.title.as_str())
+                .collect::<Vec<_>>(),
+            ["left", "anchor", "right", "valid"]
+        );
+        let before = tree
+            .children(OTHER)
+            .into_iter()
+            .cloned()
+            .collect::<Vec<_>>();
+        tree.insert_saved_at(Drop::After(anchor), &[], 2).unwrap();
+        assert_eq!(
+            tree.insert_saved_at(Drop::Before(999), &[], 2)
+                .unwrap_err()
+                .to_string(),
+            "bookmark is missing or is a root"
+        );
+        assert_eq!(
+            tree.children(OTHER)
+                .into_iter()
+                .cloned()
+                .collect::<Vec<_>>(),
+            before
+        );
+        tree.validate().unwrap();
     }
 
     #[test]
