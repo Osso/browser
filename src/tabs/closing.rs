@@ -258,12 +258,12 @@ impl TabTree {
         loaded: impl Fn(TabId) -> bool,
         previous_panel_tab: Option<TabId>,
     ) -> Option<TabId> {
-        let hidden = self.hidden_tab_ids();
+        let hidden = self.hidden_tab_positions();
         let branch = self.preferred_successor_branch(closing, policy);
         let candidates: Vec<_> = candidates
             .map(|(index, backwards)| {
                 let node = &self.nodes[index];
-                let visible = (!backwards && policy.include_hidden) || !hidden.contains(&node.id);
+                let visible = (!backwards && policy.include_hidden) || !hidden[index];
                 let same_branch = branch.as_ref().is_some_and(|range| range.contains(&index));
                 (node, visible, same_branch)
             })
@@ -299,8 +299,8 @@ impl TabTree {
             .or_else(|| candidates.first().map(|(node, _, _)| node.id))
     }
 
-    fn hidden_tab_ids(&self) -> HashSet<TabId> {
-        let mut hidden = HashSet::new();
+    fn hidden_tab_positions(&self) -> Vec<bool> {
+        let mut hidden = vec![false; self.nodes.len()];
         if self.flat {
             return hidden;
         }
@@ -311,7 +311,7 @@ impl TabTree {
             } else {
                 index + 1
             };
-            hidden.extend(self.nodes[index + 1..end].iter().map(|node| node.id));
+            hidden[index + 1..end].fill(true);
             index = end;
         }
         hidden
