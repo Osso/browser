@@ -9,6 +9,7 @@ use serde::Serialize;
 use super::{Limit, Snapshot};
 
 const PREFIX: &str = "snapshot-";
+const TIMESTAMP_WIDTH: usize = 19;
 
 pub(crate) struct Store(PathBuf);
 
@@ -43,7 +44,9 @@ impl Store {
                 entries.push(entry);
             }
         }
-        entries.sort_unstable_by(|left, right| right.path.cmp(&left.path));
+        entries.sort_unstable_by(|left, right| {
+            (right.created, &right.path).cmp(&(left.created, &left.path))
+        });
         Ok(entries)
     }
 
@@ -62,7 +65,7 @@ impl Store {
 
     fn write_bytes(&self, created: DateTime<Utc>, bytes: &[u8]) -> Result<PathBuf> {
         let prefix = format!(
-            "{PREFIX}{:019}-",
+            "{PREFIX}{:0TIMESTAMP_WIDTH$}-",
             created
                 .timestamp_nanos_opt()
                 .context("Invalid snapshot date")?
@@ -173,8 +176,13 @@ fn file_date(path: &Path) -> Option<DateTime<Utc>> {
         return None;
     }
     let name = path.file_stem()?.to_str()?.strip_prefix(PREFIX)?;
-    let (key, _) = name.split_once('-')?;
-    (key.len() == 19).then_some(())?;
+    // A leading minus sign belongs to the timestamp, not the suffix.
+    let (separator, _) = name.match_indices('-').find(|&(index, _)| index != 0)?;
+    let key = &name[..separator];
+    let extended_negative = key.starts_with('-') && key.len() == TIMESTAMP_WIDTH + 1;
+    if key.len() != TIMESTAMP_WIDTH && !extended_negative {
+        return None;
+    }
     Some(DateTime::from_timestamp_nanos(key.parse().ok()?))
 }
 

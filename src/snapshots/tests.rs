@@ -142,6 +142,35 @@ fn snapshot_retention_keeps_latest_even_if_it_alone_exceeds_the_limit() {
 }
 
 #[test]
+fn snapshots_before_the_unix_epoch_are_listed_and_pruned_by_date() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::beside_session(&directory.path().join("session.json"));
+    let oldest = "1930-01-01T00:00:00Z".parse().unwrap();
+    let older = "1969-12-30T00:00:00Z".parse().unwrap();
+    let latest = "1970-01-01T00:00:00Z".parse().unwrap();
+    let write = |created| store.write_import(&snapshot(created)).unwrap();
+    let older_path = write(older);
+    let latest_path = write(latest);
+    let oldest_path = write(oldest);
+    let saved_dates = || {
+        store
+            .list()
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.created)
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(saved_dates(), [latest, older, oldest]);
+    assert_eq!(store.read(&older_path).unwrap().created, older);
+    store.prune(Limit::Count(2), latest).unwrap();
+    assert_eq!(saved_dates(), [latest, older]);
+    assert!(latest_path.is_file());
+    assert!(older_path.is_file());
+    assert!(!oldest_path.exists());
+}
+
+#[test]
 fn snapshot_selection_reparents_to_nearest_selected_ancestor_per_window() {
     let keys = HashSet::from([TabKey(0, 7), TabKey(0, 11), TabKey(1, 11)]);
     let tabs = select_tabs(&[window(), window()], &keys);
