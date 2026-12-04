@@ -152,23 +152,7 @@ impl BookmarksPanel {
     }
 
     fn filtered_rows(&self, root: Option<BookmarkId>, needle: &str) -> Vec<(&Node, usize, bool)> {
-        let mut expanded_depth = None;
-        let rows = self
-            .walk_rows(root, |_| true)
-            .into_iter()
-            .map(|(node, depth)| {
-                if expanded_depth.is_some_and(|parent_depth| depth <= parent_depth) {
-                    expanded_depth = None;
-                }
-                let matched = node.kind != Kind::Separator
-                    && (expanded_depth.is_some() || bookmark_matches(node, needle));
-                if expanded_depth.is_none() && self.search_expanded.contains(&node.id) {
-                    expanded_depth = Some(depth);
-                }
-                (node, depth, matched)
-            })
-            .collect();
-        retain_matches_and_ancestors(rows, |(_, depth, _)| *depth, |(_, _, matched)| *matched)
+        filtered_bookmark_rows(&self.tree, root, needle, &self.search_expanded)
     }
 
     pub(super) fn reset_search_folders(&mut self) {
@@ -215,6 +199,29 @@ fn walk_bookmark_rows(
         has_children && descend(node)
     });
     rows
+}
+
+fn filtered_bookmark_rows<'a>(
+    tree: &'a Bookmarks,
+    root: Option<BookmarkId>,
+    needle: &str,
+    expanded: &HashSet<BookmarkId>,
+) -> Vec<(&'a Node, usize, bool)> {
+    let mut expanded_depth = None;
+    let mut rows = Vec::new();
+    tree.visit_rows(root, |node, depth, has_children| {
+        if expanded_depth.is_some_and(|parent_depth| depth <= parent_depth) {
+            expanded_depth = None;
+        }
+        let matched = node.kind != Kind::Separator
+            && (expanded_depth.is_some() || bookmark_matches(node, needle));
+        if expanded_depth.is_none() && expanded.contains(&node.id) {
+            expanded_depth = Some(depth);
+        }
+        rows.push((node, depth, matched));
+        has_children
+    });
+    retain_matches_and_ancestors(rows, |(_, depth, _)| *depth, |(_, _, matched)| *matched)
 }
 
 pub(super) fn count_bookmark_search_results(
@@ -743,9 +750,67 @@ mod tests {
     use std::fs;
     use std::rc::Rc;
 
-    use super::{BookmarkStore, count_bookmark_search_results, prune_bookmark_icon_cache};
+    use super::{
+        BookmarkStore, count_bookmark_search_results, filtered_bookmark_rows,
+        prune_bookmark_icon_cache,
+    };
     use crate::bookmarks::{Bookmarks, Kind, MENU, OTHER};
     use std::collections::{HashMap, HashSet};
+
+    #[test]
+    fn expanded_search_folders_show_descendants_but_not_separators_or_unrelated_branches() {
+        let mut tree = Bookmarks::default();
+        let add_folder = |tree: &mut Bookmarks, parent, title: &str| {
+            tree.insert(parent, Kind::Folder, title.into(), None, 1)
+                .unwrap()
+        };
+        let outer = add_folder(&mut tree, OTHER, "Atlas");
+        let nested = add_folder(&mut tree, outer, "Nested");
+        let other = add_folder(&mut tree, OTHER, "Other");
+        let later = add_folder(&mut tree, OTHER, "Atlas again");
+        for (parent, title) in [
+            (nested, "Notes"),
+            (outer, "Index"),
+            (other, "Hidden"),
+            (later, "Appendix"),
+        ] {
+            tree.insert(
+                parent,
+                Kind::Bookmark,
+                title.into(),
+                Some("https://example.test/".into()),
+                2,
+            )
+            .unwrap();
+        }
+        tree.insert(nested, Kind::Separator, String::new(), None, 2)
+            .unwrap();
+        let project = |expanded: &HashSet<_>| {
+            filtered_bookmark_rows(&tree, Some(OTHER), "atlas", expanded)
+                .into_iter()
+                .map(|(node, depth, matched)| (node.title.as_str(), depth, matched))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            project(&HashSet::new()),
+            [("Atlas", 0, true), ("Atlas again", 0, true)]
+        );
+        assert_eq!(
+            project(&HashSet::from([outer, nested, later])),
+            [
+                ("Atlas", 0, true),
+                ("Nested", 1, true),
+                ("Notes", 2, true),
+                ("Index", 1, true),
+                ("Atlas again", 0, true),
+                ("Appendix", 1, true)
+            ]
+        );
+        assert_eq!(
+            count_bookmark_search_results(&tree, Some(OTHER), "atlas", false),
+            2
+        );
+    }
 
     #[test]
     fn search_count_treats_a_matched_folder_as_one_tree_result() {
