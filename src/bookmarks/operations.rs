@@ -347,18 +347,7 @@ impl Bookmarks {
             .checked_add(originals.len() as u64)
             .context("bookmark IDs exhausted")?;
         let mut copies = clone_bookmark_branches(originals, self.next_id..next_id, parent);
-        let mut end = slot;
-        for node in copies.iter_mut().filter(|node| node.parent == Some(parent)) {
-            node.index = end;
-            end += 1;
-        }
-        for node in self
-            .nodes
-            .iter_mut()
-            .filter(|node| node.parent == Some(parent) && node.index >= slot)
-        {
-            node.index += end - slot;
-        }
+        place_new_siblings(&mut self.nodes, &mut copies, parent, slot);
         self.nodes.extend(copies);
         self.next_id = next_id;
         Ok(())
@@ -527,20 +516,8 @@ impl Bookmarks {
             return Ok(());
         }
         let slot = self.drop_slot(target)?;
-        let appended_at = self.nodes[first_new].index;
         let (existing, appended) = self.nodes.split_at_mut(first_new);
-        for node in existing
-            .iter_mut()
-            .filter(|node| node.parent == Some(parent) && node.index >= slot)
-        {
-            node.index += entries.len();
-        }
-        for node in appended
-            .iter_mut()
-            .filter(|node| node.parent == Some(parent))
-        {
-            node.index = slot + (node.index - appended_at);
-        }
+        place_new_siblings(existing, appended, parent, slot);
         Ok(())
     }
 
@@ -681,6 +658,30 @@ impl Bookmarks {
             }
         }
         tabs
+    }
+}
+
+/// New sibling roots arrive in display order, interleaved with their descendants.
+fn place_new_siblings(
+    existing: &mut [Node],
+    appended: &mut [Node],
+    parent: BookmarkId,
+    slot: usize,
+) {
+    let mut end = slot;
+    for node in appended
+        .iter_mut()
+        .filter(|node| node.parent == Some(parent))
+    {
+        node.index = end;
+        end += 1;
+    }
+    let count = end - slot;
+    for node in existing
+        .iter_mut()
+        .filter(|node| node.parent == Some(parent) && node.index >= slot)
+    {
+        node.index += count;
     }
 }
 
