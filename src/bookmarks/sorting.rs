@@ -39,13 +39,17 @@ impl Bookmarks {
         compare: impl Fn(&Node, &Node) -> Ordering,
         by: Sort,
     ) -> HashMap<BookmarkId, usize> {
-        let children = self.child_lists();
-        let mut groups = selected_groups(self, ids, expanded, &children, by);
+        let mut children = self.unordered_child_lists(|_| true);
+        let mut groups = selected_groups(self, ids, expanded, &mut children, by);
         groups.retain(|_, nodes| nodes.len() > 1);
         groups
             .into_iter()
             .flat_map(|(parent, nodes)| {
-                sorted_siblings(&children[&parent], nodes, &compare)
+                let siblings = children
+                    .get_mut(&parent)
+                    .expect("selected siblings have a parent");
+                siblings.sort_by_key(|node| node.index);
+                sorted_siblings(siblings, nodes, &compare)
                     .into_iter()
                     .zip(0..)
             })
@@ -57,7 +61,7 @@ fn selected_groups<'a>(
     tree: &'a Bookmarks,
     ids: &[BookmarkId],
     expanded: impl Fn(BookmarkId) -> bool,
-    children: &HashMap<BookmarkId, Vec<&'a Node>>,
+    children: &mut HashMap<BookmarkId, Vec<&'a Node>>,
     by: Sort,
 ) -> HashMap<BookmarkId, Vec<&'a Node>> {
     let mut groups: HashMap<_, Vec<_>> = HashMap::new();
@@ -68,8 +72,9 @@ fn selected_groups<'a>(
             continue;
         }
         if expanded(node.id)
-            && let Some(descendants) = children.get(&node.id)
+            && let Some(descendants) = children.get_mut(&node.id)
         {
+            descendants.sort_by_key(|node| node.index);
             todo.extend(descendants.iter().copied());
         }
         let sortable = node.kind != Kind::Separator && (by != Sort::Url || node.url.is_some());
@@ -225,6 +230,32 @@ mod tests {
         assert_eq!(ids(&tree, left), [a, z, middle]);
         assert_eq!(ids(&tree, right), [first, b, y]);
         assert_eq!(ids(&tree, OTHER), [left, right]);
+    }
+
+    #[test]
+    fn sorting_visits_expanded_children_in_reverse_display_order_after_reordering() {
+        let mut tree = Bookmarks::default();
+        let folder = tree
+            .insert(OTHER, Kind::Folder, "Folder".into(), None, 1)
+            .unwrap();
+        let z = link(&mut tree, folder, "Z", "https://z.test");
+        let a = link(&mut tree, folder, "A", "https://a.test");
+        let middle = link(&mut tree, folder, "M", "https://m.test");
+        tree.move_to(middle, super::super::Drop::Before(z)).unwrap();
+        let visits = std::cell::RefCell::new(Vec::new());
+        tree.sort_selected(
+            &[folder],
+            |id| {
+                visits.borrow_mut().push(id);
+                id == folder
+            },
+            Sort::Title,
+            false,
+        )
+        .unwrap();
+        assert_eq!(visits.into_inner(), [folder, a, z, middle]);
+        assert_eq!(ids(&tree, folder), [a, middle, z]);
+        tree.validate().unwrap();
     }
 
     #[test]
