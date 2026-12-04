@@ -114,6 +114,17 @@ mod tests {
     }
 
     #[test]
+    fn sorting_nested_session_branches_preserves_their_preorder() {
+        let depth: TabId = 2048;
+        let chain = (1..=depth).map(|id| node(id, (id > 1).then(|| id - 1)));
+        let mut tree = TabTree::from_session(chain.chain([node(depth + 1, None)]));
+        tree.sort_subtrees(&[1, depth + 1], |a, b| b.cmp(&a));
+        let expected: Vec<_> = std::iter::once(depth + 1).chain(1..=depth).collect();
+        assert_eq!(tree.ordered_ids().collect::<Vec<_>>(), expected);
+        assert_eq!(tree.parent_tab(depth), Some(depth - 1));
+    }
+
+    #[test]
     fn restored_preorder_keeps_pins_and_nested_folds() {
         let nodes = [
             SessionNode {

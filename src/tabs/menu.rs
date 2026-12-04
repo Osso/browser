@@ -284,6 +284,18 @@ mod tests {
     }
 
     #[test]
+    fn sorting_subtrees_reorders_siblings_at_each_level() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelStart);
+        for (id, parent) in [(2, 1), (3, 2), (5, 2), (4, 1)] {
+            tree.insert(id, 0, Placement::LastChildOf(parent));
+        }
+        tree.sort_subtrees(&[1], |a, b| b.cmp(&a));
+        assert_eq!(tree.ordered_ids().collect::<Vec<_>>(), [1, 4, 2, 5, 3]);
+        assert_eq!(tree.branch(2), [2, 5, 3]);
+    }
+
+    #[test]
     fn sorting_subtrees_keeps_single_child_groups_attached_to_sorted_roots() {
         let mut tree = TabTree::new();
         for root in [1, 4] {
@@ -852,7 +864,14 @@ impl TabTree {
     fn rebuild_preorder(&mut self, order: &HashMap<usize, Vec<usize>>) {
         let groups = self.nodes_by_parent();
         let mut nodes = Vec::with_capacity(self.nodes.len());
-        self.append_sorted_branches(&groups[&None], &groups, order, &mut nodes);
+        let mut pending: Vec<_> = sorted_slots(&groups[&None], order).rev().collect();
+        while let Some(index) = pending.pop() {
+            let node = &self.nodes[index];
+            nodes.push(node.clone());
+            if let Some(children) = groups.get(&Some(node.id)) {
+                pending.extend(sorted_slots(children, order).rev());
+            }
+        }
         self.nodes = nodes;
     }
 
@@ -880,27 +899,19 @@ impl TabTree {
         }
         groups
     }
+}
 
-    fn append_sorted_branches(
-        &self,
-        slots: &[usize],
-        groups: &HashMap<Option<TabId>, Vec<usize>>,
-        order: &HashMap<usize, Vec<usize>>,
-        output: &mut Vec<Node>,
-    ) {
-        let sorted = slots.iter().flat_map(|slot| {
-            order
-                .get(slot)
-                .map_or_else(|| std::slice::from_ref(slot), Vec::as_slice)
-        });
-        for &index in sorted {
-            let node = &self.nodes[index];
-            output.push(node.clone());
-            if let Some(children) = groups.get(&Some(node.id)) {
-                self.append_sorted_branches(children, groups, order, output);
-            }
-        }
-    }
+fn sorted_slots<'a>(
+    slots: &'a [usize],
+    order: &'a HashMap<usize, Vec<usize>>,
+) -> impl DoubleEndedIterator<Item = usize> + 'a {
+    slots.iter().flat_map(|slot| {
+        order
+            .get(slot)
+            .map_or_else(|| std::slice::from_ref(slot), Vec::as_slice)
+            .iter()
+            .copied()
+    })
 }
 
 fn sibling_key(node: &Node, panel_pins: bool) -> Siblings {
