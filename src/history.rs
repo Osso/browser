@@ -1281,6 +1281,50 @@ mod tests {
     }
 
     #[test]
+    fn deleting_a_large_selection_removes_only_matches_and_ignores_it_on_retry() {
+        let temp = TempHistory::new();
+        let mut history = temp.open();
+        for index in 0..70 {
+            let url = format!("https://notes.test/{index}");
+            history
+                .record_visit(&url, &format!("Note {index}"), at(1000 + index))
+                .unwrap();
+        }
+        let selected: Vec<_> = history
+            .visits
+            .iter()
+            .filter(|visit| visit.id % 2 == 0)
+            .cloned()
+            .collect();
+        assert_eq!(selected.len(), 35);
+        history.delete_visits(&selected).unwrap();
+        let remaining = |store: &History| {
+            store
+                .days("", at(3000), |_| 0)
+                .into_iter()
+                .flat_map(|day| day.visits)
+                .map(|visit| visit.title)
+                .collect::<Vec<_>>()
+        };
+        let expected: Vec<_> = (0..70)
+            .rev()
+            .filter(|index| index % 2 == 1)
+            .map(|index| format!("Note {index}"))
+            .collect();
+        assert_eq!(remaining(&history), expected);
+        let before = fs::read(&temp.path).unwrap();
+
+        let blocked = temp.dir.join("blocked");
+        fs::create_dir(&blocked).unwrap();
+        history.path = blocked;
+        history.delete_visits(&selected).unwrap();
+        assert_eq!(remaining(&history), expected);
+        assert_eq!(fs::read(&temp.path).unwrap(), before);
+        drop(history);
+        assert_eq!(remaining(&temp.open()), expected);
+    }
+
+    #[test]
     fn failed_history_rewrite_keeps_loaded_visits_and_indexes() {
         let temp = TempHistory::new();
         let mut history = temp.open();
