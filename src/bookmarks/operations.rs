@@ -261,12 +261,24 @@ impl Bookmarks {
     }
 
     pub fn recent(&self, root: Option<BookmarkId>) -> Vec<&Node> {
-        let roots = root.map_or_else(
-            || ROOTS.iter().map(|&(id, _)| id).collect(),
-            |root| vec![root],
-        );
-        let mut rows = self.ordered_selection(&roots, true);
-        rows.retain(|node| node.kind == Kind::Bookmark);
+        if let Some(id) = root {
+            let Some(node) = self.node(id) else {
+                return Vec::new();
+            };
+            if node.kind != Kind::Folder {
+                return (node.kind == Kind::Bookmark)
+                    .then_some(node)
+                    .into_iter()
+                    .collect();
+            }
+        }
+        let mut rows = Vec::new();
+        self.visit_rows(root, |node, _, _| {
+            if node.kind == Kind::Bookmark {
+                rows.push(node);
+            }
+            true
+        });
         rows.sort_by_key(|node| std::cmp::Reverse(node.added));
         rows
     }
@@ -1368,6 +1380,43 @@ mod tests {
         assert_eq!(tree.children(branch)[0].id, nested);
         assert_eq!(tree.children(nested)[0].id, leaf);
         tree.validate().unwrap();
+    }
+
+    #[test]
+    fn recent_bookmarks_preserve_tree_order_for_equal_timestamps_and_scoped_links() {
+        use super::super::{MENU, TOOLBAR};
+
+        let mut tree = Bookmarks::default();
+        let folder = tree
+            .insert(TOOLBAR, Kind::Folder, "Folder".into(), None, 1)
+            .unwrap();
+        let add_link = |tree: &mut Bookmarks, parent, title: &str| {
+            tree.insert(
+                parent,
+                Kind::Bookmark,
+                title.into(),
+                Some(format!("https://example.test/{title}")),
+                10,
+            )
+            .unwrap()
+        };
+        let other = add_link(&mut tree, OTHER, "other");
+        let nested = add_link(&mut tree, folder, "nested");
+        let menu = add_link(&mut tree, MENU, "menu");
+        let separator = tree
+            .insert(folder, Kind::Separator, String::new(), None, 10)
+            .unwrap();
+        let recent = |root| {
+            tree.recent(root)
+                .into_iter()
+                .map(|node| node.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(recent(None), [nested, menu, other]);
+        assert_eq!(recent(Some(folder)), [nested]);
+        assert_eq!(recent(Some(nested)), [nested]);
+        assert!(recent(Some(separator)).is_empty());
+        assert!(recent(Some(999)).is_empty());
     }
 
     #[test]
