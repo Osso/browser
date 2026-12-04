@@ -11,8 +11,8 @@ pub(super) struct Timeline {
 }
 
 struct SearchTerms {
-    title: String,
-    url: String,
+    title: Option<String>,
+    url: Option<String>,
     host: Option<String>,
 }
 
@@ -37,7 +37,7 @@ impl Timeline {
     }
 
     pub(super) fn update_title(&mut self, index: usize, title: &str) {
-        self.terms[index].title = title.to_lowercase();
+        self.terms[index].title = lowercase_search_key(title);
     }
 
     pub(super) fn between<'a>(
@@ -72,7 +72,7 @@ impl Timeline {
         self.ordered[..end]
             .iter()
             .rev()
-            .filter(move |&&index| self.terms[index].matches(&needle, domain))
+            .filter(move |&&index| self.terms[index].matches(&visits[index], &needle, domain))
             .skip(skip_matches)
             .map(|&index| &visits[index])
     }
@@ -81,19 +81,37 @@ impl Timeline {
 impl From<&Visit> for SearchTerms {
     fn from(visit: &Visit) -> Self {
         Self {
-            title: visit.title.to_lowercase(),
-            url: visit.url.to_lowercase(),
+            title: lowercase_search_key(&visit.title),
+            url: lowercase_search_key(&visit.url),
             host: visit_host(&visit.url),
         }
     }
 }
 
+// Lowercase ASCII text already has the representation needed for search.
+fn lowercase_search_key(text: &str) -> Option<String> {
+    if text
+        .bytes()
+        .all(|byte| byte.is_ascii() && !byte.is_ascii_uppercase())
+    {
+        None
+    } else {
+        Some(text.to_lowercase())
+    }
+}
+
 impl SearchTerms {
-    fn matches(&self, needle: &str, domain: Option<&str>) -> bool {
+    fn matches(&self, visit: &Visit, needle: &str, domain: Option<&str>) -> bool {
         if let Some(domain) = domain {
             return self.host.as_deref() == Some(domain);
         }
-        needle.is_empty() || self.title.contains(needle) || self.url.contains(needle)
+        needle.is_empty()
+            || self
+                .title
+                .as_deref()
+                .unwrap_or(&visit.title)
+                .contains(needle)
+            || self.url.as_deref().unwrap_or(&visit.url).contains(needle)
     }
 }
 

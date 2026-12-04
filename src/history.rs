@@ -699,6 +699,42 @@ mod tests {
     }
 
     #[test]
+    fn history_search_handles_ascii_unicode_and_updated_title_keys() {
+        let temp = TempHistory::new();
+        let mut history = temp.open();
+        history
+            .record_visit("https://notes.test/atlas", "quiet atlas", at(1000))
+            .unwrap();
+        history
+            .record_visit("https://notes.test/MÜNCHEN", "CAFÉ Guide", at(2000))
+            .unwrap();
+        let titles = |history: &History, query: &str| {
+            history
+                .days(query, at(3000), |_| 0)
+                .into_iter()
+                .flat_map(|day| day.visits)
+                .map(|visit| visit.title)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(titles(&history, "ATLAS"), ["quiet atlas"]);
+        assert_eq!(titles(&history, "café"), ["CAFÉ Guide"]);
+        assert_eq!(titles(&history, "münchen"), ["CAFÉ Guide"]);
+        history
+            .update_title("https://notes.test/atlas", "ÉTUDE", false)
+            .unwrap();
+        assert_eq!(titles(&history, "étude"), ["ÉTUDE"]);
+        history
+            .update_title("https://notes.test/atlas", "plain text", false)
+            .unwrap();
+        assert_eq!(titles(&history, "PLAIN"), ["plain text"]);
+        assert!(titles(&history, "étude").is_empty());
+        drop(history);
+        let reopened = temp.open();
+        assert_eq!(titles(&reopened, "café"), ["CAFÉ Guide"]);
+        assert_eq!(titles(&reopened, "PLAIN"), ["plain text"]);
+    }
+
+    #[test]
     fn extreme_millisecond_visits_keep_their_order_and_local_day_counts() {
         for (older, offset_seconds, local_day) in [
             (i64::MIN, -3600, -106_751_991_168),
