@@ -778,12 +778,9 @@ fn match_saved_entries(
             Some(siblings[slot])
         })
         .collect();
-    let unused = siblings
-        .into_iter()
-        .zip(reused)
-        .filter_map(|(position, reused)| (!reused).then_some(position))
-        .collect();
-    (matches, unused)
+    let mut reused = reused.into_iter();
+    siblings.retain(|_| !reused.next().expect("one match flag per sibling"));
+    (matches, siblings)
 }
 
 fn is_first_matching_link(folder: &Node, child: &Node) -> bool {
@@ -2085,6 +2082,51 @@ mod tests {
             children.iter().map(|node| node.id).collect::<Vec<_>>(),
             [ids[1], ids[1] + 1, ids[0]]
         );
+        tree.validate().unwrap();
+    }
+
+    #[test]
+    fn refresh_reuses_same_name_folders_and_their_children_in_display_order() {
+        let folder = |id| TabBookmark {
+            url: None,
+            ..page(id, None, "Shared")
+        };
+        let mut tree = Bookmarks::default();
+        let original = SavedBookmark::from_tabs(
+            &[
+                folder(1),
+                page(2, Some(1), "first"),
+                folder(3),
+                page(4, Some(3), "second"),
+            ],
+            true,
+        );
+        tree.insert_saved(OTHER, &original, 1).unwrap();
+        let folders = tree.children(OTHER);
+        let (first, second) = (folders[0].id, folders[1].id);
+        let first_child = tree.children(first)[0].id;
+        let second_child = tree.children(second)[0].id;
+        tree.move_to(second, Drop::Before(first)).unwrap();
+
+        let updated = SavedBookmark::from_tabs(
+            &[
+                folder(5),
+                page(6, Some(5), "second"),
+                folder(7),
+                page(8, Some(7), "first"),
+            ],
+            true,
+        );
+        assert!(tree.refresh_saved(OTHER, &updated, 2).unwrap().is_empty());
+        let ids = |parent| {
+            tree.children(parent)
+                .into_iter()
+                .map(|node| node.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(OTHER), [second, first]);
+        assert_eq!(ids(first), [first_child]);
+        assert_eq!(ids(second), [second_child]);
         tree.validate().unwrap();
     }
 
