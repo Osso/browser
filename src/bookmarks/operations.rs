@@ -360,35 +360,40 @@ impl Bookmarks {
 
     pub fn delete_selected(&mut self, ids: &[BookmarkId]) -> Result<DeletedBookmarks> {
         let selected = self.ordered_selection(ids, true);
-        let removed: HashSet<_> = selected
+        let removed: HashMap<_, _> = selected
             .iter()
             .filter(|node| node.parent.is_some())
-            .map(|node| node.id)
+            .enumerate()
+            .map(|(index, node)| (node.id, index))
             .collect();
         ensure!(
-            ids.iter().all(|id| removed.contains(id)),
+            ids.iter().all(|id| removed.contains_key(id)),
             "bookmark is missing or is a root"
         );
         // Tree order gives each surviving parent a sorted list of the gaps to close.
         let mut gaps: HashMap<_, Vec<usize>> = HashMap::new();
         for node in &selected {
             if let Some(parent) = node.parent
-                && !removed.contains(&parent)
+                && !removed.contains_key(&parent)
             {
                 gaps.entry(parent).or_default().push(node.index);
             }
         }
-        let deleted = DeletedBookmarks(selected.into_iter().cloned().collect());
-        self.nodes.retain_mut(|node| {
-            if removed.contains(&node.id) {
-                return false;
-            }
-            if let Some(indices) = node.parent.and_then(|parent| gaps.get(&parent)) {
-                node.index -= indices.partition_point(|&index| index < node.index);
-            }
-            true
-        });
-        Ok(deleted)
+        // Move the owned rows into Undo, then restore their original tree order.
+        let mut deleted: Vec<_> = self
+            .nodes
+            .extract_if(.., |node| {
+                if removed.contains_key(&node.id) {
+                    return true;
+                }
+                if let Some(indices) = node.parent.and_then(|parent| gaps.get(&parent)) {
+                    node.index -= indices.partition_point(|&index| index < node.index);
+                }
+                false
+            })
+            .collect();
+        deleted.sort_unstable_by_key(|node| removed[&node.id]);
+        Ok(DeletedBookmarks(deleted))
     }
 
     pub fn restore_deleted(&mut self, deleted: &DeletedBookmarks) -> Result<()> {
@@ -1084,6 +1089,10 @@ mod tests {
         }
         let deleted = tree.delete_selected(&[d, nested, b, a, b]).unwrap();
         assert_eq!(deleted.len(), 4);
+        assert_eq!(
+            deleted.0.iter().map(|node| node.id).collect::<Vec<_>>(),
+            [a, b, nested, d]
+        );
         tree.save(&path).unwrap();
         let mut reopened = Bookmarks::load(&path).unwrap();
         let siblings = |tree: &Bookmarks| {
