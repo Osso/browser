@@ -85,13 +85,8 @@ impl TabTree {
     ) -> Option<TabId> {
         self.nodes
             .iter()
-            .find(|node| {
-                let stays = !node.pinned && node.panel == panel && !items.contains(&node.id);
-                stays
-                    && self
-                        .ancestors(node.id)
-                        .all(|parent| items.contains(&parent))
-            })
+            // All ancestors of the first surviving row precede it in this panel.
+            .find(|node| !node.pinned && node.panel == panel && !items.contains(&node.id))
             .map(|node| node.id)
     }
 
@@ -329,6 +324,27 @@ mod tests {
         let before = tree.clone();
         assert!(tree.move_command_tabs_to_edge(&[], 2, true).is_empty());
         assert_eq!(tree, before);
+    }
+
+    #[test]
+    fn moving_to_start_uses_the_first_surviving_deep_descendant() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        for id in 2..=40 {
+            tree.insert(id, 0, Placement::LastChildOf(id - 1));
+        }
+        tree.insert(41, 0, Placement::PanelEnd);
+        tree.insert(42, 1, Placement::PanelStart);
+        tree.set_pinned(42, true);
+        let moved = (1..=39).rev().collect::<Vec<_>>();
+        assert_eq!(
+            tree.move_command_tabs_to_edge(&moved, 0, true),
+            (1..=39).collect::<Vec<_>>()
+        );
+        assert_eq!(tree.panel_tab_ids(0, false), (1..=41).collect::<Vec<_>>());
+        assert_eq!(tree.parent(40), None);
+        assert_eq!(tree.parent(39), Some(38));
+        assert_eq!(tree.pinned(), [42]);
     }
 
     #[test]
