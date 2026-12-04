@@ -111,8 +111,10 @@ impl Containers {
         Ok(())
     }
 
+    /// Apply an edit only if the resulting configuration is valid.
     pub fn edit(&mut self, mut entry: Container) -> Result<ContainerId, String> {
-        if let Some(existing) = self
+        let mut draft = self.clone();
+        if let Some(existing) = draft
             .entries
             .iter_mut()
             .find(|existing| existing.id == entry.id)
@@ -120,18 +122,19 @@ impl Containers {
             *existing = entry.clone();
         } else {
             loop {
-                self.next_id = self
+                draft.next_id = draft
                     .next_id
                     .checked_add(1)
                     .ok_or("No container IDs remain")?;
-                entry.id = format!("identity-{}", self.next_id);
-                if self.find(&entry.id).is_none() {
+                entry.id = format!("identity-{}", draft.next_id);
+                if draft.find(&entry.id).is_none() {
                     break;
                 }
             }
-            self.entries.push(entry.clone());
+            draft.entries.push(entry.clone());
         }
-        self.validate()?;
+        draft.validate()?;
+        *self = draft;
         Ok(entry.id)
     }
 
@@ -388,6 +391,35 @@ sites = ["ACCOUNTS.GOOGLE.COM.", "127.0.0.1"]
             Some("accounts")
         );
         assert_eq!(config, before);
+    }
+
+    #[test]
+    fn rejecting_a_duplicate_site_keeps_the_original_container() {
+        let mut config = Containers::parse(CONFIG).unwrap();
+        let mut edited = config.find("accounts").unwrap().clone();
+        edited.name = "Renamed".into();
+        edited.sites = vec!["GOOGLE.COM.".into()];
+
+        let error = config.edit(edited).unwrap_err();
+
+        assert_eq!(error, "site \"google.com\" has more than one rule");
+        assert_eq!(config, Containers::parse(CONFIG).unwrap());
+    }
+
+    #[test]
+    fn rejecting_a_new_container_does_not_consume_its_id() {
+        let mut config = Containers::default();
+        let mut draft = Container::draft();
+        assert_eq!(
+            config.edit(draft.clone()).unwrap_err(),
+            "Enter a container name."
+        );
+        assert!(config.entries().is_empty());
+
+        draft.name = "Research".into();
+        let id = config.edit(draft).unwrap();
+        assert_eq!(id, "identity-1");
+        assert_eq!(config.find(&id).unwrap().name, "Research");
     }
 
     #[test]
