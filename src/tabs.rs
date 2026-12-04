@@ -494,13 +494,15 @@ impl TabTree {
         if self.nodes[index].panel == panel {
             return false;
         }
+        let parent = self.nodes[index].parent;
         if !self.nodes[index].pinned {
-            let end = self.branch_end_index(id);
+            let end = self.branch_end_at(index);
             self.reparent_direct_children(index, end);
         }
         self.nodes.remove(index);
         let destination = self.panel_end(panel);
         self.nodes.insert(destination, Node::new(id, panel, None));
+        self.clear_empty_fold(parent);
         true
     }
 
@@ -1698,6 +1700,25 @@ mod tests {
         assert_eq!(close_successor(&tree, 1, ClosePolicy::default()), Some(6));
         assert_eq!(close_successor(&tree, 6, ClosePolicy::default()), Some(5));
         assert_eq!(close_successor(&tree, 5, ClosePolicy::default()), Some(6));
+    }
+
+    #[test]
+    fn moving_last_child_to_another_panel_does_not_hide_future_children() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.fold(1);
+        assert!(tree.move_single_tab_to_panel_end(2, 1));
+        tree.insert(3, 0, Placement::LastChildOf(1));
+        assert_eq!(
+            tree.rows(0).iter().map(|row| row.id).collect::<Vec<_>>(),
+            [1, 3]
+        );
+        tree.insert(4, 0, Placement::LastChildOf(1));
+        tree.fold(1);
+        assert!(tree.move_single_tab_to_panel_end(3, 1));
+        assert!(tree.is_folded(1));
+        assert_eq!(tree.branch(1), [1, 4]);
     }
 
     #[test]

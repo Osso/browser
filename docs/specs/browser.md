@@ -335,6 +335,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] The list reveals new tabs by default (`tree_check.py`: `sticky_ancestor` adds enough tabs to overflow the list).
 - [ ] The user can keep an off-screen active tab visible, limit the number of sticky ancestors, or arrange them in a row.
 - [x] Folding hides descendants; rows report depth and descendant count (`tabs.rs`: `rows_hide_folded_descendants_and_report_branch_lengths`)
+- [x] Moving a tab's last child alone to another panel clears the empty branch's fold; moving one of several children preserves the fold (`tabs.rs`: `moving_last_child_to_another_panel_does_not_hide_future_children`).
 - [x] Pinning outdents children and removes the pinned tab from the tree; unpinning places it at the panel start (`tabs.rs`: `pinning_outdents_children_and_unpinning_starts_panel`)
 - [x] Branch moves support before, inside and after positions, and moving to another panel while preserving descendants (`tabs.rs`: `move_branch_before_inside_after_and_across_panels`)
 - [x] Drop targets resolve tree depth, sibling/child positions and panel end, including the gap before a first child (`tabs.rs`: `drop_target_resolves_first_child_sibling_outdent_end_and_inside`, `drop_before_a_row_uses_the_gap_above_it`)
