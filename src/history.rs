@@ -236,7 +236,7 @@ impl History {
         for stats in self.urls.values_mut() {
             stats.haystack = suggestion_haystack(&self.visits[stats.latest]);
         }
-        self.timeline = timeline::Timeline::new(&self.visits);
+        self.timeline = timeline::Timeline::new(&self.visits, self.urls.len());
     }
 
     fn push_visit(&mut self, visit: Visit) {
@@ -747,6 +747,38 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["second tie", "old"]
         );
+    }
+
+    #[test]
+    fn reopening_repeated_history_urls_preserves_canonical_domain_matches() {
+        let temp = TempHistory::new();
+        let mut history = temp.open();
+        let names = [
+            "https://NOTES.test:8443/a",
+            "https://notes.test/b",
+            "https://other.test/a",
+            "https://",
+        ];
+        for round in 0..10 {
+            for (index, url) in names.iter().enumerate() {
+                history
+                    .record_visit(
+                        url,
+                        &format!("Visit {round}-{index}"),
+                        at((round * 4 + index as u64) * 31_000),
+                    )
+                    .unwrap();
+            }
+        }
+        let query = |history: &History| {
+            history.page("ignored", Some("notes.test"), 0..30, at(2_000_000), |_| 0)
+        };
+        let original = query(&history);
+        assert_eq!(
+            original.0.iter().map(|day| day.visits.len()).sum::<usize>(),
+            20
+        );
+        assert_eq!(query(&temp.open()), original);
     }
 
     #[test]

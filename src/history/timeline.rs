@@ -1,7 +1,7 @@
 //! Keeps chronological and search keys outside the JSONL persistence model.
 
 use std::cmp::Reverse;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::{Visit, visit_host};
@@ -20,14 +20,26 @@ struct SearchTerms {
 }
 
 impl Timeline {
-    pub(super) fn new(visits: &[Visit]) -> Self {
+    pub(super) fn new(visits: &[Visit], distinct_urls: usize) -> Self {
         let mut ordered: Vec<_> = (0..visits.len()).collect();
         // Visit IDs are unique and break timestamp ties, so stability is unnecessary.
         ordered.sort_unstable_by_key(|&index| time_key(&visits[index]));
         let mut hosts = HashSet::new();
+        // Reuse parsed hosts when visits substantially outnumber distinct URLs.
+        let mut parsed =
+            (distinct_urls < visits.len() / 2).then(|| HashMap::with_capacity(distinct_urls));
         let terms = visits
             .iter()
-            .map(|visit| SearchTerms::new(visit, &mut hosts))
+            .map(|visit| {
+                let host = match &mut parsed {
+                    Some(cache) => cache
+                        .entry(visit.url.as_str())
+                        .or_insert_with(|| parse_host(&visit.url, &mut hosts))
+                        .clone(),
+                    None => parse_host(&visit.url, &mut hosts),
+                };
+                SearchTerms::new(visit, host)
+            })
             .collect();
         Self {
             ordered,
@@ -45,7 +57,8 @@ impl Timeline {
             .ordered
             .partition_point(|&other| time_key(&visits[other]) <= key);
         self.ordered.insert(at, index);
-        self.terms.push(SearchTerms::new(visit, &mut self.hosts));
+        let host = parse_host(&visit.url, &mut self.hosts);
+        self.terms.push(SearchTerms::new(visit, host));
     }
 
     pub(super) fn update_title(&mut self, index: usize, title: &str) {
@@ -98,13 +111,17 @@ impl Timeline {
 }
 
 impl SearchTerms {
-    fn new(visit: &Visit, hosts: &mut HashSet<Rc<str>>) -> Self {
+    fn new(visit: &Visit, host: Option<Rc<str>>) -> Self {
         Self {
             title: lowercase_search_key(&visit.title),
             url: lowercase_search_key(&visit.url),
-            host: visit_host(&visit.url).map(|host| intern_host(hosts, &host)),
+            host,
         }
     }
+}
+
+fn parse_host(url: &str, hosts: &mut HashSet<Rc<str>>) -> Option<Rc<str>> {
+    visit_host(url).map(|host| intern_host(hosts, &host))
 }
 
 fn intern_host(hosts: &mut HashSet<Rc<str>>, host: &str) -> Rc<str> {
