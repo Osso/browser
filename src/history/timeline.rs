@@ -58,9 +58,16 @@ impl Timeline {
         let index = visits.len() - 1;
         let visit = &visits[index];
         let key = time_key(visit);
-        let at = self
+        let at_end = self
             .ordered
-            .partition_point(|&other| time_key(&visits[other]) <= key);
+            .last()
+            .is_none_or(|&last| time_key(&visits[last]) <= key);
+        let at = if at_end {
+            self.ordered.len()
+        } else {
+            self.ordered
+                .partition_point(|&other| time_key(&visits[other]) <= key)
+        };
         self.ordered.insert(at, index);
         let url = UrlSearchTerms::new(&visit.url, &mut self.hosts);
         self.terms.push(SearchTerms::new(visit, url));

@@ -727,6 +727,39 @@ mod tests {
     }
 
     #[test]
+    fn live_history_inserts_new_older_and_tied_visits_in_replay_order() {
+        let temp = TempHistory::new();
+        fs::write(
+            &temp.path,
+            r#"{"t":2000,"t_us":2000500,"url":"https://notes.test/imported","title":"imported"}"#,
+        )
+        .unwrap();
+        let mut history = temp.open();
+        for (time, title) in [
+            (3000, "newest"),
+            (1000, "older"),
+            (2000, "first"),
+            (2000, "second"),
+        ] {
+            history
+                .record_visit(&format!("https://notes.test/{title}"), title, at(time))
+                .unwrap();
+        }
+        let ordered_titles = |history: &History| {
+            history
+                .days("", at(4000), |_| 0)
+                .into_iter()
+                .flat_map(|day| day.visits)
+                .map(|visit| visit.title)
+                .collect::<Vec<_>>()
+        };
+        let expected = ["newest", "imported", "first", "second", "older"];
+        assert_eq!(ordered_titles(&history), expected);
+        drop(history);
+        assert_eq!(ordered_titles(&temp.open()), expected);
+    }
+
+    #[test]
     fn reopened_history_orders_out_of_order_records_and_equal_timestamps() {
         let temp = TempHistory::new();
         fs::write(
