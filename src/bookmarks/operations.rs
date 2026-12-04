@@ -112,37 +112,44 @@ impl Bookmarks {
         if ids.is_empty() {
             return Vec::new();
         }
-        if let [id] = ids {
+        let stack = if let [id] = ids {
             let Some(node) = self.node(*id) else {
                 return Vec::new();
             };
             if !descendants || node.kind != Kind::Folder {
                 return vec![node];
             }
-        }
+            vec![(node, true)]
+        } else {
+            ROOTS
+                .iter()
+                .rev()
+                .filter_map(|(id, _)| self.node(*id))
+                .map(|node| (node, false))
+                .collect()
+        };
+        self.walk_ordered_selection(ids, descendants, stack)
+    }
+
+    fn walk_ordered_selection<'a>(
+        &'a self,
+        ids: &[BookmarkId],
+        descendants: bool,
+        mut stack: Vec<(&'a Node, bool)>,
+    ) -> Vec<&'a Node> {
         let ids: HashSet<_> = ids.iter().copied().collect();
-        let children = self.child_lists();
+        let mut children = self.unordered_child_lists(|_| true);
         let mut ordered = Vec::new();
-        let mut stack: Vec<_> = ROOTS
-            .iter()
-            .rev()
-            .filter_map(|(id, _)| self.node(*id))
-            .map(|node| (node, false))
-            .collect();
         while let Some((node, inherited)) = stack.pop() {
             let selected = ids.contains(&node.id);
             if selected || inherited {
                 ordered.push(node);
             }
             let include_children = descendants && (selected || inherited);
-            stack.extend(
-                children
-                    .get(&node.id)
-                    .into_iter()
-                    .flatten()
-                    .rev()
-                    .map(|&child| (child, include_children)),
-            );
+            if let Some(branch) = children.get_mut(&node.id) {
+                branch.sort_by_key(|node| node.index);
+                stack.extend(branch.iter().rev().map(|&child| (child, include_children)));
+            }
         }
         ordered
     }
@@ -1114,6 +1121,61 @@ mod tests {
         assert_eq!(selected(&[separator], true), [separator]);
         assert!(selected(&[999], true).is_empty());
         assert!(selected(&[], true).is_empty());
+    }
+
+    #[test]
+    fn scoped_selection_visits_moved_descendants_in_display_order() {
+        let mut tree = Bookmarks::default();
+        let early = tree
+            .insert(
+                OTHER,
+                Kind::Bookmark,
+                "early".into(),
+                Some("https://example.test/early".into()),
+                1,
+            )
+            .unwrap();
+        let folder = tree
+            .insert(OTHER, Kind::Folder, "scope".into(), None, 1)
+            .unwrap();
+        let child = tree
+            .insert(
+                folder,
+                Kind::Bookmark,
+                "child".into(),
+                Some("https://example.test/child".into()),
+                1,
+            )
+            .unwrap();
+        let other = tree
+            .insert(
+                OTHER,
+                Kind::Bookmark,
+                "other".into(),
+                Some("https://example.test/other".into()),
+                1,
+            )
+            .unwrap();
+        tree.move_to(early, Drop::Inside(folder)).unwrap();
+        tree.move_to(other, Drop::Before(folder)).unwrap();
+        let ids = |selected: &[u64]| {
+            tree.ordered_selection(selected, true)
+                .iter()
+                .map(|node| node.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&[folder]), [folder, child, early]);
+        assert_eq!(ids(&[OTHER]), [OTHER, other, folder, child, early]);
+        assert_eq!(ids(&[folder, other, early]), [other, folder, child, early]);
+        let visits = std::cell::RefCell::new(Vec::new());
+        assert_eq!(
+            tree.count_matching_links(Some(folder), |node| {
+                visits.borrow_mut().push(node.id);
+                true
+            }),
+            2
+        );
+        assert_eq!(visits.into_inner(), [child, early]);
     }
 
     #[test]
