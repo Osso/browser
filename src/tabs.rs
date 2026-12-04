@@ -418,8 +418,7 @@ impl TabTree {
             return false;
         };
         let end = self.branch_end_at(index);
-        let ids: Vec<_> = self.nodes[index..end].iter().map(|node| node.id).collect();
-        if !self.validate_drop(drop, &ids) {
+        if !self.validate_drop(drop, index..end) {
             return false;
         }
         let parent = self.nodes[index].parent;
@@ -429,21 +428,15 @@ impl TabTree {
         true
     }
 
-    fn validate_drop(&self, drop: Drop, branch_ids: &[TabId]) -> bool {
-        if drop
-            .parent
-            .is_some_and(|parent| branch_ids.contains(&parent))
-            || drop
-                .before
-                .is_some_and(|before| branch_ids.contains(&before))
-        {
-            return false;
-        }
+    fn validate_drop(&self, drop: Drop, branch: std::ops::Range<usize>) -> bool {
         if let Some(parent) = drop.parent {
             let Some(parent_index) = self.index(parent) else {
                 return false;
             };
-            if self.nodes[parent_index].panel != drop.panel || self.nodes[parent_index].pinned {
+            if branch.contains(&parent_index)
+                || self.nodes[parent_index].panel != drop.panel
+                || self.nodes[parent_index].pinned
+            {
                 return false;
             }
         }
@@ -451,7 +444,8 @@ impl TabTree {
             let Some(before_index) = self.index(before) else {
                 return false;
             };
-            if self.nodes[before_index].parent != drop.parent
+            if branch.contains(&before_index)
+                || self.nodes[before_index].parent != drop.parent
                 || self.nodes[before_index].panel != drop.panel
             {
                 return false;
@@ -1934,8 +1928,11 @@ mod tests {
         tree.insert(6, 1, Placement::PanelEnd);
         let original = tree.clone();
         for (parent, before) in [
+            (Some(2), None),
+            (None, Some(2)),
             (Some(3), None),
             (None, Some(3)),
+            (Some(99), None),
             (Some(6), None),
             (None, Some(4)),
             (None, Some(99)),
