@@ -229,7 +229,7 @@ impl History {
             title: title.to_owned(),
             kind: None,
         };
-        self.append_record(&record)?;
+        append_record(&self.path, &record)?;
         self.push_visit(Visit::from_record(self.next_id, record));
         self.next_id += 1;
         Ok(())
@@ -254,16 +254,6 @@ impl History {
         self.timeline.insert_last(&self.visits, previous);
     }
 
-    fn refresh_haystack(&mut self, index: usize) {
-        let visit = &self.visits[index];
-        let Some(stats) = self.urls.get_mut(&visit.url) else {
-            return;
-        };
-        if stats.latest == index {
-            stats.haystack = suggestion_haystack(visit);
-        }
-    }
-
     /// Updates a finished visit only. Titles reported during navigation
     /// belong to the upcoming visit, not a previous visit to the same URL.
     pub fn update_title(&mut self, url: &str, title: &str, loading: bool) -> Result<(), String> {
@@ -274,24 +264,24 @@ impl History {
     }
 
     fn update_latest_title(&mut self, url: &str, title: &str) -> Result<(), String> {
-        let Some(index) = self.urls.get(url).map(|stats| stats.latest) else {
+        let Some(stats) = self.urls.get_mut(url) else {
             return Ok(());
         };
-        if self.visits[index].title == title {
+        let visit = &mut self.visits[stats.latest];
+        if visit.title == title {
             return Ok(());
         }
-        let timestamp_ms = self.visits[index].timestamp_ms;
         let record = Record {
-            timestamp_ms,
+            timestamp_ms: visit.timestamp_ms,
             t_us: None,
             url: url.to_owned(),
             title: title.to_owned(),
             kind: Some("title".to_owned()),
         };
-        self.append_record(&record)?;
-        self.visits[index].title = title.to_owned();
-        self.refresh_haystack(index);
-        self.timeline.update_title(index, title);
+        append_record(&self.path, &record)?;
+        visit.title = record.title;
+        stats.haystack = suggestion_haystack(visit);
+        self.timeline.update_title(stats.latest, title);
         Ok(())
     }
 
@@ -358,27 +348,26 @@ impl History {
             .collect();
         Suggestions { autofill, visits }
     }
+}
 
-    fn append_record(&self, record: &Record) -> Result<(), String> {
-        let mut file = OpenOptions::new()
-            .create(true)
-            .read(true)
-            .append(true)
-            .open(&self.path)
-            .map_err(|error| format!("append history file {}: {error}", self.path.display()))?;
-        let mut line = Vec::new();
-        if needs_line_separator(&file)
-            .map_err(|error| format!("read end of history file {}: {error}", self.path.display()))?
-        {
-            line.push(b'\n');
-        }
-        serde_json::to_writer(&mut line, record).map_err(|error| {
-            format!("encode history record for {}: {error}", self.path.display())
-        })?;
+fn append_record(path: &Path, record: &Record) -> Result<(), String> {
+    let mut file = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .append(true)
+        .open(path)
+        .map_err(|error| format!("append history file {}: {error}", path.display()))?;
+    let mut line = Vec::new();
+    if needs_line_separator(&file)
+        .map_err(|error| format!("read end of history file {}: {error}", path.display()))?
+    {
         line.push(b'\n');
-        file.write_all(&line)
-            .map_err(|error| format!("append history record to {}: {error}", self.path.display()))
     }
+    serde_json::to_writer(&mut line, record)
+        .map_err(|error| format!("encode history record for {}: {error}", path.display()))?;
+    line.push(b'\n');
+    file.write_all(&line)
+        .map_err(|error| format!("append history record to {}: {error}", path.display()))
 }
 
 #[derive(Default)]
@@ -1574,6 +1563,42 @@ mod tests {
                 .collect::<Vec<_>>(),
             [(1_000_000, "New"), (1_030_001, "Separate")]
         );
+    }
+
+    #[test]
+    fn failed_title_append_leaves_history_search_and_suggestions_unchanged() {
+        let temp = TempHistory::new();
+        let mut history = temp.open();
+        let url = "https://notes.test/page";
+        let now = at(2_000);
+        history
+            .record_visit(url, "Original title", at(1_000))
+            .unwrap();
+        let original = fs::read(&temp.path).unwrap();
+        let days = history.days("original title", now, |_| 0);
+        let suggestions = history.suggestions("original title", 10, now);
+        assert_eq!(days[0].visits[0].title, "Original title");
+        assert_eq!(suggestions.visits[0].title, "Original title");
+
+        let blocked = temp.dir.join("blocked");
+        fs::create_dir(&blocked).unwrap();
+        history.path = blocked;
+        assert!(
+            history
+                .update_title(url, "Replacement title", false)
+                .is_err()
+        );
+
+        assert_eq!(history.days("original title", now, |_| 0), days);
+        assert_eq!(history.suggestions("original title", 10, now), suggestions);
+        assert!(history.days("replacement title", now, |_| 0).is_empty());
+        assert!(
+            history
+                .suggestions("replacement title", 10, now)
+                .visits
+                .is_empty()
+        );
+        assert_eq!(fs::read(&temp.path).unwrap(), original);
     }
 
     #[test]
