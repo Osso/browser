@@ -145,16 +145,20 @@ impl Containers {
 
     pub fn set_site(&mut self, host: &str, container: Option<&str>) -> Result<(), String> {
         let site = normalize_site(host).ok_or("Enter a valid host name.")?;
+        let destination = match container {
+            Some(id) => Some(
+                self.entries
+                    .iter()
+                    .position(|entry| entry.id == id)
+                    .ok_or("Unknown container.")?,
+            ),
+            None => None,
+        };
         for entry in &mut self.entries {
             entry.sites.retain(|rule| rule != &site);
         }
-        if let Some(id) = container {
-            let entry = self
-                .entries
-                .iter_mut()
-                .find(|entry| entry.id == id)
-                .ok_or("Unknown container.")?;
-            entry.sites.push(site);
+        if let Some(index) = destination {
+            self.entries[index].sites.push(site);
         }
         Ok(())
     }
@@ -362,6 +366,28 @@ sites = ["ACCOUNTS.GOOGLE.COM.", "127.0.0.1"]
             assignment(&reopened, "http://127.0.0.1:8000/").as_deref(),
             Some("accounts")
         );
+    }
+
+    #[test]
+    fn rejecting_an_unknown_container_keeps_the_existing_site_assignment() {
+        let mut config = Containers::parse(CONFIG).unwrap();
+        let before = config.clone();
+        let subdomain = "https://www.accounts.google.com/";
+        assert_eq!(
+            config.assigned(subdomain).map(String::as_str),
+            Some("accounts")
+        );
+
+        let error = config
+            .set_site("ACCOUNTS.GOOGLE.COM.", Some("missing"))
+            .unwrap_err();
+
+        assert_eq!(error, "Unknown container.");
+        assert_eq!(
+            config.assigned(subdomain).map(String::as_str),
+            Some("accounts")
+        );
+        assert_eq!(config, before);
     }
 
     #[test]
