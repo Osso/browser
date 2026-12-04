@@ -317,9 +317,13 @@ impl Bookmarks {
             .filter(|node| node.parent.is_some())
             .context("bookmark is missing or is a root")?;
         let (parent, index) = (source.parent, source.index);
-        let removed = self.branch_ids(id);
+        let descendants = (source.kind == Kind::Folder).then(|| self.descendant_ids(id));
         self.nodes.retain_mut(|node| {
-            if removed.contains(&node.id) {
+            let removed = node.id == id
+                || descendants
+                    .as_ref()
+                    .is_some_and(|ids| ids.contains(&node.id));
+            if removed {
                 return false;
             }
             if node.parent == parent && node.index > index {
@@ -400,11 +404,8 @@ impl Bookmarks {
         Ok(node.index + offset)
     }
 
-    fn branch_ids(&self, root: BookmarkId) -> HashSet<BookmarkId> {
-        let mut ids = HashSet::from([root]);
-        if !self.is_folder(root) {
-            return ids;
-        }
+    fn descendant_ids(&self, root: BookmarkId) -> HashSet<BookmarkId> {
+        let mut ids = HashSet::new();
         let children = self.unordered_child_lists(|_| true);
         let mut folders = vec![root];
         while let Some(folder) = folders.pop() {
@@ -624,17 +625,29 @@ mod tests {
         let a = link(&mut tree, "A", "https://example.test/a");
         let b = link(&mut tree, "B", "https://example.test/b");
         let c = link(&mut tree, "C", "https://example.test/c");
+        let sibling = folder(&mut tree, OTHER, "Sibling");
+        let nested = folder(&mut tree, sibling, "Nested");
+        let separator = tree
+            .insert(OTHER, Kind::Separator, String::new(), None, 1)
+            .unwrap();
         let other = folder(&mut tree, MENU, "Other");
         let child = folder(&mut tree, other, "Child");
         tree.move_to(c, Drop::Before(a)).unwrap();
+        tree.move_to(separator, Drop::Before(b)).unwrap();
         tree.delete(a).unwrap();
-        assert_eq!(
+        let siblings = |tree: &Bookmarks| {
             tree.children(OTHER)
                 .iter()
                 .map(|node| (node.id, node.index))
-                .collect::<Vec<_>>(),
-            [(c, 0), (b, 1)]
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            siblings(&tree),
+            [(c, 0), (separator, 1), (b, 2), (sibling, 3)]
         );
+        tree.delete(separator).unwrap();
+        assert_eq!(siblings(&tree), [(c, 0), (b, 1), (sibling, 2)]);
+        assert_eq!(tree.children(sibling)[0].id, nested);
         assert_eq!(tree.node(child).unwrap().index, 0);
         assert_eq!(
             tree.delete(999).unwrap_err().to_string(),
