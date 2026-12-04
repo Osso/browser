@@ -73,9 +73,16 @@ impl Timeline {
         domain: Option<&'a str>,
         offset: usize,
     ) -> impl Iterator<Item = &'a Visit> + 'a {
-        let needle = filter.to_lowercase();
+        let host = domain.and_then(|domain| self.hosts.get(domain));
+        let needle = if domain.is_none() {
+            filter.to_lowercase()
+        } else {
+            String::new()
+        };
         let unfiltered = needle.is_empty() && domain.is_none();
-        let (end, skip_matches) = if unfiltered {
+        let (end, skip_matches) = if domain.is_some() && host.is_none() {
+            (0, 0)
+        } else if unfiltered {
             (self.ordered.len().saturating_sub(offset), 0)
         } else {
             (self.ordered.len(), offset)
@@ -83,7 +90,7 @@ impl Timeline {
         self.ordered[..end]
             .iter()
             .rev()
-            .filter(move |&&index| self.terms[index].matches(&visits[index], &needle, domain))
+            .filter(move |&&index| self.terms[index].matches(&visits[index], &needle, host))
             .skip(skip_matches)
             .map(|&index| &visits[index])
     }
@@ -121,9 +128,12 @@ fn lowercase_search_key(text: &str) -> Option<String> {
 }
 
 impl SearchTerms {
-    fn matches(&self, visit: &Visit, needle: &str, domain: Option<&str>) -> bool {
-        if let Some(domain) = domain {
-            return self.host.as_deref() == Some(domain);
+    fn matches(&self, visit: &Visit, needle: &str, host: Option<&Rc<str>>) -> bool {
+        if let Some(host) = host {
+            return self
+                .host
+                .as_ref()
+                .is_some_and(|candidate| Rc::ptr_eq(candidate, host));
         }
         needle.is_empty()
             || self

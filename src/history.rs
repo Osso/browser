@@ -723,6 +723,12 @@ mod tests {
             visits.iter().map(|v| v.title.as_str()).collect::<Vec<_>>(),
             ["Third", "Second", "First"]
         );
+        for domain in ["NOTES.test", "absent.test"] {
+            assert_eq!(
+                history.page("Third", Some(domain), 0..10, at(6000), |_| 0),
+                (vec![], false)
+            );
+        }
         history.delete_visits(&visits).unwrap();
         assert!(matched(&history).is_empty());
         history
