@@ -66,6 +66,54 @@ mod tests {
     }
 
     #[test]
+    fn branch_and_selected_roots_match_parent_links_across_tree_shapes() {
+        for parents in [
+            [None, None, None, None, None, None],
+            [None, Some(1), Some(1), Some(1), Some(1), Some(1)],
+            [None, Some(1), Some(2), Some(3), Some(4), Some(5)],
+            [None, Some(1), Some(2), Some(1), None, Some(5)],
+        ] {
+            let tree = TabTree::from_session(parents.iter().enumerate().map(|(index, &parent)| {
+                SessionNode {
+                    folded: index % 2 == 0,
+                    ..node(index as TabId + 1, parent)
+                }
+            }));
+            let ancestors = |mut id: TabId| {
+                let mut ancestors = Vec::new();
+                while let Some(parent) = parents[id as usize - 1] {
+                    ancestors.push(parent);
+                    id = parent;
+                }
+                ancestors
+            };
+            let count = parents.len() as TabId;
+            for root in 1..=count {
+                let expected: Vec<_> = (1..=count)
+                    .filter(|&id| id == root || ancestors(id).contains(&root))
+                    .collect();
+                assert_eq!(tree.branch(root), expected);
+            }
+            for mask in 0..(1 << count) {
+                let selected: Vec<_> = (1..=count)
+                    .rev()
+                    .filter(|id| mask & (1 << (id - 1)) != 0)
+                    .collect();
+                let expected: Vec<_> = selected
+                    .iter()
+                    .copied()
+                    .filter(|&id| {
+                        !ancestors(id)
+                            .iter()
+                            .any(|ancestor| selected.contains(ancestor))
+                    })
+                    .collect();
+                assert_eq!(tree.branch_roots(&selected), expected);
+            }
+        }
+    }
+
+    #[test]
     fn restored_preorder_keeps_pins_and_nested_folds() {
         let nodes = [
             SessionNode {
