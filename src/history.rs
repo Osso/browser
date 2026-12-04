@@ -19,7 +19,7 @@ pub use panel::visit_host;
 
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{BinaryHeap, HashMap};
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::FileExt;
@@ -309,38 +309,42 @@ impl History {
         let needle = typed.to_lowercase();
         let words: Vec<&str> = needle.split_whitespace().collect();
         let mut origin_scores = AutofillScores::for_query(&needle);
-        // Plain integer keys: sorting must not chase pointers into `visits`.
-        let mut ranked: Vec<(Reverse<u64>, Reverse<i64>, usize, usize)> = self
-            .urls
-            .values()
-            .filter(|url| url.matches(&words))
-            .map(|url| {
-                let score = url.frecency(now_ms);
-                let latest = &self.visits[url.latest];
-                if let Some(scores) = &mut origin_scores
-                    && url.haystack.starts_with(&needle)
-                {
-                    scores.add(&latest.url, score);
-                }
-                (
-                    Reverse(score),
-                    Reverse(latest.timestamp_ms),
-                    url.first_seen,
-                    url.latest,
-                )
-            })
-            .collect();
+        // One extra candidate allows for the exact autofill URL being removed.
+        let capacity = limit.saturating_add(usize::from(origin_scores.is_some()));
+        let mut ranked = BinaryHeap::new();
+        for url in self.urls.values().filter(|url| url.matches(&words)) {
+            let score = url.frecency(now_ms);
+            let latest = &self.visits[url.latest];
+            if let Some(scores) = &mut origin_scores
+                && url.haystack.starts_with(&needle)
+            {
+                scores.add(&latest.url, score);
+            }
+            let key = (
+                Reverse(score),
+                Reverse(latest.timestamp_ms),
+                url.first_seen,
+                url.latest,
+            );
+            if ranked.len() < capacity {
+                ranked.push(key);
+            } else if let Some(mut worst) = ranked.peek_mut()
+                && key < *worst
+            {
+                *worst = key;
+            }
+        }
         let autofill = origin_scores.and_then(AutofillScores::best_origin);
-        if let Some(origin) = &autofill {
-            ranked.retain(|&(_, _, _, index)| self.visits[index].url != *origin);
-        }
-        if ranked.len() > limit {
-            ranked.select_nth_unstable(limit);
-            ranked.truncate(limit);
-        }
+        let mut ranked = ranked.into_vec();
         ranked.sort_unstable();
         let visits = ranked
             .into_iter()
+            .filter(|&(.., index)| {
+                autofill
+                    .as_ref()
+                    .is_none_or(|origin| self.visits[index].url != *origin)
+            })
+            .take(limit)
             .map(|(.., latest)| self.visits[latest].clone())
             .collect();
         Suggestions { autofill, visits }
@@ -1623,6 +1627,39 @@ mod tests {
         assert_eq!(
             matches.autofill.as_deref(),
             Some("http://[2001:db8::a]:8101/")
+        );
+    }
+
+    #[test]
+    fn bounded_suggestions_keep_enough_results_after_excluding_autofill() {
+        let temp = TempHistory::new();
+        let mut history = temp.open();
+        for (timestamp, url, title) in [
+            (1000, "https://atlas.test/", "Atlas home"),
+            (2000, "https://atlas.test/z", "Z"),
+            (2000, "https://atlas.test/a", "A"),
+            (2000, "https://atlas.test/b", "B"),
+            (40000, "https://atlas.test/", "Atlas home"),
+        ] {
+            history.record_visit(url, title, at(timestamp)).unwrap();
+        }
+        let titles = |results: Suggestions| {
+            results
+                .visits
+                .into_iter()
+                .map(|v| v.title)
+                .collect::<Vec<_>>()
+        };
+        let result = history.suggestions("atlas", 2, at(50000));
+        assert_eq!(result.autofill.as_deref(), Some("https://atlas.test/"));
+        assert_eq!(titles(result), ["Z", "A"]);
+        assert_eq!(
+            titles(history.suggestions("atlas", usize::MAX, at(50000))),
+            ["Z", "A", "B"]
+        );
+        assert_eq!(
+            titles(history.suggestions("atlas.test/", 2, at(50000))),
+            ["Atlas home", "Z"]
         );
     }
 
