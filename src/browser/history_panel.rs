@@ -285,15 +285,11 @@ impl HistoryPanel {
     }
 
     fn query_rendered_icons(&mut self, range: std::ops::Range<usize>, cx: &mut Context<Self>) {
-        let urls: Vec<_> = range
-            .filter_map(|index| match self.rows.get(index)? {
-                HistoryRow::Visit { day, visit } => Some(&self.days[*day].visits[*visit].url),
-                _ => None,
-            })
-            .filter(|url| visit_host(url).is_some_and(|host| !self.icons.contains_key(&host)))
-            .filter(|url| self.queried_icons.insert((*url).clone()))
-            .cloned()
-            .collect();
+        let visible_urls = range.filter_map(|index| match self.rows.get(index)? {
+            HistoryRow::Visit { day, visit } => Some(&self.days[*day].visits[*visit].url),
+            _ => None,
+        });
+        let urls = collect_icon_requests(visible_urls, &self.icons, &mut self.queried_icons);
         if !urls.is_empty() {
             cx.emit(HistoryPanelEvent::QueryIcons(urls));
         }
@@ -515,6 +511,22 @@ fn clear_color(confirm: bool) -> Rgba {
     }
 }
 
+fn collect_icon_requests<'a, T>(
+    urls: impl Iterator<Item = &'a String>,
+    icons: &HashMap<String, T>,
+    queried: &mut HashSet<String>,
+) -> Vec<String> {
+    urls.filter(|url| {
+        if queried.contains(url.as_str()) {
+            return false;
+        }
+        let needs_icon = visit_host(url).is_some_and(|host| !icons.contains_key(&host));
+        needs_icon && queried.insert((*url).clone())
+    })
+    .cloned()
+    .collect()
+}
+
 fn append_days(current: &mut Vec<Day>, incoming: Vec<Day>) {
     let mut days = incoming.into_iter().peekable();
     if let Some(last) = current.last_mut()
@@ -582,9 +594,27 @@ fn next_title_tick(interval_ms: u64, since_open: Duration) -> Duration {
 
 #[cfg(test)]
 mod tests {
-    use super::{Day, GroupFolding, format_time, next_title_tick};
+    use super::{Day, GroupFolding, collect_icon_requests, format_time, next_title_tick};
     use crate::history::Visit;
+    use std::collections::{HashMap, HashSet};
     use std::time::Duration;
+
+    #[test]
+    fn icon_requests_keep_url_order_and_skip_previously_queried_urls() {
+        let existing = "https://cached.test/page".to_owned();
+        let first = "https://notes.test/a".to_owned();
+        let second = "https://notes.test/b".to_owned();
+        let invalid = "invalid URL".to_owned();
+        let icons = HashMap::from([("cached.test".to_owned(), ())]);
+        let mut queried = HashSet::new();
+        let rows = [&existing, &first, &invalid, &first, &second];
+        assert_eq!(
+            collect_icon_requests(rows.into_iter(), &icons, &mut queried),
+            [first.clone(), second.clone()]
+        );
+        assert_eq!(queried, HashSet::from([first.clone(), second.clone()]));
+        assert!(collect_icon_requests(rows.into_iter(), &icons, &mut queried).is_empty());
+    }
 
     #[test]
     fn titles_updated_at_different_times_share_the_same_refresh_tick() {
