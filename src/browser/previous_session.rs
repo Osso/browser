@@ -460,6 +460,38 @@ mod tests {
     }
 
     #[test]
+    fn restored_tab_keeps_history_only_if_its_named_container_still_exists() {
+        let containers = Containers::parse(
+            r#"
+[[container]]
+id = "work"
+name = "Work"
+color = "blue"
+icon = "briefcase"
+"#,
+        )
+        .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.json");
+        let saved = TabSession {
+            id: 17,
+            container: Some("work".into()),
+            url: "https://example.test/report".into(),
+            history: Some("AQIDBA==".into()),
+            ..TabSession::default()
+        };
+
+        let existing = restore_tab(saved.clone(), &containers, &path);
+        assert_eq!(existing.container.as_deref(), Some("work"));
+        assert_eq!(existing.session_history.as_deref(), Some("AQIDBA=="));
+
+        let removed = restore_tab(saved, &Containers::default(), &path);
+        assert_eq!(removed.container, None);
+        assert_eq!(removed.session_history, None);
+        assert_eq!(removed.url, "https://example.test/report");
+    }
+
+    #[test]
     fn snapshot_pin_index_preserves_first_matching_pin_and_absent_groups() {
         let links = HashMap::from([((1, 3), 10), ((2, 3), 10), ((1, 4), 11), ((3, 4), 12)]);
         let index = linked_pins_by_group(&links);
