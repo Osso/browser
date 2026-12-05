@@ -83,6 +83,32 @@ mod tests {
     use crate::tabs::{Placement, TabTree};
 
     #[test]
+    fn window_move_appends_each_incoming_branch_to_its_own_panel() {
+        let mut source = TabTree::new();
+        for (root, panel) in [(10, 1), (20, 0), (30, 1)] {
+            source.insert(root, panel, Placement::PanelEnd);
+            source.insert(root + 1, panel, Placement::LastChildOf(root));
+        }
+        source.fold(20);
+        let mut target = TabTree::new();
+        for (root, panel) in [(40, 1), (50, 0), (60, 2)] {
+            target.insert(root, panel, Placement::PanelEnd);
+            target.insert(root + 1, panel, Placement::LastChildOf(root));
+        }
+        target.append_tabs(source.detach_tabs(&[31, 20, 11, 10, 21]));
+
+        assert_eq!(target.panel_tab_ids(0, false), [50, 51, 20, 21]);
+        assert_eq!(target.panel_tab_ids(1, false), [40, 41, 10, 11, 31]);
+        assert_eq!(target.panel_tab_ids(2, false), [60, 61]);
+        assert_eq!(target.branch(20), [20, 21]);
+        assert_eq!(target.branch(10), [10, 11]);
+        assert_eq!(target.parent_tab(31), None);
+        assert!(target.is_folded(20));
+        assert_eq!(source.panel_tab_ids(1, false), [30]);
+        assert!(source.panel_tab_ids(0, false).is_empty());
+    }
+
+    #[test]
     fn window_move_respects_destination_tree_depth() {
         let mut source = TabTree::new();
         source.insert(10, 1, Placement::PanelEnd);
