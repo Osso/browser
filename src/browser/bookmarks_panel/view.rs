@@ -42,6 +42,32 @@ impl BookmarkRowMeta {
     }
 }
 
+fn recent_visual_rows<'a>(
+    rows: &[(&'a Node, usize, bool)],
+    month_open: impl Fn(i32, usize) -> bool,
+) -> Vec<VisualRow<'a>> {
+    let mut visual = Vec::new();
+    let bookmarks = rows.iter().map(|&(node, _, _)| node);
+    for (index, month) in bookmark_months(bookmarks).into_iter().enumerate() {
+        let open = month_open(month.id, index);
+        visual.push(VisualRow::Month {
+            id: month.id,
+            title: month.title,
+            count: month.entries.len(),
+            open,
+        });
+        if open {
+            visual.extend(
+                month
+                    .entries
+                    .into_iter()
+                    .map(|node| VisualRow::Entry(node, 0, false)),
+            );
+        }
+    }
+    visual
+}
+
 impl Browser {
     pub(super) fn bookmark_row_meta(&self) -> BookmarkRowMeta {
         let prefs = self.prefs.borrow();
@@ -67,26 +93,7 @@ impl Browser {
                 .map(|&(node, depth, matched)| VisualRow::Entry(node, depth, matched))
                 .collect();
         }
-        let mut visual = Vec::new();
-        let bookmarks = rows.iter().map(|&(node, _, _)| node);
-        for (index, month) in bookmark_months(bookmarks).into_iter().enumerate() {
-            let open = self.bookmark_month_open(month.id, index);
-            visual.push(VisualRow::Month {
-                id: month.id,
-                title: month.title,
-                count: month.entries.len(),
-                open,
-            });
-            if open {
-                visual.extend(
-                    month
-                        .entries
-                        .into_iter()
-                        .map(|node| VisualRow::Entry(node, 0, false)),
-                );
-            }
-        }
-        visual
+        recent_visual_rows(rows, |id, index| self.bookmark_month_open(id, index))
     }
 
     pub(super) fn render_bookmark_month(
@@ -226,7 +233,69 @@ fn sticky_ancestors<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::sticky_ancestors;
+    use super::{VisualRow, recent_visual_rows, sticky_ancestors};
+    use chrono::TimeZone as _;
+
+    #[test]
+    fn recent_visual_rows_keep_counts_and_hide_entries_of_collapsed_months() {
+        let mut tree = Bookmarks::default();
+        for (month, title) in [
+            (1, "January"),
+            (3, "First March"),
+            (3, "Second March"),
+            (2, "February"),
+        ] {
+            let added = chrono::Utc
+                .with_ymd_and_hms(2025, month, 15, 12, 0, 0)
+                .unwrap()
+                .timestamp_micros();
+            tree.insert(
+                OTHER,
+                Kind::Bookmark,
+                title.into(),
+                Some(format!("https://example.test/{month}")),
+                added,
+            )
+            .unwrap();
+        }
+        let rows: Vec<_> = tree
+            .recent(Some(OTHER))
+            .into_iter()
+            .map(|node| (node, 0, false))
+            .collect();
+        let visits = std::cell::RefCell::new(Vec::new());
+        let visual = recent_visual_rows(&rows, |id, index| {
+            visits.borrow_mut().push((id, index));
+            index != 1
+        });
+        let labels: Vec<_> = visual
+            .iter()
+            .map(|row| match row {
+                VisualRow::Month {
+                    title, count, open, ..
+                } => format!("{title}: {count}, {open}"),
+                VisualRow::Entry(node, depth, matched) => {
+                    assert_eq!((*depth, *matched), (0, false));
+                    node.title.clone()
+                }
+            })
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "March, 2025: 2, true",
+                "First March",
+                "Second March",
+                "February, 2025: 1, false",
+                "January, 2025: 1, true",
+                "January"
+            ]
+        );
+        assert_eq!(
+            visits.into_inner(),
+            [(2025 * 12 + 2, 0), (2025 * 12 + 1, 1), (2025 * 12, 2)]
+        );
+    }
     use crate::bookmarks::{Bookmarks, Kind, OTHER};
 
     #[test]
