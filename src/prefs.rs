@@ -1020,6 +1020,33 @@ mod tests {
     }
 
     #[test]
+    fn loading_conflicting_shortcuts_preserves_valid_bindings_and_defaults() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("prefs.toml");
+        let original = r#""shortcuts.fold_branch" = "Alt+K"
+"shortcuts.expand_branch" = "Alt+K"
+"shortcuts.toggle_branch" = "Alt+Period"
+"shortcuts.copy_url" = "Alt+J"
+"#;
+        fs::write(&path, original).unwrap();
+        let mut prefs = Prefs::load(&path).unwrap();
+        assert_eq!(prefs.command_for_chord("alt-k"), Some("fold_branch"));
+        assert_eq!(prefs.str("shortcuts.expand_branch"), "");
+        assert_eq!(prefs.str("shortcuts.toggle_branch"), "");
+        assert_eq!(prefs.command_for_chord("alt-."), Some("next_panel"));
+        assert_eq!(prefs.command_for_chord("alt-j"), Some("copy_url"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        prefs
+            .set("shortcuts.expand_branch", PrefValue::Str("Alt+M".into()))
+            .unwrap();
+        let reopened = Prefs::load(&path).unwrap();
+        assert_eq!(reopened.command_for_chord("alt-k"), Some("fold_branch"));
+        assert_eq!(reopened.command_for_chord("alt-m"), Some("expand_branch"));
+        assert_eq!(reopened.command_for_chord("alt-."), Some("next_panel"));
+        assert_eq!(reopened.command_for_chord("alt-j"), Some("copy_url"));
+    }
+
+    #[test]
     fn custom_sidebar_bindings_can_override_window_and_quit_shortcuts() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("prefs.toml");
