@@ -234,6 +234,7 @@ fn sticky_ancestors<'a>(
 #[cfg(test)]
 mod tests {
     use super::{VisualRow, recent_visual_rows, sticky_ancestors};
+    use crate::bookmarks::{Bookmarks, Kind, OTHER};
     use chrono::TimeZone as _;
 
     #[test]
@@ -296,7 +297,6 @@ mod tests {
             [(2025 * 12 + 2, 0), (2025 * 12 + 1, 1), (2025 * 12, 2)]
         );
     }
-    use crate::bookmarks::{Bookmarks, Kind, OTHER};
 
     #[test]
     fn sticky_stack_lists_only_scrolled_out_ancestors_from_root_to_leaf() {
