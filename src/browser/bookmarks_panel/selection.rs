@@ -316,6 +316,24 @@ mod tests {
     }
 
     #[test]
+    fn locking_mixed_selection_follows_the_first_normal_row() {
+        let mut selection = BookmarkSelection::default();
+        selection.replace_normal(&[12, 18], Some(12));
+        selection.toggle_locked(12);
+        selection.replace_normal(&[12, 16], Some(16));
+        selection.toggle_locked(16);
+        selection.replace_normal(&[], None);
+        assert_eq!(selection.locked, HashSet::from([12, 16, 18]));
+
+        selection.replace_normal(&[16, 20], Some(20));
+        selection.toggle_locked(16);
+        selection.replace_normal(&[], None);
+        assert_eq!(selection.locked, HashSet::from([12, 18]));
+        assert!(!selection.contains(16));
+        assert!(!selection.contains(20));
+    }
+
+    #[test]
     fn syncing_selection_removes_missing_normal_and_locked_rows_independently() {
         let mut tree = Bookmarks::default();
         let [a, b, c] = ["First", "Second", "Third"]
