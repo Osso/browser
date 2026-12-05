@@ -1093,6 +1093,40 @@ mod tests {
     }
 
     #[test]
+    fn history_pages_count_days_when_an_offset_jump_skips_local_midnight() {
+        let temp = TempHistory::new();
+        let mut history = temp.open();
+        const TRANSITION_MS: i64 = 86_000_000;
+        for (timestamp, title) in [
+            (85_000_000, "Earlier"),
+            (85_999_000, "Before jump"),
+            (86_001_000, "After jump"),
+            (86_500_000, "Later"),
+        ] {
+            history
+                .record_visit(
+                    &format!("https://clock.test/{timestamp}"),
+                    title,
+                    at(timestamp),
+                )
+                .unwrap();
+        }
+        let offset = |timestamp| if timestamp < TRANSITION_MS { 0 } else { 3_600 };
+        let page = |range| history.page("", None, range, at(86_501_000), offset);
+        let (days, more) = page(1..3);
+        assert!(more);
+        assert_eq!(days.len(), 2);
+        assert_eq!((days[0].date_key, days[0].total_visits), (1, Some(2)));
+        assert_eq!(days[0].visits[0].title, "After jump");
+        assert_eq!((days[1].date_key, days[1].total_visits), (0, Some(2)));
+        assert_eq!(days[1].visits[0].title, "Before jump");
+        let (last, more) = page(3..4);
+        assert!(!more);
+        assert_eq!((last[0].date_key, last[0].total_visits), (0, Some(2)));
+        assert_eq!(last[0].visits[0].title, "Earlier");
+    }
+
+    #[test]
     fn imported_microseconds_keep_local_day_counts_across_page_boundaries() {
         let temp = TempHistory::new();
         // At UTC+01:00, local midnight is 3,600 seconds before the Unix epoch.
