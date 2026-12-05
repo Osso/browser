@@ -58,3 +58,70 @@ fn append_selected(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::{TabKey, select_tabs};
+    use crate::session::{PanelSession, TabSession, WindowSession};
+
+    #[test]
+    fn selected_branch_preserves_saved_metadata_when_ancestor_is_omitted() {
+        let ancestor = TabSession {
+            id: 10,
+            panel: "research".into(),
+            url: "https://example.net".into(),
+            ..TabSession::default()
+        };
+        let branch = TabSession {
+            id: 20,
+            parent: Some(10),
+            panel: "research".into(),
+            url: "https://example.net/articles".into(),
+            title: "Articles".into(),
+            custom_title: Some("Read later".into()),
+            color: Some(0x123456),
+            container: Some("work".into()),
+            folded: true,
+            keep_loaded: true,
+            ..TabSession::default()
+        };
+        let child = TabSession {
+            id: 30,
+            parent: Some(20),
+            panel: "research".into(),
+            url: "https://example.net/articles/first".into(),
+            title: "First article".into(),
+            container: Some("work".into()),
+            ..TabSession::default()
+        };
+        let window = WindowSession {
+            active_panel: "research".into(),
+            active_tab: Some(10),
+            panels: vec![PanelSession {
+                id: "research".into(),
+                active_tab: Some(10),
+                hidden: false,
+            }],
+            tabs: vec![ancestor, branch.clone(), child.clone()],
+        };
+        let selected = HashSet::from([TabKey(0, 30), TabKey(0, 20)]);
+
+        assert_eq!(
+            select_tabs(&[window], &selected),
+            [
+                TabSession {
+                    id: 1,
+                    parent: None,
+                    ..branch
+                },
+                TabSession {
+                    id: 2,
+                    parent: Some(1),
+                    ..child
+                },
+            ]
+        );
+    }
+}
