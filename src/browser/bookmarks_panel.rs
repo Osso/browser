@@ -774,7 +774,7 @@ mod tests {
                 1,
             )
             .unwrap();
-        let project = |folded| {
+        let project = |folded: bool| {
             visible_tree_rows(&tree, Some(OTHER), |node| !folded || node.id != folder)
                 .into_iter()
                 .map(|(node, depth, matched)| (node.id, depth, matched))
