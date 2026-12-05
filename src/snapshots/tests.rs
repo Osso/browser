@@ -80,6 +80,24 @@ fn snapshot_store_export_and_remove_never_replace_session() {
 }
 
 #[test]
+fn manual_export_rejects_relative_paths_even_when_the_parent_exists() {
+    let directory = tempfile::tempdir_in(".").unwrap();
+    let relative = std::path::Path::new(directory.path().file_name().unwrap());
+    assert!(relative.is_relative());
+    let saved = snapshot(fixture_time());
+    for (format, name) in [
+        (Format::Json, "export.json"),
+        (Format::Markdown, "export.md"),
+    ] {
+        let path = relative.join(name);
+        let error = saved.export(&path, format, false).unwrap_err();
+        assert_eq!(error.to_string(), "Use an absolute file path");
+        assert!(!path.exists());
+    }
+    assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
+}
+
+#[test]
 fn manual_export_collision_preserves_the_destination_without_staging_files() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("export.json");
