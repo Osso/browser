@@ -236,6 +236,32 @@ fn snapshot_retention_keeps_latest_even_if_it_alone_exceeds_the_limit() {
 }
 
 #[test]
+fn snapshot_store_distinguishes_missing_storage_from_a_non_directory() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::beside_session(&directory.path().join("session.json"));
+    let storage = directory.path().join("snapshots");
+    let now = fixture_time();
+    assert!(store.list().unwrap().is_empty());
+    store.prune(Limit::Count(1), now).unwrap();
+    assert!(!storage.exists());
+
+    fs::write(&storage, b"unrelated file").unwrap();
+    for error in [
+        store.list().err().unwrap(),
+        store.prune(Limit::Count(1), now).unwrap_err(),
+    ] {
+        assert_eq!(error.to_string(), format!("List {}", storage.display()));
+        let cause = error.root_cause().downcast_ref::<std::io::Error>().unwrap();
+        assert_eq!(cause.kind(), std::io::ErrorKind::NotADirectory);
+    }
+    assert_eq!(fs::read(&storage).unwrap(), b"unrelated file");
+
+    fs::remove_file(storage).unwrap();
+    let path = store.write_import(&snapshot(now)).unwrap();
+    assert_eq!(store.list().unwrap()[0].path, path);
+}
+
+#[test]
 fn retention_ignores_unrelated_files_and_snapshot_named_directories() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::beside_session(&directory.path().join("session.json"));
