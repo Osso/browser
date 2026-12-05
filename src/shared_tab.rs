@@ -1015,6 +1015,24 @@ mod tests {
         assert_eq!(result.unwrap_err(), "command dispatch timed out");
     }
 
+    #[test]
+    fn account_dispatch_waits_longer_than_ordinary_dispatch() {
+        let (_, _, command) =
+            parse_request(&account_request("https://example.test", "alice")).unwrap();
+        let result = thread::scope(|scope| {
+            dispatch_command(3, None, command, &|_, _, _, reply| {
+                scope.spawn(move || {
+                    thread::sleep(DISPATCH_TIMEOUT + Duration::from_secs(1));
+                    reply
+                        .send(Ok("done".into()))
+                        .expect("account reply receiver closed too early");
+                });
+                Ok(())
+            })
+        });
+        assert_eq!(result.unwrap(), "done");
+    }
+
     struct RuntimeDir {
         previous: Option<std::ffi::OsString>,
     }
