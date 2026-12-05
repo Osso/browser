@@ -44,13 +44,16 @@ impl TabTree {
 
     pub fn append_tabs(&mut self, incoming: Self) {
         let pins = self.nodes.iter().take_while(|node| node.pinned).count();
-        let (pinned, unpinned): (Vec<_>, Vec<_>) =
-            incoming.nodes.into_iter().partition(|node| node.pinned);
-        self.nodes.splice(pins..pins, pinned);
+        let mut pinned = Vec::new();
         let mut panels = BTreeMap::<_, Vec<_>>::new();
-        for node in unpinned {
-            panels.entry(node.panel).or_default().push(node);
+        for node in incoming.nodes {
+            if node.pinned {
+                pinned.push(node);
+            } else {
+                panels.entry(node.panel).or_default().push(node);
+            }
         }
+        self.nodes.splice(pins..pins, pinned);
         for (panel, nodes) in panels {
             let end = self.panel_end(panel);
             self.nodes.splice(end..end, nodes);
@@ -168,6 +171,31 @@ mod tests {
         assert_eq!(target.parent_tab(1), None);
         target.append_tabs(source.detach_tabs(&[99]));
         assert_eq!(target.panel_tab_ids(2, false), [2, 1]);
+    }
+
+    #[test]
+    fn window_move_appends_pins_in_source_order_before_regular_tabs() {
+        let mut source = TabTree::new();
+        let mut target = TabTree::new();
+        for (id, panel) in [(1, 1), (2, 0), (3, 1)] {
+            source.insert(id, panel, Placement::PanelEnd);
+            source.set_pinned(id, true);
+        }
+        for (id, panel) in [(4, 0), (5, 1)] {
+            target.insert(id, panel, Placement::PanelEnd);
+            target.set_pinned(id, true);
+        }
+        source.insert(6, 0, Placement::PanelEnd);
+        source.insert(7, 1, Placement::PanelEnd);
+        target.insert(8, 0, Placement::PanelEnd);
+        target.insert(9, 1, Placement::PanelEnd);
+        target.append_tabs(source.detach_tabs(&[7, 3, 2, 6, 1]));
+        assert_eq!(target.pinned(), [4, 5, 1, 2, 3]);
+        assert_eq!(target.pins_in_scope(Some(0)), [4, 2]);
+        assert_eq!(target.pins_in_scope(Some(1)), [5, 1, 3]);
+        assert_eq!(target.panel_tab_ids(0, false), [8, 6]);
+        assert_eq!(target.panel_tab_ids(1, false), [9, 7]);
+        assert_eq!(source.ids().count(), 0);
     }
 
     #[test]
