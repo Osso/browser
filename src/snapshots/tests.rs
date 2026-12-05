@@ -568,6 +568,24 @@ fn markdown_keeps_panel_order_empty_headings_and_global_pins() {
 }
 
 #[test]
+fn markdown_escapes_bookmark_labels_and_uses_the_url_for_untitled_tabs() {
+    let mut saved = snapshot(fixture_time());
+    saved.panels[0].name = "Work [notes]".into();
+    let tabs = &mut saved.windows[0].tabs;
+    tabs[1].title = "Original title".into();
+    tabs[1].custom_title = Some("Draft [A]\\notes\nRevision".into());
+    tabs[2].title.clear();
+    tabs[2].url = "https://example.test/untitled".into();
+    let rendered = saved.markdown(false);
+    assert!(rendered.contains(r"### Work \[notes\]"));
+    assert!(rendered.contains(r"- [Draft \[A\]\\notes Revision](<https://example.net/7>)"));
+    assert!(!rendered.contains("Original title"));
+    assert!(
+        rendered.contains("- [https://example.test/untitled](<https://example.test/untitled>)")
+    );
+}
+
+#[test]
 fn automatic_snapshot_export_replaces_files_for_the_same_normalized_path() {
     let directory = tempfile::tempdir().unwrap();
     let mut prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
