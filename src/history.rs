@@ -2061,6 +2061,37 @@ mod tests {
     }
 
     #[test]
+    fn suggestion_score_ties_use_recency_then_first_visit_order_after_reload() {
+        let temp = TempHistory::new();
+        let mut history = temp.open();
+        for (title, timestamp) in [("Zebra", 2000), ("Alpha", 2000), ("Older", 1000)] {
+            history
+                .record_visit(
+                    &format!("https://{title}.test/catalog"),
+                    title,
+                    at(timestamp),
+                )
+                .unwrap();
+        }
+        let ranked = |history: &History, limit| {
+            history
+                .suggestions("/catalog", limit, at(3000))
+                .visits
+                .into_iter()
+                .map(|visit| visit.title)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ranked(&history, 3), ["Zebra", "Alpha", "Older"]);
+        assert_eq!(ranked(&history, 1), ["Zebra"]);
+        let mut history = temp.open();
+        assert_eq!(ranked(&history, 2), ["Zebra", "Alpha"]);
+        let visit = history.suggestions("/catalog", 1, at(3000)).visits;
+        history.delete_visits(&visit).unwrap();
+        assert_eq!(ranked(&history, 2), ["Alpha", "Older"]);
+        assert_eq!(ranked(&temp.open(), 2), ["Alpha", "Older"]);
+    }
+
+    #[test]
     fn older_visits_appended_late_do_not_displace_recent_ranking_samples() {
         let temp = TempHistory::new();
         let mut history = temp.open();
