@@ -158,7 +158,9 @@ fn random_value(rng: &mut Rng, pref: &PrefEntry) -> PrefValue {
                 PrefValue::Int(1),
             ])
             .clone(),
-        PrefKind::Int { min, max } => PrefValue::Int(*rng.pick(&[min, max, min - 1, max + 1])),
+        PrefKind::Int { min, max } => {
+            PrefValue::Int(*rng.pick(&[min, max, min.saturating_sub(1), max.saturating_add(1)]))
+        }
         PrefKind::Choice(choices) => {
             let choice = rng.below(choices.len() + 1);
             PrefValue::Str(choices.get(choice).unwrap_or(&"invalid-choice").to_string())
