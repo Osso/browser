@@ -375,6 +375,42 @@ sites = ["ACCOUNTS.GOOGLE.COM.", "127.0.0.1"]
     }
 
     #[test]
+    fn preserving_generated_ids_prevents_reuse_after_loading_older_config() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("containers.toml");
+        let mut current = Containers::default();
+        let first = current
+            .edit(Container {
+                name: "Personal".into(),
+                ..Container::draft()
+            })
+            .unwrap();
+        current.save(&path).unwrap();
+
+        let retired = current
+            .edit(Container {
+                name: "Work".into(),
+                ..Container::draft()
+            })
+            .unwrap();
+        current.remove(&retired);
+
+        let mut reloaded = Containers::load_or_create(&path).unwrap();
+        reloaded.preserve_generated_ids(&current);
+        let replacement = reloaded
+            .edit(Container {
+                name: "Research".into(),
+                ..Container::draft()
+            })
+            .unwrap();
+
+        assert_ne!(replacement, retired);
+        assert_eq!(reloaded.find(&first).unwrap().name, "Personal");
+        assert!(reloaded.find(&retired).is_none());
+        assert_eq!(reloaded.find(&replacement).unwrap().name, "Research");
+    }
+
+    #[test]
     fn removing_an_exact_site_rule_keeps_parent_and_unrelated_routes_after_reload() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("containers.toml");
