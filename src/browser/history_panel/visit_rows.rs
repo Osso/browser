@@ -244,6 +244,71 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
+    fn loading_more_merges_repeat_groups_and_updates_keyboard_rows() {
+        use super::super::{append_days, update_visit_row_indices};
+        use crate::history::History;
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let directory = tempfile::tempdir().unwrap();
+        let mut history = History::open(directory.path().join("history.jsonl")).unwrap();
+        let at = |seconds| UNIX_EPOCH + Duration::from_secs(seconds);
+        for (seconds, title) in [(1, "Oldest"), (2, "Repeat"), (3, "Repeat"), (4, "Newest")] {
+            history
+                .record_visit(
+                    &format!("https://example.test/{seconds}"),
+                    title,
+                    at(seconds),
+                )
+                .unwrap();
+        }
+        let (mut days, more) = history.page("", None, 0..2, at(5), |_| 0);
+        assert!(more);
+        let mut rows = Vec::new();
+        let mut indices = Vec::new();
+        let rebuild = |days: &[Day],
+                       rows: &mut Vec<HistoryRow>,
+                       indices: &mut Vec<usize>,
+                       revealed: &HashSet<usize>,
+                       more| {
+            rows.clear();
+            for (day, group) in days.iter().enumerate() {
+                append_day_rows(day, group, true, false, revealed, rows);
+            }
+            if more {
+                rows.push(HistoryRow::LoadMore);
+            }
+            update_visit_row_indices(rows, indices);
+            indices
+                .iter()
+                .map(|&index| match rows[index] {
+                    HistoryRow::Visit { day, visit } => days[day].visits[visit].id,
+                    _ => panic!("keyboard row is not a visit"),
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            rebuild(&days, &mut rows, &mut indices, &HashSet::new(), more),
+            [3, 2]
+        );
+        assert_eq!(rows.last(), Some(&HistoryRow::LoadMore));
+        let (incoming, more) = history.page("", None, 2..4, at(5), |_| 0);
+        assert!(!more);
+        append_days(&mut days, incoming);
+        assert_eq!(days.len(), 1);
+        assert_eq!(
+            rebuild(&days, &mut rows, &mut indices, &HashSet::new(), more),
+            [3, 2, 0]
+        );
+        assert_eq!(rows[3], HistoryRow::Repeat { id: 2, count: 1 });
+        assert_eq!(indices, [1, 2, 4]);
+        assert_eq!(
+            rebuild(&days, &mut rows, &mut indices, &HashSet::from([2]), more),
+            [3, 2, 1, 0]
+        );
+        assert_eq!(indices, [1, 2, 3, 4]);
+    }
+
+    #[test]
     fn appending_day_rows_keeps_headers_and_repeat_visibility() {
         use HistoryRow::*;
         let group = Day {
