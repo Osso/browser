@@ -408,7 +408,21 @@ fn notice_progress_bar() -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::close_notice_details;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+
+    use super::{NoticeAction, close_notice_details};
+
+    #[test]
+    fn running_operation_notices_do_not_expire() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        assert!(NoticeAction::CancelFaviconClear(cancel).in_progress());
+        assert!(NoticeAction::StopReload.in_progress());
+
+        assert!(!NoticeAction::Restore(vec![8, 13]).in_progress());
+        assert!(!NoticeAction::Select(21).in_progress());
+        assert!(!NoticeAction::ViewSnapshot.in_progress());
+    }
 
     #[test]
     fn close_notice_uses_the_first_two_closed_titles_and_all_undo_ids() {
