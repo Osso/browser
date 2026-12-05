@@ -204,9 +204,38 @@ fn first_delay(interval: Duration, cx: &App) -> Duration {
 
 #[cfg(test)]
 mod tests {
-    use super::{Snapshot, Store, first_capture_delay, is_redundant};
+    use super::{Snapshot, Store, TabKey, first_capture_delay, is_redundant, pinned_tab_keys};
     use crate::session::{PanelSession, TabSession, WindowSession};
+    use std::collections::BTreeSet;
     use std::time::Duration;
+
+    #[test]
+    fn global_pins_distinguish_windows_with_matching_tab_ids() {
+        let first = WindowSession {
+            active_panel: "tabs".into(),
+            active_tab: Some(7),
+            panels: vec![],
+            tabs: vec![
+                TabSession {
+                    id: 7,
+                    pinned: true,
+                    ..TabSession::default()
+                },
+                TabSession {
+                    id: 8,
+                    pinned: false,
+                    ..TabSession::default()
+                },
+            ],
+        };
+        let mut second = first.clone();
+        second.tabs[1].pinned = true;
+
+        assert_eq!(
+            pinned_tab_keys(&[first, second]),
+            BTreeSet::from([TabKey(0, 7), TabKey(1, 7), TabKey(1, 8)])
+        );
+    }
 
     #[test]
     fn automatic_capture_skips_only_an_unchanged_local_snapshot() {
