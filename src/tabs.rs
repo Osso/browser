@@ -303,6 +303,26 @@ impl TabTree {
             .is_some_and(|next| next.parent == Some(self.nodes[index].id))
     }
 
+    fn selected_move_ids(&self, ids: &[TabId], include_folded_descendants: bool) -> Vec<TabId> {
+        let selected: HashSet<_> = ids.iter().copied().collect();
+        let mut included = Vec::new();
+        let mut index = 0;
+        while let Some(node) = self.nodes.get(index) {
+            if !selected.contains(&node.id) {
+                index += 1;
+                continue;
+            }
+            let end = if include_folded_descendants && node.folded {
+                self.branch_end_at(index)
+            } else {
+                index + 1
+            };
+            included.extend(self.nodes[index..end].iter().map(|node| node.id));
+            index = end;
+        }
+        included
+    }
+
     fn unfold_leaves(&mut self) {
         let parents: HashSet<_> = self.nodes.iter().filter_map(|node| node.parent).collect();
         for node in &mut self.nodes {

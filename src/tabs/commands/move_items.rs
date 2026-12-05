@@ -6,23 +6,7 @@ use crate::tabs::Node;
 impl TabTree {
     /// Include explicitly selected rows and descendants of selected folded branches.
     pub fn command_move_ids(&self, selected: &[TabId]) -> Vec<TabId> {
-        let selected: HashSet<_> = selected.iter().copied().collect();
-        let mut included = Vec::new();
-        let mut index = 0;
-        while let Some(node) = self.nodes.get(index) {
-            if !selected.contains(&node.id) {
-                index += 1;
-                continue;
-            }
-            let end = if !self.flat && node.folded {
-                self.branch_end_at(index)
-            } else {
-                index + 1
-            };
-            included.extend(self.nodes[index..end].iter().map(|node| node.id));
-            index = end;
-        }
-        included
+        self.selected_move_ids(selected, !self.flat)
     }
 
     pub fn move_numbered_command_tabs(

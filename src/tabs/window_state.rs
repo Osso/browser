@@ -11,21 +11,7 @@ impl TabTree {
 
     /// Sidebery includes hidden descendants when a folded tab is selected.
     pub fn window_move_ids(&self, ids: &[TabId]) -> Vec<TabId> {
-        let selected: HashSet<_> = ids.iter().copied().collect();
-        let mut folded_branch = HashSet::new();
-        self.nodes
-            .iter()
-            .filter_map(|node| {
-                let explicit = selected.contains(&node.id);
-                let hidden = node
-                    .parent
-                    .is_some_and(|parent| folded_branch.contains(&parent));
-                if hidden || (explicit && node.folded) {
-                    folded_branch.insert(node.id);
-                }
-                (explicit || hidden).then_some(node.id)
-            })
-            .collect()
+        self.selected_move_ids(ids, true)
     }
 
     /// Detach these exact tabs, preserving internal links in the moved set.
@@ -149,6 +135,25 @@ mod tests {
             assert_forest(&moved, &incoming);
             assert_forest(&source, &remaining);
         }
+    }
+
+    #[test]
+    fn flat_window_moves_still_carry_folded_descendants_but_commands_do_not() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::LastChildOf(2));
+        tree.insert(4, 0, Placement::LastChildOf(1));
+        tree.insert(5, 1, Placement::PanelEnd);
+        tree.insert(6, 1, Placement::LastChildOf(5));
+        tree.fold(2);
+        tree.fold(5);
+        let selected = [4, 2, 2, 99];
+        assert_eq!(tree.window_move_ids(&selected), [2, 3, 4]);
+        assert_eq!(tree.command_move_ids(&selected), [2, 3, 4]);
+        tree.set_flat(true);
+        assert_eq!(tree.window_move_ids(&selected), [2, 3, 4]);
+        assert_eq!(tree.command_move_ids(&selected), [2, 4]);
     }
 
     #[test]
