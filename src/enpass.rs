@@ -670,6 +670,28 @@ mod tests {
     }
 
     #[test]
+    fn rejects_requests_with_unsupported_committed_origins() {
+        for uri in [
+            "http://example.test",
+            "file:///tmp/page.html",
+            "about:blank",
+        ] {
+            let error = Request::from_page("id".into(), uri, page_request()).unwrap_err();
+            assert_eq!(error.to_string(), "unsupported passkey origin");
+        }
+    }
+
+    #[test]
+    fn rejects_requests_with_invalid_rp_ids() {
+        for rp_id in ["other.test", "", "com"] {
+            let mut page = page_request();
+            page.rp_id = Some(rp_id.into());
+            let error = Request::from_page("id".into(), "https://example.com", page).unwrap_err();
+            assert_eq!(error.to_string(), "invalid passkey RP ID");
+        }
+    }
+
+    #[test]
     fn enforces_challenge_and_credential_byte_limits() {
         for (size, accepted) in [
             (15, false),
@@ -881,6 +903,25 @@ mod tests {
     }
 
     #[test]
+    fn account_debug_is_redacted_and_username_argument_has_no_password() {
+        let account = LoginAccount {
+            id: "fixture-id".into(),
+            title: "Fixture title".into(),
+            username: "fixture\"user".into(),
+        };
+        assert_eq!(format!("{account:?}"), "LoginAccount(<redacted>)");
+        let argument = account.username_argument();
+        let decoded: (String, Option<String>) = serde_json::from_str(argument.as_str()).unwrap();
+        assert_eq!(decoded, (account.username, None));
+    }
+
+    #[test]
+    fn login_list_debug_distinguishes_terminal_states() {
+        assert_eq!(format!("{:?}", LoginList::Locked), "Locked");
+        assert_eq!(format!("{:?}", LoginList::Unavailable), "Unavailable");
+    }
+
+    #[test]
     fn picker_code_is_eight_hex_digits_and_stable_in_process() {
         let code = picker_code();
         assert_eq!(code.len(), 8);
@@ -934,6 +975,26 @@ mod tests {
             serde_json::from_str(r#"{"type":"error","message":"unknown id"}"#).unwrap(),
             PasswordReply::Error
         ));
+    }
+
+    #[test]
+    fn login_password_matches_only_the_exact_username() {
+        let credentials: LoginPassword =
+            serde_json::from_str(r#"{"username":"Test-user","password":"fixture"}"#).unwrap();
+        assert!(credentials.matches_username("Test-user"));
+        assert!(!credentials.matches_username("test-user"));
+        assert!(!credentials.matches_username("Test-user "));
+    }
+
+    #[test]
+    fn password_argument_round_trips_json_special_characters() {
+        let credentials: LoginPassword =
+            serde_json::from_str(r#"{"username":"test\"user","password":"fixture\n\u0000value"}"#)
+                .unwrap();
+        let argument = credentials.into_json_argument();
+        assert!(!argument.as_str().contains('\0'));
+        let decoded: (String, String) = serde_json::from_str(argument.as_str()).unwrap();
+        assert_eq!(decoded, ("test\"user".into(), "fixture\n\0value".into()));
     }
 
     #[test]
@@ -1002,6 +1063,48 @@ mod tests {
     fn closed_without_reply_is_an_error() {
         let error = exchange(None).unwrap_err();
         assert!(format!("{error:#}").contains("incomplete Enpass reply frame"));
+    }
+
+    #[test]
+    fn malformed_reply_reports_location_without_reply_contents() {
+        let error = exchange(Some(br#"{"type":"synthetic-invalid-type"}"#)).unwrap_err();
+        let message = format!("{error:#}");
+        assert!(message.starts_with("invalid Enpass reply JSON at 1:"));
+        assert!(!message.contains("synthetic-invalid-type"));
+    }
+
+    #[test]
+    fn closed_input_stream_reports_read_failure() {
+        let input = gio::MemoryInputStream::new();
+        input.close(gio::Cancellable::NONE).unwrap();
+        let error = glib::MainContext::new()
+            .block_on(read_reply::<Reply>(input.upcast_ref()))
+            .unwrap_err();
+        assert!(format!("{error:#}").starts_with("read Enpass reply length:"));
+        assert!(
+            error
+                .downcast_ref::<glib::Error>()
+                .unwrap()
+                .matches(gio::IOErrorEnum::Closed)
+        );
+    }
+
+    #[test]
+    fn closed_output_stream_reports_write_failure() {
+        let output = gio::MemoryOutputStream::new_resizable();
+        output.close(gio::Cancellable::NONE).unwrap();
+        let frame = encode_frame(&fixture_request()).unwrap();
+        let error = glib::MainContext::new()
+            .block_on(write_frame(output.upcast_ref(), frame))
+            .unwrap_err();
+        assert!(format!("{error:#}").starts_with("write Enpass request frame:"));
+        assert!(
+            error
+                .downcast_ref::<glib::Error>()
+                .unwrap()
+                .matches(gio::IOErrorEnum::Closed)
+        );
+        assert_eq!(output.data_size(), 0);
     }
 
     #[test]
