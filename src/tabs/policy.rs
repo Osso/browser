@@ -196,3 +196,41 @@ impl TabTree {
         self.nodes[index].last_used = self.activity;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Expansion, TabTree};
+    use crate::tabs::Placement;
+
+    #[test]
+    fn first_child_at_depth_limit_stays_in_folded_branch_order() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.set_pinned(1, true);
+        tree.insert(10, 0, Placement::PanelEnd);
+        tree.insert(11, 0, Placement::LastChildOf(10));
+        tree.insert(12, 0, Placement::LastChildOf(10));
+        tree.insert(20, 0, Placement::PanelEnd);
+        tree.set_depth_limit(Some(1));
+        tree.fold(10);
+
+        tree.insert(13, 0, Placement::FirstChildOf(11));
+
+        assert_eq!(
+            tree.ordered_ids().collect::<Vec<_>>(),
+            [1, 10, 11, 13, 12, 20]
+        );
+        assert_eq!(tree.pinned(), [1]);
+        assert_eq!(tree.parent(13), Some(10));
+        assert_eq!(tree.branch(11), [11]);
+        assert!(tree.is_hidden(13));
+        tree.expand(10, Expansion::default());
+        assert_eq!(
+            tree.rows(0)
+                .iter()
+                .map(|row| (row.id, row.level))
+                .collect::<Vec<_>>(),
+            [(10, 0), (11, 1), (13, 1), (12, 1), (20, 0)]
+        );
+    }
+}
