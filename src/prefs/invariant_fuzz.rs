@@ -200,29 +200,28 @@ fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
     }
 }
 
-fn compare_prefs(live: &Prefs, other: &Prefs) -> Result<(), String> {
+fn compare_prefs(live: &Prefs, loaded: &Prefs) -> Result<(), String> {
     for entry in entries() {
         let key = entry.name;
-        if live.get(key) != other.get(key) {
+        let live_value = live.get(key);
+        let loaded_value = loaded.get(key);
+        if live_value != loaded_value {
             return Err(format!(
-                "{key}: live {:?}, other {:?}",
-                live.get(key),
-                other.get(key)
+                "{key}: live {live_value:?}, reloaded {loaded_value:?}"
             ));
         }
-        if live.is_modified(key) != other.is_modified(key) {
+        if live.is_modified(key) != loaded.is_modified(key) {
             return Err(format!("{key}: different modified flags"));
         }
     }
-    if live.panel_layout() != other.panel_layout() {
+    if live.panel_layout() != loaded.panel_layout() {
         return Err("different panel layouts".into());
     }
     Ok(())
 }
 
-fn saved_overrides(prefs: &Prefs, bytes: &Option<Vec<u8>>) -> Result<(), String> {
-    let text = std::str::from_utf8(bytes.as_deref().unwrap_or_default())
-        .map_err(|error| error.to_string())?;
+fn saved_overrides(prefs: &Prefs, bytes: Option<&[u8]>) -> Result<(), String> {
+    let text = std::str::from_utf8(bytes.unwrap_or_default()).map_err(|error| error.to_string())?;
     let mut actual: toml::Table = text
         .parse()
         .map_err(|error: toml::de::Error| error.to_string())?;
@@ -262,30 +261,63 @@ fn unique_shortcuts(prefs: &Prefs) -> Result<(), String> {
     Ok(())
 }
 
+// A directory at the destination forces atomic replacement to fail even when
+// tests run as root. Move the previous file aside and restore it afterward.
+fn apply_blocked(operation: &Operation, prefs: &mut Prefs, path: &Path) -> Result<(), String> {
+    let backup = path.with_extension("previous");
+    let existed = path.exists();
+    if existed {
+        fs::rename(path, &backup).unwrap();
+    }
+    fs::create_dir(path).unwrap();
+    let result = operation.apply(prefs);
+    fs::remove_dir(path).unwrap();
+    if existed {
+        fs::rename(backup, path).unwrap();
+    }
+    result
+}
+
 fn run_seed(path: &Path, seed: u64, log: &mut Vec<String>) -> Result<(), String> {
     let mut fuzz = Fuzz::new(seed);
     let mut live = Prefs::load(path)?;
-    let mut previous = Prefs::load(path)?;
     let mut previous_bytes = read_bytes(path)?;
-    for _ in 0..STEPS {
+    for step in 0..STEPS {
         let operation = fuzz.operation(&live);
-        let result = operation.apply(&mut live);
-        log.push(format!("{operation:?} -> {result:?}"));
-        let bytes = read_bytes(path)?;
-        if result.is_err() {
-            compare_prefs(&live, &previous)?;
-            if bytes != previous_bytes {
-                return Err("rejected edit changed file bytes".into());
-            }
+        let blocked =
+            step % 7 == 0 && matches!(operation, Operation::Set(..) | Operation::Reset(..));
+        let result = if blocked {
+            apply_blocked(&operation, &mut live, path)
+        } else {
+            operation.apply(&mut live)
+        };
+        log.push(format!("{operation:?} (blocked={blocked}) -> {result:?}"));
+        if blocked && result.is_ok() {
+            return Err("edit succeeded with a blocked file destination".into());
         }
+        let bytes = read_bytes(path)?;
+        if result.is_err() && bytes != previous_bytes {
+            return Err("rejected edit changed file bytes".into());
+        }
+        // After an error, unchanged bytes plus equality with the reload also
+        // prove the live preferences did not change since the preceding step.
         let loaded = Prefs::load(path)?;
         compare_prefs(&live, &loaded)?;
-        saved_overrides(&live, &bytes)?;
+        saved_overrides(&live, bytes.as_deref())?;
         unique_shortcuts(&loaded)?;
-        previous = loaded;
         previous_bytes = bytes;
     }
     Ok(())
+}
+
+fn run_seeds(root: &Path, seeds: std::ops::RangeInclusive<u64>) {
+    for seed in seeds {
+        let path = root.join(format!("prefs-{seed}.toml"));
+        let mut log = Vec::new();
+        if let Err(problem) = run_seed(&path, seed, &mut log) {
+            panic!("seed {seed}: {problem}\n{}", log.join("\n"));
+        }
+    }
 }
 
 #[test]
@@ -293,11 +325,14 @@ fn random_operation_sequences_preserve_preferences() {
     // Atomic writes fsync on every edit; use Linux's memory-backed filesystem
     // for these logical persistence checks, not a real browser profile.
     let directory = tempfile::tempdir_in("/dev/shm").unwrap();
-    for seed in 1..=SEEDS {
-        let path = directory.path().join(format!("prefs-{seed}.toml"));
-        let mut log = Vec::new();
-        if let Err(problem) = run_seed(&path, seed, &mut log) {
-            panic!("seed {seed}: {problem}\n{}", log.join("\n"));
+    // Independent files let the exhaustive per-key comparison run concurrently.
+    const WORKERS: u64 = 4;
+    std::thread::scope(|scope| {
+        for worker in 0..WORKERS {
+            let root = directory.path();
+            let first = worker * SEEDS / WORKERS + 1;
+            let last = (worker + 1) * SEEDS / WORKERS;
+            scope.spawn(move || run_seeds(root, first..=last));
         }
-    }
+    });
 }
