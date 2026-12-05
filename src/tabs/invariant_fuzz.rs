@@ -86,10 +86,10 @@ impl Fuzz {
     }
 
     fn close(&mut self, id: TabId) -> String {
-        let children = [
-            CloseChildren::All,
-            CloseChildren::Folded,
-            CloseChildren::None,
+        let (children, name) = [
+            (CloseChildren::All, "All"),
+            (CloseChildren::Folded, "Folded"),
+            (CloseChildren::None, "None"),
         ][self.rng.below(3)];
         let policy = ClosePolicy {
             children,
@@ -105,7 +105,7 @@ impl Fuzz {
         }
         self.tree.remove(plan);
         format!(
-            "close({id}, {children:?}, promote_first_child: {})",
+            "close({id}, {name}, promote_first_child: {})",
             policy.promote_first_child
         )
     }
@@ -324,7 +324,7 @@ fn window_violation(tree: &TabTree, rng: &mut Rng) -> Option<String> {
     let ids: Vec<_> = tree.ids().filter(|id| selected.contains(id)).collect();
     let moved = source.detach_tabs(&ids);
     let mut target = TabTree::new();
-    let check = |stage, tree, expected| {
+    let check = |stage: &str, tree: &TabTree, expected: &HashSet<TabId>| {
         window_stage_violation(tree, expected)
             .map(|problem| format!("window move {ids:?}, {stage}: {problem}"))
     };
