@@ -921,6 +921,48 @@ mod tests {
     }
 
     #[test]
+    fn clearing_builtin_panel_container_persists_only_that_override() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("prefs.toml");
+        let mut prefs = Prefs::load(&path).unwrap();
+        let reddit_key = PANEL_CONTAINER_PREFS[1];
+        let youtube_key = PANEL_CONTAINER_PREFS[2];
+        prefs
+            .set(reddit_key, PrefValue::Str("work".into()))
+            .unwrap();
+        prefs
+            .set(youtube_key, PrefValue::Str("personal".into()))
+            .unwrap();
+        let mut reddit = prefs.panel_layout().find(1).unwrap().clone();
+        reddit.default_container = None;
+        prefs.save_panel_definition(reddit).unwrap();
+
+        for store in [&prefs, &Prefs::load(&path).unwrap()] {
+            assert_eq!(store.str(reddit_key), "");
+            assert!(!store.is_modified(reddit_key));
+            assert_eq!(store.str(youtube_key), "personal");
+        }
+    }
+
+    #[test]
+    fn saving_deleted_panel_is_rejected_without_changing_preferences() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("prefs.toml");
+        let mut prefs = Prefs::load(&path).unwrap();
+        let mut layout = prefs.panel_layout().clone();
+        let mut stale = layout.find(1).unwrap().clone();
+        layout.remove(stale.id);
+        prefs.save_panel_layout(layout.clone()).unwrap();
+        let original = fs::read(&path).unwrap();
+        stale.name = "Stale edit".into();
+
+        let error = prefs.save_panel_definition(stale).unwrap_err();
+        assert_eq!(error, "This panel no longer exists.");
+        assert_eq!(prefs.panel_layout(), &layout);
+        assert_eq!(fs::read(&path).unwrap(), original);
+    }
+
+    #[test]
     fn routing_ties_follow_loaded_and_live_nav_layout() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("prefs.toml");
@@ -993,6 +1035,124 @@ mod tests {
         assert_eq!(prefs.int("history.suggestions"), 8);
         assert!(prefs.bool("history.enabled"));
         assert!(!prefs.is_modified("history.enabled"));
+    }
+
+    #[test]
+    fn preferences_paths_respect_process_environment() {
+        // Each scenario runs in a child so parallel tests keep their environment and cwd.
+        const EXPECTED_PATH: &str = "BROWSER_PREFS_TEST_EXPECTED_PATH";
+        if let Some(expected) = env::var_os(EXPECTED_PATH) {
+            assert_eq!(Prefs::default_path(), PathBuf::from(expected));
+            let mut prefs = Prefs::load("relative.toml").unwrap();
+            prefs
+                .set("history.enabled", PrefValue::Bool(false))
+                .unwrap();
+            return;
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let cases = [
+            (Some("config"), Some("home"), "config/browser/prefs.toml"),
+            (None, Some("home"), "home/.config/browser/prefs.toml"),
+            (None, None, "./.config/browser/prefs.toml"),
+        ];
+        for (config, home, expected) in cases {
+            let executable = env::current_exe().unwrap();
+            let mut command = std::process::Command::new(executable);
+            command
+                .args([
+                    "--exact",
+                    "prefs::tests::preferences_paths_respect_process_environment",
+                ])
+                .current_dir(directory.path())
+                .env(EXPECTED_PATH, expected);
+            for (name, value) in [("XDG_CONFIG_HOME", config), ("HOME", home)] {
+                match value {
+                    Some(value) => command.env(name, value),
+                    None => command.env_remove(name),
+                };
+            }
+            let output = command.output().unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+            let written = directory.path().join("relative.toml");
+            assert!(!Prefs::load(&written).unwrap().bool("history.enabled"));
+            fs::remove_file(written).unwrap();
+        }
+    }
+
+    #[test]
+    fn unreadable_preferences_report_the_path() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("prefs.toml");
+        fs::create_dir(&path).unwrap();
+        let error = Prefs::load(&path).unwrap_err();
+        assert!(error.starts_with(&format!("read {}:", path.display())));
+        assert!(path.is_dir());
+    }
+
+    #[test]
+    fn malformed_preferences_are_rejected_without_rewriting_the_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("prefs.toml");
+        for (contents, context) in [
+            ("[history", format!("parse {}:", path.display())),
+            (
+                "panel_layout = true",
+                format!("parse {} panel_layout:", path.display()),
+            ),
+            (
+                "[panel_layout]\nnext_id = 1\npanels = []",
+                format!("parse {} panel_layout:", path.display()),
+            ),
+        ] {
+            fs::write(&path, contents).unwrap();
+            let error = Prefs::load(&path).unwrap_err();
+            assert!(error.starts_with(&context), "{error}");
+            assert_eq!(fs::read_to_string(&path).unwrap(), contents);
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "unregistered preference: history.missing")]
+    fn getting_unknown_preference_panics() {
+        let directory = tempfile::tempdir().unwrap();
+        let prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
+        prefs.get("history.missing");
+    }
+
+    #[test]
+    #[should_panic(expected = "unregistered preference: history.missing")]
+    fn checking_unknown_preference_modification_panics() {
+        let directory = tempfile::tempdir().unwrap();
+        let prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
+        prefs.is_modified("history.missing");
+    }
+
+    #[test]
+    #[should_panic(expected = "preference history.suggestions is not boolean")]
+    fn reading_integer_as_boolean_panics() {
+        let directory = tempfile::tempdir().unwrap();
+        let prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
+        prefs.bool("history.suggestions");
+    }
+
+    #[test]
+    #[should_panic(expected = "preference history.enabled is not an integer")]
+    fn reading_boolean_as_integer_panics() {
+        let directory = tempfile::tempdir().unwrap();
+        let prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
+        prefs.int("history.enabled");
+    }
+
+    #[test]
+    #[should_panic(expected = "preference history.enabled is not a string")]
+    fn reading_boolean_as_string_panics() {
+        let directory = tempfile::tempdir().unwrap();
+        let prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
+        prefs.str("history.enabled");
     }
 
     #[test]
@@ -1277,6 +1437,26 @@ default_engine = "g"
     }
 
     #[test]
+    fn unrepresentable_panel_layout_preserves_live_and_saved_preferences() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("prefs.toml");
+        let mut prefs = Prefs::load(&path).unwrap();
+        prefs
+            .set("history.enabled", PrefValue::Bool(false))
+            .unwrap();
+        let original = fs::read(&path).unwrap();
+        let layout = prefs.panel_layout().clone();
+        let mut raw = serde_json::to_value(&layout).unwrap();
+        raw["next_id"] = serde_json::json!(i64::MAX as u64 + 1);
+        let unrepresentable: PanelLayout = serde_json::from_value(raw).unwrap();
+
+        let error = prefs.save_panel_layout(unrepresentable).unwrap_err();
+        assert!(error.starts_with("serialize panel_layout:"), "{error}");
+        assert_eq!(prefs.panel_layout(), &layout);
+        assert_eq!(fs::read(&path).unwrap(), original);
+    }
+
+    #[test]
     fn failed_temp_creation_preserves_existing_file() {
         let temp = TempDir::new();
         let path = temp.0.join("prefs.toml");
@@ -1351,12 +1531,22 @@ default_engine = "g"
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(
             &path,
-            "\"history.enabled\" = 17\n\"unknown.option\" = true\n",
+            r#""history.enabled" = 17
+"unknown.option" = true
+"history.suggestions" = [12]
+"search.default_engine" = 1.5
+"sidebar.nav_counts" = false
+"#,
         )
         .unwrap();
         let prefs = Prefs::load(path).unwrap();
         assert!(prefs.bool("history.enabled"));
         assert!(!prefs.is_modified("history.enabled"));
+        assert_eq!(prefs.int("history.suggestions"), 8);
+        assert!(!prefs.is_modified("history.suggestions"));
+        assert_eq!(prefs.str("search.default_engine"), "b");
+        assert!(!prefs.is_modified("search.default_engine"));
+        assert!(!prefs.bool("sidebar.nav_counts"));
     }
 
     #[test]
@@ -1383,6 +1573,22 @@ default_engine = "g"
         assert!(!suggestions.modified);
         let choices = prefs.rows("tabs.move_new_tab_pin");
         assert_eq!(choices[0].kind, PrefKind::Choice(&["start", "end"]));
+    }
+
+    #[test]
+    fn toggling_non_boolean_preserves_live_and_saved_preferences() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("prefs.toml");
+        let mut prefs = Prefs::load(&path).unwrap();
+        prefs
+            .set("history.suggestions", PrefValue::Int(12))
+            .unwrap();
+        let original = fs::read(&path).unwrap();
+
+        let error = prefs.toggle("history.suggestions").unwrap_err();
+        assert_eq!(error, "preference history.suggestions is not boolean");
+        assert_eq!(prefs.int("history.suggestions"), 12);
+        assert_eq!(fs::read(&path).unwrap(), original);
     }
 
     #[test]
