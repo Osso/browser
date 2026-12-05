@@ -179,3 +179,32 @@ fn bind_browser_authorities(command: &mut Command) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CA_PEM: &str = "-----BEGIN CERTIFICATE-----
+MIIBfTCCASKgAwIBAgIUSq/XI8vxnTV1TNH7KmKjDqPec5gwCgYIKoZIzj0EAwIw
+JDEiMCAGA1UEAwwZU3ludGhldGljIEJyb3dzZXIgQ0EgVGVzdDAeFw0yNjEyMDUx
+NTUwNTZaFw0zNjEyMDIxNTUwNTZaMCQxIjAgBgNVBAMMGVN5bnRoZXRpYyBCcm93
+c2VyIENBIFRlc3QwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAARH/1zcqD+6obst
+SjloLEuDbw7nh95Ur7acio53jx273yyz5dXCOCFd7Xmv+ZB3+4dmD/nZhvx0B6Fq
+6nh0y5N9ozIwMDAdBgNVHQ4EFgQUQ8g17mTLLgcXm4fuppTYNHS9/0kwDwYDVR0T
+AQH/BAUwAwEB/zAKBggqhkjOPQQDAgNJADBGAiEAz5SEr/Gr3ewxUJ6xoPDjDZQG
+EIv7OpxURrjrSc85w2QCIQD26rZgk5anU6efjaULR4S8q99shsu73erm0SOo12gO
+3A==
+-----END CERTIFICATE-----\n";
+
+    #[test]
+    fn inspect_rejects_multiple_ca_certificates_in_one_file() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("ca.pem");
+        fs::write(&path, CA_PEM)?;
+        inspect(&path)?;
+
+        fs::write(&path, format!("{CA_PEM}{CA_PEM}"))?;
+        assert!(inspect(&path).is_err());
+        Ok(())
+    }
+}
