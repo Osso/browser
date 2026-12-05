@@ -50,6 +50,8 @@ impl TabTree {
         });
         self.recent_tabs.retain(|id| !selected.contains(id));
         self.unfold_leaves();
+        // A selected grandchild can become a root between a moved parent and its child.
+        moved.rebuild_preorder(&HashMap::new());
         moved.unfold_leaves();
         moved
     }
@@ -99,6 +101,23 @@ mod tests {
         assert!(target.is_folded(20));
         assert_eq!(source.panel_tab_ids(1, false), [30]);
         assert!(source.panel_tab_ids(0, false).is_empty());
+    }
+
+    #[test]
+    fn sparse_window_move_keeps_direct_selected_children_in_their_parents_branch() {
+        let mut source = TabTree::new();
+        source.insert(1, 0, Placement::PanelEnd);
+        source.insert(2, 0, Placement::LastChildOf(1));
+        source.insert(3, 0, Placement::LastChildOf(2));
+        source.insert(4, 0, Placement::LastChildOf(1));
+        let mut target = TabTree::new();
+        target.append_tabs(source.detach_tabs(&[1, 3, 4]));
+        assert_eq!(target.panel_tab_ids(0, false), [1, 4, 3]);
+        assert_eq!(target.parent_tab(4), Some(1));
+        assert_eq!(target.branch(1), [1, 4]);
+        assert_eq!(target.parent_tab(3), None);
+        assert_eq!(source.panel_tab_ids(0, false), [2]);
+        assert_eq!(source.parent_tab(2), None);
     }
 
     #[test]

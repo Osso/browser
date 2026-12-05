@@ -948,7 +948,7 @@ impl TabTree {
         }
     }
 
-    fn rebuild_preorder(&mut self, order: &HashMap<usize, Vec<usize>>) {
+    pub(super) fn rebuild_preorder(&mut self, order: &HashMap<usize, Vec<usize>>) {
         let groups = self.nodes_by_parent();
         let mut nodes = Vec::with_capacity(self.nodes.len());
         let mut pending: Vec<_> = sorted_slots(&groups[&None], order).rev().collect();
