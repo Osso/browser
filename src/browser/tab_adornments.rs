@@ -373,6 +373,9 @@ pub(super) fn unread_mark(color: Rgba) -> Div {
 }
 
 #[cfg(test)]
+mod rule_parser_fuzz;
+
+#[cfg(test)]
 mod tests {
     use super::{BadgeInput, BadgeRules, domain_color, read_rule};
     use gpui_kit::rgb;

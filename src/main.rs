@@ -13,6 +13,8 @@ mod page;
 mod panel_layout;
 mod prefs;
 mod presenter;
+#[cfg(test)]
+mod rule_parser_fuzz;
 mod security_key;
 mod session;
 mod settings;

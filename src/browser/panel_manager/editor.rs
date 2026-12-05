@@ -627,6 +627,9 @@ pub(super) fn error_text(error: &str) -> Div {
 }
 
 #[cfg(test)]
+mod rule_parser_fuzz;
+
+#[cfg(test)]
 mod tests {
     use super::{Containers, format_shortcut, parse_shortcuts};
 

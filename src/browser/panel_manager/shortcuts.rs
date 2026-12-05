@@ -94,6 +94,9 @@ pub(super) fn format_shortcut(button: &NewTabButton) -> String {
 }
 
 #[cfg(test)]
+mod rule_parser_fuzz;
+
+#[cfg(test)]
 mod tests {
     use super::{format_shortcut, parse_shortcuts};
     use crate::containers::{Container, Containers};

@@ -305,6 +305,9 @@ pub(super) fn remove_binding_conflicts(values: &mut BTreeMap<String, PrefValue>)
 }
 
 #[cfg(test)]
+mod rule_parser_fuzz;
+
+#[cfg(test)]
 mod tests {
     use super::normalize_chord;
 
