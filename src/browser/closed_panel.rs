@@ -434,7 +434,7 @@ fn closed_icon(tab: &ClosedTab) -> AnyElement {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Modifiers, RestoreOptions, RestoreScope};
 
     #[test]
     fn row_click_modifiers_select_restore_scope_and_activation() {
