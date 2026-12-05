@@ -16,6 +16,8 @@ pub use folding::{BookmarkFolds, BookmarkViewKey};
 #[path = "bookmarks/operations.rs"]
 mod operations;
 pub use operations::{DeletedBookmarks, SavedBookmark, TabBookmark, TabBookmarkDetails};
+#[cfg(test)]
+mod invariant_fuzz;
 #[path = "bookmarks/sorting.rs"]
 mod sorting;
 
