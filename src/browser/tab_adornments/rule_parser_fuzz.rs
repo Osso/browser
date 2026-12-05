@@ -2,17 +2,22 @@ use super::{BadgeInput, BadgeRule, BadgeRules, read_rule};
 use crate::rule_parser_fuzz::{Rng, arbitrary_text, cases, regex_pattern};
 use std::time::{Duration, Instant};
 
-fn rule_text(seed: u64, rng: &mut Rng) -> (String, Option<bool>) {
+fn rule_text(seed: u64, rng: &mut Rng) -> (String, bool) {
+    match seed {
+        0 => return (String::new(), false),
+        1 => return (" \t\n\u{2003}".into(), false),
+        _ => (),
+    }
     match seed % 4 {
         0 => (
             format!("title:{}; urgent", regex_pattern(seed / 4, rng)),
-            None,
+            false,
         ),
         1 => (
             format!("url:{}; value:.", regex_pattern(seed / 4, rng)),
-            None,
+            false,
         ),
-        2 => invalid_rule(rng),
+        2 => (format!("value:known; {}", invalid_option(rng)), true),
         _ => (
             rng.fragments(
                 &[
@@ -30,23 +35,31 @@ fn rule_text(seed: u64, rng: &mut Rng) -> (String, Option<bool>) {
                 ],
                 "; ",
             ),
-            None,
+            false,
         ),
     }
 }
 
-fn invalid_rule(rng: &mut Rng) -> (String, Option<bool>) {
-    let invalid = rng.pick(&[
+fn invalid_option(rng: &mut Rng) -> &'static str {
+    rng.pick(&[
         "bogus",
         "title:[",
         "url:(",
+        "title:a{999999999999999999999}",
         "bg:not-a-color",
         "fg:#xyz",
         "minIdleTime:-1",
         "minIdleTime:18446744073709551616",
-    ]);
-    assert!(BadgeRule::default().parse_option(invalid).is_err());
-    (format!("value:known; {invalid}"), Some(false))
+    ])
+}
+
+fn check_rejection(text: &str, rules: &BadgeRules) {
+    let (_, option) = text.split_once("; ").expect("known-valid rule prefix");
+    assert!(
+        BadgeRule::default().parse_option(option).is_err(),
+        "option {option:?}"
+    );
+    assert!(rules.0.is_empty(), "rule {text:?}");
 }
 
 fn check_capture(seed: u64, rng: &mut Rng) {
@@ -76,10 +89,13 @@ fn parses_and_matches_badges() {
         if seed % 10 == 0 {
             check_capture(seed, rng);
         }
-        let (text, expected) = rule_text(seed, rng);
+        let (text, invalid) = rule_text(seed, rng);
         let rules = BadgeRules(read_rule(&text).into_iter().collect());
-        if let Some(accepted) = expected {
-            assert_eq!(!rules.0.is_empty(), accepted, "rule {text:?}");
+        if invalid {
+            check_rejection(&text, &rules);
+        }
+        if text.trim().is_empty() {
+            assert!(rules.0.is_empty());
         }
         let title = arbitrary_text(seed / 4, rng);
         let url = arbitrary_text(seed / 4, rng);

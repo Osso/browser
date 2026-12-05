@@ -1,5 +1,6 @@
 use super::{format_shortcut, parse_shortcuts};
 use crate::containers::{Container, Containers};
+use crate::panel_layout::NewTabButton;
 use crate::rule_parser_fuzz::{Rng, cases};
 
 fn raw_input(seed: u64, rng: &mut Rng, work: &str) -> (String, Option<bool>) {
@@ -71,6 +72,8 @@ fn named(rng: &mut Rng) -> (String, Option<bool>) {
                 "firefox-default",
                 "https://example.org/",
                 "https://例.example/🦀,Work Profile",
+                "https://e/a b",
+                "container:",
             ])
         })
         .collect();
@@ -98,6 +101,40 @@ fn malformed_json(seed: u64, rng: &mut Rng) -> (String, Option<bool>) {
     (text, Some(false))
 }
 
+// The JSON parser accepts two classes of URL that the native editor cannot
+// represent. The focused tests document the current behavior pending a format decision.
+fn native_roundtrippable(button: &NewTabButton) -> bool {
+    let Some(url) = &button.url else {
+        return true;
+    };
+    if url.chars().any(char::is_whitespace) {
+        return false;
+    }
+    button.container.is_some() || !url.starts_with("container:")
+}
+
+#[test]
+fn sidebery_url_with_space_becomes_two_native_tokens() {
+    let containers = Containers::default();
+    let buttons = parse_shortcuts(r#"["https://e/a b"]"#, &containers).unwrap();
+    assert_eq!(buttons[0].url.as_deref(), Some("https://e/a b"));
+    let rendered = format_shortcut(&buttons[0]);
+    assert_eq!(rendered, "https://e/a b");
+    assert!(parse_shortcuts(&rendered, &containers).is_err());
+}
+
+#[test]
+fn sidebery_container_scheme_url_becomes_default_container_in_native_format() {
+    let containers = Containers::default();
+    let buttons = parse_shortcuts(r#"["container:"]"#, &containers).unwrap();
+    assert_eq!(buttons[0].url.as_deref(), Some("container:"));
+    let rendered = format_shortcut(&buttons[0]);
+    assert_eq!(rendered, "container:");
+    let reparsed = parse_shortcuts(&rendered, &containers).unwrap();
+    assert_eq!(reparsed[0].url, None);
+    assert_eq!(reparsed[0].container.as_deref(), Some(""));
+}
+
 #[test]
 fn parses_and_round_trips_panel_shortcuts() {
     let mut containers = Containers::default();
@@ -117,7 +154,9 @@ fn parses_and_round_trips_panel_shortcuts() {
                 "input: {text:?}, result: {result:?}"
             );
         }
-        if let Ok(buttons) = result {
+        if let Ok(buttons) = result
+            && buttons.iter().all(native_roundtrippable)
+        {
             let rendered = buttons
                 .iter()
                 .map(format_shortcut)
