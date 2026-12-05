@@ -95,11 +95,11 @@ enum Operation {
 
 impl Operation {
     fn allows_partial_failure(&self) -> bool {
-        // See operations.rs tests for partial saved-entry failures: valid entries
-        // preceding an invalid entry remain appended, including on refresh.
+        // operations.rs tests preserve rows preceding an invalid saved entry
+        // or a duplicate ID encountered partway through Undo.
         matches!(
             self,
-            Self::InsertSaved(..) | Self::InsertSavedAt(..) | Self::Refresh(..)
+            Self::InsertSaved(..) | Self::InsertSavedAt(..) | Self::Refresh(..) | Self::Undo
         )
     }
 
@@ -121,10 +121,7 @@ impl Operation {
                 undo.push(tree.delete_selected(&ids)?);
                 Ok(())
             }
-            Self::Undo => match undo.pop() {
-                Some(deleted) => tree.restore_deleted(&deleted),
-                None => Ok(()),
-            },
+            Self::Undo => restore_latest(tree, undo),
             Self::Sort(ids, sort, descending, expanded) => {
                 tree.sort_selected(&ids, |_| expanded, sort, descending)
             }
@@ -132,17 +129,28 @@ impl Operation {
                 tree.refresh_saved(parent, &entries, added).map(|_| ())
             }
             Self::ToggleFold(id) => {
-                let key = BookmarkViewKey::All;
-                let mut folds = tree
-                    .folds(key)
-                    .cloned()
-                    .unwrap_or_else(|| BookmarkFolds::default_for_root(None));
-                folds.toggle(id);
-                tree.set_folds(key, folds);
+                toggle_fold(tree, id);
                 Ok(())
             }
         }
     }
+}
+
+fn restore_latest(tree: &mut Bookmarks, undo: &mut Vec<DeletedBookmarks>) -> Result<()> {
+    match undo.pop() {
+        Some(deleted) => tree.restore_deleted(&deleted),
+        None => Ok(()),
+    }
+}
+
+fn toggle_fold(tree: &mut Bookmarks, id: BookmarkId) {
+    let key = BookmarkViewKey::All;
+    let mut folds = tree
+        .folds(key)
+        .cloned()
+        .unwrap_or_else(|| BookmarkFolds::default_for_root(None));
+    folds.toggle(id);
+    tree.set_folds(key, folds);
 }
 
 struct Fuzz {
