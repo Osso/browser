@@ -34,7 +34,9 @@ from windows_check import browser_windows, expect_exit, focus, wait_for
 
 SHORTCUT = ("ctrl", "alt")
 AUTO_CAPTURE_EARLIEST_SECONDS = 115
+# create_tree (session_check.py) uses Set color, which the default tab menu omits.
 PREFS = '''"session.restore" = false
+"menu.tab_layout" = '["reopen","pin","duplicate","edit_title","color"]'
 "shortcuts.create_snapshot" = "ctrl-alt-j"
 "shortcuts.open_snap_viewer" = "ctrl-alt-k"
 '''

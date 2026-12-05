@@ -24,6 +24,9 @@ TITLES = {"Atlas", "Birch", "Cedar", "Delta", "Ember", "Maple"}
 TABS = (55, 173, 255)
 REDDIT = (192, 113, 252)
 PARK = (850, 600)
+# Root titles start at x=31. Leaving out the favicon, fold chevron and row outline edges
+# keeps OCR from fusing them into the title of a drop-target row.
+TITLE_COLUMN = (26, SIDEBAR - 34)
 
 
 def require(condition, detail):
@@ -120,7 +123,8 @@ class Check:
         self.observations.append({"image": image.name, **values})
 
     def rows(self, image):
-        entries = words(image, (0, NAV_HEIGHT, SIDEBAR, 720 - NAV_HEIGHT))
+        left, width = TITLE_COLUMN
+        entries = words(image, (left, NAV_HEIGHT, width, 720 - NAV_HEIGHT))
         rows = {word: (x, y) for word, x, y in entries if word in TITLES and x < 120}
         self.observe(image, sidebar_words=entries, rows=rows)
         return rows
