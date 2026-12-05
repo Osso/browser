@@ -431,3 +431,37 @@ fn closed_icon(tab: &ClosedTab) -> AnyElement {
             .into_any_element(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn row_click_modifiers_select_restore_scope_and_activation() {
+        let plain = RestoreOptions::from_click(Modifiers::default());
+        assert!(matches!(plain.scope, RestoreScope::Tab));
+        assert!(plain.activate);
+
+        let control = RestoreOptions::from_click(Modifiers {
+            control: true,
+            ..Modifiers::default()
+        });
+        assert!(matches!(control.scope, RestoreScope::Tab));
+        assert!(!control.activate);
+
+        let shift = RestoreOptions::from_click(Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        });
+        assert!(matches!(shift.scope, RestoreScope::Branch));
+        assert!(!shift.activate);
+
+        let combined = RestoreOptions::from_click(Modifiers {
+            control: true,
+            shift: true,
+            ..Modifiers::default()
+        });
+        assert!(matches!(combined.scope, RestoreScope::Branch));
+        assert!(!combined.activate);
+    }
+}
