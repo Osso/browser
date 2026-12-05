@@ -1086,6 +1086,26 @@ mod tests {
     }
 
     #[test]
+    fn restoring_missing_panel_keeps_saved_id_and_advances_allocator() {
+        let mut layout = PanelLayout::default();
+        let saved = Panel {
+            id: 42,
+            name: "Recovered".into(),
+            ..Panel::default()
+        };
+        assert_eq!(
+            layout.restore_missing_panel(saved.clone()).unwrap(),
+            saved.id
+        );
+        let mut reloaded: PanelLayout = toml::from_str(&toml::to_string(&layout).unwrap()).unwrap();
+        assert_eq!(reloaded.find(saved.id), Some(&saved));
+        let new_id = reloaded.insert(Panel::default());
+        assert!(new_id > saved.id);
+        assert_eq!(reloaded.find(saved.id), Some(&saved));
+        reloaded.validate().unwrap();
+    }
+
+    #[test]
     fn panel_layout_orders_stable_ids_and_never_reuses_a_removed_id() {
         let mut layout = PanelLayout::default();
         let id = layout.insert(Panel {
