@@ -831,7 +831,7 @@ impl TabTree {
             node.parent = parent;
             node.folded = false;
         }
-        self.rebuild_preorder(&HashMap::new());
+        self.nodes = preorder_nodes(&self.nodes, &HashMap::new());
         let emptied: Vec<_> = self.folded_parents().collect();
         for id in emptied {
             self.clear_empty_fold(Some(id));
