@@ -243,6 +243,36 @@ mod tests {
     }
 
     #[test]
+    fn restoring_prefers_the_previous_branch_over_the_next_surviving_sibling() {
+        let mut tree = TabTree::new();
+        for id in [1, 3, 4, 5] {
+            tree.insert(id, 0, Placement::PanelEnd);
+        }
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        let position = tree.closed_position(3, &HashSet::from([3, 4]));
+        for id in [3, 4] {
+            tree.remove(tree.plan_close(id, ClosePolicy::default()).unwrap());
+        }
+        tree.insert(6, 0, Placement::PanelEnd);
+        assert!(tree.move_branch(
+            6,
+            Drop {
+                panel: 0,
+                parent: None,
+                before: Some(5),
+            }
+        ));
+        assert_eq!(tree.panel_tab_ids(0, false), [1, 2, 6, 5]);
+
+        tree.insert(7, 0, Placement::PanelEnd);
+        tree.restore_position(7, position, None);
+
+        assert_eq!(tree.panel_tab_ids(0, false), [1, 2, 7, 6, 5]);
+        assert_eq!(tree.parent_tab(2), Some(1));
+        assert_eq!(tree.parent_tab(7), None);
+    }
+
+    #[test]
     fn restoring_skips_a_sibling_moved_to_another_panel() {
         let mut tree = TabTree::new();
         for id in [1, 3, 4, 5] {
