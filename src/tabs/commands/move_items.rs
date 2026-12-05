@@ -398,6 +398,35 @@ mod tests {
     }
 
     #[test]
+    fn command_drop_before_a_promoted_child_uses_its_surviving_parent() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::LastChildOf(2));
+        tree.insert(4, 0, Placement::LastChildOf(2));
+        tree.insert(5, 0, Placement::LastChildOf(1));
+        tree.insert(6, 0, Placement::PanelEnd);
+
+        assert_eq!(
+            tree.move_command_items(
+                &[4, 2],
+                Drop {
+                    panel: 0,
+                    parent: Some(1),
+                    before: Some(3),
+                },
+            ),
+            [2, 4]
+        );
+        assert_eq!(tree.panel_tab_ids(0, false), [1, 2, 4, 3, 5, 6]);
+        assert_eq!(tree.parent_tab(2), Some(1));
+        assert_eq!(tree.parent_tab(3), Some(1));
+        assert_eq!(tree.branch(2), [2, 4]);
+        assert_eq!(tree.parent_tab(5), Some(1));
+        assert_eq!(tree.parent_tab(6), None);
+    }
+
+    #[test]
     fn sparse_move_under_an_unselected_descendant_keeps_all_links_acyclic() {
         let mut tree = TabTree::new();
         tree.insert(1, 0, Placement::PanelEnd);
