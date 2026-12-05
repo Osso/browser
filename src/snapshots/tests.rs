@@ -207,6 +207,32 @@ fn concurrent_captures_share_one_profile_identity_and_keep_distinct_files() {
 }
 
 #[test]
+fn unsupported_native_snapshot_version_is_rejected_by_both_read_paths() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::beside_session(&directory.path().join("session.json"));
+    let saved = snapshot(fixture_time());
+    let path = store.write_import(&saved).unwrap();
+    let original = fs::read(&path).unwrap();
+    let mut json: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    json["version"] = 2.into();
+    let unsupported = serde_json::to_vec(&json).unwrap();
+    fs::write(&path, &unsupported).unwrap();
+    for error in [
+        store.read(&path).unwrap_err(),
+        Store::read_import(&path).unwrap_err(),
+    ] {
+        assert_eq!(
+            error.root_cause().to_string(),
+            "Unsupported snapshot version 2"
+        );
+    }
+    assert_eq!(fs::read(&path).unwrap(), unsupported);
+    fs::write(&path, original).unwrap();
+    assert_eq!(store.read(&path).unwrap(), saved);
+    assert_eq!(Store::read_import(&path).unwrap(), saved);
+}
+
+#[test]
 fn reading_saved_and_imported_snapshots_discards_tab_profile_data() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::beside_session(&directory.path().join("session.json"));
