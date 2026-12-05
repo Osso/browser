@@ -395,7 +395,8 @@ impl Browser {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::PendingClose;
+    use crate::tabs::{CloseChildren, ClosePolicy, CloseWarning, Placement, TabTree};
 
     #[test]
     fn batch_close_hidden_warning_checks_only_tabs_being_closed() {
