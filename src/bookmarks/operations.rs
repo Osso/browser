@@ -1646,6 +1646,49 @@ mod tests {
     }
 
     #[test]
+    fn undo_restores_deleted_children_inside_their_moved_parent_folder() {
+        use super::super::MENU;
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("bookmarks.json");
+        let mut tree = Bookmarks::default();
+        let folder = tree
+            .insert(OTHER, Kind::Folder, "Research".into(), None, 1)
+            .unwrap();
+        let destination = tree
+            .insert(MENU, Kind::Folder, "Archive".into(), None, 2)
+            .unwrap();
+        let [first, middle, last] = ["First", "Middle", "Last"].map(|title| {
+            tree.insert(
+                folder,
+                Kind::Bookmark,
+                title.into(),
+                Some(format!("https://example.test/{title}")),
+                3,
+            )
+            .unwrap()
+        });
+        let first_before = tree.node(first).unwrap().clone();
+        let last_before = tree.node(last).unwrap().clone();
+        let deleted = tree.delete_selected(&[last, first]).unwrap();
+        tree.move_to(folder, Drop::Inside(destination)).unwrap();
+        tree.restore_deleted(&deleted).unwrap();
+        tree.save(&path).unwrap();
+        let reopened = Bookmarks::load(&path).unwrap();
+        assert!(reopened.children(OTHER).is_empty());
+        assert_eq!(reopened.node(folder).unwrap().parent, Some(destination));
+        assert_eq!(
+            reopened
+                .children(folder)
+                .iter()
+                .map(|node| node.id)
+                .collect::<Vec<_>>(),
+            [first, middle, last]
+        );
+        assert_eq!(reopened.node(first), Some(&first_before));
+        assert_eq!(reopened.node(last), Some(&last_before));
+    }
+
+    #[test]
     fn undo_one_bookmark_preserves_metadata_and_original_sibling_position() {
         let mut tree = Bookmarks::default();
         let mut saved = page(10, None, "Map");
