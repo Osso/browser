@@ -632,6 +632,7 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
 }
 
 #[cfg(all(test, target_os = "linux"))]
+#[path = "history/invariant_fuzz.rs"]
 mod invariant_fuzz;
 
 #[cfg(test)]
