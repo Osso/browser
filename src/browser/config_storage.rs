@@ -116,6 +116,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn clearing_an_absent_favicon_cache_respects_cancellation_without_creating_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let session = directory.path().join("session.json");
+        fs::write(&session, b"saved windows").unwrap();
+        let cache = favicon_cache(&session);
+        assert!(!cache.exists());
+
+        assert!(remove_favicon_cache(&session, &AtomicBool::new(false)).unwrap());
+        assert!(!remove_favicon_cache(&session, &AtomicBool::new(true)).unwrap());
+        assert!(remove_favicon_cache(&session, &AtomicBool::new(false)).unwrap());
+        assert!(!cache.exists());
+        assert_eq!(fs::read(&session).unwrap(), b"saved windows");
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[test]
     fn clearing_favicons_removes_cached_pngs_without_touching_the_session() {
         let directory = tempfile::tempdir().unwrap();
         let session = directory.path().join("session.json");
