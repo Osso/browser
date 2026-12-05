@@ -316,6 +316,10 @@ mod tests {
             format_selection(&tree, &[2, 99], "%B%T", "  ", "- ", values),
             ""
         );
+        assert_eq!(
+            format_selection(&tree, &[3, 2, 99, 3], "%B%T", "  ", "- ", values),
+            "Middle"
+        );
     }
 
     #[test]
