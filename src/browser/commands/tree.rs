@@ -531,6 +531,36 @@ mod tests {
     }
 
     #[test]
+    fn selected_branches_move_past_a_folded_row_without_entering_it() {
+        let mut tree = TabTree::new();
+        for id in [5, 10, 20, 30, 40, 50] {
+            tree.insert(id, 0, Placement::PanelEnd);
+        }
+        tree.set_pinned(5, true);
+        tree.insert(21, 0, Placement::LastChildOf(20));
+        tree.insert(41, 0, Placement::LastChildOf(40));
+        tree.set_folded(40, true);
+
+        let moved = move_selected_roots(&mut tree, &[20, 30], TreeMove::Down, LOCAL);
+
+        assert_eq!(moved, [20, 30]);
+        assert_eq!(tree.pins_in_scope(Some(0)), [5]);
+        assert_eq!(
+            tree.ordered_unpinned(Some(0), false),
+            [10, 40, 41, 20, 21, 30, 50]
+        );
+        assert_eq!(
+            tree.ordered_unpinned(Some(0), true),
+            [10, 40, 20, 21, 30, 50]
+        );
+        assert_eq!(tree.branch(40), [40, 41]);
+        assert!(tree.is_folded(40));
+        assert_eq!(tree.branch(20), [20, 21]);
+        assert_eq!(tree.parent(20), None);
+        assert_eq!(tree.parent(30), None);
+    }
+
+    #[test]
     fn a_group_moves_below_one_visible_row_and_keeps_internal_branches() {
         let mut tree = TabTree::new();
         for id in [10, 20, 30, 40] {
