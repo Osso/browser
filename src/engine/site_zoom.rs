@@ -161,6 +161,31 @@ mod tests {
     }
 
     #[test]
+    fn persists_and_resets_idn_zoom_across_hostname_aliases() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("site-zoom.json");
+        let unicode_uri = "https://bücher.test:8443/first";
+        let ascii_uri = "http://xn--bcher-kva.test/second";
+        let subdomain = "https://sub.xn--bcher-kva.test";
+        let mut zoom = SiteZoom::open_path(path.clone())?;
+        zoom.remember(unicode_uri, 1.75)?;
+        zoom.remember(subdomain, 0.75)?;
+        drop(zoom);
+
+        let mut reopened = SiteZoom::open_path(path.clone())?;
+        assert_eq!(reopened.level(ascii_uri), 1.75);
+        assert_eq!(reopened.level(subdomain), 0.75);
+        reopened.remember(ascii_uri, DEFAULT_LEVEL)?;
+        drop(reopened);
+
+        let final_store = SiteZoom::open_path(path)?;
+        assert_eq!(final_store.level(unicode_uri), DEFAULT_LEVEL);
+        assert_eq!(final_store.level(ascii_uri), DEFAULT_LEVEL);
+        assert_eq!(final_store.level(subdomain), 0.75);
+        Ok(())
+    }
+
+    #[test]
     fn normalizes_levels_loaded_from_disk() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("site-zoom.json");
