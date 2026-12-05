@@ -480,6 +480,7 @@ fn next_selection(
 mod tests {
     use super::{
         Direction, Placement, TabTree, descendant_selection, next_selection, numbered_tabs,
+        tab_range,
     };
 
     #[test]
@@ -522,6 +523,20 @@ mod tests {
         assert_eq!(numbered_tabs(&tree, 0, false), [10, 11]);
         assert_eq!(numbered_tabs(&tree, 1, true).last(), Some(&30));
         assert!(numbered_tabs(&tree, 1, false).is_empty());
+    }
+
+    #[test]
+    fn tab_range_preserves_preorder_in_both_directions() {
+        let mut tree = TabTree::default();
+        tree.insert(90, 0, Placement::PanelEnd);
+        tree.insert(12, 0, Placement::FirstChildOf(90));
+        tree.insert(7, 0, Placement::FirstChildOf(12));
+        tree.insert(60, 0, Placement::PanelEnd);
+        tree.insert(3, 0, Placement::PanelEnd);
+        let scope = tree.ordered_unpinned(Some(0), true);
+
+        assert_eq!(tab_range(&scope, 12, 60), Some(&[12, 7, 60][..]));
+        assert_eq!(tab_range(&scope, 60, 12), Some(&[12, 7, 60][..]));
     }
 
     #[test]
