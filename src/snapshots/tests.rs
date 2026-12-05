@@ -233,6 +233,31 @@ fn unsupported_native_snapshot_version_is_rejected_by_both_read_paths() {
 }
 
 #[test]
+fn snapshot_reads_reject_duplicate_ids_and_children_before_their_parents() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::beside_session(&directory.path().join("session.json"));
+    let mut duplicate = snapshot(fixture_time());
+    duplicate.windows[0].tabs[1].id = duplicate.windows[0].tabs[0].id;
+    let mut out_of_order = snapshot(fixture_time());
+    out_of_order.windows[0].tabs.swap(1, 2);
+
+    for (saved, expected) in [
+        (duplicate, "Duplicate tab IDs in a snapshot window"),
+        (out_of_order, "Snapshot parent must precede its child"),
+    ] {
+        let path = store.write_import(&saved).unwrap();
+        let original = fs::read(&path).unwrap();
+        for error in [
+            store.read(&path).unwrap_err(),
+            Store::read_import(&path).unwrap_err(),
+        ] {
+            assert_eq!(error.root_cause().to_string(), expected);
+        }
+        assert_eq!(fs::read(&path).unwrap(), original);
+    }
+}
+
+#[test]
 fn reading_saved_and_imported_snapshots_discards_tab_profile_data() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::beside_session(&directory.path().join("session.json"));
