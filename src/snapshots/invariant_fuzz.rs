@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, ensure};
@@ -341,30 +342,48 @@ fn random_limit(rng: &mut Rng, log: &mut Vec<String>) -> Limit {
     }
 }
 
-fn check_store(snapshot: &mut Snapshot, rng: &mut Rng, log: &mut Vec<String>) -> Result<()> {
+/// Prepare older files once; the generated snapshot is durably written for every seed.
+fn write_older_fixtures(directory: &Path) -> Result<[PathBuf; 2]> {
+    let store = Store::beside_session(&directory.join("session.json"));
+    let mut snapshot = generate_snapshot(&mut Rng::new(0));
+    let now = snapshot.created;
+    let mut write = |age| {
+        snapshot.created = now - TimeDelta::seconds(age);
+        store.write_import(&snapshot)
+    };
+    Ok([write(60)?, write(120)?])
+}
+
+fn copy_older_fixtures(newest: &Path, fixtures: &[PathBuf; 2]) -> Result<[PathBuf; 2]> {
+    let copy = |source: &Path| -> Result<PathBuf> {
+        let destination = newest.with_file_name(source.file_name().unwrap());
+        fs::copy(source, &destination)?;
+        Ok(destination)
+    };
+    Ok([copy(&fixtures[0])?, copy(&fixtures[1])?])
+}
+
+fn check_store(
+    snapshot: &Snapshot,
+    fixtures: &[PathBuf; 2],
+    rng: &mut Rng,
+    log: &mut Vec<String>,
+) -> Result<()> {
     let dir = tempfile::tempdir()?;
     let session = dir.path().join("session.json");
     let store = Store::beside_session(&session);
     let now = snapshot.created;
-    log.push("write/read three snapshots out of date order".into());
-    let mut paths = Vec::new();
-    for age in [120, 0, 60] {
-        snapshot.created = now - TimeDelta::seconds(age);
-        let path = store.write_import(snapshot)?;
-        ensure!(
-            store.read(&path)? == *snapshot,
-            "JSON round trip differs at age {age}"
-        );
-        paths.push(path);
-    }
-    snapshot.created = now;
+    log.push("write/read generated snapshot; load older fixtures out of date order".into());
+    let newest = store.write_import(snapshot)?;
+    ensure!(store.read(&newest)? == *snapshot, "JSON round trip differs");
+    let [older, oldest] = copy_older_fixtures(&newest, fixtures)?;
     let entries = store.list()?;
-    let expected = [&paths[1], &paths[2], &paths[0]];
+    let expected = [&newest, &older, &oldest];
     ensure!(
         entries.iter().map(|entry| &entry.path).eq(expected),
         "snapshot listing is not newest first"
     );
-    let unrelated = paths[1].with_file_name("snapshot-not-a-date.json");
+    let unrelated = newest.with_file_name("snapshot-not-a-date.json");
     fs::write(&session, b"session")?;
     fs::write(&unrelated, b"unrelated")?;
     let limit = random_limit(rng, log);
@@ -373,11 +392,11 @@ fn check_store(snapshot: &mut Snapshot, rng: &mut Rng, log: &mut Vec<String>) ->
         store
             .list()?
             .first()
-            .is_some_and(|entry| entry.path == paths[1]),
+            .is_some_and(|entry| entry.path == newest),
         "prune lost newest snapshot"
     );
     ensure!(
-        store.read(&paths[1])? == *snapshot,
+        store.read(&newest)? == *snapshot,
         "prune changed newest snapshot"
     );
     ensure!(fs::read(session)? == b"session", "prune changed session");
@@ -388,7 +407,12 @@ fn check_store(snapshot: &mut Snapshot, rng: &mut Rng, log: &mut Vec<String>) ->
     Ok(())
 }
 
-fn check_snapshot(snapshot: &mut Snapshot, rng: &mut Rng, log: &mut Vec<String>) -> Result<()> {
+fn check_snapshot(
+    snapshot: &Snapshot,
+    fixtures: &[PathBuf; 2],
+    rng: &mut Rng,
+    log: &mut Vec<String>,
+) -> Result<()> {
     log.push("validate generated snapshot".into());
     snapshot.validate()?;
     let selected = random_selection(rng, snapshot);
@@ -400,16 +424,18 @@ fn check_snapshot(snapshot: &mut Snapshot, rng: &mut Rng, log: &mut Vec<String>)
         log.push(format!("markdown({full_tree})"));
         check_markdown(snapshot, full_tree)?;
     }
-    check_store(snapshot, rng, log)
+    check_store(snapshot, fixtures, rng, log)
 }
 
 #[test]
 fn random_snapshots_keep_storage_selection_and_export_invariants() {
+    let fixtures_dir = tempfile::tempdir().unwrap();
+    let fixtures = write_older_fixtures(fixtures_dir.path()).unwrap();
     for seed in 1..=SEEDS {
         let mut rng = Rng::new(seed);
-        let mut snapshot = generate_snapshot(&mut rng);
+        let snapshot = generate_snapshot(&mut rng);
         let mut log = Vec::new();
-        if let Err(problem) = check_snapshot(&mut snapshot, &mut rng, &mut log) {
+        if let Err(problem) = check_snapshot(&snapshot, &fixtures, &mut rng, &mut log) {
             panic!(
                 "seed {seed}: {problem:#}\n{}\n{snapshot:#?}",
                 log.join("\n")
