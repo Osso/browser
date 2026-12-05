@@ -96,6 +96,9 @@ fn with_link_descendants(items: Vec<TabBookmark>) -> Vec<TabBookmark> {
 }
 
 #[cfg(test)]
+mod fuzz;
+
+#[cfg(test)]
 mod tests {
     use super::parse_bookmark_clipboard;
     use crate::bookmarks::{Bookmarks, Kind, OTHER};

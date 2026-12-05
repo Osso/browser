@@ -91,7 +91,7 @@ pub(in crate::browser) struct CopyValues<'a> {
     pub custom_title: Option<&'a str>,
 }
 
-fn format_selection<'a>(
+pub(super) fn format_selection<'a>(
     tree: &TabTree,
     ids: &[TabId],
     template: &str,
@@ -213,6 +213,9 @@ fn append_token<'a>(result: &mut String, suffix: &'a str, tokens: &[(&str, &str)
     result.push('%');
     suffix
 }
+
+#[cfg(test)]
+mod fuzz;
 
 #[cfg(test)]
 mod tests {

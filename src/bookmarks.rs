@@ -451,7 +451,7 @@ impl Bookmarks {
         false
     }
 
-    fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         let by_id: HashMap<_, _> = self.nodes.iter().map(|node| (node.id, node)).collect();
         ensure!(!by_id.contains_key(&0), "invalid bookmark ID");
         ensure!(by_id.len() == self.nodes.len(), "duplicate bookmark ID");
