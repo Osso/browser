@@ -414,6 +414,36 @@ mod tests {
     }
 
     #[test]
+    fn sparse_move_under_an_unselected_descendant_keeps_all_links_acyclic() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::LastChildOf(2));
+        tree.insert(4, 0, Placement::LastChildOf(1));
+        tree.insert(5, 0, Placement::LastChildOf(2));
+        tree.insert(6, 0, Placement::PanelEnd);
+        assert_eq!(
+            tree.move_command_items(
+                &[1, 3, 4],
+                Drop {
+                    panel: 0,
+                    parent: Some(2),
+                    before: Some(5)
+                }
+            ),
+            [1, 3, 4]
+        );
+        assert_eq!(tree.panel_tab_ids(0, false), [2, 1, 4, 3, 5, 6]);
+        assert_eq!(tree.parent_tab(2), None);
+        assert_eq!(tree.parent_tab(1), Some(2));
+        assert_eq!(tree.parent_tab(4), Some(1));
+        assert_eq!(tree.parent_tab(3), Some(2));
+        assert_eq!(tree.branch(2), [2, 1, 4, 3, 5]);
+        assert_eq!(tree.branch(1), [1, 4]);
+        assert_eq!(tree.branch(6), [6]);
+    }
+
+    #[test]
     fn sparse_edge_move_carries_folded_descendants_and_unpins_selected_global_pins() {
         let mut tree = TabTree::new();
         tree.insert(1, 0, Placement::PanelEnd);
