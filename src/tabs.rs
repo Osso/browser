@@ -16,6 +16,8 @@ pub(crate) use session_nodes::SessionNode;
 mod window_state;
 
 mod closing;
+#[cfg(test)]
+mod invariant_fuzz;
 mod policy;
 pub use closing::{CloseChildren, ClosePlan, ClosePolicy, CloseWarning, Successor};
 pub use policy::Expansion;
