@@ -98,6 +98,9 @@ impl ClosedTabs {
 }
 
 #[cfg(test)]
+mod invariant_fuzz;
+
+#[cfg(test)]
 mod tests {
     use std::collections::{HashMap, HashSet};
 
