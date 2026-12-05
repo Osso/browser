@@ -264,6 +264,10 @@ fn site_matches(host: &str, site: &str) -> bool {
 }
 
 #[cfg(test)]
+#[path = "containers/invariant_fuzz.rs"]
+mod invariant_fuzz;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
