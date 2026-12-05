@@ -1,4 +1,4 @@
-//! Random operation sequences checked against the tree's structural invariants.
+//! Random operation sequences checked against structural, round-trip and view invariants.
 
 use std::collections::HashSet;
 
@@ -6,7 +6,8 @@ use super::commands::TreeMove;
 use super::pinned::PinSlot;
 use super::restore::ClosedPosition;
 use super::{
-    CloseChildren, ClosePolicy, Drop, Expansion, Placement, TabId, TabTree, Zone, drop_target,
+    CloseChildren, ClosePolicy, Drop, Expansion, PanelId, Placement, Row, TabId, TabTree, Zone,
+    drop_target,
 };
 
 const SEEDS: u64 = 2000;
@@ -104,7 +105,7 @@ impl Fuzz {
         }
         self.tree.remove(plan);
         format!(
-            "close({id}, promote_first_child: {})",
+            "close({id}, {children:?}, promote_first_child: {})",
             policy.promote_first_child
         )
     }
@@ -297,14 +298,149 @@ fn parent_violation(
         .then(|| format!("tab {id} has a parent in another panel or a pin"))
 }
 
+type SavedNode = (TabId, PanelId, Option<TabId>, bool, bool);
+
+fn saved_nodes(tree: &TabTree) -> impl Iterator<Item = SavedNode> + '_ {
+    tree.nodes
+        .iter()
+        .map(|node| (node.id, node.panel, node.parent, node.pinned, node.folded))
+}
+
+fn session_violation(tree: &TabTree) -> Option<String> {
+    let restored = TabTree::from_session(tree.session_nodes());
+    if saved_nodes(tree).eq(saved_nodes(&restored)) {
+        return None;
+    }
+    Some(format!(
+        "session round trip: expected {:?}, restored {:?}",
+        saved_nodes(tree).collect::<Vec<_>>(),
+        saved_nodes(&restored).collect::<Vec<_>>()
+    ))
+}
+
+fn window_violation(tree: &TabTree, rng: &mut Rng) -> Option<String> {
+    let mut source = tree.clone();
+    let (selected, remaining): (HashSet<_>, HashSet<_>) = tree.ids().partition(|_| rng.coin());
+    let ids: Vec<_> = tree.ids().filter(|id| selected.contains(id)).collect();
+    let moved = source.detach_tabs(&ids);
+    let mut target = TabTree::new();
+    let check = |stage, tree, expected| {
+        window_stage_violation(tree, expected)
+            .map(|problem| format!("window move {ids:?}, {stage}: {problem}"))
+    };
+    if let Some(problem) = check("source after detach", &source, &remaining)
+        .or_else(|| check("detached tabs", &moved, &selected))
+    {
+        return Some(problem);
+    }
+    target.append_tabs(moved);
+    if let Some(problem) = check("destination after append", &target, &selected) {
+        return Some(problem);
+    }
+    let returned = target.detach_tabs(&ids);
+    if let Some(problem) = check("detached return", &returned, &selected) {
+        return Some(problem);
+    }
+    source.append_tabs(returned);
+    check("destination after return", &target, &HashSet::new())
+        .or_else(|| check("source after return", &source, &tree.ids().collect()))
+}
+
+fn window_stage_violation(tree: &TabTree, expected: &HashSet<TabId>) -> Option<String> {
+    if let Some(problem) = violation(tree) {
+        return Some(problem);
+    }
+    if tree.ids().collect::<HashSet<_>>() != *expected {
+        return Some(format!(
+            "expected ids {expected:?}, found {:?}",
+            tree.ids().collect::<Vec<_>>()
+        ));
+    }
+    None
+}
+
+fn row_violation(tree: &TabTree, row: &Row, earlier: &[Row]) -> Option<String> {
+    let expected_level = match tree.parent_tab(row.id) {
+        None => 0,
+        Some(parent) => match earlier.iter().find(|row| row.id == parent) {
+            Some(parent_row) => parent_row.level + 1,
+            None => return Some(format!("row {} missing parent row {parent}", row.id)),
+        },
+    };
+    let descendants = tree.branch(row.id).len() - 1;
+    if row.level != expected_level || row.branch_len != descendants {
+        return Some(format!(
+            "row {row:?}: expected level {expected_level}, branch_len {descendants}"
+        ));
+    }
+    if row.is_parent != (descendants > 0) || row.folded != tree.is_folded(row.id) {
+        return Some(format!(
+            "row {row:?}: parent or fold flag differs from tree"
+        ));
+    }
+    None
+}
+
+fn panel_view_violation(tree: &TabTree, panel: PanelId) -> Option<String> {
+    let unfolded = tree.unfolded_rows(panel);
+    let rows = tree.rows(panel);
+    let panel_ids = tree
+        .nodes
+        .iter()
+        .filter(|node| node.panel == panel && !node.pinned);
+    if !unfolded
+        .iter()
+        .map(|row| row.id)
+        .eq(panel_ids.map(|node| node.id))
+    {
+        return Some(format!(
+            "unfolded rows missing, extra or out of order: {unfolded:?}"
+        ));
+    }
+    for (index, row) in unfolded.iter().enumerate() {
+        if let Some(problem) = row_violation(tree, row, &unfolded[..index]) {
+            return Some(problem);
+        }
+    }
+    let expected: Vec<_> = unfolded
+        .iter()
+        .copied()
+        .filter(|row| !tree.ancestors(row.id).any(|parent| tree.is_folded(parent)))
+        .collect();
+    if rows != expected {
+        return Some(format!(
+            "expected visible rows {expected:?}, found {rows:?}"
+        ));
+    }
+    tree.ids().find_map(|id| {
+        let expected_index = rows.iter().position(|row| row.id == id);
+        let actual_index = tree.visible_row_index(panel, id);
+        (actual_index != expected_index).then(|| {
+            format!("visible_row_index({panel}, {id}): expected {expected_index:?}, found {actual_index:?}")
+        })
+    })
+}
+
+fn view_violation(tree: &TabTree) -> Option<String> {
+    (0..2).find_map(|panel| {
+        panel_view_violation(tree, panel).map(|problem| format!("panel {panel}: {problem}"))
+    })
+}
+
 #[test]
 fn random_operation_sequences_keep_tree_invariants() {
     for seed in 1..=SEEDS {
         let mut fuzz = Fuzz::new(seed);
         let mut log = Vec::new();
+        // Keep window selection independent of the existing operation sequence.
+        let mut window_rng = Rng(fuzz.rng.0.rotate_left(32));
         for _ in 0..STEPS {
             log.push(fuzz.step());
-            if let Some(problem) = violation(&fuzz.tree) {
+            let problem = violation(&fuzz.tree)
+                .or_else(|| session_violation(&fuzz.tree))
+                .or_else(|| window_violation(&fuzz.tree, &mut window_rng))
+                .or_else(|| view_violation(&fuzz.tree));
+            if let Some(problem) = problem {
                 panic!("seed {seed}: {problem}\n{}", log.join("\n"));
             }
         }
