@@ -795,6 +795,30 @@ fn sidebery_import_rejects_incomplete_snapshot_fields() {
 }
 
 #[test]
+fn sidebery_import_preserves_legacy_placeholder_url_fragments() {
+    let input = sidebery_fixture(json!([
+        {"title":"Manual", "panelId":-1, "url":"moz-extension://ext/sidebery/url.html#file:///tmp/manual.pdf#page=4"}
+    ]));
+    let saved = import_sidebery(&input).unwrap();
+    assert_eq!(
+        saved.windows[0].tabs[0].url,
+        "file:///tmp/manual.pdf#page=4"
+    );
+}
+
+#[test]
+fn sidebery_import_rejects_empty_placeholder_fragment() {
+    let input = sidebery_fixture(json!([
+        {"title":"Broken", "panelId":-1, "url":"moz-extension://ext/sidebery/url.html#"}
+    ]));
+    let error = import_sidebery(&input).unwrap_err();
+    assert_eq!(
+        error.root_cause().to_string(),
+        "Sidebery placeholder has no URL"
+    );
+}
+
+#[test]
 fn sidebery_import_rejects_malformed_placeholders() {
     for (suffix, expected) in [
         ("", "Sidebery placeholder has no URL"),

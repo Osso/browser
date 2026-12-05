@@ -448,7 +448,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [ ] Restore one saved window or a saved panel. Restore missing tab panels. Open selected tabs in the current panel or in a new normal window.
 - [x] Automatic export can reuse a fixed path. Normalize separators and replace the old export if the path already exists. If a manual export destination already exists, leave it unchanged and remove the temporary file (`snapshots/tests.rs`: automatic and manual collision tests).
 - [x] Remove individual snapshots. Import and export native snapshot JSON. Automatic export is off by default; when enabled, the default is JSON under Downloads at `Sidebery/snapshot-%Y.%M.%D-%h.%m.%s.json` (`snapshots_check.py`: file operations and automatic export).
-- [x] Import Sidebery's exported snapshot JSON, including its tab tree, global and panel-local pins, private-window markers, and named identities (`snapshots_check.py`: Sidebery import; `snapshots/tests.rs`: scoped pin and tree fixture).
+- [x] Import Sidebery's exported snapshot JSON, including its tab tree, global and panel-local pins, private-window markers, and named identities. Decode placeholder URLs, preserve legacy URL fragments, and reject placeholders with no URL fragment (`snapshots_check.py`: Sidebery import; `snapshots/tests.rs`: scoped pin and tree fixture, placeholder tests).
 - [x] Markdown uses window, global-pin, and panel headings by default. The full-tree option indents them as list entries (`snapshots/tests.rs`).
 - [ ] Export Markdown or copy it to the clipboard.
 

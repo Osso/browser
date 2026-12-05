@@ -280,8 +280,8 @@ fn convert_url(url: String) -> Result<String> {
     }
 }
 
-fn decode_placeholder(hash: &str) -> Result<String> {
-    let data = hash.split('#').next().unwrap_or_default();
+fn decode_placeholder(data: &str) -> Result<String> {
+    ensure!(!data.is_empty(), "Sidebery placeholder has no URL");
     if let Some(encoded) = data.strip_prefix('_') {
         #[derive(Deserialize)]
         struct Placeholder {
