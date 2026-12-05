@@ -236,6 +236,42 @@ fn snapshot_retention_keeps_latest_even_if_it_alone_exceeds_the_limit() {
 }
 
 #[test]
+fn retention_ignores_unrelated_files_and_snapshot_named_directories() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::beside_session(&directory.path().join("session.json"));
+    let now = fixture_time();
+    let older = store
+        .write_import(&snapshot(now - TimeDelta::days(1)))
+        .unwrap();
+    let latest = store.write_import(&snapshot(now)).unwrap();
+    let storage = latest.parent().unwrap();
+    let unrelated = storage.join("notes.json");
+    let invalid = storage.join("snapshot-not-a-timestamp-id.json");
+    let fake = storage.join(format!(
+        "snapshot-{}-directory.json",
+        now.timestamp_nanos_opt().unwrap()
+    ));
+    fs::write(&unrelated, b"unrelated notes").unwrap();
+    fs::write(&invalid, b"not a snapshot").unwrap();
+    fs::create_dir(&fake).unwrap();
+    let entries = store.list().unwrap();
+    assert_eq!(
+        entries.iter().map(|entry| &entry.path).collect::<Vec<_>>(),
+        [&latest, &older]
+    );
+    let total = entries.iter().map(|entry| entry.size).sum();
+    store.prune(Limit::Bytes(total), now).unwrap();
+    assert!(latest.is_file());
+    assert!(older.is_file());
+    store.prune(Limit::Count(1), now).unwrap();
+    assert!(latest.is_file());
+    assert!(!older.exists());
+    assert_eq!(fs::read(unrelated).unwrap(), b"unrelated notes");
+    assert_eq!(fs::read(invalid).unwrap(), b"not a snapshot");
+    assert!(fake.is_dir());
+}
+
+#[test]
 fn snapshot_retention_keeps_the_first_listed_snapshot_when_dates_tie() {
     for limit in [Limit::Count(1), Limit::Bytes(1)] {
         let directory = tempfile::tempdir().unwrap();
