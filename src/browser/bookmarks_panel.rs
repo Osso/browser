@@ -183,12 +183,14 @@ fn prune_bookmark_icon_cache<T>(
 fn visible_tree_rows(
     tree: &Bookmarks,
     root: Option<BookmarkId>,
-    descend: impl Fn(&Node) -> bool,
+    view: BookmarkViewKey,
 ) -> Vec<(&Node, usize, bool)> {
+    let folds = tree.folds(view);
+    let default_folded = root.is_some();
     let mut rows = Vec::new();
     tree.visit_rows(root, |node, depth, has_children| {
         rows.push((node, depth, false));
-        has_children && descend(node)
+        has_children && !folds.map_or(default_folded, |state| state.is_folded(node.id))
     });
     rows
 }
@@ -480,9 +482,7 @@ impl Browser {
                 .map(|node| (node, 0, false))
                 .collect();
         }
-        visible_tree_rows(&self.bookmarks.tree, root, |node| {
-            !self.bookmark_folder_folded(node.id)
-        })
+        visible_tree_rows(&self.bookmarks.tree, root, self.bookmarks_view_key())
     }
 
     fn filtered_bookmark_view(&self, needle: &str) -> Vec<(&Node, usize, bool)> {
@@ -744,7 +744,7 @@ mod tests {
         BookmarkStore, count_bookmark_search_results, filtered_bookmark_rows,
         prune_bookmark_icon_cache, visible_tree_rows,
     };
-    use crate::bookmarks::{Bookmarks, Kind, MENU, OTHER};
+    use crate::bookmarks::{BookmarkFolds, BookmarkViewKey, Bookmarks, Kind, MENU, OTHER};
     use std::collections::{HashMap, HashSet};
 
     #[test]
@@ -774,14 +774,22 @@ mod tests {
                 1,
             )
             .unwrap();
-        let project = |folded: bool| {
-            visible_tree_rows(&tree, Some(OTHER), |node| !folded || node.id != folder)
+        let expanded = BookmarkViewKey::Panel(1);
+        tree.set_folds(
+            expanded,
+            BookmarkFolds {
+                collapsed: true,
+                exceptions: [folder].into_iter().collect(),
+            },
+        );
+        let project = |view| {
+            visible_tree_rows(&tree, Some(OTHER), view)
                 .into_iter()
                 .map(|(node, depth, matched)| (node.id, depth, matched))
                 .collect::<Vec<_>>()
         };
         assert_eq!(
-            project(true),
+            project(BookmarkViewKey::Panel(2)),
             [
                 (folder, 0, false),
                 (separator, 0, false),
@@ -789,13 +797,18 @@ mod tests {
             ]
         );
         assert_eq!(
-            project(false),
+            project(expanded),
             [
                 (folder, 0, false),
                 (child, 1, false),
                 (separator, 0, false),
                 (sibling, 0, false)
             ]
+        );
+        let all = visible_tree_rows(&tree, None, BookmarkViewKey::All);
+        assert!(
+            all.iter()
+                .any(|(node, depth, matched)| node.id == child && *depth == 2 && !matched)
         );
     }
 
