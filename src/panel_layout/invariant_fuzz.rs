@@ -208,15 +208,15 @@ impl Fuzz {
     fn check_step(&mut self, operation: &Operation, step: usize) -> Result<(), String> {
         let before = self.layout.clone();
         let result = operation.apply(&mut self.layout);
-        if let Err(error) = result {
-            if self.layout != before {
-                return Err(format!("failed operation changed layout: {error}"));
-            }
+        if let Err(error) = result
+            && self.layout != before
+        {
+            return Err(format!("failed operation changed layout: {error}"));
         }
         self.layout.validate()?;
         self.check_new_ids(&before)?;
         check_references(&self.layout)?;
-        if step % ROUND_TRIP_INTERVAL == 0 {
+        if step.is_multiple_of(ROUND_TRIP_INTERVAL) {
             check_round_trip(&self.layout)?;
         }
         Ok(())
@@ -253,13 +253,13 @@ fn check_references(layout: &PanelLayout) -> Result<(), String> {
 }
 
 fn check_destination(panel: &Panel, ids: &HashSet<PanelId>) -> Result<(), String> {
-    if let Some(destination) = panel.move_excluded_to {
-        if !ids.contains(&destination) {
-            return Err(format!(
-                "panel {} references removed destination {destination}",
-                panel.id
-            ));
-        }
+    if let Some(destination) = panel.move_excluded_to
+        && !ids.contains(&destination)
+    {
+        return Err(format!(
+            "panel {} references removed destination {destination}",
+            panel.id
+        ));
     }
     Ok(())
 }
