@@ -148,6 +148,26 @@ mod tests {
     }
 
     #[test]
+    fn clearing_favicons_preserves_unrelated_cache_entries() {
+        let directory = tempfile::tempdir().unwrap();
+        let session = directory.path().join("session.json");
+        let key = crate::session::cache_favicon(&session, b"cached image").unwrap();
+        let icon = crate::session::favicon_path(&session, &key).unwrap();
+        let cache = favicon_cache(&session);
+        let notes = cache.join("notes.txt");
+        fs::write(&notes, b"keep notes").unwrap();
+        let archive = cache.join("archive");
+        fs::create_dir(&archive).unwrap();
+        let archived_icon = archive.join(icon.file_name().unwrap());
+        fs::write(&archived_icon, b"archived image").unwrap();
+
+        assert!(remove_favicon_cache(&session, &AtomicBool::new(false)).unwrap());
+        assert!(!icon.exists());
+        assert_eq!(fs::read(notes).unwrap(), b"keep notes");
+        assert_eq!(fs::read(archived_icon).unwrap(), b"archived image");
+    }
+
+    #[test]
     fn clearing_favicons_does_not_follow_a_cache_directory_symlink() {
         let directory = tempfile::tempdir().unwrap();
         let session = directory.path().join("session.json");
