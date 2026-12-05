@@ -428,6 +428,27 @@ fn check_view(
     }
 }
 
+fn prepare_view_folds(
+    fixture: &mut Fixture,
+    configured: Option<BookmarkId>,
+    key: BookmarkViewKey,
+    use_default: bool,
+    rng: &mut Rng,
+) -> BookmarkFolds {
+    let mut folds =
+        BookmarkFolds::default_for_root(configured.filter(|id| fixture.folders.contains(id)));
+    if use_default {
+        return folds;
+    }
+    for &folder in &fixture.folders {
+        if rng.coin() {
+            folds.toggle(folder);
+        }
+    }
+    fixture.tree.set_folds(key, folds.clone());
+    folds
+}
+
 #[test]
 fn randomized_bookmark_panel_views_keep_row_invariants() {
     for seed in 1..=SEEDS {
@@ -435,18 +456,8 @@ fn randomized_bookmark_panel_views_keep_row_invariants() {
         let mut fixture = Fixture::generate(&mut rng);
         for view in 0..VIEWS {
             let configured = fixture.configured_root(&mut rng);
-            let mut folds = BookmarkFolds::default_for_root(
-                configured.filter(|id| fixture.folders.contains(id)),
-            );
             let key = BookmarkViewKey::Panel(view);
-            if view != 0 {
-                for &folder in &fixture.folders {
-                    if rng.coin() {
-                        folds.toggle(folder);
-                    }
-                }
-                fixture.tree.set_folds(key, folds.clone());
-            }
+            let folds = prepare_view_folds(&mut fixture, configured, key, view == 0, &mut rng);
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 check_view(&fixture, configured, &folds, key, &mut rng);
             }));
