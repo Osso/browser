@@ -240,7 +240,7 @@ fn visit_label(visit: &Visit, font_size: Pixels) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{Day, HistoryRow, OpenMode, append_day_rows, click_mode};
+    use super::{Day, HistoryRow, OpenMode, append_day_rows, click_mode, displayed_title};
     use std::collections::HashSet;
 
     #[test]
@@ -418,6 +418,22 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn history_visit_label_uses_url_only_when_title_is_empty() {
+        let mut visit = crate::history::Visit {
+            id: 7,
+            title: "Article title".into(),
+            timestamp_ms: 0,
+            t_us: None,
+            url: "https://example.test/article".into(),
+        };
+        assert_eq!(displayed_title(&visit), "Article title");
+
+        visit.title.clear();
+        assert_eq!(displayed_title(&visit), "https://example.test/article");
+        assert!(visit.title.is_empty());
+    }
+
     use crate::prefs::{PrefValue, Prefs};
 
     #[test]
