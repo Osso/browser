@@ -448,6 +448,27 @@ mod tests {
     }
 
     #[test]
+    fn transferring_a_pins_only_panel_preserves_global_pin_order_and_other_branches() {
+        let mut tree = TabTree::new();
+        for (id, panel) in [(1, 0), (2, 1), (3, 0), (4, 2)] {
+            tree.insert(id, panel, Placement::PanelEnd);
+            tree.set_pinned(id, true);
+        }
+        tree.insert(5, 1, Placement::PanelEnd);
+        tree.insert(6, 1, Placement::LastChildOf(5));
+        tree.insert(7, 2, Placement::PanelEnd);
+        tree.fold(5);
+        tree.transfer_panel_tabs(0, 1);
+        assert!(tree.panel_tab_ids(0, true).is_empty());
+        assert_eq!(tree.pinned(), [1, 2, 3, 4]);
+        assert_eq!(tree.pins_in_scope(Some(1)), [1, 2, 3]);
+        assert_eq!(tree.pins_in_scope(Some(2)), [4]);
+        assert_eq!(tree.branch(5), [5, 6]);
+        assert_eq!(tree.panel_tab_ids(2, false), [7]);
+        assert!(tree.is_folded(5));
+    }
+
+    #[test]
     fn removing_a_panel_can_transfer_branches_and_pins_without_recreating_tabs() {
         let mut tree = TabTree::new();
         tree.insert(101, 41, Placement::PanelStart);
