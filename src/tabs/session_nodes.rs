@@ -176,6 +176,46 @@ mod tests {
     }
 
     #[test]
+    fn session_round_trip_preserves_pins_panels_and_hidden_descendants() {
+        let tree = TabTree::from_session([
+            SessionNode {
+                panel: 3,
+                pinned: true,
+                ..node(7, None)
+            },
+            SessionNode {
+                folded: true,
+                ..node(42, None)
+            },
+            SessionNode {
+                folded: true,
+                ..node(19, Some(42))
+            },
+            node(12, Some(19)),
+            node(50, None),
+            SessionNode {
+                panel: 3,
+                ..node(99, None)
+            },
+        ]);
+        let saved: Vec<_> = tree
+            .session_nodes()
+            .map(|node| (node.id, node.panel, node.parent, node.pinned, node.folded))
+            .collect();
+        assert_eq!(
+            saved,
+            [
+                (7, 3, None, true, false),
+                (42, 0, None, false, true),
+                (19, 0, Some(42), false, true),
+                (12, 0, Some(19), false, false),
+                (50, 0, None, false, false),
+                (99, 3, None, false, false),
+            ]
+        );
+    }
+
+    #[test]
     fn restored_preorder_keeps_pins_and_nested_folds() {
         let nodes = [
             SessionNode {
