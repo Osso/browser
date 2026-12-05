@@ -380,3 +380,33 @@ impl TabTree {
 fn prefers_previous(policy: ClosePolicy) -> bool {
     matches!(policy.successor, Successor::Previous)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tabs::Placement;
+
+    #[test]
+    fn previous_panel_successor_must_survive_and_be_loaded() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 1, Placement::PanelEnd);
+        tree.insert(3, 2, Placement::PanelEnd);
+        let policy = ClosePolicy::default();
+        let doomed = HashSet::from([1]);
+
+        assert_eq!(
+            tree.close_successor_for(1, &doomed, policy, |_| true, Some(3)),
+            Some(3)
+        );
+        assert_eq!(
+            tree.close_successor_for(1, &doomed, policy, |id| id != 3, Some(3)),
+            Some(2)
+        );
+        let doomed = HashSet::from([1, 3]);
+        assert_eq!(
+            tree.close_successor_for(1, &doomed, policy, |_| true, Some(3)),
+            Some(2)
+        );
+    }
+}
