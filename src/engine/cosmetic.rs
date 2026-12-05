@@ -19,8 +19,12 @@ fn frame_url(host: &str) -> String {
 }
 
 fn webkit_rules() -> Result<Vec<u8>, serde_json::Error> {
-    let domains: BTreeMap<&str, Vec<String>> = serde_json::from_str(RULES)?;
-    let exceptions: Vec<&str> = serde_json::from_str(EXCEPTIONS)?;
+    webkit_rules_from_assets(RULES, EXCEPTIONS)
+}
+
+fn webkit_rules_from_assets(rules: &str, exceptions: &str) -> Result<Vec<u8>, serde_json::Error> {
+    let domains: BTreeMap<&str, Vec<String>> = serde_json::from_str(rules)?;
+    let exceptions: Vec<&str> = serde_json::from_str(exceptions)?;
     let mut rules = Vec::with_capacity(domains.len() + 1);
     for (host, selectors) in domains {
         rules.push(json!({
@@ -36,6 +40,9 @@ fn webkit_rules() -> Result<Vec<u8>, serde_json::Error> {
     }
     serde_json::to_vec(&rules)
 }
+
+#[cfg(test)]
+mod parser_fuzz;
 
 pub(super) async fn load(cache: &Path) -> Result<UserContentFilter, String> {
     let source =
