@@ -652,9 +652,13 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let _runtime = RuntimeDir::set(directory.path());
         let socket_directory = directory.path().join("browser");
-        fs::create_dir(&socket_directory).unwrap();
+        prepare_private_directory(&socket_directory).unwrap();
         fs::write(socket_directory.join("shared-tab.sock"), "keep").unwrap();
-        assert!(listen(|_tab, _instance, _command, _reply| Ok(())).is_err());
+        let result = listen(|_tab, _instance, _command, _reply| Ok(()));
+        assert_eq!(
+            result.err().unwrap().to_string(),
+            "refusing to replace an untrusted shared-tab socket entry"
+        );
         assert_eq!(
             fs::read(socket_directory.join("shared-tab.sock")).unwrap(),
             b"keep"
