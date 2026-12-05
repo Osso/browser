@@ -966,6 +966,15 @@ impl TabTree {
 }
 
 pub(super) fn preorder_nodes(nodes: &[Node], order: &HashMap<usize, Vec<usize>>) -> Vec<Node> {
+    if nodes.is_empty() {
+        return Vec::new();
+    }
+    if let [node] = nodes
+        && node.parent.is_none()
+        && order.is_empty()
+    {
+        return nodes.to_vec();
+    }
     let groups = nodes_by_parent(nodes);
     let mut result = Vec::with_capacity(nodes.len());
     let mut pending: Vec<_> = sorted_slots(&groups[&None], order).rev().collect();

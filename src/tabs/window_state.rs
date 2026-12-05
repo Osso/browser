@@ -78,6 +78,20 @@ mod tests {
     use crate::tabs::{Placement, TabTree};
 
     #[test]
+    fn moving_the_last_tab_empties_the_source_and_appends_the_tab() {
+        let mut source = TabTree::new();
+        source.insert(1, 2, Placement::PanelEnd);
+        let mut target = TabTree::new();
+        target.insert(2, 2, Placement::PanelEnd);
+        target.append_tabs(source.detach_tabs(&[1]));
+        assert_eq!(source.ids().count(), 0);
+        assert_eq!(target.panel_tab_ids(2, false), [2, 1]);
+        assert_eq!(target.parent_tab(1), None);
+        target.append_tabs(source.detach_tabs(&[99]));
+        assert_eq!(target.panel_tab_ids(2, false), [2, 1]);
+    }
+
+    #[test]
     fn window_move_appends_each_incoming_branch_to_its_own_panel() {
         let mut source = TabTree::new();
         for (root, panel) in [(10, 1), (20, 0), (30, 1)] {
