@@ -75,7 +75,81 @@ impl TabTree {
 
 #[cfg(test)]
 mod tests {
+    use crate::engine::TabId;
     use crate::tabs::{Placement, TabTree};
+    use std::collections::HashMap;
+
+    fn assert_forest(tree: &TabTree, edges: &[(TabId, Option<TabId>)]) {
+        let parents: HashMap<_, _> = edges.iter().copied().collect();
+        assert_eq!(tree.ids().count(), edges.len());
+        for &(id, parent) in edges {
+            assert_eq!(tree.parent_tab(id), parent);
+            let expected: Vec<_> = edges
+                .iter()
+                .filter_map(|&(candidate, _)| {
+                    let ancestors = std::iter::successors(Some(candidate), |tab| parents[tab]);
+                    ancestors
+                        .into_iter()
+                        .any(|ancestor| ancestor == id)
+                        .then_some(candidate)
+                })
+                .collect();
+            assert_eq!(tree.branch(id), expected, "branch {id}");
+        }
+        let roots = |id| parents[&id].is_none();
+        assert_eq!(
+            tree.ids().filter(|&id| roots(id)).collect::<Vec<_>>(),
+            edges
+                .iter()
+                .filter_map(|&(id, parent)| parent.is_none().then_some(id))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn detaching_every_subset_preserves_parent_links_and_complete_branches() {
+        let edges = [
+            (1, None),
+            (2, Some(1)),
+            (3, Some(2)),
+            (4, Some(1)),
+            (5, Some(4)),
+        ];
+        let mut original = TabTree::new();
+        for (id, parent) in edges {
+            original.insert(
+                id,
+                0,
+                parent.map_or(Placement::PanelEnd, Placement::LastChildOf),
+            );
+        }
+        let parents: HashMap<_, _> = edges.into_iter().collect();
+        for mask in 0..(1 << edges.len()) {
+            let selected = |id: TabId| mask & (1 << (id - 1)) != 0;
+            let ids: Vec<_> = edges
+                .iter()
+                .filter_map(|&(id, _)| selected(id).then_some(id))
+                .collect();
+            let mut source = original.clone();
+            let moved = source.detach_tabs(&ids);
+            let incoming: Vec<_> = edges
+                .iter()
+                .filter(|&&(id, _)| selected(id))
+                .map(|&(id, parent)| (id, parent.filter(|&p| selected(p))))
+                .collect();
+            let remaining: Vec<_> = edges
+                .iter()
+                .filter(|&&(id, _)| !selected(id))
+                .map(|&(id, parent)| {
+                    let parent = std::iter::successors(parent, |ancestor| parents[ancestor])
+                        .find(|&ancestor| !selected(ancestor));
+                    (id, parent)
+                })
+                .collect();
+            assert_forest(&moved, &incoming);
+            assert_forest(&source, &remaining);
+        }
+    }
 
     #[test]
     fn moving_the_last_tab_empties_the_source_and_appends_the_tab() {
