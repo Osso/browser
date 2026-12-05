@@ -66,6 +66,31 @@ mod tests {
     use crate::bookmarks::{Bookmarks, Kind, OTHER};
 
     #[test]
+    fn toggling_twice_restores_the_default_for_each_root_policy() {
+        let mut tree = Bookmarks::default();
+        let research = tree
+            .insert(OTHER, Kind::Folder, "Research".into(), None, 42)
+            .unwrap();
+        let recipes = tree
+            .insert(OTHER, Kind::Folder, "Recipes".into(), None, 43)
+            .unwrap();
+
+        for (root, default_folded) in [(None, false), (Some(OTHER), true)] {
+            let mut folds = BookmarkFolds::default_for_root(root);
+            assert_eq!(folds.is_folded(research), default_folded);
+            assert_eq!(folds.is_folded(recipes), default_folded);
+
+            folds.toggle(research);
+            assert_eq!(folds.is_folded(research), !default_folded);
+            assert_eq!(folds.is_folded(recipes), default_folded);
+
+            folds.toggle(research);
+            assert_eq!(folds.is_folded(research), default_folded);
+            assert_eq!(folds.is_folded(recipes), default_folded);
+        }
+    }
+
+    #[test]
     fn independent_folder_states_survive_reopening_the_store() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("bookmarks.json");
