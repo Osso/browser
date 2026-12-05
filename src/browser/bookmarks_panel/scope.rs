@@ -309,6 +309,42 @@ mod tests {
     }
 
     #[test]
+    fn recent_months_keep_out_of_range_dates_visible_in_an_unknown_group() {
+        let mut tree = Bookmarks::default();
+        let known = chrono::Utc
+            .with_ymd_and_hms(2025, 3, 15, 12, 0, 0)
+            .unwrap()
+            .timestamp_micros();
+        for (title, added) in [
+            ("Unknown first", i64::MAX),
+            ("Unknown second", i64::MAX),
+            ("Known", known),
+        ] {
+            tree.insert(
+                OTHER,
+                Kind::Bookmark,
+                title.into(),
+                Some("https://example.test/article".into()),
+                added,
+            )
+            .unwrap();
+        }
+        let months = bookmark_months(tree.recent(Some(OTHER)));
+        assert_eq!(months.len(), 2);
+        assert_eq!(months[0].title, "Unknown date");
+        assert_eq!(
+            months[0]
+                .entries
+                .iter()
+                .map(|node| node.title.as_str())
+                .collect::<Vec<_>>(),
+            ["Unknown first", "Unknown second"]
+        );
+        assert_eq!(months[1].title, "March, 2025");
+        assert_eq!(months[1].entries[0].title, "Known");
+    }
+
+    #[test]
     fn recent_months_group_prepared_entries_without_reordering_ties() {
         let mut tree = Bookmarks::default();
         let folder = tree
