@@ -230,17 +230,16 @@ fn saved_overrides(prefs: &Prefs, bytes: Option<&[u8]>) -> Result<(), String> {
         return Err("incorrect presence of saved panel layout".into());
     }
     let mut expected = toml::Table::new();
-    for entry in entries() {
-        let value = prefs.get(entry.name);
-        if value == prefs.default_value(entry.name) {
-            continue;
+    for (key, value) in &prefs.modified {
+        if value == prefs.default_value(key) {
+            return Err(format!("default value marked modified: {key}"));
         }
         let raw = match value {
             PrefValue::Bool(value) => toml::Value::Boolean(*value),
             PrefValue::Int(value) => toml::Value::Integer(*value),
             PrefValue::Str(value) => toml::Value::String(value.clone()),
         };
-        expected.insert(entry.name.into(), raw);
+        expected.insert(key.clone(), raw);
     }
     if actual != expected {
         return Err(format!(
@@ -326,7 +325,7 @@ fn random_operation_sequences_preserve_preferences() {
     // for these logical persistence checks, not a real browser profile.
     let directory = tempfile::tempdir_in("/dev/shm").unwrap();
     // Independent files let the exhaustive per-key comparison run concurrently.
-    const WORKERS: u64 = 4;
+    const WORKERS: u64 = 8;
     std::thread::scope(|scope| {
         for worker in 0..WORKERS {
             let root = directory.path();
