@@ -301,7 +301,7 @@ impl History {
     /// Firefox-style results for typed text: the origin of the most frecent
     /// visited host that starts with the text, then matching URLs by frecency.
     pub fn suggestions(&self, typed: &str, limit: usize, now: SystemTime) -> Suggestions {
-        if limit == 0 {
+        if limit == 0 || self.urls.is_empty() {
             return Suggestions::default();
         }
         let now_ms = signed_timestamp_ms(now);
