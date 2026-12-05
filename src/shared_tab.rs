@@ -608,6 +608,21 @@ mod tests {
     }
 
     #[test]
+    fn rejects_non_unsigned_integer_tab_ids() {
+        for tab in [json!(-1), json!(1.5), json!("9"), Value::Null] {
+            let request = json!({"tab": tab, "command": "url"});
+            assert_eq!(
+                parse_request(&request).unwrap_err(),
+                "tab must be an unsigned integer"
+            );
+        }
+        assert_eq!(
+            parse_request(&json!({"command": "url"})).unwrap_err(),
+            "tab must be an unsigned integer"
+        );
+    }
+
+    #[test]
     fn refuses_shared_tab_directory_with_unexpected_permissions() {
         let _guard = ENV_LOCK
             .lock()
