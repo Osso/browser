@@ -142,6 +142,28 @@ fn only_the_capturing_store_trusts_local_provenance() {
 }
 
 #[test]
+fn invalid_profile_identity_blocks_capture_without_replacing_the_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let session = directory.path().join("session.json");
+    let identity = directory.path().join("snapshot-profile");
+    let store = Store::beside_session(&session);
+    let saved = snapshot(fixture_time());
+    fs::write(&identity, [0xff, 0xfe]).unwrap();
+
+    let error = store.write_capture(&saved).unwrap_err();
+    assert_eq!(error.to_string(), format!("Read {}", identity.display()));
+    let cause = error.root_cause().downcast_ref::<std::io::Error>().unwrap();
+    assert_eq!(cause.kind(), std::io::ErrorKind::InvalidData);
+    assert_eq!(fs::read(&identity).unwrap(), [0xff, 0xfe]);
+    assert!(store.list().unwrap().is_empty());
+
+    fs::remove_file(&identity).unwrap();
+    let path = store.write_capture(&saved).unwrap();
+    assert!(store.read(&path).unwrap().is_local_capture());
+    assert_eq!(store.list().unwrap().len(), 1);
+}
+
+#[test]
 fn concurrent_captures_share_one_profile_identity_and_keep_distinct_files() {
     let directory = tempfile::tempdir().unwrap();
     let session = directory.path().join("session.json");
