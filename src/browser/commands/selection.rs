@@ -444,9 +444,11 @@ fn descendant_selection(tree: &TabTree, targets: &[TabId], include_parent: bool)
 }
 
 fn numbered_tabs(tree: &TabTree, panel: PanelId, include_local_pins: bool) -> Vec<TabId> {
-    let pins = include_local_pins
-        .then(|| tree.pins_in_scope(Some(panel)))
-        .unwrap_or_default();
+    let pins = if include_local_pins {
+        tree.pins_in_scope(Some(panel))
+    } else {
+        Default::default()
+    };
     pins.into_iter()
         .chain(tree.ordered_unpinned(Some(panel), false))
         .collect()

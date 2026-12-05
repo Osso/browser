@@ -21,9 +21,9 @@ pub enum SiteConnection {
 pub enum Transport {
     Unavailable,
     Http,
-    Verified(Certificate),
+    Verified(Box<Certificate>),
     Rejected {
-        cert: Certificate,
+        cert: Box<Certificate>,
         uri: String,
         trust_available: bool,
     },
@@ -99,11 +99,11 @@ fn committed_connection(
         "http" => Transport::Unavailable,
         "https" => match tls {
             Some((cert, errors)) if !errors.is_empty() => Transport::Rejected {
-                cert,
+                cert: Box::new(cert),
                 uri: url.as_str().to_owned(),
                 trust_available: false,
             },
-            Some((cert, _)) if strict_tls => Transport::Verified(cert),
+            Some((cert, _)) if strict_tls => Transport::Verified(Box::new(cert)),
             _ => Transport::Unavailable,
         },
         _ if is_local(url) => return SiteConnection::Internal,
@@ -165,7 +165,7 @@ impl RejectedLoad {
         SiteConnection::Site(
             self.url.origin(),
             Transport::Rejected {
-                cert: self.cert.clone(),
+                cert: Box::new(self.cert.clone()),
                 uri: self.uri.clone(),
                 trust_available: self.trust_available,
             },
@@ -372,12 +372,12 @@ mod tests {
         );
         assert_eq!(
             committed_connection(&url, clean, true, false),
-            expected(Transport::Verified(cert.clone()))
+            expected(Transport::Verified(Box::new(cert.clone())))
         );
         assert_eq!(
             committed_connection(&url, expired, true, false),
             expected(Transport::Rejected {
-                cert,
+                cert: Box::new(cert),
                 uri: url.as_str().to_owned(),
                 trust_available: false,
             })
@@ -462,13 +462,13 @@ mod tests {
         let rejected = SiteConnection::Site(
             url.origin(),
             Transport::Rejected {
-                cert: Certificate {
+                cert: Box::new(Certificate {
                     subject: None,
                     issuer: None,
                     valid_from: None,
                     valid_until: None,
                     sha256: Some(fingerprint.into()),
-                },
+                }),
                 uri: failed_uri.into(),
                 trust_available: true,
             },

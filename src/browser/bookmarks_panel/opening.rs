@@ -200,12 +200,11 @@ impl Browser {
         else {
             return;
         };
-        if matches!(click, Click::Left) {
-            if self.open_after_auto_convert(id, window, cx)
-                || self.activate_open_bookmark(&url, window, cx)
-            {
-                return;
-            }
+        if matches!(click, Click::Left)
+            && (self.open_after_auto_convert(id, window, cx)
+                || self.activate_open_bookmark(&url, window, cx))
+        {
+            return;
         }
         let policy = self.bookmark_click_policy(click);
         let opened = self.open_clicked_bookmark(url, &policy, window, cx);

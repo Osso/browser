@@ -238,7 +238,7 @@ fn plan_containers<'a>(
         .map(|entry| entry.id.as_str())
         .collect();
     for tab in tabs {
-        validate_tab_identity(tab, &current, &known, local)?;
+        validate_tab_identity(tab, current, &known, local)?;
     }
     for identity in &snapshot.containers {
         let id = if local && current.find(&identity.id).is_some() {
@@ -333,14 +333,14 @@ fn publish_restore_config(
     if containers_changed {
         publish_containers(draft, cx)?;
     }
-    if let Some(layout) = layout {
-        if &layout != prefs.borrow().panel_layout() {
-            prefs
-                .borrow_mut()
-                .save_panel_layout(layout)
-                .map_err(|error| anyhow!(error))?;
-            cx.refresh_windows();
-        }
+    if let Some(layout) = layout
+        && &layout != prefs.borrow().panel_layout()
+    {
+        prefs
+            .borrow_mut()
+            .save_panel_layout(layout)
+            .map_err(|error| anyhow!(error))?;
+        cx.refresh_windows();
     }
     Ok(())
 }

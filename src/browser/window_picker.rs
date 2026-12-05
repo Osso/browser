@@ -82,11 +82,11 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         let choices = self.window_choices(purpose, cx);
-        if let [choice] = choices.as_slice() {
-            if purpose == WindowPick::Reopen {
-                self.reopen_tabs_in_opposite_window(ids, choice.window, window, cx);
-                return;
-            }
+        if let [choice] = choices.as_slice()
+            && purpose == WindowPick::Reopen
+        {
+            self.reopen_tabs_in_opposite_window(ids, choice.window, window, cx);
+            return;
         }
         let previews = self
             .prefs

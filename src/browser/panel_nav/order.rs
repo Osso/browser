@@ -40,10 +40,10 @@ fn expand_panels(text: &str, registered: &[PanelId]) -> Vec<String> {
         if token == "panels" {
             tokens.extend(missing.by_ref());
         }
-        if let Some(id) = nav_panel_id(token) {
-            if !registered.contains(&id) {
-                continue;
-            }
+        if let Some(id) = nav_panel_id(token)
+            && !registered.contains(&id)
+        {
+            continue;
         }
         tokens.push(token.to_owned());
     }

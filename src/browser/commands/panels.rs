@@ -154,11 +154,10 @@ impl Browser {
     }
 
     pub(super) fn open_bookmarks_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.current_panel_target() {
-            PanelShortcutTarget::View(Destination::Tabs(_) | Destination::Bookmarks) => {
-                self.open_bookmarks_subpanel(window, cx);
-            }
-            _ => {}
+        if let PanelShortcutTarget::View(Destination::Tabs(_) | Destination::Bookmarks) =
+            self.current_panel_target()
+        {
+            self.open_bookmarks_subpanel(window, cx);
         }
     }
 

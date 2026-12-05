@@ -159,7 +159,7 @@ fn transport_message(transport: &Transport) -> &'static str {
 fn certificate_details(connection: &SiteConnection) -> impl IntoIterator<Item = Div> {
     let cert = match connection {
         SiteConnection::Site(_, Transport::Verified(cert) | Transport::Rejected { cert, .. }) => {
-            Some(cert)
+            Some(cert.as_ref())
         }
         _ => None,
     };

@@ -303,7 +303,7 @@ impl Browser {
         label: String,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        popup_button(("remove-panel", to.map_or(panel, |id| id)), label).on_click(cx.listener(
+        popup_button(("remove-panel", to.unwrap_or(panel)), label).on_click(cx.listener(
             move |this, _, window, cx| match this.remove_panel(panel, to, window, cx) {
                 Ok(()) => {
                     this.close_panel_popup(window, cx);

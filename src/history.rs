@@ -413,7 +413,7 @@ fn needs_line_separator(file: &File) -> std::io::Result<bool> {
     };
     let mut last_byte = [0];
     file.read_exact_at(&mut last_byte, last_offset)?;
-    Ok(last_byte != [b'\n'])
+    Ok(last_byte != *b"\n")
 }
 
 impl Visit {

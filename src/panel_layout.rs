@@ -292,10 +292,10 @@ impl MoveRule {
         if self.top_level_only && !top_level {
             return false;
         }
-        if let Some(assigned) = self.container.as_deref() {
-            if assigned != container.unwrap_or("") {
-                return false;
-            }
+        if let Some(assigned) = self.container.as_deref()
+            && assigned != container.unwrap_or("")
+        {
+            return false;
         }
         if self.url.is_empty() {
             return self.container.is_some();

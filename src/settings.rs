@@ -154,16 +154,10 @@ fn shortcut_search(query: &str) -> Option<(&'static SearchEngine, &str)> {
     Some((engine, rest.trim_start()))
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Settings {
     /// Index into [`SEARCH_ENGINES`].
     pub default_engine: usize,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Self { default_engine: 0 }
-    }
 }
 
 impl Settings {

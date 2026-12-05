@@ -2554,7 +2554,7 @@ fn encode_tab_snapshot(image: &wpe_webkit::Image, crop: u8) -> Result<(Vec<u8>, 
         return Err("snapshot has no pixels".into());
     }
     let visible_width = layout.width * u32::from(100 - crop.min(99)) / 100;
-    let width = visible_width.max(1).min(MAX_WIDTH);
+    let width = visible_width.clamp(1, MAX_WIDTH);
     let height = (layout.height * width / visible_width.max(1)).clamp(1, MAX_WIDTH);
     let rgba = sample_snapshot(&layout, &source, (visible_width.max(1), width, height));
     let png = encode_rgba_png(width, height, &rgba)?;
@@ -2632,7 +2632,7 @@ fn bgra_to_rgba(layout: &FaviconLayout, source: &[u8]) -> Vec<u8> {
         .chunks_exact(layout.stride)
         .take(layout.height as usize)
     {
-        for pixel in row[..layout.row_bytes].chunks_exact(4) {
+        for pixel in row[..layout.row_bytes].as_chunks::<4>().0 {
             let [blue, green, red, alpha] = [pixel[0], pixel[1], pixel[2], pixel[3]];
             rgba.extend_from_slice(&[
                 unpremultiply(red, alpha),

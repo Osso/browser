@@ -28,7 +28,7 @@ impl MenuPath {
         self
     }
 
-    fn find<'a>(self, mut entries: &'a [LayoutEntry]) -> Option<(&'a [LayoutEntry], &'a str)> {
+    fn find(self, mut entries: &[LayoutEntry]) -> Option<(&[LayoutEntry], &str)> {
         let mut title = "";
         for &index in &self.indices[..self.depth] {
             let LayoutEntry::Submenu { name, items } = entries.get(index)? else {
