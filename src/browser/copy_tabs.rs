@@ -216,7 +216,7 @@ fn append_token<'a>(result: &mut String, suffix: &'a str, tokens: &[(&str, &str)
 
 #[cfg(test)]
 mod tests {
-    use super::{CopyValues, TITLES, format_copy_rows, format_selection, named_templates};
+    use super::{CopyValues, TITLES, URLS, format_copy_rows, format_selection, named_templates};
     use crate::tabs::{Placement, TabTree};
 
     #[test]
@@ -344,6 +344,36 @@ mod tests {
         assert_eq!(copy(&[99]), "");
         assert_eq!(copy(&[]), "");
         assert_eq!(*requested.borrow(), [43, 12]);
+    }
+
+    #[test]
+    fn builtin_copy_formats_use_urls_or_effective_titles() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        let values = |id| {
+            Some(if id == 1 {
+                CopyValues {
+                    url: "https://example.test/root",
+                    title: "Root page",
+                    custom_title: Some("Reading list"),
+                }
+            } else {
+                CopyValues {
+                    url: "https://example.test/child",
+                    title: "Child page",
+                    custom_title: None,
+                }
+            })
+        };
+        assert_eq!(
+            format_selection(&tree, &[2, 1], URLS, "  ", "- ", values),
+            "- https://example.test/root\n  - https://example.test/child"
+        );
+        assert_eq!(
+            format_selection(&tree, &[2, 1], TITLES, "  ", "- ", values),
+            "- Reading list\n  - Child page"
+        );
     }
 
     #[test]
