@@ -944,22 +944,8 @@ impl TabTree {
             order.insert(first, siblings);
         }
         if !order.is_empty() {
-            self.rebuild_preorder(&order);
+            self.nodes = preorder_nodes(&self.nodes, &order);
         }
-    }
-
-    pub(super) fn rebuild_preorder(&mut self, order: &HashMap<usize, Vec<usize>>) {
-        let groups = self.nodes_by_parent();
-        let mut nodes = Vec::with_capacity(self.nodes.len());
-        let mut pending: Vec<_> = sorted_slots(&groups[&None], order).rev().collect();
-        while let Some(index) = pending.pop() {
-            let node = &self.nodes[index];
-            nodes.push(node.clone());
-            if let Some(children) = groups.get(&Some(node.id)) {
-                pending.extend(sorted_slots(children, order).rev());
-            }
-        }
-        self.nodes = nodes;
     }
 
     fn sort_slots(
@@ -977,15 +963,29 @@ impl TabTree {
         }
         slots
     }
+}
 
-    fn nodes_by_parent(&self) -> HashMap<Option<TabId>, Vec<usize>> {
-        let mut groups: HashMap<Option<TabId>, Vec<usize>> = HashMap::new();
-        groups.insert(None, Vec::new());
-        for (index, node) in self.nodes.iter().enumerate() {
-            groups.entry(node.parent).or_default().push(index);
+pub(super) fn preorder_nodes(nodes: &[Node], order: &HashMap<usize, Vec<usize>>) -> Vec<Node> {
+    let groups = nodes_by_parent(nodes);
+    let mut result = Vec::with_capacity(nodes.len());
+    let mut pending: Vec<_> = sorted_slots(&groups[&None], order).rev().collect();
+    while let Some(index) = pending.pop() {
+        let node = &nodes[index];
+        result.push(node.clone());
+        if let Some(children) = groups.get(&Some(node.id)) {
+            pending.extend(sorted_slots(children, order).rev());
         }
-        groups
     }
+    result
+}
+
+fn nodes_by_parent(nodes: &[Node]) -> HashMap<Option<TabId>, Vec<usize>> {
+    let mut groups: HashMap<Option<TabId>, Vec<usize>> = HashMap::new();
+    groups.insert(None, Vec::new());
+    for (index, node) in nodes.iter().enumerate() {
+        groups.entry(node.parent).or_default().push(index);
+    }
+    groups
 }
 
 fn sorted_slots<'a>(

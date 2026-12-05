@@ -51,7 +51,7 @@ impl TabTree {
         self.recent_tabs.retain(|id| !selected.contains(id));
         self.unfold_leaves();
         // A selected grandchild can become a root between a moved parent and its child.
-        moved.rebuild_preorder(&HashMap::new());
+        moved.nodes = super::menu::preorder_nodes(&moved.nodes, &HashMap::new());
         moved.unfold_leaves();
         moved
     }

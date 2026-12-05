@@ -113,6 +113,10 @@ impl TabTree {
         }
         let moving = self.cut_command_items(drop, items, &orphans);
         let moved = moving.iter().map(|node| node.id).collect();
+        let mut moving = crate::tabs::menu::preorder_nodes(&moving, &HashMap::new());
+        for node in &mut moving {
+            node.parent = node.parent.or(drop.parent);
+        }
         let index = self.insertion_index(drop);
         self.nodes.splice(index..index, moving);
         self.enforce_depth_limit();
@@ -179,7 +183,7 @@ impl TabTree {
         for node in &mut moving {
             node.panel = drop.panel;
             node.pinned = false;
-            node.parent = node.parent.filter(|id| items.contains(id)).or(drop.parent);
+            node.parent = node.parent.filter(|id| items.contains(id));
         }
         moving
     }
@@ -382,6 +386,31 @@ mod tests {
         assert_eq!(tree.parent(11), None);
         assert_eq!(tree.move_command_tabs_to_edge(&ids, 1, false), [10, 20]);
         assert_eq!(tree.panel_tab_ids(1, false), [11, 10, 20]);
+    }
+
+    #[test]
+    fn moving_sparse_selection_keeps_direct_child_links_contiguous() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::LastChildOf(2));
+        tree.insert(4, 0, Placement::LastChildOf(1));
+        tree.insert(5, 1, Placement::PanelEnd);
+        tree.insert(6, 1, Placement::LastChildOf(5));
+        let moved = tree.move_command_items(
+            &[1, 3, 4],
+            Drop {
+                panel: 1,
+                parent: Some(5),
+                before: Some(6),
+            },
+        );
+        assert_eq!(moved, [1, 3, 4]);
+        assert_eq!(tree.panel_tab_ids(1, false), [5, 1, 4, 3, 6]);
+        assert_eq!(tree.branch(1), [1, 4]);
+        assert_eq!(tree.parent_tab(3), Some(5));
+        assert_eq!(tree.panel_tab_ids(0, false), [2]);
+        assert_eq!(tree.parent_tab(2), None);
     }
 
     #[test]
