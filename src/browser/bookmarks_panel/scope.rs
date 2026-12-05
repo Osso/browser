@@ -267,7 +267,7 @@ mod tests {
 
     use super::super::visible_tree_rows;
     use super::{bookmark_months, normalized_bookmark_root};
-    use crate::bookmarks::{BookmarkViewKey, Bookmarks, Kind, OTHER};
+    use crate::bookmarks::{BookmarkViewKey, Bookmarks, Kind, MENU, OTHER, TOOLBAR};
 
     #[test]
     fn invalid_configured_roots_show_the_unrooted_tree_with_expanded_defaults() {
@@ -309,6 +309,33 @@ mod tests {
                 .collect::<Vec<_>>(),
             [(nested, 0)]
         );
+    }
+
+    #[test]
+    fn fixed_roots_show_only_their_own_children_at_depth_zero() {
+        let mut tree = Bookmarks::default();
+        let roots = [TOOLBAR, MENU, OTHER];
+        let children = roots.map(|root| {
+            tree.insert(
+                root,
+                Kind::Bookmark,
+                format!("Bookmark in root {root}"),
+                Some(format!("https://example.test/root/{root}")),
+                1,
+            )
+            .unwrap()
+        });
+
+        for (root, child) in roots.into_iter().zip(children) {
+            let normalized = normalized_bookmark_root(&tree, Some(root));
+            assert_eq!(normalized, Some(root));
+            let rows = visible_tree_rows(&tree, normalized, BookmarkViewKey::Panel(7));
+            let visible = rows
+                .iter()
+                .map(|(node, depth, _)| (node.id, *depth))
+                .collect::<Vec<_>>();
+            assert_eq!(visible, [(child, 0)], "root {root}");
+        }
     }
 
     #[test]
