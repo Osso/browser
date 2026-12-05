@@ -337,6 +337,33 @@ mod tests {
     }
 
     #[test]
+    fn invalid_stored_menu_does_not_discard_valid_layouts_or_rewrite_the_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("prefs.toml");
+        let invalid = r#"["pin",{"name":"Work","items":["pin"]}]"#;
+        let valid = r#"["hide","-","settings","remove_panel"]"#;
+        let mut table = toml::Table::new();
+        table.insert(TAB_LAYOUT.into(), toml::Value::String(invalid.into()));
+        table.insert(PANEL_LAYOUT.into(), toml::Value::String(valid.into()));
+        let contents = toml::to_string(&table).unwrap();
+        std::fs::write(&path, &contents).unwrap();
+
+        let mut prefs = Prefs::load(&path).unwrap();
+        assert_eq!(prefs.str(TAB_LAYOUT), TAB_DEFAULT);
+        assert!(!prefs.is_modified(TAB_LAYOUT));
+        assert_eq!(prefs.str(PANEL_LAYOUT), valid);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), contents);
+
+        let repaired = r#"["pin","close"]"#;
+        prefs
+            .set(TAB_LAYOUT, PrefValue::Str(repaired.into()))
+            .unwrap();
+        let reopened = Prefs::load(&path).unwrap();
+        assert_eq!(reopened.str(TAB_LAYOUT), repaired);
+        assert_eq!(reopened.str(PANEL_LAYOUT), valid);
+    }
+
+    #[test]
     fn stored_menu_layouts_keep_their_order_until_reset() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("prefs.toml");
