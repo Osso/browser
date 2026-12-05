@@ -143,14 +143,6 @@ impl BookmarksPanel {
         self.selection.retain_existing(&self.tree);
     }
 
-    fn walk_rows(
-        &self,
-        root: Option<BookmarkId>,
-        expanded: impl Fn(&Node) -> bool,
-    ) -> Vec<(&Node, usize)> {
-        walk_bookmark_rows(&self.tree, root, expanded)
-    }
-
     fn filtered_rows(&self, root: Option<BookmarkId>, needle: &str) -> Vec<(&Node, usize, bool)> {
         filtered_bookmark_rows(&self.tree, root, needle, &self.search_expanded)
     }
@@ -188,14 +180,14 @@ fn prune_bookmark_icon_cache<T>(
     queried.retain(|url| urls.contains(url.as_str()));
 }
 
-fn walk_bookmark_rows(
+fn visible_tree_rows(
     tree: &Bookmarks,
     root: Option<BookmarkId>,
     descend: impl Fn(&Node) -> bool,
-) -> Vec<(&Node, usize)> {
+) -> Vec<(&Node, usize, bool)> {
     let mut rows = Vec::new();
     tree.visit_rows(root, |node, depth, has_children| {
-        rows.push((node, depth));
+        rows.push((node, depth, false));
         has_children && descend(node)
     });
     rows
@@ -488,11 +480,9 @@ impl Browser {
                 .map(|node| (node, 0, false))
                 .collect();
         }
-        self.bookmarks
-            .walk_rows(root, |node| !self.bookmark_folder_folded(node.id))
-            .into_iter()
-            .map(|(node, depth)| (node, depth, false))
-            .collect()
+        visible_tree_rows(&self.bookmarks.tree, root, |node| {
+            !self.bookmark_folder_folded(node.id)
+        })
     }
 
     fn filtered_bookmark_view(&self, needle: &str) -> Vec<(&Node, usize, bool)> {
@@ -752,10 +742,62 @@ mod tests {
 
     use super::{
         BookmarkStore, count_bookmark_search_results, filtered_bookmark_rows,
-        prune_bookmark_icon_cache,
+        prune_bookmark_icon_cache, visible_tree_rows,
     };
     use crate::bookmarks::{Bookmarks, Kind, MENU, OTHER};
     use std::collections::{HashMap, HashSet};
+
+    #[test]
+    fn ordinary_tree_display_keeps_folded_folder_rows_and_skips_their_children() {
+        let mut tree = Bookmarks::default();
+        let folder = tree
+            .insert(OTHER, Kind::Folder, "Research".into(), None, 1)
+            .unwrap();
+        let child = tree
+            .insert(
+                folder,
+                Kind::Bookmark,
+                "Article".into(),
+                Some("https://example.test/article".into()),
+                1,
+            )
+            .unwrap();
+        let separator = tree
+            .insert(OTHER, Kind::Separator, String::new(), None, 1)
+            .unwrap();
+        let sibling = tree
+            .insert(
+                OTHER,
+                Kind::Bookmark,
+                "Notes".into(),
+                Some("https://example.test/notes".into()),
+                1,
+            )
+            .unwrap();
+        let project = |folded| {
+            visible_tree_rows(&tree, Some(OTHER), |node| !folded || node.id != folder)
+                .into_iter()
+                .map(|(node, depth, matched)| (node.id, depth, matched))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            project(true),
+            [
+                (folder, 0, false),
+                (separator, 0, false),
+                (sibling, 0, false)
+            ]
+        );
+        assert_eq!(
+            project(false),
+            [
+                (folder, 0, false),
+                (child, 1, false),
+                (separator, 0, false),
+                (sibling, 0, false)
+            ]
+        );
+    }
 
     #[test]
     fn expanded_search_folders_show_descendants_but_not_separators_or_unrelated_branches() {
