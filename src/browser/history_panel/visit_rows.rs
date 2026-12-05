@@ -309,6 +309,59 @@ mod tests {
     }
 
     #[test]
+    fn revealing_one_repeat_group_keeps_other_runs_of_the_same_title_collapsed() {
+        use HistoryRow::*;
+        let group = Day {
+            date_key: 0,
+            total_visits: None,
+            label: "Today".into(),
+            visits: ["Repeated", "Repeated", "Different", "Repeated", "Repeated"]
+                .into_iter()
+                .enumerate()
+                .map(|(id, title)| crate::history::Visit {
+                    id,
+                    title: title.into(),
+                    timestamp_ms: 0,
+                    t_us: None,
+                    url: format!("https://example.test/{id}"),
+                })
+                .collect(),
+        };
+        let mut rows = Vec::new();
+        append_day_rows(0, &group, true, false, &HashSet::from([0]), &mut rows);
+        assert_eq!(
+            rows,
+            [
+                Header {
+                    day: 0,
+                    expanded: true
+                },
+                Visit { day: 0, visit: 0 },
+                Visit { day: 0, visit: 1 },
+                Visit { day: 0, visit: 2 },
+                Visit { day: 0, visit: 3 },
+                Repeat { id: 3, count: 1 },
+            ]
+        );
+        rows.clear();
+        append_day_rows(0, &group, true, false, &HashSet::from([3]), &mut rows);
+        assert_eq!(
+            rows,
+            [
+                Header {
+                    day: 0,
+                    expanded: true
+                },
+                Visit { day: 0, visit: 0 },
+                Repeat { id: 0, count: 1 },
+                Visit { day: 0, visit: 2 },
+                Visit { day: 0, visit: 3 },
+                Visit { day: 0, visit: 4 },
+            ]
+        );
+    }
+
+    #[test]
     fn appending_day_rows_keeps_headers_and_repeat_visibility() {
         use HistoryRow::*;
         let group = Day {
