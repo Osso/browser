@@ -195,6 +195,39 @@ mod tests {
         assert!(snapshot_ids(&[]).is_empty());
     }
 
+    #[test]
+    fn restoring_across_entries_preserves_remaining_undo_order() {
+        let mut tree = TabTree::new();
+        for id in [10, 20, 30, 40, 50, 60] {
+            tree.insert(id, 0, Placement::PanelEnd);
+        }
+        let mut stack = ClosedTabs::default();
+        for (closed_at, ids) in [(1000, [10, 20]), (2000, [30, 40]), (3000, [50, 60])] {
+            let doomed = HashSet::from(ids);
+            stack.push(CloseEntry {
+                closed_at,
+                tabs: tree
+                    .closed_positions_in_tree_order(&doomed)
+                    .map(snapshot)
+                    .collect(),
+            });
+            for id in ids {
+                tree.remove(tree.plan_close(id, ClosePolicy::default()).unwrap());
+            }
+        }
+
+        stack.restore(&HashMap::from([(20, 200), (30, 300), (40, 400), (50, 500)]));
+
+        let remaining: Vec<_> = stack
+            .list()
+            .map(|entry| {
+                let ids: Vec<_> = entry.tabs.iter().map(|tab| tab.position.id).collect();
+                (entry.closed_at, ids)
+            })
+            .collect();
+        assert_eq!(remaining, [(3000, vec![60]), (1000, vec![10])]);
+    }
+
     fn snapshot(position: ClosedPosition) -> ClosedTab {
         let id = position.id;
         ClosedTab {
