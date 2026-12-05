@@ -213,6 +213,9 @@ impl Bookmarks {
 
     pub fn open_rows(&self, urls: &HashSet<&str>) -> HashSet<BookmarkId> {
         let mut open = HashSet::new();
+        if urls.is_empty() {
+            return open;
+        }
         // Short walks cost less than constructing the index.
         const DIRECT_LOOKUPS: usize = 64;
         let mut lookups = 0;
