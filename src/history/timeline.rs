@@ -207,3 +207,35 @@ fn time_key(visit: &Visit) -> (i128, Reverse<usize>) {
         .map_or_else(|| i128::from(visit.timestamp_ms) * 1000, i128::from);
     (timestamp, Reverse(visit.id))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn between_includes_lower_bound_ties_but_excludes_upper_bound_ties() {
+        let visit = |id, timestamp_ms, t_us| Visit {
+            id,
+            timestamp_ms,
+            t_us,
+            url: format!("https://clock.test/{id}"),
+            title: format!("Visit {id}"),
+        };
+        let mut visits = vec![
+            visit(0, 0, Some(0)),
+            visit(1, -1, Some(-1)),
+            visit(2, -2, Some(-1_001)),
+            visit(3, -1, Some(-1_000)),
+            visit(4, 0, None),
+        ];
+        let mut timeline = Timeline::new(&visits, visits.len());
+        visits.push(visit(5, -1, None));
+        timeline.insert_last(&visits, None);
+
+        let ids: Vec<_> = timeline
+            .between(&visits, -1..0)
+            .map(|visit| visit.id)
+            .collect();
+        assert_eq!(ids, [5, 3, 1]);
+    }
+}
