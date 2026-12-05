@@ -20,10 +20,10 @@ pub(super) struct BookmarkSubpanel {
 // Chrono's supported calendar years cannot produce this month index.
 const UNKNOWN_MONTH: i32 = i32::MIN;
 
-pub(super) struct BookmarkMonth<'a> {
+pub(super) struct BookmarkMonth {
     pub id: i32,
     pub title: String,
-    pub entries: Vec<&'a Node>,
+    pub entries: std::ops::Range<usize>,
 }
 
 fn normalized_bookmark_root(
@@ -237,15 +237,15 @@ impl Browser {
 
 pub(super) fn bookmark_months<'a>(
     bookmarks: impl IntoIterator<Item = &'a Node>,
-) -> Vec<BookmarkMonth<'a>> {
-    let mut months: Vec<BookmarkMonth<'a>> = Vec::new();
-    for node in bookmarks {
+) -> Vec<BookmarkMonth> {
+    let mut months: Vec<BookmarkMonth> = Vec::new();
+    for (index, node) in bookmarks.into_iter().enumerate() {
         let date = Local.timestamp_micros(node.added).single();
         let id = date.as_ref().map_or(UNKNOWN_MONTH, |date| {
             date.year() * 12 + date.month0() as i32
         });
         if let Some(last) = months.last_mut().filter(|month| month.id == id) {
-            last.entries.push(node);
+            last.entries.end = index + 1;
         } else {
             let title = date.map_or_else(
                 || "Unknown date".into(),
@@ -254,7 +254,7 @@ pub(super) fn bookmark_months<'a>(
             months.push(BookmarkMonth {
                 id,
                 title,
-                entries: vec![node],
+                entries: index..index + 1,
             });
         }
     }
@@ -332,19 +332,19 @@ mod tests {
             )
             .unwrap();
         }
-        let months = bookmark_months(tree.recent(Some(OTHER)));
+        let rows = tree.recent(Some(OTHER));
+        let months = bookmark_months(rows.iter().copied());
         assert_eq!(months.len(), 2);
         assert_eq!(months[0].title, "Unknown date");
         assert_eq!(
-            months[0]
-                .entries
+            rows[months[0].entries.clone()]
                 .iter()
                 .map(|node| node.title.as_str())
                 .collect::<Vec<_>>(),
             ["Unknown first", "Unknown second"]
         );
         assert_eq!(months[1].title, "March, 2025");
-        assert_eq!(months[1].entries[0].title, "Known");
+        assert_eq!(rows[months[1].entries.clone()][0].title, "Known");
     }
 
     #[test]
@@ -364,12 +364,13 @@ mod tests {
             )
             .unwrap();
         }
-        let months = bookmark_months(tree.recent(Some(OTHER)));
+        let rows = tree.recent(Some(OTHER));
+        let months = bookmark_months(rows.iter().copied());
         assert_eq!(months.len(), 2);
         assert_eq!(months[0].title, "Unknown date");
-        assert_eq!(months[0].entries[0].title, "Unknown");
+        assert_eq!(rows[months[0].entries.clone()][0].title, "Unknown");
         assert_eq!(months[1].id, 0);
-        assert_eq!(months[1].entries[0].title, "January");
+        assert_eq!(rows[months[1].entries.clone()][0].title, "January");
         assert_ne!(months[0].id, months[1].id);
     }
 
@@ -404,15 +405,14 @@ mod tests {
             .unwrap();
         }
         let rows = tree.recent(Some(folder));
-        let months = bookmark_months(rows);
+        let months = bookmark_months(rows.iter().copied());
         assert_eq!(
             months
                 .iter()
                 .map(|month| (
                     month.id,
                     month.title.as_str(),
-                    month
-                        .entries
+                    rows[month.entries.clone()]
                         .iter()
                         .map(|node| node.title.as_str())
                         .collect::<Vec<_>>()

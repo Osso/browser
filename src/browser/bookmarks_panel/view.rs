@@ -58,10 +58,9 @@ fn recent_visual_rows<'a>(
         });
         if open {
             visual.extend(
-                month
-                    .entries
-                    .into_iter()
-                    .map(|node| VisualRow::Entry(node, 0, false)),
+                rows[month.entries]
+                    .iter()
+                    .map(|&(node, _, _)| VisualRow::Entry(node, 0, false)),
             );
         }
     }
