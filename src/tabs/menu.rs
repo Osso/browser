@@ -237,6 +237,29 @@ mod tests {
     }
 
     #[test]
+    fn sorting_one_child_reorders_only_its_siblings_and_keeps_their_subtrees() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::LastChildOf(2));
+        tree.insert(4, 0, Placement::LastChildOf(1));
+        tree.insert(5, 0, Placement::LastChildOf(4));
+        tree.insert(6, 0, Placement::LastChildOf(4));
+        tree.insert(7, 0, Placement::PanelEnd);
+        tree.insert(8, 0, Placement::LastChildOf(7));
+        tree.insert(9, 0, Placement::LastChildOf(7));
+        tree.fold(4);
+        tree.sort_branches(&[2], false, |a, b| b.cmp(&a));
+        assert_eq!(
+            tree.ordered_ids().collect::<Vec<_>>(),
+            [1, 4, 5, 6, 2, 3, 7, 8, 9]
+        );
+        assert_eq!(tree.branch(4), [4, 5, 6]);
+        assert_eq!(tree.branch(2), [2, 3]);
+        assert!(tree.is_folded(4));
+    }
+
+    #[test]
     fn sorting_hidden_selections_preserves_peer_scope_and_flat_mode() {
         let mut tree = TabTree::new();
         for id in [1, 4, 7] {
