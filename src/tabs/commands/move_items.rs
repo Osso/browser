@@ -116,7 +116,7 @@ impl TabTree {
         let index = self.insertion_index(drop);
         self.nodes.splice(index..index, moving);
         self.enforce_depth_limit();
-        self.reset_empty_command_folds();
+        self.unfold_leaves();
         moved
     }
 
@@ -182,13 +182,6 @@ impl TabTree {
             node.parent = node.parent.filter(|id| items.contains(id)).or(drop.parent);
         }
         moving
-    }
-
-    fn reset_empty_command_folds(&mut self) {
-        let parents: HashSet<_> = self.nodes.iter().filter_map(|node| node.parent).collect();
-        for node in &mut self.nodes {
-            node.folded &= parents.contains(&node.id);
-        }
     }
 }
 

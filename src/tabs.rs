@@ -303,6 +303,13 @@ impl TabTree {
             .is_some_and(|next| next.parent == Some(self.nodes[index].id))
     }
 
+    fn unfold_leaves(&mut self) {
+        let parents: HashSet<_> = self.nodes.iter().filter_map(|node| node.parent).collect();
+        for node in &mut self.nodes {
+            node.folded &= parents.contains(&node.id);
+        }
+    }
+
     /// Returns the display index of a visible, unpinned tab in a panel.
     pub fn visible_row_index(&self, panel: PanelId, id: TabId) -> Option<usize> {
         self.iter_visible_panel_ids(panel).position(|tab| tab == id)

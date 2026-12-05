@@ -69,13 +69,6 @@ impl TabTree {
         }
         self.enforce_depth_limit();
     }
-
-    fn unfold_leaves(&mut self) {
-        let parents: HashSet<_> = self.nodes.iter().filter_map(|node| node.parent).collect();
-        for node in &mut self.nodes {
-            node.folded &= parents.contains(&node.id);
-        }
-    }
 }
 
 #[cfg(test)]
