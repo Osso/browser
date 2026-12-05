@@ -26,7 +26,7 @@ pub(super) struct BookmarkMonth {
     pub entries: std::ops::Range<usize>,
 }
 
-fn normalized_bookmark_root(
+pub(super) fn normalized_bookmark_root(
     tree: &Bookmarks,
     configured: Option<BookmarkId>,
 ) -> Option<BookmarkId> {

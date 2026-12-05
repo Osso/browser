@@ -14,7 +14,7 @@ pub(super) struct BookmarkSelection {
 }
 
 impl BookmarkSelection {
-    fn toggle(&mut self, id: BookmarkId) {
+    pub(super) fn toggle(&mut self, id: BookmarkId) {
         if !self.ids.remove(&id) {
             self.ids.insert(id);
         }
@@ -43,7 +43,7 @@ impl BookmarkSelection {
         self.anchor = anchor;
     }
 
-    fn extend(&mut self, id: BookmarkId, rows: &[(usize, BookmarkId)]) -> Option<usize> {
+    pub(super) fn extend(&mut self, id: BookmarkId, rows: &[(usize, BookmarkId)]) -> Option<usize> {
         let end = rows.iter().position(|(_, row)| *row == id)?;
         let start = rows
             .iter()
@@ -180,7 +180,10 @@ impl Browser {
     }
 }
 
-fn all_tree_selection_rows(tree: &Bookmarks, root: Option<BookmarkId>) -> Vec<BookmarkId> {
+pub(super) fn all_tree_selection_rows(
+    tree: &Bookmarks,
+    root: Option<BookmarkId>,
+) -> Vec<BookmarkId> {
     let mut ids = Vec::new();
     tree.visit_rows(root, |node, _, has_children| {
         if select_bookmark_row(node, false, false) {

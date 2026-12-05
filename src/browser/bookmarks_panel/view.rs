@@ -42,7 +42,7 @@ impl BookmarkRowMeta {
     }
 }
 
-fn recent_visual_rows<'a>(
+pub(super) fn recent_visual_rows<'a>(
     rows: &[(&'a Node, usize, bool)],
     month_open: impl Fn(i32, usize) -> bool,
 ) -> Vec<VisualRow<'a>> {

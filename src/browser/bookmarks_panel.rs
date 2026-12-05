@@ -31,6 +31,8 @@ mod restore;
 mod scope;
 mod selection;
 mod view;
+#[cfg(test)]
+mod view_fuzz;
 use opening::Click;
 use scope::BookmarkSubpanel;
 use selection::BookmarkSelection;
