@@ -841,6 +841,9 @@ fn remove_temp_file(path: &Path) {
 }
 
 #[cfg(test)]
+mod invariant_fuzz;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
