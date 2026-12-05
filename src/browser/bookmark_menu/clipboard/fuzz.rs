@@ -158,7 +158,7 @@ type Row<'a> = (usize, Kind, &'a str, Option<&'a str>);
 fn pasted_rows(tree: &Bookmarks) -> Vec<Row<'_>> {
     let mut rows = Vec::new();
     tree.visit_rows(Some(OTHER), |node, depth, _| {
-        rows.push((depth, node.kind, &node.title, node.url.as_deref()));
+        rows.push((depth, node.kind, node.title.as_str(), node.url.as_deref()));
         true
     });
     rows
