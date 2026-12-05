@@ -1596,6 +1596,34 @@ mod tests {
     }
 
     #[test]
+    fn batch_move_rejects_a_later_invalid_branch_before_moving_any_rows() {
+        use super::super::TOOLBAR;
+
+        let mut tree = Bookmarks::default();
+        let valid = tree
+            .insert(TOOLBAR, Kind::Folder, "Research".into(), None, 1)
+            .unwrap();
+        let branch = tree
+            .insert(OTHER, Kind::Folder, "Archive".into(), None, 2)
+            .unwrap();
+        let nested = tree
+            .insert(branch, Kind::Folder, "Notes".into(), None, 3)
+            .unwrap();
+        let target = Drop::Inside(nested);
+        assert!(tree.can_drop(valid, target));
+        let before = serde_json::to_value(&tree).unwrap();
+
+        assert_eq!(
+            tree.move_selected(&[valid, branch], target)
+                .unwrap_err()
+                .to_string(),
+            "cannot move a folder into its own branch"
+        );
+        assert_eq!(serde_json::to_value(&tree).unwrap(), before);
+        tree.validate().unwrap();
+    }
+
+    #[test]
     fn move_selection_keeps_a_grandchild_inside_its_selected_branch() {
         let mut tree = Bookmarks::default();
         let [branch, separate, target] = ["Branch", "Separate", "Target"].map(|title| {
