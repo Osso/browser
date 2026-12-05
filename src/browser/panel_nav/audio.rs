@@ -191,3 +191,22 @@ impl Browser {
             .count()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Playback;
+    use crate::browser::style::icon::AUDIO_PAUSED;
+
+    #[test]
+    fn playback_states_show_their_audio_status_icons() {
+        assert_eq!(
+            Playback::Audible.icon(),
+            include_bytes!("../../../assets/icons/loud.svg")
+        );
+        assert_eq!(Playback::Paused.icon(), AUDIO_PAUSED);
+        assert_eq!(
+            Playback::Muted.icon(),
+            include_bytes!("../../../assets/icons/mute.svg")
+        );
+    }
+}
