@@ -1020,6 +1020,31 @@ mod tests {
     }
 
     #[test]
+    fn custom_sidebar_bindings_can_override_window_and_quit_shortcuts() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("prefs.toml");
+        let mut prefs = Prefs::load(&path).unwrap();
+        let bindings = [
+            ("fold_branch", "Ctrl+N", "ctrl-n"),
+            ("expand_branch", "Ctrl+Shift+P", "ctrl-shift-p"),
+            ("toggle_branch", "Ctrl+Shift+Q", "ctrl-shift-q"),
+        ];
+        for (command, entered, _) in bindings {
+            prefs
+                .set(
+                    &format!("shortcuts.{command}"),
+                    PrefValue::Str(entered.into()),
+                )
+                .unwrap();
+        }
+        let reopened = Prefs::load(path).unwrap();
+        for (command, _, chord) in bindings {
+            assert_eq!(prefs.command_for_chord(chord), Some(command));
+            assert_eq!(reopened.command_for_chord(chord), Some(command));
+        }
+    }
+
+    #[test]
     fn panel_defaults_are_independent_and_optional() {
         let temp = TempDir::new();
         let path = temp.prefs_path();
