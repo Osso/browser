@@ -57,3 +57,26 @@ pub fn lock_history(path: &Path, access: HistoryAccess) -> Result<File, String> 
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn history_import_lock_survives_atomic_file_replacement() {
+        let dir = tempfile::tempdir().unwrap();
+        let history = dir.path().join("history.jsonl");
+        let replacement = dir.path().join("replacement.jsonl");
+        fs::write(&history, "old history\n").unwrap();
+        let import = lock_history(&history, HistoryAccess::Import).unwrap();
+
+        fs::write(&replacement, "new history\n").unwrap();
+        fs::rename(&replacement, &history).unwrap();
+
+        let error = lock_history(&history, HistoryAccess::Browser).unwrap_err();
+        assert!(error.contains("is in use"), "{error}");
+        drop(import);
+        let _browser = lock_history(&history, HistoryAccess::Browser).unwrap();
+        assert_eq!(fs::read_to_string(&history).unwrap(), "new history\n");
+    }
+}
