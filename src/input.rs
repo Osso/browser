@@ -263,6 +263,61 @@ mod tests {
     }
 
     #[test]
+    fn release_outside_the_page_preserves_position_button_and_modifiers() {
+        let origin = point(px(228.), px(44.));
+        let release = PlatformInput::MouseUp(gpui_kit::MouseUpEvent {
+            button: MouseButton::Middle,
+            position: point(px(200.), px(40.)),
+            click_count: 1,
+            modifiers: Modifiers {
+                alt: true,
+                ..Default::default()
+            },
+        });
+        assert_eq!(
+            pointer_input(&release, origin),
+            Some(PageInput::PointerButton {
+                pressed: false,
+                button: 2,
+                x: -28.,
+                y: -4.,
+                count: 1,
+                modifiers: 4,
+            })
+        );
+    }
+
+    #[test]
+    fn scroll_events_preserve_page_position_and_wheel_or_touchpad_units() {
+        let origin = point(px(228.), px(44.));
+        for (delta, dx, dy, precise) in [
+            (ScrollDelta::Lines(point(6., -3.)), 2., -1., false),
+            (ScrollDelta::Pixels(point(px(6.), px(-3.))), 6., -3., true),
+        ] {
+            let scroll = PlatformInput::Scroll(gpui_kit::ScrollEvent {
+                position: point(px(250.), px(100.)),
+                delta,
+                modifiers: Modifiers {
+                    control: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+            assert_eq!(
+                pointer_input(&scroll, origin),
+                Some(PageInput::Scroll {
+                    x: 22.,
+                    y: 56.,
+                    dx,
+                    dy,
+                    precise,
+                    modifiers: 1,
+                })
+            );
+        }
+    }
+
+    #[test]
     fn printable_keys_use_the_typed_character() {
         let shift = Modifiers {
             shift: true,
@@ -299,11 +354,27 @@ mod tests {
     #[test]
     fn named_keys_map_to_keysyms() {
         let none = Modifiers::default();
-        assert_eq!(keyval(&keystroke("enter", None, none)), Some(0xff0d));
+        for (key, expected) in [
+            ("enter", 0xff0d),
+            ("backspace", 0xff08),
+            ("tab", 0xff09),
+            ("escape", 0xff1b),
+            ("delete", 0xffff),
+            ("insert", 0xff63),
+            ("home", 0xff50),
+            ("left", 0xff51),
+            ("up", 0xff52),
+            ("right", 0xff53),
+            ("down", 0xff54),
+            ("pageup", 0xff55),
+            ("pagedown", 0xff56),
+            ("end", 0xff57),
+            ("f1", 0xffbe),
+            ("f12", 0xffc9),
+        ] {
+            assert_eq!(keyval(&keystroke(key, None, none)), Some(expected), "{key}");
+        }
         assert_eq!(keyval(&keystroke("space", Some(" "), none)), Some(0x20));
-        assert_eq!(keyval(&keystroke("pagedown", None, none)), Some(0xff56));
-        assert_eq!(keyval(&keystroke("f1", None, none)), Some(0xffbe));
-        assert_eq!(keyval(&keystroke("f12", None, none)), Some(0xffc9));
         assert_eq!(keyval(&keystroke("shift_l", None, none)), None);
     }
 
@@ -320,15 +391,21 @@ mod tests {
             MOD_CONTROL | MOD_SHIFT | MOD_META | MOD_BUTTON1
         );
         assert_eq!(modifier_bits(&Modifiers::default(), None), 0);
+        assert_eq!(modifier_bits(&mods, Some(MouseButton::Middle)), 0x20b);
+        assert_eq!(modifier_bits(&mods, Some(MouseButton::Right)), 0x40b);
     }
 
     #[test]
     fn buttons_use_x11_numbers() {
-        assert_eq!(button_number(MouseButton::Right), 3);
-        assert_eq!(
-            button_number(MouseButton::Navigate(NavigationDirection::Forward)),
-            9
-        );
+        for (button, expected) in [
+            (MouseButton::Left, 1),
+            (MouseButton::Middle, 2),
+            (MouseButton::Right, 3),
+            (MouseButton::Navigate(NavigationDirection::Back), 8),
+            (MouseButton::Navigate(NavigationDirection::Forward), 9),
+        ] {
+            assert_eq!(button_number(button), expected);
+        }
     }
 
     #[test]
