@@ -518,7 +518,11 @@ impl Prefs {
         let mut layout = self.panel_layout.clone();
         layout.order_by_nav(items);
         let mut values = self.modified.clone();
-        values.insert(NAV_LAYOUT.into(), PrefValue::Str(tokens));
+        if tokens == DEFAULT_NAV_LAYOUT {
+            values.remove(NAV_LAYOUT);
+        } else {
+            values.insert(NAV_LAYOUT.into(), PrefValue::Str(tokens));
+        }
         write_preferences(&self.path, &values, &layout)?;
         self.panel_layout = layout;
         self.modified = values;
@@ -1215,6 +1219,29 @@ default_engine = "g"
                 assert_eq!(panel.drop_container.as_deref(), Some("other"));
             }
         }
+    }
+
+    #[test]
+    fn saving_default_nav_order_removes_the_override_immediately() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("prefs.toml");
+        let mut prefs = Prefs::load(&path).unwrap();
+        prefs.save_nav_order(DEFAULT_NAV_LAYOUT.into()).unwrap();
+        assert!(!prefs.is_modified(NAV_LAYOUT));
+        assert!(!fs::read_to_string(&path).unwrap().contains(NAV_LAYOUT));
+
+        prefs
+            .save_nav_order("panel-1 panels settings".into())
+            .unwrap();
+        assert!(prefs.is_modified(NAV_LAYOUT));
+        prefs.save_nav_order(DEFAULT_NAV_LAYOUT.into()).unwrap();
+        for store in [&prefs, &Prefs::load(&path).unwrap()] {
+            assert_eq!(store.str(NAV_LAYOUT), DEFAULT_NAV_LAYOUT);
+            assert!(!store.is_modified(NAV_LAYOUT));
+        }
+        let saved: toml::Table = fs::read_to_string(&path).unwrap().parse().unwrap();
+        assert!(!saved.contains_key(NAV_LAYOUT));
+        assert!(saved.contains_key(PANEL_LAYOUT));
     }
 
     #[test]
