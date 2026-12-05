@@ -374,7 +374,9 @@ pub(super) fn unread_mark(color: Rgba) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{BadgeInput, BadgeRules, domain_color, read_rule};
+    use gpui_kit::rgb;
+    use std::time::Duration;
 
     fn tab() -> BadgeInput<'static> {
         BadgeInput {
@@ -457,6 +459,25 @@ mod tests {
             })
             .is_none()
         );
+    }
+
+    #[test]
+    fn first_matching_badge_rule_takes_precedence_over_later_rules() {
+        let specific = read_rule(r"title:^\((?<v>\d+)\); urgent").unwrap();
+        let general = read_rule(r"url:mail\.example; value:Mail").unwrap();
+        let rules = BadgeRules(vec![specific, general]);
+
+        let badge = rules.matching(&tab()).unwrap();
+        assert_eq!(badge.value, Some("42"));
+        assert!(badge.urgent);
+
+        let no_count = BadgeInput {
+            title: "Inbox",
+            ..tab()
+        };
+        let badge = rules.matching(&no_count).unwrap();
+        assert_eq!(badge.value, Some("Mail"));
+        assert!(!badge.urgent);
     }
 
     #[test]
