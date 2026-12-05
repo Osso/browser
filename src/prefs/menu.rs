@@ -337,6 +337,40 @@ mod tests {
     }
 
     #[test]
+    fn menu_layout_saves_four_submenu_levels_but_rejects_five() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("prefs.toml");
+        let mut prefs = Prefs::load(&path).unwrap();
+        let four_levels = r#"[{"name":"One","items":[
+            {"name":"Two","items":[
+                {"name":"Three","items":[
+                    {"name":"Four","items":["pin"]}
+                ]}
+            ]}
+        ]}]"#;
+        prefs
+            .set(TAB_LAYOUT, PrefValue::Str(four_levels.into()))
+            .unwrap();
+        assert_eq!(Prefs::load(&path).unwrap().str(TAB_LAYOUT), four_levels);
+
+        let five_levels = r#"[{"name":"One","items":[
+            {"name":"Two","items":[
+                {"name":"Three","items":[
+                    {"name":"Four","items":[
+                        {"name":"Five","items":["pin"]}
+                    ]}
+                ]}
+            ]}
+        ]}]"#;
+        let error = prefs
+            .set(TAB_LAYOUT, PrefValue::Str(five_levels.into()))
+            .unwrap_err();
+        assert_eq!(error, "Use at most 4 nested menus.");
+        assert_eq!(prefs.str(TAB_LAYOUT), four_levels);
+        assert_eq!(Prefs::load(&path).unwrap().str(TAB_LAYOUT), four_levels);
+    }
+
+    #[test]
     fn invalid_stored_menu_does_not_discard_valid_layouts_or_rewrite_the_file() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("prefs.toml");
