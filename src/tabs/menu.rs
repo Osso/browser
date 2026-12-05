@@ -629,7 +629,7 @@ impl TabTree {
         let pins = self
             .nodes
             .iter()
-            .filter(|node| node.pinned)
+            .take_while(|node| node.pinned)
             .map(|node| node.id);
         let visible = self
             .iter_visible_nodes(true)
