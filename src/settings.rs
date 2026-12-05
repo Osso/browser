@@ -255,6 +255,9 @@ impl Settings {
 }
 
 #[cfg(test)]
+mod invariant_fuzz;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
