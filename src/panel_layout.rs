@@ -609,7 +609,10 @@ impl PanelLayout {
         if self.panels.len() <= 1 {
             return;
         }
-        self.panels.retain(|panel| panel.id != id);
+        let Some(index) = self.index(id) else {
+            return;
+        };
+        self.panels.remove(index);
         self.remove_from_nav_order(id);
         self.clear_excluded_destination(id);
     }
@@ -1086,6 +1089,24 @@ mod tests {
             }
             assert_eq!(layout.find(unrelated).unwrap().move_excluded_to, Some(live));
         }
+    }
+
+    #[test]
+    fn removing_a_converted_panel_as_tabs_keeps_its_navigation_and_routes() {
+        let mut layout = PanelLayout::default();
+        let dependent = layout.insert(Panel {
+            move_excluded_to: Some(1),
+            ..Panel::default()
+        });
+        layout
+            .replace_tabs_with_bookmarks(1, AuxiliaryPanel::new(AuxiliaryPanelKind::Bookmarks))
+            .unwrap();
+        let before = layout.clone();
+        layout.remove(1);
+        assert_eq!(layout.expanded_nav_ids(), before.expanded_nav_ids());
+        assert_eq!(layout.find(dependent).unwrap().move_excluded_to, Some(1));
+        assert_eq!(layout, before);
+        layout.validate().unwrap();
     }
 
     #[test]
