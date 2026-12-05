@@ -185,12 +185,12 @@ fn visible_tree_rows(
     root: Option<BookmarkId>,
     view: BookmarkViewKey,
 ) -> Vec<(&Node, usize, bool)> {
-    let folds = tree.folds(view);
-    let default_folded = root.is_some();
+    let default_folds = BookmarkFolds::default_for_root(root);
+    let folds = tree.folds(view).unwrap_or(&default_folds);
     let mut rows = Vec::new();
     tree.visit_rows(root, |node, depth, has_children| {
         rows.push((node, depth, false));
-        has_children && !folds.map_or(default_folded, |state| state.is_folded(node.id))
+        has_children && !folds.is_folded(node.id)
     });
     rows
 }

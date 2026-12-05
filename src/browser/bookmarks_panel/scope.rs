@@ -27,13 +27,9 @@ impl Browser {
     pub(in crate::browser) fn bookmark_folder_folded(&self, id: BookmarkId) -> bool {
         let key = self.bookmarks_view_key();
         self.bookmarks.tree.folds(key).map_or_else(
-            || self.default_bookmark_folds(),
+            || BookmarkFolds::default_for_root(self.bookmarks_view_root()).collapsed,
             |state| state.is_folded(id),
         )
-    }
-
-    fn default_bookmark_folds(&self) -> bool {
-        self.bookmarks_view_root().is_some()
     }
 
     pub(in crate::browser) fn bookmark_folds(&self) -> BookmarkFolds {
@@ -42,10 +38,7 @@ impl Browser {
             .tree
             .folds(key)
             .cloned()
-            .unwrap_or_else(|| BookmarkFolds {
-                collapsed: self.default_bookmark_folds(),
-                exceptions: Default::default(),
-            })
+            .unwrap_or_else(|| BookmarkFolds::default_for_root(self.bookmarks_view_root()))
     }
 
     pub(super) fn persist_bookmark_folds(&mut self, folds: BookmarkFolds, cx: &mut Context<Self>) {

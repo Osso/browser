@@ -19,6 +19,13 @@ pub struct BookmarkFolds {
 }
 
 impl BookmarkFolds {
+    pub fn default_for_root(root: Option<BookmarkId>) -> Self {
+        Self {
+            collapsed: root.is_some(),
+            exceptions: BTreeSet::new(),
+        }
+    }
+
     pub fn is_folded(&self, id: BookmarkId) -> bool {
         self.collapsed != self.exceptions.contains(&id)
     }
