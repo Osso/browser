@@ -193,8 +193,16 @@ impl Bookmarks {
                 Kind::Separator => {}
             }
         }
-        // Reverse parent-first traversal so descendants contribute before their parents.
-        for (folder, _) in self.walk_folders(&children, &[]).into_iter().rev() {
+        // Visit parents before descendants, then accumulate counts in reverse order.
+        let mut folders: Vec<_> = ROOTS.iter().filter_map(|(id, _)| self.node(*id)).collect();
+        let mut index = 0;
+        while let Some(folder) = folders.get(index) {
+            if let Some(nested) = children.get(&folder.id) {
+                folders.extend(nested.iter().copied());
+            }
+            index += 1;
+        }
+        for folder in folders.into_iter().rev() {
             let count = *counts.entry(folder.id).or_default();
             if let Some(parent) = folder.parent {
                 *counts.entry(parent).or_default() += count;
@@ -2014,6 +2022,13 @@ mod tests {
             tree.open_rows(&HashSet::from([url])),
             HashSet::from([OTHER, folder, nested, first, second, third])
         );
+    }
+
+    #[test]
+    fn empty_bookmark_tree_has_zero_counts_for_every_fixed_root() {
+        let tree = Bookmarks::default();
+        let expected: HashMap<_, _> = ROOTS.iter().map(|(id, _)| (*id, 0)).collect();
+        assert_eq!(tree.folder_counts(), expected);
     }
 
     #[test]
