@@ -228,6 +228,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn filtered_pages_do_not_report_unfiltered_local_day_totals() {
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let directory = tempfile::tempdir().unwrap();
+        let mut history = History::open(directory.path().join("history.jsonl")).unwrap();
+        for (timestamp, url, title) in [
+            (86_399_000, "https://notes.test/old", "CAFÉ Old"),
+            (86_400_000, "https://notes.test/plain", "Plain note"),
+            (86_401_000, "https://other.test/cafe", "CAFÉ Other"),
+            (86_402_000, "https://notes.test/new", "CAFÉ New"),
+            (86_403_000, "https://other.test/plain", "Plain article"),
+        ] {
+            let at = UNIX_EPOCH + Duration::from_millis(timestamp);
+            history.record_visit(url, title, at).unwrap();
+        }
+        let now = UNIX_EPOCH + Duration::from_millis(86_404_000);
+        let page = |filter, domain| history.page(filter, domain, 1..2, now, |_| 3600);
+
+        for (filter, domain, title, total) in [
+            ("", None, "CAFÉ New", Some(5)),
+            ("café", None, "CAFÉ Other", None),
+            ("", Some("notes.test"), "Plain note", None),
+        ] {
+            let (days, more) = page(filter, domain);
+            assert!(more);
+            assert_eq!(days.len(), 1);
+            assert_eq!(days[0].date_key, 1);
+            assert_eq!(days[0].total_visits, total);
+            assert_eq!(days[0].visits.len(), 1);
+            assert_eq!(days[0].visits[0].title, title);
+        }
+    }
+
+    #[test]
     fn reports_write_failure_even_for_a_single_buffered_visit() {
         let visit = Visit {
             id: 0,
