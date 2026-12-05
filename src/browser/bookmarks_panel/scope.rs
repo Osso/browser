@@ -3,7 +3,7 @@ use gpui_kit::component::h_flex;
 use gpui_kit::*;
 
 use super::Browser;
-use crate::bookmarks::{BookmarkFolds, BookmarkId, BookmarkViewKey, Kind, Node};
+use crate::bookmarks::{BookmarkFolds, BookmarkId, BookmarkViewKey, Bookmarks, Kind, Node};
 use crate::browser::SidebarView;
 use crate::browser::commands::PanelShortcutTarget;
 use crate::browser::sidebar_search::Destination;
@@ -21,6 +21,13 @@ pub(super) struct BookmarkMonth<'a> {
     pub id: i32,
     pub title: String,
     pub entries: Vec<&'a Node>,
+}
+
+fn normalized_bookmark_root(
+    tree: &Bookmarks,
+    configured: Option<BookmarkId>,
+) -> Option<BookmarkId> {
+    configured.filter(|&id| tree.node(id).is_some_and(|node| node.kind == Kind::Folder))
 }
 
 impl Browser {
@@ -81,12 +88,7 @@ impl Browser {
     }
 
     pub(in crate::browser) fn bookmarks_view_root(&self) -> Option<BookmarkId> {
-        let configured = self.configured_bookmarks_root()?;
-        self.bookmarks
-            .tree
-            .node(configured)
-            .filter(|node| node.kind == Kind::Folder)
-            .map(|node| node.id)
+        normalized_bookmark_root(&self.bookmarks.tree, self.configured_bookmarks_root())
     }
 
     fn configured_bookmarks_root(&self) -> Option<BookmarkId> {
@@ -260,8 +262,51 @@ pub(super) fn bookmark_months<'a>(
 mod tests {
     use chrono::TimeZone as _;
 
-    use super::bookmark_months;
-    use crate::bookmarks::{Bookmarks, Kind, OTHER};
+    use super::super::visible_tree_rows;
+    use super::{bookmark_months, normalized_bookmark_root};
+    use crate::bookmarks::{BookmarkViewKey, Bookmarks, Kind, OTHER};
+
+    #[test]
+    fn invalid_configured_roots_show_the_unrooted_tree_with_expanded_defaults() {
+        let mut tree = Bookmarks::default();
+        let folder = tree
+            .insert(OTHER, Kind::Folder, "Research".into(), None, 1)
+            .unwrap();
+        let nested = tree
+            .insert(folder, Kind::Folder, "Sources".into(), None, 1)
+            .unwrap();
+        let link = tree
+            .insert(
+                nested,
+                Kind::Bookmark,
+                "Article".into(),
+                Some("https://example.test/article".into()),
+                1,
+            )
+            .unwrap();
+        let separator = tree
+            .insert(OTHER, Kind::Separator, String::new(), None, 1)
+            .unwrap();
+        let view = BookmarkViewKey::Panel(7);
+        for configured in [None, Some(999), Some(link), Some(separator)] {
+            let root = normalized_bookmark_root(&tree, configured);
+            assert_eq!(root, None);
+            assert!(
+                visible_tree_rows(&tree, root, view)
+                    .iter()
+                    .any(|(node, depth, _)| node.id == link && *depth == 3)
+            );
+        }
+        let root = normalized_bookmark_root(&tree, Some(folder));
+        assert_eq!(root, Some(folder));
+        let rows = visible_tree_rows(&tree, root, view);
+        assert_eq!(
+            rows.iter()
+                .map(|(node, depth, _)| (node.id, *depth))
+                .collect::<Vec<_>>(),
+            [(nested, 0)]
+        );
+    }
 
     #[test]
     fn recent_months_group_prepared_entries_without_reordering_ties() {
