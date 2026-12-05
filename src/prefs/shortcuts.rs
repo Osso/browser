@@ -303,3 +303,14 @@ pub(super) fn remove_binding_conflicts(values: &mut BTreeMap<String, PrefValue>)
         log::warn!("ignoring conflicting shortcut {name:?}; using default");
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_chord;
+
+    #[test]
+    fn chord_normalization_ignores_modifier_order_case_and_outer_whitespace() {
+        assert_eq!(normalize_chord("  SHIFT+AlT+K  ").unwrap(), "alt-shift-k");
+        assert_eq!(normalize_chord("Alt+Shift+K").unwrap(), "alt-shift-k");
+    }
+}
