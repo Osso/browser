@@ -298,6 +298,51 @@ mod tests {
     }
 
     #[test]
+    fn recent_visual_rows_distinguish_the_same_month_in_different_years() {
+        let mut tree = Bookmarks::default();
+        for year in [2024, 2025] {
+            let added = chrono::Utc
+                .with_ymd_and_hms(year, 1, 15, 12, 0, 0)
+                .unwrap()
+                .timestamp_micros();
+            tree.insert(
+                OTHER,
+                Kind::Bookmark,
+                format!("Article from {year}"),
+                Some(format!("https://example.test/{year}")),
+                added,
+            )
+            .unwrap();
+        }
+        let rows: Vec<_> = tree
+            .recent(Some(OTHER))
+            .into_iter()
+            .map(|node| (node, 0, false))
+            .collect();
+        let visual = recent_visual_rows(&rows, |_, _| true);
+        assert_eq!(visual.len(), 4);
+        for (pair, year) in visual.chunks_exact(2).zip([2025, 2024]) {
+            let [
+                VisualRow::Month {
+                    id,
+                    title,
+                    count,
+                    open,
+                },
+                VisualRow::Entry(node, _, _),
+            ] = pair
+            else {
+                panic!("Expected a month header followed by its bookmark");
+            };
+            assert_eq!(*id, year * 12);
+            assert_eq!(title, &format!("January, {year}"));
+            assert_eq!(*count, 1);
+            assert!(*open);
+            assert_eq!(node.title, format!("Article from {year}"));
+        }
+    }
+
+    #[test]
     fn sticky_stack_lists_only_scrolled_out_ancestors_from_root_to_leaf() {
         let mut bookmarks = Bookmarks::default();
         let folder = bookmarks
