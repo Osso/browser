@@ -12,6 +12,26 @@ pub(super) struct PendingClose {
     pointer: bool,
 }
 
+impl PendingClose {
+    fn requires_confirmation(
+        &self,
+        tree: &TabTree,
+        policy: ClosePolicy,
+        warning: CloseWarning,
+    ) -> bool {
+        if let [root] = self.roots.as_slice() {
+            return tree
+                .plan_close(*root, policy)
+                .is_some_and(|plan| plan.requires_confirmation(warning));
+        }
+        match warning {
+            CloseWarning::Any => true,
+            CloseWarning::Hidden => self.doomed.iter().any(|id| tree.is_hidden(*id)),
+            CloseWarning::None => false,
+        }
+    }
+}
+
 impl Browser {
     pub(super) fn close_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         self.request_tab_close(&[id], None, false, window, cx);
@@ -101,7 +121,8 @@ impl Browser {
             return;
         };
         self.pending_close = None;
-        if self.warn_before_close(&pending, policy) {
+        let warning = TabSettings(&self.prefs.borrow()).close_warning();
+        if pending.requires_confirmation(&self.tree, policy, warning) {
             self.pending_close = Some(pending);
             cx.notify();
             return;
@@ -115,21 +136,6 @@ impl Browser {
             policy.children = children;
         }
         policy
-    }
-
-    fn warn_before_close(&self, pending: &PendingClose, policy: ClosePolicy) -> bool {
-        let warning = TabSettings(&self.prefs.borrow()).close_warning();
-        if let [root] = pending.roots.as_slice() {
-            return self
-                .tree
-                .plan_close(*root, policy)
-                .is_some_and(|plan| plan.requires_confirmation(warning));
-        }
-        match warning {
-            CloseWarning::Any => true,
-            CloseWarning::Hidden => pending.doomed.iter().any(|id| self.tree.is_hidden(*id)),
-            CloseWarning::None => false,
-        }
     }
 
     fn apply_tab_close(
@@ -384,5 +390,42 @@ impl Browser {
                         ),
                 ),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn batch_close_hidden_warning_checks_only_tabs_being_closed() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::PanelEnd);
+        tree.insert(4, 0, Placement::PanelEnd);
+        tree.fold(1);
+
+        let pending_for = |policy: ClosePolicy| {
+            let (roots, doomed) = tree.close_targets(&[1, 3], policy);
+            PendingClose {
+                roots,
+                doomed,
+                children: Some(policy.children),
+                pointer: false,
+            }
+        };
+        let visible_only = ClosePolicy {
+            children: CloseChildren::None,
+            ..ClosePolicy::default()
+        };
+        let visible = pending_for(visible_only);
+        assert!(!visible.requires_confirmation(&tree, visible_only, CloseWarning::Hidden));
+        assert!(visible.requires_confirmation(&tree, visible_only, CloseWarning::Any));
+
+        let folded = ClosePolicy::default();
+        let with_hidden = pending_for(folded);
+        assert!(with_hidden.requires_confirmation(&tree, folded, CloseWarning::Hidden));
+        assert!(!with_hidden.requires_confirmation(&tree, folded, CloseWarning::None));
     }
 }
