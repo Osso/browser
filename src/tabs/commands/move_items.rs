@@ -414,6 +414,31 @@ mod tests {
     }
 
     #[test]
+    fn sparse_edge_move_carries_folded_descendants_and_unpins_selected_global_pins() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::LastChildOf(2));
+        tree.insert(4, 0, Placement::LastChildOf(3));
+        tree.insert(5, 0, Placement::LastChildOf(1));
+        tree.insert(6, 0, Placement::PanelEnd);
+        tree.insert(7, 1, Placement::PanelEnd);
+        tree.set_pinned(6, true);
+        tree.fold(3);
+        let ids = tree.command_move_ids(&[5, 6, 3, 1]);
+        assert_eq!(ids, [6, 1, 3, 4, 5]);
+
+        assert_eq!(tree.move_command_tabs_to_edge(&ids, 1, false), ids);
+        assert!(tree.pinned().is_empty());
+        assert_eq!(tree.panel_tab_ids(1, false), [7, 6, 1, 5, 3, 4]);
+        assert_eq!(tree.branch(1), [1, 5]);
+        assert_eq!(tree.branch(3), [3, 4]);
+        assert!(tree.is_folded(3));
+        assert_eq!(tree.panel_tab_ids(0, false), [2]);
+        assert_eq!(tree.parent_tab(2), None);
+    }
+
+    #[test]
     fn rejected_command_drops_preserve_the_tree_and_fold_state() {
         let mut tree = TabTree::new();
         tree.insert(1, 0, Placement::PanelEnd);
