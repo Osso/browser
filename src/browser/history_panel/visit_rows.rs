@@ -418,6 +418,7 @@ mod tests {
             );
         }
     }
+
     #[test]
     fn history_visit_label_uses_url_only_when_title_is_empty() {
         let mut visit = crate::history::Visit {
