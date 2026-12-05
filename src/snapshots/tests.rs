@@ -242,7 +242,7 @@ fn snapshot_retention_keeps_the_first_listed_snapshot_when_dates_tie() {
         let store = Store::beside_session(&directory.path().join("session.json"));
         let now = fixture_time();
         let first = snapshot(now);
-        let mut second = first.clone();
+        let mut second = snapshot(now);
         second.windows[0].tabs[1].title = "Updated Atlas".into();
         let first_path = store.write_import(&first).unwrap();
         let second_path = store.write_import(&second).unwrap();
