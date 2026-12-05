@@ -200,8 +200,17 @@ class Probe:
             return {"selected": selected} if selected == expected else None
         self.wait(f"selection-{title}-{expected}", matches)
 
-    def paste(self, expected):
-        actual = self.seat.run("wl-paste", "--no-newline")
+    def paste(self, expected, timeout=3):
+        # The clipboard offer reaches the seat asynchronously after the copy key.
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                actual = self.seat.run("wl-paste", "--no-newline")
+            except RuntimeError as error:
+                actual = error
+            if actual == expected or time.monotonic() >= deadline:
+                break
+            time.sleep(.1)
         require(actual == expected, f"clipboard: expected {expected!r}, got {actual!r}")
         self.observations["clipboard-" + str(len(self.observations))] = actual
 
