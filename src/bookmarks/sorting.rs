@@ -373,6 +373,66 @@ mod tests {
     }
 
     #[test]
+    fn descending_title_sort_preserves_roots_and_sorts_only_expanded_root_children() {
+        use super::super::{MENU, SavedBookmark, TOOLBAR, TabBookmarkDetails};
+
+        let mut tree = Bookmarks::default();
+        let toolbar_a = link(&mut tree, TOOLBAR, "Alpha", "https://toolbar-a.test");
+        let toolbar_z = link(&mut tree, TOOLBAR, "Zulu", "https://toolbar-z.test");
+        let leading_separator = tree
+            .insert(OTHER, Kind::Separator, String::new(), None, 0)
+            .unwrap();
+        let mut saved = SavedBookmark::link("Alpha".into(), "https://alpha.test".into());
+        saved.details = Some(TabBookmarkDetails {
+            pinned: true,
+            container: Some("work".into()),
+            ..Default::default()
+        });
+        tree.insert_saved(OTHER, &[saved], 150).unwrap();
+        let alpha = tree.find_url("https://alpha.test").unwrap().id;
+        let beta = tree
+            .insert(OTHER, Kind::Folder, "Beta".into(), None, 20)
+            .unwrap();
+        let middle_separator = tree
+            .insert(OTHER, Kind::Separator, String::new(), None, 5)
+            .unwrap();
+        let zulu = link(&mut tree, OTHER, "Zulu", "https://zulu.test");
+        let delta = tree
+            .insert(OTHER, Kind::Folder, "Delta".into(), None, 30)
+            .unwrap();
+        let expected_order = [
+            leading_separator,
+            delta,
+            beta,
+            zulu,
+            alpha,
+            middle_separator,
+        ];
+        let expected_children: Vec<_> = expected_order
+            .iter()
+            .enumerate()
+            .map(|(index, &id)| {
+                let mut node = tree.node(id).unwrap().clone();
+                node.index = index;
+                node
+            })
+            .collect();
+
+        tree.sort_selected(&[OTHER, MENU, TOOLBAR], |id| id == OTHER, Sort::Title, true)
+            .unwrap();
+
+        assert_eq!(ids(&tree, TOOLBAR), [toolbar_a, toolbar_z]);
+        assert_eq!(
+            tree.children(OTHER)
+                .into_iter()
+                .cloned()
+                .collect::<Vec<_>>(),
+            expected_children
+        );
+        tree.validate().unwrap();
+    }
+
+    #[test]
     fn date_sort_keeps_folders_ahead_of_links_in_both_directions() {
         let mut tree = Bookmarks::default();
         let page = link(&mut tree, OTHER, "Page", "https://p.example");
