@@ -236,6 +236,33 @@ fn snapshot_retention_keeps_latest_even_if_it_alone_exceeds_the_limit() {
 }
 
 #[test]
+fn snapshot_retention_keeps_the_first_listed_snapshot_when_dates_tie() {
+    for limit in [Limit::Count(1), Limit::Bytes(1)] {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::beside_session(&directory.path().join("session.json"));
+        let now = fixture_time();
+        let first = snapshot(now);
+        let mut second = first.clone();
+        second.windows[0].tabs[1].title = "Updated Atlas".into();
+        let first_path = store.write_import(&first).unwrap();
+        let second_path = store.write_import(&second).unwrap();
+        assert_ne!(first_path, second_path);
+        let entries = store.list().unwrap();
+        assert_eq!(entries.len(), 2);
+        assert!(entries.iter().all(|entry| entry.created == now));
+        let kept = &entries[0].path;
+        let removed = &entries[1].path;
+        let original = fs::read(kept).unwrap();
+        assert_eq!(store.list().unwrap()[0].path, *kept);
+
+        store.prune(limit, now).unwrap();
+        assert_eq!(store.list().unwrap().len(), 1);
+        assert_eq!(fs::read(kept).unwrap(), original);
+        assert!(!removed.exists());
+    }
+}
+
+#[test]
 fn snapshots_before_the_unix_epoch_are_listed_and_pruned_by_date() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::beside_session(&directory.path().join("session.json"));
