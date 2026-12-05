@@ -1115,6 +1115,49 @@ mod tests {
     }
 
     #[test]
+    fn nested_preferences_are_validated_and_saved_as_flat_overrides() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("prefs.toml");
+        fs::write(
+            &path,
+            r#"
+[history]
+enabled = false
+suggestions = 21
+left_click_activate = false
+[search]
+default_engine = "g"
+"#,
+        )
+        .unwrap();
+
+        let mut prefs = Prefs::load(&path).unwrap();
+        assert!(!prefs.bool("history.enabled"));
+        assert_eq!(prefs.int("history.suggestions"), 8);
+        assert!(!prefs.is_modified("history.suggestions"));
+        assert!(!prefs.is_modified("history.left_click_activate"));
+        assert_eq!(prefs.str("search.default_engine"), "g");
+
+        prefs
+            .set("history.suggestions", PrefValue::Int(12))
+            .unwrap();
+        let saved: toml::Table = fs::read_to_string(&path).unwrap().parse().unwrap();
+        let expected: toml::Table = r#"
+"history.enabled" = false
+"history.suggestions" = 12
+"search.default_engine" = "g"
+"#
+        .parse()
+        .unwrap();
+        assert_eq!(saved, expected);
+
+        let reloaded = Prefs::load(&path).unwrap();
+        assert!(!reloaded.bool("history.enabled"));
+        assert_eq!(reloaded.int("history.suggestions"), 12);
+        assert_eq!(reloaded.str("search.default_engine"), "g");
+    }
+
+    #[test]
     fn container_cleanup_persists_legacy_and_converted_panel_settings_together() {
         use crate::panel_layout::{AuxiliaryPanel, AuxiliaryPanelKind, Panel};
         let directory = tempfile::tempdir().unwrap();
