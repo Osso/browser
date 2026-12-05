@@ -309,6 +309,45 @@ fn snapshot_retention_keeps_latest_even_if_it_alone_exceeds_the_limit() {
 }
 
 #[test]
+fn age_retention_handles_backward_clock_changes_and_keeps_the_latest_snapshot() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::beside_session(&directory.path().join("session.json"));
+    let now = fixture_time();
+    let latest = now + TimeDelta::days(2);
+    let write = |created| store.write_import(&snapshot(created)).unwrap();
+    let future_path = write(now + TimeDelta::days(1));
+    let expired_path = write(now - TimeDelta::days(2));
+    let latest_path = write(latest);
+    let recent_path = write(now - TimeDelta::hours(12));
+    let limit = Limit::Age(Duration::from_secs(24 * 3600));
+
+    store.prune(limit, now).unwrap();
+    let remaining_paths = || {
+        store
+            .list()
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.path)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        remaining_paths(),
+        [
+            latest_path.clone(),
+            future_path.clone(),
+            recent_path.clone()
+        ]
+    );
+    assert!(!expired_path.exists());
+
+    store.prune(limit, now + TimeDelta::days(4)).unwrap();
+    assert_eq!(remaining_paths(), [latest_path.clone()]);
+    assert_eq!(store.read(&latest_path).unwrap(), snapshot(latest));
+    assert!(!future_path.exists());
+    assert!(!recent_path.exists());
+}
+
+#[test]
 fn snapshot_store_distinguishes_missing_storage_from_a_non_directory() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::beside_session(&directory.path().join("session.json"));
