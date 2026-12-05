@@ -481,6 +481,25 @@ mod tests {
     }
 
     #[test]
+    fn unsupported_version_rejects_restore_without_changing_preferences() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("prefs.toml");
+        let session = directory.path().join("session.json");
+        let mut prefs = Prefs::load(&path).unwrap();
+        prefs.set("tabs.preview", PrefValue::Bool(true)).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let backup =
+            r#"{"version":2,"sections":{"Settings":{"preferences":{"tabs.preview":false}}}}"#;
+
+        let error = prefs
+            .restore_backup(backup, &[SETTINGS], &session)
+            .unwrap_err();
+        assert_eq!(error, "Unsupported backup version 2.");
+        assert!(prefs.bool("tabs.preview"));
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+
+    #[test]
     fn malformed_selected_values_leave_file_and_live_preferences_unchanged() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("prefs.toml");
