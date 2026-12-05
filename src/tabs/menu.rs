@@ -36,7 +36,8 @@ impl TabSelection {
             return tree
                 .nodes
                 .iter()
-                .filter(|node| node.pinned && self.contains(node.id))
+                .take_while(|node| node.pinned)
+                .filter(|node| self.contains(node.id))
                 .map(|node| node.id)
                 .collect();
         }
@@ -486,7 +487,8 @@ impl TabTree {
         for pinned in self
             .nodes
             .iter_mut()
-            .filter(|node| node.pinned && node.panel == from)
+            .take_while(|node| node.pinned)
+            .filter(|node| node.panel == from)
         {
             pinned.panel = to;
         }

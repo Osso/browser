@@ -56,7 +56,8 @@ impl TabTree {
         let selected_pins = self
             .nodes
             .iter_mut()
-            .filter(|node| node.pinned && selected.contains(&node.id));
+            .take_while(|node| node.pinned)
+            .filter(|node| selected.contains(&node.id));
         for pin in selected_pins {
             pin.panel = panel;
             moved.push(pin.id);
