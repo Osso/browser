@@ -3,6 +3,18 @@ use crate::containers::{Container, Containers};
 use crate::rule_parser_fuzz::{Rng, cases};
 
 fn raw_input(seed: u64, rng: &mut Rng, work: &str) -> (String, Option<bool>) {
+    match seed {
+        0 => return (String::new(), Some(true)),
+        1 => return (" \t\n\u{2003}".into(), Some(true)),
+        3 => {
+            return (
+                format!("https://example.org/{}", "界".repeat(8192)),
+                Some(true),
+            );
+        }
+        4 => return ("界".repeat(8192), Some(false)),
+        _ => (),
+    }
     match seed % 5 {
         0 => native(rng, work),
         1 => named(rng),

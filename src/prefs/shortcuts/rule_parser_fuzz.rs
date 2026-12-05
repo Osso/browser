@@ -36,9 +36,10 @@ fn check_modifier_order(rng: &mut Rng) {
     for index in (1..count).rev() {
         modifiers.swap(index, rng.below(index + 1));
     }
+    let separator = if key == "-" || rng.coin() { "-" } else { "+" };
     let reordered = format!(
-        " {}-{} ",
-        modifiers[..count].join("-").to_ascii_uppercase(),
+        " {}{separator}{} ",
+        modifiers[..count].join(separator).to_ascii_uppercase(),
         key.to_ascii_lowercase()
     );
     let expected = normalize_chord(&original);

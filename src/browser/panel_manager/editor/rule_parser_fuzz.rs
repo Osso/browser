@@ -39,17 +39,30 @@ fn check_routing(rule: MoveRule, seed: u64, rng: &mut Rng) {
         move_rules: vec![rule.clone()],
         ..Panel::default()
     });
-    let invalid_regex = rule
+    let pattern = rule
         .url
         .strip_prefix('/')
         .and_then(|url| url.strip_suffix('/'))
-        .is_some_and(|pattern| regex::Regex::new(pattern).is_err());
+        .map(regex::Regex::new);
+    let invalid_regex = pattern.as_ref().is_some_and(Result::is_err);
     assert_eq!(layout.validate().is_err(), invalid_regex, "rule: {rule:?}");
     let url = arbitrary_text(seed / 4, rng);
     let container = rng.pick(&["", "work", "界", "other"]);
     let top_level = rng.coin();
     let start = Instant::now();
-    let expected = rule.matches(&url, Some(container), top_level) && !rule.disabled;
+    let url_matches = match pattern {
+        Some(Ok(pattern)) => pattern.is_match(&url),
+        Some(Err(_)) => false,
+        None if rule.url.is_empty() => rule.container.is_some(),
+        None => url.contains(&rule.url),
+    };
+    assert_eq!(
+        rule.matches(&url, rule.container.as_deref(), true),
+        url_matches
+    );
+    let container_matches = rule.container.as_deref().is_none_or(|id| id == container);
+    let depth_matches = !rule.top_level_only || top_level;
+    let expected = url_matches && container_matches && depth_matches && !rule.disabled;
     let routed = layout.route_tab(DEFAULT_NAV_LAYOUT, 0, &url, Some(container), top_level);
     assert_eq!(routed, expected.then_some(destination), "rule: {rule:?}");
     assert!(
@@ -62,14 +75,19 @@ fn check_routing(rule: MoveRule, seed: u64, rng: &mut Rng) {
 fn parses_round_trips_and_routes_move_rules() {
     cases(|seed, rng| {
         let text = rule_text(seed, rng);
-        for token in text.split_whitespace() {
-            let rule = parse_rule(token);
-            let rendered = format_rule(&rule);
-            assert_eq!(
-                parse_rule(&rendered),
-                rule,
-                "input: {token:?}, rendered: {rendered:?}"
-            );
+        let rule = parse_rule(&text);
+        assert_eq!(parse_rule(&format_rule(&rule)), rule, "input: {text:?}");
+        let rules: Vec<_> = text.split_whitespace().map(parse_rule).collect();
+        let rendered = rules.iter().map(format_rule).collect::<Vec<_>>().join(" ");
+        assert_eq!(
+            rendered
+                .split_whitespace()
+                .map(parse_rule)
+                .collect::<Vec<_>>(),
+            rules,
+            "input: {text:?}"
+        );
+        for rule in rules {
             check_routing(rule, seed, rng);
         }
     });
