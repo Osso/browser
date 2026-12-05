@@ -318,6 +318,29 @@ mod tests {
     }
 
     #[test]
+    fn partial_sort_preserves_equal_keys_in_current_display_order_after_move() {
+        use super::super::Drop;
+
+        let mut tree = Bookmarks::default();
+        let first = link(&mut tree, OTHER, "Alpha", "https://first.test");
+        let untouched = link(&mut tree, OTHER, "Untouched", "https://untouched.test");
+        let second = link(&mut tree, OTHER, "Alpha", "https://second.test");
+        let tail = link(&mut tree, OTHER, "Zulu", "https://tail.test");
+        tree.move_to(second, Drop::Before(first)).unwrap();
+        tree.move_to(untouched, Drop::Before(first)).unwrap();
+        assert_eq!(ids(&tree, OTHER), [second, untouched, first, tail]);
+
+        for descending in [false, true] {
+            let mut sorted = tree.clone();
+            sorted
+                .sort_selected(&[first, second], |_| false, Sort::Title, descending)
+                .unwrap();
+            assert_eq!(ids(&sorted, OTHER), [second, first, untouched, tail]);
+            sorted.validate().unwrap();
+        }
+    }
+
+    #[test]
     fn partial_sort_uses_sibling_indices_after_storage_order_diverges() {
         use super::super::Drop;
 
