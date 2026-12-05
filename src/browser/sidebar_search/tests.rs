@@ -78,6 +78,20 @@ fn sidebar_text_matching_keeps_unicode_lowercase_expansions_and_word_context() {
 }
 
 #[test]
+fn item_search_matches_a_contiguous_phrase_in_one_field() {
+    let Query::Items(needle) = Query::parse(" Orchard WINTER ") else {
+        panic!("expected an item query");
+    };
+    assert!(matches_text(&needle, "Old Orchard Winter Notes", ""));
+    assert!(!matches_text(&needle, "Orchard in Winter", ""));
+    assert!(!matches_text(
+        &needle,
+        "Orchard Notes",
+        "https://example.test/winter"
+    ));
+}
+
+#[test]
 fn parses_panel_queries_without_filtering_panel_contents() {
     assert_eq!(Query::parse(". yOuT"), Query::Panel("yout".into()));
     let mut layout = PanelLayout::default();
