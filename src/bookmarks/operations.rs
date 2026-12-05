@@ -883,6 +883,42 @@ mod tests {
     }
 
     #[test]
+    fn editing_a_saved_tab_bookmark_preserves_metadata_and_identity_after_reload() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("bookmarks.json");
+        let mut tree = Bookmarks::default();
+        let mut tab = page(11, None, "Calendar");
+        tab.details = Some(TabBookmarkDetails {
+            pinned: true,
+            container: Some("work".into()),
+            color: Some(0x114488),
+            custom_title: Some("Schedule".into()),
+            ..Default::default()
+        });
+        let saved = SavedBookmark::from_tabs(&[tab.clone()], true);
+        assert!(tree.refresh_saved(OTHER, &saved, 123).unwrap().is_empty());
+        let id = tree.find_url(tab.url.as_deref().unwrap()).unwrap().id;
+        let previous = tree.node(id).unwrap().clone();
+        let url = "https://example.test/appointments";
+        tree.edit(id, "Appointments".into(), Some(url.into()))
+            .unwrap();
+        tree.save(&path).unwrap();
+        let reopened = Bookmarks::load(&path).unwrap();
+        let edited = reopened.node(id).unwrap();
+        assert_eq!(
+            (edited.parent, edited.index, edited.added),
+            (previous.parent, previous.index, previous.added)
+        );
+        assert_eq!(edited.title, "Appointments");
+        assert_eq!(edited.url.as_deref(), Some(url));
+        assert!(!reopened.contains_url(tab.url.as_deref().unwrap()));
+        let restored = reopened.restore_tabs(&[id], true);
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored[0].url.as_deref(), Some(url));
+        assert_eq!(restored[0].details, tab.details);
+    }
+
+    #[test]
     fn round_trip_preserves_parent_pages_nested_groups_order_and_duplicate_urls() {
         let mut tree = Bookmarks::default();
         let mut tabs = vec![
