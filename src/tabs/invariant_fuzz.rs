@@ -427,6 +427,33 @@ fn view_violation(tree: &TabTree) -> Option<String> {
     })
 }
 
+/// Duplicate and paste place a new tab at `position(source).after()`, which must
+/// make it the source's next sibling: after the source's branch, or the next pin.
+fn duplicate_violation(tree: &TabTree, rng: &mut Rng) -> Option<String> {
+    let ids: Vec<_> = tree.ordered_ids().collect();
+    let source = rng.pick(&ids)?;
+    let copy = ids.iter().max()? + 1;
+    let mut probe = tree.clone();
+    let position = probe.position(source)?.after();
+    probe.insert(copy, position.panel, Placement::PanelEnd);
+    probe.place_tab(copy, position);
+    if let Some(problem) = violation(&probe) {
+        return Some(format!("duplicate of {source}: {problem}"));
+    }
+    let source_index = probe.index(source)?;
+    let expected = if probe.is_pinned(source) {
+        source_index + 1
+    } else {
+        probe.branch_end_at(source_index)
+    };
+    let placed = probe.index(copy)?;
+    let same_parent = probe.parent_tab(copy) == probe.parent_tab(source);
+    let same_pin = probe.is_pinned(copy) == probe.is_pinned(source);
+    (placed != expected || !same_parent || !same_pin).then(|| {
+        format!("duplicate of {source} landed at {placed}, expected next sibling at {expected}")
+    })
+}
+
 #[test]
 fn random_operation_sequences_keep_tree_invariants() {
     for seed in 1..=SEEDS {
@@ -439,7 +466,8 @@ fn random_operation_sequences_keep_tree_invariants() {
             let problem = violation(&fuzz.tree)
                 .or_else(|| session_violation(&fuzz.tree))
                 .or_else(|| window_violation(&fuzz.tree, &mut window_rng))
-                .or_else(|| view_violation(&fuzz.tree));
+                .or_else(|| view_violation(&fuzz.tree))
+                .or_else(|| duplicate_violation(&fuzz.tree, &mut window_rng));
             if let Some(problem) = problem {
                 panic!("seed {seed}: {problem}\n{}", log.join("\n"));
             }
