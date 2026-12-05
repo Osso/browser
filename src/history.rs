@@ -2118,6 +2118,45 @@ mod tests {
     }
 
     #[test]
+    fn deleting_a_recent_visit_refills_the_frecency_sample_with_an_older_visit() {
+        let temp = TempHistory::new();
+        let mut history = temp.open();
+        let atlas = "https://atlas.test/catalog";
+        let birch = "https://birch.test/catalog";
+        let day = MS_PER_DAY as u64;
+        let now = at(110 * day);
+        history.record_visit(atlas, "Atlas", at(0)).unwrap();
+        for (url, title, base) in [(birch, "Birch", 108 * day), (atlas, "Atlas", 109 * day)] {
+            for minute in 0..10 {
+                history
+                    .record_visit(url, title, at(base + minute * 60_000))
+                    .unwrap();
+            }
+        }
+        let ranked = |store: &History| {
+            store
+                .suggestions("/catalog", 2, now)
+                .visits
+                .into_iter()
+                .map(|visit| visit.url)
+                .collect::<Vec<_>>()
+        };
+        // Atlas scores 1100: its old visit counts, but is outside the sample.
+        assert_eq!(ranked(&history), [atlas, birch]);
+        let removed = history
+            .days("", now, |_| 0)
+            .into_iter()
+            .flat_map(|day| day.visits)
+            .find(|visit| visit.url == atlas && visit.timestamp_ms == (109 * day) as i64)
+            .unwrap();
+        history.delete_visits(&[removed]).unwrap();
+        // Atlas now scores 910 against Birch's 1000, despite being more recent.
+        assert_eq!(ranked(&history), [birch, atlas]);
+        drop(history);
+        assert_eq!(ranked(&temp.open()), [birch, atlas]);
+    }
+
+    #[test]
     fn recent_visits_outrank_many_old_ones() {
         const MINUTE_MS: u64 = 60_000;
         const DAY_MS: u64 = 86_400_000;
