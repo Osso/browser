@@ -67,3 +67,61 @@ pub(super) fn restore_enabled(cx: &App) -> bool {
         .borrow()
         .bool("session.restore")
 }
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::fs;
+    use std::rc::Rc;
+    use std::sync::Arc;
+
+    use super::read_windows;
+    use crate::Profile;
+    use crate::containers::Containers;
+    use crate::history::History;
+    use crate::prefs::Prefs;
+    use crate::session::{PanelSession, SessionFile, TabSession, WindowSession};
+
+    #[test]
+    fn truncated_session_restores_no_windows_and_preserves_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = Profile {
+            _automation_profile: None,
+            prefs: Rc::new(RefCell::new(
+                Prefs::load(dir.path().join("prefs.toml")).unwrap(),
+            )),
+            history: Rc::new(RefCell::new(
+                History::open(dir.path().join("history.jsonl")).unwrap(),
+            )),
+            containers: Arc::new(Containers::default()),
+            session_path: dir.path().join("session.json"),
+        };
+        let saved = SessionFile {
+            windows: vec![WindowSession {
+                active_panel: "tabs".into(),
+                active_tab: Some(1),
+                panels: vec![PanelSession {
+                    id: "tabs".into(),
+                    active_tab: Some(1),
+                    hidden: false,
+                }],
+                tabs: vec![TabSession {
+                    id: 1,
+                    panel: "tabs".into(),
+                    url: "https://example.org/research".into(),
+                    title: "Research".into(),
+                    ..TabSession::default()
+                }],
+            }],
+        };
+        saved.write(&profile.session_path).unwrap();
+        assert_eq!(read_windows(&profile), saved.windows);
+
+        let mut truncated = fs::read(&profile.session_path).unwrap();
+        assert_eq!(truncated.pop(), Some(b'}'));
+        fs::write(&profile.session_path, &truncated).unwrap();
+
+        assert!(read_windows(&profile).is_empty());
+        assert_eq!(fs::read(&profile.session_path).unwrap(), truncated);
+    }
+}
