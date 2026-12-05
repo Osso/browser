@@ -17,6 +17,9 @@ pub(super) struct BookmarkSubpanel {
     depth: usize,
 }
 
+// Chrono's supported calendar years cannot produce this month index.
+const UNKNOWN_MONTH: i32 = i32::MIN;
+
 pub(super) struct BookmarkMonth<'a> {
     pub id: i32,
     pub title: String,
@@ -238,9 +241,9 @@ pub(super) fn bookmark_months<'a>(
     let mut months: Vec<BookmarkMonth<'a>> = Vec::new();
     for node in bookmarks {
         let date = Local.timestamp_micros(node.added).single();
-        let id = date
-            .as_ref()
-            .map_or(0, |date| date.year() * 12 + date.month0() as i32);
+        let id = date.as_ref().map_or(UNKNOWN_MONTH, |date| {
+            date.year() * 12 + date.month0() as i32
+        });
         if let Some(last) = months.last_mut().filter(|month| month.id == id) {
             last.entries.push(node);
         } else {
@@ -342,6 +345,32 @@ mod tests {
         );
         assert_eq!(months[1].title, "March, 2025");
         assert_eq!(months[1].entries[0].title, "Known");
+    }
+
+    #[test]
+    fn january_of_year_zero_is_not_grouped_with_unknown_dates() {
+        let mut tree = Bookmarks::default();
+        let january = chrono::Utc
+            .with_ymd_and_hms(0, 1, 15, 12, 0, 0)
+            .unwrap()
+            .timestamp_micros();
+        for (title, added) in [("Unknown", i64::MAX), ("January", january)] {
+            tree.insert(
+                OTHER,
+                Kind::Bookmark,
+                title.into(),
+                Some("https://example.test/article".into()),
+                added,
+            )
+            .unwrap();
+        }
+        let months = bookmark_months(tree.recent(Some(OTHER)));
+        assert_eq!(months.len(), 2);
+        assert_eq!(months[0].title, "Unknown date");
+        assert_eq!(months[0].entries[0].title, "Unknown");
+        assert_eq!(months[1].id, 0);
+        assert_eq!(months[1].entries[0].title, "January");
+        assert_ne!(months[0].id, months[1].id);
     }
 
     #[test]
