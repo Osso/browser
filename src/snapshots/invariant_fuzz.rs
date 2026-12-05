@@ -124,13 +124,14 @@ fn generate_snapshot(rng: &mut Rng) -> Snapshot {
     let layout = PanelLayout::default();
     let panels = layout.panels()[..2 + rng.below(3)].to_vec();
     let containers = ["work", "study"]
+        .into_iter()
         .map(|id| Identity {
             id: id.into(),
             name: rng.title(),
             color: ContainerColor::Blue,
             icon: "book".into(),
         })
-        .to_vec();
+        .collect();
     let windows = (0..2 + rng.below(2))
         .map(|index| generate_window(rng, index, &panels))
         .collect();
