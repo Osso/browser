@@ -3,9 +3,11 @@ use std::fs;
 use std::time::Duration;
 
 use chrono::{DateTime, Local, TimeDelta, Utc};
+use serde_json::{Value, json};
 
 use super::export::{export_base, export_to_downloads};
-use super::{Format, Limit, Snapshot, Store, TabKey, interval, select_tabs};
+use super::{Format, Identity, Limit, Snapshot, Store, TabKey, interval, select_tabs};
+use crate::containers::{Container, ContainerColor};
 use crate::panel_layout::PanelLayout;
 use crate::prefs::{PrefValue, Prefs};
 use crate::session::{PanelSession, TabSession, WindowSession};
@@ -255,6 +257,73 @@ fn snapshot_reads_reject_duplicate_ids_and_children_before_their_parents() {
         }
         assert_eq!(fs::read(&path).unwrap(), original);
     }
+}
+
+#[test]
+fn snapshot_reads_reject_duplicate_panel_and_container_ids_and_missing_tab_panels() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::beside_session(&directory.path().join("session.json"));
+    let mut duplicate_panel = snapshot(fixture_time());
+    duplicate_panel
+        .panels
+        .push(duplicate_panel.panels[0].clone());
+    let mut duplicate_container = snapshot(fixture_time());
+    let work = Container {
+        id: "work".into(),
+        name: "Work".into(),
+        ..Container::draft()
+    };
+    duplicate_container.containers = vec![Identity::from(&work), Identity::from(&work)];
+    let mut duplicate_window_panel = snapshot(fixture_time());
+    duplicate_window_panel.windows[0]
+        .panels
+        .push(window().panels[0].clone());
+    let mut missing_tab_panel = snapshot(fixture_time());
+    missing_tab_panel.windows[0].tabs[0].panel = "missing".into();
+
+    for (saved, expected) in [
+        (duplicate_panel, "Duplicate panel IDs in snapshot"),
+        (duplicate_container, "Duplicate container IDs in snapshot"),
+        (duplicate_window_panel, "Duplicate panel in saved window"),
+        (missing_tab_panel, "Snapshot tab has no saved panel"),
+    ] {
+        let path = store.write_import(&saved).unwrap();
+        for error in [
+            store.read(&path).unwrap_err(),
+            Store::read_import(&path).unwrap_err(),
+        ] {
+            assert_eq!(error.root_cause().to_string(), expected);
+        }
+    }
+}
+
+#[test]
+fn captured_identity_keeps_display_metadata_but_omits_profile_rules() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::beside_session(&directory.path().join("session.json"));
+    let container = Container {
+        id: "work".into(),
+        name: "Work".into(),
+        color: ContainerColor::Orange,
+        icon: "briefcase".into(),
+        sites: vec!["example.test".into()],
+        proxy: Some("http://proxy.example.test:8080".into()),
+        user_agent: "Custom agent".into(),
+    };
+    let mut saved = snapshot(fixture_time());
+    saved.containers.push(Identity::from(&container));
+    let path = store.write_capture(&saved).unwrap();
+    let data: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        data["containers"],
+        json!([{
+            "id":"work", "name":"Work", "color":"orange", "icon":"briefcase"
+        }])
+    );
+    assert_eq!(
+        Store::read_import(&path).unwrap().containers,
+        saved.containers
+    );
 }
 
 #[test]
@@ -564,6 +633,182 @@ fn import_a_sidebery_snapshot_with_scoped_pins_and_a_folded_tree() {
     );
 }
 
+fn sidebery_fixture(tabs: Value) -> Value {
+    json!({
+        "id": 123, "time": 1770000000000_i64,
+        "containers": {}, "sidebar": {"nav": [], "panels": {}},
+        "tabs": [[tabs]]
+    })
+}
+
+fn import_sidebery(input: &Value) -> anyhow::Result<Snapshot> {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("sidebery.json");
+    fs::write(&path, serde_json::to_vec(input).unwrap()).unwrap();
+    Store::read_import(&path)
+}
+
+#[test]
+fn sidebery_import_without_tab_panels_preserves_tabs_in_default_panel() {
+    let mut input = sidebery_fixture(json!([
+        {"title":"Pin", "url":"https://example.test/pin", "panelId":"global_pinned", "pinned":true},
+        {"title":"Unknown", "url":"https://example.test/a", "panelId":42, "lvl":8},
+        {"title":"Child", "url":"https://example.test/b", "panelId":42, "lvl":1}
+    ]));
+    input["sidebar"] = json!({"nav": ["history", "missing"], "panels": {
+        "history": {"type":4, "name":"History", "color":"toolbar"}
+    }});
+    let saved = import_sidebery(&input).unwrap();
+    assert_eq!(saved.panels, [crate::panel_layout::Panel::default()]);
+    let window = &saved.windows[0];
+    assert_eq!(window.active_panel, "tabs");
+    assert_eq!(window.active_tab, Some(1));
+    assert_eq!(window.panels.len(), 1);
+    assert_eq!(window.panels[0].id, "tabs");
+    assert_eq!(saved.global_pins, [TabKey(0, 1)].into());
+    let tabs: Vec<_> = window
+        .tabs
+        .iter()
+        .map(|tab| (tab.title.as_str(), tab.panel.as_str(), tab.parent))
+        .collect();
+    assert_eq!(
+        tabs,
+        [
+            ("Pin", "tabs", None),
+            ("Unknown", "tabs", None),
+            ("Child", "tabs", Some(2))
+        ]
+    );
+}
+
+#[test]
+fn sidebery_import_maps_container_colors_and_ignores_builtin_contexts() {
+    use ContainerColor::*;
+    let mut input = sidebery_fixture(json!([
+        {"title":"Default", "url":"https://example.test/d", "panelId":"work", "containerId":"firefox-default", "customColor":"cyan"},
+        {"title":"Private", "url":"https://example.test/p", "panelId":"other", "containerId":"firefox-private", "customColor":"gray"},
+        {"title":"Work", "url":"https://example.test/w", "panelId":"work", "containerId":"work", "customColor":"unknown"}
+    ]));
+    input["sidebar"] = json!({"nav": ["work", "other", "work"], "panels": {
+        "work": {"type":2,"name":"Work","color":"cyan","newTabCtx":"none","dropTabCtx":"work"},
+        "other": {"type":2,"name":"Other","color":"unknown","newTabCtx":"work","dropTabCtx":"firefox-private"}
+    }});
+    let colors = [
+        ("cyan", Turquoise),
+        ("turquoise", Turquoise),
+        ("green", Green),
+        ("yellow", Yellow),
+        ("orange", Orange),
+        ("red", Red),
+        ("pink", Pink),
+        ("unknown", Toolbar),
+    ];
+    for (name, _) in colors {
+        input["containers"][name] = json!({"name":name,"color":name,"icon":"briefcase"});
+    }
+    for id in ["", "none", "firefox-default", "firefox-private"] {
+        input["containers"][id] = json!({"name":"Built-in","color":"blue","icon":"fingerprint"});
+    }
+    input["containers"]["work"] = json!({"name":"Work","color":"green","icon":"briefcase"});
+    let saved = import_sidebery(&input).unwrap();
+    assert_eq!(saved.containers.len(), 9);
+    for (id, expected) in colors.into_iter().chain([("work", Green)]) {
+        let identity = saved
+            .containers
+            .iter()
+            .find(|container| container.id == id)
+            .unwrap();
+        assert_eq!(identity.color, expected, "{id}");
+        assert_eq!(identity.icon, "briefcase");
+    }
+    assert_eq!(saved.panels.len(), 2);
+    assert_eq!(saved.panels[0].color, Turquoise);
+    assert_eq!(saved.panels[0].default_container, None);
+    assert_eq!(saved.panels[0].drop_container.as_deref(), Some("work"));
+    assert_eq!(saved.panels[1].color, Toolbar);
+    assert_eq!(saved.panels[1].default_container.as_deref(), Some("work"));
+    assert_eq!(saved.panels[1].drop_container, None);
+    let tabs = &saved.windows[0].tabs;
+    assert_eq!(tabs[0].container, None);
+    assert_eq!(tabs[0].color, Some(0x00c79a));
+    assert_eq!(tabs[1].container, None);
+    assert_eq!(tabs[1].color, Some(0x686868));
+    assert_eq!(tabs[2].container.as_deref(), Some("work"));
+    assert_eq!(tabs[2].color, None);
+}
+
+#[test]
+fn sidebery_import_decodes_placeholder_formats_without_changing_other_urls() {
+    let urls = [
+        (
+            "moz-extension://ext/sidebery/url.html#_eyJ1cmwiOiJmaWxlOi8vL3RtcC9ub3RlLnR4dCJ9",
+            "file:///tmp/note.txt",
+        ),
+        (
+            "moz-extension://ext/sidebery/url.html#%5B%22about%3Aconfig%22%2C%22Settings%22%5D",
+            "about:config",
+        ),
+        (
+            "moz-extension://ext/sidebery/url.html#file:///tmp/manual.pdf",
+            "file:///tmp/manual.pdf",
+        ),
+        (
+            "moz-extension://ext/other.html#state",
+            "moz-extension://ext/other.html#state",
+        ),
+        ("not an absolute URL", "not an absolute URL"),
+    ];
+    let tabs = urls
+        .iter()
+        .map(|(raw, _)| json!({"title":"Saved", "url":raw,"panelId":-1}))
+        .collect();
+    let saved = import_sidebery(&sidebery_fixture(Value::Array(tabs))).unwrap();
+    let actual: Vec<_> = saved.windows[0]
+        .tabs
+        .iter()
+        .map(|tab| tab.url.as_str())
+        .collect();
+    assert_eq!(actual, urls.map(|(_, expected)| expected));
+}
+
+#[test]
+fn sidebery_import_rejects_incomplete_snapshot_fields() {
+    let valid = sidebery_fixture(json!([
+        {"title":"Saved","url":"https://example.test/a","panelId":-1}
+    ]));
+    for (field, value, expected) in [
+        ("id", json!(""), "Sidebery snapshot has no ID"),
+        ("time", json!(i64::MAX), "Invalid Sidebery snapshot date"),
+        ("tabs", json!([]), "Snapshot has no windows"),
+        ("tabs", json!([[]]), "Sidebery snapshot has an empty window"),
+        (
+            "tabs",
+            json!([[[{"title":"Missing URL","panelId":-1}]]]),
+            "missing field `url`",
+        ),
+    ] {
+        let mut input = valid.clone();
+        input[field] = value;
+        let error = import_sidebery(&input).unwrap_err();
+        assert_eq!(error.root_cause().to_string(), expected, "{field}");
+    }
+}
+
+#[test]
+fn sidebery_import_rejects_malformed_placeholders() {
+    for (suffix, expected) in [
+        ("", "Sidebery placeholder has no URL"),
+        ("#_e30=", "missing field `url` at line 1 column 2"),
+        ("#%5B", "EOF while parsing a list at line 1 column 1"),
+    ] {
+        let input = sidebery_fixture(json!([
+            {"title":"Broken","panelId":-1,"url":format!("moz-extension://ext/sidebery/url.html{suffix}")}
+        ]));
+        let error = import_sidebery(&input).unwrap_err();
+        assert_eq!(error.root_cause().to_string(), expected, "{suffix}");
+    }
+}
+
 #[test]
 fn markdown_keeps_panel_order_empty_headings_and_global_pins() {
     let mut saved = snapshot(fixture_time());
@@ -649,6 +894,40 @@ fn automatic_snapshot_export_replaces_files_for_the_same_normalized_path() {
     assert!(newer.export(&json, Format::Json, false).is_err());
     let markdown = fs::read_to_string(downloads.join("Exports/latest.md")).unwrap();
     assert!(markdown.contains("Replacement pin"));
+}
+
+#[test]
+fn snapshot_interval_preferences_use_hours_and_days() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
+    for (unit, seconds) in [("hr", 7200), ("day", 172800)] {
+        prefs
+            .set("snapshots.interval_unit", PrefValue::Str(unit.into()))
+            .unwrap();
+        prefs.set("snapshots.interval", PrefValue::Int(0)).unwrap();
+        assert_eq!(interval(&prefs), None);
+        prefs.set("snapshots.interval", PrefValue::Int(2)).unwrap();
+        assert_eq!(interval(&prefs), Some(Duration::from_secs(seconds)));
+    }
+}
+
+#[test]
+fn snapshot_retention_preferences_select_count_size_age_or_unlimited() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
+    for unit in ["snap", "kb", "day"] {
+        prefs
+            .set("snapshots.limit_unit", PrefValue::Str(unit.into()))
+            .unwrap();
+        prefs.set("snapshots.limit", PrefValue::Int(0)).unwrap();
+        assert!(matches!(Limit::read(&prefs), Limit::Unlimited));
+        prefs.set("snapshots.limit", PrefValue::Int(2)).unwrap();
+        match (unit, Limit::read(&prefs)) {
+            ("snap", Limit::Count(2)) | ("kb", Limit::Bytes(2048)) => {}
+            ("day", Limit::Age(age)) => assert_eq!(age, Duration::from_secs(172800)),
+            _ => panic!("Incorrect retention limit for {unit}"),
+        }
+    }
 }
 
 #[test]
