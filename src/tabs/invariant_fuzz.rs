@@ -245,13 +245,10 @@ fn violation(tree: &TabTree) -> Option<String> {
         if !seen.insert(node.id) {
             return Some(format!("duplicate id {}", node.id));
         }
-        if node.folded && !tree.is_parent_at(index) {
-            return Some(format!("tab {} is folded without children", node.id));
+        if let Some(problem) = node_violation(tree, index, pins_done) {
+            return Some(problem);
         }
         if node.pinned {
-            if pins_done || node.parent.is_some() {
-                return Some(format!("pin {} is not a leading root", node.id));
-            }
             continue;
         }
         pins_done = true;
@@ -273,6 +270,15 @@ fn violation(tree: &TabTree) -> Option<String> {
         }
     }
     None
+}
+
+fn node_violation(tree: &TabTree, index: usize, pins_done: bool) -> Option<String> {
+    let node = &tree.nodes[index];
+    if node.folded && !tree.is_parent_at(index) {
+        return Some(format!("tab {} is folded without children", node.id));
+    }
+    (node.pinned && (pins_done || node.parent.is_some()))
+        .then(|| format!("pin {} is not a leading root", node.id))
 }
 
 fn parent_violation(
