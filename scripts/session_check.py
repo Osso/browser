@@ -22,7 +22,7 @@ from layout import (DOCUMENT_CROP, FIRST_PINNED_TILE, MARGIN, PINNED_ROW_SHIFT,
                     SCREEN_HEIGHT, SIDEBAR_WIDTH, STYLE, TAB_LIST_TOP, TAB_PITCH,
                     panel_nav_count_box, panel_nav_slot, tab_row)
 from sidebar_check import digit, pixels, require, words
-from tab_menu_check import (BLUE, CONTAINER_PROFILE, CTRL, TITLES, DocumentServer,
+from tab_menu_check import (BLUE, CONTAINER_PROFILE, TITLES, DocumentServer,
                             Probe, new_child, text_positions)
 
 TABS = 4_000

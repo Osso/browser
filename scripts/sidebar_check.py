@@ -14,8 +14,7 @@ import time
 from pathlib import Path
 
 from seat import Seat, read_image_text, serve_fixtures
-from layout import (SIDEBAR_WIDTH as SIDEBAR, TAB_HEIGHT as ROW,
-                    TAB_PITCH as PITCH, NAV_BUTTON, NAV_HEIGHT, GRID_GAP,
+from layout import (SIDEBAR_WIDTH as SIDEBAR, TAB_PITCH as PITCH, NAV_BUTTON, NAV_HEIGHT, GRID_GAP,
                     GRID_INSET, HIDDEN_PANELS_BUTTON, PINNED_SIZE, SIDEBAR_TOP, TAB_LIST_TOP,
                     panel_nav_count_box)
 

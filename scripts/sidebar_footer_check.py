@@ -4,9 +4,8 @@ import json
 import os
 from pathlib import Path
 import sys
-import time
 
-from history_check import Checks, navigate, region, url, word_point
+from history_check import Checks, navigate, url, word_point
 from layout import (
     BOOKMARK_ROWS, BOOKMARKS_BUTTON, BOTTOM_HISTORY, BOTTOM_RECENT, FOOTER_TOP,
     PANEL_TABS, ROOT, SCREEN_HEIGHT, SIDEBAR_WIDTH, bookmark_popup,
