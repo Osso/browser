@@ -631,6 +631,9 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
     (year + i64::from(month <= 2), month, date)
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod invariant_fuzz;
+
 #[cfg(test)]
 mod tests {
     use super::*;
