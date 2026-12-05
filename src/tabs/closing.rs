@@ -260,16 +260,8 @@ impl TabTree {
         loaded: impl Fn(TabId) -> bool,
         previous_panel_tab: Option<TabId>,
     ) -> Option<TabId> {
-        let hidden = self.hidden_tab_positions();
         let branch = self.preferred_successor_branch(closing, policy);
-        let candidates: Vec<_> = candidates
-            .map(|(index, backwards)| {
-                let node = &self.nodes[index];
-                let visible = (!backwards && policy.include_hidden) || !hidden[index];
-                let same_branch = branch.as_ref().is_some_and(|range| range.contains(&index));
-                (node, visible, same_branch)
-            })
-            .collect();
+        let candidates = self.classify_successor_candidates(candidates, policy, branch.as_ref());
         let visible = || {
             candidates
                 .iter()
@@ -299,6 +291,24 @@ impl TabTree {
             .or_else(|| ready().next().map(|(node, _)| node.id))
             .or_else(|| visible().next().map(|(node, _)| node.id))
             .or_else(|| candidates.first().map(|(node, _, _)| node.id))
+    }
+
+    /// Pairs each candidate node with whether it is visible to the policy and
+    /// whether it lies in the preferred successor branch.
+    fn classify_successor_candidates(
+        &self,
+        candidates: impl Iterator<Item = (usize, bool)>,
+        policy: ClosePolicy,
+        branch: Option<&Range<usize>>,
+    ) -> Vec<(&Node, bool, bool)> {
+        let hidden = self.hidden_tab_positions();
+        candidates
+            .map(|(index, backwards)| {
+                let visible = (!backwards && policy.include_hidden) || !hidden[index];
+                let same_branch = branch.is_some_and(|range| range.contains(&index));
+                (&self.nodes[index], visible, same_branch)
+            })
+            .collect()
     }
 
     fn hidden_tab_positions(&self) -> Vec<bool> {
