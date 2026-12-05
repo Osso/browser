@@ -391,6 +391,59 @@ mod tests {
     }
 
     #[test]
+    fn rejected_command_drops_preserve_the_tree_and_fold_state() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::LastChildOf(2));
+        tree.insert(4, 0, Placement::PanelEnd);
+        tree.insert(5, 1, Placement::PanelEnd);
+        tree.set_folded(2, true);
+        let before = tree.clone();
+        for drop in [
+            Drop {
+                panel: 0,
+                parent: Some(2),
+                before: None,
+            },
+            Drop {
+                panel: 0,
+                parent: Some(1),
+                before: Some(2),
+            },
+            Drop {
+                panel: 0,
+                parent: Some(1),
+                before: Some(4),
+            },
+            Drop {
+                panel: 0,
+                parent: Some(5),
+                before: None,
+            },
+        ] {
+            assert!(tree.move_command_items(&[2], drop).is_empty());
+            assert_eq!(tree, before);
+        }
+        assert_eq!(
+            tree.move_command_items(
+                &[2],
+                Drop {
+                    panel: 1,
+                    parent: Some(5),
+                    before: None
+                }
+            ),
+            [2]
+        );
+        assert_eq!(tree.panel_tab_ids(0, false), [1, 3, 4]);
+        assert_eq!(tree.parent(3), Some(1));
+        assert_eq!(tree.panel_tab_ids(1, false), [5, 2]);
+        assert_eq!(tree.parent(2), Some(5));
+        assert!(!tree.is_folded(2));
+    }
+
+    #[test]
     fn moving_an_open_parent_below_the_active_child_does_not_move_its_siblings() {
         let mut tree = TabTree::new();
         tree.insert(10, 1, Placement::PanelEnd);
