@@ -65,7 +65,7 @@ impl TabTree {
 #[cfg(test)]
 mod tests {
     use crate::engine::TabId;
-    use crate::tabs::{Placement, TabTree};
+    use crate::tabs::{Expansion, Placement, TabTree};
     use std::collections::HashMap;
 
     fn assert_forest(tree: &TabTree, edges: &[(TabId, Option<TabId>)]) {
@@ -171,6 +171,31 @@ mod tests {
         assert_eq!(target.parent_tab(1), None);
         target.append_tabs(source.detach_tabs(&[99]));
         assert_eq!(target.panel_tab_ids(2, false), [2, 1]);
+    }
+
+    #[test]
+    fn window_move_keeps_activation_history_local_even_when_a_tab_returns() {
+        let mut source = TabTree::new();
+        let mut target = TabTree::new();
+        for id in [1, 2, 3] {
+            source.insert(id, 0, Placement::PanelEnd);
+            source.activate(id, id, Expansion::default(), false);
+        }
+        for id in [4, 5] {
+            target.insert(id, 0, Placement::PanelEnd);
+            target.activate(id, id, Expansion::default(), false);
+        }
+
+        target.append_tabs(source.detach_tabs(&[2]));
+        assert_eq!(source.recent_in_panel(0).collect::<Vec<_>>(), [3, 1]);
+        assert_eq!(target.recent_in_panel(0).collect::<Vec<_>>(), [5, 4]);
+        target.activate(2, 5, Expansion::default(), false);
+        assert_eq!(target.recent_in_panel(0).collect::<Vec<_>>(), [2, 5, 4]);
+
+        source.append_tabs(target.detach_tabs(&[2]));
+        assert_eq!(source.recent_in_panel(0).collect::<Vec<_>>(), [3, 1]);
+        source.activate(2, 3, Expansion::default(), false);
+        assert_eq!(source.recent_in_panel(0).collect::<Vec<_>>(), [2, 3, 1]);
     }
 
     #[test]
