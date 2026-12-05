@@ -202,6 +202,23 @@ mod tests {
     }
 
     #[test]
+    fn truncated_session_does_not_restore_partial_windows() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("session.json");
+        let truncated = br#"{"windows":[
+            {"active_panel":"tabs","active_tab":null,"panels":[],"tabs":[]},
+            {"active_panel":"research""#;
+        fs::write(&path, truncated)?;
+
+        let error = SessionFile::read(&path).unwrap_err();
+        assert_eq!(error.to_string(), format!("decode {}", path.display()));
+        let cause = error.downcast_ref::<serde_json::Error>().unwrap();
+        assert_eq!(cause.classify(), serde_json::error::Category::Eof);
+        assert_eq!(fs::read(&path)?, truncated);
+        Ok(())
+    }
+
+    #[test]
     fn favicon_cache_reuses_identical_bytes_and_keeps_distinct_icons() -> Result<()> {
         use std::os::unix::fs::MetadataExt as _;
 
