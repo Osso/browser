@@ -118,3 +118,53 @@ impl HistoryPanel {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Direction, HistoryPanel};
+    use crate::history::{Day, History, Visit};
+    use crate::prefs::{PrefValue, Prefs};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    #[test]
+    fn filtered_history_navigation_does_not_wrap_with_cyclic_selection_enabled() {
+        let directory = tempfile::tempdir().unwrap();
+        let history = History::open(directory.path().join("history.jsonl")).unwrap();
+        let mut prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
+        prefs
+            .set("keybindings.selectCyclic", PrefValue::Bool(true))
+            .unwrap();
+        let mut panel =
+            HistoryPanel::new(Rc::new(RefCell::new(history)), Rc::new(RefCell::new(prefs)));
+        panel.days = vec![Day {
+            date_key: 0,
+            label: "Today".into(),
+            total_visits: None,
+            visits: ["Example article", "Example guide"]
+                .into_iter()
+                .enumerate()
+                .map(|(id, title)| Visit {
+                    id,
+                    timestamp_ms: 0,
+                    t_us: None,
+                    title: title.into(),
+                    url: format!("https://example.test/{id}"),
+                })
+                .collect(),
+        }];
+        panel.query = Some(String::new());
+        panel.rebuild_rows();
+        assert_eq!(panel.adjacent_visit(Some(1), Direction::Next), Some(0));
+        assert_eq!(panel.adjacent_visit(Some(0), Direction::Previous), Some(1));
+
+        panel.query = Some("example".into());
+        panel.rebuild_rows();
+        assert_eq!(panel.adjacent_visit(None, Direction::Next), Some(0));
+        assert_eq!(panel.adjacent_visit(None, Direction::Previous), Some(1));
+        assert_eq!(panel.adjacent_visit(Some(0), Direction::Next), Some(1));
+        assert_eq!(panel.adjacent_visit(Some(1), Direction::Previous), Some(0));
+        assert_eq!(panel.adjacent_visit(Some(1), Direction::Next), None);
+        assert_eq!(panel.adjacent_visit(Some(0), Direction::Previous), None);
+    }
+}
