@@ -101,38 +101,47 @@ fn malformed_json(seed: u64, rng: &mut Rng) -> (String, Option<bool>) {
     (text, Some(false))
 }
 
-// The JSON parser accepts two classes of URL that the native editor cannot
-// represent. The focused tests document the current behavior pending a format decision.
+// A URL with the `container` scheme has no native spelling: `container:` names
+// the default container. Such a URL cannot load a page, so the editor keeps it ambiguous.
 fn native_roundtrippable(button: &NewTabButton) -> bool {
-    let Some(url) = &button.url else {
-        return true;
-    };
-    if url.chars().any(char::is_whitespace) {
-        return false;
-    }
-    button.container.is_some() || !url.starts_with("container:")
+    button.container.is_some()
+        || !button
+            .url
+            .as_deref()
+            .is_some_and(|url| url.starts_with("container:"))
+}
+
+/// Compares shortcuts by the page they open, since the editor writes a URL
+/// containing whitespace in its parsed form.
+fn load_targets(buttons: &[NewTabButton]) -> Vec<(Option<String>, Option<String>)> {
+    buttons
+        .iter()
+        .map(|button| {
+            let url = button
+                .url
+                .as_deref()
+                .map(|url| url::Url::parse(url).map_or_else(|_| url.to_owned(), String::from));
+            (button.container.clone(), url)
+        })
+        .collect()
 }
 
 #[test]
-fn sidebery_url_with_space_becomes_two_native_tokens() {
+fn sidebery_url_with_space_keeps_its_page_in_native_format() {
     let containers = Containers::default();
-    let buttons = parse_shortcuts(r#"["https://e/a b"]"#, &containers).unwrap();
+    let buttons = parse_shortcuts(
+        r#"["https://e/a b", "https://e/c d,firefox-default"]"#,
+        &containers,
+    )
+    .unwrap();
     assert_eq!(buttons[0].url.as_deref(), Some("https://e/a b"));
-    let rendered = format_shortcut(&buttons[0]);
-    assert_eq!(rendered, "https://e/a b");
-    assert!(parse_shortcuts(&rendered, &containers).is_err());
-}
-
-#[test]
-fn sidebery_container_scheme_url_becomes_default_container_in_native_format() {
-    let containers = Containers::default();
-    let buttons = parse_shortcuts(r#"["container:"]"#, &containers).unwrap();
-    assert_eq!(buttons[0].url.as_deref(), Some("container:"));
-    let rendered = format_shortcut(&buttons[0]);
-    assert_eq!(rendered, "container:");
-    let reparsed = parse_shortcuts(&rendered, &containers).unwrap();
-    assert_eq!(reparsed[0].url, None);
-    assert_eq!(reparsed[0].container.as_deref(), Some(""));
+    let rendered: Vec<_> = buttons.iter().map(format_shortcut).collect();
+    assert_eq!(rendered, ["https://e/a%20b", "container:@https://e/c%20d"]);
+    let reparsed = parse_shortcuts(&rendered.join(" "), &containers).unwrap();
+    assert_eq!(reparsed[0].url.as_deref(), Some("https://e/a%20b"));
+    assert_eq!(reparsed[1].container.as_deref(), Some(""));
+    assert_eq!(reparsed[1].url.as_deref(), Some("https://e/c%20d"));
+    assert_eq!(load_targets(&reparsed), load_targets(&buttons));
 }
 
 #[test]
@@ -162,9 +171,11 @@ fn parses_and_round_trips_panel_shortcuts() {
                 .map(format_shortcut)
                 .collect::<Vec<_>>()
                 .join(" ");
+            let reparsed = parse_shortcuts(&rendered, &containers)
+                .unwrap_or_else(|error| panic!("rendered: {rendered:?}: {error}"));
             assert_eq!(
-                parse_shortcuts(&rendered, &containers),
-                Ok(buttons),
+                load_targets(&reparsed),
+                load_targets(&buttons),
                 "input: {text:?}, rendered: {rendered:?}"
             );
         }

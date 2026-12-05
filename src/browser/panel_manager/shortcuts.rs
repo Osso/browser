@@ -85,12 +85,21 @@ fn named_container<'a>(name: &str, containers: &'a Containers) -> Option<&'a str
 }
 
 pub(super) fn format_shortcut(button: &NewTabButton) -> String {
-    match (&button.container, &button.url) {
+    match (&button.container, button.url.as_deref().map(editor_url)) {
         (Some(id), Some(url)) => format!("container:{id}@{url}"),
         (Some(id), None) => format!("container:{id}"),
-        (None, Some(url)) => url.clone(),
+        (None, Some(url)) => url,
         (None, None) => "|".into(),
     }
+}
+
+/// Native tokens are whitespace-separated, so a URL imported with whitespace is
+/// written in its parsed form, which encodes the whitespace and loads the same page.
+fn editor_url(url: &str) -> String {
+    if !url.chars().any(char::is_whitespace) {
+        return url.to_owned();
+    }
+    url::Url::parse(url).map_or_else(|_| url.to_owned(), String::from)
 }
 
 #[cfg(test)]
