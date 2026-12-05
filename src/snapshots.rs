@@ -1,6 +1,8 @@
 //! Native saved snapshots, separate from the startup session.
 
 mod export;
+#[cfg(test)]
+mod invariant_fuzz;
 mod selection;
 mod sidebery;
 mod store;
