@@ -2211,6 +2211,35 @@ mod tests {
     }
 
     #[test]
+    fn refresh_distinguishes_bookmarks_with_identical_urls_and_different_titles() {
+        let mut tree = Bookmarks::default();
+        let url = "https://example.test/map";
+        let entries =
+            ["Map", "Saved map"].map(|title| SavedBookmark::link(title.into(), url.into()));
+        tree.insert_saved(OTHER, &entries, 1).unwrap();
+        let original: Vec<_> = tree.children(OTHER).iter().map(|node| node.id).collect();
+        let refreshed = [
+            entries[1].clone(),
+            SavedBookmark::link("New map".into(), url.into()),
+        ];
+        let unused = tree.refresh_saved(OTHER, &refreshed, 2).unwrap();
+        assert_eq!(unused, [original[0]]);
+        let rows = tree.children(OTHER);
+        assert_eq!(
+            rows.iter()
+                .map(|row| row.title.as_str())
+                .collect::<Vec<_>>(),
+            ["Saved map", "New map", "Map"]
+        );
+        assert_eq!(rows[0].id, original[1]);
+        assert_ne!(rows[1].id, original[0]);
+        assert_ne!(rows[1].id, original[1]);
+        assert_eq!(rows[2].id, original[0]);
+        assert!(rows.iter().all(|row| row.url.as_deref() == Some(url)));
+        tree.validate().unwrap();
+    }
+
+    #[test]
     fn refresh_reuses_duplicate_links_in_display_order() {
         let mut tree = Bookmarks::default();
         let duplicate = SavedBookmark::link("Map".into(), "https://example.test/map".into());
