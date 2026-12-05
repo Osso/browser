@@ -432,14 +432,17 @@ fn legacy_panel(
 
 impl PanelLayout {
     pub(crate) fn clear_container(&mut self, id: &str) {
-        for panel in &mut self.panels {
+        for panel in self.live_and_saved_tabs_mut() {
             panel.clear_container(id);
         }
-        for panel in &mut self.auxiliary {
-            if let Some(source) = &mut panel.source_tabs {
-                source.clear_container(id);
-            }
-        }
+    }
+
+    fn live_and_saved_tabs_mut(&mut self) -> impl Iterator<Item = &mut Panel> {
+        self.panels.iter_mut().chain(
+            self.auxiliary
+                .iter_mut()
+                .filter_map(|panel| panel.source_tabs.as_mut()),
+        )
     }
 
     pub fn panels(&self) -> &[Panel] {
@@ -612,11 +615,7 @@ impl PanelLayout {
     }
 
     fn clear_excluded_destination(&mut self, id: PanelId) {
-        let saved = self
-            .auxiliary
-            .iter_mut()
-            .filter_map(|panel| panel.source_tabs.as_mut());
-        for panel in self.panels.iter_mut().chain(saved) {
+        for panel in self.live_and_saved_tabs_mut() {
             if panel.move_excluded_to == Some(id) {
                 panel.move_excluded_to = None;
             }
