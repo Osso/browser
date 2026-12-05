@@ -260,6 +260,28 @@ mod tests {
     }
 
     #[test]
+    fn sorting_selected_siblings_keeps_display_order_for_equal_keys() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        for (id, parent) in [(2, 1), (3, 2), (4, 1), (5, 1), (6, 5), (7, 1), (8, 7)] {
+            tree.insert(id, 0, Placement::LastChildOf(parent));
+        }
+        let title = |id| match id {
+            2 => "Zebra",
+            5 | 7 => "Atlas",
+            _ => panic!("unselected tab {id} was compared"),
+        };
+        tree.sort_branches(&[7, 2, 5], false, |left, right| {
+            title(left).cmp(title(right))
+        });
+
+        assert_eq!(tree.panel_tab_ids(0, false), [1, 5, 6, 7, 8, 2, 3, 4]);
+        assert_eq!(tree.parent_tab(6), Some(5));
+        assert_eq!(tree.parent_tab(8), Some(7));
+        assert_eq!(tree.parent_tab(3), Some(2));
+    }
+
+    #[test]
     fn sorting_hidden_selections_preserves_peer_scope_and_flat_mode() {
         let mut tree = TabTree::new();
         for id in [1, 4, 7] {
