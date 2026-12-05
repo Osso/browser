@@ -93,7 +93,7 @@ pub(super) fn count_badge(count: String, picker: bool, color: Rgba) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::BookmarkNavCounts;
+    use super::{BookmarkNavCounts, nav_count_label};
     use crate::bookmarks::{Bookmarks, Drop, Kind, MENU, OTHER};
 
     #[test]
@@ -125,6 +125,33 @@ mod tests {
         assert_eq!(counts.count(Some(MENU), None, true), 2);
         assert_eq!(counts.count(None, None, false), 3);
         assert_eq!(counts.count(Some(999), None, false), 0);
+    }
+
+    #[test]
+    fn bookmark_badge_disappears_when_search_has_no_matches() {
+        let mut tree = Bookmarks::default();
+        tree.insert(
+            MENU,
+            Kind::Bookmark,
+            "Atlas".into(),
+            Some("https://example.test/atlas".into()),
+            1,
+        )
+        .unwrap();
+        let counts = BookmarkNavCounts::new(&tree);
+
+        assert_eq!(
+            nav_count_label(counts.count(Some(MENU), None, false)),
+            Some("1".into())
+        );
+        assert_eq!(
+            nav_count_label(counts.count(Some(MENU), Some("orchid"), false)),
+            None
+        );
+        assert_eq!(
+            nav_count_label(counts.count(Some(MENU), Some("atlas"), false)),
+            Some("1".into())
+        );
     }
 
     #[test]
