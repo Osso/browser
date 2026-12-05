@@ -456,6 +456,31 @@ mod tests {
     }
 
     #[test]
+    fn missing_selected_section_prevents_earlier_settings_and_favicon_restore() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("prefs.toml");
+        let session = directory.path().join("session.json");
+        let mut prefs = Prefs::load(&path).unwrap();
+        prefs.set("tabs.preview", PrefValue::Bool(false)).unwrap();
+        let key = crate::session::cache_favicon(&session, &test_icon()).unwrap();
+        let backup = prefs
+            .export_backup(&[SETTINGS, FAVICONS], &session)
+            .unwrap();
+        let icon = crate::session::favicon_path(&session, &key).unwrap();
+        std::fs::remove_file(&icon).unwrap();
+        prefs.set("tabs.preview", PrefValue::Bool(true)).unwrap();
+        let before = std::fs::read(&path).unwrap();
+
+        let error = prefs
+            .restore_backup(&backup, &[SETTINGS, FAVICONS, MENUS], &session)
+            .unwrap_err();
+        assert_eq!(error, "The backup has no Menus section.");
+        assert!(prefs.bool("tabs.preview"));
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert!(!icon.exists());
+    }
+
+    #[test]
     fn malformed_selected_values_leave_file_and_live_preferences_unchanged() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("prefs.toml");
