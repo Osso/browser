@@ -121,6 +121,33 @@ mod tests {
     }
 
     #[test]
+    fn sparse_window_move_carries_the_selected_folded_branch_without_its_unselected_parent() {
+        let mut source = TabTree::new();
+        source.insert(1, 0, Placement::PanelEnd);
+        source.insert(2, 0, Placement::LastChildOf(1));
+        source.insert(3, 0, Placement::LastChildOf(2));
+        source.insert(4, 0, Placement::LastChildOf(3));
+        source.insert(5, 0, Placement::LastChildOf(1));
+        source.fold(3);
+        let ids = source.window_move_ids(&[5, 3, 1]);
+        assert_eq!(ids, [1, 3, 4, 5]);
+
+        let mut target = TabTree::new();
+        target.insert(6, 0, Placement::PanelEnd);
+        target.append_tabs(source.detach_tabs(&ids));
+        assert_eq!(target.panel_tab_ids(0, false), [6, 1, 5, 3, 4]);
+        assert_eq!(target.branch(1), [1, 5]);
+        assert_eq!(target.branch(3), [3, 4]);
+        assert!(target.is_folded(3));
+        assert_eq!(
+            target.rows(0).iter().map(|row| row.id).collect::<Vec<_>>(),
+            [6, 1, 5, 3]
+        );
+        assert_eq!(source.panel_tab_ids(0, false), [2]);
+        assert_eq!(source.parent_tab(2), None);
+    }
+
+    #[test]
     fn window_move_respects_destination_tree_depth() {
         let mut source = TabTree::new();
         source.insert(10, 1, Placement::PanelEnd);
