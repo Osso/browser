@@ -751,6 +751,9 @@ impl PanelLayout {
 }
 
 #[cfg(test)]
+mod invariant_fuzz;
+
+#[cfg(test)]
 mod tests {
     use super::{
         AuxiliaryPanel, AuxiliaryPanelKind, CustomPanelIcon, DEFAULT_NAV_LAYOUT, MoveRule,
