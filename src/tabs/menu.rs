@@ -237,6 +237,27 @@ mod tests {
     }
 
     #[test]
+    fn flatten_menu_enablement_respects_tree_relationships_and_selection_depths() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::LastChildOf(1));
+        tree.insert(4, 0, Placement::PanelEnd);
+        tree.insert(5, 0, Placement::PanelEnd);
+        tree.set_pinned(5, true);
+
+        assert!(!tree.can_flatten(&[]));
+        assert!(!tree.can_flatten(&[5]));
+        assert!(!tree.can_flatten(&[4]));
+        assert!(tree.can_flatten(&[1]));
+        assert!(tree.can_flatten(&[2]));
+        assert!(!tree.can_flatten(&[2, 3]));
+        assert!(!tree.can_flatten(&[1, 4]));
+        assert!(tree.can_flatten(&[4, 2]));
+        assert!(tree.can_flatten(&[2, 4]));
+    }
+
+    #[test]
     fn sorting_one_child_reorders_only_its_siblings_and_keeps_their_subtrees() {
         let mut tree = TabTree::new();
         tree.insert(1, 0, Placement::PanelEnd);
