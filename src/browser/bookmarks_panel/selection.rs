@@ -362,6 +362,17 @@ mod tests {
     }
 
     #[test]
+    fn range_reverses_direction_around_the_original_anchor() {
+        let rows = [(1, 18), (3, 12), (5, 30), (8, 16), (9, 20)];
+        let mut selection = BookmarkSelection::default();
+        selection.toggle(30);
+        assert_eq!(selection.extend(18, &rows), Some(1));
+        assert_eq!(selection.ids, HashSet::from([18, 12, 30]));
+        assert_eq!(selection.extend(20, &rows), Some(9));
+        assert_eq!(selection.ids, HashSet::from([30, 16, 20]));
+    }
+
+    #[test]
     fn copy_titles_includes_folder_labels_but_copy_urls_only_includes_links() {
         let mut tree = Bookmarks::default();
         let folder = tree
