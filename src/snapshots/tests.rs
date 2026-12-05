@@ -341,7 +341,7 @@ fn age_retention_handles_backward_clock_changes_and_keeps_the_latest_snapshot() 
     assert!(!expired_path.exists());
 
     store.prune(limit, now + TimeDelta::days(4)).unwrap();
-    assert_eq!(remaining_paths(), [latest_path.clone()]);
+    assert_eq!(remaining_paths(), std::slice::from_ref(&latest_path));
     assert_eq!(store.read(&latest_path).unwrap(), snapshot(latest));
     assert!(!future_path.exists());
     assert!(!recent_path.exists());

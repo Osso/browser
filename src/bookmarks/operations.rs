@@ -2295,8 +2295,10 @@ mod tests {
     fn refresh_updates_reused_metadata_and_keeps_positions_after_nested_appends() {
         let mut tree = Bookmarks::default();
         let duplicate = SavedBookmark::link("Map".into(), "https://example.test/map".into());
-        tree.insert_saved(OTHER, &[duplicate.clone()], 1).unwrap();
-        tree.insert_saved(OTHER, &[duplicate.clone()], 2).unwrap();
+        tree.insert_saved(OTHER, std::slice::from_ref(&duplicate), 1)
+            .unwrap();
+        tree.insert_saved(OTHER, std::slice::from_ref(&duplicate), 2)
+            .unwrap();
         let ids: Vec<_> = tree.children(OTHER).iter().map(|node| node.id).collect();
         tree.move_to(ids[1], Drop::Before(ids[0])).unwrap();
         let mut pinned = duplicate.clone();

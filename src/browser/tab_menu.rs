@@ -795,28 +795,6 @@ impl Tool {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{Action, Menu, Row, submenu_position, tab_tools};
-    use gpui_kit::{point, px, size};
-
-    #[test]
-    fn tab_menu_stays_inside_the_window_at_bottom_right() {
-        let menu = Menu {
-            tools: tab_tools(true, false)
-                .into_iter()
-                .map(|(_, tool)| tool)
-                .collect(),
-            rows: vec![Row::action("Unload", Action::Unload), Row::Separator],
-        };
-        let viewport = size(px(320.), px(150.));
-        let position = menu.clamp(point(px(319.), px(149.)), viewport);
-        assert_eq!(position, point(px(128.), px(78.)));
-        let next = submenu_position(position, px(10.), viewport.width);
-        assert_eq!(menu.clamp(next, viewport), point(px(0.), px(78.)));
-    }
-}
-
 fn separator() -> Div {
     div()
         .flex_none()
@@ -879,5 +857,27 @@ fn register_menu_item(
                 this.run_menu_action(action.for_menu_click(event.modifiers()), window, cx)
             }))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Action, Menu, Row, submenu_position, tab_tools};
+    use gpui_kit::{point, px, size};
+
+    #[test]
+    fn tab_menu_stays_inside_the_window_at_bottom_right() {
+        let menu = Menu {
+            tools: tab_tools(true, false)
+                .into_iter()
+                .map(|(_, tool)| tool)
+                .collect(),
+            rows: vec![Row::action("Unload", Action::Unload), Row::Separator],
+        };
+        let viewport = size(px(320.), px(150.));
+        let position = menu.clamp(point(px(319.), px(149.)), viewport);
+        assert_eq!(position, point(px(128.), px(78.)));
+        let next = submenu_position(position, px(10.), viewport.width);
+        assert_eq!(menu.clamp(next, viewport), point(px(0.), px(78.)));
     }
 }

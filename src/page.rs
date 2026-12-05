@@ -418,6 +418,39 @@ fn block_corner_input(window: &mut Window, origin: Point<Pixels>, border_width: 
     }
 }
 
+impl Render for Page {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let page = cx.entity();
+        div()
+            .id("page")
+            .size_full()
+            .bg(gpui_kit::white())
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|page, event: &KeyDownEvent, _, cx| {
+                page.forward_key(&event.keystroke, true, cx);
+            }))
+            .on_key_up(cx.listener(|page, event: &KeyUpEvent, _, cx| {
+                page.forward_key(&event.keystroke, false, cx);
+            }))
+            .child(
+                canvas(
+                    move |bounds, window, cx| {
+                        let scale = window.scale_factor();
+                        page.update(cx, |page, _| page.layout(bounds, scale));
+                        page
+                    },
+                    |_, page, window, cx| {
+                        let page = page.read(cx);
+                        if page.hovered {
+                            window.set_window_cursor_style(page.active_cursor());
+                        }
+                    },
+                )
+                .size_full(),
+            )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{corner_input_width, is_copy_shortcut, is_paste_shortcut};
@@ -480,38 +513,5 @@ mod tests {
                 assert_eq!(column < width, dx.hypot(dy) > radius, "{column},{row}");
             }
         }
-    }
-}
-
-impl Render for Page {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let page = cx.entity();
-        div()
-            .id("page")
-            .size_full()
-            .bg(gpui_kit::white())
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(|page, event: &KeyDownEvent, _, cx| {
-                page.forward_key(&event.keystroke, true, cx);
-            }))
-            .on_key_up(cx.listener(|page, event: &KeyUpEvent, _, cx| {
-                page.forward_key(&event.keystroke, false, cx);
-            }))
-            .child(
-                canvas(
-                    move |bounds, window, cx| {
-                        let scale = window.scale_factor();
-                        page.update(cx, |page, _| page.layout(bounds, scale));
-                        page
-                    },
-                    |_, page, window, cx| {
-                        let page = page.read(cx);
-                        if page.hovered {
-                            window.set_window_cursor_style(page.active_cursor());
-                        }
-                    },
-                )
-                .size_full(),
-            )
     }
 }

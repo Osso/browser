@@ -123,399 +123,6 @@ fn previous_navigation_target(
 
 type Siblings = (bool, Option<PanelId>, Option<TabId>);
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::tabs::Placement;
-
-    #[test]
-    fn navigation_wraps_and_uses_first_occurrence_including_duplicate_prefix_ids() {
-        use TabNavigation::*;
-        let mut tree = TabTree::new();
-        tree.insert(1, 0, Placement::PanelEnd);
-        tree.insert(2, 0, Placement::LastChildOf(1));
-        tree.insert(3, 0, Placement::PanelEnd);
-        tree.fold(1);
-        let prefix = vec![3, 9, 3];
-        for (active, navigation, expected) in [
-            (3, Next, Some(9)),
-            (3, Previous, Some(3)),
-            (9, Previous, Some(3)),
-            (1, Previous, Some(3)),
-            (1, Next, Some(3)),
-            (99, Next, Some(3)),
-            (99, Previous, Some(3)),
-            (99, Number(4), Some(1)),
-            (99, Number(0), None),
-            (99, Number(6), None),
-            (99, Last, Some(3)),
-        ] {
-            assert_eq!(
-                tree.navigate(0, active, navigation, prefix.clone()),
-                expected
-            );
-        }
-        assert_eq!(tree.navigate(1, 99, Next, Vec::new()), None);
-        tree.set_flat(true);
-        assert_eq!(tree.navigate(0, 1, Next, Vec::new()), Some(2));
-        assert_eq!(tree.navigate(0, 3, Next, Vec::new()), Some(1));
-    }
-
-    #[test]
-    fn replacing_selection_preserves_first_id_and_clears_previous_scope() {
-        let mut tree = TabTree::new();
-        tree.insert(1, 0, Placement::PanelEnd);
-        tree.insert(2, 0, Placement::LastChildOf(1));
-        tree.insert(3, 0, Placement::PanelEnd);
-        tree.insert(4, 1, Placement::PanelEnd);
-        tree.set_pinned(3, true);
-        tree.fold(1);
-        let mut selection = TabSelection::default();
-        selection.select_ids(vec![4, 1, 4, 2]);
-        assert_eq!(
-            selection.in_selection_order().collect::<Vec<_>>(),
-            [4, 1, 2]
-        );
-        assert_eq!(selection.anchor, Some(4));
-        selection.select_panel(&tree, 0);
-        assert_eq!(selection.in_selection_order().collect::<Vec<_>>(), [1, 2]);
-        assert_eq!(selection.anchor, Some(1));
-        selection.select_panel(&tree, 2);
-        assert!(selection.is_empty());
-        assert_eq!(selection.anchor, None);
-    }
-
-    #[test]
-    fn menu_targets_include_hidden_selected_descendants_and_global_pins() {
-        let mut tree = TabTree::new();
-        tree.insert(1, 0, Placement::PanelEnd);
-        tree.insert(2, 0, Placement::LastChildOf(1));
-        tree.insert(3, 0, Placement::PanelEnd);
-        tree.insert(4, 1, Placement::PanelEnd);
-        tree.insert(5, 1, Placement::PanelEnd);
-        tree.set_pinned(3, true);
-        tree.set_pinned(5, true);
-        tree.fold(1);
-        let mut selection = TabSelection::default();
-        selection.select_ids(vec![5, 2, 4, 1, 3, 999]);
-        assert_eq!(selection.menu_targets(&tree, 1), [1, 2]);
-        assert_eq!(selection.menu_targets(&tree, 3), [3, 5]);
-        assert!(selection.menu_targets(&tree, 999).is_empty());
-        selection.select_ids(vec![999]);
-        assert!(selection.menu_targets(&tree, 999).is_empty());
-        assert_eq!(selection.menu_targets(&tree, 1), [1]);
-    }
-
-    #[test]
-    fn menu_primary_uses_earliest_selected_target_even_when_first_selection_is_absent() {
-        let mut selection = TabSelection::default();
-        selection.select_ids(vec![8, 9, 2, 4]);
-        assert_eq!(selection.first_menu_target(&[4, 77, 2, 4]), Some(2));
-        assert_eq!(selection.first_menu_target(&[77, 78]), Some(77));
-        assert_eq!(selection.first_menu_target(&[77]), Some(77));
-        assert_eq!(selection.first_menu_target(&[]), None);
-    }
-
-    #[test]
-    fn branch_roots_omit_covered_tabs_but_preserve_requested_order() {
-        let mut tree = TabTree::new();
-        tree.insert(10, 1, Placement::PanelStart);
-        tree.insert(11, 1, Placement::LastChildOf(10));
-        tree.insert(12, 1, Placement::LastChildOf(11));
-        tree.insert(20, 2, Placement::PanelStart);
-        tree.insert(21, 2, Placement::PanelEnd);
-        tree.set_pinned(21, true);
-        tree.fold(10);
-        assert_eq!(
-            tree.branch_roots(&[12, 21, 20, 21, 99, 10, 12]),
-            [21, 20, 21, 99, 10]
-        );
-        assert_eq!(tree.branch_roots(&[12, 12]), [12, 12]);
-        tree.insert(22, 2, Placement::LastChildOf(20));
-        assert_eq!(tree.branch_roots(&[22, 12, 20, 10, 20]), [20, 10, 20]);
-        assert_eq!(tree.branch_roots(&[12, 22, 11]), [22, 11]);
-    }
-
-    #[test]
-    fn flatten_menu_enablement_respects_tree_relationships_and_selection_depths() {
-        let mut tree = TabTree::new();
-        tree.insert(1, 0, Placement::PanelEnd);
-        tree.insert(2, 0, Placement::LastChildOf(1));
-        tree.insert(3, 0, Placement::LastChildOf(1));
-        tree.insert(4, 0, Placement::PanelEnd);
-        tree.insert(5, 0, Placement::PanelEnd);
-        tree.set_pinned(5, true);
-
-        assert!(!tree.can_flatten(&[]));
-        assert!(!tree.can_flatten(&[5]));
-        assert!(!tree.can_flatten(&[4]));
-        assert!(tree.can_flatten(&[1]));
-        assert!(tree.can_flatten(&[2]));
-        assert!(!tree.can_flatten(&[2, 3]));
-        assert!(!tree.can_flatten(&[1, 4]));
-        assert!(tree.can_flatten(&[4, 2]));
-        assert!(tree.can_flatten(&[2, 4]));
-    }
-
-    #[test]
-    fn sorting_one_child_reorders_only_its_siblings_and_keeps_their_subtrees() {
-        let mut tree = TabTree::new();
-        tree.insert(1, 0, Placement::PanelEnd);
-        tree.insert(2, 0, Placement::LastChildOf(1));
-        tree.insert(3, 0, Placement::LastChildOf(2));
-        tree.insert(4, 0, Placement::LastChildOf(1));
-        tree.insert(5, 0, Placement::LastChildOf(4));
-        tree.insert(6, 0, Placement::LastChildOf(4));
-        tree.insert(7, 0, Placement::PanelEnd);
-        tree.insert(8, 0, Placement::LastChildOf(7));
-        tree.insert(9, 0, Placement::LastChildOf(7));
-        tree.fold(4);
-        tree.sort_branches(&[2], false, |a, b| b.cmp(&a));
-        assert_eq!(
-            tree.ordered_ids().collect::<Vec<_>>(),
-            [1, 4, 5, 6, 2, 3, 7, 8, 9]
-        );
-        assert_eq!(tree.branch(4), [4, 5, 6]);
-        assert_eq!(tree.branch(2), [2, 3]);
-        assert!(tree.is_folded(4));
-    }
-
-    #[test]
-    fn sorting_selected_siblings_keeps_display_order_for_equal_keys() {
-        let mut tree = TabTree::new();
-        tree.insert(1, 0, Placement::PanelEnd);
-        for (id, parent) in [(2, 1), (3, 2), (4, 1), (5, 1), (6, 5), (7, 1), (8, 7)] {
-            tree.insert(id, 0, Placement::LastChildOf(parent));
-        }
-        let title = |id| match id {
-            2 => "Zebra",
-            5 | 7 => "Atlas",
-            _ => panic!("unselected tab {id} was compared"),
-        };
-        tree.sort_branches(&[7, 2, 5], false, |left, right| {
-            title(left).cmp(title(right))
-        });
-
-        assert_eq!(tree.panel_tab_ids(0, false), [1, 5, 6, 7, 8, 2, 3, 4]);
-        assert_eq!(tree.parent_tab(6), Some(5));
-        assert_eq!(tree.parent_tab(8), Some(7));
-        assert_eq!(tree.parent_tab(3), Some(2));
-    }
-
-    #[test]
-    fn sorting_hidden_selections_preserves_peer_scope_and_flat_mode() {
-        let mut tree = TabTree::new();
-        for id in [1, 4, 7] {
-            tree.insert(id, 0, Placement::PanelEnd);
-            tree.insert(id + 1, 0, Placement::LastChildOf(id));
-            tree.insert(id + 2, 0, Placement::LastChildOf(id));
-        }
-        tree.fold(1);
-        let mut duplicate = tree.clone();
-        duplicate.sort_branches(&[2, 4, 4], false, |a, b| b.cmp(&a));
-        assert_eq!(
-            duplicate.ordered_ids().collect::<Vec<_>>(),
-            [1, 2, 3, 4, 5, 6, 7, 8, 9]
-        );
-        tree.sort_branches(&[2, 4], false, |a, b| b.cmp(&a));
-        assert_eq!(
-            tree.ordered_ids().collect::<Vec<_>>(),
-            [7, 8, 9, 4, 5, 6, 1, 2, 3]
-        );
-        tree.set_flat(true);
-        tree.sort_branches(&[2, 3, 99], false, |a, b| b.cmp(&a));
-        assert_eq!(
-            tree.ordered_ids().collect::<Vec<_>>(),
-            [7, 8, 9, 4, 5, 6, 1, 3, 2]
-        );
-        tree.set_flat(false);
-        assert!(tree.is_folded(1));
-    }
-
-    #[test]
-    fn sort_subtrees_orders_folded_descendants_without_sorting_unselected_branches() {
-        let mut tree = TabTree::new();
-        for parent in [1, 4, 7] {
-            tree.insert(parent, 0, Placement::PanelEnd);
-            for child in [parent + 1, parent + 2] {
-                tree.insert(child, 0, Placement::LastChildOf(parent));
-            }
-        }
-        tree.fold(1);
-        tree.sort_subtrees(&[2, 7, 1, 7, 99], |a, b| b.cmp(&a));
-        assert_eq!(
-            tree.ordered_ids().collect::<Vec<_>>(),
-            [7, 9, 8, 1, 3, 2, 4, 5, 6]
-        );
-        assert!(tree.is_folded(1));
-    }
-
-    #[test]
-    fn sorting_subtrees_reorders_siblings_at_each_level() {
-        let mut tree = TabTree::new();
-        tree.insert(1, 0, Placement::PanelStart);
-        for (id, parent) in [(2, 1), (3, 2), (5, 2), (4, 1)] {
-            tree.insert(id, 0, Placement::LastChildOf(parent));
-        }
-        tree.sort_subtrees(&[1], |a, b| b.cmp(&a));
-        assert_eq!(tree.ordered_ids().collect::<Vec<_>>(), [1, 4, 2, 5, 3]);
-        assert_eq!(tree.branch(2), [2, 5, 3]);
-    }
-
-    #[test]
-    fn sorting_single_selected_siblings_in_separate_branches_leaves_tree_unchanged() {
-        let mut tree = TabTree::new();
-        for (root, panel) in [(1, 0), (3, 0), (5, 1)] {
-            tree.insert(root, panel, Placement::PanelEnd);
-            tree.insert(root + 1, panel, Placement::LastChildOf(root));
-        }
-        tree.insert(7, 1, Placement::PanelEnd);
-        tree.set_pinned(7, true);
-        tree.fold(5);
-        let before = tree.clone();
-        tree.sort_branches(&[4, 6, 2, 7, 99], false, |_, _| {
-            panic!("selected siblings belong to different groups")
-        });
-        assert_eq!(tree, before);
-    }
-
-    #[test]
-    fn sorting_subtrees_keeps_single_child_groups_attached_to_sorted_roots() {
-        let mut tree = TabTree::new();
-        for root in [1, 4] {
-            tree.insert(root, 0, Placement::PanelEnd);
-            tree.insert(root + 1, 0, Placement::LastChildOf(root));
-            tree.insert(root + 2, 0, Placement::LastChildOf(root + 1));
-        }
-        tree.fold(1);
-        let comparisons = std::cell::RefCell::new(Vec::new());
-        tree.sort_subtrees(&[1, 4], |a, b| {
-            comparisons.borrow_mut().push((a, b));
-            b.cmp(&a)
-        });
-        assert_eq!(tree.ordered_ids().collect::<Vec<_>>(), [4, 5, 6, 1, 2, 3]);
-        assert_eq!(tree.branch(1), [1, 2, 3]);
-        assert_eq!(tree.branch(4), [4, 5, 6]);
-        assert!(tree.is_folded(1));
-        assert!(!comparisons.borrow().is_empty());
-        assert!(
-            comparisons
-                .borrow()
-                .iter()
-                .all(|&(a, b)| [1, 4].contains(&a) && [1, 4].contains(&b))
-        );
-    }
-
-    #[test]
-    fn transferring_panel_batches_matches_individual_branch_moves() {
-        for limit in [None, Some(0), Some(1), Some(2)] {
-            for (from, to) in [(0, 1), (1, 0), (0, 3), (0, 0), (1, 1), (2, 2), (3, 0)] {
-                let mut tree = TabTree::new();
-                for (root, panel) in [(1, 0), (4, 1), (7, 0), (10, 2)] {
-                    tree.insert(root, panel, Placement::PanelEnd);
-                    tree.insert(root + 1, panel, Placement::LastChildOf(root));
-                    tree.insert(root + 2, panel, Placement::LastChildOf(root + 1));
-                    tree.fold(root);
-                }
-                tree.insert(99, 0, Placement::PanelEnd);
-                tree.set_pinned(99, true);
-                tree.set_depth_limit(limit);
-                let mut expected = tree.clone();
-                let regular = expected.panel_tab_ids(from, false);
-                for root in expected.branch_roots(&regular) {
-                    expected.move_to_panel(root, to, false);
-                }
-                for node in expected
-                    .nodes
-                    .iter_mut()
-                    .filter(|node| node.pinned && node.panel == from)
-                {
-                    node.panel = to;
-                }
-                tree.transfer_panel_tabs(from, to);
-                assert_eq!(tree, expected, "from={from}, to={to}, limit={limit:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn panel_iteration_includes_hidden_tabs_and_optionally_local_pins() {
-        let mut tree = TabTree::new();
-        tree.insert(7, 1, Placement::PanelEnd);
-        tree.insert(8, 1, Placement::LastChildOf(7));
-        tree.insert(9, 1, Placement::PanelEnd);
-        tree.insert(10, 2, Placement::PanelEnd);
-        tree.insert(11, 2, Placement::PanelEnd);
-        tree.set_pinned(9, true);
-        tree.set_pinned(11, true);
-        tree.fold(7);
-        assert_eq!(
-            tree.iter_panel_tab_ids(1, false).collect::<Vec<_>>(),
-            [7, 8]
-        );
-        let expected: Vec<_> = tree
-            .ordered_ids()
-            .filter(|id| [7, 8, 9].contains(id))
-            .collect();
-        assert_eq!(
-            tree.iter_panel_tab_ids(1, true).collect::<Vec<_>>(),
-            expected
-        );
-        assert_eq!(tree.iter_panel_tab_ids(3, true).count(), 0);
-        assert_eq!(
-            tree.iter_panel_tab_ids(1, false).find(|&id| id == 8),
-            Some(8)
-        );
-    }
-
-    #[test]
-    fn transferring_a_pins_only_panel_preserves_global_pin_order_and_other_branches() {
-        let mut tree = TabTree::new();
-        for (id, panel) in [(1, 0), (2, 1), (3, 0), (4, 2)] {
-            tree.insert(id, panel, Placement::PanelEnd);
-            tree.set_pinned(id, true);
-        }
-        tree.insert(5, 1, Placement::PanelEnd);
-        tree.insert(6, 1, Placement::LastChildOf(5));
-        tree.insert(7, 2, Placement::PanelEnd);
-        tree.fold(5);
-        tree.transfer_panel_tabs(0, 1);
-        assert!(tree.panel_tab_ids(0, true).is_empty());
-        assert_eq!(tree.pinned(), [1, 2, 3, 4]);
-        assert_eq!(tree.pins_in_scope(Some(1)), [1, 2, 3]);
-        assert_eq!(tree.pins_in_scope(Some(2)), [4]);
-        assert_eq!(tree.branch(5), [5, 6]);
-        assert_eq!(tree.panel_tab_ids(2, false), [7]);
-        assert!(tree.is_folded(5));
-    }
-
-    #[test]
-    fn removing_a_panel_can_transfer_branches_and_pins_without_recreating_tabs() {
-        let mut tree = TabTree::new();
-        tree.insert(101, 41, Placement::PanelStart);
-        tree.insert(102, 41, Placement::LastChildOf(101));
-        tree.insert(103, 41, Placement::PanelEnd);
-        tree.set_pinned(103, true);
-        tree.insert(104, 2, Placement::PanelStart);
-        tree.fold(101);
-        tree.transfer_panel_tabs(41, 2);
-        assert!(tree.panel_tab_ids(41, true).is_empty());
-        assert_eq!(tree.panel_tab_ids(2, false), [104, 101, 102]);
-        assert_eq!(tree.branch(101), [101, 102]);
-        assert_eq!(
-            tree.rows(2).iter().map(|row| row.id).collect::<Vec<_>>(),
-            [104, 101]
-        );
-        assert_eq!(tree.pinned(), [103]);
-        assert_eq!(tree.panel(103), Some(2));
-        tree.expand_panel(2);
-        assert_eq!(
-            tree.rows(2).iter().map(|row| row.id).collect::<Vec<_>>(),
-            [104, 101, 102]
-        );
-    }
-}
-
 impl TabTree {
     pub fn panel_tab_ids(&self, panel: PanelId, include_pinned: bool) -> Vec<TabId> {
         self.iter_panel_tab_ids(panel, include_pinned).collect()
@@ -1034,4 +641,397 @@ fn sorted_slots<'a>(
 fn sibling_key(node: &Node, panel_pins: bool) -> Siblings {
     let scoped = !node.pinned || panel_pins;
     (node.pinned, scoped.then_some(node.panel), node.parent)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tabs::Placement;
+
+    #[test]
+    fn navigation_wraps_and_uses_first_occurrence_including_duplicate_prefix_ids() {
+        use TabNavigation::*;
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::PanelEnd);
+        tree.fold(1);
+        let prefix = vec![3, 9, 3];
+        for (active, navigation, expected) in [
+            (3, Next, Some(9)),
+            (3, Previous, Some(3)),
+            (9, Previous, Some(3)),
+            (1, Previous, Some(3)),
+            (1, Next, Some(3)),
+            (99, Next, Some(3)),
+            (99, Previous, Some(3)),
+            (99, Number(4), Some(1)),
+            (99, Number(0), None),
+            (99, Number(6), None),
+            (99, Last, Some(3)),
+        ] {
+            assert_eq!(
+                tree.navigate(0, active, navigation, prefix.clone()),
+                expected
+            );
+        }
+        assert_eq!(tree.navigate(1, 99, Next, Vec::new()), None);
+        tree.set_flat(true);
+        assert_eq!(tree.navigate(0, 1, Next, Vec::new()), Some(2));
+        assert_eq!(tree.navigate(0, 3, Next, Vec::new()), Some(1));
+    }
+
+    #[test]
+    fn replacing_selection_preserves_first_id_and_clears_previous_scope() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::PanelEnd);
+        tree.insert(4, 1, Placement::PanelEnd);
+        tree.set_pinned(3, true);
+        tree.fold(1);
+        let mut selection = TabSelection::default();
+        selection.select_ids(vec![4, 1, 4, 2]);
+        assert_eq!(
+            selection.in_selection_order().collect::<Vec<_>>(),
+            [4, 1, 2]
+        );
+        assert_eq!(selection.anchor, Some(4));
+        selection.select_panel(&tree, 0);
+        assert_eq!(selection.in_selection_order().collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(selection.anchor, Some(1));
+        selection.select_panel(&tree, 2);
+        assert!(selection.is_empty());
+        assert_eq!(selection.anchor, None);
+    }
+
+    #[test]
+    fn menu_targets_include_hidden_selected_descendants_and_global_pins() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::PanelEnd);
+        tree.insert(4, 1, Placement::PanelEnd);
+        tree.insert(5, 1, Placement::PanelEnd);
+        tree.set_pinned(3, true);
+        tree.set_pinned(5, true);
+        tree.fold(1);
+        let mut selection = TabSelection::default();
+        selection.select_ids(vec![5, 2, 4, 1, 3, 999]);
+        assert_eq!(selection.menu_targets(&tree, 1), [1, 2]);
+        assert_eq!(selection.menu_targets(&tree, 3), [3, 5]);
+        assert!(selection.menu_targets(&tree, 999).is_empty());
+        selection.select_ids(vec![999]);
+        assert!(selection.menu_targets(&tree, 999).is_empty());
+        assert_eq!(selection.menu_targets(&tree, 1), [1]);
+    }
+
+    #[test]
+    fn menu_primary_uses_earliest_selected_target_even_when_first_selection_is_absent() {
+        let mut selection = TabSelection::default();
+        selection.select_ids(vec![8, 9, 2, 4]);
+        assert_eq!(selection.first_menu_target(&[4, 77, 2, 4]), Some(2));
+        assert_eq!(selection.first_menu_target(&[77, 78]), Some(77));
+        assert_eq!(selection.first_menu_target(&[77]), Some(77));
+        assert_eq!(selection.first_menu_target(&[]), None);
+    }
+
+    #[test]
+    fn branch_roots_omit_covered_tabs_but_preserve_requested_order() {
+        let mut tree = TabTree::new();
+        tree.insert(10, 1, Placement::PanelStart);
+        tree.insert(11, 1, Placement::LastChildOf(10));
+        tree.insert(12, 1, Placement::LastChildOf(11));
+        tree.insert(20, 2, Placement::PanelStart);
+        tree.insert(21, 2, Placement::PanelEnd);
+        tree.set_pinned(21, true);
+        tree.fold(10);
+        assert_eq!(
+            tree.branch_roots(&[12, 21, 20, 21, 99, 10, 12]),
+            [21, 20, 21, 99, 10]
+        );
+        assert_eq!(tree.branch_roots(&[12, 12]), [12, 12]);
+        tree.insert(22, 2, Placement::LastChildOf(20));
+        assert_eq!(tree.branch_roots(&[22, 12, 20, 10, 20]), [20, 10, 20]);
+        assert_eq!(tree.branch_roots(&[12, 22, 11]), [22, 11]);
+    }
+
+    #[test]
+    fn flatten_menu_enablement_respects_tree_relationships_and_selection_depths() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::LastChildOf(1));
+        tree.insert(4, 0, Placement::PanelEnd);
+        tree.insert(5, 0, Placement::PanelEnd);
+        tree.set_pinned(5, true);
+
+        assert!(!tree.can_flatten(&[]));
+        assert!(!tree.can_flatten(&[5]));
+        assert!(!tree.can_flatten(&[4]));
+        assert!(tree.can_flatten(&[1]));
+        assert!(tree.can_flatten(&[2]));
+        assert!(!tree.can_flatten(&[2, 3]));
+        assert!(!tree.can_flatten(&[1, 4]));
+        assert!(tree.can_flatten(&[4, 2]));
+        assert!(tree.can_flatten(&[2, 4]));
+    }
+
+    #[test]
+    fn sorting_one_child_reorders_only_its_siblings_and_keeps_their_subtrees() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::LastChildOf(2));
+        tree.insert(4, 0, Placement::LastChildOf(1));
+        tree.insert(5, 0, Placement::LastChildOf(4));
+        tree.insert(6, 0, Placement::LastChildOf(4));
+        tree.insert(7, 0, Placement::PanelEnd);
+        tree.insert(8, 0, Placement::LastChildOf(7));
+        tree.insert(9, 0, Placement::LastChildOf(7));
+        tree.fold(4);
+        tree.sort_branches(&[2], false, |a, b| b.cmp(&a));
+        assert_eq!(
+            tree.ordered_ids().collect::<Vec<_>>(),
+            [1, 4, 5, 6, 2, 3, 7, 8, 9]
+        );
+        assert_eq!(tree.branch(4), [4, 5, 6]);
+        assert_eq!(tree.branch(2), [2, 3]);
+        assert!(tree.is_folded(4));
+    }
+
+    #[test]
+    fn sorting_selected_siblings_keeps_display_order_for_equal_keys() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        for (id, parent) in [(2, 1), (3, 2), (4, 1), (5, 1), (6, 5), (7, 1), (8, 7)] {
+            tree.insert(id, 0, Placement::LastChildOf(parent));
+        }
+        let title = |id| match id {
+            2 => "Zebra",
+            5 | 7 => "Atlas",
+            _ => panic!("unselected tab {id} was compared"),
+        };
+        tree.sort_branches(&[7, 2, 5], false, |left, right| {
+            title(left).cmp(title(right))
+        });
+
+        assert_eq!(tree.panel_tab_ids(0, false), [1, 5, 6, 7, 8, 2, 3, 4]);
+        assert_eq!(tree.parent_tab(6), Some(5));
+        assert_eq!(tree.parent_tab(8), Some(7));
+        assert_eq!(tree.parent_tab(3), Some(2));
+    }
+
+    #[test]
+    fn sorting_hidden_selections_preserves_peer_scope_and_flat_mode() {
+        let mut tree = TabTree::new();
+        for id in [1, 4, 7] {
+            tree.insert(id, 0, Placement::PanelEnd);
+            tree.insert(id + 1, 0, Placement::LastChildOf(id));
+            tree.insert(id + 2, 0, Placement::LastChildOf(id));
+        }
+        tree.fold(1);
+        let mut duplicate = tree.clone();
+        duplicate.sort_branches(&[2, 4, 4], false, |a, b| b.cmp(&a));
+        assert_eq!(
+            duplicate.ordered_ids().collect::<Vec<_>>(),
+            [1, 2, 3, 4, 5, 6, 7, 8, 9]
+        );
+        tree.sort_branches(&[2, 4], false, |a, b| b.cmp(&a));
+        assert_eq!(
+            tree.ordered_ids().collect::<Vec<_>>(),
+            [7, 8, 9, 4, 5, 6, 1, 2, 3]
+        );
+        tree.set_flat(true);
+        tree.sort_branches(&[2, 3, 99], false, |a, b| b.cmp(&a));
+        assert_eq!(
+            tree.ordered_ids().collect::<Vec<_>>(),
+            [7, 8, 9, 4, 5, 6, 1, 3, 2]
+        );
+        tree.set_flat(false);
+        assert!(tree.is_folded(1));
+    }
+
+    #[test]
+    fn sort_subtrees_orders_folded_descendants_without_sorting_unselected_branches() {
+        let mut tree = TabTree::new();
+        for parent in [1, 4, 7] {
+            tree.insert(parent, 0, Placement::PanelEnd);
+            for child in [parent + 1, parent + 2] {
+                tree.insert(child, 0, Placement::LastChildOf(parent));
+            }
+        }
+        tree.fold(1);
+        tree.sort_subtrees(&[2, 7, 1, 7, 99], |a, b| b.cmp(&a));
+        assert_eq!(
+            tree.ordered_ids().collect::<Vec<_>>(),
+            [7, 9, 8, 1, 3, 2, 4, 5, 6]
+        );
+        assert!(tree.is_folded(1));
+    }
+
+    #[test]
+    fn sorting_subtrees_reorders_siblings_at_each_level() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelStart);
+        for (id, parent) in [(2, 1), (3, 2), (5, 2), (4, 1)] {
+            tree.insert(id, 0, Placement::LastChildOf(parent));
+        }
+        tree.sort_subtrees(&[1], |a, b| b.cmp(&a));
+        assert_eq!(tree.ordered_ids().collect::<Vec<_>>(), [1, 4, 2, 5, 3]);
+        assert_eq!(tree.branch(2), [2, 5, 3]);
+    }
+
+    #[test]
+    fn sorting_single_selected_siblings_in_separate_branches_leaves_tree_unchanged() {
+        let mut tree = TabTree::new();
+        for (root, panel) in [(1, 0), (3, 0), (5, 1)] {
+            tree.insert(root, panel, Placement::PanelEnd);
+            tree.insert(root + 1, panel, Placement::LastChildOf(root));
+        }
+        tree.insert(7, 1, Placement::PanelEnd);
+        tree.set_pinned(7, true);
+        tree.fold(5);
+        let before = tree.clone();
+        tree.sort_branches(&[4, 6, 2, 7, 99], false, |_, _| {
+            panic!("selected siblings belong to different groups")
+        });
+        assert_eq!(tree, before);
+    }
+
+    #[test]
+    fn sorting_subtrees_keeps_single_child_groups_attached_to_sorted_roots() {
+        let mut tree = TabTree::new();
+        for root in [1, 4] {
+            tree.insert(root, 0, Placement::PanelEnd);
+            tree.insert(root + 1, 0, Placement::LastChildOf(root));
+            tree.insert(root + 2, 0, Placement::LastChildOf(root + 1));
+        }
+        tree.fold(1);
+        let comparisons = std::cell::RefCell::new(Vec::new());
+        tree.sort_subtrees(&[1, 4], |a, b| {
+            comparisons.borrow_mut().push((a, b));
+            b.cmp(&a)
+        });
+        assert_eq!(tree.ordered_ids().collect::<Vec<_>>(), [4, 5, 6, 1, 2, 3]);
+        assert_eq!(tree.branch(1), [1, 2, 3]);
+        assert_eq!(tree.branch(4), [4, 5, 6]);
+        assert!(tree.is_folded(1));
+        assert!(!comparisons.borrow().is_empty());
+        assert!(
+            comparisons
+                .borrow()
+                .iter()
+                .all(|&(a, b)| [1, 4].contains(&a) && [1, 4].contains(&b))
+        );
+    }
+
+    #[test]
+    fn transferring_panel_batches_matches_individual_branch_moves() {
+        for limit in [None, Some(0), Some(1), Some(2)] {
+            for (from, to) in [(0, 1), (1, 0), (0, 3), (0, 0), (1, 1), (2, 2), (3, 0)] {
+                let mut tree = TabTree::new();
+                for (root, panel) in [(1, 0), (4, 1), (7, 0), (10, 2)] {
+                    tree.insert(root, panel, Placement::PanelEnd);
+                    tree.insert(root + 1, panel, Placement::LastChildOf(root));
+                    tree.insert(root + 2, panel, Placement::LastChildOf(root + 1));
+                    tree.fold(root);
+                }
+                tree.insert(99, 0, Placement::PanelEnd);
+                tree.set_pinned(99, true);
+                tree.set_depth_limit(limit);
+                let mut expected = tree.clone();
+                let regular = expected.panel_tab_ids(from, false);
+                for root in expected.branch_roots(&regular) {
+                    expected.move_to_panel(root, to, false);
+                }
+                for node in expected
+                    .nodes
+                    .iter_mut()
+                    .filter(|node| node.pinned && node.panel == from)
+                {
+                    node.panel = to;
+                }
+                tree.transfer_panel_tabs(from, to);
+                assert_eq!(tree, expected, "from={from}, to={to}, limit={limit:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn panel_iteration_includes_hidden_tabs_and_optionally_local_pins() {
+        let mut tree = TabTree::new();
+        tree.insert(7, 1, Placement::PanelEnd);
+        tree.insert(8, 1, Placement::LastChildOf(7));
+        tree.insert(9, 1, Placement::PanelEnd);
+        tree.insert(10, 2, Placement::PanelEnd);
+        tree.insert(11, 2, Placement::PanelEnd);
+        tree.set_pinned(9, true);
+        tree.set_pinned(11, true);
+        tree.fold(7);
+        assert_eq!(
+            tree.iter_panel_tab_ids(1, false).collect::<Vec<_>>(),
+            [7, 8]
+        );
+        let expected: Vec<_> = tree
+            .ordered_ids()
+            .filter(|id| [7, 8, 9].contains(id))
+            .collect();
+        assert_eq!(
+            tree.iter_panel_tab_ids(1, true).collect::<Vec<_>>(),
+            expected
+        );
+        assert_eq!(tree.iter_panel_tab_ids(3, true).count(), 0);
+        assert_eq!(
+            tree.iter_panel_tab_ids(1, false).find(|&id| id == 8),
+            Some(8)
+        );
+    }
+
+    #[test]
+    fn transferring_a_pins_only_panel_preserves_global_pin_order_and_other_branches() {
+        let mut tree = TabTree::new();
+        for (id, panel) in [(1, 0), (2, 1), (3, 0), (4, 2)] {
+            tree.insert(id, panel, Placement::PanelEnd);
+            tree.set_pinned(id, true);
+        }
+        tree.insert(5, 1, Placement::PanelEnd);
+        tree.insert(6, 1, Placement::LastChildOf(5));
+        tree.insert(7, 2, Placement::PanelEnd);
+        tree.fold(5);
+        tree.transfer_panel_tabs(0, 1);
+        assert!(tree.panel_tab_ids(0, true).is_empty());
+        assert_eq!(tree.pinned(), [1, 2, 3, 4]);
+        assert_eq!(tree.pins_in_scope(Some(1)), [1, 2, 3]);
+        assert_eq!(tree.pins_in_scope(Some(2)), [4]);
+        assert_eq!(tree.branch(5), [5, 6]);
+        assert_eq!(tree.panel_tab_ids(2, false), [7]);
+        assert!(tree.is_folded(5));
+    }
+
+    #[test]
+    fn removing_a_panel_can_transfer_branches_and_pins_without_recreating_tabs() {
+        let mut tree = TabTree::new();
+        tree.insert(101, 41, Placement::PanelStart);
+        tree.insert(102, 41, Placement::LastChildOf(101));
+        tree.insert(103, 41, Placement::PanelEnd);
+        tree.set_pinned(103, true);
+        tree.insert(104, 2, Placement::PanelStart);
+        tree.fold(101);
+        tree.transfer_panel_tabs(41, 2);
+        assert!(tree.panel_tab_ids(41, true).is_empty());
+        assert_eq!(tree.panel_tab_ids(2, false), [104, 101, 102]);
+        assert_eq!(tree.branch(101), [101, 102]);
+        assert_eq!(
+            tree.rows(2).iter().map(|row| row.id).collect::<Vec<_>>(),
+            [104, 101]
+        );
+        assert_eq!(tree.pinned(), [103]);
+        assert_eq!(tree.panel(103), Some(2));
+        tree.expand_panel(2);
+        assert_eq!(
+            tree.rows(2).iter().map(|row| row.id).collect::<Vec<_>>(),
+            [104, 101, 102]
+        );
+    }
 }

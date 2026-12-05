@@ -321,7 +321,7 @@ mod tests {
             .collect();
         let visual = recent_visual_rows(&rows, |_, _| true);
         assert_eq!(visual.len(), 4);
-        for (pair, year) in visual.chunks_exact(2).zip([2025, 2024]) {
+        for (pair, year) in visual.as_chunks::<2>().0.iter().zip([2025, 2024]) {
             let [
                 VisualRow::Month {
                     id,

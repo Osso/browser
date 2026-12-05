@@ -391,6 +391,33 @@ fn error_text(status: c_int) -> String {
         .into_owned()
 }
 
+fn validate_assertion_count(count: usize) -> Result<()> {
+    ensure!(
+        count == 1,
+        "authenticator returned multiple assertions; refusing to choose"
+    );
+    Ok(())
+}
+
+fn validate_authenticator_data(auth_data: &[u8], require_uv: bool) -> Result<()> {
+    ensure!(
+        auth_data.len() >= AUTHENTICATOR_DATA_MIN_LEN,
+        "authenticator data is shorter than the WebAuthn minimum"
+    );
+    let flags = auth_data[32];
+    ensure!(
+        flags & USER_PRESENT != 0,
+        "authenticator assertion lacks user presence"
+    );
+    if require_uv {
+        ensure!(
+            flags & USER_VERIFIED != 0,
+            "authenticator assertion lacks required user verification"
+        );
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -434,31 +461,4 @@ mod tests {
         assert!(validate_authenticator_data(&data, false).is_err());
         assert!(validate_assertion_count(2).is_err());
     }
-}
-
-fn validate_assertion_count(count: usize) -> Result<()> {
-    ensure!(
-        count == 1,
-        "authenticator returned multiple assertions; refusing to choose"
-    );
-    Ok(())
-}
-
-fn validate_authenticator_data(auth_data: &[u8], require_uv: bool) -> Result<()> {
-    ensure!(
-        auth_data.len() >= AUTHENTICATOR_DATA_MIN_LEN,
-        "authenticator data is shorter than the WebAuthn minimum"
-    );
-    let flags = auth_data[32];
-    ensure!(
-        flags & USER_PRESENT != 0,
-        "authenticator assertion lacks user presence"
-    );
-    if require_uv {
-        ensure!(
-            flags & USER_VERIFIED != 0,
-            "authenticator assertion lacks required user verification"
-        );
-    }
-    Ok(())
 }

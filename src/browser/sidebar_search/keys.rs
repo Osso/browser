@@ -241,6 +241,24 @@ fn next_auxiliary_preview(
     panels.next()
 }
 
+fn selects_all_results(key: &Keystroke) -> bool {
+    let mods = &key.modifiers;
+    let control_shift = mods.control && mods.shift;
+    let extra_modifiers = mods.alt || mods.platform;
+    control_shift && !extra_modifiers && key.key.eq_ignore_ascii_case("a")
+}
+
+fn shortcut_matches(preference: &str, key: &Keystroke) -> bool {
+    let Some(shortcut) = SearchShortcut::parse(preference) else {
+        return false;
+    };
+    let actual = &key.modifiers;
+    let modifiers_match = shortcut.ctrl == actual.control
+        && shortcut.alt == actual.alt
+        && shortcut.meta == actual.platform;
+    modifiers_match && !actual.shift && shortcut.key.eq_ignore_ascii_case(&key.key)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Destination, PanelShortcutTarget, next_auxiliary_preview};
@@ -264,22 +282,4 @@ mod tests {
             None
         );
     }
-}
-
-fn selects_all_results(key: &Keystroke) -> bool {
-    let mods = &key.modifiers;
-    let control_shift = mods.control && mods.shift;
-    let extra_modifiers = mods.alt || mods.platform;
-    control_shift && !extra_modifiers && key.key.eq_ignore_ascii_case("a")
-}
-
-fn shortcut_matches(preference: &str, key: &Keystroke) -> bool {
-    let Some(shortcut) = SearchShortcut::parse(preference) else {
-        return false;
-    };
-    let actual = &key.modifiers;
-    let modifiers_match = shortcut.ctrl == actual.control
-        && shortcut.alt == actual.alt
-        && shortcut.meta == actual.platform;
-    modifiers_match && !actual.shift && shortcut.key.eq_ignore_ascii_case(&key.key)
 }

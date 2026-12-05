@@ -46,7 +46,7 @@ fn main() {
                 let (w, h) = (buffer.width(), buffer.height());
                 println!("frame {kind} {w}x{h} bytes={}", pixels.len());
                 let alphas: std::collections::BTreeSet<u8> =
-                    pixels.chunks_exact(4).map(|px| px[3]).collect();
+                    pixels.as_chunks::<4>().0.iter().map(|px| px[3]).collect();
                 println!("first pixel {:?}, alpha values {alphas:?}", &pixels[..4]);
                 if let Some(dmabuf) = buffer.downcast_ref::<wpe_platform::BufferDMABuf>() {
                     println!("dmabuf fourcc {:#x}", dmabuf.format());
@@ -65,7 +65,7 @@ fn main() {
 /// Pixels are premultiplied ARGB8888 in native byte order: B, G, R, A in memory.
 fn write_ppm(pixels: &[u8], width: usize, height: usize) {
     let mut out = format!("P6\n{width} {height}\n255\n").into_bytes();
-    for px in pixels.chunks_exact(4).take(width * height) {
+    for px in pixels.as_chunks::<4>().0.iter().take(width * height) {
         out.extend_from_slice(&[px[2], px[1], px[0]]);
     }
     std::fs::write("/tmp/wpe_headless.ppm", out).expect("write ppm");

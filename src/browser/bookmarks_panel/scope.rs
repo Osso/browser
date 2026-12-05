@@ -261,6 +261,19 @@ pub(super) fn bookmark_months<'a>(
     months
 }
 
+fn subpanel_button(label: &'static str, step: isize, cx: &mut Context<Browser>) -> Stateful<Div> {
+    div()
+        .id(label)
+        .rounded(scaled_px(style::RADIUS))
+        .px_2()
+        .cursor_pointer()
+        .hover(|div| div.bg(style::hover_overlay()))
+        .child(label)
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.browse_linked_bookmark_path(step, cx);
+        }))
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::TimeZone as _;
@@ -456,17 +469,4 @@ mod tests {
             ]
         );
     }
-}
-
-fn subpanel_button(label: &'static str, step: isize, cx: &mut Context<Browser>) -> Stateful<Div> {
-    div()
-        .id(label)
-        .rounded(scaled_px(style::RADIUS))
-        .px_2()
-        .cursor_pointer()
-        .hover(|div| div.bg(style::hover_overlay()))
-        .child(label)
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.browse_linked_bookmark_path(step, cx);
-        }))
 }
