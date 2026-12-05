@@ -510,6 +510,11 @@ mod tests {
         })
         .unwrap();
         let path = listener.path.clone();
+        assert_eq!(
+            fs::metadata(path.parent().unwrap()).unwrap().mode() & 0o7777,
+            0o700
+        );
+        assert_eq!(fs::symlink_metadata(&path).unwrap().mode() & 0o7777, 0o600);
         let mut client = UnixStream::connect(&path).unwrap();
         client.write_all(br#"{"tab":9,"command":"url"}"#).unwrap();
         client.write_all(b"\n").unwrap();
@@ -656,6 +661,356 @@ mod tests {
         );
     }
 
+    #[test]
+    fn rejects_missing_or_non_string_command_arguments() {
+        for command in [
+            "text",
+            "click",
+            "press",
+            "open",
+            "fill",
+            "type",
+            "enpass_fill",
+        ] {
+            for request in [
+                json!({"tab": 9, "command": command}),
+                json!({"tab": 9, "command": command, "argument": 42}),
+            ] {
+                assert_eq!(
+                    parse_request(&request).unwrap_err(),
+                    "command requires a string argument"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn parses_queries_and_redacts_action_arguments() {
+        for (name, expected) in [
+            ("list", "List"),
+            ("url", "Url"),
+            ("title", "Title"),
+            ("snapshot", "Snapshot"),
+        ] {
+            let (_, _, command) = parse_request(&json!({"tab": 3, "command": name})).unwrap();
+            assert_eq!(format!("{command:?}"), expected);
+        }
+        let argument = "private fixture";
+        for (name, expected) in [
+            ("text", "Text"),
+            ("click", "Click"),
+            ("press", "Press"),
+            ("open", "Open"),
+        ] {
+            let (_, _, command) =
+                parse_request(&json!({"tab": 3, "command": name, "argument": argument})).unwrap();
+            let value = match &command {
+                SharedCommand::Text(value)
+                | SharedCommand::Click(value)
+                | SharedCommand::Press(value)
+                | SharedCommand::Open(value) => value,
+                other => panic!("unexpected command: {other:?}"),
+            };
+            assert_eq!(value, argument);
+            assert_eq!(
+                format!("{command:?}"),
+                format!("{expected}(\"<redacted>\")")
+            );
+        }
+    }
+
+    fn account_request(origin: &str, username: &str) -> Value {
+        json!({"tab": 3, "command": "enpass_fill", "argument": json!({"origin": origin, "username": username}).to_string()})
+    }
+
+    #[test]
+    fn rejects_invalid_account_origins_and_usernames() {
+        for origin in [
+            "https://example.test/path",
+            "http://example.test",
+            "not a URL",
+        ] {
+            assert_eq!(
+                parse_request(&account_request(origin, "alice")).unwrap_err(),
+                "invalid account request"
+            );
+        }
+        for username in ["  ", "alice\nexample", &"a".repeat(321)] {
+            assert_eq!(
+                parse_request(&account_request("https://example.test", username)).unwrap_err(),
+                "invalid account request"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_malformed_account_arguments() {
+        for argument in [
+            "not JSON",
+            r#"{"origin":"https://example.test"}"#,
+            r#"{"origin":"https://example.test","username":"alice","extra":true}"#,
+        ] {
+            let request = json!({"tab": 3, "command": "enpass_fill", "argument": argument});
+            assert_eq!(
+                parse_request(&request).unwrap_err(),
+                "invalid account request"
+            );
+        }
+    }
+
+    #[test]
+    fn accepts_account_at_username_limit_and_redacts_identity() {
+        let origin = "https://example.test";
+        let username = "a".repeat(320);
+        let (_, _, command) = parse_request(&account_request(origin, &username)).unwrap();
+        assert!(matches!(
+            &command,
+            SharedCommand::EnpassFill { origin: actual_origin, username: actual_username, caller: None }
+                if actual_origin == origin && actual_username == &username
+        ));
+        assert_eq!(format!("{command:?}"), "EnpassFill(<redacted>)");
+    }
+
+    fn rejected_request_response(request: &[u8]) -> Value {
+        let (mut client, server) = UnixStream::pair().unwrap();
+        client.set_write_timeout(Some(IO_TIMEOUT)).unwrap();
+        client.write_all(request).unwrap();
+        client.shutdown(std::net::Shutdown::Write).unwrap();
+        handle_connection(server, &|_, _, _, _| {
+            panic!("rejected request must not dispatch")
+        });
+        let mut response = String::new();
+        BufReader::new(client).read_line(&mut response).unwrap();
+        serde_json::from_str(&response).unwrap()
+    }
+
+    #[test]
+    fn rejects_unterminated_and_oversized_requests_before_dispatch() {
+        assert_eq!(
+            rejected_request_response(br#"{"tab":3,"command":"url"}"#),
+            json!({"ok": false, "error": "request ended before newline"})
+        );
+        let mut request = vec![b' '; MAX_REQUEST_BYTES + 1];
+        request.push(b'\n');
+        assert_eq!(
+            rejected_request_response(&request),
+            json!({"ok": false, "error": "request exceeds size limit"})
+        );
+    }
+
+    #[test]
+    fn accepts_request_at_exact_byte_limit() {
+        let mut request = br#"{"tab":3,"command":"url"}"#.to_vec();
+        request.resize(MAX_REQUEST_BYTES, b' ');
+        request.push(b'\n');
+        let (mut client, mut server) = UnixStream::pair().unwrap();
+        client.set_write_timeout(Some(IO_TIMEOUT)).unwrap();
+        client.write_all(&request).unwrap();
+        client.shutdown(std::net::Shutdown::Write).unwrap();
+        assert_eq!(
+            read_request(&mut server).unwrap(),
+            json!({"tab": 3, "command": "url"})
+        );
+    }
+
+    #[test]
+    fn reports_socket_read_failure() {
+        let (_client, mut server) = UnixStream::pair().unwrap();
+        server.set_nonblocking(true).unwrap();
+        assert_eq!(
+            read_request(&mut server).unwrap_err(),
+            "request read failed"
+        );
+    }
+
+    #[test]
+    fn denies_account_request_from_unregistered_client() {
+        let mut request =
+            serde_json::to_vec(&account_request("https://example.test", "alice")).unwrap();
+        request.push(b'\n');
+        assert_eq!(
+            rejected_request_response(&request),
+            json!({"ok": false, "error": "denied"})
+        );
+    }
+
+    #[test]
+    fn bounds_success_and_error_replies() {
+        for (result, expected) in [
+            (Ok("a".repeat(MAX_REPLY_BYTES)), "reply exceeds size limit"),
+            (
+                Err("a".repeat(MAX_REPLY_BYTES)),
+                "error reply exceeds size limit",
+            ),
+        ] {
+            let (client, mut server) = UnixStream::pair().unwrap();
+            server.set_write_timeout(Some(IO_TIMEOUT)).unwrap();
+            write_response(&mut server, result).unwrap();
+            drop(server);
+            let mut response = String::new();
+            BufReader::new(client)
+                .read_to_string(&mut response)
+                .unwrap();
+            assert!(response.ends_with('\n'));
+            assert_eq!(
+                serde_json::from_str::<Value>(&response).unwrap(),
+                json!({"ok": false, "error": expected})
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_missing_empty_and_relative_runtime_paths() {
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _unset = RuntimeDir::replace(None);
+        assert_eq!(
+            socket_path().unwrap_err().to_string(),
+            "XDG_RUNTIME_DIR is not set"
+        );
+        for (path, expected) in [
+            ("", "XDG_RUNTIME_DIR is empty"),
+            ("relative", "XDG_RUNTIME_DIR must be absolute"),
+        ] {
+            let _runtime = RuntimeDir::replace(Some(Path::new(path)));
+            assert_eq!(socket_path().unwrap_err().to_string(), expected);
+        }
+        assert!(std::env::var_os("XDG_RUNTIME_DIR").is_none());
+    }
+
+    #[test]
+    fn rejects_untrusted_runtime_directory() {
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let directory = tempfile::tempdir().unwrap();
+        fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        let _runtime = RuntimeDir::replace(Some(directory.path()));
+        let message = socket_path().unwrap_err().to_string();
+        assert_eq!(
+            message,
+            format!(
+                "XDG_RUNTIME_DIR is not a trusted private directory (uid {}, mode 0o755)",
+                unsafe { libc::getuid() }
+            )
+        );
+        assert_eq!(
+            fs::metadata(directory.path()).unwrap().mode() & 0o777,
+            0o755
+        );
+    }
+
+    #[test]
+    fn refuses_symlink_directory_and_socket_entries() {
+        use std::os::unix::fs::symlink;
+
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("target");
+        prepare_private_directory(&target).unwrap();
+        let link = directory.path().join("link");
+        symlink(&target, &link).unwrap();
+        assert_eq!(
+            prepare_private_directory(&link).unwrap_err().to_string(),
+            "shared-tab directory is not a real directory"
+        );
+        assert_eq!(fs::read_link(&link).unwrap(), target);
+
+        let socket = target.join("socket");
+        drop(UnixListener::bind(&socket).unwrap());
+        let socket_link = directory.path().join("socket-link");
+        symlink(&socket, &socket_link).unwrap();
+        assert_eq!(
+            remove_stale_socket(&socket_link).unwrap_err().to_string(),
+            "refusing to replace an untrusted shared-tab socket entry"
+        );
+        assert_eq!(fs::read_link(socket_link).unwrap(), socket);
+        assert!(
+            fs::symlink_metadata(socket)
+                .unwrap()
+                .file_type()
+                .is_socket()
+        );
+    }
+
+    #[test]
+    fn rejects_symlink_runtime_directory() {
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("private");
+        prepare_private_directory(&target).unwrap();
+        let link = directory.path().join("runtime");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let _runtime = RuntimeDir::replace(Some(&link));
+        assert!(
+            socket_path()
+                .unwrap_err()
+                .to_string()
+                .starts_with("XDG_RUNTIME_DIR is not a trusted private directory")
+        );
+        assert_eq!(fs::read_link(link).unwrap(), target);
+    }
+
+    #[test]
+    fn reports_path_inspection_errors_without_creating_entries() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let path = file.path().join("child");
+        assert_eq!(
+            prepare_private_directory(&path).unwrap_err().to_string(),
+            "inspect shared-tab directory"
+        );
+        assert_eq!(
+            remove_stale_socket(&path).unwrap_err().to_string(),
+            "inspect existing shared-tab socket"
+        );
+        assert!(file.path().is_file());
+    }
+
+    #[test]
+    fn preserves_active_socket_but_removes_stale_socket() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("socket");
+        let listener = UnixListener::bind(&path).unwrap();
+        assert_eq!(
+            remove_stale_socket(&path).unwrap_err().to_string(),
+            "shared-tab socket already has a listener"
+        );
+        assert!(fs::symlink_metadata(&path).unwrap().file_type().is_socket());
+        drop(listener);
+        remove_stale_socket(&path).unwrap();
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn does_not_remove_socket_when_connection_is_denied() {
+        if unsafe { libc::geteuid() } == 0 {
+            return; // Root can ignore filesystem permissions.
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("socket");
+        let _listener = UnixListener::bind(&path).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+        assert_eq!(
+            remove_stale_socket(&path).unwrap_err().to_string(),
+            "check existing shared-tab socket"
+        );
+        let metadata = fs::symlink_metadata(&path).unwrap();
+        assert!(metadata.file_type().is_socket());
+        assert_eq!(metadata.mode() & 0o7777, 0);
+    }
+
+    #[test]
+    fn reports_dispatch_timeout_when_no_reply_arrives() {
+        let pending = std::sync::Mutex::new(None);
+        let result = dispatch_command(3, None, SharedCommand::Url, &|_, _, _, reply| {
+            *pending.lock().unwrap() = Some(reply);
+            Ok(())
+        });
+        assert_eq!(result.unwrap_err(), "command dispatch timed out");
+    }
+
     struct RuntimeDir {
         previous: Option<std::ffi::OsString>,
     }
@@ -663,9 +1018,16 @@ mod tests {
     impl RuntimeDir {
         fn set(path: &Path) -> Self {
             fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+            Self::replace(Some(path))
+        }
+
+        fn replace(path: Option<&Path>) -> Self {
             let previous = std::env::var_os("XDG_RUNTIME_DIR");
             // Tests run serially in this module to keep this process-global variable isolated.
-            unsafe { std::env::set_var("XDG_RUNTIME_DIR", path) };
+            match path {
+                Some(path) => unsafe { std::env::set_var("XDG_RUNTIME_DIR", path) },
+                None => unsafe { std::env::remove_var("XDG_RUNTIME_DIR") },
+            }
             Self { previous }
         }
     }
