@@ -644,6 +644,27 @@ mod tests {
     }
 
     #[test]
+    fn loading_rejects_duplicate_ids_before_an_invalid_next_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bookmarks.json");
+        let mut tree = Bookmarks::default();
+        let first = link(&mut tree, "First", "https://example.org/first");
+        let second = link(&mut tree, "Second", "https://example.org/second");
+        tree.nodes
+            .iter_mut()
+            .find(|node| node.id == second)
+            .unwrap()
+            .id = first;
+
+        for next_id in [tree.next_id, first] {
+            tree.next_id = next_id;
+            tree.save(&path).unwrap();
+            let error = Bookmarks::load(&path).unwrap_err();
+            assert_eq!(error.root_cause().to_string(), "duplicate bookmark ID");
+        }
+    }
+
+    #[test]
     fn loading_rejects_disconnected_cycles_and_invalid_parents() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("bookmarks.json");
