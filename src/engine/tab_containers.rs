@@ -22,6 +22,15 @@ pub(super) struct SiteRoute {
     url: String,
 }
 
+fn resolve_container(
+    config: &Containers,
+    url: Option<&str>,
+    requested: Option<ContainerId>,
+) -> Option<ContainerId> {
+    let required = url.and_then(|url| config.assigned(url).cloned());
+    required.or(requested)
+}
+
 impl EngineState {
     pub(super) async fn update_containers(
         &mut self,
@@ -81,8 +90,7 @@ impl EngineState {
             current.web_view.load_uri(&url);
             return;
         }
-        let required = self.containers.borrow().assigned(&url).cloned();
-        let container = required.or(container);
+        let container = resolve_container(&self.containers.borrow(), Some(&url), container);
         if current.container == container {
             current.web_view.load_uri(&url);
             return;
@@ -105,10 +113,7 @@ impl EngineState {
             return;
         }
         let url = current.web_view.uri().map(String::from);
-        let required = url
-            .as_deref()
-            .and_then(|url| self.containers.borrow().assigned(url).cloned());
-        let container = required.or(container);
+        let container = resolve_container(&self.containers.borrow(), url.as_deref(), container);
         self.reopen(tab, container, url);
     }
 
@@ -238,5 +243,50 @@ impl OpenHooks {
             log::warn!("webkit engine: cannot route tab {tab}; engine stopped");
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn assigned_site_takes_precedence_over_requested_container() {
+        let config = Containers::parse(
+            r#"
+[[container]]
+id = "work"
+name = "Work"
+color = "blue"
+icon = "briefcase"
+sites = ["work.example"]
+
+[[container]]
+id = "personal"
+name = "Personal"
+color = "green"
+icon = "fingerprint"
+"#,
+        )
+        .unwrap();
+        let cases = [
+            (
+                Some("https://mail.work.example/"),
+                Some("personal"),
+                Some("work"),
+            ),
+            (Some("https://mail.work.example/"), None, Some("work")),
+            (
+                Some("https://unassigned.example/"),
+                Some("personal"),
+                Some("personal"),
+            ),
+            (Some("https://unassigned.example/"), None, None),
+            (None, Some("personal"), Some("personal")),
+        ];
+        for (url, requested, expected) in cases {
+            let result = resolve_container(&config, url, requested.map(String::from));
+            assert_eq!(result.as_deref(), expected, "{url:?}, {requested:?}");
+        }
     }
 }
