@@ -398,6 +398,8 @@ impl TabTree {
             let mut moved = self.nodes.remove(index);
             moved.parent = None;
             moved.pinned = true;
+            // Its children stay in the panel, so the pin has nothing left to fold.
+            moved.folded = false;
             let pin_end = self.nodes.iter().take_while(|entry| entry.pinned).count();
             self.nodes.insert(pin_end, moved);
             self.clear_empty_fold(parent);

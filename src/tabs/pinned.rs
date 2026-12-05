@@ -48,6 +48,23 @@ mod tests {
     use crate::tabs::Placement;
 
     #[test]
+    fn pinning_a_folded_parent_does_not_hide_its_later_children() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.fold(1);
+
+        tree.set_pinned(1, true);
+        assert!(!tree.is_folded(1));
+        tree.set_pinned(1, false);
+        tree.insert(3, 0, Placement::LastChildOf(1));
+
+        assert_eq!(tree.parent_tab(3), Some(1));
+        assert!(!tree.is_folded(1));
+        assert!(!tree.is_hidden(3));
+    }
+
+    #[test]
     fn panel_pins_keep_global_order_but_omit_other_panels() {
         let mut tree = TabTree::new();
         for (id, panel) in [(4, 0), (5, 1), (6, 0)] {
