@@ -392,6 +392,31 @@ mod tests {
     }
 
     #[test]
+    fn moving_down_skips_the_entire_folded_sibling_branch() {
+        let mut tree = TabTree::new();
+        tree.insert(10, 0, Placement::PanelEnd);
+        tree.set_pinned(10, true);
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::LastChildOf(2));
+        tree.insert(4, 0, Placement::LastChildOf(1));
+        tree.insert(5, 0, Placement::LastChildOf(4));
+        tree.insert(6, 0, Placement::LastChildOf(1));
+        tree.fold(2);
+        tree.fold(4);
+
+        assert!(tree.reposition(2, TreeMove::Down));
+        assert_eq!(tree.pinned(), [10]);
+        assert_eq!(tree.children(1).collect::<Vec<_>>(), [4, 2, 6]);
+        assert_eq!(tree.branch(4), [4, 5]);
+        assert_eq!(tree.branch(2), [2, 3]);
+        assert_eq!(tree.ordered_unpinned(Some(0), false), [1, 4, 5, 2, 3, 6]);
+        assert_eq!(tree.ordered_unpinned(Some(0), true), [1, 4, 2, 6]);
+        assert!(tree.is_folded(2));
+        assert!(tree.is_folded(4));
+    }
+
+    #[test]
     fn fold_inactive_respects_original_visibility_and_hidden_active_tab() {
         let mut tree = TabTree::new();
         for root in [1, 4, 7] {
