@@ -311,15 +311,14 @@ impl Browser {
             .rules()
             .find(|(_, site)| *site == host)
             .map(|(id, _)| id.clone());
-        let default = host_rule(&host);
-        let placement = self.known_site_placement(uri.as_str(), &default);
+        let placement = self.known_site_placement(uri.as_str(), &host);
         let (panel, top_level_only, saved_pattern) = match placement {
             Some((id, rule)) => (Some(id), rule.top_level_only, Some(rule.url)),
             None => (None, false, None),
         };
         let pattern = saved_pattern
             .as_deref()
-            .filter(|pattern| *pattern != default);
+            .filter(|pattern| !is_host_rule(pattern, &host));
         let url_pattern = input(pattern.unwrap_or_default(), window, cx);
         self.panel_popup = Some(PanelPopup::Identities(IdentityPopup::Site(SiteEditor {
             tab,
@@ -335,12 +334,12 @@ impl Browser {
         cx.notify();
     }
 
-    fn known_site_placement(&self, url: &str, default: &str) -> Option<(PanelId, MoveRule)> {
+    fn known_site_placement(&self, url: &str, host: &str) -> Option<(PanelId, MoveRule)> {
         let prefs = self.prefs.borrow();
         prefs.panel_layout().panels().iter().find_map(|panel| {
             let rule = panel.move_rules.iter().find(|rule| {
                 let url_only = rule.container.is_none() && !rule.disabled;
-                url_only && (rule.url == default || rule.matches(url, None, true))
+                url_only && (is_host_rule(&rule.url, host) || rule.matches(url, None, true))
             })?;
             Some((panel.id, rule.clone()))
         })
@@ -394,7 +393,8 @@ impl Browser {
         for mut panel in layout.panels().to_vec() {
             panel.move_rules.retain(|rule| {
                 let edited = editor.saved_pattern.as_deref() == Some(rule.url.as_str());
-                rule.disabled || rule.container.is_some() || (!edited && rule.url != pattern)
+                let replaced = edited || same_site_rule(&rule.url, &pattern, &editor.host);
+                rule.disabled || rule.container.is_some() || !replaced
             });
             if editor.panel == Some(panel.id) {
                 panel.move_rules.push(MoveRule {
@@ -550,8 +550,23 @@ pub(super) fn next_item<'a, T: PartialEq>(items: &'a [T], current: Option<&T>) -
 }
 
 fn host_rule(host: &str) -> String {
+    // Subdomain labels may hold any character a WHATWG host allows (for example `~`).
     let host = regex::escape(host);
-    format!(r"/(?i)^https?://([^/@]*@)?([a-z0-9_-]+\.)*{host}\.?[:/]/")
+    format!(r"/(?i)^https?://([^/@]*@)?([^./:?#@]+\.)*{host}\.?[:/]/")
+}
+
+/// Whether saving `pattern` for `host` replaces the existing rule `existing`.
+fn same_site_rule(existing: &str, pattern: &str, host: &str) -> bool {
+    existing == pattern || (is_host_rule(pattern, host) && is_host_rule(existing, host))
+}
+
+/// Whether `rule` is the host default, including the form saved before symbol labels matched.
+fn is_host_rule(rule: &str, host: &str) -> bool {
+    let legacy = format!(
+        r"/(?i)^https?://([^/@]*@)?([a-z0-9_-]+\.)*{}\.?[:/]/",
+        regex::escape(host)
+    );
+    rule == host_rule(host) || rule == legacy
 }
 
 impl ContainerEditor {
@@ -693,4 +708,55 @@ pub(super) fn next_color(current: ContainerColor) -> ContainerColor {
     next_item(&colors, Some(&current))
         .copied()
         .unwrap_or(ContainerColor::Blue)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{host_rule, is_host_rule, same_site_rule};
+    use crate::panel_layout::MoveRule;
+
+    const LEGACY: &str = r"/(?i)^https?://([^/@]*@)?([a-z0-9_-]+\.)*example\.com\.?[:/]/";
+
+    fn matches(pattern: &str, url: &str) -> bool {
+        let rule = MoveRule {
+            url: pattern.into(),
+            ..MoveRule::default()
+        };
+        rule.matches(url, None, true)
+    }
+
+    #[test]
+    fn host_default_routes_symbol_subdomains_but_not_lookalike_hosts() {
+        let rule = host_rule("example.com");
+        for url in [
+            "https://example.com/",
+            "http://a~b.example.com/x",
+            "https://x!y.z.example.com:8443/",
+            "https://u:p@example.com./",
+        ] {
+            assert!(matches(&rule, url), "{url}");
+        }
+        for url in [
+            "https://evilexample.com/",
+            "https://example.com.evil.net/",
+            "https://other.net/?q=example.com/",
+        ] {
+            assert!(!matches(&rule, url), "{url}");
+        }
+        assert!(!matches(LEGACY, "http://a~b.example.com/x"));
+    }
+
+    #[test]
+    fn saved_legacy_host_defaults_stay_host_defaults() {
+        let current = host_rule("example.com");
+        assert!(is_host_rule(LEGACY, "example.com"));
+        assert!(is_host_rule(&current, "example.com"));
+        assert!(!is_host_rule(LEGACY, "other.com"));
+        assert!(!is_host_rule("/example/", "example.com"));
+        // Saving the default replaces a legacy default on another panel; a custom pattern does not.
+        assert!(same_site_rule(LEGACY, &current, "example.com"));
+        assert!(!same_site_rule(LEGACY, "/example/", "example.com"));
+        assert!(same_site_rule("/example/", "/example/", "example.com"));
+        assert!(!same_site_rule("/docs/", &current, "example.com"));
+    }
 }
