@@ -305,6 +305,9 @@ mod tests {
             .is_ok()
         );
         assert!(read_layout(TAB_LAYOUT, r#"["pin",{"name":"Work","items":["pin"]}]"#).is_err());
+        // A blank submenu name and a nested "tools" group are rejected.
+        assert!(read_layout(TAB_LAYOUT, r#"[{"name":"  ","items":["pin"]}]"#).is_err());
+        assert!(read_layout(TAB_LAYOUT, r#"[{"name":"More","items":["tools"]}]"#).is_err());
         assert!(read_layout(PANEL_LAYOUT, r#"["pin"]"#).is_err());
     }
 
@@ -431,5 +434,9 @@ mod tests {
         assert!(rules.iter().any(|rule| rule.matches("Test 2")));
         assert!(!rules.iter().any(|rule| rule.matches("Not Work")));
         assert!(parse_container_rules("/[bad/").is_err());
+        // Only a rule wrapped in slashes is a pattern.
+        let literal = parse_container_rules("/work").unwrap();
+        assert!(literal.iter().any(|rule| rule.matches("/work")));
+        assert!(!literal.iter().any(|rule| rule.matches("network")));
     }
 }
