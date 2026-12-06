@@ -395,6 +395,32 @@ GRRfeH46GVqAcwRJ8/rBYgIgFooRspVKGP6bggckYuv0Mi2ZG4DZ3c+I6Trfv2mm
     }
 
     #[test]
+    fn completed_migration_ignores_later_legacy_files() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        write_legacy(root, "certificate-exceptions/a.json", "a.test", LEAF)?;
+        assert_eq!(Store::open(root)?.approvals.len(), 1);
+        write_legacy(root, "certificate-exceptions/b.json", "b.test", LEAF)?;
+        let hosts: Vec<_> = Store::open(root)?
+            .approvals
+            .into_values()
+            .map(|saved| saved.approval.host)
+            .collect();
+        assert_eq!(hosts, ["a.test"]);
+        Ok(())
+    }
+
+    #[test]
+    fn wildcard_hosts_cannot_be_approved() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let mut store = Store::open(temp.path())?;
+        let leaf = TlsCertificate::from_pem(LEAF)?;
+        assert!(store.persist("*.example.test", &leaf).is_err());
+        assert!(store.approvals.is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn leaf_fingerprint_hashes_der_bytes() {
         assert_eq!(
             fingerprint(&[1, 2, 3]),
