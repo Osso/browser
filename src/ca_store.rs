@@ -196,6 +196,164 @@ EIv7OpxURrjrSc85w2QCIQD26rZgk5anU6efjaULR4S8q99shsu73erm0SOo12gO
 3A==
 -----END CERTIFICATE-----\n";
 
+    const ALPHA_CA_PEM: &str = "-----BEGIN CERTIFICATE-----
+MIIBdDCCARqgAwIBAgIUFIelfJOHXSUWVts/4RdTD80lRdEwCgYIKoZIzj0EAwIw
+IDEeMBwGA1UEAwwVQWxwaGEgQnJvd3NlciBDQSBUZXN0MB4XDTI2MTIwNjA0MTAz
+OFoXDTM2MTIwMzA0MTAzOFowIDEeMBwGA1UEAwwVQWxwaGEgQnJvd3NlciBDQSBU
+ZXN0MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEZVnGoCu0ysvhG4bAcchKmsPX
+q7Qzq8onop+OzWFnRgXwnj6eygeytdjdYgsBRxfOzXA6c4QWXPsjFqbpopRdWaMy
+MDAwHQYDVR0OBBYEFHzbHj0+/RtKqp3Ys29vBGVuZuAVMA8GA1UdEwEB/wQFMAMB
+Af8wCgYIKoZIzj0EAwIDSAAwRQIgS/u00VwUFyaLYB8i74fvEpQn7YZGikc4I6hQ
+9Y8DnV0CIQDuaEo0QocHZsKbQKdaLR09FoMvCZFkOK6yfehTLKprrQ==
+-----END CERTIFICATE-----\n";
+
+    // basicConstraints CA:FALSE.
+    const LEAF_PEM: &str = "-----BEGIN CERTIFICATE-----
+MIIBbDCCAROgAwIBAgIUSMuvgp2I3igvojeiZzR0cEnMeyMwCgYIKoZIzj0EAwIw
+HjEcMBoGA1UEAwwTU3ludGhldGljIExlYWYgVGVzdDAeFw0yNjEyMDYwNDEwMzha
+Fw0zNjEyMDMwNDEwMzhaMB4xHDAaBgNVBAMME1N5bnRoZXRpYyBMZWFmIFRlc3Qw
+WTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAARlWcagK7TKy+EbhsBxyEqaw9ertDOr
+yiein47NYWdGBfCePp7KB7K12N1iCwFHF87NcDpzhBZc+yMWpumilF1Zoy8wLTAd
+BgNVHQ4EFgQUfNsePT79G0qqndizb28EZW5m4BUwDAYDVR0TAQH/BAIwADAKBggq
+hkjOPQQDAgNHADBEAiBWawFGmezFE4nkKyUVY2GoiD+w5Iiyy6FkYvlnv4pFdgIg
+T799twHQ25JgxaES9vaxBfabXyoZ66zBbfpnb8BsZHc=
+-----END CERTIFICATE-----\n";
+
+    // Values from `openssl x509 -noout -subject -fingerprint -sha256`.
+    const CA_SUBJECT: &str = "CN=Synthetic Browser CA Test";
+    const CA_FINGERPRINT: &str = "d3d18dc2bf7dfffc4b990b01c4febb5cbca185b93dba25de7fa8180fef71924c";
+    const ALPHA_FINGERPRINT: &str =
+        "c24455044c0e1717f27056453c4d6ba2709e8fd8cd8bc44f32d956f0f556b502";
+
+    fn inspect_text(temp: &tempfile::TempDir, text: &str) -> Result<Authority> {
+        let path = temp.path().join("input.pem");
+        fs::write(&path, text)?;
+        inspect(&path)
+    }
+
+    #[test]
+    fn inspect_reports_subject_and_der_fingerprint_for_any_line_ending() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let authority = inspect_text(&temp, CA_PEM)?;
+        assert_eq!(authority.subject, CA_SUBJECT);
+        assert_eq!(authority.fingerprint, CA_FINGERPRINT);
+
+        let crlf = inspect_text(
+            &temp,
+            &format!("\n  {}\r\n\r\n", CA_PEM.replace('\n', "\r\n")),
+        )?;
+        assert_eq!(crlf.fingerprint, CA_FINGERPRINT);
+        assert_eq!(crlf.pem, authority.pem);
+        assert!(!crlf.pem.contains('\r'));
+        Ok(())
+    }
+
+    #[test]
+    fn inspect_rejects_leaf_certificates_and_extra_pem_blocks() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let leaf = inspect_text(&temp, LEAF_PEM)
+            .err()
+            .context("leaf accepted")?;
+        assert_eq!(leaf.to_string(), "The selected certificate is not a CA");
+
+        let key = "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n";
+        for text in [format!("{key}{CA_PEM}"), format!("{CA_PEM}{key}")] {
+            let error = inspect_text(&temp, &text)
+                .err()
+                .context("key block accepted")?;
+            assert!(
+                error.to_string().contains("without private keys"),
+                "{error}"
+            );
+        }
+        assert!(
+            inspect(temp.path()).is_err(),
+            "a directory is not a certificate file"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn inspect_accepts_exactly_128_kib_and_rejects_one_byte_more() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let padded = format!("{CA_PEM}{}", " ".repeat(MAX_PEM_SIZE - CA_PEM.len()));
+        assert_eq!(inspect_text(&temp, &padded)?.fingerprint, CA_FINGERPRINT);
+
+        let error = inspect_text(&temp, &format!("{padded} "))
+            .err()
+            .context("oversized file accepted")?;
+        assert_eq!(error.to_string(), "Certificate file exceeds 128 KiB");
+        Ok(())
+    }
+
+    #[test]
+    fn store_round_trips_under_the_profile_config_directory() -> Result<()> {
+        // The store path comes from XDG_CONFIG_HOME, so the scenario runs in a child process.
+        const CHILD: &str = "BROWSER_CA_STORE_TEST_CHILD";
+        if env::var_os(CHILD).is_some() {
+            return store_round_trip_scenario();
+        }
+        let config = tempfile::tempdir()?;
+        let output = Command::new(env::current_exe()?)
+            .args([
+                "--exact",
+                "ca_store::tests::store_round_trips_under_the_profile_config_directory",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env("XDG_CONFIG_HOME", config.path())
+            .output()?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success(),
+            "{stdout}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(stdout.contains("1 passed"), "{stdout}");
+        Ok(())
+    }
+
+    fn store_round_trip_scenario() -> Result<()> {
+        assert!(list()?.is_empty(), "a missing store lists nothing");
+        let temp = tempfile::tempdir()?;
+        import(&inspect_text(&temp, CA_PEM)?)?;
+        import(&inspect_text(&temp, ALPHA_CA_PEM)?)?;
+        let store = directory();
+        fs::write(store.join("notes.txt"), "not a certificate")?;
+
+        let listed: Vec<_> = list()?
+            .into_iter()
+            .map(|a| (a.subject, a.fingerprint))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                (
+                    "CN=Alpha Browser CA Test".to_owned(),
+                    ALPHA_FINGERPRINT.to_owned()
+                ),
+                (CA_SUBJECT.to_owned(), CA_FINGERPRINT.to_owned()),
+            ]
+        );
+
+        assert!(
+            remove("../prefs").is_err(),
+            "remove accepts only fingerprints"
+        );
+        remove(ALPHA_FINGERPRINT)?;
+        let remaining: Vec<_> = list()?.into_iter().map(|a| a.fingerprint).collect();
+        assert_eq!(remaining, [CA_FINGERPRINT]);
+
+        let stored = store.join(format!("{CA_FINGERPRINT}.pem"));
+        fs::rename(&stored, store.join(format!("{ALPHA_FINGERPRINT}.pem")))?;
+        let error = list().err().context("renamed certificate listed")?;
+        assert!(
+            error.to_string().contains("fingerprint mismatch"),
+            "{error}"
+        );
+        Ok(())
+    }
+
     #[test]
     fn inspect_rejects_multiple_ca_certificates_in_one_file() -> Result<()> {
         let temp = tempfile::tempdir()?;
