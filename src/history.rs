@@ -644,6 +644,28 @@ mod tests {
 
     static NEXT: AtomicU64 = AtomicU64::new(0);
 
+    #[test]
+    fn age_points_use_firefox_bucket_cutoffs_in_whole_days() {
+        const DAY_MS: i64 = 86_400_000;
+        let last_ms_of = |day: i64| (day + 1) * DAY_MS - 1;
+        let points: Vec<_> = [4, 5, 14, 15, 31, 32, 90, 91]
+            .map(|day| (age_points(day * DAY_MS), age_points(last_ms_of(day))))
+            .into();
+        assert_eq!(
+            points,
+            [
+                (100, 100),
+                (70, 70),
+                (70, 70),
+                (50, 50),
+                (50, 50),
+                (30, 30),
+                (30, 30),
+                (10, 10)
+            ]
+        );
+    }
+
     struct TempHistory {
         dir: PathBuf,
         path: PathBuf,
