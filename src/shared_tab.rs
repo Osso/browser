@@ -132,7 +132,6 @@ fn socket_path() -> anyhow::Result<PathBuf> {
     }
     let metadata = fs::symlink_metadata(&runtime).context("inspect XDG_RUNTIME_DIR")?;
     if !metadata.is_dir()
-        || metadata.file_type().is_symlink()
         || metadata.uid() != unsafe { libc::getuid() }
         || metadata.mode() & 0o7777 != 0o700
     {
@@ -147,17 +146,7 @@ fn socket_path() -> anyhow::Result<PathBuf> {
 
 fn prepare_private_directory(path: &Path) -> anyhow::Result<()> {
     match fs::symlink_metadata(path) {
-        Ok(metadata) => {
-            if !metadata.is_dir() || metadata.file_type().is_symlink() {
-                bail!("shared-tab directory is not a real directory");
-            }
-            if metadata.uid() != unsafe { libc::getuid() } {
-                bail!("shared-tab directory has a different owner");
-            }
-            if metadata.mode() & 0o7777 != 0o700 {
-                bail!("shared-tab directory does not have owner-only permissions");
-            }
-        }
+        Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             fs::create_dir(path).context("create shared-tab directory")?;
             fs::set_permissions(path, fs::Permissions::from_mode(0o700))
@@ -165,13 +154,17 @@ fn prepare_private_directory(path: &Path) -> anyhow::Result<()> {
         }
         Err(error) => return Err(error).context("inspect shared-tab directory"),
     }
+    // Verify after creating too: the directory may have been replaced meanwhile.
     let metadata = fs::symlink_metadata(path).context("verify shared-tab directory")?;
-    if !metadata.is_dir()
-        || metadata.file_type().is_symlink()
-        || metadata.uid() != unsafe { libc::getuid() }
-        || metadata.mode() & 0o7777 != 0o700
-    {
-        bail!("shared-tab directory is not private and owner-controlled");
+    // symlink_metadata does not follow links, so a symlink is not a directory.
+    if !metadata.is_dir() {
+        bail!("shared-tab directory is not a real directory");
+    }
+    if metadata.uid() != unsafe { libc::getuid() } {
+        bail!("shared-tab directory has a different owner");
+    }
+    if metadata.mode() & 0o7777 != 0o700 {
+        bail!("shared-tab directory does not have owner-only permissions");
     }
     Ok(())
 }
@@ -637,7 +630,11 @@ mod tests {
         let socket_directory = directory.path().join("browser");
         fs::create_dir(&socket_directory).unwrap();
         fs::set_permissions(&socket_directory, fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(listen(|_tab, _instance, _command, _reply| Ok(())).is_err());
+        let result = listen(|_tab, _instance, _command, _reply| Ok(()));
+        assert_eq!(
+            result.err().unwrap().to_string(),
+            "shared-tab directory does not have owner-only permissions"
+        );
         assert_eq!(
             fs::symlink_metadata(socket_directory).unwrap().mode() & 0o777,
             0o755
