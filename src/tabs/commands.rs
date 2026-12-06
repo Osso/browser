@@ -249,6 +249,35 @@ mod tests {
     }
 
     #[test]
+    fn auto_fold_keeps_recent_open_branches_without_counting_folded_ones() {
+        let mut tree = TabTree::new();
+        for (parent, child) in [(1, 2), (3, 4), (5, 6)] {
+            tree.insert(parent, 0, Placement::PanelEnd);
+            tree.insert(child, 0, Placement::LastChildOf(parent));
+        }
+        let manual = Expansion {
+            auto_fold: false,
+            keep_recent: 0,
+        };
+        tree.expand(1, manual);
+        // Branch 3 is used more recently than branch 1, then folded.
+        tree.expand(3, manual);
+        tree.fold(3);
+        tree.fold(5);
+        tree.expand(
+            5,
+            Expansion {
+                auto_fold: true,
+                keep_recent: 1,
+            },
+        );
+        // Like Sidebery, only open peers compete for the kept slot.
+        assert!(!tree.is_folded(1));
+        assert!(tree.is_folded(3));
+        assert!(!tree.is_folded(5));
+    }
+
+    #[test]
     fn expansion_updates_activity_only_from_the_outermost_fold_to_the_target() {
         let mut tree = TabTree::new();
         tree.insert(1, 0, Placement::PanelEnd);
