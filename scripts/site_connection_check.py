@@ -44,6 +44,19 @@ BUTTON = (
     TOOLBAR_CENTER_Y,
 )
 POPUP_X = ADDRESS_LEFT + STYLE["ADDRESS_PADDING"]
+
+
+def longest_run(rows):
+    """Return the first and last value of the longest run of consecutive integers."""
+    runs = []
+    for row in rows:
+        if runs and row == runs[-1][1] + 1:
+            runs[-1][1] = row
+        else:
+            runs.append([row, row])
+    return max(runs, key=lambda run: run[1] - run[0])
+
+
 POPUP = (
     POPUP_X + seat_px(8),
     TOOLBAR_HEIGHT + seat_px(10),
@@ -301,12 +314,13 @@ class SiteCheck(ToolbarCheck):
             ]
         if not rows:
             raise AssertionError("No filled trust button in the site information popup")
-        bounds = (left + 18, min(rows), right - 18, max(rows) + 1)
+        button_top, button_bottom = longest_run(rows)  # Fingerprint glyphs can also hit both sample columns.
+        bounds = (left + 18, button_top, right - 18, button_bottom + 1)
         label = ocr(image, bounds, psm=7)
         if label != "trust this certificate":
             raise AssertionError(f"Unexpected filled button label: {label!r}")
         self.seat.screenshot("certificate-trust-button")
-        self.seat.click((left + right) // 2, (min(rows) + max(rows)) // 2)
+        self.seat.click((left + right) // 2, (button_top + button_bottom) // 2)
         return label
 
     def approve_certificate(self, first_url, first_request):
