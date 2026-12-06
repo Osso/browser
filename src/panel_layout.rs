@@ -854,6 +854,8 @@ mod tests {
         let decoded: PanelLayout = toml::from_str(&encoded).unwrap();
         assert_eq!(decoded, layout);
         assert!(CustomPanelIcon::parse("file:relative.svg").is_err());
+        assert!(CustomPanelIcon::parse("file:/tmp/research").is_err());
+        assert!(CustomPanelIcon::parse("text:").is_err());
     }
 
     #[test]
@@ -950,6 +952,90 @@ mod tests {
         assert_eq!(
             layout.route_tab(DEFAULT_NAV_LAYOUT, 0, url, None, true),
             Some(other)
+        );
+    }
+
+    #[test]
+    fn equal_rules_follow_the_navigation_layout_and_default_container_rules_match_no_container() {
+        let mut layout = PanelLayout::default();
+        let rule = |container: Option<&str>| MoveRule {
+            container: container.map(str::to_owned),
+            ..MoveRule::default()
+        };
+        let first = layout.insert(Panel {
+            move_rules: vec![rule(Some(""))],
+            ..Panel::default()
+        });
+        let second = layout.insert(Panel {
+            move_rules: vec![rule(Some(""))],
+            ..Panel::default()
+        });
+        let url = "https://example.test/";
+        assert_eq!(
+            layout.route_tab(DEFAULT_NAV_LAYOUT, 0, url, None, true),
+            Some(first)
+        );
+        let second_first = format!("panel-{second} panels");
+        assert_eq!(
+            layout.route_tab(&second_first, 0, url, None, true),
+            Some(second)
+        );
+        // A tab already in its excluded destination stays put.
+        let mut panel = layout.find(0).unwrap().clone();
+        panel.move_rules = vec![rule(Some("work"))];
+        panel.move_excluded_to = Some(0);
+        layout.update(panel);
+        let mut layout_without_matches = layout.clone();
+        for id in [first, second] {
+            let mut panel = layout_without_matches.find(id).unwrap().clone();
+            panel.move_rules.clear();
+            layout_without_matches.update(panel);
+        }
+        assert_eq!(
+            layout_without_matches.route_tab(DEFAULT_NAV_LAYOUT, 0, url, None, true),
+            None
+        );
+    }
+
+    #[test]
+    fn restoring_a_low_panel_id_keeps_the_higher_next_id() {
+        let mut layout = PanelLayout::default();
+        let added: Vec<_> = (0..3).map(|_| layout.insert(Panel::default())).collect();
+        let low = layout.find(1).unwrap().clone();
+        layout.remove(1);
+        assert_eq!(layout.restore_missing_panel(low), Ok(1));
+        let fresh = layout.insert(Panel::default());
+        assert!(
+            added.iter().all(|&id| id < fresh),
+            "{fresh} reuses {added:?}"
+        );
+        assert_eq!(layout.validate(), Ok(()));
+    }
+
+    #[test]
+    fn validation_rejects_ids_at_next_id_and_repeated_navigation_entries() {
+        let layout = PanelLayout::default();
+        let saved = toml::Value::try_from(&layout).unwrap();
+        let edited = |edit: &dyn Fn(&mut toml::value::Table)| {
+            let mut value = saved.clone();
+            edit(value.as_table_mut().unwrap());
+            value.try_into::<PanelLayout>().unwrap().validate()
+        };
+        let top = layout.panels().iter().map(|panel| panel.id).max().unwrap();
+        assert!(
+            edited(&|table| {
+                table.insert("next_id".into(), toml::Value::Integer(top as i64));
+            })
+            .is_err()
+        );
+        let mut order: Vec<_> = layout.expanded_nav_ids();
+        order.push(order[0]);
+        let order = toml::Value::try_from(order).unwrap();
+        assert!(
+            edited(&|table| {
+                table.insert("nav_order".into(), order.clone());
+            })
+            .is_err()
         );
     }
 
