@@ -1,10 +1,12 @@
 //! Same-tab view replacement for site routing and manual container changes.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use glib::object::ObjectExt as _;
 use wpe_platform::ViewExt as _;
-use wpe_webkit::{WebView, WebViewExt as _};
+use wpe_webkit::{LoadEvent, WebView, WebViewExt as _};
 
 use crate::containers::{ContainerId, Containers};
 use crate::presenter::WaylandObject;
@@ -206,27 +208,46 @@ impl EngineState {
 
 impl OpenHooks {
     pub(super) fn connect_site_routes(&self, tab: TabId, web_view: &WebView) {
+        // A redirect blocked in WebKit's resource loader fails with the pre-redirect URL,
+        // and load-changed REDIRECTED may not fire. The view URI still reports the redirect
+        // target, so remember the latest URI the uncommitted load showed.
+        let redirected = Rc::new(RefCell::new(None::<String>));
+        let state = redirected.clone();
+        web_view.connect_load_changed(move |_, event| {
+            if matches!(event, LoadEvent::Started | LoadEvent::Committed) {
+                state.take();
+            }
+        });
+        let state = redirected.clone();
+        web_view.connect_uri_notify(move |view| {
+            if let Some(uri) = view.uri().filter(|uri| !uri.is_empty()) {
+                state.replace(Some(uri.into()));
+            }
+        });
         let hooks = self.clone();
         web_view.connect_load_failed(move |source, _, url, error| {
-            hooks.queue_site_route(tab, source, url, error)
+            let redirect = redirected.take();
+            let candidates = [Some(url), redirect.as_deref()];
+            hooks.queue_site_route(tab, source, candidates.into_iter().flatten(), error)
         });
     }
 
-    fn queue_site_route(
+    fn queue_site_route<'a>(
         &self,
         tab: TabId,
         source: &WebView,
-        url: &str,
+        candidates: impl IntoIterator<Item = &'a str>,
         error: &glib::Error,
     ) -> bool {
         if !error.matches(BLOCKED_BY_CONTENT_FILTER) {
             return false;
         }
         let config = self.containers.borrow();
-        let Some(container) = config
-            .assigned(url)
-            .filter(|id| Some(*id) != self.container.as_ref())
-        else {
+        let routed = candidates.into_iter().find_map(|url| {
+            let container = config.assigned(url)?;
+            (Some(container) != self.container.as_ref()).then_some((url, container))
+        });
+        let Some((url, container)) = routed else {
             return false;
         };
         let route = SiteRoute {

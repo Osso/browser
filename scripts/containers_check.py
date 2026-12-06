@@ -225,6 +225,21 @@ def check_redirect(check):
     check.requests.expect_one("redirect-destination", cookie="identity=ALPHA")
 
 
+def check_symbol_subdomain_redirect(check):
+    # A new tab's first load redirects to a site subdomain. WebKit reports the blocked redirect
+    # with the origin URL, and WHATWG hosts allow labels such as "a~b".
+    check.open_reddit()
+    host = f"a~b.localhost:{check.requests.port}"
+    to = f"http://{host}/probe?" + urlencode(
+        dict(title="Maple", tag="symbol-destination", receipt=check.receipt + 1))
+    check.go("Maple", "EMPTY", redirect=to, tag="symbol-origin")
+    image, rows = check.expect_rows("Ember", "Delta", "Maple", label="symbol-subdomain-routes-to-site")
+    check.mark(image, rows["Maple"], ORANGE, 3)
+    check.requests.expect_one("symbol-origin", cookie="identity=BETA")
+    destination = [entry for entry in check.requests.entries if entry["tag"] == "symbol-destination"]
+    require([entry["host"] for entry in destination] == [host], f"symbol subdomain requests: {destination!r}")
+
+
 def restart_and_read(check):
     check.go("Atlas", "EMPTY", tag="temporary-cleared")
     check.requests.expect_one("temporary-cleared")
@@ -354,7 +369,8 @@ def main():
     profile = out / "profile"
     write_first_profile(profile)
     with fixture_server(out) as requests:
-        actions = (route_from_shared, check_open_and_pin, check_isolation, check_redirect)
+        actions = (route_from_shared, check_open_and_pin, check_isolation, check_redirect,
+                   check_symbol_subdomain_redirect)
         run_seat(args.binary, out / "01-write", profile, requests, actions, itp="true")
         prefs = profile / "config/browser/prefs.toml"
         prefs.write_text(PREFS + '"privacy.tracking_prevention" = false\n')
