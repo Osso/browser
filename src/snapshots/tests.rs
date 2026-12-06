@@ -976,6 +976,11 @@ fn snapshot_defaults_and_export_keep_calendar_tokens_and_tree_depth() {
         format!("Sidebery/snapshot-{date}")
     );
     assert!(export_base(&saved, "../outside").is_err());
+    // Like Sidebery, empty segments are dropped, so a leading slash stays under Downloads.
+    assert_eq!(
+        export_base(&saved, "/Sidebery//nightly\\copy").unwrap(),
+        "Sidebery/nightly/copy"
+    );
     let flat_headings = saved.markdown(prefs.bool("snapshots.markdown_full_tree"));
     assert!(flat_headings.contains("\n### Tabs\n"));
     assert!(flat_headings.contains("\n    - [Cedar](<https://example.net/11>)\n"));
