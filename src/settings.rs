@@ -262,6 +262,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn search_shortcut_reads_modifiers_case_insensitively_and_one_key() {
+        let parts = |text| SearchShortcut::parse(text).map(|s| (s.ctrl, s.alt, s.meta, s.key));
+        assert_eq!(parts(" Ctrl + ALT + F "), Some((true, true, false, "F")));
+        assert_eq!(parts("cmd+k"), Some((false, false, true, "k")));
+        assert_eq!(parts("Win+k"), Some((false, false, true, "k")));
+        for invalid in ["ctrl", "ctrl+a+b", "ctrl+ab", "shift+a"] {
+            assert_eq!(parts(invalid), None, "{invalid}");
+        }
+    }
+
+    #[test]
     fn window_title_uses_sidebery_defaults_and_expands_the_panel_prefix() {
         use crate::prefs::PrefValue;
 

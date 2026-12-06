@@ -106,7 +106,7 @@ mod tests {
     #[test]
     fn saved_clipboard_tree_keeps_nested_folders_html_and_markdown_links() {
         let entries = parse_bookmark_clipboard(concat!(
-            "Research\n  - [Named](https://example.test/one)\n  Notes\n    ",
+            "Research\n  - [Named](https://example.test/one)\n  - Notes\n    ",
             "<a href=\"https://example.test/two\">HTML</a>\n",
             "Unused\n  Just a label\nhttps://example.test/end\n"
         ));
@@ -121,7 +121,10 @@ mod tests {
         );
         let children = tree.children(root[0].id);
         assert_eq!(children[0].url.as_deref(), Some("https://example.test/one"));
-        assert_eq!(children[1].kind, Kind::Folder);
+        assert_eq!(
+            (children[1].kind, children[1].title.as_str()),
+            (Kind::Folder, "Notes")
+        );
         let nested = tree.children(children[1].id);
         assert_eq!(
             (nested[0].title.as_str(), nested[0].url.as_deref()),
