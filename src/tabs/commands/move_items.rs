@@ -364,9 +364,13 @@ mod tests {
         tree.insert(10, 1, Placement::PanelEnd);
         tree.insert(11, 1, Placement::LastChildOf(10));
         tree.insert(20, 1, Placement::PanelEnd);
+        // A pin in the same panel is not a tab-list anchor.
+        tree.insert(30, 1, Placement::PanelStart);
+        tree.set_pinned(30, true);
         let ids = tree.command_move_ids(&[10, 20]);
         assert_eq!(tree.move_command_tabs_to_edge(&ids, 1, true), [10, 20]);
         assert_eq!(tree.panel_tab_ids(1, false), [10, 20, 11]);
+        assert_eq!(tree.pinned(), [30]);
         assert_eq!(tree.parent(11), None);
         assert_eq!(tree.move_command_tabs_to_edge(&ids, 1, false), [10, 20]);
         assert_eq!(tree.panel_tab_ids(1, false), [11, 10, 20]);
