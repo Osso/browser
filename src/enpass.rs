@@ -616,6 +616,11 @@ mod tests {
         assert!(!valid_rp_id("github.io", "tenant.github.io"));
         assert!(!valid_rp_id("127.0.0.1", "127.0.0.1"));
         assert!(valid_rp_id("google.com", "accounts.google.com"));
+        // DNS labels are at most 63 bytes.
+        for (length, accepted) in [(63, true), (64, false)] {
+            let rp = format!("{}.example.com", "a".repeat(length));
+            assert_eq!(valid_rp_id(&rp, &format!("login.{rp}")), accepted);
+        }
     }
 
     fn fixture_request() -> Request {
@@ -644,6 +649,7 @@ mod tests {
         for page in [
             r#"{"document_origin":"https://example.com","challenge":"AAECAwQFBgcICQoLDA0ODw","rp_id":"other.com"}"#,
             r#"{"document_origin":"https://example.com","challenge":"AAECAwQFBgcICQoLDA0ODw","allow_credentials":["AQ=="]}"#,
+            r#"{"document_origin":"https://example.com","challenge":"AAECAwQFBgcICQoLDA0ODw","allow_credentials":[""]}"#,
             r#"{"document_origin":"https://example.com","challenge":"not+base64+not+base64+not"}"#,
         ] {
             let page = serde_json::from_str(page).unwrap();
