@@ -63,6 +63,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn empty_data_home_selects_the_home_profile() {
+        assert_eq!(
+            profile_history_path(Some("".into()), Some("/h".into())),
+            Some(PathBuf::from("/h/.local/share/browser/history.jsonl"))
+        );
+    }
+
+    #[test]
+    fn missing_history_resolves_through_symlinked_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        fs::create_dir(&real).unwrap();
+        std::os::unix::fs::symlink(&real, dir.path().join("link")).unwrap();
+        let path = dir.path().join("link/browser/history.jsonl");
+        assert_eq!(
+            canonical_history_path(&path).unwrap(),
+            real.canonicalize().unwrap().join("browser/history.jsonl")
+        );
+        assert!(real.join("browser").is_dir());
+    }
+
+    #[test]
+    fn a_bare_missing_file_name_resolves_in_the_working_directory() {
+        let name = "missing-history-access-test.jsonl";
+        assert_eq!(
+            canonical_history_path(Path::new(name)).unwrap(),
+            std::env::current_dir()
+                .unwrap()
+                .canonicalize()
+                .unwrap()
+                .join(name)
+        );
+    }
+
+    #[test]
     fn history_import_lock_survives_atomic_file_replacement() {
         let dir = tempfile::tempdir().unwrap();
         let history = dir.path().join("history.jsonl");
