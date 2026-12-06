@@ -839,6 +839,32 @@ mod tests {
     }
 
     #[test]
+    fn delivers_replies_at_exact_size_limit() {
+        // Both envelopes, `{"ok":true,"result":""}` and `{"error":"","ok":false}`, are 23 bytes.
+        let text = "a".repeat(MAX_REPLY_BYTES - 23);
+        for (result, expected) in [
+            (Ok(text.clone()), json!({"ok": true, "result": text})),
+            (Err(text.clone()), json!({"ok": false, "error": text})),
+        ] {
+            let (client, mut server) = UnixStream::pair().unwrap();
+            server.set_write_timeout(Some(IO_TIMEOUT)).unwrap();
+            // A 1 MiB reply exceeds the socket buffer, so read while writing.
+            let reader = std::thread::spawn(move || {
+                let mut response = String::new();
+                BufReader::new(client)
+                    .read_to_string(&mut response)
+                    .unwrap();
+                response
+            });
+            write_response(&mut server, result).unwrap();
+            drop(server);
+            let response = reader.join().unwrap();
+            assert_eq!(response.len(), MAX_REPLY_BYTES + 1);
+            assert_eq!(serde_json::from_str::<Value>(&response).unwrap(), expected);
+        }
+    }
+
+    #[test]
     fn bounds_success_and_error_replies() {
         for (result, expected) in [
             (Ok("a".repeat(MAX_REPLY_BYTES)), "reply exceeds size limit"),
