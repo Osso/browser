@@ -160,6 +160,38 @@ mod tests {
     }
 
     #[test]
+    fn moved_branches_start_without_activity_in_the_target_window() {
+        let manual = Expansion {
+            auto_fold: false,
+            keep_recent: 0,
+        };
+        let mut source = TabTree::new();
+        source.insert(10, 0, Placement::PanelEnd);
+        source.insert(11, 0, Placement::LastChildOf(10));
+        for _ in 0..3 {
+            source.expand(10, manual);
+        }
+        let mut target = TabTree::new();
+        for (parent, child) in [(1, 2), (3, 4)] {
+            target.insert(parent, 0, Placement::PanelEnd);
+            target.insert(child, 0, Placement::LastChildOf(parent));
+        }
+        target.expand(1, manual);
+        target.append_tabs(source.detach_tabs(&[10, 11]));
+        target.expand(
+            3,
+            Expansion {
+                auto_fold: true,
+                keep_recent: 1,
+            },
+        );
+        // Source activity counts are not comparable with this window's counts.
+        assert!(!target.is_folded(1));
+        assert!(target.is_folded(10));
+        assert!(!target.is_folded(3));
+    }
+
+    #[test]
     fn moving_the_last_tab_empties_the_source_and_appends_the_tab() {
         let mut source = TabTree::new();
         source.insert(1, 2, Placement::PanelEnd);
