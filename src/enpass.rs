@@ -602,6 +602,13 @@ mod tests {
         ] {
             assert!(!valid_rp_id(rp, host), "{rp}");
         }
+        // WHATWG accepts these hosts, but their labels are not valid DNS names.
+        for (rp, host) in [
+            ("-example.com", "login.-example.com"),
+            ("example-.com", "login.example-.com"),
+        ] {
+            assert!(!valid_rp_id(rp, host), "{rp}");
+        }
         assert!(valid_rp_id("localhost", "localhost"));
         assert!(!valid_rp_id("localhost", "evil.localhost"));
         assert!(!valid_rp_id("com", "accounts.google.com"));

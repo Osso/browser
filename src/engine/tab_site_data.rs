@@ -114,6 +114,11 @@ mod tests {
         assert_eq!(domain, "example.co.uk");
         assert!(matches_cookie_domain(".example.co.uk", &domain));
         assert!(matches_cookie_domain("account.example.co.uk", &domain));
+        assert!(matches_cookie_domain("Account.EXAMPLE.co.uk", &domain));
+        assert_eq!(
+            cookie_domain("https://shop.example.co.uk./"),
+            Some(domain.clone())
+        );
         assert!(!matches_cookie_domain("other-example.co.uk", &domain));
         assert!(!matches_cookie_domain("co.uk", &domain));
         assert_eq!(

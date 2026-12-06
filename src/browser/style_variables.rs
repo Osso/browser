@@ -90,7 +90,7 @@ mod tests {
 
     #[test]
     fn declarations_apply_to_independent_surfaces_and_reset_to_defaults() {
-        let style = StyleVariables::parse("--frame-bg: #2a4; --active-el-bg: #fa03;").unwrap();
+        let style = StyleVariables::parse("--frame-bg: #2a4; --active-el-bg : #fa03;").unwrap();
         const FRAME: u32 = 0x22aa44;
         const ACTIVE: u32 = 0xffaa0033;
         assert_eq!(style.frame_bg, Some(rgb(FRAME)));
