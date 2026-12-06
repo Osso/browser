@@ -1,82 +1,44 @@
-use super::{PrefEntry, PrefKind, PrefValueRef};
+use super::{PrefEntry, boolean, choice, integer};
 
 const POSITIONS: &[&str] = &["general", "btn", "start", "end"];
 
-const fn toggle(name: &'static str, default: bool, description: &'static str) -> PrefEntry {
-    PrefEntry {
-        name,
-        kind: PrefKind::Bool,
-        default: PrefValueRef::Bool(default),
-        description,
-    }
-}
-
-const fn number(
-    name: &'static str,
-    default: i64,
-    min: i64,
-    max: i64,
-    description: &'static str,
-) -> PrefEntry {
-    PrefEntry {
-        name,
-        kind: PrefKind::Int { min, max },
-        default: PrefValueRef::Int(default),
-        description,
-    }
-}
-
-const fn choice(
-    name: &'static str,
-    default: &'static str,
-    options: &'static [&'static str],
-    description: &'static str,
-) -> PrefEntry {
-    PrefEntry {
-        name,
-        kind: PrefKind::Choice(options),
-        default: PrefValueRef::Str(default),
-        description,
-    }
-}
-
 pub(super) static ENTRIES: &[PrefEntry] = &[
-    toggle(
+    boolean(
         "keybindings.selectActiveTabFirst",
         true,
         "Select the active tab on the first keyboard selection step.",
     ),
-    toggle(
+    boolean(
         "keybindings.selectCyclic",
         false,
         "Wrap keyboard selection around the ends of the tab list.",
     ),
-    toggle(
+    boolean(
         "sidebar.selection_count",
         true,
         "Show the number of selected sidebar items.",
     ),
-    toggle(
+    boolean(
         "mouse.autoMenuMultiSel",
         true,
         "Open the tab menu when releasing the right button after a selection sweep.",
     ),
-    toggle(
+    boolean(
         "mouse.ctrlSelAct",
         true,
         "Include the active tab in a new Ctrl-click selection of the same type.",
     ),
-    toggle(
+    boolean(
         "mouse.shiftSelAct",
         true,
         "Start a new Shift-click range at the active tab when it is shown.",
     ),
-    toggle(
+    boolean(
         "mouse.scrollThroughTabsSkipDiscarded",
         true,
         "Skip unloaded tabs when cycling with the wheel.",
     ),
-    toggle(
+    boolean(
         "mouse.tabsSecondClickActPrevNoUnload",
         true,
         "Skip unloaded tabs when clicking the active tab to go back.",
@@ -112,22 +74,22 @@ pub(super) static ENTRIES: &[PrefEntry] = &[
         &["switch_panels", "switch_act_tabs", "none"],
         "Horizontal wheel action in the sidebar.",
     ),
-    toggle(
+    boolean(
         "mouse.onePanelSwitchPerScroll",
         false,
         "Limit each horizontal gesture to one panel switch in the same direction.",
     ),
-    toggle(
+    boolean(
         "mouse.wheelAccumulationX",
         true,
         "Combine small horizontal wheel deltas.",
     ),
-    toggle(
+    boolean(
         "mouse.wheelAccumulationY",
         true,
         "Combine small vertical wheel deltas.",
     ),
-    number(
+    integer(
         "mouse.navSwitchPanelsDelay",
         128,
         0,
@@ -140,70 +102,70 @@ pub(super) static ENTRIES: &[PrefEntry] = &[
         &["panel", "global", "psp", "psg", "none"],
         "Vertical wheel action: panel, global, or preselect within a panel (psp) or globally (psg).",
     ),
-    toggle(
+    boolean(
         "mouse.scrollThroughTabsGlobPinIsolate",
         false,
         "Skip globally pinned tabs when cycling over the tab list.",
     ),
-    toggle(
+    boolean(
         "mouse.scrollThroughVisibleTabs",
         true,
         "Do not cycle to descendants hidden in folded branches.",
     ),
-    toggle(
+    boolean(
         "mouse.scrollThroughTabsExceptOverflow",
         true,
         "Scroll the list normally when its content overflows.",
     ),
-    toggle(
+    boolean(
         "mouse.scrollThroughTabsCyclic",
         false,
         "Wrap from the last tab to the first and vice versa.",
     ),
-    number(
+    integer(
         "mouse.scrollThroughTabsScrollArea",
         0,
         -1000,
         1000,
         "Reserve pixels on the right (positive) or left (negative) for normal scrolling.",
     ),
-    toggle(
+    boolean(
         "mouse.scrollThroughTabsPreselAct",
         false,
         "Start preselection on the active tab.",
     ),
-    number(
+    integer(
         "mouse.scrollThroughTabsPreselDelay",
         0,
         0,
         5000,
         "Minimum interval between wheel preselection steps, in milliseconds.",
     ),
-    toggle(
+    boolean(
         "mouse.multipleMiddleClose",
         false,
         "Hold the middle button and sweep across tab rows to close a range on release.",
     ),
-    number(
+    integer(
         "mouse.longClickDelay",
         500,
         0,
         5000,
         "Time to hold a tab to trigger its long-click action, in milliseconds.",
     ),
-    toggle(
+    boolean(
         "mouse.wheelThreshold",
         false,
         "Require a minimum touchpad delta before a wheel action.",
     ),
-    number(
+    integer(
         "mouse.wheelThresholdX",
         10,
         0,
         1000,
         "Touchpad threshold for horizontal wheel gestures.",
     ),
-    number(
+    integer(
         "mouse.wheelThresholdY",
         60,
         0,
@@ -229,22 +191,22 @@ pub(super) static ENTRIES: &[PrefEntry] = &[
         ],
         "Action for double-clicking a tab.",
     ),
-    toggle(
+    boolean(
         "mouse.tabsSecondClickActPrev",
         false,
         "Click the active tab to return to the previous active tab.",
     ),
-    toggle(
+    boolean(
         "mouse.tabsSecondClickActPrevPanelOnly",
         false,
         "Limit active-tab click switching to the current panel.",
     ),
-    toggle(
+    boolean(
         "mouse.activateOnMouseUp",
         true,
         "Activate a tab on button release rather than on press.",
     ),
-    toggle(
+    boolean(
         "mouse.tabCloseOnMouseUp",
         true,
         "Close a tab with the close button on release rather than on press.",
@@ -363,7 +325,7 @@ pub(super) static ENTRIES: &[PrefEntry] = &[
         &["convert", "none"],
         "Action for middle-clicking a Bookmarks panel button.",
     ),
-    toggle(
+    boolean(
         "keybindings.loopPanelsIgnoreHidden",
         false,
         "Skip hidden panels when looping through panels with a shortcut.",

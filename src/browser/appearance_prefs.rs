@@ -1,56 +1,9 @@
 //! Preference entries for the sidebar appearance and tab adornments.
 
-use super::{PrefEntry, PrefKind, PrefValueRef};
+use super::{PrefEntry, boolean, choice, integer, text};
 
 #[path = "config_backup.rs"]
 mod backup;
-
-const fn boolean(name: &'static str, default: bool, description: &'static str) -> PrefEntry {
-    PrefEntry {
-        name,
-        kind: PrefKind::Bool,
-        default: PrefValueRef::Bool(default),
-        description,
-    }
-}
-
-const fn integer(
-    name: &'static str,
-    default: i64,
-    min: i64,
-    max: i64,
-    description: &'static str,
-) -> PrefEntry {
-    PrefEntry {
-        name,
-        kind: PrefKind::Int { min, max },
-        default: PrefValueRef::Int(default),
-        description,
-    }
-}
-
-const fn text(name: &'static str, default: &'static str, description: &'static str) -> PrefEntry {
-    PrefEntry {
-        name,
-        kind: PrefKind::String,
-        default: PrefValueRef::Str(default),
-        description,
-    }
-}
-
-const fn choice(
-    name: &'static str,
-    default: &'static str,
-    values: &'static [&'static str],
-    description: &'static str,
-) -> PrefEntry {
-    PrefEntry {
-        name,
-        kind: PrefKind::Choice(values),
-        default: PrefValueRef::Str(default),
-        description,
-    }
-}
 
 pub(super) const ENTRIES: &[PrefEntry] = &[
     boolean(

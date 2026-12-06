@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-use super::{PrefEntry, PrefKind, PrefValueRef, sidebar_bool};
+use super::{PrefEntry, boolean, text};
 
 pub(crate) const TAB_LAYOUT: &str = "menu.tab_layout";
 pub(crate) const PANEL_LAYOUT: &str = "menu.tab_panel_layout";
@@ -123,51 +123,42 @@ const PANEL_ACTIONS: &[&str] = &[
 const MAX_SUBMENU_DEPTH: usize = 4;
 
 pub(super) static ENTRIES: &[PrefEntry] = &[
-    sidebar_bool(
+    boolean(
         "menu.show_disabled",
         true,
         "Show unavailable context menu actions.",
     ),
-    sidebar_bool(
+    boolean(
         "menu.show_icons",
         true,
         "Show icons and color swatches in context menus.",
     ),
-    string(
+    text(
         IGNORE_CONTAINERS,
         "",
         "Hide named containers in context menus: comma-separated names or /regex/ patterns.",
     ),
-    string(
+    text(
         TAB_LAYOUT,
         TAB_DEFAULT,
         "Tab menu: reorder IDs, use '-' for a divider, or add {\"name\":\"More\",\"items\":[\"paste\"]}. Optional IDs include color, group, flatten, copy_titles, open_copy, copy_in_window, copy_templates, paste, clear_site_data, unload_others, dedupe, close_descendants, close_branch, close_above, close_below, and close_others. Reset restores defaults.",
     ),
-    string(
+    text(
         PANEL_LAYOUT,
         PANEL_DEFAULT,
         "Tab-panel menu: reorder IDs, use '-' for a divider, or add {\"name\":\"More\",\"items\":[\"paste\"]}. Optional ID: paste. Reset restores defaults.",
     ),
-    string(
+    text(
         BOOKMARK_LAYOUT,
         BOOKMARK_DEFAULT,
         "Bookmark context menu layout.",
     ),
-    string(
+    text(
         BOOKMARK_PANEL_LAYOUT,
         BOOKMARK_PANEL_DEFAULT,
         "Bookmark-panel context menu layout.",
     ),
 ];
-
-const fn string(name: &'static str, default: &'static str, description: &'static str) -> PrefEntry {
-    PrefEntry {
-        name,
-        kind: PrefKind::String,
-        default: PrefValueRef::Str(default),
-        description,
-    }
-}
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(untagged, deny_unknown_fields)]

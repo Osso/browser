@@ -73,29 +73,7 @@ struct PrefEntry {
     description: &'static str,
 }
 
-const fn panel_container_pref(name: &'static str) -> PrefEntry {
-    PrefEntry {
-        name,
-        kind: PrefKind::String,
-        default: PrefValueRef::Str(""),
-        description: "Container ID from containers.toml for new tabs in this panel. Empty means no container.",
-    }
-}
-
-#[path = "browser/appearance_prefs.rs"]
-mod appearance;
-mod bookmarks;
-
-const fn string_pref(name: &'static str, description: &'static str) -> PrefEntry {
-    PrefEntry {
-        name,
-        kind: PrefKind::String,
-        default: PrefValueRef::Str(""),
-        description,
-    }
-}
-
-const fn sidebar_bool(name: &'static str, default: bool, description: &'static str) -> PrefEntry {
+const fn boolean(name: &'static str, default: bool, description: &'static str) -> PrefEntry {
     PrefEntry {
         name,
         kind: PrefKind::Bool,
@@ -103,6 +81,56 @@ const fn sidebar_bool(name: &'static str, default: bool, description: &'static s
         description,
     }
 }
+
+const fn integer(
+    name: &'static str,
+    default: i64,
+    min: i64,
+    max: i64,
+    description: &'static str,
+) -> PrefEntry {
+    PrefEntry {
+        name,
+        kind: PrefKind::Int { min, max },
+        default: PrefValueRef::Int(default),
+        description,
+    }
+}
+
+const fn choice(
+    name: &'static str,
+    default: &'static str,
+    options: &'static [&'static str],
+    description: &'static str,
+) -> PrefEntry {
+    PrefEntry {
+        name,
+        kind: PrefKind::Choice(options),
+        default: PrefValueRef::Str(default),
+        description,
+    }
+}
+
+const fn text(name: &'static str, default: &'static str, description: &'static str) -> PrefEntry {
+    PrefEntry {
+        name,
+        kind: PrefKind::String,
+        default: PrefValueRef::Str(default),
+        description,
+    }
+}
+
+const fn panel_container_pref(name: &'static str) -> PrefEntry {
+    text(
+        name,
+        "",
+        "Container ID from containers.toml for new tabs in this panel. Empty means no container.",
+    )
+}
+
+#[path = "browser/appearance_prefs.rs"]
+mod appearance;
+mod bookmarks;
 
 static PREFS: &[PrefEntry] = &[
     panel_container_pref(PANEL_CONTAINER_PREFS[0]),
@@ -190,35 +218,37 @@ static PREFS: &[PrefEntry] = &[
         default: PrefValueRef::Str(""),
         description: "Optional prefix after the equals sign for Move tab to panel queries.",
     },
-    sidebar_bool(
+    boolean(
         "omnibox.reopen_in_container",
         true,
         "Offer Reopen tab in container commands after the equals sign.",
     ),
-    string_pref(
+    text(
         "omnibox.reopen_in_container_prefix",
+        "",
         "Optional prefix for Reopen tab in container commands.",
     ),
-    sidebar_bool(
+    boolean(
         "omnibox.move_to_group",
         true,
         "Offer Move tab to group commands after the equals sign.",
     ),
-    string_pref(
+    text(
         "omnibox.move_to_group_prefix",
+        "",
         "Optional prefix for Move tab to group commands.",
     ),
-    sidebar_bool(
+    boolean(
         "containers.sort_by_name",
         false,
         "Sort container choices alphabetically instead of in creation order.",
     ),
-    sidebar_bool(
+    boolean(
         "tabs.reopen_new_tab_in_container",
         false,
         "Apply the panel container when a blank new tab makes its first web request.",
     ),
-    sidebar_bool(
+    boolean(
         "tabs.follow_automatic_move",
         true,
         "Switch to the destination panel when a rule moves the active tab.",
@@ -313,12 +343,12 @@ static PREFS: &[PrefEntry] = &[
         default: PrefValueRef::Str("none"),
         description: "Action for clicking the active Bookmarks panel again.",
     },
-    sidebar_bool(
+    boolean(
         "sidebar.hide_unloaded_panels",
         false,
         "Move panels that contain only unloaded tabs to the hidden panels picker.",
     ),
-    sidebar_bool(
+    boolean(
         "tabs.show_new_tab_buttons",
         true,
         "Show the sidebar new-tab button and shortcuts.",
@@ -329,32 +359,32 @@ static PREFS: &[PrefEntry] = &[
         default: PrefValueRef::Str("after_tabs"),
         description: "Place the new-tab bar after the tabs or at the bottom of the sidebar.",
     },
-    sidebar_bool(
+    boolean(
         "sidebar.nav_inline",
         true,
         "Keep sidebar navigation on one row and put overflow in the picker.",
     ),
-    sidebar_bool(
+    boolean(
         "sidebar.nav_counts",
         true,
         "Show nonzero tab counts on panel buttons.",
     ),
-    sidebar_bool(
+    boolean(
         "sidebar.skip_empty_panels",
         false,
         "Skip empty panels when cycling with the wheel.",
     ),
-    sidebar_bool(
+    boolean(
         "sidebar.subpanel_bookmarks",
         true,
         "Show Bookmarks in the sidebar footer unless it is in the navigation layout.",
     ),
-    sidebar_bool(
+    boolean(
         "sidebar.subpanel_history",
         true,
         "Show History in the sidebar footer unless it is in the navigation layout.",
     ),
-    sidebar_bool(
+    boolean(
         "sidebar.subpanel_recently_closed",
         true,
         "Show Recently closed in the sidebar footer unless it is in the navigation layout.",
