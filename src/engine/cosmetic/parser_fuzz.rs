@@ -74,7 +74,7 @@ impl Case {
         }
     }
 
-    fn urls(&self) -> [(String, bool); 6] {
+    fn urls(&self) -> [(String, bool); 8] {
         let host = self.host;
         let disabled = &self.disabled;
         [
@@ -84,6 +84,9 @@ impl Case {
             (format!("https://sub.{disabled}:443/ad"), false),
             (format!("https://not{disabled}/"), true),
             (format!("https://{host}.invalid/"), false),
+            // WHATWG hosts allow symbol characters in subdomain labels.
+            (format!("https://a~b.{host}/"), true),
+            (format!("https://x!y.{disabled}/"), false),
         ]
     }
 }
