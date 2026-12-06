@@ -465,6 +465,34 @@ mod tests {
     }
 
     #[test]
+    fn badge_rule_options_accept_placeholders_bounds_and_trailing_separators() {
+        // `value:.` shows an empty dot badge; stray separators are ignored.
+        let dot = read_rule("value:.; urgent; ;").unwrap();
+        assert_eq!(dot.badge(&tab()).unwrap().value, Some(" "));
+        // Zero disables the idle requirement; the threshold itself qualifies.
+        let no_idle = read_rule("minIdleTime:0; value:x").unwrap();
+        let fresh = BadgeInput {
+            title_idle: None,
+            ..tab()
+        };
+        assert!(no_idle.badge(&fresh).is_some());
+        let exact = read_rule("minIdleTime:8000; value:x").unwrap();
+        assert!(exact.badge(&tab()).is_some());
+        // Naming both pinned and normal matches either; normal alone excludes pins.
+        let both = read_rule("pinned; normal; value:x").unwrap();
+        assert!(both.badge(&tab()).is_some());
+        assert!(
+            read_rule("normal; value:x")
+                .unwrap()
+                .badge(&tab())
+                .is_none()
+        );
+        // A URL capture wins over a title capture.
+        let captures = read_rule(r"url:/(?<v>inbox); title:\((?<v>\d+)\)").unwrap();
+        assert_eq!(captures.badge(&tab()).unwrap().value, Some("inbox"));
+    }
+
+    #[test]
     fn first_matching_badge_rule_takes_precedence_over_later_rules() {
         let specific = read_rule(r"title:^\((?<v>\d+)\); urgent").unwrap();
         let general = read_rule(r"url:mail\.example; value:Mail").unwrap();

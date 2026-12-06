@@ -1162,6 +1162,22 @@ mod tests {
     }
 
     #[test]
+    fn integer_range_includes_both_bounds() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
+        for value in [0, 20] {
+            prefs
+                .set("history.suggestions", PrefValue::Int(value))
+                .unwrap();
+            assert_eq!(prefs.int("history.suggestions"), value);
+        }
+        assert_eq!(
+            prefs.set("history.suggestions", PrefValue::Int(21)),
+            Err("value 21 is outside 0..=20".into())
+        );
+    }
+
+    #[test]
     #[should_panic(expected = "preference history.suggestions is not boolean")]
     fn reading_integer_as_boolean_panics() {
         let directory = tempfile::tempdir().unwrap();
