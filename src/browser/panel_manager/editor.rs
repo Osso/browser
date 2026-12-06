@@ -631,7 +631,17 @@ mod rule_parser_fuzz;
 
 #[cfg(test)]
 mod tests {
-    use super::{Containers, format_shortcut, parse_shortcuts};
+    use super::{Containers, format_rule, format_shortcut, parse_rule, parse_shortcuts};
+
+    #[test]
+    fn move_rule_without_a_url_keeps_its_short_container_form() {
+        for text in [
+            "off:top:container:work",
+            "container:work@https://example.com/",
+        ] {
+            assert_eq!(format_rule(&parse_rule(text)), text);
+        }
+    }
 
     #[test]
     fn panel_shortcut_parses_a_plain_url_and_rejects_an_unknown_container() {

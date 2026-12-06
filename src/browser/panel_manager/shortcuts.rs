@@ -119,7 +119,8 @@ mod tests {
                 ..Container::draft()
             })
             .unwrap();
-        let raw = r#"["https://example.org/work,Work Profile", "", "firefox-default", "https://example.org/news"]"#;
+        // Sidebery trims each comma part; a blank entry is a line break.
+        let raw = r#"["https://example.org/work, Work Profile", " ", "firefox-default", "https://example.org/news"]"#;
         let buttons = parse_shortcuts(raw, &containers).unwrap();
         assert_eq!(buttons.len(), 4);
         assert_eq!(buttons[0].url.as_deref(), Some("https://example.org/work"));
