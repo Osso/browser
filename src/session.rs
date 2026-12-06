@@ -1,6 +1,7 @@
 //! On-disk browser session. Tab identifiers are local to each window.
 
 use std::env;
+use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -86,12 +87,25 @@ impl SessionFile {
 }
 
 pub fn default_path() -> Result<PathBuf> {
-    let data_home = env::var_os("XDG_DATA_HOME").filter(|path| !path.is_empty());
-    let dir = match data_home {
-        Some(path) => PathBuf::from(path),
-        None => PathBuf::from(env::var_os("HOME").context("HOME is not set")?).join(".local/share"),
-    };
+    let dir = xdg_base(
+        env::var_os("XDG_DATA_HOME"),
+        env::var_os("HOME"),
+        ".local/share",
+    )
+    .context("HOME is not set")?;
     Ok(dir.join("browser/session.json"))
+}
+
+/// An XDG base directory; like an unset variable, an empty one selects the default under HOME.
+pub(crate) fn xdg_base(
+    value: Option<OsString>,
+    home: Option<OsString>,
+    home_relative: &str,
+) -> Option<PathBuf> {
+    value
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| home.map(|home| PathBuf::from(home).join(home_relative)))
 }
 
 pub(crate) fn favicon_path(session: &Path, key: &str) -> Option<PathBuf> {
@@ -129,6 +143,26 @@ pub(crate) fn write_atomic(path: &Path, write: impl FnOnce(&mut File) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_xdg_variables_select_the_home_default() {
+        let base = |value: Option<&str>, home: Option<&str>| {
+            xdg_base(value.map(Into::into), home.map(Into::into), ".local/share")
+        };
+        assert_eq!(
+            base(Some("/data"), Some("/h")),
+            Some(PathBuf::from("/data"))
+        );
+        assert_eq!(
+            base(Some(""), Some("/h")),
+            Some(PathBuf::from("/h/.local/share"))
+        );
+        assert_eq!(
+            base(None, Some("/h")),
+            Some(PathBuf::from("/h/.local/share"))
+        );
+        assert_eq!(base(Some(""), None), None);
+    }
 
     #[test]
     fn round_trips_window_state_and_replaces_the_previous_session() -> Result<()> {

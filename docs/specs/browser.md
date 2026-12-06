@@ -31,6 +31,8 @@ In `about:config`, **Browser-only CA roots** lets the user select a single PEM C
 
 Site information can offer **Trust this certificate** for an inspected rejected certificate. The approval is shared by all normal windows and their containers in the profile, including containers opened later. It survives browser restarts. Private and automation sessions must not use these approvals. It applies only to the displayed hostname and leaf certificate; it is not a CA import and does not change system trust. The status of each requirement below reflects its available test evidence.
 
+Profile files use `$XDG_CONFIG_HOME`, `$XDG_DATA_HOME` and `$XDG_CACHE_HOME`. As the XDG Base Directory specification requires, an empty variable counts as unset, so all profile files use `~/.config`, `~/.local/share` or `~/.cache` (`empty_xdg_variables_select_the_home_default`, `preferences_paths_respect_process_environment`).
+
 ### Site connection information
 
 - [x] Site information shows the rejected certificate's hostname and SHA-256 fingerprint before offering the clearly visible **Trust this certificate** action. The prompt states that approval applies across normal windows and containers and identifies `about:certificates` as the removal page.

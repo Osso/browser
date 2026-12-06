@@ -442,13 +442,13 @@ impl Prefs {
     }
 
     pub fn default_path() -> PathBuf {
-        if let Some(config_home) = env::var_os("XDG_CONFIG_HOME") {
-            return PathBuf::from(config_home).join("browser/prefs.toml");
-        }
-        env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join(".config/browser/prefs.toml")
+        crate::session::xdg_base(
+            env::var_os("XDG_CONFIG_HOME"),
+            env::var_os("HOME"),
+            ".config",
+        )
+        .unwrap_or_else(|| PathBuf::from("./.config"))
+        .join("browser/prefs.toml")
     }
 
     pub fn get(&self, name: &str) -> &PrefValue {
@@ -1062,6 +1062,7 @@ mod tests {
         let cases = [
             (Some("config"), Some("home"), "config/browser/prefs.toml"),
             (None, Some("home"), "home/.config/browser/prefs.toml"),
+            (Some(""), Some("home"), "home/.config/browser/prefs.toml"),
             (None, None, "./.config/browser/prefs.toml"),
         ];
         for (config, home, expected) in cases {
