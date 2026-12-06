@@ -340,6 +340,11 @@ mod tests {
             keyval(&keystroke("q", Some("ж"), Modifiers::default())),
             Some(0x0100_0436)
         );
+        // The first character past Latin-1 uses the Unicode keysym range.
+        assert_eq!(
+            keyval(&keystroke("a", Some("Ā"), Modifiers::default())),
+            Some(0x0100_0100)
+        );
     }
 
     #[test]
@@ -371,11 +376,14 @@ mod tests {
             ("end", 0xff57),
             ("f1", 0xffbe),
             ("f12", 0xffc9),
+            ("f35", 0xffe0),
         ] {
             assert_eq!(keyval(&keystroke(key, None, none)), Some(expected), "{key}");
         }
         assert_eq!(keyval(&keystroke("space", Some(" "), none)), Some(0x20));
         assert_eq!(keyval(&keystroke("shift_l", None, none)), None);
+        assert_eq!(keyval(&keystroke("f0", None, none)), None);
+        assert_eq!(keyval(&keystroke("f36", None, none)), None);
     }
 
     #[test]
