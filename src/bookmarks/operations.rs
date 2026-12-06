@@ -2338,6 +2338,39 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_group_tab_becomes_an_empty_folder() {
+        let group = TabBookmark {
+            url: None,
+            ..page(1, None, "Reading")
+        };
+        let saved = SavedBookmark::from_tabs(&[group], true);
+        assert_eq!(saved.len(), 1);
+        assert_eq!(
+            (saved[0].kind, saved[0].title.as_str(), saved[0].folder_only),
+            (Kind::Folder, "Reading", true)
+        );
+        assert!(saved[0].children.is_empty());
+    }
+
+    #[test]
+    fn only_a_first_same_title_link_is_a_folders_own_page() {
+        let mut tree = Bookmarks::default();
+        let folder = tree
+            .insert(OTHER, Kind::Folder, "Docs".into(), None, 1)
+            .unwrap();
+        let link = |tree: &mut Bookmarks, title: &str, at| {
+            let url = Some(format!("https://example.test/{title}"));
+            tree.insert(folder, Kind::Bookmark, title.into(), url, at)
+                .unwrap()
+        };
+        let other = link(&mut tree, "Other", 2);
+        let page = link(&mut tree, "Docs", 3);
+        assert!(!tree.is_folder_parent_page(folder));
+        tree.move_to(page, Drop::Before(other)).unwrap();
+        assert!(tree.is_folder_parent_page(folder));
+    }
+
+    #[test]
     fn refresh_reuses_same_name_folders_and_their_children_in_display_order() {
         let folder = |id| TabBookmark {
             url: None,

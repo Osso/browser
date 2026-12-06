@@ -166,6 +166,31 @@ mod tests {
     }
 
     #[test]
+    fn branch_restore_takes_descendants_but_not_the_next_closed_sibling() {
+        let mut tree = TabTree::new();
+        tree.insert(10, 0, Placement::PanelEnd);
+        tree.insert(11, 0, Placement::LastChildOf(10));
+        tree.insert(20, 0, Placement::PanelEnd);
+        let doomed = HashSet::from([10, 11, 20]);
+        let entry = CloseEntry {
+            closed_at: 1000,
+            tabs: tree
+                .closed_positions_in_tree_order(&doomed)
+                .map(snapshot)
+                .collect(),
+        };
+        let ids = |id| {
+            entry
+                .selection(id, RestoreScope::Branch)
+                .iter()
+                .map(|tab| tab.position.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(10), [10, 11]);
+        assert_eq!(ids(11), [11]);
+    }
+
+    #[test]
     fn notice_snapshots_follow_close_order_not_request_order() {
         let mut tree = TabTree::new();
         for id in [10, 20, 30, 40, 50] {
