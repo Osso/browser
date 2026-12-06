@@ -13,14 +13,16 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use gio::prelude::SettingsExt as _;
 use glib::gobject_ffi;
 use glib::prelude::*;
 use glib::translate::{
-    FromGlibPtrBorrow, FromGlibPtrFull, FromGlibPtrNone, IntoGlibPtr, ToGlibPtr,
+    FromGlibPtrBorrow, FromGlibPtrFull, FromGlibPtrNone, IntoGlib as _, IntoGlibPtr, ToGlibPtr,
 };
 use gpui_kit::{CursorStyle, WindowAppearance};
 use wpe_platform::{
-    Clipboard, ClipboardContent, ClipboardExt as _, DisplayExt as _, SettingsSource, ffi,
+    Clipboard, ClipboardContent, ClipboardExt as _, DisplayExt as _, SettingsHintingStyle,
+    SettingsSource, SettingsSubpixelLayout, ffi,
 };
 use wpe_webkit::{WebView, WebViewExt as _};
 
@@ -55,6 +57,7 @@ pub fn new_display() -> Result<wpe_platform::Display, String> {
         );
     }
     wpe_platform::DisplayExt::connect(&display).map_err(|error| format!("display: {error}"))?;
+    apply_desktop_font_rendering(&display)?;
     // WebKit resolves its native pasteboard through the primary display,
     // not the display of the view. Keep it on our memory-only clipboard.
     display.set_primary();
@@ -62,6 +65,76 @@ pub fn new_display() -> Result<wpe_platform::Display, String> {
 }
 
 const WEBSITE_DARK_MODE: &str = "/wpe-platform/dark-mode";
+const FONT_ANTIALIAS: &str = "/wpe-platform/font-antialias";
+const FONT_HINTING_STYLE: &str = "/wpe-platform/font-hinting-style";
+const FONT_SUBPIXEL_LAYOUT: &str = "/wpe-platform/font-subpixel-layout";
+
+#[derive(Debug, PartialEq)]
+struct FontRendering {
+    antialias: bool,
+    hinting: SettingsHintingStyle,
+    subpixel: SettingsSubpixelLayout,
+}
+
+/// Map the GNOME interface font keys, which GTK applications also follow.
+/// WPE otherwise defaults to grayscale antialiasing.
+fn font_rendering(antialiasing: &str, hinting: &str, order: &str) -> FontRendering {
+    let subpixel = match (antialiasing, order) {
+        ("rgba", "rgb") => SettingsSubpixelLayout::Rgb,
+        ("rgba", "bgr") => SettingsSubpixelLayout::Bgr,
+        ("rgba", "vrgb") => SettingsSubpixelLayout::Vrgb,
+        ("rgba", "vbgr") => SettingsSubpixelLayout::Vbgr,
+        _ => SettingsSubpixelLayout::None,
+    };
+    let hinting = match hinting {
+        "none" => SettingsHintingStyle::None,
+        "medium" => SettingsHintingStyle::Medium,
+        "full" => SettingsHintingStyle::Full,
+        _ => SettingsHintingStyle::Slight,
+    };
+    FontRendering {
+        antialias: antialiasing != "none",
+        hinting,
+        subpixel,
+    }
+}
+
+fn desktop_font_rendering() -> Option<FontRendering> {
+    let schema =
+        gio::SettingsSchemaSource::default()?.lookup("org.gnome.desktop.interface", true)?;
+    let settings = gio::Settings::new_full(&schema, gio::SettingsBackend::NONE, None);
+    let key = |name: &str| settings.string(name);
+    Some(font_rendering(
+        &key("font-antialiasing"),
+        &key("font-hinting"),
+        &key("font-rgba-order"),
+    ))
+}
+
+fn apply_desktop_font_rendering(display: &wpe_platform::Display) -> Result<(), String> {
+    let Some(rendering) = desktop_font_rendering() else {
+        return Ok(());
+    };
+    let settings = display.settings().ok_or("WPE display has no settings")?;
+    let source = SettingsSource::Platform;
+    settings
+        .set_boolean(FONT_ANTIALIAS, rendering.antialias, source)
+        .and_then(|()| {
+            settings.set_byte(
+                FONT_HINTING_STYLE,
+                rendering.hinting.into_glib() as u8,
+                source,
+            )
+        })
+        .and_then(|()| {
+            settings.set_byte(
+                FONT_SUBPIXEL_LAYOUT,
+                rendering.subpixel.into_glib() as u8,
+                source,
+            )
+        })
+        .map_err(|error| format!("font rendering settings: {error}"))
+}
 
 /// Update the system appearance for every page on this display.
 pub fn set_website_appearance(
@@ -76,6 +149,61 @@ pub fn set_website_appearance(
     settings
         .set_boolean(WEBSITE_DARK_MODE, dark, SettingsSource::Platform)
         .map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod font_rendering_tests {
+    use super::{
+        FontRendering, SettingsHintingStyle as Hinting, SettingsSubpixelLayout as Layout,
+        font_rendering,
+    };
+
+    #[test]
+    fn desktop_font_keys_select_webkit_antialiasing_hinting_and_subpixel_order() {
+        let rendering = |antialias, hinting, subpixel| FontRendering {
+            antialias,
+            hinting,
+            subpixel,
+        };
+        let cases = [
+            (
+                ("rgba", "slight", "rgb"),
+                rendering(true, Hinting::Slight, Layout::Rgb),
+            ),
+            (
+                ("rgba", "full", "bgr"),
+                rendering(true, Hinting::Full, Layout::Bgr),
+            ),
+            (
+                ("rgba", "medium", "vrgb"),
+                rendering(true, Hinting::Medium, Layout::Vrgb),
+            ),
+            (
+                ("rgba", "none", "vbgr"),
+                rendering(true, Hinting::None, Layout::Vbgr),
+            ),
+            // GNOME's "rgba" order names no subpixel geometry.
+            (
+                ("rgba", "slight", "rgba"),
+                rendering(true, Hinting::Slight, Layout::None),
+            ),
+            (
+                ("grayscale", "slight", "rgb"),
+                rendering(true, Hinting::Slight, Layout::None),
+            ),
+            (
+                ("none", "full", "rgb"),
+                rendering(false, Hinting::Full, Layout::None),
+            ),
+        ];
+        for ((antialiasing, hinting, order), expected) in cases {
+            assert_eq!(
+                font_rendering(antialiasing, hinting, order),
+                expected,
+                "{antialiasing} {hinting} {order}"
+            );
+        }
+    }
 }
 
 #[cfg(test)]

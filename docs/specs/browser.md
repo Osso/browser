@@ -65,6 +65,7 @@ Site information can offer **Trust this certificate** for an inspected rejected 
 - [x] After startup, resizing the same Wayland window and switching between its open tabs do not create new Wayland registries (`presenter_lifetime_check.py`).
 - [ ] An engine or surface failure is shown in the window while the display can still render, not silently ignored
 - [x] If the shared Wayland connection dies, the browser logs the failure and exits nonzero without restarting (`presenter_failure_check.py`).
+- [x] Page text follows the GNOME font keys `font-antialiasing`, `font-hinting` and `font-rgba-order` read at startup, as GTK applications and Firefox do. With `rgba` antialiasing, WebKit draws subpixel (LCD) text in that order; otherwise grayscale. WPE alone defaults to grayscale (`wpe_display.rs`: key mapping test; a seat screenshot with `rgba`/`rgb` showed colored glyph edges, none before the change).
 - [x] WebGL and WebGL2 are available (`gpu_check.py`)
 - [x] `navigator.gpu` is absent with the default settings in the tested WPE WebKit build (`gpu_check.py`). See [GPU features and video](../wiki/systems/engine.md#gpu-features-and-video) for the separate adapter test.
 - [x] H.264, VP9 and AV1 video decode on the GPU through VA-API when `gst-plugin-va` is installed (`gpu_check.py` checks playback and the corresponding decoder creation during each clip: `vah264dec`, `vavp9dec`, `vaav1dec`)
