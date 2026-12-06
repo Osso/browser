@@ -517,6 +517,37 @@ mod tests {
             wheel_preselection(&tabs, None, 10, &policy, Direction::Next),
             Some(10)
         );
+        // An active tab outside the list (for example, filtered out) starts at the edge.
+        assert_eq!(
+            wheel_preselection(&tabs, None, 99, &policy, Direction::Next),
+            Some(10)
+        );
+    }
+
+    #[test]
+    fn modifiers_and_the_pinned_bar_change_the_tab_wheel_policy() {
+        use crate::prefs::PrefValue;
+        let directory = tempfile::tempdir().unwrap();
+        let mut prefs = wheel_test_prefs(directory.path());
+        prefs
+            .set("mouse.scrollThroughTabs", PrefValue::Str("psg".into()))
+            .unwrap();
+        let read = |zone, modifiers| TabWheel::read(&prefs, zone, modifiers).unwrap();
+        let tabs = read(WheelZone::Tabs, Modifiers::default());
+        assert!(tabs.global && tabs.preselect && !tabs.cyclic);
+        // On the pinned bar, "psg" neither preselects nor crosses panels.
+        let pinned = read(WheelZone::Pinned, Modifiers::default());
+        assert!(!pinned.global && !pinned.preselect);
+        // Shift inverts the panel scope and Ctrl inverts wrapping.
+        let modified = read(
+            WheelZone::Tabs,
+            Modifiers {
+                shift: true,
+                control: true,
+                ..Default::default()
+            },
+        );
+        assert!(!modified.global && modified.cyclic);
     }
 
     #[test]
@@ -541,6 +572,34 @@ mod tests {
         assert!(!axis.accepts(now + WHEEL_IDLE, delta, config()));
         delta.precise = false;
         assert!(axis.accepts(now + WHEEL_IDLE, delta, config()));
+    }
+
+    #[test]
+    fn wheel_threshold_modes_and_zone_changes() {
+        let delta = |zone, amount| WheelDelta {
+            zone,
+            amount: px(amount),
+            precise: true,
+        };
+        let threshold = |enabled, accumulate| WheelThreshold {
+            enabled,
+            accumulate,
+            pixels: px(60.),
+        };
+        let now = Instant::now();
+        // A disabled threshold accepts every precise delta.
+        let mut axis = WheelAxis::default();
+        assert!(axis.accepts(now, delta(WheelZone::Tabs, 1.), threshold(false, true)));
+        // Without accumulation each delta is judged alone; the threshold itself is not enough.
+        let mut axis = WheelAxis::default();
+        for _ in 0..3 {
+            assert!(!axis.accepts(now, delta(WheelZone::Tabs, 60.), threshold(true, false)));
+        }
+        assert!(axis.accepts(now, delta(WheelZone::Tabs, 61.), threshold(true, false)));
+        // The first delta of a gesture only starts it; another zone starts a new gesture.
+        let mut axis = WheelAxis::default();
+        assert!(!axis.accepts(now, delta(WheelZone::Tabs, 70.), threshold(true, true)));
+        assert!(!axis.accepts(now, delta(WheelZone::Pinned, 70.), threshold(true, true)));
     }
 
     #[test]
