@@ -377,7 +377,12 @@ class Seat:
                     raise AssertionError(f"app exited with status {status}; see {log}")
                 return
             if time.monotonic() >= deadline:
-                raise AssertionError(f"no app exit status recorded; see {log}")
+                # Record what still holds focus so an ignored quit key can be diagnosed.
+                image = self.screenshot("exit-timeout")
+                focused = self.run("niri", "msg", "--json", "focused-window").strip()
+                raise AssertionError(
+                    f"no app exit status recorded; focused window {focused}; see {image} and {log}"
+                )
             time.sleep(0.15)
 
     def _set_mode(self):
