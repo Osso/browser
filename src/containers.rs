@@ -301,6 +301,7 @@ sites = ["ACCOUNTS.GOOGLE.COM.", "127.0.0.1"]
             ("https://google.com../", None),
             ("https://google.com@unassigned.example/", None),
             ("file:///google.com", None),
+            ("ftp://google.com/", None),
         ];
         for (uri, expected) in cases {
             assert_eq!(config.assigned(uri).map(String::as_str), expected, "{uri}");
@@ -375,7 +376,8 @@ sites = ["ACCOUNTS.GOOGLE.COM.", "127.0.0.1"]
         entry.proxy = Some("http://127.0.0.1:5080".into());
         let first = config.edit(entry).unwrap();
         let mut entry = Container::draft();
-        entry.name = "Alpha".into();
+        // Sorting ignores case: "alpha" sorts before "Zulu".
+        entry.name = "alpha".into();
         let second = config.edit(entry).unwrap();
         config.set_site("EXAMPLE.ORG.", Some(&first)).unwrap();
         config.set_site("example.org", Some(&second)).unwrap();
@@ -428,6 +430,27 @@ sites = ["ACCOUNTS.GOOGLE.COM.", "127.0.0.1"]
         assert_eq!(reloaded.find(&first).unwrap().name, "Personal");
         assert!(reloaded.find(&retired).is_none());
         assert_eq!(reloaded.find(&replacement).unwrap().name, "Research");
+    }
+
+    #[test]
+    fn generated_ids_skip_taken_ids_and_never_move_backwards() {
+        let named = |name: &str| Container {
+            name: name.into(),
+            ..Container::draft()
+        };
+        // A hand-written entry already uses the next generated ID.
+        let mut config = Containers::parse(
+            "[[container]]\nid = \"identity-1\"\nname = \"Manual\"\ncolor = \"red\"\nicon = \"fingerprint\"\n",
+        )
+        .unwrap();
+        assert_eq!(config.edit(named("New")).unwrap(), "identity-2");
+
+        // A restored backup that generated more IDs keeps its own counter.
+        let mut restored = config.clone();
+        let retired = restored.edit(named("Retired")).unwrap();
+        restored.remove(&retired);
+        restored.preserve_generated_ids(&config);
+        assert_eq!(restored.edit(named("Next")).unwrap(), "identity-4");
     }
 
     #[test]
@@ -498,6 +521,11 @@ sites = ["ACCOUNTS.GOOGLE.COM.", "127.0.0.1"]
             "Enter a container name."
         );
         assert!(config.entries().is_empty());
+        draft.name = "  ".into();
+        assert_eq!(
+            config.edit(draft.clone()).unwrap_err(),
+            "Enter a container name."
+        );
 
         draft.name = "Research".into();
         let id = config.edit(draft).unwrap();
