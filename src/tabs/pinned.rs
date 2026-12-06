@@ -123,5 +123,10 @@ mod tests {
         assert_eq!(tree.pinned(), [2, 1, 4, 3]);
         assert_eq!(tree.panel_tab_ids(0, false), [5]);
         assert_eq!(tree.parent_tab(5), None);
+        // An unpinned anchor is not a grid slot.
+        tree.insert(6, 0, Placement::PanelEnd);
+        tree.pin_at(&[6], PinSlot::Before(5));
+        assert_eq!(tree.pinned(), [2, 1, 4, 3]);
+        assert_eq!(tree.panel_tab_ids(0, false), [5, 6]);
     }
 }

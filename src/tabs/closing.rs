@@ -397,6 +397,35 @@ mod tests {
     use crate::tabs::Placement;
 
     #[test]
+    fn closing_one_tab_never_asks_for_confirmation() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::PanelEnd);
+        let plan = tree.plan_close(1, ClosePolicy::default()).unwrap();
+        assert!(!plan.requires_confirmation(CloseWarning::Any));
+    }
+
+    #[test]
+    fn closing_a_pin_crosses_panels_only_without_stay_in_panel() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 1, Placement::PanelEnd);
+        tree.insert(3, 0, Placement::PanelEnd);
+        tree.set_pinned(1, true);
+        tree.set_pinned(2, true);
+        let doomed = HashSet::from([1]);
+        let successor = |stay_in_panel| {
+            let policy = ClosePolicy {
+                stay_in_panel,
+                ..ClosePolicy::default()
+            };
+            tree.close_successor_for(1, &doomed, policy, |_| true, None)
+        };
+        assert_eq!(successor(false), Some(2));
+        assert_eq!(successor(true), Some(3));
+    }
+
+    #[test]
     fn previous_panel_successor_must_survive_and_be_loaded() {
         let mut tree = TabTree::new();
         tree.insert(1, 0, Placement::PanelEnd);
