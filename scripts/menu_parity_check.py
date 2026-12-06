@@ -97,10 +97,16 @@ def ocr_lines(image, box):
              min(x for _, x, _ in line) - left, sum(y for _, _, y in line) // len(line)) for line in lines]
 
 
+def is_label(line, label):
+    # OCR sometimes reads a leading menu icon (for example, the container briefcase) as a 1-2 character token.
+    icon, _, rest = line.partition(" ")
+    return line == label or (len(icon) <= 2 and rest == label)
+
+
 def find_labels(observed, labels):
     result = []
     for label in labels:
-        match = next(((x, y) for line, x, y in observed if line == normalize(label)), None)
+        match = next(((x, y) for line, x, y in observed if is_label(line, normalize(label))), None)
         if match is None:
             return None
         result.append(match)

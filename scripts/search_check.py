@@ -27,7 +27,8 @@ PAGES = {
     "quartz": ("Quartz Noise", "QUARTZ LANDING"),
 }
 TITLE_BOX = page_crop(2, 4, 540, 90)
-RESULT_MENU = (0, SEARCH_BOTTOM, SIDEBAR_WIDTH + 160, 560)
+# Result menus open inside the sidebar; a wider crop lets OCR merge page headings into menu lines.
+RESULT_MENU = (0, SEARCH_BOTTOM, SIDEBAR_WIDTH, 560)
 CTRL = ("ctrl",)
 BOOKMARK_FIXTURE_PREF = '"tabs.askNewBookmarkPlace" = false\n'
 
