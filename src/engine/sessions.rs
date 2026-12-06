@@ -287,5 +287,101 @@ fn site_pattern(site: &str) -> String {
         .replace('.', "\\.")
         .replace('[', "\\[")
         .replace(']', "\\]");
-    format!(r"^https?://([^/@]*@)?([a-z0-9_-]+\.)*{site}\.?[:/]")
+    // Subdomain labels may hold any character a WHATWG host allows (for example `~` or `!`),
+    // so the label class only excludes characters that end a label or the host.
+    format!(r"^https?://([^/@]*@)?([^./:?#@]+\.)*{site}\.?[:/]")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::site_filter;
+    use crate::containers::{ContainerId, Containers};
+
+    const CONFIG: &str = r#"
+[[container]]
+id = "work"
+name = "Work"
+color = "blue"
+icon = "briefcase"
+sites = ["example.com", "deep.docs.example.com", "10.0.0.1"]
+
+[[container]]
+id = "docs"
+name = "Docs"
+color = "green"
+icon = "fingerprint"
+sites = ["docs.example.com", "[::1]"]
+"#;
+    const SUBDOMAINS: &[&str] = &[
+        "", "www.", "a~b.", "x!y.z.", "a(b).", "a$b'c.", "u:p@", "u@a=b.",
+    ];
+    const HOSTS: &[&str] = &[
+        "example.com",
+        "docs.example.com",
+        "deep.docs.example.com",
+        "10.0.0.1",
+        "[::1]",
+        "evilexample.com",
+        "example.com.evil.net",
+        "other.net",
+    ];
+    const TAILS: &[&str] = &["/", ":8080/p", "./", "/?q=@example.com/", "#@example.com/"];
+
+    /// WebKit content-blocker semantics: rules run in order; a matching `block` blocks,
+    /// and a matching `ignore-previous-rules` discards the earlier matches.
+    fn blocked(filter: Option<&str>, url: &str) -> bool {
+        let Some(filter) = filter else { return false };
+        let rules: Vec<serde_json::Value> = serde_json::from_str(filter).unwrap();
+        rules.iter().fold(false, |blocked, rule| {
+            let pattern = rule["trigger"]["url-filter"].as_str().unwrap();
+            let matched = regex::Regex::new(&format!("(?i){pattern}"))
+                .unwrap()
+                .is_match(url);
+            if matched {
+                rule["action"]["type"] == "block"
+            } else {
+                blocked
+            }
+        })
+    }
+
+    fn urls() -> Vec<String> {
+        let mut urls = Vec::new();
+        for scheme in ["http", "https"] {
+            for subdomain in SUBDOMAINS {
+                for host in HOSTS {
+                    for tail in TAILS {
+                        let raw = format!("{scheme}://{subdomain}{host}{tail}");
+                        if let Ok(url) = url::Url::parse(&raw) {
+                            urls.push(url.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        urls
+    }
+
+    #[test]
+    fn site_filter_blocks_exactly_the_urls_routed_to_another_container() {
+        let config = Containers::parse(CONFIG).unwrap();
+        let work: ContainerId = "work".into();
+        let docs: ContainerId = "docs".into();
+        let urls = urls();
+        assert!(urls.iter().any(|url| url.contains("a~b.docs.example.com")));
+        let mut routed = 0;
+        for current in [None, Some(&work), Some(&docs)] {
+            let filter = site_filter(&config, current);
+            for url in &urls {
+                let expected = config.assigned(url).is_some_and(|id| Some(id) != current);
+                routed += usize::from(expected);
+                assert_eq!(
+                    blocked(filter.as_deref(), url),
+                    expected,
+                    "{url} from {current:?}"
+                );
+            }
+        }
+        assert!(routed > urls.len(), "the fixture must route many URLs");
+    }
 }
