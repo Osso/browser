@@ -118,6 +118,7 @@ fn parses_panel_queries_without_filtering_panel_contents() {
     assert_eq!(named_panel("missing", &layout), None);
     assert_eq!(Query::parse("r"), Query::Empty);
     assert_eq!(Query::parse("猫"), Query::Items("猫".into()));
+    assert_eq!(Query::parse("힣"), Query::Items("힣".into()));
 }
 
 #[test]

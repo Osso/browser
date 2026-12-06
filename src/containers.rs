@@ -350,6 +350,22 @@ sites = ["ACCOUNTS.GOOGLE.COM.", "127.0.0.1"]
     }
 
     #[test]
+    fn proxy_needs_an_explicit_socks_port_and_no_fragment() {
+        let address = "Enter an HTTP or SOCKS5 proxy URL with a host and port.";
+        let extra = "A proxy URL cannot include a path, query or fragment.";
+        // HTTP has a default port; SOCKS5 does not.
+        assert_eq!(super::validate_proxy(Some("http://proxy.test")), Ok(()));
+        assert_eq!(
+            super::validate_proxy(Some("socks5://proxy.test")),
+            Err(address.into())
+        );
+        assert_eq!(
+            super::validate_proxy(Some("http://proxy.test:3128/#tag")),
+            Err(extra.into())
+        );
+    }
+
+    #[test]
     fn edited_containers_keep_ids_across_reload_and_retired_ids_are_not_reused() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("containers.toml");
