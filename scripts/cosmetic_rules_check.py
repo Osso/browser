@@ -47,17 +47,19 @@ LABELS = {bytes.fromhex(value): label for label, value in COLORS.items()}
 class FixtureProxy(RangeHandler):
     def do_GET(self):
         url = urlsplit(self.path)
+        # WebKit forwards userinfo in the proxied URL but not in the Host header.
+        netloc = url.netloc.rpartition("@")[2]
         if (
             url.scheme != "http"
-            or url.netloc not in (*FILTERED, CONTROL, SUFFIX_CONTROL)
+            or netloc not in (*FILTERED, CONTROL, SUFFIX_CONTROL)
             or url.path not in (PATH, AD_IMAGE, FRAME)
-            or self.headers.get("Host") != url.netloc
+            or self.headers.get("Host") != netloc
         ):
             self.send_error(404)
             return
         image = url.path == AD_IMAGE
         if url.path == FRAME:
-            child_host = CONTROL if url.netloc == REDDIT else REDDIT
+            child_host = CONTROL if netloc == REDDIT else REDDIT
             body = (
                 '<!doctype html><body style="margin:0">'
                 f'<iframe style="display:block;width:100%;height:540px;border:0" src="http://{child_host}{PATH}"></iframe>'
@@ -186,6 +188,12 @@ def run_suite(binary, out):
                     check_host(seat, server, SUFFIX_CONTROL, prefix="suffix-")
                 )
                 results.extend(check_host(seat, server, APEX, prefix="apex-port-"))
+                # Frame URLs keep userinfo, so the host rules must still apply.
+                userinfo_url = f"http://user@{REDDIT}{PATH}"
+                navigate(seat, userinfo_url)
+                results.append(check_phase(seat, REDDIT, False, prefix="userinfo-"))
+                if userinfo_url not in server.requests:
+                    raise AssertionError(f"fixture proxy did not serve {userinfo_url}")
                 for parent, child in ((CONTROL, REDDIT), (REDDIT, CONTROL)):
                     offset = len(server.requests)
                     navigate(seat, f"http://{parent}{FRAME}")

@@ -12,9 +12,10 @@ const EXCEPTIONS: &str = include_str!("../../assets/easylist/disabled-domains.js
 
 fn frame_url(host: &str) -> String {
     // EasyList's literal host scope includes subdomains, not look-alike suffixes.
-    // Subdomain labels may hold any character a WHATWG host allows (for example `~`).
+    // Subdomain labels may hold any character a WHATWG host allows (for example `~`),
+    // and WebKit keeps any userinfo in the frame URL.
     format!(
-        r"^https?://([^./:?#@]+\.)*{}\.?[:/]",
+        r"^https?://([^/@]*@)?([^./:?#@]+\.)*{}\.?[:/]",
         host.replace('.', r"\.")
     )
 }

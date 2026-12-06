@@ -74,7 +74,7 @@ impl Case {
         }
     }
 
-    fn urls(&self) -> [(String, bool); 8] {
+    fn urls(&self) -> [(String, bool); 10] {
         let host = self.host;
         let disabled = &self.disabled;
         [
@@ -87,6 +87,9 @@ impl Case {
             // WHATWG hosts allow symbol characters in subdomain labels.
             (format!("https://a~b.{host}/"), true),
             (format!("https://x!y.{disabled}/"), false),
+            // Frame URLs keep any userinfo before the host.
+            (format!("https://u:p@{host}/"), true),
+            (format!("https://u@sub.{disabled}/"), false),
         ]
     }
 }
