@@ -124,4 +124,43 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn selection_bridges_omitted_tabs_and_keeps_only_pinned_links() {
+        let tab = |id, parent, pinned, linked_pin| TabSession {
+            id,
+            parent,
+            pinned,
+            linked_pin,
+            ..TabSession::default()
+        };
+        let window = WindowSession {
+            active_panel: "tabs".into(),
+            active_tab: None,
+            panels: Vec::new(),
+            tabs: vec![
+                tab(1, None, true, None),
+                // An unpinned opener keeps its group link in the live window.
+                tab(2, None, false, None),
+                tab(3, None, false, Some(1)),
+                tab(4, Some(3), false, None),
+                tab(5, Some(4), false, Some(2)),
+            ],
+        };
+        let selected = [1, 2, 3, 5].map(|id| TabKey(0, id));
+        let tabs = select_tabs(&[window], &HashSet::from(selected));
+        let links: Vec<_> = tabs
+            .iter()
+            .map(|tab| (tab.id, tab.parent, tab.linked_pin))
+            .collect();
+        assert_eq!(
+            links,
+            [
+                (1, None, None),
+                (2, None, None),
+                (3, None, Some(1)),
+                (4, Some(3), None)
+            ]
+        );
+    }
 }
