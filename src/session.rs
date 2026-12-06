@@ -193,6 +193,8 @@ mod tests {
             b"icon contents"
         );
         assert!(favicon_path(&path, "../../session.json").is_none());
+        assert!(favicon_path(&path, &"a".repeat(65)).is_none());
+        assert!(favicon_path(&path, &"g".repeat(64)).is_none());
         let file = SessionFile {
             windows: vec![WindowSession {
                 active_panel: panel.clone(),
