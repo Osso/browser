@@ -64,9 +64,9 @@ def expect_titles(private, expected):
 
 
 def focus(private, identifier):
-    private.run("niri", "msg", "action", "focus-window", "--id", str(identifier))
-
+    # Repeat the request: niri can ignore it while a new window is still mapping.
     def focused():
+        private.run("niri", "msg", "action", "focus-window", "--id", str(identifier))
         active = json.loads(private.run("niri", "msg", "--json", "focused-window"))
         return active if active and active["id"] == identifier else None
 
