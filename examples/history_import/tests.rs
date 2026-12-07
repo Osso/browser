@@ -249,3 +249,57 @@ fn leaves_existing_history_unchanged_if_it_cannot_replay_it() {
     );
     assert_eq!(fs::read(&output).unwrap(), contents);
 }
+
+fn visit(url: &str, visit_date: i64) -> PlacesVisit {
+    PlacesVisit {
+        url: url.into(),
+        title: None,
+        visit_date,
+        visit_type: 1,
+    }
+}
+
+#[test]
+fn arguments_allow_one_source_and_one_output() {
+    let parse = |args: &[&str]| parse_args(args.iter().map(OsString::from));
+    let args = parse(&["places.sqlite", "--force-out", "out.jsonl"]).unwrap();
+    assert_eq!(
+        (args.source, args.output),
+        ("places.sqlite".into(), "out.jsonl".into())
+    );
+    for args in [
+        &["a", "--force-out", "x", "--force-out", "y"][..],
+        &["--verbose", "--force-out", "x"],
+        &["a", "b", "--force-out", "x"],
+        &["a", "--force-out"],
+    ] {
+        assert_eq!(parse(args).err().unwrap().to_string(), USAGE, "{args:?}");
+    }
+}
+
+#[test]
+fn uppercase_schemes_and_pre_epoch_visits_import_with_floored_milliseconds() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("history.jsonl");
+    let rows = vec![visit("HTTPS://example.org/old", -1_500)];
+    assert_eq!(merge_visits(&output, None, rows).unwrap().imported, 1);
+    let records = read_existing(&output).unwrap().unwrap();
+    assert_eq!(
+        (records[0].timestamp_ms, records[0].t_us),
+        (-2, Some(-1_500))
+    );
+}
+
+#[test]
+fn an_import_without_visits_creates_history_once_and_then_leaves_it_alone() {
+    use std::os::unix::fs::MetadataExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("history.jsonl");
+    merge_visits(&output, None, Vec::new()).unwrap();
+    assert_eq!(fs::read(&output).unwrap(), b"");
+    write_existing(&output);
+    let inode = fs::metadata(&output).unwrap().ino();
+    let existing = read_existing(&output).unwrap().unwrap();
+    merge_visits(&output, Some(&existing), Vec::new()).unwrap();
+    assert_eq!(fs::metadata(&output).unwrap().ino(), inode);
+}
