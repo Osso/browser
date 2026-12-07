@@ -524,4 +524,41 @@ mod tests {
             [header(), visit(0), visit(1), visit(2)]
         );
     }
+
+    #[test]
+    fn dragging_a_selected_visit_carries_the_whole_selection_in_list_order() {
+        use super::super::HistoryPanel;
+        use crate::history::{History, Visit};
+        use crate::prefs::Prefs;
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let directory = tempfile::tempdir().unwrap();
+        let history = History::open(directory.path().join("history.jsonl")).unwrap();
+        let prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
+        let mut panel =
+            HistoryPanel::new(Rc::new(RefCell::new(history)), Rc::new(RefCell::new(prefs)));
+        let visit = |id: usize| Visit {
+            id,
+            timestamp_ms: 0,
+            t_us: None,
+            title: format!("Page {id}"),
+            url: format!("https://example.test/{id}"),
+        };
+        panel.days = [(0, [5, 6]), (1, [7, 8])]
+            .map(|(date_key, ids)| Day {
+                date_key,
+                label: format!("Day {date_key}"),
+                total_visits: None,
+                visits: ids.map(visit).to_vec(),
+            })
+            .to_vec();
+        panel.selection = HashSet::from([8, 5]);
+
+        assert_eq!(
+            panel.drag_urls(&visit(8)),
+            ["https://example.test/5", "https://example.test/8"]
+        );
+        assert_eq!(panel.drag_urls(&visit(6)), ["https://example.test/6"]);
+    }
 }
