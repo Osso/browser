@@ -644,6 +644,17 @@ mod tests {
     }
 
     #[test]
+    fn move_rule_prefixes_set_the_disabled_and_top_level_flags() {
+        let rule = parse_rule("off:top:container:work@https://example.com/");
+        assert!(rule.disabled && rule.top_level_only);
+        assert_eq!(rule.container.as_deref(), Some("work"));
+        assert_eq!(rule.url, "https://example.com/");
+        let rule = parse_rule("example.com");
+        assert!(!rule.disabled && !rule.top_level_only);
+        assert_eq!((rule.container, rule.url.as_str()), (None, "example.com"));
+    }
+
+    #[test]
     fn panel_shortcut_parses_a_plain_url_and_rejects_an_unknown_container() {
         let containers = Containers::default();
         let url = "https://example.com/?a=1@2";
