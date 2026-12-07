@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::time::Duration;
 
-use chrono::{DateTime, Local, TimeDelta, Utc};
+use chrono::{DateTime, Local, TimeDelta, TimeZone as _, Utc};
 use serde_json::{Value, json};
 
 use super::export::{export_base, export_to_downloads};
@@ -1112,6 +1112,15 @@ fn snapshot_defaults_and_export_keep_calendar_tokens_and_tree_depth() {
     assert_eq!(export_base(&saved, "100%%-done").unwrap(), "100%-done");
     assert!(export_base(&saved, "bad%q").is_err());
     assert!(export_base(&saved, "trailing%").is_err());
+    // Hours use the 24-hour clock in local time.
+    let afternoon = Local
+        .with_ymd_and_hms(2026, 1, 2, 15, 4, 5)
+        .single()
+        .unwrap();
+    assert_eq!(
+        export_base(&snapshot(afternoon.to_utc()), "%Y-%M-%D %h.%m.%s").unwrap(),
+        "2026-01-02 15.04.05"
+    );
     let flat_headings = saved.markdown(prefs.bool("snapshots.markdown_full_tree"));
     assert!(flat_headings.contains("\n### Tabs\n"));
     assert!(flat_headings.contains("\n    - [Cedar](<https://example.net/11>)\n"));
