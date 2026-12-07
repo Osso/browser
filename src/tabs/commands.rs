@@ -222,7 +222,7 @@ fn same_siblings(left: &super::Node, right: &super::Node) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Expansion, TabTree, TreeMove};
+    use super::{Direction, Expansion, TabSelection, TabTree, TreeMove};
     use crate::tabs::Placement;
 
     #[test]
@@ -505,5 +505,40 @@ mod tests {
         assert_eq!(tree.ordered_unpinned(Some(0), false), [1, 3, 2, 4]);
         tree.reveal(3);
         assert_eq!(tree.ordered_unpinned(Some(0), true), [1, 3, 2, 4]);
+    }
+
+    #[test]
+    fn steps_and_edges_of_an_empty_list_select_nothing() {
+        for cyclic in [false, true] {
+            assert_eq!(Direction::Next.adjacent(0, 0, cyclic), None);
+            assert_eq!(Direction::Previous.adjacent(0, 0, cyclic), None);
+        }
+        assert_eq!(Direction::Next.edge(0), None);
+        assert_eq!(Direction::Previous.edge(0), None);
+        assert_eq!(Direction::Next.edge(3), Some(0));
+    }
+
+    #[test]
+    fn a_command_selection_becomes_the_range_anchor() {
+        let mut selection = TabSelection::default();
+        selection.select_for_command(4);
+        selection.select_for_command(7);
+        assert_eq!(selection.anchor, Some(7));
+        assert!(selection.contains(4) && selection.contains(7));
+    }
+
+    #[test]
+    fn moving_up_ignores_rows_of_other_panels_and_swaps_pins() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 1, Placement::PanelEnd);
+        // The first tab of panel 1 has no sibling above it, so it becomes a pin.
+        assert!(tree.reposition(2, TreeMove::Up));
+        assert_eq!(tree.pinned(), [2]);
+        tree.set_pinned(1, true);
+        assert_eq!(tree.pinned(), [2, 1]);
+        assert!(tree.reposition(1, TreeMove::Up));
+        assert_eq!(tree.pinned(), [1, 2]);
+        assert!(!tree.reposition(1, TreeMove::Up));
     }
 }
