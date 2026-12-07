@@ -324,8 +324,74 @@ fn editor_field(label: &'static str, input: &Entity<InputState>) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{insertion_target, save_entry};
-    use crate::bookmarks::{Bookmarks, Kind, OTHER};
+    use super::{EditTarget, insertion_target, save_entry};
+    use crate::bookmarks::{Bookmarks, Kind, OTHER, TOOLBAR};
+
+    fn titles(tree: &Bookmarks, parent: u64) -> Vec<String> {
+        tree.children(parent)
+            .into_iter()
+            .map(|node| node.title.clone())
+            .collect()
+    }
+
+    #[test]
+    fn new_entries_append_bookmarks_and_group_folders_after_the_last_folder() {
+        let mut tree = Bookmarks::default();
+        let add = |tree: &mut Bookmarks, kind, title: &str| {
+            let url = (kind == Kind::Bookmark).then(|| format!("https://example.org/{title}"));
+            tree.insert(TOOLBAR, kind, title.into(), url, 1).unwrap()
+        };
+        add(&mut tree, Kind::Folder, "A");
+        add(&mut tree, Kind::Folder, "B");
+        let page = add(&mut tree, Kind::Bookmark, "page");
+        // A fixed root counts as open even when collapsed.
+        let save = |tree: &mut Bookmarks, kind, title: &str| {
+            let root = tree.node(TOOLBAR).unwrap();
+            let target = insertion_target(root, kind, false, &tree.children(TOOLBAR));
+            let url = (kind == Kind::Bookmark).then(|| "https://example.org/new".to_owned());
+            save_entry(tree, target, kind, title.into(), url, 2).unwrap();
+        };
+        save(&mut tree, Kind::Folder, "C");
+        save(&mut tree, Kind::Bookmark, "last");
+        assert_eq!(titles(&tree, TOOLBAR), ["A", "B", "C", "page", "last"]);
+
+        // A collapsed folder or any bookmark gets the new entry right after it.
+        let beside = |tree: &mut Bookmarks, title: &str, expanded| {
+            let id = tree.children(TOOLBAR)[0].id;
+            let target = insertion_target(tree.node(id).unwrap(), Kind::Bookmark, expanded, &[]);
+            let url = Some("https://example.org/beside".to_owned());
+            save_entry(tree, target, Kind::Bookmark, title.into(), url, 2).unwrap();
+        };
+        beside(&mut tree, "after A", false);
+        assert_eq!(titles(&tree, TOOLBAR)[..3], ["A", "after A", "B"]);
+        let first_page = tree.children(TOOLBAR)[1].id;
+        tree.move_to(
+            first_page,
+            crate::bookmarks::Drop::Before(tree.children(TOOLBAR)[0].id),
+        )
+        .unwrap();
+        beside(&mut tree, "after page", true);
+        assert_eq!(titles(&tree, TOOLBAR)[..3], ["after A", "after page", "A"]);
+
+        // Editing keeps the entry in place.
+        save_entry(
+            &mut tree,
+            EditTarget::Edit(page),
+            Kind::Bookmark,
+            "renamed".into(),
+            Some("https://example.org/renamed".into()),
+            3,
+        )
+        .unwrap();
+        assert_eq!(
+            titles(&tree, TOOLBAR),
+            ["after A", "after page", "A", "B", "C", "renamed", "last"]
+        );
+        assert_eq!(
+            tree.node(page).unwrap().url.as_deref(),
+            Some("https://example.org/renamed")
+        );
+    }
 
     #[test]
     fn folded_folder_places_separator_beside_it_and_open_folder_places_new_folder_first() {
