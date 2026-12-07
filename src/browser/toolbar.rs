@@ -68,6 +68,19 @@ fn split_display_url(url: &str) -> (&str, &str, &str) {
     (scheme, &address[..end], &address[end..])
 }
 
+/// The address display's bold part: web URLs show only the host,
+/// other schemes keep their scheme. Returns it with the dimmed rest.
+fn display_host(url: &str) -> (String, &str) {
+    let (scheme, host, rest) = split_display_url(url);
+    let web = scheme.eq_ignore_ascii_case("https://") || scheme.eq_ignore_ascii_case("http://");
+    let host = if web {
+        host.to_owned()
+    } else {
+        format!("{scheme}{host}")
+    };
+    (host, rest)
+}
+
 /// Rows under the address field. Like Firefox, an autofilled origin comes
 /// first, so Enter visits it; the search or "Go to" row follows.
 fn build_suggestion_rows(settings: &Settings, text: &str, found: Suggestions) -> Vec<Suggestion> {
@@ -439,14 +452,7 @@ impl Toolbar {
                     .child(PLACEHOLDER),
             );
         }
-        let (scheme, host, rest) = split_display_url(&self.page_url);
-        let scheme_hidden =
-            scheme.eq_ignore_ascii_case("https://") || scheme.eq_ignore_ascii_case("http://");
-        let host = if scheme_hidden {
-            host.to_owned()
-        } else {
-            format!("{scheme}{host}")
-        };
+        let (host, rest) = display_host(&self.page_url);
         field
             .child(div().flex_shrink_0().child(host))
             .child(dimmed_truncated_text(rest.to_owned()))
@@ -716,9 +722,29 @@ impl Render for Toolbar {
 #[cfg(test)]
 mod tests {
     use super::{
-        Settings, Suggestion, SuggestionTarget, Suggestions, build_suggestion_rows, move_selection,
-        split_display_url, style,
+        Settings, Suggestion, SuggestionTarget, Suggestions, build_suggestion_rows, display_host,
+        move_selection, split_display_url, style,
     };
+
+    #[test]
+    fn address_display_hides_only_web_schemes() {
+        let shown = [
+            "https://example.org/a?b",
+            "HTTP://Example.org",
+            "file:///tmp/x.html",
+            "about:blank",
+        ]
+        .map(display_host);
+        assert_eq!(
+            shown,
+            [
+                ("example.org".to_owned(), "/a?b"),
+                ("Example.org".to_owned(), ""),
+                ("file://".to_owned(), "/tmp/x.html"),
+                ("about:blank".to_owned(), ""),
+            ]
+        );
+    }
     use crate::history::Visit;
 
     fn none() -> Suggestions {
