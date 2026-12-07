@@ -245,6 +245,22 @@ mod tests {
             ]
         );
         assert_eq!(group_order(true, false, true), Ordering::Less);
+        assert_eq!(group_order(true, false, false), Ordering::Equal);
+        // A bare host sorts by its reversed labels; non-URLs sort as typed.
+        assert_eq!(sortable_url("https://www.example.com"), "com.example.www");
+        assert_eq!(sortable_url("notes about tabs"), "notes about tabs");
+    }
+
+    #[test]
+    fn collation_locale_drops_the_encoding_and_modifier() {
+        assert_eq!(
+            parse_locale("de_DE@euro").map(|locale| locale.to_string()),
+            Some("de-DE".into())
+        );
+        assert_eq!(
+            parse_locale("sv_SE.UTF-8").map(|locale| locale.to_string()),
+            Some("sv-SE".into())
+        );
     }
 
     #[test]
