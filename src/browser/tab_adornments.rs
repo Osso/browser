@@ -378,7 +378,7 @@ mod rule_parser_fuzz;
 #[cfg(test)]
 mod tests {
     use super::{BadgeInput, BadgeRules, domain_color, read_rule};
-    use gpui_kit::rgb;
+    use gpui_kit::{hsla, rgb};
     use std::time::Duration;
 
     fn tab() -> BadgeInput<'static> {
@@ -522,5 +522,26 @@ mod tests {
             domain_color("https://mail.example/first")
         );
         assert!(domain_color("about:config").is_none());
+    }
+
+    #[test]
+    fn domain_color_matches_sideberys_color_from_string() {
+        // Sidebery colorFromString("github.com", 60): character-pair sums give
+        // hue 1008 % 181 = 103 (x2 degrees), saturation 60 + 1 * 5, lightness 60 + 2 * 10.
+        assert_eq!(
+            domain_color("https://github.com/owner/repo?tab=1"),
+            Some(hsla(103. / 180., 0.65, 0.8, 1.))
+        );
+    }
+
+    #[test]
+    fn an_empty_capture_falls_back_to_the_fixed_value() {
+        let rule = read_rule(r"title:^\((?<v>\d*)\); value:!").unwrap();
+        let empty = BadgeInput {
+            title: "() Inbox",
+            ..tab()
+        };
+        assert_eq!(rule.badge(&empty).unwrap().value, Some("!"));
+        assert_eq!(rule.badge(&tab()).unwrap().value, Some("42"));
     }
 }
