@@ -120,6 +120,8 @@ mod tests {
 
         assert_eq!(counts.count(Some(MENU), Some("atlas"), false), 1);
         assert_eq!(counts.count(Some(OTHER), None, false), 1);
+        // A folder root bounds the search; no Atlas match lives under Other.
+        assert_eq!(counts.count(Some(OTHER), Some("atlas"), false), 0);
         assert_eq!(counts.count(Some(MENU), Some("atlas"), true), 2);
         assert_eq!(counts.count(Some(MENU), None, false), 2);
         assert_eq!(counts.count(Some(MENU), None, true), 2);
