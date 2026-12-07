@@ -539,6 +539,9 @@ mod tests {
 
         assert_eq!(tab_range(&scope, 12, 60), Some(&[12, 7, 60][..]));
         assert_eq!(tab_range(&scope, 60, 12), Some(&[12, 7, 60][..]));
+        // An anchor outside the scope selects only the end; a missing end selects nothing.
+        assert_eq!(tab_range(&scope, 999, 60), Some(&[60][..]));
+        assert_eq!(tab_range(&scope, 12, 999), None);
     }
 
     #[test]
@@ -559,6 +562,20 @@ mod tests {
         assert_eq!(
             next_selection(&ids, Some(13), 7, Direction::Next, false, true),
             Some(4)
+        );
+        // Only the first step starts on the active tab.
+        assert_eq!(
+            next_selection(&ids, Some(7), 7, Direction::Next, true, false),
+            Some(13)
+        );
+        // An active tab outside the list starts from the edge in the step direction.
+        assert_eq!(
+            next_selection(&ids, None, 99, Direction::Next, true, false),
+            Some(4)
+        );
+        assert_eq!(
+            next_selection(&ids, None, 99, Direction::Previous, true, false),
+            Some(13)
         );
     }
 }
