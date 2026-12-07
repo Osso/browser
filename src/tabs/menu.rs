@@ -28,9 +28,6 @@ impl TabSelection {
         let Some(index) = tree.index(clicked) else {
             return Vec::new();
         };
-        if self.selected.len() == 1 {
-            return vec![clicked];
-        }
         let target = &tree.nodes[index];
         if target.pinned {
             return tree
@@ -46,22 +43,12 @@ impl TabSelection {
             .collect()
     }
 
+    /// The earliest selected target, else the first target.
     pub fn first_menu_target(&self, targets: &[TabId]) -> Option<TabId> {
-        let fallback = targets.first().copied();
-        if targets.len() <= 1 {
-            return fallback;
-        }
-        if let Some(&first) = self.selected.first()
-            && targets.contains(&first)
-        {
-            return Some(first);
-        }
         targets
             .iter()
-            .filter_map(|id| self.selected.get_index_of(id).map(|index| (index, *id)))
-            .min_by_key(|&(index, _)| index)
-            .map(|(_, id)| id)
-            .or(fallback)
+            .copied()
+            .min_by_key(|id| self.selected.get_index_of(id).unwrap_or(usize::MAX))
     }
 
     pub fn in_selection_order(&self) -> impl Iterator<Item = TabId> + '_ {
@@ -175,8 +162,8 @@ impl TabTree {
             })
             .collect();
         if !moved.is_empty() {
+            // Pins have no children, so the moved block keeps every tab's depth.
             self.nodes.splice(insert_at..insert_at, moved);
-            self.enforce_depth_limit();
         }
         for pinned in self
             .nodes
