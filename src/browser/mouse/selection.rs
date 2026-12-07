@@ -208,6 +208,11 @@ mod tests {
         assert_eq!(toggle_visible_tab(&visible, [], 7, 3, false), [3]);
         assert_eq!(toggle_visible_tab(&visible, [], 12, 3, true), [3]);
         assert_eq!(toggle_visible_tab(&visible, [7, 3], 7, 3, true), [7]);
+        // Only the first Ctrl+click seeds the active row, and never twice.
+        assert_eq!(toggle_visible_tab(&visible, [19], 7, 3, true), [19, 3]);
+        assert_eq!(toggle_visible_tab(&visible, [], 3, 3, true), [3]);
+        // Selected rows hidden by a filter or fold are dropped.
+        assert_eq!(toggle_visible_tab(&visible, [42], 7, 3, false), [3]);
     }
 
     #[test]
@@ -222,6 +227,7 @@ mod tests {
     fn a_middle_click_closes_the_prior_selection_but_a_sweep_replaces_it() {
         assert_eq!(sweep_close_targets(vec![19], vec![7, 3], 19), [7, 3, 19]);
         assert_eq!(sweep_close_targets(vec![19, 3], vec![7, 3], 19), [19, 3]);
+        assert_eq!(sweep_close_targets(vec![3], vec![7, 3], 3), [7, 3]);
     }
 
     #[test]
