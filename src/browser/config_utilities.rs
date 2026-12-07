@@ -502,3 +502,33 @@ fn write_backup_file(path: &str, text: &str) -> Result<(), String> {
     };
     write().map_err(|error| format!("Save {}: {error}", path.display()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::write_backup_file;
+    use std::fs;
+
+    #[test]
+    fn backup_files_are_new_valid_json_files_in_an_existing_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("backup.json");
+        let path_text = path.to_str().unwrap();
+        write_backup_file(path_text, r#"{"version":1}"#).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), r#"{"version":1}"#);
+
+        // An existing file is never replaced, and no temporary file is left.
+        let error = write_backup_file(path_text, "{}").unwrap_err();
+        assert!(error.starts_with(&format!("Save {path_text}: ")), "{error}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), r#"{"version":1}"#);
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+
+        let other = root.path().join("other.json");
+        let error = write_backup_file(other.to_str().unwrap(), "{").unwrap_err();
+        assert!(error.starts_with("Read JSON: "), "{error}");
+        assert!(!other.exists());
+        assert_eq!(
+            write_backup_file("backup.json", "{}").unwrap_err(),
+            "Enter a local file path including its directory."
+        );
+    }
+}
