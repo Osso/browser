@@ -713,10 +713,8 @@ fn parent_for_level(rows: &[Row], from: usize, level: usize) -> Option<TabId> {
     ancestor_at_level(rows, from, level - 1)
 }
 
+/// `from` is always a valid row: `drop_target` rejects out-of-range rows before any caller.
 fn ancestor_at_level(rows: &[Row], from: usize, level: usize) -> Option<TabId> {
-    if from >= rows.len() {
-        return None;
-    }
     rows[..=from]
         .iter()
         .rev()
@@ -1996,7 +1994,11 @@ mod tests {
         let mut tree = tree();
         tree.set_pinned(2, true);
         assert_eq!(tree.pinned(), vec![2]);
-        assert_eq!(tree.count(0), 4, "pinned tabs are not counted in their panel");
+        assert_eq!(
+            tree.count(0),
+            4,
+            "pinned tabs are not counted in their panel"
+        );
         assert_eq!(
             tree.rows(0)
                 .iter()
