@@ -840,6 +840,49 @@ mod tests {
     }
 
     #[test]
+    fn converting_a_later_tabs_panel_back_restores_its_position() {
+        let mut layout = PanelLayout::default();
+        let later = layout.insert(Panel::default());
+        let order = |layout: &PanelLayout| layout.panels.iter().map(|p| p.id).collect::<Vec<_>>();
+        let before = order(&layout);
+        assert_eq!(before.last(), Some(&later));
+        layout
+            .replace_tabs_with_bookmarks(later, AuxiliaryPanel::new(AuxiliaryPanelKind::Bookmarks))
+            .unwrap();
+        let saved = layout
+            .find_auxiliary(later)
+            .unwrap()
+            .source_tabs
+            .clone()
+            .unwrap();
+        layout.replace_bookmarks_with_tabs(saved).unwrap();
+        assert_eq!(order(&layout), before);
+    }
+
+    #[test]
+    fn container_icons_resolve_by_asset_name_and_new_tab_separators_have_no_target() {
+        for icon in PanelIcon::ALL.iter().copied() {
+            assert_eq!(PanelIcon::container_icon(icon.asset_name()), icon);
+        }
+        assert_eq!(
+            PanelIcon::container_icon("no-such-icon"),
+            PanelIcon::Fingerprint
+        );
+
+        assert!(NewTabButton::default().is_separator());
+        let url_only = NewTabButton {
+            url: Some("https://example.org/".into()),
+            container: None,
+        };
+        let container_only = NewTabButton {
+            url: None,
+            container: Some("work".into()),
+        };
+        assert!(!url_only.is_separator());
+        assert!(!container_only.is_separator());
+    }
+
+    #[test]
     fn custom_panel_icons_round_trip_text_and_absolute_paths() {
         let mut layout = PanelLayout::default();
         let text = CustomPanelIcon::parse("text:R&D").unwrap();
