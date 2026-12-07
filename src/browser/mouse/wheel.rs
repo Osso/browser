@@ -572,6 +572,12 @@ mod tests {
         assert!(!axis.accepts(now + WHEEL_IDLE, delta, config()));
         delta.precise = false;
         assert!(axis.accepts(now + WHEEL_IDLE, delta, config()));
+        // A delta exactly WHEEL_IDLE after the last one starts a new gesture.
+        let mut axis = WheelAxis::default();
+        delta.precise = true;
+        delta.amount = px(-70.);
+        assert!(!axis.accepts(now, delta, config()));
+        assert!(!axis.accepts(now + WHEEL_IDLE, delta, config()));
     }
 
     #[test]
@@ -617,6 +623,9 @@ mod tests {
             Some(Direction::Previous)
         ));
         assert!(wheel.allows(now + Duration::from_millis(400), delay, next));
+        // Exactly one delay later, a repeat or another switch is allowed again.
+        assert!(wheel.allows(now + Duration::from_millis(528), delay, next));
+        assert!(wheel.allows(now + Duration::from_millis(656), delay, None));
     }
 
     #[test]
