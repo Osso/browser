@@ -319,3 +319,83 @@ impl Browser {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::bookmark_panel_action;
+    use crate::bookmarks::OTHER;
+    use crate::panel_layout::{AuxiliaryPanel, AuxiliaryPanelKind};
+
+    const KEYS: [&str; 13] = [
+        "collapse",
+        "unload",
+        "settings",
+        "sidebar_settings",
+        "paste",
+        "edit_layout",
+        "switch_view",
+        "choose_root",
+        "all_folders",
+        "auto_convert",
+        "convert_tabs",
+        "hide",
+        "remove",
+    ];
+
+    /// Each available row as its label, marked with `!` when disabled.
+    fn rows(panel: Option<&AuxiliaryPanel>) -> Vec<String> {
+        KEYS.iter()
+            .chain(&["unknown"])
+            .filter_map(|key| bookmark_panel_action(key, panel))
+            .map(|item| {
+                let mark = if item.action.is_some() { "" } else { "!" };
+                format!("{mark}{}", item.label)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn panel_menu_rows_follow_the_panel_view_and_root() {
+        let common = [
+            "Unload panel type",
+            "Panel settings",
+            "Settings in sidebar",
+            "Paste bookmarks",
+            "Edit menu layout",
+        ];
+        let mut unconfigured = vec!["Collapse all folders"];
+        unconfigured.extend(common);
+        assert_eq!(rows(None), unconfigured);
+
+        let mut recent = AuxiliaryPanel::new(AuxiliaryPanelKind::Bookmarks);
+        recent.recent = true;
+        let mut expected = vec!["!Collapse all folders"];
+        expected.extend(common);
+        expected.extend([
+            "Switch to tree view",
+            "Choose root folder…",
+            "!Use all bookmark folders",
+            "!Enable auto-convert",
+            "!Convert to tabs panel",
+            "Hide panel",
+            "Remove panel",
+        ]);
+        assert_eq!(rows(Some(&recent)), expected);
+
+        let mut rooted = AuxiliaryPanel::new(AuxiliaryPanelKind::Bookmarks);
+        rooted.root = Some(OTHER);
+        rooted.auto_convert = true;
+        let mut expected = vec!["Collapse all folders"];
+        expected.extend(common);
+        expected.extend([
+            "Switch to recent view",
+            "Choose root folder…",
+            "Use all bookmark folders",
+            "Disable auto-convert",
+            "Convert to tabs panel",
+            "Hide panel",
+            "Remove panel",
+        ]);
+        assert_eq!(rows(Some(&rooted)), expected);
+    }
+}
