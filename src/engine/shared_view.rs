@@ -377,6 +377,7 @@ mod tests {
             Some("http://localhost:8080".into())
         );
         assert_eq!(origin("file:///tmp/page"), None);
+        assert_eq!(origin("ws://example.test/socket"), None);
     }
 
     #[test]
@@ -406,6 +407,21 @@ mod tests {
             )
             .is_err()
         );
+        let error = |x: f64, height: f64, zoom: f64| {
+            let rect = ClickRect {
+                x,
+                y: 0.0,
+                width: 2.0,
+                height,
+            };
+            click_point(rect, zoom).unwrap_err()
+        };
+        assert_eq!(
+            error(f64::NAN, 2.0, 1.0),
+            "click target rectangle is invalid"
+        );
+        assert_eq!(error(0.0, 0.0, 1.0), "Click target is not visible");
+        assert_eq!(error(0.0, 2.0, 0.0), "Click target is not visible");
     }
 
     #[test]
@@ -416,5 +432,22 @@ mod tests {
         assert_eq!(keyval("é"), Some(0xe9));
         assert_eq!(keyval("ж"), Some(0x0100_0436));
         assert_eq!(keyval("not a key"), None);
+        // F1..F35 map to consecutive keysyms; other numbers are not keys.
+        assert_eq!(keyval("F1"), Some(0xffbe));
+        assert_eq!(keyval("f35"), Some(0xffe0));
+        assert_eq!(keyval("F0"), None);
+        assert_eq!(keyval("F36"), None);
+        // Printable Latin-1 keeps its code; controls use the Unicode keysym range.
+        for (key, expected) in [
+            (" ", 0x20),
+            ("~", 0x7e),
+            ("\u{a0}", 0xa0),
+            ("ÿ", 0xff),
+            ("\u{1f}", 0x0100_001f),
+            ("\u{7f}", 0x0100_007f),
+            ("\u{80}", 0x0100_0080),
+        ] {
+            assert_eq!(keyval(key), Some(expected), "{key:?}");
+        }
     }
 }
