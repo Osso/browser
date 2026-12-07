@@ -467,7 +467,7 @@ fn branch_mut<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{Change, Draft, has_action};
+    use super::{Change, Draft, action_label, has_action};
     use crate::prefs::menu::{TAB_LAYOUT, read_layout};
 
     #[test]
@@ -496,5 +496,66 @@ mod tests {
             r#"[{"name":"Keep","items":["duplicate"]},"close","-","pin"]"#
         );
         assert!(read_layout(TAB_LAYOUT, &text).is_ok());
+    }
+
+    fn draft(selected: Vec<usize>) -> Draft {
+        let entries = read_layout(TAB_LAYOUT, r#"["pin","duplicate","close"]"#).unwrap();
+        Draft { entries, selected }
+    }
+
+    fn layout(draft: &Draft) -> String {
+        serde_json::to_string(&draft.entries).unwrap()
+    }
+
+    #[test]
+    fn action_labels_name_separators_and_renamed_actions() {
+        assert_eq!(action_label("-"), "Separator");
+        assert_eq!(action_label("sort_all"), "Sort");
+        assert_eq!(action_label("move_to_panel"), "move to panel");
+    }
+
+    #[test]
+    fn added_entries_follow_the_selection_and_become_selected() {
+        let mut draft = draft(vec![0]);
+        draft.apply(Change::AddSeparator, "").unwrap();
+        assert_eq!(draft.selected, [1]);
+        assert_eq!(layout(&draft), r#"["pin","-","duplicate","close"]"#);
+        assert_eq!(
+            draft.apply(Change::AddSubmenu, ""),
+            Err("Enter a submenu name.".into())
+        );
+        assert_eq!(layout(&draft), r#"["pin","-","duplicate","close"]"#);
+    }
+
+    #[test]
+    fn moves_stop_at_the_branch_edges_and_keep_the_entry_selected() {
+        let mut draft = draft(vec![2]);
+        draft.apply(Change::Down, "").unwrap();
+        assert_eq!(draft.selected, [2]);
+        draft.selected = vec![0];
+        draft.apply(Change::Up, "").unwrap();
+        draft.apply(Change::Down, "").unwrap();
+        assert_eq!(draft.selected, [1]);
+        assert_eq!(layout(&draft), r#"["duplicate","pin","close"]"#);
+    }
+
+    #[test]
+    fn indent_needs_a_submenu_above_and_outdent_places_the_entry_after_it() {
+        let mut draft = draft(vec![1]);
+        draft.apply(Change::Indent, "").unwrap();
+        assert_eq!(draft.selected, [1]);
+        assert_eq!(layout(&draft), r#"["pin","duplicate","close"]"#);
+        draft.selected = vec![0];
+        draft.apply(Change::AddSubmenu, "More").unwrap();
+        draft.selected = vec![2];
+        draft.apply(Change::Indent, "").unwrap();
+        assert_eq!(draft.selected, [1, 0]);
+        assert!(has_action(&draft.entries, "duplicate"));
+        draft.apply(Change::Outdent, "").unwrap();
+        assert_eq!(draft.selected, [2]);
+        assert_eq!(
+            layout(&draft),
+            r#"["pin",{"name":"More","items":[]},"duplicate","close"]"#
+        );
     }
 }
