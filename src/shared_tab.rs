@@ -1016,6 +1016,23 @@ mod tests {
     }
 
     #[test]
+    fn rejects_private_regular_file_as_runtime_directory() {
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let file = tempfile::NamedTempFile::new().unwrap();
+        fs::set_permissions(file.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let _runtime = RuntimeDir::replace(Some(file.path()));
+        assert_eq!(
+            socket_path().unwrap_err().to_string(),
+            format!(
+                "XDG_RUNTIME_DIR is not a trusted private directory (uid {}, mode 0o700)",
+                unsafe { libc::getuid() }
+            )
+        );
+    }
+
+    #[test]
     fn reports_path_inspection_errors_without_creating_entries() {
         let file = tempfile::NamedTempFile::new().unwrap();
         let path = file.path().join("child");
