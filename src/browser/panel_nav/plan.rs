@@ -350,4 +350,103 @@ mod tests {
             [Panel(2), Panel(9), Control(NavControl::Settings)]
         );
     }
+
+    #[test]
+    fn inline_rail_drops_spacers_and_search_appears_only_in_dynamic_mode() {
+        use Entry::{Control, Delimiter, Spacer};
+        let dir = tempfile::tempdir().unwrap();
+        let mut prefs = Prefs::load(dir.path().join("prefs.toml")).unwrap();
+        prefs
+            .save_nav_order("panels search sd-0 sp-1".into())
+            .unwrap();
+        let plan = |prefs: &Prefs, mode| {
+            let items = nav_items(prefs.str("sidebar.nav_layout")).unwrap();
+            NavPlan::build(prefs, items, mode, |_| false).visible[4..].to_vec()
+        };
+        assert_eq!(
+            plan(&prefs, NavMode::Wrap),
+            [Control(NavControl::Search), Delimiter(2), Spacer(3)]
+        );
+        assert_eq!(plan(&prefs, NavMode::Inline), [Control(NavControl::Search)]);
+        prefs
+            .set("search.bar_mode", PrefValue::Str("static".into()))
+            .unwrap();
+        assert_eq!(plan(&prefs, NavMode::Wrap), [Delimiter(2), Spacer(3)]);
+    }
+
+    #[test]
+    fn inline_overflow_leaves_room_for_the_picker_and_drops_launchers_first() {
+        use Entry::{Control, Panel, Picker};
+        let limited = |visible: Vec<Entry>, hidden: Vec<Entry>| {
+            let mut plan = NavPlan {
+                visible,
+                hidden,
+                ..NavPlan::default()
+            };
+            plan.limit_inline();
+            (plan.visible, plan.hidden)
+        };
+        let panels = |count: usize| (0..count).map(Panel).collect::<Vec<_>>();
+        // The default sidebar width fits seven inline buttons.
+        assert_eq!(limited(panels(7), vec![]), (panels(7), vec![]));
+        let with_picker = [panels(7), vec![Picker]].concat();
+        assert_eq!(limited(with_picker.clone(), vec![]), (with_picker, vec![]));
+        assert_eq!(
+            limited(panels(8), vec![]),
+            (panels(6), vec![Panel(7), Panel(6)])
+        );
+        assert_eq!(
+            limited(panels(7), vec![Panel(9)]),
+            (panels(6), vec![Panel(9), Panel(6)])
+        );
+        let launchers = vec![
+            Control(NavControl::Bookmarks),
+            Control(NavControl::Settings),
+        ];
+        assert_eq!(
+            limited([panels(6), launchers].concat(), vec![]),
+            (
+                [panels(5), vec![Control(NavControl::Settings)]].concat(),
+                vec![Control(NavControl::Bookmarks), Panel(5)]
+            )
+        );
+    }
+
+    #[test]
+    fn vertical_rail_reserves_the_picker_only_for_hidden_entries() {
+        use Entry::{Delimiter, Panel, Picker};
+        let limited = |visible: Vec<Entry>, hidden: Vec<Entry>, height: f32| {
+            let mut plan = NavPlan {
+                visible,
+                hidden,
+                ..NavPlan::default()
+            };
+            plan.limit_vertical(scaled_px(height));
+            (plan.visible, plan.hidden)
+        };
+        let two_buttons = style::MARGIN * 2. + style::NAV_BUTTON * 2. + style::GRID_GAP;
+        let fitting = vec![Panel(1), Panel(2), Picker];
+        assert_eq!(
+            limited(fitting.clone(), vec![], two_buttons),
+            (fitting.clone(), vec![])
+        );
+        assert_eq!(
+            limited(vec![Panel(1), Panel(2)], vec![Panel(9)], two_buttons),
+            (vec![Panel(1)], vec![Panel(9), Panel(2)])
+        );
+        // An unmeasured rail keeps every entry.
+        assert_eq!(
+            limited(fitting.clone(), vec![Panel(9)], 0.),
+            (fitting, vec![Panel(9)])
+        );
+        // Dropped separators are not offered in the picker.
+        assert_eq!(
+            limited(
+                vec![Panel(1), Delimiter(5), Panel(2)],
+                vec![Panel(9)],
+                two_buttons
+            ),
+            (vec![Panel(1)], vec![Panel(9), Panel(2)])
+        );
+    }
 }
