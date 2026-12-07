@@ -206,3 +206,49 @@ fn restore_document(web_view: &WebView, session: Option<WebViewSessionState>, ur
         web_view.load_uri(url);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::WindowId;
+
+    use super::UnloadedTab;
+    use crate::containers::Containers;
+    use crate::presenter::WaylandObject;
+
+    #[test]
+    fn site_rules_override_the_requested_container_of_an_unloaded_tab() {
+        let containers = Containers::parse(
+            r#"
+[[container]]
+id = "work"
+name = "Work"
+color = "blue"
+icon = "briefcase"
+sites = ["work.test"]
+"#,
+        )
+        .unwrap();
+        let unloaded = |url: &str| UnloadedTab {
+            window: WindowId::from(1),
+            surface: WaylandObject(0),
+            session: None,
+            container: Some("old".into()),
+            url: Some(url.into()),
+        };
+        let mut free = unloaded("https://example.test/");
+        free.change_container(&containers, Some("other".into()));
+        assert_eq!(
+            free.site(),
+            Some(("https://example.test/", Some(&"other".into())))
+        );
+        free.change_container(&containers, None);
+        assert_eq!(free.site(), Some(("https://example.test/", None)));
+
+        let mut ruled = unloaded("https://mail.work.test/");
+        ruled.change_container(&containers, Some("other".into()));
+        assert_eq!(
+            ruled.site(),
+            Some(("https://mail.work.test/", Some(&"work".into())))
+        );
+    }
+}
