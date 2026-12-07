@@ -190,10 +190,18 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("site-zoom.json");
         fs::write(&path, r#"{"first.test":9,"second.test":0,"third.test":1}"#)?;
-        let zoom = SiteZoom::open_path(path)?;
+        let zoom = SiteZoom::open_path(path.clone())?;
         assert_eq!(zoom.level("https://first.test"), MAX_LEVEL);
         assert_eq!(zoom.level("https://second.test"), MIN_LEVEL);
         assert_eq!(zoom.level("https://third.test"), DEFAULT_LEVEL);
+        // A stored default is dropped, so the next save does not rewrite it.
+        let mut zoom = zoom;
+        zoom.remember("https://first.test", 2.0)?;
+        let saved: BTreeMap<String, f64> = serde_json::from_slice(&fs::read(&path)?)?;
+        assert_eq!(
+            saved.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["first.test", "second.test"]
+        );
         Ok(())
     }
 
