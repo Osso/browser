@@ -309,11 +309,65 @@ mod rule_parser_fuzz;
 
 #[cfg(test)]
 mod tests {
-    use super::normalize_chord;
+    use std::collections::BTreeMap;
+
+    use gpui_kit::{Keystroke, Modifiers};
+
+    use super::{command_for_chord, normalize_chord, shortcut_for_event};
 
     #[test]
     fn chord_normalization_ignores_modifier_order_case_and_outer_whitespace() {
         assert_eq!(normalize_chord("  SHIFT+AlT+K  ").unwrap(), "alt-shift-k");
         assert_eq!(normalize_chord("Alt+Shift+K").unwrap(), "alt-shift-k");
+    }
+
+    #[test]
+    fn chords_find_their_command_and_an_empty_chord_finds_none() {
+        let defaults = BTreeMap::new();
+        assert_eq!(
+            command_for_chord(&defaults, "alt-r"),
+            Some("reset_selection")
+        );
+        assert_eq!(command_for_chord(&defaults, ""), None);
+    }
+
+    #[test]
+    fn key_events_map_to_lowercase_chords() {
+        let stroke = Keystroke {
+            modifiers: Modifiers {
+                alt: true,
+                ..Modifiers::default()
+            },
+            key: "K".into(),
+            key_char: None,
+        };
+        assert_eq!(shortcut_for_event(&stroke), "alt-k");
+    }
+
+    #[test]
+    fn chords_need_a_shortcut_modifier_or_an_unreserved_function_key() {
+        for (text, chord) in [
+            ("super-k", "super-k"),
+            ("fn-k", "fn-k"),
+            ("f6", "f6"),
+            ("alt-f24", "alt-f24"),
+            ("Alt+>", "alt-."),
+            ("alt-return", "alt-enter"),
+            ("", ""),
+        ] {
+            assert_eq!(normalize_chord(text).as_deref(), Ok(chord), "{text}");
+        }
+        for text in [
+            "k",
+            "shift-k",
+            "f5",
+            "ctrl-t",
+            "alt-f25",
+            "alt-f05",
+            "alt-\u{7f}",
+            "alt-k->x",
+        ] {
+            assert!(normalize_chord(text).is_err(), "{text}");
+        }
     }
 }
