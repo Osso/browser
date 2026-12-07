@@ -475,4 +475,53 @@ mod tests {
         ));
         assert!(click_mode(&prefs, true).is_none());
     }
+
+    #[test]
+    fn only_a_typed_search_without_a_domain_expands_repeated_titles() {
+        use super::super::HistoryPanel;
+        use crate::history::{History, Visit};
+        use crate::prefs::Prefs;
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let directory = tempfile::tempdir().unwrap();
+        let history = History::open(directory.path().join("history.jsonl")).unwrap();
+        let prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
+        let mut panel =
+            HistoryPanel::new(Rc::new(RefCell::new(history)), Rc::new(RefCell::new(prefs)));
+        panel.days = vec![Day {
+            date_key: 0,
+            label: "Today".into(),
+            total_visits: None,
+            visits: (0..3)
+                .map(|id| Visit {
+                    id,
+                    timestamp_ms: 0,
+                    t_us: None,
+                    title: "Docs".into(),
+                    url: format!("https://docs.test/{id}"),
+                })
+                .collect(),
+        }];
+        let mut rows_for = |query: Option<&str>, domain: Option<&str>| {
+            panel.query = query.map(str::to_owned);
+            panel.domain = domain.map(str::to_owned);
+            panel.rebuild_rows();
+            std::mem::take(&mut panel.rows)
+        };
+        let header = || HistoryRow::Header {
+            day: 0,
+            expanded: true,
+        };
+        let visit = |visit| HistoryRow::Visit { day: 0, visit };
+        let collapsed = || [header(), visit(0), HistoryRow::Repeat { id: 0, count: 2 }];
+
+        assert_eq!(rows_for(None, None), collapsed());
+        assert_eq!(rows_for(Some(""), None), collapsed());
+        assert_eq!(rows_for(Some("docs"), Some("docs.test")), collapsed());
+        assert_eq!(
+            rows_for(Some("docs"), None),
+            [header(), visit(0), visit(1), visit(2)]
+        );
+    }
 }
