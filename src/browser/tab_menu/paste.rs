@@ -242,6 +242,19 @@ about:config data:text/plain,Hello"#;
                 ("https://example.org/notes", true, 4)
             ]
         );
+        // Blank lines are skipped, list bullets leave plain headings, and an
+        // empty link label falls back to the normalized URL.
+        let items = read_clipboard_tabs("\n- Reading\n\n  [](HTTPS://Example.ORG)\n");
+        assert_eq!(
+            items
+                .iter()
+                .map(|item| (item.title.as_str(), item.url.as_deref(), item.indent))
+                .collect::<Vec<_>>(),
+            [
+                ("Reading", None, 0),
+                ("https://example.org/", Some("https://example.org/"), 2)
+            ]
+        );
         let query = read_clipboard_tabs("  archaeology books  ");
         assert_eq!(query[0].title, "archaeology books");
         assert!(query[0].url.is_none());
