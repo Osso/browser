@@ -207,6 +207,18 @@ Af8wCgYIKoZIzj0EAwIDSAAwRQIgS/u00VwUFyaLYB8i74fvEpQn7YZGikc4I6hQ
 9Y8DnV0CIQDuaEo0QocHZsKbQKdaLR09FoMvCZFkOK6yfehTLKprrQ==
 -----END CERTIFICATE-----\n";
 
+    // Same subject as CA_PEM, different key.
+    const TWIN_CA_PEM: &str = "-----BEGIN CERTIFICATE-----
+MIIBezCCASGgAwIBAgITN5rvjpraOBNakPqDlA1Ez811SDAKBggqhkjOPQQDAjAk
+MSIwIAYDVQQDDBlTeW50aGV0aWMgQnJvd3NlciBDQSBUZXN0MB4XDTI2MTIwNzEy
+MTkxOFoXDTM2MTIwNDEyMTkxOFowJDEiMCAGA1UEAwwZU3ludGhldGljIEJyb3dz
+ZXIgQ0EgVGVzdDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABNg4UfKwkRbZfKoL
+tbEjA32JpfuBBwXgHbc0kC4TLNUYDsf2WtFqGfoztPSC1adqGPiRe0fbs9/I4x8N
+xU8tDTWjMjAwMB0GA1UdDgQWBBRjJu/CQrxVpwmK4r2FwGn2rY/AizAPBgNVHRMB
+Af8EBTADAQH/MAoGCCqGSM49BAMCA0gAMEUCIBmbPBTCr3L4a2VyQ9Yjpo9a73bS
+oHcgI1pjguyr/zaKAiEAndS5qF6irYJeoR3BUuryazcBhLxBOsMpmptMuFfdJ30=
+-----END CERTIFICATE-----\n";
+
     // basicConstraints CA:FALSE.
     const LEAF_PEM: &str = "-----BEGIN CERTIFICATE-----
 MIIBbDCCAROgAwIBAgIUSMuvgp2I3igvojeiZzR0cEnMeyMwCgYIKoZIzj0EAwIw
@@ -224,6 +236,8 @@ T799twHQ25JgxaES9vaxBfabXyoZ66zBbfpnb8BsZHc=
     const CA_FINGERPRINT: &str = "d3d18dc2bf7dfffc4b990b01c4febb5cbca185b93dba25de7fa8180fef71924c";
     const ALPHA_FINGERPRINT: &str =
         "c24455044c0e1717f27056453c4d6ba2709e8fd8cd8bc44f32d956f0f556b502";
+    const TWIN_FINGERPRINT: &str =
+        "fb7ffc0e8ef3d4571e48876e9be2712ec36e2d831952ed4bcd6983c92bff8f47";
 
     fn inspect_text(temp: &tempfile::TempDir, text: &str) -> Result<Authority> {
         let path = temp.path().join("input.pem");
@@ -317,6 +331,7 @@ T799twHQ25JgxaES9vaxBfabXyoZ66zBbfpnb8BsZHc=
         assert!(list()?.is_empty(), "a missing store lists nothing");
         let temp = tempfile::tempdir()?;
         import(&inspect_text(&temp, CA_PEM)?)?;
+        import(&inspect_text(&temp, TWIN_CA_PEM)?)?;
         import(&inspect_text(&temp, ALPHA_CA_PEM)?)?;
         let store = directory();
         fs::write(store.join("notes.txt"), "not a certificate")?;
@@ -332,7 +347,9 @@ T799twHQ25JgxaES9vaxBfabXyoZ66zBbfpnb8BsZHc=
                     "CN=Alpha Browser CA Test".to_owned(),
                     ALPHA_FINGERPRINT.to_owned()
                 ),
+                // Equal subjects are ordered by fingerprint.
                 (CA_SUBJECT.to_owned(), CA_FINGERPRINT.to_owned()),
+                (CA_SUBJECT.to_owned(), TWIN_FINGERPRINT.to_owned()),
             ]
         );
 
@@ -342,7 +359,7 @@ T799twHQ25JgxaES9vaxBfabXyoZ66zBbfpnb8BsZHc=
         );
         remove(ALPHA_FINGERPRINT)?;
         let remaining: Vec<_> = list()?.into_iter().map(|a| a.fingerprint).collect();
-        assert_eq!(remaining, [CA_FINGERPRINT]);
+        assert_eq!(remaining, [CA_FINGERPRINT, TWIN_FINGERPRINT]);
 
         // A symlinked anchor could point outside the store; refuse it.
         let outside = temp.path().join("alpha.pem");
