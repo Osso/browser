@@ -108,7 +108,7 @@ impl Browser {
             self.toggle_search_result_selection(cx);
             return;
         }
-        if key.key == "menu" || (key.key == "f10" && key.modifiers.shift) {
+        if opens_result_menu(key) {
             self.open_search_result_menu(window, cx);
             return;
         }
@@ -248,6 +248,10 @@ fn selects_all_results(key: &Keystroke) -> bool {
     control_shift && !extra_modifiers && key.key.eq_ignore_ascii_case("a")
 }
 
+fn opens_result_menu(key: &Keystroke) -> bool {
+    key.key == "menu" || (key.key == "f10" && key.modifiers.shift)
+}
+
 fn shortcut_matches(preference: &str, key: &Keystroke) -> bool {
     let Some(shortcut) = SearchShortcut::parse(preference) else {
         return false;
@@ -261,8 +265,64 @@ fn shortcut_matches(preference: &str, key: &Keystroke) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Destination, PanelShortcutTarget, next_auxiliary_preview};
+    use gpui_kit::{Keystroke, Modifiers};
+
+    use super::{
+        Destination, PanelShortcutTarget, next_auxiliary_preview, opens_result_menu,
+        selects_all_results, shortcut_matches,
+    };
     use crate::panel_layout::AuxiliaryPanelKind::Bookmarks;
+
+    /// A keystroke from `ctrl`, `alt`, `shift` and `super` prefixes joined with `-`.
+    fn key(chord: &str) -> Keystroke {
+        let mut parts: Vec<_> = chord.split('-').collect();
+        let key = parts.pop().unwrap();
+        let has = |name| parts.contains(&name);
+        Keystroke {
+            modifiers: Modifiers {
+                control: has("ctrl"),
+                alt: has("alt"),
+                shift: has("shift"),
+                platform: has("super"),
+                function: false,
+            },
+            key: key.into(),
+            key_char: None,
+        }
+    }
+
+    #[test]
+    fn select_all_results_needs_exactly_control_and_shift() {
+        assert!(selects_all_results(&key("ctrl-shift-a")));
+        assert!(selects_all_results(&key("ctrl-shift-A")));
+        for chord in [
+            "ctrl-a",
+            "shift-a",
+            "ctrl-shift-alt-a",
+            "ctrl-shift-super-a",
+            "ctrl-shift-b",
+        ] {
+            assert!(!selects_all_results(&key(chord)), "{chord}");
+        }
+    }
+
+    #[test]
+    fn destination_shortcuts_match_their_exact_modifiers_in_any_letter_case() {
+        assert!(shortcut_matches("Ctrl+B", &key("ctrl-b")));
+        assert!(shortcut_matches("alt+h", &key("alt-H")));
+        assert!(shortcut_matches("Meta+Y", &key("super-y")));
+        for chord in ["ctrl-alt-b", "ctrl-super-b", "ctrl-shift-b", "b", "ctrl-c"] {
+            assert!(!shortcut_matches("Ctrl+B", &key(chord)), "{chord}");
+        }
+        assert!(!shortcut_matches("Ctrl+Bad", &key("ctrl-b")));
+    }
+
+    #[test]
+    fn the_menu_key_and_shift_f10_open_the_result_menu() {
+        assert!(opens_result_menu(&key("menu")));
+        assert!(opens_result_menu(&key("shift-f10")));
+        assert!(!opens_result_menu(&key("f10")));
+    }
 
     #[test]
     fn alternate_search_advances_through_distinct_panels_before_restoring_the_origin() {
