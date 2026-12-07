@@ -356,3 +356,46 @@ fn tab_color(value: &str) -> Option<u32> {
         .iter()
         .find_map(|&(label, color)| (label == name).then_some(color))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::tab_color;
+
+    #[test]
+    fn custom_tab_colors_use_sidebery_palette_values() {
+        let colors = [
+            "blue",
+            "turquoise",
+            "cyan",
+            "green",
+            "yellow",
+            "orange",
+            "red",
+            "pink",
+            "purple",
+            "toolbar",
+            "gray",
+            "Blue",
+            "",
+        ]
+        .map(tab_color);
+        assert_eq!(
+            colors,
+            [
+                Some(0x37adff),
+                Some(0x00c79a),
+                Some(0x00c79a),
+                Some(0x51cd00),
+                Some(0xffcb00),
+                Some(0xff9f00),
+                Some(0xff613d),
+                Some(0xff4bda),
+                Some(0xaf51f5),
+                Some(0x686868),
+                Some(0x686868),
+                None,
+                None,
+            ]
+        );
+    }
+}
