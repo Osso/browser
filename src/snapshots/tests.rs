@@ -724,6 +724,47 @@ fn sidebery_import_maps_panel_icons_and_panel_flags() {
 }
 
 #[test]
+fn sidebery_import_starts_each_tab_group_as_a_new_tree() {
+    let mut input = sidebery_fixture(json!([]));
+    input["tabs"] = json!([[
+        [{"title":"Root", "url":"https://example.test/root", "panelId":7},
+         {"title":"Child", "url":"https://example.test/child", "panelId":7, "lvl":1}],
+        [{"title":"Next group", "url":"https://example.test/sidebery/group.html", "panelId":7, "lvl":1},
+         {"title":"Unpinned", "url":"https://example.test/unpinned", "panelId":-1}]
+    ]]);
+    for id in ["zeta", "alpha", "mid", "beta", "omega", "kappa"] {
+        input["containers"][id] = json!({"name":id, "color":"blue", "icon":"briefcase"});
+    }
+    let saved = import_sidebery(&input).unwrap();
+    let tabs: Vec<_> = saved.windows[0]
+        .tabs
+        .iter()
+        .map(|tab| (tab.title.as_str(), tab.parent, tab.url.as_str()))
+        .collect();
+    assert_eq!(
+        tabs,
+        [
+            ("Root", None, "https://example.test/root"),
+            ("Child", Some(1), "https://example.test/child"),
+            // Only moz-extension Sidebery pages are placeholders.
+            (
+                "Next group",
+                None,
+                "https://example.test/sidebery/group.html"
+            ),
+            ("Unpinned", None, "https://example.test/unpinned"),
+        ]
+    );
+    assert!(saved.global_pins.is_empty());
+    let ids: Vec<_> = saved
+        .containers
+        .iter()
+        .map(|container| container.id.as_str())
+        .collect();
+    assert_eq!(ids, ["alpha", "beta", "kappa", "mid", "omega", "zeta"]);
+}
+
+#[test]
 fn sidebery_import_maps_container_colors_and_ignores_builtin_contexts() {
     use ContainerColor::*;
     let mut input = sidebery_fixture(json!([
