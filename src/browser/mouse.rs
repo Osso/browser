@@ -560,3 +560,38 @@ fn middle_action(prefs: &Prefs, modifiers: Modifiers, pinned: bool) -> &str {
 fn plain_click(modifiers: Modifiers) -> bool {
     !modifiers.control && !modifiers.shift
 }
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::Modifiers;
+
+    use super::middle_action;
+    use crate::prefs::{PrefValue, Prefs};
+
+    #[test]
+    fn middle_click_modifiers_win_unless_set_to_none_and_pins_use_their_own_action() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut prefs = Prefs::load(dir.path().join("prefs.toml")).unwrap();
+        let ctrl = Modifiers {
+            control: true,
+            ..Modifiers::default()
+        };
+        let both = Modifiers {
+            shift: true,
+            ..ctrl
+        };
+        let plain = Modifiers::default();
+        assert_eq!(middle_action(&prefs, plain, false), "close");
+        assert_eq!(middle_action(&prefs, plain, true), "discard");
+        assert_eq!(middle_action(&prefs, both, true), "discard");
+        prefs
+            .set("mouse.tabMiddleClickCtrl", PrefValue::Str("none".into()))
+            .unwrap();
+        assert_eq!(middle_action(&prefs, both, false), "duplicate");
+        assert_eq!(middle_action(&prefs, ctrl, false), "close");
+        prefs
+            .set("mouse.tabMiddleClickShift", PrefValue::Str("none".into()))
+            .unwrap();
+        assert_eq!(middle_action(&prefs, both, true), "discard");
+    }
+}

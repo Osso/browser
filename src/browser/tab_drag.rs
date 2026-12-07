@@ -306,4 +306,28 @@ mod tests {
         assert_eq!(activate.delay(&prefs, ctrl), Duration::ZERO);
         assert_eq!(expand.delay(&prefs, ctrl), Duration::from_millis(750));
     }
+
+    #[test]
+    fn alt_and_shift_skip_the_branch_delay_only_when_configured() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut prefs = Prefs::load(dir.path().join("prefs.toml")).unwrap();
+        let expand = HoverEffect::ToggleBranch(1);
+        let alt = Modifiers {
+            alt: true,
+            ..Modifiers::default()
+        };
+        let shift = Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        };
+        let full = Duration::from_millis(750);
+        assert_eq!(expand.delay(&prefs, alt), full);
+        for (modifier, pressed, other) in [("alt", alt, shift), ("shift", shift, alt)] {
+            prefs
+                .set("tabs.dnd_expand_modifier", PrefValue::Str(modifier.into()))
+                .unwrap();
+            assert_eq!(expand.delay(&prefs, pressed), Duration::ZERO);
+            assert_eq!(expand.delay(&prefs, other), full);
+        }
+    }
 }

@@ -232,3 +232,28 @@ fn settings_backdrop(cx: &mut Context<Browser>) -> Div {
             this.close_panel_popup(window, cx);
         }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::is_panel_settings_url;
+
+    #[test]
+    fn panel_settings_urls_name_a_known_kind_and_numeric_id() {
+        for url in [
+            "about:panel-settings/new-bookmarks",
+            "about:panel-settings/tabs/4",
+            "about:panel-settings/auxiliary/12",
+        ] {
+            assert!(is_panel_settings_url(url), "{url}");
+        }
+        for url in [
+            "about:panel-settings/tabs",
+            "about:panel-settings/tabs/x",
+            "about:panel-settings/history/3",
+            "about:panel-settings/new-bookmarks/1",
+            "about:config/tabs/4",
+        ] {
+            assert!(!is_panel_settings_url(url), "{url}");
+        }
+    }
+}
