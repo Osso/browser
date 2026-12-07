@@ -416,7 +416,26 @@ GRRfeH46GVqAcwRJ8/rBYgIgFooRspVKGP6bggckYuv0Mi2ZG4DZ3c+I6Trfv2mm
         let mut store = Store::open(temp.path())?;
         let leaf = TlsCertificate::from_pem(LEAF)?;
         assert!(store.persist("*.example.test", &leaf).is_err());
+        // Approvals match the exact host, so only its canonical spelling is saved.
+        assert!(store.persist("Example.test", &leaf).is_err());
         assert!(store.approvals.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn migration_reads_only_json_files_and_container_directories() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        write_legacy(root, "certificate-exceptions/a.json", "a.test", LEAF)?;
+        fs::write(root.join("certificate-exceptions/notes.txt"), "not json")?;
+        fs::create_dir_all(root.join("containers"))?;
+        fs::write(root.join("containers/index.toml"), "")?;
+        let hosts: Vec<_> = Store::open(root)?
+            .approvals
+            .into_values()
+            .map(|saved| saved.approval.host)
+            .collect();
+        assert_eq!(hosts, ["a.test"]);
         Ok(())
     }
 
