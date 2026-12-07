@@ -616,6 +616,10 @@ mod tests {
         assert!(!valid_rp_id("github.io", "tenant.github.io"));
         assert!(!valid_rp_id("127.0.0.1", "127.0.0.1"));
         assert!(valid_rp_id("google.com", "accounts.google.com"));
+        // Each check must reject on its own, even when the RP ID equals the host.
+        for rp in ["example..com", "EXAMPLE.com"] {
+            assert!(!valid_rp_id(rp, rp), "{rp}");
+        }
         // DNS labels are at most 63 bytes.
         for (length, accepted) in [(63, true), (64, false)] {
             let rp = format!("{}.example.com", "a".repeat(length));
