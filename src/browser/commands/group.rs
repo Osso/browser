@@ -161,4 +161,32 @@ mod tests {
             Some("An unexpected first page")
         );
     }
+
+    #[test]
+    fn group_titles_trim_punctuation_and_fall_back_to_the_shared_site() {
+        // A single tab keeps its own title, trimmed.
+        assert_eq!(group_title(&["Docs."], &[]), Some("Docs"));
+        // Equal-length matches keep the earliest one in the first title.
+        assert_eq!(group_title(&["Docs Wiki", "Wiki Docs"], &[]), Some("Docs"));
+        // A shared phrase starting in lowercase is not a title.
+        assert_eq!(
+            group_title(&["guide to rust", "the guide"], &[]),
+            Some("guide to rust")
+        );
+        assert_eq!(
+            group_title(&["Notes (draft)", "(draft) list"], &[]),
+            Some("draft")
+        );
+        // A short shared title uses the shared host, without "www.".
+        let short = ["Ab 1", "Ab 2"];
+        assert_eq!(
+            group_title(&short, &["mail.abcd", "news.abcd"]),
+            Some("abcd")
+        );
+        assert_eq!(
+            group_title(&short, &["www.rust-lang.org", "www.rust-lang.org"]),
+            Some("rust-lang.org")
+        );
+        assert_eq!(group_title(&short, &["a.xyz", "b.xyz"]), Some("Ab 1"));
+    }
 }
