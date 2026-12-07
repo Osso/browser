@@ -364,6 +364,11 @@ mod tests {
             settings.page_opened(&tree, 0, 10, 11),
             (0, Placement::LastChildOf(10))
         );
+        // Only a folded opener defers to its parent.
+        assert_eq!(
+            settings.page_opened(&tree, 0, 10, 12),
+            (0, Placement::LastChildOf(12))
+        );
         tree.fold(10);
         assert_eq!(
             settings.page_opened(&tree, 0, 10, 10),
@@ -452,11 +457,34 @@ mod tests {
             settings.page_opened(&tree, 0, 10, 10),
             (0, Placement::LastChildOf(10))
         );
+        // Indenting needs tree mode.
+        prefs.set("tabs.tree", PrefValue::Bool(false)).unwrap();
+        assert_eq!(
+            TabSettings(&prefs).page_opened(&tree, 0, 10, 10),
+            (0, Placement::AfterOpenerBranch(10))
+        );
+        prefs.set("tabs.tree", PrefValue::Bool(true)).unwrap();
+        let settings = TabSettings(&prefs);
         tree.insert(20, 0, Placement::PanelEnd);
         let (_, placement) = settings.page_opened(&tree, 0, 10, 10);
         tree.insert(30, 0, placement);
         assert_eq!(tree.panel_tab_ids(0, false), [10, 11, 20, 30]);
         assert_eq!(tree.parent(30), None);
+    }
+
+    #[test]
+    fn unmanaged_open_after_a_later_sibling_stays_at_the_sibling_level() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut prefs = Prefs::load(dir.path().join("prefs.toml")).unwrap();
+        set_choice(&mut prefs, "tabs.move_new_tab_parent", "default");
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(10, 0, Placement::LastChildOf(1));
+        tree.insert(20, 0, Placement::LastChildOf(1));
+        let (_, placement) = TabSettings(&prefs).page_opened(&tree, 0, 10, 10);
+        tree.insert(30, 0, placement);
+        assert_eq!(tree.panel_tab_ids(0, false), [1, 10, 20, 30]);
+        assert_eq!(tree.parent(30), Some(1));
     }
 
     #[test]
