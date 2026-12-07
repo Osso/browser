@@ -71,3 +71,27 @@ fn inline_png(encoded: &str) -> Result<Vec<u8>, String> {
     }
     encode_rgba_png(32, 32, &pixels)
 }
+
+#[cfg(test)]
+mod tests {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD;
+
+    use super::inline_png;
+
+    #[test]
+    fn inline_favicons_need_exactly_32_by_32_rgba_pixels() {
+        let pixels = vec![200; 32 * 32 * 4];
+        let png = inline_png(&STANDARD.encode(&pixels)).unwrap();
+        let reader = png::Decoder::new(std::io::Cursor::new(png))
+            .read_info()
+            .unwrap();
+        assert_eq!((reader.info().width, reader.info().height), (32, 32));
+
+        let expected = Err("expected 32 × 32 RGBA pixels".to_owned());
+        for len in [pixels.len() - 4, pixels.len() + 4] {
+            assert_eq!(inline_png(&STANDARD.encode(vec![200; len])), expected);
+        }
+        assert_eq!(inline_png("not base64!"), expected);
+    }
+}
