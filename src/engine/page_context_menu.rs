@@ -195,6 +195,12 @@ mod tests {
         fn wpe_display_headless_new() -> *mut wpe_platform::ffi::WPEDisplay;
     }
 
+    #[test]
+    fn stock_menu_titles_drop_mnemonic_underscores_but_keep_doubled_ones() {
+        let titles = ["_Open Link", "Save__As", "a___b", "_", "Plain"].map(strip_mnemonics);
+        assert_eq!(titles, ["Open Link", "Save_As", "a_b", "", "Plain"]);
+    }
+
     const FIXTURE: &str = r#"<!doctype html>
         <style>body { margin: 0; } div { height: 100px; }</style>
         <div>Normal page</div>
