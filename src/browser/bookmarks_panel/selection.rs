@@ -231,11 +231,7 @@ fn bookmark_copy_rows<'a>(
         let emitted = node.kind != Kind::Separator
             && (!needs_url || node.url.is_some())
             && (!needs_title || !node.title.is_empty());
-        let depth = if format.indent.is_empty() {
-            0
-        } else {
-            depths.visit(node.id, node.parent, emitted)
-        };
+        let depth = depths.visit(node.id, node.parent, emitted);
         if emitted {
             rows.push((depth, node));
         }
