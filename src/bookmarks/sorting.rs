@@ -160,19 +160,23 @@ fn link_without_scheme(node: &Node) -> &str {
 }
 
 fn read_collation_preferences() -> CollatorPreferences {
-    let locale = ["LC_ALL", "LC_COLLATE", "LANG"]
+    let values = ["LC_ALL", "LC_COLLATE", "LANG"]
         .into_iter()
-        .filter_map(|key| std::env::var(key).ok())
-        .find(|value| !value.is_empty());
-    let parsed = locale.and_then(|value| {
-        value
-            .split(['.', '@'])
-            .next()?
-            .replace('_', "-")
-            .parse::<Locale>()
-            .ok()
-    });
-    parsed.map(CollatorPreferences::from).unwrap_or_default()
+        .filter_map(|key| std::env::var(key).ok());
+    collation_locale(values)
+        .map(CollatorPreferences::from)
+        .unwrap_or_default()
+}
+
+/// The first nonempty POSIX locale value, such as `de_DE.UTF-8@euro`, as a BCP 47 locale.
+fn collation_locale(values: impl Iterator<Item = String>) -> Option<Locale> {
+    let value = values.into_iter().find(|value| !value.is_empty())?;
+    value
+        .split(['.', '@'])
+        .next()?
+        .replace('_', "-")
+        .parse()
+        .ok()
 }
 
 #[cfg(test)]
@@ -448,5 +452,21 @@ mod tests {
         tree.sort_selected(&[OTHER], |id| id == OTHER, Sort::Added, true)
             .unwrap();
         assert_eq!(ids(&tree, OTHER), [newer, older, page]);
+    }
+
+    #[test]
+    fn collation_locale_uses_the_first_nonempty_posix_value() {
+        use super::collation_locale;
+        let locale = |values: &[&str]| {
+            collation_locale(values.iter().map(|value| value.to_string()))
+                .map(|locale| locale.to_string())
+        };
+        assert_eq!(
+            locale(&["", "de_DE.UTF-8@euro", "fr_FR"]).as_deref(),
+            Some("de-DE")
+        );
+        assert_eq!(locale(&["sv_SE@collation"]).as_deref(), Some("sv-SE"));
+        assert_eq!(locale(&["C.UTF-8", "fr_FR"]), None);
+        assert_eq!(locale(&[]), None);
     }
 }
