@@ -314,9 +314,47 @@ mod tests {
         assert_eq!(super::provider_selection(Some(1), b""), "denied");
     }
 
+    fn usb_request() -> super::UsbRequest {
+        super::UsbRequest {
+            origin: "https://example.test".into(),
+            rp_id: "example.test".into(),
+            client_data_hash: "AA".into(),
+            allow_credentials: vec!["AQ".into()],
+            user_verification: "preferred".into(),
+        }
+    }
+
+    #[test]
+    fn requests_are_bounded_before_any_device_is_touched() {
+        use super::{MAX_CREDENTIALS, MAX_FIELD_BYTES, validate_request};
+        assert!(validate_request(&usb_request()).is_ok());
+        let long = "a".repeat(MAX_FIELD_BYTES + 1);
+        let edits: [&dyn Fn(&mut super::UsbRequest); 8] = [
+            &|request| request.origin.clear(),
+            &|request| request.origin = long.clone(),
+            &|request| request.rp_id.clear(),
+            &|request| request.rp_id = "a".repeat(254),
+            &|request| request.client_data_hash = long.clone(),
+            &|request| request.allow_credentials = vec!["AQ".into(); MAX_CREDENTIALS + 1],
+            &|request| request.allow_credentials.push(long.clone()),
+            &|request| request.user_verification = long.clone(),
+        ];
+        for (index, edit) in edits.iter().enumerate() {
+            let mut request = usb_request();
+            edit(&mut request);
+            assert!(validate_request(&request).is_err(), "edit {index}");
+        }
+        let mut at_limits = usb_request();
+        at_limits.rp_id = "a".repeat(253);
+        at_limits.allow_credentials = vec!["a".repeat(MAX_FIELD_BYTES); MAX_CREDENTIALS];
+        assert!(validate_request(&at_limits).is_ok());
+    }
+
     #[test]
     fn preserves_pin_spaces() {
         assert_eq!(dialog_value(b" 1234 \n".to_vec()).unwrap(), " 1234 ");
+        assert_eq!(dialog_value(b"1234".to_vec()).unwrap(), "1234");
+        assert!(dialog_value(vec![0xff]).is_err());
     }
 
     #[test]
@@ -329,6 +367,9 @@ mod tests {
     fn rejects_input_over_the_protocol_limit() {
         let input = vec![b' '; MAX_INPUT_BYTES + 1];
         assert!(parse_json::<OriginInput>(&input).is_err());
+        let mut padded = br#"{"origin":"o"}"#.to_vec();
+        padded.resize(MAX_INPUT_BYTES, b' ');
+        assert_eq!(parse_json::<OriginInput>(&padded).unwrap().origin, "o");
     }
 
     #[test]

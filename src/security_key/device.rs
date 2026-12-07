@@ -326,15 +326,17 @@ fn read_credential_id(
         unsafe { fido_assert_id_len(assertion, 0) },
         "credential ID",
     )?;
-    if !allowed_credentials.is_empty() {
-        ensure!(
-            allowed_credentials
-                .iter()
-                .any(|allowed| allowed == &credential_id),
-            "authenticator returned a credential outside the allow list"
-        );
-    }
+    ensure_allowed_credential(&credential_id, allowed_credentials)?;
     Ok(credential_id)
+}
+
+/// An empty allow list lets the authenticator choose a discoverable credential.
+fn ensure_allowed_credential(credential_id: &[u8], allowed: &[Vec<u8>]) -> Result<()> {
+    ensure!(
+        allowed.is_empty() || allowed.iter().any(|id| id == credential_id),
+        "authenticator returned a credential outside the allow list"
+    );
+    Ok(())
 }
 
 fn optional_ffi_bytes(ptr: *const c_uchar, len: usize, name: &str) -> Result<Option<Vec<u8>>> {
@@ -460,5 +462,59 @@ mod tests {
         data[32] &= !USER_PRESENT;
         assert!(validate_authenticator_data(&data, false).is_err());
         assert!(validate_assertion_count(2).is_err());
+        assert!(validate_assertion_count(1).is_ok());
+        let mut short = vec![0u8; AUTHENTICATOR_DATA_MIN_LEN - 1];
+        short[32] = USER_PRESENT;
+        assert!(validate_authenticator_data(&short, false).is_err());
+        assert!(is_denied(FIDO_ERR_NOT_ALLOWED));
+    }
+
+    #[test]
+    fn returned_credentials_must_come_from_a_non_empty_allow_list() {
+        let allowed = [vec![1, 2], vec![3]];
+        assert!(ensure_allowed_credential(&[3], &allowed).is_ok());
+        assert!(ensure_allowed_credential(&[1], &allowed).is_err());
+        assert!(ensure_allowed_credential(&[9], &[]).is_ok());
+    }
+
+    #[test]
+    fn ffi_bytes_reject_null_or_empty_data_and_optional_empty_is_absent() {
+        let bytes = [7u8, 8];
+        assert_eq!(ffi_bytes(bytes.as_ptr(), 2, "x").unwrap(), [7, 8]);
+        assert!(ffi_bytes(ptr::null(), 2, "x").is_err());
+        assert!(ffi_bytes(bytes.as_ptr(), 0, "x").is_err());
+        assert_eq!(optional_ffi_bytes(ptr::null(), 0, "x").unwrap(), None);
+        assert!(optional_ffi_bytes(ptr::null(), 1, "x").is_err());
+    }
+
+    fn request(hash: &str, credentials: &[&str]) -> super::super::UsbRequest {
+        super::super::UsbRequest {
+            origin: "https://example.test".into(),
+            rp_id: "example.test".into(),
+            client_data_hash: hash.into(),
+            allow_credentials: credentials.iter().map(|id| (*id).into()).collect(),
+            user_verification: "required".into(),
+        }
+    }
+
+    #[test]
+    fn prepared_requests_need_a_32_byte_hash_and_decodable_nul_free_fields() {
+        let hash = URL_SAFE_NO_PAD.encode([5u8; 32]);
+        let prepared = prepare_request(&request(&hash, &["_w"]), Some("1234")).unwrap();
+        assert_eq!(prepared.client_data_hash, [5u8; 32]);
+        assert_eq!(prepared.credentials, [vec![255]]);
+        assert_eq!(prepared.pin.unwrap().as_bytes(), b"1234");
+        assert_eq!(prepared.uv, FIDO_OPT_TRUE);
+
+        let short = URL_SAFE_NO_PAD.encode([5u8; 31]);
+        assert!(prepare_request(&request(&short, &[]), None).is_err());
+        assert!(prepare_request(&request(&hash, &["/w=="]), None).is_err());
+        assert!(prepare_request(&request(&hash, &[]), Some("12\04")).is_err());
+        let mut nul_rp = request(&hash, &[]);
+        nul_rp.rp_id = "example\0.test".into();
+        assert!(prepare_request(&nul_rp, None).is_err());
+        let mut unknown_uv = request(&hash, &[]);
+        unknown_uv.user_verification = "always".into();
+        assert!(prepare_request(&unknown_uv, None).is_err());
     }
 }
