@@ -116,6 +116,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn storage_sizes_report_missing_files_separately_from_other_errors() {
+        use super::describe_size;
+        use std::io::{Error, ErrorKind};
+        assert_eq!(describe_size(Ok(2048)), "2048 bytes");
+        assert_eq!(
+            describe_size(Err(Error::from(ErrorKind::NotFound))),
+            "Not created"
+        );
+        assert_eq!(
+            describe_size(Err(Error::other("disk unplugged"))),
+            "disk unplugged"
+        );
+    }
+
+    #[test]
     fn a_favicon_removed_after_listing_is_not_an_error() {
         let directory = tempfile::tempdir().unwrap();
         let session = directory.path().join("session.json");
