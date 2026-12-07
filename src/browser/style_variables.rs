@@ -99,4 +99,22 @@ mod tests {
         assert_eq!(StyleVariables::parse("").unwrap().frame_bg, None);
         assert!(StyleVariables::parse(".tab { color: blue }").is_err());
     }
+
+    #[test]
+    fn each_sidebar_variable_sets_only_its_own_surface() {
+        let style = StyleVariables::parse(
+            "--frame-bg:#000001;--frame-fg:#000002;--toolbar-bg:#000003;\
+             --toolbar-fg:#000004;--active-el-bg:#000005;--active-el-fg:#000006",
+        )
+        .unwrap();
+        let colors = [
+            style.frame_bg,
+            style.frame_fg,
+            style.toolbar_bg,
+            style.toolbar_fg,
+            style.active_bg,
+            style.active_fg,
+        ];
+        assert_eq!(colors, [1, 2, 3, 4, 5, 6].map(|color| Some(rgb(color))));
+    }
 }
