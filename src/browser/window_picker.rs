@@ -307,19 +307,23 @@ impl Browser {
 
 impl Picker {
     fn step_selection(&mut self, forward: bool) {
-        let count = self.choices.len();
-        if count == 0 {
+        let Some(next) = wrapped_step(self.selected, self.choices.len(), forward) else {
             return;
-        }
-        let next = match (self.selected, forward) {
-            (None, true) => 0,
-            (None | Some(0), false) => count - 1,
-            (Some(index), true) => (index + 1) % count,
-            (Some(index), false) => index - 1,
         };
         self.selected = Some(next);
         self.scroll.scroll_to_item(next);
     }
+}
+
+/// The next row in a list of `count` rows, wrapping at both ends.
+fn wrapped_step(selected: Option<usize>, count: usize, forward: bool) -> Option<usize> {
+    let last = count.checked_sub(1)?;
+    Some(match (selected, forward) {
+        (None, true) => 0,
+        (None | Some(0), false) => last,
+        (Some(index), true) => (index + 1) % count,
+        (Some(index), false) => index - 1,
+    })
 }
 
 fn picker_header(purpose: WindowPick) -> impl IntoElement {
@@ -380,4 +384,20 @@ fn choice_row(choice: &Choice, index: usize, selected: bool) -> Stateful<Div> {
             )
         })
         .child(div().truncate().child(choice.title.clone()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wrapped_step;
+
+    #[test]
+    fn window_picker_selection_wraps_at_both_ends() {
+        assert_eq!(wrapped_step(None, 3, true), Some(0));
+        assert_eq!(wrapped_step(None, 3, false), Some(2));
+        assert_eq!(wrapped_step(Some(1), 3, true), Some(2));
+        assert_eq!(wrapped_step(Some(2), 3, true), Some(0));
+        assert_eq!(wrapped_step(Some(2), 3, false), Some(1));
+        assert_eq!(wrapped_step(Some(0), 3, false), Some(2));
+        assert_eq!(wrapped_step(None, 0, true), None);
+    }
 }
