@@ -447,6 +447,39 @@ mod tests {
     }
 
     #[test]
+    fn replacing_a_parent_forgets_only_the_replaced_tab_in_recent_history() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::PanelEnd);
+        for id in [3, 2, 1] {
+            tree.activate(id, 0, crate::tabs::Expansion::default(), false);
+        }
+        tree.replace_parent(1, 9);
+        assert_eq!(tree.recent_in_panel(0).collect::<Vec<_>>(), [2, 3]);
+    }
+
+    #[test]
+    fn only_the_next_successor_prefers_the_closing_tabs_branch() {
+        // A, P [C, D]: closing C with P unloaded.
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::PanelEnd);
+        tree.insert(3, 0, Placement::LastChildOf(2));
+        tree.insert(4, 0, Placement::LastChildOf(2));
+        let doomed = HashSet::from([3]);
+        let successor = |successor| {
+            let policy = ClosePolicy {
+                successor,
+                ..ClosePolicy::default()
+            };
+            tree.close_successor_for(3, &doomed, policy, |id| id != 2, None)
+        };
+        assert_eq!(successor(Successor::Previous), Some(1));
+        assert_eq!(successor(Successor::Next), Some(4));
+    }
+
+    #[test]
     fn replacing_a_parent_keeps_grandchildren_under_their_own_parent() {
         let mut tree = TabTree::new();
         tree.insert(1, 0, Placement::PanelEnd);
