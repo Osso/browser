@@ -438,5 +438,9 @@ mod tests {
         let literal = parse_container_rules("/work").unwrap();
         assert!(literal.iter().any(|rule| rule.matches("/work")));
         assert!(!literal.iter().any(|rule| rule.matches("network")));
+        // Stray separators add no rule, so a nameless container stays visible.
+        let spaced = parse_container_rules(" Work ,, ").unwrap();
+        assert_eq!(spaced.len(), 1);
+        assert!(!spaced.iter().any(|rule| rule.matches("")));
     }
 }
