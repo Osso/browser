@@ -645,6 +645,25 @@ mod tests {
     static NEXT: AtomicU64 = AtomicU64::new(0);
 
     #[test]
+    fn autofill_origins_end_at_the_path_query_or_fragment_and_drop_the_port_from_hosts() {
+        for (url, expected) in [
+            ("https://a.test/path", Some(("https://a.test", "a.test"))),
+            ("https://a.test?q=1", Some(("https://a.test", "a.test"))),
+            ("https://a.test#top", Some(("https://a.test", "a.test"))),
+            (
+                "https://a.test:8443/x",
+                Some(("https://a.test:8443", "a.test")),
+            ),
+            ("http://[::1]:80/x", Some(("http://[::1]:80", "[::1]"))),
+            ("https:///path", None),
+            ("https://:8080/", None),
+            ("no-scheme.test", None),
+        ] {
+            assert_eq!(origin_and_host(url), expected, "{url}");
+        }
+    }
+
+    #[test]
     fn age_points_use_firefox_bucket_cutoffs_in_whole_days() {
         const DAY_MS: i64 = 86_400_000;
         let last_ms_of = |day: i64| (day + 1) * DAY_MS - 1;
