@@ -345,4 +345,51 @@ mod tests {
             .unwrap();
         assert!(suggest_panel_commands("gg reddit", &prefs, &extra).is_empty());
     }
+
+    fn group_targets(names: &[&str]) -> Vec<CommandTarget> {
+        let targets = names.iter().zip(60..).map(|(name, id)| CommandTarget {
+            command: PanelCommand::MoveToGroup(id),
+            name: (*name).into(),
+            icon: b"",
+        });
+        targets.collect()
+    }
+
+    fn titles(query: &str, prefs: &Prefs, extra: &[CommandTarget]) -> Vec<String> {
+        let results = suggest_panel_commands(query, prefs, extra);
+        results.into_iter().map(|(_, title, _)| title).collect()
+    }
+
+    #[test]
+    fn exact_names_rank_before_prefixes_substrings_and_scattered_letters() {
+        let dir = tempfile::tempdir().unwrap();
+        let prefs = Prefs::load(dir.path().join("prefs.toml")).unwrap();
+        let extra = group_targets(&["The alpha beta", "Old tabs", "Tabs archive", "Tab"]);
+        assert_eq!(
+            titles("tab", &prefs, &extra),
+            [
+                "Move tab to group: Tab",
+                "Move tab to panel: Tabs",
+                "Switch to panel: Tabs",
+                "Move tab to group: Tabs archive",
+                "Move tab to group: Old tabs",
+                "Move tab to group: The alpha beta",
+            ]
+        );
+        assert!(titles("", &prefs, &extra).is_empty());
+    }
+
+    #[test]
+    fn a_typed_prefix_outranks_a_closer_match_without_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut prefs = Prefs::load(dir.path().join("prefs.toml")).unwrap();
+        prefs
+            .set("omnibox.move_to_panel_prefix", PrefValue::Str(" M ".into()))
+            .unwrap();
+        let extra = group_targets(&["M re"]);
+        assert_eq!(
+            titles("m re", &prefs, &extra),
+            ["Move tab to panel: Reddit", "Move tab to group: M re"]
+        );
+    }
 }
