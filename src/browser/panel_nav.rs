@@ -722,3 +722,23 @@ fn nav_button_width(count: usize, inline: bool) -> f32 {
     let total_gaps = (slots - 1.) * style::GRID_GAP;
     style::NAV_BUTTON.min(((width - total_gaps) / slots).floor())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::nav_button_width;
+
+    #[test]
+    fn inline_nav_buttons_shrink_to_whole_pixels_only_when_they_overflow() {
+        let widths = [
+            (1, true),
+            (6, true),
+            (7, true),
+            (8, true),
+            (12, false),
+            (0, true),
+        ]
+        .map(|(count, inline)| nav_button_width(count, inline));
+        // The 199px row fits six 30px buttons with 3px gaps; seven need 25px, eight 22px.
+        assert_eq!(widths, [30., 30., 25., 22., 30., 30.]);
+    }
+}
