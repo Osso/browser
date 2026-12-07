@@ -424,6 +424,9 @@ mod tests {
         prefs
             .set("menu.show_disabled", PrefValue::Bool(false))
             .unwrap();
+        prefs
+            .set("containers.sort_by_name", PrefValue::Bool(true))
+            .unwrap();
         let png = test_icon();
         let key = crate::session::cache_favicon(&session, &png).unwrap();
         let icon_path = crate::session::favicon_path(&session, &key).unwrap();
@@ -441,6 +444,7 @@ mod tests {
         containers.remove(&id);
         containers.save(&container_path).unwrap();
         prefs.reset("menu.show_disabled").unwrap();
+        prefs.reset("containers.sort_by_name").unwrap();
         prefs.set("tabs.preview", PrefValue::Bool(true)).unwrap();
         std::fs::remove_file(&icon_path).unwrap();
         prefs
@@ -458,6 +462,8 @@ mod tests {
             new_id, retired,
             "restoring the backup must not reuse retired storage"
         );
+        // Container preferences travel with the Containers section, not Menus.
+        assert!(prefs.bool("containers.sort_by_name"));
         assert!(prefs.bool("menu.show_disabled"));
         assert!(!icon_path.exists());
 
