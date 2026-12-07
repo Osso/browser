@@ -244,14 +244,11 @@ impl Browser {
     }
 
     fn should_group_close(&self, id: TabId, plan: &ClosePlan, pointer: bool) -> bool {
-        let prefs = self.prefs.borrow();
-        let group_enabled = prefs.bool("tabs.tree") && prefs.bool("tabs.auto_group_on_close");
-        let allowed_source = pointer || !prefs.bool("tabs.auto_group_on_close_mouse_only");
-        let allowed_depth =
-            self.tree.parent(id).is_none() || !prefs.bool("tabs.auto_group_on_close_root_only");
-        let is_group = self.is_tab_group(id);
+        let root = self.tree.parent(id).is_none();
         let expanded_parent = plan.leaves_children() && !self.tree.is_folded(id);
-        group_enabled && expanded_parent && allowed_source && allowed_depth && !is_group
+        expanded_parent
+            && !self.is_tab_group(id)
+            && auto_group_on_close(&self.prefs.borrow(), pointer, root)
     }
 
     fn replace_closed_parent_with_group(
@@ -393,9 +390,55 @@ impl Browser {
     }
 }
 
+/// Sidebery's auto-group-on-close prefs: tree mode, the mouse-only and root-only limits.
+fn auto_group_on_close(prefs: &Prefs, pointer: bool, root: bool) -> bool {
+    prefs.bool("tabs.tree")
+        && prefs.bool("tabs.auto_group_on_close")
+        && (pointer || !prefs.bool("tabs.auto_group_on_close_mouse_only"))
+        && (root || !prefs.bool("tabs.auto_group_on_close_root_only"))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::PendingClose;
+    use super::{PendingClose, auto_group_on_close};
+    use crate::prefs::{PrefValue, Prefs};
+
+    #[test]
+    fn auto_group_on_close_honors_tree_mode_and_the_mouse_and_root_limits() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut prefs = Prefs::load(dir.path().join("prefs.toml")).unwrap();
+        let mut set = |key: &str, value: bool| prefs.set(key, PrefValue::Bool(value)).unwrap();
+        set("tabs.tree", true);
+        set("tabs.auto_group_on_close", true);
+        set("tabs.auto_group_on_close_mouse_only", false);
+        set("tabs.auto_group_on_close_root_only", false);
+        let cases = |prefs: &Prefs| {
+            [(true, true), (false, true), (true, false), (false, false)]
+                .map(|(pointer, root)| auto_group_on_close(prefs, pointer, root))
+        };
+        assert_eq!(cases(&prefs), [true; 4]);
+
+        prefs
+            .set("tabs.auto_group_on_close_mouse_only", PrefValue::Bool(true))
+            .unwrap();
+        assert_eq!(cases(&prefs), [true, false, true, false]);
+        prefs
+            .set(
+                "tabs.auto_group_on_close_mouse_only",
+                PrefValue::Bool(false),
+            )
+            .unwrap();
+        prefs
+            .set("tabs.auto_group_on_close_root_only", PrefValue::Bool(true))
+            .unwrap();
+        assert_eq!(cases(&prefs), [true, true, false, false]);
+
+        for key in ["tabs.tree", "tabs.auto_group_on_close"] {
+            prefs.set(key, PrefValue::Bool(false)).unwrap();
+            assert_eq!(cases(&prefs), [false; 4], "{key}");
+            prefs.set(key, PrefValue::Bool(true)).unwrap();
+        }
+    }
     use crate::tabs::{CloseChildren, ClosePolicy, CloseWarning, Placement, TabTree};
 
     #[test]
