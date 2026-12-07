@@ -340,7 +340,6 @@ impl CopyClipboard {
 
 impl Drop for CopyClipboard {
     fn drop(&mut self) {
-        self.armed.set(false);
         if let Some(signal) = self.signal.take() {
             self.clipboard.disconnect(signal);
         }
