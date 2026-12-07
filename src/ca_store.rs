@@ -344,6 +344,15 @@ T799twHQ25JgxaES9vaxBfabXyoZ66zBbfpnb8BsZHc=
         let remaining: Vec<_> = list()?.into_iter().map(|a| a.fingerprint).collect();
         assert_eq!(remaining, [CA_FINGERPRINT]);
 
+        // A symlinked anchor could point outside the store; refuse it.
+        let outside = temp.path().join("alpha.pem");
+        fs::write(&outside, ALPHA_CA_PEM)?;
+        let link = store.join(format!("{ALPHA_FINGERPRINT}.pem"));
+        std::os::unix::fs::symlink(&outside, &link)?;
+        let error = list().err().context("symlinked certificate listed")?;
+        assert!(error.to_string().contains("regular certificate"), "{error}");
+        fs::remove_file(&link)?;
+
         let stored = store.join(format!("{CA_FINGERPRINT}.pem"));
         fs::rename(&stored, store.join(format!("{ALPHA_FINGERPRINT}.pem")))?;
         let error = list().err().context("renamed certificate listed")?;
@@ -364,5 +373,35 @@ T799twHQ25JgxaES9vaxBfabXyoZ66zBbfpnb8BsZHc=
         fs::write(&path, format!("{CA_PEM}{CA_PEM}"))?;
         assert!(inspect(&path).is_err());
         Ok(())
+    }
+
+    #[test]
+    fn inspect_names_the_pem_shape_problem_before_parsing() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        for text in [
+            format!("{CA_PEM}{CA_PEM}"),
+            format!("note\n{CA_PEM}"),
+            format!("{CA_PEM}note\n"),
+        ] {
+            let error = inspect_text(&temp, &text)
+                .err()
+                .context("malformed PEM accepted")?;
+            assert!(
+                error.to_string().contains("without private keys"),
+                "{error}"
+            );
+        }
+        let error = inspect(temp.path()).err().context("directory accepted")?;
+        assert_eq!(error.to_string(), "Select a regular PEM certificate file");
+        Ok(())
+    }
+
+    #[test]
+    fn store_paths_accept_only_64_hex_digit_fingerprints() {
+        assert!(path_for(CA_FINGERPRINT).is_ok());
+        let traversal = format!("../{}", &CA_FINGERPRINT[3..]);
+        assert_eq!(traversal.len(), 64);
+        assert!(path_for(&traversal).is_err());
+        assert!(path_for(&CA_FINGERPRINT[1..]).is_err());
     }
 }
