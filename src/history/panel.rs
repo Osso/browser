@@ -262,6 +262,26 @@ mod tests {
     }
 
     #[test]
+    fn site_prefixes_follow_sidebery_dotted_host_and_path_boundary_rules() {
+        assert_eq!(
+            site_prefix("https://notes.test/a"),
+            Some("https://notes.test")
+        );
+        assert_eq!(
+            site_prefix("https://notes.test"),
+            Some("https://notes.test")
+        );
+        for url in [
+            "http://localhost/admin",
+            "https://notes.test:8080/a",
+            "https://notes.test?q=1",
+            "about:blank",
+        ] {
+            assert_eq!(site_prefix(url), None, "{url}");
+        }
+    }
+
+    #[test]
     fn reports_write_failure_even_for_a_single_buffered_visit() {
         let visit = Visit {
             id: 0,
