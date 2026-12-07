@@ -669,6 +669,81 @@ mod tests {
     }
 
     #[test]
+    fn navigation_with_one_candidate_stays_on_it() {
+        use TabNavigation::*;
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        assert_eq!(tree.navigate(0, 1, Next, Vec::new()), Some(1));
+        assert_eq!(tree.navigate(0, 1, Previous, Vec::new()), Some(1));
+    }
+
+    #[test]
+    fn place_tab_uses_the_saved_sibling_slot_and_drops_an_ineligible_parent() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::PanelEnd);
+        tree.insert(3, 0, Placement::LastChildOf(2));
+        // The new tab itself is not counted when it already precedes its slot.
+        let after_first_root = tree.position(1).unwrap().after();
+        tree.insert(10, 0, Placement::PanelStart);
+        tree.place_tab(10, after_first_root);
+        assert_eq!(tree.panel_tab_ids(0, false), [1, 10, 2, 3]);
+        let after_child = tree.position(3).unwrap().after();
+        tree.set_pinned(2, true);
+        tree.insert(11, 0, Placement::PanelEnd);
+        tree.place_tab(11, after_child);
+        assert_eq!(tree.parent_tab(11), None);
+        assert_eq!(tree.panel_tab_ids(0, false), [1, 11, 10, 3]);
+    }
+
+    #[test]
+    fn place_tab_keeps_a_pinned_slot_inside_the_pins() {
+        let mut tree = TabTree::new();
+        for id in 1..=4 {
+            tree.insert(id, 0, Placement::PanelEnd);
+        }
+        tree.set_pinned(1, true);
+        tree.set_pinned(2, true);
+        let after_first_pin = tree.position(1).unwrap().after();
+        tree.insert(5, 0, Placement::PanelEnd);
+        tree.place_tab(5, after_first_pin);
+        assert_eq!(tree.panel_tab_ids(0, true), [1, 5, 2, 3, 4]);
+        let past_the_pins = after_first_pin.after().after().after().after();
+        tree.insert(6, 0, Placement::PanelEnd);
+        tree.place_tab(6, past_the_pins);
+        assert_eq!(tree.panel_tab_ids(0, true), [1, 5, 2, 6, 3, 4]);
+    }
+
+    #[test]
+    fn shortcut_group_position_respects_the_depth_limit_and_unpins_the_slot() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::LastChildOf(2));
+        tree.insert(4, 0, Placement::PanelEnd);
+        tree.insert(5, 0, Placement::PanelEnd);
+        tree.set_pinned(5, true);
+        tree.set_pinned(4, true);
+        tree.set_depth_limit(Some(2));
+        assert_eq!(tree.parent_tab(3), Some(2));
+        let group = tree.shortcut_group_position(2).unwrap();
+        assert_eq!(
+            (group.parent, group.pinned, group.index),
+            (Some(1), false, 0)
+        );
+        // A group would put the deepest tab past the limit.
+        assert!(tree.shortcut_group_position(3).is_none());
+        // The second pin starts a group at the top of the unpinned tabs.
+        let pinned = tree.shortcut_group_position(4).unwrap();
+        assert_eq!(
+            (pinned.panel, pinned.parent, pinned.pinned, pinned.index),
+            (0, None, false, 0)
+        );
+        tree.set_flat(true);
+        assert!(tree.shortcut_group_position(3).is_some());
+    }
+
+    #[test]
     fn replacing_selection_preserves_first_id_and_clears_previous_scope() {
         let mut tree = TabTree::new();
         tree.insert(1, 0, Placement::PanelEnd);
