@@ -692,7 +692,25 @@ fn adjacent_destination<T: Copy + Eq>(
 
 #[cfg(test)]
 mod tests {
-    use super::{Direction, Timeline};
+    use super::{Direction, Timeline, adjacent_destination};
+
+    #[test]
+    fn panel_steps_start_from_the_current_panel_or_enter_at_an_edge() {
+        let panels = [4, 7, 9];
+        let step =
+            |current, direction, cyclic| adjacent_destination(&panels, current, direction, cyclic);
+        assert_eq!(step(7, Direction::Next, false), Some(9));
+        assert_eq!(step(7, Direction::Previous, false), Some(4));
+        assert_eq!(step(9, Direction::Next, false), None);
+        assert_eq!(step(9, Direction::Next, true), Some(4));
+        // A current panel outside the list (e.g. hidden) enters at the edge.
+        assert_eq!(step(5, Direction::Next, false), Some(4));
+        assert_eq!(step(5, Direction::Previous, false), Some(9));
+        assert_eq!(
+            adjacent_destination(&[] as &[u32], 1, Direction::Next, true),
+            None
+        );
+    }
 
     #[test]
     fn activation_history_supports_back_and_forward_and_skips_closed_tabs() {
