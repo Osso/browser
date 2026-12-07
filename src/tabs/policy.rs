@@ -233,6 +233,26 @@ mod tests {
     }
 
     #[test]
+    fn auto_fold_folds_the_peer_branch_behind_leading_pins() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.set_pinned(1, true);
+        for (id, parent) in [(10, None), (11, Some(10)), (20, None), (21, Some(20))] {
+            let placement = parent.map_or(Placement::PanelEnd, Placement::LastChildOf);
+            tree.insert(id, 0, placement);
+        }
+        tree.expand(
+            20,
+            Expansion {
+                auto_fold: true,
+                keep_recent: 0,
+            },
+        );
+        assert_eq!(tree.folded_parents().collect::<Vec<_>>(), [10]);
+        assert!(!tree.is_folded(1));
+    }
+
+    #[test]
     fn flat_mode_ignores_and_keeps_existing_folds() {
         let mut tree = TabTree::new();
         for (id, parent) in [(10, None), (11, Some(10)), (20, None), (21, Some(20))] {
