@@ -359,4 +359,92 @@ mod tests {
         assert!(is_dark("sys", WindowAppearance::Dark));
         assert!(!is_dark("light", WindowAppearance::Dark));
     }
+
+    fn appearance(settings: &[(&str, crate::prefs::PrefValue)]) -> SidebarAppearance {
+        let directory = tempfile::tempdir().unwrap();
+        let mut prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
+        for (name, value) in settings {
+            prefs.set(name, value.clone()).unwrap();
+        }
+        SidebarAppearance::read(&prefs, WindowAppearance::Light)
+    }
+
+    fn text(value: &str) -> crate::prefs::PrefValue {
+        crate::prefs::PrefValue::Str(value.into())
+    }
+
+    #[test]
+    fn density_sets_margins_radius_and_height_for_each_theme() {
+        assert_eq!(density("compact", true), (1., 2., -2.));
+        assert_eq!(density("loose", true), (3., 5., 2.));
+        assert_eq!(density("loose", false), (3., 7., 2.));
+        assert_eq!(density("default", true), (style::MARGIN, 3., 0.));
+        assert_eq!(
+            density("default", false),
+            (style::MARGIN, style::RADIUS, 0.)
+        );
+        // The default margin keeps its rounding-corrected gap; others use the margin.
+        assert_eq!(appearance(&[]).row_gap(), 1.375);
+        let compact = appearance(&[("sidebar.density", text("compact"))]);
+        assert_eq!(compact.row_gap(), 1.);
+        assert_eq!(compact.row_pitch(), style::TAB_HEIGHT - 2. + 1.);
+    }
+
+    #[test]
+    fn animation_speed_and_switch_select_the_duration() {
+        let duration = |speed: &str, on: bool| {
+            appearance(&[
+                ("sidebar.animation_speed", text(speed)),
+                ("sidebar.animations", crate::prefs::PrefValue::Bool(on)),
+            ])
+            .animation
+        };
+        assert_eq!(duration("fast", true), Some(Duration::from_millis(120)));
+        assert_eq!(duration("norm", true), Some(Duration::from_millis(160)));
+        assert_eq!(duration("slow", true), Some(Duration::from_millis(200)));
+        assert_eq!(duration("slow", false), None);
+    }
+
+    #[test]
+    fn titles_get_wrap_points_only_for_multi_line_character_breaks() {
+        let lines = |count| ("tabs.title_lines_max", crate::prefs::PrefValue::Int(count));
+        let title = |settings: &[(&str, crate::prefs::PrefValue)]| {
+            appearance(settings).title_text("ab".into()).to_string()
+        };
+        let wrapped = format!("a{ZERO_WIDTH_BREAK}b");
+        assert_eq!(
+            title(&[lines(2), ("tabs.title_lines_break", text("c"))]),
+            wrapped
+        );
+        assert_eq!(
+            title(&[lines(2), ("tabs.title_lines_break", text("w"))]),
+            "ab"
+        );
+        assert_eq!(
+            title(&[lines(1), ("tabs.title_lines_break", text("c"))]),
+            "ab"
+        );
+    }
+
+    #[test]
+    fn light_palette_and_font_family_follow_preferences() {
+        let light = appearance(&[
+            ("sidebar.color_scheme", text("light")),
+            ("sidebar.font_family", text("  Inter  ")),
+        ]);
+        assert!(!light.dark);
+        assert_eq!(light.font.as_deref(), Some("Inter"));
+        assert_eq!(light.frame_bg(), rgb(LIGHT_FRAME_BG));
+        assert_eq!(light.tab_fg(true), rgb(LIGHT_ACTIVE_FG));
+        assert_eq!(light.tab_fg(false), rgb(LIGHT_FRAME_FG));
+        assert_eq!(light.hover_overlay(), rgba(LIGHT_HOVER));
+        assert_eq!(
+            light.marker_color(ContainerColor::Toolbar),
+            rgb(LIGHT_TOOLBAR_FG)
+        );
+        let blank = appearance(&[("sidebar.font_family", text("   "))]);
+        assert!(blank.font.is_none());
+        assert!(blank.dark);
+        assert_eq!(blank.frame_bg(), style::frame_bg());
+    }
 }
