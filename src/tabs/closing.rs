@@ -448,4 +448,29 @@ mod tests {
             Some(2)
         );
     }
+
+    #[test]
+    fn replacing_a_parent_keeps_grandchildren_under_their_own_parent() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::LastChildOf(2));
+        tree.replace_parent(1, 9);
+        assert_eq!((tree.parent(2), tree.parent(3)), (Some(9), Some(2)));
+    }
+
+    #[test]
+    fn without_a_loaded_successor_a_visible_tab_wins_over_a_hidden_one() {
+        let mut tree = TabTree::new();
+        tree.insert(10, 0, Placement::PanelEnd);
+        tree.insert(1, 0, Placement::LastChildOf(10));
+        tree.insert(2, 0, Placement::LastChildOf(10));
+        tree.fold(10);
+        let doomed = HashSet::from([1]);
+        let policy = ClosePolicy::default();
+        assert_eq!(
+            tree.close_successor_for(1, &doomed, policy, |_| false, None),
+            Some(10)
+        );
+    }
 }
