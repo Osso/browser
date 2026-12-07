@@ -226,29 +226,43 @@ fn plan_containers<'a>(
     cx: &App,
 ) -> Result<(Containers, HashMap<String, String>)> {
     let current = &cx.global::<BrowserApp>().profile.containers;
-    let mut draft = (**current).clone();
-    let mut ids = HashMap::new();
     if private {
-        return Ok((draft, ids));
+        return Ok(((**current).clone(), HashMap::new()));
     }
-    let local = snapshot.is_local_capture();
-    let known: HashSet<_> = snapshot
-        .containers
-        .iter()
-        .map(|entry| entry.id.as_str())
-        .collect();
+    map_snapshot_containers(
+        &snapshot.containers,
+        tabs,
+        snapshot.is_local_capture(),
+        current,
+        container_storage_exists,
+    )
+}
+
+/// Maps saved container IDs to local ones. Only a capture from this profile
+/// reuses an existing container; any other snapshot gets fresh identities
+/// whose storage does not exist yet.
+fn map_snapshot_containers<'a>(
+    identities: &[Identity],
+    tabs: impl IntoIterator<Item = &'a TabSession>,
+    local: bool,
+    current: &Containers,
+    storage_exists: impl Fn(&str) -> Result<bool>,
+) -> Result<(Containers, HashMap<String, String>)> {
+    let known: HashSet<_> = identities.iter().map(|entry| entry.id.as_str()).collect();
     for tab in tabs {
         validate_tab_identity(tab, current, &known, local)?;
     }
-    for identity in &snapshot.containers {
+    let mut draft = current.clone();
+    let mut ids = HashMap::new();
+    for identity in identities {
         let id = if local && current.find(&identity.id).is_some() {
             identity.id.clone()
         } else {
-            allocate_fresh_identity(&mut draft, identity)?
+            allocate_fresh_identity(&mut draft, identity, &storage_exists)?
         };
         ids.insert(identity.id.clone(), id);
     }
-    if &draft != current.as_ref() {
+    if &draft != current {
         toml::to_string_pretty(&draft).context("Encode restored containers")?;
     }
     Ok((draft, ids))
@@ -274,12 +288,16 @@ fn validate_tab_identity(
     Ok(())
 }
 
-fn allocate_fresh_identity(draft: &mut Containers, identity: &Identity) -> Result<String> {
+fn allocate_fresh_identity(
+    draft: &mut Containers,
+    identity: &Identity,
+    storage_exists: &impl Fn(&str) -> Result<bool>,
+) -> Result<String> {
     loop {
         let id = draft
             .edit(identity.draft())
             .map_err(|error| anyhow!(error))?;
-        if !container_storage_exists(&id)? {
+        if !storage_exists(&id)? {
             return Ok(id);
         }
         draft.remove(&id);
@@ -394,17 +412,19 @@ fn adapt_panel(
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
     use std::collections::{HashMap, HashSet};
 
     use chrono::Utc;
 
     use super::{
-        adapt_panel, add_missing_panels, remap_window, validate_tab_identity, window_destinations,
+        adapt_panel, add_missing_panels, map_snapshot_containers, remap_window,
+        validate_tab_identity, window_destinations,
     };
     use crate::containers::Containers;
     use crate::panel_layout::{Panel, PanelLayout};
     use crate::session::{PanelSession, TabSession, WindowSession};
-    use crate::snapshots::Snapshot;
+    use crate::snapshots::{Identity, Snapshot};
 
     const WORK: &str = r#"
 [[container]]
@@ -489,6 +509,61 @@ sites = ["work.test"]
         assert!(check(&tab(Some("work"), assigned), true).is_ok());
         assert!(check(&tab(Some("work"), assigned), false).is_err());
         assert!(check(&tab(None, assigned), true).is_err());
+    }
+
+    #[test]
+    fn only_local_captures_reuse_containers_and_fresh_ones_skip_existing_storage() {
+        let current = Containers::parse(WORK).unwrap();
+        let work = Identity::from(current.find("work").unwrap());
+        let tabs = [tab(Some("work"), "https://a.test/")];
+        let no_storage = |_: &str| Ok(false);
+
+        let (draft, ids) = map_snapshot_containers(
+            std::slice::from_ref(&work),
+            &tabs,
+            true,
+            &current,
+            no_storage,
+        )
+        .unwrap();
+        assert_eq!(ids["work"], "work");
+        assert_eq!(draft, current);
+
+        // A foreign snapshot never joins a local container, and a fresh ID
+        // whose storage already exists is discarded.
+        let probed = RefCell::new(Vec::new());
+        let first_taken = |id: &str| {
+            probed.borrow_mut().push(id.to_owned());
+            Ok(probed.borrow().len() == 1)
+        };
+        let (draft, ids) = map_snapshot_containers(
+            std::slice::from_ref(&work),
+            &tabs,
+            false,
+            &current,
+            first_taken,
+        )
+        .unwrap();
+        let probed = probed.into_inner();
+        assert_eq!(probed.len(), 2);
+        assert_eq!(ids["work"], probed[1]);
+        assert!(draft.find(&probed[0]).is_none());
+        assert_eq!(draft.find(&probed[1]).unwrap().name, "Work");
+        assert!(draft.find("work").is_some());
+
+        // Tabs are validated before any identity is allocated.
+        let error = map_snapshot_containers(
+            std::slice::from_ref(&work),
+            &[tab(Some("missing"), "https://a.test/")],
+            false,
+            &current,
+            no_storage,
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Snapshot tab has no saved container definition"
+        );
     }
 
     #[test]
