@@ -409,7 +409,7 @@ mod tests {
 
     use super::{
         Containers, RestorePanelIds, TabSession, ViewLifecycle, linked_pins_by_group,
-        restore_pinned_group_links, restore_tab, restored_background_wake_targets,
+        restore_pinned_group_links, restore_tab, restored_background_wake_targets, restored_node,
         session_panel_key, snapshot_panel_active_tab,
     };
     use crate::tabs::{Placement, TabTree};
@@ -485,10 +485,38 @@ icon = "briefcase"
         assert_eq!(existing.container.as_deref(), Some("work"));
         assert_eq!(existing.session_history.as_deref(), Some("AQIDBA=="));
 
+        let custom = restore_tab(
+            TabSession {
+                custom_title: Some("Reading".into()),
+                color: Some(0x123456),
+                ..saved.clone()
+            },
+            &containers,
+            &path,
+        );
+        assert_eq!(custom.custom_title.as_deref(), Some("Reading"));
+        assert_eq!(custom.color, Some(0x123456));
+
         let removed = restore_tab(saved, &Containers::default(), &path);
         assert_eq!(removed.container, None);
         assert_eq!(removed.session_history, None);
         assert_eq!(removed.url, "https://example.test/report");
+    }
+
+    #[test]
+    fn restored_nodes_use_new_parent_ids_and_drop_missing_parents() {
+        let ids = HashMap::from([(5, 50), (6, 60)]);
+        let saved = |parent| TabSession {
+            id: 6,
+            parent,
+            pinned: true,
+            folded: true,
+            ..TabSession::default()
+        };
+        let node = restored_node(&saved(Some(5)), &ids, 60, 3);
+        assert_eq!((node.id, node.panel, node.parent), (60, 3, Some(50)));
+        assert!(node.pinned && node.folded);
+        assert_eq!(restored_node(&saved(Some(9)), &ids, 60, 3).parent, None);
     }
 
     #[test]
