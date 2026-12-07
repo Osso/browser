@@ -668,6 +668,27 @@ mod tests {
     }
 
     #[test]
+    fn loading_requires_next_id_above_every_existing_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bookmarks.json");
+        let mut tree = Bookmarks::default();
+        let last = link(&mut tree, "Last", "https://example.org/last");
+
+        tree.next_id = last;
+        tree.save(&path).unwrap();
+        let error = Bookmarks::load(&path).unwrap_err();
+        assert_eq!(error.root_cause().to_string(), "invalid next bookmark ID");
+
+        tree.next_id = last + 1;
+        tree.save(&path).unwrap();
+        let mut reopened = Bookmarks::load(&path).unwrap();
+        assert_eq!(
+            link(&mut reopened, "New", "https://example.org/new"),
+            last + 1
+        );
+    }
+
+    #[test]
     fn loading_rejects_disconnected_cycles_and_invalid_parents() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("bookmarks.json");
