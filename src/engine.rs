@@ -2600,32 +2600,43 @@ struct FaviconLayout {
 fn validate_favicon_layout(
     image: &wpe_webkit::Image,
 ) -> Result<(FaviconLayout, glib::Bytes), String> {
-    let width = u32::try_from(image.width()).map_err(|error| format!("favicon width: {error}"))?;
-    let height =
-        u32::try_from(image.height()).map_err(|error| format!("favicon height: {error}"))?;
-    let stride =
-        usize::try_from(image.stride()).map_err(|error| format!("favicon stride: {error}"))?;
-    let row_bytes = usize::try_from(width)
-        .map_err(|error| format!("favicon width: {error}"))?
-        .checked_mul(4)
-        .ok_or("favicon row is too large")?;
-    if stride < row_bytes {
-        return Err("favicon stride is shorter than its pixel row".into());
-    }
+    let layout = FaviconLayout::new(image.width(), image.height(), image.stride())?;
     let source = image.as_bytes().ok_or("favicon has no pixel bytes")?;
-    let required = stride
-        .checked_mul(height as usize)
-        .ok_or("favicon image is too large")?;
-    if source.len() < required {
-        return Err("favicon pixel bytes are shorter than its stride and height".into());
-    }
-    let layout = FaviconLayout {
-        width,
-        height,
-        stride,
-        row_bytes,
-    };
+    layout.ensure_covers(source.len())?;
     Ok((layout, source))
+}
+
+impl FaviconLayout {
+    fn new(width: i32, height: i32, stride: u32) -> Result<Self, String> {
+        let width = u32::try_from(width).map_err(|error| format!("favicon width: {error}"))?;
+        let height = u32::try_from(height).map_err(|error| format!("favicon height: {error}"))?;
+        let stride = usize::try_from(stride).map_err(|error| format!("favicon stride: {error}"))?;
+        let row_bytes = usize::try_from(width)
+            .map_err(|error| format!("favicon width: {error}"))?
+            .checked_mul(4)
+            .ok_or("favicon row is too large")?;
+        if stride < row_bytes {
+            return Err("favicon stride is shorter than its pixel row".into());
+        }
+        Ok(Self {
+            width,
+            height,
+            stride,
+            row_bytes,
+        })
+    }
+
+    /// Rejects pixel buffers too short for every row at this stride.
+    fn ensure_covers(&self, len: usize) -> Result<(), String> {
+        let required = self
+            .stride
+            .checked_mul(self.height as usize)
+            .ok_or("favicon image is too large")?;
+        if len < required {
+            return Err("favicon pixel bytes are shorter than its stride and height".into());
+        }
+        Ok(())
+    }
 }
 
 fn bgra_to_rgba(layout: &FaviconLayout, source: &[u8]) -> Vec<u8> {
@@ -2972,6 +2983,33 @@ mod tests {
         // Downscale the full width to two columns.
         let rgba = sample_snapshot(&layout, &source, (4, 2, 1));
         assert_eq!(rgba, [100, 0, 0, 255, 102, 0, 2, 255]);
+    }
+
+    #[test]
+    fn favicon_layout_rejects_negative_sizes_short_strides_and_short_buffers() {
+        let error = |result: Result<FaviconLayout, String>| result.err().unwrap();
+        assert_eq!(
+            error(FaviconLayout::new(-1, 2, 8)),
+            "favicon width: number too small to fit in target type"
+        );
+        assert_eq!(
+            error(FaviconLayout::new(2, -1, 8)),
+            "favicon height: number too small to fit in target type"
+        );
+        assert_eq!(
+            error(FaviconLayout::new(2, 2, 7)),
+            "favicon stride is shorter than its pixel row"
+        );
+        let exact = FaviconLayout::new(2, 3, 8).unwrap();
+        assert_eq!((exact.width, exact.height, exact.row_bytes), (2, 3, 8));
+        assert_eq!(exact.ensure_covers(24), Ok(()));
+        assert_eq!(
+            exact.ensure_covers(23),
+            Err("favicon pixel bytes are shorter than its stride and height".into())
+        );
+        let padded = FaviconLayout::new(2, 3, 12).unwrap();
+        assert_eq!(padded.ensure_covers(36), Ok(()));
+        assert!(padded.ensure_covers(35).is_err());
     }
 
     #[test]
