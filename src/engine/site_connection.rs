@@ -395,10 +395,22 @@ mod tests {
             committed_connection(&url, None, true, false),
             SiteConnection::Site(url.origin(), Transport::Unavailable)
         );
-        let internal = Url::parse("about:blank").unwrap();
+        for local in ["about:blank", "file:///tmp/page.html", "data:text/plain,hi"] {
+            let internal = Url::parse(local).unwrap();
+            assert_eq!(
+                committed_connection(&internal, None, true, false),
+                SiteConnection::Internal,
+                "{local}"
+            );
+            // A pending local address keeps the internal state; a web address does not.
+            assert_eq!(
+                SiteConnection::Internal.for_address(local),
+                SiteConnection::Internal
+            );
+        }
         assert_eq!(
-            committed_connection(&internal, None, true, false),
-            SiteConnection::Internal
+            SiteConnection::Internal.for_address("https://example.com/"),
+            SiteConnection::Unavailable
         );
     }
 
@@ -431,6 +443,19 @@ mod tests {
         assert_eq!(
             tls_error_reason(Flags::empty()),
             "The browser could not verify the certificate."
+        );
+        assert_eq!(
+            tls_error_reason(Flags::NOT_ACTIVATED),
+            "The certificate is not valid yet."
+        );
+        assert_eq!(
+            tls_error_reason(Flags::INSECURE),
+            "The certificate uses insecure cryptography."
+        );
+        // Revocation is reported before every other problem.
+        assert_eq!(
+            tls_error_reason(Flags::REVOKED | Flags::EXPIRED | Flags::UNKNOWN_CA),
+            "The certificate has been revoked."
         );
     }
 
