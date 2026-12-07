@@ -132,7 +132,30 @@ impl Browser {
 
 #[cfg(test)]
 mod tests {
-    use super::{expand_panels, insert_default_token, reorder};
+    use super::{control_token, expand_panels, insert_default_token, reorder};
+    use crate::panel_layout::{NavControl, NavItem, nav_items};
+
+    #[test]
+    fn every_control_token_parses_back_to_its_control() {
+        use NavControl::*;
+        let controls = [
+            AddPanel,
+            Settings,
+            Search,
+            Remute,
+            Collapse,
+            Expand,
+            Bookmarks,
+            History,
+            RecentlyClosed,
+            CreateSnapshot,
+        ];
+        let layout = controls.map(control_token).join(" ") + " panels";
+        let parsed = nav_items(&layout).unwrap();
+        let mut expected = controls.map(NavItem::Control).to_vec();
+        expected.push(NavItem::Panels);
+        assert_eq!(parsed, expected);
+    }
 
     #[test]
     fn moving_items_persists_mixed_navigation_around_individual_panels() {
