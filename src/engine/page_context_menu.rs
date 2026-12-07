@@ -196,6 +196,28 @@ mod tests {
     }
 
     #[test]
+    fn only_the_current_invocation_can_select_or_dismiss_its_menu() {
+        let menu = PageContextMenu::default();
+        let install = |id| {
+            *menu.0.borrow_mut() = Some(MenuInvocation {
+                id,
+                items: vec![ContextMenuItem::from_stock_action(ContextMenuAction::Paste)],
+            });
+        };
+        install(5);
+        assert!(menu.take_selection(4, 0).is_none());
+        menu.dismiss(4);
+        assert!(menu.take_selection(5, 1).is_none());
+        assert!(matches!(menu.take_selection(5, 0), Some(Selection::Paste)));
+        // A selection consumes the invocation.
+        assert!(menu.take_selection(5, 0).is_none());
+
+        install(6);
+        menu.dismiss(6);
+        assert!(menu.take_selection(6, 0).is_none());
+    }
+
+    #[test]
     fn stock_menu_titles_drop_mnemonic_underscores_but_keep_doubled_ones() {
         let titles = ["_Open Link", "Save__As", "a___b", "_", "Plain"].map(strip_mnemonics);
         assert_eq!(titles, ["Open Link", "Save_As", "a_b", "", "Plain"]);
