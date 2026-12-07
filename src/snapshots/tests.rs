@@ -454,12 +454,18 @@ fn retention_ignores_unrelated_files_and_snapshot_named_directories() {
     let storage = latest.parent().unwrap();
     let unrelated = storage.join("notes.json");
     let invalid = storage.join("snapshot-not-a-timestamp-id.json");
+    let stamp = now.timestamp_nanos_opt().unwrap();
+    // A date-named file with another extension, or a short numeric key, is not a snapshot.
+    let other_extension = storage.join(format!("snapshot-{stamp}-notes.txt"));
+    let short_key = storage.join("snapshot-12-short.json");
     let fake = storage.join(format!(
         "snapshot-{}-directory.json",
         now.timestamp_nanos_opt().unwrap()
     ));
     fs::write(&unrelated, b"unrelated notes").unwrap();
     fs::write(&invalid, b"not a snapshot").unwrap();
+    fs::write(&other_extension, b"notes").unwrap();
+    fs::write(&short_key, b"short").unwrap();
     fs::create_dir(&fake).unwrap();
     let entries = store.list().unwrap();
     assert_eq!(
@@ -475,6 +481,7 @@ fn retention_ignores_unrelated_files_and_snapshot_named_directories() {
     assert!(!older.exists());
     assert_eq!(fs::read(unrelated).unwrap(), b"unrelated notes");
     assert_eq!(fs::read(invalid).unwrap(), b"not a snapshot");
+    assert!(other_extension.is_file() && short_key.is_file());
     assert!(fake.is_dir());
 }
 
