@@ -616,6 +616,8 @@ mod tests {
         assert!(!valid_rp_id("github.io", "tenant.github.io"));
         assert!(!valid_rp_id("127.0.0.1", "127.0.0.1"));
         assert!(valid_rp_id("google.com", "accounts.google.com"));
+        // Digits and inner hyphens are valid DNS label characters.
+        assert!(valid_rp_id("web-2.example.com", "login.web-2.example.com"));
         // Each check must reject on its own, even when the RP ID equals the host.
         for rp in ["example..com", "EXAMPLE.com"] {
             assert!(!valid_rp_id(rp, rp), "{rp}");
