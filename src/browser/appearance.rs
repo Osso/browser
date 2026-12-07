@@ -393,6 +393,15 @@ mod tests {
         let compact = appearance(&[("sidebar.density", text("compact"))]);
         assert_eq!(compact.row_gap(), 1.);
         assert_eq!(compact.row_pitch(), style::TAB_HEIGHT - 2. + 1.);
+        let loose = |theme| {
+            let read = appearance(&[
+                ("sidebar.density", text("loose")),
+                ("sidebar.theme", text(theme)),
+            ]);
+            (read.plain, read.radius)
+        };
+        assert_eq!(loose("plain"), (true, 5.));
+        assert_eq!(loose("proton"), (false, 7.));
     }
 
     #[test]
