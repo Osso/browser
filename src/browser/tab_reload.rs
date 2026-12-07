@@ -191,4 +191,24 @@ mod tests {
         assert!(queue.forget(32));
         assert_eq!(queue.fill_slots(2), [34]);
     }
+
+    #[test]
+    fn progress_restarts_only_after_every_queued_reload_finishes() {
+        let mut queue = ReloadQueue::default();
+        let finish = |queue: &mut ReloadQueue, id| {
+            queue.observe_loading(id, true);
+            assert!(queue.observe_loading(id, false));
+        };
+        queue.enqueue([41, 42]);
+        assert_eq!(queue.fill_slots(2), [41, 42]);
+        finish(&mut queue, 41);
+        queue.enqueue([43]);
+        assert_eq!(queue.progress(), "1 of 3 complete");
+        assert_eq!(queue.fill_slots(2), [43]);
+        finish(&mut queue, 42);
+        finish(&mut queue, 43);
+        assert_eq!(queue.progress(), "3 of 3 complete");
+        queue.enqueue([44]);
+        assert_eq!(queue.progress(), "0 of 1 complete");
+    }
 }
