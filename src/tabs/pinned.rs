@@ -129,4 +129,15 @@ mod tests {
         assert_eq!(tree.pinned(), [2, 1, 4, 3]);
         assert_eq!(tree.panel_tab_ids(0, false), [5, 6]);
     }
+
+    #[test]
+    fn pinning_at_the_end_follows_the_existing_pins() {
+        let mut tree = TabTree::new();
+        for id in 1..=3 {
+            tree.insert(id, 0, Placement::PanelEnd);
+        }
+        tree.pin_at(&[2], PinSlot::End);
+        tree.pin_at(&[3, 1], PinSlot::End);
+        assert_eq!(tree.pinned(), [2, 3, 1]);
+    }
 }
