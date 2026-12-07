@@ -95,3 +95,49 @@ impl Browser {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{RowUpdate, TabUpdates};
+    use crate::engine::Event;
+
+    fn title(tab: u64, title: &str) -> Event {
+        Event::Title {
+            tab,
+            title: title.into(),
+        }
+    }
+
+    #[test]
+    fn buffering_keeps_only_the_latest_update_of_each_kind_per_tab() {
+        let audio = Event::Audio {
+            tab: 1,
+            playing: true,
+            muted: false,
+        };
+        let mut updates = TabUpdates::default();
+        for event in [title(1, "Old"), audio, title(2, "Other"), title(1, "New")] {
+            let kind = RowUpdate::from_event(&event).unwrap();
+            updates.buffer(kind, event);
+        }
+        let pending: Vec<_> = updates
+            .pending
+            .iter()
+            .map(|(kind, event)| match (kind, event) {
+                (RowUpdate::Title(tab), Event::Title { title, .. }) => {
+                    format!("title {tab} {title}")
+                }
+                (RowUpdate::Audio(tab), Event::Audio { .. }) => format!("audio {tab}"),
+                _ => "mismatch".into(),
+            })
+            .collect();
+        assert_eq!(pending, ["audio 1", "title 2 Other", "title 1 New"]);
+        assert!(
+            RowUpdate::from_event(&Event::Uri {
+                tab: 1,
+                uri: String::new()
+            })
+            .is_none()
+        );
+    }
+}
