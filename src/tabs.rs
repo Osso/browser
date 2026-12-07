@@ -933,6 +933,10 @@ mod tests {
         assert!(selection.contains(4));
         selection.forget(4);
         assert!(!selection.contains(4));
+        // Forgetting another tab keeps the range anchor; forgetting the anchor clears it.
+        assert_eq!(selection.anchor, Some(5));
+        selection.forget(5);
+        assert_eq!(selection.anchor, None);
     }
 
     #[test]
