@@ -347,6 +347,9 @@ mod tests {
         let mut at_limits = usb_request();
         at_limits.rp_id = "a".repeat(253);
         at_limits.allow_credentials = vec!["a".repeat(MAX_FIELD_BYTES); MAX_CREDENTIALS];
+        at_limits.origin = "a".repeat(MAX_FIELD_BYTES);
+        at_limits.client_data_hash = "a".repeat(MAX_FIELD_BYTES);
+        at_limits.user_verification = "a".repeat(MAX_FIELD_BYTES);
         assert!(validate_request(&at_limits).is_ok());
     }
 
