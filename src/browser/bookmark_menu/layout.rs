@@ -361,7 +361,87 @@ fn resolve_bookmark_edit(
 #[cfg(test)]
 mod tests {
     use super::{MenuItem, MenuPath, MenuRow, layout_rows};
-    use crate::prefs::menu::{BOOKMARK_LAYOUT, read_layout};
+    use crate::prefs::menu::{BOOKMARK_LAYOUT, LayoutEntry, read_layout};
+
+    fn action(key: &str) -> LayoutEntry {
+        LayoutEntry::Action(key.into())
+    }
+
+    fn submenu(name: &str, items: Vec<LayoutEntry>) -> LayoutEntry {
+        LayoutEntry::Submenu {
+            name: name.into(),
+            items,
+        }
+    }
+
+    fn render(entries: &[LayoutEntry], indices: &[usize], show_disabled: bool) -> Vec<String> {
+        let path = indices
+            .iter()
+            .fold(MenuPath::default(), |path, &index| path.child(index));
+        let rows = layout_rows(
+            entries,
+            path,
+            |path| format!("menu{:?}", &path.indices[..path.depth]),
+            |key| match key {
+                "open" => Some(MenuItem::new("Open", "open".to_owned())),
+                "off" => Some(MenuItem::new("Off", "off".to_owned()).enabled(false)),
+                _ => None,
+            },
+            show_disabled,
+        );
+        rows.into_iter()
+            .map(|row| match row {
+                MenuRow::Item(item) => {
+                    let action = item.action.unwrap_or_else(|| "disabled".into());
+                    format!("{}={action}", item.label)
+                }
+                MenuRow::Divider => "---".into(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn layout_rows_hide_unavailable_entries_and_collapse_dividers() {
+        let entries = [
+            action("-"),
+            action("open"),
+            action("-"),
+            action("-"),
+            action("off"),
+            submenu("Outer", vec![submenu("Inner", vec![action("open")])]),
+            submenu("Hidden", vec![action("-"), action("off")]),
+            action("-"),
+        ];
+        assert_eq!(
+            render(&entries, &[], false),
+            ["Open=open", "---", "Outer  ›=menu[5]"]
+        );
+        assert_eq!(
+            render(&entries, &[], true),
+            [
+                "Open=open",
+                "---",
+                "Off=disabled",
+                "Outer  ›=menu[5]",
+                "Hidden  ›=menu[6]"
+            ]
+        );
+        // Nested pages go back one level and trim their own leading divider.
+        assert_eq!(
+            render(&entries, &[5], false),
+            ["‹ Outer=menu[]", "Inner  ›=menu[5, 0]"]
+        );
+        assert_eq!(
+            render(&entries, &[5, 0], false),
+            ["‹ Inner=menu[5]", "Open=open"]
+        );
+        assert_eq!(
+            render(&entries, &[6], true),
+            ["‹ Hidden=menu[]", "Off=disabled"]
+        );
+        // A stale path that names an action instead of a submenu renders nothing.
+        assert!(render(&entries, &[1], true).is_empty());
+    }
 
     #[test]
     fn custom_layout_puts_paste_and_templates_inside_named_submenu_in_order() {
