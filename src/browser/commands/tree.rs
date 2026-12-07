@@ -682,4 +682,41 @@ mod tests {
             assert_eq!(tree.ordered_unpinned(Some(1), false), panel_1);
         }
     }
+
+    #[test]
+    fn moving_past_a_sibling_swaps_places_under_the_same_parent() {
+        let mut tree = tree_of(&[(10, None), (20, None)]);
+        assert_eq!(
+            move_selected_roots(&mut tree, &[20], TreeMove::Up, LOCAL),
+            [20]
+        );
+        assert_eq!(tree.ordered_unpinned(Some(0), false), [20, 10]);
+        let mut tree = tree_of(&[(10, None), (11, Some(10)), (12, Some(10))]);
+        move_selected_roots(&mut tree, &[11], TreeMove::Down, LOCAL);
+        assert_eq!(tree.ordered_unpinned(Some(0), false), [10, 12, 11]);
+        assert_eq!(tree.parent(11), Some(10));
+    }
+
+    #[test]
+    fn last_children_moved_down_together_outdent_in_order() {
+        let mut tree = tree_of(&[(10, None), (11, Some(10)), (12, Some(10))]);
+        move_selected_roots(&mut tree, &[11, 12], TreeMove::Down, LOCAL);
+        assert_eq!(tree.ordered_unpinned(Some(0), false), [10, 11, 12]);
+        assert_eq!((tree.parent(11), tree.parent(12)), (None, None));
+    }
+
+    #[test]
+    fn the_first_pin_cannot_move_up_and_an_unpinned_pin_leads_its_panel() {
+        let mut tree = TabTree::new();
+        for id in [1, 2, 40] {
+            tree.insert(id, 0, Placement::PanelEnd);
+        }
+        tree.set_pinned(1, true);
+        tree.set_pinned(2, true);
+        assert!(move_selected_roots(&mut tree, &[1], TreeMove::Up, LOCAL).is_empty());
+        assert_eq!(tree.pinned(), [1, 2]);
+        move_selected_roots(&mut tree, &[2], TreeMove::Down, LOCAL);
+        assert_eq!(tree.pinned(), [1]);
+        assert_eq!(tree.ordered_unpinned(Some(0), false), [2, 40]);
+    }
 }
