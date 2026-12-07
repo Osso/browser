@@ -689,6 +689,41 @@ fn sidebery_import_without_tab_panels_preserves_tabs_in_default_panel() {
 }
 
 #[test]
+fn sidebery_import_maps_panel_icons_and_panel_flags() {
+    use crate::panel_layout::PanelIcon;
+    let mut input = sidebery_fixture(json!([
+        {"title":"Tab", "url":"https://example.test/", "panelId":"outline"}
+    ]));
+    input["sidebar"] = json!({"nav": ["outline", "filled", "person"], "panels": {
+        "outline": {"type":2, "name":"Outline", "color":"blue", "iconSVG":"icon_circle", "lockedPanel":true},
+        "filled": {"type":2, "name":"Filled", "color":"blue", "iconSVG":"circle", "skipOnSwitching":true},
+        "person": {"type":2, "name":"Person", "color":"blue", "iconSVG":"icon_man", "noEmpty":true}
+    }});
+    let saved = import_sidebery(&input).unwrap();
+    assert!(saved.sidebery_import);
+    let panels: Vec<_> = saved
+        .panels
+        .iter()
+        .map(|panel| {
+            (
+                panel.icon,
+                panel.locked_panel,
+                panel.skip_on_switching,
+                panel.no_empty,
+            )
+        })
+        .collect();
+    assert_eq!(
+        panels,
+        [
+            (PanelIcon::CircleOutline, true, false, false),
+            (PanelIcon::Circle, false, true, false),
+            (PanelIcon::Person, false, false, true),
+        ]
+    );
+}
+
+#[test]
 fn sidebery_import_maps_container_colors_and_ignores_builtin_contexts() {
     use ContainerColor::*;
     let mut input = sidebery_fixture(json!([

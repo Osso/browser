@@ -144,19 +144,10 @@ impl ExportSidebar {
 
 impl ExportPanel {
     fn convert(&self, id: usize) -> Panel {
-        let icon_name = self
-            .icon_svg
-            .strip_prefix("icon_")
-            .unwrap_or(&self.icon_svg)
-            .replace('_', "-");
-        let icon = PanelIcon::ALL
-            .iter()
-            .copied()
-            .find(|icon| icon.asset_name() == icon_name);
         Panel {
             id,
             name: self.name.clone(),
-            icon: icon.unwrap_or_default(),
+            icon: panel_icon(&self.icon_svg),
             color: container_color(&self.color),
             default_container: self.new_tab_ctx.clone().filter(|id| is_named_container(id)),
             drop_container: self
@@ -169,6 +160,19 @@ impl ExportPanel {
             ..Panel::default()
         }
     }
+}
+
+fn panel_icon(icon_svg: &str) -> PanelIcon {
+    // Sidebery's outlined circle (circle-o.svg) has the ID `icon_circle`; `circle` is filled.
+    let name = match icon_svg {
+        "icon_circle" => "circle-o",
+        other => other.strip_prefix("icon_").unwrap_or(other),
+    };
+    PanelIcon::ALL
+        .iter()
+        .copied()
+        .find(|icon| icon.asset_name() == name)
+        .unwrap_or_default()
 }
 
 struct WindowImport<'a> {
