@@ -360,7 +360,7 @@ fn resolve_bookmark_edit(
 
 #[cfg(test)]
 mod tests {
-    use super::{MenuItem, MenuPath, MenuRow, layout_rows};
+    use super::{Availability, MenuItem, MenuPath, MenuRow, find_bookmark_action, layout_rows};
     use crate::prefs::menu::{BOOKMARK_LAYOUT, LayoutEntry, read_layout};
 
     fn action(key: &str) -> LayoutEntry {
@@ -473,5 +473,114 @@ mod tests {
             })
             .collect();
         assert_eq!(labels, ["‹ Clipboard", "Paste bookmarks", "Copy templates"]);
+    }
+
+    const BOOKMARK_KEYS: [&str; 24] = [
+        "new_tab",
+        "open_window",
+        "open_private",
+        "new_panel",
+        "copy_urls",
+        "copy_titles",
+        "copy_templates",
+        "name_asc",
+        "name_desc",
+        "url_asc",
+        "url_desc",
+        "time_asc",
+        "time_desc",
+        "create_bookmark",
+        "create_folder",
+        "create_separator",
+        "as_bookmarks",
+        "as_tabs",
+        "edit",
+        "delete",
+        "move",
+        "collapse",
+        "paste",
+        "edit_layout",
+    ];
+
+    fn everything() -> Availability {
+        Availability {
+            single: true,
+            editable: true,
+            folder: true,
+            open: true,
+            sort: true,
+            root: false,
+            private: false,
+        }
+    }
+
+    /// Labels of the disabled rows, with `+label` for rows that only appear
+    /// under this availability.
+    fn disabled(available: &Availability) -> Vec<String> {
+        let baseline: Vec<_> = BOOKMARK_KEYS
+            .iter()
+            .filter_map(|key| find_bookmark_action(key, &everything(), 0, MenuPath::default()))
+            .map(|item| item.label)
+            .collect();
+        BOOKMARK_KEYS
+            .iter()
+            .chain(&["unknown"])
+            .filter_map(|key| find_bookmark_action(key, available, 0, MenuPath::default()))
+            .filter_map(
+                |item| match (item.action.is_some(), baseline.contains(&item.label)) {
+                    (true, true) => None,
+                    (true, false) => Some(format!("+{}", item.label)),
+                    (false, _) => Some(item.label.to_string()),
+                },
+            )
+            .collect()
+    }
+
+    #[test]
+    fn bookmark_rows_are_disabled_by_the_matching_selection_state() {
+        assert_eq!(disabled(&everything()), Vec::<String>::new());
+        let open = [
+            "New tab",
+            "New window",
+            "Open in private window",
+            "New panel",
+            "Copy URLs",
+            "Copy titles",
+            "Copy with template  ›",
+        ];
+        let sort = [
+            "Title A–Z",
+            "Title Z–A",
+            "URL A–Z",
+            "URL Z–A",
+            "Oldest first",
+            "Newest first",
+        ];
+        let single = [
+            "Create bookmark",
+            "Create folder",
+            "Create separator",
+            "Open as bookmarks panel",
+            "Open as tabs panel",
+        ];
+        let cases: [(fn(&mut Availability), &[&str]); 6] = [
+            (|state| state.open = false, &open),
+            (|state| state.sort = false, &sort),
+            (|state| state.single = false, &single),
+            (
+                |state| state.folder = false,
+                &["Open as bookmarks panel", "Open as tabs panel"],
+            ),
+            (|state| state.editable = false, &["Edit"]),
+            (
+                |state| state.root = true,
+                &["Delete", "Move to  ›", "+Collapse all folders"],
+            ),
+        ];
+        for (change, expected) in cases {
+            let mut available = everything();
+            change(&mut available);
+            assert_eq!(disabled(&available), expected);
+        }
     }
 }
