@@ -94,9 +94,6 @@ impl TabTree {
     }
 
     fn close_range_has_hidden_tabs(&self, root: TabId, removed: &Range<usize>) -> bool {
-        if self.flat {
-            return false;
-        }
         // Any hidden descendant in a complete preorder branch either inherits a
         // fold above the root or follows a folded ancestor inside the branch.
         self.is_hidden(root)
