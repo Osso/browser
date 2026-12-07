@@ -454,11 +454,11 @@ impl Render for Page {
 #[cfg(test)]
 mod tests {
     use super::{corner_input_width, is_copy_shortcut, is_paste_shortcut};
-    use gpui_kit::Keystroke;
+    use gpui_kit::{Keystroke, Modifiers};
 
     #[test]
     fn only_native_paste_chords_request_clipboard_content() {
-        for chord in ["ctrl-v", "ctrl-shift-v", "shift-insert"] {
+        for chord in ["ctrl-v", "ctrl-V", "ctrl-shift-v", "shift-insert"] {
             assert!(
                 is_paste_shortcut(&Keystroke::parse(chord).unwrap()),
                 "{chord}"
@@ -469,6 +469,7 @@ mod tests {
             "ctrl-c",
             "alt-v",
             "ctrl-alt-v",
+            "ctrl-super-v",
             "ctrl-insert",
             "insert",
         ] {
@@ -492,6 +493,8 @@ mod tests {
             "ctrl-v",
             "ctrl-shift-c",
             "ctrl-alt-c",
+            "ctrl-super-c",
+            "ctrl-shift-delete",
             "delete",
             "shift-insert",
         ] {
@@ -500,6 +503,22 @@ mod tests {
                 "{chord}"
             );
         }
+    }
+
+    #[test]
+    fn uppercase_keys_without_shift_still_copy_and_paste() {
+        // For example with Caps Lock: Ctrl is held and the key is uppercase.
+        let control = |key: &str| Keystroke {
+            modifiers: Modifiers {
+                control: true,
+                ..Default::default()
+            },
+            key: key.into(),
+            key_char: None,
+        };
+        assert!(is_copy_shortcut(&control("C")));
+        assert!(is_copy_shortcut(&control("X")));
+        assert!(is_paste_shortcut(&control("V")));
     }
 
     #[test]
