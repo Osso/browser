@@ -862,8 +862,158 @@ fn register_menu_item(
 
 #[cfg(test)]
 mod tests {
-    use super::{Action, Menu, Row, submenu_position, tab_tools};
-    use gpui_kit::{point, px, size};
+    use super::{
+        Action, CopyField, Entry, Item, Menu, Row, SortKey, color_submenu, container_choices,
+        submenu_position, tab_operations, tab_tools,
+    };
+    use crate::containers::Containers;
+    use gpui_kit::{Modifiers, point, px, size};
+
+    /// The label and whether the row runs an action, for a runnable row.
+    fn runnable(row: &Row) -> Option<(String, bool)> {
+        match row {
+            Row::Item(Item {
+                label,
+                entry: Entry::Run(action),
+                ..
+            }) => Some((label.to_string(), action.is_some())),
+            _ => None,
+        }
+    }
+
+    fn submenu_rows(row: Row) -> Vec<Row> {
+        match row {
+            Row::Item(Item {
+                entry: Entry::Submenu(menu),
+                ..
+            }) => menu.rows,
+            _ => panic!("expected a submenu"),
+        }
+    }
+
+    #[test]
+    fn alt_click_switches_sort_scope_editor_placement_and_bookmark_destination() {
+        let alt = Modifiers {
+            alt: true,
+            ..Modifiers::default()
+        };
+        let plain = Modifiers::default();
+        let click = |action: Action, modifiers| action.for_menu_click(modifiers);
+        assert!(matches!(
+            click(Action::Sort(SortKey::Url, true), alt),
+            Action::SortTree(SortKey::Url, true)
+        ));
+        assert!(matches!(
+            click(Action::Sort(SortKey::Url, true), plain),
+            Action::Sort(SortKey::Url, true)
+        ));
+        assert!(matches!(
+            click(Action::EditPanel(4), alt),
+            Action::EditPanelInSidebar(4)
+        ));
+        assert!(matches!(
+            click(Action::EditPanelInSidebar(4), alt),
+            Action::EditPanel(4)
+        ));
+        assert!(matches!(
+            click(Action::SavePanelBookmarks(4, false), alt),
+            Action::SavePanelBookmarksAt(4)
+        ));
+        // Re-saving a linked panel keeps its folder.
+        assert!(matches!(
+            click(Action::SavePanelBookmarks(4, true), alt),
+            Action::SavePanelBookmarks(4, true)
+        ));
+    }
+
+    #[test]
+    fn tab_operations_name_plural_copies_and_disable_unavailable_rows() {
+        let rows = |pinned, count, unload, edit| {
+            tab_operations(pinned, count, unload, edit)
+                .iter()
+                .map(|(key, row)| (*key, runnable(row).unwrap()))
+                .collect::<Vec<_>>()
+        };
+        let single = rows(true, 1, false, false);
+        assert_eq!(single[0], ("pin", ("Unpin".into(), true)));
+        assert_eq!(single[2], ("unload", ("Unload".into(), false)));
+        assert_eq!(single[3].1.0, "Copy URL");
+        assert_eq!(single[4].1.0, "Copy title");
+        assert_eq!(single[5], ("edit_title", ("Edit title".into(), false)));
+        let many = rows(false, 3, true, true);
+        assert_eq!(many[0].1.0, "Pin");
+        assert!(many[2].1.1 && many[5].1.1);
+        assert_eq!(
+            (many[3].1.0.as_str(), many[4].1.0.as_str()),
+            ("Copy URLs", "Copy titles")
+        );
+        assert!(matches!(
+            tab_operations(false, 3, true, true)[4].1,
+            Row::Item(Item {
+                entry: Entry::Run(Some(Action::Copy(CopyField::Title))),
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn color_menu_omits_only_the_shared_current_color() {
+        let labels = |used| {
+            submenu_rows(color_submenu(used))
+                .iter()
+                .map(|row| runnable(row).unwrap().0)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(labels(None).len(), 9);
+        assert!(!labels(Some(None)).contains(&"Default".to_owned()));
+        let without_blue = labels(Some(Some(0x37adff)));
+        assert_eq!(without_blue.len(), 8);
+        assert!(without_blue.contains(&"Default".to_owned()));
+        assert!(!without_blue.contains(&"Blue".to_owned()));
+    }
+
+    #[test]
+    fn container_choices_start_with_no_container() {
+        let config = Containers::parse(
+            "[[container]]\nid = \"work\"\nname = \"Work\"\ncolor = \"blue\"\nicon = \"briefcase\"\n",
+        )
+        .unwrap();
+        let rows = container_choices(config.entries(), Action::SetContainer);
+        let labels: Vec<_> = rows.iter().map(|row| runnable(row).unwrap().0).collect();
+        assert_eq!(labels, ["No container", "Work"]);
+        assert!(matches!(
+            &rows[0],
+            Row::Item(Item {
+                entry: Entry::Run(Some(Action::SetContainer(None))),
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn submenus_open_right_when_they_fit_exactly_and_align_with_their_row() {
+        assert_eq!(
+            submenu_position(point(px(0.), px(5.)), px(7.), px(384.)),
+            point(px(192.), px(12.))
+        );
+        let menu = Menu {
+            tools: Vec::new(),
+            rows: vec![
+                Row::action("Reload", Action::Reload),
+                Row::Separator,
+                Row::submenu(
+                    "Move to",
+                    vec![Row::action("New panel", Action::MoveToNewPanel)],
+                ),
+            ],
+        };
+        assert!(menu.submenu_at(0).is_none());
+        assert!(menu.submenu_at(9).is_none());
+        let (submenu, offset) = menu.submenu_at(2).unwrap();
+        assert_eq!(submenu.rows.len(), 1);
+        // Outer padding and border (3) plus one row (26) and one separator (5).
+        assert_eq!(offset, px(34.));
+    }
 
     #[test]
     fn tab_menu_stays_inside_the_window_at_bottom_right() {
