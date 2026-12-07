@@ -565,7 +565,22 @@ fn plain_click(modifiers: Modifiers) -> bool {
 mod tests {
     use gpui_kit::Modifiers;
 
-    use super::middle_action;
+    use super::{middle_action, plain_click};
+
+    #[test]
+    fn only_clicks_without_ctrl_or_shift_are_plain() {
+        let with = |control, shift| {
+            plain_click(Modifiers {
+                control,
+                shift,
+                ..Modifiers::default()
+            })
+        };
+        assert!(with(false, false));
+        assert!(!with(true, false));
+        assert!(!with(false, true));
+        assert!(!with(true, true));
+    }
     use crate::prefs::{PrefValue, Prefs};
 
     #[test]
