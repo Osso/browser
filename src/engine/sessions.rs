@@ -382,4 +382,15 @@ sites = ["docs.example.com", "[::1]"]
         }
         assert!(routed > urls.len(), "the fixture must route many URLs");
     }
+
+    #[test]
+    fn a_session_whose_rules_are_all_its_own_installs_no_filter() {
+        let work: ContainerId = "work".into();
+        assert_eq!(site_filter(&Containers::default(), None), None);
+        let only_work =
+            Containers::parse(&CONFIG.replace("sites = [\"docs.example.com\", \"[::1]\"]", ""))
+                .unwrap();
+        assert_eq!(site_filter(&only_work, Some(&work)), None);
+        assert!(site_filter(&only_work, None).is_some());
+    }
 }
