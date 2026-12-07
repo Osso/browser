@@ -538,7 +538,7 @@ mod tests {
         let delay = |values: &[(&str, PrefValue)]| hover_delay(&prefs_with(values).1);
         assert_eq!(delay(&[]), Duration::from_millis(100));
         let forced = ("tabs.force_update_tooltip", PrefValue::Bool(true));
-        assert_eq!(delay(&[forced.clone()]), Duration::ZERO);
+        assert_eq!(delay(std::slice::from_ref(&forced)), Duration::ZERO);
         let preview = ("tabs.preview", PrefValue::Bool(true));
         assert_eq!(delay(&[forced, preview]), Duration::from_millis(450));
     }
@@ -546,7 +546,10 @@ mod tests {
     #[test]
     fn popup_crop_is_a_share_of_the_uncropped_width_and_inline_never_crops() {
         let crop = ("tabs.preview_crop_right", PrefValue::Int(70));
-        assert_eq!(crop_percentage(&prefs_with(&[crop.clone()]).1), 20);
+        assert_eq!(
+            crop_percentage(&prefs_with(std::slice::from_ref(&crop)).1),
+            20
+        );
         let inline = ("tabs.preview_mode", PrefValue::Str("i".into()));
         assert_eq!(crop_percentage(&prefs_with(&[crop, inline]).1), 0);
     }
@@ -572,7 +575,7 @@ mod tests {
     #[test]
     fn a_popup_without_image_or_captions_has_nothing_to_show() {
         let title = ("tabs.preview_title", PrefValue::Int(0));
-        let (_dir, url_only) = prefs_with(&[title.clone()]);
+        let (_dir, url_only) = prefs_with(std::slice::from_ref(&title));
         let viewport = size(px(800.), px(600.));
         assert!(PopupSettings::read(&url_only, viewport, true).content_visible(None));
         let url = ("tabs.preview_url", PrefValue::Int(0));
