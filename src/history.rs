@@ -2453,6 +2453,8 @@ mod tests {
         );
         assert!(history.suggestions("stale ", 5, at(3)).visits.is_empty());
         assert!(history.suggestions("https://", 5, at(3)).visits.is_empty());
+        // A word cannot span the end of the URL and the start of the title.
+        assert!(history.suggestions("testmatch", 5, at(3)).visits.is_empty());
         drop(history);
         let reopened = temp.open();
         assert_eq!(reopened.suggestions("match ", 2, at(3)).visits, results);
