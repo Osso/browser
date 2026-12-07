@@ -364,6 +364,10 @@ sites = ["ACCOUNTS.GOOGLE.COM.", "127.0.0.1"]
             super::validate_proxy(Some("http://proxy.test:3128/#tag")),
             Err(extra.into())
         );
+        assert_eq!(
+            super::validate_proxy(Some("socks5h://proxy.test:1080?user=a")),
+            Err(extra.into())
+        );
     }
 
     #[test]
@@ -543,5 +547,20 @@ sites = ["ACCOUNTS.GOOGLE.COM.", "127.0.0.1"]
         ] {
             assert!(Containers::parse(&text).is_err());
         }
+    }
+
+    #[test]
+    fn underscore_ids_and_ipv6_site_rules_are_valid() {
+        let config =
+            Containers::parse(&CONFIG.replace("id = \"google\"", "id = \"work_2\"")).unwrap();
+        assert!(config.find("work_2").is_some());
+        let mut config = Containers::parse(CONFIG).unwrap();
+        config.set_site("[::1]", Some("google")).unwrap();
+        assert_eq!(
+            config
+                .assigned("http://[::1]:8080/admin")
+                .map(String::as_str),
+            Some("google")
+        );
     }
 }
