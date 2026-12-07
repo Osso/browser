@@ -684,7 +684,7 @@ impl PanelLayout {
         });
         let best = matching.min_by(|(left_id, left), (right_id, right)| {
             let by_specificity = right.specificity().cmp(&left.specificity());
-            if by_specificity.is_eq() && left_id != right_id {
+            if by_specificity.is_eq() {
                 ranks[left_id].cmp(&ranks[right_id])
             } else {
                 by_specificity
@@ -1257,5 +1257,81 @@ mod tests {
         assert!(layout.find(id).is_none());
         assert_ne!(layout.insert(Panel::default()), id);
         layout.validate().unwrap();
+    }
+
+    #[test]
+    fn saving_a_known_auxiliary_panel_replaces_it_in_place() {
+        let mut layout = PanelLayout::default();
+        let id = layout.save_auxiliary(AuxiliaryPanel::new(AuxiliaryPanelKind::Bookmarks));
+        let mut renamed = layout.find_auxiliary(id).unwrap().clone();
+        renamed.name = "Reading".into();
+        assert_eq!(layout.save_auxiliary(renamed), id);
+        assert_eq!(layout.auxiliary_panels().len(), 1);
+        assert_eq!(layout.find_auxiliary(id).unwrap().name, "Reading");
+    }
+
+    #[test]
+    fn removing_a_tab_panel_id_as_auxiliary_changes_nothing() {
+        let mut layout = PanelLayout::default();
+        let mut tabs = layout.find(0).unwrap().clone();
+        tabs.move_excluded_to = Some(1);
+        layout.update(tabs);
+        let before = layout.clone();
+        layout.remove_auxiliary(1);
+        assert_eq!(layout, before);
+    }
+
+    #[test]
+    fn new_tab_panels_join_the_saved_order_after_the_last_tab_panel() {
+        let mut layout = PanelLayout::default();
+        let bookmarks = layout.save_auxiliary(AuxiliaryPanel::new(AuxiliaryPanelKind::Bookmarks));
+        let history = AuxiliaryPanel::new(AuxiliaryPanelKind::History);
+        layout.replace_tabs_with_bookmarks(1, history).unwrap();
+        let added = layout.insert(Panel::default());
+        assert_eq!(layout.expanded_nav_ids(), [0, 1, 2, 3, added, bookmarks]);
+    }
+
+    #[test]
+    fn excluded_tabs_move_only_while_their_panel_has_rules_and_some_rule_is_active() {
+        let mut layout = PanelLayout::default();
+        let rule = |url: &str, disabled| MoveRule {
+            url: url.into(),
+            disabled,
+            ..MoveRule::default()
+        };
+        let mut tabs = layout.find(0).unwrap().clone();
+        tabs.move_excluded_to = Some(2);
+        tabs.move_rules = vec![rule("/^https:\\/\\/a\\.test/", true), rule("", false)];
+        layout.update(tabs.clone());
+        let url = "https://b.test/";
+        let route = |layout: &PanelLayout| layout.route_tab(DEFAULT_NAV_LAYOUT, 0, url, None, true);
+        assert_eq!(route(&layout), None);
+
+        let mut reddit = layout.find(1).unwrap().clone();
+        reddit.move_rules = vec![rule("c.test", false)];
+        layout.update(reddit);
+        assert_eq!(route(&layout), Some(2));
+
+        tabs.move_rules.clear();
+        layout.update(tabs);
+        assert_eq!(route(&layout), None);
+    }
+
+    #[test]
+    fn validation_rejects_blank_names_and_an_exhausted_id_allocator() {
+        let mut blank = PanelLayout::default();
+        blank.insert(Panel {
+            name: "  ".into(),
+            ..Panel::default()
+        });
+        assert!(blank.validate().is_err());
+
+        let mut exhausted = PanelLayout::default();
+        let last = Panel {
+            id: usize::MAX - 1,
+            ..Panel::default()
+        };
+        assert_eq!(exhausted.restore_missing_panel(last), Ok(usize::MAX - 1));
+        assert!(exhausted.validate().is_err());
     }
 }
