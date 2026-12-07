@@ -744,6 +744,74 @@ mod tests {
     }
 
     #[test]
+    fn move_branch_set_moves_nothing_when_the_target_is_carried_by_any_root() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::PanelEnd);
+        tree.insert(3, 0, Placement::LastChildOf(2));
+        tree.insert(4, 0, Placement::PanelEnd);
+        let into_carried = Drop {
+            panel: 0,
+            parent: Some(3),
+            before: None,
+        };
+        tree.move_branch_set(&[1, 2], into_carried);
+        assert_eq!(tree.panel_tab_ids(0, false), [1, 2, 3, 4]);
+        assert_eq!(tree.parent_tab(1), None);
+    }
+
+    #[test]
+    fn a_selection_starting_with_a_pin_cannot_be_flattened() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(9, 0, Placement::PanelEnd);
+        tree.set_pinned(9, true);
+        assert!(!tree.can_flatten(&[9, 2]));
+        assert!(tree.can_flatten(&[1, 2]));
+    }
+
+    fn flatten_fixture() -> TabTree {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::LastChildOf(2));
+        tree.insert(4, 0, Placement::LastChildOf(1));
+        tree.insert(5, 0, Placement::LastChildOf(4));
+        tree.insert(6, 0, Placement::LastChildOf(5));
+        tree.insert(9, 0, Placement::PanelEnd);
+        tree.set_pinned(9, true);
+        tree.insert(20, 1, Placement::PanelEnd);
+        tree.insert(21, 1, Placement::LastChildOf(20));
+        tree
+    }
+
+    #[test]
+    fn flatten_command_uses_the_shallowest_unpinned_root_in_its_panel() {
+        let mut tree = flatten_fixture();
+        tree.fold(5);
+        tree.flatten_command_tabs(&[9, 2, 6, 21]);
+        let parents: Vec<_> = [2, 3, 6, 9, 21]
+            .into_iter()
+            .map(|id| tree.parent_tab(id))
+            .collect();
+        assert_eq!(parents, [Some(1), Some(1), Some(1), None, Some(20)]);
+        // Tab 5 lost its only child, so it has nothing left to fold.
+        assert!(!tree.is_folded(5));
+    }
+
+    #[test]
+    fn flatten_command_on_a_leaf_flattens_its_parent_and_is_inert_when_flat() {
+        let mut tree = flatten_fixture();
+        tree.set_flat(true);
+        tree.flatten_command_tabs(&[2]);
+        assert_eq!(tree.parent_tab(3), Some(2));
+        tree.set_flat(false);
+        tree.flatten_command_tabs(&[3]);
+        assert_eq!(tree.parent_tab(3), Some(1));
+    }
+
+    #[test]
     fn replacing_selection_preserves_first_id_and_clears_previous_scope() {
         let mut tree = TabTree::new();
         tree.insert(1, 0, Placement::PanelEnd);
