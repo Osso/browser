@@ -323,3 +323,14 @@ pub const ADDRESS_DETAIL_FG: u32 = 0xa3a3a3;
 pub const SECURITY_ICON_FG: u32 = 0xb8b8b8;
 pub const NAV_ENABLED_FG: u32 = 0xe6e6e6;
 pub const NAV_DISABLED_FG: u32 = 0x969696;
+
+#[cfg(test)]
+mod tests {
+    use super::sidebar_root_font;
+
+    #[test]
+    fn sidebar_font_sizes_match_sidebery_root_sizes() {
+        let sizes = ["xxs", "xs", "s", "m", "l", "xl", "xxl", "unknown"].map(sidebar_root_font);
+        assert_eq!(sizes, [14.5, 15., 15.5, 16., 16.5, 17., 17.5, 16.]);
+    }
+}
