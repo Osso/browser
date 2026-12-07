@@ -247,4 +247,36 @@ mod tests {
         );
         assert_eq!(std::fs::read(&database).unwrap(), original);
     }
+
+    fn row(id: i64, parent: i64, guid: &str, kind: u8, title: Option<&str>) -> PlacesRow {
+        PlacesRow {
+            id,
+            parent,
+            guid: guid.into(),
+            kind,
+            title: title.map(Into::into),
+            url: None,
+            added: 0,
+        }
+    }
+
+    #[test]
+    fn blank_folders_get_a_title_and_an_empty_mobile_root_is_skipped() {
+        let rows = [
+            row(2, 1, "menu________", 2, None),
+            row(3, 1, "toolbar_____", 2, None),
+            row(4, 1, "unfiled_____", 2, None),
+            row(5, 1, "mobile______", 2, None),
+            row(10, 3, "blank_______", 2, Some("  ")),
+            row(11, 3, "untitled____", 2, None),
+        ];
+        let tree = build_tree(&rows).unwrap();
+        let titles: Vec<_> = tree
+            .children(TOOLBAR)
+            .iter()
+            .map(|folder| folder.title.as_str())
+            .collect();
+        assert_eq!(titles, ["Untitled folder", "Untitled folder"]);
+        assert!(tree.children(OTHER).is_empty());
+    }
 }
