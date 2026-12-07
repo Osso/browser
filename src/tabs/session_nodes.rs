@@ -35,9 +35,7 @@ impl TabTree {
                 restored.push(Node::from_unpinned_session(saved, &mut ancestors));
             }
         }
-        if !later_pins.is_empty() {
-            restored.splice(pin_end..pin_end, later_pins);
-        }
+        restored.splice(pin_end..pin_end, later_pins);
         Self {
             nodes: restored,
             ..Self::new()
