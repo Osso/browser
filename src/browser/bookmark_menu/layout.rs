@@ -502,6 +502,8 @@ mod tests {
         "edit_layout",
     ];
 
+    type AvailabilityChange = fn(&mut Availability);
+
     fn everything() -> Availability {
         Availability {
             single: true,
@@ -563,7 +565,7 @@ mod tests {
             "Open as bookmarks panel",
             "Open as tabs panel",
         ];
-        let cases: [(fn(&mut Availability), &[&str]); 6] = [
+        let cases: [(AvailabilityChange, &[&str]); 6] = [
             (|state| state.open = false, &open),
             (|state| state.sort = false, &sort),
             (|state| state.single = false, &single),
