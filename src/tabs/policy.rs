@@ -233,4 +233,29 @@ mod tests {
             [(10, 0), (11, 1), (13, 1), (12, 1), (20, 0)]
         );
     }
+
+    #[test]
+    fn flat_mode_ignores_and_keeps_existing_folds() {
+        let mut tree = TabTree::new();
+        for (id, parent) in [(10, None), (11, Some(10)), (20, None), (21, Some(20))] {
+            let placement = parent.map_or(Placement::PanelEnd, Placement::LastChildOf);
+            tree.insert(id, 0, placement);
+        }
+        tree.fold(10);
+        tree.set_flat(true);
+        assert!(!tree.is_folded(10));
+        assert_eq!(tree.folded_parents().count(), 0);
+        // Folding while flat changes no stored fold.
+        tree.fold(20);
+        tree.set_flat(false);
+        assert_eq!(tree.folded_parents().collect::<Vec<_>>(), [10]);
+    }
+
+    #[test]
+    fn setting_the_same_depth_limit_reports_no_change() {
+        let mut tree = TabTree::new();
+        assert!(tree.set_depth_limit(Some(2)));
+        assert!(!tree.set_depth_limit(Some(2)));
+        assert!(tree.set_depth_limit(None));
+    }
 }
