@@ -413,4 +413,11 @@ mod tests {
         assert_eq!(shortcut_destination(2, None, 3), None);
         assert_eq!(shortcut_destination(2, Some(0), 3), Some(0));
     }
+
+    #[test]
+    fn shortcut_moves_past_the_end_clamp_and_unknown_sources_are_ignored() {
+        assert_eq!(shortcut_destination(0, Some(9), 3), Some(2));
+        assert_eq!(shortcut_destination(3, Some(0), 3), None);
+        assert_eq!(shortcut_destination(0, None, 0), None);
+    }
 }

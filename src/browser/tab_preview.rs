@@ -498,7 +498,22 @@ impl PopupSettings {
 
 #[cfg(test)]
 mod tests {
-    use super::{TabHover, px, tooltip_url};
+    use std::time::Duration;
+
+    use super::{
+        CAPTION_LINE, EDGE, Pixels, PopupSettings, Prefs, Snapshot, TabHover, crop_percentage,
+        hover_delay, point, px, scaled_px, size, style, tooltip_url,
+    };
+    use crate::prefs::PrefValue;
+
+    fn prefs_with(values: &[(&str, PrefValue)]) -> (tempfile::TempDir, Prefs) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut prefs = Prefs::load(dir.path().join("prefs.toml")).unwrap();
+        for (key, value) in values {
+            prefs.set(key, value.clone()).unwrap();
+        }
+        (dir, prefs)
+    }
 
     #[test]
     fn an_old_snapshot_cannot_replace_the_current_hover_even_for_the_same_tab() {
@@ -516,5 +531,87 @@ mod tests {
         assert_eq!(tooltip_url(url, "full"), url);
         assert_eq!(tooltip_url(url, "stripped"), "https://example.com/private");
         assert!(tooltip_url(url, "none").is_empty());
+    }
+
+    #[test]
+    fn previews_use_their_own_delay_and_forced_tooltips_skip_the_delay() {
+        let delay = |values: &[(&str, PrefValue)]| hover_delay(&prefs_with(values).1);
+        assert_eq!(delay(&[]), Duration::from_millis(100));
+        let forced = ("tabs.force_update_tooltip", PrefValue::Bool(true));
+        assert_eq!(delay(&[forced.clone()]), Duration::ZERO);
+        let preview = ("tabs.preview", PrefValue::Bool(true));
+        assert_eq!(delay(&[forced, preview]), Duration::from_millis(450));
+    }
+
+    #[test]
+    fn popup_crop_is_a_share_of_the_uncropped_width_and_inline_never_crops() {
+        let crop = ("tabs.preview_crop_right", PrefValue::Int(70));
+        assert_eq!(crop_percentage(&prefs_with(&[crop.clone()]).1), 20);
+        let inline = ("tabs.preview_mode", PrefValue::Str("i".into()));
+        assert_eq!(crop_percentage(&prefs_with(&[crop, inline]).1), 0);
+    }
+
+    #[test]
+    fn popup_fits_only_when_the_page_has_room_for_its_full_width() {
+        let (_dir, prefs) = prefs_with(&[]);
+        let room = scaled_px(style::SIDEBAR_WIDTH + EDGE + 280.);
+        let read =
+            |width: Pixels, host| PopupSettings::read(&prefs, size(width, px(600.)), host).fits;
+        assert!(read(room, true));
+        assert!(!read(room, false));
+        assert!(!read(room - px(1.), true));
+
+        let (_dir, no_fallback) =
+            prefs_with(&[("tabs.preview_popup_fallback", PrefValue::Str("n".into()))]);
+        let settings = PopupSettings::read(&no_fallback, size(room, px(600.)), true);
+        assert!(!settings.popup_without_fallback(&no_fallback));
+        let settings = PopupSettings::read(&no_fallback, size(px(1.), px(600.)), true);
+        assert!(settings.popup_without_fallback(&no_fallback));
+    }
+
+    #[test]
+    fn a_popup_without_image_or_captions_has_nothing_to_show() {
+        let title = ("tabs.preview_title", PrefValue::Int(0));
+        let (_dir, url_only) = prefs_with(&[title.clone()]);
+        let viewport = size(px(800.), px(600.));
+        assert!(PopupSettings::read(&url_only, viewport, true).content_visible(None));
+        let url = ("tabs.preview_url", PrefValue::Int(0));
+        let (_dir, bare) = prefs_with(&[title, url]);
+        assert!(!PopupSettings::read(&bare, viewport, true).content_visible(None));
+    }
+
+    #[test]
+    fn popup_geometry_stays_on_the_page_and_shrinks_tall_images() {
+        let viewport = size(px(800.), px(600.));
+        let wide = Snapshot::decode((Vec::new(), 200, 100));
+        let tall = Snapshot::decode((Vec::new(), 100, 200));
+        let page_left = scaled_px(style::SIDEBAR_WIDTH + EDGE);
+        let width = scaled_px(280.);
+        let captions = scaled_px(3. * CAPTION_LINE + 2.);
+
+        let (_dir, pushed) = prefs_with(&[
+            ("tabs.preview_offset_x", PrefValue::Int(-50)),
+            ("tabs.preview_offset_y", PrefValue::Int(500)),
+        ]);
+        let geometry = PopupSettings::read(&pushed, viewport, true).geometry(px(300.), Some(&wide));
+        let image = width * 0.5;
+        assert_eq!(geometry.image_height, image);
+        assert_eq!(
+            geometry.origin,
+            point(page_left, px(600.) - image - captions)
+        );
+
+        let (_dir, right) = prefs_with(&[("tabs.preview_side", PrefValue::Str("left".into()))]);
+        let settings = PopupSettings::read(&right, viewport, true);
+        // A full-height image leaves no room below the top edge.
+        let geometry = settings.geometry(px(10.), Some(&tall));
+        assert_eq!(
+            geometry.origin,
+            point(px(800.) - width - scaled_px(EDGE), px(0.))
+        );
+        assert_eq!(geometry.image_height, px(600.) - captions);
+
+        let short = PopupSettings::read(&right, size(px(800.), captions / 2.), true);
+        assert_eq!(short.geometry(px(0.), Some(&tall)).image_height, px(0.));
     }
 }
