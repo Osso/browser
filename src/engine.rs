@@ -2933,6 +2933,35 @@ mod tests {
     }
 
     #[test]
+    fn tab_snapshot_sampling_skips_cropped_columns_and_row_padding() {
+        // A 4x4 BGRA image with 4 padding bytes per row; every pixel is unique.
+        let layout = FaviconLayout {
+            width: 4,
+            height: 4,
+            stride: 20,
+            row_bytes: 16,
+        };
+        let mut source = Vec::new();
+        for y in 0..4_u8 {
+            for x in 0..4_u8 {
+                source.extend_from_slice(&[x, y, 100 + 10 * y + x, 255]);
+            }
+            source.extend_from_slice(&[99; 4]);
+        }
+        // Keep the left half (visible width 2) and halve the height.
+        let rgba = sample_snapshot(&layout, &source, (2, 2, 2));
+        assert_eq!(
+            rgba,
+            [
+                100, 0, 0, 255, 101, 0, 1, 255, 120, 2, 0, 255, 121, 2, 1, 255
+            ]
+        );
+        // Downscale the full width to two columns.
+        let rgba = sample_snapshot(&layout, &source, (4, 2, 1));
+        assert_eq!(rgba, [100, 0, 0, 255, 102, 0, 2, 255]);
+    }
+
+    #[test]
     fn favicon_png_unpremultiplies_and_skips_row_padding() {
         let layout = FaviconLayout {
             width: 2,
