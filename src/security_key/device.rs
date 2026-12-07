@@ -509,7 +509,7 @@ mod tests {
         let short = URL_SAFE_NO_PAD.encode([5u8; 31]);
         assert!(prepare_request(&request(&short, &[]), None).is_err());
         assert!(prepare_request(&request(&hash, &["/w=="]), None).is_err());
-        assert!(prepare_request(&request(&hash, &[]), Some("12\04")).is_err());
+        assert!(prepare_request(&request(&hash, &[]), Some("12\0x")).is_err());
         let mut nul_rp = request(&hash, &[]);
         nul_rp.rp_id = "example\0.test".into();
         assert!(prepare_request(&nul_rp, None).is_err());
