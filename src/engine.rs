@@ -2095,6 +2095,11 @@ struct OpenHooks {
 }
 
 impl OpenHooks {
+    /// Private and automation views get no password manager, site-trust approval or persisted page identity.
+    fn ephemeral(&self) -> bool {
+        self.private_window.is_some() || self.automation
+    }
+
     fn open_related(
         &self,
         source: &WebView,
@@ -2104,10 +2109,7 @@ impl OpenHooks {
         let tab = self.tab_ids.fetch_add(1, Ordering::Relaxed);
         let web_view = WebView::builder()
             .related_view(source)
-            .user_content_manager(&session_content_manager(
-                self.private_window.is_some() || self.automation,
-                &self.cosmetic,
-            ))
+            .user_content_manager(&session_content_manager(self.ephemeral(), &self.cosmetic))
             .is_controlled_by_automation(self.automation)
             .build();
         if let Err(error) = self.register_pending_tab(tab, &web_view) {
@@ -2145,13 +2147,9 @@ impl OpenHooks {
             send_event(&tx, Event::Cursor { tab, cursor });
         });
         let close_handler = connect_signals(tab, &web_view, &self.events, self.clone());
-        let connection_signals = site_connection::connect_signals(
-            tab,
-            &web_view,
-            &self.events,
-            self.private_window.is_none() && !self.automation,
-        );
-        let passkeys = if self.private_window.is_some() || self.automation {
+        let connection_signals =
+            site_connection::connect_signals(tab, &web_view, &self.events, !self.ephemeral());
+        let passkeys = if self.ephemeral() {
             ViewPasskeyState::default()
         } else {
             connect_enpass(tab, &web_view, &self.passkey_router, &self.events)
@@ -2181,7 +2179,7 @@ fn connect_signals(
     events: &UnboundedSender<Event>,
     hooks: OpenHooks,
 ) -> glib::SignalHandlerId {
-    let private = hooks.private_window.is_some() || hooks.automation;
+    let private = hooks.ephemeral();
     let tx = events.clone();
     web_view.connect_title_notify(move |web_view| {
         // A terminated process clears both properties without navigating.
@@ -2426,8 +2424,7 @@ fn intercept_background_link(
     if navigation_type != NavigationType::LinkClicked {
         return false;
     }
-    let is_background = mouse_button == 2 || modifiers & CONTROL_MASK != 0;
-    if !is_background {
+    if !opens_in_background(mouse_button, modifiers) {
         return false;
     }
     let Some(url) = action.request().and_then(|request| request.uri()) else {
@@ -2493,6 +2490,11 @@ fn emit_event(events: &UnboundedSender<Event>, event: Event) {
 }
 
 const CONTROL_MASK: u32 = wpe_platform::Modifiers::KEYBOARD_CONTROL.bits();
+
+/// Middle-click or Ctrl+click opens a link as a background child tab.
+fn opens_in_background(mouse_button: u32, modifiers: u32) -> bool {
+    mouse_button == 2 || modifiers & CONTROL_MASK != 0
+}
 
 fn encode_favicon(icons: &wpe_webkit::ImageList) -> Option<Arc<Vec<u8>>> {
     let image = (0..icons.length())
@@ -2833,6 +2835,17 @@ fn dispatch_input(view: &wpe_platform::View, input: PageInput) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn middle_click_and_ctrl_click_open_links_in_the_background() {
+        let shift = wpe_platform::Modifiers::KEYBOARD_SHIFT.bits();
+        assert!(opens_in_background(2, 0));
+        assert!(opens_in_background(1, CONTROL_MASK));
+        assert!(opens_in_background(1, CONTROL_MASK | shift));
+        assert!(!opens_in_background(1, 0));
+        assert!(!opens_in_background(1, shift));
+        assert!(!opens_in_background(3, 0));
+    }
 
     #[test]
     fn passkey_slots_limit_and_release() {
