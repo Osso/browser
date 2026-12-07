@@ -1,12 +1,16 @@
 use url::Url;
 
-pub(super) fn group_title(pages: &[(&str, &str)]) -> String {
+/// Sidebery's suggested group title for `(title, url)` pages: their common
+/// title, else their common host, else the first title.
+pub(in crate::browser) fn group_title(pages: &[(&str, &str)]) -> String {
     let Some(&(first, _)) = pages.first() else {
         return String::new();
     };
     let titles: Vec<_> = pages.iter().map(|&(title, _)| title).collect();
     let common = common_substring(&titles);
-    if !common.starts_with(char::is_uppercase) {
+    // Sidebery accepts any first character that is not lowercase.
+    let titled = common.chars().next().is_some_and(|c| !c.is_lowercase());
+    if !titled {
         return first.to_owned();
     }
     let title = common.trim_matches(title_delimiter);
@@ -32,6 +36,7 @@ fn title_delimiter(character: char) -> bool {
     character.is_whitespace() || "._-—–()/=;:".contains(character)
 }
 
+/// The longest case-insensitive common substring, earliest in the first value.
 fn common_substring<'a>(values: &[&'a str]) -> &'a str {
     let Some((&first, others)) = values.split_first() else {
         return "";
@@ -40,35 +45,36 @@ fn common_substring<'a>(values: &[&'a str]) -> &'a str {
     let boundaries: Vec<_> = first
         .char_indices()
         .map(|(index, _)| index)
-        .chain(std::iter::once(first.len()))
+        .chain([first.len()])
         .collect();
+    let mut end = 1;
     let mut longest = "";
-    for (start, &byte) in boundaries[..boundaries.len() - 1].iter().enumerate() {
-        let suffix = &boundaries[start + 1..];
-        let longest_here =
-            common_prefix(&first[byte..], suffix.iter().map(|end| end - byte), &others);
-        if longest_here.len() > longest.len() {
-            longest = longest_here;
+    let mut longest_len = 0;
+    for start in 0..boundaries.len().saturating_sub(1) {
+        end = end.max(start + 1);
+        while let Some(&end_byte) = boundaries.get(end) {
+            let candidate = &first[boundaries[start]..end_byte];
+            let folded = candidate.to_lowercase();
+            if !others.iter().all(|text| text.contains(&folded)) {
+                break;
+            }
+            if end - start > longest_len {
+                longest = candidate;
+                longest_len = end - start;
+            }
+            end += 1;
         }
     }
     longest
 }
 
-fn common_prefix<'a>(
-    input: &'a str,
-    ends: impl Iterator<Item = usize>,
-    others: &[String],
-) -> &'a str {
-    let matched = ends.map(|end| &input[..end]).take_while(|candidate| {
-        let lowercase = candidate.to_lowercase();
-        others.iter().all(|other| other.contains(&lowercase))
-    });
-    matched.last().unwrap_or_default()
-}
-
 #[cfg(test)]
 mod tests {
     use super::group_title;
+
+    fn titled(titles: &[&'static str]) -> Vec<(&'static str, &'static str)> {
+        titles.iter().map(|&title| (title, "about:blank")).collect()
+    }
 
     #[test]
     fn suggests_the_common_page_title_or_the_first_tab_title() {
@@ -83,5 +89,48 @@ mod tests {
             group_title(&[("Atlas", "https://a.test"), ("Birch", "https://b.test")]),
             "Atlas"
         );
+        assert_eq!(
+            group_title(&titled(&["Études (Chapter One)", "Notes: Études"])),
+            "Études"
+        );
+        assert_eq!(
+            group_title(&titled(&["An unexpected first page", "The weather"])),
+            "An unexpected first page"
+        );
+        assert_eq!(group_title(&[]), "");
+    }
+
+    #[test]
+    fn group_titles_trim_punctuation_and_fall_back_to_the_shared_site() {
+        // A single tab keeps its own title, trimmed.
+        assert_eq!(group_title(&titled(&["Docs."])), "Docs");
+        // Equal-length matches keep the earliest one in the first title.
+        assert_eq!(group_title(&titled(&["Docs Wiki", "Wiki Docs"])), "Docs");
+        // A shared phrase starting in lowercase is not a title, but digits
+        // and punctuation are accepted like Sidebery.
+        assert_eq!(
+            group_title(&titled(&["guide to rust", "the guide"])),
+            "guide to rust"
+        );
+        assert_eq!(
+            group_title(&titled(&["2026 Report Q1", "2026 Report Q2"])),
+            "2026 Report Q"
+        );
+        assert_eq!(
+            group_title(&titled(&["Notes (draft)", "(draft) list"])),
+            "draft"
+        );
+        // A short shared title uses the shared host, without "www.".
+        let site = |urls: [&'static str; 2]| group_title(&[("Ab 1", urls[0]), ("Ab 2", urls[1])]);
+        assert_eq!(site(["https://mail.abcd/", "https://news.abcd/"]), "abcd");
+        assert_eq!(
+            site(["https://www.example.com/", "https://docs.example.com/"]),
+            "example.com"
+        );
+        assert_eq!(
+            site(["https://www.rust-lang.org/", "https://www.rust-lang.org/x"]),
+            "rust-lang.org"
+        );
+        assert_eq!(site(["https://a.xyz/", "https://b.xyz/"]), "Ab 1");
     }
 }

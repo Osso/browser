@@ -11,7 +11,7 @@ use crate::prefs::PrefValue;
 use crate::tabs::{PanelId, Placement};
 
 mod title;
-use title::group_title;
+pub(super) use title::group_title;
 
 const SHOW_CONFIG: &str = "tabs.show_new_group_config";
 const GROUP_TILE_WIDTH: f32 = 140.;
