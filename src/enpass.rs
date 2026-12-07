@@ -804,6 +804,10 @@ mod tests {
     #[test]
     fn rejects_oversize_frames() {
         assert!(encode_frame(&"x".repeat(MAX_FRAME_SIZE)).is_err());
+        // A JSON string body of exactly the limit (two quotes included) still fits.
+        let frame = encode_frame(&"x".repeat(MAX_FRAME_SIZE - 2)).unwrap();
+        assert_eq!(frame.len(), 4 + MAX_FRAME_SIZE);
+        assert_eq!(frame[..4], (MAX_FRAME_SIZE as u32).to_le_bytes());
         assert_eq!(
             frame_length((MAX_FRAME_SIZE as u32).to_le_bytes()).unwrap(),
             MAX_FRAME_SIZE
