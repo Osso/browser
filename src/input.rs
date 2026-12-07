@@ -428,4 +428,24 @@ mod tests {
             (3.0, -7.0, true)
         );
     }
+
+    #[test]
+    fn keysyms_use_latin1_only_for_printable_code_points() {
+        let char_key = |c: char| keyval(&keystroke(&c.to_string(), None, Modifiers::default()));
+        assert_eq!(char_key('~'), Some(0x7e));
+        assert_eq!(char_key('\u{7f}'), Some(0x0100_007f));
+        assert_eq!(char_key('\u{9f}'), Some(0x0100_009f));
+        assert_eq!(char_key('\u{a0}'), Some(0xa0));
+        assert_eq!(char_key('ÿ'), Some(0xff));
+        assert_eq!(char_key('Ā'), Some(0x0100_0100));
+    }
+
+    #[test]
+    fn named_keys_without_text_still_reach_the_page() {
+        let ctrl = Modifiers {
+            control: true,
+            ..Modifiers::default()
+        };
+        assert_eq!(keyval(&keystroke("space", None, ctrl)), Some(0x20));
+    }
 }
