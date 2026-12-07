@@ -981,6 +981,11 @@ mod tests {
             .update_title("https://notes.test/atlas", "ÉTUDE", false)
             .unwrap();
         assert_eq!(titles(&history, "étude"), ["ÉTUDE"]);
+        // Only the non-ASCII letter is uppercase.
+        history
+            .update_title("https://notes.test/atlas", "Été", false)
+            .unwrap();
+        assert_eq!(titles(&history, "été"), ["Été"]);
         history
             .update_title("https://notes.test/atlas", "plain text", false)
             .unwrap();
