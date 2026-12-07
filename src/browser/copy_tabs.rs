@@ -112,7 +112,7 @@ pub(super) fn format_selection<'a>(
         }
         _ => {
             let selected = ids.iter().copied().collect();
-            let tabs = copy_rows(tree, &selected, !indent.is_empty(), values);
+            let tabs = copy_rows(tree, &selected, values);
             format_copy_rows(tabs.into_iter(), template, indent, multi_bullet)
         }
     }
@@ -161,7 +161,6 @@ impl CopyDepth {
 fn copy_rows<'a>(
     tree: &TabTree,
     selected: &HashSet<TabId>,
-    indented: bool,
     values: impl Fn(TabId) -> Option<CopyValues<'a>>,
 ) -> Vec<(usize, CopyValues<'a>)> {
     let mut depths = CopyDepth::default();
@@ -174,11 +173,7 @@ fn copy_rows<'a>(
         } else {
             None
         };
-        let depth = if indented {
-            depths.visit(node.id, node.parent, value.is_some())
-        } else {
-            0
-        };
+        let depth = depths.visit(node.id, node.parent, value.is_some());
         if let Some(value) = value {
             rows.push((depth, value));
         }
