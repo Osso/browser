@@ -222,9 +222,8 @@ impl Browser {
         };
         let prefs = self.prefs.borrow();
         let settings = self.popup_settings(&prefs, viewport);
-        let use_inline = prefs.str("tabs.preview_mode") == "i"
-            || (!settings.fits && prefs.str("tabs.preview_popup_fallback") == "i");
-        (use_inline && settings.content_visible(snapshot.as_ref())).then_some(target.id)
+        (settings.shows_inline(&prefs) && settings.content_visible(snapshot.as_ref()))
+            .then_some(target.id)
     }
 
     fn popup_settings(&self, prefs: &Prefs, viewport: Size<Pixels>) -> PopupSettings {
@@ -467,6 +466,12 @@ impl PopupSettings {
         snapshot.is_some() || self.title > 0 || self.url > 0
     }
 
+    /// Inline mode, or a popup that does not fit and falls back to inline.
+    fn shows_inline(&self, prefs: &Prefs) -> bool {
+        prefs.str("tabs.preview_mode") == "i"
+            || (!self.fits && prefs.str("tabs.preview_popup_fallback") == "i")
+    }
+
     fn popup_without_fallback(&self, prefs: &Prefs) -> bool {
         !self.fits
             && prefs.str("tabs.preview_mode") == "p"
@@ -570,6 +575,22 @@ mod tests {
         assert!(!settings.popup_without_fallback(&no_fallback));
         let settings = PopupSettings::read(&no_fallback, size(px(1.), px(600.)), true);
         assert!(settings.popup_without_fallback(&no_fallback));
+    }
+
+    #[test]
+    fn inline_previews_follow_the_mode_or_the_popup_fallback() {
+        let mode = |value: &str| ("tabs.preview_mode", PrefValue::Str(value.into()));
+        let fallback = |value: &str| ("tabs.preview_popup_fallback", PrefValue::Str(value.into()));
+        let room = size(px(2000.), px(600.));
+        let cramped = size(px(1.), px(600.));
+        let inline = |values: &[(&str, PrefValue)], viewport| {
+            let (_dir, prefs) = prefs_with(values);
+            PopupSettings::read(&prefs, viewport, true).shows_inline(&prefs)
+        };
+        assert!(inline(&[mode("i"), fallback("n")], room));
+        assert!(!inline(&[mode("p"), fallback("i")], room));
+        assert!(inline(&[mode("p"), fallback("i")], cramped));
+        assert!(!inline(&[mode("p"), fallback("n")], cramped));
     }
 
     #[test]
