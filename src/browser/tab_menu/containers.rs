@@ -88,3 +88,25 @@ impl Browser {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Source, common_source};
+
+    fn source(ids: &[Option<&'static str>]) -> String {
+        match common_source(ids.iter().copied()) {
+            Source::NoWebTabs => "none".into(),
+            Source::One(id) => format!("one {id:?}"),
+            Source::Mixed => "mixed".into(),
+        }
+    }
+
+    #[test]
+    fn selected_tabs_share_a_container_only_when_every_tab_matches() {
+        assert_eq!(source(&[]), "none");
+        assert_eq!(source(&[None, None]), "one None");
+        assert_eq!(source(&[Some("work"), Some("work")]), "one Some(\"work\")");
+        assert_eq!(source(&[Some("work"), None]), "mixed");
+        assert_eq!(source(&[Some("work"), Some("work"), Some("home")]), "mixed");
+    }
+}
