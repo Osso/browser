@@ -27,6 +27,7 @@ use super::tab_adornments::urgent_dot;
 use super::tab_menu::Target;
 use super::{Browser, ToggleSearch};
 use crate::panel_layout::{AuxiliaryPanelKind, CustomPanelIcon, NavControl, PanelIcon};
+use crate::prefs::Prefs;
 use crate::tabs::PanelId;
 
 const BOOKMARKS: &[u8] = super::bookmarks_panel::BOOKMARKS_NAV;
@@ -59,18 +60,21 @@ impl NavMode {
     pub(super) fn is_horizontal(self) -> bool {
         matches!(self, Self::Inline | Self::Wrap)
     }
+
+    fn read(prefs: &Prefs) -> Self {
+        match prefs.str("sidebar.nav_mode") {
+            "hidden" => Self::Hidden,
+            "vertical" if prefs.str("sidebar.nav_side") == "right" => Self::Right,
+            "vertical" => Self::Left,
+            _ if prefs.bool("sidebar.nav_inline") => Self::Inline,
+            _ => Self::Wrap,
+        }
+    }
 }
 
 impl Browser {
     pub(super) fn nav_mode(&self) -> NavMode {
-        let prefs = self.prefs.borrow();
-        match prefs.str("sidebar.nav_mode") {
-            "hidden" => NavMode::Hidden,
-            "vertical" if prefs.str("sidebar.nav_side") == "right" => NavMode::Right,
-            "vertical" => NavMode::Left,
-            _ if prefs.bool("sidebar.nav_inline") => NavMode::Inline,
-            _ => NavMode::Wrap,
-        }
+        NavMode::read(&self.prefs.borrow())
     }
 
     pub(super) fn render_sidebar_nav(
@@ -725,7 +729,50 @@ fn nav_button_width(count: usize, inline: bool) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::nav_button_width;
+    use super::{NavMode, nav_button_width};
+    use crate::prefs::{PrefValue, Prefs};
+
+    #[test]
+    fn nav_mode_follows_the_mode_side_and_inline_prefs() {
+        let read = |values: &[(&str, PrefValue)]| {
+            let dir = tempfile::tempdir().unwrap();
+            let mut prefs = Prefs::load(dir.path().join("prefs.toml")).unwrap();
+            for (key, value) in values {
+                prefs.set(key, value.clone()).unwrap();
+            }
+            NavMode::read(&prefs)
+        };
+        let text = |value: &str| PrefValue::Str(value.into());
+        let modes = [
+            read(&[("sidebar.nav_mode", text("hidden"))]),
+            read(&[
+                ("sidebar.nav_mode", text("vertical")),
+                ("sidebar.nav_side", text("left")),
+            ]),
+            read(&[
+                ("sidebar.nav_mode", text("vertical")),
+                ("sidebar.nav_side", text("right")),
+            ]),
+            read(&[
+                ("sidebar.nav_mode", text("horizontal")),
+                ("sidebar.nav_inline", PrefValue::Bool(true)),
+            ]),
+            read(&[
+                ("sidebar.nav_mode", text("horizontal")),
+                ("sidebar.nav_inline", PrefValue::Bool(false)),
+            ]),
+        ];
+        assert!(
+            modes
+                == [
+                    NavMode::Hidden,
+                    NavMode::Left,
+                    NavMode::Right,
+                    NavMode::Inline,
+                    NavMode::Wrap
+                ]
+        );
+    }
 
     #[test]
     fn inline_nav_buttons_shrink_to_whole_pixels_only_when_they_overflow() {
