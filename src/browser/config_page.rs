@@ -655,8 +655,29 @@ impl Render for ConfigPage {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_value, visible_rows};
+    use super::{Edit, parse_value, visible_rows};
     use crate::prefs::{PrefKind, PrefValue, Prefs};
+
+    #[test]
+    fn templates_menu_layouts_and_style_variables_use_the_multiline_editor() {
+        let multiline = |name| {
+            Edit {
+                name,
+                kind: PrefKind::String,
+            }
+            .multiline()
+        };
+        for name in [
+            "sidebar.copy_templates",
+            "tabs.badge_rules",
+            crate::prefs::menu::TAB_LAYOUT,
+            "sidebar.style_variables",
+            "sidebar.group_style_variables",
+        ] {
+            assert!(multiline(name), "{name}");
+        }
+        assert!(!multiline("tabs.preview_mode"));
+    }
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
 
