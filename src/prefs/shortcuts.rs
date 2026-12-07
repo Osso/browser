@@ -370,4 +370,33 @@ mod tests {
             assert!(normalize_chord(text).is_err(), "{text}");
         }
     }
+
+    #[test]
+    fn every_named_navigation_and_editing_key_is_a_valid_shortcut_key() {
+        for key in [
+            "space",
+            "up",
+            "down",
+            "left",
+            "right",
+            "home",
+            "end",
+            "pageup",
+            "pagedown",
+            "enter",
+            "backspace",
+            "delete",
+            "insert",
+            "tab",
+            "escape",
+        ] {
+            let chord = format!("ctrl-alt-{key}");
+            assert_eq!(normalize_chord(&chord).as_deref(), Ok(chord.as_str()));
+        }
+        // Alt+Left and Alt+Right stay Back and Forward.
+        assert!(normalize_chord("alt-left").is_err());
+        assert_eq!(normalize_chord("alt-period").as_deref(), Ok("alt-."));
+        assert_eq!(normalize_chord("alt-comma").as_deref(), Ok("alt-,"));
+        assert!(normalize_chord("alt-capslock").is_err());
+    }
 }
