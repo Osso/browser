@@ -435,6 +435,8 @@ fn snapshot_store_distinguishes_missing_storage_from_a_non_directory() {
         let cause = error.root_cause().downcast_ref::<std::io::Error>().unwrap();
         assert_eq!(cause.kind(), std::io::ErrorKind::NotADirectory);
     }
+    // Unlimited retention never needs to list the storage.
+    store.prune(Limit::Unlimited, now).unwrap();
     assert_eq!(fs::read(&storage).unwrap(), b"unrelated file");
 
     fs::remove_file(storage).unwrap();
@@ -458,6 +460,7 @@ fn retention_ignores_unrelated_files_and_snapshot_named_directories() {
     // A date-named file with another extension, or a short numeric key, is not a snapshot.
     let other_extension = storage.join(format!("snapshot-{stamp}-notes.txt"));
     let short_key = storage.join("snapshot-12-short.json");
+    let short_negative_key = storage.join("snapshot--12-short.json");
     let fake = storage.join(format!(
         "snapshot-{}-directory.json",
         now.timestamp_nanos_opt().unwrap()
@@ -466,6 +469,7 @@ fn retention_ignores_unrelated_files_and_snapshot_named_directories() {
     fs::write(&invalid, b"not a snapshot").unwrap();
     fs::write(&other_extension, b"notes").unwrap();
     fs::write(&short_key, b"short").unwrap();
+    fs::write(&short_negative_key, b"short").unwrap();
     fs::create_dir(&fake).unwrap();
     let entries = store.list().unwrap();
     assert_eq!(
@@ -481,8 +485,32 @@ fn retention_ignores_unrelated_files_and_snapshot_named_directories() {
     assert!(!older.exists());
     assert_eq!(fs::read(unrelated).unwrap(), b"unrelated notes");
     assert_eq!(fs::read(invalid).unwrap(), b"not a snapshot");
-    assert!(other_extension.is_file() && short_key.is_file());
+    assert!(other_extension.is_file() && short_key.is_file() && short_negative_key.is_file());
     assert!(fake.is_dir());
+}
+
+#[test]
+fn snapshots_with_the_same_date_list_in_descending_name_order() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::beside_session(&directory.path().join("session.json"));
+    let now = fixture_time();
+    let stamp = now.timestamp_nanos_opt().unwrap();
+    let mut written: Vec<_> = (0..8)
+        .map(|_| store.write_import(&snapshot(now)).unwrap())
+        .collect();
+    for path in &written {
+        let name = path.file_name().unwrap().to_str().unwrap();
+        let suffix = name.strip_prefix(&format!("snapshot-{stamp}-")).unwrap();
+        assert!(!suffix.starts_with('.'), "{name}");
+    }
+    written.sort_unstable_by(|left, right| right.cmp(left));
+    let listed: Vec<_> = store
+        .list()
+        .unwrap()
+        .into_iter()
+        .map(|entry| entry.path)
+        .collect();
+    assert_eq!(listed, written);
 }
 
 #[test]
