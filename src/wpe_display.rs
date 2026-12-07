@@ -538,6 +538,39 @@ mod cursor_tests {
             ]
         );
     }
+
+    #[test]
+    fn every_css_cursor_name_maps_to_its_gpui_style() {
+        use CursorStyle::*;
+        let cases = [
+            ("vertical-text", IBeamCursorForVerticalLayout),
+            ("grabbing", ClosedHand),
+            ("w-resize", ResizeLeft),
+            ("e-resize", ResizeRight),
+            ("n-resize", ResizeUp),
+            ("s-resize", ResizeDown),
+            ("ns-resize", ResizeUpDown),
+            ("ne-resize", ResizeUpRightDownLeft),
+            ("sw-resize", ResizeUpRightDownLeft),
+            ("nesw-resize", ResizeUpRightDownLeft),
+            ("nw-resize", ResizeUpLeftDownRight),
+            ("se-resize", ResizeUpLeftDownRight),
+            ("nwse-resize", ResizeUpLeftDownRight),
+            ("col-resize", ResizeColumn),
+            ("row-resize", ResizeRow),
+            ("not-allowed", OperationNotAllowed),
+            ("no-drop", OperationNotAllowed),
+            ("alias", DragLink),
+            ("copy", DragCopy),
+            ("context-menu", ContextualMenu),
+            // Unsupported names, including case variants, fall back to the arrow.
+            ("wait", Arrow),
+            ("Pointer", Arrow),
+        ];
+        for (name, expected) in cases {
+            assert_eq!(named_cursor(name), expected, "{name}");
+        }
+    }
 }
 
 const CURSOR_OBSERVER: &str = "browser-cursor-observer";
