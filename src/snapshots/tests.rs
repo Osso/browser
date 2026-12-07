@@ -981,6 +981,10 @@ fn snapshot_defaults_and_export_keep_calendar_tokens_and_tree_depth() {
         export_base(&saved, "/Sidebery//nightly\\copy").unwrap(),
         "Sidebery/nightly/copy"
     );
+    // "%%" is a literal percent sign; an unknown or trailing token is rejected.
+    assert_eq!(export_base(&saved, "100%%-done").unwrap(), "100%-done");
+    assert!(export_base(&saved, "bad%q").is_err());
+    assert!(export_base(&saved, "trailing%").is_err());
     let flat_headings = saved.markdown(prefs.bool("snapshots.markdown_full_tree"));
     assert!(flat_headings.contains("\n### Tabs\n"));
     assert!(flat_headings.contains("\n    - [Cedar](<https://example.net/11>)\n"));
