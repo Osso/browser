@@ -1001,6 +1001,19 @@ fn automatic_snapshot_export_replaces_files_for_the_same_normalized_path() {
     assert!(newer.export(&json, Format::Json, false).is_err());
     let markdown = fs::read_to_string(downloads.join("Exports/latest.md")).unwrap();
     assert!(markdown.contains("Replacement pin"));
+
+    prefs
+        .set("snapshots.export_type", PrefValue::Str("md".into()))
+        .unwrap();
+    prefs
+        .set(
+            "snapshots.export_path",
+            PrefValue::Str("markdown-only".into()),
+        )
+        .unwrap();
+    export_to_downloads(&newer, &prefs, &downloads).unwrap();
+    assert!(downloads.join("markdown-only.md").is_file());
+    assert!(!downloads.join("markdown-only.json").exists());
 }
 
 #[test]
@@ -1059,6 +1072,9 @@ fn snapshot_defaults_and_export_keep_calendar_tokens_and_tree_depth() {
         format!("Sidebery/snapshot-{date}")
     );
     assert!(export_base(&saved, "../outside").is_err());
+    // A template made only of separators must not name a hidden file in Downloads itself.
+    let error = export_base(&saved, "/\\/").unwrap_err();
+    assert_eq!(error.to_string(), "Export path must stay under Downloads");
     // Like Sidebery, empty segments are dropped, so a leading slash stays under Downloads.
     assert_eq!(
         export_base(&saved, "/Sidebery//nightly\\copy").unwrap(),
