@@ -144,6 +144,20 @@ impl TabWheel {
             preselect_delay: duration(prefs, "mouse.scrollThroughTabsPreselDelay"),
         })
     }
+
+    /// Sidebery's next/previous-tab keys cross panels only in "global" mode and never preselect.
+    fn keyboard(prefs: &Prefs) -> Self {
+        Self {
+            global: prefs.str("mouse.scrollThroughTabs") == "global",
+            cyclic: prefs.bool("mouse.scrollThroughTabsCyclic"),
+            visible: prefs.bool("mouse.scrollThroughVisibleTabs"),
+            skip_unloaded: prefs.bool("mouse.scrollThroughTabsSkipDiscarded"),
+            pinned: global_pin_filter(prefs, false),
+            preselect: false,
+            start_on_active: false,
+            preselect_delay: Duration::ZERO,
+        }
+    }
 }
 
 fn global_pin_filter(prefs: &Prefs, on_pins: bool) -> Option<bool> {
@@ -353,18 +367,7 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let prefs = self.prefs.borrow();
-        let policy = TabWheel {
-            global: prefs.str("mouse.scrollThroughTabs") == "global",
-            cyclic: prefs.bool("mouse.scrollThroughTabsCyclic"),
-            visible: prefs.bool("mouse.scrollThroughVisibleTabs"),
-            skip_unloaded: prefs.bool("mouse.scrollThroughTabsSkipDiscarded"),
-            pinned: global_pin_filter(&prefs, false),
-            preselect: false,
-            start_on_active: false,
-            preselect_delay: Duration::ZERO,
-        };
-        drop(prefs);
+        let policy = TabWheel::keyboard(&self.prefs.borrow());
         self.advance_tab_wheel(policy, direction, Instant::now(), window, cx);
     }
 
@@ -548,6 +551,21 @@ mod tests {
             },
         );
         assert!(!modified.global && modified.cyclic);
+    }
+
+    #[test]
+    fn keyboard_tab_cycling_crosses_panels_only_in_global_mode() {
+        use crate::prefs::PrefValue;
+        let directory = tempfile::tempdir().unwrap();
+        let mut prefs = wheel_test_prefs(directory.path());
+        for (mode, global) in [("global", true), ("psg", false), ("panel", false)] {
+            prefs
+                .set("mouse.scrollThroughTabs", PrefValue::Str(mode.into()))
+                .unwrap();
+            let policy = TabWheel::keyboard(&prefs);
+            assert_eq!(policy.global, global, "{mode}");
+            assert!(!policy.preselect, "{mode}");
+        }
     }
 
     #[test]
