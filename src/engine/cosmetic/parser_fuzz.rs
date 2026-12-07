@@ -74,7 +74,7 @@ impl Case {
         }
     }
 
-    fn urls(&self) -> [(String, bool); 10] {
+    fn urls(&self) -> [(String, bool); 12] {
         let host = self.host;
         let disabled = &self.disabled;
         [
@@ -90,6 +90,9 @@ impl Case {
             // Frame URLs keep any userinfo before the host.
             (format!("https://u:p@{host}/"), true),
             (format!("https://u@sub.{disabled}/"), false),
+            // A fully qualified host keeps its trailing dot in the URL.
+            (format!("https://{host}./"), true),
+            (format!("https://sub.{disabled}.:8443/"), false),
         ]
     }
 }
