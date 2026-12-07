@@ -22,6 +22,8 @@ const LIGHT_ACTIVE_BG: u32 = 0xffffff;
 const LIGHT_ACTIVE_FG: u32 = 0x000000;
 const LIGHT_HOVER: u32 = 0x00000012;
 const LIGHT_INDENT: u32 = 0xcccccc;
+const LIGHT_YELLOW: u32 = 0xf7c500;
+const LIGHT_PURPLE: u32 = 0xaf51f5;
 const DARK_SCROLLBAR: u32 = 0xffffff46;
 const LIGHT_SCROLLBAR: u32 = 0x00000046;
 
@@ -146,8 +148,11 @@ impl SidebarAppearance {
     }
 
     pub fn marker_color(&self, color: ContainerColor) -> Rgba {
-        match color {
-            ContainerColor::Toolbar => self.toolbar_fg(),
+        // Sidebery darkens yellow and purple on a light toolbar.
+        match (color, self.dark) {
+            (ContainerColor::Toolbar, _) => self.toolbar_fg(),
+            (ContainerColor::Yellow, false) => rgb(LIGHT_YELLOW),
+            (ContainerColor::Purple, false) => rgb(LIGHT_PURPLE),
             _ => style::container_color(color),
         }
     }
@@ -442,9 +447,19 @@ mod tests {
             light.marker_color(ContainerColor::Toolbar),
             rgb(LIGHT_TOOLBAR_FG)
         );
+        assert_eq!(light.marker_color(ContainerColor::Yellow), rgb(0xf7c500));
+        assert_eq!(light.marker_color(ContainerColor::Purple), rgb(0xaf51f5));
+        assert_eq!(
+            light.marker_color(ContainerColor::Blue),
+            style::container_color(ContainerColor::Blue)
+        );
         let blank = appearance(&[("sidebar.font_family", text("   "))]);
         assert!(blank.font.is_none());
         assert!(blank.dark);
+        assert_eq!(
+            blank.marker_color(ContainerColor::Purple),
+            style::container_color(ContainerColor::Purple)
+        );
         assert_eq!(blank.frame_bg(), style::frame_bg());
     }
 }
