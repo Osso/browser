@@ -1803,6 +1803,11 @@ mod tests {
             .record_visit("https://a", "A", at(1_032_000))
             .unwrap();
         assert_eq!(history.visits.len(), 3);
+        // A repeat visit in the same millisecond merges too.
+        history
+            .record_visit("https://a", "A", at(1_032_000))
+            .unwrap();
+        assert_eq!(history.visits.len(), 3);
     }
 
     #[test]
@@ -2393,9 +2398,13 @@ mod tests {
         history
             .record_visit("https://notes.test/İstanbul", "ΟΣ", at(2000))
             .unwrap();
+        history
+            .record_visit("https://notes.test/school", "ÉCOLE Notes", at(2500))
+            .unwrap();
         for (query, title) in [
             ("notes archive paris", "Map OF Paris"),
             ("i\u{0307}stanbul ος", "ΟΣ"),
+            ("école", "ÉCOLE Notes"),
         ] {
             let result = history.suggestions(query, 10, at(3000));
             assert_eq!(result.visits.len(), 1);
