@@ -247,7 +247,7 @@ fn bookmark_copy_rows<'a>(
 mod tests {
     use super::{
         BookmarkCopy, BookmarkSelection, Bookmarks, HashSet, Kind, all_tree_selection_rows,
-        format_bookmarks,
+        format_bookmarks, select_bookmark_row,
     };
     use crate::bookmarks::{BookmarkFolds, BookmarkViewKey, MENU, OTHER};
 
@@ -297,6 +297,19 @@ mod tests {
         selection.replace_normal(&ids, ids.first().copied());
         assert!(selection.contains(link));
         assert!(!selection.contains(outside));
+    }
+
+    #[test]
+    fn a_search_selects_only_matching_rows_not_their_context_folders() {
+        let mut tree = Bookmarks::default();
+        let folder = tree
+            .insert(OTHER, Kind::Folder, "Research".into(), None, 1)
+            .unwrap();
+        let folder = tree.node(folder).unwrap();
+        assert!(select_bookmark_row(folder, false, false));
+        assert!(select_bookmark_row(folder, true, true));
+        // A folder shown only as the path to a match is not selectable.
+        assert!(!select_bookmark_row(folder, true, false));
     }
 
     #[test]
