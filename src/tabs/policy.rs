@@ -155,10 +155,8 @@ impl TabTree {
         }
     }
 
+    /// Flat rows have no parents, so this folds nothing in flat mode.
     fn fold_other_branches(&mut self, id: TabId, keep_recent: usize) {
-        if self.flat {
-            return;
-        }
         let mut branches = self.open_peer_recencies(id);
         branches.sort_by_key(|&(_, recency)| recency);
         let count = branches.len().saturating_sub(keep_recent);
