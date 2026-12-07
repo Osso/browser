@@ -288,8 +288,8 @@ pub(crate) fn parse_container_rules(input: &str) -> Result<Vec<ContainerRule>, r
 #[cfg(test)]
 mod tests {
     use super::{
-        BOOKMARK_DEFAULT, BOOKMARK_LAYOUT, PANEL_DEFAULT, PANEL_LAYOUT, TAB_DEFAULT, TAB_LAYOUT,
-        parse_container_rules, read_layout,
+        BOOKMARK_DEFAULT, BOOKMARK_LAYOUT, IGNORE_CONTAINERS, PANEL_DEFAULT, PANEL_LAYOUT,
+        TAB_DEFAULT, TAB_LAYOUT, parse_container_rules, read_layout,
     };
     use crate::prefs::{PrefValue, Prefs};
 
@@ -425,6 +425,30 @@ mod tests {
         for (key, _, default) in custom {
             assert_eq!(prefs.str(key), default);
         }
+    }
+
+    #[test]
+    fn an_invalid_ignored_container_pattern_is_rejected_when_set_or_loaded() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("prefs.toml");
+        let mut prefs = Prefs::load(&path).unwrap();
+        let valid = "Work, /^Test/";
+        prefs
+            .set(IGNORE_CONTAINERS, PrefValue::Str(valid.into()))
+            .unwrap();
+        let error = prefs
+            .set(IGNORE_CONTAINERS, PrefValue::Str("Work, /[bad/".into()))
+            .unwrap_err();
+        assert!(error.contains("unclosed character class"), "{error}");
+        assert_eq!(prefs.str(IGNORE_CONTAINERS), valid);
+        assert_eq!(Prefs::load(&path).unwrap().str(IGNORE_CONTAINERS), valid);
+
+        let mut table = toml::Table::new();
+        table.insert(IGNORE_CONTAINERS.into(), "/[bad/".into());
+        std::fs::write(&path, toml::to_string(&table).unwrap()).unwrap();
+        let loaded = Prefs::load(&path).unwrap();
+        assert_eq!(loaded.str(IGNORE_CONTAINERS), "");
+        assert!(!loaded.is_modified(IGNORE_CONTAINERS));
     }
 
     #[test]
