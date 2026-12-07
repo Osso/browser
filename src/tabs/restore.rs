@@ -164,6 +164,24 @@ mod tests {
     use crate::tabs::{CloseChildren, ClosePolicy, Placement};
 
     #[test]
+    fn a_closed_row_is_a_descendant_only_of_its_closed_ancestors() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::LastChildOf(2));
+        tree.insert(4, 0, Placement::PanelEnd);
+        let doomed = HashSet::from([1, 2, 3, 4]);
+        let [root, child, grandchild, sibling] =
+            [1, 2, 3, 4].map(|id| tree.closed_position(id, &doomed));
+        assert!(child.is_descendant_of(&root));
+        assert!(grandchild.is_descendant_of(&root));
+        assert!(grandchild.is_descendant_of(&child));
+        assert!(!root.is_descendant_of(&root));
+        assert!(!root.is_descendant_of(&child));
+        assert!(!sibling.is_descendant_of(&root));
+    }
+
+    #[test]
     fn restoring_a_closed_tab_places_it_before_its_promoted_child() {
         let mut tree = TabTree::new();
         tree.insert(1, 0, Placement::PanelEnd);
