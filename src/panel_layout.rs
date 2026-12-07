@@ -856,6 +856,24 @@ mod tests {
         assert!(CustomPanelIcon::parse("file:relative.svg").is_err());
         assert!(CustomPanelIcon::parse("file:/tmp/research").is_err());
         assert!(CustomPanelIcon::parse("text:").is_err());
+        // Three characters of any width fit; surrounding spaces are ignored.
+        assert_eq!(
+            CustomPanelIcon::parse("  ★日本  "),
+            Ok(Some(CustomPanelIcon::Text("★日本".into())))
+        );
+        assert_eq!(CustomPanelIcon::parse("   "), Ok(None));
+    }
+
+    #[test]
+    fn invalid_or_unclosed_regex_rules_do_not_match_as_text() {
+        let rule = |url: &str| MoveRule {
+            url: url.into(),
+            ..MoveRule::default()
+        };
+        let url = "https://notes.test/(draft/";
+        assert!(!rule("/(draft/").matches(url, None, true));
+        assert!(rule("/notes.test").matches("https:/notes.test", None, true));
+        assert!(!rule("/notes.test").matches("https://notesxtest", None, true));
     }
 
     #[test]
