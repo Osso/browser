@@ -121,8 +121,85 @@ impl Tool {
 mod tests {
     use std::collections::HashMap;
 
-    use super::{Action, Entry, Row, arrange_layout, prepare_menu_rows};
-    use crate::prefs::menu::{TAB_LAYOUT, read_layout};
+    use super::super::{Item, Menu, tab_tools};
+    use super::{Action, Entry, Row, arrange_layout, distribute_tools, prepare_menu_rows};
+    use crate::prefs::menu::{LayoutEntry, TAB_LAYOUT, read_layout};
+
+    fn item(label: &'static str, color: Option<u32>, entry: Entry) -> Row {
+        Row::Item(Item {
+            label: label.into(),
+            color,
+            icon: None,
+            entry,
+        })
+    }
+
+    /// Labels with `#` for a kept color and `-` for separators.
+    fn describe(rows: &[Row]) -> Vec<String> {
+        rows.iter()
+            .map(|row| match row {
+                Row::Item(item) if item.color.is_some() => format!("{}#", item.label),
+                Row::Item(item) => item.label.to_string(),
+                Row::Separator => "-".into(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn layout_tools_become_rows_and_the_rest_fill_the_header_only_when_placed() {
+        let layout = vec![
+            LayoutEntry::Action("tools".into()),
+            LayoutEntry::Submenu {
+                name: "Page".into(),
+                items: vec![LayoutEntry::Action("reload".into())],
+            },
+        ];
+        let mut available = HashMap::new();
+        let header = distribute_tools(&layout, tab_tools(true, false), &mut available);
+        let labels: Vec<_> = header.iter().map(|tool| tool.label).collect();
+        assert_eq!(labels, ["Undo close tab", "Mute", "Add to bookmarks"]);
+        assert_eq!(available.keys().copied().collect::<Vec<_>>(), ["reload"]);
+
+        // Without a "tools" entry, unplaced tools are not shown at all.
+        let layout = vec![LayoutEntry::Action("close".into())];
+        let mut available = HashMap::new();
+        assert!(distribute_tools(&layout, tab_tools(true, false), &mut available).is_empty());
+        assert!(available.is_empty());
+    }
+
+    #[test]
+    fn prepared_rows_drop_hidden_items_empty_submenus_and_stray_separators() {
+        let rows = || {
+            let disabled = || item("Off", None, Entry::Run(None));
+            vec![
+                Row::Separator,
+                item("Blue", Some(1), Entry::Run(Some(Action::Reload))),
+                Row::Separator,
+                Row::Separator,
+                disabled(),
+                Row::Separator,
+                item(
+                    "Nested",
+                    None,
+                    Entry::Submenu(Menu {
+                        tools: Vec::new(),
+                        rows: vec![disabled()],
+                    }),
+                ),
+                item("Info", None, Entry::Info),
+                Row::Separator,
+            ]
+        };
+        let mut hidden = rows();
+        prepare_menu_rows(&mut hidden, false, false);
+        assert_eq!(describe(&hidden), ["Blue", "-", "Info"]);
+        let mut shown = rows();
+        prepare_menu_rows(&mut shown, true, true);
+        assert_eq!(
+            describe(&shown),
+            ["Blue#", "-", "Off", "-", "Nested", "Info"]
+        );
+    }
 
     #[test]
     fn customized_menu_orders_actions_and_hides_unavailable_rows() {
