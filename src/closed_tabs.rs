@@ -188,6 +188,13 @@ mod tests {
         };
         assert_eq!(ids(10), [10, 11]);
         assert_eq!(ids(11), [11]);
+        let entry_ids: Vec<_> = entry
+            .selection(11, RestoreScope::Entry)
+            .iter()
+            .map(|tab| tab.position.id)
+            .collect();
+        assert_eq!(entry_ids, [10, 11, 20]);
+        assert!(entry.selection(99, RestoreScope::Entry).is_empty());
     }
 
     #[test]
