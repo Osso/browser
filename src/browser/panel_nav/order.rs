@@ -187,4 +187,27 @@ mod tests {
             "sp-0 hdn sd-0 panel-4 panel-15 panel-20 panels add_tp settings"
         );
     }
+
+    #[test]
+    fn missing_drop_targets_join_the_layout_at_their_default_slot() {
+        let layout = |text: &str| text.split(' ').map(str::to_owned).collect::<Vec<_>>();
+        let mut tokens = layout("sp-0 panel-4 panel-9 add_tp settings sd-0");
+        insert_default_token(&mut tokens, "hdn");
+        assert_eq!(
+            tokens,
+            layout("sp-0 panel-4 panel-9 hdn add_tp settings sd-0")
+        );
+        insert_default_token(&mut tokens, "add_tp");
+        insert_default_token(&mut tokens, "hdn");
+        insert_default_token(&mut tokens, "sp-1");
+        assert_eq!(
+            tokens,
+            layout("sp-0 panel-4 panel-9 hdn add_tp sp-1 settings sd-0")
+        );
+
+        let mut tokens = layout("add_tp sp-0");
+        insert_default_token(&mut tokens, "hdn");
+        insert_default_token(&mut tokens, "sd-0");
+        assert_eq!(tokens, layout("hdn add_tp sp-0 sd-0"));
+    }
 }
