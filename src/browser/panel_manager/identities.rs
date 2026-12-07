@@ -712,8 +712,25 @@ pub(super) fn next_color(current: ContainerColor) -> ContainerColor {
 
 #[cfg(test)]
 mod tests {
-    use super::{host_rule, is_host_rule, same_site_rule};
+    use super::{host_rule, is_host_rule, next_color, next_item, same_site_rule};
+    use crate::containers::ContainerColor;
     use crate::panel_layout::MoveRule;
+
+    #[test]
+    fn choice_cycles_pass_through_none_and_restart_at_the_first_item() {
+        let ids = ["work", "home", "bank"];
+        assert_eq!(next_item(&ids, None), Some(&"work"));
+        assert_eq!(next_item(&ids, Some(&"work")), Some(&"home"));
+        // The last choice cycles to "none" so the user can clear the setting.
+        assert_eq!(next_item(&ids, Some(&"bank")), None);
+        // A removed choice restarts the cycle.
+        assert_eq!(next_item(&ids, Some(&"gone")), Some(&"work"));
+        assert_eq!(next_item::<&str>(&[], None), None);
+        // Colors never clear: the last one wraps to the first.
+        assert_eq!(next_color(ContainerColor::Blue), ContainerColor::Turquoise);
+        assert_eq!(next_color(ContainerColor::Purple), ContainerColor::Toolbar);
+        assert_eq!(next_color(ContainerColor::Toolbar), ContainerColor::Blue);
+    }
 
     const LEGACY: &str = r"/(?i)^https?://([^/@]*@)?([a-z0-9_-]+\.)*example\.com\.?[:/]/";
 
