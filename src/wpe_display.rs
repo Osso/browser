@@ -382,6 +382,18 @@ mod clipboard_tests {
         check_copy_observer(&display, &clipboard);
     }
 
+    #[test]
+    fn staging_nothing_or_nul_text_clears_the_clipboard() {
+        let display = new_display().unwrap();
+        let clipboard = display.clipboard().unwrap();
+        for text in [None, Some("before\0after".to_owned())] {
+            let earlier = plain_text_content("earlier".into()).unwrap();
+            clipboard.set_content(Some(&earlier));
+            assert!(PasteClipboard::stage(&display, text).is_none());
+            assert!(clipboard.content().is_none());
+        }
+    }
+
     fn check_copy_observer(display: &wpe_platform::Display, clipboard: &Clipboard) {
         let copied = Rc::new(std::cell::RefCell::new(Vec::new()));
         let sink = copied.clone();
