@@ -263,3 +263,29 @@ fn paint_drop_marker(row: Stateful<Div>, id: BookmarkId, marker: Option<Drop>) -
             .border_color(style::accent()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{bounds, point, px, size};
+
+    use super::{Drop, bookmark_drop_target};
+
+    #[test]
+    fn folders_take_the_middle_half_and_roots_take_the_whole_row() {
+        let row = bounds(point(px(0.), px(100.)), size(px(200.), px(40.)));
+        let at = |y: f32, folder, root| {
+            bookmark_drop_target(point(px(10.), px(y)), row, 7, folder, root)
+        };
+        // A bookmark splits at its middle.
+        assert_eq!(at(119., false, false), Some(Drop::Before(7)));
+        assert_eq!(at(120., false, false), Some(Drop::After(7)));
+        // A folder keeps the outer quarters for reordering.
+        assert_eq!(at(109., true, false), Some(Drop::Before(7)));
+        assert_eq!(at(110., true, false), Some(Drop::Inside(7)));
+        assert_eq!(at(129., true, false), Some(Drop::Inside(7)));
+        assert_eq!(at(130., true, false), Some(Drop::After(7)));
+        assert_eq!(at(101., false, true), Some(Drop::Inside(7)));
+        assert_eq!(at(99., true, true), None);
+        assert_eq!(at(140., true, true), None);
+    }
+}
