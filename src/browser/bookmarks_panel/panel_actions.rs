@@ -564,3 +564,89 @@ fn bookmarks_panel_definition(
         ..AuxiliaryPanel::new(AuxiliaryPanelKind::Bookmarks)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{apply_saved_bookmark_folds, bookmarks_panel_definition};
+    use crate::bookmarks::{
+        BookmarkViewKey, Bookmarks, Kind, OTHER, SavedBookmark, TabBookmark, TabBookmarkDetails,
+    };
+    use crate::containers::ContainerColor;
+    use crate::panel_layout::{AuxiliaryPanelKind, PanelIcon};
+
+    fn tab(id: u64, parent: Option<u64>, title: &str, folded: bool) -> TabBookmark {
+        TabBookmark {
+            id,
+            parent,
+            title: title.into(),
+            url: Some(format!("https://example.test/{title}")),
+            details: Some(TabBookmarkDetails {
+                folded,
+                ..Default::default()
+            }),
+        }
+    }
+
+    #[test]
+    fn saved_panel_folders_stay_open_only_where_their_tab_branch_was_open() {
+        let mut tree = Bookmarks::default();
+        let folder = tree
+            .insert(OTHER, Kind::Folder, "Panel".into(), None, 1)
+            .unwrap();
+        let tabs = [
+            tab(1, None, "Open", false),
+            tab(2, Some(1), "Child", false),
+            tab(3, None, "Folded", true),
+            tab(4, Some(3), "Hidden", false),
+            tab(5, None, "Leaf", false),
+        ];
+        tree.insert_saved(folder, &SavedBookmark::from_tabs(&tabs, true), 2)
+            .unwrap();
+        let rows: Vec<_> = tree
+            .children(folder)
+            .iter()
+            .map(|node| (node.title.clone(), node.kind, node.id))
+            .collect();
+        let kinds: Vec<_> = rows
+            .iter()
+            .map(|(title, kind, _)| (title.as_str(), *kind))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                ("Open", Kind::Folder),
+                ("Folded", Kind::Folder),
+                ("Leaf", Kind::Bookmark)
+            ]
+        );
+
+        const PANEL: usize = 7;
+        apply_saved_bookmark_folds(&mut tree, folder, PANEL);
+        for key in [
+            BookmarkViewKey::Panel(PANEL),
+            BookmarkViewKey::Subpanel(PANEL),
+        ] {
+            let folds = tree.folds(key).unwrap();
+            let folded: Vec<_> = rows.iter().map(|&(_, _, id)| folds.is_folded(id)).collect();
+            assert_eq!(folded, [false, true, true], "{key:?}");
+            assert!(folds.is_folded(folder), "{key:?}");
+        }
+        assert!(tree.folds(BookmarkViewKey::Panel(PANEL + 1)).is_none());
+    }
+
+    #[test]
+    fn bookmarks_panel_definition_keeps_root_and_auto_convert() {
+        let panel = bookmarks_panel_definition(
+            "Reading".into(),
+            PanelIcon::Bookmarks,
+            ContainerColor::Blue,
+            OTHER,
+            true,
+        );
+        assert_eq!(panel.kind, AuxiliaryPanelKind::Bookmarks);
+        assert_eq!(panel.name, "Reading");
+        assert_eq!(panel.color, ContainerColor::Blue);
+        assert_eq!(panel.root, Some(OTHER));
+        assert!(panel.auto_convert);
+    }
+}
