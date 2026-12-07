@@ -1691,15 +1691,14 @@ mod tests {
     #[test]
     fn replay_reuses_lines_without_changing_line_numbers_or_final_record() {
         let temp = TempHistory::new();
-        fs::write(
-            &temp.path,
-            concat!(
-                "{\"t\":1000,\"url\":\"https://example.test/a\",\"title\":\"Café\"}\r\n",
-                "{bad json}\r\n",
-                "{\"t\":2000,\"url\":\"https://example.test/b\",\"title\":\"Last\"}",
-            ),
-        )
-        .unwrap();
+        let lines: [&[u8]; 4] = [
+            "{\"t\":1000,\"url\":\"https://example.test/a\",\"title\":\"Café\"}\r\n".as_bytes(),
+            b"{bad json}\r\n",
+            // A record cut inside "é" stays a skipped truncated record with CRLF.
+            b"{\"t\":1500,\"url\":\"https://example.test/c\",\"title\":\"Caf\xc3\r\n",
+            b"{\"t\":2000,\"url\":\"https://example.test/b\",\"title\":\"Last\"}",
+        ];
+        fs::write(&temp.path, lines.concat()).unwrap();
         let mut errors = Vec::new();
         let records =
             replay_history_records(&temp.path, File::open(&temp.path).unwrap(), |error| {
@@ -1714,11 +1713,16 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["Café", "Last"]
         );
-        assert_eq!(errors.len(), 1);
+        assert_eq!(errors.len(), 2);
         assert!(errors[0].starts_with(&format!(
             "history {} line 2: malformed JSON:",
             temp.path.display()
         )));
+        assert!(
+            errors[1].contains("line 3: truncated UTF-8"),
+            "{}",
+            errors[1]
+        );
     }
 
     #[test]
