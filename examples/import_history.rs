@@ -203,14 +203,10 @@ fn imported_range(additions: &[&Record]) -> Option<(i64, i64)> {
 }
 
 fn write_merged(output: &Path, existing: &[Record], additions: Vec<&Record>) -> Result<()> {
-    let records = if existing.is_empty() {
-        // The Places query orders by visit date and ID; deduplication preserves that order.
-        additions
-    } else {
-        let mut merged: Vec<_> = existing.iter().chain(additions).collect();
-        merged.sort_by_key(|record| exact_timestamp(record));
-        merged
-    };
+    // A stable sort keeps existing visits before imported ties, and the Places
+    // query already orders imported visits by date and ID.
+    let mut records: Vec<_> = existing.iter().chain(additions).collect();
+    records.sort_by_key(|record| exact_timestamp(record));
     write_atomic(output, &records).with_context(|| format!("replace history {}", output.display()))
 }
 
