@@ -265,9 +265,111 @@ fn check_categories(categories: &[&str]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTAINERS, FAVICONS, MENUS, PrefValue, Prefs, SETTINGS, STYLE};
+    use super::{
+        CONTAINERS, FAVICONS, LAYOUT, MENUS, PrefValue, Prefs, SETTINGS, SHORTCUTS, STYLE,
+    };
     use crate::containers::{Container, Containers};
+    use crate::panel_layout::Panel;
+    use serde_json::{Value, json};
     use std::path::Path;
+
+    #[test]
+    fn restoring_the_layout_section_rewrites_a_layout_only_change() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("prefs.toml");
+        let mut prefs = Prefs::load(&path).unwrap();
+        let original = prefs.panel_layout().panels().len();
+        let backup = prefs.export_backup(&[LAYOUT], Path::new("unused")).unwrap();
+        let mut layout = prefs.panel_layout().clone();
+        layout.insert(Panel {
+            name: "Extra".into(),
+            ..Panel::default()
+        });
+        prefs.save_panel_layout(layout).unwrap();
+
+        assert!(
+            prefs
+                .restore_backup(&backup, &[LAYOUT], Path::new("unused"))
+                .unwrap()
+                .is_empty()
+        );
+        let reloaded = Prefs::load(&path).unwrap();
+        assert_eq!(reloaded.panel_layout().panels().len(), original);
+    }
+
+    #[test]
+    fn sections_accept_only_their_own_preferences_and_skip_default_values() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
+        let unused = Path::new("unused");
+        let mut backup: Value =
+            serde_json::from_str(&prefs.export_backup(&[LAYOUT], unused).unwrap()).unwrap();
+        let sections = &mut backup["sections"];
+        sections[LAYOUT]["preferences"] =
+            json!({"sidebar.nav_layout": prefs.str("sidebar.nav_layout")});
+        sections[STYLE] =
+            json!({"preferences": {"sidebar.group_style_variables": "--frame-bg: #111;"}});
+        sections[SHORTCUTS] = json!({"preferences": {"shortcuts.fold_branch": "alt-f"}});
+        // The default value restores as "not modified".
+        sections[SETTINGS] = json!({"preferences": {"tabs.preview": prefs.bool("tabs.preview")}});
+        let text = backup.to_string();
+
+        prefs
+            .restore_backup(&text, &[LAYOUT, STYLE, SHORTCUTS, SETTINGS], unused)
+            .unwrap();
+        assert_eq!(prefs.str("shortcuts.fold_branch"), "alt-f");
+        assert_eq!(
+            prefs.str("sidebar.group_style_variables"),
+            "--frame-bg: #111;"
+        );
+        assert!(!prefs.is_modified("tabs.preview"));
+        assert!(!prefs.is_modified("sidebar.nav_layout"));
+        assert!(prefs.restore_backup(&text, &["Bogus"], unused).is_err());
+        assert!(prefs.export_backup(&["Bogus"], unused).is_err());
+    }
+
+    #[test]
+    fn misplaced_missing_invalid_layouts_and_shortcut_conflicts_are_rejected() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
+        let unused = Path::new("unused");
+        let exported: Value =
+            serde_json::from_str(&prefs.export_backup(&[LAYOUT], unused).unwrap()).unwrap();
+        let layout = exported["sections"][LAYOUT]["layout"].clone();
+        let restore = |prefs: &mut Prefs, category: &str, section: Value| {
+            let backup = json!({"version": 1, "sections": {category: section}});
+            prefs.restore_backup(&backup.to_string(), &[category], unused)
+        };
+        let error = restore(
+            &mut prefs,
+            SETTINGS,
+            json!({"preferences": {}, "layout": layout}),
+        );
+        assert_eq!(error.unwrap_err(), "Unexpected sidebar layout in Settings.");
+        let error = restore(&mut prefs, LAYOUT, json!({"preferences": {}}));
+        assert_eq!(
+            error.unwrap_err(),
+            "The Sidebar layout section is missing panel data."
+        );
+        let mut invalid = layout.clone();
+        invalid["next_id"] = json!(0);
+        let error = restore(
+            &mut prefs,
+            LAYOUT,
+            json!({"preferences": {}, "layout": invalid}),
+        );
+        assert!(error.is_err());
+        let conflict = json!({"preferences": {
+            "shortcuts.fold_branch": "alt-f",
+            "shortcuts.expand_branch": "alt-f",
+        }});
+        assert!(
+            restore(&mut prefs, SHORTCUTS, conflict)
+                .unwrap_err()
+                .starts_with("Duplicate shortcut")
+        );
+        assert!(!prefs.is_modified("shortcuts.fold_branch"));
+    }
 
     #[test]
     fn restores_selected_categories_and_preserves_other_categories_across_reload() {
