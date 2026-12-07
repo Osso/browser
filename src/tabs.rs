@@ -1996,6 +1996,7 @@ mod tests {
         let mut tree = tree();
         tree.set_pinned(2, true);
         assert_eq!(tree.pinned(), vec![2]);
+        assert_eq!(tree.count(0), 4, "pinned tabs are not counted in their panel");
         assert_eq!(
             tree.rows(0)
                 .iter()
