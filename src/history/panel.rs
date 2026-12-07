@@ -262,6 +262,34 @@ mod tests {
     }
 
     #[test]
+    fn many_site_prefixes_match_like_a_linear_scan() {
+        let urls: Vec<_> = (0..20)
+            .map(|site| format!("https://s{site:02}.test/page"))
+            .chain(["https://s03.test/other".into()])
+            .collect();
+        let prefixes =
+            compact_site_prefixes(urls.iter().filter_map(|url| site_prefix(url)).collect());
+        assert_eq!(prefixes.len(), 20);
+        for url in [
+            "https://s00.test",
+            "https://s07.test/a",
+            "https://s19.test",
+            "https://s07.testing.org/",
+            "https://s20.test/",
+            "https://a.test/",
+            "https://s1.test/",
+            "http://s07.test/",
+        ] {
+            let linear = prefixes
+                .iter()
+                .any(|prefix| url.starts_with(prefix.as_str()));
+            assert_eq!(matches_site_prefix(&prefixes, url), linear, "{url}");
+        }
+        assert!(matches_site_prefix(&prefixes, "https://s19.test"));
+        assert!(!matches_site_prefix(&prefixes, "https://s20.test/"));
+    }
+
+    #[test]
     fn site_prefixes_follow_sidebery_dotted_host_and_path_boundary_rules() {
         assert_eq!(
             site_prefix("https://notes.test/a"),
