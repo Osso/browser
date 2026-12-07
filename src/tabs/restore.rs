@@ -343,4 +343,55 @@ mod tests {
             assert_eq!(positions, expected);
         }
     }
+
+    #[test]
+    fn remapping_replaces_every_anchor_of_a_reopened_tab() {
+        let mut tree = TabTree::new();
+        for id in [1, 2, 3, 4] {
+            tree.insert(id, 0, Placement::PanelEnd);
+        }
+        let mut position = tree.closed_position(2, &HashSet::from([2, 3]));
+        let anchors = |p: &ClosedPosition| (p.before, p.after, p.before_survivor);
+        assert_eq!(anchors(&position), (Some(3), Some(1), Some(4)));
+        position.remap_anchors(&HashMap::from([(1, 11), (3, 13), (4, 14)]));
+        assert_eq!(anchors(&position), (Some(13), Some(11), Some(14)));
+    }
+
+    #[test]
+    fn a_closed_child_is_not_the_restore_anchor_of_its_closed_parent() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::PanelEnd);
+        tree.insert(3, 0, Placement::LastChildOf(2));
+        tree.insert(4, 0, Placement::PanelEnd);
+        let position = tree.closed_position(2, &HashSet::from([2, 3]));
+        assert_eq!(position.depth, 0);
+        assert_eq!(tree.closed_position(3, &HashSet::from([2, 3])).depth, 1);
+        for id in [3, 2] {
+            tree.remove(tree.plan_close(id, ClosePolicy::default()).unwrap());
+        }
+        let to_front = Drop {
+            panel: 0,
+            parent: None,
+            before: Some(1),
+        };
+        assert!(tree.move_branch(4, to_front));
+        tree.insert(5, 0, Placement::PanelEnd);
+        tree.restore_position(5, position, None);
+        assert_eq!(tree.panel_tab_ids(0, false), [5, 4, 1]);
+    }
+
+    #[test]
+    fn a_restored_tab_respects_a_depth_limit_set_after_it_closed() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::LastChildOf(2));
+        let position = tree.closed_position(3, &HashSet::from([3]));
+        tree.remove(tree.plan_close(3, ClosePolicy::default()).unwrap());
+        tree.set_depth_limit(Some(1));
+        tree.insert(4, 0, Placement::PanelEnd);
+        tree.restore_position(4, position, None);
+        assert_eq!(tree.parent_tab(4), Some(1));
+    }
 }
