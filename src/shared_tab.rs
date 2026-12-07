@@ -332,15 +332,13 @@ fn read_request(stream: &mut UnixStream) -> Result<Value, String> {
         }
         let remaining = MAX_REQUEST_BYTES.saturating_sub(bytes.len());
         let consumed = count.min(remaining + 1);
+        // At most one byte past the limit is consumed, so a newline found here is within it.
         if let Some(newline) = chunk[..consumed].iter().position(|byte| *byte == b'\n') {
-            if bytes.len() + newline > MAX_REQUEST_BYTES {
-                return Err("request exceeds size limit".into());
-            }
             bytes.extend_from_slice(&chunk[..newline]);
             return serde_json::from_slice(&bytes).map_err(|_| "invalid request JSON".into());
         }
         bytes.extend_from_slice(&chunk[..consumed]);
-        if bytes.len() > MAX_REQUEST_BYTES || consumed < count {
+        if bytes.len() > MAX_REQUEST_BYTES {
             return Err("request exceeds size limit".into());
         }
     }
@@ -926,6 +924,43 @@ mod tests {
             fs::metadata(directory.path()).unwrap().mode() & 0o777,
             0o755
         );
+    }
+
+    #[test]
+    fn private_directories_need_exactly_owner_only_permissions() {
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let directory = tempfile::tempdir().unwrap();
+        let socket_directory = directory.path().join("browser");
+        fs::create_dir(&socket_directory).unwrap();
+        // A sticky or read-only owner directory has no group or other bits but is still refused.
+        for mode in [0o1700, 0o500] {
+            fs::set_permissions(&socket_directory, fs::Permissions::from_mode(mode)).unwrap();
+            assert_eq!(
+                prepare_private_directory(&socket_directory)
+                    .unwrap_err()
+                    .to_string(),
+                "shared-tab directory does not have owner-only permissions"
+            );
+        }
+        fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o1700)).unwrap();
+        let _runtime = RuntimeDir::replace(Some(directory.path()));
+        assert!(socket_path().is_err());
+        fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    #[test]
+    fn drop_cleanup_leaves_a_socket_that_replaced_ours() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("shared-tab.sock");
+        drop(UnixListener::bind(&path).unwrap());
+        let ours = fs::symlink_metadata(&path).unwrap();
+        // Keep our inode in use so the replacement cannot reuse its number.
+        fs::rename(&path, directory.path().join("ours.sock")).unwrap();
+        let _replacement = UnixListener::bind(&path).unwrap();
+        remove_owned_socket(&path, (ours.dev(), ours.ino()));
+        assert!(fs::symlink_metadata(&path).unwrap().file_type().is_socket());
     }
 
     #[test]
