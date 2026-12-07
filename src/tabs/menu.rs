@@ -382,7 +382,7 @@ impl TabTree {
         }
         let mut index = 0;
         while let Some(node) = self.nodes.get(index) {
-            if !self.is_parent_at(index) || !selected.contains(&node.id) {
+            if !selected.contains(&node.id) {
                 index += 1;
                 continue;
             }
@@ -444,9 +444,9 @@ impl TabTree {
             .filter(|node| flattened.contains(&node.id))
         {
             node.parent = parent;
-            node.folded = false;
         }
         self.nodes = preorder_nodes(&self.nodes, &HashMap::new());
+        // Flattened tabs are leaves now; this also unfolds parents that lost every child.
         let emptied: Vec<_> = self.folded_parents().collect();
         for id in emptied {
             self.clear_empty_fold(Some(id));
@@ -581,15 +581,6 @@ impl TabTree {
 }
 
 pub(super) fn preorder_nodes(nodes: &[Node], order: &HashMap<usize, Vec<usize>>) -> Vec<Node> {
-    if nodes.is_empty() {
-        return Vec::new();
-    }
-    if let [node] = nodes
-        && node.parent.is_none()
-        && order.is_empty()
-    {
-        return nodes.to_vec();
-    }
     let groups = nodes_by_parent(nodes);
     let mut result = Vec::with_capacity(nodes.len());
     let mut pending: Vec<_> = sorted_slots(&groups[&None], order).rev().collect();
