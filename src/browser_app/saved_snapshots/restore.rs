@@ -391,3 +391,161 @@ fn adapt_panel(
     });
     panel
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{HashMap, HashSet};
+
+    use chrono::Utc;
+
+    use super::{
+        adapt_panel, add_missing_panels, remap_window, validate_tab_identity, window_destinations,
+    };
+    use crate::containers::Containers;
+    use crate::panel_layout::{Panel, PanelLayout};
+    use crate::session::{PanelSession, TabSession, WindowSession};
+    use crate::snapshots::Snapshot;
+
+    const WORK: &str = r#"
+[[container]]
+id = "work"
+name = "Work"
+color = "blue"
+icon = "briefcase"
+sites = ["work.test"]
+"#;
+
+    fn tab(container: Option<&str>, url: &str) -> TabSession {
+        TabSession {
+            id: 1,
+            panel: "panel-7".into(),
+            container: container.map(String::from),
+            url: url.into(),
+            ..TabSession::default()
+        }
+    }
+
+    fn window(tabs: Vec<TabSession>) -> WindowSession {
+        WindowSession {
+            active_panel: "panel-7".into(),
+            active_tab: None,
+            panels: vec![PanelSession {
+                id: "panel-7".into(),
+                active_tab: None,
+                hidden: false,
+            }],
+            tabs,
+        }
+    }
+
+    #[test]
+    fn whole_snapshot_restores_keep_saved_private_windows_private() {
+        let mut snapshot = Snapshot::new(
+            Utc::now(),
+            false,
+            Vec::new(),
+            Vec::new(),
+            vec![window(Vec::new()), window(Vec::new())],
+        );
+        snapshot.private_windows.insert(1);
+        let flags = |index, private| {
+            window_destinations(&snapshot, index, private)
+                .unwrap()
+                .into_iter()
+                .map(|(_, private)| private)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(flags(None, false), [false, true]);
+        assert_eq!(flags(None, true), [true, true]);
+        // One chosen window opens where the user asked.
+        assert_eq!(flags(Some(1), false), [false]);
+        assert!(window_destinations(&snapshot, Some(2), false).is_err());
+    }
+
+    #[test]
+    fn remapping_moves_known_panels_and_drops_unknown_containers() {
+        let mut saved = window(vec![tab(Some("old"), "a"), tab(Some("gone"), "b")]);
+        saved.tabs[1].panel = "tabs".into();
+        let panels = HashMap::from([("panel-7".to_owned(), 4)]);
+        let containers = HashMap::from([("old".to_owned(), "identity-3".to_owned())]);
+        remap_window(&mut saved, &panels, &containers);
+        assert_eq!(saved.active_panel, "panel-4");
+        assert_eq!(saved.panels[0].id, "panel-4");
+        assert_eq!(saved.tabs[0].panel, "panel-4");
+        assert_eq!(saved.tabs[1].panel, "tabs");
+        assert_eq!(saved.tabs[0].container.as_deref(), Some("identity-3"));
+        assert_eq!(saved.tabs[1].container, None);
+    }
+
+    #[test]
+    fn tab_identities_need_a_saved_definition_and_must_honor_site_rules() {
+        let current = Containers::parse(WORK).unwrap();
+        let known = HashSet::from(["work"]);
+        let check = |tab: &TabSession, local| validate_tab_identity(tab, &current, &known, local);
+        assert!(check(&tab(Some("other"), "https://a.test/"), true).is_err());
+        assert!(check(&tab(Some("work"), "https://a.test/"), false).is_ok());
+        // A site rule only accepts the same local container.
+        let assigned = "https://mail.work.test/";
+        assert!(check(&tab(Some("work"), assigned), true).is_ok());
+        assert!(check(&tab(Some("work"), assigned), false).is_err());
+        assert!(check(&tab(None, assigned), true).is_err());
+    }
+
+    #[test]
+    fn sidebery_panels_match_by_name_once_and_native_panels_keep_their_ids() {
+        let saved = |id, name: &str| Panel {
+            id,
+            name: name.into(),
+            ..Panel::default()
+        };
+        let mut layout = PanelLayout::default();
+        let ids = add_missing_panels(
+            &[saved(20, "Reddit"), saved(21, "Reddit")],
+            &HashMap::new(),
+            true,
+            &mut layout,
+        )
+        .unwrap();
+        assert_eq!(ids["panel-20"], 1);
+        assert_eq!(ids["panel-21"], 4);
+        assert_eq!(layout.find(4).unwrap().name, "Reddit");
+
+        let mut layout = PanelLayout::default();
+        let ids = add_missing_panels(
+            &[saved(9, "Saved"), saved(1, "Renamed")],
+            &HashMap::new(),
+            false,
+            &mut layout,
+        )
+        .unwrap();
+        assert_eq!((ids["panel-9"], ids["reddit"]), (9, 1));
+        assert_eq!(layout.find(1).unwrap().name, "Reddit");
+        // Sidebery imports would otherwise insert an unsaveable panel key.
+        let error = add_missing_panels(
+            &[saved(usize::MAX, "x")],
+            &HashMap::new(),
+            true,
+            &mut layout,
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), "Invalid saved panel ID");
+    }
+
+    #[test]
+    fn adapted_panels_keep_the_temporary_drop_container_and_drop_unknown_ones() {
+        let ids = HashMap::from([("old".to_owned(), "identity-3".to_owned())]);
+        let panel = |default: &str, drop: &str| Panel {
+            default_container: Some(default.into()),
+            drop_container: Some(drop.into()),
+            ..Panel::default()
+        };
+        let adapted = adapt_panel(panel("old", ""), &ids);
+        assert_eq!(adapted.default_container.as_deref(), Some("identity-3"));
+        assert_eq!(adapted.drop_container.as_deref(), Some(""));
+        let adapted = adapt_panel(panel("gone", "gone"), &ids);
+        assert_eq!(
+            (adapted.default_container, adapted.drop_container),
+            (None, None)
+        );
+    }
+}
