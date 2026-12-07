@@ -69,6 +69,8 @@ mod tests {
     fn automation_flag_is_opt_in() {
         assert!(take_flag(["browser".into(), "--automation".into(), "--help".into()]).unwrap());
         assert!(!take_flag(["browser".into()]).unwrap());
+        // Only the exact flag opts in to the disposable automation profile.
+        assert!(!take_flag(["browser".into(), "--automation=false".into()]).unwrap());
     }
 
     #[test]
