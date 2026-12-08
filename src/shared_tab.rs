@@ -486,6 +486,16 @@ mod tests {
     static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
+    fn peer_ownership_accepts_the_same_user_and_fails_closed_without_credentials() {
+        let (_client, server) = UnixStream::pair().unwrap();
+        assert!(peer_is_owner(&server));
+        // A descriptor that is not a socket has no peer credentials to check.
+        let file = tempfile::tempfile().unwrap();
+        let not_socket = UnixStream::from(std::os::fd::OwnedFd::from(file));
+        assert!(!peer_is_owner(&not_socket));
+    }
+
+    #[test]
     fn serves_command_and_removes_socket_on_drop() {
         let _guard = ENV_LOCK
             .lock()
