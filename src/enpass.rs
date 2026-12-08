@@ -816,6 +816,9 @@ mod tests {
             MAX_FRAME_SIZE
         );
         assert!(frame_length((MAX_FRAME_SIZE as u32 + 1).to_le_bytes()).is_err());
+        // enpass-gui accepts frames up to 1 MiB.
+        assert!(frame_length(1_048_576u32.to_le_bytes()).is_ok());
+        assert!(frame_length(1_048_577u32.to_le_bytes()).is_err());
     }
 
     fn read_request(stream: &mut UnixStream) -> Request {
