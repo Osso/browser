@@ -408,7 +408,7 @@ mod tests {
     use std::path::Path;
 
     use super::{
-        Containers, RestorePanelIds, TabSession, ViewLifecycle, linked_pins_by_group,
+        Containers, RestorePanelIds, TabSession, ViewLifecycle, favicon_key, linked_pins_by_group,
         restore_pinned_group_links, restore_tab, restored_background_wake_targets, restored_node,
         session_panel_key, snapshot_panel_active_tab,
     };
@@ -501,6 +501,20 @@ icon = "briefcase"
         assert_eq!(removed.container, None);
         assert_eq!(removed.session_history, None);
         assert_eq!(removed.url, "https://example.test/report");
+    }
+
+    #[test]
+    fn cached_favicon_and_title_survive_a_save_and_restore() {
+        let path = Path::new("/profile/session.json");
+        let cached = crate::session::favicon_path(path, &"ab".repeat(32)).unwrap();
+        let saved = TabSession {
+            title: "Report".into(),
+            favicon_key: favicon_key(&cached),
+            ..TabSession::default()
+        };
+        let restored = restore_tab(saved, &Containers::default(), path);
+        assert_eq!(restored.cached_favicon, Some(cached));
+        assert_eq!(restored.title.as_ref(), "Report");
     }
 
     #[test]
