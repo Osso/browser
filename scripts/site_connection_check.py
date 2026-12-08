@@ -15,6 +15,7 @@ import tempfile
 from contextlib import ExitStack, contextmanager
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
 import subprocess
 from threading import Event, Thread
 
@@ -325,7 +326,7 @@ class SiteCheck(ToolbarCheck):
 
     def approve_certificate(self, first_url, first_request):
         self.location(first_url, lambda: self.navigate(first_url))
-        self.tls_error_page()
+        self.tls_error_page(first_url)
         self.click_site()
         self.popup(TITLE, REJECTED, "hostname", "localhost", "sha-256", "fingerprint")
         if first_request.is_set():
@@ -355,7 +356,7 @@ class SiteCheck(ToolbarCheck):
 
         self.seat.key("Escape")
         self.location(other_host_url, lambda: self.navigate(other_host_url))
-        self.tls_error_page()
+        self.tls_error_page(other_host_url)
         self.click_site()
         self.popup(TITLE, REJECTED)
         if other_host_request.is_set():
@@ -363,7 +364,7 @@ class SiteCheck(ToolbarCheck):
 
         self.seat.key("Escape")
         self.location(replacement_url, lambda: self.navigate(replacement_url))
-        self.tls_error_page()
+        self.tls_error_page(replacement_url)
         self.click_site()
         text = self.popup(
             TITLE, REJECTED, "hostname", "localhost", "sha-256", "fingerprint"
@@ -374,8 +375,14 @@ class SiteCheck(ToolbarCheck):
             )
         return text
 
-    def tls_error_page(self):
-        required = ("this connection is not private", "site information", "address bar")
+    def tls_error_page(self, url):
+        # The host line tells this error page apart from the previous one.
+        required = (
+            "this connection is not private",
+            urlsplit(url).hostname,
+            "site information",
+            "address bar",
+        )
 
         def readable_page():
             text = ocr(self.snapshot(), page_crop(2, 5, 900, 400), psm=6)
@@ -387,7 +394,7 @@ class SiteCheck(ToolbarCheck):
     def rejected(self, url, received):
         self.seat.key("Escape")
         self.location(url, lambda: self.navigate(url))
-        self.tls_error_page()
+        self.tls_error_page(url)
         self.seat.screenshot("webkit-certificate-error")
         self.click_site()
         text = self.popup(
