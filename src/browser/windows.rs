@@ -13,7 +13,7 @@ use crate::containers::ContainerId;
 use crate::engine::{Command, Event, TabId};
 use crate::presenter::WaylandObject;
 use crate::session::WindowSession;
-use crate::tabs::{Drop, Placement, TabTree};
+use crate::tabs::{Drop, PanelId, Placement, TabTree};
 
 pub(super) struct WindowControls {
     pub(super) id: WindowId,
@@ -40,16 +40,20 @@ struct Transfer {
 }
 
 impl Transfer {
-    fn plan(browser: &Browser, ids: &[TabId]) -> Option<Self> {
-        let ids = browser.tree.window_move_ids(ids);
+    /// Splits the moved tabs from `tree`. When the active tab leaves, the
+    /// successor is the next remaining tab in the shown panel, else the first one left.
+    fn plan(tree: &TabTree, active: TabId, shown: PanelId, ids: &[TabId]) -> Option<Self> {
+        let ids = tree.window_move_ids(ids);
         if ids.is_empty() {
             return None;
         }
-        let active = ids.contains(&browser.active).then_some(browser.active);
-        let mut remaining = browser.tree.clone();
+        let active = ids.contains(&active).then_some(active);
+        let mut remaining = tree.clone();
         let incoming = remaining.detach_tabs(&ids);
-        let successor = active.and_then(|tab| find_successor(browser, &ids, tab));
-        let successor = successor.or_else(|| remaining.ids().next());
+        let moved: HashSet<_> = ids.iter().copied().collect();
+        let successor = active
+            .and_then(|tab| tree.successor(tab, shown, |id| !moved.contains(&id)))
+            .or_else(|| remaining.ids().next());
         Some(Self {
             remaining,
             incoming,
@@ -58,13 +62,6 @@ impl Transfer {
             successor,
         })
     }
-}
-
-fn find_successor(browser: &Browser, ids: &[TabId], active: TabId) -> Option<TabId> {
-    let selected: HashSet<_> = ids.iter().copied().collect();
-    browser
-        .tree
-        .successor(active, browser.active_panel, |id| !selected.contains(&id))
 }
 
 impl Browser {
@@ -214,7 +211,7 @@ impl Browser {
             self.reopen_tabs_in_new_window(ids, StartWindow::PrivateEmpty, window, cx);
             return;
         }
-        let Some(transfer) = Transfer::plan(self, ids) else {
+        let Some(transfer) = Transfer::plan(&self.tree, self.active, self.active_panel, ids) else {
             return;
         };
         match browser_app::open_browser_window(StartWindow::Empty, cx) {
@@ -245,7 +242,7 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(transfer) = Transfer::plan(self, ids) else {
+        let Some(transfer) = Transfer::plan(&self.tree, self.active, self.active_panel, ids) else {
             return;
         };
         if target == self.window_controls.id {
@@ -273,7 +270,8 @@ impl Browser {
         };
         let root = self.active;
         let branch = self.tree.branch(root);
-        let Some(transfer) = Transfer::plan(self, &branch) else {
+        let Some(transfer) = Transfer::plan(&self.tree, self.active, self.active_panel, &branch)
+        else {
             return;
         };
         if let Err(error) = self.move_tabs(transfer, &destination, Some((root, group)), window, cx)
@@ -503,5 +501,47 @@ impl Browser {
         log::error!("browser window: {error:#}");
         self.engine_error = Some(format!("window: {error:#}"));
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Placement, TabTree, Transfer};
+
+    fn tree() -> TabTree {
+        let mut tree = TabTree::new();
+        for id in [1, 2, 3, 4] {
+            tree.insert(id, 0, Placement::PanelEnd);
+        }
+        tree.insert(9, 1, Placement::PanelEnd);
+        tree
+    }
+
+    #[test]
+    fn moving_the_active_tab_selects_the_next_tab_left_in_its_panel() {
+        let transfer = Transfer::plan(&tree(), 2, 0, &[2, 3]).unwrap();
+        assert_eq!(transfer.ids, [2, 3]);
+        assert_eq!(transfer.active, Some(2));
+        assert_eq!(transfer.successor, Some(4));
+        assert_eq!(transfer.incoming.ordered_ids().collect::<Vec<_>>(), [2, 3]);
+        assert_eq!(
+            transfer.remaining.ordered_ids().collect::<Vec<_>>(),
+            [1, 4, 9]
+        );
+
+        // With no later tab left, the successor is the previous one.
+        let transfer = Transfer::plan(&tree(), 4, 0, &[3, 4]).unwrap();
+        assert_eq!(transfer.successor, Some(2));
+    }
+
+    #[test]
+    fn moving_inactive_tabs_keeps_the_active_tab_and_empty_moves_are_refused() {
+        let transfer = Transfer::plan(&tree(), 1, 0, &[3]).unwrap();
+        assert_eq!(transfer.active, None);
+        assert_eq!(
+            transfer.remaining.ordered_ids().collect::<Vec<_>>(),
+            [1, 2, 4, 9]
+        );
+        assert!(Transfer::plan(&tree(), 1, 0, &[]).is_none());
     }
 }
