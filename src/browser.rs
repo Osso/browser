@@ -173,6 +173,31 @@ struct TabState {
     site_connection: crate::engine::site_connection::SiteConnection,
 }
 
+impl TabState {
+    /// Records the view's committed URL and returns whether it changed. A
+    /// favicon kept for a restored URL is dropped once the view leaves it;
+    /// a new URL also drops page-specific state from the previous page.
+    fn commit_uri(&mut self, uri: String) -> bool {
+        if self
+            .retain_favicon_for
+            .as_ref()
+            .is_some_and(|saved| saved != &uri)
+        {
+            self.retain_favicon_for = None;
+            self.favicon = None;
+        }
+        let changed = self.url != uri;
+        if changed {
+            self.adornments.clear_title_idle();
+            self.clear_media_playback();
+            self.cached_favicon = None;
+            self.session_history = None;
+        }
+        self.url = uri;
+        changed
+    }
+}
+
 /// What the sidebar shows below the nav bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SidebarView {
@@ -583,24 +608,10 @@ impl Browser {
     }
 
     fn update_uri(&mut self, tab: TabId, uri: String, window: &mut Window, cx: &mut Context<Self>) {
-        let changed = self.tabs.get(&tab).is_some_and(|state| state.url != uri);
-        self.update_tab(tab, |state| {
-            if state
-                .retain_favicon_for
-                .as_ref()
-                .is_some_and(|saved| saved != &uri)
-            {
-                state.retain_favicon_for = None;
-                state.favicon = None;
-            }
-            if changed {
-                state.adornments.clear_title_idle();
-                state.clear_media_playback();
-                state.cached_favicon = None;
-                state.session_history = None;
-            }
-            state.url = uri;
-        });
+        let changed = self
+            .tabs
+            .get_mut(&tab)
+            .is_some_and(|state| state.commit_uri(uri));
         if changed {
             self.refresh_idle_sleep_tabs([tab], cx);
             self.panel_settings.remove(&tab);
@@ -1489,5 +1500,55 @@ impl Browser {
                     .label("Reload")
                     .on_click(cx.listener(|this, _, _, _| this.reload())),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    use gpui_kit::{Image, ImageFormat};
+
+    use super::TabState;
+
+    fn restored(url: &str) -> TabState {
+        TabState {
+            url: url.into(),
+            retain_favicon_for: Some(url.into()),
+            favicon: Some(Arc::new(Image::from_bytes(ImageFormat::Png, Vec::new()))),
+            cached_favicon: Some(PathBuf::from("/tmp/icon.png")),
+            session_history: Some("saved".into()),
+            media_paused: true,
+            ..TabState::default()
+        }
+    }
+
+    #[test]
+    fn a_new_committed_url_drops_the_previous_pages_state() {
+        let mut same = restored("https://a.test/");
+        assert!(!same.commit_uri("https://a.test/".into()));
+        assert!(same.favicon.is_some() && same.retain_favicon_for.is_some());
+        assert!(same.cached_favicon.is_some() && same.session_history.is_some());
+        assert!(same.media_paused);
+
+        let mut moved = restored("https://a.test/");
+        assert!(moved.commit_uri("https://b.test/".into()));
+        assert_eq!(moved.url, "https://b.test/");
+        assert!(moved.favicon.is_none() && moved.retain_favicon_for.is_none());
+        assert!(moved.cached_favicon.is_none() && moved.session_history.is_none());
+        assert!(!moved.media_paused);
+    }
+
+    #[test]
+    fn a_retained_favicon_waits_for_its_own_url() {
+        let mut loading = restored("about:blank");
+        loading.retain_favicon_for = Some("https://a.test/".into());
+        assert!(loading.commit_uri("https://a.test/".into()));
+        assert!(loading.favicon.is_some());
+        assert_eq!(
+            loading.retain_favicon_for.as_deref(),
+            Some("https://a.test/")
+        );
     }
 }
