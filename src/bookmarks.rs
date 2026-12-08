@@ -574,6 +574,25 @@ mod tests {
     }
 
     #[test]
+    fn unreadable_and_unwritable_stores_report_errors_instead_of_empty_bookmarks() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        // Only a missing file means "no bookmarks yet".
+        assert!(Bookmarks::load(&directory.path().join("missing.json")).is_ok());
+        let error = Bookmarks::load(directory.path()).unwrap_err();
+        assert!(format!("{error:#}").starts_with("read "), "{error:#}");
+
+        let locked = directory.path().join("locked");
+        fs::create_dir(&locked).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o500)).unwrap();
+        let result = Bookmarks::default().save(&locked.join("bookmarks.json"));
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+        let error = result.unwrap_err();
+        assert!(format!("{error:#}").starts_with("create "), "{error:#}");
+    }
+
+    #[test]
     fn bookmark_snapshot_reports_a_buffered_write_failure() {
         let file = fs::OpenOptions::new()
             .write(true)
