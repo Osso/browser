@@ -267,7 +267,21 @@ fn check_categories(categories: &[&str]) -> Result<(), String> {
 mod tests {
     use super::{
         CONTAINERS, FAVICONS, LAYOUT, MENUS, PrefValue, Prefs, SETTINGS, SHORTCUTS, STYLE,
+        category_of, find_pref,
     };
+
+    #[test]
+    fn preferences_fall_into_their_backup_categories() {
+        for (name, category) in [
+            ("sidebar.style_variables", STYLE),
+            ("sidebar.nav_layout", LAYOUT),
+            ("panels.reddit.default_container", LAYOUT),
+            ("menu.tab_layout", MENUS),
+            ("tabs.badge", SETTINGS),
+        ] {
+            assert_eq!(category_of(find_pref(name).unwrap()), category, "{name}");
+        }
+    }
     use crate::containers::{Container, Containers};
     use crate::panel_layout::Panel;
     use serde_json::{Value, json};

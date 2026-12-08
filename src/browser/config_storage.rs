@@ -142,6 +142,20 @@ mod tests {
     }
 
     #[test]
+    fn a_favicon_that_cannot_be_removed_is_reported() {
+        let directory = tempfile::tempdir().unwrap();
+        let session = directory.path().join("session.json");
+        let key = crate::session::cache_favicon(&session, b"\x89PNG\r\n\x1a\nicon").unwrap();
+        let cache = session.with_file_name("session-icons");
+        let icon = cache.join(format!("{key}.png"));
+        fs::remove_file(&icon).unwrap();
+        fs::create_dir(&icon).unwrap();
+        let entry = fs::read_dir(&cache).unwrap().next().unwrap().unwrap();
+        assert!(remove_favicon_entry(&entry, &session).is_err());
+        assert!(icon.is_dir());
+    }
+
+    #[test]
     fn clearing_an_absent_favicon_cache_respects_cancellation_without_creating_files() {
         let directory = tempfile::tempdir().unwrap();
         let session = directory.path().join("session.json");
