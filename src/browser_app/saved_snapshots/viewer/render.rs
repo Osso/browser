@@ -467,3 +467,15 @@ fn heading(title: impl Into<SharedString>) -> Div {
         .font_weight(FontWeight::SEMIBOLD)
         .child(title.into())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::count_label;
+
+    #[test]
+    fn counts_use_the_singular_noun_only_for_one() {
+        assert_eq!(count_label(1, "tab", "tabs"), "1 tab");
+        assert_eq!(count_label(0, "tab", "tabs"), "0 tabs");
+        assert_eq!(count_label(12, "window", "windows"), "12 windows");
+    }
+}
