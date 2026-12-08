@@ -565,7 +565,33 @@ fn plain_click(modifiers: Modifiers) -> bool {
 mod tests {
     use gpui_kit::Modifiers;
 
-    use super::{middle_action, plain_click};
+    use super::{PanelClick, middle_action, plain_click};
+    use crate::prefs::{PrefValue, Prefs};
+
+    #[test]
+    fn each_empty_panel_click_reads_its_own_action_and_tab_position() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
+        for (name, value) in [
+            ("mouse.tabsPanelLeftClickAction", "prev"),
+            ("mouse.tabsPanelLeftClickTabPos", "btn"),
+            ("mouse.tabsPanelDoubleClickAction", "collapse"),
+            ("mouse.tabsPanelDoubleClickTabPos", "start"),
+            ("mouse.tabsPanelMiddleClickAction", "rm_act_tab"),
+            ("mouse.tabsPanelMiddleClickTabPos", "end"),
+            ("mouse.tabsPanelRightClickAction", "next"),
+        ] {
+            prefs.set(name, PrefValue::Str(value.into())).unwrap();
+        }
+        let read = |click: PanelClick| {
+            let (action, position) = click.prefs();
+            (prefs.str(action), position.map(|name| prefs.str(name)))
+        };
+        assert_eq!(read(PanelClick::Left), ("prev", Some("btn")));
+        assert_eq!(read(PanelClick::Double), ("collapse", Some("start")));
+        assert_eq!(read(PanelClick::Middle), ("rm_act_tab", Some("end")));
+        assert_eq!(read(PanelClick::Right), ("next", None));
+    }
 
     #[test]
     fn only_clicks_without_ctrl_or_shift_are_plain() {
@@ -581,7 +607,6 @@ mod tests {
         assert!(!with(false, true));
         assert!(!with(true, true));
     }
-    use crate::prefs::{PrefValue, Prefs};
 
     #[test]
     fn middle_click_modifiers_win_unless_set_to_none_and_pins_use_their_own_action() {
