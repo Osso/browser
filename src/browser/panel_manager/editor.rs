@@ -631,7 +631,23 @@ mod rule_parser_fuzz;
 
 #[cfg(test)]
 mod tests {
-    use super::{Containers, format_rule, format_shortcut, parse_rule, parse_shortcuts};
+    use super::{
+        Containers, Panel, PanelFlag, format_rule, format_shortcut, parse_rule, parse_shortcuts,
+    };
+
+    #[test]
+    fn each_panel_flag_toggles_only_its_own_setting() {
+        let flags = |panel: &Panel| (panel.locked_panel, panel.skip_on_switching, panel.no_empty);
+        for (flag, expected) in [
+            (PanelFlag::Locked, (true, false, false)),
+            (PanelFlag::SkipOnSwitching, (false, true, false)),
+            (PanelFlag::NoEmpty, (false, false, true)),
+        ] {
+            let mut panel = Panel::default();
+            *flag.field(&mut panel) = true;
+            assert_eq!(flags(&panel), expected);
+        }
+    }
 
     #[test]
     fn move_rule_without_a_url_keeps_its_short_container_form() {
