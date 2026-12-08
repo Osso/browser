@@ -309,8 +309,8 @@ def check_shared_session(s: Smoke, fixtures: str):
     tabs = s.tabs()
     s.check("the Reddit panel new-tab bar opens a tab", "new tab" in tabs, tabs)
     navigate(seat, f"{fixtures}/cookie.html")
-    text = s.look("cookie-reddit", wait=3)
-    s.check("a no-container Reddit tab shares the Tabs cookie", "who=default" in text, s.line(text, "COOKIE"))
+    s.wait_for("a no-container Reddit tab shares the Tabs cookie", lambda: (
+        (text := s.region(page_crop(8, 12, 440, 65), psm=7).strip()) == "cookie who=default", text))
 
     seat.click(*PANEL_TABS)
     s.look("restore-tabs-panel")
