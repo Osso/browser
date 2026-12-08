@@ -78,18 +78,7 @@ fn render_connection(
         SiteConnection::Internal => ("This page does not use a site connection.", None),
         SiteConnection::Site(origin, transport) => (transport_message(transport), Some(origin)),
     };
-    let trust_action = match (
-        tab,
-        rejected_certificate(connection),
-        rejected_uri(connection),
-    ) {
-        (Some(tab), Some((cert, true)), Some(uri)) => cert
-            .sha256
-            .clone()
-            .zip(site.and_then(site_hostname))
-            .map(|(sha256, hostname)| (tab, uri, sha256, hostname)),
-        _ => None,
-    };
+    let trust_action = rejected_trust_action(connection, tab);
     div()
         .w(w)
         .rounded(style::scaled_px(9.))
@@ -166,25 +155,29 @@ fn certificate_details(connection: &SiteConnection) -> impl IntoIterator<Item = 
     cert.into_iter().flat_map(certificate_rows)
 }
 
-fn rejected_uri(connection: &SiteConnection) -> Option<String> {
-    match connection {
-        SiteConnection::Site(_, Transport::Rejected { uri, .. }) => Some(uri.clone()),
-        _ => None,
-    }
-}
-
-fn rejected_certificate(connection: &SiteConnection) -> Option<(&Certificate, bool)> {
-    match connection {
-        SiteConnection::Site(
-            _,
-            Transport::Rejected {
-                cert,
-                trust_available,
-                ..
-            },
-        ) => Some((cert, *trust_available)),
-        _ => None,
-    }
+/// The tab, URI, certificate hash and hostname for trusting a rejected
+/// certificate, offered only when the engine allows trusting it.
+fn rejected_trust_action(
+    connection: &SiteConnection,
+    tab: Option<TabId>,
+) -> Option<(TabId, String, String, String)> {
+    let SiteConnection::Site(
+        origin,
+        Transport::Rejected {
+            cert,
+            uri,
+            trust_available: true,
+        },
+    ) = connection
+    else {
+        return None;
+    };
+    Some((
+        tab?,
+        uri.clone(),
+        cert.sha256.clone()?,
+        site_hostname(origin)?,
+    ))
 }
 
 fn certificate_rows(cert: &Certificate) -> impl Iterator<Item = Div> {
@@ -208,4 +201,52 @@ fn detail_row(label: &'static str, value: &str) -> Div {
                 .child(label),
         )
         .child(div().child(value.to_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use url::Url;
+
+    use super::{Certificate, SiteConnection, Transport, rejected_trust_action};
+
+    fn rejected(url: &str, sha256: Option<&str>, trust_available: bool) -> SiteConnection {
+        let cert = Certificate {
+            subject: None,
+            issuer: None,
+            valid_from: None,
+            valid_until: None,
+            sha256: sha256.map(str::to_owned),
+        };
+        SiteConnection::Site(
+            Url::parse(url).unwrap().origin(),
+            Transport::Rejected {
+                cert: Box::new(cert),
+                uri: format!("{url}login"),
+                trust_available,
+            },
+        )
+    }
+
+    #[test]
+    fn trust_is_offered_only_for_a_trustable_rejected_certificate_in_a_tab() {
+        let site = "https://self-signed.example/";
+        assert_eq!(
+            rejected_trust_action(&rejected(site, Some("ab12"), true), Some(7)),
+            Some((
+                7,
+                "https://self-signed.example/login".into(),
+                "ab12".into(),
+                "self-signed.example".into()
+            ))
+        );
+        for (connection, tab) in [
+            (rejected(site, Some("ab12"), true), None),
+            (rejected(site, Some("ab12"), false), Some(7)),
+            (rejected(site, None, true), Some(7)),
+            (rejected("data:text/plain,", Some("ab12"), true), Some(7)),
+            (SiteConnection::Internal, Some(7)),
+        ] {
+            assert_eq!(rejected_trust_action(&connection, tab), None);
+        }
+    }
 }
