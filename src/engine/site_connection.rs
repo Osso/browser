@@ -144,10 +144,14 @@ fn has_network_response(view: &WebView, url: &Url) -> bool {
     else {
         return false;
     };
-    response.status_code() >= 100
-        && response
-            .uri()
-            .and_then(|uri| Url::parse(&uri).ok())
+    is_network_response(response.status_code(), response.uri().as_deref(), url)
+}
+
+/// Non-network loads report status 0; a redirect elsewhere answers a different origin.
+fn is_network_response(status: u32, response_uri: Option<&str>, url: &Url) -> bool {
+    status >= 100
+        && response_uri
+            .and_then(|uri| Url::parse(uri).ok())
             .is_some_and(|response_url| response_url.origin() == url.origin())
 }
 
@@ -348,6 +352,28 @@ fn publish(events: &UnboundedSender<Event>, tab: TabId, connection: SiteConnecti
 mod tests {
     use super::*;
     use gio::TlsCertificateFlags;
+
+    #[test]
+    fn only_a_network_status_from_the_same_origin_counts_as_a_response() {
+        let url = Url::parse("https://example.test/page").unwrap();
+        let same = Some("https://example.test/other");
+        assert!(is_network_response(200, same, &url));
+        assert!(is_network_response(100, same, &url));
+        assert!(!is_network_response(99, same, &url));
+        assert!(!is_network_response(0, same, &url));
+        assert!(!is_network_response(
+            200,
+            Some("https://other.test/page"),
+            &url
+        ));
+        assert!(!is_network_response(
+            200,
+            Some("http://example.test/page"),
+            &url
+        ));
+        assert!(!is_network_response(200, Some("not a url"), &url));
+        assert!(!is_network_response(200, None, &url));
+    }
 
     #[test]
     fn https_requires_webkit_certificate_evidence_under_strict_policy() {
