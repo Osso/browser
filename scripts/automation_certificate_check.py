@@ -86,7 +86,7 @@ def check_automation(binary, out, env, http_url, tls_url, received):
             webdriver_ok(base, path + "/url", "POST", {"url": tls_url})
             check = SiteCheck(seat, "")
             check.label = "tls-rejection"
-            check.tls_error_page()
+            check.tls_error_page(tls_url)
             assert not received.is_set(), "automation inherited the normal TLS approval"
             print(
                 "PASS WebDriver navigation displayed the TLS error page; no HTTPS request reached the fixture",

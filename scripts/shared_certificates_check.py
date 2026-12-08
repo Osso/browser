@@ -132,7 +132,7 @@ def run(out, binary):
             received.clear()
             with start(binary, out / "03-restart", migrated) as check:
                 check.navigate(url)
-                check.tls_error_page()
+                check.tls_error_page(url)
                 assert not received.is_set(), "removed approval survived restart"
             print(
                 "PASS normal sharing, legacy migration, admin cancel/remove and restart rejection",
