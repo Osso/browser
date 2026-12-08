@@ -154,6 +154,7 @@ mod tests {
             });
             tree.remove(tree.plan_close(id, ClosePolicy::default()).unwrap());
         }
+        assert!(!stack.is_empty());
         for (old, new) in [(20, 200), (10, 100)] {
             let position = stack.snapshots_for_ids(&[old])[0].position;
             tree.insert(new, position.panel, Placement::PanelEnd);
