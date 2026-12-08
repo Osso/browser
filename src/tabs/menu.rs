@@ -111,6 +111,22 @@ fn previous_navigation_target(
 type Siblings = (bool, Option<PanelId>, Option<TabId>);
 
 impl TabTree {
+    /// The tab to activate when switching to `panel`: the panel's last active
+    /// tab if it is still a regular tab there and eligible, else the first
+    /// eligible regular tab.
+    pub fn resume_tab(
+        &self,
+        panel: PanelId,
+        last: Option<TabId>,
+        eligible: impl Fn(TabId) -> bool,
+    ) -> Option<TabId> {
+        last.filter(|&id| self.panel(id) == Some(panel) && !self.is_pinned(id) && eligible(id))
+            .or_else(|| {
+                self.iter_panel_tab_ids(panel, false)
+                    .find(|&id| eligible(id))
+            })
+    }
+
     pub fn panel_tab_ids(&self, panel: PanelId, include_pinned: bool) -> Vec<TabId> {
         self.iter_panel_tab_ids(panel, include_pinned).collect()
     }
@@ -625,6 +641,23 @@ fn sibling_key(node: &Node, panel_pins: bool) -> Siblings {
 mod tests {
     use super::*;
     use crate::tabs::Placement;
+
+    #[test]
+    fn panel_switch_resumes_the_last_regular_eligible_tab_or_the_first_eligible() {
+        let mut tree = TabTree::new();
+        for (id, panel) in [(1, 0), (2, 0), (3, 0), (4, 1)] {
+            tree.insert(id, panel, Placement::PanelEnd);
+        }
+        tree.set_pinned(1, true);
+        let any = |_| true;
+        assert_eq!(tree.resume_tab(0, Some(3), any), Some(3));
+        assert_eq!(tree.resume_tab(0, Some(1), any), Some(2));
+        assert_eq!(tree.resume_tab(0, Some(4), any), Some(2));
+        assert_eq!(tree.resume_tab(0, None, any), Some(2));
+        assert_eq!(tree.resume_tab(0, Some(3), |id| id != 3), Some(2));
+        assert_eq!(tree.resume_tab(0, Some(2), |id| id == 3), Some(3));
+        assert_eq!(tree.resume_tab(0, Some(2), |_| false), None);
+    }
 
     #[test]
     fn navigation_wraps_and_uses_first_occurrence_including_duplicate_prefix_ids() {

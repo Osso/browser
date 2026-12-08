@@ -1152,18 +1152,9 @@ impl Browser {
             return None;
         }
         let loaded_only = prefs.bool("tabs.activate_last_on_panel_switch_loaded_only");
-        let last = self
-            .panel_tabs
-            .get(&panel)
-            .copied()
-            .filter(|id| self.tree.panel(*id) == Some(panel) && !self.tree.is_pinned(*id));
-        let eligible = |id| !loaded_only || !self.is_unloaded(id);
-        last.filter(|&id| eligible(id)).or_else(|| {
-            self.tree
-                .panel_tab_ids(panel, false)
-                .into_iter()
-                .find(|&id| eligible(id))
-        })
+        let last = self.panel_tabs.get(&panel).copied();
+        self.tree
+            .resume_tab(panel, last, |id| !loaded_only || !self.is_unloaded(id))
     }
 
     fn toggle_fold(&mut self, id: TabId, cx: &mut Context<Self>) {
