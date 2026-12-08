@@ -185,7 +185,9 @@ impl Browser {
             HoverTarget::HiddenPanels if !self.hidden_panels_open => {
                 vec![HoverEffect::ShowHiddenPanels]
             }
-            HoverTarget::Tab { id, pointer } => self.row_hover_effects(id, pointer, prefs),
+            HoverTarget::Tab { id, pointer } => {
+                row_hover_effects(id, self.tree.is_parent(id), pointer, prefs)
+            }
             HoverTarget::BookmarkPanel(panel)
                 if self.sidebar_view != SidebarView::Bookmarks
                     || self.active_auxiliary != panel =>
@@ -194,16 +196,6 @@ impl Browser {
             }
             _ => Vec::new(),
         }
-    }
-
-    fn row_hover_effects(&self, id: TabId, pointer: bool, prefs: &Prefs) -> Vec<HoverEffect> {
-        let expand_mode = prefs.str("tabs.dnd_expand");
-        let on_pointer = expand_mode == "pointer" && pointer;
-        let can_activate = prefs.bool("tabs.dnd_activate") && !on_pointer;
-        let can_expand = self.tree.is_parent(id) && (on_pointer || expand_mode == "hover");
-        let activate = can_activate.then_some(HoverEffect::Activate(id));
-        let expand = can_expand.then_some(HoverEffect::ToggleBranch(id));
-        activate.into_iter().chain(expand).collect()
     }
 
     fn apply_drag_hover(
@@ -244,6 +236,18 @@ impl Browser {
     }
 }
 
+/// Drag hover over a tab row activates it unless the pointer sits on the
+/// indent side in "pointer" expand mode, where it toggles the branch instead.
+fn row_hover_effects(id: TabId, parent: bool, pointer: bool, prefs: &Prefs) -> Vec<HoverEffect> {
+    let expand_mode = prefs.str("tabs.dnd_expand");
+    let on_pointer = expand_mode == "pointer" && pointer;
+    let can_activate = prefs.bool("tabs.dnd_activate") && !on_pointer;
+    let can_expand = parent && (on_pointer || expand_mode == "hover");
+    let activate = can_activate.then_some(HoverEffect::Activate(id));
+    let expand = can_expand.then_some(HoverEffect::ToggleBranch(id));
+    activate.into_iter().chain(expand).collect()
+}
+
 fn schedule_hover(
     effect: HoverEffect,
     delay: Duration,
@@ -278,7 +282,31 @@ fn hover_delay(
 
 #[cfg(test)]
 mod tests {
-    use super::HoverEffect;
+    use super::{HoverEffect, row_hover_effects};
+
+    #[test]
+    fn drag_hover_on_a_row_activates_or_toggles_by_expand_mode() {
+        use HoverEffect::{Activate, ToggleBranch};
+        let dir = tempfile::tempdir().unwrap();
+        let mut prefs = Prefs::load(dir.path().join("prefs.toml")).unwrap();
+        let mut effects = |mode: &str, activate: bool, parent, pointer| {
+            prefs
+                .set("tabs.dnd_expand", PrefValue::Str(mode.into()))
+                .unwrap();
+            prefs
+                .set("tabs.dnd_activate", PrefValue::Bool(activate))
+                .unwrap();
+            row_hover_effects(4, parent, pointer, &prefs)
+        };
+        assert!(effects("pointer", true, true, true) == [ToggleBranch(4)]);
+        assert!(effects("pointer", true, true, false) == [Activate(4)]);
+        assert!(effects("pointer", true, false, true).is_empty());
+        assert!(effects("hover", true, true, false) == [Activate(4), ToggleBranch(4)]);
+        assert!(effects("hover", false, true, true) == [ToggleBranch(4)]);
+        assert!(effects("hover", true, false, false) == [Activate(4)]);
+        assert!(effects("none", true, true, true) == [Activate(4)]);
+        assert!(effects("none", false, true, true).is_empty());
+    }
     use crate::prefs::{PrefValue, Prefs};
     use gpui_kit::Modifiers;
     use std::time::Duration;
