@@ -1606,6 +1606,21 @@ mod tests {
     }
 
     #[test]
+    fn append_after_a_terminated_line_adds_no_blank_line() {
+        let visit_a = "{\"t\":1,\"url\":\"https://a\",\"title\":\"A\"}\n";
+        let temp = TempHistory::new();
+        fs::write(&temp.path, visit_a).unwrap();
+        let mut history = temp.open();
+        history.record_visit("https://b", "B", at(2)).unwrap();
+        drop(history);
+        let contents = fs::read_to_string(&temp.path).unwrap();
+        let lines: Vec<_> = contents.lines().collect();
+        assert_eq!(lines.len(), 2, "{contents:?}");
+        assert_eq!(format!("{}\n", lines[0]), visit_a);
+        assert!(lines[1].contains("https://b"));
+    }
+
+    #[test]
     fn malformed_line_is_skipped_and_logged() {
         let temp = TempHistory::new();
         fs::write(
