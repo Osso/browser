@@ -127,34 +127,52 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    #[test]
-    fn filtered_history_navigation_does_not_wrap_with_cyclic_selection_enabled() {
+    /// A panel with one day per title list, the first labelled "Today" so it
+    /// starts expanded; visit ids count up across days.
+    fn panel_with_days(days: &[&[&str]]) -> (tempfile::TempDir, HistoryPanel) {
         let directory = tempfile::tempdir().unwrap();
         let history = History::open(directory.path().join("history.jsonl")).unwrap();
-        let mut prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
-        prefs
-            .set("keybindings.selectCyclic", PrefValue::Bool(true))
-            .unwrap();
+        let prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
         let mut panel =
             HistoryPanel::new(Rc::new(RefCell::new(history)), Rc::new(RefCell::new(prefs)));
-        panel.days = vec![Day {
-            date_key: 0,
-            label: "Today".into(),
-            total_visits: None,
-            visits: ["Example article", "Example guide"]
-                .into_iter()
-                .enumerate()
-                .map(|(id, title)| Visit {
-                    id,
-                    timestamp_ms: 0,
-                    t_us: None,
-                    title: title.into(),
-                    url: format!("https://example.test/{id}"),
-                })
-                .collect(),
-        }];
+        let mut ids = 0..;
+        panel.days = days
+            .iter()
+            .enumerate()
+            .map(|(day, titles)| Day {
+                date_key: day as i64,
+                label: if day == 0 {
+                    "Today".into()
+                } else {
+                    format!("Day {day}")
+                },
+                total_visits: None,
+                visits: titles
+                    .iter()
+                    .zip(&mut ids)
+                    .map(|(title, id)| Visit {
+                        id,
+                        timestamp_ms: 0,
+                        t_us: None,
+                        title: (*title).into(),
+                        url: format!("https://example.test/{id}"),
+                    })
+                    .collect(),
+            })
+            .collect();
         panel.query = Some(String::new());
         panel.rebuild_rows();
+        (directory, panel)
+    }
+
+    #[test]
+    fn filtered_history_navigation_does_not_wrap_with_cyclic_selection_enabled() {
+        let (_directory, mut panel) = panel_with_days(&[&["Example article", "Example guide"]]);
+        panel
+            .prefs
+            .borrow_mut()
+            .set("keybindings.selectCyclic", PrefValue::Bool(true))
+            .unwrap();
         assert_eq!(panel.adjacent_visit(Some(1), Direction::Next), Some(0));
         assert_eq!(panel.adjacent_visit(Some(0), Direction::Previous), Some(1));
 
@@ -166,5 +184,39 @@ mod tests {
         assert_eq!(panel.adjacent_visit(Some(1), Direction::Previous), Some(0));
         assert_eq!(panel.adjacent_visit(Some(1), Direction::Next), None);
         assert_eq!(panel.adjacent_visit(Some(0), Direction::Previous), None);
+    }
+
+    #[test]
+    fn keyboard_target_follows_the_cursor_then_the_first_visible_selected_visit() {
+        let (_directory, mut panel) = panel_with_days(&[&["Alpha", "Beta", "Gamma"], &["Delta"]]);
+        assert_eq!(panel.selected_url(), None);
+        assert_eq!(panel.selected_visit_count(), 0);
+
+        // Visit 3 sits in a collapsed day and 99 is not loaded, so neither
+        // counts nor becomes the keyboard target.
+        panel.selection.extend([3, 2, 1, 99]);
+        assert_eq!(panel.selected_visit_count(), 2);
+        assert_eq!(
+            panel.selected_url().as_deref(),
+            Some("https://example.test/1")
+        );
+
+        panel.selected = Some(2);
+        assert_eq!(
+            panel.selected_url().as_deref(),
+            Some("https://example.test/2")
+        );
+    }
+
+    #[test]
+    fn filtered_results_target_the_first_result_without_a_selection() {
+        let (_directory, mut panel) = panel_with_days(&[&["Example notes"], &["Example guide"]]);
+        assert_eq!(panel.selected_url(), None);
+        panel.query = Some("example".into());
+        panel.rebuild_rows();
+        assert_eq!(
+            panel.selected_url().as_deref(),
+            Some("https://example.test/0")
+        );
     }
 }
