@@ -744,8 +744,7 @@ impl ViewPasskeys {
 
     fn committed_uri(&self, view: &WebView) -> Option<glib::GString> {
         let uri = view.uri()?;
-        let origin = enpass::origin_of(&uri)?;
-        (self.committed_origin.as_ref() == Some(&origin)).then_some(uri)
+        in_committed_origin(self.committed_origin.as_deref(), &uri).then_some(uri)
     }
 
     fn login_binding(&self, view: &WebView) -> Option<LoginBinding> {
@@ -772,6 +771,12 @@ struct BoundPasskeyView {
     tab: TabId,
     view: glib::WeakRef<WebView>,
     state: std::rc::Weak<RefCell<ViewPasskeys>>,
+}
+
+/// True when `uri` is still in the document origin that was committed when
+/// the passkey and login state was bound, so it may receive credentials.
+fn in_committed_origin(committed: Option<&str>, uri: &str) -> bool {
+    enpass::origin_of(uri).is_some_and(|origin| committed == Some(origin.as_str()))
 }
 
 fn bind_passkey_document(
@@ -2550,17 +2555,26 @@ fn request_tab_snapshot(
 }
 
 fn encode_tab_snapshot(image: &wpe_webkit::Image, crop: u8) -> Result<(Vec<u8>, u32, u32), String> {
-    const MAX_WIDTH: u32 = 800;
     let (layout, source) = validate_favicon_layout(image)?;
-    if layout.width == 0 || layout.height == 0 {
-        return Err("snapshot has no pixels".into());
-    }
-    let visible_width = layout.width * u32::from(100 - crop.min(99)) / 100;
-    let width = visible_width.clamp(1, MAX_WIDTH);
-    let height = (layout.height * width / visible_width.max(1)).clamp(1, MAX_WIDTH);
-    let rgba = sample_snapshot(&layout, &source, (visible_width.max(1), width, height));
+    let (visible_width, width, height) =
+        snapshot_size(layout.width, layout.height, crop).ok_or("snapshot has no pixels")?;
+    let rgba = sample_snapshot(&layout, &source, (visible_width, width, height));
     let png = encode_rgba_png(width, height, &rgba)?;
     Ok((png, width, height))
+}
+
+/// The cropped source width and the encoded size of a tab snapshot: `crop`
+/// percent (at most 99) is cut from the right, then the image is scaled to
+/// at most 800 px per side, keeping the aspect ratio.
+fn snapshot_size(source_width: u32, source_height: u32, crop: u8) -> Option<(u32, u32, u32)> {
+    const MAX_WIDTH: u32 = 800;
+    if source_width == 0 || source_height == 0 {
+        return None;
+    }
+    let visible_width = (source_width * u32::from(100 - crop.min(99)) / 100).max(1);
+    let width = visible_width.min(MAX_WIDTH);
+    let height = (source_height * width / visible_width).clamp(1, MAX_WIDTH);
+    Some((visible_width, width, height))
 }
 
 fn sample_snapshot(layout: &FaviconLayout, source: &[u8], size: (u32, u32, u32)) -> Vec<u8> {
@@ -2846,6 +2860,38 @@ fn dispatch_input(view: &wpe_platform::View, input: PageInput) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn credentials_bind_only_to_the_committed_origin() {
+        let committed = Some("https://login.example.test");
+        assert!(in_committed_origin(
+            committed,
+            "https://login.example.test/sign-in?next=1"
+        ));
+        assert!(!in_committed_origin(
+            committed,
+            "https://evil.example.test/sign-in"
+        ));
+        assert!(!in_committed_origin(
+            committed,
+            "https://login.example.test:8443/"
+        ));
+        assert!(!in_committed_origin(None, "https://login.example.test/"));
+        assert!(!in_committed_origin(Some("null"), "data:text/html,hi"));
+    }
+
+    #[test]
+    fn snapshots_crop_from_the_right_and_scale_to_at_most_800_px() {
+        assert_eq!(snapshot_size(0, 600, 0), None);
+        assert_eq!(snapshot_size(1600, 0, 0), None);
+        assert_eq!(snapshot_size(1600, 1000, 0), Some((1600, 800, 500)));
+        assert_eq!(snapshot_size(1000, 500, 50), Some((500, 500, 500)));
+        assert_eq!(snapshot_size(400, 3000, 0), Some((400, 400, 800)));
+        assert_eq!(snapshot_size(100, 50, 255), Some((1, 1, 50)));
+        // Crop is capped at 99 percent: one percent of the page stays visible.
+        assert_eq!(snapshot_size(1000, 500, 255), Some((10, 10, 500)));
+        assert_eq!(snapshot_size(1, 1, 99), Some((1, 1, 1)));
+    }
 
     #[test]
     fn middle_click_and_ctrl_click_open_links_in_the_background() {
