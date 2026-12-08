@@ -302,6 +302,24 @@ mod tests {
     }
 
     #[test]
+    fn panel_pins_use_the_active_pin_edge_for_relative_new_tabs() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut prefs = Prefs::load(dir.path().join("prefs.toml")).unwrap();
+        set_choice(&mut prefs, "tabs.pinned_position", "panel");
+        set_choice(&mut prefs, "tabs.move_new_tab", "after");
+        let mut tree = TabTree::new();
+        tree.insert(10, 0, Placement::PanelEnd);
+        tree.set_pinned(10, true);
+        for (edge, expected) in [
+            ("start", Placement::PanelStart),
+            ("end", Placement::PanelEnd),
+        ] {
+            set_choice(&mut prefs, "tabs.move_new_tab_active_pin", edge);
+            assert_eq!(TabSettings(&prefs).new_tab(&tree, 0, 10, false), expected);
+        }
+    }
+
+    #[test]
     fn button_and_general_new_tabs_have_independent_placement_choices() {
         let dir = tempfile::tempdir().unwrap();
         let mut prefs = Prefs::load(dir.path().join("prefs.toml")).unwrap();

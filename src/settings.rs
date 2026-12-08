@@ -262,6 +262,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn sidebar_search_settings_read_the_none_modes() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
+        for (name, value) in [("search.bar_mode", "none"), ("search.panel_switch", "none")] {
+            prefs
+                .set(name, crate::prefs::PrefValue::Str(value.into()))
+                .unwrap();
+        }
+        let settings = SidebarSearchSettings::from_prefs(&prefs);
+        assert_eq!(settings.bar_mode, SearchBarMode::None);
+        assert_eq!(settings.panel_switch, SearchPanelSwitch::None);
+    }
+
+    #[test]
     fn search_shortcut_reads_modifiers_case_insensitively_and_one_key() {
         let parts = |text| SearchShortcut::parse(text).map(|s| (s.ctrl, s.alt, s.meta, s.key));
         assert_eq!(parts(" Ctrl + ALT + F "), Some((true, true, false, "F")));
