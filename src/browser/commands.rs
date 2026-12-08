@@ -692,7 +692,16 @@ fn adjacent_destination<T: Copy + Eq>(
 
 #[cfg(test)]
 mod tests {
-    use super::{Direction, Timeline, adjacent_destination};
+    use super::{Direction, Timeline, adjacent_destination, index_suffix};
+
+    #[test]
+    fn numbered_commands_parse_only_a_whole_number_after_their_prefix() {
+        assert_eq!(index_suffix("switch_to_tab_12", "switch_to_tab_"), Some(12));
+        assert_eq!(index_suffix("switch_to_tab_0", "switch_to_tab_"), Some(0));
+        assert_eq!(index_suffix("switch_to_tab_", "switch_to_tab_"), None);
+        assert_eq!(index_suffix("switch_to_tab_2x", "switch_to_tab_"), None);
+        assert_eq!(index_suffix("switch_to_panel_3", "switch_to_tab_"), None);
+    }
 
     #[test]
     fn panel_steps_start_from_the_current_panel_or_enter_at_an_edge() {
