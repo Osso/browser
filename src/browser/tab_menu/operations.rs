@@ -187,6 +187,27 @@ mod tests {
     use crate::tabs::Placement;
 
     #[test]
+    fn pinned_menu_tabs_have_no_branch_sibling_or_side_targets() {
+        let mut tree = TabTree::new();
+        for id in [1, 2, 3] {
+            tree.insert(id, 0, Placement::PanelEnd);
+        }
+        tree.set_pinned(2, true);
+        for target in [
+            RelatedTabs::Branch,
+            RelatedTabs::Others,
+            RelatedTabs::Above,
+            RelatedTabs::Below,
+        ] {
+            assert!(tree.related_menu_tabs(&[2], target).is_empty());
+        }
+        assert_eq!(
+            tree.related_menu_tabs(&[2], RelatedTabs::UnloadOthers),
+            [1, 3]
+        );
+    }
+
+    #[test]
     fn menu_close_ranges_use_outer_selected_rows_and_exclude_pins() {
         let mut tree = TabTree::new();
         tree.insert(9, 0, Placement::PanelStart);

@@ -154,7 +154,10 @@ mod tests {
     use std::cmp::Ordering;
 
     use super::super::{Entry, Row};
-    use super::{combined_sort_submenu, group_order, locale_collator, parse_locale, sortable_url};
+    use super::{
+        combined_sort_submenu, group_order, locale_collator, parse_locale, sort_submenu,
+        sortable_url,
+    };
     use crate::tabs::{Placement, TabTree};
 
     /// Labels with `!` marking rows that run no action.
@@ -168,6 +171,12 @@ mod tests {
                 Row::Separator => "-".into(),
             })
             .collect()
+    }
+
+    #[test]
+    fn a_disabled_sort_menu_is_one_inactive_row() {
+        assert_eq!(describe(&[sort_submenu("Sort", false, true)]), ["Sort!"]);
+        assert_eq!(describe(&[sort_submenu("Sort", true, true)]), ["Sort"]);
     }
 
     #[test]
@@ -285,6 +294,8 @@ mod tests {
         assert_eq!(group_order(true, false, false), Ordering::Equal);
         // A bare host sorts by its reversed labels; non-URLs sort as typed.
         assert_eq!(sortable_url("https://www.example.com"), "com.example.www");
+        // A short host keeps the path inside the scheme-length window.
+        assert_eq!(sortable_url("https://a.io/x/y"), "io.a/x/y");
         assert_eq!(sortable_url("notes about tabs"), "notes about tabs");
     }
 

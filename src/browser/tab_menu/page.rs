@@ -110,3 +110,61 @@ impl Browser {
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{PageContextMenuRow, page_row};
+    use crate::browser::tab_menu::{Entry, Row};
+
+    fn item(
+        label: &str,
+        enabled: bool,
+        checked: Option<bool>,
+        submenu: Vec<PageContextMenuRow>,
+    ) -> PageContextMenuRow {
+        PageContextMenuRow::Item {
+            id: 7,
+            label: label.into(),
+            enabled,
+            checked,
+            is_paste: false,
+            submenu,
+        }
+    }
+
+    /// The row label, and whether it opens a submenu or runs an action.
+    fn describe(row: &Row) -> (String, &'static str) {
+        let Row::Item(item) = row else {
+            return ("-".into(), "separator");
+        };
+        let kind = match &item.entry {
+            Entry::Submenu(_) => "submenu",
+            Entry::Run(Some(_)) => "run",
+            Entry::Run(None) | Entry::Info => "disabled",
+        };
+        (item.label.to_string(), kind)
+    }
+
+    #[test]
+    fn page_rows_mark_checked_items_and_open_only_enabled_submenus() {
+        let child = || vec![item("Child", true, None, Vec::new())];
+        let rows = [
+            item("Spelling", true, Some(true), Vec::new()),
+            item("Grammar", true, Some(false), Vec::new()),
+            item("Languages", true, None, child()),
+            item("Locked", false, None, child()),
+            PageContextMenuRow::Separator,
+        ];
+        let described: Vec<_> = rows.iter().map(|row| describe(&page_row(row))).collect();
+        assert_eq!(
+            described,
+            [
+                ("✓ Spelling".into(), "run"),
+                ("Grammar".into(), "run"),
+                ("Languages".into(), "submenu"),
+                ("Locked".into(), "disabled"),
+                ("-".into(), "separator"),
+            ]
+        );
+    }
+}
