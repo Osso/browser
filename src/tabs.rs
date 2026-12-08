@@ -985,6 +985,7 @@ mod tests {
         assert!(selection.is_empty());
         selection.toggle(&tree, 6);
         assert_eq!(selection.in_selection_order().collect::<Vec<_>>(), [6]);
+        assert!(!selection.is_empty());
     }
 
     #[test]
