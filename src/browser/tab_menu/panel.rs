@@ -212,13 +212,51 @@ impl Browser {
     }
 
     fn nearest_unhidden_panel(&self, panel: PanelId) -> Option<PanelId> {
-        let ordered = self.panel_ids();
-        let from = ordered.iter().position(|&id| id == panel)?;
-        ordered
-            .into_iter()
-            .enumerate()
-            .filter(|(_, other)| *other != panel && !self.manually_hidden_panels.contains(other))
-            .min_by_key(|(index, other)| (self.tree.count(*other) == 0, index.abs_diff(from)))
-            .map(|(_, id)| id)
+        nearest_shown_panel(
+            &self.panel_ids(),
+            panel,
+            &self.manually_hidden_panels,
+            |id| self.tree.count(id) == 0,
+        )
+    }
+}
+
+/// The panel to show after hiding `panel`: the closest panel in order that is
+/// not hidden, preferring panels with tabs. Ties go to the earlier panel.
+fn nearest_shown_panel(
+    ordered: &[PanelId],
+    panel: PanelId,
+    hidden: &HashSet<PanelId>,
+    is_empty: impl Fn(PanelId) -> bool,
+) -> Option<PanelId> {
+    let from = ordered.iter().position(|&id| id == panel)?;
+    ordered
+        .iter()
+        .copied()
+        .enumerate()
+        .filter(|(_, other)| *other != panel && !hidden.contains(other))
+        .min_by_key(|&(index, other)| (is_empty(other), index.abs_diff(from)))
+        .map(|(_, id)| id)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::nearest_shown_panel;
+
+    #[test]
+    fn hiding_a_panel_moves_to_the_closest_shown_panel_with_tabs() {
+        let ordered = [1, 2, 3, 4, 5];
+        let nearest = |panel, hidden: &[usize], empty: &[usize]| {
+            let hidden = hidden.iter().copied().collect::<HashSet<_>>();
+            nearest_shown_panel(&ordered, panel, &hidden, |id| empty.contains(&id))
+        };
+        assert_eq!(nearest(3, &[], &[]), Some(2));
+        assert_eq!(nearest(3, &[2], &[]), Some(4));
+        assert_eq!(nearest(3, &[], &[2, 4]), Some(1));
+        assert_eq!(nearest(3, &[], &[1, 2, 4, 5]), Some(2));
+        assert_eq!(nearest(1, &[2, 3, 4, 5], &[]), None);
+        assert_eq!(nearest(9, &[], &[]), None);
     }
 }
