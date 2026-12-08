@@ -317,14 +317,14 @@ impl Page {
             keycode: 0,
             modifiers: input::modifier_bits(&keystroke.modifiers, None),
         };
-        if pressed && is_paste_shortcut(keystroke) {
-            self.forward_paste_key(input, cx);
-        } else if pressed && is_copy_shortcut(keystroke) {
-            if let Some(tab) = self.active.filter(|_| !self.covered) {
-                self.engine.send(Command::CopyKey { tab, input });
+        match route_key(keystroke, pressed) {
+            KeyRoute::Paste => self.forward_paste_key(input, cx),
+            KeyRoute::Copy => {
+                if let Some(tab) = self.active.filter(|_| !self.covered) {
+                    self.engine.send(Command::CopyKey { tab, input });
+                }
             }
-        } else {
-            self.send_input(input);
+            KeyRoute::Page => self.send_input(input),
         }
         cx.stop_propagation();
     }
@@ -335,6 +335,27 @@ impl Page {
         };
         let text = cx.read_from_clipboard().and_then(|item| item.text());
         self.engine.send(Command::PasteKey { tab, input, text });
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum KeyRoute {
+    Paste,
+    Copy,
+    Page,
+}
+
+/// Only key presses of clipboard chords go through the clipboard bridges;
+/// their releases reach the page like any other key.
+fn route_key(keystroke: &Keystroke, pressed: bool) -> KeyRoute {
+    if !pressed {
+        KeyRoute::Page
+    } else if is_paste_shortcut(keystroke) {
+        KeyRoute::Paste
+    } else if is_copy_shortcut(keystroke) {
+        KeyRoute::Copy
+    } else {
+        KeyRoute::Page
     }
 }
 
@@ -453,7 +474,7 @@ impl Render for Page {
 
 #[cfg(test)]
 mod tests {
-    use super::{corner_input_width, is_copy_shortcut, is_paste_shortcut};
+    use super::{KeyRoute, corner_input_width, is_copy_shortcut, is_paste_shortcut, route_key};
     use gpui_kit::{Keystroke, Modifiers};
 
     #[test]
@@ -502,6 +523,18 @@ mod tests {
                 !is_copy_shortcut(&Keystroke::parse(chord).unwrap()),
                 "{chord}"
             );
+        }
+    }
+
+    #[test]
+    fn only_presses_of_clipboard_chords_use_the_clipboard_bridges() {
+        let route =
+            |chord: &'static str, pressed| route_key(&Keystroke::parse(chord).unwrap(), pressed);
+        assert_eq!(route("ctrl-v", true), KeyRoute::Paste);
+        assert_eq!(route("shift-delete", true), KeyRoute::Copy);
+        assert_eq!(route("a", true), KeyRoute::Page);
+        for chord in ["ctrl-v", "shift-insert", "ctrl-c", "ctrl-x"] {
+            assert_eq!(route(chord, false), KeyRoute::Page, "{chord}");
         }
     }
 
