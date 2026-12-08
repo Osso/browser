@@ -192,22 +192,16 @@ impl Browser {
     }
 
     fn linked_close_successor(&self, pending: &PendingClose, policy: ClosePolicy) -> Option<TabId> {
-        let active = self.active;
-        self.pinned_groups
-            .iter()
-            .filter_map(|(&(pin, panel), &group)| {
-                if group == active && self.tree.is_pinned(pin) {
-                    Some(pin)
-                } else if pin == active
-                    && panel == self.active_panel
-                    && matches!(policy.successor, Successor::Next | Successor::Previous)
-                {
-                    Some(group)
-                } else {
-                    None
-                }
-            })
-            .find(|id| !pending.doomed.contains(id))
+        let active = (self.active, self.active_panel);
+        let is_pinned = |pin| self.tree.is_pinned(pin);
+        let kept = |id: &TabId| !pending.doomed.contains(id);
+        linked_successor(
+            &self.pinned_groups,
+            active,
+            policy.successor,
+            is_pinned,
+            kept,
+        )
     }
 
     fn remove_close_roots(
@@ -398,10 +392,55 @@ fn auto_group_on_close(prefs: &Prefs, pointer: bool, root: bool) -> bool {
         && (root || !prefs.bool("tabs.auto_group_on_close_root_only"))
 }
 
+/// The tab linked to the closing active tab through a pinned-tab group:
+/// closing the group activates its still-pinned tab, and closing the pinned
+/// tab in its own panel activates the group when the successor is Next or
+/// Previous.
+fn linked_successor(
+    pinned_groups: &HashMap<(TabId, PanelId), TabId>,
+    (active, active_panel): (TabId, PanelId),
+    successor: Successor,
+    is_pinned: impl Fn(TabId) -> bool,
+    kept: impl Fn(&TabId) -> bool,
+) -> Option<TabId> {
+    let ordered_successor = matches!(successor, Successor::Next | Successor::Previous);
+    pinned_groups
+        .iter()
+        .filter_map(|(&(pin, panel), &group)| {
+            if group == active && is_pinned(pin) {
+                Some(pin)
+            } else if pin == active && panel == active_panel && ordered_successor {
+                Some(group)
+            } else {
+                None
+            }
+        })
+        .find(kept)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{PendingClose, auto_group_on_close};
+    use super::{PendingClose, Successor, auto_group_on_close, linked_successor};
     use crate::prefs::{PrefValue, Prefs};
+    use std::collections::HashMap;
+
+    #[test]
+    fn closing_a_linked_pin_or_group_activates_its_partner() {
+        let groups = HashMap::from([((5, 1), 9)]);
+        let pinned = |id| id == 5;
+        let next =
+            |active, successor| linked_successor(&groups, active, successor, pinned, |_| true);
+        assert_eq!(next((9, 1), Successor::Native), Some(5));
+        let unpinned = linked_successor(&groups, (9, 1), Successor::Next, |_| false, |_| true);
+        assert_eq!(unpinned, None);
+        let doomed = linked_successor(&groups, (9, 1), Successor::Next, pinned, |&id| id != 5);
+        assert_eq!(doomed, None);
+        assert_eq!(next((5, 1), Successor::Next), Some(9));
+        assert_eq!(next((5, 1), Successor::Previous), Some(9));
+        assert_eq!(next((5, 1), Successor::RecentlyActive), None);
+        assert_eq!(next((5, 2), Successor::Next), None);
+        assert_eq!(next((7, 1), Successor::Next), None);
+    }
 
     #[test]
     fn auto_group_on_close_honors_tree_mode_and_the_mouse_and_root_limits() {
