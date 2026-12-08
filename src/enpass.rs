@@ -506,11 +506,7 @@ async fn request<T: serde::de::DeserializeOwned>(value: &impl Serialize) -> Resu
 
 /// `$XDG_STATE_HOME/enpass-gui/socket`, defaulting to `~/.local/state`.
 fn socket_path(state_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
-    let state = state_home
-        .filter(|dir| !dir.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| home.map(|home| PathBuf::from(home).join(".local/state")))?;
-    Some(state.join(SOCKET_PATH))
+    crate::session::xdg_base(state_home, home, ".local/state").map(|state| state.join(SOCKET_PATH))
 }
 
 async fn request_at<T: serde::de::DeserializeOwned>(
