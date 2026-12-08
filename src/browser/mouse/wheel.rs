@@ -436,8 +436,15 @@ mod tests {
     use super::{
         Direction, Duration, Instant, Modifiers, PanelWheel, Prefs, TabWheel, WHEEL_IDLE,
         WheelAxis, WheelDelta, WheelThreshold, WheelZone, begin_tab_cycle, next_tab, px,
-        wheel_preselection,
+        wheel_direction, wheel_preselection,
     };
+
+    #[test]
+    fn wheel_up_selects_the_previous_tab_and_down_the_next() {
+        assert_eq!(wheel_direction(px(-1.)), Direction::Next);
+        assert_eq!(wheel_direction(px(1.)), Direction::Previous);
+        assert_eq!(wheel_direction(px(0.)), Direction::Previous);
+    }
 
     #[test]
     fn next_cycle_waits_for_the_previous_modes_delay() {
@@ -551,6 +558,15 @@ mod tests {
             },
         );
         assert!(!modified.global && modified.cyclic);
+        prefs
+            .set("mouse.scrollThroughTabs", PrefValue::Str("global".into()))
+            .unwrap();
+        let shift = Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        let global = TabWheel::read(&prefs, WheelZone::Tabs, shift).unwrap();
+        assert!(!global.global);
     }
 
     #[test]
