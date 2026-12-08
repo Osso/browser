@@ -729,7 +729,26 @@ fn nav_button_width(count: usize, inline: bool) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{NavMode, nav_button_width};
+    use super::{NavMode, nav_button_width, position_in_nav};
+    use crate::browser::style::{NAV_HEIGHT, SIDEBAR_WIDTH, TOOLBAR_HEIGHT};
+    use gpui_kit::{point, px};
+
+    #[test]
+    fn pointer_counts_as_in_the_nav_bar_only_inside_its_mode_edge() {
+        let at = |mode, x: f32, y: f32| position_in_nav(mode, point(px(x), px(y)));
+        let right_rail = SIDEBAR_WIDTH - NAV_HEIGHT;
+        assert!(at(NavMode::Left, NAV_HEIGHT - 0.5, 500.));
+        assert!(!at(NavMode::Left, NAV_HEIGHT, 500.));
+        assert!(at(NavMode::Right, right_rail, 500.));
+        assert!(!at(NavMode::Right, right_rail - 0.5, 500.));
+        assert!(!at(NavMode::Right, SIDEBAR_WIDTH, 500.));
+        for mode in [NavMode::Inline, NavMode::Wrap] {
+            assert!(at(mode, SIDEBAR_WIDTH - 0.5, TOOLBAR_HEIGHT - 0.5));
+            assert!(!at(mode, SIDEBAR_WIDTH - 0.5, TOOLBAR_HEIGHT));
+            assert!(!at(mode, SIDEBAR_WIDTH, 0.));
+        }
+        assert!(!at(NavMode::Hidden, 0., 0.));
+    }
     use crate::prefs::{PrefValue, Prefs};
 
     #[test]
