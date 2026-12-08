@@ -62,14 +62,20 @@ impl Logins {
     }
 
     pub(super) fn receive_accounts(&mut self, tab: TabId, query: u64, result: LoginList) {
-        let Some(popup) = self
-            .popup
-            .as_mut()
-            .filter(|p| p.tab == tab && p.query == query)
-        else {
+        if let Some(popup) = self.popup.as_mut() {
+            popup.receive_accounts(tab, query, result);
+        }
+    }
+}
+
+impl Popup {
+    /// Shows `result` only when it answers this popup's own query; a reply to
+    /// an earlier query or another tab is dropped.
+    fn receive_accounts(&mut self, tab: TabId, query: u64, result: LoginList) {
+        if self.tab != tab || self.query != query {
             return;
-        };
-        popup.content = match result {
+        }
+        self.content = match result {
             LoginList::Accounts(accounts) if accounts.is_empty() => {
                 Content::Message("No saved logins for this site")
             }
@@ -322,4 +328,56 @@ fn render_account_text(account: &LoginAccount) -> Div {
                 .text_color(rgb(style::ADDRESS_DETAIL_FG))
                 .child(account.username.clone()),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Content, Popup};
+    use crate::enpass::{LoginAccount, LoginList};
+
+    fn popup() -> Popup {
+        Popup {
+            tab: 7,
+            query: 3,
+            password_picker: false,
+            content: Content::Loading,
+        }
+    }
+
+    fn message(popup: &Popup) -> Option<&'static str> {
+        match popup.content {
+            Content::Message(text) => Some(text),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn login_popup_shows_only_replies_to_its_own_tab_and_query() {
+        let account = || LoginAccount {
+            id: "a1".into(),
+            title: "Example".into(),
+            username: "user".into(),
+        };
+        let mut shown = popup();
+        shown.receive_accounts(7, 2, LoginList::Accounts(vec![account()]));
+        shown.receive_accounts(8, 3, LoginList::Accounts(vec![account()]));
+        assert!(matches!(shown.content, Content::Loading));
+        shown.receive_accounts(7, 3, LoginList::Accounts(vec![account()]));
+        assert!(matches!(&shown.content, Content::Accounts(list) if list.len() == 1));
+
+        let reply = |result| {
+            let mut shown = popup();
+            shown.receive_accounts(7, 3, result);
+            message(&shown)
+        };
+        assert_eq!(
+            reply(LoginList::Accounts(Vec::new())),
+            Some("No saved logins for this site")
+        );
+        assert_eq!(
+            reply(LoginList::Locked),
+            Some("Unlock Enpass to see logins")
+        );
+        assert_eq!(reply(LoginList::Unavailable), Some("Enpass not running"));
+    }
 }
