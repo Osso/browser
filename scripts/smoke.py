@@ -185,6 +185,10 @@ def run(seat: Seat, fixtures: str) -> list:
     seat.click(*PROBE_FIELD, button="right")
     text = s.look("right-click", wait=1)
     s.check("right button reports button 2", "click b2" in text, s.line(text, "CLICK"))
+    # The right click opened the page context menu; close it so the page gets the wheel and drag.
+    seat.key("Escape")
+    s.wait_for("escape closes the page context menu", lambda: (
+        "focus yes" in (text := seat.text(s.image).lower()), s.line(text, "FOCUS")))
 
     seat.move(*PAGE_MIDDLE)
     seat.scroll(2)
