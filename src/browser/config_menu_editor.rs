@@ -468,7 +468,7 @@ fn branch_mut<'a>(
 #[cfg(test)]
 mod tests {
     use super::{Change, Draft, action_label, has_action};
-    use crate::prefs::menu::{TAB_LAYOUT, read_layout};
+    use crate::prefs::menu::{LayoutEntry, TAB_LAYOUT, read_layout};
 
     #[test]
     fn editing_a_menu_groups_reorders_disables_and_restores_actions() {
@@ -505,6 +505,36 @@ mod tests {
 
     fn layout(draft: &Draft) -> String {
         serde_json::to_string(&draft.entries).unwrap()
+    }
+
+    #[test]
+    fn current_entry_follows_the_selected_path_into_submenus_only() {
+        let entries = read_layout(
+            TAB_LAYOUT,
+            r#"["pin",{"name":"More","items":["duplicate","close"]}]"#,
+        )
+        .unwrap();
+        let mut draft = Draft {
+            entries,
+            selected: Vec::new(),
+        };
+        let current = |draft: &Draft| match draft.current() {
+            Some(LayoutEntry::Action(key)) => Some(key.clone()),
+            Some(LayoutEntry::Submenu { name, .. }) => Some(format!("[{name}]")),
+            None => None,
+        };
+        assert_eq!(current(&draft), None);
+        for (path, expected) in [
+            (vec![1], Some("[More]")),
+            (vec![1, 1], Some("close")),
+            (vec![0], Some("pin")),
+            (vec![2], None),
+            (vec![1, 2], None),
+            (vec![0, 0], None),
+        ] {
+            draft.selected = path;
+            assert_eq!(current(&draft).as_deref(), expected);
+        }
     }
 
     #[test]
