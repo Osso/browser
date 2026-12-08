@@ -284,8 +284,9 @@ def check_shared_session(s: Smoke, fixtures: str):
     """Set a cookie in Tabs, open a Reddit tab, then return to Tabs."""
     seat = s.seat
     navigate(seat, f"{fixtures}/cookie.html?set=default")
-    text = s.look("cookie-set", wait=3)
-    s.check("a Tabs panel tab stores a cookie", "who=default" in text, s.line(text, "COOKIE"))
+    # Leaving the Wikipedia page can take longer than a fixed delay on a busy host.
+    s.wait_for("a Tabs panel tab stores a cookie", lambda: (
+        "who=default" in (text := seat.text(s.image).lower()), s.line(text, "COOKIE")))
 
     seat.click(*SECOND_TAB_ROW)
     filter_config(seat, "sidebar.hide_empty_panels")
