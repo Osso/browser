@@ -194,3 +194,24 @@ impl Browser {
 fn restore_url(tab: &TabBookmark) -> &str {
     tab.url.as_deref().unwrap_or(GROUP_URL)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{GROUP_URL, TabBookmark, restore_url};
+
+    #[test]
+    fn bookmarks_without_a_url_restore_as_group_pages() {
+        let bookmark = |url: Option<&str>| TabBookmark {
+            id: 1,
+            parent: None,
+            title: "Research".into(),
+            url: url.map(str::to_owned),
+            details: None,
+        };
+        assert_eq!(restore_url(&bookmark(None)), GROUP_URL);
+        assert_eq!(
+            restore_url(&bookmark(Some("https://example.test/"))),
+            "https://example.test/"
+        );
+    }
+}
