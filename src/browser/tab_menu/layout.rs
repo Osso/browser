@@ -122,7 +122,10 @@ mod tests {
     use std::collections::HashMap;
 
     use super::super::{Item, Menu, tab_tools};
-    use super::{Action, Entry, Row, arrange_layout, distribute_tools, prepare_menu_rows};
+    use super::{
+        Action, Entry, Row, arrange_layout, distribute_tools, move_tools_to_submenu,
+        prepare_menu_rows,
+    };
     use crate::prefs::menu::{LayoutEntry, TAB_LAYOUT, read_layout};
 
     fn item(label: &'static str, color: Option<u32>, entry: Entry) -> Row {
@@ -164,6 +167,29 @@ mod tests {
         let layout = vec![LayoutEntry::Action("close".into())];
         let mut available = HashMap::new();
         assert!(distribute_tools(&layout, tab_tools(true, false), &mut available).is_empty());
+        assert!(available.is_empty());
+    }
+
+    #[test]
+    fn hidden_tool_icons_move_into_a_quick_actions_row_in_tool_order() {
+        let tools = tab_tools(true, false);
+        let labels: Vec<_> = tools.iter().map(|(_, tool)| tool.label).collect();
+        let mut available = HashMap::new();
+        assert!(
+            move_tools_to_submenu(
+                tools.into_iter().map(|(_, tool)| tool).collect(),
+                &mut available
+            )
+            .is_empty()
+        );
+        let Some(Row::Item(quick)) = available.remove("tools") else {
+            panic!("quick actions row is missing")
+        };
+        assert_eq!(quick.label.as_ref(), "Quick actions");
+        let Entry::Submenu(menu) = quick.entry else {
+            panic!("quick actions is not a submenu")
+        };
+        assert_eq!(describe(&menu.rows), labels);
         assert!(available.is_empty());
     }
 

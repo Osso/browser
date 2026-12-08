@@ -153,8 +153,45 @@ fn sortable_url(input: &str) -> String {
 mod tests {
     use std::cmp::Ordering;
 
-    use super::{group_order, locale_collator, parse_locale, sortable_url};
+    use super::super::{Entry, Row};
+    use super::{combined_sort_submenu, group_order, locale_collator, parse_locale, sortable_url};
     use crate::tabs::{Placement, TabTree};
+
+    /// Labels with `!` marking rows that run no action.
+    fn describe(rows: &[Row]) -> Vec<String> {
+        rows.iter()
+            .map(|row| match row {
+                Row::Item(item) => match &item.entry {
+                    Entry::Run(Some(_)) | Entry::Submenu(_) => item.label.to_string(),
+                    Entry::Run(None) | Entry::Info => format!("{}!", item.label),
+                },
+                Row::Separator => "-".into(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn combined_sort_menu_lists_tree_then_flat_orders_and_disables_only_tree_rows() {
+        let Row::Item(item) = combined_sort_submenu(false) else {
+            panic!("sort menu is not an item")
+        };
+        assert_eq!(item.label.as_ref(), "Sort");
+        let Entry::Submenu(menu) = &item.entry else {
+            panic!("sort menu is not a submenu")
+        };
+        let orders = [
+            "Title (A–Z)",
+            "Title (Z–A)",
+            "URL (A–Z)",
+            "URL (Z–A)",
+            "Access time (oldest)",
+            "Access time (newest)",
+        ];
+        let mut expected: Vec<String> = orders.iter().map(|o| format!("Tree: {o}!")).collect();
+        expected.push("-".into());
+        expected.extend(orders.iter().map(|o| o.to_string()));
+        assert_eq!(describe(&menu.rows), expected);
+    }
 
     #[test]
     fn tree_sort_orders_folded_descendants_numerically_without_moving_other_roots() {
