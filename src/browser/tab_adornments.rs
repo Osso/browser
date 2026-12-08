@@ -377,9 +377,20 @@ mod rule_parser_fuzz;
 
 #[cfg(test)]
 mod tests {
-    use super::{BadgeInput, BadgeRules, domain_color, read_rule};
+    use super::{Adornments, BadgeInput, BadgeRules, domain_color, read_rule};
     use gpui_kit::{hsla, rgb};
     use std::time::Duration;
+
+    #[test]
+    fn reading_a_tab_clears_its_unread_mark_and_title_idle_time() {
+        let mut adornments = Adornments {
+            unread: true,
+            title_idle: Some(Duration::from_secs(30)),
+        };
+        adornments.mark_read();
+        assert!(!adornments.unread);
+        assert_eq!(adornments.title_idle, None);
+    }
 
     fn tab() -> BadgeInput<'static> {
         BadgeInput {
