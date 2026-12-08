@@ -1130,3 +1130,25 @@ fn snapshot_defaults_and_export_keep_calendar_tokens_and_tree_depth() {
             .contains("\n        - [Cedar](<https://example.net/11>)\n")
     );
 }
+
+#[test]
+fn identity_draft_keeps_name_color_and_icon_but_not_id_or_sites() {
+    let saved = Container {
+        id: "work".into(),
+        name: "Work".into(),
+        color: ContainerColor::Orange,
+        icon: "briefcase".into(),
+        sites: vec!["example.test".into()],
+        ..Container::draft()
+    };
+    let draft = Identity::from(&saved).draft();
+    assert_eq!(
+        draft,
+        Container {
+            name: "Work".into(),
+            color: ContainerColor::Orange,
+            icon: "briefcase".into(),
+            ..Container::draft()
+        }
+    );
+}
