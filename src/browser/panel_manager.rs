@@ -204,10 +204,7 @@ impl Browser {
     fn next_panel_name(&self) -> String {
         let prefs = self.prefs.borrow();
         let panels = prefs.panel_layout().panels();
-        (1..)
-            .map(|index| format!("Tabs {index}"))
-            .find(|name| panels.iter().all(|panel| panel.name != *name))
-            .expect("an unused name exists")
+        unused_panel_name(panels.iter().map(|panel| panel.name.as_str()))
     }
 
     pub(super) fn create_tab_panel_from_bookmarks_popup(
@@ -414,5 +411,27 @@ impl Browser {
         self.panel_tabs.remove(&panel);
         self.manually_hidden_panels.remove(&panel);
         self.forget_panel_commands(panel);
+    }
+}
+
+/// The first "Tabs N" name (N from 1) that no existing panel uses.
+fn unused_panel_name<'a>(names: impl Iterator<Item = &'a str> + Clone) -> String {
+    (1..)
+        .map(|index| format!("Tabs {index}"))
+        .find(|name| names.clone().all(|existing| existing != name))
+        .expect("an unused name exists")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unused_panel_name;
+
+    #[test]
+    fn new_panels_take_the_first_unused_tabs_number() {
+        let name = |names: &[&str]| unused_panel_name(names.iter().copied());
+        assert_eq!(name(&[]), "Tabs 1");
+        assert_eq!(name(&["Work", "Tabs 1", "Tabs 3"]), "Tabs 2");
+        assert_eq!(name(&["Tabs 2", "Tabs 1"]), "Tabs 3");
+        assert_eq!(name(&["tabs 1"]), "Tabs 1");
     }
 }
