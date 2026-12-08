@@ -271,6 +271,16 @@ mod invariant_fuzz;
 mod tests {
     use super::*;
 
+    #[test]
+    fn unreadable_config_is_reported_and_left_untouched() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("containers.toml");
+        fs::write(&path, b"name = \"\xff\"\n").unwrap();
+        let error = Containers::load_or_create(&path).unwrap_err();
+        assert!(error.starts_with("read "), "{error}");
+        assert_eq!(fs::read(&path).unwrap(), b"name = \"\xff\"\n");
+    }
+
     const CONFIG: &str = r#"
 [[container]]
 id = "google"

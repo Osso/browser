@@ -359,7 +359,16 @@ fn tab_color(value: &str) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
-    use super::tab_color;
+    use super::{container_color, tab_color};
+    use crate::containers::ContainerColor;
+
+    #[test]
+    fn container_colors_map_sidebery_names_and_fall_back_to_toolbar() {
+        assert_eq!(container_color("blue"), ContainerColor::Blue);
+        assert_eq!(container_color("purple"), ContainerColor::Purple);
+        assert_eq!(container_color("cyan"), ContainerColor::Turquoise);
+        assert_eq!(container_color("magenta"), ContainerColor::Toolbar);
+    }
 
     #[test]
     fn custom_tab_colors_use_sidebery_palette_values() {

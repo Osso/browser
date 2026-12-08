@@ -399,6 +399,11 @@ mod tests {
             MOD_CONTROL | MOD_SHIFT | MOD_META | MOD_BUTTON1
         );
         assert_eq!(modifier_bits(&Modifiers::default(), None), 0);
+        // WPE's button masks follow X11: Button1Mask is bit 8.
+        assert_eq!(
+            modifier_bits(&Modifiers::default(), Some(MouseButton::Left)),
+            0x100
+        );
         assert_eq!(modifier_bits(&mods, Some(MouseButton::Middle)), 0x20b);
         assert_eq!(modifier_bits(&mods, Some(MouseButton::Right)), 0x40b);
     }

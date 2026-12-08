@@ -768,6 +768,16 @@ mod tests {
     use crate::containers::ContainerColor;
 
     #[test]
+    fn custom_text_icons_allow_one_to_three_characters() {
+        for text in ["A", "text:ab", "★★★"] {
+            assert!(CustomPanelIcon::parse(text).unwrap().is_some(), "{text}");
+        }
+        for text in ["text:", "abcd", "text:★★★★"] {
+            assert!(CustomPanelIcon::parse(text).is_err(), "{text}");
+        }
+    }
+
+    #[test]
     fn auxiliary_defaults_survive_reload_and_start_with_each_policy_off() {
         let mut layout = PanelLayout::default();
         let bookmarks = layout.save_auxiliary(AuxiliaryPanel::new(AuxiliaryPanelKind::Bookmarks));
