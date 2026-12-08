@@ -541,6 +541,13 @@ mod tests {
     use std::time::Duration;
 
     #[test]
+    fn wiping_zeroes_every_secret_byte() {
+        let mut secret = *b"hunter2";
+        wipe_bytes(&mut secret);
+        assert_eq!(secret, [0; 7]);
+    }
+
+    #[test]
     fn serializes_supported_origins() {
         for (uri, expected) in [
             (
