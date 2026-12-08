@@ -354,6 +354,15 @@ mod tests {
     use gio::TlsCertificateFlags;
 
     #[test]
+    fn certificate_dates_are_shown_in_utc() {
+        let paris = glib::DateTime::from_iso8601("2026-03-01T01:30:05+02:00", None).unwrap();
+        assert_eq!(
+            format_date(paris).as_deref(),
+            Some("2026-02-28 23:30:05 UTC")
+        );
+    }
+
+    #[test]
     fn only_a_network_status_from_the_same_origin_counts_as_a_response() {
         let url = Url::parse("https://example.test/page").unwrap();
         let same = Some("https://example.test/other");
