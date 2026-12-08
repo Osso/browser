@@ -905,6 +905,53 @@ mod tests {
             Ok(Some(CustomPanelIcon::Text("★日本".into())))
         );
         assert_eq!(CustomPanelIcon::parse("   "), Ok(None));
+        // The editor shows each icon in a form that parses back to the same icon.
+        for icon in [text, local].into_iter().flatten() {
+            let value = icon.editor_value();
+            assert_eq!(CustomPanelIcon::parse(&value), Ok(Some(icon)), "{value}");
+        }
+        let plain = CustomPanelIcon::parse("R&D").unwrap().unwrap();
+        assert_eq!(plain.editor_value(), "text:R&D");
+    }
+
+    #[test]
+    fn default_panels_keep_their_names_icons_colors_and_new_tab_urls() {
+        let layout = PanelLayout::default();
+        let panels: Vec<_> = layout
+            .panels
+            .iter()
+            .map(|panel| {
+                let url = panel.new_tab_buttons.first().and_then(|b| b.url.as_deref());
+                (panel.id, panel.name.as_str(), panel.icon, panel.color, url)
+            })
+            .collect();
+        assert_eq!(
+            panels,
+            [
+                (0, "Tabs", PanelIcon::Search, ContainerColor::Blue, None),
+                (
+                    1,
+                    "Reddit",
+                    PanelIcon::Tabs,
+                    ContainerColor::Purple,
+                    Some("https://reddit.com")
+                ),
+                (
+                    2,
+                    "Youtube",
+                    PanelIcon::Play,
+                    ContainerColor::Red,
+                    Some("https://youtube.com")
+                ),
+                (
+                    3,
+                    "Globalcomix",
+                    PanelIcon::Code,
+                    ContainerColor::Blue,
+                    None
+                ),
+            ]
+        );
     }
 
     #[test]
