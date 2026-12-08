@@ -1588,17 +1588,26 @@ default_engine = "g"
             .iter()
             .find(|row| row.name == "history.enabled")
             .unwrap();
-        assert_eq!(enabled.kind, PrefKind::Bool);
+        assert_eq!(
+            (enabled.kind, enabled.kind_label),
+            (PrefKind::Bool, "boolean")
+        );
         assert_eq!(enabled.value_text, "false");
         assert!(enabled.modified);
         let suggestions = rows
             .iter()
             .find(|row| row.name == "history.suggestions")
             .unwrap();
-        assert_eq!(suggestions.kind, PrefKind::Int { min: 0, max: 20 });
+        assert_eq!(
+            (suggestions.kind, suggestions.kind_label),
+            (PrefKind::Int { min: 0, max: 20 }, "integer")
+        );
         assert!(!suggestions.modified);
         let choices = prefs.rows("tabs.move_new_tab_pin");
-        assert_eq!(choices[0].kind, PrefKind::Choice(&["start", "end"]));
+        assert_eq!(
+            (choices[0].kind, choices[0].kind_label),
+            (PrefKind::Choice(&["start", "end"]), "string")
+        );
     }
 
     #[test]
