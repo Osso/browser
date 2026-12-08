@@ -785,6 +785,26 @@ mod tests {
     }
 
     #[test]
+    fn move_branch_set_moves_every_root_with_its_children_in_order() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::PanelEnd);
+        tree.insert(3, 0, Placement::LastChildOf(2));
+        tree.insert(4, 0, Placement::PanelEnd);
+        let into_last = Drop {
+            panel: 0,
+            parent: Some(4),
+            before: None,
+        };
+        tree.move_branch_set(&[1, 2], into_last);
+        assert_eq!(tree.panel_tab_ids(0, false), [4, 1, 2, 3]);
+        assert_eq!(
+            [1, 2, 3].map(|id| tree.parent_tab(id)),
+            [Some(4), Some(4), Some(2)]
+        );
+    }
+
+    #[test]
     fn a_selection_starting_with_a_pin_cannot_be_flattened() {
         let mut tree = TabTree::new();
         tree.insert(1, 0, Placement::PanelEnd);
