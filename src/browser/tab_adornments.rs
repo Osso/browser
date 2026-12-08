@@ -404,6 +404,26 @@ mod tests {
     }
 
     #[test]
+    fn badge_rules_read_foreground_colors_and_turn_off_with_the_badge_setting() {
+        let rule = read_rule("value:x; fg:#00f").unwrap();
+        assert_eq!(rule.badge(&tab()).unwrap().fg, Some(rgb(0x0000ff)));
+
+        let directory = tempfile::tempdir().unwrap();
+        let mut prefs = crate::prefs::Prefs::load(directory.path().join("prefs.toml")).unwrap();
+        prefs
+            .set(
+                "tabs.badge_rules",
+                crate::prefs::PrefValue::Str("value:x".into()),
+            )
+            .unwrap();
+        assert!(BadgeRules::read(&prefs).matching(&tab()).is_some());
+        prefs
+            .set("tabs.badge", crate::prefs::PrefValue::Bool(false))
+            .unwrap();
+        assert!(BadgeRules::read(&prefs).matching(&tab()).is_none());
+    }
+
+    #[test]
     fn badge_captures_value_and_downgrades_urgent_when_selected() {
         let rule =
             read_rule(r"url:mail\.example; title:^\((?<v>\d+)\); pinned; urgent; notify; bg:#f00")
