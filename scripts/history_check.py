@@ -360,7 +360,8 @@ def check_suggestions(checks, seat, base, expected):
     def observe(image):
         text = region(image, SUGGESTIONS)
         titles = {name for name, title, _ in PAGES if title.lower() in text}
-        paths = {name for name, _, _ in PAGES if f"/history-{name}" in text}
+        # OCR sometimes reads the "h" of "/history-" as "n"; the page suffix is still unique.
+        paths = {name for name, _, _ in PAGES if f"-{name}.html" in text}
         return "go to" in text and titles == paths and len(titles) == expected, text
 
     checks.check(
