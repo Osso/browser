@@ -45,9 +45,9 @@ fn parse_json<T: for<'de> Deserialize<'de>>(input: &[u8]) -> Result<T> {
     serde_json::from_slice(input).context("parse helper input")
 }
 
-fn read_json<T: for<'de> Deserialize<'de>>() -> Result<T> {
+fn read_json<T: for<'de> Deserialize<'de>>(reader: impl Read) -> Result<T> {
     let mut input = Vec::new();
-    io::stdin()
+    reader
         .take((MAX_INPUT_BYTES + 1) as u64)
         .read_to_end(&mut input)
         .context("read helper input")?;
@@ -282,11 +282,11 @@ fn run() -> Result<()> {
         .context("expected choose or usb mode")?;
     match mode.as_str() {
         "choose" => {
-            let input: OriginInput = read_json()?;
+            let input: OriginInput = read_json(io::stdin())?;
             write_json(&choose_provider(&input.origin)?)
         }
         "usb" => {
-            let request: UsbRequest = read_json()?;
+            let request: UsbRequest = read_json(io::stdin())?;
             write_json(&request_assertion(&request)?)
         }
         _ => anyhow::bail!("unknown helper mode"),
@@ -373,6 +373,16 @@ mod tests {
         let mut padded = br#"{"origin":"o"}"#.to_vec();
         padded.resize(MAX_INPUT_BYTES, b' ');
         assert_eq!(parse_json::<OriginInput>(&padded).unwrap().origin, "o");
+        // Reading stops one byte past the limit, so oversized input is
+        // rejected rather than silently truncated into valid JSON.
+        let mut oversized = br#"{"origin":"o"}"#.to_vec();
+        oversized.resize(MAX_INPUT_BYTES + 1, b' ');
+        assert!(super::read_json::<OriginInput>(&oversized[..]).is_err());
+        let mut trailing = vec![b' '; MAX_INPUT_BYTES - 14];
+        trailing.extend_from_slice(br#"{"origin":"o"}"#);
+        assert_eq!(trailing.len(), MAX_INPUT_BYTES);
+        let read = super::read_json::<OriginInput>(&trailing[..]).unwrap();
+        assert_eq!(read.origin, "o");
     }
 
     #[test]
