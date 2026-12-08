@@ -40,6 +40,18 @@ impl TabUpdates {
         self.pending.retain(|(update, _)| *update != kind);
         self.pending.push((kind, event));
     }
+
+    /// Removes the updates for `tab`, or every update and the flush timer.
+    fn take(&mut self, tab: Option<TabId>) -> Vec<(RowUpdate, Event)> {
+        let (apply, keep) = std::mem::take(&mut self.pending)
+            .into_iter()
+            .partition(|(kind, _)| tab.is_none_or(|tab| kind.tab() == tab));
+        self.pending = keep;
+        if tab.is_none() {
+            self.timer = None;
+        }
+        apply
+    }
 }
 
 impl Browser {
@@ -79,14 +91,7 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let pending = std::mem::take(&mut self.tab_updates.pending);
-        let (apply, keep): (Vec<_>, Vec<_>) = pending
-            .into_iter()
-            .partition(|(kind, _)| tab.is_none_or(|tab| kind.tab() == tab));
-        self.tab_updates.pending = keep;
-        if tab.is_none() {
-            self.tab_updates.timer = None;
-        }
+        let apply = self.tab_updates.take(tab);
         if !apply.is_empty() {
             cx.notify();
         }
@@ -139,5 +144,23 @@ mod tests {
             })
             .is_none()
         );
+    }
+
+    #[test]
+    fn flushing_one_tab_keeps_the_other_tabs_pending_updates() {
+        let mut updates = TabUpdates::default();
+        for event in [title(1, "One"), title(2, "Two"), title(1, "Uno")] {
+            updates.buffer(RowUpdate::from_event(&event).unwrap(), event);
+        }
+        let tabs = |pending: &[(RowUpdate, Event)]| {
+            pending
+                .iter()
+                .map(|(kind, _)| kind.tab())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(tabs(&updates.take(Some(1))), [1]);
+        assert_eq!(tabs(&updates.pending), [2]);
+        assert_eq!(tabs(&updates.take(None)), [2]);
+        assert!(updates.pending.is_empty());
     }
 }
