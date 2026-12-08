@@ -410,6 +410,24 @@ mod tests {
                 vec![Control(NavControl::Bookmarks), Panel(5)]
             )
         );
+        // Without panels or subpanel launchers, the first control overflows, never the picker.
+        use NavControl::{
+            AddPanel, Collapse, CreateSnapshot, Expand, RecentlyClosed, Remute, Search, Settings,
+        };
+        let controls = [
+            AddPanel,
+            Settings,
+            Search,
+            Remute,
+            Collapse,
+            Expand,
+            RecentlyClosed,
+            CreateSnapshot,
+        ]
+        .map(Control);
+        let (visible, hidden) = limited([vec![Picker], controls.to_vec()].concat(), vec![]);
+        assert_eq!(visible, [vec![Picker], controls[2..].to_vec()].concat());
+        assert_eq!(hidden, controls[..2]);
     }
 
     #[test]
@@ -438,6 +456,20 @@ mod tests {
         assert_eq!(
             limited(fitting.clone(), vec![Panel(9)], 0.),
             (fitting, vec![Panel(9)])
+        );
+        // The picker counts toward the budget only once entries overflow.
+        assert_eq!(
+            limited(
+                vec![Panel(1), Panel(2), Panel(3), Picker],
+                vec![],
+                two_buttons
+            ),
+            (vec![Panel(1), Picker], vec![Panel(2), Panel(3)])
+        );
+        // One pixel short of two buttons leaves room for the picker only.
+        assert_eq!(
+            limited(vec![Panel(1), Panel(2)], vec![], two_buttons - 1.),
+            (vec![], vec![Panel(1), Panel(2)])
         );
         // Dropped separators are not offered in the picker.
         assert_eq!(
