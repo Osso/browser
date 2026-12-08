@@ -607,6 +607,37 @@ mod tests {
     use std::time::{Duration, UNIX_EPOCH};
 
     #[test]
+    fn only_a_typed_search_without_a_domain_loads_every_match_at_once() {
+        use super::HistoryPanel;
+        use crate::prefs::Prefs;
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        use std::time::SystemTime;
+
+        let directory = tempfile::tempdir().unwrap();
+        let mut history = History::open(directory.path().join("history.jsonl")).unwrap();
+        let now = SystemTime::now();
+        for page in ["a", "b", "c"] {
+            let url = format!("https://docs.test/{page}");
+            history.record_visit(&url, "Docs", now).unwrap();
+        }
+        let prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
+        let mut panel =
+            HistoryPanel::new(Rc::new(RefCell::new(history)), Rc::new(RefCell::new(prefs)));
+        panel.limit = 2;
+        let mut loaded = |query: &str, domain: Option<&str>| {
+            panel.query = Some(query.to_owned());
+            panel.domain = domain.map(str::to_owned);
+            let (days, more) = panel.visible_days();
+            (days.iter().map(|day| day.visits.len()).sum::<usize>(), more)
+        };
+
+        assert_eq!(loaded("", None), (2, true));
+        assert_eq!(loaded("docs", Some("docs.test")), (2, true));
+        assert_eq!(loaded("docs", None), (3, false));
+    }
+
+    #[test]
     fn loading_the_next_page_merges_only_the_shared_day() {
         let directory = tempfile::tempdir().unwrap();
         let mut history = History::open(directory.path().join("history.jsonl")).unwrap();
