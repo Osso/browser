@@ -27,6 +27,20 @@ pub(super) struct DeferredTabVisibility {
     scroll: bool,
 }
 
+impl DeferredTabVisibility {
+    /// What waits for the pointer to leave the sidebar. A deferred panel
+    /// switch also defers an immediate scroll: the tab's panel is not shown yet.
+    fn plan(tab: TabId, switch: Timing, scroll: Timing) -> Option<Self> {
+        let switch_on_leave = switch == Timing::Leave;
+        let scroll_on_leave = scroll == Timing::Leave || (switch_on_leave && scroll == Timing::Now);
+        (switch_on_leave || scroll_on_leave).then_some(Self {
+            tab,
+            switch: switch_on_leave,
+            scroll: scroll_on_leave,
+        })
+    }
+}
+
 impl Browser {
     pub(super) fn update_activated_tab_visibility(&mut self, tab: TabId, cx: &mut Context<Self>) {
         self.deferred_tab_visibility = None;
@@ -44,15 +58,7 @@ impl Browser {
         if scroll == Timing::Now {
             self.scroll_to_tab(tab, cx);
         }
-        let switch_on_leave = switch == Timing::Leave;
-        let scroll_on_leave = scroll == Timing::Leave || (switch_on_leave && scroll == Timing::Now);
-        if switch_on_leave || scroll_on_leave {
-            self.deferred_tab_visibility = Some(DeferredTabVisibility {
-                tab,
-                switch: switch_on_leave,
-                scroll: scroll_on_leave,
-            });
-        }
+        self.deferred_tab_visibility = DeferredTabVisibility::plan(tab, switch, scroll);
     }
 
     fn activation_timing(&self, panel: PanelId, pinned: bool) -> (Timing, Timing) {
@@ -135,7 +141,21 @@ impl Browser {
 
 #[cfg(test)]
 mod tests {
-    use super::Timing;
+    use super::{DeferredTabVisibility, Timing};
+
+    #[test]
+    fn a_deferred_panel_switch_also_defers_an_immediate_scroll() {
+        use Timing::*;
+        let plan = |switch, scroll| {
+            DeferredTabVisibility::plan(7, switch, scroll).map(|plan| (plan.switch, plan.scroll))
+        };
+        assert_eq!(plan(Now, Now), None);
+        assert_eq!(plan(Off, Off), None);
+        assert_eq!(plan(Now, Leave), Some((false, true)));
+        assert_eq!(plan(Leave, Now), Some((true, true)));
+        assert_eq!(plan(Leave, Off), Some((true, false)));
+        assert_eq!(plan(Off, Leave), Some((false, true)));
+    }
 
     #[test]
     fn mouse_leave_policy_defers_only_while_the_pointer_is_in_the_sidebar() {
