@@ -368,6 +368,11 @@ sites = ["ACCOUNTS.GOOGLE.COM.", "127.0.0.1"]
             super::validate_proxy(Some("socks5h://proxy.test:1080?user=a")),
             Err(extra.into())
         );
+        // A host and port do not make other schemes usable proxies.
+        assert_eq!(
+            super::validate_proxy(Some("ftp://proxy.test:21")),
+            Err(address.into())
+        );
     }
 
     #[test]
