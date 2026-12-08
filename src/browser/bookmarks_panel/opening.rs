@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use gpui_kit::{Context, Window};
 
 use super::{BookmarkOpen, Browser, bookmarkable_url};
-use crate::bookmarks::{BookmarkId, Kind, OTHER, TabBookmark, TabBookmarkDetails};
+use crate::bookmarks::{BookmarkId, Bookmarks, Kind, OTHER, TabBookmark, TabBookmarkDetails};
 use crate::browser::tab_menu::GROUP_URL;
 use crate::browser_app::{self, StartWindow};
 use crate::containers::ContainerId;
@@ -304,20 +304,8 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         let enabled = self.prefs.borrow().bool("bookmarks.autoRemoveOther");
-        if !enabled && !remove_selected {
-            return;
-        }
-        let remove: Vec<_> = self
-            .bookmarks
-            .tree
-            .ordered_selection(ids, true)
-            .into_iter()
-            .filter(|node| node.kind == Kind::Bookmark)
-            .filter(|node| {
-                enabled && node.parent == Some(OTHER) || remove_selected && ids.contains(&node.id)
-            })
-            .map(|node| node.id)
-            .collect();
+        let remove =
+            opened_bookmarks_to_remove(&self.bookmarks.tree, ids, enabled, remove_selected);
         if !remove.is_empty() {
             self.delete_bookmarks(&remove, !remove_selected, window, cx);
         }
@@ -342,5 +330,59 @@ impl Browser {
                 custom_title: tab.custom_title.as_ref().map(ToString::to_string),
             }),
         })
+    }
+}
+
+/// Bookmarks deleted after opening `ids`, in tree order: opened links that sit
+/// directly in Other Bookmarks when auto-removal is on, and the explicitly
+/// opened links themselves when the click asks to remove them.
+fn opened_bookmarks_to_remove(
+    tree: &Bookmarks,
+    ids: &[BookmarkId],
+    auto_remove_other: bool,
+    remove_selected: bool,
+) -> Vec<BookmarkId> {
+    if !auto_remove_other && !remove_selected {
+        return Vec::new();
+    }
+    tree.ordered_selection(ids, true)
+        .into_iter()
+        .filter(|node| node.kind == Kind::Bookmark)
+        .filter(|node| {
+            auto_remove_other && node.parent == Some(OTHER)
+                || remove_selected && ids.contains(&node.id)
+        })
+        .map(|node| node.id)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::opened_bookmarks_to_remove;
+    use crate::bookmarks::{Bookmarks, Kind, MENU, OTHER};
+
+    #[test]
+    fn opened_links_are_removed_from_other_bookmarks_or_when_the_click_asks() {
+        let mut tree = Bookmarks::default();
+        let link = |path: &str| Some(format!("https://example.test/{path}"));
+        let mut add = |parent, kind, title: &str, url| {
+            tree.insert(parent, kind, title.into(), url, 1).unwrap()
+        };
+        let loose = add(OTHER, Kind::Bookmark, "Loose", link("loose"));
+        let folder = add(OTHER, Kind::Folder, "Reading", None);
+        let nested = add(folder, Kind::Bookmark, "Nested", link("nested"));
+        let menu = add(MENU, Kind::Bookmark, "Menu", link("menu"));
+        let remove =
+            |ids: &[_], auto, selected| opened_bookmarks_to_remove(&tree, ids, auto, selected);
+
+        assert_eq!(remove(&[loose], true, false), [loose]);
+        assert_eq!(remove(&[menu], true, false), [0; 0]);
+        // Only direct children of Other Bookmarks are auto-removed.
+        assert_eq!(remove(&[folder], true, false), [0; 0]);
+        assert_eq!(remove(&[menu], false, true), [menu]);
+        assert_eq!(remove(&[folder], false, true), [0; 0]);
+        assert_eq!(remove(&[nested], false, true), [nested]);
+        assert_eq!(remove(&[loose, menu], true, true), [menu, loose]);
+        assert_eq!(remove(&[loose, menu], false, false), [0; 0]);
     }
 }
