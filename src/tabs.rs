@@ -1426,6 +1426,9 @@ mod tests {
         let plan = tree.plan_close(5, policy).unwrap();
         assert_eq!(tree.remove(plan), [5]);
         assert_eq!(tree.recent_in_panel(0).collect::<Vec<_>>(), [6]);
+        // A tab inserted again with a closed tab's ID starts without its old recency.
+        tree.insert(1, 0, Placement::PanelEnd);
+        assert_eq!(tree.recent_in_panel(0).collect::<Vec<_>>(), [6]);
     }
 
     #[test]
