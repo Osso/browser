@@ -282,6 +282,35 @@ vKSp9PgZnrQM+PpU1Ca9AiArvwCbCllS4KQpjdxjC0y17ul1tlLOZG+d5X8FQUZe
     }
 
     #[test]
+    fn unreadable_snapshot_or_legacy_directory_fails_without_rewriting_approvals() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let snapshot = root.join("certificate-approvals.json");
+        fs::write(&snapshot, "[]")?;
+        fs::set_permissions(&snapshot, fs::Permissions::from_mode(0o000))?;
+        let snapshot_error = Store::open(root).err();
+        fs::set_permissions(&snapshot, fs::Permissions::from_mode(0o600))?;
+        assert!(snapshot_error.is_some());
+        assert_eq!(fs::read(&snapshot)?, b"[]");
+
+        fs::remove_file(&snapshot)?;
+        write_legacy(
+            root,
+            "containers/work/certificate-exceptions/old.json",
+            "example.test",
+            LEAF,
+        )?;
+        let containers = root.join("containers");
+        fs::set_permissions(&containers, fs::Permissions::from_mode(0o000))?;
+        let legacy_error = Store::open(root).err();
+        fs::set_permissions(&containers, fs::Permissions::from_mode(0o700))?;
+        assert!(legacy_error.is_some());
+        assert!(!snapshot.exists());
+        Ok(())
+    }
+
+    #[test]
     fn migration_deduplicates_leaf_der_per_exact_host_and_removal_survives_reopen() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let root = temp.path();
