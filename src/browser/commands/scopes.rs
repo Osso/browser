@@ -169,11 +169,12 @@ mod tests {
             tree.insert(id, panel, Placement::PanelEnd);
         }
         tree.set_pinned(50, true);
-        for (scope, expected) in [
-            (PanelCloseScope::Above, vec![10]),
-            (PanelCloseScope::Below, vec![30]),
-            (PanelCloseScope::Others, vec![10, 30]),
+        for (command, expected) in [
+            ("rm_tabs_above_in_panel", vec![10]),
+            ("rm_tabs_below_in_panel", vec![30]),
+            ("rm_tabs_other_in_panel", vec![10, 30]),
         ] {
+            let scope = PanelCloseScope::from_command(command).unwrap();
             assert_eq!(
                 panel_close_targets(&tree, Destination::Tabs(0), 20, scope),
                 expected
@@ -183,5 +184,7 @@ mod tests {
             assert!(panel_close_targets(&tree, Destination::Tabs(1), 20, scope).is_empty());
             assert!(panel_close_targets(&tree, Destination::Tabs(0), 50, scope).is_empty());
         }
+        // Unload commands share the dispatcher but never close tabs.
+        assert!(PanelCloseScope::from_command("unload_other_tabs_in_panel").is_none());
     }
 }
