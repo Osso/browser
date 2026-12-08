@@ -213,6 +213,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn search_keys_lowercase_any_uppercase_or_non_ascii_title() {
+        assert_eq!(lowercase_search_key("plain notes"), None);
+        assert_eq!(lowercase_search_key("NASA").as_deref(), Some("nasa"));
+        assert_eq!(
+            lowercase_search_key("Mixed Case").as_deref(),
+            Some("mixed case")
+        );
+        assert_eq!(lowercase_search_key("ÉTÉ").as_deref(), Some("été"));
+    }
+
+    #[test]
     fn between_includes_lower_bound_ties_but_excludes_upper_bound_ties() {
         let visit = |id, timestamp_ms, t_us| Visit {
             id,
