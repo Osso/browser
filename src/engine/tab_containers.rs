@@ -33,6 +33,19 @@ fn resolve_container(
     required.or(requested)
 }
 
+/// The first candidate URL assigned to a container other than the view's own,
+/// with that container. Sites assigned to the current container stay put.
+fn foreign_site_route<'a, 'c>(
+    config: &'c Containers,
+    current: Option<&ContainerId>,
+    candidates: impl IntoIterator<Item = &'a str>,
+) -> Option<(&'a str, &'c ContainerId)> {
+    candidates.into_iter().find_map(|url| {
+        let container = config.assigned(url)?;
+        (Some(container) != current).then_some((url, container))
+    })
+}
+
 impl EngineState {
     pub(super) async fn update_containers(
         &mut self,
@@ -243,10 +256,7 @@ impl OpenHooks {
             return false;
         }
         let config = self.containers.borrow();
-        let routed = candidates.into_iter().find_map(|url| {
-            let container = config.assigned(url)?;
-            (Some(container) != self.container.as_ref()).then_some((url, container))
-        });
+        let routed = foreign_site_route(&config, self.container.as_ref(), candidates);
         let Some((url, container)) = routed else {
             return false;
         };
@@ -270,6 +280,47 @@ impl OpenHooks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blocked_loads_route_only_to_another_assigned_container() {
+        let config = Containers::parse(
+            r#"
+[[container]]
+id = "work"
+name = "Work"
+color = "blue"
+icon = "briefcase"
+sites = ["work.example"]
+
+[[container]]
+id = "bank"
+name = "Bank"
+color = "green"
+icon = "dollar"
+sites = ["bank.example"]
+"#,
+        )
+        .unwrap();
+        let work = ContainerId::from("work");
+        let route = |current: Option<&ContainerId>, urls: &[&'static str]| {
+            foreign_site_route(&config, current, urls.iter().copied())
+                .map(|(url, container)| (url, container.to_string()))
+        };
+        let redirect = [
+            "https://unassigned.example/",
+            "https://mail.work.example/",
+            "https://bank.example/login",
+        ];
+        assert_eq!(
+            route(None, &redirect),
+            Some(("https://mail.work.example/", "work".into()))
+        );
+        assert_eq!(
+            route(Some(&work), &redirect),
+            Some(("https://bank.example/login", "bank".into()))
+        );
+        assert_eq!(route(Some(&work), &redirect[..2]), None);
+    }
 
     #[test]
     fn assigned_site_takes_precedence_over_requested_container() {
