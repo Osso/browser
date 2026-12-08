@@ -1,5 +1,6 @@
 """Exercise the default sidebar footer in an isolated 1280x720 Wayland seat."""
 
+import argparse
 import json
 import os
 from pathlib import Path
@@ -86,7 +87,9 @@ def check_private_footer(checks, seat):
 
 
 def main():
-    out = Path(sys.argv[1]).resolve()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("out", type=Path)
+    out = parser.parse_args().out.resolve()
     target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve() / "debug"
     server = serve_fixtures()
     base = f"http://127.0.0.1:{server.server_port}"

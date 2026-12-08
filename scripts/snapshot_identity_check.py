@@ -3,8 +3,8 @@
 From scripts/: python snapshot_identity_check.py OUT (build browser and vpointer first).
 """
 
+import argparse
 import json
-import sys
 import tomllib
 from pathlib import Path
 from uuid import uuid4
@@ -233,7 +233,9 @@ def restore(profile, out, requests, config, captured):
 
 
 def main():
-    out = Path(sys.argv[1]).resolve()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("out", type=Path)
+    out = parser.parse_args().out.resolve()
     profile = out / "profile"
     with fixture_server(out) as requests:
         config_dir = seed_profile(profile, requests)

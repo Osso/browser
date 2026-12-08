@@ -1,8 +1,8 @@
 """Exercise private-window isolation and menu actions in the headless seat."""
 
+import argparse
 import json
 from pathlib import Path
-import sys
 from threading import Thread
 
 from PIL import Image
@@ -175,7 +175,9 @@ def check_bookmark(probe, normal):
 
 
 def main():
-    out = Path(sys.argv[1]).resolve()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("out", type=Path)
+    out = parser.parse_args().out.resolve()
     target = seat.TARGET.resolve() / "debug"
     config = out / "config/browser"
     config.mkdir(parents=True, exist_ok=True)

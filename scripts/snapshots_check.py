@@ -3,9 +3,9 @@
 From scripts/: python snapshots_check.py OUT (build debug binaries and examples first).
 """
 
+import argparse
 from datetime import datetime, timezone
 import json
-import sys
 import tomllib
 from pathlib import Path
 from threading import Thread
@@ -284,7 +284,9 @@ def automatic_snapshot_and_prune(profile, server, started):
 
 
 def main():
-    out = Path(sys.argv[1]).resolve()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("out", type=Path)
+    out = parser.parse_args().out.resolve()
     profile = out / "profile"
     config = start_profile(profile)
     original_mtime = session_path(profile).stat().st_mtime_ns

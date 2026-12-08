@@ -4,8 +4,8 @@ Run from scripts/: python windows_check.py OUT
 Build first: cargo build --bin browser --example vpointer. Set CARGO_TARGET_DIR only for a custom build directory.
 """
 
+import argparse
 import json
-import sys
 import time
 from pathlib import Path
 from threading import Thread
@@ -290,7 +290,9 @@ def run_seat(binary, out, server, profile, checks):
 
 
 def main():
-    out = Path(sys.argv[1]).resolve()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("out", type=Path)
+    out = parser.parse_args().out.resolve()
     target = seat.TARGET.resolve() / "debug"
     binary = target / "browser"
     require(binary.is_file() and seat.VPOINTER.is_file(), f"build browser and vpointer in {target}")
