@@ -350,12 +350,7 @@ impl<'a> InlinePreview<'a> {
     fn read(tab: &'a TabState, snapshot: Option<&'a Snapshot>, prefs: &Prefs) -> Self {
         let height_limit = prefs.int("tabs.preview_inline_height") as f32;
         let image_height = snapshot.map_or(0., |snapshot| {
-            let aspect_height = style::SIDEBAR_WIDTH * snapshot.aspect;
-            if height_limit > 0. {
-                aspect_height.min(height_limit)
-            } else {
-                aspect_height
-            }
+            inline_image_height(snapshot.aspect, height_limit)
         });
         Self {
             tab,
@@ -501,6 +496,17 @@ impl PopupSettings {
     }
 }
 
+/// An inline preview image spans the sidebar width; a positive height
+/// limit caps it, and zero means no limit.
+fn inline_image_height(aspect: f32, height_limit: f32) -> f32 {
+    let aspect_height = style::SIDEBAR_WIDTH * aspect;
+    if height_limit > 0. {
+        aspect_height.min(height_limit)
+    } else {
+        aspect_height
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -600,8 +606,20 @@ mod tests {
         let viewport = size(px(800.), px(600.));
         assert!(PopupSettings::read(&url_only, viewport, true).content_visible(None));
         let url = ("tabs.preview_url", PrefValue::Int(0));
+        let (_dir, title_only) = prefs_with(std::slice::from_ref(&url));
+        assert!(PopupSettings::read(&title_only, viewport, true).content_visible(None));
+        let url = ("tabs.preview_url", PrefValue::Int(0));
         let (_dir, bare) = prefs_with(&[title, url]);
         assert!(!PopupSettings::read(&bare, viewport, true).content_visible(None));
+    }
+
+    #[test]
+    fn inline_preview_images_cap_at_a_positive_height_limit_only() {
+        use super::inline_image_height;
+        let full = style::SIDEBAR_WIDTH * 0.5;
+        assert_eq!(inline_image_height(0.5, 0.), full);
+        assert_eq!(inline_image_height(0.5, 40.), 40.);
+        assert_eq!(inline_image_height(0.5, 500.), full);
     }
 
     #[test]
