@@ -674,13 +674,8 @@ fn boundary_drop(rows: &[Row], current: &Row, after: usize, level_offset: i32) -
 fn between_rows_drop(rows: &[Row], after: usize, level_offset: i32) -> Drop {
     let previous = rows[after - 1];
     let next = rows[after];
-    if next_parent(rows, after) == Some(previous.id) {
-        return Drop {
-            panel: previous.panel,
-            parent: Some(previous.id),
-            before: Some(next.id),
-        };
-    }
+    // A first child is one level below `previous`, so `max` keeps its level and
+    // `parent_for_level` finds `previous` itself as the parent.
     let level = previous
         .level
         .saturating_sub(outdent_distance(level_offset))
@@ -695,15 +690,6 @@ fn between_rows_drop(rows: &[Row], after: usize, level_offset: i32) -> Drop {
 
 fn outdent_distance(level_offset: i32) -> usize {
     (-level_offset).max(0) as usize
-}
-
-fn next_parent(rows: &[Row], row: usize) -> Option<TabId> {
-    let level = rows[row].level;
-    rows[..row]
-        .iter()
-        .rev()
-        .find(|candidate| candidate.level + 1 == level)
-        .map(|candidate| candidate.id)
 }
 
 fn parent_for_level(rows: &[Row], from: usize, level: usize) -> Option<TabId> {
