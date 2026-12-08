@@ -355,6 +355,22 @@ mod tests {
     }
 
     #[test]
+    fn alt_click_swaps_the_two_settings_actions_only() {
+        use super::Action;
+        let after_click = |action: Action, alt| match action.for_click(alt) {
+            Action::Settings => "settings",
+            Action::SidebarSettings => "sidebar",
+            Action::Unload => "unload",
+            _ => "other",
+        };
+        assert_eq!(after_click(Action::Settings, false), "settings");
+        assert_eq!(after_click(Action::Settings, true), "sidebar");
+        assert_eq!(after_click(Action::SidebarSettings, false), "sidebar");
+        assert_eq!(after_click(Action::SidebarSettings, true), "settings");
+        assert_eq!(after_click(Action::Unload, true), "unload");
+    }
+
+    #[test]
     fn panel_menu_rows_follow_the_panel_view_and_root() {
         let common = [
             "Unload panel type",

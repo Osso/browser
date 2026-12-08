@@ -232,9 +232,34 @@ fn sticky_ancestors<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{VisualRow, recent_visual_rows, sticky_ancestors};
+    use super::{BookmarkRowMeta, VisualRow, recent_visual_rows, sticky_ancestors};
     use crate::bookmarks::{Bookmarks, Kind, OTHER};
     use chrono::TimeZone as _;
+
+    #[test]
+    fn row_counts_apply_to_folders_only() {
+        let mut tree = Bookmarks::default();
+        let folder = tree
+            .insert(OTHER, Kind::Folder, "Folder".into(), None, 0)
+            .unwrap();
+        let link = tree
+            .insert(
+                OTHER,
+                Kind::Bookmark,
+                "Link".into(),
+                Some("https://example.test/".into()),
+                0,
+            )
+            .unwrap();
+        let meta = BookmarkRowMeta {
+            open: [link].into(),
+            counts: Some([(link, 4)].into()),
+        };
+        let folder_flags = meta.flags(tree.node(folder).unwrap());
+        assert_eq!((folder_flags.open, folder_flags.count), (false, Some(0)));
+        let link_flags = meta.flags(tree.node(link).unwrap());
+        assert_eq!((link_flags.open, link_flags.count), (true, None));
+    }
 
     #[test]
     fn recent_visual_rows_keep_counts_and_hide_entries_of_collapsed_months() {

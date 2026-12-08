@@ -539,6 +539,20 @@ mod tests {
     }
 
     #[test]
+    fn every_bookmark_menu_key_resolves_to_a_row() {
+        let root = Availability {
+            root: true,
+            ..everything()
+        };
+        for key in BOOKMARK_KEYS {
+            let path = MenuPath::default();
+            let found = find_bookmark_action(key, &everything(), 0, path)
+                .or_else(|| find_bookmark_action(key, &root, 0, path));
+            assert!(found.is_some(), "{key}");
+        }
+    }
+
+    #[test]
     fn bookmark_rows_are_disabled_by_the_matching_selection_state() {
         assert_eq!(disabled(&everything()), Vec::<String>::new());
         let open = [
