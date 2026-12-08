@@ -62,3 +62,32 @@ pub(super) async fn load(cache: &Path) -> Result<UserContentFilter, String> {
         Err(error) => Err(format!("load compiled EasyList rules: {error}")),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::{RULES, webkit_rules};
+
+    #[test]
+    fn bundled_rules_hide_selectors_per_domain_then_lift_them_on_disabled_domains() {
+        let rules: Vec<serde_json::Value> =
+            serde_json::from_slice(&webkit_rules().unwrap()).unwrap();
+        let (last, hiding) = rules.split_last().unwrap();
+        let domains: BTreeMap<&str, Vec<String>> = serde_json::from_str(RULES).unwrap();
+        assert_eq!(hiding.len(), domains.len());
+        assert!(hiding.iter().all(|rule| {
+            rule["action"]["type"] == "css-display-none"
+                && rule["action"]["selector"]
+                    .as_str()
+                    .is_some_and(|text| !text.is_empty())
+        }));
+        assert_eq!(last["action"]["type"], "ignore-previous-rules");
+        assert!(
+            !last["trigger"]["if-frame-url"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
