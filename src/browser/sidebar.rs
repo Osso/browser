@@ -1105,3 +1105,19 @@ fn drop_line(level: usize, top: Pixels) -> Div {
         .rounded(scaled_px(1.))
         .bg(style::accent())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Zone, zone_at};
+    use gpui_kit::{bounds, point, px, size};
+
+    #[test]
+    fn row_drop_zones_split_at_a_quarter_and_three_quarters() {
+        let row = bounds(point(px(0.), px(100.)), size(px(200.), px(40.)));
+        let zone = |y: f32| zone_at(row, px(y));
+        assert!(matches!(zone(109.9), Zone::Before));
+        assert!(matches!(zone(110.), Zone::Inside));
+        assert!(matches!(zone(129.9), Zone::Inside));
+        assert!(matches!(zone(130.), Zone::After));
+    }
+}
