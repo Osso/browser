@@ -1740,8 +1740,11 @@ mod tests {
                 "bookmark is missing or is a root"
             );
         }
+        let nothing = tree.delete_selected(&[]).unwrap();
+        assert!(nothing.is_empty());
         let deleted = tree.delete_selected(&[saved]).unwrap();
         assert_eq!(deleted.len(), 1);
+        assert!(!deleted.is_empty());
         assert_eq!(
             tree.children(OTHER)
                 .iter()
