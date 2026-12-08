@@ -1576,6 +1576,22 @@ default_engine = "g"
     }
 
     #[test]
+    fn range_and_choice_errors_name_the_allowed_values() {
+        let temp = TempDir::new();
+        let mut prefs = Prefs::load(temp.prefs_path()).unwrap();
+        let area = "mouse.scrollThroughTabsScrollArea";
+        prefs.set(area, PrefValue::Int(-1000)).unwrap();
+        assert_eq!(
+            prefs.set(area, PrefValue::Int(-1001)),
+            Err("value -1001 is outside -1000..=1000".into())
+        );
+        assert_eq!(
+            prefs.set("tabs.move_new_tab_pin", PrefValue::Str("middle".into())),
+            Err("value \"middle\" is not one of start, end".into())
+        );
+    }
+
+    #[test]
     fn rows_filter_case_insensitively_and_report_modified_values() {
         let temp = TempDir::new();
         let mut prefs = Prefs::load(temp.prefs_path()).unwrap();

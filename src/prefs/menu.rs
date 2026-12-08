@@ -288,10 +288,27 @@ pub(crate) fn parse_container_rules(input: &str) -> Result<Vec<ContainerRule>, r
 #[cfg(test)]
 mod tests {
     use super::{
-        BOOKMARK_DEFAULT, BOOKMARK_LAYOUT, IGNORE_CONTAINERS, PANEL_DEFAULT, PANEL_LAYOUT,
-        TAB_DEFAULT, TAB_LAYOUT, parse_container_rules, read_layout,
+        BOOKMARK_DEFAULT, BOOKMARK_LAYOUT, BOOKMARK_PANEL_DEFAULT, BOOKMARK_PANEL_LAYOUT,
+        IGNORE_CONTAINERS, PANEL_DEFAULT, PANEL_LAYOUT, TAB_DEFAULT, TAB_LAYOUT,
+        parse_container_rules, read_layout,
     };
     use crate::prefs::{PrefValue, Prefs};
+
+    #[test]
+    fn every_menu_layout_preference_accepts_its_default_and_rejects_unknown_actions() {
+        for (pref, default) in [
+            (TAB_LAYOUT, TAB_DEFAULT),
+            (PANEL_LAYOUT, PANEL_DEFAULT),
+            (BOOKMARK_LAYOUT, BOOKMARK_DEFAULT),
+            (BOOKMARK_PANEL_LAYOUT, BOOKMARK_PANEL_DEFAULT),
+        ] {
+            assert!(read_layout(pref, default).is_ok(), "{pref}");
+            assert!(
+                read_layout(pref, r#"["no_such_action"]"#).is_err(),
+                "{pref}"
+            );
+        }
+    }
 
     #[test]
     fn layout_validation_checks_menu_actions_across_submenus() {
@@ -441,6 +458,10 @@ mod tests {
             .unwrap_err();
         assert!(error.contains("unclosed character class"), "{error}");
         assert_eq!(prefs.str(IGNORE_CONTAINERS), valid);
+        // Only the container rule is parsed as a pattern list.
+        prefs
+            .set("snapshots.export_path", PrefValue::Str("/[bad/".into()))
+            .unwrap();
         assert_eq!(Prefs::load(&path).unwrap().str(IGNORE_CONTAINERS), valid);
 
         let mut table = toml::Table::new();
