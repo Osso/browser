@@ -124,6 +124,12 @@ fn read_committed_connection(view: &WebView, rejection: Option<&RejectedLoad>) -
         .network_session()
         .is_some_and(|session| session.tls_errors_policy() == TLSErrorsPolicy::Fail);
     let has_response = has_network_response(view, &url);
+    // Origins may be private; log only which inputs decided the connection.
+    log::debug!(
+        "committed connection: tls={} strict={strict_tls} response={has_response} rejection={}",
+        tls.is_some(),
+        rejection.is_some_and(|error| error.url == url),
+    );
     if tls.is_none()
         && !has_response
         && let Some(rejection) = rejection.filter(|error| error.url == url)
@@ -258,6 +264,7 @@ pub(super) fn connect_signals(
             trust_available: allow_trust,
             started_error_page: false,
         };
+        log::debug!("tab {tab}: load failed with TLS errors {errors:?}");
         publish(&tx, tab, failure.connection());
         pending.replace(Some(failure));
         let html = super::tls_error_page::render(&host, tls_error_reason(errors));
@@ -332,6 +339,7 @@ fn track_load(
             if !started_error_page {
                 *rejected_load = None;
             }
+            log::debug!("load started: keeps certificate rejection={started_error_page}");
             Some(SiteConnection::Unavailable)
         }
         LoadEvent::Redirected => {
