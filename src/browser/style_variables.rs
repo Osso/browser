@@ -79,6 +79,15 @@ mod tests {
     use gpui_kit::{rgb, rgba};
 
     #[test]
+    fn read_applies_valid_declarations_and_ignores_an_invalid_set_whole() {
+        let variables = StyleVariables::read("--frame-bg: navy; --active-el-fg: #fa03");
+        assert_eq!(variables.frame_bg, Some(rgb(0x000080)));
+        assert_eq!(variables.active_fg, Some(rgba(0xffaa0033)));
+        let invalid = StyleVariables::read("--frame-bg: navy; --unknown: red");
+        assert_eq!(invalid.frame_bg, None);
+    }
+
+    #[test]
     fn literal_colors_share_one_rgba_representation() {
         assert_eq!(parse_color("navy"), Ok(rgb(0x000080)));
         assert_eq!(parse_color("hsl(120, 100%, 50%)"), Ok(rgb(0x00ff00)));
