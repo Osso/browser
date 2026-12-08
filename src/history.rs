@@ -664,6 +664,35 @@ mod tests {
     }
 
     #[test]
+    fn frecency_samples_keep_the_newest_visits_in_time_order() {
+        let mut stats = UrlStats::new(0);
+        // Out-of-order times, then more visits than the sample holds.
+        for (index, at_ms) in [50, 10, 30].into_iter().chain(100..110).enumerate() {
+            stats.add(index, at_ms, None);
+        }
+        assert_eq!(stats.recent_ms, (100..110).collect::<Vec<_>>());
+        // A visit older than every sample does not displace one.
+        stats.add(13, 20, Some(109));
+        assert_eq!(stats.recent_ms, (100..110).collect::<Vec<_>>());
+        stats.add(14, 105, Some(109));
+        assert_eq!(
+            stats.recent_ms,
+            [101, 102, 103, 104, 105, 105, 106, 107, 108, 109]
+        );
+        assert_eq!(stats.count, 15);
+    }
+
+    #[test]
+    fn timestamps_before_the_epoch_are_negative() {
+        let before = UNIX_EPOCH - Duration::from_millis(1500);
+        assert_eq!(signed_timestamp_ms(before), -1500);
+        assert_eq!(
+            signed_timestamp_ms(UNIX_EPOCH + Duration::from_millis(7)),
+            7
+        );
+    }
+
+    #[test]
     fn age_points_use_firefox_bucket_cutoffs_in_whole_days() {
         const DAY_MS: i64 = 86_400_000;
         let last_ms_of = |day: i64| (day + 1) * DAY_MS - 1;
