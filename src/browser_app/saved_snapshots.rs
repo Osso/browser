@@ -54,7 +54,7 @@ pub(crate) fn capture(automatic: bool, cx: &mut App) -> Result<Option<PathBuf>> 
         return Ok(None);
     };
     let store = store(cx);
-    if automatic && is_redundant(&snapshot, &store)? {
+    if is_redundant(&snapshot, &store)? {
         return Ok(None);
     }
     let path = store.write_capture(&snapshot)?;
@@ -120,7 +120,12 @@ fn pinned_tab_keys(windows: &[WindowSession]) -> BTreeSet<TabKey> {
         .collect()
 }
 
+/// An automatic capture adds nothing when the newest stored snapshot is a local
+/// capture with the same content. Manual captures are always kept.
 fn is_redundant(snapshot: &Snapshot, store: &Store) -> Result<bool> {
+    if !snapshot.automatic {
+        return Ok(false);
+    }
     let entries = store.list()?;
     let Some(entry) = entries.first() else {
         return Ok(false);
@@ -267,6 +272,9 @@ mod tests {
         assert!(!is_redundant(&next, &store).unwrap());
         store.write_capture(&saved).unwrap();
         assert!(is_redundant(&next, &store).unwrap());
+        next.automatic = false;
+        assert!(!is_redundant(&next, &store).unwrap());
+        next.automatic = true;
         next.windows[0].tabs[0].title = "Atlas".into();
         assert!(!is_redundant(&next, &store).unwrap());
         next.windows[0].tabs[0].title.clear();
