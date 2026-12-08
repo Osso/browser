@@ -96,7 +96,8 @@ def check_single(checks, seat, base):
         x = 2 * STYLE["MARGIN"] + seat_px(6) + STYLE["FAVICON"] // 2
         with Image.open(image) as screen:
             pixel = screen.convert("RGB").getpixel((x, y))
-        matched = pixel == FAVICON_COLOR and bool(re.search(r"\d\d:\d\d", clock))
+        # OCR sometimes drops the colon of the close time ("21:18" -> "2118").
+        matched = pixel == FAVICON_COLOR and bool(re.search(r"\d\d:?\d\d", clock))
         return matched, f"favicon={pixel}; time={clock!r}\n{text}"
 
     image = checks.check(seat, "Recently closed shows Birch with its favicon and close time", listed,
