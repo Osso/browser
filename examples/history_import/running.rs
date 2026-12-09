@@ -79,3 +79,60 @@ fn env_value(env: &[u8], prefix: &[u8]) -> Option<OsString> {
         .find_map(|field| field.strip_prefix(prefix))?;
     Some(OsStr::from_bytes(value).to_owned())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn fake_process(root: &Path, name: &str, comm: &[u8], environ: Option<&[u8]>) -> PathBuf {
+        let process = root.join(name);
+        fs::create_dir(&process).unwrap();
+        fs::write(process.join("comm"), comm).unwrap();
+        if let Some(environ) = environ {
+            fs::write(process.join("environ"), environ).unwrap();
+        }
+        std::os::unix::fs::symlink(root.join("work"), process.join("cwd")).unwrap();
+        process
+    }
+
+    #[test]
+    fn detects_browsers_by_their_resolved_history_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let history = root.join("work/data/browser/history.jsonl");
+        fs::create_dir_all(history.parent().unwrap()).unwrap();
+        fs::write(&history, "").unwrap();
+        let home_history = root.join("home/.local/share/browser/history.jsonl");
+        fs::create_dir_all(home_history.parent().unwrap()).unwrap();
+        fs::write(&home_history, "").unwrap();
+        let output = history.canonicalize().unwrap();
+        let home = format!("HOME={}\0XDG_DATA_HOME=\0", root.join("home").display());
+
+        for (index, (comm, environ, expected)) in [
+            (
+                &b"browser\n"[..],
+                Some(&b"HOME=/missing\0XDG_DATA_HOME=data\0"[..]),
+                true,
+            ),
+            (b"browser\n", Some(home.as_bytes()), false),
+            (b"browser\n", Some(b"XDG_DATA_HOME=elsewhere\0"), false),
+            (b"browser\n", Some(b"PATH=/usr/bin\0"), false),
+            (b"browser\n", None, false),
+            (b"firefox\n", Some(b"XDG_DATA_HOME=data\0"), false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let process = fake_process(root, &index.to_string(), comm, environ);
+            assert_eq!(
+                uses_history_file(&process, &output).unwrap(),
+                expected,
+                "{comm:?} {environ:?}"
+            );
+        }
+        let home_process = fake_process(root, "home-browser", b"browser\n", Some(home.as_bytes()));
+        let home_output = home_history.canonicalize().unwrap();
+        assert!(uses_history_file(&home_process, &home_output).unwrap());
+    }
+}
