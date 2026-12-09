@@ -455,6 +455,12 @@ mod tests {
             SiteConnection::Internal.for_address("https://example.com/"),
             SiteConnection::Unavailable
         );
+        // Other schemes are neither internal pages nor web sites.
+        let other = Url::parse("ftp://example.com/file").unwrap();
+        assert_eq!(
+            committed_connection(&other, None, true, true),
+            SiteConnection::Unavailable
+        );
     }
 
     #[test]
