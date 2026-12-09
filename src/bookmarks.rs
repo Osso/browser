@@ -735,6 +735,34 @@ mod tests {
     }
 
     #[test]
+    fn loading_rejects_changed_roots_and_child_index_gaps() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bookmarks.json");
+        let mut tree = Bookmarks::default();
+        let first = link(&mut tree, "First", "https://example.org/first");
+        link(&mut tree, "Second", "https://example.org/second");
+        fn node(tree: &mut Bookmarks, id: BookmarkId) -> &mut super::Node {
+            tree.nodes.iter_mut().find(|node| node.id == id).unwrap()
+        }
+
+        let mut renamed_root = tree.clone();
+        node(&mut renamed_root, MENU).title = "Renamed menu".into();
+        let mut gap = tree.clone();
+        node(&mut gap, first).index = 2;
+        for (broken, message) in [
+            (renamed_root, "invalid bookmark root".to_owned()),
+            (
+                gap,
+                format!("invalid child order in bookmark folder {OTHER}"),
+            ),
+        ] {
+            broken.save(&path).unwrap();
+            let error = Bookmarks::load(&path).unwrap_err();
+            assert_eq!(error.root_cause().to_string(), message);
+        }
+    }
+
+    #[test]
     fn deleting_a_bookmark_closes_only_its_sibling_gap_after_reordering() {
         let mut tree = Bookmarks::default();
         let a = link(&mut tree, "A", "https://example.test/a");
