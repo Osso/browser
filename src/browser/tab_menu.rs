@@ -924,6 +924,19 @@ mod tests {
             click(Action::SavePanelBookmarks(4, true), alt),
             Action::SavePanelBookmarks(4, true)
         ));
+        // A plain click runs each action unchanged.
+        assert!(matches!(
+            click(Action::EditPanel(4), plain),
+            Action::EditPanel(4)
+        ));
+        assert!(matches!(
+            click(Action::EditPanelInSidebar(4), plain),
+            Action::EditPanelInSidebar(4)
+        ));
+        assert!(matches!(
+            click(Action::SavePanelBookmarks(4, false), plain),
+            Action::SavePanelBookmarks(4, false)
+        ));
     }
 
     #[test]
