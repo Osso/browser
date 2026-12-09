@@ -2,7 +2,6 @@
 
 use std::sync::mpsc::SyncSender;
 
-use glib::translate::ToGlibPtr as _;
 use url::Url;
 use wpe_platform::{DisplayExt as _, Event, EventType, InputSource, Modifiers, ViewExt as _};
 use wpe_webkit::{WebView, WebViewExt as _};
@@ -234,7 +233,7 @@ fn send_key(web_view: &WebView, key: &str, reply: &SyncSender<Result<String, Str
     };
     let keycode = display
         .keymap()
-        .map(|keymap| keycode_for_keyval(&keymap, keyval))
+        .map(|keymap| super::keycode_for_keyval(&keymap, keyval))
         .unwrap_or_default();
     for event_type in [EventType::KeyboardKeyDown, EventType::KeyboardKeyUp] {
         let event = Event::keyboard_new(
@@ -311,29 +310,6 @@ fn character_keyval(key: &str) -> Option<u32> {
             0x0100_0000 + code
         },
     )
-}
-
-fn keycode_for_keyval(keymap: &wpe_platform::Keymap, keyval: u32) -> u32 {
-    let mut entries = std::ptr::null_mut();
-    let mut count = 0;
-    // SAFETY: WPE returns a g_malloc'd entry array which this function frees.
-    unsafe {
-        let found = wpe_platform::ffi::wpe_keymap_get_entries_for_keyval(
-            keymap.to_glib_none().0,
-            keyval,
-            &mut entries,
-            &mut count,
-        );
-        if found == 0 || entries.is_null() {
-            return 0;
-        }
-        let keycode = std::slice::from_raw_parts(entries, count as usize)
-            .iter()
-            .min_by_key(|entry| (entry.group, entry.level))
-            .map_or(0, |entry| entry.keycode);
-        glib::ffi::g_free(entries.cast());
-        keycode
-    }
 }
 
 fn answer(reply: &SyncSender<Result<String, String>>, result: Result<String, String>) {
