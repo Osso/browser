@@ -41,7 +41,6 @@ raw-window-handle = "0.6"
 url = "2"
 urlencoding = "2.1"
 # The presenter shares GPUI's libwayland connection (client_system).
-wayland-backend = { version = "0.3", features = ["client_system"] }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client"] }
 # Inspect fatal errors on the shared display even if GPUI returns before our reader.
