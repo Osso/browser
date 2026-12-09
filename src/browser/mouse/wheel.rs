@@ -567,6 +567,22 @@ mod tests {
         };
         let global = TabWheel::read(&prefs, WheelZone::Tabs, shift).unwrap();
         assert!(!global.global);
+        // Ctrl turns wrapping off when the preference turns it on.
+        prefs
+            .set("mouse.scrollThroughTabsCyclic", PrefValue::Bool(true))
+            .unwrap();
+        let control = Modifiers {
+            control: true,
+            ..Default::default()
+        };
+        assert!(read_cyclic(&prefs, Modifiers::default()));
+        assert!(!read_cyclic(&prefs, control));
+    }
+
+    fn read_cyclic(prefs: &crate::prefs::Prefs, modifiers: Modifiers) -> bool {
+        TabWheel::read(prefs, WheelZone::Tabs, modifiers)
+            .unwrap()
+            .cyclic
     }
 
     #[test]
