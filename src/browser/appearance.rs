@@ -322,6 +322,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn close_button_setting_reads_always_hover_and_none() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
+        let mut close = |value: &str| {
+            prefs
+                .set(
+                    "tabs.close_button",
+                    crate::prefs::PrefValue::Str(value.into()),
+                )
+                .unwrap();
+            Typography::read(&prefs).close
+        };
+        assert!(matches!(close("always"), CloseButton::Always));
+        assert!(matches!(close("none"), CloseButton::None));
+        assert!(matches!(close("hover"), CloseButton::Hover));
+    }
+
+    #[test]
     fn sidebar_defaults_keep_one_line_and_use_sideberys_medium_font() {
         let directory = tempfile::tempdir().unwrap();
         let mut prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();

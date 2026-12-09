@@ -88,3 +88,17 @@ pub(super) fn pin_title(tab: &TabState, editor: Option<impl IntoElement>) -> Div
         .pr(scaled_px(style::PINNED_SIZE))
         .child(title)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{PinLayout, PinPosition};
+
+    #[test]
+    fn pins_use_vertical_slots_in_list_mode_or_a_side_column() {
+        let layout = |position, list| PinLayout { position, list };
+        assert!(!layout(PinPosition::Top, false).vertical_slots());
+        assert!(layout(PinPosition::Top, true).vertical_slots());
+        assert!(layout(PinPosition::Left, false).vertical_slots());
+        assert!(layout(PinPosition::Right, false).vertical_slots());
+    }
+}
