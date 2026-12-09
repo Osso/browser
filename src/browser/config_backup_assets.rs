@@ -146,6 +146,20 @@ mod tests {
     }
 
     #[test]
+    fn an_unreadable_icon_cache_path_fails_instead_of_reading_as_empty() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("profile");
+        fs::write(&file, "not a directory").unwrap();
+        let session = file.join("session.json");
+        let cache = session.with_file_name("session-icons");
+        let error = read_favicons(&session).unwrap_err();
+        assert!(
+            error.starts_with(&format!("Read {}: ", cache.display())),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn restored_favicons_need_a_png_signature_as_well_as_a_matching_key() {
         let text = b"not a png";
         let icons = BTreeMap::from([(key(text), STANDARD.encode(text))]);
