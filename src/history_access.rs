@@ -85,6 +85,21 @@ mod tests {
     }
 
     #[test]
+    fn an_unsearchable_history_directory_is_an_error_not_a_missing_file() {
+        use std::os::unix::fs::PermissionsExt as _;
+        if unsafe { libc::geteuid() } == 0 {
+            return; // Root can ignore filesystem permissions.
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let locked = dir.path().join("locked");
+        fs::create_dir(&locked).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        let result = canonical_history_path(&locked.join("history.jsonl"));
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::PermissionDenied);
+    }
+
+    #[test]
     fn a_bare_missing_file_name_resolves_in_the_working_directory() {
         let name = "missing-history-access-test.jsonl";
         assert_eq!(
