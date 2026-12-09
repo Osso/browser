@@ -388,7 +388,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [ ] Creating a group asks for a title by default. Cancel leaves the tree unchanged; Create groups the selected branches. The **Don't ask again** option applies after Create. Group pages use a grid by default and offer a list layout (`tab_menu_check.py`: `tree`).
 - [x] Bulk reload limits simultaneous reloads to the configured number, five by default. Waiting tabs show a pending mark. If the operation queues tabs, a notice displays progress and can stop pending reloads without interrupting those already started (`tab_menu_check.py`: `reload_limit`; `tab_reload.rs`: reload slot test).
 - [x] Apply the first tab metadata update immediately. Buffer later updates until the original 150 ms deadline (configurable), then apply the latest value for each tab and field (`tab_menu_check.py`: `metadata_batch`).
-- [ ] Bulk reload includes folded descendants.
+- [x] Bulk reload includes folded descendants; an expanded target reloads only itself (`tab_reload.rs`: `bulk_reload_includes_folded_descendants_but_not_expanded_children`).
 - [x] Moving the active tab leaves the current panel visible by default (`tab_menu_check.py`: `move_active`).
 - [ ] Activation can switch the sidebar to a tab's panel and reveal the row immediately, on pointer exit, or not at all. Relative wheel activation can be rate-limited without delaying a direct tab click.
 - [ ] When added to the navigation bar, Collapse and Expand control the shown tab branches or bookmark folders. Neither button is in the default nav layout.

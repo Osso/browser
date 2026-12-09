@@ -4,6 +4,7 @@ use gpui_kit::{Context, Window};
 
 use super::{Browser, is_internal_url};
 use crate::engine::{Command, TabId};
+use crate::tabs::TabTree;
 
 #[derive(Default)]
 pub(super) struct ReloadQueue {
@@ -72,17 +73,7 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let targets: Vec<_> = ids
-            .iter()
-            .flat_map(|&id| {
-                if self.tree.is_folded(id) {
-                    self.tree.branch(id)
-                } else {
-                    vec![id]
-                }
-            })
-            .filter(|&id| self.has_reloadable_url(id))
-            .collect();
+        let targets = reload_targets(&self.tree, ids, |id| self.has_reloadable_url(id));
         self.tab_reload.enqueue(targets);
         self.start_queued_reloads(window, cx);
     }
@@ -168,9 +159,40 @@ impl Browser {
     }
 }
 
+/// A folded target reloads its whole hidden branch; an expanded one reloads only itself.
+fn reload_targets(tree: &TabTree, ids: &[TabId], reloadable: impl Fn(TabId) -> bool) -> Vec<TabId> {
+    ids.iter()
+        .flat_map(|&id| {
+            if tree.is_folded(id) {
+                tree.branch(id)
+            } else {
+                vec![id]
+            }
+        })
+        .filter(|&id| reloadable(id))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::ReloadQueue;
+    use super::TabTree;
+    use super::{ReloadQueue, reload_targets};
+    use crate::tabs::Placement;
+
+    #[test]
+    fn bulk_reload_includes_folded_descendants_but_not_expanded_children() {
+        let mut tree = TabTree::new();
+        tree.insert(1, 0, Placement::PanelEnd);
+        tree.insert(2, 0, Placement::LastChildOf(1));
+        tree.insert(3, 0, Placement::LastChildOf(2));
+        tree.insert(4, 0, Placement::LastChildOf(1));
+        tree.insert(5, 0, Placement::PanelEnd);
+        tree.insert(6, 0, Placement::LastChildOf(5));
+        tree.fold(1);
+        let internal = 4;
+        let targets = reload_targets(&tree, &[1, 5], |id| id != internal);
+        assert_eq!(targets, [1, 2, 3, 5]);
+    }
 
     #[test]
     fn reload_slots_wait_for_completion_and_do_not_duplicate_requests() {
