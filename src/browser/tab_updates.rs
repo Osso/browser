@@ -121,7 +121,19 @@ mod tests {
             muted: false,
         };
         let mut updates = TabUpdates::default();
-        for event in [title(1, "Old"), audio, title(2, "Other"), title(1, "New")] {
+        let favicon = |uri: &str| Event::Favicon {
+            tab: 1,
+            uri: Some(uri.into()),
+            png: None,
+        };
+        for event in [
+            title(1, "Old"),
+            audio,
+            favicon("old.ico"),
+            title(2, "Other"),
+            favicon("new.ico"),
+            title(1, "New"),
+        ] {
             let kind = RowUpdate::from_event(&event).unwrap();
             updates.buffer(kind, event);
         }
@@ -133,10 +145,21 @@ mod tests {
                     format!("title {tab} {title}")
                 }
                 (RowUpdate::Audio(tab), Event::Audio { .. }) => format!("audio {tab}"),
+                (RowUpdate::Favicon(tab), Event::Favicon { uri, .. }) => {
+                    format!("favicon {tab} {}", uri.as_deref().unwrap_or_default())
+                }
                 _ => "mismatch".into(),
             })
             .collect();
-        assert_eq!(pending, ["audio 1", "title 2 Other", "title 1 New"]);
+        assert_eq!(
+            pending,
+            [
+                "audio 1",
+                "title 2 Other",
+                "favicon 1 new.ico",
+                "title 1 New"
+            ]
+        );
         assert!(
             RowUpdate::from_event(&Event::Uri {
                 tab: 1,
