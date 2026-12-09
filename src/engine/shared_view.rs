@@ -336,7 +336,27 @@ fn origin(uri: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ClickRect, click_point, keyval, origin};
+    use super::{ClickRect, click_point, keyval, origin, page_result};
+
+    #[test]
+    fn page_results_confirm_edits_and_return_only_string_reads() {
+        let result = |operation, value| page_result(operation, value, None, 1.0);
+        // The page script returns `true` after it fills or types.
+        assert_eq!(result("fill", serde_json::json!(true)).unwrap(), "✓ Filled");
+        assert_eq!(result("type", serde_json::json!(true)).unwrap(), "✓ Typed");
+        assert_eq!(
+            result("title", serde_json::json!("Atlas")).unwrap(),
+            "Atlas"
+        );
+        assert_eq!(
+            result("text", serde_json::json!(true)).unwrap_err(),
+            "shared page returned a non-string result"
+        );
+        assert_eq!(
+            result("click", serde_json::json!({})).unwrap_err(),
+            "WPE page view is unavailable"
+        );
+    }
 
     #[test]
     fn origin_accepts_http_and_https_web_pages() {
