@@ -332,7 +332,7 @@ impl Browser {
                     .child(notice.detail.clone()),
             )
             .when(notice.action.in_progress(), |card| {
-                card.child(notice_progress_bar())
+                card.child(notice_progress_bar(appearance.accent()))
             })
             .child(self.render_notice_actions(notice, cx))
     }
@@ -392,7 +392,7 @@ fn close_notice_details(
     Some((details, ids))
 }
 
-fn notice_progress_bar() -> Div {
+fn notice_progress_bar(accent: Rgba) -> Div {
     div()
         .h(scaled_px(4.))
         .flex()
@@ -402,7 +402,7 @@ fn notice_progress_bar() -> Div {
             div()
                 .h_full()
                 .w(relative(INDETERMINATE_MARKER_WIDTH))
-                .bg(style::accent()),
+                .bg(accent),
         )
 }
 

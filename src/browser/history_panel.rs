@@ -430,7 +430,7 @@ impl HistoryPanel {
                 let selected = self
                     .selected
                     .is_some_and(|chosen| self.visit_rows[chosen] == index);
-                result_style(row, self.filtering(), selected)
+                result_style(row, self.filtering(), selected, style::accent())
             }
             HistoryRow::Repeat { id, count } => visit_rows::repeat_button(count, id, cx),
             HistoryRow::LoadMore => panel_row("history-more")

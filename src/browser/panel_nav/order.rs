@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use gpui_kit::*;
 
-use super::{Browser, NavControl, PanelDragPreview, style};
+use super::{Browser, NavControl, PanelDragPreview};
 use crate::panel_layout::nav_panel_id;
 use crate::tabs::PanelId;
 
@@ -99,12 +99,13 @@ impl Browser {
             })
         });
         let target = token.clone();
+        let accent = self.sidebar_appearance.accent();
         button
             .drag_over::<DraggedNavItem>(move |button, dragged, _, _| {
                 if target == dragged.0 {
                     return button;
                 }
-                button.border_1().border_color(style::accent())
+                button.border_1().border_color(accent)
             })
             .on_drop(cx.listener(move |this, dragged: &DraggedNavItem, _, cx| {
                 this.reorder_nav_items(&dragged.0, &token, cx);

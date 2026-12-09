@@ -186,12 +186,17 @@ impl SidebarSearch {
     }
 }
 
-pub(super) fn result_style(row: Stateful<Div>, matched: bool, selected: bool) -> Stateful<Div> {
-    row.when(matched, |row| row.text_color(style::accent()))
+pub(super) fn result_style(
+    row: Stateful<Div>,
+    matched: bool,
+    selected: bool,
+    accent: Rgba,
+) -> Stateful<Div> {
+    row.when(matched, |row| row.text_color(accent))
         .when(selected, |row| {
             row.bg(style::hover_overlay())
                 .border_1()
-                .border_color(style::accent())
+                .border_color(accent)
         })
 }
 

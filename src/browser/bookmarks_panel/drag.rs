@@ -77,7 +77,10 @@ impl Browser {
                 cx.new(|_| BookmarkDragPreview(title.clone()))
             })
         })
-        .map(|row| paint_drop_marker(row, id, self.bookmarks.marker))
+        .map(|row| {
+            let accent = self.sidebar_appearance.accent();
+            paint_drop_marker(row, id, self.bookmarks.marker, accent)
+        })
         .on_drag_move(
             cx.listener(move |this, event: &DragMoveEvent<SidebarTransfer>, _, cx| {
                 let SidebarTransfer::Bookmarks(ids) = event.drag(cx) else {
@@ -244,7 +247,12 @@ fn drop_anchor(target: Drop) -> BookmarkId {
     }
 }
 
-fn paint_drop_marker(row: Stateful<Div>, id: BookmarkId, marker: Option<Drop>) -> Stateful<Div> {
+fn paint_drop_marker(
+    row: Stateful<Div>,
+    id: BookmarkId,
+    marker: Option<Drop>,
+    accent: Rgba,
+) -> Stateful<Div> {
     let Some(marker) = marker.filter(|&target| drop_anchor(target) == id) else {
         return row;
     };
@@ -253,14 +261,11 @@ fn paint_drop_marker(row: Stateful<Div>, id: BookmarkId, marker: Option<Drop>) -
         .left_0()
         .right_0()
         .h(scaled_px(1.))
-        .bg(style::accent());
+        .bg(accent);
     match marker {
         Drop::Before(_) => row.child(line.top_0()),
         Drop::After(_) => row.child(line.bottom_0()),
-        Drop::Inside(_) => row
-            .bg(style::active_bg())
-            .border_1()
-            .border_color(style::accent()),
+        Drop::Inside(_) => row.bg(style::active_bg()).border_1().border_color(accent),
     }
 }
 

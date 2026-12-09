@@ -32,9 +32,10 @@ impl Browser {
         panel: PanelId,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let accent = self.sidebar_appearance.accent();
         button
-            .drag_over::<SidebarTransfer>(|style, _, _, _| {
-                style.border_1().border_color(super::style::accent())
+            .drag_over::<SidebarTransfer>(move |style, _, _, _| {
+                style.border_1().border_color(accent)
             })
             .on_drag_move(cx.listener(
                 move |this, event: &DragMoveEvent<SidebarTransfer>, window, cx| {

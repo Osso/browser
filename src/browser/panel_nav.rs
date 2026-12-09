@@ -233,7 +233,9 @@ impl Browser {
             .filter(|&count| count != 0);
         button
             .when(self.commands.selected_panel == Some(id), |button| {
-                button.border_1().border_color(style::accent())
+                button
+                    .border_1()
+                    .border_color(self.sidebar_appearance.accent())
             })
             .when_some(count, |button, count| {
                 button.child(count_badge(
@@ -243,7 +245,10 @@ impl Browser {
                 ))
             })
             .when_some(updates, |button, updates| {
-                button.child(panel_update_badge(updates))
+                button.child(panel_update_badge(
+                    updates,
+                    self.sidebar_appearance.accent(),
+                ))
             })
             .children(self.render_panel_audio(id, cx))
             .when(
@@ -260,10 +265,9 @@ impl Browser {
         picker: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let accent = self.sidebar_appearance.accent();
         button
-            .drag_over::<DraggedTab>(|style, _, _, _| {
-                style.border_1().border_color(style::accent())
-            })
+            .drag_over::<DraggedTab>(move |style, _, _, _| style.border_1().border_color(accent))
             .on_drag_move(cx.listener(
                 move |this, event: &DragMoveEvent<DraggedTab>, window, cx| {
                     this.update_nav_drag_hover(
@@ -398,7 +402,11 @@ impl Browser {
             self.commands
                 .selected_auxiliary
                 .is_some_and(|selected| Some(selected) == self.nav_target(Entry::Control(control))),
-            |button| button.border_1().border_color(style::accent()),
+            |button| {
+                button
+                    .border_1()
+                    .border_color(self.sidebar_appearance.accent())
+            },
         )
         .when(control == NavControl::AddPanel, |button| {
             button.on_mouse_up(
@@ -526,7 +534,11 @@ impl Browser {
         .when(
             self.commands.selected_auxiliary
                 == Some(PanelShortcutTarget::Auxiliary(id, panel.kind)),
-            |button| button.border_1().border_color(style::accent()),
+            |button| {
+                button
+                    .border_1()
+                    .border_color(self.sidebar_appearance.accent())
+            },
         )
         .on_mouse_up(
             MouseButton::Right,
@@ -646,13 +658,13 @@ fn render_panel_glyph(
     }
 }
 
-fn panel_update_badge(count: usize) -> Div {
+fn panel_update_badge(count: usize, accent: Rgba) -> Div {
     div()
         .absolute()
         .left_0()
         .top_0()
         .text_size(scaled_px(style::NAV_COUNT_FONT))
-        .text_color(style::accent())
+        .text_color(accent)
         .child(count.to_string())
 }
 

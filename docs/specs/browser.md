@@ -155,6 +155,7 @@ The `copy` and `canceled-copy` cases also verify a page selection copied to the 
 Local evidence (not tracked): `/tmp/firefox-sizes-live/measurements.md`, `pixel-measurements.log` and `compare.png` in the same directory; `/tmp/browser-chrome-size-deltas-kloagacr/measurements.md` for the toolbar and field comparison; `/tmp/browser-tab-pitch-0yds80cj/` for the baseline and corrected multi-row seat captures, logs and `results.json`.
 
 - [x] The tab sidebar supports Compact density and a light Plain theme (`appearance_check.py`: `chrome`).
+- [x] A light sidebar uses Sidebery's light accent `#146fd9` for drop markers, selection outlines, search matches and nav highlights; a dark sidebar keeps `#47cfff`. Browser chrome, configuration pages and the history panel keep the dark accent (`appearance.rs`: `light_palette_and_font_family_follow_preferences`).
 - [ ] Set the sidebar font size independently of the browser toolbar. Use Sidebery’s seven sizes and default to medium.
 - [x] Tab titles default to one line. Support word wrapping and character wrapping that preserves Unicode graphemes. Expand each row only for the lines it uses, up to the configured limit (`appearance_check.py`: `typography`; `appearance.rs`: typography tests).
 - [x] Tab close controls support Always and None in addition to default Hover (`appearance_check.py`: `typography`, `close-hidden`).

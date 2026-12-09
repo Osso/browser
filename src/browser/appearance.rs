@@ -24,6 +24,8 @@ const LIGHT_HOVER: u32 = 0x00000012;
 const LIGHT_INDENT: u32 = 0xcccccc;
 const LIGHT_YELLOW: u32 = 0xf7c500;
 const LIGHT_PURPLE: u32 = 0xaf51f5;
+/// Sidebery's `--status-active` on a light frame.
+const LIGHT_ACCENT: u32 = 0x146fd9;
 const DARK_SCROLLBAR: u32 = 0xffffff46;
 const LIGHT_SCROLLBAR: u32 = 0x00000046;
 
@@ -179,6 +181,11 @@ impl SidebarAppearance {
         } else {
             rgba(LIGHT_HOVER)
         }
+    }
+
+    /// Drop markers, selection and highlights (`--accent`).
+    pub fn accent(&self) -> Rgba {
+        self.palette(style::accent(), LIGHT_ACCENT)
     }
 
     pub fn indent_line(&self) -> Rgba {
@@ -470,6 +477,7 @@ mod tests {
         assert_eq!(light.tab_fg(true), rgb(LIGHT_ACTIVE_FG));
         assert_eq!(light.tab_fg(false), rgb(LIGHT_FRAME_FG));
         assert_eq!(light.hover_overlay(), rgba(LIGHT_HOVER));
+        assert_eq!(light.accent(), rgb(0x146fd9));
         assert_eq!(
             light.marker_color(ContainerColor::Toolbar),
             rgb(LIGHT_TOOLBAR_FG)
@@ -488,5 +496,6 @@ mod tests {
             style::container_color(ContainerColor::Purple)
         );
         assert_eq!(blank.frame_bg(), style::frame_bg());
+        assert_eq!(blank.accent(), style::accent());
     }
 }

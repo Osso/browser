@@ -84,13 +84,18 @@ pub(super) fn zone_at(bounds: Bounds<Pixels>, y: Pixels) -> Zone {
     }
 }
 
-fn pin_slot_marker(marker: Option<DropMarker>, id: TabId, column: bool) -> Option<Div> {
+fn pin_slot_marker(
+    marker: Option<DropMarker>,
+    id: TabId,
+    column: bool,
+    accent: Rgba,
+) -> Option<Div> {
     let edge = match marker {
         Some(DropMarker::Pinned(PinSlot::Before(tab))) if tab == id => false,
         Some(DropMarker::Pinned(PinSlot::After(tab))) if tab == id => true,
         _ => return None,
     };
-    let mark = div().absolute().bg(style::accent());
+    let mark = div().absolute().bg(accent);
     if column {
         return Some(
             mark.left_0()
@@ -109,14 +114,14 @@ fn pin_slot_marker(marker: Option<DropMarker>, id: TabId, column: bool) -> Optio
     )
 }
 
-fn selection_outline(active: bool) -> Div {
+fn selection_outline(active: bool, accent: Rgba) -> Div {
     div()
         .absolute()
         .inset_0()
         .rounded(scaled_px(style::RADIUS))
         .bg(style::active_bg())
         .border(scaled_px(if active { 2. } else { 1. }))
-        .border_color(style::accent())
+        .border_color(accent)
 }
 
 fn tab_color_mark(color: u32) -> Div {
@@ -280,7 +285,7 @@ impl Browser {
                         .border_1()
                         .border_dashed()
                         .border_color(if marked {
-                            style::accent()
+                            self.sidebar_appearance.accent()
                         } else {
                             style::indent_line()
                         }),
@@ -314,7 +319,7 @@ impl Browser {
             .when(layout.list, |row| row.w_full())
             .flex_none()
             .when(self.mouse.preselected == Some(id), |this| {
-                this.border_1().border_color(style::accent())
+                this.border_1().border_color(appearance.accent())
             })
             .child(pinned_favicon(appearance, tab, active))
             .when_some(tab.filter(|_| layout.list), |row, tab| {
@@ -338,13 +343,14 @@ impl Browser {
                 },
             )
             .when(self.selection.contains(id), |tile| {
-                tile.child(selection_outline(active))
+                tile.child(selection_outline(active, appearance.accent()))
             })
             .children(self.render_tab_adornments(id, tab, true))
             .children(pin_slot_marker(
                 self.drop_marker,
                 id,
                 layout.vertical_slots(),
+                appearance.accent(),
             ))
             .map(|this| self.register_tab_interactions(this, id, cx))
             .on_drag_move(cx.listener(
@@ -487,11 +493,15 @@ impl Browser {
             })
             .child(self.render_tab_body(row, active, tab, marker == Some(Zone::Inside), cx))
             .when(swept || self.mouse.preselected == Some(id), |this| {
-                this.border_1().border_color(style::accent())
+                this.border_1().border_color(appearance.accent())
             })
             .when_some(marker.zip(marker_level), |this, (zone, level)| match zone {
-                Zone::Before => this.child(drop_line(level, scaled_px(-appearance.margin))),
-                Zone::After => this.child(drop_line(level, px(0.)).top_full()),
+                Zone::Before => this.child(drop_line(
+                    level,
+                    scaled_px(-appearance.margin),
+                    appearance.accent(),
+                )),
+                Zone::After => this.child(drop_line(level, px(0.), appearance.accent()).top_full()),
                 Zone::Inside => this,
             })
             .map(|this| self.register_tab_interactions(this, id, cx))
@@ -555,10 +565,11 @@ impl Browser {
             .w_full()
             .min_h(scaled_px(self.sidebar_appearance.first_line_height()))
             .when(self.selection.contains(id), |body| {
-                body.child(selection_outline(active))
+                body.child(selection_outline(active, self.sidebar_appearance.accent()))
             })
             .when(drop_inside, |this| {
-                this.border_1().border_color(style::accent())
+                this.border_1()
+                    .border_color(self.sidebar_appearance.accent())
             })
             .child(self.render_tab_favicon(row, active, tab, cx))
             .when_some(tab.filter(|_| audible), |this, tab| {
@@ -581,7 +592,7 @@ impl Browser {
         let needle = self.sidebar_search.needle();
         let matched = needle.is_some_and(|needle| self.tab_matches_search(id, needle));
         let selected = self.sidebar_search.selected(&ResultKey::Tab(id));
-        result_style(body, matched, selected)
+        result_style(body, matched, selected, self.sidebar_appearance.accent())
     }
 
     fn tab_plate(&self, id: TabId, tab: Option<&TabState>, active: bool) -> Div {
@@ -1095,7 +1106,7 @@ fn level_line(appearance: &SidebarAppearance, level: usize, depth: usize) -> Div
 }
 
 /// The accent line where a dragged tab would be inserted at `level`.
-fn drop_line(level: usize, top: Pixels) -> Div {
+fn drop_line(level: usize, top: Pixels, accent: Rgba) -> Div {
     div()
         .absolute()
         .left(scaled_px(level as f32 * style::INDENT))
@@ -1103,7 +1114,7 @@ fn drop_line(level: usize, top: Pixels) -> Div {
         .top(top)
         .h(scaled_px(style::MARGIN))
         .rounded(scaled_px(1.))
-        .bg(style::accent())
+        .bg(accent)
 }
 
 #[cfg(test)]

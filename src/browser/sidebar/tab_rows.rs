@@ -178,7 +178,11 @@ impl Browser {
             .relative()
             .map(|area| mouse::register_blank_panel(area, cx))
             .when_some(level, |this, level| {
-                this.child(drop_line(level, scaled_px(-self.sidebar_appearance.margin)))
+                this.child(drop_line(
+                    level,
+                    scaled_px(-self.sidebar_appearance.margin),
+                    self.sidebar_appearance.accent(),
+                ))
             })
             .on_drag_move(
                 cx.listener(|this, event: &DragMoveEvent<DraggedTab>, _, cx| {

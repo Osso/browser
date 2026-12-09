@@ -274,13 +274,12 @@ impl Browser {
         index: Option<usize>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let accent = self.sidebar_appearance.accent();
         button
-            .drag_over::<DraggedShortcut>(|button, _, _, _| {
-                button.border_1().border_color(style::accent())
+            .drag_over::<DraggedShortcut>(move |button, _, _, _| {
+                button.border_1().border_color(accent)
             })
-            .drag_over::<DraggedTab>(|button, _, _, _| {
-                button.border_1().border_color(style::accent())
-            })
+            .drag_over::<DraggedTab>(move |button, _, _, _| button.border_1().border_color(accent))
             .on_drop(cx.listener(move |this, dragged: &DraggedShortcut, _, cx| {
                 this.move_shortcut(*dragged, panel, index, cx)
             }))
