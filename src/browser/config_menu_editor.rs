@@ -558,6 +558,33 @@ mod tests {
     }
 
     #[test]
+    fn edits_inside_a_submenu_change_only_that_submenu() {
+        let entries = read_layout(
+            TAB_LAYOUT,
+            r#"["pin",{"name":"More","items":["duplicate","close"]}]"#,
+        )
+        .unwrap();
+        let mut draft = Draft {
+            entries,
+            selected: vec![1, 0],
+        };
+        draft.apply(Change::Down, "").unwrap();
+        assert_eq!(draft.selected, [1, 1]);
+        draft.apply(Change::AddSeparator, "").unwrap();
+        assert_eq!(draft.selected, [1, 2]);
+        assert_eq!(
+            layout(&draft),
+            r#"["pin",{"name":"More","items":["close","duplicate","-"]}]"#
+        );
+        draft.selected = vec![1, 0];
+        draft.apply(Change::Remove, "").unwrap();
+        assert_eq!(
+            layout(&draft),
+            r#"["pin",{"name":"More","items":["duplicate","-"]}]"#
+        );
+    }
+
+    #[test]
     fn moves_stop_at_the_branch_edges_and_keep_the_entry_selected() {
         let mut draft = draft(vec![2]);
         draft.apply(Change::Down, "").unwrap();
