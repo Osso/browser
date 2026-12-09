@@ -617,3 +617,33 @@ fn popup_actions(
                 .on_click(cx.listener(move |this, _, window, cx| action(this, window, cx))),
         )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Bookmarks, Drop, Kind, bookmark_paste_target};
+    use crate::bookmarks::OTHER;
+
+    #[test]
+    fn paste_goes_inside_a_folder_and_after_any_other_entry() {
+        let mut tree = Bookmarks::default();
+        let folder = tree
+            .insert(OTHER, Kind::Folder, "Folder".into(), None, 1)
+            .unwrap();
+        let link = tree
+            .insert(
+                OTHER,
+                Kind::Bookmark,
+                "Link".into(),
+                Some("https://example.org".into()),
+                2,
+            )
+            .unwrap();
+        let separator = tree
+            .insert(OTHER, Kind::Separator, String::new(), None, 3)
+            .unwrap();
+        let target = |id| bookmark_paste_target(tree.node(id).unwrap());
+        assert!(matches!(target(folder), Drop::Inside(id) if id == folder));
+        assert!(matches!(target(link), Drop::After(id) if id == link));
+        assert!(matches!(target(separator), Drop::After(id) if id == separator));
+    }
+}
