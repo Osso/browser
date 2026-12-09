@@ -46,6 +46,8 @@ browser integration and the Enpass app specs below for the socket contracts.
 
 ### Agent-requested exact-account autofill
 
+**Blocked (known gap, user decision 2026-12-09):** `browser-cli enpass-fill` is always refused with "Enpass fill denied". Since `51dc6e6`, the browser runs inside the bwrap trust namespace ([browser spec](browser.md)). Inside it, the caller check in `src/shared_cli_peer.rs` cannot read `/proc/<caller>/exe` (EACCES), so it can never confirm the installed `browser-cli` and fails closed. The refusal is kept on purpose; do not relax the caller check. Lifting the block needs a design that verifies the caller outside the namespace.
+
 - [ ] An authenticated CLI request must specify one ordinary non-private tab, its exact committed origin, and one exact username. Reject a missing, navigating, ineligible, or mismatched document without contacting Enpass.
 - [ ] Before sending `agent_fill`, require exactly one visible, enabled, writable password field in the top-frame document. On approval, revalidate the same document, exact password field, and any associated username field. Reject new, replaced, hidden, or ambiguous targets.
 - [x] The paired browser can request an exact account and origin match from the unlocked vault without a separate fill approval. Unpaired processes cannot use this operation. Only a successful password reply for the requested username may fill. Do not use the native picker, simulate its actions, or fall back to another request.
