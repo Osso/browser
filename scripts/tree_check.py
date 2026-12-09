@@ -296,7 +296,8 @@ CASES = [
     (drag_hover, settings(dnd_outside="data")),
     (drag_modifier, settings(dnd_expand_modifier="shift", dnd_expand_delay=1600)),
     (panel_drop_start, settings(dnd_tab_to_panel_position="start", activate_last_on_panel_switch=False)),
-    (hover_switches_panel, ""),
+    # A cancelled drag ends over the page, which tears off after the delay in "win" mode.
+    (hover_switches_panel, settings(dnd_outside="data")),
     (hidden_panel_drop, ""),
     (sticky_ancestor, settings(sticky_ancestors=True, sticky_ancestors_limit="1")),
 ]
