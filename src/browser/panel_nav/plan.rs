@@ -57,6 +57,11 @@ impl Browser {
         let mut plan = NavPlan::build(&prefs, items, mode, |id| {
             self.is_nav_panel_hidden(id, &prefs)
         });
+        // The Agent panel appears only while agents have tabs in it, without a picker entry.
+        let agent = prefs.panel_layout().agent_panel();
+        if let Some(agent) = agent.filter(|&id| self.tree.panel_tab_ids(id, true).is_empty()) {
+            plan.omit(Entry::Panel(agent));
+        }
         match mode {
             NavMode::Inline => plan.limit_inline(),
             NavMode::Left | NavMode::Right => {
@@ -74,9 +79,7 @@ impl Browser {
         }
         let tabs = self.tree.panel_tab_ids(panel, true);
         if tabs.is_empty() {
-            // The Agent panel appears only while agents have tabs in it.
-            let agent = prefs.panel_layout().agent_panel() == Some(panel);
-            return agent || prefs.bool("sidebar.hide_empty_panels");
+            return prefs.bool("sidebar.hide_empty_panels");
         }
         prefs.bool("sidebar.hide_unloaded_panels") && tabs.iter().all(|&id| self.is_unloaded(id))
     }
@@ -120,6 +123,16 @@ impl NavPlan {
             _ => return,
         };
         self.visible.push(entry);
+    }
+
+    fn omit(&mut self, entry: Entry) {
+        for entries in [
+            &mut self.visible,
+            &mut self.hidden,
+            &mut self.configured_panels,
+        ] {
+            entries.retain(|&item| item != entry);
+        }
     }
 
     pub(super) fn add_entry(&mut self, entry: Entry, hidden: bool) {
@@ -269,7 +282,29 @@ mod tests {
         );
         assert!(all_visible.hidden.is_empty());
 
-        // The empty Agent panel (ID 4) is hidden and reachable from the picker.
+        let mut omitted = NavPlan::build(
+            &prefs,
+            nav_items(prefs.str("sidebar.nav_layout")).unwrap(),
+            NavMode::Inline,
+            |_| false,
+        );
+        omitted.omit(Panel(4));
+        omitted.limit_inline();
+        omitted.insert_picker();
+        assert_eq!(
+            omitted.visible,
+            [
+                Panel(0),
+                Panel(1),
+                Panel(2),
+                Panel(3),
+                Control(AddPanel),
+                Control(Settings)
+            ],
+            "an omitted panel adds no picker"
+        );
+        assert!(omitted.hidden.is_empty() && !omitted.configured_panels.contains(&Panel(4)));
+
         let one_hidden = inline_nav_plan(&prefs, |id| id == 4);
         assert_eq!(
             one_hidden.visible,
