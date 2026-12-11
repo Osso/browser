@@ -349,8 +349,9 @@ def run_seat(binary, out, profile, requests, actions, *, itp):
         finally:
             (out / "observations.json").write_text(json.dumps(check.observations, indent=2))
     log = logcheck(out)
-    require(f"webkit ITP enabled: [{', '.join([itp] * 3)}]" in log,
-            f"ITP did not apply to all three sessions; see {out / 'app.log'}")
+    # Default session, the two fixture containers and the permanent Agent container.
+    require(f"webkit ITP enabled: [{', '.join([itp] * 4)}]" in log,
+            f"ITP did not apply to all four sessions; see {out / 'app.log'}")
     require(not any(problem in log for problem in ("CRITICAL", "panicked", "ERROR browser")),
             f"browser reported an error in {out / 'app.log'}")
 

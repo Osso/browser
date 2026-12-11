@@ -82,6 +82,12 @@ def write_restored_session(session_path, origin):
     )
 
 
+def active_url(session_path):
+    """The saved active tab's URL; saved tab IDs are not runtime CLI IDs."""
+    window = read_session(session_path)["windows"][0]
+    return next(t["url"] for t in window["tabs"] if t["id"] == window["active_tab"])
+
+
 def history_text(out):
     path = out / "data/browser/history.jsonl"
     return path.read_text() if path.exists() else ""
@@ -156,7 +162,7 @@ def check_background_session(cli, seat, session_path, before):
         cli_command(cli, seat, "--session", "fixture", "tabs", "switch", "0")
     )
     require(
-        read_session(session_path)["windows"][0]["active_tab"] == before,
+        active_url(session_path) == before,
         "Binding a CLI session changed the browser's active tab",
     )
     marked = list_rows(cli, seat, "--session", "fixture")
@@ -181,7 +187,7 @@ def check_background_session(cli, seat, session_path, before):
     key = checked_output(session_call("get", "text", "#key"))
     require(key == "Enter", f"Unexpected key: {key!r}")
     require(
-        read_session(session_path)["windows"][0]["active_tab"] == before,
+        active_url(session_path) == before,
         "Background page interaction changed the browser's active tab",
     )
 
@@ -210,20 +216,19 @@ def check_new_tab(cli, seat, session_path, out, origin, before):
         == ["decoy.html", "agent-new.html"],
         f"The new tab must be listed after the decoy: {rows!r}",
     )
-    window = wait_for(
+    saved = wait_for(
         lambda: next(
             (
-                w
-                for w in [read_session(session_path)["windows"][0]]
-                if any(t["id"] == created["id"] for t in w["tabs"])
+                t
+                for t in read_session(session_path)["windows"][0]["tabs"]
+                if t["url"].endswith("/agent-new.html")
             ),
             None,
         ),
         "The new tab was not saved in the session",
     )
-    saved = next(t for t in window["tabs"] if t["id"] == created["id"])
     require(saved["panel"] == AGENT_PANEL, f"New tab saved outside Agent: {saved!r}")
-    require(window["active_tab"] == before, "tabs new changed the active tab")
+    require(active_url(session_path) == before, "tabs new changed the active tab")
     time.sleep(1)
     require(
         "/agent-new.html" not in history_text(out),
@@ -264,8 +269,12 @@ def check(out):
         with Seat([str(ROOT / "target/release/browser")], out, scale=1) as seat:
             cli = str(Path.home() / ".cargo/bin/browser-cli")
             decoy = check_agent_scope(cli, seat, session_path, out)
-            before = read_session(session_path)["windows"][0]["active_tab"]
-            require(before == 9, f"Restored active tab changed: {before!r}")
+            before = wait_for(
+                lambda: (
+                    (url := active_url(session_path)).endswith("/selected.html") and url
+                ),
+                "The restored active tab changed",
+            )
             check_background_session(cli, seat, session_path, before)
             created = check_new_tab(cli, seat, session_path, out, origin, before)
             check_private_exclusion(
