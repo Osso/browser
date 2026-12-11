@@ -18,6 +18,7 @@ from layout import (BOOKMARK_ROWS, BOOKMARKS_WITH_TOP_HISTORY, CONFIG_ROW_ACTION
 from panels_check import MAIN_COLOR, PREFS as PANEL_PREFS, prepare_profile, run_seat as run_panel_seat
 from sidebar_check import pixels, require, words
 from tab_menu_check import CONTAINER_PROFILE, CTRL, DocumentServer, Probe, menu_crop, text_positions
+from session_store import read_session
 
 PREFS = '''"panels.tabs.default_container" = "work"
 "windows.mark_window" = true
@@ -306,7 +307,7 @@ def main():
         try:
             run_seat(binary, first, server, first, check_moves)
             run_seat(binary, out / "restored", server, first, check_restored)
-            saved = json.loads((first / "data/browser/session.json").read_text())["windows"]
+            saved = read_session(first / "data/browser/session.json")["windows"]
             require(len(saved) == 1, "closing the last window did not leave one snapshot")
             last = saved[0]
             active = next(tab for tab in last["tabs"] if tab["id"] == last["active_tab"])

@@ -17,6 +17,7 @@ from layout import (BOTTOM_RECENT, DOCUMENT_CROP, NAV_HEIGHT, RECENT_ROWS, SCREE
 from seat import TARGET, Seat
 from sidebar_check import PARK, pixels, require
 from tab_menu_check import CTRL, CONTAINER_PROFILE, DocumentServer, Probe, text_positions
+from session_store import read_session
 
 MAIN_COLOR = (55, 173, 255)
 REDDIT_COLOR = (192, 113, 252)
@@ -323,7 +324,7 @@ def check_site_route_and_group(probe, profile):
     probe.seat.run("niri", "msg", "action", "close-window")
     probe.seat.wait_for_app_exit()
 
-    saved = json.loads((profile / "data/browser/session.json").read_text())["windows"][0]
+    saved = read_session(profile / "data/browser/session.json")["windows"][0]
     group = next(tab for tab in saved["tabs"] if tab["url"] == "about:group")
     atlas = next(tab for tab in saved["tabs"] if tab["url"] == probe.server.url("Atlas"))
     birch = next(tab for tab in saved["tabs"] if tab["url"] == probe.server.url("Birch"))
@@ -353,7 +354,7 @@ def check_remote_group_move(probe, profile):
     require(probe.server.count("Atlas") == original_loads, "remote group move reloaded the live page")
     probe.seat.run("niri", "msg", "action", "close-window")
     probe.seat.wait_for_app_exit()
-    saved = json.loads((profile / "data/browser/session.json").read_text())["windows"][0]
+    saved = read_session(profile / "data/browser/session.json")["windows"][0]
     group = next(tab for tab in saved["tabs"] if tab["url"] == "about:group")
     atlas = next(tab for tab in saved["tabs"] if tab["url"] == probe.server.url("Atlas"))
     require(atlas["parent"] == group["id"], saved)
@@ -447,7 +448,7 @@ def check_row_drop_container(probe, profile):
     probe.page("Atlas document")
     probe.seat.run("niri", "msg", "action", "close-window")
     probe.seat.wait_for_app_exit()
-    saved = json.loads((profile / "data/browser/session.json").read_text())["windows"][0]
+    saved = read_session(profile / "data/browser/session.json")["windows"][0]
     atlas = next(tab for tab in saved["tabs"] if tab["url"] == probe.server.url("Atlas"))
     birch = next(tab for tab in saved["tabs"] if tab["url"] == probe.server.url("Birch"))
     require(atlas["parent"] == birch["id"] and atlas["container"] == "work", saved)
@@ -523,7 +524,7 @@ def check_vertical_overflow(probe, profile):
     probe.text_at("Atlas", (rail_width, SIDEBAR_TOP, SIDEBAR_WIDTH - rail_width, TAB_PITCH))
     probe.seat.run("niri", "msg", "action", "close-window")
     probe.seat.wait_for_app_exit()
-    session = json.loads((profile / "data/browser/session.json").read_text())["windows"][0]
+    session = read_session(profile / "data/browser/session.json")["windows"][0]
     atlas = next(tab for tab in session["tabs"] if tab["url"] == probe.server.url("Atlas"))
     require(atlas["panel"] == session["active_panel"] == "panel-21", session)
 

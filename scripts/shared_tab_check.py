@@ -9,6 +9,7 @@ from pathlib import Path
 
 from links_check import navigate
 from seat import ROOT, Seat, serve_fixtures
+from session_store import read_session
 
 
 class RequestHandler(http.server.SimpleHTTPRequestHandler):
@@ -30,10 +31,6 @@ def require(condition, detail):
 def checked_output(result):
     require(result.returncode == 0, f"{result.args}: {result.stderr}")
     return result.stdout.strip()
-
-
-def read_session(path):
-    return json.loads(path.read_text())
 
 
 def cli_command(cli, seat, *args):

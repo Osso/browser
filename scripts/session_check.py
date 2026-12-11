@@ -1,12 +1,14 @@
 """Verify browser session restore in a private cage + nested niri seat.
 
-From scripts/: python session_check.py OUT [--case restore|certificates|perf]
+From scripts/: python session_check.py OUT [--case restore|crash|certificates|perf]
 Build first: cargo build --bin browser --example vpointer. Set CARGO_TARGET_DIR only for a custom build directory.
 """
 
 import argparse
 import json
+import os
 import re
+import signal
 import subprocess
 from pathlib import Path
 from statistics import median, quantiles
@@ -21,6 +23,7 @@ from containers_check import ORANGE
 from layout import (DOCUMENT_CROP, FIRST_PINNED_TILE, MARGIN, PINNED_ROW_SHIFT,
                     SCREEN_HEIGHT, SIDEBAR_WIDTH, STYLE, TAB_LIST_TOP, TAB_PITCH,
                     panel_nav_count_box, panel_nav_slot, tab_row)
+from session_store import last_write_ns, read_session, session_files
 from sidebar_check import digit, pixels, require, words
 from tab_menu_check import (BLUE, CONTAINER_PROFILE, TITLES, DocumentServer,
                             Probe, new_child, text_positions)
@@ -60,6 +63,7 @@ class SessionProbe(Probe):
 
 
 def session_path(profile):
+    """The legacy JSON path that fixtures write; the browser imports it into session.sqlite."""
     return profile / "data/browser/session.json"
 
 
@@ -68,7 +72,7 @@ def profile_env(profile):
 
 
 def window_state(profile):
-    return json.loads(session_path(profile).read_text())["windows"][0]
+    return read_session(session_path(profile))["windows"][0]
 
 
 def wait_until(predicate, message, timeout=8, interval=.04):
@@ -134,13 +138,20 @@ def populate(binary, out, profile, server):
         probe.navigate("Birch", new=True)
         probe.navigate("Amber", new=True)
         probe.rows("Birch", "Amber")
-        path = session_path(profile)
-        wait_until(lambda: path.exists() and active_title(window_state(profile)) == "Amber",
+        wait_until(lambda: saved_active_title(profile) == "Amber",
                    "the debounce did not persist the open window")
-        before = path.stat().st_mtime_ns
+        before = last_write_ns(session_path(profile))
         private.click(*restored_row(0))
-        require(path.stat().st_mtime_ns == before, "session write did not debounce the tab switch")
+        require(last_write_ns(session_path(profile)) == before,
+                "session write did not debounce the tab switch")
         close_window(private)
+
+
+def saved_active_title(profile):
+    try:
+        return active_title(window_state(profile))
+    except (FileNotFoundError, IndexError, StopIteration):
+        return None
 
 
 def active_title(window):
@@ -230,7 +241,7 @@ def restart(binary, out, profile, server, before):
 def verify_disabled(binary, out, profile, server):
     prefs = profile / "config/browser/prefs.toml"
     prefs.write_text(PREFS + "[session]\nrestore = false\n")
-    previous = session_path(profile).read_bytes()
+    previous = session_files(session_path(profile))
     before = counts(server)
     with seat.Seat([str(binary)], out, env=profile_env(profile), scale=1) as private:
         private.wait_for_window("browser")
@@ -239,7 +250,7 @@ def verify_disabled(binary, out, profile, server):
         probe.wait("starts-fresh", lambda image: next(iter(text_positions(image, "New Tab", box)), None))
         close_window(private)
     require(counts(server) == before, "session.restore=false opened a saved document")
-    require(session_path(profile).read_bytes() == previous, "disabled restore overwrote the session")
+    require(session_files(session_path(profile)) == previous, "disabled restore overwrote the session")
 
 
 def restore_case(binary, out):
@@ -260,6 +271,44 @@ def restore_case(binary, out):
             restart(binary, out / "after", profile, server, before)
             verify_disabled(binary, out / "disabled", profile, server)
             return {"result": "pass", "before_restart": before, "after_restart": counts(server)}
+        finally:
+            server.shutdown()
+
+
+def kill_browser(private):
+    (pid,) = [window["pid"] for window in json.loads(private.run("niri", "msg", "--json", "windows"))
+              if window["app_id"] == "browser"]
+    os.kill(pid, signal.SIGKILL)
+    wait_until(lambda: private._app_exit_status() is not None, "the killed browser did not exit")
+    require(private._app_exit_status() != 0, "the killed browser reported a clean exit")
+
+
+def crash_case(binary, out):
+    """An abrupt exit keeps every change that the session debounce already committed."""
+    profile = out / "profile"
+    (profile / "config/browser").mkdir(parents=True)
+    (profile / "config/browser/prefs.toml").write_text(PREFS)
+    with DocumentServer() as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            with seat.Seat([str(binary)], out / "before", env=profile_env(profile), scale=1) as private:
+                private.wait_for_window("browser")
+                probe = SessionProbe(private, server)
+                probe.navigate("Atlas")
+                probe.navigate("Birch", new=True)
+                probe.rows("Atlas", "Birch")
+                wait_until(lambda: saved_active_title(profile) == "Birch",
+                           "the debounce did not commit the second tab")
+                kill_browser(private)
+            before = counts(server)
+            with seat.Seat([str(binary)], out / "after", env=profile_env(profile), scale=1) as private:
+                private.wait_for_window("browser")
+                probe = SessionProbe(private, server)
+                probe.rows("Atlas", "Birch")
+                probe.page("Birch document")
+                close_window(private)
+            require(counts(server)["Atlas"] == before["Atlas"], "restart loaded the inactive tab")
+            return {"result": "pass", "tabs": [tab["title"] for tab in window_state(profile)["tabs"]]}
         finally:
             server.shutdown()
 
@@ -369,13 +418,14 @@ def perf_case(binary, out):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
-    parser.add_argument("--case", action="append", choices=("restore", "certificates", "perf"),
+    parser.add_argument("--case", action="append", choices=("restore", "crash", "certificates", "perf"),
                         help="run each selected case once, in the order given")
     args = parser.parse_args()
     target = seat.TARGET.resolve() / "debug"
     binary = target / "browser"
     require(binary.is_file() and seat.VPOINTER.is_file(), f"build browser and vpointer in {target}")
-    cases = {"restore": restore_case, "certificates": certificates_case, "perf": perf_case}
+    cases = {"restore": restore_case, "crash": crash_case, "certificates": certificates_case,
+             "perf": perf_case}
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     results = {}

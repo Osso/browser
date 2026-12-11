@@ -1,7 +1,6 @@
 """Run: python scripts/webdriver_close_check.py (release browser, debug vpointer)."""
 
 from contextlib import contextmanager
-import json
 from pathlib import Path
 import socket
 from tempfile import TemporaryDirectory
@@ -11,6 +10,7 @@ import unittest
 from layout import MARGIN, STYLE, tab_row
 from seat import ROOT, Seat, serve_fixtures
 from webdriver_fixture import wait_for_driver, webdriver_request
+from session_store import read_session
 
 BROWSER = ROOT / "target/release/browser"
 DRIVER = Path("/usr/bin/WPEWebDriver")
@@ -82,12 +82,12 @@ class WebDriverCloseTest(unittest.TestCase):
         while time.monotonic() < deadline:
             paths = list(
                 profile_root.glob(
-                    "browser-automation-*/XDG_DATA_HOME/browser/session.json"
+                    "browser-automation-*/XDG_DATA_HOME/browser/session.sqlite"
                 )
             )
             if paths:
                 self.assertEqual(len(paths), 1)
-                tabs = json.loads(paths[0].read_text())["windows"][0]["tabs"]
+                tabs = read_session(paths[0])["windows"][0]["tabs"]
                 if predicate(tabs):
                     return tabs
             time.sleep(0.1)

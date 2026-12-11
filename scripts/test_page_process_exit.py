@@ -21,6 +21,7 @@ from history_check import history_path, read_visit_titles
 from links_check import navigate, wait_for
 from seat import FixtureServer, Seat, TARGET, seat_processes, serve_fixtures
 from sidebar_check import words
+from session_store import read_session
 
 
 def is_web_process(pid):
@@ -297,7 +298,7 @@ class PageExitTest(unittest.TestCase):
             self.assertEqual(server.counts(), {victim: 1, destination: 1})
             seat.run("niri", "msg", "action", "close-window")
             seat.wait_for_app_exit()
-            session = json.loads((seat.out / "data/browser/session.json").read_bytes())
+            session = read_session(seat.out / "data/browser/session.json")
             (tab,) = session["windows"][0]["tabs"]
             self.assertEqual(tab["url"], server.url(destination))
 
@@ -362,7 +363,7 @@ class PageExitTest(unittest.TestCase):
                 wait_for(profile, "web process terminated:")
                 seat.run("niri", "msg", "action", "close-window")
                 seat.wait_for_app_exit()
-            session = json.loads((profile / "data/browser/session.json").read_bytes())
+            session = read_session(profile / "data/browser/session.json")
             (tab,) = session["windows"][0]["tabs"]
             self.assertEqual((tab["url"], tab["title"]), (url, "Input Probe"))
             self.assertTrue(tab["history"])
@@ -395,7 +396,7 @@ class PageExitTest(unittest.TestCase):
                 wait_for_text(seat, "NEXT DOCUMENT")
                 seat.run("niri", "msg", "action", "close-window")
                 seat.wait_for_app_exit()
-            session = json.loads((profile / "data/browser/session.json").read_bytes())
+            session = read_session(profile / "data/browser/session.json")
             (tab,) = session["windows"][0]["tabs"]
             self.assertEqual((tab["url"], tab["title"]), (f"{base}/next.html", ""))
 

@@ -430,7 +430,9 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 
 - [x] `session.restore` defaults to on. Turning it off in `about:config` skips reading and writing the session without deleting the last saved session (`session_check.py`: restore and disabled profiles).
 - [x] If an already loaded page loses its WebKit process, replace its frozen content with a “Page stopped” message and a Reload button. Do not reload automatically. The address bar still lets the user copy the full URL, including its fragment, or navigate elsewhere without reloading the stopped document. If a background page stops, the foreground page remains visible and scrollable without reselecting its tab. Retain the stopped page’s URL, title, and navigation history in the saved session. After a normal close and restart, the restored page scrolls and Back opens the preceding document. Manual reload also restores scrolling without a restart (`test_page_process_exit.py`).
-- [x] Open windows are saved atomically to `$XDG_DATA_HOME/browser/session.json` after about 1.5 seconds without changes and on normal quit. The file has one snapshot per open window. If the rename fails, leave the destination unchanged and remove the temporary file. A subsequent directory-sync error can be reported after the destination has already been replaced (`session.rs` atomic replacement tests; `session_check.py` normal exit before the debounce expires).
+- [x] Open windows are saved to the SQLite database `$XDG_DATA_HOME/browser/session.sqlite` about 0.25 seconds after the last change and on normal quit. Each save is one WAL transaction (`synchronous=FULL`) that writes only changed tab, panel and window rows. An abrupt exit keeps the last committed session (`session/database_tests.rs`; `session_check.py --case crash` kills the browser and restores both tabs).
+- [x] A database that cannot be opened, fails `quick_check`, or has a newer schema is moved aside as `session.sqlite.corrupt-<unix seconds>` with its WAL, the error is logged, and the browser starts with a new session. It never overwrites the unreadable file (`an_unreadable_database_is_moved_aside_and_never_overwritten`, `a_newer_schema_is_moved_aside_instead_of_rewritten`).
+- [x] When no database exists, import `session.json` from earlier versions once and rename it to `session.json.imported`. An unreadable `session.json` is logged and left unchanged (`a_legacy_json_session_is_imported_once`, `an_unreadable_legacy_session_is_left_unchanged`).
 - [x] The restored window keeps stable panel IDs, the active panel and tab, each panel's last active tab, and tab order, parents, folds, pins, containers, custom titles and colors, URLs, titles and cached favicons (`session_check.py`: three-panel restart; `session_nodes.rs`: restored preorder and nested folds).
 - [x] The active tab in each restored window creates a WebView at startup. Tabs explicitly marked **Keep loaded** also load in the background without becoming active. Other tabs show their saved labels and icons without visiting their URLs until activation. Activated tabs keep their back/forward history (`session_check.py`: startup request counts, one view with 4,000 tabs, Back and Forward; `scripts/keep_loaded_check.py`: marked and unmarked tabs across restarts).
 - [x] A 4,000-tab session shows its first frame within two seconds in the private test seat. The sidebar creates only the visible rows and a small buffer while scrolling (`session_check.py`: startup and wheel-to-painted-frame timing).
@@ -610,7 +612,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - `src/browser/private_windows.rs` — private chrome and reopen actions that keep the tabs but not their storage or back/forward history
 - `src/engine/windows.rs` — window-scoped views, viewport sizing and previews
 - `src/engine.rs`, `src/engine/tab_unload.rs` — WebKit thread: views, input dispatch, tab lifecycle and unloaded session state
-- `src/session.rs`, `src/browser/previous_session.rs` — session file, favicon cache, debounced saves, and startup restoration
+- `src/session.rs`, `src/session/database.rs`, `src/browser_app/session_store.rs`, `src/browser/previous_session.rs` — SQLite session database, legacy JSON import, favicon cache, debounced saves, and startup restoration
 - `src/engine/session_history.rs` — WebKit back/forward state capture and decoding
 - `src/tabs/session_nodes.rs` — ordered tree restoration
 - `src/browser/sidebar/tab_rows.rs` — virtual tab rows, including tab search results
@@ -679,7 +681,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - `scripts/windows_check.py` — private seat; window creation and closure, window picker, live tab moves and per-window restore
 - `scripts/private_windows_check.py` — private seat; cookie isolation, private chrome, history, closed tabs, session restore, and opposite-window menu actions
 - `scripts/window_drag_check.py` — private seat; outside tear-off, bookmark hover, and the stationary-release probe for Wayland pointer routing
-- `src/session.rs` — session file round trip and atomic replacement failure
+- `src/session.rs`, `src/session/database_tests.rs` — favicon cache, atomic file replacement, session database round trip, incremental writes, import, and unreadable-database quarantine
 - `scripts/session_check.py` — private seat; process restart, lazy navigation, Back, and 4,000-tab startup and scrolling
 - `scripts/snapshots_check.py` — private seat; snapshot capture, private exclusion, file operations, restore after restart, automatic pruning and export
 - `src/snapshots/tests.rs` — snapshot storage separation, retention, selected-tree remapping, defaults, and Markdown

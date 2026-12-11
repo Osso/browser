@@ -29,6 +29,7 @@ from layout import (
 )
 from seat import FIXTURES, Seat, serve_fixtures
 from tab_menu_check import text_positions
+from session_store import read_session
 
 FAVICON_COLOR = (24, 229, 183)
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
@@ -295,7 +296,7 @@ def check_open_selection(checks, seat, base):
     )
 
     def only_cedar(_):
-        state = json.loads((seat.out / "data/browser/session.json").read_bytes())[
+        state = read_session(seat.out / "data/browser/session.json")[
             "windows"
         ][0]
         tabs = state["tabs"]

@@ -74,6 +74,7 @@ struct BrowserApp {
     bookmarks: Entity<BookmarkStore>,
     engine: Option<Rc<Engine>>,
     windows: BTreeMap<u64, BrowserWindow>,
+    session_db: Option<crate::session::SessionDb>,
     session_save: Option<Task<()>>,
     snapshot_timer: Option<Task<()>>,
     snapshot_viewer: Option<saved_snapshots::ViewerWindow>,
@@ -82,7 +83,10 @@ struct BrowserApp {
 impl Global for BrowserApp {}
 
 pub(crate) fn start(profile: Profile, cx: &mut App) -> Result<()> {
-    let saved = session_store::read_windows(&profile);
+    let session_db = session_store::open_session(&profile);
+    let saved = session_db
+        .as_ref()
+        .map_or_else(Vec::new, |database| database.windows().to_vec());
     let eager_bookmarks = !profile
         .prefs
         .borrow()
@@ -94,6 +98,7 @@ pub(crate) fn start(profile: Profile, cx: &mut App) -> Result<()> {
         bookmarks,
         engine: None,
         windows: BTreeMap::new(),
+        session_db,
         session_save: None,
         snapshot_timer: None,
         snapshot_viewer: None,

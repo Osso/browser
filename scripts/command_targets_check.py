@@ -1,7 +1,6 @@
 """Verify sidebar key-command targets in the private headless seat."""
 
 import argparse
-import json
 import re
 import tomllib
 from pathlib import Path
@@ -10,6 +9,7 @@ from keys_check import CHORD, PANEL_OPTIONS, clipboard_becomes, sidebar_has
 from layout import CONFIG_FILTER, CONFIG_ROW_ACTION, STYLE, sidebar_button
 from mouse_check import PANEL_FIXTURE, TREE_CHORDS, run_case
 from seat import TARGET, serve_fixtures
+from session_store import read_session
 
 TARGET_KEYS = {
     **PANEL_OPTIONS,
@@ -163,7 +163,7 @@ def move_keeps_selected_panel(check, _):
 def session_window(check):
     path = check.seat.out / "data/browser/session.json"
     try:
-        return json.loads(path.read_text())["windows"][0]
+        return read_session(path)["windows"][0]
     except FileNotFoundError:
         return {"tabs": [], "active_tab": None}
 

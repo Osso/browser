@@ -3,12 +3,16 @@
 use std::env;
 use std::ffi::OsString;
 use std::fs::{self, File};
-use std::io::{self, BufReader, BufWriter, Write};
+use std::io::{self, BufReader, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+
+mod database;
+
+pub use database::SessionDb;
 
 pub type TabId = u64;
 
@@ -19,6 +23,7 @@ pub(crate) fn session_panel_key(id: crate::tabs::PanelId) -> String {
         .map_or_else(|| format!("panel-{id}"), |key| (*key).to_owned())
 }
 
+/// The JSON session written by earlier versions, read once for import.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionFile {
     pub windows: Vec<WindowSession>,
@@ -75,15 +80,6 @@ impl SessionFile {
             .with_context(|| format!("decode {}", path.display()))
             .map(Some)
     }
-
-    pub fn write(&self, path: &Path) -> Result<()> {
-        write_atomic(path, |file| {
-            let mut writer = BufWriter::new(file);
-            serde_json::to_writer(&mut writer, self)?;
-            writer.flush()?;
-            Ok(())
-        })
-    }
 }
 
 pub fn default_path() -> Result<PathBuf> {
@@ -93,7 +89,7 @@ pub fn default_path() -> Result<PathBuf> {
         ".local/share",
     )
     .context("HOME is not set")?;
-    Ok(dir.join("browser/session.json"))
+    Ok(dir.join("browser/session.sqlite"))
 }
 
 /// An XDG base directory; like an unset variable, an empty one selects the default under HOME.
@@ -165,53 +161,17 @@ mod tests {
     }
 
     #[test]
-    fn round_trips_window_state_and_replaces_the_previous_session() -> Result<()> {
+    fn favicons_are_cached_beside_the_session_under_validated_keys() -> Result<()> {
         let dir = tempfile::tempdir()?;
-        let path = dir.path().join("browser/session.json");
-        assert_eq!(SessionFile::read(&path)?, None);
-        const CUSTOM_COLOR: u32 = 0x00aabb;
-        let panel = "research".to_owned();
-        let tab = TabSession {
-            id: 12,
-            panel: panel.clone(),
-            parent: Some(11),
-            pinned: false,
-            folded: false,
-            keep_loaded: true,
-            linked_pin: Some(9),
-            container: Some("study".into()),
-            custom_title: Some("Read later".into()),
-            color: Some(CUSTOM_COLOR),
-            url: "https://example.org/research".into(),
-            title: "Research notes".into(),
-            favicon_key: Some(cache_favicon(&path, b"icon contents")?),
-            history: Some("AQID".into()),
-        };
-        let key = tab.favicon_key.as_deref().unwrap();
+        let path = dir.path().join("browser/session.sqlite");
+        let key = cache_favicon(&path, b"icon contents")?;
         assert_eq!(
-            fs::read(favicon_path(&path, key).unwrap())?,
+            fs::read(dir.path().join(format!("browser/session-icons/{key}.png")))?,
             b"icon contents"
         );
-        assert!(favicon_path(&path, "../../session.json").is_none());
+        assert!(favicon_path(&path, "../../session.sqlite").is_none());
         assert!(favicon_path(&path, &"a".repeat(65)).is_none());
         assert!(favicon_path(&path, &"g".repeat(64)).is_none());
-        let file = SessionFile {
-            windows: vec![WindowSession {
-                active_panel: panel.clone(),
-                active_tab: Some(12),
-                panels: vec![PanelSession {
-                    id: panel,
-                    active_tab: Some(12),
-                    hidden: false,
-                }],
-                tabs: vec![tab],
-            }],
-        };
-        file.write(&path)?;
-        assert_eq!(SessionFile::read(&path)?, Some(file));
-        let replacement = SessionFile { windows: vec![] };
-        replacement.write(&path)?;
-        assert_eq!(SessionFile::read(&path)?, Some(replacement));
         Ok(())
     }
 
@@ -276,28 +236,6 @@ mod tests {
             second
         );
         assert_eq!(fs::read_dir(first_path.parent().unwrap())?.count(), 2);
-        Ok(())
-    }
-
-    #[test]
-    fn failed_session_replacement_cleans_up_and_can_be_retried() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let path = dir.path().join("session.json");
-        fs::create_dir(&path)?;
-        let marker = path.join("keep");
-        fs::write(&marker, "keep this directory intact")?;
-        let session = SessionFile { windows: vec![] };
-
-        let error = session.write(&path).unwrap_err();
-        assert_eq!(error.to_string(), format!("write {}", path.display()));
-        assert_eq!(fs::read_to_string(&marker)?, "keep this directory intact");
-        assert_eq!(fs::read_dir(dir.path())?.count(), 1);
-
-        fs::remove_file(marker)?;
-        fs::remove_dir(&path)?;
-        session.write(&path)?;
-        assert_eq!(SessionFile::read(&path)?, Some(session));
-        assert_eq!(fs::read_dir(dir.path())?.count(), 1);
         Ok(())
     }
 

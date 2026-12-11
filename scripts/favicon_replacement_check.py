@@ -18,6 +18,7 @@ from PIL import Image
 
 from layout import FIRST_PINNED_TILE, ROOT
 from seat import FIXTURES, Seat
+from session_store import read_session
 
 SVG_COLOR = (17, 156, 87)
 INITIAL = (232, 48, 48)
@@ -92,7 +93,7 @@ def wait_for_pixels(session_path, url, expected, label, timeout=15):
     last_url = last_key = None
     while time.monotonic() < deadline:
         try:
-            saved = json.loads(session_path.read_text())
+            saved = read_session(session_path)
             tab = saved["windows"][0]["tabs"][0]
             last_url, last_key = tab["url"], tab.get("favicon_key")
             if tab.get("pinned") and last_url == url and last_key:
@@ -104,7 +105,7 @@ def wait_for_pixels(session_path, url, expected, label, timeout=15):
                     for count, color in colors
                 ):
                     return last_key
-        except (FileNotFoundError, json.JSONDecodeError, KeyError):
+        except (FileNotFoundError, IndexError, KeyError):
             pass
         time.sleep(0.1)
     raise AssertionError(

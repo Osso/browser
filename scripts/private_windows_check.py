@@ -1,7 +1,6 @@
 """Exercise private-window isolation and menu actions in the headless seat."""
 
 import argparse
-import json
 from pathlib import Path
 from threading import Thread
 
@@ -16,6 +15,7 @@ from sidebar_check import require
 from tab_menu_check import CTRL, CONTAINER_PROFILE, DocumentServer
 from windows_check import (PREFS, browser_windows, close, dimensions, expect_exit,
                            find_text, focus, run_seat, wait_for)
+from session_store import read_session
 
 PRIVATE = "Private window — "
 CTRL_SHIFT = ("ctrl", "shift")
@@ -93,7 +93,7 @@ def check_isolation(probe, profile):
         require(url not in contents, f"private {title} visit reached history")
         require(url not in probe.engine_log(), f"private {title} address reached the debug log")
     session = profile / "data/browser/session.json"
-    saved = json.loads(session.read_text())["windows"]
+    saved = read_session(session)["windows"]
     require(len(saved) == 1, f"saved {len(saved)} windows while private was open")
     require([tab["url"] for tab in saved[0]["tabs"]] == [probe.server.url("Birch")],
             "the profile snapshot did not contain exactly the normal tab")

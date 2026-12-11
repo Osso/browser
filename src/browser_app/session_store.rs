@@ -6,21 +6,20 @@ use gpui_kit::*;
 
 use super::{BrowserApp, windows};
 use crate::Profile;
-use crate::session::{SessionFile, WindowSession};
+use crate::session::{SessionDb, WindowSession};
 
-const SAVE_DELAY: Duration = Duration::from_millis(1500);
+/// Coalesces bursts of tab changes into one database transaction.
+const SAVE_DELAY: Duration = Duration::from_millis(250);
 
-pub(super) fn read_windows(profile: &Profile) -> Vec<WindowSession> {
+/// Opens the session database when restore is on. A failure is logged and leaves the session
+/// unsaved; it never replaces the stored session.
+pub(super) fn open_session(profile: &Profile) -> Option<SessionDb> {
     if !profile.prefs.borrow().bool("session.restore") {
-        return Vec::new();
+        return None;
     }
-    match SessionFile::read(&profile.session_path) {
-        Ok(saved) => saved.map_or_else(Vec::new, |file| file.windows),
-        Err(error) => {
-            log::error!("read browser session: {error:#}");
-            Vec::new()
-        }
-    }
+    SessionDb::open(&profile.session_path)
+        .inspect_err(|error| log::error!("open browser session: {error:#}"))
+        .ok()
 }
 
 pub(crate) fn schedule_session_write(cx: &mut App) {
@@ -54,8 +53,15 @@ pub(super) fn write_windows(windows: Vec<WindowSession>, cx: &mut App) {
     if windows.is_empty() || !restore_enabled(cx) {
         return;
     }
-    let path = &cx.global::<BrowserApp>().profile.session_path;
-    if let Err(error) = (SessionFile { windows }).write(path) {
+    let app = cx.global_mut::<BrowserApp>();
+    if app.session_db.is_none() {
+        // Restore was turned on after startup.
+        app.session_db = open_session(&app.profile);
+    }
+    let Some(database) = app.session_db.as_mut() else {
+        return;
+    };
+    if let Err(error) = database.write(windows) {
         log::error!("save browser session: {error:#}");
     }
 }
@@ -71,57 +77,50 @@ pub(super) fn restore_enabled(cx: &App) -> bool {
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
-    use std::fs;
     use std::rc::Rc;
     use std::sync::Arc;
 
-    use super::read_windows;
+    use super::open_session;
     use crate::Profile;
     use crate::containers::Containers;
     use crate::history::History;
-    use crate::prefs::Prefs;
-    use crate::session::{PanelSession, SessionFile, TabSession, WindowSession};
+    use crate::prefs::{PrefValue, Prefs};
 
-    #[test]
-    fn truncated_session_restores_no_windows_and_preserves_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let profile = Profile {
+    fn profile(dir: &std::path::Path) -> Profile {
+        Profile {
             _automation_profile: None,
-            prefs: Rc::new(RefCell::new(
-                Prefs::load(dir.path().join("prefs.toml")).unwrap(),
-            )),
+            prefs: Rc::new(RefCell::new(Prefs::load(dir.join("prefs.toml")).unwrap())),
             history: Rc::new(RefCell::new(
-                History::open(dir.path().join("history.jsonl")).unwrap(),
+                History::open(dir.join("history.jsonl")).unwrap(),
             )),
             containers: Arc::new(Containers::default()),
-            session_path: dir.path().join("session.json"),
-        };
-        let saved = SessionFile {
-            windows: vec![WindowSession {
-                active_panel: "tabs".into(),
-                active_tab: Some(1),
-                panels: vec![PanelSession {
-                    id: "tabs".into(),
-                    active_tab: Some(1),
-                    hidden: false,
-                }],
-                tabs: vec![TabSession {
-                    id: 1,
-                    panel: "tabs".into(),
-                    url: "https://example.org/research".into(),
-                    title: "Research".into(),
-                    ..TabSession::default()
-                }],
-            }],
-        };
-        saved.write(&profile.session_path).unwrap();
-        assert_eq!(read_windows(&profile), saved.windows);
+            session_path: dir.join("session.sqlite"),
+        }
+    }
 
-        let mut truncated = fs::read(&profile.session_path).unwrap();
-        assert_eq!(truncated.pop(), Some(b'}'));
-        fs::write(&profile.session_path, &truncated).unwrap();
+    #[test]
+    fn disabled_restore_neither_reads_nor_creates_the_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = profile(dir.path());
+        let json = dir.path().join("session.json");
+        std::fs::write(&json, br#"{"windows":[]}"#).unwrap();
+        profile
+            .prefs
+            .borrow_mut()
+            .set("session.restore", PrefValue::Bool(false))
+            .unwrap();
 
-        assert!(read_windows(&profile).is_empty());
-        assert_eq!(fs::read(&profile.session_path).unwrap(), truncated);
+        assert!(open_session(&profile).is_none());
+        assert!(!profile.session_path.exists());
+        assert!(json.exists());
+
+        profile
+            .prefs
+            .borrow_mut()
+            .set("session.restore", PrefValue::Bool(true))
+            .unwrap();
+        assert!(open_session(&profile).unwrap().windows().is_empty());
+        assert!(profile.session_path.exists());
+        assert!(!json.exists());
     }
 }

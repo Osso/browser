@@ -22,6 +22,7 @@ from layout import (
     BOOKMARK_POPUP_MAX_HEIGHT, bookmark_menu_item, bookmark_popup as popup_anchor, page_crop,
 )
 import seat as private_seat
+from session_store import read_session
 
 PAGE = page_crop(0, 0, 650, 340)
 CONTAINERS = '''[[container]]
@@ -464,7 +465,7 @@ def restore_converted_panel(checks, seat, birch, cedar, alpine):
 
     def restored(image):
         path = seat.out / "data/browser/session.json"
-        tabs = json.loads(path.read_text())["windows"][0]["tabs"]
+        tabs = read_session(path)["windows"][0]["tabs"]
         parent = next((tab for tab in tabs if tab.get("url") == birch), {})
         child = next((tab for tab in tabs if tab.get("url") == cedar), {})
         pinned = next((tab for tab in tabs if tab.get("url") == alpine), {})
@@ -487,7 +488,7 @@ def check_restore_reuses_tabs(checks, seat, urls, bounds):
     path = seat.out / "data/browser/session.json"
 
     def restored_ids():
-        tabs = json.loads(path.read_text())["windows"][0]["tabs"]
+        tabs = read_session(path)["windows"][0]["tabs"]
         return sorted((tab["url"], tab["id"]) for tab in tabs if tab["url"] in urls)
 
     before = restored_ids()
