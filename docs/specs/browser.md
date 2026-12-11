@@ -13,7 +13,7 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 - [ ] `cargo build --no-default-features` makes the **agent build** for browser-cli agents: one flat tab list, without bookmarks, containers, history or tab panels in the binary or the UI.
 - [x] A build without every default feature uses the app ID and profile directory `browser-agent` (config, data, cache and the shared-tab socket under `$XDG_RUNTIME_DIR/browser-agent/`). It never reads or rewrites the full `browser` profile. Full and `--automation` windows keep the app ID `browser` (`APP_ID` in `main.rs`, `identity_check.py`).
 - [x] The agent build has its own desktop entry and icon: `assets/browser-agent.desktop` and `assets/browser-agent.svg`, a recoloured copy of `assets/browser.svg` (`identity_check.py`).
-- [x] `deploy.sh --agent` builds the agent binary into `target/agent` and restarts the `browser-agent` user unit with system WPE. `deploy.sh` and `deploy.sh --halcyon` keep the full `browser-gpui-try` unit.
+- [ ] `deploy.sh --agent` builds the agent binary into `target/agent`, installs and enables the persistent `browser-agent` user unit, and restarts it. The unit runs the browser in a headless Cage compositor (no display, no VNC); agents use `browser-cli --browser agent`, including `screenshot`. On agent-server it replaces `browser-chromium.service` and `BROWSER_CLI_BROWSER=agent` makes it the default target. `deploy.sh` and `deploy.sh --halcyon` keep the full `browser-gpui-try` unit.
 
 ## Automation
 

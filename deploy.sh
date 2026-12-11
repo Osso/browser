@@ -1,12 +1,12 @@
 #!/bin/sh
-# Build and restart a browser user unit, installing its desktop entry and icon.
-#   (no option)  full build, unit browser-gpui-try, system WPE
-#   --halcyon    full build, unit browser-gpui-try, private Halcyon engine
-#   --agent      agent build (--no-default-features), unit browser-agent, system WPE
+# Build a browser, install its desktop entry and icon, and restart its user unit.
+#   (no option)  full build, transient unit browser-gpui-try on wayland-1, system WPE
+#   --halcyon    full build, transient unit browser-gpui-try, private Halcyon engine
+#   --agent      agent build (--no-default-features) in target/agent, persistent unit
+#                browser-agent in a headless Cage compositor, system WPE
 set -eu
 cd "$(dirname "$0")"
 app=browser
-unit=browser-gpui-try
 target="$PWD/target"
 features=
 case "$#:${1-}" in
@@ -21,20 +21,49 @@ case "$#:${1-}" in
     1:--agent)
         # A separate target directory keeps the full release binary in place.
         app=browser-agent
-        unit=browser-agent
         target="$PWD/target/agent"
         features=--no-default-features
-        set --
         ;;
     *) echo "Usage: $0 [--halcyon | --agent]" >&2; exit 2 ;;
 esac
 cargo build --release --bins $features --target-dir "$target"
 python3 scripts/build_browser_tls.py --target-dir "$target"
 # The bar finds the window icon through the desktop file named after the
-# app_id (APP_ID in src/main.rs: "browser", or "browser-agent" for the agent build).
+# app_id (APP_ID in src/app_id.rs: "browser", or "browser-agent" for the agent build).
 install -Dm644 "assets/$app.svg" ~/.local/share/icons/hicolor/scalable/apps/"$app.svg"
 install -Dm644 "assets/$app.desktop" ~/.local/share/applications/"$app.desktop"
-systemctl --user stop "$unit" 2>/dev/null || true
-systemd-run --user --unit "$unit" --collect \
+
+if [ "$app" = browser-agent ]; then
+    # Agents reach it only through browser-cli (`--browser agent`); use
+    # `browser-cli screenshot` to see it. There is no VNC.
+    unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+    mkdir -p "$unit_dir"
+    cat >"$unit_dir/browser-agent.service" <<EOF
+[Unit]
+Description=Agent browser in headless Cage, for browser-cli --browser agent
+
+[Service]
+Type=exec
+Environment=WLR_BACKENDS=headless
+Environment=WLR_RENDERER=gles2
+Environment=WLR_LIBINPUT_NO_DEVICES=1
+Environment=WLR_HEADLESS_OUTPUTS=1
+Environment=RUST_LOG=browser=info,warn
+WorkingDirectory=$PWD
+ExecStart=/usr/bin/cage -d -- $target/release/browser
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target
+EOF
+    systemctl --user daemon-reload
+    systemctl --user enable browser-agent.service
+    systemctl --user restart browser-agent.service
+    exit 0
+fi
+
+systemctl --user stop browser-gpui-try 2>/dev/null || true
+systemd-run --user --unit browser-gpui-try --collect \
     -E WAYLAND_DISPLAY=wayland-1 -E RUST_LOG=browser=info,warn,browser::passkey_receipt=debug \
     "$@" --working-directory="$PWD" "$target/release/browser"
