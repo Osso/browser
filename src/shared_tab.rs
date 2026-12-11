@@ -27,6 +27,8 @@ pub enum SharedCommand {
     Click(String),
     Press(String),
     Open(String),
+    /// Open a background Agent-panel tab; an empty argument leaves it blank.
+    New(String),
     Fill(String, String),
     Type(String, String),
     EnpassFill {
@@ -48,6 +50,7 @@ impl fmt::Debug for SharedCommand {
             Self::Click(_) => formatter.debug_tuple("Click").field(&"<redacted>").finish(),
             Self::Press(_) => formatter.debug_tuple("Press").field(&"<redacted>").finish(),
             Self::Open(_) => formatter.debug_tuple("Open").field(&"<redacted>").finish(),
+            Self::New(_) => formatter.debug_tuple("New").field(&"<redacted>").finish(),
             Self::Fill(_, _) => formatter
                 .debug_tuple("Fill")
                 .field(&"<redacted>")
@@ -376,6 +379,7 @@ fn parse_request(request: &Value) -> Result<(u64, Option<String>, SharedCommand)
         "click" => SharedCommand::Click(argument()?),
         "press" => SharedCommand::Press(argument()?),
         "open" => SharedCommand::Open(argument()?),
+        "new" => SharedCommand::New(argument()?),
         "fill" => {
             let [selector, text] = parse_selector_text(&argument()?)?;
             SharedCommand::Fill(selector, text)
@@ -710,6 +714,7 @@ mod tests {
             ("click", "Click"),
             ("press", "Press"),
             ("open", "Open"),
+            ("new", "New"),
         ] {
             let (_, _, command) =
                 parse_request(&json!({"tab": 3, "command": name, "argument": argument})).unwrap();
@@ -717,7 +722,8 @@ mod tests {
                 SharedCommand::Text(value)
                 | SharedCommand::Click(value)
                 | SharedCommand::Press(value)
-                | SharedCommand::Open(value) => value,
+                | SharedCommand::Open(value)
+                | SharedCommand::New(value) => value,
                 other => panic!("unexpected command: {other:?}"),
             };
             assert_eq!(value, argument);

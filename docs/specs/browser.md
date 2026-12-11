@@ -17,7 +17,11 @@ A WebDriver close command or a JavaScript `window.close()` on a WebDriver-contro
 
 ### Shared browser
 
-An ordinary browser launch accepts `browser-cli` commands on a same-user Unix socket. No browser startup option is required. Use `browser-cli --browser shared tabs list` to obtain current target IDs. `--tab ID` addresses that tab. `--session KEY tabs switch INDEX` binds the session to the listed tab at the zero-based index without bringing it to the foreground. A CLI selection is not the browser window’s selection. The list includes unloaded ordinary tabs, not private windows or native Enpass prompts.
+An ordinary browser launch accepts `browser-cli` commands on a same-user Unix socket. No browser startup option is required. The socket reaches only tabs in the **Agent panel**. Other panels, private windows and native Enpass prompts are not listed, and their tab IDs are refused. Use `browser-cli --browser shared tabs list` to obtain current target IDs, including unloaded Agent tabs. `tabs new [URL]` opens a background tab at the end of the Agent panel and returns its row (`id`, `title`, `url`, `loaded`, `instance`). `--tab ID` addresses a listed tab. `--session KEY tabs switch INDEX` binds the session to the listed tab at the zero-based index without bringing it to the foreground. A CLI selection is not the browser window’s selection.
+
+- [x] Every profile has one Agent panel (robot icon, orange). Layouts saved before it existed get it at startup. Its tabs use the permanent `agent` container: site rules never move them to another container, and the container cannot be removed. The panel can be renamed and hidden, but not removed or converted to bookmarks. Another tab panel always remains, so ordinary tabs never fall back into it (`panel_layout.rs`, `containers.rs`, `shared_tab_check.py`).
+- [x] The nav shows the Agent panel only while it has tabs; the hidden-panel picker still reaches it (`panel_nav/plan.rs`).
+- [x] Agent-panel visits are not written to browsing history. WebKit's in-memory back/forward list still works (`browser.rs` `write_history`, `shared_tab_check.py`).
 
 The [browser-cli commands](../../../../cli/browser-cli/src/commands.rs) and [tab-selection tests](../../../../cli/browser-cli/src/tab_target.rs) define command behavior. `scripts/shared_tab_check.py` checks the installed CLI against this browser; it is not evidence for untested commands.
 
@@ -187,11 +191,11 @@ Local evidence (not tracked): `/tmp/firefox-sizes-live/measurements.md`, `pixel-
 
 ### Sidebar and panels
 
-- [x] Start with four tab panels, in order: Tabs, Reddit, Youtube, Globalcomix. Keep their original IDs and existing default-container preferences (`prefs.rs`, `panel_layout.rs`).
+- [x] Start with five tab panels, in order: Tabs, Reddit, Youtube, Globalcomix, Agent. Keep the first four panels' original IDs and existing default-container preferences (`prefs.rs`, `panel_layout.rs`).
 - [x] The nav Add Panel button and a panel's **New panel** action open the editor. Set the name, built-in Sidebery icon, color, default container, cycling exclusion, automatic-switch lock, keep-nonempty flag, and new-tab shortcuts there. The name can be changed in **Panel settings** (`panels_check.py`).
 - [x] **Move to → New panel** creates a panel and moves the selected tabs and their folded descendants there. Visible unselected descendants stay in the source panel. Do not open an extra blank tab (`panels_check.py`; `tabs/commands/move_items.rs`).
 - [x] Drag a panel button onto another panel button to reorder the panels. Reordering and renaming do not change a panel's ID or its tabs (`panels_check.py`, `panel_layout.rs`).
-- [x] **Remove panel** asks whether to close its tabs or move them to a remaining panel. Leave at least one panel. Moving tabs preserves their branch and pinned state (`panels_check.py`, `tabs/menu.rs`).
+- [x] **Remove panel** asks whether to close its tabs or move them to a remaining panel. Leave at least one panel besides Agent; the Agent panel has no **Remove panel** action. Moving tabs preserves their branch and pinned state (`panels_check.py`, `tabs/menu.rs`).
 - [x] Save panel definitions and order in `prefs.toml`; restore them at startup (`panels_check.py`, `prefs.rs`).
 - [x] Restore a pinned opener’s link to its automatic group in each panel. New children reuse the restored group (`previous_session.rs`: `restores_group_links_with_the_new_ids_and_group_panel`).
 - [x] Restore tabs into their saved panel identities after renaming and reordering panels. Keep the original session keys. If a saved panel was removed, restore its tabs in the active remaining panel (`previous_session.rs`, `panels_check.py`).

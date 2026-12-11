@@ -102,8 +102,9 @@ mod tests {
         let mut archive = AuxiliaryPanel::new(AuxiliaryPanelKind::Bookmarks);
         archive.name = "Archive".into();
         archive.hidden = true;
-        assert_eq!(layout.save_auxiliary(archive), 4);
-        for id in 5..=9 {
+        // Panels 0-4 are the defaults, including the Agent panel.
+        assert_eq!(layout.save_auxiliary(archive), 5);
+        for id in 6..=9 {
             let panel = Panel {
                 name: format!("Sample {id}"),
                 ..Panel::default()
@@ -111,7 +112,7 @@ mod tests {
             assert_eq!(layout.insert(panel), id);
         }
         prefs.save_panel_layout(layout).unwrap();
-        let tokens = "panel-8 sp-0 panel-4 panel-2 hdn panel-1 panel-9 sd-0 panel-5 panel-6 panel-7 panel-0 panel-3 panels settings";
+        let tokens = "panel-8 sp-0 panel-5 panel-2 hdn panel-1 panel-9 sd-0 panel-4 panel-6 panel-7 panel-0 panel-3 panels settings";
         prefs.save_nav_order(tokens.into()).unwrap();
         let saved = Prefs::load(path).unwrap();
         let parsed = nav_items(saved.str("sidebar.nav_layout")).unwrap();
@@ -120,11 +121,11 @@ mod tests {
         use Entry::{Auxiliary, Panel as TabPanel};
         let ordered = [
             TabPanel(8),
-            Auxiliary(4),
+            Auxiliary(5),
             TabPanel(2),
             TabPanel(1),
             TabPanel(9),
-            TabPanel(5),
+            TabPanel(4),
             TabPanel(6),
             TabPanel(7),
             TabPanel(0),
@@ -139,7 +140,7 @@ mod tests {
             traversed[1..4],
             [
                 (TabPanel(2), None),
-                (Auxiliary(4), Some(0)),
+                (Auxiliary(5), Some(0)),
                 (TabPanel(9), Some(1))
             ]
         );

@@ -74,7 +74,9 @@ impl Browser {
         }
         let tabs = self.tree.panel_tab_ids(panel, true);
         if tabs.is_empty() {
-            return prefs.bool("sidebar.hide_empty_panels");
+            // The Agent panel appears only while agents have tabs in it.
+            let agent = prefs.panel_layout().agent_panel() == Some(panel);
+            return agent || prefs.bool("sidebar.hide_empty_panels");
         }
         prefs.bool("sidebar.hide_unloaded_panels") && tabs.iter().all(|&id| self.is_unloaded(id))
     }
@@ -260,25 +262,28 @@ mod tests {
                 Panel(1),
                 Panel(2),
                 Panel(3),
+                Panel(4),
                 Control(AddPanel),
                 Control(Settings)
             ]
         );
         assert!(all_visible.hidden.is_empty());
 
-        let one_hidden = inline_nav_plan(&prefs, |id| id == 3);
+        // The empty Agent panel (ID 4) is hidden and reachable from the picker.
+        let one_hidden = inline_nav_plan(&prefs, |id| id == 4);
         assert_eq!(
             one_hidden.visible,
             [
                 Panel(0),
                 Panel(1),
                 Panel(2),
+                Panel(3),
                 Picker,
                 Control(AddPanel),
                 Control(Settings)
             ]
         );
-        assert_eq!(one_hidden.hidden, [Panel(3)]);
+        assert_eq!(one_hidden.hidden, [Panel(4)]);
     }
 
     #[test]
@@ -361,7 +366,7 @@ mod tests {
             .unwrap();
         let plan = |prefs: &Prefs, mode| {
             let items = nav_items(prefs.str("sidebar.nav_layout")).unwrap();
-            NavPlan::build(prefs, items, mode, |_| false).visible[4..].to_vec()
+            NavPlan::build(prefs, items, mode, |_| false).visible[5..].to_vec()
         };
         assert_eq!(
             plan(&prefs, NavMode::Wrap),

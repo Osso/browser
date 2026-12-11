@@ -10,6 +10,9 @@ use url::{Host, Url};
 
 pub type ContainerId = String;
 
+/// The identity of tabs in the Agent panel. Site rules never move tabs into or out of it.
+pub const AGENT_CONTAINER: &str = "agent";
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ContainerColor {
@@ -57,16 +60,43 @@ const TEMPLATE: &str = "# Use Manage containers in the new-tab menu to edit thes
 # sites = [\"google.com\", \"youtube.com\"]\n";
 
 impl Containers {
+    /// Loads the file, adding and saving the Agent identity when it is missing.
     pub fn load_or_create(path: &Path) -> Result<Self, String> {
-        match fs::read_to_string(path) {
-            Ok(text) => Self::parse(&text).map_err(|error| format!("{}: {error}", path.display())),
-            Err(error) if error.kind() == ErrorKind::NotFound => {
-                let config = Self::default();
-                config.save(path)?;
-                Ok(config)
+        let mut config = match fs::read_to_string(path) {
+            Ok(text) => {
+                Self::parse(&text).map_err(|error| format!("{}: {error}", path.display()))?
             }
-            Err(error) => Err(format!("read {}: {error}", path.display())),
+            Err(error) if error.kind() == ErrorKind::NotFound => Self::default(),
+            Err(error) => return Err(format!("read {}: {error}", path.display())),
+        };
+        if config.ensure_agent() {
+            config.save(path)?;
         }
+        Ok(config)
+    }
+
+    /// Adds the Agent identity unless an entry already uses its ID; true when added.
+    pub(crate) fn ensure_agent(&mut self) -> bool {
+        if self.find(AGENT_CONTAINER).is_some() {
+            return false;
+        }
+        self.entries.push(Container {
+            id: AGENT_CONTAINER.into(),
+            name: "Agent".into(),
+            color: ContainerColor::Orange,
+            ..Container::draft()
+        });
+        true
+    }
+
+    /// The container a load of `url` uses when `requested` was asked for. A site rule
+    /// overrides the request, except that Agent tabs keep their own identity.
+    pub fn route(&self, url: Option<&str>, requested: Option<ContainerId>) -> Option<ContainerId> {
+        if requested.as_deref() == Some(AGENT_CONTAINER) {
+            return requested;
+        }
+        url.and_then(|url| self.assigned(url).cloned())
+            .or(requested)
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
@@ -138,8 +168,13 @@ impl Containers {
         Ok(entry.id)
     }
 
-    pub fn remove(&mut self, id: &str) {
+    /// Removes an identity; the Agent identity is permanent.
+    pub fn remove(&mut self, id: &str) -> Result<(), String> {
+        if id == AGENT_CONTAINER {
+            return Err("The Agent container cannot be removed.".into());
+        }
         self.entries.retain(|entry| entry.id != id);
+        Ok(())
     }
 
     pub(crate) fn preserve_generated_ids(&mut self, current: &Self) {
@@ -281,6 +316,88 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), b"name = \"\xff\"\n");
     }
 
+    #[test]
+    fn assigned_site_takes_precedence_over_requested_container_except_for_agent_tabs() {
+        let config = Containers::parse(
+            r#"
+[[container]]
+id = "work"
+name = "Work"
+color = "blue"
+icon = "briefcase"
+sites = ["work.example"]
+
+[[container]]
+id = "personal"
+name = "Personal"
+color = "green"
+icon = "fingerprint"
+"#,
+        )
+        .unwrap();
+        let cases = [
+            (
+                Some("https://mail.work.example/"),
+                Some("personal"),
+                Some("work"),
+            ),
+            (Some("https://mail.work.example/"), None, Some("work")),
+            (
+                Some("https://unassigned.example/"),
+                Some("personal"),
+                Some("personal"),
+            ),
+            (Some("https://unassigned.example/"), None, None),
+            (None, Some("personal"), Some("personal")),
+            (
+                Some("https://mail.work.example/"),
+                Some("agent"),
+                Some("agent"),
+            ),
+            (
+                Some("https://unassigned.example/"),
+                Some("agent"),
+                Some("agent"),
+            ),
+        ];
+        for (url, requested, expected) in cases {
+            let result = config.route(url, requested.map(String::from));
+            assert_eq!(result.as_deref(), expected, "{url:?}, {requested:?}");
+        }
+    }
+
+    #[test]
+    fn loading_adds_and_saves_the_agent_identity_once() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("containers.toml");
+        fs::write(
+            &path,
+            "[[container]]\nid = \"work\"\nname = \"Work\"\ncolor = \"blue\"\nicon = \"briefcase\"\n",
+        )
+        .unwrap();
+        let loaded = Containers::load_or_create(&path).unwrap();
+        let ids: Vec<_> = loaded
+            .entries()
+            .iter()
+            .map(|entry| entry.id.as_str())
+            .collect();
+        assert_eq!(ids, ["work", AGENT_CONTAINER]);
+        let saved = fs::read_to_string(&path).unwrap();
+        assert_eq!(Containers::parse(&saved).unwrap(), loaded);
+        // A renamed Agent identity is kept as the user saved it.
+        let renamed = saved.replace("name = \"Agent\"", "name = \"Robots\"");
+        fs::write(&path, &renamed).unwrap();
+        assert_eq!(
+            Containers::load_or_create(&path)
+                .unwrap()
+                .find(AGENT_CONTAINER)
+                .unwrap()
+                .name,
+            "Robots"
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), renamed);
+    }
+
     const CONFIG: &str = r#"
 [[container]]
 id = "google"
@@ -322,13 +439,15 @@ sites = ["ACCOUNTS.GOOGLE.COM.", "127.0.0.1"]
     fn round_trips_container_config_and_creates_a_template() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("browser/containers.toml");
-        assert!(
-            Containers::load_or_create(&path)
-                .unwrap()
-                .entries()
-                .is_empty()
-        );
-        let config = Containers::parse(CONFIG).unwrap();
+        let template = Containers::load_or_create(&path).unwrap();
+        let ids: Vec<_> = template
+            .entries()
+            .iter()
+            .map(|entry| entry.id.as_str())
+            .collect();
+        assert_eq!(ids, [AGENT_CONTAINER]);
+        let mut config = Containers::parse(CONFIG).unwrap();
+        config.ensure_agent();
         config.save(&path).unwrap();
         assert_eq!(Containers::load_or_create(&path).unwrap(), config);
     }
@@ -406,7 +525,9 @@ sites = ["ACCOUNTS.GOOGLE.COM.", "127.0.0.1"]
         );
         assert_eq!(config.ordered(true)[0].id, second);
         assert_eq!(config.ordered(false)[0].id, first);
-        config.remove(&first);
+        config.remove(&first).unwrap();
+        // Loading adds the permanent Agent identity.
+        config.ensure_agent();
         config.save(&path).unwrap();
         let mut reopened = Containers::load_or_create(&path).unwrap();
         assert_eq!(reopened, config);
@@ -434,7 +555,7 @@ sites = ["ACCOUNTS.GOOGLE.COM.", "127.0.0.1"]
                 ..Container::draft()
             })
             .unwrap();
-        current.remove(&retired);
+        current.remove(&retired).unwrap();
 
         let mut reloaded = Containers::load_or_create(&path).unwrap();
         reloaded.preserve_generated_ids(&current);
@@ -467,7 +588,7 @@ sites = ["ACCOUNTS.GOOGLE.COM.", "127.0.0.1"]
         // A restored backup that generated more IDs keeps its own counter.
         let mut restored = config.clone();
         let retired = restored.edit(named("Retired")).unwrap();
-        restored.remove(&retired);
+        restored.remove(&retired).unwrap();
         restored.preserve_generated_ids(&config);
         assert_eq!(restored.edit(named("Next")).unwrap(), "identity-4");
     }

@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use crate::bookmarks::BookmarkId;
-use crate::containers::ContainerColor;
+use crate::containers::{AGENT_CONTAINER, ContainerColor};
 use crate::tabs::PanelId;
 
 macro_rules! panel_icons {
@@ -187,6 +187,9 @@ pub struct Panel {
     pub linked_bookmark_folder: Option<BookmarkId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bookmark_view: Option<BookmarkViewSettings>,
+    /// The one panel whose tabs the shared browser-cli socket may list and control.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub agent: bool,
 }
 
 impl Panel {
@@ -233,7 +236,21 @@ impl Default for Panel {
             new_tab_buttons: Vec::new(),
             linked_bookmark_folder: None,
             bookmark_view: None,
+            agent: false,
         }
+    }
+}
+
+/// The fixed panel for agent-controlled tabs, in the Agent container.
+fn agent_panel(id: PanelId) -> Panel {
+    Panel {
+        id,
+        name: "Agent".into(),
+        icon: PanelIcon::Robot,
+        color: ContainerColor::Orange,
+        default_container: Some(AGENT_CONTAINER.into()),
+        agent: true,
+        ..Panel::default()
     }
 }
 
@@ -398,9 +415,10 @@ impl Default for PanelLayout {
             ),
             ("Globalcomix", PanelIcon::Code, ContainerColor::Blue, None),
         ];
-        let panels = presets.into_iter().enumerate().map(legacy_panel).collect();
+        let mut panels: Vec<_> = presets.into_iter().enumerate().map(legacy_panel).collect();
+        panels.push(agent_panel(presets.len()));
         Self {
-            next_id: presets.len(),
+            next_id: presets.len() + 1,
             panels,
             auxiliary: Vec::new(),
             nav_order: None,
@@ -429,8 +447,30 @@ fn legacy_panel(
 }
 
 impl PanelLayout {
+    pub fn agent_panel(&self) -> Option<PanelId> {
+        self.panels
+            .iter()
+            .find(|panel| panel.agent)
+            .map(|panel| panel.id)
+    }
+
+    /// Adds the Agent panel to layouts saved before it existed, and restores its container.
+    pub(crate) fn ensure_agent_panel(&mut self) {
+        let Some(panel) = self.panels.iter_mut().find(|panel| panel.agent) else {
+            // An empty layout is malformed; validation reports it instead.
+            if !self.panels.is_empty() {
+                self.insert(agent_panel(0));
+            }
+            return;
+        };
+        if panel.default_container.as_deref() != Some(AGENT_CONTAINER) {
+            log::warn!("restoring the Agent container of panel {:?}", panel.name);
+            panel.default_container = Some(AGENT_CONTAINER.into());
+        }
+    }
+
     pub(crate) fn clear_container(&mut self, id: &str) {
-        for panel in self.live_and_saved_tabs_mut() {
+        for panel in self.live_and_saved_tabs_mut().filter(|panel| !panel.agent) {
             panel.clear_container(id);
         }
     }
@@ -525,10 +565,10 @@ impl PanelLayout {
         id: PanelId,
         mut bookmarks: AuxiliaryPanel,
     ) -> Result<(), String> {
-        if self.panels.len() <= 1 {
-            return Err("The last tab panel cannot be converted.".into());
-        }
         let index = self.index(id).ok_or("Tab panel does not exist.")?;
+        if !self.can_remove(id) {
+            return Err("The Agent panel and the last tab panel cannot be converted.".into());
+        }
         self.retain_nav_order();
         bookmarks.id = id;
         bookmarks.source_tabs = Some(self.panels.remove(index));
@@ -564,11 +604,22 @@ impl PanelLayout {
         self.clear_excluded_destination(id);
     }
 
-    pub fn update(&mut self, panel: Panel) {
+    /// Replaces a tab panel's settings. The Agent role and its container stay fixed.
+    pub fn update(&mut self, mut panel: Panel) {
         let destination = self.panels.iter_mut().find(|entry| entry.id == panel.id);
         if let Some(destination) = destination {
+            panel.agent = destination.agent;
+            if panel.agent {
+                panel.default_container = Some(AGENT_CONTAINER.into());
+            }
             *destination = panel;
         }
+    }
+
+    /// The Agent panel and the last other tab panel cannot be removed or converted.
+    pub fn can_remove(&self, id: PanelId) -> bool {
+        let others = self.panels.iter().filter(|panel| !panel.agent).count();
+        self.find(id).is_some_and(|panel| !panel.agent) && others > 1
     }
 
     pub fn insert(&mut self, mut panel: Panel) -> PanelId {
@@ -590,7 +641,7 @@ impl PanelLayout {
     }
 
     pub fn remove(&mut self, id: PanelId) {
-        if self.panels.len() <= 1 {
+        if !self.can_remove(id) {
             return;
         }
         let Some(index) = self.index(id) else {
@@ -701,7 +752,18 @@ impl PanelLayout {
             return Err("expected at least one tab panel and a valid next ID".into());
         }
         self.validate_panel_ids()?;
+        self.validate_agent_panel()?;
         self.validate_move_rules()
+    }
+
+    fn validate_agent_panel(&self) -> Result<(), String> {
+        let agents: Vec<_> = self.panels.iter().filter(|panel| panel.agent).collect();
+        match agents[..] {
+            _ if agents.len() == self.panels.len() => Err("Keep a tab panel besides Agent.".into()),
+            [panel] if panel.default_container.as_deref() == Some(AGENT_CONTAINER) => Ok(()),
+            [_] => Err("The Agent panel must use the Agent container.".into()),
+            _ => Err("The Agent panel cannot be removed or duplicated.".into()),
+        }
     }
 
     fn validate_panel_ids(&self) -> Result<(), String> {
@@ -749,7 +811,61 @@ mod tests {
         AuxiliaryPanel, AuxiliaryPanelKind, CustomPanelIcon, DEFAULT_NAV_LAYOUT, MoveRule,
         NewTabButton, Panel, PanelIcon, PanelLayout,
     };
-    use crate::containers::ContainerColor;
+    use crate::containers::{AGENT_CONTAINER, ContainerColor};
+
+    #[test]
+    fn the_agent_panel_is_added_once_and_cannot_be_removed_converted_or_rerouted() {
+        let mut layout: PanelLayout = toml::from_str(
+            "next_id = 3\n[[panels]]\nid = 0\nname = \"Tabs\"\n[[panels]]\nid = 2\nname = \"Work\"\n",
+        )
+        .unwrap();
+        assert!(
+            layout.validate().is_err(),
+            "a saved layout without Agent is incomplete"
+        );
+        layout.ensure_agent_panel();
+        layout.ensure_agent_panel();
+        let agent = layout.agent_panel().unwrap();
+        assert_eq!(agent, 3);
+        assert_eq!(
+            layout.panels().iter().filter(|panel| panel.agent).count(),
+            1
+        );
+        layout.validate().unwrap();
+
+        let mut edited = layout.find(agent).unwrap().clone();
+        edited.name = "Robots".into();
+        edited.agent = false;
+        edited.default_container = Some("work".into());
+        layout.update(edited);
+        let saved = layout.find(agent).unwrap();
+        assert_eq!((saved.name.as_str(), saved.agent), ("Robots", true));
+        assert_eq!(saved.default_container.as_deref(), Some(AGENT_CONTAINER));
+        layout.clear_container(AGENT_CONTAINER);
+        assert_eq!(
+            layout.find(agent).unwrap().default_container.as_deref(),
+            Some(AGENT_CONTAINER)
+        );
+
+        let before = layout.clone();
+        layout.remove(agent);
+        let bookmarks = AuxiliaryPanel::new(AuxiliaryPanelKind::Bookmarks);
+        assert!(
+            layout
+                .replace_tabs_with_bookmarks(agent, bookmarks.clone())
+                .is_err()
+        );
+        assert_eq!(layout, before);
+
+        // Agent never becomes the only tab panel, so ordinary tabs stay out of it.
+        layout.remove(0);
+        assert!(!layout.can_remove(2));
+        layout.remove(2);
+        assert!(layout.replace_tabs_with_bookmarks(2, bookmarks).is_err());
+        let ids: Vec<_> = layout.panels().iter().map(|panel| panel.id).collect();
+        assert_eq!(ids, [2, agent]);
+        layout.validate().unwrap();
+    }
 
     #[test]
     fn custom_text_icons_allow_one_to_three_characters() {
@@ -944,7 +1060,13 @@ mod tests {
                     ContainerColor::Blue,
                     None
                 ),
+                (4, "Agent", PanelIcon::Robot, ContainerColor::Orange, None),
             ]
+        );
+        assert_eq!(layout.agent_panel(), Some(4));
+        assert_eq!(
+            layout.find(4).unwrap().default_container.as_deref(),
+            Some(AGENT_CONTAINER)
         );
     }
 
@@ -1299,7 +1421,7 @@ mod tests {
                 .iter()
                 .map(|panel| panel.id)
                 .collect::<Vec<_>>(),
-            [0, id, 1, 2, 3]
+            [0, id, 1, 2, 3, 4]
         );
         assert_eq!(layout.find(id).unwrap().name, "Research");
         layout.remove(id);
@@ -1337,7 +1459,7 @@ mod tests {
         let history = AuxiliaryPanel::new(AuxiliaryPanelKind::History);
         layout.replace_tabs_with_bookmarks(1, history).unwrap();
         let added = layout.insert(Panel::default());
-        assert_eq!(layout.expanded_nav_ids(), [0, 1, 2, 3, added, bookmarks]);
+        assert_eq!(layout.expanded_nav_ids(), [0, 1, 2, 3, 4, added, bookmarks]);
     }
 
     #[test]

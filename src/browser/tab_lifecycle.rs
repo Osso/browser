@@ -269,7 +269,7 @@ impl Browser {
         let Some(tab) = self.tabs.get_mut(&id) else {
             return false;
         };
-        let container = self.containers.assigned(&tab.url).cloned().or(container);
+        let container = self.containers.route(Some(&tab.url), container);
         let container = container.filter(|_| !self.private);
         if tab.container != container {
             tab.container = container;

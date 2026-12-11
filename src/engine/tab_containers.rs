@@ -8,7 +8,7 @@ use glib::object::ObjectExt as _;
 use wpe_platform::ViewExt as _;
 use wpe_webkit::{LoadEvent, WebView, WebViewExt as _};
 
-use crate::containers::{ContainerId, Containers};
+use crate::containers::{AGENT_CONTAINER, ContainerId, Containers};
 use crate::presenter::WaylandObject;
 
 use super::{EngineInput, EngineState, OpenHooks, TabId, report_failure};
@@ -24,15 +24,6 @@ pub(super) struct SiteRoute {
     url: String,
 }
 
-fn resolve_container(
-    config: &Containers,
-    url: Option<&str>,
-    requested: Option<ContainerId>,
-) -> Option<ContainerId> {
-    let required = url.and_then(|url| config.assigned(url).cloned());
-    required.or(requested)
-}
-
 /// The first candidate URL assigned to a container other than the view's own,
 /// with that container. Sites assigned to the current container stay put.
 fn foreign_site_route<'a, 'c>(
@@ -40,6 +31,9 @@ fn foreign_site_route<'a, 'c>(
     current: Option<&ContainerId>,
     candidates: impl IntoIterator<Item = &'a str>,
 ) -> Option<(&'a str, &'c ContainerId)> {
+    if current.is_some_and(|id| id == AGENT_CONTAINER) {
+        return None;
+    }
     candidates.into_iter().find_map(|url| {
         let container = config.assigned(url)?;
         (Some(container) != current).then_some((url, container))
@@ -105,7 +99,7 @@ impl EngineState {
             current.web_view.load_uri(&url);
             return;
         }
-        let container = resolve_container(&self.containers.borrow(), Some(&url), container);
+        let container = self.containers.borrow().route(Some(&url), container);
         if current.container == container {
             current.web_view.load_uri(&url);
             return;
@@ -128,7 +122,7 @@ impl EngineState {
             return;
         }
         let url = current.web_view.uri().map(String::from);
-        let container = resolve_container(&self.containers.borrow(), url.as_deref(), container);
+        let container = self.containers.borrow().route(url.as_deref(), container);
         self.reopen(tab, container, url);
     }
 
@@ -320,45 +314,8 @@ sites = ["bank.example"]
             Some(("https://bank.example/login", "bank".into()))
         );
         assert_eq!(route(Some(&work), &redirect[..2]), None);
-    }
-
-    #[test]
-    fn assigned_site_takes_precedence_over_requested_container() {
-        let config = Containers::parse(
-            r#"
-[[container]]
-id = "work"
-name = "Work"
-color = "blue"
-icon = "briefcase"
-sites = ["work.example"]
-
-[[container]]
-id = "personal"
-name = "Personal"
-color = "green"
-icon = "fingerprint"
-"#,
-        )
-        .unwrap();
-        let cases = [
-            (
-                Some("https://mail.work.example/"),
-                Some("personal"),
-                Some("work"),
-            ),
-            (Some("https://mail.work.example/"), None, Some("work")),
-            (
-                Some("https://unassigned.example/"),
-                Some("personal"),
-                Some("personal"),
-            ),
-            (Some("https://unassigned.example/"), None, None),
-            (None, Some("personal"), Some("personal")),
-        ];
-        for (url, requested, expected) in cases {
-            let result = resolve_container(&config, url, requested.map(String::from));
-            assert_eq!(result.as_deref(), expected, "{url:?}, {requested:?}");
-        }
+        // Agent tabs keep their identity even on sites assigned to other containers.
+        let agent = ContainerId::from(AGENT_CONTAINER);
+        assert_eq!(route(Some(&agent), &redirect), None);
     }
 }

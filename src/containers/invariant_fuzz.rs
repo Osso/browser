@@ -199,7 +199,12 @@ impl Fuzz {
     fn apply(&mut self, operation: Operation, path: &Path) -> Result<(), String> {
         match operation {
             Operation::Edit(draft) => self.edit(draft)?,
-            Operation::Remove(id) => self.config.remove(&id),
+            Operation::Remove(id) => {
+                let before = self.config.clone();
+                if self.config.remove(&id).is_err() {
+                    check_unchanged(&before, &self.config)?;
+                }
+            }
             Operation::Site(host, id) => self.set_site(host, id.as_deref())?,
             Operation::ParseCurrent => self.config = parse_round_trip(&self.config)?,
             Operation::ParseInvalid(fields) => reject_invalid_parse(fields)?,

@@ -204,7 +204,7 @@ impl Browser {
         }
         let id = editor.draft.id.clone();
         let mut config = (*self.containers).clone();
-        config.remove(&id);
+        config.remove(&id)?;
         self.save_removed_container(&config, &id)?;
         let config = self.publish_containers(config, cx);
         self.close_removed_container_tabs(&id, window, cx);

@@ -6,6 +6,7 @@ import json
 import subprocess
 import time
 from pathlib import Path
+from typing import ClassVar
 
 from links_check import navigate
 from seat import ROOT, Seat, serve_fixtures
@@ -13,7 +14,7 @@ from session_store import read_session
 
 
 class RequestHandler(http.server.SimpleHTTPRequestHandler):
-    requests = []
+    requests: ClassVar[list[str]] = []
 
     def do_GET(self):
         self.requests.append(self.path)
@@ -39,6 +40,7 @@ def cli_command(cli, seat, *args):
     env.pop("BROWSER_CLI_TAB", None)
     return subprocess.run(
         [cli, "--browser", "shared", *args],
+        check=False,
         env=env,
         capture_output=True,
         text=True,
@@ -46,8 +48,17 @@ def cli_command(cli, seat, *args):
     )
 
 
+AGENT_PANEL = "panel-4"
+
+
 def write_restored_session(session_path, origin):
     session_path.parent.mkdir(parents=True)
+    tab = lambda id, panel, page, title: {
+        "id": id,
+        "panel": panel,
+        "url": f"{origin}/{page}",
+        "title": title,
+    }
     session_path.write_text(
         json.dumps(
             {
@@ -55,20 +66,14 @@ def write_restored_session(session_path, origin):
                     {
                         "active_tab": 9,
                         "active_panel": "tabs",
-                        "panels": [{"id": "tabs", "active_tab": 9}],
+                        "panels": [
+                            {"id": "tabs", "active_tab": 9},
+                            {"id": AGENT_PANEL, "active_tab": 73},
+                        ],
                         "tabs": [
-                            {
-                                "id": 73,
-                                "panel": "tabs",
-                                "url": origin + "/decoy.html",
-                                "title": "Background decoy",
-                            },
-                            {
-                                "id": 9,
-                                "panel": "tabs",
-                                "url": origin + "/selected.html",
-                                "title": "Selected",
-                            },
+                            tab(41, "tabs", "ordinary.html", "Ordinary"),
+                            tab(9, "tabs", "selected.html", "Selected"),
+                            tab(73, AGENT_PANEL, "decoy.html", "Background decoy"),
                         ],
                     }
                 ]
@@ -77,9 +82,32 @@ def write_restored_session(session_path, origin):
     )
 
 
-def check(out):
-    root = out / "web"
-    root.mkdir(parents=True)
+def history_text(out):
+    path = out / "data/browser/history.jsonl"
+    return path.read_text() if path.exists() else ""
+
+
+def wait_for(condition, detail, timeout=20):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        value = condition()
+        if value:
+            return value
+        time.sleep(0.2)
+    raise AssertionError(detail() if callable(detail) else detail)
+
+
+def list_rows(cli, seat, *session):
+    result = cli_command(cli, seat, *session, "--json", "tabs", "list")
+    if result.returncode != 0:
+        return None
+    try:
+        return json.loads(result.stdout)
+    except json.JSONDecodeError:
+        return None
+
+
+def write_fixtures(root):
     (root / "decoy.html").write_text(
         """<title>Background decoy</title>
         <label>Identifier<input type=email></label>
@@ -88,146 +116,166 @@ def check(out):
         <script>document.addEventListener('keydown', e => { if (e.isTrusted) document.querySelector('#key').textContent=e.key; });</script>"""
     )
     (root / "selected.html").write_text("<title>Selected restored document</title>")
+    (root / "ordinary.html").write_text("<title>Ordinary</title>")
+    (root / "agent-new.html").write_text("<title>Agent new tab</title>")
     (root / "private.html").write_text("<title>Private fixture</title>Private fixture")
+
+
+def check_agent_scope(cli, seat, session_path, out):
+    """Only Agent-panel tabs are listed or reachable, even by a known ID."""
+    rows = wait_for(
+        lambda: list_rows(cli, seat),
+        "Shared tab list did not respond",
+    )
+    require(len(rows) == 1, f"Expected only the Agent-panel tab: {rows!r}")
+    decoy = rows[0]
+    require(decoy["url"].endswith("/decoy.html"), rows)
+    require({"id", "title", "url", "selected"} <= set(decoy), rows)
+    require(decoy["selected"] is False, rows)
+    require(
+        "/decoy.html" not in RequestHandler.requests,
+        "The decoy loaded before CLI inspection; it was not an unloaded-tab check",
+    )
+    for ordinary in ("9", "41"):
+        blocked = cli_command(cli, seat, "--tab", ordinary, "get", "title")
+        require(
+            blocked.returncode != 0,
+            f"Ordinary tab {ordinary} was reachable: {blocked.stdout}",
+        )
+    bad_id = cli_command(cli, seat, "--tab", "invalid-runtime-tab-id", "get", "title")
+    require(bad_id.returncode != 0, "An invalid runtime tab ID was accepted")
+    wait_for(
+        lambda: "/selected.html" in history_text(out),
+        "The active ordinary tab was not recorded in history",
+    )
+    return decoy
+
+
+def check_background_session(cli, seat, session_path, before):
+    checked_output(
+        cli_command(cli, seat, "--session", "fixture", "tabs", "switch", "0")
+    )
+    require(
+        read_session(session_path)["windows"][0]["active_tab"] == before,
+        "Binding a CLI session changed the browser's active tab",
+    )
+    marked = list_rows(cli, seat, "--session", "fixture")
+    require(marked and marked[0]["selected"] is True, marked)
+
+    def session_call(*args):
+        return cli_command(cli, seat, "--session", "fixture", *args)
+
+    wait_for(
+        lambda: "Background decoy" in session_call("get", "title").stdout,
+        "Session index 0 did not bind to the background decoy",
+    )
+    snapshot = checked_output(session_call("snapshot", "--interactive", "--compact"))
+    require("Save" in snapshot, f"Missing Save control: {snapshot}")
+    checked_output(session_call("fill", "input[type=email]", "owner@example.test"))
+    checked_output(session_call("click", "#save"))
+    result = checked_output(session_call("get", "text", "output"))
+    require(
+        "owner@example.test" in result, f"Background page interaction failed: {result}"
+    )
+    checked_output(session_call("press", "Enter"))
+    key = checked_output(session_call("get", "text", "#key"))
+    require(key == "Enter", f"Unexpected key: {key!r}")
+    require(
+        read_session(session_path)["windows"][0]["active_tab"] == before,
+        "Background page interaction changed the browser's active tab",
+    )
+
+
+def check_new_tab(cli, seat, session_path, out, origin, before):
+    """`tabs new` opens a background Agent-panel tab that history does not record."""
+    created = json.loads(
+        checked_output(
+            cli_command(cli, seat, "--json", "tabs", "new", origin + "/agent-new.html")
+        )
+    )
+    require(created["url"].endswith("/agent-new.html") or created["url"] == "", created)
+    require(isinstance(created["loaded"], bool), created)
+    wait_for(
+        lambda: (
+            "Agent new tab"
+            in cli_command(
+                cli, seat, "--tab", str(created["id"]), "get", "title"
+            ).stdout
+        ),
+        "The new Agent tab did not load",
+    )
+    rows = list_rows(cli, seat)
+    require(
+        [row["url"].rsplit("/", 1)[-1] for row in rows]
+        == ["decoy.html", "agent-new.html"],
+        f"The new tab must be listed after the decoy: {rows!r}",
+    )
+    window = wait_for(
+        lambda: next(
+            (
+                w
+                for w in [read_session(session_path)["windows"][0]]
+                if any(t["id"] == created["id"] for t in w["tabs"])
+            ),
+            None,
+        ),
+        "The new tab was not saved in the session",
+    )
+    saved = next(t for t in window["tabs"] if t["id"] == created["id"])
+    require(saved["panel"] == AGENT_PANEL, f"New tab saved outside Agent: {saved!r}")
+    require(window["active_tab"] == before, "tabs new changed the active tab")
+    time.sleep(1)
+    require(
+        "/agent-new.html" not in history_text(out),
+        "An Agent-panel visit was written to history",
+    )
+    return created
+
+
+def check_private_exclusion(cli, seat, origin, expected_ids):
+    seat.key("p", ("ctrl", "shift"))
+    wait_for(
+        lambda: len(json.loads(seat.run("niri", "msg", "--json", "windows"))) == 2,
+        "Private fixture window did not open",
+        timeout=8,
+    )
+    navigate(seat, origin + "/private.html")
+    wait_for(
+        lambda: "/private.html" in RequestHandler.requests,
+        "Private page failed to load",
+        timeout=8,
+    )
+    public = json.loads(
+        checked_output(cli_command(cli, seat, "--json", "tabs", "list"))
+    )
+    require({str(r["id"]) for r in public} == expected_ids, public)
+    require(all("/private.html" not in r["url"] for r in public), public)
+
+
+def check(out):
+    root = out / "web"
+    root.mkdir(parents=True)
+    write_fixtures(root)
     RequestHandler.requests = []
     session_path = out / "data/browser/session.json"
     with serve_fixtures(root, handler=RequestHandler) as server:
         origin = f"http://localhost:{server.server_port}"
         write_restored_session(session_path, origin)
-        # Ordinary startup must restore the saved window without sharing a tab.
         with Seat([str(ROOT / "target/release/browser")], out, scale=1) as seat:
             cli = str(Path.home() / ".cargo/bin/browser-cli")
-            deadline = time.monotonic() + 20
-            while time.monotonic() < deadline:
-                rows_result = cli_command(cli, seat, "--json", "tabs", "list")
-                if rows_result.returncode == 0:
-                    try:
-                        rows = json.loads(rows_result.stdout)
-                    except json.JSONDecodeError:
-                        rows = None
-                    if rows and any(
-                        row.get("url", "").endswith("/selected.html") for row in rows
-                    ):
-                        break
-                time.sleep(0.2)
-            else:
-                raise AssertionError(
-                    f"Shared tab list did not restore: {rows_result.stdout} {rows_result.stderr}"
-                )
-
-            require(len(rows) == 2, f"Expected only the two regular tabs: {rows!r}")
-            require(
-                all(set(row) == {"id", "title", "url", "selected"} for row in rows),
-                f"Unexpected shared tab row fields: {rows!r}",
+            decoy = check_agent_scope(cli, seat, session_path, out)
+            before = read_session(session_path)["windows"][0]["active_tab"]
+            require(before == 9, f"Restored active tab changed: {before!r}")
+            check_background_session(cli, seat, session_path, before)
+            created = check_new_tab(cli, seat, session_path, out, origin, before)
+            check_private_exclusion(
+                cli, seat, origin, {str(decoy["id"]), str(created["id"])}
             )
-            require(all(isinstance(row["id"], str) for row in rows), rows)
-            decoy = next(row for row in rows if row["url"].endswith("/decoy.html"))
-            selected = next(
-                row for row in rows if row["url"].endswith("/selected.html")
-            )
-            require(all(row["selected"] is False for row in rows), rows)
-            require(rows[0] is decoy, f"Decoy must be tab index 0: {rows!r}")
-            deadline = time.monotonic() + 5
-            while time.monotonic() < deadline:
-                before = read_session(session_path)["windows"][0]["active_tab"]
-                active = next((row for row in rows if row["id"] == str(before)), None)
-                if active is selected:
-                    break
-                time.sleep(0.1)
-            else:
-                raise AssertionError(
-                    f"Persisted active tab {before!r} did not identify the selected row: {rows!r}"
-                )
-            require(
-                "/decoy.html" not in RequestHandler.requests,
-                "The decoy loaded before CLI inspection; it was not an unloaded-tab check",
-            )
-
-            bad_id = cli_command(
-                cli, seat, "--tab", "invalid-runtime-tab-id", "get", "title"
-            )
-            require(bad_id.returncode != 0, "An invalid runtime tab ID was accepted")
-
-            switched = cli_command(
-                cli, seat, "--session", "fixture", "tabs", "switch", "0"
-            )
-            checked_output(switched)
-            require(
-                read_session(session_path)["windows"][0]["active_tab"] == before,
-                "Binding a CLI session changed the browser's active tab",
-            )
-            marked_rows = json.loads(
-                checked_output(
-                    cli_command(
-                        cli, seat, "--session", "fixture", "--json", "tabs", "list"
-                    )
-                )
-            )
-            marked_decoy = next(
-                row for row in marked_rows if row["url"].endswith("/decoy.html")
-            )
-            require(
-                marked_decoy["selected"] is True
-                and sum(row["selected"] is True for row in marked_rows) == 1,
-                marked_rows,
-            )
-
-            def session_call(*args):
-                return cli_command(cli, seat, "--session", "fixture", *args)
-
-            deadline = time.monotonic() + 20
-            while time.monotonic() < deadline:
-                title = session_call("get", "title")
-                if title.returncode == 0 and "Background decoy" in title.stdout:
-                    break
-                time.sleep(0.2)
-            else:
-                raise AssertionError(
-                    f"Session index 0 did not bind to the background decoy: "
-                    f"{title.stdout} {title.stderr}"
-                )
-            snapshot = checked_output(
-                session_call("snapshot", "--interactive", "--compact")
-            )
-            require("Save" in snapshot, f"Missing Save control: {snapshot}")
-            checked_output(
-                session_call("fill", "input[type=email]", "owner@example.test")
-            )
-            checked_output(session_call("click", "#save"))
-            result = checked_output(session_call("get", "text", "output"))
-            require(
-                "owner@example.test" in result,
-                f"Background page interaction failed: {result}",
-            )
-            checked_output(session_call("press", "Enter"))
-            key = checked_output(session_call("get", "text", "#key"))
-            require(key == "Enter", f"Unexpected key: {key!r}")
-            require(
-                read_session(session_path)["windows"][0]["active_tab"] == before,
-                "Background page interaction changed the browser's active tab",
-            )
-            seat.key("p", ("ctrl", "shift"))
-            deadline = time.monotonic() + 8
-            while time.monotonic() < deadline:
-                if len(json.loads(seat.run("niri", "msg", "--json", "windows"))) == 2:
-                    break
-                time.sleep(0.1)
-            else:
-                raise AssertionError("Private fixture window did not open")
-            navigate(seat, origin + "/private.html")
-            deadline = time.monotonic() + 8
-            while "/private.html" not in RequestHandler.requests:
-                require(time.monotonic() < deadline, "Private page failed to load")
-                time.sleep(0.1)
-            public = json.loads(
-                checked_output(cli_command(cli, seat, "--json", "tabs", "list"))
-            )
-            require({r["id"] for r in public} == {decoy["id"], selected["id"]}, public)
-            require(all("/private.html" not in r["url"] for r in public), public)
             print(
-                "PASS private-window exclusion, trusted Enter, ordinary restore, exact shared JSON rows, unloaded-tab discovery, "
-                "invalid ID rejection, 0-based background session switching, and "
-                "background interaction without changing active tab"
+                "PASS Agent-panel scope (ordinary tabs unlisted and unreachable by ID), "
+                "unloaded-tab discovery, invalid ID rejection, background session switching "
+                "and interaction without changing the active tab, trusted Enter, tabs new in "
+                "the Agent panel without a history record, and private-window exclusion"
             )
 
 

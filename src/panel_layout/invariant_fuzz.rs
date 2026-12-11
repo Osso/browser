@@ -48,7 +48,7 @@ impl Operation {
                 layout.insert(Panel::default());
             }
             Self::RemoveTabs(id) => {
-                let exists = layout.find(id).is_some() && layout.panels().len() > 1;
+                let exists = layout.can_remove(id);
                 layout.remove(id);
                 if !exists {
                     return Err("no removable tab panel".into());

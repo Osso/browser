@@ -34,6 +34,19 @@ fn dispatch(
     cx: &mut App,
 ) {
     let regular = windows(cx).into_iter().filter(|w| !w.is_private());
+    if let SharedCommand::New(url) = command {
+        let Some(owner) = regular.into_iter().next() else {
+            let _ = reply.send(Err("no browser window is open".into()));
+            return;
+        };
+        let opened = owner
+            .update(cx, |browser, window, cx| {
+                browser.open_cli_tab(&url, instance, window, cx)
+            })
+            .unwrap_or_else(|_| Err("browser window closed".into()));
+        let _ = reply.send(opened);
+        return;
+    }
     if matches!(command, SharedCommand::List) {
         let rows = regular
             .filter_map(|w| w.entity())

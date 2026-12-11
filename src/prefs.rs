@@ -666,9 +666,10 @@ fn parse_panel_layout(raw: Option<toml::Value>) -> Result<PanelLayout, String> {
     let Some(raw) = raw else {
         return Ok(PanelLayout::default());
     };
-    let layout: PanelLayout = raw
+    let mut layout: PanelLayout = raw
         .try_into()
         .map_err(|error: toml::de::Error| error.to_string())?;
+    layout.ensure_agent_panel();
     layout.validate()?;
     Ok(layout)
 }
@@ -887,7 +888,7 @@ mod tests {
                 .iter()
                 .map(|panel| panel.name.as_str())
                 .collect::<Vec<_>>(),
-            ["Tabs", "Reddit", "Youtube", "Globalcomix"]
+            ["Tabs", "Reddit", "Youtube", "Globalcomix", "Agent"]
         );
         let id = layout.insert(Panel {
             name: "Research".into(),
@@ -1438,14 +1439,14 @@ default_engine = "g"
 
         assert!(prefs.save_nav_order(changed.into()).is_err());
         assert_eq!(prefs.str(NAV_LAYOUT), original);
-        assert_eq!(order(&prefs), [0, 1, 2, 3]);
+        assert_eq!(order(&prefs), [0, 1, 2, 3, 4]);
 
         fs::remove_dir(&path).unwrap();
         fs::rename(previous_file, &path).unwrap();
         prefs.save_nav_order(changed.into()).unwrap();
         let reloaded = Prefs::load(&path).unwrap();
         assert_eq!(reloaded.str(NAV_LAYOUT), changed);
-        assert_eq!(order(&reloaded), [1, 0, 2, 3]);
+        assert_eq!(order(&reloaded), [1, 0, 2, 3, 4]);
     }
 
     #[test]

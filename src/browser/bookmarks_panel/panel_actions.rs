@@ -265,7 +265,9 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
-        if self.panel_ids().len() == 1 {
+        let layout = self.prefs.borrow().panel_layout().clone();
+        // Converting the last ordinary panel first adds a replacement, so Agent is never alone.
+        if layout.find(source).is_some_and(|panel| !panel.agent) && !layout.can_remove(source) {
             self.insert_bookmark_tabs_panel(Panel::default(), cx)?;
         }
         let panel = self.panel(source).clone();

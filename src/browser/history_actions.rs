@@ -92,8 +92,9 @@ impl Browser {
         if state.loading {
             return;
         }
-        let saved =
-            self.write_history(|history| history.update_title(&state.url, title, state.loading));
+        let saved = self.write_history(tab, |history| {
+            history.update_title(&state.url, title, state.loading)
+        });
         if saved {
             super::browser_app::schedule_history_title_refresh(cx);
         }

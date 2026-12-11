@@ -1,17 +1,69 @@
+//! The shared browser-cli socket reaches only tabs in the fixed Agent panel.
+
 use super::{Browser, Command, Context, TabId, Window};
 use crate::shared_tab::SharedCommand;
+use crate::tabs::{PanelId, Placement};
 use std::sync::mpsc::SyncSender;
 
 impl Browser {
+    fn agent_panel(&self) -> Option<PanelId> {
+        self.prefs.borrow().panel_layout().agent_panel()
+    }
+
+    pub(super) fn is_agent_tab(&self, id: TabId) -> bool {
+        self.agent_panel()
+            .is_some_and(|agent| self.tree.panel(id) == Some(agent))
+    }
+
     pub(crate) fn has_cli_tab(&self, id: TabId) -> bool {
-        !self.private && self.tabs.contains_key(&id)
+        !self.private && self.tabs.contains_key(&id) && self.is_agent_tab(id)
     }
 
     pub(crate) fn cli_rows(&self, instance: &str) -> Vec<serde_json::Value> {
-        self.tree.session_nodes().filter_map(|node| {
-            let tab = self.tabs.get(&node.id)?;
-            Some(serde_json::json!({"id":node.id,"title":tab.title.as_ref(),"url":tab.url,"loaded":!self.is_unloaded(node.id),"instance":instance}))
-        }).collect()
+        let Some(agent) = self.agent_panel().filter(|_| !self.private) else {
+            return Vec::new();
+        };
+        self.tree
+            .session_nodes()
+            .filter(|node| node.panel == agent)
+            .filter_map(|node| self.cli_row(node.id, instance))
+            .collect()
+    }
+
+    fn cli_row(&self, id: TabId, instance: &str) -> Option<serde_json::Value> {
+        let tab = self.tabs.get(&id)?;
+        Some(serde_json::json!({
+            "id": id,
+            "title": tab.title.as_ref(),
+            "url": tab.url,
+            "loaded": !self.is_unloaded(id),
+            "instance": instance,
+        }))
+    }
+
+    /// Opens a background tab at the end of the Agent panel, optionally loading `url`.
+    pub(crate) fn open_cli_tab(
+        &mut self,
+        url: &str,
+        instance: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<String, String> {
+        let destination = (!url.is_empty()).then(|| web_url(url)).transpose()?;
+        let agent = self
+            .agent_panel()
+            .filter(|_| !self.private)
+            .ok_or("this window has no Agent panel")?;
+        let id = self
+            .create_web_tab(agent, Placement::PanelEnd, window, cx)
+            .ok_or("could not open a tab in the Agent panel")?;
+        if let Some(destination) = destination {
+            self.load_tab_url(id, destination.as_str(), window, cx);
+        }
+        self.session_changed(cx);
+        cx.notify();
+        let row = self.cli_row(id, instance).ok_or("the new tab closed")?;
+        serde_json::to_string(&row).map_err(|_| "cannot encode the new tab".into())
     }
 
     pub(crate) fn run_cli_command(
@@ -22,18 +74,18 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(tab) = self.tabs.get(&id) else {
+        let Some(tab) = self.tabs.get(&id).filter(|_| self.has_cli_tab(id)) else {
             let _ = reply.send(Err("unknown tab".into()));
             return;
         };
         match command {
             SharedCommand::Open(url) => {
-                let destination = url::Url::parse(&url)
-                    .ok()
-                    .filter(|url| matches!(url.scheme(), "http" | "https"));
-                let Some(destination) = destination else {
-                    let _ = reply.send(Err("expected a web URL".into()));
-                    return;
+                let destination = match web_url(&url) {
+                    Ok(destination) => destination,
+                    Err(error) => {
+                        let _ = reply.send(Err(error));
+                        return;
+                    }
                 };
                 self.wake_tab(id, window, cx);
                 self.load_tab_url(id, destination.as_str(), window, cx);
@@ -55,4 +107,11 @@ impl Browser {
             }
         }
     }
+}
+
+fn web_url(url: &str) -> Result<url::Url, String> {
+    url::Url::parse(url)
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
+        .ok_or_else(|| "expected a web URL".into())
 }

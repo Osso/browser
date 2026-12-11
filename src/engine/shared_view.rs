@@ -96,7 +96,7 @@ pub(super) fn execute(
             &reply,
             Err("tab discovery belongs to the browser window model".into()),
         ),
-        SharedCommand::Open(_) => answer(
+        SharedCommand::Open(_) | SharedCommand::New(_) => answer(
             &reply,
             Err("navigation belongs to the browser window model".into()),
         ),

@@ -644,7 +644,7 @@ impl Browser {
         let Some(state) = self.tabs.get(&tab) else {
             return;
         };
-        let saved = self.write_history(|history| {
+        let saved = self.write_history(tab, |history| {
             history.record_visit(&state.url, &state.title, SystemTime::now())
         });
         if saved {
@@ -652,8 +652,13 @@ impl Browser {
         }
     }
 
-    fn write_history(&self, write: impl FnOnce(&mut History) -> Result<(), String>) -> bool {
-        if self.private || !self.prefs.borrow().bool("history.enabled") {
+    /// Writes history for `tab`. Agent-panel tabs keep only WebKit's in-memory back/forward list.
+    fn write_history(
+        &self,
+        tab: TabId,
+        write: impl FnOnce(&mut History) -> Result<(), String>,
+    ) -> bool {
+        if self.private || self.is_agent_tab(tab) || !self.prefs.borrow().bool("history.enabled") {
             return false;
         }
         match write(&mut self.history.borrow_mut()) {

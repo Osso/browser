@@ -321,6 +321,9 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
+        if !self.prefs.borrow().panel_layout().can_remove(panel) {
+            return Err("The Agent panel and the last tab panel cannot be removed.".into());
+        }
         let mut layout = self.panel_layout();
         layout.remove(panel);
         self.remove_panel_with_layout(panel, move_to, layout, window, cx)

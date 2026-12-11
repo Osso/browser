@@ -16,7 +16,7 @@ use wpe_webkit::{
 };
 
 use super::site_zoom::SiteZoom;
-use crate::containers::{Container, ContainerId, Containers};
+use crate::containers::{AGENT_CONTAINER, Container, ContainerId, Containers};
 type ZoomStore = Rc<RefCell<SiteZoom>>;
 
 pub(super) struct Session {
@@ -235,6 +235,10 @@ async fn compile_filter(
 }
 
 fn site_filter(containers: &Containers, current: Option<&ContainerId>) -> Option<String> {
+    // Agent tabs keep their identity, so no site needs to be blocked for rerouting.
+    if current.is_some_and(|id| id == AGENT_CONTAINER) {
+        return None;
+    }
     let mut rules: Vec<_> = containers.rules().collect();
     if rules.iter().all(|(target, _)| Some(*target) == current) {
         return None;
@@ -375,5 +379,11 @@ sites = ["docs.example.com", "[::1]"]
                 .unwrap();
         assert_eq!(site_filter(&only_work, Some(&work)), None);
         assert!(site_filter(&only_work, None).is_some());
+        // The Agent session blocks nothing: its tabs are never rerouted.
+        let agent: ContainerId = crate::containers::AGENT_CONTAINER.into();
+        assert_eq!(
+            site_filter(&Containers::parse(CONFIG).unwrap(), Some(&agent)),
+            None
+        );
     }
 }

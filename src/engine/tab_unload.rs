@@ -36,8 +36,7 @@ impl UnloadedTab {
         containers: &Containers,
         destination: Option<ContainerId>,
     ) {
-        let required = self.url.as_deref().and_then(|url| containers.assigned(url));
-        let container = required.cloned().or(destination);
+        let container = containers.route(self.url.as_deref(), destination);
         if self.container != container {
             self.container = container;
             self.session = None;

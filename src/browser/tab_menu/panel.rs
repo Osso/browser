@@ -15,6 +15,8 @@ impl Browser {
         let all = self.tree.panel_tab_ids(panel, true);
         let tools = self.panel_menu_tools(&regular, &all);
         let has_tabs = !regular.is_empty();
+        let removable = self.prefs.borrow().panel_layout().can_remove(panel);
+        let agent = self.panel(panel).agent;
         let rows = vec![
             ("sort", sort_submenu("Sort all", regular.len() > 1, true)),
             (
@@ -58,8 +60,9 @@ impl Browser {
             ),
             (
                 "convert_bookmarks",
-                Row::action(
+                Row::conditional(
                     "Convert to bookmarks",
+                    !agent,
                     Action::SavePanelBookmarks(panel, true),
                 ),
             ),
@@ -94,11 +97,7 @@ impl Browser {
             ("new_panel", Row::action("New panel", Action::NewPanel)),
             (
                 "remove_panel",
-                Row::conditional(
-                    "Remove panel",
-                    self.panel_ids().len() > 1,
-                    Action::RemovePanel(panel),
-                ),
+                Row::conditional("Remove panel", removable, Action::RemovePanel(panel)),
             ),
             (
                 "paste",

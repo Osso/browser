@@ -233,6 +233,7 @@ impl RestoredAssets {
         if let Some(mut config) = self.containers {
             let current = load_containers(preferences)?;
             config.preserve_generated_ids(&current);
+            config.ensure_agent();
             config.save(&preferences.with_file_name("containers.toml"))?;
         }
         Ok(())
@@ -454,8 +455,8 @@ mod tests {
                 ..Container::draft()
             })
             .unwrap();
-        containers.remove(&retired);
-        containers.remove(&id);
+        containers.remove(&retired).unwrap();
+        containers.remove(&id).unwrap();
         containers.save(&container_path).unwrap();
         prefs.reset("menu.show_disabled").unwrap();
         prefs.reset("containers.sort_by_name").unwrap();
