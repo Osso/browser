@@ -857,23 +857,17 @@ mod invariant_fuzz;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
-    struct TempDir(PathBuf);
+    /// A unique directory per test; parallel tests never share or remove each other's files.
+    struct TempDir(tempfile::TempDir);
 
     impl TempDir {
         fn new() -> Self {
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .expect("system clock before Unix epoch")
-                .as_nanos();
-            let path = env::temp_dir().join(format!("browser-prefs-{}-{now}", std::process::id()));
-            fs::create_dir_all(&path).expect("create test directory");
-            Self(path)
+            Self(tempfile::tempdir().expect("create test directory"))
         }
 
         fn prefs_path(&self) -> PathBuf {
-            self.0.join("browser/prefs.toml")
+            self.0.path().join("browser/prefs.toml")
         }
     }
 
@@ -1025,12 +1019,6 @@ mod tests {
             assert_eq!(error, message);
             assert_eq!(prefs.str(NAV_LAYOUT), layout);
             assert_eq!(Prefs::load(&path).unwrap().str(NAV_LAYOUT), layout);
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            fs::remove_dir_all(&self.0).expect("remove test directory");
         }
     }
 
@@ -1483,8 +1471,8 @@ default_engine = "g"
     #[test]
     fn failed_temp_creation_preserves_existing_file() {
         let temp = TempDir::new();
-        let path = temp.0.join("prefs.toml");
-        let temp_path = temp.0.join("prefs.tmp");
+        let path = temp.0.path().join("prefs.toml");
+        let temp_path = temp.0.path().join("prefs.tmp");
         fs::write(&path, "original preferences").unwrap();
         fs::write(&temp_path, "another writer's data").unwrap();
 
@@ -1501,8 +1489,8 @@ default_engine = "g"
     #[test]
     fn failed_replace_removes_created_temp_file() {
         let temp = TempDir::new();
-        let path = temp.0.join("prefs.toml");
-        let temp_path = temp.0.join("prefs.tmp");
+        let path = temp.0.path().join("prefs.toml");
+        let temp_path = temp.0.path().join("prefs.tmp");
         fs::create_dir(&path).unwrap();
 
         let error = write_and_replace(&path, &temp_path, b"new preferences").unwrap_err();
