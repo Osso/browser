@@ -1,7 +1,11 @@
 //! Merge Firefox visits into a browser history file. Requires the `sqlite3` CLI.
 
+#[path = "../src/app_id.rs"]
+mod app_id;
 #[path = "../src/history.rs"]
 pub mod history;
+
+use app_id::APP_ID;
 #[path = "history_import/places.rs"]
 mod places;
 #[path = "history_import/running.rs"]

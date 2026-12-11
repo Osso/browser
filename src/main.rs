@@ -1,3 +1,4 @@
+mod app_id;
 mod automation;
 pub mod bookmarks;
 mod browser;
@@ -22,6 +23,8 @@ mod shared_tab;
 mod stats;
 mod tabs;
 mod wpe_display;
+
+pub use app_id::APP_ID;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -104,7 +107,7 @@ fn browser_window_options(cx: &App) -> WindowOptions {
             title: Some("Browser".into()),
             ..Default::default()
         }),
-        app_id: Some("browser".into()),
+        app_id: Some(APP_ID.into()),
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
             size(px(1200.), px(800.)),

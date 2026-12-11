@@ -114,7 +114,7 @@ impl Bookmarks {
             None => PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?)
                 .join(".local/share"),
         };
-        Ok(base.join("browser/bookmarks.json"))
+        Ok(base.join(crate::APP_ID).join("bookmarks.json"))
     }
 
     pub fn load(path: &Path) -> Result<Self> {

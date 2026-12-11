@@ -208,7 +208,7 @@ fn open_persistent_session(data: &Path, cache: &Path, id: &str) -> Result<Networ
 fn xdg_root(variable: &str, home_relative: &str) -> Result<PathBuf, String> {
     let base = crate::session::xdg_base(env::var_os(variable), env::var_os("HOME"), home_relative)
         .ok_or("HOME is not set")?;
-    Ok(base.join("browser"))
+    Ok(base.join(crate::APP_ID))
 }
 
 fn path_str(path: &Path) -> Result<&str, String> {

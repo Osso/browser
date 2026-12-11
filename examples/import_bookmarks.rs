@@ -1,7 +1,11 @@
 //! Import a copy of Firefox Places. Requires the `sqlite3` CLI.
 
+#[path = "../src/app_id.rs"]
+mod app_id;
 #[path = "../src/bookmarks.rs"]
 pub mod bookmarks;
+
+use app_id::APP_ID;
 
 use std::collections::HashMap;
 use std::path::Path;

@@ -10,7 +10,7 @@ pub fn profile_history_path(data: Option<OsString>, home: Option<OsString>) -> O
         .filter(|path| !path.is_empty())
         .map(PathBuf::from)
         .or_else(|| home.map(|home| PathBuf::from(home).join(".local/share")))?;
-    Some(root.join("browser/history.jsonl"))
+    Some(root.join(crate::APP_ID).join("history.jsonl"))
 }
 
 pub fn canonical_history_path(path: &Path) -> io::Result<PathBuf> {
@@ -66,7 +66,10 @@ mod tests {
     fn empty_data_home_selects_the_home_profile() {
         assert_eq!(
             profile_history_path(Some("".into()), Some("/h".into())),
-            Some(PathBuf::from("/h/.local/share/browser/history.jsonl"))
+            Some(PathBuf::from(format!(
+                "/h/.local/share/{}/history.jsonl",
+                crate::APP_ID
+            )))
         );
     }
 

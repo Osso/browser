@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Agent Browser
+Comment=Agent build of the GPUI and WPE WebKit browser: one flat tab list
+Exec=/syncthing/Sync/Projects/apps/browser/target/agent/release/browser
+Icon=browser-agent
+StartupWMClass=browser-agent
+Categories=Network;

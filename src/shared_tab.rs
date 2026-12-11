@@ -144,7 +144,7 @@ fn socket_path() -> anyhow::Result<PathBuf> {
             metadata.mode() & 0o7777
         );
     }
-    Ok(runtime.join("browser").join("shared-tab.sock"))
+    Ok(runtime.join(crate::APP_ID).join("shared-tab.sock"))
 }
 
 fn prepare_private_directory(path: &Path) -> anyhow::Result<()> {
@@ -639,7 +639,7 @@ mod tests {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let directory = tempfile::tempdir().unwrap();
         let _runtime = RuntimeDir::set(directory.path());
-        let socket_directory = directory.path().join("browser");
+        let socket_directory = directory.path().join(crate::APP_ID);
         fs::create_dir(&socket_directory).unwrap();
         fs::set_permissions(&socket_directory, fs::Permissions::from_mode(0o755)).unwrap();
         let result = listen(|_tab, _instance, _command, _reply| Ok(()));
@@ -660,7 +660,7 @@ mod tests {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let directory = tempfile::tempdir().unwrap();
         let _runtime = RuntimeDir::set(directory.path());
-        let socket_directory = directory.path().join("browser");
+        let socket_directory = directory.path().join(crate::APP_ID);
         prepare_private_directory(&socket_directory).unwrap();
         fs::write(socket_directory.join("shared-tab.sock"), "keep").unwrap();
         let result = listen(|_tab, _instance, _command, _reply| Ok(()));
@@ -948,7 +948,7 @@ mod tests {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let directory = tempfile::tempdir().unwrap();
-        let socket_directory = directory.path().join("browser");
+        let socket_directory = directory.path().join(crate::APP_ID);
         fs::create_dir(&socket_directory).unwrap();
         // A sticky or read-only owner directory has no group or other bits but is still refused.
         for mode in [0o1700, 0o500] {

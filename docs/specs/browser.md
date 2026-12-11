@@ -7,6 +7,14 @@ WPE WebKit pages on native Wayland surfaces without copying frames. Source:
 and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 [Sidebery parity](../sidebery-parity.md) records the status of every Sidebery feature.
 
+## Builds
+
+- [x] `cargo build` makes the full browser. The Cargo features `bookmarks`, `containers`, `history` and `panels` are on by default.
+- [ ] `cargo build --no-default-features` makes the **agent build** for browser-cli agents: one flat tab list, without bookmarks, containers, history or tab panels in the binary or the UI.
+- [x] A build without every default feature uses the app ID and profile directory `browser-agent` (config, data, cache and the shared-tab socket under `$XDG_RUNTIME_DIR/browser-agent/`). It never reads or rewrites the full `browser` profile. Full and `--automation` windows keep the app ID `browser` (`APP_ID` in `main.rs`, `identity_check.py`).
+- [x] The agent build has its own desktop entry and icon: `assets/browser-agent.desktop` and `assets/browser-agent.svg`, a recoloured copy of `assets/browser.svg` (`identity_check.py`).
+- [x] `deploy.sh --agent` builds the agent binary into `target/agent` and restarts the `browser-agent` user unit with system WPE. `deploy.sh` and `deploy.sh --halcyon` keep the full `browser-gpui-try` unit.
+
 ## Automation
 
 Start `WPEWebDriver --host=127.0.0.1 --port=4444` on the intended display. Set `BROWSER_CLI_WPE_BINARY` to this browser's absolute release path. Use `browser-cli --browser wpe --port 4444 --session <name> open <url>`. Commands in that named session control a separate browser profile, not the daily browser. The first session request on a cold profile must succeed without a retry, with the same content filters as later requests. `scripts/wpe_cli_check.py` tests the installed CLI: open, wait, URL, title, interactive snapshot, fill, click, read text, and close. The test checks the running browser's executable. The WPE snapshot lists DOM controls; it is not the Chromium accessibility tree. The automation target does not control Enpass or approve credentials.

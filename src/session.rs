@@ -89,7 +89,7 @@ pub fn default_path() -> Result<PathBuf> {
         ".local/share",
     )
     .context("HOME is not set")?;
-    Ok(dir.join("browser/session.sqlite"))
+    Ok(dir.join(crate::APP_ID).join("session.sqlite"))
 }
 
 /// An XDG base directory; like an unset variable, an empty one selects the default under HOME.

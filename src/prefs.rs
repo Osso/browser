@@ -447,7 +447,8 @@ impl Prefs {
             ".config",
         )
         .unwrap_or_else(|| PathBuf::from("./.config"))
-        .join("browser/prefs.toml")
+        .join(crate::APP_ID)
+        .join("prefs.toml")
     }
 
     pub fn get(&self, name: &str) -> &PrefValue {
@@ -1047,12 +1048,13 @@ mod tests {
         }
         let directory = tempfile::tempdir().unwrap();
         let cases = [
-            (Some("config"), Some("home"), "config/browser/prefs.toml"),
-            (None, Some("home"), "home/.config/browser/prefs.toml"),
-            (Some(""), Some("home"), "home/.config/browser/prefs.toml"),
-            (None, None, "./.config/browser/prefs.toml"),
+            (Some("config"), Some("home"), "config"),
+            (None, Some("home"), "home/.config"),
+            (Some(""), Some("home"), "home/.config"),
+            (None, None, "./.config"),
         ];
-        for (config, home, expected) in cases {
+        for (config, home, root) in cases {
+            let expected = format!("{root}/{}/prefs.toml", crate::APP_ID);
             let executable = env::current_exe().unwrap();
             let mut command = std::process::Command::new(executable);
             command
