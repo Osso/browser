@@ -579,20 +579,6 @@ impl PanelLayout {
         id
     }
 
-    pub(crate) fn restore_missing_panel(&mut self, panel: Panel) -> Result<PanelId, String> {
-        let id = panel.id;
-        if self.find(id).is_some() {
-            return Ok(id);
-        }
-        if self.find_auxiliary(id).is_some() {
-            return Ok(self.insert(panel));
-        }
-        let next = id.checked_add(1).ok_or("Invalid saved panel ID")?;
-        self.next_id = self.next_id.max(next);
-        self.append_panel(panel);
-        Ok(id)
-    }
-
     fn append_panel(&mut self, panel: Panel) {
         let id = panel.id;
         let last = self.panels.last().map(|panel| panel.id);
@@ -1114,21 +1100,6 @@ mod tests {
     }
 
     #[test]
-    fn restoring_a_low_panel_id_keeps_the_higher_next_id() {
-        let mut layout = PanelLayout::default();
-        let added: Vec<_> = (0..3).map(|_| layout.insert(Panel::default())).collect();
-        let low = layout.find(1).unwrap().clone();
-        layout.remove(1);
-        assert_eq!(layout.restore_missing_panel(low), Ok(1));
-        let fresh = layout.insert(Panel::default());
-        assert!(
-            added.iter().all(|&id| id < fresh),
-            "{fresh} reuses {added:?}"
-        );
-        assert_eq!(layout.validate(), Ok(()));
-    }
-
-    #[test]
     fn validation_rejects_ids_at_next_id_and_repeated_navigation_entries() {
         let layout = PanelLayout::default();
         let saved = toml::Value::try_from(&layout).unwrap();
@@ -1315,26 +1286,6 @@ mod tests {
     }
 
     #[test]
-    fn restoring_missing_panel_keeps_saved_id_and_advances_allocator() {
-        let mut layout = PanelLayout::default();
-        let saved = Panel {
-            id: 42,
-            name: "Recovered".into(),
-            ..Panel::default()
-        };
-        assert_eq!(
-            layout.restore_missing_panel(saved.clone()).unwrap(),
-            saved.id
-        );
-        let mut reloaded: PanelLayout = toml::from_str(&toml::to_string(&layout).unwrap()).unwrap();
-        assert_eq!(reloaded.find(saved.id), Some(&saved));
-        let new_id = reloaded.insert(Panel::default());
-        assert!(new_id > saved.id);
-        assert_eq!(reloaded.find(saved.id), Some(&saved));
-        reloaded.validate().unwrap();
-    }
-
-    #[test]
     fn panel_layout_orders_stable_ids_and_never_reuses_a_removed_id() {
         let mut layout = PanelLayout::default();
         let id = layout.insert(Panel {
@@ -1416,20 +1367,12 @@ mod tests {
     }
 
     #[test]
-    fn validation_rejects_blank_names_and_an_exhausted_id_allocator() {
+    fn validation_rejects_blank_names() {
         let mut blank = PanelLayout::default();
         blank.insert(Panel {
             name: "  ".into(),
             ..Panel::default()
         });
         assert!(blank.validate().is_err());
-
-        let mut exhausted = PanelLayout::default();
-        let last = Panel {
-            id: usize::MAX - 1,
-            ..Panel::default()
-        };
-        assert_eq!(exhausted.restore_missing_panel(last), Ok(usize::MAX - 1));
-        assert!(exhausted.validate().is_err());
     }
 }

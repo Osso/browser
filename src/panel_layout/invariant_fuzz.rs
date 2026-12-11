@@ -30,7 +30,6 @@ impl Rng {
 enum Operation {
     Insert,
     RemoveTabs(PanelId),
-    Restore(PanelId),
     SaveAuxiliary(PanelId, AuxiliaryPanelKind),
     RemoveAuxiliary(PanelId),
     ConvertToBookmarks(PanelId),
@@ -54,12 +53,6 @@ impl Operation {
                 if !exists {
                     return Err("no removable tab panel".into());
                 }
-            }
-            Self::Restore(id) => {
-                layout.restore_missing_panel(Panel {
-                    id,
-                    ..Panel::default()
-                })?;
             }
             Self::SaveAuxiliary(id, kind) => save_auxiliary(layout, id, kind),
             Self::RemoveAuxiliary(id) => layout.remove_auxiliary(id),
@@ -172,37 +165,26 @@ impl Fuzz {
         let aux = self.rng.pick(&auxiliary);
         let target = self.rng.pick(&ids);
         let container = CONTAINERS[self.rng.below(CONTAINERS.len())];
-        match self.rng.below(12) {
+        match self.rng.below(11) {
             0 => Operation::Insert,
             1 => Operation::RemoveTabs(if self.rng.below(4) == 0 { target } else { tab }),
-            2 => Operation::Restore(self.restore_id(&ids)),
-            3 => Operation::SaveAuxiliary(
+            2 => Operation::SaveAuxiliary(
                 if self.rng.below(2) == 0 { aux } else { MISSING },
                 self.auxiliary_kind(),
             ),
-            4 => Operation::RemoveAuxiliary(aux),
-            5 => Operation::ConvertToBookmarks(target),
-            6 => Operation::ConvertToTabs(if self.rng.below(4) == 0 { tab } else { aux }),
-            7 => Operation::Reorder(tab, target),
-            8 => Operation::EditTabs(target, self.rng.below(2) == 0),
-            9 => Operation::AssignContainer(tab, container),
-            10 => Operation::ClearContainer(container),
+            3 => Operation::RemoveAuxiliary(aux),
+            4 => Operation::ConvertToBookmarks(target),
+            5 => Operation::ConvertToTabs(if self.rng.below(4) == 0 { tab } else { aux }),
+            6 => Operation::Reorder(tab, target),
+            7 => Operation::EditTabs(target, self.rng.below(2) == 0),
+            8 => Operation::AssignContainer(tab, container),
+            9 => Operation::ClearContainer(container),
             _ => Operation::SetExcludedDestination(tab, (self.rng.below(3) != 0).then_some(target)),
         }
     }
 
     fn auxiliary_kind(&mut self) -> AuxiliaryPanelKind {
         [AuxiliaryPanelKind::Bookmarks, AuxiliaryPanelKind::History][self.rng.below(2)]
-    }
-
-    fn restore_id(&mut self, ids: &[PanelId]) -> PanelId {
-        match self.rng.below(4) {
-            0 => MISSING,
-            1 => self.rng.pick(ids),
-            // Explicit snapshot restoration may intentionally restore a removed ID.
-            // For allocator checks, use a previously unissued saved identity instead.
-            _ => self.issued.iter().max().copied().unwrap_or(0) + 3,
-        }
     }
 
     fn check_step(&mut self, operation: &Operation, step: usize) -> Result<(), String> {
