@@ -22,7 +22,6 @@ pub(super) fn control_token(control: NavControl) -> &'static str {
         NavControl::Bookmarks => "bookmarks",
         NavControl::History => "history",
         NavControl::RecentlyClosed => "recently_closed",
-        NavControl::CreateSnapshot => "create_snapshot",
     }
 }
 
@@ -149,7 +148,6 @@ mod tests {
             Bookmarks,
             History,
             RecentlyClosed,
-            CreateSnapshot,
         ];
         let layout = controls.map(control_token).join(" ") + " panels";
         let parsed = nav_items(&layout).unwrap();

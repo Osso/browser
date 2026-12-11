@@ -21,10 +21,6 @@ const FIXED: &[(&str, NavItem)] = &[
         "recently_closed",
         NavItem::Control(NavControl::RecentlyClosed),
     ),
-    (
-        "create_snapshot",
-        NavItem::Control(NavControl::CreateSnapshot),
-    ),
 ];
 const WHITESPACE: &[&str] = &[" ", "\t", "\r\n", "\r", "\u{2003}", "\u{a0}"];
 const INVALID: &[&str] = &[

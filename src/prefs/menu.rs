@@ -460,7 +460,10 @@ mod tests {
         assert_eq!(prefs.str(IGNORE_CONTAINERS), valid);
         // Only the container rule is parsed as a pattern list.
         prefs
-            .set("snapshots.export_path", PrefValue::Str("/[bad/".into()))
+            .set(
+                "omnibox.switch_to_panel_prefix",
+                PrefValue::Str("/[bad/".into()),
+            )
             .unwrap();
         assert_eq!(Prefs::load(&path).unwrap().str(IGNORE_CONTAINERS), valid);
 

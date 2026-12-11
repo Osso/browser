@@ -36,7 +36,6 @@ mod sidebar;
 mod sidebar_notices;
 mod sidebar_search;
 mod sidebar_transfer;
-mod snapshots;
 mod sticky_tabs;
 pub(crate) mod style;
 mod tab_adornments;
@@ -760,7 +759,6 @@ impl Browser {
         let name = match event {
             ConfigEvent::Changed(name) => name,
             ConfigEvent::ClearFavicons => return self.start_favicon_clear(cx),
-            ConfigEvent::OpenSnapshots => return self.open_saved_snapshots(cx),
             ConfigEvent::OpenCertificateApprovals => {
                 return self.load(CERTIFICATES_URL.into(), window, cx);
             }
@@ -777,9 +775,6 @@ impl Browser {
                     .for_each(|tab| tab.adornments.unread = false);
             }
             "session.restore" => self.session_changed(cx),
-            "snapshots.interval" | "snapshots.interval_unit" => {
-                browser_app::saved_snapshots::schedule(cx)
-            }
             _ => (),
         }
         browser_app::refresh_preferences(cx);

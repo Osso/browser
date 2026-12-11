@@ -437,27 +437,6 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - [x] The active tab in each restored window creates a WebView at startup. Tabs explicitly marked **Keep loaded** also load in the background without becoming active. Other tabs show their saved labels and icons without visiting their URLs until activation. Activated tabs keep their back/forward history (`session_check.py`: startup request counts, one view with 4,000 tabs, Back and Forward; `scripts/keep_loaded_check.py`: marked and unmarked tabs across restarts).
 - [x] A 4,000-tab session shows its first frame within two seconds in the private test seat. The sidebar creates only the visible rows and a small buffer while scrolling (`session_check.py`: startup and wheel-to-painted-frame timing).
 
-### Saved snapshots
-
-- [x] Create a snapshot from the viewer or a configured shortcut. Both snapshot shortcuts are unbound by default (`snapshots_check.py`: create and open viewer).
-- [ ] The optional `create_snapshot` navigation button saves on left-click and opens the viewer on middle-click.
-- [x] Save each snapshot as inspectable JSON under `$XDG_DATA_HOME/browser/snapshots/`. Capture normal windows, tab panels, URLs, pins, tree links and folds, and named container identities. Never capture private-window tabs or write snapshots to `session.json` (`snapshots_check.py`: capture and restart; `snapshot_store_export_and_remove_never_replace_session`).
-- [x] Automatic capture is off by default. An enabled interval uses minutes by default; hours and days are also available. The retention limit defaults to unlimited. A nonzero count, size in KiB, or age in days removes older snapshots and always keeps the latest one (`snapshots_check.py`: interval; `snapshot_retention_keeps_latest_even_if_it_alone_exceeds_the_limit`).
-- [x] After the startup wait, wait one full interval before the first automatic capture (`snapshots_check.py`: first capture timestamp).
-- [ ] Skip an automatic capture when its state matches the newest saved snapshot and that snapshot came from the current profile (`saved_snapshots.rs`: decision test `automatic_capture_skips_only_an_unchanged_local_snapshot`).
-- [x] Notify normal windows by default when a snapshot is saved (`snapshots_check.py`: capture notice).
-- [ ] The notice opens the viewer. Users can turn off notices.
-- [x] List saved snapshots from newest to oldest, including imports dated before January 1, 1970 (`snapshots_before_the_unix_epoch_are_listed_and_pruned_by_date`). Show their windows, panels, and indented tab trees. Restore all saved windows after restart. Open selected tabs in a private window without named containers (`snapshots_check.py`: restart and selected tab restore).
-- [x] For captures from the current profile, restore existing named containers by stable ID, including after a rename. Restore missing identities, imports (including native JSON), foreign captures, and older snapshots without provenance into fresh, separate containers. Display names, colors, and icons never identify a storage jar. Exports omit capture provenance. Keep private and uncontained tabs out of named containers. If a current site rule would route a saved address into a different identity or the restore plan has invalid panel metadata, reject the restore before changing configuration or opening tabs (`snapshot_identity_check.py`; `snapshots/tests.rs`: capture provenance).
-- [x] Expand and collapse snapshot windows, panels, and tab branches. Keep the saved branch fold as the initial viewer state (`snapshots_check.py`: `check_folds`; `saved_snapshots/viewer/tree.rs`: nested branch test).
-- [x] Activate the first restored tab when restoring a whole window (`snapshots_check.py`: `restore_after_restart`).
-- [ ] Restore one saved window or a saved panel. Restore missing tab panels. Open selected tabs in the current panel or in a new normal window.
-- [x] Automatic export can reuse a fixed path. Normalize separators and replace the old export if the path already exists. If a manual export destination already exists, leave it unchanged and remove the temporary file (`snapshots/tests.rs`: automatic and manual collision tests).
-- [x] Remove individual snapshots. Import and export native snapshot JSON. Automatic export is off by default; when enabled, the default is JSON under Downloads at `Sidebery/snapshot-%Y.%M.%D-%h.%m.%s.json` (`snapshots_check.py`: file operations and automatic export).
-- [x] Import Sidebery's exported snapshot JSON, including its tab tree, global and panel-local pins, private-window markers, and named identities. Decode placeholder URLs, preserve legacy URL fragments, and reject placeholders with no URL fragment (`snapshots_check.py`: Sidebery import; `snapshots/tests.rs`: scoped pin and tree fixture, placeholder tests).
-- [x] Markdown uses window, global-pin, and panel headings by default. The full-tree option indents them as list entries (`snapshots/tests.rs`).
-- [ ] Export Markdown or copy it to the clipboard.
-
 ### Address bar and search
 
 - [ ] The toolbar has outline navigation icons, a rounded dark address field with matching shield/lock icons, a highlighted host and no Go button
@@ -683,8 +662,6 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - `scripts/window_drag_check.py` — private seat; outside tear-off, bookmark hover, and the stationary-release probe for Wayland pointer routing
 - `src/session.rs`, `src/session/database_tests.rs` — favicon cache, atomic file replacement, session database round trip, incremental writes, import, and unreadable-database quarantine
 - `scripts/session_check.py` — private seat; process restart, lazy navigation, Back, and 4,000-tab startup and scrolling
-- `scripts/snapshots_check.py` — private seat; snapshot capture, private exclusion, file operations, restore after restart, automatic pruning and export
-- `src/snapshots/tests.rs` — snapshot storage separation, retention, selected-tree remapping, defaults, and Markdown
 - `scripts/tab_menu_check.py` — private seat; tab and panel actions, selection, clipboard, keyboard shortcuts, and unloaded view restoration with a per-request document fixture
 - `scripts/appearance_check.py` — private seat; hover previews, title wrapping and close controls, audio pause/play, unread marks, badges, copy formatting, and the notification stack
 - `src/browser/appearance.rs`, `src/browser/tab_preview.rs`, `src/browser/tab_adornments.rs`, `src/browser/copy_tabs.rs` — appearance and tab-state unit tests
@@ -737,3 +714,4 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 - Cross-profile transfer is out of scope. Native text and URL drops are unavailable; see the [tab-operation coverage matrix](../wiki/systems/tab-operation-coverage.md#native-transfer-limits-and-exclusions).
 - Automatic Firefox bookmark profile discovery or import: the example accepts an explicit copy of the database only
 - X11 sessions: pages are presented on Wayland subsurfaces
+- Saved snapshots (Sidebery `snap*` settings, viewer, export and Sidebery snapshot import): removed on 2026-12-11. The crash-safe session database is the only saved tab state. Old files in `$XDG_DATA_HOME/browser/snapshots/` are left on disk and ignored.

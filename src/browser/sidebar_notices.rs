@@ -38,7 +38,6 @@ enum NoticeAction {
     Select(TabId),
     CancelFaviconClear(Arc<AtomicBool>),
     StopReload,
-    ViewSnapshot,
 }
 
 impl NoticeAction {
@@ -48,15 +47,6 @@ impl NoticeAction {
 }
 
 impl Browser {
-    pub(crate) fn show_snapshot_notice(&mut self, cx: &mut Context<Self>) {
-        self.enqueue_sidebar_notice(
-            "Snapshot saved".into(),
-            String::new(),
-            NoticeAction::ViewSnapshot,
-            cx,
-        );
-    }
-
     pub(super) fn closed_notice_labels(
         &self,
         ids: impl Iterator<Item = TabId>,
@@ -261,7 +251,6 @@ impl Browser {
             NoticeAction::Select(_) => (),
             NoticeAction::CancelFaviconClear(cancel) => cancel.store(true, Ordering::Relaxed),
             NoticeAction::StopReload => self.stop_queued_reloads(),
-            NoticeAction::ViewSnapshot => self.open_saved_snapshots(cx),
         }
         cx.notify();
     }
@@ -347,7 +336,6 @@ impl Browser {
             NoticeAction::Select(_) => None,
             NoticeAction::CancelFaviconClear(_) => Some("Cancel"),
             NoticeAction::StopReload => Some("Stop"),
-            NoticeAction::ViewSnapshot => Some("View snapshots"),
         };
         h_flex()
             .justify_end()
@@ -421,7 +409,6 @@ mod tests {
 
         assert!(!NoticeAction::Restore(vec![8, 13]).in_progress());
         assert!(!NoticeAction::Select(21).in_progress());
-        assert!(!NoticeAction::ViewSnapshot.in_progress());
     }
 
     #[test]

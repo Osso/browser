@@ -7,7 +7,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use anyhow::Context as _;
 use gio::TlsCertificate;
 use gpui_kit::WindowId;
 use serde_json::json;
@@ -185,27 +184,6 @@ fn apply_proxy(session: &NetworkSession, entry: &Container) {
     session.set_proxy_settings(NetworkProxyMode::Custom, Some(&mut settings));
 }
 
-pub(crate) fn container_storage_exists(id: &str) -> anyhow::Result<bool> {
-    let data = xdg_root("XDG_DATA_HOME", ".local/share").map_err(anyhow::Error::msg)?;
-    let cache = xdg_root("XDG_CACHE_HOME", ".cache").map_err(anyhow::Error::msg)?;
-    storage_exists_under(&[data, cache], id)
-}
-
-/// True when a container directory (or any entry at its path) exists under a root.
-fn storage_exists_under(roots: &[PathBuf], id: &str) -> anyhow::Result<bool> {
-    for path in roots.iter().map(|root| container_path(root, id)) {
-        match path.symlink_metadata() {
-            Ok(_) => return Ok(true),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
-            Err(error) => {
-                return Err(error)
-                    .with_context(|| format!("Check container storage {}", path.display()));
-            }
-        }
-    }
-    Ok(false)
-}
-
 fn container_path(root: &Path, id: &str) -> PathBuf {
     root.join("containers").join(id)
 }
@@ -297,26 +275,7 @@ fn site_pattern(site: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{site_filter, storage_exists_under};
-
-    #[test]
-    fn container_storage_exists_under_either_root_and_reports_unreadable_roots() {
-        let directory = tempfile::tempdir().unwrap();
-        let data = directory.path().join("data");
-        let cache = directory.path().join("cache");
-        let roots = [data.clone(), cache.clone()];
-        assert!(!storage_exists_under(&roots, "work").unwrap());
-        std::fs::create_dir_all(cache.join("containers/work")).unwrap();
-        assert!(storage_exists_under(&roots, "work").unwrap());
-        assert!(!storage_exists_under(&roots, "docs").unwrap());
-        // A root that is a file is a real error, not missing storage.
-        std::fs::write(&data, b"not a directory").unwrap();
-        let error = storage_exists_under(&roots, "docs").unwrap_err();
-        assert!(
-            format!("{error:#}").starts_with("Check container storage "),
-            "{error:#}"
-        );
-    }
+    use super::site_filter;
     use crate::containers::{ContainerId, Containers};
 
     const CONFIG: &str = r#"

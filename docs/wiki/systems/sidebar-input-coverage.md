@@ -134,8 +134,8 @@ This table records the W2e rows from the supplied Sidebery inventory. It does no
 | `move_tabs_down` | Unbound | PARTIAL | Unit. Moves sibling branches or outdents when the next sibling does not exist. Not all Sidebery cross-level or multi-selection placement rules are reproduced. |
 | `tabs_indent` | Unbound | PARTIAL | Unit. Uses the preceding sibling and carries the subtree. Selected-sibling alignment does not reproduce every Sidebery case. |
 | `tabs_outdent` | Unbound | PARTIAL | Unit. Moves branches after their parent and preserves their descendants. Selected-sibling alignment is not exact. |
-| `create_snapshot` | Unbound | EXCLUDED | Outside W2e. Snapshot or extension sync integration. |
-| `open_snap_viewer` | Unbound | EXCLUDED | Outside W2e. Snapshot or extension sync integration. |
+| `create_snapshot` | Unbound | EXCLUDED | Saved snapshots were removed on 2026-12-11. |
+| `open_snap_viewer` | Unbound | EXCLUDED | Saved snapshots were removed on 2026-12-11. |
 | `switch_to_panel_0` | Unbound | MATCHED | Code |
 | `switch_to_panel_1` | Unbound | MATCHED | Code |
 | `switch_to_panel_2` | Unbound | MATCHED | Code |

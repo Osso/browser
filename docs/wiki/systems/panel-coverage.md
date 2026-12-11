@@ -26,7 +26,7 @@ This table reconciles the 52 rows in the Panels, Panel configuration, Panel temp
 | Nav layout | `add_tp` nav button | MATCHED | VERIFIED: the seat opens the creation editor from the Add Panel button. |
 | Nav layout | `sp-0` nav spacer and `sd-*` delimiters | MATCHED | VERIFIED: saved spacer and delimiter tokens render outside inline mode. Non-inline rendering has no dedicated seat check. |
 | Nav layout | `search` nav button | MATCHED | VERIFIED: the optional button toggles native sidebar search in dynamic mode in the seat. |
-| Nav layout | `create_snapshot` nav button | EXCLUDED | VERIFIED: snapshots were excluded from this scope. |
+| Nav layout | `create_snapshot` nav button | EXCLUDED | VERIFIED: saved snapshots were removed from the browser on 2026-12-11. |
 | Nav layout | `remute_audio_tabs` nav button | PARTIAL | VERIFIED: the seat proves mute and unmute. Right-click selects an audible tab; the Sidebery middle-click pause/resume action is absent. |
 | Nav layout | `collapse` / `expand` nav buttons | PARTIAL | VERIFIED: the seat folds inactive tab branches and expands all tab branches. This does not implement bulk Bookmark folder actions. |
 | Nav layout | Hidden-panels picker | PARTIAL | VERIFIED: it lists empty, manually hidden, and inline-overflowed items. Session save preserves manual hide; the sidebar width is fixed. |

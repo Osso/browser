@@ -85,7 +85,6 @@ pub enum NavControl {
     Bookmarks,
     History,
     RecentlyClosed,
-    CreateSnapshot,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,7 +130,6 @@ fn nav_item(index: usize, token: &str) -> Result<NavItem, String> {
         "bookmarks" => NavControl::Bookmarks,
         "history" => NavControl::History,
         "recently_closed" => NavControl::RecentlyClosed,
-        "create_snapshot" => NavControl::CreateSnapshot,
         token if token.starts_with("sp-") => return Ok(NavItem::Spacer(index)),
         token if token.starts_with("sd-") => return Ok(NavItem::Delimiter(index)),
         _ => {

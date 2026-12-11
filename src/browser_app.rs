@@ -14,7 +14,6 @@ use crate::session::WindowSession;
 use crate::{Profile, browser_window_options, exit, page};
 
 mod cli_targets;
-pub(crate) mod saved_snapshots;
 mod session_store;
 pub(crate) use session_store::schedule_session_write;
 
@@ -24,15 +23,11 @@ pub(crate) enum StartWindow {
     PrivateBlank,
     PrivateEmpty,
     Restore(WindowSession),
-    RestorePrivate(WindowSession),
 }
 
 impl StartWindow {
     pub(crate) fn is_private(&self) -> bool {
-        matches!(
-            self,
-            Self::PrivateBlank | Self::PrivateEmpty | Self::RestorePrivate(_)
-        )
+        matches!(self, Self::PrivateBlank | Self::PrivateEmpty)
     }
 }
 
@@ -76,8 +71,6 @@ struct BrowserApp {
     windows: BTreeMap<u64, BrowserWindow>,
     session_db: Option<crate::session::SessionDb>,
     session_save: Option<Task<()>>,
-    snapshot_timer: Option<Task<()>>,
-    snapshot_viewer: Option<saved_snapshots::ViewerWindow>,
 }
 
 impl Global for BrowserApp {}
@@ -100,8 +93,6 @@ pub(crate) fn start(profile: Profile, cx: &mut App) -> Result<()> {
         windows: BTreeMap::new(),
         session_db,
         session_save: None,
-        snapshot_timer: None,
-        snapshot_viewer: None,
     });
     subscribe_lifecycle(cx);
     open_session(saved, cx)?;
@@ -111,7 +102,6 @@ pub(crate) fn start(profile: Profile, cx: &mut App) -> Result<()> {
             Err(error) => log::warn!("browser-cli listener unavailable: {error:#}"),
         }
     }
-    saved_snapshots::schedule(cx);
     Ok(())
 }
 

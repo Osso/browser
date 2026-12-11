@@ -35,7 +35,6 @@ const TRANSPARENT: u32 = 0x00000000;
 pub enum ConfigEvent {
     Changed(String),
     ClearFavicons,
-    OpenSnapshots,
     OpenCertificateApprovals,
 }
 

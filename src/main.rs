@@ -19,7 +19,6 @@ mod security_key;
 mod session;
 mod settings;
 mod shared_tab;
-mod snapshots;
 mod stats;
 mod tabs;
 mod wpe_display;

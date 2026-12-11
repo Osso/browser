@@ -411,9 +411,7 @@ mod tests {
             )
         );
         // Without panels or subpanel launchers, the first control overflows, never the picker.
-        use NavControl::{
-            AddPanel, Collapse, CreateSnapshot, Expand, RecentlyClosed, Remute, Search, Settings,
-        };
+        use NavControl::{AddPanel, Collapse, Expand, RecentlyClosed, Remute, Search, Settings};
         let controls = [
             AddPanel,
             Settings,
@@ -422,12 +420,14 @@ mod tests {
             Collapse,
             Expand,
             RecentlyClosed,
-            CreateSnapshot,
         ]
         .map(Control);
-        let (visible, hidden) = limited([vec![Picker], controls.to_vec()].concat(), vec![]);
-        assert_eq!(visible, [vec![Picker], controls[2..].to_vec()].concat());
-        assert_eq!(hidden, controls[..2]);
+        let inline = [vec![Picker], controls.to_vec()].concat();
+        assert_eq!(limited(inline.clone(), vec![]), (inline.clone(), vec![]));
+        // An already hidden panel needs the picker's slot, so the first control overflows.
+        let (visible, hidden) = limited(inline, vec![Panel(9)]);
+        assert_eq!(visible, [vec![Picker], controls[1..].to_vec()].concat());
+        assert_eq!(hidden, [Panel(9), controls[0]]);
     }
 
     #[test]

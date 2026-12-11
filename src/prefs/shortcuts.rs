@@ -81,8 +81,6 @@ shortcuts! {
     ("sort_panel_tabs_by_time_des", "", "Sort panel tabs by time des"),
     ("open_panel_config", "", "Open panel config"),
     ("open_bookmarks_sub_panel", "", "Open the bookmarks sidebar"),
-    ("create_snapshot", "", "Create snapshot"),
-    ("open_snap_viewer", "", "Open saved snapshots"),
     ("search", "", "Start sidebar search"),
     ("copy_title", "", "Copy title"),
     ("copy_url", "", "Copy url"),

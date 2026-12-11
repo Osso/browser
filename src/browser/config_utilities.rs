@@ -101,30 +101,24 @@ impl ConfigPage {
     }
 
     pub(super) fn render_utility_buttons(&self, cx: &mut Context<Self>) -> Div {
-        h_flex()
-            .gap_1()
-            .flex_wrap()
-            .children(
-                [
-                    (Utility::Preferences, "Preferences"),
-                    (Utility::Backup, "Config backup"),
-                    (Utility::Storage, "Local storage"),
-                    (Utility::Styles, "Sidebar styles"),
-                    (Utility::Certificates, "Certificates"),
-                ]
-                .map(|(view, label)| {
-                    utility_button(label)
-                        .selected(self.utilities.view == view)
-                        .on_click(cx.listener(move |page, _, window, cx| {
+        h_flex().gap_1().flex_wrap().children(
+            [
+                (Utility::Preferences, "Preferences"),
+                (Utility::Backup, "Config backup"),
+                (Utility::Storage, "Local storage"),
+                (Utility::Styles, "Sidebar styles"),
+                (Utility::Certificates, "Certificates"),
+            ]
+            .map(|(view, label)| {
+                utility_button(label)
+                    .selected(self.utilities.view == view)
+                    .on_click(
+                        cx.listener(move |page, _, window, cx| {
                             page.select_utility(view, window, cx)
-                        }))
-                }),
-            )
-            .child(
-                utility_button("Saved snapshots").on_click(cx.listener(|_, _, _, cx| {
-                    cx.emit(ConfigEvent::OpenSnapshots);
-                })),
-            )
+                        }),
+                    )
+            }),
+        )
     }
 
     pub(super) fn render_utility(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {

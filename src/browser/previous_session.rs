@@ -166,25 +166,6 @@ impl Browser {
         cx.notify();
     }
 
-    pub(crate) fn append_snapshot_tabs(
-        &mut self,
-        tabs: Vec<TabSession>,
-        panel: Option<PanelId>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let panel = panel.unwrap_or(self.active_panel);
-        let panels = RestorePanelIds::new(vec![panel], &session_panel_key(panel));
-        let ids = allocate_restored_ids(&self.engine, &tabs);
-        let restored = self.decode_restored_tabs(tabs, &ids, &panels);
-        self.tree.append_tabs(restored.tree);
-        self.tabs.extend(restored.states);
-        self.pinned_groups.extend(restored.links);
-        self.apply_tree_limit();
-        self.select_panel(panel, window, cx);
-        self.wake_restored_background_tabs(window, cx);
-    }
-
     fn decode_restored_tabs(
         &self,
         tabs: Vec<TabSession>,
