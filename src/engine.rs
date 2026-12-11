@@ -2562,6 +2562,17 @@ fn encode_tab_snapshot(image: &wpe_webkit::Image, crop: u8) -> Result<(Vec<u8>, 
     Ok((png, width, height))
 }
 
+/// A full-size PNG of a snapshot, for browser-cli screenshots.
+fn encode_full_snapshot(image: &wpe_webkit::Image) -> Result<Vec<u8>, String> {
+    let (layout, source) = validate_favicon_layout(image)?;
+    let (width, height) = (layout.width, layout.height);
+    if width == 0 || height == 0 {
+        return Err("snapshot has no pixels".into());
+    }
+    let rgba = sample_snapshot(&layout, &source, (width, width, height));
+    encode_rgba_png(width, height, &rgba)
+}
+
 /// The cropped source width and the encoded size of a tab snapshot: `crop`
 /// percent (at most 99) is cut from the right, then the image is scaled to
 /// at most 800 px per side, keeping the aspect ratio.

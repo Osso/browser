@@ -24,6 +24,13 @@ pub enum SharedCommand {
     Title,
     Text(String),
     Snapshot,
+    /// Base64 PNG of the tab's visible viewport.
+    Screenshot,
+    Back,
+    Forward,
+    Reload,
+    /// Number of elements matching a CSS selector, for `wait <selector>`.
+    Count(String),
     Click(String),
     Press(String),
     Open(String),
@@ -46,6 +53,11 @@ impl fmt::Debug for SharedCommand {
             Self::Url => formatter.write_str("Url"),
             Self::Title => formatter.write_str("Title"),
             Self::Snapshot => formatter.write_str("Snapshot"),
+            Self::Screenshot => formatter.write_str("Screenshot"),
+            Self::Back => formatter.write_str("Back"),
+            Self::Forward => formatter.write_str("Forward"),
+            Self::Reload => formatter.write_str("Reload"),
+            Self::Count(_) => formatter.debug_tuple("Count").field(&"<redacted>").finish(),
             Self::Text(_) => formatter.debug_tuple("Text").field(&"<redacted>").finish(),
             Self::Click(_) => formatter.debug_tuple("Click").field(&"<redacted>").finish(),
             Self::Press(_) => formatter.debug_tuple("Press").field(&"<redacted>").finish(),
@@ -375,6 +387,11 @@ fn parse_request(request: &Value) -> Result<(u64, Option<String>, SharedCommand)
         "url" => SharedCommand::Url,
         "title" => SharedCommand::Title,
         "snapshot" => SharedCommand::Snapshot,
+        "screenshot" => SharedCommand::Screenshot,
+        "back" => SharedCommand::Back,
+        "forward" => SharedCommand::Forward,
+        "reload" => SharedCommand::Reload,
+        "count" => SharedCommand::Count(argument()?),
         "text" => SharedCommand::Text(argument()?),
         "click" => SharedCommand::Click(argument()?),
         "press" => SharedCommand::Press(argument()?),
@@ -681,6 +698,7 @@ mod tests {
             "click",
             "press",
             "open",
+            "count",
             "fill",
             "type",
             "enpass_fill",
@@ -704,6 +722,10 @@ mod tests {
             ("url", "Url"),
             ("title", "Title"),
             ("snapshot", "Snapshot"),
+            ("screenshot", "Screenshot"),
+            ("back", "Back"),
+            ("forward", "Forward"),
+            ("reload", "Reload"),
         ] {
             let (_, _, command) = parse_request(&json!({"tab": 3, "command": name})).unwrap();
             assert_eq!(format!("{command:?}"), expected);
@@ -715,6 +737,7 @@ mod tests {
             ("press", "Press"),
             ("open", "Open"),
             ("new", "New"),
+            ("count", "Count"),
         ] {
             let (_, _, command) =
                 parse_request(&json!({"tab": 3, "command": name, "argument": argument})).unwrap();
@@ -723,7 +746,8 @@ mod tests {
                 | SharedCommand::Click(value)
                 | SharedCommand::Press(value)
                 | SharedCommand::Open(value)
-                | SharedCommand::New(value) => value,
+                | SharedCommand::New(value)
+                | SharedCommand::Count(value) => value,
                 other => panic!("unexpected command: {other:?}"),
             };
             assert_eq!(value, argument);

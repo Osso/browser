@@ -97,6 +97,15 @@ impl Browser {
             SharedCommand::Title => {
                 let _ = reply.send(Ok(tab.title.to_string()));
             }
+            SharedCommand::Back | SharedCommand::Forward | SharedCommand::Reload => {
+                self.wake_tab(id, window, cx);
+                self.engine.send(match command {
+                    SharedCommand::Back => Command::Back(id),
+                    SharedCommand::Forward => Command::Forward(id),
+                    _ => Command::Reload(id),
+                });
+                let _ = reply.send(Ok("ok".into()));
+            }
             _ => {
                 self.wake_tab(id, window, cx);
                 self.engine.send(Command::CliPage {

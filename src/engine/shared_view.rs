@@ -2,9 +2,10 @@
 
 use std::sync::mpsc::SyncSender;
 
+use base64::Engine as _;
 use url::Url;
 use wpe_platform::{DisplayExt as _, Event, EventType, InputSource, Modifiers, ViewExt as _};
-use wpe_webkit::{WebView, WebViewExt as _};
+use wpe_webkit::{SnapshotOptions, SnapshotRegion, WebView, WebViewExt as _};
 
 use crate::shared_tab::SharedCommand;
 
@@ -41,6 +42,7 @@ const cssSelector = element => {
 switch (operation) {
 case 'url': return location.href;
 case 'title': return document.title;
+case 'count': return String(document.querySelectorAll(target).length);
 case 'text': return target ? (document.querySelector(target)?.innerText || '') : document.body.innerText;
 case 'click': {
     const element = document.querySelector(target);
@@ -101,6 +103,7 @@ pub(super) fn execute(
             Err("navigation belongs to the browser window model".into()),
         ),
         SharedCommand::Press(key) => send_key(web_view, &key, &reply),
+        SharedCommand::Screenshot => capture_viewport(web_view, reply),
         SharedCommand::EnpassFill { .. } => answer(&reply, Err("unavailable".into())),
         command => execute_script(web_view, &committed, command, reply),
     }
@@ -117,6 +120,7 @@ fn execute_script(
         SharedCommand::Title => ("title", String::new(), String::new()),
         SharedCommand::Text(selector) => ("text", selector, String::new()),
         SharedCommand::Snapshot => ("snapshot", String::new(), String::new()),
+        SharedCommand::Count(selector) => ("count", selector, String::new()),
         SharedCommand::Click(selector) => ("click", selector, String::new()),
         SharedCommand::Fill(selector, value) => ("fill", selector, value),
         SharedCommand::Type(selector, value) => ("type", selector, value),
@@ -332,6 +336,22 @@ fn origin(uri: &str) -> Option<String> {
         ("https" | "http", _) => Some(url.origin().ascii_serialization()),
         _ => None,
     }
+}
+
+/// Replies with a base64 PNG of the view's visible viewport at full size.
+fn capture_viewport(web_view: &WebView, reply: SyncSender<Result<String, String>>) {
+    web_view.snapshot(
+        SnapshotRegion::Visible,
+        SnapshotOptions::NONE,
+        gio::Cancellable::NONE,
+        move |image| {
+            let encoded = image
+                .map_err(|error| error.to_string())
+                .and_then(|image| super::encode_full_snapshot(&image))
+                .map(|png| base64::engine::general_purpose::STANDARD.encode(png));
+            answer(&reply, encoded);
+        },
+    );
 }
 
 #[cfg(test)]
