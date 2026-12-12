@@ -325,17 +325,14 @@ impl Browser {
             .and_then(|id| self.containers.find(id));
         #[cfg(feature = "containers")]
         let show_container = prefs.bool("tabs.container_in_tooltip");
-        #[cfg(not(feature = "containers"))]
-        let container: Option<&crate::containers::Container> = None;
-        #[cfg(not(feature = "containers"))]
-        let show_container = false;
         let card = self
             .hover_card()
             .child(caption(&tab.title, 1))
-            .when(!url.is_empty(), |card| card.child(caption(&url, 1)))
-            .when_some(container.filter(|_| show_container), |card, container| {
-                card.child(caption(&container.name, 1))
-            });
+            .when(!url.is_empty(), |card| card.child(caption(&url, 1)));
+        #[cfg(feature = "containers")]
+        let card = card.when_some(container.filter(|_| show_container), |card, container| {
+            card.child(caption(&container.name, 1))
+        });
         let edge = scaled_px(EDGE);
         let width = scaled_px(TOOLTIP_WIDTH).min(viewport.width);
         let x = (scaled_px(style::SIDEBAR_WIDTH) + edge).min(viewport.width - width);

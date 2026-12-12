@@ -160,7 +160,8 @@ impl ConfigPage {
     fn render_backup(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         v_flex().gap_3()
             .child(utility_heading("Local config backup"))
-            .child("Select the categories to export or restore. Restore replaces only the selected categories. Restart the browser to apply restored panel, container and favicon data to open windows. Container exports can include proxy credentials.")
+            .child("Select the categories to export or restore. Restore replaces only the selected categories. Restart the browser to apply the changes to open windows.")
+            .when(cfg!(feature = "containers"), |view| view.child("Container exports can include proxy credentials."))
             .child(self.render_categories(cx))
             .child(config_input(&self.utilities.path, "Local JSON file path", window, cx))
             .child(utility_editor(&self.utilities.text, "Backup JSON"))
@@ -367,16 +368,7 @@ impl ConfigPage {
     }
 
     fn render_storage(&self, cx: &mut Context<Self>) -> Div {
-        let text = {
-            #[cfg(feature = "bookmarks")]
-            {
-                "The favicon action does not remove browsing history, cookies, session data, or bookmarks."
-            }
-            #[cfg(not(feature = "bookmarks"))]
-            {
-                "The favicon action does not remove browsing history, cookies, or session data."
-            }
-        };
+        let text = "Clearing favicons does not remove cookies or session data.";
         v_flex()
             .gap_3()
             .child(utility_heading("Local profile storage"))

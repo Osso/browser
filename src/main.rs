@@ -91,8 +91,12 @@ struct Profile {
 
 fn load_profile(automation_profile: Option<automation::Profile>) -> Profile {
     let prefs_path = prefs::Prefs::default_path();
+    #[cfg(feature = "containers")]
     let containers_path = prefs_path.with_file_name("containers.toml");
     let prefs = prefs::Prefs::load(prefs_path).unwrap_or_else(|error| exit(&error));
+    #[cfg(not(feature = "containers"))]
+    let containers = Arc::new(containers::Containers::default());
+    #[cfg(feature = "containers")]
     let containers = containers::Containers::load_or_create(&containers_path)
         .map(Arc::new)
         .unwrap_or_else(|error| exit(&error));
