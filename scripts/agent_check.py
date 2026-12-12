@@ -102,9 +102,21 @@ def check_flat_restore(binary, out, origin):
         "active_tab": 21,
         "panels": [{"id": "tabs"}, {"id": "reddit"}],
         "tabs": [
-            {"id": 7, "panel": "tabs", "url": urls[0], "folded": True},
-            {"id": 9, "panel": "tabs", "url": urls[1], "parent": 7},
-            {"id": 21, "panel": "reddit", "url": urls[2], "container": "work"},
+            {
+                "id": 7,
+                "panel": "tabs",
+                "url": urls[0],
+                "title": "Parent",
+                "folded": True,
+            },
+            {"id": 9, "panel": "tabs", "url": urls[1], "title": "Child", "parent": 7},
+            {
+                "id": 21,
+                "panel": "reddit",
+                "url": urls[2],
+                "title": "Work",
+                "container": "work",
+            },
         ],
     }
     (data / "session.json").write_text(json.dumps({"windows": [saved]}))
