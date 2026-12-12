@@ -13,6 +13,7 @@ pub(super) struct StorageEntry {
 
 pub(super) fn inspect_profile(preferences: &Path) -> Result<Vec<StorageEntry>, String> {
     let session = crate::session::default_path().map_err(|error| error.to_string())?;
+    #[cfg(feature = "bookmarks")]
     let bookmarks =
         crate::bookmarks::Bookmarks::default_path().map_err(|error| error.to_string())?;
     let history = crate::history::History::default_path()?;
@@ -21,6 +22,7 @@ pub(super) fn inspect_profile(preferences: &Path) -> Result<Vec<StorageEntry>, S
         ("Containers", preferences.with_file_name("containers.toml")),
         ("Session", session.clone()),
         ("History", history),
+        #[cfg(feature = "bookmarks")]
         ("Bookmarks", bookmarks),
     ];
     let mut entries: Vec<_> = files.into_iter().map(file_entry).collect();

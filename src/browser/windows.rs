@@ -123,6 +123,7 @@ impl Browser {
         let panel = self.active_auxiliary_panel().map_or_else(
             || match self.sidebar_view {
                 SidebarView::Tabs => self.panel(self.active_panel).name.clone(),
+                #[cfg(feature = "bookmarks")]
                 SidebarView::Bookmarks => "Bookmarks".into(),
                 SidebarView::History => "History".into(),
             },

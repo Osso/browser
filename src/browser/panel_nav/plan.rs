@@ -18,6 +18,7 @@ pub(super) enum Entry {
     Picker,
 }
 
+#[cfg(feature = "bookmarks")]
 const FOOTER_LAUNCHERS: [(NavControl, &str); 3] = [
     (
         NavControl::RecentlyClosed,
@@ -25,6 +26,14 @@ const FOOTER_LAUNCHERS: [(NavControl, &str); 3] = [
     ),
     (NavControl::History, "sidebar.subpanel_history"),
     (NavControl::Bookmarks, "sidebar.subpanel_bookmarks"),
+];
+#[cfg(not(feature = "bookmarks"))]
+const FOOTER_LAUNCHERS: [(NavControl, &str); 2] = [
+    (
+        NavControl::RecentlyClosed,
+        "sidebar.subpanel_recently_closed",
+    ),
+    (NavControl::History, "sidebar.subpanel_history"),
 ];
 
 fn has_explicit_nav_control(prefs: &Prefs, control: NavControl) -> bool {
@@ -164,10 +173,14 @@ impl NavPlan {
 
     fn inline_overflow_index(&self) -> usize {
         let subpanel = self.visible.iter().position(|item| {
-            matches!(
+            #[cfg(feature = "bookmarks")]
+            let matched = matches!(
                 item,
                 Entry::Control(NavControl::Bookmarks | NavControl::History)
-            )
+            );
+            #[cfg(not(feature = "bookmarks"))]
+            let matched = matches!(item, Entry::Control(NavControl::History));
+            matched
         });
         subpanel
             .or_else(|| self.visible.iter().rposition(|item| item.is_panel()))
@@ -259,13 +272,18 @@ mod tests {
     #[test]
     fn default_launchers_appear_once_in_footer_and_never_in_picker() {
         use Entry::{Control, Panel, Picker};
-        use NavControl::{AddPanel, Bookmarks, History, RecentlyClosed, Settings};
+        #[cfg(feature = "bookmarks")]
+        use NavControl::Bookmarks;
+        use NavControl::{AddPanel, History, RecentlyClosed, Settings};
         let dir = tempfile::tempdir().unwrap();
         let prefs = Prefs::load(dir.path().join("prefs.toml")).unwrap();
+        #[cfg(feature = "bookmarks")]
         assert_eq!(
             footer_launchers(&prefs),
             [RecentlyClosed, History, Bookmarks]
         );
+        #[cfg(not(feature = "bookmarks"))]
+        assert_eq!(footer_launchers(&prefs), [RecentlyClosed, History]);
 
         let all_visible = inline_nav_plan(&prefs, |_| false);
         assert_eq!(
@@ -324,11 +342,23 @@ mod tests {
     #[test]
     fn explicit_launchers_and_named_panels_do_not_get_a_footer_copy() {
         use Entry::{Auxiliary, Control, Picker};
-        use NavControl::{Bookmarks, History, RecentlyClosed};
+        #[cfg(feature = "bookmarks")]
+        use NavControl::Bookmarks;
+        use NavControl::{History, RecentlyClosed};
         let dir = tempfile::tempdir().unwrap();
         let mut prefs = Prefs::load(dir.path().join("prefs.toml")).unwrap();
         let mut layout = prefs.panel_layout().clone();
-        let mut archive = AuxiliaryPanel::new(AuxiliaryPanelKind::Bookmarks);
+        let kind = {
+            #[cfg(feature = "bookmarks")]
+            {
+                AuxiliaryPanelKind::Bookmarks
+            }
+            #[cfg(not(feature = "bookmarks"))]
+            {
+                AuxiliaryPanelKind::History
+            }
+        };
+        let mut archive = AuxiliaryPanel::new(kind);
         archive.name = "Archive".into();
         archive.hidden = true;
         let archive = layout.save_auxiliary(archive);
@@ -340,7 +370,12 @@ mod tests {
         let plan = inline_nav_plan(&prefs, |_| false);
         assert!(plan.visible.contains(&Picker));
         assert!(plan.hidden.contains(&Auxiliary(archive)));
-        for control in [Bookmarks, History, RecentlyClosed] {
+        for control in [
+            #[cfg(feature = "bookmarks")]
+            Bookmarks,
+            History,
+            RecentlyClosed,
+        ] {
             assert_eq!(
                 plan.visible
                     .iter()
@@ -360,7 +395,10 @@ mod tests {
             .set("sidebar.subpanel_recently_closed", PrefValue::Bool(false))
             .unwrap();
         prefs.save_nav_order("panels history".into()).unwrap();
+        #[cfg(feature = "bookmarks")]
         assert_eq!(footer_launchers(&prefs), [NavControl::Bookmarks]);
+        #[cfg(not(feature = "bookmarks"))]
+        assert!(footer_launchers(&prefs).is_empty());
     }
 
     #[test]
@@ -439,17 +477,20 @@ mod tests {
             limited(panels(7), vec![Panel(9)]),
             (panels(6), vec![Panel(9), Panel(6)])
         );
-        let launchers = vec![
-            Control(NavControl::Bookmarks),
-            Control(NavControl::Settings),
-        ];
-        assert_eq!(
-            limited([panels(6), launchers].concat(), vec![]),
-            (
-                [panels(5), vec![Control(NavControl::Settings)]].concat(),
-                vec![Control(NavControl::Bookmarks), Panel(5)]
-            )
-        );
+        #[cfg(feature = "bookmarks")]
+        if true {
+            let launchers = vec![
+                Control(NavControl::Bookmarks),
+                Control(NavControl::Settings),
+            ];
+            assert_eq!(
+                limited([panels(6), launchers].concat(), vec![]),
+                (
+                    [panels(5), vec![Control(NavControl::Settings)]].concat(),
+                    vec![Control(NavControl::Bookmarks), Panel(5)]
+                )
+            );
+        }
         // Without panels or subpanel launchers, the first control overflows, never the picker.
         use NavControl::{AddPanel, Collapse, Expand, RecentlyClosed, Remute, Search, Settings};
         let controls = [

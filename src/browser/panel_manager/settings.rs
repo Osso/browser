@@ -16,12 +16,14 @@ const PREFIX: &str = "about:panel-settings/";
 pub(in crate::browser) enum PanelSettingsTarget {
     Tabs(PanelId),
     Auxiliary(PanelId),
+    #[cfg(feature = "bookmarks")]
     NewBookmarks,
 }
 
 impl PanelSettingsTarget {
     fn from_url(url: &str) -> Option<Self> {
         let path = url.strip_prefix(PREFIX)?;
+        #[cfg(feature = "bookmarks")]
         if path == "new-bookmarks" {
             return Some(Self::NewBookmarks);
         }
@@ -88,6 +90,7 @@ impl Browser {
                 )));
             }
             PanelSettingsTarget::Auxiliary(id) => self.auxiliary_panel(id)?,
+            #[cfg(feature = "bookmarks")]
             PanelSettingsTarget::NewBookmarks => AuxiliaryPanel::new(AuxiliaryPanelKind::Bookmarks),
         };
         Some(PanelPopup::Auxiliary(AuxiliaryEditor::new(
@@ -240,6 +243,7 @@ mod tests {
     #[test]
     fn panel_settings_urls_name_a_known_kind_and_numeric_id() {
         for url in [
+            #[cfg(feature = "bookmarks")]
             "about:panel-settings/new-bookmarks",
             "about:panel-settings/tabs/4",
             "about:panel-settings/auxiliary/12",
@@ -250,6 +254,7 @@ mod tests {
             "about:panel-settings/tabs",
             "about:panel-settings/tabs/x",
             "about:panel-settings/history/3",
+            #[cfg(feature = "bookmarks")]
             "about:panel-settings/new-bookmarks/1",
             "about:config/tabs/4",
         ] {

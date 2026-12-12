@@ -330,7 +330,10 @@ impl AuxiliaryEditor {
 
 fn view(kind: AuxiliaryPanelKind) -> SidebarView {
     match kind {
+        #[cfg(feature = "bookmarks")]
         AuxiliaryPanelKind::Bookmarks => SidebarView::Bookmarks,
+        #[cfg(not(feature = "bookmarks"))]
+        AuxiliaryPanelKind::Bookmarks => SidebarView::Tabs,
         AuxiliaryPanelKind::History => SidebarView::History,
     }
 }

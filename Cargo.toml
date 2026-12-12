@@ -3,6 +3,14 @@ name = "browser"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+default = ["bookmarks", "containers", "history", "panels"]
+bookmarks = []
+containers = []
+history = []
+panels = []
+
+
 [dependencies]
 env_logger = "0.11"
 futures = "0.3"
@@ -49,6 +57,11 @@ wayland-protocols = { version = "0.32", features = ["client"] }
 wayland-sys = { version = "0.31", features = ["client", "dlopen"] }
 wpe-platform = "2.54"
 wpe-webkit = "2.54"
+
+[[example]]
+name = "import_bookmarks"
+path = "examples/import_bookmarks.rs"
+required-features = ["bookmarks"]
 
 [dev-dependencies]
 # examples/vpointer.rs, the test seat's virtual pointer (already in GPUI's tree).

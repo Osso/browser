@@ -8,9 +8,13 @@ const HIDDEN_NAV_HOVER_DELAY: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum HoverTarget {
-    Tab { id: TabId, pointer: bool },
+    Tab {
+        id: TabId,
+        pointer: bool,
+    },
     Panel(PanelId),
     HiddenPanels,
+    #[cfg(feature = "bookmarks")]
     BookmarkPanel(Option<PanelId>),
 }
 
@@ -28,6 +32,7 @@ enum HoverEffect {
     ToggleBranch(TabId),
     SwitchPanel(PanelId),
     ShowHiddenPanels,
+    #[cfg(feature = "bookmarks")]
     OpenBookmarkPanel(Option<PanelId>),
 }
 
@@ -36,7 +41,9 @@ impl HoverEffect {
         let (delay, modifier) = match self {
             Self::Activate(_) => ("tabs.dnd_activate_delay", "tabs.dnd_activate_modifier"),
             Self::ToggleBranch(_) => ("tabs.dnd_expand_delay", "tabs.dnd_expand_modifier"),
-            Self::SwitchPanel(_) | Self::OpenBookmarkPanel(_) => return NAV_HOVER_DELAY,
+            Self::SwitchPanel(_) => return NAV_HOVER_DELAY,
+            #[cfg(feature = "bookmarks")]
+            Self::OpenBookmarkPanel(_) => return NAV_HOVER_DELAY,
             Self::ShowHiddenPanels => return HIDDEN_NAV_HOVER_DELAY,
         };
         hover_delay(prefs, modifiers, delay, modifier)
@@ -188,6 +195,7 @@ impl Browser {
             HoverTarget::Tab { id, pointer } => {
                 row_hover_effects(id, self.tree.is_parent(id), pointer, prefs)
             }
+            #[cfg(feature = "bookmarks")]
             HoverTarget::BookmarkPanel(panel)
                 if self.sidebar_view != SidebarView::Bookmarks
                     || self.active_auxiliary != panel =>
@@ -217,9 +225,11 @@ impl Browser {
             }
             HoverEffect::ToggleBranch(id) if self.tree.is_parent(id) => self.toggle_fold(id, cx),
             HoverEffect::SwitchPanel(panel) => self.select_panel(panel, window, cx),
+            #[cfg(feature = "bookmarks")]
             HoverEffect::OpenBookmarkPanel(Some(panel)) => {
                 self.select_auxiliary_panel(panel, window, cx)
             }
+            #[cfg(feature = "bookmarks")]
             HoverEffect::OpenBookmarkPanel(None) => self.show_linked_bookmarks(window, cx),
             HoverEffect::ShowHiddenPanels => {
                 self.hidden_panels_open = true;

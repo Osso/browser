@@ -10,6 +10,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+#[cfg(feature = "bookmarks")]
 use super::bookmarks_panel::{bookmark_star_svg, bookmarkable_url};
 use super::panel_commands::{
     CommandTarget, PanelCommand, panel_command_query, suggest_panel_commands,
@@ -37,6 +38,7 @@ pub(super) enum ToolbarEvent {
     Reload,
     Stop,
     ToggleLogins,
+    #[cfg(feature = "bookmarks")]
     BookmarkPage,
     TrustRejectedCertificate {
         tab: TabId,
@@ -160,6 +162,7 @@ pub struct Toolbar {
     history: Rc<RefCell<History>>,
     prefs: Rc<RefCell<Prefs>>,
     page_url: String,
+    #[cfg(feature = "bookmarks")]
     bookmarked: bool,
     loading: bool,
     can_back: bool,
@@ -191,6 +194,7 @@ impl Toolbar {
             history,
             prefs,
             page_url: String::new(),
+            #[cfg(feature = "bookmarks")]
             bookmarked: false,
             loading: false,
             can_back: false,
@@ -245,6 +249,7 @@ impl Toolbar {
         cx.notify();
     }
 
+    #[cfg(feature = "bookmarks")]
     pub(super) fn set_bookmarked(&mut self, bookmarked: bool, cx: &mut Context<Self>) {
         if self.bookmarked != bookmarked {
             self.bookmarked = bookmarked;
@@ -529,7 +534,7 @@ impl Toolbar {
                 .on_click(cx.listener(|this, _, window, cx| this.focus_address(window, cx)))
                 .child(self.render_display())
         };
-        address_field_frame(focused)
+        let field = address_field_frame(focused)
             .child(
                 div()
                     .flex()
@@ -543,10 +548,12 @@ impl Toolbar {
             )
             .when(self.login_eligible, |field| {
                 field.child(self.render_login_key(cx))
-            })
-            .when(bookmarkable_url(&self.page_url), |field| {
-                field.child(self.render_bookmark_star(cx))
-            })
+            });
+        #[cfg(feature = "bookmarks")]
+        let field = field.when(bookmarkable_url(&self.page_url), |field| {
+            field.child(self.render_bookmark_star(cx))
+        });
+        field
     }
 
     fn render_login_key(&self, cx: &mut Context<Self>) -> Button {
@@ -562,6 +569,7 @@ impl Toolbar {
             .on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::ToggleLogins)))
     }
 
+    #[cfg(feature = "bookmarks")]
     fn render_bookmark_star(&self, cx: &mut Context<Self>) -> Button {
         let (color, label) = if self.bookmarked {
             (style::accent(), "Edit bookmark")

@@ -80,7 +80,6 @@ shortcuts! {
     ("sort_panel_tabs_by_time_asc", "", "Sort panel tabs by time asc"),
     ("sort_panel_tabs_by_time_des", "", "Sort panel tabs by time des"),
     ("open_panel_config", "", "Open panel config"),
-    ("open_bookmarks_sub_panel", "", "Open the bookmarks sidebar"),
     ("search", "", "Start sidebar search"),
     ("copy_title", "", "Copy title"),
     ("copy_url", "", "Copy url"),
@@ -136,6 +135,16 @@ shortcuts! {
     ("copy_tmplt_3", "", "Copy tmplt 3"),
     ("copy_tmplt_4", "", "Copy tmplt 4"),
 }
+
+#[cfg(feature = "bookmarks")]
+pub(super) static BOOKMARK_ENTRIES: &[PrefEntry] = &[PrefEntry {
+    name: "shortcuts.open_bookmarks_sub_panel",
+    kind: PrefKind::Shortcut,
+    default: PrefValueRef::Str(""),
+    description: "Open the bookmarks sidebar",
+}];
+#[cfg(not(feature = "bookmarks"))]
+pub(super) static BOOKMARK_ENTRIES: &[PrefEntry] = &[];
 
 use super::PrefValue;
 use gpui_kit::{Keystroke, OperatingSystem};

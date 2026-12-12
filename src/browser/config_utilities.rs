@@ -364,8 +364,20 @@ impl ConfigPage {
     }
 
     fn render_storage(&self, cx: &mut Context<Self>) -> Div {
-        v_flex().gap_3().child(utility_heading("Local profile storage"))
-            .child("The favicon action does not remove browsing history, cookies, session data, or bookmarks.")
+        let text = {
+            #[cfg(feature = "bookmarks")]
+            {
+                "The favicon action does not remove browsing history, cookies, session data, or bookmarks."
+            }
+            #[cfg(not(feature = "bookmarks"))]
+            {
+                "The favicon action does not remove browsing history, cookies, or session data."
+            }
+        };
+        v_flex()
+            .gap_3()
+            .child(utility_heading("Local profile storage"))
+            .child(text)
             .child(self.render_storage_actions(cx))
             .children(self.utilities.profile.iter().map(render_storage_entry))
     }

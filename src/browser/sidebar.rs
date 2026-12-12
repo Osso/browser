@@ -33,6 +33,7 @@ impl DraggedTab {
 pub(super) enum SidebarTransfer {
     Closed(TabId),
     History(Vec<String>),
+    #[cfg(feature = "bookmarks")]
     Bookmarks(Vec<crate::bookmarks::BookmarkId>),
 }
 
@@ -225,6 +226,7 @@ impl Browser {
                     .child(self.render_tab_sidebar(self.active_panel, inline, cx))
                     .child(deferred(self.render_history_subpanel(cx))),
                 Destination::History => this.child(self.history_panel.clone()),
+                #[cfg(feature = "bookmarks")]
                 Destination::Bookmarks => this.child(self.render_bookmarks_panel(cx)),
             })
             .children(self.render_bottom_subpanel_bar(cx))

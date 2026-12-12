@@ -1,18 +1,25 @@
+#[cfg(feature = "bookmarks")]
 use std::{cell::OnceCell, collections::HashMap};
 
 use gpui_kit::*;
 
 use super::{Browser, style};
+#[cfg(feature = "bookmarks")]
 use crate::bookmarks::{BookmarkId, Bookmarks, Kind, ROOTS};
+#[cfg(feature = "bookmarks")]
 use crate::browser::bookmarks_panel::count_bookmark_search_results;
-use crate::panel_layout::{AuxiliaryPanel, AuxiliaryPanelKind};
+use crate::panel_layout::AuxiliaryPanel;
+#[cfg(feature = "bookmarks")]
+use crate::panel_layout::AuxiliaryPanelKind;
 use crate::tabs::PanelId;
 
+#[cfg(feature = "bookmarks")]
 pub(super) struct BookmarkNavCounts<'a> {
     tree: &'a Bookmarks,
     totals: OnceCell<HashMap<BookmarkId, usize>>,
 }
 
+#[cfg(feature = "bookmarks")]
 impl<'a> BookmarkNavCounts<'a> {
     pub(super) fn new(tree: &'a Bookmarks) -> Self {
         Self {
@@ -63,15 +70,18 @@ impl Browser {
         &self,
         panel: &AuxiliaryPanel,
         active: bool,
-        bookmark_counts: &BookmarkNavCounts<'_>,
+        #[cfg(feature = "bookmarks")] bookmark_counts: &BookmarkNavCounts<'_>,
     ) -> Option<String> {
-        if panel.kind != AuxiliaryPanelKind::Bookmarks
-            || !self.prefs.borrow().bool("sidebar.nav_counts")
+        #[cfg(feature = "bookmarks")]
+        if panel.kind == AuxiliaryPanelKind::Bookmarks
+            && self.prefs.borrow().bool("sidebar.nav_counts")
         {
-            return None;
+            let filter = self.sidebar_search.needle().filter(|_| active);
+            return nav_count_label(bookmark_counts.count(panel.root, filter, panel.recent));
         }
-        let filter = self.sidebar_search.needle().filter(|_| active);
-        nav_count_label(bookmark_counts.count(panel.root, filter, panel.recent))
+        #[cfg(not(feature = "bookmarks"))]
+        let _ = (panel, active);
+        None
     }
 }
 
@@ -93,9 +103,14 @@ pub(super) fn count_badge(count: String, picker: bool, color: Rgba) -> Div {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(not(feature = "bookmarks"))]
+    use super::nav_count_label;
+    #[cfg(feature = "bookmarks")]
     use super::{BookmarkNavCounts, nav_count_label};
+    #[cfg(feature = "bookmarks")]
     use crate::bookmarks::{Bookmarks, Drop, Kind, MENU, OTHER};
 
+    #[cfg(feature = "bookmarks")]
     #[test]
     fn bookmark_badges_keep_unfiltered_totals_separate_from_search_counts() {
         let mut tree = Bookmarks::default();
@@ -129,6 +144,7 @@ mod tests {
         assert_eq!(counts.count(Some(999), None, false), 0);
     }
 
+    #[cfg(feature = "bookmarks")]
     #[test]
     fn bookmark_badge_disappears_when_search_has_no_matches() {
         let mut tree = Bookmarks::default();
@@ -156,6 +172,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "bookmarks")]
     #[test]
     fn a_new_navigation_render_counts_moved_and_deleted_bookmarks() {
         let mut tree = Bookmarks::default();

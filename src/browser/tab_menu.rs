@@ -25,6 +25,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::Browser;
+#[cfg(feature = "bookmarks")]
 use super::bookmarks_panel::bookmark_star_svg;
 use super::style::{self, menu as theme, scaled_px};
 use crate::containers::{Container, ContainerId};
@@ -82,15 +83,24 @@ enum Row {
 
 #[derive(Clone)]
 pub(super) enum Action {
-    PageItem { id: u32, paste: bool },
+    PageItem {
+        id: u32,
+        paste: bool,
+    },
     Undo,
     Mute(bool),
     Reload,
+    #[cfg(feature = "bookmarks")]
     Bookmark,
+    #[cfg(feature = "bookmarks")]
     SavePanelBookmarks(PanelId, bool),
+    #[cfg(feature = "bookmarks")]
     SavePanelBookmarksAt(PanelId),
+    #[cfg(feature = "bookmarks")]
     RestorePanelBookmarks(PanelId),
+    #[cfg(feature = "bookmarks")]
     LinkPanelBookmarks(PanelId),
+    #[cfg(feature = "bookmarks")]
     UnlinkPanelBookmarks(PanelId),
     Move(PanelId),
     MoveToNewPanel,
@@ -151,6 +161,7 @@ impl Action {
             Self::Sort(key, reverse) if modifiers.alt => Self::SortTree(*key, *reverse),
             Self::EditPanel(panel) if modifiers.alt => Self::EditPanelInSidebar(*panel),
             Self::EditPanelInSidebar(panel) if modifiers.alt => Self::EditPanel(*panel),
+            #[cfg(feature = "bookmarks")]
             Self::SavePanelBookmarks(panel, false) if modifiers.alt => {
                 Self::SavePanelBookmarksAt(*panel)
             }
@@ -208,6 +219,7 @@ impl Browser {
     ) {
         self.close_tab_menu(cx);
         self.close_logins(cx);
+        #[cfg(feature = "bookmarks")]
         self.close_bookmark_popup(window, cx);
         self.hidden_panels_open = false;
         let focus = cx.focus_handle();
@@ -468,6 +480,7 @@ impl Browser {
             tools: Vec::new(),
             rows: vec![
                 Row::action("New tab panel", Action::NewPanel),
+                #[cfg(feature = "bookmarks")]
                 Row::action(
                     "New bookmarks panel",
                     Action::CreateAuxiliary(AuxiliaryPanelKind::Bookmarks),
@@ -577,6 +590,7 @@ fn tab_tools(can_undo: bool, muted: bool) -> Vec<NamedTool> {
                 action: Some(Action::Reload),
             },
         ),
+        #[cfg(feature = "bookmarks")]
         (
             "bookmark",
             Tool {
@@ -891,6 +905,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "bookmarks")]
     #[test]
     fn alt_click_switches_sort_scope_editor_placement_and_bookmark_destination() {
         let alt = Modifiers {

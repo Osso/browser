@@ -10,6 +10,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         match self.sidebar_destination() {
+            #[cfg(feature = "bookmarks")]
             Destination::Bookmarks if !self.selected_bookmark_ids().is_empty() => {
                 return self.change_bookmark_branch_folds(command, cx);
             }

@@ -11,6 +11,7 @@ use gpui_kit::*;
 use super::Browser;
 use super::config_page::storage::clear_session_favicons;
 use super::style::{self, scaled_px};
+#[cfg(feature = "bookmarks")]
 use crate::bookmarks::DeletedBookmarks;
 use crate::engine::{Command, TabId};
 
@@ -34,6 +35,7 @@ struct Notice {
 
 enum NoticeAction {
     Restore(Vec<TabId>),
+    #[cfg(feature = "bookmarks")]
     RestoreBookmarks(DeletedBookmarks),
     Select(TabId),
     CancelFaviconClear(Arc<AtomicBool>),
@@ -83,6 +85,7 @@ impl Browser {
         }
     }
 
+    #[cfg(feature = "bookmarks")]
     pub(super) fn show_bookmark_undo(&mut self, deleted: DeletedBookmarks, cx: &mut Context<Self>) {
         let title = if deleted.len() == 1 {
             "1 bookmark deleted".into()
@@ -238,6 +241,7 @@ impl Browser {
         self.set_sidebar_notice_hover(id, false, cx);
         match notice.action {
             NoticeAction::Restore(ids) => self.restore_closed_notice(&ids, window, cx),
+            #[cfg(feature = "bookmarks")]
             NoticeAction::RestoreBookmarks(deleted) => {
                 if let Err(error) =
                     self.save_bookmark_change(|tree| tree.restore_deleted(&deleted), cx)
@@ -329,7 +333,9 @@ impl Browser {
     fn render_notice_actions(&self, notice: &Notice, cx: &mut Context<Self>) -> Div {
         let id = notice.id;
         let verb = match notice.action {
-            NoticeAction::Restore(_) | NoticeAction::RestoreBookmarks(_) => Some("Undo"),
+            NoticeAction::Restore(_) => Some("Undo"),
+            #[cfg(feature = "bookmarks")]
+            NoticeAction::RestoreBookmarks(_) => Some("Undo"),
             NoticeAction::Select(tab) if tab != self.active && self.tabs.contains_key(&tab) => {
                 Some("Switch to tab")
             }

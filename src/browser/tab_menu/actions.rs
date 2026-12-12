@@ -36,7 +36,9 @@ impl Browser {
             Action::Undo => self.undo_close_tab(window, cx),
             Action::Mute(muted) => self.mute_tabs(ids, muted, cx),
             Action::Reload => self.reload_tabs(ids, window, cx),
+            #[cfg(feature = "bookmarks")]
             Action::Bookmark => self.bookmark_tabs(ids, window, cx),
+            #[cfg(feature = "bookmarks")]
             Action::SavePanelBookmarks(panel, convert) => self.start_save_bookmark_panel(
                 super::super::bookmarks_panel::SaveBookmarkPanel {
                     panel,
@@ -47,6 +49,7 @@ impl Browser {
                 window,
                 cx,
             ),
+            #[cfg(feature = "bookmarks")]
             Action::SavePanelBookmarksAt(panel) => self.start_save_bookmark_panel(
                 super::super::bookmarks_panel::SaveBookmarkPanel {
                     panel,
@@ -57,12 +60,15 @@ impl Browser {
                 window,
                 cx,
             ),
+            #[cfg(feature = "bookmarks")]
             Action::RestorePanelBookmarks(panel) => {
                 self.start_restore_bookmark_panel(panel, window, cx)
             }
+            #[cfg(feature = "bookmarks")]
             Action::LinkPanelBookmarks(panel) => {
                 self.choose_linked_bookmark_folder(panel, window, cx)
             }
+            #[cfg(feature = "bookmarks")]
             Action::UnlinkPanelBookmarks(panel) => {
                 self.link_bookmark_folder(panel, None, window, cx)
             }

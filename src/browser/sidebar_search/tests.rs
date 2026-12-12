@@ -193,6 +193,7 @@ fn reads_sidebery_defaults_and_changed_search_preferences() {
         Destination::History
     ));
     assert!(SearchShortcut::parse(prefs.str("search.history_shortcut")).is_none());
+    #[cfg(feature = "bookmarks")]
     assert!(SearchShortcut::parse(prefs.str("search.bookmarks_shortcut")).is_none());
     assert!(!prefs.bool("search.menu_trigger"));
     prefs

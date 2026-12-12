@@ -40,6 +40,7 @@ impl Browser {
         }
         let prefs = self.prefs.borrow();
         let launchers = [
+            #[cfg(feature = "bookmarks")]
             ("sidebar.subpanel_bookmarks", super::NavControl::Bookmarks),
             ("sidebar.subpanel_history", super::NavControl::History),
         ];
@@ -99,7 +100,17 @@ mod tests {
         let path = root.path().join("prefs.toml");
         let mut prefs = Prefs::load(&path).unwrap();
         let mut layout = prefs.panel_layout().clone();
-        let mut archive = AuxiliaryPanel::new(AuxiliaryPanelKind::Bookmarks);
+        let kind = {
+            #[cfg(feature = "bookmarks")]
+            {
+                AuxiliaryPanelKind::Bookmarks
+            }
+            #[cfg(not(feature = "bookmarks"))]
+            {
+                AuxiliaryPanelKind::History
+            }
+        };
+        let mut archive = AuxiliaryPanel::new(kind);
         archive.name = "Archive".into();
         archive.hidden = true;
         // Panels 0-4 are the defaults, including the Agent panel.
@@ -146,6 +157,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "bookmarks")]
     #[test]
     fn converted_panel_keeps_its_number_in_implicit_layout_after_reload() {
         use Entry::{Auxiliary, Panel};

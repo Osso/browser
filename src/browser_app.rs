@@ -8,7 +8,9 @@ use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::*;
 
-use crate::browser::{BookmarkStore, Browser};
+#[cfg(feature = "bookmarks")]
+use crate::browser::BookmarkStore;
+use crate::browser::Browser;
 use crate::engine::{Command, Engine, Event, TabId};
 use crate::session::WindowSession;
 use crate::{Profile, browser_window_options, exit, page};
@@ -66,6 +68,7 @@ impl BrowserWindow {
 struct BrowserApp {
     cli_listener: Option<crate::shared_tab::SharedListener>,
     profile: Profile,
+    #[cfg(feature = "bookmarks")]
     bookmarks: Entity<BookmarkStore>,
     engine: Option<Rc<Engine>>,
     windows: BTreeMap<u64, BrowserWindow>,
@@ -80,14 +83,17 @@ pub(crate) fn start(profile: Profile, cx: &mut App) -> Result<()> {
     let saved = session_db
         .as_ref()
         .map_or_else(Vec::new, |database| database.windows().to_vec());
+    #[cfg(feature = "bookmarks")]
     let eager_bookmarks = !profile
         .prefs
         .borrow()
         .bool("bookmarks.loadBookmarksOnDemand");
+    #[cfg(feature = "bookmarks")]
     let bookmarks = cx.new(|_| BookmarkStore::load(eager_bookmarks));
     cx.set_global(BrowserApp {
         cli_listener: None,
         profile,
+        #[cfg(feature = "bookmarks")]
         bookmarks,
         engine: None,
         windows: BTreeMap::new(),
@@ -132,8 +138,19 @@ pub(crate) fn open_browser_window(start: StartWindow, cx: &mut App) -> Result<Br
         }
         let app = cx.global::<BrowserApp>();
         let profile = app.profile.clone();
+        #[cfg(feature = "bookmarks")]
         let bookmarks = app.bookmarks.clone();
-        cx.new(|cx| Browser::new(engine, profile, bookmarks, start, window, cx))
+        cx.new(|cx| {
+            Browser::new(
+                engine,
+                profile,
+                #[cfg(feature = "bookmarks")]
+                bookmarks,
+                start,
+                window,
+                cx,
+            )
+        })
     })
     .context("open browser window")?;
     let opened = BrowserWindow {

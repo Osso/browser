@@ -12,6 +12,7 @@ use crate::engine::{Command, TabId};
 use crate::prefs::shortcut_for_event;
 use crate::tabs::{Direction, PanelId, PinSlot, Placement, TabTree, TreeMove};
 
+#[cfg(feature = "bookmarks")]
 mod bookmarks;
 mod duplicate;
 mod folds;
@@ -76,6 +77,7 @@ pub(super) struct CommandState {
     pub(super) selection_locked: bool,
     selection_reset_after: Option<std::time::Instant>,
     selection_cursor: Option<TabId>,
+    #[cfg(feature = "bookmarks")]
     bookmark_cursor: Option<crate::bookmarks::BookmarkId>,
     pub(super) selection_anchor: Option<TabId>,
 }
@@ -100,6 +102,7 @@ impl Default for CommandState {
             selection_locked: false,
             selection_reset_after: None,
             selection_cursor: None,
+            #[cfg(feature = "bookmarks")]
             bookmark_cursor: None,
             selection_anchor: None,
         }
@@ -129,6 +132,7 @@ impl Browser {
             "loop_panels_forwards" => self.loop_panels(Direction::Next, window, cx),
             "loop_panels_backwards" => self.loop_panels(Direction::Previous, window, cx),
             "switch_to_prev_panel" => self.switch_to_previous_panel(window, cx),
+            #[cfg(feature = "bookmarks")]
             "open_bookmarks_sub_panel" => self.open_bookmarks_shortcut(window, cx),
             "search" => self.open_sidebar_search(window, cx),
             "new_tab_on_panel" => self.open_panel_tab(
@@ -564,6 +568,7 @@ impl Browser {
             return;
         }
         match self.sidebar_destination() {
+            #[cfg(feature = "bookmarks")]
             Destination::Bookmarks => self.delete_bookmark_selection(window, cx),
             Destination::Tabs(_) => {
                 self.apply_tab_action(Action::Close, &self.shown_tab_targets(), window, cx);
@@ -645,21 +650,31 @@ impl Browser {
     }
 
     fn copy_sidebar_selection(&mut self, template: &str, cx: &mut Context<Self>) {
-        let bookmarks = if self.sidebar_destination() == Destination::Bookmarks {
-            self.selected_bookmark_ids()
-        } else {
-            Vec::new()
+        #[cfg(feature = "bookmarks")]
+        let text = {
+            let bookmarks = if self.sidebar_destination() == Destination::Bookmarks {
+                self.selected_bookmark_ids()
+            } else {
+                Vec::new()
+            };
+            if bookmarks.is_empty() {
+                self.format_copy(&self.command_targets(), template)
+            } else {
+                self.format_bookmark_copy(&bookmarks, template)
+            }
         };
-        let text = if bookmarks.is_empty() {
-            self.format_copy(&self.command_targets(), template)
-        } else {
-            self.format_bookmark_copy(&bookmarks, template)
-        };
+        #[cfg(not(feature = "bookmarks"))]
+        let text = self.format_copy(&self.command_targets(), template);
         if text.is_empty() {
             return;
         }
         cx.write_to_clipboard(ClipboardItem::new_string(text));
-        if !bookmarks.is_empty() || !self.selected_tabs().is_empty() {
+        #[cfg(feature = "bookmarks")]
+        if !self.selected_tabs().is_empty() {
+            self.reset_sidebar_selection(cx);
+        }
+        #[cfg(not(feature = "bookmarks"))]
+        if !self.selected_tabs().is_empty() {
             self.reset_sidebar_selection(cx);
         }
     }
