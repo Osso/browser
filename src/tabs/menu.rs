@@ -55,6 +55,7 @@ impl TabSelection {
         self.selected.iter().copied()
     }
 
+    #[cfg(any(test, feature = "panels"))]
     pub fn select_panel(&mut self, tree: &TabTree, panel: PanelId) {
         self.replace_selection(tree.iter_panel_tab_ids(panel, false));
     }
@@ -142,6 +143,7 @@ impl TabTree {
             .map(|node| node.id)
     }
 
+    #[cfg(any(test, feature = "panels"))]
     pub fn collapse_inactive(&mut self, panel: PanelId, active: TabId) {
         let parents: HashSet<_> = self.nodes.iter().filter_map(|node| node.parent).collect();
         let active_branch = self.root_of(active);
@@ -156,12 +158,14 @@ impl TabTree {
         }
     }
 
+    #[cfg(any(test, feature = "panels"))]
     pub fn expand_panel(&mut self, panel: PanelId) {
         for node in self.nodes.iter_mut().filter(|node| node.panel == panel) {
             node.folded = false;
         }
     }
 
+    #[cfg(any(test, feature = "panels"))]
     pub fn transfer_panel_tabs(&mut self, from: PanelId, to: PanelId) {
         let moves = |node: &Node| !node.pinned && node.panel == from;
         let destination = self.transfer_destination_end(from, to);
@@ -191,6 +195,7 @@ impl TabTree {
         }
     }
 
+    #[cfg(any(test, feature = "panels"))]
     fn transfer_destination_end(&self, from: PanelId, to: PanelId) -> usize {
         if from == to {
             let roots = self
@@ -205,6 +210,7 @@ impl TabTree {
         self.panel_end(to)
     }
 
+    #[cfg(any(test, feature = "panels"))]
     fn root_of(&self, id: TabId) -> TabId {
         let mut root = id;
         while let Some(parent) = self.parent(root) {

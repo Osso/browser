@@ -10,6 +10,7 @@ use super::{Drop, Node, PanelId, TabId, TabTree};
 pub struct ClosedPosition {
     pub id: TabId,
     pub panel: PanelId,
+    #[cfg(any(test, feature = "panels"))]
     pub depth: usize,
     parent: Option<TabId>,
     before: Option<TabId>,
@@ -31,6 +32,7 @@ impl ClosedPosition {
             .map(|id| ids.get(&id).copied().unwrap_or(id));
     }
 
+    #[cfg(any(test, feature = "panels"))]
     pub fn is_descendant_of(&self, parent: &Self) -> bool {
         self.index > parent.index && self.index < parent.branch_end
     }
@@ -92,6 +94,7 @@ impl TabTree {
         let mut position = ClosedPosition {
             id: node.id,
             panel: node.panel,
+            #[cfg(any(test, feature = "panels"))]
             depth: self.ancestor_nodes_at(index).count(),
             parent: node.parent,
             pinned: node.pinned,

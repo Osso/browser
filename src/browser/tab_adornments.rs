@@ -12,6 +12,7 @@ use super::style::{self, scaled_px};
 use super::{Browser, TabState, ViewLifecycle, is_internal_url};
 use crate::engine::TabId;
 use crate::prefs::Prefs;
+#[cfg(feature = "panels")]
 use crate::tabs::PanelId;
 
 const URGENT_BADGE_BG: u32 = 0xd9534f;
@@ -241,6 +242,7 @@ impl Browser {
         self.any_urgent_badge(self.tree.branch(id).into_iter().skip(1))
     }
 
+    #[cfg(feature = "panels")]
     pub(super) fn panel_has_urgent_badge(&self, panel: PanelId) -> bool {
         let local_pins = self.prefs.borrow().str("tabs.pinned_position") == "panel";
         self.any_urgent_badge(self.tree.iter_panel_tab_ids(panel, local_pins))

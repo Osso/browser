@@ -11,6 +11,7 @@ use super::{Browser, TabState, is_internal_url};
 #[cfg(feature = "containers")]
 use crate::containers::ContainerId;
 use crate::engine::{Command, Event, RestoredView, TabId};
+#[cfg(feature = "panels")]
 use crate::tabs::PanelId;
 
 #[derive(Default, PartialEq, Eq)]
@@ -55,6 +56,7 @@ impl Browser {
         self.can_unload_targets(&self.unload_targets(ids, true))
     }
 
+    #[cfg(feature = "panels")]
     pub(super) fn can_unload_in_bulk(&self, ids: &[TabId]) -> bool {
         self.can_unload_targets(&self.unload_targets(ids, false))
     }
@@ -186,6 +188,7 @@ impl Browser {
         }
     }
 
+    #[cfg(feature = "panels")]
     pub(super) fn collapse_tab_branches(&mut self, panel: PanelId, cx: &mut Context<Self>) {
         let previous = self.folded_before_policy_change();
         self.tree.collapse_inactive(panel, self.active);

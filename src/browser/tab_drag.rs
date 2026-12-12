@@ -3,7 +3,9 @@ use std::time::{Duration, Instant};
 use super::*;
 use sidebar::DraggedTab;
 
+#[cfg(any(feature = "panels", feature = "bookmarks"))]
 const NAV_HOVER_DELAY: Duration = Duration::from_millis(750);
+#[cfg(feature = "panels")]
 const HIDDEN_NAV_HOVER_DELAY: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -12,7 +14,9 @@ pub(super) enum HoverTarget {
         id: TabId,
         pointer: bool,
     },
+    #[cfg(feature = "panels")]
     Panel(PanelId),
+    #[cfg(feature = "panels")]
     HiddenPanels,
     #[cfg(feature = "bookmarks")]
     BookmarkPanel(Option<PanelId>),
@@ -30,7 +34,9 @@ pub(super) struct DragHover {
 enum HoverEffect {
     Activate(TabId),
     ToggleBranch(TabId),
+    #[cfg(feature = "panels")]
     SwitchPanel(PanelId),
+    #[cfg(feature = "panels")]
     ShowHiddenPanels,
     #[cfg(feature = "bookmarks")]
     OpenBookmarkPanel(Option<PanelId>),
@@ -41,9 +47,11 @@ impl HoverEffect {
         let (delay, modifier) = match self {
             Self::Activate(_) => ("tabs.dnd_activate_delay", "tabs.dnd_activate_modifier"),
             Self::ToggleBranch(_) => ("tabs.dnd_expand_delay", "tabs.dnd_expand_modifier"),
+            #[cfg(feature = "panels")]
             Self::SwitchPanel(_) => return NAV_HOVER_DELAY,
             #[cfg(feature = "bookmarks")]
             Self::OpenBookmarkPanel(_) => return NAV_HOVER_DELAY,
+            #[cfg(feature = "panels")]
             Self::ShowHiddenPanels => return HIDDEN_NAV_HOVER_DELAY,
         };
         hover_delay(prefs, modifiers, delay, modifier)
@@ -184,6 +192,7 @@ impl Browser {
 
     fn drag_hover_effects(&self, target: HoverTarget, prefs: &Prefs) -> Vec<HoverEffect> {
         match target {
+            #[cfg(feature = "panels")]
             HoverTarget::Panel(panel)
                 if panel != self.active_panel || self.sidebar_view != SidebarView::Tabs =>
             {
@@ -203,6 +212,7 @@ impl Browser {
             {
                 vec![HoverEffect::OpenBookmarkPanel(panel)]
             }
+            #[cfg(any(feature = "panels", feature = "bookmarks"))]
             _ => Vec::new(),
         }
     }
@@ -225,6 +235,7 @@ impl Browser {
                 self.select_tab(id, window, cx)
             }
             HoverEffect::ToggleBranch(id) if self.tree.is_parent(id) => self.toggle_fold(id, cx),
+            #[cfg(feature = "panels")]
             HoverEffect::SwitchPanel(panel) => self.select_panel(panel, window, cx),
             #[cfg(feature = "bookmarks")]
             HoverEffect::OpenBookmarkPanel(Some(panel)) => {
@@ -237,8 +248,6 @@ impl Browser {
                 self.hidden_panels_open = true;
                 cx.notify();
             }
-            #[cfg(not(feature = "panels"))]
-            HoverEffect::ShowHiddenPanels => {}
             _ => {}
         }
     }

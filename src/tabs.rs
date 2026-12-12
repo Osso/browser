@@ -383,6 +383,7 @@ impl TabTree {
     }
 
     /// Returns pinned tab identifiers in global display order.
+    #[cfg(any(test, feature = "panels"))]
     pub fn pinned(&self) -> Vec<TabId> {
         self.pins_in_scope(None)
     }
@@ -510,6 +511,7 @@ impl TabTree {
     }
 
     /// Moves only this tab, promoting its children in the source panel.
+    #[cfg(any(test, feature = "panels"))]
     pub fn move_single_tab_to_panel_end(&mut self, id: TabId, panel: PanelId) -> bool {
         let Some(index) = self.index(id) else {
             return false;
@@ -530,6 +532,7 @@ impl TabTree {
     }
 
     /// Moves a tab branch to the requested edge of a panel as a top-level tab.
+    #[cfg(any(test, feature = "panels"))]
     pub fn move_to_panel(&mut self, id: TabId, panel: PanelId, start: bool) {
         let before = start.then(|| self.first_other_root(id, panel)).flatten();
         self.move_branch(
@@ -542,6 +545,7 @@ impl TabTree {
         );
     }
 
+    #[cfg(any(test, feature = "panels"))]
     fn first_other_root(&self, id: TabId, panel: PanelId) -> Option<TabId> {
         self.nodes
             .iter()

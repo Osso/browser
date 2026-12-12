@@ -9,6 +9,7 @@ impl TabTree {
         self.selected_move_ids(selected, !self.flat)
     }
 
+    #[cfg(any(test, feature = "panels"))]
     pub fn move_numbered_command_tabs(
         &mut self,
         ids: &[TabId],

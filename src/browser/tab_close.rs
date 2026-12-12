@@ -73,6 +73,7 @@ impl Browser {
         self.request_tab_close(ids, Some(CloseChildren::None), false, window, cx);
     }
 
+    #[cfg(feature = "panels")]
     pub(super) fn close_tabs_for_removed_panel(
         &mut self,
         ids: &[TabId],
@@ -458,6 +459,10 @@ mod tests {
             [(true, true), (false, true), (true, false), (false, false)]
                 .map(|(pointer, root)| auto_group_on_close(prefs, pointer, root))
         };
+        if !cfg!(feature = "panels") {
+            assert_eq!(cases(&prefs), [false; 4]);
+            return;
+        }
         assert_eq!(cases(&prefs), [true; 4]);
 
         prefs
