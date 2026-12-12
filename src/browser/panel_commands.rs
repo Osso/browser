@@ -10,11 +10,15 @@ use crate::containers::ContainerId;
 use crate::engine::TabId;
 use crate::panel_layout::PanelIcon;
 use crate::prefs::Prefs;
-use crate::tabs::{Drop, PanelId};
+use crate::tabs::Drop;
+#[cfg(feature = "panels")]
+use crate::tabs::PanelId;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum PanelCommand {
+    #[cfg(feature = "panels")]
     Move(PanelId),
+    #[cfg(feature = "panels")]
     Switch(PanelId),
     #[cfg(feature = "containers")]
     Reopen(Option<ContainerId>),
@@ -30,11 +34,13 @@ pub(super) struct CommandTarget {
 impl PanelCommand {
     fn properties(&self) -> (&'static str, &'static str, &'static str) {
         match self {
+            #[cfg(feature = "panels")]
             Self::Move(_) => (
                 "omnibox.move_to_panel",
                 "omnibox.move_to_panel_prefix",
                 "Move tab to panel",
             ),
+            #[cfg(feature = "panels")]
             Self::Switch(_) => (
                 "omnibox.switch_to_panel",
                 "omnibox.switch_to_panel_prefix",
@@ -87,10 +93,13 @@ pub(super) fn suggest_panel_commands(
         return Vec::new();
     }
     let query = query.to_lowercase();
+    #[cfg(feature = "panels")]
     let panel_targets = panel_targets(prefs);
-    let mut matches: Vec<_> = panel_targets
-        .iter()
-        .chain(additional)
+    #[cfg(feature = "panels")]
+    let candidates = panel_targets.iter().chain(additional);
+    #[cfg(not(feature = "panels"))]
+    let candidates = additional.iter();
+    let mut matches: Vec<_> = candidates
         .filter_map(|target| Some((target.rank(&query, prefs)?, target)))
         .collect();
     matches.sort_by_key(|&(priority, _)| std::cmp::Reverse(priority));
@@ -100,6 +109,7 @@ pub(super) fn suggest_panel_commands(
         .collect()
 }
 
+#[cfg(feature = "panels")]
 fn panel_targets(prefs: &Prefs) -> Vec<CommandTarget> {
     prefs
         .panel_layout()
@@ -232,9 +242,11 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         match command {
+            #[cfg(feature = "panels")]
             PanelCommand::Switch(panel) if self.panel_exists(*panel) => {
                 self.select_panel(*panel, window, cx)
             }
+            #[cfg(feature = "panels")]
             PanelCommand::Move(panel) if self.panel_exists(*panel) => {
                 self.move_active_tab_by_address(*panel, window, cx)
             }
@@ -251,6 +263,7 @@ impl Browser {
                 }
                 self.move_active_to_group(*group, window, cx);
             }
+            #[cfg(any(feature = "panels", feature = "containers"))]
             _ => return,
         }
         self.focus_content(window, cx);
@@ -262,6 +275,7 @@ impl Browser {
             && container.is_none_or(|id| self.containers.find(id).is_some())
     }
 
+    #[cfg(feature = "panels")]
     fn move_active_tab_by_address(
         &mut self,
         panel: PanelId,
@@ -383,7 +397,9 @@ mod tests {
             titles("tab", &prefs, &extra),
             [
                 "Move tab to group: Tab",
+                #[cfg(feature = "panels")]
                 "Move tab to panel: Tabs",
+                #[cfg(feature = "panels")]
                 "Switch to panel: Tabs",
                 "Move tab to group: Tabs archive",
                 "Move tab to group: Old tabs",
@@ -393,6 +409,7 @@ mod tests {
         assert!(titles("", &prefs, &extra).is_empty());
     }
 
+    #[cfg(feature = "panels")]
     #[test]
     fn a_typed_prefix_outranks_a_closer_match_without_one() {
         let dir = tempfile::tempdir().unwrap();

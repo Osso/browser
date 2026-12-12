@@ -491,6 +491,9 @@ impl Prefs {
     }
 
     pub fn bool(&self, name: &str) -> bool {
+        if !cfg!(feature = "panels") && name == "tabs.tree" {
+            return false;
+        }
         match self.get(name) {
             PrefValue::Bool(value) => *value,
             _ => panic!("preference {name} is not boolean"),
@@ -639,6 +642,7 @@ impl Prefs {
     pub fn rows(&self, filter: &str) -> Vec<PrefRow> {
         let filter = filter.to_lowercase();
         let mut rows: Vec<_> = entries()
+            .filter(|pref| cfg!(feature = "panels") || flat_list_preference(pref.name))
             .filter(|pref| pref.name.to_lowercase().contains(&filter))
             .map(|pref| PrefRow {
                 name: pref.name,
@@ -662,6 +666,20 @@ impl Prefs {
             .get(name)
             .expect("every registered preference has a default")
     }
+}
+
+fn flat_list_preference(name: &str) -> bool {
+    !name.contains("panel")
+        && !name.starts_with("sidebar.nav_")
+        && !matches!(
+            name,
+            "tabs.tree"
+                | "tabs.tree_limit"
+                | "tabs.follow_automatic_move"
+                | "tabs.level_dots"
+                | "omnibox.move_to_group"
+                | "omnibox.move_to_group_prefix"
+        )
 }
 
 fn entries() -> impl Iterator<Item = &'static PrefEntry> {
@@ -1643,6 +1661,19 @@ default_engine = "g"
             prefs.set("tabs.move_new_tab_pin", PrefValue::Str("middle".into())),
             Err("value \"middle\" is not one of start, end".into())
         );
+    }
+
+    #[cfg(not(feature = "panels"))]
+    #[test]
+    fn flat_sidebar_cannot_enable_trees_or_offer_panel_settings() {
+        let temp = TempDir::new();
+        let mut prefs = Prefs::load(temp.prefs_path()).unwrap();
+        prefs.set("tabs.tree", PrefValue::Bool(true)).unwrap();
+        assert!(!prefs.bool("tabs.tree"));
+        for name in ["tabs.tree", "sidebar.nav_", "panel"] {
+            assert!(prefs.rows(name).is_empty(), "{name}");
+        }
+        assert_eq!(prefs.rows("session.restore").len(), 1);
     }
 
     #[test]

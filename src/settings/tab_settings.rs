@@ -471,10 +471,12 @@ mod tests {
             .set("tabs.move_new_tab_parent_indent", PrefValue::Bool(true))
             .unwrap();
         let settings = TabSettings(&prefs);
-        assert_eq!(
-            settings.page_opened(&tree, 0, 10, 10),
-            (0, Placement::LastChildOf(10))
-        );
+        let placement = if cfg!(feature = "panels") {
+            Placement::LastChildOf(10)
+        } else {
+            Placement::AfterOpenerBranch(10)
+        };
+        assert_eq!(settings.page_opened(&tree, 0, 10, 10), (0, placement));
         // Indenting needs tree mode.
         prefs.set("tabs.tree", PrefValue::Bool(false)).unwrap();
         assert_eq!(
