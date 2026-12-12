@@ -7,6 +7,10 @@ mod closed_tabs;
 pub mod containers;
 pub mod engine;
 mod enpass;
+#[cfg(feature = "history")]
+pub mod history;
+#[cfg(not(feature = "history"))]
+#[path = "history_disabled.rs"]
 pub mod history;
 mod input;
 mod page;
@@ -79,9 +83,15 @@ fn load_profile(automation_profile: Option<automation::Profile>) -> Profile {
     let containers = containers::Containers::load_or_create(&containers_path)
         .map(Arc::new)
         .unwrap_or_else(|error| exit(&error));
+    #[cfg(feature = "history")]
     let history = history::History::default_path()
         .and_then(history::History::open)
         .unwrap_or_else(|error| exit(&error));
+    #[cfg(not(feature = "history"))]
+    let history = history::History::open(
+        history::History::default_path().unwrap_or_else(|_| PathBuf::from("history.jsonl")),
+    )
+    .unwrap_or_else(|error| exit(&error));
     Profile {
         _automation_profile: automation_profile,
         prefs: Rc::new(RefCell::new(prefs)),
