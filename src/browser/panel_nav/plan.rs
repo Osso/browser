@@ -18,14 +18,16 @@ pub(super) enum Entry {
     Picker,
 }
 
-const FOOTER_LAUNCHERS: [(NavControl, &str); 3] = [
-    (
+fn footer_launchers_list() -> Vec<(NavControl, &'static str)> {
+    let mut launchers = vec![(
         NavControl::RecentlyClosed,
         "sidebar.subpanel_recently_closed",
-    ),
-    (NavControl::History, "sidebar.subpanel_history"),
-    (NavControl::Bookmarks, "sidebar.subpanel_bookmarks"),
-];
+    )];
+    #[cfg(feature = "history")]
+    launchers.push((NavControl::History, "sidebar.subpanel_history"));
+    launchers.push((NavControl::Bookmarks, "sidebar.subpanel_bookmarks"));
+    launchers
+}
 
 fn has_explicit_nav_control(prefs: &Prefs, control: NavControl) -> bool {
     let token = control_token(control);
@@ -36,7 +38,7 @@ fn has_explicit_nav_control(prefs: &Prefs, control: NavControl) -> bool {
 }
 
 pub(super) fn footer_launchers(prefs: &Prefs) -> Vec<NavControl> {
-    FOOTER_LAUNCHERS
+    footer_launchers_list()
         .into_iter()
         .filter(|&(control, pref)| prefs.bool(pref) && !has_explicit_nav_control(prefs, control))
         .map(|(control, _)| control)
@@ -112,6 +114,10 @@ impl NavPlan {
     }
 
     fn add_static(&mut self, prefs: &Prefs, item: NavItem, mode: NavMode) {
+        #[cfg(not(feature = "history"))]
+        if item == NavItem::Control(NavControl::History) {
+            return;
+        }
         let entry = match item {
             NavItem::Control(NavControl::Search) if prefs.str("search.bar_mode") != "dynamic" => {
                 return;
@@ -259,13 +265,18 @@ mod tests {
     #[test]
     fn default_launchers_appear_once_in_footer_and_never_in_picker() {
         use Entry::{Control, Panel, Picker};
-        use NavControl::{AddPanel, Bookmarks, History, RecentlyClosed, Settings};
+        #[cfg(feature = "history")]
+        use NavControl::History;
+        use NavControl::{AddPanel, Bookmarks, RecentlyClosed, Settings};
         let dir = tempfile::tempdir().unwrap();
         let prefs = Prefs::load(dir.path().join("prefs.toml")).unwrap();
+        #[cfg(feature = "history")]
         assert_eq!(
             footer_launchers(&prefs),
             [RecentlyClosed, History, Bookmarks]
         );
+        #[cfg(not(feature = "history"))]
+        assert_eq!(footer_launchers(&prefs), [RecentlyClosed, Bookmarks]);
 
         let all_visible = inline_nav_plan(&prefs, |_| false);
         assert_eq!(
@@ -324,7 +335,9 @@ mod tests {
     #[test]
     fn explicit_launchers_and_named_panels_do_not_get_a_footer_copy() {
         use Entry::{Auxiliary, Control, Picker};
-        use NavControl::{Bookmarks, History, RecentlyClosed};
+        #[cfg(feature = "history")]
+        use NavControl::History;
+        use NavControl::{Bookmarks, RecentlyClosed};
         let dir = tempfile::tempdir().unwrap();
         let mut prefs = Prefs::load(dir.path().join("prefs.toml")).unwrap();
         let mut layout = prefs.panel_layout().clone();
@@ -334,13 +347,24 @@ mod tests {
         let archive = layout.save_auxiliary(archive);
         prefs.save_panel_layout(layout).unwrap();
         prefs
-            .save_nav_order("bookmarks history recently_closed panels".into())
+            .save_nav_order(
+                #[cfg(feature = "history")]
+                "bookmarks history recently_closed panels".into(),
+                #[cfg(not(feature = "history"))]
+                "bookmarks recently_closed panels".into(),
+            )
             .unwrap();
         assert!(footer_launchers(&prefs).is_empty());
         let plan = inline_nav_plan(&prefs, |_| false);
         assert!(plan.visible.contains(&Picker));
         assert!(plan.hidden.contains(&Auxiliary(archive)));
-        for control in [Bookmarks, History, RecentlyClosed] {
+        let controls = [
+            Bookmarks,
+            #[cfg(feature = "history")]
+            History,
+            RecentlyClosed,
+        ];
+        for control in controls {
             assert_eq!(
                 plan.visible
                     .iter()

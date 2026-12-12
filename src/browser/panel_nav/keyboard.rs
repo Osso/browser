@@ -41,6 +41,7 @@ impl Browser {
         let prefs = self.prefs.borrow();
         let launchers = [
             ("sidebar.subpanel_bookmarks", super::NavControl::Bookmarks),
+            #[cfg(feature = "history")]
             ("sidebar.subpanel_history", super::NavControl::History),
         ];
         launchers

@@ -301,7 +301,10 @@ impl Toolbar {
     }
 
     fn navigation_suggestions(&self, text: &str) -> Vec<Suggestion> {
+        #[cfg(feature = "history")]
         let limit = self.prefs.borrow().int("history.suggestions") as usize;
+        #[cfg(not(feature = "history"))]
+        let limit = 0;
         let found =
             self.history
                 .borrow()
@@ -721,8 +724,10 @@ impl Render for Toolbar {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "history")]
+    use super::Suggestion;
     use super::{
-        Settings, Suggestion, SuggestionTarget, Suggestions, build_suggestion_rows, display_host,
+        Settings, SuggestionTarget, Suggestions, build_suggestion_rows, display_host,
         move_selection, split_display_url, style,
     };
 
@@ -745,6 +750,7 @@ mod tests {
             ]
         );
     }
+    #[cfg(feature = "history")]
     use crate::history::Visit;
 
     fn none() -> Suggestions {
@@ -800,6 +806,7 @@ mod tests {
         assert_eq!(split_display_url(""), ("", "", ""));
     }
 
+    #[cfg(feature = "history")]
     #[test]
     fn suggestions_preserve_history_order_and_search_target() {
         let rows = build_suggestion_rows(

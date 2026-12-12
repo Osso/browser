@@ -1,4 +1,6 @@
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::h_flex;
+#[cfg(feature = "history")]
+use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
 use super::plan::footer_launchers;
@@ -148,6 +150,7 @@ impl Browser {
         cx.notify();
     }
 
+    #[cfg(feature = "history")]
     pub(in crate::browser) fn render_history_subpanel(
         &self,
         cx: &mut Context<Self>,

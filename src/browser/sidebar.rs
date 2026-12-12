@@ -32,6 +32,7 @@ impl DraggedTab {
 #[derive(Clone)]
 pub(super) enum SidebarTransfer {
     Closed(TabId),
+    #[cfg(feature = "history")]
     History(Vec<String>),
     Bookmarks(Vec<crate::bookmarks::BookmarkId>),
 }
@@ -221,10 +222,16 @@ impl Browser {
             })
             .map(|this| match self.sidebar_destination() {
                 Destination::Tabs(panel) => this.child(self.render_tab_sidebar(panel, inline, cx)),
+                #[cfg(feature = "history")]
                 Destination::History if self.nav_popups.history_open => this
                     .child(self.render_tab_sidebar(self.active_panel, inline, cx))
                     .child(deferred(self.render_history_subpanel(cx))),
+                #[cfg(feature = "history")]
                 Destination::History => this.child(self.history_panel.clone()),
+                #[cfg(not(feature = "history"))]
+                Destination::History => {
+                    this.child(self.render_tab_sidebar(self.active_panel, inline, cx))
+                }
                 Destination::Bookmarks => this.child(self.render_bookmarks_panel(cx)),
             })
             .children(self.render_bottom_subpanel_bar(cx))

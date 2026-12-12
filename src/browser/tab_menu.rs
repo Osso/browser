@@ -472,6 +472,7 @@ impl Browser {
                     "New bookmarks panel",
                     Action::CreateAuxiliary(AuxiliaryPanelKind::Bookmarks),
                 ),
+                #[cfg(feature = "history")]
                 Row::action(
                     "New history panel",
                     Action::CreateAuxiliary(AuxiliaryPanelKind::History),

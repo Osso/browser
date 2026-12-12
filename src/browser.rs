@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
+#[cfg(feature = "history")]
 use std::time::SystemTime;
 
 use gpui_kit::component::button::Button;
@@ -23,7 +24,14 @@ mod closed_panel;
 mod commands;
 mod config_page;
 mod copy_tabs;
+#[cfg(feature = "history")]
 mod history_actions;
+#[cfg(not(feature = "history"))]
+mod history_actions;
+#[cfg(feature = "history")]
+mod history_panel;
+#[cfg(not(feature = "history"))]
+#[path = "browser/history_panel_disabled.rs"]
 mod history_panel;
 mod logins;
 mod mouse;
@@ -68,6 +76,7 @@ use crate::tabs::{self, PanelId, Placement, Row, TabSelection, TabTree, Zone};
 pub(crate) use bookmarks_panel::BookmarkStore;
 use bookmarks_panel::BookmarksPanel;
 use config_page::{ConfigEvent, ConfigPage};
+#[cfg(feature = "history")]
 use history_panel::HistoryPanel;
 use logins::Logins;
 pub use logins::NativeLoginSelection;
@@ -207,6 +216,7 @@ enum SidebarView {
 
 struct BrowserControls {
     toolbar: Entity<Toolbar>,
+    #[cfg(feature = "history")]
     history_panel: Entity<HistoryPanel>,
     config_page: Entity<ConfigPage>,
     sidebar_search: SidebarSearch,
@@ -221,6 +231,7 @@ impl BrowserControls {
     ) -> Self {
         Self {
             toolbar: cx.new(|cx| Toolbar::new(history.clone(), prefs.clone(), window, cx)),
+            #[cfg(feature = "history")]
             history_panel: cx.new(|_| HistoryPanel::new(history.clone(), prefs.clone())),
             config_page: cx.new(|cx| ConfigPage::new(prefs.clone(), window, cx)),
             sidebar_search: SidebarSearch::new(window, cx),
@@ -275,12 +286,14 @@ pub struct Browser {
     tab_badges: tab_adornments::BadgeRules,
     sidebar_notices: sidebar_notices::SidebarNotices,
     prefs: Rc<RefCell<Prefs>>,
+    #[cfg(feature = "history")]
     history: Rc<RefCell<History>>,
     containers: Arc<Containers>,
     toolbar: Entity<Toolbar>,
     logins: Logins,
     bookmarks: BookmarksPanel,
     certificates_page: Option<Entity<certificates_page::CertificatesPage>>,
+    #[cfg(feature = "history")]
     history_panel: Entity<HistoryPanel>,
     config_page: Entity<ConfigPage>,
     sidebar_search: SidebarSearch,
@@ -301,14 +314,24 @@ impl Browser {
         cx: &mut Context<Self>,
     ) -> Self {
         let prefs = profile.prefs;
+        #[cfg(feature = "history")]
         let history = profile.history;
         let page = cx.new(|cx| Page::new(engine.clone(), window, cx));
         let BrowserControls {
             toolbar,
+            #[cfg(feature = "history")]
             history_panel,
             config_page,
             sidebar_search,
-        } = BrowserControls::new(&history, &prefs, window, cx);
+        } = BrowserControls::new(
+            #[cfg(feature = "history")]
+            &history,
+            #[cfg(not(feature = "history"))]
+            &profile.history,
+            &prefs,
+            window,
+            cx,
+        );
         let sidebar_appearance =
             appearance::SidebarAppearance::read(&prefs.borrow(), window.appearance());
         let tab_badges = tab_adornments::BadgeRules::read(&prefs.borrow());
@@ -356,12 +379,14 @@ impl Browser {
             tab_badges,
             sidebar_notices: sidebar_notices::SidebarNotices::default(),
             prefs,
+            #[cfg(feature = "history")]
             history,
             containers: profile.containers,
             toolbar,
             logins: Logins::new(cx),
             bookmarks: BookmarksPanel::new(bookmarks, cx),
             certificates_page: None,
+            #[cfg(feature = "history")]
             history_panel,
             config_page,
             sidebar_search,
@@ -385,6 +410,7 @@ impl Browser {
                     .send(Command::SetWebsiteAppearance(window.appearance()));
             }),
             cx.subscribe_in(&self.toolbar, window, Self::on_toolbar_event),
+            #[cfg(feature = "history")]
             cx.subscribe_in(&self.history_panel, window, Self::on_history_event),
             cx.subscribe_in(&self.config_page, window, Self::on_config_event),
             cx.observe_in(self.bookmarks.store(), window, |this, _, _, cx| {
@@ -640,6 +666,7 @@ impl Browser {
     }
 
     /// Records a finished page load in the history.
+    #[cfg(feature = "history")]
     fn record_visit(&mut self, tab: TabId, cx: &mut Context<Self>) {
         let Some(state) = self.tabs.get(&tab) else {
             return;
@@ -652,7 +679,12 @@ impl Browser {
         }
     }
 
+    /// Agent builds record nothing; WebKit back/forward still works.
+    #[cfg(not(feature = "history"))]
+    fn record_visit(&mut self, _tab: TabId, _cx: &mut Context<Self>) {}
+
     /// Writes history for `tab`. Agent-panel tabs keep only WebKit's in-memory back/forward list.
+    #[cfg(feature = "history")]
     fn write_history(
         &self,
         tab: TabId,
@@ -1038,6 +1070,12 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(not(feature = "history"))]
+        let view = if view == SidebarView::History {
+            SidebarView::Tabs
+        } else {
+            view
+        };
         let from = self.sidebar_destination();
         if self.sidebar_view == SidebarView::Tabs && view != SidebarView::Tabs {
             self.remember_tab_panel_before_auxiliary();
