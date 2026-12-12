@@ -1177,6 +1177,7 @@ mod tests {
         let path = directory.path().join("prefs.toml");
         for (contents, context) in [
             ("[history", format!("parse {}:", path.display())),
+            ("session.restore =", format!("parse {}:", path.display())),
             #[cfg(feature = "panels")]
             (
                 "panel_layout = true",

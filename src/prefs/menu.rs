@@ -337,7 +337,7 @@ mod tests {
 
     #[test]
     fn every_menu_layout_preference_accepts_its_default_and_rejects_unknown_actions() {
-        for (pref, default) in [
+        let layouts = [
             (TAB_LAYOUT, TAB_DEFAULT),
             #[cfg(feature = "panels")]
             (PANEL_LAYOUT, PANEL_DEFAULT),
@@ -345,7 +345,8 @@ mod tests {
             (BOOKMARK_LAYOUT, BOOKMARK_DEFAULT),
             #[cfg(feature = "bookmarks")]
             (BOOKMARK_PANEL_LAYOUT, BOOKMARK_PANEL_DEFAULT),
-        ] {
+        ];
+        for (pref, default) in layouts {
             assert!(read_layout(pref, default).is_ok(), "{pref}");
             assert!(
                 read_layout(pref, r#"["no_such_action"]"#).is_err(),
