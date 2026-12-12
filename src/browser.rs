@@ -956,6 +956,30 @@ impl Browser {
         }
     }
 
+    #[cfg(feature = "panels")]
+    pub(crate) fn open_desktop_link(
+        &mut self,
+        url: &url::Url,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(!self.private, "desktop links require a regular window");
+        let agent = self.agent_panel();
+        let panel = std::iter::once(self.active_panel)
+            .chain(self.panel_ids())
+            .find(|panel| Some(*panel) != agent)
+            .ok_or_else(|| anyhow::anyhow!("no ordinary tab panel"))?;
+        let id = self
+            .create_web_tab(panel, Placement::PanelEnd, window, cx)
+            .ok_or_else(|| anyhow::anyhow!("could not open a desktop tab"))?;
+        self.select_panel(panel, window, cx);
+        self.select_tab(id, window, cx);
+        self.scroll_to_new_tab(id);
+        self.load(url.to_string(), window, cx);
+        window.activate_window();
+        Ok(())
+    }
+
     fn open_tab(
         &mut self,
         panel: PanelId,
