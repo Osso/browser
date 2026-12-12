@@ -919,6 +919,7 @@ fn v_flex_full() -> Div {
     div().flex().flex_col().h_full()
 }
 
+#[cfg(feature = "panels")]
 pub(super) fn nav_bar_frame(appearance: &SidebarAppearance) -> Stateful<Div> {
     h_flex()
         .id("nav-bar")
@@ -933,6 +934,7 @@ pub(super) fn nav_bar_frame(appearance: &SidebarAppearance) -> Stateful<Div> {
         .text_color(appearance.toolbar_fg())
 }
 
+#[cfg(feature = "panels")]
 pub(super) fn nav_button(
     appearance: &SidebarAppearance,
     id: impl Into<ElementId>,
@@ -948,6 +950,7 @@ pub(super) fn nav_button(
     )
 }
 
+#[cfg(feature = "panels")]
 pub(super) fn nav_button_content(
     appearance: &SidebarAppearance,
     id: impl Into<ElementId>,
