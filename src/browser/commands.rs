@@ -237,7 +237,9 @@ impl Browser {
                     self.activate_parent(window, cx);
                 }
             }
+            #[cfg(feature = "panels")]
             "scroll_to_active_panel_top" => self.scroll_panel(Direction::Previous, cx),
+            #[cfg(feature = "panels")]
             "scroll_to_active_panel_bottom" => self.scroll_panel(Direction::Next, cx),
             #[cfg(feature = "panels")]
             "hide_act_panel" => self.hide_selected_panel(window, cx),

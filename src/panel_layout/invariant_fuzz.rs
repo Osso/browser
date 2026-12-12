@@ -124,13 +124,7 @@ fn convert_to_tabs(layout: &mut PanelLayout, id: PanelId) -> Result<(), String> 
         id,
         ..Panel::default()
     });
-    #[cfg(feature = "bookmarks")]
-    {
-        return layout.replace_bookmarks_with_tabs(tabs);
-    }
-    #[cfg(not(feature = "bookmarks"))]
-    let _ = tabs;
-    Ok(())
+    layout.replace_bookmarks_with_tabs(tabs)
 }
 
 fn assign_container(panel: &mut Panel, container: &str) {
@@ -197,11 +191,7 @@ impl Fuzz {
     }
 
     fn auxiliary_kind(&mut self) -> AuxiliaryPanelKind {
-        [
-            #[cfg(feature = "bookmarks")]
-            AuxiliaryPanelKind::Bookmarks,
-            AuxiliaryPanelKind::History,
-        ][self.rng.below(2)]
+        [AuxiliaryPanelKind::Bookmarks, AuxiliaryPanelKind::History][self.rng.below(2)]
     }
 
     fn check_step(&mut self, operation: &Operation, step: usize) -> Result<(), String> {
