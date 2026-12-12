@@ -75,6 +75,7 @@ pub(super) fn restore_enabled(cx: &App) -> bool {
 }
 
 #[cfg(test)]
+#[cfg(feature = "history")]
 mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;

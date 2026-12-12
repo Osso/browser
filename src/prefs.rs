@@ -54,6 +54,7 @@ impl PrefValueRef {
 }
 
 const SEARCH_ENGINES: &[&str] = &["b", "g", "y", "a", "d", "w"];
+#[cfg(feature = "history")]
 const HISTORY_POSITIONS: &[&str] = &["default", "after"];
 mod tab_prefs;
 
@@ -136,45 +137,53 @@ static PREFS: &[PrefEntry] = &[
     panel_container_pref(PANEL_CONTAINER_PREFS[1]),
     panel_container_pref(PANEL_CONTAINER_PREFS[2]),
     panel_container_pref(PANEL_CONTAINER_PREFS[3]),
+    #[cfg(feature = "history")]
     boolean(
         "history.enabled",
         true,
         "Record page visits in browsing history.",
     ),
+    #[cfg(feature = "history")]
     choice(
         "history.left_click_action",
         "open_in_act",
         &["open_in_act", "open_in_new"],
         "Open a history visit in the current tab or a new tab.",
     ),
+    #[cfg(feature = "history")]
     boolean(
         "history.left_click_activate",
         false,
         "Activate the new tab when left-click opens a history visit in a new tab.",
     ),
+    #[cfg(feature = "history")]
     choice(
         "history.left_click_position",
         "default",
         HISTORY_POSITIONS,
         "Use the panel default or open after the active tab's branch.",
     ),
+    #[cfg(feature = "history")]
     choice(
         "history.middle_click_action",
         "open_in_new",
         &["open_in_new", "forget_visit"],
         "Open a history visit in a new tab or delete that visit.",
     ),
+    #[cfg(feature = "history")]
     boolean(
         "history.middle_click_activate",
         false,
         "Activate the new tab when middle-click opens a history visit.",
     ),
+    #[cfg(feature = "history")]
     choice(
         "history.middle_click_position",
         "default",
         HISTORY_POSITIONS,
         "Use the panel default or open after the active tab's branch.",
     ),
+    #[cfg(feature = "history")]
     integer(
         "history.title_update_interval_ms",
         1_100,
@@ -182,6 +191,7 @@ static PREFS: &[PrefEntry] = &[
         60_000,
         "Batch title changes in the history panel. Set 0 for immediate updates.",
     ),
+    #[cfg(feature = "history")]
     integer(
         "history.suggestions",
         8,
@@ -284,6 +294,7 @@ static PREFS: &[PrefEntry] = &[
         "",
         "While searching, switch to or from Bookmarks (for example Ctrl+B); empty disables the shortcut.",
     ),
+    #[cfg(feature = "history")]
     text(
         "search.history_shortcut",
         "",
@@ -294,6 +305,7 @@ static PREFS: &[PrefEntry] = &[
         false,
         "Keep searching after a tab or bookmark result menu action.",
     ),
+    #[cfg(feature = "history")]
     boolean(
         "sidebar.history_subpanel",
         true,
@@ -363,6 +375,7 @@ static PREFS: &[PrefEntry] = &[
         true,
         "Show Bookmarks in the sidebar footer unless it is in the navigation layout.",
     ),
+    #[cfg(feature = "history")]
     boolean(
         "sidebar.subpanel_history",
         true,
@@ -376,7 +389,10 @@ static PREFS: &[PrefEntry] = &[
     text(
         NAV_LAYOUT,
         DEFAULT_NAV_LAYOUT,
+        #[cfg(feature = "history")]
         "Space-separated navigation items: panels, add_tp, settings, search, bookmarks, history, recently_closed, remute_audio_tabs, collapse, expand, sp-0 (spacer) or sd-0 (delimiter).",
+        #[cfg(not(feature = "history"))]
+        "Space-separated navigation items: panels, add_tp, settings, search, bookmarks, recently_closed, remute_audio_tabs, collapse, expand, sp-0 (spacer) or sd-0 (delimiter).",
     ),
     boolean(
         "sidebar.wheel_switches_panels",
@@ -1028,9 +1044,9 @@ mod tests {
         let temp = TempDir::new();
         let prefs = Prefs::load(temp.prefs_path()).unwrap();
         assert_eq!(prefs.str("search.default_engine"), "b");
-        assert_eq!(prefs.int("history.suggestions"), 8);
-        assert!(prefs.bool("history.enabled"));
-        assert!(!prefs.is_modified("history.enabled"));
+        assert_eq!(prefs.int("search.input_timeout"), 300);
+        assert!(prefs.bool("session.restore"));
+        assert!(!prefs.is_modified("session.restore"));
     }
 
     #[test]
@@ -1041,7 +1057,7 @@ mod tests {
             assert_eq!(Prefs::default_path(), PathBuf::from(expected));
             let mut prefs = Prefs::load("relative.toml").unwrap();
             prefs
-                .set("history.enabled", PrefValue::Bool(false))
+                .set("session.restore", PrefValue::Bool(false))
                 .unwrap();
             return;
         }
@@ -1075,7 +1091,7 @@ mod tests {
                 String::from_utf8_lossy(&output.stdout)
             );
             let written = directory.path().join("relative.toml");
-            assert!(!Prefs::load(&written).unwrap().bool("history.enabled"));
+            assert!(!Prefs::load(&written).unwrap().bool("session.restore"));
             fs::remove_file(written).unwrap();
         }
     }
@@ -1120,6 +1136,15 @@ mod tests {
         prefs.get("history.missing");
     }
 
+    #[cfg(not(feature = "history"))]
+    #[test]
+    #[should_panic(expected = "unregistered preference: history.enabled")]
+    fn removed_history_preference_stays_unregistered() {
+        let directory = tempfile::tempdir().unwrap();
+        let prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
+        prefs.bool("history.enabled");
+    }
+
     #[test]
     #[should_panic(expected = "unregistered preference: history.missing")]
     fn checking_unknown_preference_modification_panics() {
@@ -1134,38 +1159,38 @@ mod tests {
         let mut prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
         for value in [0, 20] {
             prefs
-                .set("history.suggestions", PrefValue::Int(value))
+                .set("search.input_timeout", PrefValue::Int(value))
                 .unwrap();
-            assert_eq!(prefs.int("history.suggestions"), value);
+            assert_eq!(prefs.int("search.input_timeout"), value);
         }
         assert_eq!(
-            prefs.set("history.suggestions", PrefValue::Int(21)),
-            Err("value 21 is outside 0..=20".into())
+            prefs.set("search.input_timeout", PrefValue::Int(1501)),
+            Err("value 1501 is outside 0..=1500".into())
         );
     }
 
     #[test]
-    #[should_panic(expected = "preference history.suggestions is not boolean")]
+    #[should_panic(expected = "preference search.input_timeout is not boolean")]
     fn reading_integer_as_boolean_panics() {
         let directory = tempfile::tempdir().unwrap();
         let prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
-        prefs.bool("history.suggestions");
+        prefs.bool("search.input_timeout");
     }
 
     #[test]
-    #[should_panic(expected = "preference history.enabled is not an integer")]
+    #[should_panic(expected = "preference session.restore is not an integer")]
     fn reading_boolean_as_integer_panics() {
         let directory = tempfile::tempdir().unwrap();
         let prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
-        prefs.int("history.enabled");
+        prefs.int("session.restore");
     }
 
     #[test]
-    #[should_panic(expected = "preference history.enabled is not a string")]
+    #[should_panic(expected = "preference session.restore is not a string")]
     fn reading_boolean_as_string_panics() {
         let directory = tempfile::tempdir().unwrap();
         let prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
-        prefs.str("history.enabled");
+        prefs.str("session.restore");
     }
 
     #[test]
@@ -1280,18 +1305,18 @@ mod tests {
         let path = temp.prefs_path();
         let mut prefs = Prefs::load(&path).unwrap();
         prefs
-            .set("history.enabled", PrefValue::Bool(false))
+            .set("session.restore", PrefValue::Bool(false))
             .unwrap();
         prefs
-            .set("history.suggestions", PrefValue::Int(12))
+            .set("search.input_timeout", PrefValue::Int(12))
             .unwrap();
         let contents = fs::read_to_string(&path).unwrap();
-        assert!(contents.contains("\"history.enabled\" = false"));
-        assert!(contents.contains("\"history.suggestions\" = 12"));
+        assert!(contents.contains("\"session.restore\" = false"));
+        assert!(contents.contains("\"search.input_timeout\" = 12"));
         assert!(!contents.contains("search.default_engine"));
         let reloaded = Prefs::load(&path).unwrap();
-        assert!(!reloaded.bool("history.enabled"));
-        assert_eq!(reloaded.int("history.suggestions"), 12);
+        assert!(!reloaded.bool("session.restore"));
+        assert_eq!(reloaded.int("search.input_timeout"), 12);
     }
 
     #[test]
@@ -1312,16 +1337,19 @@ default_engine = "g"
         .unwrap();
 
         let mut prefs = Prefs::load(&path).unwrap();
+        #[cfg(feature = "history")]
         assert!(!prefs.bool("history.enabled"));
-        assert_eq!(prefs.int("history.suggestions"), 8);
-        assert!(!prefs.is_modified("history.suggestions"));
+        assert_eq!(prefs.int("search.input_timeout"), 300);
+        assert!(!prefs.is_modified("search.input_timeout"));
+        #[cfg(feature = "history")]
         assert!(!prefs.is_modified("history.left_click_activate"));
         assert_eq!(prefs.str("search.default_engine"), "g");
 
         prefs
-            .set("history.suggestions", PrefValue::Int(12))
+            .set("search.input_timeout", PrefValue::Int(12))
             .unwrap();
         let saved: toml::Table = fs::read_to_string(&path).unwrap().parse().unwrap();
+        #[cfg(feature = "history")]
         let expected: toml::Table = r#"
 "history.enabled" = false
 "history.suggestions" = 12
@@ -1329,11 +1357,17 @@ default_engine = "g"
 "#
         .parse()
         .unwrap();
+        #[cfg(not(feature = "history"))]
+        let expected: toml::Table = r#"
+"search.default_engine" = "g"
+"#
+        .parse()
+        .unwrap();
         assert_eq!(saved, expected);
 
         let reloaded = Prefs::load(&path).unwrap();
-        assert!(!reloaded.bool("history.enabled"));
-        assert_eq!(reloaded.int("history.suggestions"), 12);
+        assert!(!reloaded.bool("session.restore"));
+        assert_eq!(reloaded.int("search.input_timeout"), 12);
         assert_eq!(reloaded.str("search.default_engine"), "g");
     }
 
@@ -1455,7 +1489,7 @@ default_engine = "g"
         let path = directory.path().join("prefs.toml");
         let mut prefs = Prefs::load(&path).unwrap();
         prefs
-            .set("history.enabled", PrefValue::Bool(false))
+            .set("session.restore", PrefValue::Bool(false))
             .unwrap();
         let original = fs::read(&path).unwrap();
         let layout = prefs.panel_layout().clone();
@@ -1507,16 +1541,16 @@ default_engine = "g"
         let path = temp.prefs_path();
         let mut prefs = Prefs::load(&path).unwrap();
         prefs
-            .set("history.enabled", PrefValue::Bool(false))
+            .set("session.restore", PrefValue::Bool(false))
             .unwrap();
-        prefs.reset("history.enabled").unwrap();
+        prefs.reset("session.restore").unwrap();
         assert!(
             !fs::read_to_string(path)
                 .unwrap()
-                .contains("history.enabled")
+                .contains("session.restore")
         );
-        assert!(prefs.bool("history.enabled"));
-        assert!(!prefs.is_modified("history.enabled"));
+        assert!(prefs.bool("session.restore"));
+        assert!(!prefs.is_modified("session.restore"));
     }
 
     #[test]
@@ -1530,11 +1564,11 @@ default_engine = "g"
         );
         assert!(
             prefs
-                .set("history.suggestions", PrefValue::Int(21))
+                .set("search.input_timeout", PrefValue::Int(1501))
                 .is_err()
         );
         assert_eq!(prefs.str("search.default_engine"), "b");
-        assert_eq!(prefs.int("history.suggestions"), 8);
+        assert_eq!(prefs.int("search.input_timeout"), 300);
     }
 
     #[test]
@@ -1544,19 +1578,19 @@ default_engine = "g"
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(
             &path,
-            r#""history.enabled" = 17
+            r#""session.restore" = 17
 "unknown.option" = true
-"history.suggestions" = [12]
+"search.input_timeout" = [12]
 "search.default_engine" = 1.5
 "sidebar.nav_counts" = false
 "#,
         )
         .unwrap();
         let prefs = Prefs::load(path).unwrap();
-        assert!(prefs.bool("history.enabled"));
-        assert!(!prefs.is_modified("history.enabled"));
-        assert_eq!(prefs.int("history.suggestions"), 8);
-        assert!(!prefs.is_modified("history.suggestions"));
+        assert!(prefs.bool("session.restore"));
+        assert!(!prefs.is_modified("session.restore"));
+        assert_eq!(prefs.int("search.input_timeout"), 300);
+        assert!(!prefs.is_modified("search.input_timeout"));
         assert_eq!(prefs.str("search.default_engine"), "b");
         assert!(!prefs.is_modified("search.default_engine"));
         assert!(!prefs.bool("sidebar.nav_counts"));
@@ -1583,29 +1617,58 @@ default_engine = "g"
         let temp = TempDir::new();
         let mut prefs = Prefs::load(temp.prefs_path()).unwrap();
         prefs
-            .set("history.enabled", PrefValue::Bool(false))
+            .set("session.restore", PrefValue::Bool(false))
             .unwrap();
-        let rows = prefs.rows("HISTORY.");
-        assert!(rows.iter().all(|row| row.name.starts_with("history.")));
-        let enabled = rows
-            .iter()
-            .find(|row| row.name == "history.enabled")
-            .unwrap();
-        assert_eq!(
-            (enabled.kind, enabled.kind_label),
-            (PrefKind::Bool, "boolean")
-        );
-        assert_eq!(enabled.value_text, "false");
-        assert!(enabled.modified);
-        let suggestions = rows
-            .iter()
-            .find(|row| row.name == "history.suggestions")
-            .unwrap();
-        assert_eq!(
-            (suggestions.kind, suggestions.kind_label),
-            (PrefKind::Int { min: 0, max: 20 }, "integer")
-        );
-        assert!(!suggestions.modified);
+        #[cfg(feature = "history")]
+        {
+            let rows = prefs.rows("HISTORY.");
+            assert!(rows.iter().all(|row| row.name.starts_with("history.")));
+            let enabled = rows
+                .iter()
+                .find(|row| row.name == "history.enabled")
+                .unwrap();
+            assert_eq!(
+                (enabled.kind, enabled.kind_label),
+                (PrefKind::Bool, "boolean")
+            );
+            assert_eq!(enabled.value_text, "false");
+            assert!(enabled.modified);
+            let suggestions = rows
+                .iter()
+                .find(|row| row.name == "history.suggestions")
+                .unwrap();
+            assert_eq!(
+                (suggestions.kind, suggestions.kind_label),
+                (PrefKind::Int { min: 0, max: 20 }, "integer")
+            );
+            assert!(!suggestions.modified);
+        }
+        #[cfg(not(feature = "history"))]
+        {
+            assert!(prefs.rows("HISTORY.").is_empty());
+            let rows = prefs.rows("SESSION.");
+            assert!(rows.iter().all(|row| row.name.starts_with("session.")));
+            let restore = rows
+                .iter()
+                .find(|row| row.name == "session.restore")
+                .unwrap();
+            assert_eq!(
+                (restore.kind, restore.kind_label),
+                (PrefKind::Bool, "boolean")
+            );
+            assert_eq!(restore.value_text, "false");
+            assert!(restore.modified);
+            let search_rows = prefs.rows("SEARCH.");
+            let timeout = search_rows
+                .iter()
+                .find(|row| row.name == "search.input_timeout")
+                .unwrap();
+            assert_eq!(
+                (timeout.kind, timeout.kind_label),
+                (PrefKind::Int { min: 0, max: 1500 }, "integer")
+            );
+            assert!(!timeout.modified);
+        }
         let choices = prefs.rows("tabs.move_new_tab_pin");
         assert_eq!(
             (choices[0].kind, choices[0].kind_label),
@@ -1619,13 +1682,13 @@ default_engine = "g"
         let path = directory.path().join("prefs.toml");
         let mut prefs = Prefs::load(&path).unwrap();
         prefs
-            .set("history.suggestions", PrefValue::Int(12))
+            .set("search.input_timeout", PrefValue::Int(12))
             .unwrap();
         let original = fs::read(&path).unwrap();
 
-        let error = prefs.toggle("history.suggestions").unwrap_err();
-        assert_eq!(error, "preference history.suggestions is not boolean");
-        assert_eq!(prefs.int("history.suggestions"), 12);
+        let error = prefs.toggle("search.input_timeout").unwrap_err();
+        assert_eq!(error, "preference search.input_timeout is not boolean");
+        assert_eq!(prefs.int("search.input_timeout"), 12);
         assert_eq!(fs::read(&path).unwrap(), original);
     }
 
@@ -1633,10 +1696,10 @@ default_engine = "g"
     fn toggle_changes_boolean_preference() {
         let temp = TempDir::new();
         let mut prefs = Prefs::load(temp.prefs_path()).unwrap();
-        prefs.toggle("history.enabled").unwrap();
-        assert!(!prefs.bool("history.enabled"));
-        prefs.toggle("history.enabled").unwrap();
-        assert!(prefs.bool("history.enabled"));
-        assert!(!prefs.is_modified("history.enabled"));
+        prefs.toggle("session.restore").unwrap();
+        assert!(!prefs.bool("session.restore"));
+        prefs.toggle("session.restore").unwrap();
+        assert!(prefs.bool("session.restore"));
+        assert!(!prefs.is_modified("session.restore"));
     }
 }

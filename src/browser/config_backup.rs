@@ -190,6 +190,17 @@ impl SavedSection {
         }
         values.retain(|name, _| find_pref(name).is_none_or(|entry| category_of(entry) != category));
         for (name, value) in self.preferences {
+            // Full-build backups may carry history preferences that this
+            // agent build does not register; skip them instead of failing
+            // the whole restore.
+            #[cfg(not(feature = "history"))]
+            if name.starts_with("history.")
+                || name == "search.history_shortcut"
+                || name == "sidebar.history_subpanel"
+                || name == "sidebar.subpanel_history"
+            {
+                continue;
+            }
             let entry = find_pref(&name)
                 .filter(|entry| category_of(entry) == category)
                 .ok_or_else(|| format!("Unknown preference {name:?} in {category}."))?;

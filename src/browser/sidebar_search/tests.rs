@@ -107,7 +107,10 @@ fn parses_panel_queries_without_filtering_panel_contents() {
     let view = |destination| Some(PanelShortcutTarget::View(destination));
     assert_eq!(named_panel("refer", &layout), view(Destination::Tabs(id)));
     assert_eq!(named_panel("yout", &layout), view(Destination::Tabs(2)));
+    #[cfg(feature = "history")]
     assert_eq!(named_panel("hist", &layout), view(Destination::History));
+    #[cfg(not(feature = "history"))]
+    assert_eq!(named_panel("hist", &layout), None);
     assert_eq!(
         named_panel("arch", &layout),
         Some(PanelShortcutTarget::Auxiliary(
@@ -192,6 +195,7 @@ fn reads_sidebery_defaults_and_changed_search_preferences() {
         Destination::Tabs(0),
         Destination::History
     ));
+    #[cfg(feature = "history")]
     assert!(SearchShortcut::parse(prefs.str("search.history_shortcut")).is_none());
     assert!(SearchShortcut::parse(prefs.str("search.bookmarks_shortcut")).is_none());
     assert!(!prefs.bool("search.menu_trigger"));

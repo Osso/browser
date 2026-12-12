@@ -708,7 +708,10 @@ mod tests {
         let dir = TempDir::new();
         let mut prefs = Prefs::load(dir.0.join("prefs.toml")).unwrap();
         assert!(visible_rows(&prefs, "", true).is_empty());
+        #[cfg(feature = "history")]
         prefs.toggle("history.enabled").unwrap();
+        #[cfg(not(feature = "history"))]
+        prefs.toggle("session.restore").unwrap();
         prefs
             .set("tabs.move_new_tab", PrefValue::Str("start".into()))
             .unwrap();
@@ -718,28 +721,40 @@ mod tests {
                 .map(|row| row.name)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(
-            names("HISTORY", false),
-            [
-                "history.enabled",
-                "history.left_click_action",
-                "history.left_click_activate",
-                "history.left_click_position",
-                "history.middle_click_action",
-                "history.middle_click_activate",
-                "history.middle_click_position",
-                "history.suggestions",
-                "history.title_update_interval_ms",
-                "search.history_shortcut",
-                "sidebar.history_subpanel",
-                "sidebar.subpanel_history"
-            ]
-        );
-        assert_eq!(names("HISTORY", true), ["history.enabled"]);
-        assert_eq!(names("", true), ["history.enabled", "tabs.move_new_tab"]);
-        assert!(names("sidebar", true).is_empty());
-        prefs.reset("history.enabled").unwrap();
-        assert!(visible_rows(&prefs, "history", true).is_empty());
+        #[cfg(feature = "history")]
+        {
+            assert_eq!(
+                names("HISTORY", false),
+                [
+                    "history.enabled",
+                    "history.left_click_action",
+                    "history.left_click_activate",
+                    "history.left_click_position",
+                    "history.middle_click_action",
+                    "history.middle_click_activate",
+                    "history.middle_click_position",
+                    "history.suggestions",
+                    "history.title_update_interval_ms",
+                    "search.history_shortcut",
+                    "sidebar.history_subpanel",
+                    "sidebar.subpanel_history"
+                ]
+            );
+            assert_eq!(names("HISTORY", true), ["history.enabled"]);
+            assert_eq!(names("", true), ["history.enabled", "tabs.move_new_tab"]);
+            assert!(names("sidebar", true).is_empty());
+            prefs.reset("history.enabled").unwrap();
+            assert!(visible_rows(&prefs, "history", true).is_empty());
+        }
+        #[cfg(not(feature = "history"))]
+        {
+            assert!(names("HISTORY", false).is_empty());
+            assert_eq!(names("SESSION", true), ["session.restore"]);
+            assert_eq!(names("", true), ["session.restore", "tabs.move_new_tab"]);
+            assert!(names("sidebar", true).is_empty());
+            prefs.reset("session.restore").unwrap();
+            assert!(visible_rows(&prefs, "session", true).is_empty());
+        }
     }
 
     #[test]
@@ -765,7 +780,7 @@ mod tests {
         let mut prefs = Prefs::load(dir.0.join("prefs.toml")).unwrap();
         let kind = PrefKind::Int { min: 0, max: 20 };
         let value = parse_value(kind, "21").unwrap();
-        assert!(prefs.set("history.suggestions", value).is_err());
-        assert_eq!(prefs.get("history.suggestions"), &PrefValue::Int(8));
+        assert!(prefs.set("search.input_timeout", value).is_err());
+        assert_eq!(prefs.get("search.input_timeout"), &PrefValue::Int(300));
     }
 }
