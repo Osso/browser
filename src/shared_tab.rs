@@ -4,7 +4,7 @@ use std::fmt;
 use std::fs;
 use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -174,14 +174,10 @@ fn socket_path() -> anyhow::Result<PathBuf> {
 }
 
 fn prepare_private_directory(path: &Path) -> anyhow::Result<()> {
-    match fs::symlink_metadata(path) {
-        Ok(_) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            fs::create_dir(path).context("create shared-tab directory")?;
-            fs::set_permissions(path, fs::Permissions::from_mode(0o700))
-                .context("make shared-tab directory private")?;
-        }
-        Err(error) => return Err(error).context("inspect shared-tab directory"),
+    if let Err(error) = fs::DirBuilder::new().mode(0o700).create(path)
+        && error.kind() != std::io::ErrorKind::AlreadyExists
+    {
+        return Err(error).context("create shared-tab directory");
     }
     // Verify after creating too: the directory may have been replaced meanwhile.
     let metadata = fs::symlink_metadata(path).context("verify shared-tab directory")?;
