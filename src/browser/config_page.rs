@@ -778,9 +778,19 @@ mod tests {
     fn parsed_integer_still_respects_preference_range() {
         let dir = TempDir::new();
         let mut prefs = Prefs::load(dir.0.join("prefs.toml")).unwrap();
-        let kind = PrefKind::Int { min: 0, max: 20 };
-        let value = parse_value(kind, "21").unwrap();
-        assert!(prefs.set("search.input_timeout", value).is_err());
-        assert_eq!(prefs.get("search.input_timeout"), &PrefValue::Int(300));
+        #[cfg(feature = "history")]
+        {
+            let kind = PrefKind::Int { min: 0, max: 20 };
+            let value = parse_value(kind, "21").unwrap();
+            assert!(prefs.set("history.suggestions", value).is_err());
+            assert_eq!(prefs.get("history.suggestions"), &PrefValue::Int(8));
+        }
+        #[cfg(not(feature = "history"))]
+        {
+            let kind = PrefKind::Int { min: 0, max: 1500 };
+            let value = parse_value(kind, "1501").unwrap();
+            assert!(prefs.set("search.input_timeout", value).is_err());
+            assert_eq!(prefs.get("search.input_timeout"), &PrefValue::Int(300));
+        }
     }
 }

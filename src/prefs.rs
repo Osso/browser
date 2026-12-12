@@ -1352,21 +1352,25 @@ default_engine = "g"
         #[cfg(feature = "history")]
         let expected: toml::Table = r#"
 "history.enabled" = false
-"history.suggestions" = 12
 "search.default_engine" = "g"
+"search.input_timeout" = 12
 "#
         .parse()
         .unwrap();
         #[cfg(not(feature = "history"))]
         let expected: toml::Table = r#"
 "search.default_engine" = "g"
+"search.input_timeout" = 12
 "#
         .parse()
         .unwrap();
         assert_eq!(saved, expected);
 
         let reloaded = Prefs::load(&path).unwrap();
-        assert!(!reloaded.bool("session.restore"));
+        #[cfg(feature = "history")]
+        assert!(!reloaded.bool("history.enabled"));
+        #[cfg(not(feature = "history"))]
+        assert!(reloaded.bool("session.restore"));
         assert_eq!(reloaded.int("search.input_timeout"), 12);
         assert_eq!(reloaded.str("search.default_engine"), "g");
     }
@@ -1616,6 +1620,11 @@ default_engine = "g"
     fn rows_filter_case_insensitively_and_report_modified_values() {
         let temp = TempDir::new();
         let mut prefs = Prefs::load(temp.prefs_path()).unwrap();
+        #[cfg(feature = "history")]
+        prefs
+            .set("history.enabled", PrefValue::Bool(false))
+            .unwrap();
+        #[cfg(not(feature = "history"))]
         prefs
             .set("session.restore", PrefValue::Bool(false))
             .unwrap();
