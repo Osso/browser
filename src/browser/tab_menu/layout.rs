@@ -227,6 +227,7 @@ mod tests {
             describe(&hidden),
             [
                 "Blue",
+                #[cfg(feature = "containers")]
                 "-",
                 #[cfg(feature = "containers")]
                 "Info"
