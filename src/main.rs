@@ -52,6 +52,11 @@ fn main() {
     let automation =
         automation::take_flag(std::env::args()).unwrap_or_else(|e| exit(&format!("{e:#}")));
     ca_store::enter_browser_trust_namespace(automation).unwrap_or_else(|e| exit(&format!("{e:#}")));
+    #[cfg(feature = "panels")]
+    let mut desktop = (!automation && APP_ID == "browser")
+        .then(shared_tab::desktop::prepare)
+        .transpose()
+        .unwrap_or_else(|e| exit(&format!("desktop links: {e:#}")));
     let automation_profile = automation
         .then(|| automation::Profile::create().unwrap_or_else(|e| exit(&format!("{e:#}"))));
     presenter::failure::record_process_start();
@@ -66,6 +71,12 @@ fn main() {
             initialize_app(cx);
             browser_app::start(profile.take().expect("one profile"), cx)
                 .unwrap_or_else(|error| exit(&format!("{error:#}")));
+            #[cfg(feature = "panels")]
+            if let Some(launch) = desktop.take() {
+                launch
+                    .start(cx)
+                    .unwrap_or_else(|error| exit(&format!("desktop link: {error:#}")));
+            }
         });
 }
 

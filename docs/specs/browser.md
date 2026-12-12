@@ -21,6 +21,11 @@ Acceptance for `fa33284` (2026-12-11): the full and agent builds passed. On `age
 
 [`scripts/build_comparison.py`](../../scripts/build_comparison.py) measures time to first visible frame, idle memory and idle CPU for both builds on fresh blank tabs in private Cage sessions.
 
+## Desktop web links
+
+- The full browser handles HTTP and HTTPS links from desktop applications. Each link opens in a selected ordinary tab, not in a private window or the Agent panel. A running browser receives the link without reopening its profile. A cold launch restores the session before opening the link.
+- The desktop entry accepts one URL. This handoff is separate from the Agent-only CLI interface. Automation and the standalone agent do not receive desktop links.
+
 ## Automation
 
 Start `WPEWebDriver --host=127.0.0.1 --port=4444` on the intended display. Set `BROWSER_CLI_WPE_BINARY` to this browser's absolute release path. Use `browser-cli --browser wpe --port 4444 --session <name> open <url>`. Commands in that named session control a separate browser profile, not the daily browser. The first session request on a cold profile must succeed without a retry, with the same content filters as later requests. `scripts/wpe_cli_check.py` tests the installed CLI: open, wait, URL, title, interactive snapshot, fill, click, read text, and close. The test checks the running browser's executable. The WPE snapshot lists DOM controls; it is not the Chromium accessibility tree. The automation target does not control Enpass or approve credentials.

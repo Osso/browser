@@ -13,6 +13,9 @@ use std::sync::mpsc::{self, SyncSender};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+#[cfg(feature = "panels")]
+pub(crate) mod desktop;
+
 const MAX_REQUEST_BYTES: usize = 16 * 1024;
 const MAX_REPLY_BYTES: usize = 1024 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(2);
@@ -105,8 +108,14 @@ pub(crate) fn listen(
     + 'static,
 ) -> anyhow::Result<SharedListener> {
     let path = socket_path()?;
-    let directory = path.parent().context("shared-tab socket has no parent")?;
-    prepare_private_directory(directory)?;
+    prepare_private_directory(path.parent().context("shared-tab socket has no parent")?)?;
+    listen_at(path, move |stream| handle_connection(stream, &dispatch))
+}
+
+fn listen_at(
+    path: PathBuf,
+    handle: impl Fn(UnixStream) + Send + 'static,
+) -> anyhow::Result<SharedListener> {
     remove_stale_socket(&path)?;
 
     let listener = UnixListener::bind(&path).context("bind shared-tab socket")?;
@@ -124,8 +133,13 @@ pub(crate) fn listen(
     let stop = Arc::new(AtomicBool::new(false));
     let thread_stop = Arc::clone(&stop);
     let server = thread::Builder::new()
-        .name("shared-tab-listener".into())
-        .spawn(move || serve(listener, dispatch, thread_stop))
+        .name(
+            path.file_stem()
+                .context("missing socket name")?
+                .to_string_lossy()
+                .into_owned(),
+        )
+        .spawn(move || serve(listener, handle, thread_stop))
         .context("start shared-tab listener")?;
 
     Ok(SharedListener {
@@ -225,19 +239,10 @@ fn remove_owned_socket(path: &Path, identity: (u64, u64)) {
     }
 }
 
-fn serve(
-    listener: UnixListener,
-    dispatch: impl Fn(
-        u64,
-        Option<String>,
-        SharedCommand,
-        SyncSender<Result<String, String>>,
-    ) -> Result<(), String>,
-    stop: Arc<AtomicBool>,
-) {
+fn serve(listener: UnixListener, handle: impl Fn(UnixStream), stop: Arc<AtomicBool>) {
     while !stop.load(Ordering::Acquire) {
         match listener.accept() {
-            Ok((stream, _)) => handle_connection(stream, &dispatch),
+            Ok((stream, _)) => handle(stream),
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                 thread::sleep(Duration::from_millis(10));
             }
