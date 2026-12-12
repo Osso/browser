@@ -23,9 +23,6 @@ mod bookmark_menu;
 mod bookmark_menu;
 #[cfg(feature = "bookmarks")]
 mod bookmarks_panel;
-#[cfg(not(feature = "bookmarks"))]
-#[path = "browser/bookmarks_disabled.rs"]
-mod bookmarks_panel;
 mod certificates_page;
 mod cli_target;
 mod closed_panel;

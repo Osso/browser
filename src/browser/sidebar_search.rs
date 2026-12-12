@@ -51,7 +51,9 @@ enum Query {
 impl Query {
     fn parse(text: &str) -> Self {
         let mut text = text.trim_start().to_lowercase();
-        if let Some(name) = text.strip_prefix(". ") {
+        if cfg!(feature = "panels")
+            && let Some(name) = text.strip_prefix(". ")
+        {
             return Self::Panel(name.trim().to_owned());
         }
         text.truncate(text.trim_end().len());

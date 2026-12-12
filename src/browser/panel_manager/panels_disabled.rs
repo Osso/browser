@@ -1,4 +1,4 @@
-use super::{Browser, PanelId};
+use super::Browser;
 use crate::panel_layout::AuxiliaryPanel;
 
 impl Browser {

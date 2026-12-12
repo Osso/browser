@@ -27,7 +27,28 @@ mod scopes;
 mod selection;
 mod tree;
 
-pub(super) use panels::PanelShortcutTarget;
+use crate::panel_layout::AuxiliaryPanelKind;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::browser) enum PanelShortcutTarget {
+    View(Destination),
+    Auxiliary(PanelId, AuxiliaryPanelKind),
+}
+
+impl PanelShortcutTarget {
+    pub(in crate::browser) fn destination(self) -> Destination {
+        match self {
+            Self::View(view) => view,
+            #[cfg(feature = "bookmarks")]
+            Self::Auxiliary(_, AuxiliaryPanelKind::Bookmarks) => Destination::Bookmarks,
+            #[cfg(not(feature = "bookmarks"))]
+            Self::Auxiliary(_, AuxiliaryPanelKind::Bookmarks) => {
+                unreachable!("bookmark panels are omitted without the bookmarks feature")
+            }
+            Self::Auxiliary(_, AuxiliaryPanelKind::History) => Destination::History,
+        }
+    }
+}
 
 #[derive(Default)]
 struct Timeline {
@@ -70,6 +91,7 @@ impl Timeline {
 pub(super) struct CommandState {
     pub(super) sidebar_open: bool,
     pub(super) scroll: ListState,
+    #[cfg(feature = "panels")]
     pub(super) picker_scroll: ScrollHandle,
     shown_panel: Option<PanelShortcutTarget>,
     previous_shown_panel: Option<PanelShortcutTarget>,
@@ -95,6 +117,7 @@ impl Default for CommandState {
                 ListAlignment::Top,
                 super::style::scaled_px(super::sidebar::TAB_LIST_OVERDRAW),
             ),
+            #[cfg(feature = "panels")]
             picker_scroll: ScrollHandle::new(),
             shown_panel: None,
             previous_shown_panel: None,
@@ -303,6 +326,7 @@ impl Browser {
             .or_else(|| self.tree.recent_in_panel(panel).find(|&id| eligible(id)))
     }
 
+    #[cfg(feature = "panels")]
     pub(super) fn forget_panel_commands(&mut self, panel: PanelId) {
         let target = PanelShortcutTarget::View(Destination::Tabs(panel));
         if self.commands.previous_shown_panel == Some(target) {
@@ -316,6 +340,7 @@ impl Browser {
         }
     }
 
+    #[cfg(feature = "panels")]
     fn numbered_panel(&self, command: &str, prefix: &str) -> Option<PanelId> {
         let index = index_suffix(command, prefix)?;
         self.panel_ids().get(index).copied()

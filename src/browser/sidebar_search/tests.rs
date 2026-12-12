@@ -4,7 +4,9 @@ use super::{
 };
 use crate::panel_layout::{AuxiliaryPanel, AuxiliaryPanelKind, Panel, PanelLayout};
 use crate::prefs::{PrefValue, Prefs};
-use crate::settings::{SearchBarMode, SearchPanelSwitch, SearchShortcut, SidebarSearchSettings};
+#[cfg(any(feature = "history", feature = "bookmarks"))]
+use crate::settings::SearchShortcut;
+use crate::settings::{SearchBarMode, SearchPanelSwitch, SidebarSearchSettings};
 use crate::tabs::{Placement, TabTree};
 use std::time::Duration;
 
@@ -91,6 +93,7 @@ fn item_search_matches_a_contiguous_phrase_in_one_field() {
     ));
 }
 
+#[cfg(feature = "panels")]
 #[test]
 fn parses_panel_queries_without_filtering_panel_contents() {
     assert_eq!(Query::parse(". yOuT"), Query::Panel("yout".into()));
@@ -160,7 +163,10 @@ fn query_normalization_preserves_utf16_length_and_unicode_whitespace_rules() {
         ("  A\u{2003}", Query::Empty),
         ("  猫\u{2003}", Query::Items("猫".into())),
         ("  😀\u{2003}", Query::Items("😀".into())),
+        #[cfg(feature = "panels")]
         ("  . \u{2003}", Query::Panel(String::new())),
+        #[cfg(not(feature = "panels"))]
+        (". work", Query::Items(". work".into())),
     ] {
         assert_eq!(Query::parse(input), expected);
     }

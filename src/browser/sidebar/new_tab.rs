@@ -122,6 +122,12 @@ impl Browser {
         panel: PanelId,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        #[cfg(not(any(feature = "panels", feature = "containers")))]
+        {
+            let _ = (panel, cx);
+            button
+        }
+        #[cfg(any(feature = "panels", feature = "containers"))]
         button.on_mouse_up(
             MouseButton::Right,
             cx.listener(move |this, event: &MouseUpEvent, window, cx| {

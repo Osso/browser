@@ -12,6 +12,7 @@ impl Browser {
             }
             #[cfg(feature = "panels")]
             Target::Panel(panel) => self.panel_menu_entries(panel),
+            #[cfg(any(feature = "panels", feature = "containers"))]
             Target::NewTab(panel) => self.new_tab_menu_entries(panel),
             #[cfg(feature = "panels")]
             Target::Auxiliary(_) => self.auxiliary_menu_entries(),

@@ -9,9 +9,11 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+#[cfg(feature = "panels")]
+use super::SidebarView;
 use super::sidebar::{DragPreview, SidebarTransfer};
 use super::style::{self, icon};
-use super::{Browser, SidebarView, TabState, is_internal_url};
+use super::{Browser, TabState, is_internal_url};
 use crate::closed_tabs::{CloseEntry, ClosedTab, RestoreScope};
 use crate::engine::{Command, RestoredView, TabId};
 use crate::presenter::WaylandObject;

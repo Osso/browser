@@ -461,6 +461,7 @@ mod tests {
         assert_eq!(restored_background_wake_targets(&tabs, 1), [3]);
     }
 
+    #[cfg(feature = "containers")]
     #[test]
     fn restored_tab_keeps_history_only_if_its_named_container_still_exists() {
         let containers = Containers::parse(

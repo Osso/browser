@@ -5,13 +5,16 @@ use std::time::{Duration, Instant};
 use gpui_kit::*;
 
 use super::Browser;
+#[cfg(feature = "panels")]
 use super::sidebar_search::Destination;
 use super::style::scaled_px;
 use super::tab_menu::{Action, Target};
 use crate::engine::{Command, TabId};
 use crate::panel_layout::NewTabButton;
 use crate::prefs::Prefs;
-use crate::tabs::{Direction, PanelId, Placement};
+#[cfg(any(feature = "panels", feature = "bookmarks"))]
+use crate::tabs::PanelId;
+use crate::tabs::{Direction, Placement};
 
 mod selection;
 mod wheel;

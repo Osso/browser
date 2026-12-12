@@ -1,27 +1,4 @@
 use super::*;
-use crate::panel_layout::AuxiliaryPanelKind;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::browser) enum PanelShortcutTarget {
-    View(Destination),
-    Auxiliary(PanelId, AuxiliaryPanelKind),
-}
-
-impl PanelShortcutTarget {
-    pub(in crate::browser) fn destination(self) -> Destination {
-        match self {
-            Self::View(view) => view,
-            #[cfg(feature = "bookmarks")]
-            Self::Auxiliary(_, AuxiliaryPanelKind::Bookmarks) => Destination::Bookmarks,
-            #[cfg(not(feature = "bookmarks"))]
-            Self::Auxiliary(_, AuxiliaryPanelKind::Bookmarks) => {
-                unreachable!("bookmark panels are omitted without the bookmarks feature")
-            }
-            Self::Auxiliary(_, AuxiliaryPanelKind::History) => Destination::History,
-        }
-    }
-}
-
 impl Browser {
     pub(in crate::browser) fn current_panel_target(&self) -> PanelShortcutTarget {
         if let Some(preview) = self.sidebar_search.preview {

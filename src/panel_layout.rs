@@ -560,6 +560,7 @@ impl PanelLayout {
         expanded
     }
 
+    #[cfg(feature = "bookmarks")]
     fn retain_nav_order(&mut self) {
         if self.nav_order.is_none() {
             self.nav_order = Some(self.expanded_nav_ids());
@@ -817,13 +818,18 @@ impl PanelLayout {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(
+    test,
+    feature = "panels",
+    feature = "containers",
+    feature = "bookmarks"
+))]
 mod invariant_fuzz;
 
 #[cfg(test)]
 mod parser_fuzz;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "panels"))]
 mod tests {
     use super::{
         AuxiliaryPanel, AuxiliaryPanelKind, CustomPanelIcon, DEFAULT_NAV_LAYOUT, MoveRule,
@@ -832,6 +838,7 @@ mod tests {
     use crate::colors::ContainerColor;
     use crate::containers::AGENT_CONTAINER;
 
+    #[cfg(feature = "containers")]
     #[test]
     fn the_agent_panel_is_added_once_and_cannot_be_removed_converted_or_rerouted() {
         let mut layout: PanelLayout = toml::from_str(
@@ -1048,6 +1055,7 @@ mod tests {
         assert_eq!(plain.editor_value(), "text:R&D");
     }
 
+    #[cfg(feature = "containers")]
     #[test]
     fn default_panels_keep_their_names_icons_colors_and_new_tab_urls() {
         let layout = PanelLayout::default();
@@ -1272,6 +1280,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "containers")]
     #[test]
     fn removing_a_container_keeps_url_shortcuts_and_disables_broadened_rules() {
         let mut layout = PanelLayout::default();
@@ -1320,6 +1329,7 @@ mod tests {
     }
 
     #[cfg(feature = "bookmarks")]
+    #[cfg(feature = "containers")]
     #[test]
     fn removing_a_container_clears_settings_saved_in_a_converted_panel() {
         let mut layout = PanelLayout::default();

@@ -54,6 +54,7 @@ pub(super) enum Target {
     Page(page::PageTarget),
     Tab(TabId),
     Panel(PanelId),
+    #[cfg(any(feature = "panels", feature = "containers"))]
     NewTab(PanelId),
     Auxiliary(PanelId),
     AddPanel,
@@ -470,6 +471,7 @@ impl Browser {
             .filter(move |container| !ignore.iter().any(|rule| rule.matches(&container.name)))
     }
 
+    #[cfg(any(feature = "panels", feature = "containers"))]
     pub(super) fn open_new_tab_menu(
         &mut self,
         panel: PanelId,
@@ -480,13 +482,12 @@ impl Browser {
         self.open_tab_menu(Target::NewTab(panel), origin, window, cx);
     }
 
+    #[cfg(any(feature = "panels", feature = "containers"))]
     fn new_tab_menu_entries(&self, _panel: PanelId) -> Menu {
         #[cfg(feature = "containers")]
         let mut rows = container_choices(self.ordered_containers(), Action::NewInContainer);
         #[cfg(all(not(feature = "containers"), feature = "panels"))]
         let mut rows = Vec::new();
-        #[cfg(not(any(feature = "containers", feature = "panels")))]
-        let rows = Vec::new();
         #[cfg(feature = "containers")]
         rows.extend([
             Row::action("New container", Action::CreateContainer),
@@ -502,6 +503,7 @@ impl Browser {
         }
     }
 
+    #[cfg(any(feature = "panels", feature = "containers"))]
     fn run_new_tab_action(
         &mut self,
         panel: PanelId,
@@ -597,6 +599,7 @@ impl Browser {
             }
             #[cfg(feature = "panels")]
             Target::Panel(panel) => self.run_panel_action(panel, action, window, cx),
+            #[cfg(any(feature = "panels", feature = "containers"))]
             Target::NewTab(panel) => self.run_new_tab_action(panel, action, window, cx),
             #[cfg(feature = "panels")]
             Target::Auxiliary(panel) => self.run_auxiliary_action(panel, action, window, cx),
@@ -709,10 +712,12 @@ fn tab_operations(
 
 impl Browser {
     fn move_submenu(&self, current: Option<PanelId>, has_other_window: bool) -> Row {
-        let mut rows = vec![
+        let rows = vec![
             Row::action("New window", Action::MoveToNewWindow),
             Row::conditional("Window…", has_other_window, Action::ChooseWindow),
         ];
+        #[cfg(feature = "panels")]
+        let mut rows = rows;
         #[cfg(feature = "panels")]
         if let Some(current) = current {
             rows.push(Row::Separator);
