@@ -6,7 +6,7 @@ use crate::tabs::{PanelId, Placement};
 use std::sync::mpsc::SyncSender;
 
 impl Browser {
-    fn agent_panel(&self) -> Option<PanelId> {
+    pub(super) fn agent_panel(&self) -> Option<PanelId> {
         self.prefs.borrow().panel_layout().agent_panel()
     }
 

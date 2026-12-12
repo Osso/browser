@@ -49,6 +49,7 @@ impl Browser {
 
     pub fn session_snapshot(&self) -> WindowSession {
         let linked_pins = linked_pins_by_group(&self.pinned_groups);
+        let agent = self.agent_panel();
         WindowSession {
             active_panel: session_panel_key(self.active_panel),
             active_tab: self.tabs.contains_key(&self.active).then_some(self.active),
@@ -62,7 +63,7 @@ impl Browser {
                 .session_nodes()
                 .map(|node| {
                     let linked_pin = linked_pins.get(&node.id).copied();
-                    self.snapshot_tab(node, linked_pin)
+                    self.snapshot_tab(node, linked_pin, agent)
                 })
                 .collect(),
         }
@@ -78,7 +79,12 @@ impl Browser {
         }
     }
 
-    fn snapshot_tab(&self, node: SessionNode, linked_pin: Option<TabId>) -> TabSession {
+    fn snapshot_tab(
+        &self,
+        node: SessionNode,
+        linked_pin: Option<TabId>,
+        agent: Option<PanelId>,
+    ) -> TabSession {
         let tab = &self.tabs[&node.id];
         TabSession {
             id: node.id,
@@ -94,7 +100,11 @@ impl Browser {
             url: tab.url.clone(),
             title: tab.title.to_string(),
             favicon_key: tab.cached_favicon.as_deref().and_then(favicon_key),
-            history: tab.session_history.clone(),
+            history: if Some(node.panel) == agent {
+                None
+            } else {
+                tab.session_history.clone()
+            },
         }
     }
 
@@ -175,12 +185,17 @@ impl Browser {
         let mut states = HashMap::with_capacity(tabs.len());
         let mut nodes = Vec::with_capacity(tabs.len());
         let mut links = Vec::new();
-        for saved in tabs {
+        let agent = self.agent_panel();
+        for mut saved in tabs {
             let id = ids[&saved.id];
             let Entry::Vacant(slot) = states.entry(id) else {
                 continue;
             };
             let panel = panels.tab_panel(&saved.panel);
+            if Some(panel) == agent {
+                saved.history = None;
+                saved.container = self.panel_default_container(panel);
+            }
             nodes.push(restored_node(&saved, ids, id, panel));
             if saved.url == GROUP_URL
                 && let Some(pin) = saved.linked_pin

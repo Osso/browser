@@ -127,7 +127,7 @@ def write_fixtures(root):
     (root / "private.html").write_text("<title>Private fixture</title>Private fixture")
 
 
-def check_agent_scope(cli, seat, session_path, out):
+def check_agent_scope(cli, seat, out):
     """Only Agent-panel tabs are listed or reachable, even by a known ID."""
     rows = wait_for(
         lambda: list_rows(cli, seat),
@@ -142,12 +142,6 @@ def check_agent_scope(cli, seat, session_path, out):
         "/decoy.html" not in RequestHandler.requests,
         "The decoy loaded before CLI inspection; it was not an unloaded-tab check",
     )
-    for ordinary in ("9", "41"):
-        blocked = cli_command(cli, seat, "--tab", ordinary, "get", "title")
-        require(
-            blocked.returncode != 0,
-            f"Ordinary tab {ordinary} was reachable: {blocked.stdout}",
-        )
     bad_id = cli_command(cli, seat, "--tab", "invalid-runtime-tab-id", "get", "title")
     require(bad_id.returncode != 0, "An invalid runtime tab ID was accepted")
     wait_for(
@@ -237,6 +231,36 @@ def check_new_tab(cli, seat, session_path, out, origin, before):
     return created
 
 
+def check_runtime_targets(cli, seat, path, out, origin, agent_ids):
+    # The first save after tabs new contains runtime IDs, not the original import IDs.
+    tabs = read_session(path)["windows"][0]["tabs"]
+    agents = [tab for tab in tabs if tab["panel"] == AGENT_PANEL]
+    require({str(t["id"]) for t in agents} == agent_ids, agents)
+    for tab in agents:
+        require(tab["container"] == "agent", tab["id"])
+        require(tab["history"] is None, f"Agent history persisted for {tab['id']}")
+    ordinary = [tab for tab in tabs if tab["panel"] == "tabs"]
+    require(len(ordinary) == 2, ordinary)
+    require(any(tab["history"] for tab in ordinary), "No ordinary navigation history")
+    denied = out / "denied.jpg"
+    for tab in ordinary:
+        for action in [
+            ("get", "title"),
+            ("get", "text"),
+            ("click", "#save"),
+            ("open", origin + "/denied.html"),
+            ("screenshot", str(denied)),
+        ]:
+            result = cli_command(cli, seat, "--tab", str(tab["id"]), *action)
+            require(
+                result.returncode != 0
+                and "Shared browser command failed" in result.stderr,
+                f"Expected the browser to refuse {action} on tab {tab['id']}: {result}",
+            )
+    require(not denied.exists(), "Screenshot of an ordinary page was saved")
+    require("/denied.html" not in RequestHandler.requests, "Ordinary tab navigated")
+
+
 def check_private_exclusion(cli, seat, origin, expected_ids):
     seat.key("p", ("ctrl", "shift"))
     wait_for(
@@ -268,7 +292,7 @@ def check(out):
         write_restored_session(session_path, origin)
         with Seat([str(ROOT / "target/release/browser")], out, scale=1) as seat:
             cli = str(Path.home() / ".cargo/bin/browser-cli")
-            decoy = check_agent_scope(cli, seat, session_path, out)
+            decoy = check_agent_scope(cli, seat, out)
             before = wait_for(
                 lambda: (
                     (url := active_url(session_path)).endswith("/selected.html") and url
@@ -277,9 +301,9 @@ def check(out):
             )
             check_background_session(cli, seat, session_path, before)
             created = check_new_tab(cli, seat, session_path, out, origin, before)
-            check_private_exclusion(
-                cli, seat, origin, {str(decoy["id"]), str(created["id"])}
-            )
+            agent_ids = {str(decoy["id"]), str(created["id"])}
+            check_runtime_targets(cli, seat, session_path, out, origin, agent_ids)
+            check_private_exclusion(cli, seat, origin, agent_ids)
             print(
                 "PASS Agent-panel scope (ordinary tabs unlisted and unreachable by ID), "
                 "unloaded-tab discovery, invalid ID rejection, background session switching "

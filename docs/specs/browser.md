@@ -29,7 +29,7 @@ An ordinary browser launch accepts `browser-cli` commands on a same-user Unix so
 
 - [x] Every profile has one Agent panel (robot icon, orange). Layouts saved before it existed get it at startup. Its tabs use the permanent `agent` container: site rules never move them to another container, and the container cannot be removed. The panel can be renamed and hidden, but not removed or converted to bookmarks. Another tab panel always remains, so ordinary tabs never fall back into it (`panel_layout.rs`, `containers.rs`, `shared_tab_check.py`).
 - [x] The nav, the hidden-panel picker, panel numbers and panel cycling omit the Agent panel while it is empty. It appears when an agent opens a tab (`panel_nav/plan.rs`, `panels_check.py`).
-- [x] Agent-panel visits are not written to browsing history. WebKit's in-memory back/forward list still works (`browser.rs` `write_history`, `shared_tab_check.py`).
+- [x] Agent tabs keep their current URL in the saved session, but not their Back and Forward lists. These lists work only in memory. Agent visits do not enter browsing history (`browser.rs` `write_history`, `shared_tab_check.py`).
 
 The [browser-cli commands](../../../../cli/browser-cli/src/commands.rs) and [tab-selection tests](../../../../cli/browser-cli/src/tab_target.rs) define command behavior. `scripts/shared_tab_check.py` checks the installed CLI against this browser; it is not evidence for untested commands.
 
