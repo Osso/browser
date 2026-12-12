@@ -7,7 +7,9 @@ use gpui_kit::*;
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 
-use super::super::{Browser, DraggedTab, PanelId, TabId, new_tab_button, scaled_px, style};
+use super::super::{
+    Browser, DraggedTab, PanelId, TabId, icon_svg, new_tab_button, scaled_px, style,
+};
 #[cfg(feature = "containers")]
 use crate::engine::Command;
 use crate::history::visit_host;

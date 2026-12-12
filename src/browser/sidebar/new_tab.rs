@@ -1,6 +1,7 @@
 //! Sidebar new-tab buttons, their icons, and shortcut actions.
 
 use super::{Browser, icon, icon_svg, new_tab_button, style};
+#[cfg(not(feature = "panels"))]
 use gpui_kit::component::h_flex;
 use gpui_kit::*;
 
@@ -47,5 +48,4 @@ impl Browser {
 }
 
 #[cfg(feature = "panels")]
-#[path = "new_tab/shortcuts.rs"]
 mod shortcuts;
