@@ -47,6 +47,8 @@ Description=Agent browser in headless Cage, for browser-cli --browser agent
 
 [Service]
 Type=exec
+# The WebKit sandbox makes /var/tmp a symlink. Keep its runtime mounts in /tmp.
+Environment=TMPDIR=/tmp
 Environment=WLR_BACKENDS=headless
 Environment=WLR_RENDERER=gles2
 Environment=WLR_LIBINPUT_NO_DEVICES=1
