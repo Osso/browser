@@ -20,9 +20,8 @@ import time
 from pathlib import Path
 from statistics import median
 
-from PIL import Image
-
 from perf import browser_executable, find_app, process_tree, sample_cpu
+from PIL import Image
 from seat import Seat
 
 RUNS = 3
