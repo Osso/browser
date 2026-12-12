@@ -21,7 +21,7 @@ mod links;
 #[cfg(feature = "panels")]
 mod panels;
 #[cfg(not(feature = "panels"))]
-#[path = "panels_disabled.rs"]
+#[path = "commands/panels_disabled.rs"]
 mod panels;
 mod scopes;
 mod selection;

@@ -45,7 +45,7 @@ mod panel_manager;
 #[cfg(feature = "panels")]
 mod panel_nav;
 #[cfg(not(feature = "panels"))]
-#[path = "panel_nav_disabled.rs"]
+#[path = "browser/panel_nav_disabled.rs"]
 mod panel_nav;
 mod previous_session;
 mod private_windows;
@@ -96,6 +96,7 @@ use logins::Logins;
 pub use logins::NativeLoginSelection;
 #[cfg(feature = "panels")]
 use panel_manager::{PanelPopup, PanelSettings, is_panel_settings_url};
+#[cfg(feature = "panels")]
 use panel_nav::NavPopups;
 use sidebar::{DraggedTab, DropMarker};
 use sidebar_search::SidebarSearch;
@@ -164,8 +165,11 @@ const CONFIG_URL: &str = "about:config";
 const CERTIFICATES_URL: &str = "about:certificates";
 
 fn is_internal_url(url: &str) -> bool {
+    #[cfg(feature = "panels")]
+    if is_panel_settings_url(url) {
+        return true;
+    }
     matches!(url, CONFIG_URL | CERTIFICATES_URL | GROUP_URL)
-        || (cfg!(feature = "panels") && is_panel_settings_url(url))
 }
 
 /// What the sidebar shows for each tab, from the engine's events.
@@ -542,6 +546,7 @@ impl Browser {
             #[cfg(feature = "containers")]
             Event::ContainerChanged { tab, container } => {
                 self.update_session_container(tab, container, cx);
+                #[cfg(feature = "panels")]
                 self.route_tab_to_panel(tab, window, cx);
             }
             Event::CloseRequested(tab) => self.close_tab(tab, window, cx),
@@ -684,6 +689,7 @@ impl Browser {
             self.refresh_idle_sleep_tabs([tab], cx);
             #[cfg(feature = "panels")]
             self.panel_settings.remove(&tab);
+            #[cfg(feature = "panels")]
             self.route_tab_to_panel(tab, window, cx);
             self.notify_matching_badge(tab, cx);
             self.session_changed(cx);

@@ -687,7 +687,6 @@ fn entries() -> impl Iterator<Item = &'static PrefEntry> {
         .iter()
         .chain(mouse::ENTRIES)
         .chain(shortcuts::ENTRIES)
-        .chain(shortcuts::BOOKMARK_ENTRIES)
         .chain(appearance::ENTRIES)
         .chain(tab_prefs::TAB_PREFS);
     #[cfg(feature = "bookmarks")]

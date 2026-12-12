@@ -12,7 +12,9 @@ mod panels_disabled;
 mod settings;
 #[cfg(feature = "panels")]
 mod settings_window;
+#[cfg(feature = "panels")]
 mod shortcuts;
+#[cfg(feature = "panels")]
 mod site_editor;
 
 #[cfg(not(feature = "panels"))]
@@ -68,6 +70,12 @@ impl Browser {
         })
     }
 
+    #[cfg(not(feature = "panels"))]
+    pub(super) fn panel_ids(&self) -> Vec<PanelId> {
+        vec![self.active_panel]
+    }
+
+    #[cfg(feature = "panels")]
     pub(super) fn panel_ids(&self) -> Vec<PanelId> {
         self.prefs
             .borrow()
@@ -110,18 +118,13 @@ impl Browser {
         }
     }
 
+    #[cfg(feature = "panels")]
     pub(super) fn route_tab_to_panel(
         &mut self,
         id: TabId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        #[cfg(not(feature = "panels"))]
-        {
-            let _ = (id, window, cx);
-            return;
-        }
-        #[cfg(feature = "panels")]
         let Some(destination) = self.routed_panel(id) else {
             return;
         };
@@ -143,6 +146,7 @@ impl Browser {
         cx.notify();
     }
 
+    #[cfg(feature = "panels")]
     fn routed_panel(&self, id: TabId) -> Option<PanelId> {
         let tab = self.tabs.get(&id)?;
         if self.tree.is_pinned(id) || tab.url.is_empty() || self.is_internal_tab(id) {

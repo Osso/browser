@@ -61,7 +61,8 @@ impl ConfigUtilities {
 
     fn select_categories(&self) -> Vec<&'static str> {
         Prefs::BACKUP_CATEGORIES
-            .into_iter()
+            .iter()
+            .copied()
             .zip(self.categories)
             .filter_map(|(category, selected)| selected.then_some(category))
             .collect()
@@ -167,29 +168,31 @@ impl ConfigPage {
     }
 
     fn render_categories(&self, cx: &mut Context<Self>) -> Div {
-        let categories = Prefs::BACKUP_CATEGORIES
-            .into_iter()
-            .enumerate()
-            .map(|(index, label)| {
-                let checked = self.utilities.categories[index];
-                let toggle = cx.listener(move |page, state: &CheckboxState, _, cx| {
-                    page.utilities.categories[index] = *state == CheckboxState::Checked;
-                    cx.notify();
+        let categories =
+            Prefs::BACKUP_CATEGORIES
+                .iter()
+                .copied()
+                .enumerate()
+                .map(|(index, label)| {
+                    let checked = self.utilities.categories[index];
+                    let toggle = cx.listener(move |page, state: &CheckboxState, _, cx| {
+                        page.utilities.categories[index] = *state == CheckboxState::Checked;
+                        cx.notify();
+                    });
+                    Checkbox::new(label)
+                        .checked(checked)
+                        .accessibility_label(label)
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .p_1()
+                        .border_1()
+                        .border_color(rgba(TRANSPARENT))
+                        .focus_visible(|checkbox| checkbox.border_color(style::accent()))
+                        .child(checkbox_mark(checked))
+                        .child(label)
+                        .on_change(move |state, _, window, cx| toggle(&state, window, cx))
                 });
-                Checkbox::new(label)
-                    .checked(checked)
-                    .accessibility_label(label)
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .p_1()
-                    .border_1()
-                    .border_color(rgba(TRANSPARENT))
-                    .focus_visible(|checkbox| checkbox.border_color(style::accent()))
-                    .child(checkbox_mark(checked))
-                    .child(label)
-                    .on_change(move |state, _, window, cx| toggle(&state, window, cx))
-            });
         h_flex().gap_3().flex_wrap().children(categories)
     }
 
