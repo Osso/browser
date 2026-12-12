@@ -139,6 +139,8 @@ impl Browser {
                 window,
                 cx,
             ),
+            #[cfg(not(any(feature = "panels", feature = "history", feature = "bookmarks")))]
+            transfer => match *transfer {},
             #[cfg(feature = "history")]
             SidebarTransfer::History(urls) => {
                 for url in urls {

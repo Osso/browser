@@ -456,12 +456,11 @@ fn closed_icon(tab: &ClosedTab) -> AnyElement {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "panels"))]
 mod tests {
     use super::{Modifiers, RestoreOptions, RestoreScope};
 
     #[test]
-    #[cfg(feature = "panels")]
     fn row_click_modifiers_select_restore_scope_and_activation() {
         let plain = RestoreOptions::from_click(Modifiers::default());
         assert!(matches!(plain.scope, RestoreScope::Tab));
