@@ -174,10 +174,16 @@ fn socket_path() -> anyhow::Result<PathBuf> {
 }
 
 fn prepare_private_directory(path: &Path) -> anyhow::Result<()> {
-    if let Err(error) = fs::DirBuilder::new().mode(0o700).create(path)
-        && error.kind() != std::io::ErrorKind::AlreadyExists
-    {
-        return Err(error).context("create shared-tab directory");
+    match fs::symlink_metadata(path) {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if let Err(error) = fs::DirBuilder::new().mode(0o700).create(path)
+                && error.kind() != std::io::ErrorKind::AlreadyExists
+            {
+                return Err(error).context("create shared-tab directory");
+            }
+        }
+        Err(error) => return Err(error).context("inspect shared-tab directory"),
     }
     // Verify after creating too: the directory may have been replaced meanwhile.
     let metadata = fs::symlink_metadata(path).context("verify shared-tab directory")?;
