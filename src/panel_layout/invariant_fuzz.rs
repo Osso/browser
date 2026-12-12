@@ -58,10 +58,14 @@ impl Operation {
             Self::RemoveAuxiliary(id) => layout.remove_auxiliary(id),
             Self::ConvertToBookmarks(id) => {
                 #[cfg(feature = "bookmarks")]
-                layout.replace_tabs_with_bookmarks(
-                    id,
-                    AuxiliaryPanel::new(AuxiliaryPanelKind::Bookmarks),
-                )?;
+                {
+                    layout.replace_tabs_with_bookmarks(
+                        id,
+                        AuxiliaryPanel::new(AuxiliaryPanelKind::Bookmarks),
+                    )?;
+                }
+                #[cfg(not(feature = "bookmarks"))]
+                let _ = id;
             }
             Self::ConvertToTabs(id) => convert_to_tabs(layout, id)?,
             Self::Reorder(source, target) => layout.reorder(source, target),
@@ -121,7 +125,7 @@ fn convert_to_tabs(layout: &mut PanelLayout, id: PanelId) -> Result<(), String> 
         ..Panel::default()
     });
     #[cfg(feature = "bookmarks")]
-    if true {
+    {
         return layout.replace_bookmarks_with_tabs(tabs);
     }
     #[cfg(not(feature = "bookmarks"))]

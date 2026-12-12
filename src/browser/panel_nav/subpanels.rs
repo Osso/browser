@@ -5,7 +5,9 @@ use gpui_kit::*;
 
 use super::plan::footer_launchers;
 use super::{Browser, ControlPlacement, NavControl, RECENT, icon, nav_button, scaled_px, style};
-use crate::browser::{SidebarView, sidebar_search::Destination};
+use crate::browser::SidebarView;
+#[cfg(feature = "bookmarks")]
+use crate::browser::sidebar_search::Destination;
 
 impl Browser {
     #[cfg(feature = "bookmarks")]

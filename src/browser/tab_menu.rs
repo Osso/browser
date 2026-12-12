@@ -960,15 +960,19 @@ fn register_menu_item(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "bookmarks")]
+    use super::SortKey;
     #[cfg(feature = "containers")]
     use super::container_choices;
     use super::{
-        Action, CopyField, Entry, Item, Menu, Row, SortKey, color_submenu, submenu_position,
-        tab_operations, tab_tools,
+        Action, CopyField, Entry, Item, Menu, Row, color_submenu, submenu_position, tab_operations,
+        tab_tools,
     };
     #[cfg(feature = "containers")]
     use crate::containers::Containers;
-    use gpui_kit::{Modifiers, point, px, size};
+    #[cfg(feature = "bookmarks")]
+    use gpui_kit::Modifiers;
+    use gpui_kit::{point, px, size};
 
     /// The label and whether the row runs an action, for a runnable row.
     fn runnable(row: &Row) -> Option<(String, bool)> {

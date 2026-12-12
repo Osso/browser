@@ -921,6 +921,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "bookmarks")]
     #[test]
     fn conversion_keeps_panel_identity_position_and_tab_settings_through_reload() {
         let mut layout = PanelLayout::default();
@@ -1478,6 +1479,7 @@ mod tests {
         assert_eq!(layout, before);
     }
 
+    #[cfg(feature = "bookmarks")]
     #[test]
     fn new_tab_panels_join_the_saved_order_after_the_last_tab_panel() {
         let mut layout = PanelLayout::default();

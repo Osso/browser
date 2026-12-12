@@ -179,7 +179,10 @@ mod tests {
                 panel_close_targets(&tree, Destination::Tabs(0), 20, scope),
                 expected
             );
-            assert!(panel_close_targets(&tree, Destination::Bookmarks, 20, scope).is_empty());
+            #[cfg(feature = "bookmarks")]
+            {
+                assert!(panel_close_targets(&tree, Destination::Bookmarks, 20, scope).is_empty());
+            }
             assert!(panel_close_targets(&tree, Destination::History, 20, scope).is_empty());
             assert!(panel_close_targets(&tree, Destination::Tabs(1), 20, scope).is_empty());
             assert!(panel_close_targets(&tree, Destination::Tabs(0), 50, scope).is_empty());

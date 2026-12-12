@@ -216,11 +216,14 @@ fn reads_sidebery_defaults_and_changed_search_preferences() {
     assert_eq!(settings.bar_mode, SearchBarMode::Static);
     assert!(settings.input_timeout.is_zero());
     assert!(settings.keep_on_tab_switch);
-    assert!(keep_query(
-        settings.panel_switch,
-        Destination::Bookmarks,
-        Destination::History
-    ));
+    #[cfg(feature = "bookmarks")]
+    {
+        assert!(keep_query(
+            settings.panel_switch,
+            Destination::Bookmarks,
+            Destination::History
+        ));
+    }
     assert!(!keep_query(
         SearchPanelSwitch::None,
         Destination::Tabs(0),

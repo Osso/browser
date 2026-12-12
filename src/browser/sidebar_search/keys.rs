@@ -76,9 +76,12 @@ impl Browser {
         let Some(index) = next_result(current, results.len(), direction) else {
             return;
         };
+        #[cfg(feature = "bookmarks")]
         let (row, ResultKey::Tab(tab)) = results[index] else {
             return;
         };
+        #[cfg(not(feature = "bookmarks"))]
+        let (row, ResultKey::Tab(tab)) = results[index];
         let anchor =
             self.commands
                 .selection_anchor

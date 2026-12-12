@@ -333,7 +333,9 @@ fn view(kind: AuxiliaryPanelKind) -> SidebarView {
         #[cfg(feature = "bookmarks")]
         AuxiliaryPanelKind::Bookmarks => SidebarView::Bookmarks,
         #[cfg(not(feature = "bookmarks"))]
-        AuxiliaryPanelKind::Bookmarks => SidebarView::Tabs,
+        AuxiliaryPanelKind::Bookmarks => {
+            unreachable!("bookmark panels are omitted without the bookmarks feature")
+        }
         AuxiliaryPanelKind::History => SidebarView::History,
     }
 }

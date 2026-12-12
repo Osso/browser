@@ -14,7 +14,9 @@ impl PanelShortcutTarget {
             #[cfg(feature = "bookmarks")]
             Self::Auxiliary(_, AuxiliaryPanelKind::Bookmarks) => Destination::Bookmarks,
             #[cfg(not(feature = "bookmarks"))]
-            Self::Auxiliary(_, AuxiliaryPanelKind::Bookmarks) => Destination::Bookmarks,
+            Self::Auxiliary(_, AuxiliaryPanelKind::Bookmarks) => {
+                unreachable!("bookmark panels are omitted without the bookmarks feature")
+            }
             Self::Auxiliary(_, AuxiliaryPanelKind::History) => Destination::History,
         }
     }

@@ -29,7 +29,9 @@ use super::style::{self, icon, scaled_px};
 use super::tab_adornments::urgent_dot;
 use super::tab_menu::Target;
 use super::{Browser, ToggleSearch};
-use crate::panel_layout::{AuxiliaryPanelKind, CustomPanelIcon, NavControl, PanelIcon};
+#[cfg(feature = "bookmarks")]
+use crate::panel_layout::AuxiliaryPanelKind;
+use crate::panel_layout::{CustomPanelIcon, NavControl, PanelIcon};
 use crate::prefs::Prefs;
 use crate::tabs::PanelId;
 
@@ -491,7 +493,9 @@ impl Browser {
             #[cfg(feature = "bookmarks")]
             NavControl::Bookmarks => ("Bookmarks", BOOKMARKS, self.bookmarks_launcher_active()),
             #[cfg(not(feature = "bookmarks"))]
-            NavControl::Bookmarks => ("Bookmarks", RECENT, false),
+            NavControl::Bookmarks => {
+                unreachable!("bookmarks is not a nav control without the bookmarks feature")
+            }
             NavControl::History => (
                 "History",
                 icon::CLOCK,
@@ -517,7 +521,9 @@ impl Browser {
             #[cfg(feature = "bookmarks")]
             NavControl::Bookmarks => self.select_bookmarks_launcher(window, cx),
             #[cfg(not(feature = "bookmarks"))]
-            NavControl::Bookmarks => {}
+            NavControl::Bookmarks => {
+                unreachable!("bookmarks is not a nav control without the bookmarks feature")
+            }
             NavControl::History => self.toggle_history(window, cx),
             NavControl::RecentlyClosed => self.toggle_recently_closed(window, cx),
         }
@@ -605,10 +611,11 @@ impl Browser {
                         this.convert_middle_clicked_bookmarks(Some(id), window, cx);
                     }),
                 );
-            self.register_bookmark_panel_drop(button, panel.root, cx)
-        } else {
-            button
+            return self.register_bookmark_panel_drop(button, panel.root, cx);
         }
+        #[cfg(not(feature = "bookmarks"))]
+        let _ = &button;
+        button
     }
 
     #[cfg(feature = "bookmarks")]

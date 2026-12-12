@@ -22,7 +22,9 @@ pub(super) fn control_token(control: NavControl) -> &'static str {
         #[cfg(feature = "bookmarks")]
         NavControl::Bookmarks => "bookmarks",
         #[cfg(not(feature = "bookmarks"))]
-        NavControl::Bookmarks => "bookmarks",
+        NavControl::Bookmarks => {
+            unreachable!("bookmarks is not a nav control without the bookmarks feature")
+        }
         NavControl::History => "history",
         NavControl::RecentlyClosed => "recently_closed",
     }
