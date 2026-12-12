@@ -59,10 +59,10 @@ impl Browser {
         let agent = self
             .agent_panel()
             .filter(|_| !self.private)
-            .ok_or("this window has no Agent panel")?;
+            .ok_or("this window cannot host CLI tabs")?;
         let id = self
             .create_web_tab(agent, Placement::PanelEnd, window, cx)
-            .ok_or("could not open a tab in the Agent panel")?;
+            .ok_or("could not open a CLI tab")?;
         if let Some(destination) = destination {
             self.load_tab_url(id, destination.as_str(), window, cx);
         }

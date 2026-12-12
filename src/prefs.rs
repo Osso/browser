@@ -15,10 +15,13 @@ pub(crate) use shortcuts::shortcut_for_event;
 
 #[cfg(feature = "panels")]
 use crate::panel_layout::Panel;
-use crate::panel_layout::{DEFAULT_NAV_LAYOUT, PanelLayout, nav_items};
+use crate::panel_layout::PanelLayout;
+#[cfg(feature = "panels")]
+use crate::panel_layout::{DEFAULT_NAV_LAYOUT, nav_items};
 #[cfg(feature = "panels")]
 use crate::tabs::PanelId;
 
+#[cfg(feature = "panels")]
 const NAV_LAYOUT: &str = "sidebar.nav_layout";
 
 const PANEL_LAYOUT: &str = "panel_layout";
@@ -209,21 +212,25 @@ static PREFS: &[PrefEntry] = &[
         20,
         "Maximum number of history suggestions in the address bar; 0 disables them.",
     ),
+    #[cfg(feature = "panels")]
     boolean(
         "omnibox.switch_to_panel",
         true,
         "Offer Switch to panel actions after the equals sign in the address field.",
     ),
+    #[cfg(feature = "panels")]
     text(
         "omnibox.switch_to_panel_prefix",
         "",
         "Optional prefix after the equals sign for Switch to panel queries.",
     ),
+    #[cfg(feature = "panels")]
     boolean(
         "omnibox.move_to_panel",
         true,
         "Offer Move tab to panel actions after the equals sign in the address field.",
     ),
+    #[cfg(feature = "panels")]
     text(
         "omnibox.move_to_panel_prefix",
         "",
@@ -318,7 +325,7 @@ static PREFS: &[PrefEntry] = &[
     boolean(
         "search.menu_trigger",
         false,
-        "Keep searching after a tab or bookmark result menu action.",
+        "Keep searching after a result menu action.",
     ),
     #[cfg(feature = "history")]
     boolean(
@@ -331,17 +338,20 @@ static PREFS: &[PrefEntry] = &[
         true,
         "Save open tabs and restore them the next time the browser starts.",
     ),
+    #[cfg(feature = "panels")]
     boolean(
         "sidebar.hide_empty_panels",
         true,
         "Hide sidebar panels that have no tabs.",
     ),
+    #[cfg(feature = "panels")]
     choice(
         "sidebar.nav_mode",
         "horizontal",
         &["horizontal", "vertical", "hidden"],
         "Position of the panel navigation bar.",
     ),
+    #[cfg(feature = "panels")]
     choice(
         "sidebar.nav_side",
         "left",
@@ -355,6 +365,7 @@ static PREFS: &[PrefEntry] = &[
         &["none", "scroll"],
         "Action for clicking the active Bookmarks panel again.",
     ),
+    #[cfg(feature = "panels")]
     boolean(
         "sidebar.hide_unloaded_panels",
         false,
@@ -371,16 +382,19 @@ static PREFS: &[PrefEntry] = &[
         &["after_tabs", "bottom"],
         "Place the new-tab bar after the tabs or at the bottom of the sidebar.",
     ),
+    #[cfg(feature = "panels")]
     boolean(
         "sidebar.nav_inline",
         true,
         "Keep sidebar navigation on one row and put overflow in the picker.",
     ),
+    #[cfg(feature = "panels")]
     boolean(
         "sidebar.nav_counts",
         true,
         "Show nonzero tab counts on panel buttons.",
     ),
+    #[cfg(feature = "panels")]
     boolean(
         "sidebar.skip_empty_panels",
         false,
@@ -398,11 +412,13 @@ static PREFS: &[PrefEntry] = &[
         true,
         "Show History in the sidebar footer unless it is in the navigation layout.",
     ),
+    #[cfg(feature = "panels")]
     boolean(
         "sidebar.subpanel_recently_closed",
         true,
         "Show Recently closed in the sidebar footer unless it is in the navigation layout.",
     ),
+    #[cfg(feature = "panels")]
     text(
         NAV_LAYOUT,
         DEFAULT_NAV_LAYOUT,
@@ -411,6 +427,7 @@ static PREFS: &[PrefEntry] = &[
         #[cfg(not(feature = "history"))]
         "Space-separated navigation items: panels, add_tp, settings, search, bookmarks, recently_closed, remute_audio_tabs, collapse, expand, sp-0 (spacer) or sd-0 (delimiter).",
     ),
+    #[cfg(feature = "panels")]
     boolean(
         "sidebar.wheel_switches_panels",
         false,
@@ -801,6 +818,7 @@ fn normalize_value(pref: &PrefEntry, value: PrefValue) -> Result<PrefValue, Stri
 
 fn validate_value(pref: &PrefEntry, value: &PrefValue) -> Result<(), String> {
     match (pref.kind, value) {
+        #[cfg(feature = "panels")]
         (PrefKind::String, PrefValue::Str(value)) if pref.name == NAV_LAYOUT => {
             nav_items(value).map(|_| ())
         }
@@ -1079,6 +1097,7 @@ mod tests {
         assert_eq!(destination(&prefs), Some(2));
     }
 
+    #[cfg(feature = "panels")]
     #[test]
     fn invalid_navigation_layouts_leave_live_and_saved_preferences_unchanged() {
         let dir = TempDir::new();
@@ -1661,7 +1680,7 @@ default_engine = "g"
 "unknown.option" = true
 "search.input_timeout" = [12]
 "search.default_engine" = 1.5
-"sidebar.nav_counts" = false
+"tabs.preview" = true
 "#,
         )
         .unwrap();
@@ -1672,7 +1691,7 @@ default_engine = "g"
         assert!(!prefs.is_modified("search.input_timeout"));
         assert_eq!(prefs.str("search.default_engine"), "b");
         assert!(!prefs.is_modified("search.default_engine"));
-        assert!(!prefs.bool("sidebar.nav_counts"));
+        assert!(prefs.bool("tabs.preview"));
     }
 
     #[test]
@@ -1702,6 +1721,19 @@ default_engine = "g"
             assert!(prefs.rows(name).is_empty(), "{name}");
         }
         assert_eq!(prefs.rows("session.restore").len(), 1);
+        for key in [
+            "sidebar.nav_layout",
+            "omnibox.move_to_panel",
+            "shortcuts.new_tab_on_panel",
+        ] {
+            assert!(
+                prefs
+                    .set(key, PrefValue::Bool(true))
+                    .unwrap_err()
+                    .starts_with("unregistered preference:")
+            );
+        }
+        assert_eq!(prefs.command_for_chord("ctrl-space"), None);
     }
 
     #[test]

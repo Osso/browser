@@ -143,6 +143,7 @@ impl Fuzz {
             self.rng.pick(&[
                 #[cfg(feature = "panels")]
                 "shortcuts.next_panel",
+                #[cfg(feature = "panels")]
                 "shortcuts.new_tab_on_panel",
                 "shortcuts.fold_branch",
                 "shortcuts.expand_branch",
@@ -203,6 +204,7 @@ fn random_string_value(rng: &mut Rng, key: &str) -> PrefValue {
         return PrefValue::Str(rng.pick(&layouts).clone());
     }
     let texts = match key {
+        #[cfg(feature = "panels")]
         NAV_LAYOUT => &[DEFAULT_NAV_LAYOUT, "panel-1 panels settings", "oops"][..],
         #[cfg(feature = "containers")]
         menu::IGNORE_CONTAINERS => &["work, /personal/", "/[/", ""][..],

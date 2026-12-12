@@ -21,6 +21,7 @@ shortcuts! {
     ("next_panel", "alt-.", "Next panel"),
     #[cfg(feature = "panels")]
     ("prev_panel", "alt-,", "Prev panel"),
+#[cfg(feature = "panels")]
     ("new_tab_on_panel", "ctrl-space", "New tab on panel"),
     ("new_tab_in_group", "ctrl-shift-space", "New tab in group"),
     ("new_tab_as_first_child", "", "New tab as first child"),
@@ -31,7 +32,9 @@ shortcuts! {
     ("fold_inact_branches", "", "Fold inact branches"),
     ("activate_prev_active_tab", "", "Activate prev active tab"),
     ("activate_next_active_tab", "", "Activate next active tab"),
+#[cfg(feature = "panels")]
     ("activate_panel_prev_active_tab", "", "Activate panel prev active tab"),
+#[cfg(feature = "panels")]
     ("activate_panel_next_active_tab", "", "Activate panel next active tab"),
     ("activate_prev_active_tab_c", "", "Activate prev active tab c"),
     ("move_tabs_up", "", "Move tabs up"),
@@ -95,17 +98,25 @@ shortcuts! {
     ("switch_to_unpinned_tab_7", "", "Switch to unpinned tab 7"),
     ("switch_to_unpinned_tab_8", "", "Switch to unpinned tab 8"),
     ("switch_to_unpinned_tab_9", "", "Switch to unpinned tab 9"),
+#[cfg(feature = "panels")]
     ("scroll_to_active_panel_top", "", "Scroll to active panel top"),
+#[cfg(feature = "panels")]
     ("scroll_to_active_panel_bottom", "", "Scroll to active panel bottom"),
     ("duplicate_tabs", "", "Duplicate tabs"),
     ("pin_tabs", "", "Pin tabs"),
     #[cfg(feature = "panels")]
     ("hide_act_panel", "", "Hide act panel"),
+#[cfg(feature = "panels")]
     ("sort_panel_tabs_by_title_asc", "", "Sort panel tabs by title asc"),
+#[cfg(feature = "panels")]
     ("sort_panel_tabs_by_title_des", "", "Sort panel tabs by title des"),
+#[cfg(feature = "panels")]
     ("sort_panel_tabs_by_url_asc", "", "Sort panel tabs by url asc"),
+#[cfg(feature = "panels")]
     ("sort_panel_tabs_by_url_des", "", "Sort panel tabs by url des"),
+#[cfg(feature = "panels")]
     ("sort_panel_tabs_by_time_asc", "", "Sort panel tabs by time asc"),
+#[cfg(feature = "panels")]
     ("sort_panel_tabs_by_time_des", "", "Sort panel tabs by time des"),
     #[cfg(feature = "panels")]
     ("open_panel_config", "", "Open panel config"),
@@ -118,9 +129,13 @@ shortcuts! {
     ("copy_tmplt_1", "", "Copy tmplt 1"),
     ("activate", "alt-space", "Activate"),
     ("reset_selection", "alt-r", "Reset selection"),
+#[cfg(feature = "panels")]
     ("rm_tab_on_panel", "", "Rm tab on panel"),
+#[cfg(feature = "panels")]
     ("rm_tabs_above_in_panel", "", "Rm tabs above in panel"),
+#[cfg(feature = "panels")]
     ("rm_tabs_below_in_panel", "", "Rm tabs below in panel"),
+#[cfg(feature = "panels")]
     ("rm_tabs_other_in_panel", "", "Rm tabs other in panel"),
     #[cfg(feature = "panels")]
     ("sel_next_panel", "", "Sel next panel"),
@@ -136,9 +151,13 @@ shortcuts! {
     ("lock_selection", "", "Lock selection"),
     ("menu", "", "Menu"),
     ("unload_tabs", "", "Unload tabs"),
+#[cfg(feature = "panels")]
     ("unload_all_tabs_in_panel", "", "Unload all tabs in panel"),
+#[cfg(feature = "panels")]
     ("unload_other_tabs_in_panel", "", "Unload other tabs in panel"),
+#[cfg(feature = "panels")]
     ("unload_folded_tabs_in_panel", "", "Unload folded tabs in panel"),
+#[cfg(feature = "panels")]
     ("unload_all_tabs_in_inact_panels", "", "Unload all tabs in inact panels"),
     ("move_tab_to_active", "", "Move tab to active"),
     ("switch_to_tab_0", "", "Switch to tab 0"),

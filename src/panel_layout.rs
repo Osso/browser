@@ -1,5 +1,6 @@
 //! Stable tab-panel identities and the order saved in browser preferences.
 
+#[cfg(feature = "panels")]
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
@@ -81,6 +82,7 @@ panel_icons! {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg(feature = "panels")]
 pub enum NavControl {
     AddPanel,
     Settings,
@@ -95,6 +97,7 @@ pub enum NavControl {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg(feature = "panels")]
 pub enum NavItem {
     Panels,
     Panel(PanelId),
@@ -104,8 +107,10 @@ pub enum NavItem {
     Control(NavControl),
 }
 
+#[cfg(feature = "panels")]
 pub const DEFAULT_NAV_LAYOUT: &str = "panels add_tp sp-0 settings";
 
+#[cfg(feature = "panels")]
 pub fn nav_items(text: &str) -> Result<Vec<NavItem>, String> {
     let mut seen = HashSet::new();
     let items = text
@@ -124,6 +129,7 @@ pub fn nav_items(text: &str) -> Result<Vec<NavItem>, String> {
     Ok(items)
 }
 
+#[cfg(feature = "panels")]
 fn nav_item(index: usize, token: &str) -> Result<NavItem, String> {
     let control = match token {
         "panels" => return Ok(NavItem::Panels),
@@ -149,6 +155,7 @@ fn nav_item(index: usize, token: &str) -> Result<NavItem, String> {
     Ok(NavItem::Control(control))
 }
 
+#[cfg(feature = "panels")]
 pub(crate) fn nav_panel_id(token: &str) -> Option<PanelId> {
     let suffix = token.strip_prefix("panel-")?;
     let id: PanelId = suffix.parse().ok()?;
