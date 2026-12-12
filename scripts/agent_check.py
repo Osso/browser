@@ -6,7 +6,6 @@ import time
 from pathlib import Path
 
 from PIL import Image
-
 from seat import ROOT, Seat, serve_fixtures
 from session_store import read_session
 
