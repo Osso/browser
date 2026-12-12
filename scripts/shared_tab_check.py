@@ -291,7 +291,7 @@ def check(out):
         origin = f"http://localhost:{server.server_port}"
         write_restored_session(session_path, origin)
         with Seat([str(ROOT / "target/release/browser")], out, scale=1) as seat:
-            cli = str(Path.home() / ".cargo/bin/browser-cli")
+            cli = "browser-cli"
             decoy = check_agent_scope(cli, seat, out)
             before = wait_for(
                 lambda: (

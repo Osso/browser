@@ -37,9 +37,11 @@ def check_recolored_icon():
     full = check_assets("browser", "browser-frost")
     agent = check_assets("browser-agent", "browser-agent")
     require(COLOR.sub("#", full) == COLOR.sub("#", agent), "agent icon shape differs")
+    palette = {"#e7f4ff": "#fff0cc", "#187af9": "#ce7000", "#102b52": "#512b07"}
+    require(set(COLOR.findall(full)) == set(palette), "unexpected Frost colours")
     require(
-        set(COLOR.findall(full)).isdisjoint(COLOR.findall(agent)),
-        "agent icon reuses a full-icon colour",
+        COLOR.sub(lambda match: palette[match.group()], full) == agent,
+        "agent icon is not the amber Frost recolour",
     )
 
 
