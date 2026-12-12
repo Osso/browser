@@ -126,6 +126,9 @@ impl Browser {
         let image = Arc::new(Image::from_bytes(ImageFormat::Png, png.to_vec()));
         self.history_panel
             .update(cx, |panel, cx| panel.remember_icon(&url, image, cx));
-        self.receive_bookmark_icon(url, png);
+        #[cfg(feature = "bookmarks")]
+        {
+            self.receive_bookmark_icon(url, png);
+        }
     }
 }

@@ -116,6 +116,10 @@ impl NavPlan {
         if layout.find(id).is_some() {
             self.add_entry(Entry::Panel(id), hide(id));
         } else if let Some(panel) = layout.find_auxiliary(id) {
+            #[cfg(not(feature = "bookmarks"))]
+            if panel.kind == crate::panel_layout::AuxiliaryPanelKind::Bookmarks {
+                return;
+            }
             self.add_entry(Entry::Auxiliary(id), panel.hidden);
         }
     }
@@ -478,7 +482,7 @@ mod tests {
             (panels(6), vec![Panel(9), Panel(6)])
         );
         #[cfg(feature = "bookmarks")]
-        if true {
+        {
             let launchers = vec![
                 Control(NavControl::Bookmarks),
                 Control(NavControl::Settings),

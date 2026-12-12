@@ -104,7 +104,6 @@ pub(super) fn count_badge(count: String, picker: bool, color: Rgba) -> Div {
 #[cfg(test)]
 mod tests {
     #[cfg(not(feature = "bookmarks"))]
-    use super::nav_count_label;
     #[cfg(feature = "bookmarks")]
     use super::{BookmarkNavCounts, nav_count_label};
     #[cfg(feature = "bookmarks")]

@@ -330,14 +330,14 @@ impl Browser {
         self.commands.selection_cursor = None;
         self.commands.selection_anchor = None;
         #[cfg(feature = "bookmarks")]
-        if true {
+        {
             self.commands.bookmark_cursor = None;
         }
         self.commands.selection_locked = false;
         self.selection.clear();
         self.clear_search_cursor();
         #[cfg(feature = "bookmarks")]
-        if true {
+        {
             self.clear_bookmark_selection();
         }
         self.history_panel

@@ -75,8 +75,6 @@ use crate::settings::TabSettings;
 use crate::tabs::{self, PanelId, Placement, Row, TabSelection, TabTree, Zone};
 #[cfg(feature = "bookmarks")]
 pub(crate) use bookmarks_panel::BookmarkStore;
-#[cfg(not(feature = "bookmarks"))]
-pub(crate) use bookmarks_panel::BookmarkStore;
 #[cfg(feature = "bookmarks")]
 use bookmarks_panel::BookmarksPanel;
 use config_page::{ConfigEvent, ConfigPage};

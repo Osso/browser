@@ -26,8 +26,6 @@ pub(super) enum Destination {
     Tabs(PanelId),
     #[cfg(feature = "bookmarks")]
     Bookmarks,
-    #[cfg(not(feature = "bookmarks"))]
-    Bookmarks,
     History,
 }
 

@@ -16,7 +16,10 @@ impl Browser {
         let tools = self.panel_menu_tools(&regular, &all);
         let has_tabs = !regular.is_empty();
         let removable = self.prefs.borrow().panel_layout().can_remove(panel);
+        #[cfg(feature = "bookmarks")]
         let agent = self.panel(panel).agent;
+        #[cfg(not(feature = "bookmarks"))]
+        let _agent = self.panel(panel).agent;
         let rows = vec![
             ("sort", sort_submenu("Sort all", regular.len() > 1, true)),
             (

@@ -8,6 +8,7 @@ use gpui_kit::*;
 use super::{Browser, EditTarget, PanelPopup, auxiliary::AuxiliaryEditor, editor::Editor};
 use crate::browser::{CONFIG_URL, style};
 use crate::engine::TabId;
+#[cfg(feature = "bookmarks")]
 use crate::panel_layout::{AuxiliaryPanel, AuxiliaryPanelKind};
 use crate::tabs::PanelId;
 
