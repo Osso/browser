@@ -195,7 +195,9 @@ impl Browser {
             | Event::LoginFillFinished { tab, .. } => self.tabs.contains_key(tab),
             #[cfg(feature = "containers")]
             Event::ContainerChanged { tab, .. } => self.tabs.contains_key(tab),
-            Event::Failed(_) | Event::BookmarkIcon { .. } => false,
+            Event::Failed(_) => false,
+            #[cfg(any(feature = "bookmarks", feature = "history"))]
+            Event::BookmarkIcon { .. } => false,
         }
     }
 

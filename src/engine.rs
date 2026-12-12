@@ -47,9 +47,7 @@ pub use tab_unload::RestoredView;
 use tab_unload::UnloadedTab;
 mod windows;
 
-#[cfg(feature = "containers")]
-use crate::containers::ContainerId;
-use crate::containers::Containers;
+use crate::containers::{ContainerId, Containers};
 use crate::enpass;
 use crate::input::PageInput;
 use crate::presenter::{self, Presenter, WaylandObject};
@@ -164,6 +162,7 @@ pub enum Command {
     /// WebKit Intelligent Tracking Prevention on every session.
     SetTrackingPrevention(bool),
     SetWebsiteAppearance(WindowAppearance),
+    #[cfg(any(feature = "bookmarks", feature = "history"))]
     BookmarkIcons(Vec<String>),
     ClearFavicons,
     TabSnapshot {
@@ -248,6 +247,7 @@ pub enum Event {
         uri: Option<String>,
         png: Option<Arc<Vec<u8>>>,
     },
+    #[cfg(any(feature = "bookmarks", feature = "history"))]
     BookmarkIcon {
         url: String,
         png: Arc<Vec<u8>>,
@@ -1540,38 +1540,22 @@ impl EngineState {
 
     fn handle(&mut self, command: Command) {
         self.retire_page_menu_for_command(&command);
-        #[cfg(feature = "containers")]
-        let clears_clipboard = matches!(
-            &command,
+        let clears_clipboard = match &command {
             Command::Activate(..)
-                | Command::Focus { focused: false, .. }
-                | Command::Close(_)
-                | Command::CloseWindow(..)
-                | Command::MoveTabs { .. }
-                | Command::Unload(_)
-                | Command::Back(_)
-                | Command::Forward(_)
-                | Command::Reload(_)
-                | Command::ReloadBypassCache(_)
-                | Command::Load { .. }
-                | Command::LoadInContainer { .. }
-                | Command::SetContainer(..)
-        );
-        #[cfg(not(feature = "containers"))]
-        let clears_clipboard = matches!(
-            &command,
-            Command::Activate(..)
-                | Command::Focus { focused: false, .. }
-                | Command::Close(_)
-                | Command::CloseWindow(..)
-                | Command::MoveTabs { .. }
-                | Command::Unload(_)
-                | Command::Back(_)
-                | Command::Forward(_)
-                | Command::Reload(_)
-                | Command::ReloadBypassCache(_)
-                | Command::Load { .. }
-        );
+            | Command::Focus { focused: false, .. }
+            | Command::Close(_)
+            | Command::CloseWindow(..)
+            | Command::MoveTabs { .. }
+            | Command::Unload(_)
+            | Command::Back(_)
+            | Command::Forward(_)
+            | Command::Reload(_)
+            | Command::ReloadBypassCache(_)
+            | Command::Load { .. } => true,
+            #[cfg(feature = "containers")]
+            Command::LoadInContainer { .. } | Command::SetContainer(..) => true,
+            _ => false,
+        };
         if clears_clipboard {
             self.paste_clipboard = None;
             self.copy_clipboard = None;
@@ -1647,6 +1631,7 @@ impl EngineState {
                     log::error!("set website appearance: {error}");
                 }
             }
+            #[cfg(any(feature = "bookmarks", feature = "history"))]
             Command::BookmarkIcons(urls) => self.query_bookmark_icons(urls),
             Command::ClearFavicons => self.clear_favicons(),
             Command::WindowPreviews { tabs, reply } => self.capture_previews(tabs, reply),
@@ -1751,12 +1736,13 @@ impl EngineState {
             | Command::Recommit(_)
             | Command::SetTrackingPrevention(_)
             | Command::SetWebsiteAppearance(_)
-            | Command::BookmarkIcons(_)
             | Command::ClearFavicons
             | Command::WindowPreviews { .. }
             | Command::TrustRejectedCertificate { .. } => {
                 unreachable!("not a tab-local action")
             }
+            #[cfg(any(feature = "bookmarks", feature = "history"))]
+            Command::BookmarkIcons(_) => unreachable!("not a tab-local action"),
             #[cfg(feature = "containers")]
             Command::SetContainer(..)
             | Command::UpdateContainers(..)
@@ -1815,6 +1801,7 @@ impl EngineState {
         log::debug!("requested WebKit favicon database clearing");
     }
 
+    #[cfg(any(feature = "bookmarks", feature = "history"))]
     fn query_bookmark_icons(&self, urls: Vec<String>) {
         let databases: Vec<_> = self.favicon_databases().collect();
         let events = self.events.clone();
@@ -1975,10 +1962,9 @@ impl EngineState {
         } else {
             container
         };
-        #[cfg(feature = "containers")]
-        let (web_view, view) = self.build_view(window, container.as_ref()).ok()?;
         #[cfg(not(feature = "containers"))]
-        let (web_view, view) = self.build_view(window).ok()?;
+        let container = None;
+        let (web_view, view) = self.build_view(window, container.as_ref()).ok()?;
         if self.automation {
             self.automation_opener.set(Some(tab));
             for pending_tab in std::mem::take(&mut *self.automation_waiting.borrow_mut()) {
@@ -1996,16 +1982,16 @@ impl EngineState {
             report_failure(&self.events, format!("tab {tab} surface: {error}"));
             return None;
         }
-        #[cfg(feature = "containers")]
-        let hooks = self.open_hooks(container, private_window);
-        #[cfg(not(feature = "containers"))]
-        let hooks = self.open_hooks(private_window);
+        let hooks = self.open_hooks(
+            #[cfg(feature = "containers")]
+            container,
+            private_window,
+        );
         let engine_tab = hooks.connect_tab(tab, web_view.clone(), view);
         self.register_attached_tab(window, tab, engine_tab, surface);
         Some(web_view)
     }
 
-    #[cfg(feature = "containers")]
     fn build_view(
         &self,
         window: WindowId,
@@ -2015,13 +2001,6 @@ impl EngineState {
             .map_err(|error| report_failure(&self.events, error))
     }
 
-    #[cfg(not(feature = "containers"))]
-    fn build_view(&self, window: WindowId) -> Result<(WebView, wpe_platform::View), ()> {
-        self.create_view(window)
-            .map_err(|error| report_failure(&self.events, error))
-    }
-
-    #[cfg(feature = "containers")]
     fn create_view(
         &self,
         window: WindowId,
@@ -2038,26 +2017,8 @@ impl EngineState {
             .network_session(&session.network)
             .user_content_manager(&manager)
             .build();
+        #[cfg(feature = "containers")]
         self.apply_container_user_agent(&web_view, container);
-        let view = web_view.wpe_view().ok_or("WebView has no WPEView")?;
-        Ok((web_view, view))
-    }
-
-    #[cfg(not(feature = "containers"))]
-    fn create_view(&self, window: WindowId) -> Result<(WebView, wpe_platform::View), String> {
-        let session = self
-            .sessions
-            .find_for_window(window, None)
-            .ok_or_else(|| "no session".to_owned())?;
-        let private = self.sessions.private(window).is_some();
-        let manager = session_content_manager(private || self.automation, &self.sessions.cosmetic);
-        session.add_site_filter(&manager);
-        let web_view = WebView::builder()
-            .display(&self.display)
-            .web_context(&self.web_context)
-            .network_session(&session.network)
-            .user_content_manager(&manager)
-            .build();
         let view = web_view.wpe_view().ok_or("WebView has no WPEView")?;
         Ok((web_view, view))
     }
@@ -2109,27 +2070,6 @@ impl EngineState {
         }
     }
 
-    #[cfg(feature = "containers")]
-    fn attach(&mut self, window: WindowId, tab: TabId, surface: WaylandObject) {
-        let Some(mut engine_tab) = self.pending.borrow_mut().remove(&tab) else {
-            log::warn!("webkit engine: no pending tab {tab} to attach");
-            return;
-        };
-        self.presenter.borrow_mut().remove_pending(&engine_tab.view);
-        if let Err(error) = self.presenter.borrow_mut().add(&engine_tab.view, surface) {
-            report_failure(&self.events, format!("tab {tab} surface: {error}"));
-            engine_tab.close();
-            send_event(&self.events, Event::Closed(tab));
-            return;
-        }
-        let route = engine_tab.route_after_attach.take();
-        self.register_attached_tab(window, tab, engine_tab, surface);
-        if let Some(route) = route {
-            self.route_tab(route);
-        }
-    }
-
-    #[cfg(not(feature = "containers"))]
     fn attach(&mut self, window: WindowId, tab: TabId, surface: WaylandObject) {
         let Some(engine_tab) = self.pending.borrow_mut().remove(&tab) else {
             log::warn!("webkit engine: no pending tab {tab} to attach");
@@ -2142,37 +2082,30 @@ impl EngineState {
             send_event(&self.events, Event::Closed(tab));
             return;
         }
+        #[cfg(feature = "containers")]
+        let mut engine_tab = engine_tab;
+        #[cfg(feature = "containers")]
+        let route = engine_tab.route_after_attach.take();
         self.register_attached_tab(window, tab, engine_tab, surface);
+        #[cfg(feature = "containers")]
+        if let Some(route) = route {
+            self.route_tab(route);
+        }
     }
 
-    #[cfg(feature = "containers")]
     fn open_hooks(
         &self,
-        container: Option<ContainerId>,
+        #[cfg(feature = "containers")] container: Option<ContainerId>,
         private_window: Option<WindowId>,
     ) -> OpenHooks {
         OpenHooks {
             cosmetic: self.sessions.cosmetic.clone(),
             zoom: self.sessions.zoom_store(private_window),
+            #[cfg(feature = "containers")]
             container,
             private_window,
+            #[cfg(feature = "containers")]
             containers: self.containers.clone(),
-            view_inputs: self.view_inputs.clone(),
-            events: self.events.clone(),
-            tab_ids: self.tab_ids.clone(),
-            pending: self.pending.clone(),
-            presenter: self.presenter.clone(),
-            passkey_router: self.passkey_router.clone(),
-            automation: self.automation,
-        }
-    }
-
-    #[cfg(not(feature = "containers"))]
-    fn open_hooks(&self, private_window: Option<WindowId>) -> OpenHooks {
-        OpenHooks {
-            cosmetic: self.sessions.cosmetic.clone(),
-            zoom: self.sessions.zoom_store(private_window),
-            private_window,
             view_inputs: self.view_inputs.clone(),
             events: self.events.clone(),
             tab_ids: self.tab_ids.clone(),
@@ -2476,6 +2409,7 @@ fn restore_cached_favicon(tab: TabId, web_view: &WebView, events: &UnboundedSend
     });
 }
 
+#[cfg(any(feature = "bookmarks", feature = "history"))]
 async fn find_bookmark_icon(
     databases: &[wpe_webkit::FaviconDatabase],
     url: &str,
@@ -2575,6 +2509,7 @@ fn send_event(events: &UnboundedSender<Event>, event: Event) {
                 png.is_some()
             );
         }
+        #[cfg(any(feature = "bookmarks", feature = "history"))]
         Event::BookmarkIcon { url, .. } => {
             log::debug!("webkit event: BookmarkIcon {{ url: {url:?} }}")
         }

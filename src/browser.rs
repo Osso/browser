@@ -529,8 +529,6 @@ impl Browser {
             }
             #[cfg(any(feature = "bookmarks", feature = "history"))]
             Event::BookmarkIcon { url, png } => self.receive_cached_favicon(url, png, cx),
-            #[cfg(not(any(feature = "bookmarks", feature = "history")))]
-            Event::BookmarkIcon { .. } => {}
             Event::TabSnapshot {
                 tab,
                 request,

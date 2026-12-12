@@ -330,6 +330,7 @@ fn route_event(open: &[BrowserWindow], event: Event, cx: &mut App) {
     }
     match event {
         Event::Opened { tab, .. } => close_orphan(tab, cx),
+        #[cfg(any(feature = "bookmarks", feature = "history"))]
         Event::BookmarkIcon { url, png } => {
             for window in open {
                 deliver_event(
