@@ -24,7 +24,8 @@ Acceptance for `fa33284` (2026-12-11): the full and agent builds passed. On `age
 ## Desktop web links
 
 - The full browser handles HTTP and HTTPS links from desktop applications. Each link opens in a selected ordinary tab, not in a private window or the Agent panel. A running browser receives the link without reopening its profile. A cold launch restores the session before opening the link.
-- The desktop entry accepts one URL. This handoff is separate from the Agent-only CLI interface. Automation and the standalone agent do not receive desktop links.
+- The `browser.desktop` entry accepts one URL and serves as the ordinary HTTP and HTTPS desktop link handler on `aso`. The `browser-cli` default on `aso` is `shared`, which targets only the full browser's Agent panel and does not set the desktop link handler. Automation and the standalone agent do not receive desktop links.
+- Planned regression check: [`scripts/desktop_links_check.py`](../../scripts/desktop_links_check.py) covers warm and cold desktop link handling.
 
 ## Automation
 
