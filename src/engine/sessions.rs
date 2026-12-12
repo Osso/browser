@@ -5,7 +5,9 @@ use std::collections::HashMap;
 use std::env;
 #[cfg(feature = "containers")]
 use std::fs;
-use std::path::{Path, PathBuf};
+#[cfg(feature = "containers")]
+use std::path::Path;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gio::TlsCertificate;
@@ -13,12 +15,12 @@ use gpui_kit::WindowId;
 #[cfg(feature = "containers")]
 use serde_json::json;
 #[cfg(feature = "containers")]
+use wpe_webkit::NetworkSessionExtManual as _;
+#[cfg(feature = "containers")]
 use wpe_webkit::{
     CookiePersistentStorage, NetworkProxyMode, NetworkProxySettings, UserContentFilterStore,
 };
-use wpe_webkit::{
-    NetworkSession, NetworkSessionExtManual as _, UserContentFilter, UserContentManager,
-};
+use wpe_webkit::{NetworkSession, UserContentFilter, UserContentManager};
 
 use super::site_zoom::SiteZoom;
 #[cfg(feature = "containers")]
@@ -75,15 +77,23 @@ impl Sessions {
             SiteZoom::open().map_err(|error| format!("Load site zoom: {error:#}"))?
         };
         let cosmetic = super::cosmetic::load(&xdg_root("XDG_CACHE_HOME", ".cache")?).await?;
-        let mut sessions = Self {
+        #[cfg(feature = "containers")]
+        let sessions = {
+            let mut sessions = Self {
+                cosmetic,
+                shared: Session::new(network, None, Rc::new(RefCell::new(zoom)))?,
+                named: HashMap::new(),
+                private: HashMap::new(),
+            };
+            sessions.reconfigure(containers).await?;
+            sessions
+        };
+        #[cfg(not(feature = "containers"))]
+        let sessions = Self {
             cosmetic,
             shared: Session::new(network, None, Rc::new(RefCell::new(zoom)))?,
-            #[cfg(feature = "containers")]
-            named: HashMap::new(),
             private: HashMap::new(),
         };
-        #[cfg(feature = "containers")]
-        sessions.reconfigure(containers).await?;
         #[cfg(not(feature = "containers"))]
         let _ = containers;
         Ok(sessions)
@@ -244,6 +254,7 @@ fn xdg_root(variable: &str, home_relative: &str) -> Result<PathBuf, String> {
     Ok(base.join("browser"))
 }
 
+#[cfg(feature = "containers")]
 fn path_str(path: &Path) -> Result<&str, String> {
     path.to_str()
         .ok_or_else(|| format!("WebKit requires a UTF-8 path: {}", path.display()))

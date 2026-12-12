@@ -78,7 +78,7 @@ fn parse_named_shortcut(text: &str, containers: &Containers) -> Result<NewTabBut
 fn named_container<'a>(name: &str, containers: &'a Containers) -> Option<&'a str> {
     #[cfg(not(feature = "containers"))]
     {
-        let _ = containers;
+        let _ = (name, containers);
         return None;
     }
     #[cfg(feature = "containers")]

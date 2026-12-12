@@ -58,6 +58,7 @@ const HISTORY_POSITIONS: &[&str] = &["default", "after"];
 mod tab_prefs;
 
 // Same order as the sidebar panels.
+#[cfg(feature = "containers")]
 pub const PANEL_CONTAINER_PREFS: [&str; 4] = [
     "panels.tabs.default_container",
     "panels.reddit.default_container",
@@ -562,6 +563,7 @@ impl Prefs {
             .route_tab(self.str(NAV_LAYOUT), current, url, container, top_level)
     }
 
+    #[cfg(feature = "containers")]
     pub(crate) fn clear_panel_container(&mut self, id: &str) -> Result<(), String> {
         let mut layout = self.panel_layout.clone();
         layout.clear_container(id);
@@ -581,7 +583,10 @@ impl Prefs {
         if self.panel_layout.find(panel.id).is_none() {
             return Err("This panel no longer exists.".into());
         }
+        #[cfg(feature = "containers")]
         let mut values = self.modified.clone();
+        #[cfg(not(feature = "containers"))]
+        let values = self.modified.clone();
         #[cfg(feature = "containers")]
         if let Some(&key) = PANEL_CONTAINER_PREFS.get(panel.id) {
             match panel.default_container.take() {
@@ -751,6 +756,7 @@ fn validate_value(pref: &PrefEntry, value: &PrefValue) -> Result<(), String> {
         {
             menu::read_layout(pref.name, value).map(|_| ())
         }
+        #[cfg(feature = "containers")]
         (PrefKind::String, PrefValue::Str(value)) if pref.name == menu::IGNORE_CONTAINERS => {
             menu::parse_container_rules(value)
                 .map(|_| ())

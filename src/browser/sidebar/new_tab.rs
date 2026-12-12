@@ -10,6 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use super::{
     Browser, DraggedTab, PanelId, TabId, icon, icon_svg, new_tab_button, scaled_px, style,
 };
+#[cfg(feature = "containers")]
 use crate::engine::Command;
 use crate::history::visit_host;
 use crate::panel_layout::NewTabButton;

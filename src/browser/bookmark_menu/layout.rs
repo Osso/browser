@@ -176,6 +176,7 @@ struct Availability {
     open: bool,
     sort: bool,
     root: bool,
+    #[cfg(feature = "containers")]
     private: bool,
 }
 
@@ -206,6 +207,7 @@ impl Browser {
             sort: self.sidebar_search.needle().is_none()
                 && (ids.len() > 1 || node.kind == Kind::Folder),
             root: node.parent.is_none(),
+            #[cfg(feature = "containers")]
             private: self.private,
         };
         layout_rows_expanding(
@@ -221,7 +223,8 @@ impl Browser {
         &self,
         key: &str,
         available: &Availability,
-        count: usize,
+        #[cfg(feature = "containers")] count: usize,
+        #[cfg(not(feature = "containers"))] _count: usize,
         path: MenuPath,
     ) -> Vec<MenuItem<Action>> {
         match key {

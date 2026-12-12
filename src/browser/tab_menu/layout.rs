@@ -92,6 +92,7 @@ fn prepare_menu_rows(rows: &mut Vec<Row>, show_disabled: bool, show_icons: bool)
                 item.color = None;
             }
             match &mut item.entry {
+                #[cfg(feature = "containers")]
                 Entry::Info => true,
                 Entry::Run(action) => show_disabled || action.is_some(),
                 Entry::Submenu(menu) => {
@@ -212,18 +213,35 @@ mod tests {
                         rows: vec![disabled()],
                     }),
                 ),
+                #[cfg(feature = "containers")]
                 item("Info", None, Entry::Info),
                 Row::Separator,
             ]
         };
         let mut hidden = rows();
         prepare_menu_rows(&mut hidden, false, false);
-        assert_eq!(describe(&hidden), ["Blue", "-", "Info"]);
+        assert_eq!(
+            describe(&hidden),
+            [
+                "Blue",
+                "-",
+                #[cfg(feature = "containers")]
+                "Info"
+            ]
+        );
         let mut shown = rows();
         prepare_menu_rows(&mut shown, true, true);
         assert_eq!(
             describe(&shown),
-            ["Blue#", "-", "Off", "-", "Nested", "Info"]
+            [
+                "Blue#",
+                "-",
+                "Off",
+                "-",
+                "Nested",
+                #[cfg(feature = "containers")]
+                "Info",
+            ]
         );
     }
 

@@ -87,8 +87,6 @@ impl Browser {
                     cx,
                 )
                 .is_some(),
-            #[cfg(not(feature = "containers"))]
-            BookmarkOpen::Container(_) => false,
         };
         if opened {
             self.remove_opened_bookmarks(ids, false, window, cx);

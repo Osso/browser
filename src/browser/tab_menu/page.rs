@@ -140,7 +140,10 @@ mod tests {
         let kind = match &item.entry {
             Entry::Submenu(_) => "submenu",
             Entry::Run(Some(_)) => "run",
+            #[cfg(feature = "containers")]
             Entry::Run(None) | Entry::Info => "disabled",
+            #[cfg(not(feature = "containers"))]
+            Entry::Run(None) => "disabled",
         };
         (item.label.to_string(), kind)
     }

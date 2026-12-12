@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+#[cfg(feature = "containers")]
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
@@ -7,6 +8,7 @@ use super::{PrefEntry, boolean, text};
 
 pub(crate) const TAB_LAYOUT: &str = "menu.tab_layout";
 pub(crate) const PANEL_LAYOUT: &str = "menu.tab_panel_layout";
+#[cfg(feature = "containers")]
 pub(crate) const IGNORE_CONTAINERS: &str = "menu.ignore_containers";
 
 pub(crate) const BOOKMARK_LAYOUT: &str = "menu.bookmark_layout";
@@ -259,11 +261,13 @@ fn validate_action<'a>(
     Ok(())
 }
 
+#[cfg(feature = "containers")]
 pub(crate) enum ContainerRule {
     Name(String),
     Pattern(Regex),
 }
 
+#[cfg(feature = "containers")]
 impl ContainerRule {
     pub(crate) fn matches(&self, name: &str) -> bool {
         match self {
@@ -273,6 +277,7 @@ impl ContainerRule {
     }
 }
 
+#[cfg(feature = "containers")]
 pub(crate) fn parse_container_rules(input: &str) -> Result<Vec<ContainerRule>, regex::Error> {
     input
         .split(',')

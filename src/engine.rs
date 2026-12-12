@@ -47,7 +47,9 @@ pub use tab_unload::RestoredView;
 use tab_unload::UnloadedTab;
 mod windows;
 
-use crate::containers::{ContainerId, Containers};
+#[cfg(feature = "containers")]
+use crate::containers::ContainerId;
+use crate::containers::Containers;
 use crate::enpass;
 use crate::input::PageInput;
 use crate::presenter::{self, Presenter, WaylandObject};
@@ -2107,6 +2109,7 @@ impl EngineState {
         }
     }
 
+    #[cfg(feature = "containers")]
     fn attach(&mut self, window: WindowId, tab: TabId, surface: WaylandObject) {
         let Some(mut engine_tab) = self.pending.borrow_mut().remove(&tab) else {
             log::warn!("webkit engine: no pending tab {tab} to attach");
@@ -2119,13 +2122,27 @@ impl EngineState {
             send_event(&self.events, Event::Closed(tab));
             return;
         }
-        #[cfg(feature = "containers")]
         let route = engine_tab.route_after_attach.take();
         self.register_attached_tab(window, tab, engine_tab, surface);
-        #[cfg(feature = "containers")]
         if let Some(route) = route {
             self.route_tab(route);
         }
+    }
+
+    #[cfg(not(feature = "containers"))]
+    fn attach(&mut self, window: WindowId, tab: TabId, surface: WaylandObject) {
+        let Some(engine_tab) = self.pending.borrow_mut().remove(&tab) else {
+            log::warn!("webkit engine: no pending tab {tab} to attach");
+            return;
+        };
+        self.presenter.borrow_mut().remove_pending(&engine_tab.view);
+        if let Err(error) = self.presenter.borrow_mut().add(&engine_tab.view, surface) {
+            report_failure(&self.events, format!("tab {tab} surface: {error}"));
+            engine_tab.close();
+            send_event(&self.events, Event::Closed(tab));
+            return;
+        }
+        self.register_attached_tab(window, tab, engine_tab, surface);
     }
 
     #[cfg(feature = "containers")]
