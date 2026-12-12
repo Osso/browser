@@ -91,6 +91,7 @@ fn named_panel(needle: &str, layout: &PanelLayout) -> Option<PanelShortcutTarget
             "Bookmarks",
             PanelShortcutTarget::View(Destination::Bookmarks),
         ),
+        #[cfg(feature = "history")]
         ("History", PanelShortcutTarget::View(Destination::History)),
     ];
     tabs.chain(auxiliary)
