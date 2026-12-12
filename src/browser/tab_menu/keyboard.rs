@@ -18,11 +18,6 @@ impl Browser {
             Target::Auxiliary(_) => self.auxiliary_menu_entries(),
             #[cfg(feature = "panels")]
             Target::AddPanel => self.add_panel_menu_entries(),
-            #[cfg(not(feature = "panels"))]
-            Target::Panel(_) | Target::Auxiliary(_) | Target::AddPanel => Menu {
-                tools: Vec::new(),
-                rows: Vec::new(),
-            },
         };
         Some(menu)
     }

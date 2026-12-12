@@ -1116,10 +1116,12 @@ impl Browser {
         self.open_tab(self.active_panel, placement, url, window, cx);
     }
 
+    #[cfg(feature = "panels")]
     fn toggle_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.toggle_sidebar_view(SidebarView::History, window, cx);
     }
 
+    #[cfg(feature = "panels")]
     fn toggle_sidebar_view(
         &mut self,
         view: SidebarView,
@@ -1462,7 +1464,9 @@ impl Browser {
             self.hidden_panels_open = false;
             self.focus_content(window, cx);
             cx.notify();
-        } else if self.sidebar_search_has_query(cx) {
+            return;
+        }
+        if self.sidebar_search_has_query(cx) {
             self.clear_sidebar_search(window, cx);
         } else {
             cx.propagate();

@@ -18,7 +18,7 @@ use crate::tabs::PanelId;
 
 pub(in crate::browser) enum IdentityPopup {
     List,
-    Edit(ContainerEditor),
+    Edit(Box<ContainerEditor>),
 }
 
 pub(in crate::browser) struct ContainerEditor {
@@ -93,7 +93,7 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let editor = ContainerEditor::new(draft, launch, window, cx);
+        let editor = Box::new(ContainerEditor::new(draft, launch, window, cx));
         self.panel_popup = Some(PanelPopup::Identities(IdentityPopup::Edit(editor)));
         cx.notify();
     }

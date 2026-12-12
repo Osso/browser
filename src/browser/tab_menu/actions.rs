@@ -72,6 +72,7 @@ impl Browser {
             Action::UnlinkPanelBookmarks(panel) => {
                 self.link_bookmark_folder(panel, None, window, cx)
             }
+            #[cfg(feature = "panels")]
             Action::Move(panel) => self.move_menu_tabs(ids, panel, window, cx),
             #[cfg(feature = "panels")]
             Action::MoveToNewPanel => self.create_panel_popup(ids.to_vec(), window, cx),
@@ -121,8 +122,9 @@ impl Browser {
             }
             #[cfg(feature = "panels")]
             Action::ConfigureSite(tab) => self.open_site_editor(tab, window, cx),
-            Action::PageItem { .. }
-            | Action::ManageShortcuts
+            Action::PageItem { .. } => unreachable!("not a tab menu action"),
+            #[cfg(feature = "panels")]
+            Action::ManageShortcuts
             | Action::CreateAuxiliary(_)
             | Action::EditAuxiliary
             | Action::HideAuxiliary
@@ -131,14 +133,6 @@ impl Browser {
             Action::NewInContainer(_) | Action::CreateContainer | Action::ManageContainers => {
                 unreachable!("not a tab menu action")
             }
-            #[cfg(not(feature = "panels"))]
-            Action::MoveToNewPanel
-            | Action::NewPanel
-            | Action::EditPanel(_)
-            | Action::EditPanelInSidebar(_)
-            | Action::RemovePanel(_)
-            | Action::SelectAll(_)
-            | Action::HidePanel(_) => unreachable!("not a tab menu action"),
             Action::Color(color) => self.color_tabs(ids, color),
             Action::Sort(key, reverse) => self.sort_tabs(ids, key, reverse, false),
             Action::SortTree(key, reverse) => self.sort_tabs(ids, key, reverse, true),
@@ -150,6 +144,7 @@ impl Browser {
             Action::KeepLoaded(enabled) => self.set_keep_loaded(ids, enabled, window, cx),
             Action::Duplicate => self.duplicate_tabs(ids, window, cx),
             Action::Unload => self.unload_tabs(ids, window, cx),
+            #[cfg(feature = "panels")]
             Action::UnloadBulk => self.unload_tabs_in_bulk(ids, window, cx),
             Action::Copy(field) => self.copy_tabs(ids, field, cx),
             Action::EditTitle => self.start_title_edit(ids, window, cx),
@@ -158,6 +153,7 @@ impl Browser {
             Action::Close => self.close_menu_tabs(ids, window, cx),
             #[cfg(feature = "panels")]
             Action::SelectAll(panel) => self.select_all_panel_tabs(panel, window, cx),
+            #[cfg(feature = "panels")]
             Action::Collapse(panel) => self.collapse_tab_branches(panel, cx),
             Action::CloseDuplicates => self.close_panel_duplicates(ids, window, cx),
             #[cfg(feature = "panels")]
@@ -199,6 +195,7 @@ impl Browser {
         self.selection.clear();
     }
 
+    #[cfg(feature = "panels")]
     fn move_menu_tabs(
         &mut self,
         ids: &[TabId],

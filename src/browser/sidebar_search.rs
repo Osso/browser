@@ -645,6 +645,7 @@ impl Browser {
         }
     }
 
+    #[cfg(feature = "panels")]
     pub(super) fn activate_destination(
         &mut self,
         destination: Destination,

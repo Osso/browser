@@ -376,21 +376,21 @@ impl Browser {
                 Destination::Tabs(_) => {}
             }
         }
-        let (target, anchor) =
-            if let Some(PanelShortcutTarget::Auxiliary(id, _)) = self.commands.selected_auxiliary {
-                (Target::Auxiliary(id), sidebar_menu_origin())
-            } else if let Some(panel) = self.commands.selected_panel {
-                (Target::Panel(panel), sidebar_menu_origin())
-            } else {
-                let Some(tab) = self.shown_tab_targets().first().copied() else {
-                    return;
-                };
-                let row = self.tree.visible_row_index(self.active_panel, tab);
-                let bounds = row.and_then(|row| self.commands.scroll.bounds_for_item(row));
-                let anchor = bounds.map_or_else(sidebar_menu_origin, |bounds| bounds.bottom_left());
-                (Target::Tab(tab), anchor)
-            };
-        self.open_tab_menu(target, anchor, window, cx);
+        #[cfg(feature = "panels")]
+        if let Some(PanelShortcutTarget::Auxiliary(id, _)) = self.commands.selected_auxiliary {
+            return self.open_tab_menu(Target::Auxiliary(id), sidebar_menu_origin(), window, cx);
+        }
+        #[cfg(feature = "panels")]
+        if let Some(panel) = self.commands.selected_panel {
+            return self.open_tab_menu(Target::Panel(panel), sidebar_menu_origin(), window, cx);
+        }
+        let Some(tab) = self.shown_tab_targets().first().copied() else {
+            return;
+        };
+        let row = self.tree.visible_row_index(self.active_panel, tab);
+        let bounds = row.and_then(|row| self.commands.scroll.bounds_for_item(row));
+        let anchor = bounds.map_or_else(sidebar_menu_origin, |bounds| bounds.bottom_left());
+        self.open_tab_menu(Target::Tab(tab), anchor, window, cx);
     }
 
     pub(super) fn select_descendants(&mut self, include_parent: bool, cx: &mut Context<Self>) {

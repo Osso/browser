@@ -271,6 +271,7 @@ pub(crate) fn refresh_preferences(cx: &mut App) {
     });
 }
 
+#[cfg(any(feature = "panels", feature = "containers"))]
 pub(crate) fn update_other_windows(
     source: WindowId,
     cx: &mut App,

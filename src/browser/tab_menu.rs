@@ -53,10 +53,13 @@ pub(super) struct TabMenu {
 pub(super) enum Target {
     Page(page::PageTarget),
     Tab(TabId),
+    #[cfg(feature = "panels")]
     Panel(PanelId),
     #[cfg(any(feature = "panels", feature = "containers"))]
     NewTab(PanelId),
+    #[cfg(feature = "panels")]
     Auxiliary(PanelId),
+    #[cfg(feature = "panels")]
     AddPanel,
 }
 
@@ -111,11 +114,17 @@ pub(super) enum Action {
     LinkPanelBookmarks(PanelId),
     #[cfg(feature = "bookmarks")]
     UnlinkPanelBookmarks(PanelId),
+    #[cfg(feature = "panels")]
     Move(PanelId),
+    #[cfg(feature = "panels")]
     MoveToNewPanel,
+    #[cfg(feature = "panels")]
     NewPanel,
+    #[cfg(feature = "panels")]
     EditPanel(PanelId),
+    #[cfg(feature = "panels")]
     EditPanelInSidebar(PanelId),
+    #[cfg(feature = "panels")]
     RemovePanel(PanelId),
     MoveToNewWindow,
     ReopenInNewWindow,
@@ -136,10 +145,15 @@ pub(super) enum Action {
     CreateContainer,
     #[cfg(feature = "containers")]
     ManageContainers,
+    #[cfg(feature = "panels")]
     ManageShortcuts,
+    #[cfg(feature = "panels")]
     CreateAuxiliary(crate::panel_layout::AuxiliaryPanelKind),
+    #[cfg(feature = "panels")]
     EditAuxiliary,
+    #[cfg(feature = "panels")]
     HideAuxiliary,
+    #[cfg(feature = "panels")]
     RemoveAuxiliary,
     Color(Option<u32>),
     Sort(SortKey, bool),
@@ -148,15 +162,19 @@ pub(super) enum Action {
     KeepLoaded(bool),
     Duplicate,
     Unload,
+    #[cfg(feature = "panels")]
     UnloadBulk,
     Copy(CopyField),
     EditTitle,
     Group,
     Flatten,
     Close,
+    #[cfg(feature = "panels")]
     SelectAll(PanelId),
+    #[cfg(feature = "panels")]
     Collapse(PanelId),
     CloseDuplicates,
+    #[cfg(feature = "panels")]
     HidePanel(PanelId),
     EditMenu(&'static str),
     CopyTemplate(String),
@@ -175,7 +193,9 @@ impl Action {
     fn for_menu_click(&self, modifiers: Modifiers) -> Self {
         match self {
             Self::Sort(key, reverse) if modifiers.alt => Self::SortTree(*key, *reverse),
+            #[cfg(feature = "panels")]
             Self::EditPanel(panel) if modifiers.alt => Self::EditPanelInSidebar(*panel),
+            #[cfg(feature = "panels")]
             Self::EditPanelInSidebar(panel) if modifiers.alt => Self::EditPanel(*panel),
             #[cfg(feature = "bookmarks")]
             Self::SavePanelBookmarks(panel, false) if modifiers.alt => {
@@ -611,10 +631,6 @@ impl Browser {
                 }
                 _ => unreachable!("not a create panel action"),
             },
-            #[cfg(not(feature = "panels"))]
-            Target::Panel(_) | Target::Auxiliary(_) | Target::AddPanel => {
-                unreachable!("panel menus are not built without the panels feature")
-            }
         }
         cx.notify();
     }
@@ -1128,7 +1144,7 @@ mod tests {
                 Row::Separator,
                 Row::submenu(
                     "Move to",
-                    vec![Row::action("New panel", Action::MoveToNewPanel)],
+                    vec![Row::action("New window", Action::MoveToNewWindow)],
                 ),
             ],
         };

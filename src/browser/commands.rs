@@ -10,13 +10,16 @@ use super::tab_menu::{Action, SortKey, Target};
 use super::{Browser, SidebarView};
 use crate::engine::{Command, TabId};
 use crate::prefs::shortcut_for_event;
-use crate::tabs::{Direction, PanelId, PinSlot, Placement, TabTree, TreeMove};
+#[cfg(any(feature = "bookmarks", feature = "history"))]
+use crate::tabs::TabTree;
+use crate::tabs::{Direction, PanelId, PinSlot, Placement, TreeMove};
 
 #[cfg(feature = "bookmarks")]
 mod bookmarks;
 mod duplicate;
 mod folds;
 mod group;
+#[cfg(any(feature = "bookmarks", feature = "history"))]
 mod links;
 #[cfg(feature = "panels")]
 mod panels;
@@ -497,6 +500,7 @@ impl Browser {
         }
     }
 
+    #[cfg(feature = "panels")]
     pub(super) fn previous_window_activation(&self) -> Option<TabId> {
         self.commands
             .activation
@@ -741,6 +745,7 @@ fn index_suffix(command: &str, prefix: &str) -> Option<usize> {
     command.strip_prefix(prefix)?.parse().ok()
 }
 
+#[cfg(any(test, feature = "panels"))]
 fn adjacent_destination<T: Copy + Eq>(
     panels: &[T],
     current: T,

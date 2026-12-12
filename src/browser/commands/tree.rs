@@ -8,6 +8,7 @@ use gpui_kit::{Context, Window};
 const MOVE_SELECTION_GRACE: Duration = Duration::from_millis(300);
 
 impl Browser {
+    #[cfg(feature = "panels")]
     pub(super) fn move_numbered_selection(
         &mut self,
         panel: PanelId,

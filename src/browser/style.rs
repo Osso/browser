@@ -107,12 +107,19 @@ pub const GRID_INSET: f32 = MARGIN;
 // bar.navigation.styl
 pub const NAV_BUTTON: f32 = 30.0;
 pub const NAV_HEIGHT: f32 = NAV_BUTTON + MARGIN * 2.0;
+#[cfg(any(feature = "bookmarks", feature = "panels"))]
 pub const NAV_ICON: f32 = 16.0;
+#[cfg(feature = "panels")]
 pub const NAV_COUNT_FONT: f32 = 10.0;
+#[cfg(feature = "panels")]
 pub const NAV_COUNT_LINE: f32 = 11.0;
+#[cfg(feature = "panels")]
 pub const NAV_CONTROL_SPACER: f32 = 4.0;
+#[cfg(feature = "panels")]
 pub const NAV_PICKER_MAX_HEIGHT: f32 = 260.;
+#[cfg(feature = "panels")]
 pub const NAV_MIN_INLINE_BUTTON: f32 = 25.;
+#[cfg(feature = "panels")]
 pub const PANEL_CHOICE: f32 = 22.;
 
 // panel.tabs.styl
@@ -226,6 +233,7 @@ pub mod icon {
     pub const AUDIO_PAUSED: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor"><path d="M5 2h2v12H5zm4 0h2v12H9z"/></svg>"#;
     pub const CLOSE: &[u8] = include_bytes!("../../assets/icons/close.svg");
     pub const PLUS: &[u8] = include_bytes!("../../assets/icons/plus.svg");
+    #[cfg(any(feature = "bookmarks", feature = "panels"))]
     pub const SETTINGS: &[u8] = include_bytes!("../../assets/icons/settings.svg");
     /// Shown for pages without a favicon.
     pub const WEB: &[u8] = include_bytes!("../../assets/icons/web.svg");
@@ -233,8 +241,10 @@ pub mod icon {
     pub const SPINNER_ARC: &[u8] = include_bytes!("../../assets/icons/spinner-arc.svg");
     pub const RELOAD: &[u8] = include_bytes!("../../assets/icons/reload.svg");
     pub const CLOCK: &[u8] = include_bytes!("../../assets/icons/clock.svg");
+    #[cfg(any(feature = "bookmarks", feature = "panels", feature = "history"))]
     pub const TRASH: &[u8] = include_bytes!("../../assets/icons/trash.svg");
     pub const TOOLBAR_BACK: &[u8] = include_bytes!("../../assets/icons/toolbar-back.svg");
+    #[cfg(any(feature = "bookmarks", feature = "panels"))]
     pub const UNLOAD: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v8m-3-3 3 3 3-3M2.5 10v3.5h11V10"/></svg>"#;
 }
 
