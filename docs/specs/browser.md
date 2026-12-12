@@ -10,12 +10,16 @@ and [Enpass passkey sign-in](enpass.md) for the website sign-in contract.
 ## Builds
 
 - [x] `cargo build` makes the full browser. The Cargo features `bookmarks`, `containers`, `history` and `panels` are on by default.
-- [x] `cargo build --no-default-features` makes the **agent build** for browser-cli agents. It has one flat tab list and no bookmark store, persistent visit history, named containers or tab panel controls. On restore, tabs from different panels and branches retain their order in the single list. The CLI can target all regular tabs but no private tabs (`scripts/agent_check.py`).
+- [x] `cargo build --no-default-features` makes the **agent build** for browser-cli agents. It has one flat tab list and no bookmark store, persistent visit history, named containers or tab panel controls. On restore, tabs from different panels and branches retain their order in the single list. The CLI can target all regular tabs but no private tabs.
   - [x] Normal tabs use the shared WebKit session. Private windows use separate sessions. The agent build omits site routing, container preferences and the container backup category. It does not create `containers.toml`, `bookmarks.json` or `history.jsonl`.
   - [x] Back and Forward work in memory. The tab session saves the current URL, not the navigation list. The agent build omits history search, suggestions, shortcuts and preferences.
-- [x] A build without every default feature uses the app ID and profile directory `browser-agent` (config, data, cache and the shared-tab socket under `$XDG_RUNTIME_DIR/browser-agent/`). It never reads or rewrites the full `browser` profile. Full and `--automation` windows keep the app ID `browser` (`APP_ID` in `main.rs`, `identity_check.py`).
-- [x] The full browser uses the `browser-frost` icon name so themes do not substitute their generic `browser` icon. Agent Browser uses `browser-agent`, an amber version of the same Frost design (`identity_check.py`).
-- [ ] `deploy.sh --agent` builds the agent binary into `target/agent`, installs and enables the persistent `browser-agent` user unit, and restarts it. The unit runs the browser in a headless Cage compositor (no display, no VNC); agents use `browser-cli --browser agent`, including `screenshot`. On agent-server it replaces `browser-chromium.service` and `BROWSER_CLI_BROWSER=agent` makes it the default target. `deploy.sh` and `deploy.sh --halcyon` keep the full `browser-gpui-try` unit.
+- [x] The `--no-default-features` build uses the app ID and profile directory `browser-agent` for config, data and cache, and puts its shared-tab socket under `$XDG_RUNTIME_DIR/browser-agent/`. It does not use the full `browser` profile. Full and `--automation` windows keep the app ID `browser`.
+- [x] The full browser uses the `browser-frost` icon name so themes do not substitute their generic `browser` icon. Agent Browser uses `browser-agent`, an amber version of the same Frost design.
+- [x] `deploy.sh --agent` builds `target/agent/release/browser`, installs and enables the persistent `browser-agent.service` user unit, and restarts it. The unit runs in headless Cage without VNC and supports `browser-cli --browser agent`, including `screenshot`. `deploy.sh` and `deploy.sh --halcyon` still use the transient `browser-gpui-try` unit for the full build.
+
+Acceptance for `fa33284` (2026-12-11): the full and agent builds passed. On `agent-server`, systemd showed `browser-agent.service` active and enabled, with Cage set to use its headless backend. The old `browser-chromium.service`, `browser-vnc.service` and `browser-xvfb.service` units were disabled. `~/.config/environment.d/70-browser-cli.conf` sets `BROWSER_CLI_BROWSER=agent`; `~/.bashrc` sources the file and exports the variable. `target/agent-unit-acceptance/check.log` records a pass against the deployed unit with synthetic pages: two targetable tabs, selector wait, click, Back and Forward, reload, JPEG pixel checks and the agent profile.
+
+[`scripts/build_comparison.py`](../../scripts/build_comparison.py) measures time to first visible frame, idle memory and idle CPU for both builds on fresh blank tabs in private Cage sessions.
 
 ## Automation
 
@@ -652,6 +656,8 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 
 ## Tests asserting this spec
 
+- [`scripts/agent_check.py`](../../scripts/agent_check.py) — exercises the installed CLI against the agent build in a private Cage session, separate from the deployed-unit smoke check.
+- [`scripts/identity_check.py`](../../scripts/identity_check.py) — checks full, automation and agent window IDs, profile separation for ordinary launches, and desktop icons.
 - `scripts/site_connection_check.py --trust-rotation-only` — isolated WPE seat; user click retries one rejected leaf, the same leaf stays rejected for another hostname, and a replacement leaf stays rejected for the approved hostname.
 - `src/engine/site_connection.rs` — unit tests for SHA-256 DER fingerprint formatting, exact failed-URI/fingerprint matching, and unbracketed IPv6 hosts.
 - `scripts/presenter_lifetime_check.py` — private seat; the registry count does not grow after startup during resize and tab churn, and DMA-BUF and FD counts stay bounded.
