@@ -10,10 +10,18 @@ impl Browser {
             Target::Tab(tab) => {
                 self.tab_menu_entries(&self.selection.menu_targets(&self.tree, tab), cx)?
             }
+            #[cfg(feature = "panels")]
             Target::Panel(panel) => self.panel_menu_entries(panel),
             Target::NewTab(panel) => self.new_tab_menu_entries(panel),
+            #[cfg(feature = "panels")]
             Target::Auxiliary(_) => self.auxiliary_menu_entries(),
+            #[cfg(feature = "panels")]
             Target::AddPanel => self.add_panel_menu_entries(),
+            #[cfg(not(feature = "panels"))]
+            Target::Panel(_) | Target::Auxiliary(_) | Target::AddPanel => Menu {
+                tools: Vec::new(),
+                rows: Vec::new(),
+            },
         };
         Some(menu)
     }

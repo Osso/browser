@@ -1,14 +1,25 @@
 //! Panel editor, removal prompt, and runtime policy for editable tab panels.
 
+#[cfg(feature = "panels")]
 mod auxiliary;
+#[cfg(feature = "panels")]
 mod editor;
 #[cfg(feature = "containers")]
 mod identities;
+#[cfg(not(feature = "panels"))]
+mod panels_disabled;
+#[cfg(feature = "panels")]
 mod settings;
+#[cfg(feature = "panels")]
 mod settings_window;
 mod shortcuts;
 mod site_editor;
 
+#[cfg(not(feature = "panels"))]
+pub(super) use panels_disabled::{
+    PanelPopup, PanelSettings, PanelSettingsTarget, is_panel_settings_url,
+};
+#[cfg(feature = "panels")]
 pub(super) use settings::{PanelSettings, PanelSettingsTarget, is_panel_settings_url};
 
 use std::cell::Ref;
@@ -25,6 +36,7 @@ use crate::panel_layout::{Panel, PanelLayout};
 use crate::prefs::PANEL_CONTAINER_PREFS;
 use crate::tabs::{PanelId, Placement};
 
+#[cfg(feature = "panels")]
 pub(super) enum PanelPopup {
     Edit(editor::Editor),
     Auxiliary(auxiliary::AuxiliaryEditor),
@@ -37,6 +49,10 @@ pub(super) enum PanelPopup {
     },
 }
 
+#[cfg(not(feature = "panels"))]
+pub(super) use panels_disabled::PanelPopup as DisabledPanelPopup;
+
+#[cfg(feature = "panels")]
 #[derive(Clone)]
 enum EditTarget {
     Create(Vec<TabId>),
@@ -100,6 +116,12 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(not(feature = "panels"))]
+        {
+            let _ = (id, window, cx);
+            return;
+        }
+        #[cfg(feature = "panels")]
         let Some(destination) = self.routed_panel(id) else {
             return;
         };
@@ -133,6 +155,29 @@ impl Browser {
             .route_tab(current, &tab.url, tab.container.as_deref(), top_level)
     }
 
+    pub(in crate::browser) fn close_panel_duplicates(
+        &mut self,
+        ids: &[TabId],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let duplicates = self.find_panel_duplicates(ids);
+        self.close_tabs_without_children(&duplicates, window, cx);
+    }
+
+    pub(super) fn find_panel_duplicates(&self, ids: &[TabId]) -> Vec<TabId> {
+        let mut seen = std::collections::HashSet::new();
+        ids.iter()
+            .copied()
+            .filter(|id| {
+                self.tabs
+                    .get(id)
+                    .is_some_and(|tab| !seen.insert(tab.url.as_str()))
+            })
+            .collect()
+    }
+
+    #[cfg(feature = "panels")]
     pub(super) fn drop_tab_on_panel(
         &mut self,
         tab: TabId,
@@ -205,6 +250,7 @@ impl Browser {
         }
     }
 
+    #[cfg(feature = "panels")]
     pub(super) fn create_panel_popup(
         &mut self,
         tabs: Vec<TabId>,
@@ -218,6 +264,7 @@ impl Browser {
         self.open_panel_editor(EditTarget::Create(tabs), panel, window, cx);
     }
 
+    #[cfg(feature = "panels")]
     fn next_panel_name(&self) -> String {
         let prefs = self.prefs.borrow();
         let panels = prefs.panel_layout().panels();
@@ -225,6 +272,7 @@ impl Browser {
     }
 
     #[cfg(feature = "bookmarks")]
+    #[cfg(feature = "panels")]
     pub(super) fn create_tab_panel_from_bookmarks_popup(
         &mut self,
         panel: Panel,
@@ -235,6 +283,7 @@ impl Browser {
         self.open_panel_editor(EditTarget::RestoreBookmarks(root), panel, window, cx);
     }
 
+    #[cfg(feature = "panels")]
     pub(super) fn edit_panel_popup(
         &mut self,
         id: PanelId,
@@ -245,12 +294,14 @@ impl Browser {
         self.open_panel_editor(EditTarget::Existing, panel, window, cx);
     }
 
+    #[cfg(feature = "panels")]
     fn panel_edit_draft(&self, id: PanelId) -> Panel {
         let mut panel = self.panel(id).clone();
         panel.default_container = self.panel_default_container(id);
         panel
     }
 
+    #[cfg(feature = "panels")]
     pub(super) fn remove_panel_popup(
         &mut self,
         panel: PanelId,
@@ -263,6 +314,7 @@ impl Browser {
         cx.notify();
     }
 
+    #[cfg(feature = "panels")]
     pub(super) fn close_panel_popup(
         &mut self,
         window: &mut Window,
@@ -276,10 +328,12 @@ impl Browser {
         true
     }
 
+    #[cfg(any(feature = "panels", test))]
     fn panel_layout(&self) -> PanelLayout {
         self.prefs.borrow().panel_layout().clone()
     }
 
+    #[cfg(feature = "panels")]
     fn persist_panel_edit(
         &mut self,
         target: EditTarget,
@@ -312,6 +366,7 @@ impl Browser {
         Ok(())
     }
 
+    #[cfg(feature = "panels")]
     fn finish_panel_creation(
         &mut self,
         panel: PanelId,
@@ -333,6 +388,7 @@ impl Browser {
         self.select_panel(panel, window, cx);
     }
 
+    #[cfg(feature = "panels")]
     pub(super) fn remove_panel(
         &mut self,
         panel: PanelId,
@@ -348,6 +404,7 @@ impl Browser {
         self.remove_panel_with_layout(panel, move_to, layout, window, cx)
     }
 
+    #[cfg(feature = "panels")]
     pub(super) fn remove_panel_with_layout(
         &mut self,
         panel: PanelId,
@@ -383,6 +440,7 @@ impl Browser {
         Ok(())
     }
 
+    #[cfg(feature = "panels")]
     fn finish_panel_removal(
         &mut self,
         panel: PanelId,
@@ -406,6 +464,7 @@ impl Browser {
         }
     }
 
+    #[cfg(feature = "panels")]
     fn relocate_removed_panel(
         &mut self,
         panel: PanelId,
@@ -429,6 +488,7 @@ impl Browser {
         cx.notify();
     }
 
+    #[cfg(feature = "panels")]
     fn forget_removed_panel(&mut self, panel: PanelId) {
         self.panel_tabs.remove(&panel);
         self.manually_hidden_panels.remove(&panel);
@@ -437,6 +497,7 @@ impl Browser {
 }
 
 /// The first "Tabs N" name (N from 1) that no existing panel uses.
+#[cfg(feature = "panels")]
 fn unused_panel_name<'a>(names: impl Iterator<Item = &'a str> + Clone) -> String {
     (1..)
         .map(|index| format!("Tabs {index}"))
@@ -444,7 +505,7 @@ fn unused_panel_name<'a>(names: impl Iterator<Item = &'a str> + Clone) -> String
         .expect("an unused name exists")
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "panels"))]
 mod tests {
     use super::unused_panel_name;
 

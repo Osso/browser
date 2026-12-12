@@ -6,8 +6,14 @@ use crate::tabs::{PanelId, Placement};
 use std::sync::mpsc::SyncSender;
 
 impl Browser {
+    #[cfg(feature = "panels")]
     pub(super) fn agent_panel(&self) -> Option<PanelId> {
         self.prefs.borrow().panel_layout().agent_panel()
+    }
+
+    #[cfg(not(feature = "panels"))]
+    pub(super) fn agent_panel(&self) -> Option<PanelId> {
+        Some(self.active_panel)
     }
 
     pub(super) fn is_agent_tab(&self, id: TabId) -> bool {

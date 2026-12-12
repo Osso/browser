@@ -422,7 +422,10 @@ impl Browser {
         let states = ids
             .iter()
             .filter_map(|&id| {
-                self.panel_settings.remove(&id);
+                #[cfg(feature = "panels")]
+                {
+                    self.panel_settings.remove(&id);
+                }
                 let mut state = self.tabs.remove(&id)?;
                 self.remove_idle_sleep_candidate(id, state.background_since);
                 // A moved background tab keeps its age; a moved foreground tab starts now.

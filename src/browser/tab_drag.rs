@@ -189,6 +189,7 @@ impl Browser {
             {
                 vec![HoverEffect::SwitchPanel(panel)]
             }
+            #[cfg(feature = "panels")]
             HoverTarget::HiddenPanels if !self.hidden_panels_open => {
                 vec![HoverEffect::ShowHiddenPanels]
             }
@@ -231,10 +232,13 @@ impl Browser {
             }
             #[cfg(feature = "bookmarks")]
             HoverEffect::OpenBookmarkPanel(None) => self.show_linked_bookmarks(window, cx),
+            #[cfg(feature = "panels")]
             HoverEffect::ShowHiddenPanels => {
                 self.hidden_panels_open = true;
                 cx.notify();
             }
+            #[cfg(not(feature = "panels"))]
+            HoverEffect::ShowHiddenPanels => {}
             _ => {}
         }
     }

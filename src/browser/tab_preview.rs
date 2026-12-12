@@ -208,7 +208,8 @@ impl Browser {
         let target = self.tab_hover.target.as_ref()?;
         let tabs_visible =
             self.sidebar_view == SidebarView::Tabs && !self.sidebar_is_previewing_or_filtering();
-        let menu_open = self.hidden_panels_open || self.tab_menu.is_some();
+        let menu_open =
+            (cfg!(feature = "panels") && self.hidden_panels_open) || self.tab_menu.is_some();
         if !tabs_visible || menu_open || !self.selection.is_empty() {
             return None;
         }

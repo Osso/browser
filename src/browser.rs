@@ -42,6 +42,10 @@ mod logins;
 mod mouse;
 mod panel_commands;
 mod panel_manager;
+#[cfg(feature = "panels")]
+mod panel_nav;
+#[cfg(not(feature = "panels"))]
+#[path = "panel_nav_disabled.rs"]
 mod panel_nav;
 mod previous_session;
 mod private_windows;
@@ -90,6 +94,7 @@ use config_page::{ConfigEvent, ConfigPage};
 use history_panel::HistoryPanel;
 use logins::Logins;
 pub use logins::NativeLoginSelection;
+#[cfg(feature = "panels")]
 use panel_manager::{PanelPopup, PanelSettings, is_panel_settings_url};
 use panel_nav::NavPopups;
 use sidebar::{DraggedTab, DropMarker};
@@ -159,7 +164,8 @@ const CONFIG_URL: &str = "about:config";
 const CERTIFICATES_URL: &str = "about:certificates";
 
 fn is_internal_url(url: &str) -> bool {
-    matches!(url, CONFIG_URL | CERTIFICATES_URL | GROUP_URL) || is_panel_settings_url(url)
+    matches!(url, CONFIG_URL | CERTIFICATES_URL | GROUP_URL)
+        || (cfg!(feature = "panels") && is_panel_settings_url(url))
 }
 
 /// What the sidebar shows for each tab, from the engine's events.
@@ -283,11 +289,16 @@ pub struct Browser {
     /// Each panel's last active tab, restored when switching to the panel.
     panel_tabs: HashMap<PanelId, TabId>,
     pending_close: Option<PendingClose>,
+    #[cfg(feature = "panels")]
     hidden_panels_open: bool,
     manually_hidden_panels: HashSet<PanelId>,
+    #[cfg(feature = "panels")]
     panel_popup: Option<PanelPopup>,
+    #[cfg(feature = "panels")]
     panel_settings: PanelSettings,
+    #[cfg(feature = "panels")]
     panel_settings_windows: HashMap<WindowId, PanelPopup>,
+    #[cfg(feature = "panels")]
     nav_popups: NavPopups,
     /// Where the dragged tab would land, while a drag is over the sidebar.
     drop_marker: Option<DropMarker>,
@@ -377,11 +388,16 @@ impl Browser {
             active_panel,
             panel_tabs: HashMap::new(),
             pending_close: None,
+            #[cfg(feature = "panels")]
             hidden_panels_open: false,
             manually_hidden_panels: HashSet::new(),
+            #[cfg(feature = "panels")]
             panel_popup: None,
+            #[cfg(feature = "panels")]
             panel_settings: PanelSettings::new(),
+            #[cfg(feature = "panels")]
             panel_settings_windows: HashMap::new(),
+            #[cfg(feature = "panels")]
             nav_popups: NavPopups::default(),
             drop_marker: None,
             sidebar_transfer_drag: false,
@@ -666,6 +682,7 @@ impl Browser {
             .is_some_and(|state| state.commit_uri(uri));
         if changed {
             self.refresh_idle_sleep_tabs([tab], cx);
+            #[cfg(feature = "panels")]
             self.panel_settings.remove(&tab);
             self.route_tab_to_panel(tab, window, cx);
             self.notify_matching_badge(tab, cx);
@@ -1130,7 +1147,10 @@ impl Browser {
         if self.sidebar_view == SidebarView::Tabs && view != SidebarView::Tabs {
             self.remember_tab_panel_before_auxiliary();
         }
-        self.nav_popups = NavPopups::default();
+        #[cfg(feature = "panels")]
+        {
+            self.nav_popups = NavPopups::default();
+        }
         #[cfg(feature = "bookmarks")]
         self.clear_bookmark_subpanel();
         self.sidebar_view = view;
@@ -1231,12 +1251,19 @@ impl Browser {
     /// Shows a panel and activates its last active tab (Sidebery
     /// `activateLastTabOnPanelSwitching`).
     fn select_panel(&mut self, panel: PanelId, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(not(feature = "panels"))]
+        if panel != self.active_panel {
+            return;
+        }
         let from = self.sidebar_destination();
         self.selection.clear();
         self.remember_panel(panel);
         self.clear_tab_hover();
         self.active_panel = panel;
-        self.nav_popups = NavPopups::default();
+        #[cfg(feature = "panels")]
+        {
+            self.nav_popups = NavPopups::default();
+        }
         #[cfg(feature = "bookmarks")]
         self.clear_bookmark_subpanel();
         self.sidebar_view = SidebarView::Tabs;
@@ -1380,6 +1407,7 @@ impl Browser {
                 .config_page
                 .update(cx, |config, cx| config.focus(window, cx)),
             GROUP_URL | CERTIFICATES_URL => self.group_focus.focus(window, cx),
+            #[cfg(feature = "panels")]
             url if is_panel_settings_url(url) => {
                 self.ensure_panel_settings_form(window, cx);
                 self.focus_panel_settings(window, cx);
@@ -1423,6 +1451,7 @@ impl Browser {
         if self.dismiss_tab_interaction(window, cx) {
             return;
         }
+        #[cfg(feature = "panels")]
         if self.hidden_panels_open {
             self.hidden_panels_open = false;
             self.focus_content(window, cx);
@@ -1537,6 +1566,7 @@ impl Browser {
                 })
                 .into_any_element(),
             GROUP_URL => self.render_group_page(cx).into_any_element(),
+            #[cfg(feature = "panels")]
             url if is_panel_settings_url(url) => self.render_panel_settings_page(cx),
             _ if self.is_page_stopped(self.active) => {
                 self.render_stopped_page(cx).into_any_element()

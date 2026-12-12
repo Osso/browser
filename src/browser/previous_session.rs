@@ -116,7 +116,10 @@ impl Browser {
     ) {
         let started = Instant::now();
         let ids = allocate_restored_ids(&self.engine, &saved.tabs);
+        #[cfg(feature = "panels")]
         let panels = RestorePanelIds::new(self.panel_ids(), &saved.active_panel);
+        #[cfg(not(feature = "panels"))]
+        let panels = RestorePanelIds::new(vec![self.active_panel], &saved.active_panel);
         self.active_panel = panels.active;
         let restored = self.decode_restored_tabs(saved.tabs, &ids, &panels);
         self.tabs = restored.states;
@@ -598,5 +601,18 @@ icon = "briefcase"
         let removed = RestorePanelIds::new(vec![2, 1], &saved);
         assert_eq!(removed.active, 2);
         assert_eq!(removed.tab_panel(&saved), 2);
+    }
+
+    #[test]
+    #[cfg(not(feature = "panels"))]
+    fn agent_build_restore_remaps_every_saved_panel_into_the_active_panel_in_order() {
+        // With panels off, restore passes only the active panel id, so tabs
+        // saved under any other panel key fall back to it (none are lost).
+        let active: PanelId = 0;
+        let panels = RestorePanelIds::new(vec![active], "reddit");
+        assert_eq!(panels.active, active);
+        let saved_keys = ["tabs", "reddit", "youtube", "globalcomix", "panel-17"];
+        let landed: Vec<PanelId> = saved_keys.iter().map(|key| panels.tab_panel(key)).collect();
+        assert_eq!(landed, vec![active; saved_keys.len()]);
     }
 }

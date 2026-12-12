@@ -177,28 +177,6 @@ impl Browser {
         self.selection.select_panel(&self.tree, panel);
     }
 
-    pub(in crate::browser) fn close_panel_duplicates(
-        &mut self,
-        ids: &[TabId],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let duplicates = self.find_panel_duplicates(ids);
-        self.close_tabs_without_children(&duplicates, window, cx);
-    }
-
-    pub(super) fn find_panel_duplicates(&self, ids: &[TabId]) -> Vec<TabId> {
-        let mut seen = HashSet::new();
-        ids.iter()
-            .copied()
-            .filter(|id| {
-                self.tabs
-                    .get(id)
-                    .is_some_and(|tab| !seen.insert(tab.url.as_str()))
-            })
-            .collect()
-    }
-
     pub(in crate::browser) fn hide_nav_panel(
         &mut self,
         panel: PanelId,

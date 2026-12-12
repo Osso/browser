@@ -10,6 +10,7 @@ use gpui_kit::*;
 
 use super::appearance::SidebarAppearance;
 use super::mouse::{self, WheelZone};
+#[cfg(feature = "panels")]
 use super::panel_nav::NavMode;
 use super::sidebar_search::{Destination, ResultKey, result_style};
 use super::style::{self, icon, scaled_px};
@@ -160,9 +161,9 @@ impl Browser {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let appearance = &self.sidebar_appearance;
-        let mode = self.nav_mode();
         let contents = self.render_sidebar_contents(window, cx);
-        let body = match mode {
+        #[cfg(feature = "panels")]
+        let body = match self.nav_mode() {
             NavMode::Left => h_flex()
                 .h_full()
                 .child(self.render_sidebar_nav(window, cx))
@@ -173,11 +174,14 @@ impl Browser {
                 .child(self.render_sidebar_nav(window, cx)),
             _ => h_flex().h_full().child(contents),
         };
+        #[cfg(not(feature = "panels"))]
+        let body = h_flex().h_full().child(contents);
         v_flex_full()
             .w(scaled_px(style::SIDEBAR_WIDTH))
-            .when(!mode.is_horizontal(), |sidebar| {
-                sidebar.pt(scaled_px(style::SIDEBAR_TOP))
-            })
+            .when(
+                cfg!(feature = "panels") && !self.nav_mode().is_horizontal(),
+                |sidebar| sidebar.pt(scaled_px(style::SIDEBAR_TOP)),
+            )
             .flex_none()
             .relative()
             .bg(appearance.frame_bg())
@@ -206,9 +210,10 @@ impl Browser {
             .relative()
             .flex_1()
             .min_w_0()
-            .when(self.nav_mode().is_horizontal(), |sidebar| {
-                sidebar.child(self.render_sidebar_nav(window, cx))
-            })
+            .when(
+                cfg!(feature = "panels") && self.nav_mode().is_horizontal(),
+                |sidebar| sidebar.child(self.render_sidebar_nav(window, cx)),
+            )
             .when(
                 !matches!(self.sidebar_destination(), Destination::Tabs(_)),
                 |sidebar| {
@@ -224,6 +229,7 @@ impl Browser {
             .map(|this| match self.sidebar_destination() {
                 Destination::Tabs(panel) => this.child(self.render_tab_sidebar(panel, inline, cx)),
                 #[cfg(feature = "history")]
+                #[cfg(feature = "panels")]
                 Destination::History if self.nav_popups.history_open => this
                     .child(self.render_tab_sidebar(self.active_panel, inline, cx))
                     .child(deferred(self.render_history_subpanel(cx))),
@@ -246,6 +252,11 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(not(feature = "panels"))]
+        {
+            let _ = (event, target, window, cx);
+            return;
+        }
         if event.bounds.contains(&event.event.position) {
             self.set_drop_marker(None, cx);
             self.update_drag_hover(target, event.bounds, window, cx);
@@ -543,7 +554,7 @@ impl Browser {
         let position = event.event.position;
         let over_row = event.bounds.contains(&position)
             && self.commands.scroll.viewport_bounds().contains(&position);
-        if !over_row || self.hidden_panels_open {
+        if !over_row || (cfg!(feature = "panels") && self.hidden_panels_open) {
             return;
         }
         let zone = zone_at(event.bounds, position.y);

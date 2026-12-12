@@ -82,12 +82,17 @@ impl From<Scalar> for PrefValue {
 }
 
 impl Prefs {
-    #[cfg(feature = "containers")]
-    pub const BACKUP_CATEGORIES: [&str; 7] = [
-        SETTINGS, LAYOUT, STYLE, SHORTCUTS, CONTAINERS, MENUS, FAVICONS,
+    pub const BACKUP_CATEGORIES: &'static [&'static str] = &[
+        SETTINGS,
+        #[cfg(feature = "panels")]
+        LAYOUT,
+        STYLE,
+        SHORTCUTS,
+        #[cfg(feature = "containers")]
+        CONTAINERS,
+        MENUS,
+        FAVICONS,
     ];
-    #[cfg(not(feature = "containers"))]
-    pub const BACKUP_CATEGORIES: [&str; 6] = [SETTINGS, LAYOUT, STYLE, SHORTCUTS, MENUS, FAVICONS];
 
     pub fn local_path(&self) -> &Path {
         &self.path
@@ -271,7 +276,9 @@ impl RestoredAssets {
 fn category_of(entry: &PrefEntry) -> &'static str {
     match entry.name {
         "sidebar.style_variables" | "sidebar.group_style_variables" => STYLE,
+        #[cfg(feature = "panels")]
         "sidebar.nav_layout" => LAYOUT,
+        #[cfg(feature = "panels")]
         name if name.starts_with("panels.") => LAYOUT,
         name if name.starts_with("menu.") => MENUS,
         #[cfg(feature = "containers")]
@@ -303,6 +310,7 @@ mod tests {
     };
 
     #[test]
+    #[cfg(feature = "panels")]
     fn preferences_fall_into_their_backup_categories() {
         for (name, category) in [
             ("sidebar.style_variables", STYLE),
@@ -322,6 +330,7 @@ mod tests {
     use std::path::Path;
 
     #[test]
+    #[cfg(feature = "panels")]
     fn restoring_the_layout_section_rewrites_a_layout_only_change() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("prefs.toml");
@@ -346,6 +355,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "panels")]
     fn sections_accept_only_their_own_preferences_and_skip_default_values() {
         let directory = tempfile::tempdir().unwrap();
         let mut prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();
@@ -377,6 +387,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "panels")]
     fn misplaced_missing_invalid_layouts_and_shortcut_conflicts_are_rejected() {
         let directory = tempfile::tempdir().unwrap();
         let mut prefs = Prefs::load(directory.path().join("prefs.toml")).unwrap();

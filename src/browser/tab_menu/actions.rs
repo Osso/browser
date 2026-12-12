@@ -73,14 +73,19 @@ impl Browser {
                 self.link_bookmark_folder(panel, None, window, cx)
             }
             Action::Move(panel) => self.move_menu_tabs(ids, panel, window, cx),
+            #[cfg(feature = "panels")]
             Action::MoveToNewPanel => self.create_panel_popup(ids.to_vec(), window, cx),
+            #[cfg(feature = "panels")]
             Action::NewPanel => self.create_panel_popup(Vec::new(), window, cx),
+            #[cfg(feature = "panels")]
             Action::EditPanel(panel) => self.open_panel_settings_window(
                 super::super::panel_manager::PanelSettingsTarget::Tabs(panel),
                 window,
                 cx,
             ),
+            #[cfg(feature = "panels")]
             Action::EditPanelInSidebar(panel) => self.edit_panel_popup(panel, window, cx),
+            #[cfg(feature = "panels")]
             Action::RemovePanel(panel) => self.remove_panel_popup(panel, window, cx),
             Action::MoveToNewWindow => self.move_tabs_to_new_window(ids, window, cx),
             Action::ChooseWindow => self.open_window_picker(
@@ -125,6 +130,14 @@ impl Browser {
             Action::NewInContainer(_) | Action::CreateContainer | Action::ManageContainers => {
                 unreachable!("not a tab menu action")
             }
+            #[cfg(not(feature = "panels"))]
+            Action::MoveToNewPanel
+            | Action::NewPanel
+            | Action::EditPanel(_)
+            | Action::EditPanelInSidebar(_)
+            | Action::RemovePanel(_)
+            | Action::SelectAll(_)
+            | Action::HidePanel(_) => unreachable!("not a tab menu action"),
             Action::Color(color) => self.color_tabs(ids, color),
             Action::Sort(key, reverse) => self.sort_tabs(ids, key, reverse, false),
             Action::SortTree(key, reverse) => self.sort_tabs(ids, key, reverse, true),
@@ -142,9 +155,11 @@ impl Browser {
             Action::Group => self.group_tabs(ids, false, window, cx),
             Action::Flatten => self.tree.flatten(ids),
             Action::Close => self.close_menu_tabs(ids, window, cx),
+            #[cfg(feature = "panels")]
             Action::SelectAll(panel) => self.select_all_panel_tabs(panel, window, cx),
             Action::Collapse(panel) => self.collapse_tab_branches(panel, cx),
             Action::CloseDuplicates => self.close_panel_duplicates(ids, window, cx),
+            #[cfg(feature = "panels")]
             Action::HidePanel(panel) => self.hide_nav_panel(panel, window, cx),
             Action::EditMenu(pref) => self.edit_menu_layout(pref, window, cx),
             Action::CopyTemplate(template) => self.copy_tab_text(ids, &template, cx),
