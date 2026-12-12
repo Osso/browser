@@ -30,7 +30,10 @@ cargo build --release --bins $features --target-dir "$target"
 python3 scripts/build_browser_tls.py --target-dir "$target"
 # The theme can override the generic icon name "browser". Use the desktop entry's name.
 icon=$(awk -F= '$1 == "Icon" {print $2}' "assets/$app.desktop")
-install -Dm644 "assets/$app.svg" ~/.local/share/icons/hicolor/scalable/apps/"${icon:?Missing desktop icon name}.svg"
+theme="$HOME/.local/share/icons/hicolor"
+install -Dm644 "assets/$app.svg" "$theme/scalable/apps/${icon:?Missing desktop icon name}.svg"
+# GTK compares the theme root's timestamp with icon-theme.cache, not the subdirectory's.
+touch "$theme"
 install -Dm644 "assets/$app.desktop" ~/.local/share/applications/"$app.desktop"
 
 if [ "$app" = browser-agent ]; then
