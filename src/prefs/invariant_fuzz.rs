@@ -5,6 +5,7 @@ use std::collections::HashSet;
 
 const SEEDS: u64 = 320;
 const STEPS: usize = 30;
+#[cfg(all(feature = "panels", feature = "containers"))]
 const CONTAINERS: &[&str] = &["work", "personal"];
 const SHORTCUTS: &[&str] = &[
     "",
@@ -47,8 +48,11 @@ impl Rng {
 enum Operation {
     Set(&'static str, PrefValue),
     Reset(String),
+    #[cfg(all(feature = "panels", feature = "containers"))]
     SavePanelLayout(PanelId, &'static str),
+    #[cfg(feature = "panels")]
     SaveNavOrder(&'static str),
+    #[cfg(all(feature = "panels", feature = "containers"))]
     ClearPanelContainer(&'static str),
 }
 
@@ -57,6 +61,7 @@ impl Operation {
         match self {
             Self::Set(key, value) => prefs.set(key, value.clone()),
             Self::Reset(key) => prefs.reset(key),
+            #[cfg(all(feature = "panels", feature = "containers"))]
             Self::SavePanelLayout(id, container) => {
                 let mut layout = prefs.panel_layout().clone();
                 let mut panel = layout.find(*id).unwrap().clone();
@@ -64,7 +69,9 @@ impl Operation {
                 layout.update(panel);
                 prefs.save_panel_layout(layout)
             }
+            #[cfg(feature = "panels")]
             Self::SaveNavOrder(tokens) => prefs.save_nav_order((*tokens).into()),
+            #[cfg(all(feature = "panels", feature = "containers"))]
             Self::ClearPanelContainer(container) => prefs.clear_panel_container(container),
         }
     }
@@ -90,14 +97,19 @@ impl Fuzz {
             0..=3 => self.scalar_edit(),
             4..=6 => self.shortcut_edit(),
             7 | 8 => self.reset(prefs),
+            #[cfg(all(feature = "panels", feature = "containers"))]
             9 => Operation::SavePanelLayout(self.rng.below(4), self.rng.pick(CONTAINERS)),
+            #[cfg(feature = "panels")]
             10 => Operation::SaveNavOrder(self.rng.pick(&[
                 DEFAULT_NAV_LAYOUT,
                 "panel-2 panels settings",
                 "panel-1 panel-0 panels search",
                 "panels unknown",
             ])),
+            #[cfg(all(feature = "panels", feature = "containers"))]
             _ => Operation::ClearPanelContainer(self.rng.pick(CONTAINERS)),
+            #[cfg(not(all(feature = "panels", feature = "containers")))]
+            _ => self.scalar_edit(),
         }
     }
 
@@ -105,6 +117,7 @@ impl Fuzz {
         let pref = match self.rng.below(4) {
             0 => find_pref(self.rng.pick(&[
                 menu::TAB_LAYOUT,
+                #[cfg(feature = "panels")]
                 menu::PANEL_LAYOUT,
                 #[cfg(feature = "bookmarks")]
                 menu::BOOKMARK_LAYOUT,
@@ -112,6 +125,7 @@ impl Fuzz {
                 menu::BOOKMARK_PANEL_LAYOUT,
             ]))
             .unwrap(),
+            #[cfg(all(feature = "panels", feature = "containers"))]
             1 => find_pref(self.rng.pick(&PANEL_CONTAINER_PREFS)).unwrap(),
             _ => self.rng.pick(&self.scalar),
         };
@@ -127,6 +141,7 @@ impl Fuzz {
         // Revisit a few bindings often enough to exercise conflicts and resets.
         let key = if self.rng.below(2) == 0 {
             self.rng.pick(&[
+                #[cfg(feature = "panels")]
                 "shortcuts.next_panel",
                 "shortcuts.new_tab_on_panel",
                 "shortcuts.fold_branch",
@@ -189,7 +204,9 @@ fn random_string_value(rng: &mut Rng, key: &str) -> PrefValue {
     }
     let texts = match key {
         NAV_LAYOUT => &[DEFAULT_NAV_LAYOUT, "panel-1 panels settings", "oops"][..],
+        #[cfg(feature = "containers")]
         menu::IGNORE_CONTAINERS => &["work, /personal/", "/[/", ""][..],
+        #[cfg(all(feature = "panels", feature = "containers"))]
         _ if PANEL_CONTAINER_PREFS.contains(&key) => CONTAINERS,
         _ => &["", "text with \"quotes\"", "two\nlines", "café"][..],
     };

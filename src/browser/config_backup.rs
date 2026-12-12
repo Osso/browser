@@ -207,17 +207,6 @@ impl SavedSection {
         }
         values.retain(|name, _| find_pref(name).is_none_or(|entry| category_of(entry) != category));
         for (name, value) in self.preferences {
-            // Full-build backups may carry history preferences that this
-            // agent build does not register; skip them instead of failing
-            // the whole restore.
-            #[cfg(not(feature = "history"))]
-            if name.starts_with("history.")
-                || name == "search.history_shortcut"
-                || name == "sidebar.history_subpanel"
-                || name == "sidebar.subpanel_history"
-            {
-                continue;
-            }
             let entry = find_pref(&name)
                 .filter(|entry| category_of(entry) == category)
                 .ok_or_else(|| format!("Unknown preference {name:?} in {category}."))?;
@@ -304,10 +293,9 @@ fn check_categories(categories: &[&str]) -> Result<(), String> {
 mod tests {
     #[cfg(feature = "containers")]
     use super::CONTAINERS;
-    use super::{
-        FAVICONS, LAYOUT, MENUS, PrefValue, Prefs, SETTINGS, SHORTCUTS, STYLE, category_of,
-        find_pref,
-    };
+    use super::{FAVICONS, MENUS, PrefValue, Prefs, SETTINGS, STYLE};
+    #[cfg(feature = "panels")]
+    use super::{LAYOUT, SHORTCUTS, category_of, find_pref};
 
     #[test]
     #[cfg(feature = "panels")]
@@ -325,7 +313,9 @@ mod tests {
     }
     #[cfg(feature = "containers")]
     use crate::containers::{Container, Containers};
+    #[cfg(feature = "panels")]
     use crate::panel_layout::Panel;
+    #[cfg(feature = "panels")]
     use serde_json::{Value, json};
     use std::path::Path;
 

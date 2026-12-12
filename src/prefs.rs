@@ -13,7 +13,10 @@ mod mouse;
 mod shortcuts;
 pub(crate) use shortcuts::shortcut_for_event;
 
-use crate::panel_layout::{DEFAULT_NAV_LAYOUT, Panel, PanelLayout, nav_items};
+#[cfg(feature = "panels")]
+use crate::panel_layout::Panel;
+use crate::panel_layout::{DEFAULT_NAV_LAYOUT, PanelLayout, nav_items};
+#[cfg(feature = "panels")]
 use crate::tabs::PanelId;
 
 const NAV_LAYOUT: &str = "sidebar.nav_layout";
@@ -133,9 +136,6 @@ const fn panel_container_pref(name: &'static str) -> PrefEntry {
 #[path = "browser/appearance_prefs.rs"]
 mod appearance;
 #[cfg(feature = "bookmarks")]
-mod bookmarks;
-#[cfg(not(feature = "bookmarks"))]
-#[path = "bookmarks_disabled.rs"]
 mod bookmarks;
 
 static PREFS: &[PrefEntry] = &[
@@ -551,6 +551,7 @@ impl Prefs {
         &self.panel_layout
     }
 
+    #[cfg(feature = "panels")]
     pub fn save_panel_layout(&mut self, layout: PanelLayout) -> Result<(), String> {
         layout.validate()?;
         write_preferences(&self.path, &self.modified, &layout)?;
@@ -558,6 +559,7 @@ impl Prefs {
         Ok(())
     }
 
+    #[cfg(feature = "panels")]
     pub(crate) fn save_nav_order(&mut self, tokens: String) -> Result<(), String> {
         let items = nav_items(&tokens)?;
         let mut layout = self.panel_layout.clone();
@@ -574,6 +576,7 @@ impl Prefs {
         Ok(())
     }
 
+    #[cfg(feature = "panels")]
     pub(crate) fn route_tab(
         &self,
         current: PanelId,
@@ -582,8 +585,6 @@ impl Prefs {
         #[cfg(not(feature = "containers"))] _container: Option<&str>,
         top_level: bool,
     ) -> Option<PanelId> {
-        #[cfg(feature = "containers")]
-        let container = container;
         #[cfg(not(feature = "containers"))]
         let container = None::<&str>;
         self.panel_layout
@@ -606,6 +607,7 @@ impl Prefs {
         Ok(())
     }
 
+    #[cfg(feature = "panels")]
     pub fn save_panel_definition(&mut self, mut panel: Panel) -> Result<(), String> {
         if self.panel_layout.find(panel.id).is_none() {
             return Err("This panel no longer exists.".into());
@@ -674,7 +676,7 @@ impl Prefs {
 }
 
 fn flat_list_preference(name: &str) -> bool {
-    !name.contains("panel")
+    !name.to_ascii_lowercase().contains("panel")
         && !name.starts_with("sidebar.nav_")
         && !matches!(
             name,
@@ -715,7 +717,14 @@ fn parse_preferences(contents: &str, path: &Path) -> Result<ParsedPreferences, S
     let mut table: toml::Table = contents
         .parse()
         .map_err(|error| format!("parse {}: {error}", path.display()))?;
-    let layout = parse_panel_layout(table.remove(PANEL_LAYOUT))
+    let raw_layout = table.remove(PANEL_LAYOUT);
+    #[cfg(not(feature = "panels"))]
+    let layout = {
+        drop(raw_layout);
+        PanelLayout::default()
+    };
+    #[cfg(feature = "panels")]
+    let layout = parse_panel_layout(raw_layout)
         .map_err(|error| format!("parse {} {PANEL_LAYOUT}: {error}", path.display()))?;
     let mut flattened = BTreeMap::new();
     flatten_table(&table, "", &mut flattened);
@@ -727,6 +736,7 @@ fn parse_preferences(contents: &str, path: &Path) -> Result<ParsedPreferences, S
     Ok((values, layout))
 }
 
+#[cfg(feature = "panels")]
 fn parse_panel_layout(raw: Option<toml::Value>) -> Result<PanelLayout, String> {
     let Some(raw) = raw else {
         return Ok(PanelLayout::default());
@@ -870,7 +880,7 @@ fn serialize_preferences(
         };
         table.insert(name.clone(), raw);
     }
-    if layout != &PanelLayout::default() {
+    if cfg!(feature = "panels") && layout != &PanelLayout::default() {
         let layout = toml::Value::try_from(layout)
             .map_err(|error| format!("serialize {PANEL_LAYOUT}: {error}"))?;
         table.insert(PANEL_LAYOUT.into(), layout);
@@ -938,6 +948,7 @@ mod tests {
         }
     }
 
+    #[cfg(all(feature = "panels", feature = "containers"))]
     #[test]
     fn panel_edit_survives_scalar_preference_writes_and_reload() {
         use crate::panel_layout::{Panel, PanelIcon};
@@ -988,6 +999,7 @@ mod tests {
         assert!(!loaded.bool("sidebar.nav_counts"));
     }
 
+    #[cfg(all(feature = "panels", feature = "containers"))]
     #[test]
     fn clearing_builtin_panel_container_persists_only_that_override() {
         let directory = tempfile::tempdir().unwrap();
@@ -1012,6 +1024,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "panels")]
     #[test]
     fn saving_deleted_panel_is_rejected_without_changing_preferences() {
         let directory = tempfile::tempdir().unwrap();
@@ -1030,6 +1043,7 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), original);
     }
 
+    #[cfg(feature = "panels")]
     #[test]
     fn routing_ties_follow_loaded_and_live_nav_layout() {
         let dir = tempfile::tempdir().unwrap();
@@ -1163,10 +1177,12 @@ mod tests {
         let path = directory.path().join("prefs.toml");
         for (contents, context) in [
             ("[history", format!("parse {}:", path.display())),
+            #[cfg(feature = "panels")]
             (
                 "panel_layout = true",
                 format!("parse {} panel_layout:", path.display()),
             ),
+            #[cfg(feature = "panels")]
             (
                 "[panel_layout]\nnext_id = 1\npanels = []",
                 format!("parse {} panel_layout:", path.display()),
@@ -1329,6 +1345,7 @@ mod tests {
         }
     }
 
+    #[cfg(all(feature = "panels", feature = "containers"))]
     #[test]
     fn panel_defaults_are_independent_and_optional() {
         let temp = TempDir::new();
@@ -1428,7 +1445,7 @@ default_engine = "g"
         assert_eq!(reloaded.str("search.default_engine"), "g");
     }
 
-    #[cfg(feature = "bookmarks")]
+    #[cfg(all(feature = "panels", feature = "bookmarks", feature = "containers"))]
     #[test]
     fn container_cleanup_persists_legacy_and_converted_panel_settings_together() {
         use crate::panel_layout::{AuxiliaryPanel, AuxiliaryPanelKind, Panel};
@@ -1486,6 +1503,7 @@ default_engine = "g"
         }
     }
 
+    #[cfg(feature = "panels")]
     #[test]
     fn saving_default_nav_order_removes_the_override_immediately() {
         let directory = tempfile::tempdir().unwrap();
@@ -1509,6 +1527,7 @@ default_engine = "g"
         assert!(saved.contains_key(PANEL_LAYOUT));
     }
 
+    #[cfg(feature = "panels")]
     #[test]
     fn failing_to_save_nav_order_preserves_the_layout_and_tokens() {
         let temp = TempDir::new();
@@ -1541,6 +1560,7 @@ default_engine = "g"
         assert_eq!(order(&reloaded), [1, 0, 2, 3, 4]);
     }
 
+    #[cfg(feature = "panels")]
     #[test]
     fn unrepresentable_panel_layout_preserves_live_and_saved_preferences() {
         let directory = tempfile::tempdir().unwrap();
