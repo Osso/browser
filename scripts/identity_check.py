@@ -23,19 +23,19 @@ def require(condition, detail):
         raise AssertionError(detail)
 
 
-def check_assets(app_id):
+def check_assets(app_id, icon):
     """The desktop entry named after the app ID points at that app's own icon."""
     desktop = configparser.ConfigParser(interpolation=None)
     desktop.read(ROOT / f"assets/{app_id}.desktop")
     entry = desktop["Desktop Entry"]
-    require(entry["Icon"] == app_id, f"{app_id}.desktop icon: {entry['Icon']!r}")
+    require(entry["Icon"] == icon, f"{app_id}.desktop icon: {entry['Icon']!r}")
     require(entry["StartupWMClass"] == app_id, f"{app_id}.desktop StartupWMClass")
     return (ROOT / f"assets/{app_id}.svg").read_text()
 
 
 def check_recolored_icon():
-    full = check_assets("browser")
-    agent = check_assets("browser-agent")
+    full = check_assets("browser", "browser-frost")
+    agent = check_assets("browser-agent", "browser-agent")
     require(COLOR.sub("#", full) == COLOR.sub("#", agent), "agent icon shape differs")
     require(
         set(COLOR.findall(full)).isdisjoint(COLOR.findall(agent)),

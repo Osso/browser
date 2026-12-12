@@ -3,6 +3,6 @@ Type=Application
 Name=Browser
 Comment=GPUI and WPE WebKit browser with a Sidebery-style sidebar
 Exec=/syncthing/Sync/Projects/apps/browser/target/release/browser
-Icon=browser
+Icon=browser-frost
 StartupWMClass=browser
 Categories=Network;

@@ -28,9 +28,9 @@ case "$#:${1-}" in
 esac
 cargo build --release --bins $features --target-dir "$target"
 python3 scripts/build_browser_tls.py --target-dir "$target"
-# The bar finds the window icon through the desktop file named after the
-# app_id (APP_ID in src/app_id.rs: "browser", or "browser-agent" for the agent build).
-install -Dm644 "assets/$app.svg" ~/.local/share/icons/hicolor/scalable/apps/"$app.svg"
+# The theme can override the generic icon name "browser". Use the desktop entry's name.
+icon=$(awk -F= '$1 == "Icon" {print $2}' "assets/$app.desktop")
+install -Dm644 "assets/$app.svg" ~/.local/share/icons/hicolor/scalable/apps/"${icon:?Missing desktop icon name}.svg"
 install -Dm644 "assets/$app.desktop" ~/.local/share/applications/"$app.desktop"
 
 if [ "$app" = browser-agent ]; then
