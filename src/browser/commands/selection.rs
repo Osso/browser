@@ -249,11 +249,9 @@ impl Browser {
         if self.activate_shortcut_popup(window, cx) {
             return;
         }
+        #[cfg(feature = "panels")]
         if let Some(destination) = self.selected_destination() {
-            #[cfg(feature = "panels")]
-            {
-                self.hidden_panels_open = false;
-            }
+            self.hidden_panels_open = false;
             self.reset_sidebar_selection(cx);
             self.activate_panel_target(destination, window, cx);
             return;

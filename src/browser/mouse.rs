@@ -13,15 +13,19 @@ use crate::engine::{Command, TabId};
 #[cfg(feature = "panels")]
 use crate::panel_layout::NewTabButton;
 use crate::prefs::Prefs;
+#[cfg(feature = "panels")]
+use crate::tabs::Direction;
 #[cfg(any(feature = "panels", feature = "bookmarks"))]
 use crate::tabs::PanelId;
-use crate::tabs::{Direction, Placement};
+use crate::tabs::Placement;
 
 mod selection;
 mod wheel;
 
+#[cfg(feature = "panels")]
+use wheel::PanelWheel;
+use wheel::WheelAxis;
 pub(super) use wheel::WheelZone;
-use wheel::{PanelWheel, WheelAxis};
 
 const HOLD_SLOP: f32 = 6.;
 
@@ -29,6 +33,7 @@ const HOLD_SLOP: f32 = 6.;
 pub(super) struct SidebarMouse {
     horizontal: WheelAxis,
     vertical: WheelAxis,
+    #[cfg(feature = "panels")]
     panel_wheel: PanelWheel,
     pub(super) preselected: Option<TabId>,
     tab_cycle_paused_until: Option<Instant>,
@@ -382,7 +387,9 @@ impl Browser {
         let (key, position) = click.prefs();
         let action = self.prefs.borrow().str(key).to_owned();
         match action.as_str() {
+            #[cfg(feature = "panels")]
             "prev" => self.step_panel(Direction::Previous, false, false, window, cx),
+            #[cfg(feature = "panels")]
             "next" => self.step_panel(Direction::Next, false, false, window, cx),
             "expand" => self.toggle_active_branch(cx),
             "parent" => self.activate_parent(window, cx),

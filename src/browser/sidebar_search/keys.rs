@@ -1,10 +1,12 @@
 use gpui_kit::*;
 
 use super::{Browser, Destination, Direction, ResultKey, next_result};
+#[cfg(any(test, feature = "panels"))]
 use crate::browser::commands::PanelShortcutTarget;
 use crate::browser::sidebar::reveal_tab_list_item;
 use crate::browser::style::{self, scaled_px};
 use crate::browser::tab_menu::Target;
+#[cfg(any(test, feature = "panels"))]
 use crate::settings::SearchShortcut;
 
 impl Browser {
@@ -118,6 +120,12 @@ impl Browser {
             self.open_search_result_menu(window, cx);
             return;
         }
+        #[cfg(feature = "panels")]
+        self.preview_search_shortcut(key, cx);
+    }
+
+    #[cfg(feature = "panels")]
+    fn preview_search_shortcut(&mut self, key: &Keystroke, cx: &mut Context<Self>) {
         let destination = {
             let prefs = self.prefs.borrow();
             [
@@ -141,6 +149,7 @@ impl Browser {
         self.refresh_search_results(cx);
     }
 
+    #[cfg(feature = "panels")]
     fn next_search_panel_preview(&self, view: Destination) -> Option<PanelShortcutTarget> {
         let current = self.current_panel_target();
         let launcher = PanelShortcutTarget::View(view);
@@ -248,6 +257,7 @@ fn search_menu_origin() -> Point<Pixels> {
     point(scaled_px(style::MARGIN), scaled_px(y))
 }
 
+#[cfg(any(test, feature = "panels"))]
 fn next_auxiliary_preview(
     mut panels: impl Iterator<Item = PanelShortcutTarget>,
     current: PanelShortcutTarget,
@@ -270,6 +280,7 @@ fn opens_result_menu(key: &Keystroke) -> bool {
     key.key == "menu" || (key.key == "f10" && key.modifiers.shift)
 }
 
+#[cfg(any(test, feature = "panels"))]
 fn shortcut_matches(preference: &str, key: &Keystroke) -> bool {
     let Some(shortcut) = SearchShortcut::parse(preference) else {
         return false;

@@ -246,14 +246,15 @@ impl Browser {
     }
 
     pub(super) fn search_tab_ids(&self) -> Vec<TabId> {
-        self.search_results()
-            .into_iter()
-            .filter_map(|(_, key)| match key {
-                ResultKey::Tab(id) => Some(id),
-                #[cfg(feature = "bookmarks")]
-                ResultKey::Bookmark(_) => None,
-            })
-            .collect()
+        let results = self.search_results().into_iter();
+        #[cfg(feature = "bookmarks")]
+        let tabs = results.filter_map(|(_, key)| match key {
+            ResultKey::Tab(id) => Some(id),
+            ResultKey::Bookmark(_) => None,
+        });
+        #[cfg(not(feature = "bookmarks"))]
+        let tabs = results.map(|(_, ResultKey::Tab(id))| id);
+        tabs.collect()
     }
 
     pub(super) fn sidebar_search_visible(&self) -> bool {
@@ -383,6 +384,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         let to = self.current_destination();
+        #[cfg(feature = "panels")]
         self.remember_shown_panel(from);
         let was_preview = self.sidebar_search.preview.take().is_some();
         let same_tab_panel = from == to && matches!(to, Destination::Tabs(_));
@@ -507,6 +509,7 @@ impl Browser {
     pub(super) fn activate_search_result(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sidebar_search.pending = None;
         self.apply_sidebar_query(cx);
+        #[cfg(feature = "panels")]
         if matches!(self.sidebar_search.query, Query::Panel(_)) {
             if let Some(destination) = self.sidebar_search.preview {
                 self.clear_sidebar_search(window, cx);
@@ -527,6 +530,7 @@ impl Browser {
         if let Some((_, key)) = result {
             self.open_search_result(key, window, cx);
         } else {
+            #[cfg(feature = "panels")]
             self.find_tab_in_another_panel(window, cx);
         }
     }
@@ -625,6 +629,7 @@ impl Browser {
         }
     }
 
+    #[cfg(feature = "panels")]
     fn find_tab_in_another_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Destination::Tabs(active) = self.sidebar_destination() else {
             return;

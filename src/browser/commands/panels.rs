@@ -119,14 +119,6 @@ impl Browser {
         cx.notify();
     }
 
-    pub(in crate::browser) fn shown_tab_list(&self) -> &ListState {
-        if self.sidebar_search.needle().is_some() {
-            &self.sidebar_search.tab_list
-        } else {
-            &self.commands.scroll
-        }
-    }
-
     fn scroll_tab_list(&self, direction: Direction) {
         let list = self.shown_tab_list();
         match direction {

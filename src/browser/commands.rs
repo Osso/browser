@@ -21,9 +21,6 @@ mod group;
 mod links;
 #[cfg(feature = "panels")]
 mod panels;
-#[cfg(not(feature = "panels"))]
-#[path = "commands/panels_disabled.rs"]
-mod panels;
 mod scopes;
 mod selection;
 mod tree;
@@ -94,7 +91,9 @@ pub(super) struct CommandState {
     pub(super) scroll: ListState,
     #[cfg(feature = "panels")]
     pub(super) picker_scroll: ScrollHandle,
+    #[cfg(feature = "panels")]
     shown_panel: Option<PanelShortcutTarget>,
+    #[cfg(feature = "panels")]
     previous_shown_panel: Option<PanelShortcutTarget>,
     previous_tab_panel: Option<PanelId>,
     activation: Timeline,
@@ -120,7 +119,9 @@ impl Default for CommandState {
             ),
             #[cfg(feature = "panels")]
             picker_scroll: ScrollHandle::new(),
+            #[cfg(feature = "panels")]
             shown_panel: None,
+            #[cfg(feature = "panels")]
             previous_shown_panel: None,
             previous_tab_panel: None,
             activation: Timeline::default(),
@@ -165,7 +166,7 @@ impl Browser {
             "loop_panels_backwards" => self.loop_panels(Direction::Previous, window, cx),
             #[cfg(feature = "panels")]
             "switch_to_prev_panel" => self.switch_to_previous_panel(window, cx),
-            #[cfg(feature = "bookmarks")]
+            #[cfg(all(feature = "bookmarks", feature = "panels"))]
             "open_bookmarks_sub_panel" => self.open_bookmarks_shortcut(window, cx),
             "search" => self.open_sidebar_search(window, cx),
             "new_tab_on_panel" => self.open_panel_tab(
@@ -285,6 +286,14 @@ impl Browser {
         }
     }
 
+    pub(in crate::browser) fn shown_tab_list(&self) -> &ListState {
+        if self.sidebar_search.needle().is_some() {
+            &self.sidebar_search.tab_list
+        } else {
+            &self.commands.scroll
+        }
+    }
+
     fn open_sidebar_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.commands.sidebar_open = true;
         self.start_sidebar_search(window, cx);
@@ -349,6 +358,7 @@ impl Browser {
         self.panel_ids().get(index).copied()
     }
 
+    #[cfg(feature = "panels")]
     pub(super) fn remember_shown_panel(&mut self, from: Destination) {
         let target = self.shown_panel_target();
         let previous = self.commands.shown_panel.replace(target);

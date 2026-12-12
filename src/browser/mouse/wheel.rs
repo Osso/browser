@@ -81,12 +81,14 @@ impl WheelThreshold {
     }
 }
 
+#[cfg(any(test, feature = "panels"))]
 #[derive(Default)]
 pub(super) struct PanelWheel {
     last_switch: Option<Instant>,
     last_horizontal: Option<(Instant, Direction)>,
 }
 
+#[cfg(any(test, feature = "panels"))]
 impl PanelWheel {
     fn allows(
         &mut self,
@@ -205,6 +207,7 @@ impl Browser {
         if horizontal {
             self.scroll_horizontal(input, now, window, cx);
         } else if zone == WheelZone::Navigation {
+            #[cfg(feature = "panels")]
             self.scroll_navigation(input, now, window, cx);
         } else if zone != WheelZone::OtherPanel {
             self.scroll_tabs(input, event, now, window, cx);
@@ -221,6 +224,7 @@ impl Browser {
         let prefs = self.prefs.borrow();
         let action = prefs.str("mouse.hScrollAction").to_owned();
         let threshold = WheelThreshold::read(&prefs, true);
+        #[cfg(feature = "panels")]
         let single = prefs.bool("mouse.onePanelSwitchPerScroll");
         drop(prefs);
         if action == "none" {
@@ -232,12 +236,14 @@ impl Browser {
         }
         let direction = wheel_direction(input.amount);
         if action == "switch_panels" {
+            #[cfg(feature = "panels")]
             self.scroll_panels(direction, now, single.then_some(direction), window, cx);
         } else {
             self.step_activation(direction, false, window, cx);
         }
     }
 
+    #[cfg(feature = "panels")]
     fn scroll_navigation(
         &mut self,
         input: WheelDelta,
@@ -254,6 +260,7 @@ impl Browser {
         }
     }
 
+    #[cfg(feature = "panels")]
     fn scroll_panels(
         &mut self,
         direction: Direction,
@@ -262,9 +269,6 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !cfg!(feature = "panels") {
-            return;
-        }
         let delay = duration(&self.prefs.borrow(), "mouse.navSwitchPanelsDelay");
         if self.mouse.panel_wheel.allows(now, delay, single) {
             self.step_panel(direction, true, false, window, cx);
