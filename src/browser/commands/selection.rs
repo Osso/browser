@@ -186,22 +186,16 @@ impl Browser {
     }
 
     fn step_shortcut_popup(&mut self, direction: Direction, cx: &mut Context<Self>) -> bool {
-        if self.step_window_picker(direction == Direction::Next, cx)
-            || self.step_menu_choice(direction, cx)
-        {
-            return true;
-        }
+        let handled = self.step_window_picker(direction == Direction::Next, cx)
+            || self.step_menu_choice(direction, cx);
         #[cfg(feature = "bookmarks")]
-        if self.step_bookmark_menu(direction, cx) {
-            return true;
-        }
+        let handled = handled || self.step_bookmark_menu(direction, cx);
         #[cfg(feature = "history")]
-        {
-            self.history_panel
-                .update(cx, |history, cx| history.step_history_menu(direction, cx))
-        }
-        #[cfg(not(feature = "history"))]
-        false
+        let handled = handled
+            || self
+                .history_panel
+                .update(cx, |history, cx| history.step_history_menu(direction, cx));
+        handled
     }
 
     #[cfg(feature = "panels")]
@@ -282,21 +276,16 @@ impl Browser {
     }
 
     fn activate_shortcut_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.activate_picked_window(window, cx) || self.activate_menu_choice(window, cx) {
-            return true;
-        }
+        let handled =
+            self.activate_picked_window(window, cx) || self.activate_menu_choice(window, cx);
         #[cfg(feature = "bookmarks")]
-        if self.activate_focused_bookmark_menu_item(window, cx) {
-            return true;
-        }
+        let handled = handled || self.activate_focused_bookmark_menu_item(window, cx);
         #[cfg(feature = "history")]
-        {
-            self.history_panel.update(cx, |history, cx| {
+        let handled = handled
+            || self.history_panel.update(cx, |history, cx| {
                 history.activate_focused_history_menu_item(cx)
-            })
-        }
-        #[cfg(not(feature = "history"))]
-        false
+            });
+        handled
     }
 
     pub(super) fn reset_selection_or_search(

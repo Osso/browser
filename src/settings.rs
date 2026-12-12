@@ -51,6 +51,7 @@ impl SidebarSearchSettings {
     }
 }
 
+#[cfg(any(test, feature = "panels"))]
 #[derive(Default, PartialEq, Eq)]
 pub struct SearchShortcut<'a> {
     pub ctrl: bool,
@@ -59,6 +60,7 @@ pub struct SearchShortcut<'a> {
     pub key: &'a str,
 }
 
+#[cfg(any(test, feature = "panels"))]
 impl<'a> SearchShortcut<'a> {
     pub fn parse(value: &'a str) -> Option<Self> {
         let mut shortcut = Self::default();

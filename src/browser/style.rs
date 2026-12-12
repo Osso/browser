@@ -156,6 +156,7 @@ pub fn toolbar_fg() -> Rgba {
 }
 
 /// Composited Sidebery active nav fill in the reference screenshot.
+#[cfg(feature = "panels")]
 pub fn nav_active_bg() -> Rgba {
     rgb(0x444444)
 }

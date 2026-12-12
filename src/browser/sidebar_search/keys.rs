@@ -118,10 +118,10 @@ impl Browser {
         }
         if opens_result_menu(key) {
             self.open_search_result_menu(window, cx);
-            return;
+        } else {
+            #[cfg(feature = "panels")]
+            self.preview_search_shortcut(key, cx);
         }
-        #[cfg(feature = "panels")]
-        self.preview_search_shortcut(key, cx);
     }
 
     #[cfg(feature = "panels")]
