@@ -2,16 +2,23 @@
 
 use std::collections::{HashMap, HashSet};
 
+#[cfg(feature = "panels")]
 use crate::browser::style::scaled_px;
+#[cfg(any(feature = "panels", test))]
 use chrono::Local;
+#[cfg(feature = "panels")]
 use gpui_kit::component::tooltip::Tooltip;
+#[cfg(feature = "panels")]
 use gpui_kit::component::{h_flex, v_flex};
+#[cfg(feature = "panels")]
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 #[cfg(feature = "panels")]
 use super::SidebarView;
+#[cfg(feature = "panels")]
 use super::sidebar::{DragPreview, SidebarTransfer};
+#[cfg(feature = "panels")]
 use super::style::{self, icon};
 use super::{Browser, TabState, is_internal_url};
 use crate::closed_tabs::{CloseEntry, ClosedTab, RestoreScope};
@@ -26,6 +33,7 @@ pub(super) struct RestoreOptions {
 }
 
 impl RestoreOptions {
+    #[cfg(feature = "panels")]
     fn from_click(modifiers: Modifiers) -> Self {
         let scope = if modifiers.shift {
             RestoreScope::Branch
@@ -61,24 +69,18 @@ impl Browser {
             })
             .collect();
         self.closed_tabs.push(CloseEntry {
+            #[cfg(any(feature = "panels", test))]
             closed_at: Local::now().timestamp_millis(),
             tabs,
         });
     }
 
+    #[cfg(feature = "panels")]
     pub(super) fn toggle_recently_closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        #[cfg(not(feature = "panels"))]
-        {
-            let _ = (window, cx);
-            return;
-        }
-        #[cfg(feature = "panels")]
-        {
-            self.hidden_panels_open = false;
-            let show = !self.nav_popups.recent_open;
-            self.show_sidebar_view(SidebarView::Tabs, window, cx);
-            self.nav_popups.recent_open = show;
-        }
+        self.hidden_panels_open = false;
+        let show = !self.nav_popups.recent_open;
+        self.show_sidebar_view(SidebarView::Tabs, window, cx);
+        self.nav_popups.recent_open = show;
     }
 
     pub(super) fn undo_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -275,6 +277,7 @@ impl Browser {
         );
     }
 
+    #[cfg(feature = "panels")]
     fn restore_recent_row(
         &mut self,
         id: TabId,
@@ -286,6 +289,7 @@ impl Browser {
         self.restore_closed_tabs(id, options, window, cx);
     }
 
+    #[cfg(feature = "panels")]
     fn recent_row_destination(&self) -> Drop {
         let panel = self.active_panel;
         let tabs = self.tree.panel_tab_ids(panel, false);
@@ -307,6 +311,7 @@ impl Browser {
         }
     }
 
+    #[cfg(feature = "panels")]
     fn next_recent_restore_sibling(&self, id: TabId, tabs: &[TabId]) -> Option<TabId> {
         let branch_end = *self.tree.branch(id).last()?;
         let index = tabs.iter().position(|&tab| tab == branch_end)?;
@@ -314,6 +319,7 @@ impl Browser {
         (self.tree.parent_tab(next) == self.tree.parent_tab(id)).then_some(next)
     }
 
+    #[cfg(feature = "panels")]
     pub(super) fn render_recently_closed(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         v_flex()
             .id("recently-closed")
@@ -341,6 +347,7 @@ impl Browser {
             )
     }
 
+    #[cfg(feature = "panels")]
     fn render_closed_row(
         &self,
         entry: &CloseEntry,
@@ -372,6 +379,7 @@ impl Browser {
             .map(|row| self.register_closed_row(row, id, title, cx))
     }
 
+    #[cfg(feature = "panels")]
     fn register_closed_row(
         &self,
         row: Stateful<Div>,
@@ -410,6 +418,7 @@ impl Browser {
     }
 }
 
+#[cfg(feature = "panels")]
 fn branch_button(id: TabId, cx: &mut Context<Browser>) -> Stateful<Div> {
     div()
         .id("restore-branch")
@@ -433,6 +442,7 @@ fn branch_button(id: TabId, cx: &mut Context<Browser>) -> Stateful<Div> {
         }))
 }
 
+#[cfg(feature = "panels")]
 fn closed_icon(tab: &ClosedTab) -> AnyElement {
     let size = scaled_px(style::FAVICON);
     match &tab.favicon {
@@ -451,6 +461,7 @@ mod tests {
     use super::{Modifiers, RestoreOptions, RestoreScope};
 
     #[test]
+    #[cfg(feature = "panels")]
     fn row_click_modifiers_select_restore_scope_and_activation() {
         let plain = RestoreOptions::from_click(Modifiers::default());
         assert!(matches!(plain.scope, RestoreScope::Tab));

@@ -2,19 +2,27 @@
 
 use gpui_kit::*;
 
+use super::Browser;
+#[cfg(any(feature = "panels", feature = "history"))]
+use super::SidebarView;
+#[cfg(feature = "panels")]
 use super::closed_panel::RestoreOptions;
 use super::sidebar::{DropMarker, SidebarTransfer, zone_at};
+#[cfg(feature = "panels")]
 use super::sidebar_search::Destination;
-use super::{Browser, SidebarView};
+#[cfg(feature = "panels")]
 use crate::closed_tabs::RestoreScope;
 #[cfg(feature = "history")]
 use crate::engine::Command;
 use crate::engine::TabId;
+use crate::tabs::Drop;
+#[cfg(feature = "panels")]
+use crate::tabs::PanelId;
 #[cfg(feature = "history")]
 use crate::tabs::Placement;
-use crate::tabs::{Drop, PanelId};
 
 impl Browser {
+    #[cfg(any(feature = "panels", feature = "history"))]
     pub(super) fn start_sidebar_transfer(
         &mut self,
         x: Pixels,
@@ -30,6 +38,7 @@ impl Browser {
         cx.notify();
     }
 
+    #[cfg(feature = "panels")]
     pub(super) fn register_panel_transfer(
         &self,
         button: Stateful<Div>,
@@ -119,6 +128,7 @@ impl Browser {
     ) {
         self.drop_marker = None;
         match transfer {
+            #[cfg(feature = "panels")]
             SidebarTransfer::Closed(id) => self.restore_closed_tabs(
                 *id,
                 RestoreOptions {

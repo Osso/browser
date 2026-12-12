@@ -32,6 +32,7 @@ impl DraggedTab {
 
 #[derive(Clone)]
 pub(super) enum SidebarTransfer {
+    #[cfg(feature = "panels")]
     Closed(TabId),
     #[cfg(feature = "history")]
     History(Vec<String>),
@@ -55,10 +56,12 @@ pub enum DropMarker {
 }
 
 /// Draws the dragged tab's title next to the pointer.
+#[cfg(any(feature = "panels", feature = "history"))]
 pub struct DragPreview {
     pub(super) title: SharedString,
 }
 
+#[cfg(any(feature = "panels", feature = "history"))]
 impl Render for DragPreview {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
@@ -422,7 +425,7 @@ impl Browser {
         #[cfg(not(feature = "containers"))]
         {
             let _ = tab;
-            return None;
+            None
         }
         #[cfg(feature = "containers")]
         {

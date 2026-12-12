@@ -1,13 +1,15 @@
 //! Stand-in for the history panel module in builds without the `history`
 //! feature. The panel entity, its event subscription, and every call into
-//! it are cfg'd out with the feature; only `render_time` remains because
-//! the Recently Closed panel (always compiled) formats close times with
-//! it.
+//! it are cfg'd out with the feature; only `render_time` remains, for the
+//! Recently Closed panel in `panels` builds.
 
+#[cfg(feature = "panels")]
 use gpui_kit::*;
 
+#[cfg(feature = "panels")]
 use crate::prefs::Prefs;
 
+#[cfg(feature = "panels")]
 pub(super) fn render_time(timestamp: i64, prefs: &Prefs) -> Div {
     use chrono::{Local, TimeZone as _};
 

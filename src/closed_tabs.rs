@@ -24,6 +24,7 @@ pub struct ClosedTab {
 }
 
 pub struct CloseEntry {
+    #[cfg(any(feature = "panels", test))]
     pub closed_at: i64,
     pub tabs: Vec<ClosedTab>,
 }
