@@ -8,10 +8,12 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+#[cfg(feature = "bookmarks")]
 use super::bookmarks_panel::BookmarkOpen;
 use super::commands::PanelShortcutTarget;
 use super::style::scaled_px;
 use super::{Browser, SidebarView, ToggleSearch, style};
+#[cfg(feature = "bookmarks")]
 use crate::bookmarks::{BookmarkId, Kind};
 use crate::engine::TabId;
 use crate::panel_layout::PanelLayout;
@@ -22,6 +24,9 @@ use crate::tabs::{PanelId, Row};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Destination {
     Tabs(PanelId),
+    #[cfg(feature = "bookmarks")]
+    Bookmarks,
+    #[cfg(not(feature = "bookmarks"))]
     Bookmarks,
     History,
 }
@@ -30,6 +35,7 @@ impl Destination {
     pub(super) fn view(self) -> SidebarView {
         match self {
             Self::Tabs(_) => SidebarView::Tabs,
+            #[cfg(feature = "bookmarks")]
             Self::Bookmarks => SidebarView::Bookmarks,
             Self::History => SidebarView::History,
         }
@@ -80,6 +86,7 @@ fn named_panel(needle: &str, layout: &PanelLayout) -> Option<PanelShortcutTarget
         )
     });
     let launchers = [
+        #[cfg(feature = "bookmarks")]
         (
             "Bookmarks",
             PanelShortcutTarget::View(Destination::Bookmarks),
@@ -126,6 +133,7 @@ pub(super) fn retain_matches_and_ancestors<T>(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ResultKey {
     Tab(TabId),
+    #[cfg(feature = "bookmarks")]
     Bookmark(BookmarkId),
 }
 
@@ -208,6 +216,7 @@ impl Browser {
     pub(super) fn current_destination(&self) -> Destination {
         match self.sidebar_view {
             SidebarView::Tabs => Destination::Tabs(self.active_panel),
+            #[cfg(feature = "bookmarks")]
             SidebarView::Bookmarks => Destination::Bookmarks,
             SidebarView::History => Destination::History,
         }
@@ -240,6 +249,7 @@ impl Browser {
             .into_iter()
             .filter_map(|(_, key)| match key {
                 ResultKey::Tab(id) => Some(id),
+                #[cfg(feature = "bookmarks")]
                 ResultKey::Bookmark(_) => None,
             })
             .collect()
@@ -439,7 +449,9 @@ impl Browser {
     fn refresh_search_results(&mut self, cx: &mut Context<Self>) {
         self.sidebar_search.selected = None;
         self.selection.clear();
+        #[cfg(feature = "bookmarks")]
         self.replace_bookmark_selection(&[], None, cx);
+        #[cfg(feature = "bookmarks")]
         self.bookmarks.reset_search_folders();
         self.sidebar_search.scroll.set_offset(point(px(0.), px(0.)));
         self.sidebar_search.tab_list.scroll_to(ListOffset {
@@ -447,6 +459,7 @@ impl Browser {
             offset_in_item: px(0.),
         });
         self.sync_history_search(cx);
+        #[cfg(feature = "bookmarks")]
         if self.sidebar_destination() == Destination::Bookmarks {
             self.ensure_bookmarks_loaded(cx);
             self.request_bookmark_icons();
@@ -484,6 +497,7 @@ impl Browser {
                 .filter(|(_, row)| self.tab_matches_search(row.id, needle))
                 .map(|(index, row)| (index, ResultKey::Tab(row.id)))
                 .collect(),
+            #[cfg(feature = "bookmarks")]
             Destination::Bookmarks => self.bookmark_search_results(needle),
             Destination::History => Vec::new(),
         }
@@ -519,6 +533,7 @@ impl Browser {
     fn result_is_selected(&self, key: &ResultKey) -> bool {
         match key {
             ResultKey::Tab(id) => self.selection.contains(*id),
+            #[cfg(feature = "bookmarks")]
             ResultKey::Bookmark(id) => self.selected_bookmark_ids().contains(id),
         }
     }
@@ -526,6 +541,7 @@ impl Browser {
     fn open_search_result(&mut self, key: &ResultKey, window: &mut Window, cx: &mut Context<Self>) {
         match key {
             ResultKey::Tab(tab) => self.activate_tab_search_result(*tab, window, cx),
+            #[cfg(feature = "bookmarks")]
             ResultKey::Bookmark(id) => self.activate_bookmark_search_result(*id, window, cx),
         }
     }
@@ -588,6 +604,7 @@ impl Browser {
         }
     }
 
+    #[cfg(feature = "bookmarks")]
     pub(super) fn activate_bookmark_search_result(
         &mut self,
         id: BookmarkId,
@@ -635,7 +652,13 @@ impl Browser {
     ) {
         match destination {
             Destination::Tabs(panel) => self.select_panel(panel, window, cx),
+            #[cfg(feature = "bookmarks")]
             Destination::Bookmarks | Destination::History => {
+                self.active_auxiliary = None;
+                self.show_sidebar_view(destination.view(), window, cx);
+            }
+            #[cfg(not(feature = "bookmarks"))]
+            Destination::History => {
                 self.active_auxiliary = None;
                 self.show_sidebar_view(destination.view(), window, cx);
             }

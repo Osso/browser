@@ -43,6 +43,7 @@ impl Browser {
                 "close",
                 Row::conditional("Close tabs", has_tabs && self.tabs.len() > 1, Action::Close),
             ),
+            #[cfg(feature = "bookmarks")]
             (
                 "save_bookmarks",
                 Row::conditional(
@@ -51,6 +52,7 @@ impl Browser {
                     Action::SavePanelBookmarks(panel, false),
                 ),
             ),
+            #[cfg(feature = "bookmarks")]
             (
                 "restore_bookmarks",
                 Row::action(
@@ -58,6 +60,7 @@ impl Browser {
                     Action::RestorePanelBookmarks(panel),
                 ),
             ),
+            #[cfg(feature = "bookmarks")]
             (
                 "convert_bookmarks",
                 Row::conditional(
@@ -82,10 +85,12 @@ impl Browser {
                 "sidebar_settings",
                 Row::action("Settings in sidebar", Action::EditPanelInSidebar(panel)),
             ),
+            #[cfg(feature = "bookmarks")]
             (
                 "link_bookmarks",
                 Row::action("Link bookmark folder", Action::LinkPanelBookmarks(panel)),
             ),
+            #[cfg(feature = "bookmarks")]
             (
                 "unlink_bookmarks",
                 Row::conditional(

@@ -13,19 +13,21 @@ pub(super) struct StorageEntry {
 
 pub(super) fn inspect_profile(preferences: &Path) -> Result<Vec<StorageEntry>, String> {
     let session = crate::session::default_path().map_err(|error| error.to_string())?;
+    #[cfg(feature = "bookmarks")]
     let bookmarks =
         crate::bookmarks::Bookmarks::default_path().map_err(|error| error.to_string())?;
     #[cfg(feature = "history")]
     let history = crate::history::History::default_path()?;
-    let mut files = vec![
+    let files = [
         ("Preferences", preferences.to_owned()),
         #[cfg(feature = "containers")]
         ("Containers", preferences.with_file_name("containers.toml")),
         ("Session", session.clone()),
+        #[cfg(feature = "history")]
+        ("History", history),
+        #[cfg(feature = "bookmarks")]
+        ("Bookmarks", bookmarks),
     ];
-    #[cfg(feature = "history")]
-    files.push(("History", history));
-    files.push(("Bookmarks", bookmarks));
     let mut entries: Vec<_> = files.into_iter().map(file_entry).collect();
     entries.push(icon_entry(favicon_cache(&session)));
     Ok(entries)

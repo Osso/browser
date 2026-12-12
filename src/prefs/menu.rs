@@ -9,13 +9,17 @@ pub(crate) const TAB_LAYOUT: &str = "menu.tab_layout";
 pub(crate) const PANEL_LAYOUT: &str = "menu.tab_panel_layout";
 pub(crate) const IGNORE_CONTAINERS: &str = "menu.ignore_containers";
 
+#[cfg(feature = "bookmarks")]
 pub(crate) const BOOKMARK_LAYOUT: &str = "menu.bookmark_layout";
+#[cfg(feature = "bookmarks")]
 pub(crate) const BOOKMARK_PANEL_LAYOUT: &str = "menu.bookmark_panel_layout";
-#[cfg(feature = "containers")]
+#[cfg(all(feature = "bookmarks", feature = "containers"))]
 pub(crate) const BOOKMARK_DEFAULT: &str = r#"[{"name":"Open in","items":["open_window","open_private","-","open_panel","new_panel","-","open_container"]},{"name":"Sort","items":["name_asc","name_desc","url_asc","url_desc","time_asc","time_desc"]},"-","create_bookmark","create_folder","create_separator","-","as_bookmarks","as_tabs","collapse","-","copy_urls","copy_titles","move","edit","delete","edit_layout"]"#;
-#[cfg(not(feature = "containers"))]
+#[cfg(all(feature = "bookmarks", not(feature = "containers")))]
 pub(crate) const BOOKMARK_DEFAULT: &str = r#"[{"name":"Open in","items":["open_window","open_private","-","open_panel","new_panel","-"]},{"name":"Sort","items":["name_asc","name_desc","url_asc","url_desc","time_asc","time_desc"]},"-","create_bookmark","create_folder","create_separator","-","as_bookmarks","as_tabs","collapse","-","copy_urls","copy_titles","move","edit","delete","edit_layout"]"#;
+#[cfg(feature = "bookmarks")]
 pub(crate) const BOOKMARK_PANEL_DEFAULT: &str = r#"["collapse","switch_view","convert_tabs","choose_root","all_folders","auto_convert","-","unload","settings","hide","remove","edit_layout"]"#;
+#[cfg(feature = "bookmarks")]
 const BOOKMARK_ACTIONS: &[&str] = &[
     "new_tab",
     "open_panel",
@@ -45,6 +49,7 @@ const BOOKMARK_ACTIONS: &[&str] = &[
     "paste",
     "edit_layout",
 ];
+#[cfg(feature = "bookmarks")]
 const BOOKMARK_PANEL_ACTIONS: &[&str] = &[
     "collapse",
     "switch_view",
@@ -62,7 +67,10 @@ const BOOKMARK_PANEL_ACTIONS: &[&str] = &[
 ];
 
 const TAB_DEFAULT: &str = r#"["tools","move","reopen","sort_all","-","pin","duplicate","keep_loaded","unload","copy_urls","edit_title","-","site_settings","close","edit_layout"]"#;
+#[cfg(feature = "bookmarks")]
 const PANEL_DEFAULT: &str = r#"["tools","sort","-","select_all","collapse","dedupe","close","-","save_bookmarks","restore_bookmarks","convert_bookmarks","-","settings","hide","remove_panel","-","link_bookmarks","unlink_bookmarks","new_panel","edit_layout"]"#;
+#[cfg(not(feature = "bookmarks"))]
+const PANEL_DEFAULT: &str = r#"["tools","sort","-","select_all","collapse","dedupe","close","-","settings","hide","remove_panel","-","new_panel","edit_layout"]"#;
 const TAB_ACTIONS: &[&str] = &[
     "tools",
     "undo",
@@ -116,10 +124,15 @@ const PANEL_ACTIONS: &[&str] = &[
     "hide",
     "settings",
     "sidebar_settings",
+    #[cfg(feature = "bookmarks")]
     "save_bookmarks",
+    #[cfg(feature = "bookmarks")]
     "restore_bookmarks",
+    #[cfg(feature = "bookmarks")]
     "convert_bookmarks",
+    #[cfg(feature = "bookmarks")]
     "link_bookmarks",
+    #[cfg(feature = "bookmarks")]
     "unlink_bookmarks",
     "new_panel",
     "remove_panel",
@@ -153,11 +166,13 @@ pub(super) static ENTRIES: &[PrefEntry] = &[
         PANEL_DEFAULT,
         "Tab-panel menu: reorder IDs, use '-' for a divider, or add {\"name\":\"More\",\"items\":[\"paste\"]}. Optional ID: paste. Reset restores defaults.",
     ),
+    #[cfg(feature = "bookmarks")]
     text(
         BOOKMARK_LAYOUT,
         BOOKMARK_DEFAULT,
         "Bookmark context menu layout.",
     ),
+    #[cfg(feature = "bookmarks")]
     text(
         BOOKMARK_PANEL_LAYOUT,
         BOOKMARK_PANEL_DEFAULT,
@@ -193,11 +208,13 @@ pub(crate) fn menu_layout_kind(pref: &str) -> Option<MenuLayoutKind> {
             actions: PANEL_ACTIONS,
             default: PANEL_DEFAULT,
         }),
+        #[cfg(feature = "bookmarks")]
         BOOKMARK_LAYOUT => Some(MenuLayoutKind {
             label: "Bookmark menu",
             actions: BOOKMARK_ACTIONS,
             default: BOOKMARK_DEFAULT,
         }),
+        #[cfg(feature = "bookmarks")]
         BOOKMARK_PANEL_LAYOUT => Some(MenuLayoutKind {
             label: "Bookmarks panel menu",
             actions: BOOKMARK_PANEL_ACTIONS,
@@ -292,11 +309,10 @@ pub(crate) fn parse_container_rules(input: &str) -> Result<Vec<ContainerRule>, r
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        BOOKMARK_DEFAULT, BOOKMARK_LAYOUT, BOOKMARK_PANEL_DEFAULT, BOOKMARK_PANEL_LAYOUT,
-        IGNORE_CONTAINERS, PANEL_DEFAULT, PANEL_LAYOUT, TAB_DEFAULT, TAB_LAYOUT,
-        parse_container_rules, read_layout,
-    };
+    #[cfg(feature = "bookmarks")]
+    use super::{BOOKMARK_DEFAULT, BOOKMARK_LAYOUT, BOOKMARK_PANEL_DEFAULT, BOOKMARK_PANEL_LAYOUT};
+    use super::{IGNORE_CONTAINERS, PANEL_DEFAULT, PANEL_LAYOUT, TAB_DEFAULT, TAB_LAYOUT};
+    use super::{parse_container_rules, read_layout};
     use crate::prefs::{PrefValue, Prefs};
 
     #[test]
@@ -304,7 +320,9 @@ mod tests {
         for (pref, default) in [
             (TAB_LAYOUT, TAB_DEFAULT),
             (PANEL_LAYOUT, PANEL_DEFAULT),
+            #[cfg(feature = "bookmarks")]
             (BOOKMARK_LAYOUT, BOOKMARK_DEFAULT),
+            #[cfg(feature = "bookmarks")]
             (BOOKMARK_PANEL_LAYOUT, BOOKMARK_PANEL_DEFAULT),
         ] {
             assert!(read_layout(pref, default).is_ok(), "{pref}");
@@ -428,6 +446,7 @@ mod tests {
                 r#"["hide","-","settings","remove_panel"]"#,
                 PANEL_DEFAULT,
             ),
+            #[cfg(feature = "bookmarks")]
             (
                 BOOKMARK_LAYOUT,
                 r#"[{"name":"Open in","items":["new_tab","open_panel","open_window","open_private","new_panel","open_container"]}]"#,

@@ -16,7 +16,15 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 mod appearance;
+#[cfg(feature = "bookmarks")]
 mod bookmark_menu;
+#[cfg(not(feature = "bookmarks"))]
+#[path = "browser/bookmark_menu_disabled.rs"]
+mod bookmark_menu;
+#[cfg(feature = "bookmarks")]
+mod bookmarks_panel;
+#[cfg(not(feature = "bookmarks"))]
+#[path = "browser/bookmarks_disabled.rs"]
 mod bookmarks_panel;
 mod certificates_page;
 mod cli_target;
@@ -73,7 +81,11 @@ use crate::page::Page;
 use crate::prefs::Prefs;
 use crate::settings::TabSettings;
 use crate::tabs::{self, PanelId, Placement, Row, TabSelection, TabTree, Zone};
+#[cfg(feature = "bookmarks")]
 pub(crate) use bookmarks_panel::BookmarkStore;
+#[cfg(not(feature = "bookmarks"))]
+pub(crate) use bookmarks_panel::BookmarkStore;
+#[cfg(feature = "bookmarks")]
 use bookmarks_panel::BookmarksPanel;
 use config_page::{ConfigEvent, ConfigPage};
 #[cfg(feature = "history")]
@@ -102,6 +114,7 @@ actions!(
         ToggleSearch,
         HideOverlays,
         FocusAddress,
+        #[cfg(feature = "bookmarks")]
         BookmarkCurrent,
         GoBack,
         GoForward,
@@ -128,6 +141,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-f", ToggleSearch, None),
         KeyBinding::new("escape", HideOverlays, None),
         KeyBinding::new("ctrl-l", FocusAddress, None),
+        #[cfg(feature = "bookmarks")]
         KeyBinding::new("ctrl-d", BookmarkCurrent, None),
         KeyBinding::new("alt-left", GoBack, None),
         KeyBinding::new("alt-right", GoForward, None),
@@ -210,6 +224,7 @@ impl TabState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SidebarView {
     Tabs,
+    #[cfg(feature = "bookmarks")]
     Bookmarks,
     History,
 }
@@ -291,6 +306,7 @@ pub struct Browser {
     containers: Arc<Containers>,
     toolbar: Entity<Toolbar>,
     logins: Logins,
+    #[cfg(feature = "bookmarks")]
     bookmarks: BookmarksPanel,
     certificates_page: Option<Entity<certificates_page::CertificatesPage>>,
     #[cfg(feature = "history")]
@@ -308,7 +324,7 @@ impl Browser {
     pub fn new(
         engine: Rc<Engine>,
         profile: Profile,
-        bookmarks: Entity<BookmarkStore>,
+        #[cfg(feature = "bookmarks")] bookmarks: Entity<BookmarkStore>,
         start: StartWindow,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -384,6 +400,7 @@ impl Browser {
             containers: profile.containers,
             toolbar,
             logins: Logins::new(cx),
+            #[cfg(feature = "bookmarks")]
             bookmarks: BookmarksPanel::new(bookmarks, cx),
             certificates_page: None,
             #[cfg(feature = "history")]
@@ -413,6 +430,7 @@ impl Browser {
             #[cfg(feature = "history")]
             cx.subscribe_in(&self.history_panel, window, Self::on_history_event),
             cx.subscribe_in(&self.config_page, window, Self::on_config_event),
+            #[cfg(feature = "bookmarks")]
             cx.observe_in(self.bookmarks.store(), window, |this, _, _, cx| {
                 this.sync_shared_bookmarks(cx);
             }),
@@ -576,6 +594,7 @@ impl Browser {
         if let (Some(uri), Some(image)) = (uri, image) {
             self.remember_shortcut_icon(&uri, image);
         }
+        #[cfg(feature = "bookmarks")]
         self.remember_tab_bookmark_icon(tab);
         self.session_changed(cx);
         self.remember_tab_history_icon(tab, cx);
@@ -725,6 +744,7 @@ impl Browser {
             toolbar.set_page(&url, loading, back, forward, window, cx)
         });
         self.sync_site_connection(tab, cx);
+        #[cfg(feature = "bookmarks")]
         self.refresh_bookmark_star(cx);
     }
 
@@ -761,6 +781,7 @@ impl Browser {
             ToolbarEvent::Reload => self.reload(),
             ToolbarEvent::Stop => self.engine.send(Command::Stop(self.active)),
             ToolbarEvent::ToggleLogins => self.toggle_logins(window, cx),
+            #[cfg(feature = "bookmarks")]
             ToolbarEvent::BookmarkPage => self.bookmark_from_toolbar(window, cx),
             ToolbarEvent::TrustRejectedCertificate { tab, uri, sha256 } if *tab == self.active => {
                 self.engine.send(Command::TrustRejectedCertificate {
@@ -1098,9 +1119,11 @@ impl Browser {
             self.remember_tab_panel_before_auxiliary();
         }
         self.nav_popups = NavPopups::default();
+        #[cfg(feature = "bookmarks")]
         self.clear_bookmark_subpanel();
         self.sidebar_view = view;
         self.sidebar_panel_changed(from, window, cx);
+        #[cfg(feature = "bookmarks")]
         if view == SidebarView::Bookmarks {
             self.ensure_bookmarks_loaded(cx);
             self.request_bookmark_icons();
@@ -1202,6 +1225,7 @@ impl Browser {
         self.clear_tab_hover();
         self.active_panel = panel;
         self.nav_popups = NavPopups::default();
+        #[cfg(feature = "bookmarks")]
         self.clear_bookmark_subpanel();
         self.sidebar_view = SidebarView::Tabs;
         self.sidebar_panel_changed(from, window, cx);
@@ -1367,7 +1391,11 @@ impl Browser {
         if self.close_panel_popup(window, cx) || self.close_nav_popups(window, cx) {
             return;
         }
-        if self.close_window_picker(window, cx) || self.close_bookmark_popup(window, cx) {
+        if self.close_window_picker(window, cx) {
+            return;
+        }
+        #[cfg(feature = "bookmarks")]
+        if self.close_bookmark_popup(window, cx) {
             return;
         }
         if self.close_logins(cx) {
@@ -1417,7 +1445,7 @@ impl Render for Browser {
         self.resize_tab_rows(&appearance);
         self.sidebar_appearance = appearance;
         self.sync_window(window);
-        h_flex()
+        let root = h_flex()
             .id("browser")
             .key_context("Browser")
             .capture_key_down(cx.listener(Self::dispatch_shortcut))
@@ -1433,8 +1461,10 @@ impl Render for Browser {
             .on_action(cx.listener(|_, _: &QuitBrowser, _, cx| cx.quit()))
             .on_action(cx.listener(Self::toggle_sidebar_search))
             .on_action(cx.listener(Self::hide_overlays))
-            .on_action(cx.listener(Self::focus_address))
-            .on_action(cx.listener(Self::bookmark_current_action))
+            .on_action(cx.listener(Self::focus_address));
+        #[cfg(feature = "bookmarks")]
+        let root = root.on_action(cx.listener(Self::bookmark_current_action));
+        let root = root
             .on_action(cx.listener(|this, _: &GoBack, _, _| this.go_back()))
             .on_action(cx.listener(|this, _: &GoForward, _, _| this.go_forward()))
             .on_action(cx.listener(|this, _: &Reload, _, _| this.reload()))
@@ -1457,9 +1487,10 @@ impl Render for Browser {
             })
             .child(self.render_page_column(cx))
             .children(self.render_tab_hover(window))
-            .children(self.render_logins(cx))
-            .children(self.render_bookmark_popup(window, cx))
-            .children(self.render_tab_menu(window, cx))
+            .children(self.render_logins(cx));
+        #[cfg(feature = "bookmarks")]
+        let root = root.children(self.render_bookmark_popup(window, cx));
+        root.children(self.render_tab_menu(window, cx))
             .children(self.render_group_config(cx))
             .children(self.render_window_picker(window, cx))
     }
@@ -1473,6 +1504,7 @@ impl Browser {
             self.tab_drag = None;
             self.drop_marker = None;
             self.clear_drag_hover();
+            #[cfg(feature = "bookmarks")]
             self.bookmarks.clear_marker();
         }
     }

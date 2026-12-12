@@ -56,10 +56,13 @@ impl Operation {
             }
             Self::SaveAuxiliary(id, kind) => save_auxiliary(layout, id, kind),
             Self::RemoveAuxiliary(id) => layout.remove_auxiliary(id),
-            Self::ConvertToBookmarks(id) => layout.replace_tabs_with_bookmarks(
-                id,
-                AuxiliaryPanel::new(AuxiliaryPanelKind::Bookmarks),
-            )?,
+            Self::ConvertToBookmarks(id) => {
+                #[cfg(feature = "bookmarks")]
+                layout.replace_tabs_with_bookmarks(
+                    id,
+                    AuxiliaryPanel::new(AuxiliaryPanelKind::Bookmarks),
+                )?;
+            }
             Self::ConvertToTabs(id) => convert_to_tabs(layout, id)?,
             Self::Reorder(source, target) => layout.reorder(source, target),
             Self::EditTabs(..) | Self::AssignContainer(..) | Self::SetExcludedDestination(..) => {
@@ -117,7 +120,13 @@ fn convert_to_tabs(layout: &mut PanelLayout, id: PanelId) -> Result<(), String> 
         id,
         ..Panel::default()
     });
-    layout.replace_bookmarks_with_tabs(tabs)
+    #[cfg(feature = "bookmarks")]
+    if true {
+        return layout.replace_bookmarks_with_tabs(tabs);
+    }
+    #[cfg(not(feature = "bookmarks"))]
+    let _ = tabs;
+    Ok(())
 }
 
 fn assign_container(panel: &mut Panel, container: &str) {
@@ -184,7 +193,11 @@ impl Fuzz {
     }
 
     fn auxiliary_kind(&mut self) -> AuxiliaryPanelKind {
-        [AuxiliaryPanelKind::Bookmarks, AuxiliaryPanelKind::History][self.rng.below(2)]
+        [
+            #[cfg(feature = "bookmarks")]
+            AuxiliaryPanelKind::Bookmarks,
+            AuxiliaryPanelKind::History,
+        ][self.rng.below(2)]
     }
 
     fn check_step(&mut self, operation: &Operation, step: usize) -> Result<(), String> {

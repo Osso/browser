@@ -128,6 +128,7 @@ fn nav_item(index: usize, token: &str) -> Result<NavItem, String> {
         "remute_audio_tabs" => NavControl::Remute,
         "collapse" => NavControl::Collapse,
         "expand" => NavControl::Expand,
+        #[cfg(feature = "bookmarks")]
         "bookmarks" => NavControl::Bookmarks,
         "history" => NavControl::History,
         "recently_closed" => NavControl::RecentlyClosed,
@@ -568,6 +569,7 @@ impl PanelLayout {
         }
     }
 
+    #[cfg(feature = "bookmarks")]
     pub fn replace_tabs_with_bookmarks(
         &mut self,
         id: PanelId,
@@ -584,13 +586,14 @@ impl PanelLayout {
         Ok(())
     }
 
+    #[cfg(feature = "bookmarks")]
     pub fn replace_bookmarks_with_tabs(&mut self, tabs: Panel) -> Result<(), String> {
         let id = tabs.id;
         let index = self
             .auxiliary
             .iter()
             .position(|panel| panel.id == id)
-            .ok_or("Bookmark panel does not exist.")?;
+            .ok_or("Auxiliary panel does not exist.")?;
         self.retain_nav_order();
         let nav = self.expanded_nav_ids();
         let tabs_before = nav
@@ -862,7 +865,9 @@ mod tests {
 
         let before = layout.clone();
         layout.remove(agent);
+        #[cfg(feature = "bookmarks")]
         let bookmarks = AuxiliaryPanel::new(AuxiliaryPanelKind::Bookmarks);
+        #[cfg(feature = "bookmarks")]
         assert!(
             layout
                 .replace_tabs_with_bookmarks(agent, bookmarks.clone())
@@ -874,6 +879,7 @@ mod tests {
         layout.remove(0);
         assert!(!layout.can_remove(2));
         layout.remove(2);
+        #[cfg(feature = "bookmarks")]
         assert!(layout.replace_tabs_with_bookmarks(2, bookmarks).is_err());
         let ids: Vec<_> = layout.panels().iter().map(|panel| panel.id).collect();
         assert_eq!(ids, [2, agent]);
@@ -962,6 +968,7 @@ mod tests {
         layout.validate().unwrap();
     }
 
+    #[cfg(feature = "bookmarks")]
     #[test]
     fn converting_a_later_tabs_panel_back_restores_its_position() {
         let mut layout = PanelLayout::default();
@@ -1308,6 +1315,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "bookmarks")]
     #[test]
     fn removing_a_container_clears_settings_saved_in_a_converted_panel() {
         let mut layout = PanelLayout::default();
@@ -1350,6 +1358,7 @@ mod tests {
         assert_eq!(restored.new_tab_buttons[0].container, None);
     }
 
+    #[cfg(feature = "bookmarks")]
     #[test]
     fn removing_a_panel_clears_excluded_destinations_in_live_and_converted_panels() {
         for convert_destination in [false, true] {
@@ -1402,6 +1411,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "bookmarks")]
     #[test]
     fn removing_a_converted_panel_as_tabs_keeps_its_navigation_and_routes() {
         let mut layout = PanelLayout::default();

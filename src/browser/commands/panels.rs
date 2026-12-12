@@ -11,6 +11,9 @@ impl PanelShortcutTarget {
     pub(in crate::browser) fn destination(self) -> Destination {
         match self {
             Self::View(view) => view,
+            #[cfg(feature = "bookmarks")]
+            Self::Auxiliary(_, AuxiliaryPanelKind::Bookmarks) => Destination::Bookmarks,
+            #[cfg(not(feature = "bookmarks"))]
             Self::Auxiliary(_, AuxiliaryPanelKind::Bookmarks) => Destination::Bookmarks,
             Self::Auxiliary(_, AuxiliaryPanelKind::History) => Destination::History,
         }
@@ -69,7 +72,12 @@ impl Browser {
 
     pub(super) fn navigation_panel_target(&self) -> PanelShortcutTarget {
         match self.current_panel_target() {
+            #[cfg(feature = "bookmarks")]
             PanelShortcutTarget::View(Destination::Bookmarks | Destination::History) => {
+                PanelShortcutTarget::View(Destination::Tabs(self.active_panel))
+            }
+            #[cfg(not(feature = "bookmarks"))]
+            PanelShortcutTarget::View(Destination::History) => {
                 PanelShortcutTarget::View(Destination::Tabs(self.active_panel))
             }
             panel => panel,
@@ -120,6 +128,7 @@ impl Browser {
     pub(in crate::browser) fn scroll_panel(&self, direction: Direction, cx: &mut Context<Self>) {
         match self.sidebar_destination() {
             Destination::Tabs(_) => self.scroll_tab_list(direction),
+            #[cfg(feature = "bookmarks")]
             Destination::Bookmarks => self.scroll_bookmarks(direction),
             #[cfg(feature = "history")]
             Destination::History => self.history_panel.update(cx, |history, cx| {
@@ -147,6 +156,7 @@ impl Browser {
         }
     }
 
+    #[cfg(feature = "bookmarks")]
     fn scroll_bookmarks(&self, direction: Direction) {
         let scroll = self.bookmark_scroll_handle();
         let y = match direction {
@@ -156,6 +166,7 @@ impl Browser {
         scroll.set_offset(point(px(0.), y));
     }
 
+    #[cfg(feature = "bookmarks")]
     pub(super) fn open_bookmarks_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let PanelShortcutTarget::View(Destination::Tabs(_) | Destination::Bookmarks) =
             self.current_panel_target()

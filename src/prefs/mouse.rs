@@ -311,7 +311,9 @@ pub(super) static ENTRIES: &[PrefEntry] = &[
             "rm_rmp",
             "discard",
             "hide",
+            #[cfg(feature = "bookmarks")]
             "bookmark",
+            #[cfg(feature = "bookmarks")]
             "bkm_rmp",
             "convert",
             "conv_hide",
@@ -319,6 +321,7 @@ pub(super) static ENTRIES: &[PrefEntry] = &[
         ],
         "Action for middle-clicking a tab panel button.",
     ),
+    #[cfg(feature = "bookmarks")]
     choice(
         "mouse.navBookmarksPanelMidClickAction",
         "none",

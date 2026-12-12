@@ -8,6 +8,9 @@ mod plan;
 mod popups;
 mod subpanels;
 
+#[cfg(not(feature = "bookmarks"))]
+use counts::count_badge;
+#[cfg(feature = "bookmarks")]
 use counts::{BookmarkNavCounts, count_badge};
 use order::{control_token, panel_token};
 use plan::{Entry, NavPlan};
@@ -30,6 +33,7 @@ use crate::panel_layout::{AuxiliaryPanelKind, CustomPanelIcon, NavControl, Panel
 use crate::prefs::Prefs;
 use crate::tabs::PanelId;
 
+#[cfg(feature = "bookmarks")]
 const BOOKMARKS: &[u8] = super::bookmarks_panel::BOOKMARKS_NAV;
 const RECENT: &[u8] = include_bytes!("../../assets/icons/clock-arrow.svg");
 const ADD_PANEL: &[u8] = include_bytes!("../../assets/icons/add-tabs-panel.svg");
@@ -87,6 +91,7 @@ impl Browser {
         let height = window.viewport_size().height - scaled_px(style::SIDEBAR_TOP);
         self.nav_popups.vertical_height.set(height);
         let nav = self.plan_nav(mode);
+        #[cfg(feature = "bookmarks")]
         let bookmark_counts = BookmarkNavCounts::new(&self.bookmarks.tree);
         let tokens = self.nav_layout_tokens();
         let has_picker = !nav.hidden.is_empty();
@@ -109,12 +114,21 @@ impl Browser {
                 this.sidebar_scroll(WheelZone::Navigation, event, window, cx);
             }))
             .children(nav.visible.into_iter().map(|entry| {
-                self.render_nav_entry(entry, width, mode, &tokens, &bookmark_counts, cx)
+                self.render_nav_entry(
+                    entry,
+                    width,
+                    mode,
+                    &tokens,
+                    #[cfg(feature = "bookmarks")]
+                    &bookmark_counts,
+                    cx,
+                )
             }))
             .when(self.hidden_panels_open && has_picker, |bar| {
                 bar.child(deferred(self.render_nav_picker(
                     nav.hidden,
                     mode,
+                    #[cfg(feature = "bookmarks")]
                     &bookmark_counts,
                     cx,
                 )))
@@ -127,6 +141,7 @@ impl Browser {
             Entry::Auxiliary(id) => self
                 .auxiliary_panel(id)
                 .map(|panel| PanelShortcutTarget::Auxiliary(id, panel.kind)),
+            #[cfg(feature = "bookmarks")]
             Entry::Control(NavControl::Bookmarks) => {
                 Some(PanelShortcutTarget::View(Destination::Bookmarks))
             }
@@ -152,12 +167,18 @@ impl Browser {
         width: f32,
         mode: NavMode,
         tokens: &[String],
-        bookmark_counts: &BookmarkNavCounts<'_>,
+        #[cfg(feature = "bookmarks")] bookmark_counts: &BookmarkNavCounts<'_>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let button = match entry {
             Entry::Panel(panel) => self.render_nav_panel(panel, false, cx),
-            Entry::Auxiliary(id) => self.render_auxiliary_nav(id, false, bookmark_counts, cx),
+            Entry::Auxiliary(id) => {
+                #[cfg(feature = "bookmarks")]
+                let button = self.render_auxiliary_nav(id, false, bookmark_counts, cx);
+                #[cfg(not(feature = "bookmarks"))]
+                let button = self.render_auxiliary_nav(id, false, cx);
+                button
+            }
             Entry::Control(control) => self.render_nav_control(control, ControlPlacement::Nav, cx),
             Entry::Picker => self.render_picker_toggle(cx),
             Entry::Spacer(index) | Entry::Delimiter(index) => {
@@ -294,9 +315,12 @@ impl Browser {
                 button.on_mouse_down(
                     MouseButton::Middle,
                     cx.listener(move |this, _, window, cx| {
+                        #[cfg(feature = "bookmarks")]
                         if !this.convert_middle_clicked_tabs_panel(panel, window, cx) {
                             this.panel_button_middle(panel, window, cx);
                         }
+                        #[cfg(not(feature = "bookmarks"))]
+                        this.panel_button_middle(panel, window, cx);
                     }),
                 )
             })
@@ -341,12 +365,18 @@ impl Browser {
         &self,
         hidden: Vec<Entry>,
         mode: NavMode,
-        bookmark_counts: &BookmarkNavCounts<'_>,
+        #[cfg(feature = "bookmarks")] bookmark_counts: &BookmarkNavCounts<'_>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let button = |entry, cx: &mut Context<Self>| match entry {
             Entry::Panel(id) => self.render_nav_panel(id, true, cx),
-            Entry::Auxiliary(id) => self.render_auxiliary_nav(id, true, bookmark_counts, cx),
+            Entry::Auxiliary(id) => {
+                #[cfg(feature = "bookmarks")]
+                let button = self.render_auxiliary_nav(id, true, bookmark_counts, cx);
+                #[cfg(not(feature = "bookmarks"))]
+                let button = self.render_auxiliary_nav(id, true, cx);
+                button
+            }
             Entry::Control(control) => {
                 self.render_nav_control(control, ControlPlacement::Picker, cx)
             }
@@ -388,7 +418,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let (label, asset, active) = self.nav_control_content(control);
-        nav_item_button(
+        let button = nav_item_button(
             &self.sidebar_appearance,
             ("nav-control", control as usize),
             icon_svg(asset, style::NAV_ICON, self.sidebar_appearance.toolbar_fg())
@@ -418,26 +448,28 @@ impl Browser {
         })
         .when(placement != ControlPlacement::Footer, |button| {
             self.bind_nav_drag(button, control_token(control).into(), label.into(), cx)
-        })
-        .when(control == NavControl::Bookmarks, |button| {
+        });
+        #[cfg(feature = "bookmarks")]
+        let button = button.when(control == NavControl::Bookmarks, |button| {
             self.bind_bookmarks_launcher(button, cx)
-        })
-        .when(control == NavControl::Remute, |control| {
-            control
-                .on_mouse_up(
-                    MouseButton::Middle,
-                    cx.listener(|this, _, _, cx| this.toggle_global_audio(cx)),
-                )
-                .on_mouse_up(
-                    MouseButton::Right,
-                    cx.listener(|this, _, window, cx| this.select_audible_tab(window, cx)),
-                )
-        })
-        .on_click(cx.listener(move |this, _, window, cx| {
-            this.hidden_panels_open = false;
-            this.apply_nav_control(control, window, cx);
-            cx.notify();
-        }))
+        });
+        button
+            .when(control == NavControl::Remute, |control| {
+                control
+                    .on_mouse_up(
+                        MouseButton::Middle,
+                        cx.listener(|this, _, _, cx| this.toggle_global_audio(cx)),
+                    )
+                    .on_mouse_up(
+                        MouseButton::Right,
+                        cx.listener(|this, _, window, cx| this.select_audible_tab(window, cx)),
+                    )
+            })
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.hidden_panels_open = false;
+                this.apply_nav_control(control, window, cx);
+                cx.notify();
+            }))
     }
 
     fn nav_control_content(&self, control: NavControl) -> (&'static str, &'static [u8], bool) {
@@ -456,7 +488,10 @@ impl Browser {
             ),
             NavControl::Collapse => ("Collapse inactive branches", COLLAPSE, false),
             NavControl::Expand => ("Expand all branches", EXPAND, false),
+            #[cfg(feature = "bookmarks")]
             NavControl::Bookmarks => ("Bookmarks", BOOKMARKS, self.bookmarks_launcher_active()),
+            #[cfg(not(feature = "bookmarks"))]
+            NavControl::Bookmarks => ("Bookmarks", RECENT, false),
             NavControl::History => (
                 "History",
                 icon::CLOCK,
@@ -479,7 +514,10 @@ impl Browser {
             NavControl::Remute => self.remute_audio_tabs(cx),
             NavControl::Collapse => self.fold_nav_panel(true, cx),
             NavControl::Expand => self.fold_nav_panel(false, cx),
+            #[cfg(feature = "bookmarks")]
             NavControl::Bookmarks => self.select_bookmarks_launcher(window, cx),
+            #[cfg(not(feature = "bookmarks"))]
+            NavControl::Bookmarks => {}
             NavControl::History => self.toggle_history(window, cx),
             NavControl::RecentlyClosed => self.toggle_recently_closed(window, cx),
         }
@@ -489,7 +527,7 @@ impl Browser {
         &self,
         id: PanelId,
         picker: bool,
-        bookmark_counts: &BookmarkNavCounts<'_>,
+        #[cfg(feature = "bookmarks")] bookmark_counts: &BookmarkNavCounts<'_>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let panel = self
@@ -499,7 +537,10 @@ impl Browser {
             .active_auxiliary_panel()
             .is_some_and(|current| current.id == id);
         let color = self.sidebar_appearance.marker_color(panel.color);
+        #[cfg(feature = "bookmarks")]
         let count = self.nav_auxiliary_count(&panel, active, bookmark_counts);
+        #[cfg(not(feature = "bookmarks"))]
+        let count = self.nav_auxiliary_count(&panel, active);
         let label = SharedString::from(panel.name);
         let button = nav_item_button(
             &self.sidebar_appearance,
@@ -529,11 +570,14 @@ impl Browser {
         .on_mouse_up(
             MouseButton::Right,
             cx.listener(move |this, event: &MouseUpEvent, window, cx| {
+                #[cfg(feature = "bookmarks")]
                 if panel.kind == AuxiliaryPanelKind::Bookmarks {
                     this.open_auxiliary_panel_menu(id, event.position, window, cx);
                 } else {
                     this.open_tab_menu(Target::Auxiliary(id), event.position, window, cx);
                 }
+                #[cfg(not(feature = "bookmarks"))]
+                this.open_tab_menu(Target::Auxiliary(id), event.position, window, cx);
             }),
         )
         .on_click(cx.listener(move |this, _, window, cx| {
@@ -541,13 +585,17 @@ impl Browser {
             if picker {
                 this.set_auxiliary_panel_hidden(id, false, cx);
             }
+            #[cfg(feature = "bookmarks")]
             if active && panel.kind == AuxiliaryPanelKind::Bookmarks {
                 this.bookmarks_reclick(cx);
             } else {
                 this.select_auxiliary_panel(id, window, cx);
             }
+            #[cfg(not(feature = "bookmarks"))]
+            this.select_auxiliary_panel(id, window, cx);
         }));
         let button = self.bind_nav_drag(button, panel_token(id), label, cx);
+        #[cfg(feature = "bookmarks")]
         if panel.kind == AuxiliaryPanelKind::Bookmarks {
             let button = self
                 .bind_bookmark_nav_hover(button, Some(id), cx)
@@ -563,6 +611,7 @@ impl Browser {
         }
     }
 
+    #[cfg(feature = "bookmarks")]
     fn bookmarks_reclick(&self, cx: &mut Context<Self>) {
         if self.prefs.borrow().str("sidebar.active_bookmarks_click") == "scroll" {
             self.scroll_bookmarks_to_edge(cx);
@@ -573,7 +622,9 @@ impl Browser {
         match (self.sidebar_destination(), collapse) {
             (Destination::Tabs(panel), true) => self.collapse_tab_branches(panel, cx),
             (Destination::Tabs(panel), false) => self.tree.expand_panel(panel),
+            #[cfg(feature = "bookmarks")]
             (Destination::Bookmarks, true) => self.collapse_bookmark_folders(cx),
+            #[cfg(feature = "bookmarks")]
             (Destination::Bookmarks, false) => self.expand_bookmark_folders(cx),
             (Destination::History, _) => return,
         }

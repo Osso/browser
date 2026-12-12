@@ -160,7 +160,10 @@ mod tests {
         let mut available = HashMap::new();
         let header = distribute_tools(&layout, tab_tools(true, false), &mut available);
         let labels: Vec<_> = header.iter().map(|tool| tool.label).collect();
+        #[cfg(feature = "bookmarks")]
         assert_eq!(labels, ["Undo close tab", "Mute", "Add to bookmarks"]);
+        #[cfg(not(feature = "bookmarks"))]
+        assert_eq!(labels, ["Undo close tab", "Mute"]);
         assert_eq!(available.keys().copied().collect::<Vec<_>>(), ["reload"]);
 
         // Without a "tools" entry, unplaced tools are not shown at all.

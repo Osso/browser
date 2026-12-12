@@ -34,6 +34,7 @@ pub(super) enum SidebarTransfer {
     Closed(TabId),
     #[cfg(feature = "history")]
     History(Vec<String>),
+    #[cfg(feature = "bookmarks")]
     Bookmarks(Vec<crate::bookmarks::BookmarkId>),
 }
 
@@ -232,6 +233,7 @@ impl Browser {
                 Destination::History => {
                     this.child(self.render_tab_sidebar(self.active_panel, inline, cx))
                 }
+                #[cfg(feature = "bookmarks")]
                 Destination::Bookmarks => this.child(self.render_bookmarks_panel(cx)),
             })
             .children(self.render_bottom_subpanel_bar(cx))

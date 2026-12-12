@@ -45,6 +45,7 @@ impl Browser {
         self.apply_sidebar_query(cx);
         match self.sidebar_destination() {
             Destination::History => self.step_history_result(direction, extend, cx),
+            #[cfg(feature = "bookmarks")]
             Destination::Bookmarks => self.step_bookmark_selection(direction, extend, cx),
             Destination::Tabs(_) => self.step_filtered_tab(direction, extend, cx),
         }
@@ -117,6 +118,7 @@ impl Browser {
         let destination = {
             let prefs = self.prefs.borrow();
             [
+                #[cfg(feature = "bookmarks")]
                 ("search.bookmarks_shortcut", Destination::Bookmarks),
                 #[cfg(feature = "history")]
                 ("search.history_shortcut", Destination::History),
@@ -141,6 +143,7 @@ impl Browser {
         let launcher = PanelShortcutTarget::View(view);
         let prefs = self.prefs.borrow();
         let launcher_enabled = match view {
+            #[cfg(feature = "bookmarks")]
             Destination::Bookmarks => prefs.bool("sidebar.subpanel_bookmarks"),
             #[cfg(feature = "history")]
             Destination::History => prefs.bool("sidebar.subpanel_history"),
@@ -185,12 +188,14 @@ impl Browser {
         };
         let bounds = match key {
             ResultKey::Tab(_) => self.sidebar_search.tab_list.bounds_for_item(*index),
+            #[cfg(feature = "bookmarks")]
             ResultKey::Bookmark(_) => self.sidebar_search.scroll.bounds_for_item(*index),
         };
         let origin = bounds.map_or_else(search_menu_origin, |bounds| bounds.bottom_left());
         cx.stop_propagation();
         match key {
             ResultKey::Tab(id) => self.open_tab_menu(Target::Tab(*id), origin, window, cx),
+            #[cfg(feature = "bookmarks")]
             ResultKey::Bookmark(id) => self.open_bookmark_menu(*id, origin, window, cx),
         }
     }
@@ -213,6 +218,7 @@ impl Browser {
         if self.sidebar_search.needle().is_none() {
             return;
         }
+        #[cfg(feature = "bookmarks")]
         if self.sidebar_destination() == Destination::Bookmarks {
             cx.stop_propagation();
             self.toggle_bookmark_search_results(cx);

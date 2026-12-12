@@ -131,6 +131,10 @@ const fn panel_container_pref(name: &'static str) -> PrefEntry {
 
 #[path = "browser/appearance_prefs.rs"]
 mod appearance;
+#[cfg(feature = "bookmarks")]
+mod bookmarks;
+#[cfg(not(feature = "bookmarks"))]
+#[path = "bookmarks_disabled.rs"]
 mod bookmarks;
 
 static PREFS: &[PrefEntry] = &[
@@ -298,6 +302,7 @@ static PREFS: &[PrefEntry] = &[
         1500,
         "Milliseconds to wait after typing before updating sidebar results; 0 updates immediately.",
     ),
+    #[cfg(feature = "bookmarks")]
     text(
         "search.bookmarks_shortcut",
         "",
@@ -342,6 +347,7 @@ static PREFS: &[PrefEntry] = &[
         &["left", "right"],
         "Side of the sidebar used by vertical panel navigation.",
     ),
+    #[cfg(feature = "bookmarks")]
     choice(
         "sidebar.active_bookmarks_click",
         "none",
@@ -379,6 +385,7 @@ static PREFS: &[PrefEntry] = &[
         false,
         "Skip empty panels when cycling with the wheel.",
     ),
+    #[cfg(feature = "bookmarks")]
     boolean(
         "sidebar.subpanel_bookmarks",
         true,
@@ -658,14 +665,16 @@ impl Prefs {
 }
 
 fn entries() -> impl Iterator<Item = &'static PrefEntry> {
-    PREFS
+    let entries = PREFS
         .iter()
         .chain(mouse::ENTRIES)
         .chain(shortcuts::ENTRIES)
+        .chain(shortcuts::BOOKMARK_ENTRIES)
         .chain(appearance::ENTRIES)
-        .chain(tab_prefs::TAB_PREFS)
-        .chain(bookmarks::ENTRIES)
-        .chain(menu::ENTRIES)
+        .chain(tab_prefs::TAB_PREFS);
+    #[cfg(feature = "bookmarks")]
+    let entries = entries.chain(bookmarks::ENTRIES);
+    entries.chain(menu::ENTRIES)
 }
 
 fn find_pref(name: &str) -> Option<&'static PrefEntry> {
@@ -1390,6 +1399,7 @@ default_engine = "g"
         assert_eq!(reloaded.str("search.default_engine"), "g");
     }
 
+    #[cfg(feature = "bookmarks")]
     #[test]
     fn container_cleanup_persists_legacy_and_converted_panel_settings_together() {
         use crate::panel_layout::{AuxiliaryPanel, AuxiliaryPanelKind, Panel};

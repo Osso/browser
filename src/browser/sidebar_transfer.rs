@@ -43,7 +43,10 @@ impl Browser {
             })
             .on_drag_move(cx.listener(
                 move |this, event: &DragMoveEvent<SidebarTransfer>, window, cx| {
+                    #[cfg(feature = "bookmarks")]
                     let bookmarks = matches!(event.drag(cx), SidebarTransfer::Bookmarks(_));
+                    #[cfg(not(feature = "bookmarks"))]
+                    let bookmarks = false;
                     let different_panel = this.sidebar_destination() != Destination::Tabs(panel);
                     if bookmarks && different_panel && event.bounds.contains(&event.event.position)
                     {
@@ -132,6 +135,7 @@ impl Browser {
                     self.open_dropped_visit(url, target, window, cx);
                 }
             }
+            #[cfg(feature = "bookmarks")]
             SidebarTransfer::Bookmarks(ids) => self.drop_bookmarks_on_tabs(ids, target, window, cx),
         }
         self.session_changed(cx);

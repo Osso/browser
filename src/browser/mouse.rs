@@ -474,6 +474,7 @@ impl Browser {
                 self.close_panel_duplicates(&self.tree.panel_tab_ids(panel, false), window, cx)
             }
             "discard" => self.unload_tabs(&self.tree.panel_tab_ids(panel, true), window, cx),
+            #[cfg(feature = "bookmarks")]
             "bookmark" | "bkm_rmp" => {
                 self.bookmark_panel_tabs(panel, action == "bkm_rmp", window, cx)
             }
@@ -482,6 +483,7 @@ impl Browser {
         }
     }
 
+    #[cfg(feature = "bookmarks")]
     fn bookmark_panel_tabs(
         &mut self,
         panel: PanelId,

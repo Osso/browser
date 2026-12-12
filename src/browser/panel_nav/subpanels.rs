@@ -8,6 +8,7 @@ use super::{Browser, ControlPlacement, NavControl, RECENT, icon, nav_button, sca
 use crate::browser::{SidebarView, sidebar_search::Destination};
 
 impl Browser {
+    #[cfg(feature = "bookmarks")]
     pub(super) fn bind_bookmarks_launcher(
         &self,
         button: Stateful<Div>,
@@ -34,12 +35,14 @@ impl Browser {
             )
     }
 
+    #[cfg(feature = "bookmarks")]
     pub(super) fn bookmarks_launcher_active(&self) -> bool {
         self.current_destination() == Destination::Bookmarks
             && self.sidebar_search.preview.is_none()
             && self.active_auxiliary_panel().is_none()
     }
 
+    #[cfg(feature = "bookmarks")]
     pub(super) fn select_bookmarks_launcher(
         &mut self,
         window: &mut Window,

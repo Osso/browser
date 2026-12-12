@@ -19,6 +19,9 @@ pub(super) fn control_token(control: NavControl) -> &'static str {
         NavControl::Remute => "remute_audio_tabs",
         NavControl::Collapse => "collapse",
         NavControl::Expand => "expand",
+        #[cfg(feature = "bookmarks")]
+        NavControl::Bookmarks => "bookmarks",
+        #[cfg(not(feature = "bookmarks"))]
         NavControl::Bookmarks => "bookmarks",
         NavControl::History => "history",
         NavControl::RecentlyClosed => "recently_closed",
@@ -145,6 +148,7 @@ mod tests {
             Remute,
             Collapse,
             Expand,
+            #[cfg(feature = "bookmarks")]
             Bookmarks,
             History,
             RecentlyClosed,

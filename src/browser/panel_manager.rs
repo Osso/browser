@@ -40,6 +40,7 @@ pub(super) enum PanelPopup {
 #[derive(Clone)]
 enum EditTarget {
     Create(Vec<TabId>),
+    #[cfg(feature = "bookmarks")]
     RestoreBookmarks(crate::bookmarks::BookmarkId),
     Existing,
 }
@@ -223,6 +224,7 @@ impl Browser {
         unused_panel_name(panels.iter().map(|panel| panel.name.as_str()))
     }
 
+    #[cfg(feature = "bookmarks")]
     pub(super) fn create_tab_panel_from_bookmarks_popup(
         &mut self,
         panel: Panel,
@@ -292,6 +294,7 @@ impl Browser {
                 self.prefs.borrow_mut().save_panel_layout(layout)?;
                 self.finish_panel_creation(id, &tabs, window, cx);
             }
+            #[cfg(feature = "bookmarks")]
             EditTarget::RestoreBookmarks(root) => {
                 self.create_tabs_from_bookmark_folder(panel, root, window, cx)
                     .map_err(|error| error.to_string())?;

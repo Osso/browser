@@ -1,5 +1,9 @@
 mod app_id;
 mod automation;
+#[cfg(feature = "bookmarks")]
+pub mod bookmarks;
+#[cfg(not(feature = "bookmarks"))]
+#[path = "bookmarks_disabled.rs"]
 pub mod bookmarks;
 mod browser;
 mod browser_app;

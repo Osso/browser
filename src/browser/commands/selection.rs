@@ -95,6 +95,7 @@ impl Browser {
     }
 
     pub(in crate::browser) fn select_all_sidebar_rows(&mut self, cx: &mut Context<Self>) {
+        #[cfg(feature = "bookmarks")]
         if self.sidebar_destination() == Destination::Bookmarks {
             self.select_all_bookmark_rows(false, cx);
             return;
@@ -116,6 +117,7 @@ impl Browser {
             return;
         }
         match self.sidebar_destination() {
+            #[cfg(feature = "bookmarks")]
             Destination::Bookmarks => self.toggle_bookmark_selection_lock(cx),
             Destination::Tabs(panel) => self.toggle_tab_selection_lock(panel, cx),
             Destination::History => {}
@@ -141,6 +143,7 @@ impl Browser {
         if !extend && self.step_shortcut_popup(direction, cx) {
             return;
         }
+        #[cfg(feature = "bookmarks")]
         if self.sidebar_destination() == Destination::Bookmarks {
             self.step_bookmark_selection(direction, extend, cx);
             return;
@@ -188,15 +191,17 @@ impl Browser {
         {
             return true;
         }
+        #[cfg(feature = "bookmarks")]
+        if self.step_bookmark_menu(direction, cx) {
+            return true;
+        }
         #[cfg(feature = "history")]
         {
-            self.step_bookmark_menu(direction, cx)
-                || self
-                    .history_panel
-                    .update(cx, |history, cx| history.step_history_menu(direction, cx))
+            self.history_panel
+                .update(cx, |history, cx| history.step_history_menu(direction, cx))
         }
         #[cfg(not(feature = "history"))]
-        self.step_bookmark_menu(direction, cx)
+        false
     }
 
     pub(super) fn step_panel_selection(&mut self, direction: Direction, cx: &mut Context<Self>) {
@@ -259,6 +264,7 @@ impl Browser {
         }
         match self.sidebar_destination() {
             Destination::History => return self.activate_selected_history(window, cx),
+            #[cfg(feature = "bookmarks")]
             Destination::Bookmarks => return self.activate_bookmark_selection(window, cx),
             Destination::Tabs(_) => {}
         }
@@ -276,15 +282,18 @@ impl Browser {
         if self.activate_picked_window(window, cx) || self.activate_menu_choice(window, cx) {
             return true;
         }
+        #[cfg(feature = "bookmarks")]
+        if self.activate_focused_bookmark_menu_item(window, cx) {
+            return true;
+        }
         #[cfg(feature = "history")]
         {
-            self.activate_focused_bookmark_menu_item(window, cx)
-                || self.history_panel.update(cx, |history, cx| {
-                    history.activate_focused_history_menu_item(cx)
-                })
+            self.history_panel.update(cx, |history, cx| {
+                history.activate_focused_history_menu_item(cx)
+            })
         }
         #[cfg(not(feature = "history"))]
-        self.activate_focused_bookmark_menu_item(window, cx)
+        false
     }
 
     pub(super) fn reset_selection_or_search(
@@ -292,6 +301,7 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(feature = "bookmarks")]
         if self.dismiss_bookmark_context_menu(window, cx) {
             return;
         }
@@ -307,6 +317,7 @@ impl Browser {
             self.clear_sidebar_search(window, cx);
             return;
         }
+        #[cfg(feature = "bookmarks")]
         self.dismiss_bookmark_subpanel(window, cx);
         self.dismiss_shortcut_popups(window, cx);
     }
@@ -314,6 +325,7 @@ impl Browser {
     fn dismiss_shortcut_popups(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.cancel_tab_close(cx);
         self.close_window_picker(window, cx);
+        #[cfg(feature = "bookmarks")]
         self.close_bookmark_popup(window, cx);
         self.close_panel_popup(window, cx);
         self.cancel_group_config(window, cx);
@@ -327,10 +339,14 @@ impl Browser {
         self.clear_panel_selection();
         self.commands.selection_cursor = None;
         self.commands.selection_anchor = None;
-        self.commands.bookmark_cursor = None;
+        #[cfg(feature = "bookmarks")]
+        if true {
+            self.commands.bookmark_cursor = None;
+        }
         self.commands.selection_locked = false;
         self.selection.clear();
         self.clear_search_cursor();
+        #[cfg(feature = "bookmarks")]
         self.clear_bookmark_selection();
         #[cfg(feature = "history")]
         self.history_panel
@@ -346,6 +362,7 @@ impl Browser {
                 return;
             }
             match self.sidebar_destination() {
+                #[cfg(feature = "bookmarks")]
                 Destination::Bookmarks => return self.open_selected_bookmark_menu(window, cx),
                 Destination::History => return self.open_history_keyboard_menu(cx),
                 Destination::Tabs(_) => {}
@@ -419,6 +436,7 @@ impl Browser {
 
     pub(super) fn selection_count(&self, _cx: &App) -> usize {
         match self.sidebar_destination() {
+            #[cfg(feature = "bookmarks")]
             Destination::Bookmarks => self.selected_bookmark_ids().len(),
             #[cfg(feature = "history")]
             Destination::History => self.history_panel.read(_cx).selected_visit_count(),

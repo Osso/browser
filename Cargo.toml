@@ -61,6 +61,10 @@ wpe-webkit = "2.54"
 name = "import_history"
 required-features = ["history"]
 
+[[example]]
+name = "import_bookmarks"
+required-features = ["bookmarks"]
+
 [dev-dependencies]
 # examples/vpointer.rs, the test seat's virtual pointer (already in GPUI's tree).
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }

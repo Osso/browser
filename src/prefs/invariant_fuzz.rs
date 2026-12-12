@@ -106,7 +106,9 @@ impl Fuzz {
             0 => find_pref(self.rng.pick(&[
                 menu::TAB_LAYOUT,
                 menu::PANEL_LAYOUT,
+                #[cfg(feature = "bookmarks")]
                 menu::BOOKMARK_LAYOUT,
+                #[cfg(feature = "bookmarks")]
                 menu::BOOKMARK_PANEL_LAYOUT,
             ]))
             .unwrap(),
