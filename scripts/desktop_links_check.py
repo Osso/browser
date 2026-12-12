@@ -21,7 +21,6 @@ from shared_tab_check import (
     write_fixtures,
     write_restored_session,
 )
-
 from site_connection_check import make_certificate, serve_page
 
 BROWSER = str(ROOT / "target/release/browser")
