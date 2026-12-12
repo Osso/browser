@@ -262,6 +262,11 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(not(feature = "panels"))]
+        {
+            let _ = (direction, now, single, window, cx);
+            return;
+        }
         let delay = duration(&self.prefs.borrow(), "mouse.navSwitchPanelsDelay");
         if self.mouse.panel_wheel.allows(now, delay, single) {
             self.step_panel(direction, true, false, window, cx);

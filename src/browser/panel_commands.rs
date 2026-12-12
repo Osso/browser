@@ -97,7 +97,14 @@ pub(super) fn suggest_panel_commands(
         .collect()
 }
 
-fn panel_targets(prefs: &Prefs) -> Vec<CommandTarget> {
+fn panel_targets(_prefs: &Prefs) -> Vec<CommandTarget> {
+    #[cfg(not(feature = "panels"))]
+    {
+        return Vec::new();
+    }
+    #[cfg(feature = "panels")]
+    let prefs = _prefs;
+    #[cfg(feature = "panels")]
     prefs
         .panel_layout()
         .panels()
@@ -221,9 +228,11 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         match command {
+            #[cfg(feature = "panels")]
             PanelCommand::Switch(panel) if self.panel_exists(*panel) => {
                 self.select_panel(*panel, window, cx)
             }
+            #[cfg(feature = "panels")]
             PanelCommand::Move(panel) if self.panel_exists(*panel) => {
                 self.move_active_tab_by_address(*panel, window, cx)
             }
@@ -249,6 +258,7 @@ impl Browser {
             && container.is_none_or(|id| self.containers.find(id).is_some())
     }
 
+    #[cfg(feature = "panels")]
     fn move_active_tab_by_address(
         &mut self,
         panel: PanelId,
@@ -361,6 +371,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "panels")]
     fn exact_names_rank_before_prefixes_substrings_and_scattered_letters() {
         let dir = tempfile::tempdir().unwrap();
         let prefs = Prefs::load(dir.path().join("prefs.toml")).unwrap();
@@ -380,6 +391,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "panels")]
     fn a_typed_prefix_outranks_a_closer_match_without_one() {
         let dir = tempfile::tempdir().unwrap();
         let mut prefs = Prefs::load(dir.path().join("prefs.toml")).unwrap();

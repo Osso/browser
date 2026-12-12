@@ -390,6 +390,7 @@ impl Browser {
                 self.close_tab(self.active, window, cx)
             }
             "undo" => self.undo_close(window, cx),
+            #[cfg(feature = "panels")]
             "menu" => self.open_tab_menu(
                 Target::Panel(self.active_panel),
                 window.mouse_position(),
@@ -417,6 +418,7 @@ impl Browser {
         }
     }
 
+    #[cfg(feature = "panels")]
     pub(super) fn panel_button_click(
         &mut self,
         panel: PanelId,
@@ -450,6 +452,7 @@ impl Browser {
         }
     }
 
+    #[cfg(feature = "panels")]
     pub(super) fn panel_button_middle(
         &mut self,
         panel: PanelId,

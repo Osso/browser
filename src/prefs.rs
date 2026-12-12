@@ -1171,6 +1171,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "panels")]
     fn shortcut_edits_validate_persist_and_reset() {
         let temp = TempDir::new();
         let path = temp.prefs_path();
@@ -1202,6 +1203,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "panels")]
     fn loading_conflicting_shortcuts_preserves_valid_bindings_and_defaults() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("prefs.toml");

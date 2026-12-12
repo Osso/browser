@@ -301,7 +301,10 @@ impl Browser {
         self.forget_idle_sleep_tab(id);
         self.tabs.remove(&id);
         self.schedule_idle_sleep(cx);
-        self.panel_settings.remove(&id);
+        #[cfg(feature = "panels")]
+        {
+            self.panel_settings.remove(&id);
+        }
         self.panel_tabs.retain(|_, tab| *tab != id);
         self.page.update(cx, |page, _| page.remove_tab(id));
     }

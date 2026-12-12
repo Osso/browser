@@ -86,7 +86,10 @@ impl Browser {
             cx.listener(move |this, event: &DragMoveEvent<SidebarTransfer>, _, cx| {
                 let position = event.event.position;
                 let in_viewport = this.commands.scroll.viewport_bounds().contains(&position);
-                if event.bounds.contains(&position) && in_viewport && !this.hidden_panels_open {
+                if event.bounds.contains(&position)
+                    && in_viewport
+                    && !(cfg!(feature = "panels") && this.hidden_panels_open)
+                {
                     let zone = zone_at(event.bounds, position.y);
                     let level_offset = this.level_offset(position.x);
                     this.set_drop_marker(

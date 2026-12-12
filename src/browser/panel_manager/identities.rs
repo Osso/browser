@@ -68,7 +68,15 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.panel_popup = Some(PanelPopup::Identities(IdentityPopup::List));
+        #[cfg(not(feature = "panels"))]
+        {
+            let _ = (window, cx);
+            return;
+        }
+        #[cfg(feature = "panels")]
+        {
+            self.panel_popup = Some(PanelPopup::Identities(IdentityPopup::List));
+        }
         self.focus_content(window, cx);
         cx.notify();
     }
@@ -88,6 +96,12 @@ impl Browser {
             None => Container::draft(),
         };
         let launch = launch.map_or(ContainerLaunch::List, ContainerLaunch::NewTab);
+        #[cfg(not(feature = "panels"))]
+        {
+            let _ = (draft, launch, window, cx);
+            return;
+        }
+        #[cfg(feature = "panels")]
         self.open_container_editor(draft, launch, window, cx);
     }
 
@@ -97,6 +111,12 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(not(feature = "panels"))]
+        {
+            let _ = (ids, window, cx);
+            return;
+        }
+        #[cfg(feature = "panels")]
         self.open_container_editor(
             Container::draft(),
             ContainerLaunch::Reopen(ids.to_vec()),
@@ -113,7 +133,14 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         let editor = ContainerEditor::new(draft, launch, window, cx);
-        self.panel_popup = Some(PanelPopup::Identities(IdentityPopup::Edit(editor)));
+        #[cfg(feature = "panels")]
+        {
+            self.panel_popup = Some(PanelPopup::Identities(IdentityPopup::Edit(editor)));
+        }
+        #[cfg(not(feature = "panels"))]
+        {
+            let _ = editor;
+        }
         cx.notify();
     }
 
@@ -139,6 +166,12 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(not(feature = "panels"))]
+        {
+            let _ = (remove, window, cx);
+            return;
+        }
+        #[cfg(feature = "panels")]
         let Some(PanelPopup::Identities(IdentityPopup::Edit(mut editor))) = self.panel_popup.take()
         else {
             return;
@@ -292,6 +325,12 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(not(feature = "panels"))]
+        {
+            let _ = (tab, window, cx);
+            return;
+        }
+        #[cfg(feature = "panels")]
         let Some(uri) = self
             .tabs
             .get(&tab)
@@ -346,6 +385,12 @@ impl Browser {
     }
 
     fn save_site_rule(&mut self, move_rule: bool, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(not(feature = "panels"))]
+        {
+            let _ = (move_rule, window, cx);
+            return;
+        }
+        #[cfg(feature = "panels")]
         let Some(PanelPopup::Identities(IdentityPopup::Site(mut editor))) = self.panel_popup.take()
         else {
             return;
@@ -415,6 +460,12 @@ impl Browser {
         popup: &IdentityPopup,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        #[cfg(not(feature = "panels"))]
+        {
+            let _ = (popup, cx);
+            return div().into_any_element();
+        }
+        #[cfg(feature = "panels")]
         match popup {
             IdentityPopup::List => self.render_container_list(cx).into_any_element(),
             IdentityPopup::Edit(editor) => editor.render(cx).into_any_element(),
@@ -515,6 +566,11 @@ impl Browser {
     }
 
     fn toggle_site_top_level(&mut self, cx: &mut Context<Self>) {
+        #[cfg(not(feature = "panels"))]
+        {
+            let _ = cx;
+            return;
+        }
         if let Some(PanelPopup::Identities(IdentityPopup::Site(editor))) = &mut self.panel_popup {
             editor.top_level_only = !editor.top_level_only;
             cx.notify();
@@ -522,6 +578,11 @@ impl Browser {
     }
 
     fn cycle_site_panel(&mut self, cx: &mut Context<Self>) {
+        #[cfg(not(feature = "panels"))]
+        {
+            let _ = cx;
+            return;
+        }
         let panels = self.panel_ids();
         if let Some(PanelPopup::Identities(IdentityPopup::Site(editor))) = &mut self.panel_popup {
             editor.panel = next_item(&panels, editor.panel.as_ref()).copied();
@@ -530,6 +591,11 @@ impl Browser {
     }
 
     fn cycle_site_container(&mut self, cx: &mut Context<Self>) {
+        #[cfg(not(feature = "panels"))]
+        {
+            let _ = cx;
+            return;
+        }
         let ids: Vec<_> = self
             .ordered_containers()
             .iter()
@@ -641,6 +707,12 @@ impl ContainerEditor {
     fn icon_button(&self, cx: &mut Context<Browser>) -> Stateful<Div> {
         let icon = PanelIcon::container_icon(&self.draft.icon);
         popup_button("container-icon", icon.label()).on_click(cx.listener(|this, _, _, cx| {
+            #[cfg(not(feature = "panels"))]
+            {
+                let _ = (this, cx);
+                return;
+            }
+            #[cfg(feature = "panels")]
             if let Some(PanelPopup::Identities(IdentityPopup::Edit(editor))) = &mut this.panel_popup
             {
                 let current = PanelIcon::container_icon(&editor.draft.icon);
@@ -656,6 +728,12 @@ impl ContainerEditor {
     fn color_button(&self, cx: &mut Context<Browser>) -> Stateful<Div> {
         popup_button("container-color", format!("Color: {:?}", self.draft.color)).on_click(
             cx.listener(|this, _, _, cx| {
+                #[cfg(not(feature = "panels"))]
+                {
+                    let _ = (this, cx);
+                    return;
+                }
+                #[cfg(feature = "panels")]
                 if let Some(PanelPopup::Identities(IdentityPopup::Edit(editor))) =
                     &mut this.panel_popup
                 {

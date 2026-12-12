@@ -17,6 +17,10 @@ mod duplicate;
 mod folds;
 mod group;
 mod links;
+#[cfg(feature = "panels")]
+mod panels;
+#[cfg(not(feature = "panels"))]
+#[path = "panels_disabled.rs"]
 mod panels;
 mod scopes;
 mod selection;
@@ -124,10 +128,15 @@ impl Browser {
     fn run_sidebar_command(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
         match command {
             "_execute_sidebar_action" => self.toggle_sidebar(cx),
+            #[cfg(feature = "panels")]
             "next_panel" => self.step_panel(Direction::Next, false, false, window, cx),
+            #[cfg(feature = "panels")]
             "prev_panel" => self.step_panel(Direction::Previous, false, false, window, cx),
+            #[cfg(feature = "panels")]
             "loop_panels_forwards" => self.loop_panels(Direction::Next, window, cx),
+            #[cfg(feature = "panels")]
             "loop_panels_backwards" => self.loop_panels(Direction::Previous, window, cx),
+            #[cfg(feature = "panels")]
             "switch_to_prev_panel" => self.switch_to_previous_panel(window, cx),
             "open_bookmarks_sub_panel" => self.open_bookmarks_shortcut(window, cx),
             "search" => self.open_sidebar_search(window, cx),
@@ -165,7 +174,9 @@ impl Browser {
             "down" => self.step_selection(Direction::Next, false, cx),
             "up_shift" => self.step_selection(Direction::Previous, true, cx),
             "down_shift" => self.step_selection(Direction::Next, true, cx),
+            #[cfg(feature = "panels")]
             "sel_prev_panel" => self.step_panel_selection(Direction::Previous, cx),
+            #[cfg(feature = "panels")]
             "sel_next_panel" => self.step_panel_selection(Direction::Next, cx),
             "lock_selection" => self.toggle_sidebar_selection_lock(cx),
             "select_all" => self.select_all_sidebar_rows(cx),
@@ -201,7 +212,9 @@ impl Browser {
             }
             "scroll_to_active_panel_top" => self.scroll_panel(Direction::Previous, cx),
             "scroll_to_active_panel_bottom" => self.scroll_panel(Direction::Next, cx),
+            #[cfg(feature = "panels")]
             "hide_act_panel" => self.hide_selected_panel(window, cx),
+            #[cfg(feature = "panels")]
             "open_panel_config" => self.open_panel_config(window, cx),
             _ => self.run_selection_command(command, window, cx),
         }
@@ -221,13 +234,19 @@ impl Browser {
     }
 
     fn run_command_family(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(feature = "panels")]
         if let Some(index) = index_suffix(command, "switch_to_panel_") {
             if let Some(destination) = self.numbered_nav_target(index) {
                 self.activate_panel_target(destination, window, cx);
             }
-        } else if let Some(panel) = self.numbered_panel(command, "move_tabs_to_panel_") {
+            return;
+        }
+        #[cfg(feature = "panels")]
+        if let Some(panel) = self.numbered_panel(command, "move_tabs_to_panel_") {
             self.move_numbered_selection(panel, window, cx);
-        } else if let Some(index) = index_suffix(command, "switch_to_unpinned_tab_") {
+            return;
+        }
+        if let Some(index) = index_suffix(command, "switch_to_unpinned_tab_") {
             self.activate_numbered_tab(index, false, window, cx);
         } else if let Some(index) = index_suffix(command, "switch_to_tab_") {
             self.activate_numbered_tab(index, true, window, cx);
@@ -346,7 +365,10 @@ impl Browser {
             "btn" => self.new_tab_button_placement(),
             _ => self.new_tab_placement(),
         };
-        self.hidden_panels_open = false;
+        #[cfg(feature = "panels")]
+        {
+            self.hidden_panels_open = false;
+        }
         if self.sidebar_view != SidebarView::Tabs {
             self.show_sidebar_view(SidebarView::Tabs, window, cx);
         }

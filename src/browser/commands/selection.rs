@@ -195,6 +195,11 @@ impl Browser {
     }
 
     pub(super) fn step_panel_selection(&mut self, direction: Direction, cx: &mut Context<Self>) {
+        #[cfg(not(feature = "panels"))]
+        {
+            let _ = (direction, cx);
+            return;
+        }
         if self.nav_mode() == crate::browser::panel_nav::NavMode::Hidden {
             return;
         }
@@ -239,11 +244,15 @@ impl Browser {
             return;
         }
         if let Some(destination) = self.selected_destination() {
-            self.hidden_panels_open = false;
+            #[cfg(feature = "panels")]
+            {
+                self.hidden_panels_open = false;
+            }
             self.reset_sidebar_selection(cx);
             self.activate_panel_target(destination, window, cx);
             return;
         }
+        #[cfg(feature = "panels")]
         if std::mem::take(&mut self.hidden_panels_open) {
             cx.notify();
             return;
@@ -308,6 +317,7 @@ impl Browser {
         self.close_panel_popup(window, cx);
         self.cancel_group_config(window, cx);
         self.close_nav_popups(window, cx);
+        #[cfg(feature = "panels")]
         if std::mem::take(&mut self.hidden_panels_open) {
             cx.notify();
         }

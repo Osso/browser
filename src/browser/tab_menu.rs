@@ -6,6 +6,7 @@ mod keyboard;
 mod layout;
 mod operations;
 mod page;
+#[cfg(feature = "panels")]
 mod panel;
 mod paste;
 mod sorting;
@@ -209,7 +210,10 @@ impl Browser {
         self.close_tab_menu(cx);
         self.close_logins(cx);
         self.close_bookmark_popup(window, cx);
-        self.hidden_panels_open = false;
+        #[cfg(feature = "panels")]
+        {
+            self.hidden_panels_open = false;
+        }
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         self.tab_menu = Some(TabMenu {
@@ -423,6 +427,7 @@ impl Browser {
         rows.extend([
             Row::action("New container", Action::CreateContainer),
             Row::Separator,
+            #[cfg(feature = "panels")]
             Row::action("Manage shortcuts", Action::ManageShortcuts),
             Row::action("Manage containers", Action::ManageContainers),
         ]);
@@ -445,11 +450,13 @@ impl Browser {
             }
             Action::CreateContainer => self.edit_container(None, Some(panel), window, cx),
             Action::ManageContainers => self.show_container_list(window, cx),
+            #[cfg(feature = "panels")]
             Action::ManageShortcuts => self.edit_panel_popup(panel, window, cx),
             _ => unreachable!("not a new-tab menu action"),
         }
     }
 
+    #[cfg(feature = "panels")]
     fn auxiliary_menu_entries(&self) -> Menu {
         Menu {
             tools: Vec::new(),
@@ -462,6 +469,7 @@ impl Browser {
         }
     }
 
+    #[cfg(feature = "panels")]
     fn add_panel_menu_entries(&self) -> Menu {
         use crate::panel_layout::AuxiliaryPanelKind;
         Menu {
@@ -480,6 +488,7 @@ impl Browser {
         }
     }
 
+    #[cfg(feature = "panels")]
     fn run_auxiliary_action(
         &mut self,
         id: PanelId,
@@ -516,9 +525,12 @@ impl Browser {
                 self.finish_search_menu_action(super::SidebarView::Tabs, window, cx);
                 self.apply_tab_action(action, &ids, window, cx);
             }
+            #[cfg(feature = "panels")]
             Target::Panel(panel) => self.run_panel_action(panel, action, window, cx),
             Target::NewTab(panel) => self.run_new_tab_action(panel, action, window, cx),
+            #[cfg(feature = "panels")]
             Target::Auxiliary(panel) => self.run_auxiliary_action(panel, action, window, cx),
+            #[cfg(feature = "panels")]
             Target::AddPanel => match action {
                 Action::NewPanel => self.create_panel_popup(Vec::new(), window, cx),
                 Action::CreateAuxiliary(kind) => {
@@ -526,6 +538,10 @@ impl Browser {
                 }
                 _ => unreachable!("not a create panel action"),
             },
+            #[cfg(not(feature = "panels"))]
+            Target::Panel(_) | Target::Auxiliary(_) | Target::AddPanel => {
+                unreachable!("panel menus are not built without the panels feature")
+            }
         }
         cx.notify();
     }
@@ -626,14 +642,20 @@ impl Browser {
             Row::action("New window", Action::MoveToNewWindow),
             Row::conditional("Window…", has_other_window, Action::ChooseWindow),
         ];
+        #[cfg(feature = "panels")]
         if let Some(current) = current {
             rows.push(Row::Separator);
             rows.extend(self.panel_move_rows(current));
             rows.push(Row::action("New panel", Action::MoveToNewPanel));
         }
+        #[cfg(not(feature = "panels"))]
+        {
+            let _ = current;
+        }
         Row::submenu("Move to", rows)
     }
 
+    #[cfg(feature = "panels")]
     fn panel_move_rows(&self, current: PanelId) -> impl Iterator<Item = Row> + '_ {
         self.panel_ids()
             .into_iter()

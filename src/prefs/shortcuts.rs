@@ -1,8 +1,8 @@
 use super::{PrefEntry, PrefKind, PrefValueRef};
 
 macro_rules! shortcuts {
-    ($(($id:literal, $default:literal, $label:literal)),* $(,)?) => {
-        pub(super) static ENTRIES: &[PrefEntry] = &[$(PrefEntry {
+    ($( $(#[$attr:meta])* ($id:literal, $default:literal, $label:literal)),* $(,)?) => {
+        pub(super) static ENTRIES: &[PrefEntry] = &[$($( #[$attr])* PrefEntry {
             name: concat!("shortcuts.", $id),
             kind: PrefKind::Shortcut,
             default: PrefValueRef::Str($default),
@@ -13,9 +13,13 @@ macro_rules! shortcuts {
 
 shortcuts! {
     ("_execute_sidebar_action", "ctrl-e", "Toggle the sidebar"),
+    #[cfg(feature = "panels")]
     ("loop_panels_forwards", "", "Loop panels forwards"),
+    #[cfg(feature = "panels")]
     ("loop_panels_backwards", "", "Loop panels backwards"),
+    #[cfg(feature = "panels")]
     ("next_panel", "alt-.", "Next panel"),
+    #[cfg(feature = "panels")]
     ("prev_panel", "alt-,", "Prev panel"),
     ("new_tab_on_panel", "ctrl-space", "New tab on panel"),
     ("new_tab_in_group", "ctrl-shift-space", "New tab in group"),
@@ -34,28 +38,51 @@ shortcuts! {
     ("move_tabs_down", "", "Move tabs down"),
     ("tabs_indent", "", "Tabs indent"),
     ("tabs_outdent", "", "Tabs outdent"),
+    #[cfg(feature = "panels")]
     ("switch_to_panel_0", "", "Switch to panel 0"),
+    #[cfg(feature = "panels")]
     ("switch_to_panel_1", "", "Switch to panel 1"),
+    #[cfg(feature = "panels")]
     ("switch_to_panel_2", "", "Switch to panel 2"),
+    #[cfg(feature = "panels")]
     ("switch_to_panel_3", "", "Switch to panel 3"),
+    #[cfg(feature = "panels")]
     ("switch_to_panel_4", "", "Switch to panel 4"),
+    #[cfg(feature = "panels")]
     ("switch_to_panel_5", "", "Switch to panel 5"),
+    #[cfg(feature = "panels")]
     ("switch_to_panel_6", "", "Switch to panel 6"),
+    #[cfg(feature = "panels")]
     ("switch_to_panel_7", "", "Switch to panel 7"),
+    #[cfg(feature = "panels")]
     ("switch_to_panel_8", "", "Switch to panel 8"),
+    #[cfg(feature = "panels")]
     ("switch_to_panel_9", "", "Switch to panel 9"),
+    #[cfg(feature = "panels")]
     ("switch_to_prev_panel", "", "Switch to prev panel"),
+    #[cfg(feature = "panels")]
     ("move_tabs_to_panel_0", "", "Move tabs to panel 0"),
+    #[cfg(feature = "panels")]
     ("move_tabs_to_panel_1", "", "Move tabs to panel 1"),
+    #[cfg(feature = "panels")]
     ("move_tabs_to_panel_2", "", "Move tabs to panel 2"),
+    #[cfg(feature = "panels")]
     ("move_tabs_to_panel_3", "", "Move tabs to panel 3"),
+    #[cfg(feature = "panels")]
     ("move_tabs_to_panel_4", "", "Move tabs to panel 4"),
+    #[cfg(feature = "panels")]
     ("move_tabs_to_panel_5", "", "Move tabs to panel 5"),
+    #[cfg(feature = "panels")]
     ("move_tabs_to_panel_6", "", "Move tabs to panel 6"),
+    #[cfg(feature = "panels")]
     ("move_tabs_to_panel_7", "", "Move tabs to panel 7"),
+    #[cfg(feature = "panels")]
     ("move_tabs_to_panel_8", "", "Move tabs to panel 8"),
+    #[cfg(feature = "panels")]
     ("move_tabs_to_panel_9", "", "Move tabs to panel 9"),
+    #[cfg(feature = "panels")]
     ("move_tabs_to_panel_start", "", "Move tabs to panel start"),
+    #[cfg(feature = "panels")]
     ("move_tabs_to_panel_end", "", "Move tabs to panel end"),
     ("switch_to_parent_tab", "", "Switch to parent tab"),
     ("switch_to_unpinned_tab_0", "", "Switch to unpinned tab 0"),
@@ -72,6 +99,7 @@ shortcuts! {
     ("scroll_to_active_panel_bottom", "", "Scroll to active panel bottom"),
     ("duplicate_tabs", "", "Duplicate tabs"),
     ("pin_tabs", "", "Pin tabs"),
+    #[cfg(feature = "panels")]
     ("hide_act_panel", "", "Hide act panel"),
     ("sort_panel_tabs_by_title_asc", "", "Sort panel tabs by title asc"),
     ("sort_panel_tabs_by_title_des", "", "Sort panel tabs by title des"),
@@ -79,6 +107,7 @@ shortcuts! {
     ("sort_panel_tabs_by_url_des", "", "Sort panel tabs by url des"),
     ("sort_panel_tabs_by_time_asc", "", "Sort panel tabs by time asc"),
     ("sort_panel_tabs_by_time_des", "", "Sort panel tabs by time des"),
+    #[cfg(feature = "panels")]
     ("open_panel_config", "", "Open panel config"),
     ("open_bookmarks_sub_panel", "", "Open the bookmarks sidebar"),
     ("search", "", "Start sidebar search"),
@@ -92,7 +121,9 @@ shortcuts! {
     ("rm_tabs_above_in_panel", "", "Rm tabs above in panel"),
     ("rm_tabs_below_in_panel", "", "Rm tabs below in panel"),
     ("rm_tabs_other_in_panel", "", "Rm tabs other in panel"),
+    #[cfg(feature = "panels")]
     ("sel_next_panel", "", "Sel next panel"),
+    #[cfg(feature = "panels")]
     ("sel_prev_panel", "", "Sel prev panel"),
     ("select_all", "", "Select all"),
     ("up", "alt-up", "Up"),

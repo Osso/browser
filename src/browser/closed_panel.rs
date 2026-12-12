@@ -65,10 +65,18 @@ impl Browser {
     }
 
     pub(super) fn toggle_recently_closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.hidden_panels_open = false;
-        let show = !self.nav_popups.recent_open;
-        self.show_sidebar_view(SidebarView::Tabs, window, cx);
-        self.nav_popups.recent_open = show;
+        #[cfg(not(feature = "panels"))]
+        {
+            let _ = (window, cx);
+            return;
+        }
+        #[cfg(feature = "panels")]
+        {
+            self.hidden_panels_open = false;
+            let show = !self.nav_popups.recent_open;
+            self.show_sidebar_view(SidebarView::Tabs, window, cx);
+            self.nav_popups.recent_open = show;
+        }
     }
 
     pub(super) fn undo_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -160,7 +168,10 @@ impl Browser {
         self.refresh_idle_sleep_tabs(ids.values().copied(), cx);
         self.closed_tabs.restore(&ids);
         if let Some(id) = activate {
-            self.nav_popups.recent_open = false;
+            #[cfg(feature = "panels")]
+            {
+                self.nav_popups.recent_open = false;
+            }
             self.select_tab(ids[&id], window, cx);
         }
         self.session_changed(cx);
