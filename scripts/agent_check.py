@@ -133,6 +133,10 @@ def check_flat_restore(binary, out, origin):
         for row in rows:
             url = seat.run("browser-cli", "--tab", str(row["id"]), "get", "url")
             assert url.strip() == row["url"], row
+        # Wait for a real change to replace the imported rows after the debounce.
+        seat.run("browser-cli", "tabs", "new")
+        rows = listed()
+        assert [row["url"] for row in rows] == [*urls, ""], rows
         check_profile(out, rows)
         seat.key("p", ("ctrl", "shift"))
         wait_for(lambda: len(seat.window_ids("browser-agent")) == 2, "private window")
