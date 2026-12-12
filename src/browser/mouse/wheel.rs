@@ -262,9 +262,7 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        #[cfg(not(feature = "panels"))]
-        {
-            let _ = (direction, now, single, window, cx);
+        if !cfg!(feature = "panels") {
             return;
         }
         let delay = duration(&self.prefs.borrow(), "mouse.navSwitchPanelsDelay");

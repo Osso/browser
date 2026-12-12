@@ -330,6 +330,7 @@ impl Browser {
         }
     }
 
+    #[cfg(feature = "panels")]
     fn switch_to_previous_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(target) = self.commands.previous_shown_panel else {
             return;
@@ -346,6 +347,7 @@ impl Browser {
         }
     }
 
+    #[cfg(feature = "panels")]
     pub(super) fn hide_tab_panel(
         &mut self,
         panel: PanelId,

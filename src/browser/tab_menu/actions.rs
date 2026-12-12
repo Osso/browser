@@ -119,6 +119,7 @@ impl Browser {
             Action::CopyInContainer(destination) => {
                 self.copy_tabs_to_container(ids, destination, window, cx)
             }
+            #[cfg(feature = "panels")]
             Action::ConfigureSite(tab) => self.open_site_editor(tab, window, cx),
             Action::PageItem { .. }
             | Action::ManageShortcuts

@@ -85,8 +85,6 @@ use crate::settings::TabSettings;
 use crate::tabs::{self, PanelId, Placement, Row, TabSelection, TabTree, Zone};
 #[cfg(feature = "bookmarks")]
 pub(crate) use bookmarks_panel::BookmarkStore;
-#[cfg(not(feature = "bookmarks"))]
-pub(crate) use bookmarks_panel::BookmarkStore;
 #[cfg(feature = "bookmarks")]
 use bookmarks_panel::BookmarksPanel;
 use config_page::{ConfigEvent, ConfigPage};
@@ -1320,6 +1318,7 @@ impl Browser {
     }
 
     /// Moves a tab branch to the configured edge of a panel, preserving containers.
+    #[cfg(feature = "panels")]
     fn move_tab_to_panel(
         &mut self,
         id: TabId,
@@ -1434,6 +1433,7 @@ impl Browser {
         if self.cancel_group_config(window, cx) || self.cancel_tab_close(cx) {
             return;
         }
+        #[cfg(feature = "panels")]
         if self.close_panel_popup(window, cx) || self.close_nav_popups(window, cx) {
             return;
         }

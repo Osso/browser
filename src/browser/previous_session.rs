@@ -608,11 +608,11 @@ icon = "briefcase"
     fn agent_build_restore_remaps_every_saved_panel_into_the_active_panel_in_order() {
         // With panels off, restore passes only the active panel id, so tabs
         // saved under any other panel key fall back to it (none are lost).
-        let active: PanelId = 0;
+        let active = 0;
         let panels = RestorePanelIds::new(vec![active], "reddit");
         assert_eq!(panels.active, active);
         let saved_keys = ["tabs", "reddit", "youtube", "globalcomix", "panel-17"];
-        let landed: Vec<PanelId> = saved_keys.iter().map(|key| panels.tab_panel(key)).collect();
+        let landed: Vec<_> = saved_keys.iter().map(|key| panels.tab_panel(key)).collect();
         assert_eq!(landed, vec![active; saved_keys.len()]);
     }
 }

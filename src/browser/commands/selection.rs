@@ -204,12 +204,8 @@ impl Browser {
         false
     }
 
+    #[cfg(feature = "panels")]
     pub(super) fn step_panel_selection(&mut self, direction: Direction, cx: &mut Context<Self>) {
-        #[cfg(not(feature = "panels"))]
-        {
-            let _ = (direction, cx);
-            return;
-        }
         if self.nav_mode() == crate::browser::panel_nav::NavMode::Hidden {
             return;
         }
@@ -336,8 +332,10 @@ impl Browser {
         self.close_window_picker(window, cx);
         #[cfg(feature = "bookmarks")]
         self.close_bookmark_popup(window, cx);
+        #[cfg(feature = "panels")]
         self.close_panel_popup(window, cx);
         self.cancel_group_config(window, cx);
+        #[cfg(feature = "panels")]
         self.close_nav_popups(window, cx);
         #[cfg(feature = "panels")]
         if std::mem::take(&mut self.hidden_panels_open) {
@@ -350,7 +348,7 @@ impl Browser {
         self.commands.selection_cursor = None;
         self.commands.selection_anchor = None;
         #[cfg(feature = "bookmarks")]
-        if true {
+        {
             self.commands.bookmark_cursor = None;
         }
         self.commands.selection_locked = false;

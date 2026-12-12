@@ -155,6 +155,11 @@ mod tab_rows;
 pub(super) use tab_rows::{TAB_LIST_OVERDRAW, reveal_tab_list_item};
 
 impl Browser {
+    #[cfg(feature = "panels")]
+    pub(super) fn panel_picker_open(&self) -> bool {
+        self.hidden_panels_open
+    }
+
     pub(super) fn render_sidebar(
         &self,
         window: &Window,
@@ -176,12 +181,12 @@ impl Browser {
         };
         #[cfg(not(feature = "panels"))]
         let body = h_flex().h_full().child(contents);
-        v_flex_full()
-            .w(scaled_px(style::SIDEBAR_WIDTH))
-            .when(
-                cfg!(feature = "panels") && !self.nav_mode().is_horizontal(),
-                |sidebar| sidebar.pt(scaled_px(style::SIDEBAR_TOP)),
-            )
+        let sidebar = v_flex_full().w(scaled_px(style::SIDEBAR_WIDTH));
+        #[cfg(feature = "panels")]
+        let sidebar = sidebar.when(!self.nav_mode().is_horizontal(), |sidebar| {
+            sidebar.pt(scaled_px(style::SIDEBAR_TOP))
+        });
+        let sidebar = sidebar
             .flex_none()
             .relative()
             .bg(appearance.frame_bg())
@@ -190,6 +195,7 @@ impl Browser {
             .id("sidebar")
             .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
                 this.sidebar_pointer_inside = *hovered;
+                #[cfg(feature = "panels")]
                 this.schedule_temporary_panel_close(*hovered, window, cx);
                 if !hovered {
                     this.apply_preselection(window, cx);
@@ -199,21 +205,22 @@ impl Browser {
             .when_some(appearance.font.clone(), |this, font| this.font_family(font))
             .child(body)
             .children(self.render_sidebar_notices(cx))
-            .children(self.render_selection_count(cx))
+            .children(self.render_selection_count(cx));
+        #[cfg(feature = "panels")]
+        let sidebar = sidebar
             .children(self.render_recent_nav_popup(cx))
-            .children(self.render_panel_popup(cx))
+            .children(self.render_panel_popup(cx));
+        sidebar
     }
 
     fn render_sidebar_contents(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let inline = self.inline_hover_id(window.viewport_size());
-        v_flex_full()
-            .relative()
-            .flex_1()
-            .min_w_0()
-            .when(
-                cfg!(feature = "panels") && self.nav_mode().is_horizontal(),
-                |sidebar| sidebar.child(self.render_sidebar_nav(window, cx)),
-            )
+        let body = v_flex_full().relative().flex_1().min_w_0();
+        #[cfg(feature = "panels")]
+        let body = body.when(self.nav_mode().is_horizontal(), |sidebar| {
+            sidebar.child(self.render_sidebar_nav(window, cx))
+        });
+        let body = body
             .when(
                 !matches!(self.sidebar_destination(), Destination::Tabs(_)),
                 |sidebar| {
@@ -241,10 +248,13 @@ impl Browser {
                 }
                 #[cfg(feature = "bookmarks")]
                 Destination::Bookmarks => this.child(self.render_bookmarks_panel(cx)),
-            })
-            .children(self.render_bottom_subpanel_bar(cx))
+            });
+        #[cfg(feature = "panels")]
+        let body = body.children(self.render_bottom_subpanel_bar(cx));
+        body
     }
 
+    #[cfg(feature = "panels")]
     pub(super) fn update_nav_drag_hover(
         &mut self,
         event: &DragMoveEvent<DraggedTab>,
@@ -252,11 +262,6 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        #[cfg(not(feature = "panels"))]
-        {
-            let _ = (event, target, window, cx);
-            return;
-        }
         if event.bounds.contains(&event.event.position) {
             self.set_drop_marker(None, cx);
             self.update_drag_hover(target, event.bounds, window, cx);
@@ -554,7 +559,7 @@ impl Browser {
         let position = event.event.position;
         let over_row = event.bounds.contains(&position)
             && self.commands.scroll.viewport_bounds().contains(&position);
-        if !over_row || (cfg!(feature = "panels") && self.hidden_panels_open) {
+        if !over_row || self.panel_picker_open() {
             return;
         }
         let zone = zone_at(event.bounds, position.y);

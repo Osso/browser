@@ -17,10 +17,6 @@ mod shortcuts;
 #[cfg(feature = "panels")]
 mod site_editor;
 
-#[cfg(not(feature = "panels"))]
-pub(super) use panels_disabled::{
-    PanelPopup, PanelSettings, PanelSettingsTarget, is_panel_settings_url,
-};
 #[cfg(feature = "panels")]
 pub(super) use settings::{PanelSettings, PanelSettingsTarget, is_panel_settings_url};
 
@@ -29,11 +25,15 @@ use std::cell::Ref;
 use gpui_kit::*;
 
 use super::Browser;
+#[cfg(feature = "panels")]
 use super::sidebar_search::Destination;
+#[cfg(feature = "panels")]
 use crate::browser_app;
 use crate::containers::ContainerId;
 use crate::engine::TabId;
-use crate::panel_layout::{Panel, PanelLayout};
+use crate::panel_layout::Panel;
+#[cfg(feature = "panels")]
+use crate::panel_layout::PanelLayout;
 #[cfg(feature = "containers")]
 use crate::prefs::PANEL_CONTAINER_PREFS;
 use crate::tabs::{PanelId, Placement};
@@ -50,9 +50,6 @@ pub(super) enum PanelPopup {
         error: Option<String>,
     },
 }
-
-#[cfg(not(feature = "panels"))]
-pub(super) use panels_disabled::PanelPopup as DisabledPanelPopup;
 
 #[cfg(feature = "panels")]
 #[derive(Clone)]
@@ -332,7 +329,7 @@ impl Browser {
         true
     }
 
-    #[cfg(any(feature = "panels", test))]
+    #[cfg(feature = "panels")]
     fn panel_layout(&self) -> PanelLayout {
         self.prefs.borrow().panel_layout().clone()
     }

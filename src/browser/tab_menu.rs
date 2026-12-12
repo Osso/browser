@@ -126,6 +126,7 @@ pub(super) enum Action {
     ReopenInNewContainer,
     #[cfg(feature = "containers")]
     CopyInContainer(Option<ContainerId>),
+    #[cfg(feature = "panels")]
     ConfigureSite(TabId),
     #[cfg(feature = "containers")]
     NewInContainer(Option<ContainerId>),
@@ -371,11 +372,15 @@ impl Browser {
     }
 
     fn site_menu_rows(&self, ids: &[TabId], first: TabId, url: &str, cx: &App) -> Vec<NamedRow> {
-        let site = url.starts_with("https://") || url.starts_with("http://");
-        let mut rows = vec![(
-            "site_settings",
-            Row::conditional("Site settings", site, Action::ConfigureSite(first)),
-        )];
+        let mut rows = Vec::new();
+        #[cfg(feature = "panels")]
+        {
+            let site = url.starts_with("https://") || url.starts_with("http://");
+            rows.push((
+                "site_settings",
+                Row::conditional("Site settings", site, Action::ConfigureSite(first)),
+            ));
+        }
         if !self.private {
             #[cfg(feature = "containers")]
             rows.push(("open_copy", self.open_copy_submenu(ids)));
