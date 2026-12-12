@@ -5,10 +5,11 @@ use serde::{Deserialize, Serialize};
 #[path = "config_backup_assets.rs"]
 mod assets;
 
+#[cfg(feature = "containers")]
 use crate::containers::Containers;
-use assets::{
-    DecodedFavicons, Favicons, decode_favicons, load_containers, read_favicons, restore_favicons,
-};
+#[cfg(feature = "containers")]
+use assets::load_containers;
+use assets::{DecodedFavicons, Favicons, decode_favicons, read_favicons, restore_favicons};
 
 use super::super::{
     BTreeMap, PanelLayout, Path, PrefEntry, PrefKind, PrefValue, Prefs, entries, find_pref,
@@ -20,6 +21,7 @@ const LAYOUT: &str = "Sidebar layout";
 const STYLE: &str = "Styles";
 const SETTINGS: &str = "Settings";
 const SHORTCUTS: &str = "Shortcuts";
+#[cfg(feature = "containers")]
 const CONTAINERS: &str = "Containers";
 const MENUS: &str = "Menus";
 const FAVICONS: &str = "Favicons";
@@ -37,6 +39,7 @@ struct SavedSection {
     preferences: BTreeMap<String, Scalar>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     layout: Option<PanelLayout>,
+    #[cfg(feature = "containers")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     containers: Option<Containers>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -45,6 +48,7 @@ struct SavedSection {
 
 #[derive(Default)]
 struct RestoredAssets {
+    #[cfg(feature = "containers")]
     containers: Option<Containers>,
     favicons: Option<DecodedFavicons>,
 }
@@ -78,9 +82,12 @@ impl From<Scalar> for PrefValue {
 }
 
 impl Prefs {
+    #[cfg(feature = "containers")]
     pub const BACKUP_CATEGORIES: [&str; 7] = [
         SETTINGS, LAYOUT, STYLE, SHORTCUTS, CONTAINERS, MENUS, FAVICONS,
     ];
+    #[cfg(not(feature = "containers"))]
+    pub const BACKUP_CATEGORIES: [&str; 6] = [SETTINGS, LAYOUT, STYLE, SHORTCUTS, MENUS, FAVICONS];
 
     pub fn local_path(&self) -> &Path {
         &self.path
@@ -108,6 +115,7 @@ impl Prefs {
             })
             .collect();
         let layout = (category == LAYOUT).then(|| self.panel_layout.clone());
+        #[cfg(feature = "containers")]
         let containers = (category == CONTAINERS)
             .then(|| load_containers(&self.path))
             .transpose()?;
@@ -117,6 +125,7 @@ impl Prefs {
         Ok(SavedSection {
             preferences,
             layout,
+            #[cfg(feature = "containers")]
             containers,
             favicons,
         })
@@ -178,7 +187,10 @@ impl SavedSection {
         layout: &mut PanelLayout,
         data: &mut RestoredAssets,
     ) -> Result<(), String> {
+        #[cfg(feature = "containers")]
         data.inspect(category, self.containers, self.favicons)?;
+        #[cfg(not(feature = "containers"))]
+        data.inspect(category, self.favicons)?;
         if let Some(next_layout) = self.layout {
             if category != LAYOUT {
                 return Err(format!("Unexpected sidebar layout in {category}."));
@@ -207,15 +219,17 @@ impl RestoredAssets {
     fn inspect(
         &mut self,
         category: &str,
-        containers: Option<Containers>,
+        #[cfg(feature = "containers")] containers: Option<Containers>,
         favicons: Option<Favicons>,
     ) -> Result<(), String> {
+        #[cfg(feature = "containers")]
         if containers.is_some() != (category == CONTAINERS) {
             return Err(format!("Invalid container data in {category}."));
         }
         if favicons.is_some() != (category == FAVICONS) {
             return Err(format!("Invalid favicon data in {category}."));
         }
+        #[cfg(feature = "containers")]
         if let Some(mut config) = containers {
             config.validate()?;
             self.containers = Some(config);
@@ -230,12 +244,15 @@ impl RestoredAssets {
         if let Some(icons) = self.favicons {
             restore_favicons(session, icons)?;
         }
+        #[cfg(feature = "containers")]
         if let Some(mut config) = self.containers {
             let current = load_containers(preferences)?;
             config.preserve_generated_ids(&current);
             config.ensure_agent();
             config.save(&preferences.with_file_name("containers.toml"))?;
         }
+        #[cfg(not(feature = "containers"))]
+        let _ = preferences;
         Ok(())
     }
 }
@@ -246,6 +263,7 @@ fn category_of(entry: &PrefEntry) -> &'static str {
         "sidebar.nav_layout" => LAYOUT,
         name if name.starts_with("panels.") => LAYOUT,
         name if name.starts_with("menu.") => MENUS,
+        #[cfg(feature = "containers")]
         name if name.starts_with("containers.") => CONTAINERS,
         _ if entry.kind == PrefKind::Shortcut => SHORTCUTS,
         _ => SETTINGS,
@@ -266,9 +284,11 @@ fn check_categories(categories: &[&str]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "containers")]
+    use super::CONTAINERS;
     use super::{
-        CONTAINERS, FAVICONS, LAYOUT, MENUS, PrefValue, Prefs, SETTINGS, SHORTCUTS, STYLE,
-        category_of, find_pref,
+        FAVICONS, LAYOUT, MENUS, PrefValue, Prefs, SETTINGS, SHORTCUTS, STYLE, category_of,
+        find_pref,
     };
 
     #[test]
@@ -276,6 +296,7 @@ mod tests {
         for (name, category) in [
             ("sidebar.style_variables", STYLE),
             ("sidebar.nav_layout", LAYOUT),
+            #[cfg(feature = "containers")]
             ("panels.reddit.default_container", LAYOUT),
             ("menu.tab_layout", MENUS),
             ("tabs.badge", SETTINGS),
@@ -283,6 +304,7 @@ mod tests {
             assert_eq!(category_of(find_pref(name).unwrap()), category, "{name}");
         }
     }
+    #[cfg(feature = "containers")]
     use crate::containers::{Container, Containers};
     use crate::panel_layout::Panel;
     use serde_json::{Value, json};
@@ -421,6 +443,7 @@ mod tests {
         assert_eq!(reloaded.str("sidebar.style_variables"), "--frame-bg: #222;");
     }
 
+    #[cfg(feature = "containers")]
     #[test]
     fn independently_restores_menu_container_and_favicon_data() {
         let root = tempfile::tempdir().unwrap();

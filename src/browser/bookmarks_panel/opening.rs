@@ -73,6 +73,7 @@ impl Browser {
                 )
                 .is_some()
             }
+            #[cfg(feature = "containers")]
             BookmarkOpen::Container(container) => self
                 .open_bookmark_tabs(
                     &tabs,
@@ -86,6 +87,8 @@ impl Browser {
                     cx,
                 )
                 .is_some(),
+            #[cfg(not(feature = "containers"))]
+            BookmarkOpen::Container(_) => false,
         };
         if opened {
             self.remove_opened_bookmarks(ids, false, window, cx);

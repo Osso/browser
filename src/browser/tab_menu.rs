@@ -1,6 +1,7 @@
 //! Sidebar context menus, positioned in the browser's composition overlay.
 
 mod actions;
+#[cfg(feature = "containers")]
 mod containers;
 mod keyboard;
 mod layout;
@@ -27,9 +28,14 @@ use gpui_kit::*;
 use super::Browser;
 use super::bookmarks_panel::bookmark_star_svg;
 use super::style::{self, menu as theme, scaled_px};
+#[cfg(feature = "containers")]
 use crate::containers::{Container, ContainerId};
 use crate::engine::TabId;
-use crate::prefs::menu::{IGNORE_CONTAINERS, TAB_LAYOUT, parse_container_rules};
+#[cfg(feature = "containers")]
+use crate::prefs::menu::IGNORE_CONTAINERS;
+use crate::prefs::menu::TAB_LAYOUT;
+#[cfg(feature = "containers")]
+use crate::prefs::menu::parse_container_rules;
 use crate::tabs::PanelId;
 
 pub(super) use actions::{GROUP_URL, TitleEdit};
@@ -82,7 +88,10 @@ enum Row {
 
 #[derive(Clone)]
 pub(super) enum Action {
-    PageItem { id: u32, paste: bool },
+    PageItem {
+        id: u32,
+        paste: bool,
+    },
     Undo,
     Mute(bool),
     Reload,
@@ -103,12 +112,18 @@ pub(super) enum Action {
     ReopenInWindow,
     CopyInWindow,
     ChooseWindow,
+    #[cfg(feature = "containers")]
     SetContainer(Option<ContainerId>),
+    #[cfg(feature = "containers")]
     ReopenInNewContainer,
+    #[cfg(feature = "containers")]
     CopyInContainer(Option<ContainerId>),
     ConfigureSite(TabId),
+    #[cfg(feature = "containers")]
     NewInContainer(Option<ContainerId>),
+    #[cfg(feature = "containers")]
     CreateContainer,
+    #[cfg(feature = "containers")]
     ManageContainers,
     ManageShortcuts,
     CreateAuxiliary(crate::panel_layout::AuxiliaryPanelKind),
@@ -282,6 +297,7 @@ impl Browser {
         let tools = tab_tools(!self.closed_tabs.is_empty(), state.muted);
         let rows = self.tab_menu_rows(ids, first, state, cx);
         let mut menu = self.build_tab_context_menu(TAB_LAYOUT, tools, rows);
+        #[cfg(feature = "containers")]
         if let Some(header) = self.current_container_row(ids) {
             menu.rows.insert(0, header);
         }
@@ -348,17 +364,16 @@ impl Browser {
             Row::conditional("Site settings", site, Action::ConfigureSite(first)),
         )];
         if !self.private {
-            rows.extend([
-                ("open_copy", self.open_copy_submenu(ids)),
-                (
-                    "copy_in_window",
-                    Row::conditional(
-                        "Open copy in window",
-                        self.other_windows_available(cx),
-                        Action::CopyInWindow,
-                    ),
+            #[cfg(feature = "containers")]
+            rows.push(("open_copy", self.open_copy_submenu(ids)));
+            rows.extend([(
+                "copy_in_window",
+                Row::conditional(
+                    "Open copy in window",
+                    self.other_windows_available(cx),
+                    Action::CopyInWindow,
                 ),
-            ]);
+            )]);
         }
         rows
     }
@@ -377,11 +392,13 @@ impl Browser {
                 Action::ReopenInWindow,
             ),
         ];
+        #[cfg(feature = "containers")]
         let mut web_tabs = ids
             .iter()
             .filter_map(|id| self.tabs.get(id))
             .filter(|tab| !super::is_internal_url(&tab.url))
             .peekable();
+        #[cfg(feature = "containers")]
         if !self.private && web_tabs.peek().is_some() {
             if web_tabs.all(|tab| self.containers.assigned(&tab.url).is_some()) {
                 return Row::run("Reopen in", None);
@@ -393,6 +410,7 @@ impl Browser {
         Row::submenu("Reopen in", rows)
     }
 
+    #[cfg(feature = "containers")]
     fn open_copy_submenu(&self, ids: &[TabId]) -> Row {
         Row::submenu(
             "Open copy in container",
@@ -400,6 +418,7 @@ impl Browser {
         )
     }
 
+    #[cfg(feature = "containers")]
     pub(super) fn menu_containers(&self) -> impl Iterator<Item = &Container> {
         let ignore = parse_container_rules(self.prefs.borrow().str(IGNORE_CONTAINERS))
             .expect("container ignore preference is validated");
@@ -419,13 +438,18 @@ impl Browser {
     }
 
     fn new_tab_menu_entries(&self, _panel: PanelId) -> Menu {
+        #[cfg(feature = "containers")]
         let mut rows = container_choices(self.ordered_containers(), Action::NewInContainer);
+        #[cfg(not(feature = "containers"))]
+        let mut rows: Vec<Row> = Vec::new();
+        #[cfg(feature = "containers")]
         rows.extend([
             Row::action("New container", Action::CreateContainer),
             Row::Separator,
-            Row::action("Manage shortcuts", Action::ManageShortcuts),
-            Row::action("Manage containers", Action::ManageContainers),
         ]);
+        rows.push(Row::action("Manage shortcuts", Action::ManageShortcuts));
+        #[cfg(feature = "containers")]
+        rows.push(Row::action("Manage containers", Action::ManageContainers));
         Menu {
             tools: Vec::new(),
             rows,
@@ -440,10 +464,13 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         match action {
+            #[cfg(feature = "containers")]
             Action::NewInContainer(container) => {
                 self.open_explicit_container_tab(panel, container, window, cx)
             }
+            #[cfg(feature = "containers")]
             Action::CreateContainer => self.edit_container(None, Some(panel), window, cx),
+            #[cfg(feature = "containers")]
             Action::ManageContainers => self.show_container_list(window, cx),
             Action::ManageShortcuts => self.edit_panel_popup(panel, window, cx),
             _ => unreachable!("not a new-tab menu action"),
@@ -642,6 +669,7 @@ impl Browser {
     }
 }
 
+#[cfg(feature = "containers")]
 fn container_choices<'a>(
     containers: impl IntoIterator<Item = &'a Container>,
     action: fn(Option<ContainerId>) -> Action,
@@ -862,10 +890,13 @@ fn register_menu_item(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "containers")]
+    use super::container_choices;
     use super::{
-        Action, CopyField, Entry, Item, Menu, Row, SortKey, color_submenu, container_choices,
-        submenu_position, tab_operations, tab_tools,
+        Action, CopyField, Entry, Item, Menu, Row, SortKey, color_submenu, submenu_position,
+        tab_operations, tab_tools,
     };
+    #[cfg(feature = "containers")]
     use crate::containers::Containers;
     use gpui_kit::{Modifiers, point, px, size};
 
@@ -985,6 +1016,7 @@ mod tests {
         assert!(!without_blue.contains(&"Blue".to_owned()));
     }
 
+    #[cfg(feature = "containers")]
     #[test]
     fn container_choices_start_with_no_container() {
         let config = Containers::parse(

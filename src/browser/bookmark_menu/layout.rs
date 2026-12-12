@@ -226,7 +226,10 @@ impl Browser {
     ) -> Vec<MenuItem<Action>> {
         match key {
             "open_panel" => self.bookmark_panel_destinations(available.open),
+            #[cfg(feature = "containers")]
             "open_container" => self.bookmark_container_destinations(available, count),
+            #[cfg(not(feature = "containers"))]
+            "open_container" => Vec::new(),
             _ => find_bookmark_action(key, available, self.active_panel, path)
                 .into_iter()
                 .collect(),
@@ -246,6 +249,7 @@ impl Browser {
             .collect()
     }
 
+    #[cfg(feature = "containers")]
     fn bookmark_container_destinations(
         &self,
         available: &Availability,

@@ -2,10 +2,12 @@
 
 mod auxiliary;
 mod editor;
+#[cfg(feature = "containers")]
 mod identities;
 mod settings;
 mod settings_window;
 mod shortcuts;
+mod site_editor;
 
 pub(super) use settings::{PanelSettings, PanelSettingsTarget, is_panel_settings_url};
 
@@ -19,12 +21,15 @@ use crate::browser_app;
 use crate::containers::ContainerId;
 use crate::engine::TabId;
 use crate::panel_layout::{Panel, PanelLayout};
+#[cfg(feature = "containers")]
 use crate::prefs::PANEL_CONTAINER_PREFS;
 use crate::tabs::{PanelId, Placement};
 
 pub(super) enum PanelPopup {
     Edit(editor::Editor),
     Auxiliary(auxiliary::AuxiliaryEditor),
+    Site(site_editor::SiteEditor),
+    #[cfg(feature = "containers")]
     Identities(identities::IdentityPopup),
     Remove {
         panel: PanelId,
@@ -61,23 +66,31 @@ impl Browser {
     }
 
     pub(super) fn panel_default_container(&self, panel: PanelId) -> Option<ContainerId> {
-        if self.private {
-            return None;
+        #[cfg(not(feature = "containers"))]
+        {
+            let _ = panel;
+            None
         }
-        let prefs = self.prefs.borrow();
-        let spec = prefs.panel_layout().find(panel)?;
-        let id = match PANEL_CONTAINER_PREFS.get(panel) {
-            Some(name) => prefs.str(name),
-            None => spec.default_container.as_deref()?,
-        };
-        if id.is_empty() {
-            return None;
+        #[cfg(feature = "containers")]
+        {
+            if self.private {
+                return None;
+            }
+            let prefs = self.prefs.borrow();
+            let spec = prefs.panel_layout().find(panel)?;
+            let id = match PANEL_CONTAINER_PREFS.get(panel) {
+                Some(name) => prefs.str(name),
+                None => spec.default_container.as_deref()?,
+            };
+            if id.is_empty() {
+                return None;
+            }
+            if self.containers.find(id).is_none() {
+                log::warn!("panel {} names unknown default container {id:?}", spec.name);
+                return None;
+            }
+            Some(id.to_owned())
         }
-        if self.containers.find(id).is_none() {
-            log::warn!("panel {} names unknown default container {id:?}", spec.name);
-            return None;
-        }
-        Some(id.to_owned())
     }
 
     pub(super) fn route_tab_to_panel(
@@ -128,6 +141,7 @@ impl Browser {
     ) {
         let from = self.tree.panel(tab);
         self.move_tab_to_panel(tab, panel, window, cx);
+        #[cfg(feature = "containers")]
         if from != Some(panel) {
             let branch = self.tree.branch(tab);
             self.apply_drop_container(&branch, panel, window, cx);
@@ -152,9 +166,11 @@ impl Browser {
         }
         self.tree.move_branch_set(roots, target);
         self.refresh_idle_sleep_tabs(roots.iter().copied(), cx);
+        #[cfg(feature = "containers")]
         self.apply_drop_container(&branch, target.panel, window, cx);
     }
 
+    #[cfg(feature = "containers")]
     fn apply_drop_container(
         &mut self,
         branch: &[TabId],

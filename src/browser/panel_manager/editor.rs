@@ -9,7 +9,8 @@ use super::{Browser, EditTarget, PanelPopup};
 use crate::browser::appearance::SidebarAppearance;
 use crate::browser::sidebar::icon_svg;
 use crate::browser::style::{self, container_color, scaled_px};
-use crate::containers::{ContainerColor, Containers};
+use crate::colors::ContainerColor;
+use crate::containers::Containers;
 use crate::panel_layout::{CustomPanelIcon, MoveRule, Panel, PanelIcon};
 use crate::tabs::PanelId;
 
@@ -80,6 +81,7 @@ impl Browser {
         }
     }
 
+    #[cfg(feature = "containers")]
     fn cycle_panel_container(&mut self, window: &Window, cx: &mut Context<Self>) {
         let ids: Vec<_> = self
             .ordered_containers()
@@ -88,7 +90,7 @@ impl Browser {
             .collect();
         self.update_panel_draft(window, cx, |panel| {
             panel.default_container =
-                super::identities::next_item(&ids, panel.default_container.as_ref()).cloned()
+                super::site_editor::next_item(&ids, panel.default_container.as_ref()).cloned()
         });
     }
 
@@ -102,6 +104,8 @@ impl Browser {
             PanelPopup::Auxiliary(editor) => {
                 self.render_auxiliary_editor(editor, cx).into_any_element()
             }
+            PanelPopup::Site(editor) => self.render_site_editor(editor, cx).into_any_element(),
+            #[cfg(feature = "containers")]
             PanelPopup::Identities(popup) => self.render_identity_popup(popup, cx),
             PanelPopup::Remove { panel, error } => self
                 .render_panel_removal(*panel, error.as_deref(), cx)
@@ -151,8 +155,20 @@ impl Browser {
                 &self.sidebar_appearance,
                 cx,
             ))
-            .child(field_label("Default container"))
-            .child(self.render_default_container(&editor.draft, cx))
+            .children({
+                #[cfg(feature = "containers")]
+                {
+                    Some(
+                        v_flex()
+                            .child(field_label("Default container"))
+                            .child(self.render_default_container(&editor.draft, cx)),
+                    )
+                }
+                #[cfg(not(feature = "containers"))]
+                {
+                    None::<Div>
+                }
+            })
             .child(render_panel_flags(&editor.draft, cx))
             .child(field_label("New-tab shortcuts"))
             .child(Input::new(&editor.shortcuts).small())
@@ -180,6 +196,7 @@ impl Browser {
         ))
     }
 
+    #[cfg(feature = "containers")]
     fn render_default_container(&self, draft: &Panel, cx: &mut Context<Self>) -> Stateful<Div> {
         let name = draft
             .default_container
@@ -190,6 +207,7 @@ impl Browser {
             .on_click(cx.listener(|this, _, window, cx| this.cycle_panel_container(window, cx)))
     }
 
+    #[cfg(feature = "containers")]
     fn drop_container_label(&self, draft: &Panel) -> &str {
         match draft.drop_container.as_deref() {
             None => "Keep the original container",
@@ -202,6 +220,7 @@ impl Browser {
     }
 
     fn render_routing_editor(&self, editor: &Editor, cx: &mut Context<Self>) -> Div {
+        #[cfg(feature = "containers")]
         let drop = self.drop_container_label(&editor.draft);
         let prefs = self.prefs.borrow();
         let excluded = editor
@@ -209,18 +228,20 @@ impl Browser {
             .move_excluded_to
             .and_then(|id| prefs.panel_layout().find(id));
         let excluded = excluded.map_or("Stay in panel", |panel| panel.name.as_str());
-        v_flex()
-            .gap_1()
+        let form = v_flex().gap_1();
+        #[cfg(feature = "containers")]
+        let form = form
             .child(field_label("Container for dropped tabs"))
-            .child(
-                popup_button("drop-container", drop.to_owned()).on_click(
-                    cx.listener(|this, _, window, cx| this.cycle_drop_container(window, cx)),
-                ),
-            )
-            .child(field_label("Move rules (space-separated)"))
+            .child(popup_button("drop-container", drop.to_owned()).on_click(
+                cx.listener(|this, _, window, cx| this.cycle_drop_container(window, cx)),
+            ));
+        form.child(field_label("Move rules (space-separated)"))
             .child(Input::new(&editor.rules).small())
             .child(field_label(
+                #[cfg(feature = "containers")]
                 "URL, /regexp/, or container:id. Prefix top: for roots and off: to disable a rule.",
+                #[cfg(not(feature = "containers"))]
+                "URL or /regexp/. Prefix top: for roots and off: to disable a rule.",
             ))
             .child(field_label("Custom icon (optional)"))
             .child(Input::new(&editor.custom_icon).small())
@@ -232,6 +253,7 @@ impl Browser {
             )
     }
 
+    #[cfg(feature = "containers")]
     fn cycle_drop_container(&mut self, window: &Window, cx: &mut Context<Self>) {
         let ids: Vec<_> = std::iter::once(String::new())
             .chain(
@@ -242,7 +264,7 @@ impl Browser {
             .collect();
         self.update_panel_draft(window, cx, |panel| {
             panel.drop_container =
-                super::identities::next_item(&ids, panel.drop_container.as_ref()).cloned()
+                super::site_editor::next_item(&ids, panel.drop_container.as_ref()).cloned()
         });
     }
 
@@ -251,7 +273,7 @@ impl Browser {
         self.update_panel_draft(window, cx, |panel| {
             let choices: Vec<_> = ids.into_iter().filter(|&id| id != panel.id).collect();
             panel.move_excluded_to =
-                super::identities::next_item(&choices, panel.move_excluded_to.as_ref()).copied();
+                super::site_editor::next_item(&choices, panel.move_excluded_to.as_ref()).copied();
         });
     }
 
@@ -355,8 +377,24 @@ impl Editor {
             target,
             draft,
             name,
-            shortcuts: editor_input("URL or container:id", shortcuts, window, cx),
-            rules: editor_input("URL pattern or container:id", rules, window, cx),
+            shortcuts: editor_input(
+                #[cfg(feature = "containers")]
+                "URL or container:id",
+                #[cfg(not(feature = "containers"))]
+                "URL",
+                shortcuts,
+                window,
+                cx,
+            ),
+            rules: editor_input(
+                #[cfg(feature = "containers")]
+                "URL pattern or container:id",
+                #[cfg(not(feature = "containers"))]
+                "URL pattern",
+                rules,
+                window,
+                cx,
+            ),
             custom_icon: editor_input("text:ABC or file:/path/to/icon", custom_icon, window, cx),
             routing_open: false,
             error: None,

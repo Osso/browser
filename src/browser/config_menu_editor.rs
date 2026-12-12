@@ -149,9 +149,7 @@ impl MenuEditor {
             .when_some(self.error.as_ref(), |view, error| {
                 view.child(
                     div()
-                        .text_color(style::container_color(
-                            crate::containers::ContainerColor::Red,
-                        ))
+                        .text_color(style::container_color(crate::colors::ContainerColor::Red))
                         .child(error.clone()),
                 )
             })

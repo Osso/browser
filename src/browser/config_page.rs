@@ -305,9 +305,7 @@ impl ConfigPage {
                 row.child(
                     div()
                         .text_sm()
-                        .text_color(style::container_color(
-                            crate::containers::ContainerColor::Red,
-                        ))
+                        .text_color(style::container_color(crate::colors::ContainerColor::Red))
                         .child(error),
                 )
             })

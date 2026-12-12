@@ -123,6 +123,7 @@ pub(super) const ENTRIES: &[PrefEntry] = &[
         &["full", "stripped", "none"],
         "URL detail in tab tooltips.",
     ),
+    #[cfg(feature = "containers")]
     boolean(
         "tabs.container_in_tooltip",
         true,
@@ -236,7 +237,11 @@ pub(super) const ENTRIES: &[PrefEntry] = &[
     choice(
         "tabs.colorize_source",
         "domain",
-        &["domain", "container"],
+        &[
+            "domain",
+            #[cfg(feature = "containers")]
+            "container",
+        ],
         "Color source for individual tabs.",
     ),
     boolean(

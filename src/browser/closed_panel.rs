@@ -243,6 +243,7 @@ impl Browser {
             restored: Some(RestoredView {
                 window: self.window_controls.id,
                 surface,
+                #[cfg(feature = "containers")]
                 container: tab.container.clone(),
                 history: tab.history.clone(),
             }),

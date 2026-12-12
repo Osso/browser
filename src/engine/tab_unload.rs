@@ -7,6 +7,9 @@ use wpe_webkit::{MediaCaptureState, WebView, WebViewExt as _, WebViewSessionStat
 
 use super::session_history::decode_history;
 use super::{Command, Engine, EngineState, Event, TabId, report_failure, send_event};
+#[cfg(not(feature = "containers"))]
+use crate::containers::ContainerId;
+#[cfg(feature = "containers")]
 use crate::containers::{ContainerId, Containers};
 use crate::presenter::WaylandObject;
 
@@ -14,6 +17,7 @@ use crate::presenter::WaylandObject;
 pub struct RestoredView {
     pub window: WindowId,
     pub surface: WaylandObject,
+    #[cfg(feature = "containers")]
     pub container: Option<ContainerId>,
     pub history: Option<String>,
 }
@@ -22,15 +26,23 @@ pub(super) struct UnloadedTab {
     pub(super) window: WindowId,
     pub(super) surface: WaylandObject,
     session: Option<WebViewSessionState>,
+    #[cfg(feature = "containers")]
     container: Option<ContainerId>,
     url: Option<String>,
 }
 
 impl UnloadedTab {
+    #[cfg(feature = "containers")]
     pub(super) fn site(&self) -> Option<(&str, Option<&ContainerId>)> {
         Some((self.url.as_deref()?, self.container.as_ref()))
     }
 
+    #[cfg(not(feature = "containers"))]
+    pub(super) fn site(&self) -> Option<(&str, Option<&ContainerId>)> {
+        Some((self.url.as_deref()?, None))
+    }
+
+    #[cfg(feature = "containers")]
     pub(super) fn change_container(
         &mut self,
         containers: &Containers,
@@ -119,6 +131,7 @@ impl EngineState {
                 window,
                 surface,
                 session: engine_tab.web_view.session_state(),
+                #[cfg(feature = "containers")]
                 container: engine_tab.container.clone(),
                 url: engine_tab.web_view.uri().map(String::from),
             });
@@ -148,6 +161,7 @@ impl EngineState {
                 window: view.window,
                 surface: view.surface,
                 session: decode_history(tab, view.history),
+                #[cfg(feature = "containers")]
                 container: view.container,
                 url: url.map(str::to_owned),
             },
@@ -158,8 +172,15 @@ impl EngineState {
                 saved
             }
         };
-        let Some(web_view) = self.open_tab(saved.window, tab, saved.container, saved.surface)
+        #[cfg(feature = "containers")]
+        let saved_container = saved.container;
+        #[cfg(feature = "containers")]
+        let Some(web_view) = self.open_tab(saved.window, tab, saved_container, saved.surface)
         else {
+            return;
+        };
+        #[cfg(not(feature = "containers"))]
+        let Some(web_view) = self.open_tab(saved.window, tab, saved.surface) else {
             return;
         };
         web_view.set_is_muted(muted);
@@ -206,7 +227,7 @@ fn restore_document(web_view: &WebView, session: Option<WebViewSessionState>, ur
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "containers"))]
 mod tests {
     use gpui_kit::WindowId;
 

@@ -394,9 +394,17 @@ impl Browser {
     }
 
     pub(super) fn tab_container_color(&self, tab: Option<&TabState>) -> Option<Rgba> {
-        let id = tab?.container.as_ref()?;
-        let container = self.containers.find(id)?;
-        Some(self.sidebar_appearance.marker_color(container.color))
+        #[cfg(not(feature = "containers"))]
+        {
+            let _ = tab;
+            return None;
+        }
+        #[cfg(feature = "containers")]
+        {
+            let id = tab?.container.as_ref()?;
+            let container = self.containers.find(id)?;
+            Some(self.sidebar_appearance.marker_color(container.color))
+        }
     }
 
     fn register_tab_interactions(

@@ -89,8 +89,11 @@ impl Browser {
         let Some(&id) = ids.first() else { return };
         if ids.len() > 1 {
             self.replace_bookmark_selection(&[], None, cx);
-            let container = self.panel_default_container(self.active_panel);
-            self.open_bookmark_set(&ids, BookmarkOpen::Container(container), window, cx);
+            #[cfg(feature = "containers")]
+            let target = BookmarkOpen::Container(self.panel_default_container(self.active_panel));
+            #[cfg(not(feature = "containers"))]
+            let target = BookmarkOpen::Background(self.active_panel);
+            self.open_bookmark_set(&ids, target, window, cx);
             return;
         }
         let Some(kind) = self.bookmark_kind(id) else {

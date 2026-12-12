@@ -4,6 +4,11 @@ mod browser;
 mod browser_app;
 mod ca_store;
 mod closed_tabs;
+mod colors;
+#[cfg(feature = "containers")]
+pub mod containers;
+#[cfg(not(feature = "containers"))]
+#[path = "containers_disabled.rs"]
 pub mod containers;
 pub mod engine;
 mod enpass;

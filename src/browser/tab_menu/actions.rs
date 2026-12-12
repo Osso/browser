@@ -98,23 +98,27 @@ impl Browser {
                 window,
                 cx,
             ),
+            #[cfg(feature = "containers")]
             Action::ReopenInNewContainer => self.edit_container_for_reopen(ids, window, cx),
+            #[cfg(feature = "containers")]
             Action::SetContainer(destination) => {
                 self.reopen_menu_tabs(ids, destination, window, cx)
             }
+            #[cfg(feature = "containers")]
             Action::CopyInContainer(destination) => {
                 self.copy_tabs_to_container(ids, destination, window, cx)
             }
             Action::ConfigureSite(tab) => self.open_site_editor(tab, window, cx),
             Action::PageItem { .. }
-            | Action::NewInContainer(_)
-            | Action::CreateContainer
-            | Action::ManageContainers
             | Action::ManageShortcuts
             | Action::CreateAuxiliary(_)
             | Action::EditAuxiliary
             | Action::HideAuxiliary
             | Action::RemoveAuxiliary => unreachable!("not a tab menu action"),
+            #[cfg(feature = "containers")]
+            Action::NewInContainer(_) | Action::CreateContainer | Action::ManageContainers => {
+                unreachable!("not a tab menu action")
+            }
             Action::Color(color) => self.color_tabs(ids, color),
             Action::Sort(key, reverse) => self.sort_tabs(ids, key, reverse, false),
             Action::SortTree(key, reverse) => self.sort_tabs(ids, key, reverse, true),
@@ -200,6 +204,7 @@ impl Browser {
         self.finish_tab_move(self.active, window, cx);
     }
 
+    #[cfg(feature = "containers")]
     pub(in crate::browser) fn reopen_menu_tabs(
         &mut self,
         ids: &[TabId],
@@ -219,6 +224,7 @@ impl Browser {
         }
     }
 
+    #[cfg(feature = "containers")]
     fn copy_tabs_to_container(
         &mut self,
         ids: &[TabId],
@@ -403,7 +409,10 @@ impl Browser {
         } else {
             None
         };
+        #[cfg(not(feature = "containers"))]
+        let _ = &container;
         let url = url.to_owned();
+        #[cfg(feature = "containers")]
         let request = match container {
             Some(container) => Command::LoadInContainer {
                 tab,
@@ -412,6 +421,8 @@ impl Browser {
             },
             None => Command::Load { tab, url },
         };
+        #[cfg(not(feature = "containers"))]
+        let request = Command::Load { tab, url };
         self.engine.send(request);
     }
 }

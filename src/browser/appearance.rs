@@ -11,7 +11,7 @@ use unicode_segmentation::UnicodeSegmentation as _;
 pub(super) mod variables;
 
 use super::style;
-use crate::containers::ContainerColor;
+use crate::colors::ContainerColor;
 use crate::prefs::Prefs;
 
 const LIGHT_FRAME_BG: u32 = 0xeaeaea;

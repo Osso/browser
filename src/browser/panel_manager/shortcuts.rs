@@ -26,6 +26,7 @@ fn parse_shortcut(text: &str, containers: &Containers) -> Result<NewTabButton, S
     if text.is_empty() || text == "|" {
         return Ok(NewTabButton::default());
     }
+    #[cfg(feature = "containers")]
     if let Some(named) = text.strip_prefix("container:") {
         return parse_native_container(named, containers);
     }
@@ -38,6 +39,7 @@ fn parse_shortcut(text: &str, containers: &Containers) -> Result<NewTabButton, S
     parse_named_shortcut(text, containers)
 }
 
+#[cfg(feature = "containers")]
 fn parse_native_container(text: &str, containers: &Containers) -> Result<NewTabButton, String> {
     let (id, url) = text
         .split_once('@')
@@ -74,14 +76,22 @@ fn parse_named_shortcut(text: &str, containers: &Containers) -> Result<NewTabBut
 }
 
 fn named_container<'a>(name: &str, containers: &'a Containers) -> Option<&'a str> {
-    if name == "firefox-default" {
-        return Some("");
+    #[cfg(not(feature = "containers"))]
+    {
+        let _ = containers;
+        return None;
     }
-    containers
-        .entries()
-        .iter()
-        .find(|entry| entry.name == name)
-        .map(|entry| entry.id.as_str())
+    #[cfg(feature = "containers")]
+    {
+        if name == "firefox-default" {
+            return Some("");
+        }
+        containers
+            .entries()
+            .iter()
+            .find(|entry| entry.name == name)
+            .map(|entry| entry.id.as_str())
+    }
 }
 
 pub(super) fn format_shortcut(button: &NewTabButton) -> String {
@@ -102,7 +112,7 @@ fn editor_url(url: &str) -> String {
     url::Url::parse(url).map_or_else(|_| url.to_owned(), String::from)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "containers"))]
 mod rule_parser_fuzz;
 
 #[cfg(test)]
@@ -110,6 +120,7 @@ mod tests {
     use super::{format_shortcut, parse_shortcuts};
     use crate::containers::{Container, Containers};
 
+    #[cfg(feature = "containers")]
     #[test]
     fn reads_named_and_default_containers_and_preserves_the_line_break() {
         let mut containers = Containers::default();
