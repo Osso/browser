@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use super::{PrefEntry, boolean, text};
 
 pub(crate) const TAB_LAYOUT: &str = "menu.tab_layout";
+#[cfg(feature = "panels")]
 pub(crate) const PANEL_LAYOUT: &str = "menu.tab_panel_layout";
 #[cfg(feature = "containers")]
 pub(crate) const IGNORE_CONTAINERS: &str = "menu.ignore_containers";
@@ -68,10 +69,15 @@ const BOOKMARK_PANEL_ACTIONS: &[&str] = &[
     "edit_layout",
 ];
 
+#[cfg(feature = "panels")]
 const TAB_DEFAULT: &str = r#"["tools","move","reopen","sort_all","-","pin","duplicate","keep_loaded","unload","copy_urls","edit_title","-","site_settings","close","edit_layout"]"#;
+#[cfg(not(feature = "panels"))]
+const TAB_DEFAULT: &str = r#"["tools","move","reopen","sort_all","-","pin","duplicate","keep_loaded","unload","copy_urls","edit_title","-","close","edit_layout"]"#;
 #[cfg(feature = "bookmarks")]
+#[cfg(feature = "panels")]
 const PANEL_DEFAULT: &str = r#"["tools","sort","-","select_all","collapse","dedupe","close","-","save_bookmarks","restore_bookmarks","convert_bookmarks","-","settings","hide","remove_panel","-","link_bookmarks","unlink_bookmarks","new_panel","edit_layout"]"#;
 #[cfg(not(feature = "bookmarks"))]
+#[cfg(feature = "panels")]
 const PANEL_DEFAULT: &str = r#"["tools","sort","-","select_all","collapse","dedupe","close","-","settings","hide","remove_panel","-","new_panel","edit_layout"]"#;
 const TAB_ACTIONS: &[&str] = &[
     "tools",
@@ -83,8 +89,10 @@ const TAB_ACTIONS: &[&str] = &[
     "paste",
     "move",
     "reopen",
+    #[cfg(feature = "containers")]
     "open_copy",
     "copy_in_window",
+    #[cfg(feature = "panels")]
     "site_settings",
     "color",
     "sort",
@@ -99,6 +107,7 @@ const TAB_ACTIONS: &[&str] = &[
     "edit_title",
     "group",
     "flatten",
+    #[cfg(feature = "bookmarks")]
     "bookmark",
     "close",
     "unload_others",
@@ -110,6 +119,7 @@ const TAB_ACTIONS: &[&str] = &[
     "close_below",
     "close_others",
 ];
+#[cfg(feature = "panels")]
 const PANEL_ACTIONS: &[&str] = &[
     "tools",
     "undo",
@@ -163,6 +173,7 @@ pub(super) static ENTRIES: &[PrefEntry] = &[
         TAB_DEFAULT,
         "Tab menu: reorder IDs, use '-' for a divider, or add {\"name\":\"More\",\"items\":[\"paste\"]}. Optional IDs include color, group, flatten, copy_titles, open_copy, copy_in_window, copy_templates, paste, clear_site_data, unload_others, dedupe, close_descendants, close_branch, close_above, close_below, and close_others. Reset restores defaults.",
     ),
+    #[cfg(feature = "panels")]
     text(
         PANEL_LAYOUT,
         PANEL_DEFAULT,
@@ -205,6 +216,7 @@ pub(crate) fn menu_layout_kind(pref: &str) -> Option<MenuLayoutKind> {
             actions: TAB_ACTIONS,
             default: TAB_DEFAULT,
         }),
+        #[cfg(feature = "panels")]
         PANEL_LAYOUT => Some(MenuLayoutKind {
             label: "Tabs panel menu",
             actions: PANEL_ACTIONS,
@@ -316,14 +328,18 @@ pub(crate) fn parse_container_rules(input: &str) -> Result<Vec<ContainerRule>, r
 mod tests {
     #[cfg(feature = "bookmarks")]
     use super::{BOOKMARK_DEFAULT, BOOKMARK_LAYOUT, BOOKMARK_PANEL_DEFAULT, BOOKMARK_PANEL_LAYOUT};
-    use super::{IGNORE_CONTAINERS, PANEL_DEFAULT, PANEL_LAYOUT, TAB_DEFAULT, TAB_LAYOUT};
-    use super::{parse_container_rules, read_layout};
+    #[cfg(feature = "containers")]
+    use super::{IGNORE_CONTAINERS, parse_container_rules};
+    #[cfg(feature = "panels")]
+    use super::{PANEL_DEFAULT, PANEL_LAYOUT};
+    use super::{TAB_DEFAULT, TAB_LAYOUT, read_layout};
     use crate::prefs::{PrefValue, Prefs};
 
     #[test]
     fn every_menu_layout_preference_accepts_its_default_and_rejects_unknown_actions() {
         for (pref, default) in [
             (TAB_LAYOUT, TAB_DEFAULT),
+            #[cfg(feature = "panels")]
             (PANEL_LAYOUT, PANEL_DEFAULT),
             #[cfg(feature = "bookmarks")]
             (BOOKMARK_LAYOUT, BOOKMARK_DEFAULT),
@@ -341,6 +357,7 @@ mod tests {
     #[test]
     fn layout_validation_checks_menu_actions_across_submenus() {
         assert!(read_layout(TAB_LAYOUT, TAB_DEFAULT).is_ok());
+        #[cfg(feature = "panels")]
         assert!(read_layout(PANEL_LAYOUT, PANEL_DEFAULT).is_ok());
         assert!(
             read_layout(
@@ -353,7 +370,18 @@ mod tests {
         // A blank submenu name and a nested "tools" group are rejected.
         assert!(read_layout(TAB_LAYOUT, r#"[{"name":"  ","items":["pin"]}]"#).is_err());
         assert!(read_layout(TAB_LAYOUT, r#"[{"name":"More","items":["tools"]}]"#).is_err());
+        #[cfg(feature = "panels")]
         assert!(read_layout(PANEL_LAYOUT, r#"["pin"]"#).is_err());
+    }
+
+    #[cfg(not(any(feature = "panels", feature = "bookmarks", feature = "containers")))]
+    #[test]
+    fn flat_menu_editor_rejects_actions_for_omitted_features() {
+        assert!(super::menu_layout_kind("menu.tab_panel_layout").is_none());
+        for action in ["bookmark", "site_settings", "open_copy"] {
+            let value = format!(r#"["{action}"]"#);
+            assert!(read_layout(TAB_LAYOUT, &value).is_err(), "{action}");
+        }
     }
 
     #[test]
@@ -409,6 +437,7 @@ mod tests {
         assert_eq!(Prefs::load(&path).unwrap().str(TAB_LAYOUT), four_levels);
     }
 
+    #[cfg(feature = "panels")]
     #[test]
     fn invalid_stored_menu_does_not_discard_valid_layouts_or_rewrite_the_file() {
         let directory = tempfile::tempdir().unwrap();
@@ -443,9 +472,10 @@ mod tests {
         let custom = [
             (
                 TAB_LAYOUT,
-                r#"["close","reopen","site_settings","color","group","flatten","copy_titles"]"#,
+                r#"["close","reopen","color","copy_titles"]"#,
                 TAB_DEFAULT,
             ),
+            #[cfg(feature = "panels")]
             (
                 PANEL_LAYOUT,
                 r#"["hide","-","settings","remove_panel"]"#,
@@ -473,6 +503,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "containers")]
     #[test]
     fn an_invalid_ignored_container_pattern_is_rejected_when_set_or_loaded() {
         let directory = tempfile::tempdir().unwrap();
@@ -504,6 +535,7 @@ mod tests {
         assert!(!loaded.is_modified(IGNORE_CONTAINERS));
     }
 
+    #[cfg(feature = "containers")]
     #[test]
     fn container_names_match_exactly_unless_the_rule_is_a_pattern() {
         let rules = parse_container_rules("Work, /^Test [0-9]+$/").unwrap();

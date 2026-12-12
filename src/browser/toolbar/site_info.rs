@@ -101,12 +101,13 @@ fn render_connection(
         .when_some(
             trust_action,
             |popup, (tab, uri, sha256, hostname)| {
+                let scope = if cfg!(feature="containers") { "normal windows and containers" } else { "normal windows" };
                 popup
                     .child(
                         Button::new("trust-rejected-certificate")
                             .primary()
                             .label("Trust this certificate")
-                            .tooltip("Trust this certificate for this host in all normal containers")
+                            .tooltip("Trust this certificate for this host in all normal windows")
                             .on_click(move |_, _, cx| {
                                 let _ = toolbar.update(cx, |_, cx| {
                                     cx.emit(super::ToolbarEvent::TrustRejectedCertificate {
@@ -122,7 +123,7 @@ fn render_connection(
                             .text_color(rgb(style::ADDRESS_DETAIL_FG))
                             .text_size(style::scaled_px(12.))
                             .child(format!(
-                                "Trusts only this certificate for {hostname} across normal windows and containers. Saved until removed in about:certificates."
+                                "Trusts only this certificate for {hostname} across {scope}. Saved until removed in about:certificates."
                             )),
                     )
             },
