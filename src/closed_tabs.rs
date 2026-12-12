@@ -32,6 +32,7 @@ pub struct CloseEntry {
 #[derive(Clone, Copy)]
 pub enum RestoreScope {
     Tab,
+    #[cfg(any(test, feature = "panels"))]
     Branch,
     Entry,
 }
@@ -42,10 +43,12 @@ impl CloseEntry {
         let Some(start) = self.tabs.iter().position(|tab| tab.position.id == id) else {
             return &[];
         };
+        #[cfg(any(test, feature = "panels"))]
         let root = &self.tabs[start].position;
         match scope {
             RestoreScope::Entry => &self.tabs,
             RestoreScope::Tab => &self.tabs[start..=start],
+            #[cfg(any(test, feature = "panels"))]
             RestoreScope::Branch => {
                 let count = self.tabs[start + 1..]
                     .iter()

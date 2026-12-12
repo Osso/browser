@@ -173,7 +173,7 @@ impl Browser {
         level: Option<usize>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        div()
+        let end = div()
             .id(id)
             .relative()
             .map(|area| mouse::register_blank_panel(area, cx))
@@ -195,8 +195,10 @@ impl Browser {
             )
             .on_drop(cx.listener(|this, dragged: &DraggedTab, window, cx| {
                 this.drop_tab(dragged, window, cx)
-            }))
-            .map(|end| self.register_end_transfer(end, cx))
+            }));
+        #[cfg(any(feature = "panels", feature = "history", feature = "bookmarks"))]
+        let end = self.register_end_transfer(end, cx);
+        end
     }
 }
 

@@ -49,6 +49,7 @@ mod private_windows;
 mod sidebar;
 mod sidebar_notices;
 mod sidebar_search;
+#[cfg(any(feature = "panels", feature = "history", feature = "bookmarks"))]
 mod sidebar_transfer;
 mod sticky_tabs;
 pub(crate) mod style;

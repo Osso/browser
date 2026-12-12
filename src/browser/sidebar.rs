@@ -30,6 +30,7 @@ impl DraggedTab {
     }
 }
 
+#[cfg(any(feature = "panels", feature = "history", feature = "bookmarks"))]
 #[derive(Clone)]
 pub(super) enum SidebarTransfer {
     #[cfg(feature = "panels")]
@@ -516,7 +517,7 @@ impl Browser {
         let marker = self.row_marker(id);
         let marker_level = marker.and_then(|_| self.marker_level(rows));
         let appearance = &self.sidebar_appearance;
-        div()
+        let row = div()
             .id(("tab", id as usize))
             .group("tab-row")
             .relative()
@@ -548,8 +549,10 @@ impl Browser {
             ))
             .on_drop(cx.listener(|this, dragged: &DraggedTab, window, cx| {
                 this.drop_tab(dragged, window, cx)
-            }))
-            .map(|row| self.register_row_transfer(row, id, cx))
+            }));
+        #[cfg(any(feature = "panels", feature = "history", feature = "bookmarks"))]
+        let row = self.register_row_transfer(row, id, cx);
+        row
     }
 
     fn update_row_drag_marker(
