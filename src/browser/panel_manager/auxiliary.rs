@@ -304,7 +304,7 @@ impl AuxiliaryEditor {
                     cx.listener(|browser, _, window, cx| {
                         if let Some(PanelPopup::Auxiliary(editor)) = browser.panel_form_mut(window)
                         {
-                            let next = super::identities::next_item(
+                            let next = super::site_editor::next_item(
                                 PanelIcon::ALL,
                                 Some(&editor.panel.icon),
                             );
@@ -319,7 +319,7 @@ impl AuxiliaryEditor {
                     cx.listener(|browser, _, window, cx| {
                         if let Some(PanelPopup::Auxiliary(editor)) = browser.panel_form_mut(window)
                         {
-                            editor.panel.color = super::identities::next_color(editor.panel.color);
+                            editor.panel.color = super::site_editor::next_color(editor.panel.color);
                             cx.notify();
                         }
                     }),

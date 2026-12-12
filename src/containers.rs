@@ -8,24 +8,12 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use url::{Host, Url};
 
+pub use crate::colors::ContainerColor;
+
 pub type ContainerId = String;
 
 /// The identity of tabs in the Agent panel. Site rules never move tabs into or out of it.
 pub const AGENT_CONTAINER: &str = "agent";
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ContainerColor {
-    Blue,
-    Turquoise,
-    Green,
-    Yellow,
-    Orange,
-    Red,
-    Pink,
-    Purple,
-    Toolbar,
-}
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]

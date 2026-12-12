@@ -18,6 +18,7 @@ pub(super) fn inspect_profile(preferences: &Path) -> Result<Vec<StorageEntry>, S
     let history = crate::history::History::default_path()?;
     let files = [
         ("Preferences", preferences.to_owned()),
+        #[cfg(feature = "containers")]
         ("Containers", preferences.with_file_name("containers.toml")),
         ("Session", session.clone()),
         ("History", history),

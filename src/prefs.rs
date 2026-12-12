@@ -119,6 +119,7 @@ const fn text(name: &'static str, default: &'static str, description: &'static s
     }
 }
 
+#[cfg(feature = "containers")]
 const fn panel_container_pref(name: &'static str) -> PrefEntry {
     text(
         name,
@@ -132,9 +133,13 @@ mod appearance;
 mod bookmarks;
 
 static PREFS: &[PrefEntry] = &[
+    #[cfg(feature = "containers")]
     panel_container_pref(PANEL_CONTAINER_PREFS[0]),
+    #[cfg(feature = "containers")]
     panel_container_pref(PANEL_CONTAINER_PREFS[1]),
+    #[cfg(feature = "containers")]
     panel_container_pref(PANEL_CONTAINER_PREFS[2]),
+    #[cfg(feature = "containers")]
     panel_container_pref(PANEL_CONTAINER_PREFS[3]),
     boolean(
         "history.enabled",
@@ -209,11 +214,13 @@ static PREFS: &[PrefEntry] = &[
         "",
         "Optional prefix after the equals sign for Move tab to panel queries.",
     ),
+    #[cfg(feature = "containers")]
     boolean(
         "omnibox.reopen_in_container",
         true,
         "Offer Reopen tab in container commands after the equals sign.",
     ),
+    #[cfg(feature = "containers")]
     text(
         "omnibox.reopen_in_container_prefix",
         "",
@@ -229,11 +236,13 @@ static PREFS: &[PrefEntry] = &[
         "",
         "Optional prefix for Move tab to group commands.",
     ),
+    #[cfg(feature = "containers")]
     boolean(
         "containers.sort_by_name",
         false,
         "Sort container choices alphabetically instead of in creation order.",
     ),
+    #[cfg(feature = "containers")]
     boolean(
         "tabs.reopen_new_tab_in_container",
         false,
@@ -542,9 +551,14 @@ impl Prefs {
         &self,
         current: PanelId,
         url: &str,
-        container: Option<&str>,
+        #[cfg(feature = "containers")] container: Option<&str>,
+        #[cfg(not(feature = "containers"))] _container: Option<&str>,
         top_level: bool,
     ) -> Option<PanelId> {
+        #[cfg(feature = "containers")]
+        let container = container;
+        #[cfg(not(feature = "containers"))]
+        let container = None::<&str>;
         self.panel_layout
             .route_tab(self.str(NAV_LAYOUT), current, url, container, top_level)
     }
@@ -569,6 +583,7 @@ impl Prefs {
             return Err("This panel no longer exists.".into());
         }
         let mut values = self.modified.clone();
+        #[cfg(feature = "containers")]
         if let Some(&key) = PANEL_CONTAINER_PREFS.get(panel.id) {
             match panel.default_container.take() {
                 Some(container) => {
@@ -579,6 +594,8 @@ impl Prefs {
                 }
             }
         }
+        #[cfg(not(feature = "containers"))]
+        let _ = &mut panel.default_container;
         let mut layout = self.panel_layout.clone();
         layout.update(panel);
         layout.validate()?;

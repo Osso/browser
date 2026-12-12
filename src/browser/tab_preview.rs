@@ -318,11 +318,17 @@ impl Browser {
         viewport: Size<Pixels>,
     ) -> (Point<Pixels>, Pixels, AnyElement) {
         let url = tooltip_url(&tab.url, prefs.str("tabs.url_in_tooltip"));
+        #[cfg(feature = "containers")]
         let container = tab
             .container
             .as_deref()
             .and_then(|id| self.containers.find(id));
+        #[cfg(feature = "containers")]
         let show_container = prefs.bool("tabs.container_in_tooltip");
+        #[cfg(not(feature = "containers"))]
+        let container: Option<&crate::containers::Container> = None;
+        #[cfg(not(feature = "containers"))]
+        let show_container = false;
         let card = self
             .hover_card()
             .child(caption(&tab.title, 1))

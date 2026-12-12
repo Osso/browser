@@ -252,11 +252,13 @@ impl Browser {
         Ok(Some(RestoredView {
             window: self.window_controls.id,
             surface,
+            #[cfg(feature = "containers")]
             container: tab.container.clone(),
             history: tab.session_history.clone(),
         }))
     }
 
+    #[cfg(feature = "containers")]
     pub(super) fn set_unopened_container(
         &mut self,
         id: TabId,

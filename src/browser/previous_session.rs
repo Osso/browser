@@ -251,6 +251,7 @@ impl Browser {
         }
     }
 
+    #[cfg(feature = "containers")]
     pub(super) fn update_session_container(
         &mut self,
         id: TabId,

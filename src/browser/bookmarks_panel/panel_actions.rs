@@ -5,7 +5,7 @@ use super::Browser;
 use super::opening::OpenTabs;
 use crate::bookmarks::{BookmarkFolds, BookmarkId, BookmarkViewKey, Bookmarks, Kind, OTHER};
 use crate::browser::bookmark_menu::FolderAction;
-use crate::containers::ContainerColor;
+use crate::colors::ContainerColor;
 use crate::panel_layout::{
     AuxiliaryPanel, AuxiliaryPanelKind, BookmarkViewSettings, Panel, PanelIcon,
 };
@@ -573,7 +573,7 @@ mod tests {
     use crate::bookmarks::{
         BookmarkViewKey, Bookmarks, Kind, OTHER, SavedBookmark, TabBookmark, TabBookmarkDetails,
     };
-    use crate::containers::ContainerColor;
+    use crate::colors::ContainerColor;
     use crate::panel_layout::{AuxiliaryPanelKind, PanelIcon};
 
     fn tab(id: u64, parent: Option<u64>, title: &str, folded: bool) -> TabBookmark {

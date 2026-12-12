@@ -101,11 +101,14 @@ impl Browser {
             self.tree.place_tab(id, position);
         }
         let url = item.url.unwrap_or_else(|| GROUP_URL.to_owned());
+        #[cfg(feature = "containers")]
         let container = self
             .containers
             .assigned(&url)
             .cloned()
             .or_else(|| self.panel_default_container(target.panel));
+        #[cfg(not(feature = "containers"))]
+        let container = None;
         self.tabs.insert(
             id,
             TabState {

@@ -36,6 +36,7 @@ mod sessions;
 mod shared_view;
 pub mod site_connection;
 mod site_zoom;
+#[cfg(feature = "containers")]
 mod tab_containers;
 mod tab_media;
 mod tab_site_data;
@@ -52,6 +53,7 @@ use crate::input::PageInput;
 use crate::presenter::{self, Presenter, WaylandObject};
 use crate::wpe_display;
 use sessions::Sessions;
+#[cfg(feature = "containers")]
 use tab_containers::SiteRoute;
 use windows::WindowLayout;
 
@@ -75,6 +77,7 @@ pub enum Command {
     Open {
         window: WindowId,
         tab: TabId,
+        #[cfg(feature = "containers")]
         container: Option<ContainerId>,
         surface: WaylandObject,
     },
@@ -105,8 +108,11 @@ pub enum Command {
         reply: mpsc::Sender<Result<(), String>>,
     },
     /// Reopens the current URL without moving or renumbering the tab.
+    #[cfg(feature = "containers")]
     SetContainer(TabId, Option<ContainerId>),
+    #[cfg(feature = "containers")]
     UpdateContainers(Arc<Containers>),
+    #[cfg(feature = "containers")]
     LoadInContainer {
         tab: TabId,
         container: Option<ContainerId>,
@@ -254,6 +260,7 @@ pub enum Event {
         opener: TabId,
         background_url: Option<String>,
     },
+    #[cfg(feature = "containers")]
     ContainerChanged {
         tab: TabId,
         container: Option<ContainerId>,
@@ -509,12 +516,14 @@ async fn run_commands(
     };
     while let Some(input) = next_engine_input(&mut commands, &mut pending_views).await {
         match input {
+            #[cfg(feature = "containers")]
             EngineInput::Command(Command::UpdateContainers(config)) => {
                 if let Err(error) = state.update_containers(config).await {
                     report_failure(&events, error);
                 }
             }
             EngineInput::Command(command) => state.handle(command),
+            #[cfg(feature = "containers")]
             EngineInput::SiteRoute(route) => state.route_tab(route),
             EngineInput::CloseControlled(tab) => {
                 send_event(&events, Event::ControlledViewClosing(tab));
@@ -528,6 +537,7 @@ async fn run_commands(
 
 enum EngineInput {
     Command(Command),
+    #[cfg(feature = "containers")]
     SiteRoute(SiteRoute),
     CloseControlled(TabId),
 }
@@ -1175,8 +1185,10 @@ async fn evaluate_login_fill(
 }
 
 struct EngineTab {
+    #[cfg(feature = "containers")]
     container: Option<ContainerId>,
     window: Option<WindowId>,
+    #[cfg(feature = "containers")]
     route_after_attach: Option<SiteRoute>,
     zoom: view_zoom::ViewZoom,
     web_view: WebView,
@@ -1299,6 +1311,7 @@ struct EngineState {
     presenter: Rc<RefCell<Presenter>>,
     keycodes: Keycodes,
     sessions: Sessions,
+    #[cfg(feature = "containers")]
     containers: Rc<RefCell<Arc<Containers>>>,
     view_inputs: UnboundedSender<EngineInput>,
     tabs: HashMap<TabId, EngineTab>,
@@ -1325,6 +1338,7 @@ struct AutomationHooks {
     events: UnboundedSender<Event>,
     tab_ids: Arc<AtomicU64>,
     passkey_router: PasskeyRouter,
+    #[cfg(feature = "containers")]
     containers: Rc<RefCell<Arc<Containers>>>,
     view_inputs: UnboundedSender<EngineInput>,
     opener: Rc<std::cell::Cell<Option<TabId>>>,
@@ -1342,6 +1356,7 @@ impl AutomationHooks {
             events: state.events.clone(),
             tab_ids: state.tab_ids.clone(),
             passkey_router: state.passkey_router.clone(),
+            #[cfg(feature = "containers")]
             containers: state.containers.clone(),
             view_inputs: state.view_inputs.clone(),
             opener: state.automation_opener.clone(),
@@ -1371,8 +1386,10 @@ impl AutomationHooks {
         let hooks = OpenHooks {
             cosmetic: self.cosmetic.clone(),
             zoom: Rc::new(RefCell::new(site_zoom::SiteZoom::temporary())),
+            #[cfg(feature = "containers")]
             container: None,
             private_window: None,
+            #[cfg(feature = "containers")]
             containers: self.containers.clone(),
             view_inputs: self.view_inputs.clone(),
             events: self.events.clone(),
@@ -1477,6 +1494,7 @@ impl EngineState {
             web_context,
             presenter,
             sessions,
+            #[cfg(feature = "containers")]
             containers: Rc::new(RefCell::new(containers)),
             view_inputs,
             tabs: HashMap::new(),
@@ -1520,7 +1538,8 @@ impl EngineState {
 
     fn handle(&mut self, command: Command) {
         self.retire_page_menu_for_command(&command);
-        if matches!(
+        #[cfg(feature = "containers")]
+        let clears_clipboard = matches!(
             &command,
             Command::Activate(..)
                 | Command::Focus { focused: false, .. }
@@ -1535,7 +1554,23 @@ impl EngineState {
                 | Command::Load { .. }
                 | Command::LoadInContainer { .. }
                 | Command::SetContainer(..)
-        ) {
+        );
+        #[cfg(not(feature = "containers"))]
+        let clears_clipboard = matches!(
+            &command,
+            Command::Activate(..)
+                | Command::Focus { focused: false, .. }
+                | Command::Close(_)
+                | Command::CloseWindow(..)
+                | Command::MoveTabs { .. }
+                | Command::Unload(_)
+                | Command::Back(_)
+                | Command::Forward(_)
+                | Command::Reload(_)
+                | Command::ReloadBypassCache(_)
+                | Command::Load { .. }
+        );
+        if clears_clipboard {
             self.paste_clipboard = None;
             self.copy_clipboard = None;
         }
@@ -1543,10 +1578,14 @@ impl EngineState {
             Command::Open {
                 window,
                 tab,
+                #[cfg(feature = "containers")]
                 container,
                 surface,
             } => {
+                #[cfg(feature = "containers")]
                 self.open_tab(window, tab, container, surface);
+                #[cfg(not(feature = "containers"))]
+                self.open_tab(window, tab, surface);
             }
             Command::Attach {
                 window,
@@ -1584,7 +1623,9 @@ impl EngineState {
             } => {
                 let _ = reply.send(self.move_tabs(destination, surfaces));
             }
+            #[cfg(feature = "containers")]
             Command::SetContainer(tab, container) => self.set_container(tab, container),
+            #[cfg(feature = "containers")]
             Command::LoadInContainer {
                 tab,
                 container,
@@ -1703,9 +1744,6 @@ impl EngineState {
             | Command::OpenPrivateWindow(_)
             | Command::CloseWindow(..)
             | Command::MoveTabs { .. }
-            | Command::SetContainer(..)
-            | Command::UpdateContainers(..)
-            | Command::LoadInContainer { .. }
             | Command::Activate(..)
             | Command::Resize { .. }
             | Command::Recommit(_)
@@ -1715,6 +1753,12 @@ impl EngineState {
             | Command::ClearFavicons
             | Command::WindowPreviews { .. }
             | Command::TrustRejectedCertificate { .. } => {
+                unreachable!("not a tab-local action")
+            }
+            #[cfg(feature = "containers")]
+            Command::SetContainer(..)
+            | Command::UpdateContainers(..)
+            | Command::LoadInContainer { .. } => {
                 unreachable!("not a tab-local action")
             }
         }
@@ -1857,9 +1901,9 @@ impl EngineState {
             | Command::Forward(tab)
             | Command::Reload(tab)
             | Command::ReloadBypassCache(tab)
-            | Command::Load { tab, .. }
-            | Command::LoadInContainer { tab, .. }
-            | Command::SetContainer(tab, _) => Some(*tab),
+            | Command::Load { tab, .. } => Some(*tab),
+            #[cfg(feature = "containers")]
+            Command::LoadInContainer { tab, .. } | Command::SetContainer(tab, _) => Some(*tab),
             Command::Activate(window, tab) => self
                 .windows
                 .get(window)
@@ -1919,16 +1963,20 @@ impl EngineState {
         &mut self,
         window: WindowId,
         tab: TabId,
-        container: Option<ContainerId>,
+        #[cfg(feature = "containers")] container: Option<ContainerId>,
         surface: WaylandObject,
     ) -> Option<WebView> {
         let private_window = self.sessions.private(window).map(|_| window);
+        #[cfg(feature = "containers")]
         let container = if private_window.is_some() {
             None
         } else {
             container
         };
+        #[cfg(feature = "containers")]
         let (web_view, view) = self.build_view(window, container.as_ref()).ok()?;
+        #[cfg(not(feature = "containers"))]
+        let (web_view, view) = self.build_view(window).ok()?;
         if self.automation {
             self.automation_opener.set(Some(tab));
             for pending_tab in std::mem::take(&mut *self.automation_waiting.borrow_mut()) {
@@ -1946,12 +1994,16 @@ impl EngineState {
             report_failure(&self.events, format!("tab {tab} surface: {error}"));
             return None;
         }
+        #[cfg(feature = "containers")]
         let hooks = self.open_hooks(container, private_window);
+        #[cfg(not(feature = "containers"))]
+        let hooks = self.open_hooks(private_window);
         let engine_tab = hooks.connect_tab(tab, web_view.clone(), view);
         self.register_attached_tab(window, tab, engine_tab, surface);
         Some(web_view)
     }
 
+    #[cfg(feature = "containers")]
     fn build_view(
         &self,
         window: WindowId,
@@ -1961,6 +2013,13 @@ impl EngineState {
             .map_err(|error| report_failure(&self.events, error))
     }
 
+    #[cfg(not(feature = "containers"))]
+    fn build_view(&self, window: WindowId) -> Result<(WebView, wpe_platform::View), ()> {
+        self.create_view(window)
+            .map_err(|error| report_failure(&self.events, error))
+    }
+
+    #[cfg(feature = "containers")]
     fn create_view(
         &self,
         window: WindowId,
@@ -1982,6 +2041,25 @@ impl EngineState {
         Ok((web_view, view))
     }
 
+    #[cfg(not(feature = "containers"))]
+    fn create_view(&self, window: WindowId) -> Result<(WebView, wpe_platform::View), String> {
+        let session = self
+            .sessions
+            .find_for_window(window, None)
+            .ok_or_else(|| "no session".to_owned())?;
+        let private = self.sessions.private(window).is_some();
+        let manager = session_content_manager(private || self.automation, &self.sessions.cosmetic);
+        session.add_site_filter(&manager);
+        let web_view = WebView::builder()
+            .display(&self.display)
+            .web_context(&self.web_context)
+            .network_session(&session.network)
+            .user_content_manager(&manager)
+            .build();
+        let view = web_view.wpe_view().ok_or("WebView has no WPEView")?;
+        Ok((web_view, view))
+    }
+
     fn register_attached_tab(
         &mut self,
         window: WindowId,
@@ -1996,6 +2074,7 @@ impl EngineState {
         engine_tab.view.unmap();
         engine_tab.window = Some(window);
         engine_tab.surface = Some(surface);
+        #[cfg(feature = "containers")]
         send_event(
             &self.events,
             Event::ContainerChanged {
@@ -2040,13 +2119,16 @@ impl EngineState {
             send_event(&self.events, Event::Closed(tab));
             return;
         }
+        #[cfg(feature = "containers")]
         let route = engine_tab.route_after_attach.take();
         self.register_attached_tab(window, tab, engine_tab, surface);
+        #[cfg(feature = "containers")]
         if let Some(route) = route {
             self.route_tab(route);
         }
     }
 
+    #[cfg(feature = "containers")]
     fn open_hooks(
         &self,
         container: Option<ContainerId>,
@@ -2058,6 +2140,22 @@ impl EngineState {
             container,
             private_window,
             containers: self.containers.clone(),
+            view_inputs: self.view_inputs.clone(),
+            events: self.events.clone(),
+            tab_ids: self.tab_ids.clone(),
+            pending: self.pending.clone(),
+            presenter: self.presenter.clone(),
+            passkey_router: self.passkey_router.clone(),
+            automation: self.automation,
+        }
+    }
+
+    #[cfg(not(feature = "containers"))]
+    fn open_hooks(&self, private_window: Option<WindowId>) -> OpenHooks {
+        OpenHooks {
+            cosmetic: self.sessions.cosmetic.clone(),
+            zoom: self.sessions.zoom_store(private_window),
+            private_window,
             view_inputs: self.view_inputs.clone(),
             events: self.events.clone(),
             tab_ids: self.tab_ids.clone(),
@@ -2086,8 +2184,10 @@ fn session_content_manager(
 struct OpenHooks {
     cosmetic: UserContentFilter,
     zoom: Rc<RefCell<site_zoom::SiteZoom>>,
+    #[cfg(feature = "containers")]
     container: Option<ContainerId>,
     private_window: Option<WindowId>,
+    #[cfg(feature = "containers")]
     containers: Rc<RefCell<Arc<Containers>>>,
     view_inputs: UnboundedSender<EngineInput>,
     events: UnboundedSender<Event>,
@@ -2162,8 +2262,10 @@ impl OpenHooks {
             page_context_menu::PageContextMenu::connect(tab, &web_view, &self.events);
         EngineTab {
             zoom: view_zoom::ViewZoom::connect(&web_view, self.zoom.clone()),
+            #[cfg(feature = "containers")]
             container: self.container.clone(),
             window: None,
+            #[cfg(feature = "containers")]
             route_after_attach: None,
             web_view,
             view,
@@ -2201,6 +2303,7 @@ fn connect_signals(
     connect_state_signals(tab, web_view, events);
     tab_unload::connect_capture_signals(tab, web_view, events);
     send_navigation(tab, web_view, events);
+    #[cfg(feature = "containers")]
     if !private {
         hooks.connect_site_routes(tab, web_view);
     }

@@ -96,7 +96,11 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if modifiers.alt {
+        #[cfg(feature = "containers")]
+        let alt_container = modifiers.alt;
+        #[cfg(not(feature = "containers"))]
+        let alt_container = false;
+        if alt_container {
             let panel = self.active_panel;
             let container = self.panel_default_container(panel).unwrap_or_default();
             let button = NewTabButton {
@@ -135,10 +139,13 @@ impl Browser {
         panel: &crate::panel_layout::Panel,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        #[cfg(feature = "containers")]
         let identity = shortcut
             .container
             .as_deref()
             .and_then(|id| self.containers.find(id));
+        #[cfg(not(feature = "containers"))]
+        let identity: Option<&crate::containers::Container> = None;
         let title = shortcut
             .url
             .as_deref()
@@ -373,24 +380,35 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(container) = &shortcut.container else {
+        #[cfg(not(feature = "containers"))]
+        {
             if let Some(url) = &shortcut.url {
                 self.wake_tab(tab, window, cx);
                 self.load_tab_url(tab, url, window, cx);
             }
             return;
-        };
-        let container = (!container.is_empty()).then(|| container.clone());
-        let Some(url) = &shortcut.url else {
-            self.reopen_menu_tabs(&[tab], container, window, cx);
-            return;
-        };
-        self.wake_tab(tab, window, cx);
-        self.engine.send(Command::LoadInContainer {
-            tab,
-            container,
-            url: url.clone(),
-        });
+        }
+        #[cfg(feature = "containers")]
+        {
+            let Some(container) = &shortcut.container else {
+                if let Some(url) = &shortcut.url {
+                    self.wake_tab(tab, window, cx);
+                    self.load_tab_url(tab, url, window, cx);
+                }
+                return;
+            };
+            let container = (!container.is_empty()).then(|| container.clone());
+            let Some(url) = &shortcut.url else {
+                self.reopen_menu_tabs(&[tab], container, window, cx);
+                return;
+            };
+            self.wake_tab(tab, window, cx);
+            self.engine.send(Command::LoadInContainer {
+                tab,
+                container,
+                url: url.clone(),
+            });
+        }
     }
 }
 

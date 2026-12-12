@@ -11,7 +11,10 @@ pub(crate) const IGNORE_CONTAINERS: &str = "menu.ignore_containers";
 
 pub(crate) const BOOKMARK_LAYOUT: &str = "menu.bookmark_layout";
 pub(crate) const BOOKMARK_PANEL_LAYOUT: &str = "menu.bookmark_panel_layout";
+#[cfg(feature = "containers")]
 pub(crate) const BOOKMARK_DEFAULT: &str = r#"[{"name":"Open in","items":["open_window","open_private","-","open_panel","new_panel","-","open_container"]},{"name":"Sort","items":["name_asc","name_desc","url_asc","url_desc","time_asc","time_desc"]},"-","create_bookmark","create_folder","create_separator","-","as_bookmarks","as_tabs","collapse","-","copy_urls","copy_titles","move","edit","delete","edit_layout"]"#;
+#[cfg(not(feature = "containers"))]
+pub(crate) const BOOKMARK_DEFAULT: &str = r#"[{"name":"Open in","items":["open_window","open_private","-","open_panel","new_panel","-"]},{"name":"Sort","items":["name_asc","name_desc","url_asc","url_desc","time_asc","time_desc"]},"-","create_bookmark","create_folder","create_separator","-","as_bookmarks","as_tabs","collapse","-","copy_urls","copy_titles","move","edit","delete","edit_layout"]"#;
 pub(crate) const BOOKMARK_PANEL_DEFAULT: &str = r#"["collapse","switch_view","convert_tabs","choose_root","all_folders","auto_convert","-","unload","settings","hide","remove","edit_layout"]"#;
 const BOOKMARK_ACTIONS: &[&str] = &[
     "new_tab",
@@ -19,6 +22,7 @@ const BOOKMARK_ACTIONS: &[&str] = &[
     "open_window",
     "open_private",
     "new_panel",
+    #[cfg(feature = "containers")]
     "open_container",
     "name_asc",
     "name_desc",
@@ -133,6 +137,7 @@ pub(super) static ENTRIES: &[PrefEntry] = &[
         true,
         "Show icons and color swatches in context menus.",
     ),
+    #[cfg(feature = "containers")]
     text(
         IGNORE_CONTAINERS,
         "",

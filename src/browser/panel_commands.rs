@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use gpui_kit::{App, Context, Window};
 
 use super::{Browser, GROUP_URL, SidebarView};
+#[cfg(feature = "containers")]
 use crate::containers::ContainerId;
 use crate::engine::TabId;
 use crate::panel_layout::PanelIcon;
@@ -15,6 +16,7 @@ use crate::tabs::{Drop, PanelId};
 pub(super) enum PanelCommand {
     Move(PanelId),
     Switch(PanelId),
+    #[cfg(feature = "containers")]
     Reopen(Option<ContainerId>),
     MoveToGroup(TabId),
 }
@@ -38,6 +40,7 @@ impl PanelCommand {
                 "omnibox.switch_to_panel_prefix",
                 "Switch to panel",
             ),
+            #[cfg(feature = "containers")]
             Self::Reopen(_) => (
                 "omnibox.reopen_in_container",
                 "omnibox.reopen_in_container_prefix",
@@ -142,7 +145,14 @@ impl Browser {
         if self.is_internal_tab(self.active) {
             return local.collect();
         }
-        local.chain(self.address_container_targets()).collect()
+        #[cfg(feature = "containers")]
+        {
+            local.chain(self.address_container_targets()).collect()
+        }
+        #[cfg(not(feature = "containers"))]
+        {
+            local.collect()
+        }
     }
 
     fn remote_group_targets(&self, cx: &App) -> Vec<CommandTarget> {
@@ -172,6 +182,7 @@ impl Browser {
         });
     }
 
+    #[cfg(feature = "containers")]
     fn address_container_targets(&self) -> Vec<CommandTarget> {
         let current = self
             .tabs
@@ -227,6 +238,7 @@ impl Browser {
             PanelCommand::Move(panel) if self.panel_exists(*panel) => {
                 self.move_active_tab_by_address(*panel, window, cx)
             }
+            #[cfg(feature = "containers")]
             PanelCommand::Reopen(container)
                 if self.can_reopen_from_address(container.as_deref()) =>
             {
@@ -244,6 +256,7 @@ impl Browser {
         self.focus_content(window, cx);
     }
 
+    #[cfg(feature = "containers")]
     fn can_reopen_from_address(&self, container: Option<&str>) -> bool {
         !self.is_internal_tab(self.active)
             && container.is_none_or(|id| self.containers.find(id).is_some())
@@ -294,6 +307,7 @@ mod tests {
     use super::*;
     use crate::prefs::PrefValue;
 
+    #[cfg(feature = "containers")]
     #[test]
     fn default_prefixes_match_case_insensitive_panel_container_and_group_names() {
         let dir = tempfile::tempdir().unwrap();

@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 
 use gpui_kit::{Hsla, Pixels, Rgba, px, rgb, rgba};
 
-use crate::containers::ContainerColor;
+use crate::colors::ContainerColor;
 
 const DEFAULT_TEXT_SCALE: f64 = 1.0;
 static DESKTOP_TEXT_SCALE: OnceLock<f64> = OnceLock::new();

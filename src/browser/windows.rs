@@ -68,12 +68,14 @@ impl Browser {
     pub(super) fn queue_view_open(
         &self,
         tab: TabId,
-        container: Option<ContainerId>,
+        #[cfg(feature = "containers")] container: Option<ContainerId>,
+        #[cfg(not(feature = "containers"))] _container: Option<ContainerId>,
         surface: WaylandObject,
     ) {
         self.engine.send(Command::Open {
             window: self.window_controls.id,
             tab,
+            #[cfg(feature = "containers")]
             container,
             surface,
         });
@@ -179,7 +181,6 @@ impl Browser {
             | Event::MediaCapture { tab, .. }
             | Event::MediaPlayback { tab, .. }
             | Event::Favicon { tab, .. }
-            | Event::ContainerChanged { tab, .. }
             | Event::SessionHistory { tab, .. }
             | Event::Navigation { tab, .. }
             | Event::PageContextMenu { tab, .. }
@@ -190,6 +191,8 @@ impl Browser {
             | Event::TabSnapshot { tab, .. }
             | Event::Logins { tab, .. }
             | Event::LoginFillFinished { tab, .. } => self.tabs.contains_key(tab),
+            #[cfg(feature = "containers")]
+            Event::ContainerChanged { tab, .. } => self.tabs.contains_key(tab),
             Event::Failed(_) | Event::BookmarkIcon { .. } => false,
         }
     }

@@ -472,6 +472,7 @@ impl Browser {
                 opener,
                 background_url,
             } => self.adopt_tab(tab, opener, background_url, window, cx),
+            #[cfg(feature = "containers")]
             Event::ContainerChanged { tab, container } => {
                 self.update_session_container(tab, container, cx);
                 self.route_tab_to_panel(tab, window, cx);
@@ -911,7 +912,10 @@ impl Browser {
     ) -> Option<TabId> {
         let id = self.engine.allocate_tab_id();
         let surface = self.add_tab(id, panel, placement, window, cx)?;
+        #[cfg(feature = "containers")]
         let container = container.filter(|_| !self.private);
+        #[cfg(not(feature = "containers"))]
+        let container = None::<ContainerId>;
         self.update_tab(id, |state| state.container = container.clone());
         self.queue_view_open(id, container, surface);
         self.mark_background_tab_opened(id);
@@ -954,12 +958,20 @@ impl Browser {
     }
 
     fn background_link_container(&self, opener: TabId, panel: PanelId) -> Option<ContainerId> {
-        let opener_in_default = self.tabs.get(&opener)?.container.is_none();
-        let deferred = self.prefs.borrow().bool("tabs.reopen_new_tab_in_container");
-        if !opener_in_default || !deferred {
+        #[cfg(not(feature = "containers"))]
+        {
+            let _ = (opener, panel);
             return None;
         }
-        self.panel_default_container(panel)
+        #[cfg(feature = "containers")]
+        {
+            let opener_in_default = self.tabs.get(&opener)?.container.is_none();
+            let deferred = self.prefs.borrow().bool("tabs.reopen_new_tab_in_container");
+            if !opener_in_default || !deferred {
+                return None;
+            }
+            self.panel_default_container(panel)
+        }
     }
 
     fn new_tab(&mut self, _: &NewTab, window: &mut Window, cx: &mut Context<Self>) {
@@ -973,10 +985,15 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let postpone = self.prefs.borrow().bool("tabs.reopen_new_tab_in_container");
-        let destination = postpone
+        #[cfg(feature = "containers")]
+        let destination = self
+            .prefs
+            .borrow()
+            .bool("tabs.reopen_new_tab_in_container")
             .then(|| self.panel_default_container(panel))
             .flatten();
+        #[cfg(not(feature = "containers"))]
+        let destination = None::<ContainerId>;
         let Some(container) = destination else {
             self.open_tab(panel, placement, None, window, cx);
             return;

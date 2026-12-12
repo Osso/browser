@@ -5,7 +5,8 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use crate::bookmarks::BookmarkId;
-use crate::containers::{AGENT_CONTAINER, ContainerColor};
+use crate::colors::ContainerColor;
+use crate::containers::AGENT_CONTAINER;
 use crate::tabs::PanelId;
 
 macro_rules! panel_icons {
@@ -243,12 +244,16 @@ impl Default for Panel {
 
 /// The fixed panel for agent-controlled tabs, in the Agent container.
 fn agent_panel(id: PanelId) -> Panel {
+    #[cfg(feature = "containers")]
+    let default_container = Some(AGENT_CONTAINER.into());
+    #[cfg(not(feature = "containers"))]
+    let default_container = None;
     Panel {
         id,
         name: "Agent".into(),
         icon: PanelIcon::Robot,
         color: ContainerColor::Orange,
-        default_container: Some(AGENT_CONTAINER.into()),
+        default_container,
         agent: true,
         ..Panel::default()
     }
@@ -463,10 +468,13 @@ impl PanelLayout {
             }
             return;
         };
+        #[cfg(feature = "containers")]
         if panel.default_container.as_deref() != Some(AGENT_CONTAINER) {
             log::warn!("restoring the Agent container of panel {:?}", panel.name);
             panel.default_container = Some(AGENT_CONTAINER.into());
         }
+        #[cfg(not(feature = "containers"))]
+        let _ = &mut panel.default_container;
     }
 
     pub(crate) fn clear_container(&mut self, id: &str) {
@@ -609,6 +617,7 @@ impl PanelLayout {
         let destination = self.panels.iter_mut().find(|entry| entry.id == panel.id);
         if let Some(destination) = destination {
             panel.agent = destination.agent;
+            #[cfg(feature = "containers")]
             if panel.agent {
                 panel.default_container = Some(AGENT_CONTAINER.into());
             }
@@ -761,6 +770,9 @@ impl PanelLayout {
         match agents[..] {
             _ if agents.len() == self.panels.len() => Err("Keep a tab panel besides Agent.".into()),
             [panel] if panel.default_container.as_deref() == Some(AGENT_CONTAINER) => Ok(()),
+            #[cfg(not(feature = "containers"))]
+            [_] => Ok(()),
+            #[cfg(feature = "containers")]
             [_] => Err("The Agent panel must use the Agent container.".into()),
             _ => Err("The Agent panel cannot be removed or duplicated.".into()),
         }
@@ -811,7 +823,8 @@ mod tests {
         AuxiliaryPanel, AuxiliaryPanelKind, CustomPanelIcon, DEFAULT_NAV_LAYOUT, MoveRule,
         NewTabButton, Panel, PanelIcon, PanelLayout,
     };
-    use crate::containers::{AGENT_CONTAINER, ContainerColor};
+    use crate::colors::ContainerColor;
+    use crate::containers::AGENT_CONTAINER;
 
     #[test]
     fn the_agent_panel_is_added_once_and_cannot_be_removed_converted_or_rerouted() {

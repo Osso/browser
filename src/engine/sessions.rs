@@ -3,20 +3,28 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::env;
+#[cfg(feature = "containers")]
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gio::TlsCertificate;
 use gpui_kit::WindowId;
+#[cfg(feature = "containers")]
 use serde_json::json;
+#[cfg(feature = "containers")]
 use wpe_webkit::{
-    CookiePersistentStorage, NetworkProxyMode, NetworkProxySettings, NetworkSession,
-    NetworkSessionExtManual as _, UserContentFilter, UserContentFilterStore, UserContentManager,
+    CookiePersistentStorage, NetworkProxyMode, NetworkProxySettings, UserContentFilterStore,
+};
+use wpe_webkit::{
+    NetworkSession, NetworkSessionExtManual as _, UserContentFilter, UserContentManager,
 };
 
 use super::site_zoom::SiteZoom;
+#[cfg(feature = "containers")]
 use crate::containers::{AGENT_CONTAINER, Container, ContainerId, Containers};
+#[cfg(not(feature = "containers"))]
+use crate::containers::{ContainerId, Containers};
 type ZoomStore = Rc<RefCell<SiteZoom>>;
 
 pub(super) struct Session {
@@ -52,6 +60,7 @@ impl Session {
 pub(super) struct Sessions {
     pub(super) cosmetic: UserContentFilter,
     shared: Session,
+    #[cfg(feature = "containers")]
     named: HashMap<ContainerId, Session>,
     private: HashMap<WindowId, Session>,
 }
@@ -69,10 +78,14 @@ impl Sessions {
         let mut sessions = Self {
             cosmetic,
             shared: Session::new(network, None, Rc::new(RefCell::new(zoom)))?,
+            #[cfg(feature = "containers")]
             named: HashMap::new(),
             private: HashMap::new(),
         };
+        #[cfg(feature = "containers")]
         sessions.reconfigure(containers).await?;
+        #[cfg(not(feature = "containers"))]
+        let _ = containers;
         Ok(sessions)
     }
 
@@ -117,6 +130,7 @@ impl Sessions {
         self.private.values().map(|session| &session.network)
     }
 
+    #[cfg(feature = "containers")]
     pub async fn reconfigure(&mut self, containers: &Containers) -> Result<(), String> {
         let cache = xdg_root("XDG_CACHE_HOME", ".cache")?;
         let data = xdg_root("XDG_DATA_HOME", ".local/share")?;
@@ -139,6 +153,7 @@ impl Sessions {
         Ok(())
     }
 
+    #[cfg(feature = "containers")]
     fn network_for(
         &self,
         data: &Path,
@@ -154,9 +169,17 @@ impl Sessions {
     }
 
     pub fn find(&self, id: Option<&ContainerId>) -> Option<&Session> {
-        match id {
-            Some(id) => self.named.get(id),
-            None => Some(&self.shared),
+        #[cfg(feature = "containers")]
+        {
+            match id {
+                Some(id) => self.named.get(id),
+                None => Some(&self.shared),
+            }
+        }
+        #[cfg(not(feature = "containers"))]
+        {
+            let _ = id;
+            Some(&self.shared)
         }
     }
 
@@ -169,12 +192,20 @@ impl Sessions {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &NetworkSession> {
-        std::iter::once(&self.shared)
-            .chain(self.named.values())
-            .map(|session| &session.network)
+        #[cfg(feature = "containers")]
+        {
+            std::iter::once(&self.shared)
+                .chain(self.named.values())
+                .map(|session| &session.network)
+        }
+        #[cfg(not(feature = "containers"))]
+        {
+            std::iter::once(&self.shared).map(|session| &session.network)
+        }
     }
 }
 
+#[cfg(feature = "containers")]
 fn apply_proxy(session: &NetworkSession, entry: &Container) {
     let Some(proxy) = entry.proxy.as_deref() else {
         session.set_proxy_settings(NetworkProxyMode::NoProxy, None);
@@ -184,10 +215,12 @@ fn apply_proxy(session: &NetworkSession, entry: &Container) {
     session.set_proxy_settings(NetworkProxyMode::Custom, Some(&mut settings));
 }
 
+#[cfg(feature = "containers")]
 fn container_path(root: &Path, id: &str) -> PathBuf {
     root.join("containers").join(id)
 }
 
+#[cfg(feature = "containers")]
 fn open_persistent_session(data: &Path, cache: &Path, id: &str) -> Result<NetworkSession, String> {
     let data = container_path(data, id).join("data");
     let cache = container_path(cache, id);
@@ -216,6 +249,7 @@ fn path_str(path: &Path) -> Result<&str, String> {
         .ok_or_else(|| format!("WebKit requires a UTF-8 path: {}", path.display()))
 }
 
+#[cfg(feature = "containers")]
 async fn compile_filter(
     store: &UserContentFilterStore,
     containers: &Containers,
@@ -234,6 +268,7 @@ async fn compile_filter(
         .map_err(|error| format!("compile site rules for {key}: {error}"))
 }
 
+#[cfg(feature = "containers")]
 fn site_filter(containers: &Containers, current: Option<&ContainerId>) -> Option<String> {
     // Agent tabs keep their identity, so no site needs to be blocked for rerouting.
     if current.is_some_and(|id| id == AGENT_CONTAINER) {
@@ -267,6 +302,7 @@ fn site_filter(containers: &Containers, current: Option<&ContainerId>) -> Option
     Some(json!(entries).to_string())
 }
 
+#[cfg(feature = "containers")]
 fn site_pattern(site: &str) -> String {
     let site = site
         .replace('.', "\\.")
@@ -277,7 +313,7 @@ fn site_pattern(site: &str) -> String {
     format!(r"^https?://([^/@]*@)?([^./:?#@]+\.)*{site}\.?[:/]")
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "containers"))]
 mod tests {
     use super::site_filter;
     use crate::containers::{ContainerId, Containers};
