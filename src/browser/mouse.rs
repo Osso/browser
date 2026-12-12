@@ -10,6 +10,7 @@ use super::sidebar_search::Destination;
 use super::style::scaled_px;
 use super::tab_menu::{Action, Target};
 use crate::engine::{Command, TabId};
+#[cfg(feature = "panels")]
 use crate::panel_layout::NewTabButton;
 use crate::prefs::Prefs;
 #[cfg(any(feature = "panels", feature = "bookmarks"))]
@@ -509,6 +510,7 @@ impl Browser {
         }
     }
 
+    #[cfg(feature = "panels")]
     pub(super) fn new_tab_button_middle(
         &mut self,
         home: Option<&str>,
@@ -528,6 +530,7 @@ impl Browser {
         }
     }
 
+    #[cfg(feature = "panels")]
     pub(super) fn open_plus_child(
         &mut self,
         home: Option<&str>,

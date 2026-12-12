@@ -282,6 +282,7 @@ pub struct Browser {
     closed_tabs: ClosedTabs,
     tabs: HashMap<TabId, TabState>,
     /// Only favicon events from this window's tabs populate this cache.
+    #[cfg(feature = "panels")]
     shortcut_icons: HashMap<String, Arc<Image>>,
     active: TabId,
     active_panel: PanelId,
@@ -382,6 +383,7 @@ impl Browser {
             tab_updates: tab_updates::TabUpdates::default(),
             closed_tabs: ClosedTabs::default(),
             tabs: HashMap::new(),
+            #[cfg(feature = "panels")]
             shortcut_icons: HashMap::new(),
             active: 0,
             active_panel,
@@ -600,7 +602,8 @@ impl Browser {
     fn update_favicon(
         &mut self,
         tab: TabId,
-        uri: Option<String>,
+        #[cfg(feature = "panels")] uri: Option<String>,
+        #[cfg(not(feature = "panels"))] _uri: Option<String>,
         png: Option<Arc<Vec<u8>>>,
         cx: &mut Context<Self>,
     ) {
@@ -614,6 +617,7 @@ impl Browser {
             state.cached_favicon = cached;
             state.favicon = image.clone();
         });
+        #[cfg(feature = "panels")]
         if let (Some(uri), Some(image)) = (uri, image) {
             self.remember_shortcut_icon(&uri, image);
         }
@@ -1047,7 +1051,7 @@ impl Browser {
         #[cfg(not(feature = "containers"))]
         {
             let _ = (opener, panel);
-            return None;
+            None
         }
         #[cfg(feature = "containers")]
         {

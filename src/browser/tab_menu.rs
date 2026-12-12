@@ -55,7 +55,7 @@ pub(super) enum Target {
     Tab(TabId),
     #[cfg(feature = "panels")]
     Panel(PanelId),
-    #[cfg(any(feature = "panels", feature = "containers"))]
+    #[cfg(feature = "panels")]
     NewTab(PanelId),
     #[cfg(feature = "panels")]
     Auxiliary(PanelId),
@@ -491,7 +491,7 @@ impl Browser {
             .filter(move |container| !ignore.iter().any(|rule| rule.matches(&container.name)))
     }
 
-    #[cfg(any(feature = "panels", feature = "containers"))]
+    #[cfg(feature = "panels")]
     pub(super) fn open_new_tab_menu(
         &mut self,
         panel: PanelId,
@@ -502,7 +502,7 @@ impl Browser {
         self.open_tab_menu(Target::NewTab(panel), origin, window, cx);
     }
 
-    #[cfg(any(feature = "panels", feature = "containers"))]
+    #[cfg(feature = "panels")]
     fn new_tab_menu_entries(&self, _panel: PanelId) -> Menu {
         #[cfg(feature = "containers")]
         let mut rows = container_choices(self.ordered_containers(), Action::NewInContainer);
@@ -523,7 +523,7 @@ impl Browser {
         }
     }
 
-    #[cfg(any(feature = "panels", feature = "containers"))]
+    #[cfg(feature = "panels")]
     fn run_new_tab_action(
         &mut self,
         panel: PanelId,
@@ -619,7 +619,7 @@ impl Browser {
             }
             #[cfg(feature = "panels")]
             Target::Panel(panel) => self.run_panel_action(panel, action, window, cx),
-            #[cfg(any(feature = "panels", feature = "containers"))]
+            #[cfg(feature = "panels")]
             Target::NewTab(panel) => self.run_new_tab_action(panel, action, window, cx),
             #[cfg(feature = "panels")]
             Target::Auxiliary(panel) => self.run_auxiliary_action(panel, action, window, cx),
