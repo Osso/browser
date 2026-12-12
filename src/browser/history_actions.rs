@@ -1,5 +1,6 @@
 //! Connects history panel actions and WebKit events to browser tabs.
 
+#[cfg(any(feature = "history", feature = "bookmarks"))]
 use std::sync::Arc;
 
 #[cfg(feature = "history")]
@@ -132,6 +133,7 @@ impl Browser {
         let image = Arc::new(Image::from_bytes(ImageFormat::Png, png.to_vec()));
         self.history_panel
             .update(cx, |panel, cx| panel.remember_icon(&url, image, cx));
+        #[cfg(feature = "bookmarks")]
         self.receive_bookmark_icon(url, png);
     }
 }
@@ -164,6 +166,7 @@ impl Browser {
 
     pub(super) fn remember_tab_history_icon(&mut self, _tab: TabId, _cx: &mut Context<Self>) {}
 
+    #[cfg(feature = "bookmarks")]
     pub(super) fn receive_cached_favicon(
         &mut self,
         url: String,

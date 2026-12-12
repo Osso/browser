@@ -83,6 +83,7 @@ fn read_desktop_text_scale(source: Option<gio::SettingsSchemaSource>) -> f64 {
 struct Profile {
     _automation_profile: Option<automation::Profile>,
     prefs: Rc<RefCell<prefs::Prefs>>,
+    #[cfg(feature = "history")]
     history: Rc<RefCell<history::History>>,
     containers: Arc<containers::Containers>,
     session_path: PathBuf,
@@ -99,14 +100,10 @@ fn load_profile(automation_profile: Option<automation::Profile>) -> Profile {
     let history = history::History::default_path()
         .and_then(history::History::open)
         .unwrap_or_else(|error| exit(&error));
-    #[cfg(not(feature = "history"))]
-    let history = history::History::open(
-        history::History::default_path().unwrap_or_else(|_| PathBuf::from("history.jsonl")),
-    )
-    .unwrap_or_else(|error| exit(&error));
     Profile {
         _automation_profile: automation_profile,
         prefs: Rc::new(RefCell::new(prefs)),
+        #[cfg(feature = "history")]
         history: Rc::new(RefCell::new(history)),
         containers,
         session_path: session::default_path().unwrap_or_else(|error| exit(&format!("{error:#}"))),

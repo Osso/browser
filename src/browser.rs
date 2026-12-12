@@ -32,9 +32,6 @@ mod closed_panel;
 mod commands;
 mod config_page;
 mod copy_tabs;
-#[cfg(feature = "history")]
-mod history_actions;
-#[cfg(not(feature = "history"))]
 mod history_actions;
 #[cfg(feature = "history")]
 mod history_panel;
@@ -76,6 +73,7 @@ use crate::browser_app::{self, StartWindow};
 use crate::closed_tabs::ClosedTabs;
 use crate::containers::{ContainerId, Containers};
 use crate::engine::{Command, Engine, Event, TabId};
+#[cfg(feature = "history")]
 use crate::history::History;
 use crate::page::Page;
 use crate::prefs::Prefs;
@@ -239,13 +237,21 @@ struct BrowserControls {
 
 impl BrowserControls {
     fn new(
-        history: &Rc<RefCell<History>>,
+        #[cfg(feature = "history")] history: &Rc<RefCell<History>>,
         prefs: &Rc<RefCell<Prefs>>,
         window: &mut Window,
         cx: &mut Context<Browser>,
     ) -> Self {
         Self {
-            toolbar: cx.new(|cx| Toolbar::new(history.clone(), prefs.clone(), window, cx)),
+            toolbar: cx.new(|cx| {
+                Toolbar::new(
+                    #[cfg(feature = "history")]
+                    history.clone(),
+                    prefs.clone(),
+                    window,
+                    cx,
+                )
+            }),
             #[cfg(feature = "history")]
             history_panel: cx.new(|_| HistoryPanel::new(history.clone(), prefs.clone())),
             config_page: cx.new(|cx| ConfigPage::new(prefs.clone(), window, cx)),
@@ -342,8 +348,6 @@ impl Browser {
         } = BrowserControls::new(
             #[cfg(feature = "history")]
             &history,
-            #[cfg(not(feature = "history"))]
-            &profile.history,
             &prefs,
             window,
             cx,
@@ -505,7 +509,10 @@ impl Browser {
             Event::SessionHistory { tab, url, history } => {
                 self.update_session_history(tab, &url, history, cx);
             }
+            #[cfg(any(feature = "bookmarks", feature = "history"))]
             Event::BookmarkIcon { url, png } => self.receive_cached_favicon(url, png, cx),
+            #[cfg(not(any(feature = "bookmarks", feature = "history")))]
+            Event::BookmarkIcon { .. } => {}
             Event::TabSnapshot {
                 tab,
                 request,

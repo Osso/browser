@@ -17,7 +17,9 @@ use super::panel_commands::{
 };
 use super::style::{self, scaled_px};
 use crate::engine::{TabId, site_connection::SiteConnection};
-use crate::history::{History, Suggestions};
+#[cfg(feature = "history")]
+use crate::history::History;
+use crate::history::Suggestions;
 use crate::prefs::Prefs;
 use crate::settings::{AddressTarget, Settings};
 
@@ -159,6 +161,7 @@ fn move_selection(selected: usize, count: usize, forward: bool) -> usize {
 
 pub struct Toolbar {
     input: Entity<InputState>,
+    #[cfg(feature = "history")]
     history: Rc<RefCell<History>>,
     prefs: Rc<RefCell<Prefs>>,
     page_url: String,
@@ -182,7 +185,7 @@ impl EventEmitter<ToolbarEvent> for Toolbar {}
 
 impl Toolbar {
     pub fn new(
-        history: Rc<RefCell<History>>,
+        #[cfg(feature = "history")] history: Rc<RefCell<History>>,
         prefs: Rc<RefCell<Prefs>>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -191,6 +194,7 @@ impl Toolbar {
         let subscription = cx.subscribe_in(&input, window, Self::on_input_event);
         Self {
             input,
+            #[cfg(feature = "history")]
             history,
             prefs,
             page_url: String::new(),
@@ -308,12 +312,13 @@ impl Toolbar {
     fn navigation_suggestions(&self, text: &str) -> Vec<Suggestion> {
         #[cfg(feature = "history")]
         let limit = self.prefs.borrow().int("history.suggestions") as usize;
-        #[cfg(not(feature = "history"))]
-        let limit = 0;
+        #[cfg(feature = "history")]
         let found =
             self.history
                 .borrow()
                 .suggestions(text.trim(), limit, std::time::SystemTime::now());
+        #[cfg(not(feature = "history"))]
+        let found = Suggestions::default();
         build_suggestion_rows(&self.settings(), text, found)
     }
 

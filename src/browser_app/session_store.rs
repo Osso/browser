@@ -84,6 +84,7 @@ mod tests {
     use super::open_session;
     use crate::Profile;
     use crate::containers::Containers;
+    #[cfg(feature = "history")]
     use crate::history::History;
     use crate::prefs::{PrefValue, Prefs};
 
@@ -91,6 +92,7 @@ mod tests {
         Profile {
             _automation_profile: None,
             prefs: Rc::new(RefCell::new(Prefs::load(dir.join("prefs.toml")).unwrap())),
+            #[cfg(feature = "history")]
             history: Rc::new(RefCell::new(
                 History::open(dir.join("history.jsonl")).unwrap(),
             )),
