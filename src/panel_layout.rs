@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::bookmarks::BookmarkId;
 use crate::colors::ContainerColor;
+#[cfg(feature = "panels")]
 use crate::containers::AGENT_CONTAINER;
 use crate::tabs::PanelId;
 
@@ -16,6 +17,7 @@ macro_rules! panel_icons {
         pub enum PanelIcon { #[default] $first, $($variant),+ }
 
         impl PanelIcon {
+#[cfg(feature = "panels")]
             pub const ALL: &[Self] = &[Self::$first, $(Self::$variant),+];
 
             pub fn asset(self) -> &'static [u8] {
@@ -25,14 +27,17 @@ macro_rules! panel_icons {
                 }
             }
 
+#[cfg(feature = "panels")]
             pub fn label(self) -> &'static str {
                 match self { Self::$first => stringify!($first), $(Self::$variant => stringify!($variant)),+ }
             }
 
+#[cfg(feature = "panels")]
             pub fn asset_name(self) -> &'static str {
                 match self { Self::$first => $first_asset, $(Self::$variant => $asset),+ }
             }
 
+#[cfg(feature = "panels")]
             pub fn container_icon(name: &str) -> Self {
                 Self::ALL.iter().copied().find(|icon| icon.asset_name() == name).unwrap_or(Self::Fingerprint)
             }
@@ -83,6 +88,7 @@ pub enum NavControl {
     Remute,
     Collapse,
     Expand,
+    #[cfg(feature = "panels")]
     Bookmarks,
     History,
     RecentlyClosed,
@@ -128,7 +134,7 @@ fn nav_item(index: usize, token: &str) -> Result<NavItem, String> {
         "remute_audio_tabs" => NavControl::Remute,
         "collapse" => NavControl::Collapse,
         "expand" => NavControl::Expand,
-        #[cfg(feature = "bookmarks")]
+        #[cfg(all(feature = "panels", feature = "bookmarks"))]
         "bookmarks" => NavControl::Bookmarks,
         "history" => NavControl::History,
         "recently_closed" => NavControl::RecentlyClosed,
@@ -156,6 +162,7 @@ pub struct NewTabButton {
     pub container: Option<String>,
 }
 
+#[cfg(feature = "panels")]
 impl NewTabButton {
     pub(crate) fn is_separator(&self) -> bool {
         self.url.is_none() && self.container.is_none()
@@ -246,6 +253,7 @@ impl Default for Panel {
 }
 
 /// The fixed panel for agent-controlled tabs, in the Agent container.
+#[cfg(feature = "panels")]
 fn agent_panel(id: PanelId) -> Panel {
     #[cfg(feature = "containers")]
     let default_container = Some(AGENT_CONTAINER.into());
@@ -269,6 +277,7 @@ pub enum CustomPanelIcon {
     File(std::path::PathBuf),
 }
 
+#[cfg(feature = "panels")]
 impl CustomPanelIcon {
     pub fn parse(text: &str) -> Result<Option<Self>, String> {
         let text = text.trim();
@@ -306,6 +315,7 @@ pub struct MoveRule {
     pub disabled: bool,
 }
 
+#[cfg(feature = "panels")]
 impl MoveRule {
     fn specificity(&self) -> usize {
         usize::from(self.container.is_some()) + usize::from(!self.url.is_empty())
@@ -331,6 +341,7 @@ impl MoveRule {
     }
 }
 
+#[cfg(feature = "panels")]
 fn rule_regex(pattern: &str) -> Option<Result<regex::Regex, regex::Error>> {
     let pattern = pattern.strip_prefix('/')?.strip_suffix('/')?;
     Some(regex::Regex::new(pattern))
@@ -370,6 +381,7 @@ pub struct AuxiliaryPanel {
     pub custom_icon: Option<CustomPanelIcon>,
 }
 
+#[cfg(feature = "panels")]
 impl AuxiliaryPanel {
     pub(crate) fn new(kind: AuxiliaryPanelKind) -> Self {
         let (name, icon) = match kind {
@@ -405,6 +417,19 @@ pub struct PanelLayout {
     nav_order: Option<Vec<PanelId>>,
 }
 
+#[cfg(not(feature = "panels"))]
+impl Default for PanelLayout {
+    fn default() -> Self {
+        Self {
+            next_id: 1,
+            panels: vec![Panel::default()],
+            auxiliary: Vec::new(),
+            nav_order: None,
+        }
+    }
+}
+
+#[cfg(feature = "panels")]
 impl Default for PanelLayout {
     fn default() -> Self {
         let presets = [
@@ -434,6 +459,7 @@ impl Default for PanelLayout {
     }
 }
 
+#[cfg(feature = "panels")]
 fn legacy_panel(
     (id, (name, icon, color, url)): (PanelId, (&str, PanelIcon, ContainerColor, Option<&str>)),
 ) -> Panel {
@@ -454,6 +480,7 @@ fn legacy_panel(
     }
 }
 
+#[cfg(feature = "panels")]
 impl PanelLayout {
     pub fn agent_panel(&self) -> Option<PanelId> {
         self.panels
@@ -494,7 +521,9 @@ impl PanelLayout {
                 .filter_map(|panel| panel.source_tabs.as_mut()),
         )
     }
+}
 
+impl PanelLayout {
     pub fn panels(&self) -> &[Panel] {
         &self.panels
     }
@@ -507,10 +536,12 @@ impl PanelLayout {
         &self.auxiliary
     }
 
+    #[cfg(feature = "panels")]
     pub fn find_auxiliary(&self, id: PanelId) -> Option<&AuxiliaryPanel> {
         self.auxiliary.iter().find(|panel| panel.id == id)
     }
 
+    #[cfg(feature = "panels")]
     pub fn save_auxiliary(&mut self, mut panel: AuxiliaryPanel) -> PanelId {
         if let Some(existing) = self.auxiliary.iter_mut().find(|item| item.id == panel.id) {
             *existing = panel;
@@ -525,7 +556,10 @@ impl PanelLayout {
         }
         id
     }
+}
 
+#[cfg(feature = "panels")]
+impl PanelLayout {
     pub fn expanded_nav_ids(&self) -> Vec<PanelId> {
         self.nav_order.clone().unwrap_or_else(|| {
             self.panels
@@ -826,8 +860,16 @@ impl PanelLayout {
 ))]
 mod invariant_fuzz;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "panels", feature = "bookmarks"))]
 mod parser_fuzz;
+
+#[cfg(all(test, not(feature = "panels")))]
+#[test]
+fn flat_tabs_have_one_list_without_panel_presets() {
+    let layout = PanelLayout::default();
+    assert_eq!(layout.panels(), &[Panel::default()]);
+    assert!(layout.auxiliary_panels().is_empty());
+}
 
 #[cfg(all(test, feature = "panels"))]
 mod tests {

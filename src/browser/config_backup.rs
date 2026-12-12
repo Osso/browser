@@ -17,6 +17,7 @@ use super::super::{
 };
 
 const VERSION: u32 = 1;
+#[cfg(feature = "panels")]
 const LAYOUT: &str = "Sidebar layout";
 const STYLE: &str = "Styles";
 const SETTINGS: &str = "Settings";
@@ -38,6 +39,7 @@ struct Backup {
 struct SavedSection {
     preferences: BTreeMap<String, Scalar>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg(feature = "panels")]
     layout: Option<PanelLayout>,
     #[cfg(feature = "containers")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -119,6 +121,7 @@ impl Prefs {
                 Some((entry.name.to_owned(), value.clone().into()))
             })
             .collect();
+        #[cfg(feature = "panels")]
         let layout = (category == LAYOUT).then(|| self.panel_layout.clone());
         #[cfg(feature = "containers")]
         let containers = (category == CONTAINERS)
@@ -129,6 +132,7 @@ impl Prefs {
             .transpose()?;
         Ok(SavedSection {
             preferences,
+            #[cfg(feature = "panels")]
             layout,
             #[cfg(feature = "containers")]
             containers,
@@ -189,13 +193,15 @@ impl SavedSection {
         self,
         category: &str,
         values: &mut BTreeMap<String, PrefValue>,
-        layout: &mut PanelLayout,
+        #[cfg(feature = "panels")] layout: &mut PanelLayout,
+        #[cfg(not(feature = "panels"))] _layout: &mut PanelLayout,
         data: &mut RestoredAssets,
     ) -> Result<(), String> {
         #[cfg(feature = "containers")]
         data.inspect(category, self.containers, self.favicons)?;
         #[cfg(not(feature = "containers"))]
         data.inspect(category, self.favicons)?;
+        #[cfg(feature = "panels")]
         if let Some(next_layout) = self.layout {
             if category != LAYOUT {
                 return Err(format!("Unexpected sidebar layout in {category}."));

@@ -1,7 +1,10 @@
 use super::{
-    Destination, Direction, PanelShortcutTarget, Query, keep_query, matches_text, named_panel,
-    next_result, retain_matches_and_ancestors,
+    Destination, Direction, Query, keep_query, matches_text, next_result,
+    retain_matches_and_ancestors,
 };
+#[cfg(feature = "panels")]
+use super::{PanelShortcutTarget, named_panel};
+#[cfg(feature = "panels")]
 use crate::panel_layout::{AuxiliaryPanel, AuxiliaryPanelKind, Panel, PanelLayout};
 use crate::prefs::{PrefValue, Prefs};
 #[cfg(any(feature = "history", feature = "bookmarks"))]
@@ -127,6 +130,7 @@ fn parses_panel_queries_without_filtering_panel_contents() {
     assert_eq!(Query::parse("힣"), Query::Items("힣".into()));
 }
 
+#[cfg(feature = "panels")]
 #[test]
 fn panel_search_prefers_the_first_matching_tab_panel_then_auxiliary_panels() {
     let mut layout = PanelLayout::default();
