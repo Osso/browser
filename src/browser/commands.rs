@@ -10,9 +10,7 @@ use super::tab_menu::{Action, SortKey, Target};
 use super::{Browser, SidebarView};
 use crate::engine::{Command, TabId};
 use crate::prefs::shortcut_for_event;
-#[cfg(any(feature = "bookmarks", feature = "history"))]
-use crate::tabs::TabTree;
-use crate::tabs::{Direction, PanelId, PinSlot, Placement, TreeMove};
+use crate::tabs::{Direction, PanelId, PinSlot, Placement, TabTree, TreeMove};
 
 #[cfg(feature = "bookmarks")]
 mod bookmarks;
