@@ -57,6 +57,10 @@ wayland-sys = { version = "0.31", features = ["client", "dlopen"] }
 wpe-platform = "2.54"
 wpe-webkit = "2.54"
 
+[[example]]
+name = "import_history"
+required-features = ["history"]
+
 [dev-dependencies]
 # examples/vpointer.rs, the test seat's virtual pointer (already in GPUI's tree).
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }

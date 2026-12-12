@@ -121,9 +121,12 @@ impl Browser {
         match self.sidebar_destination() {
             Destination::Tabs(_) => self.scroll_tab_list(direction),
             Destination::Bookmarks => self.scroll_bookmarks(direction),
+            #[cfg(feature = "history")]
             Destination::History => self.history_panel.update(cx, |history, cx| {
                 history.scroll_to_edge(direction, cx);
             }),
+            #[cfg(not(feature = "history"))]
+            Destination::History => {}
         }
         cx.notify();
     }

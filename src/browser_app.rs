@@ -268,14 +268,17 @@ pub(crate) fn update_other_windows(
     });
 }
 
+#[cfg(feature = "history")]
 pub(crate) fn refresh_history(cx: &mut App) {
     update_history_panels(cx, Browser::refresh_visible_history);
 }
 
+#[cfg(feature = "history")]
 pub(crate) fn schedule_history_title_refresh(cx: &mut App) {
     update_history_panels(cx, Browser::schedule_history_title_refresh);
 }
 
+#[cfg(feature = "history")]
 fn update_history_panels(cx: &mut App, update: fn(&Browser, &mut Context<Browser>)) {
     cx.defer(move |cx| {
         for window in windows(cx) {

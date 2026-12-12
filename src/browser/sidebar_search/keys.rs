@@ -52,12 +52,14 @@ impl Browser {
 
     pub(in crate::browser) fn step_history_result(
         &self,
-        direction: Direction,
-        extend: bool,
-        cx: &mut Context<Self>,
+        _direction: Direction,
+        _extend: bool,
+        _cx: &mut Context<Self>,
     ) {
-        self.history_panel
-            .update(cx, |history, cx| history.step_visit(direction, extend, cx));
+        #[cfg(feature = "history")]
+        self.history_panel.update(_cx, |history, cx| {
+            history.step_visit(_direction, _extend, cx)
+        });
     }
 
     fn step_filtered_tab(&mut self, direction: Direction, extend: bool, cx: &mut Context<Self>) {
@@ -116,6 +118,7 @@ impl Browser {
             let prefs = self.prefs.borrow();
             [
                 ("search.bookmarks_shortcut", Destination::Bookmarks),
+                #[cfg(feature = "history")]
                 ("search.history_shortcut", Destination::History),
             ]
             .into_iter()
@@ -139,7 +142,10 @@ impl Browser {
         let prefs = self.prefs.borrow();
         let launcher_enabled = match view {
             Destination::Bookmarks => prefs.bool("sidebar.subpanel_bookmarks"),
+            #[cfg(feature = "history")]
             Destination::History => prefs.bool("sidebar.subpanel_history"),
+            #[cfg(not(feature = "history"))]
+            Destination::History => false,
             Destination::Tabs(_) => false,
         };
         if launcher_enabled && matches!(self.current_destination(), Destination::Tabs(_)) {
@@ -189,12 +195,15 @@ impl Browser {
         }
     }
 
-    pub(in crate::browser) fn open_history_keyboard_menu(&self, cx: &mut Context<Self>) {
-        let opened = self
-            .history_panel
-            .update(cx, |history, cx| history.open_selected_visit_menu(cx));
-        if opened {
-            cx.stop_propagation();
+    pub(in crate::browser) fn open_history_keyboard_menu(&self, _cx: &mut Context<Self>) {
+        #[cfg(feature = "history")]
+        {
+            let opened = self
+                .history_panel
+                .update(_cx, |history, cx| history.open_selected_visit_menu(cx));
+            if opened {
+                _cx.stop_propagation();
+            }
         }
     }
 

@@ -188,10 +188,15 @@ impl Browser {
         {
             return true;
         }
+        #[cfg(feature = "history")]
+        {
+            self.step_bookmark_menu(direction, cx)
+                || self
+                    .history_panel
+                    .update(cx, |history, cx| history.step_history_menu(direction, cx))
+        }
+        #[cfg(not(feature = "history"))]
         self.step_bookmark_menu(direction, cx)
-            || self
-                .history_panel
-                .update(cx, |history, cx| history.step_history_menu(direction, cx))
     }
 
     pub(super) fn step_panel_selection(&mut self, direction: Direction, cx: &mut Context<Self>) {
@@ -271,10 +276,15 @@ impl Browser {
         if self.activate_picked_window(window, cx) || self.activate_menu_choice(window, cx) {
             return true;
         }
+        #[cfg(feature = "history")]
+        {
+            self.activate_focused_bookmark_menu_item(window, cx)
+                || self.history_panel.update(cx, |history, cx| {
+                    history.activate_focused_history_menu_item(cx)
+                })
+        }
+        #[cfg(not(feature = "history"))]
         self.activate_focused_bookmark_menu_item(window, cx)
-            || self.history_panel.update(cx, |history, cx| {
-                history.activate_focused_history_menu_item(cx)
-            })
     }
 
     pub(super) fn reset_selection_or_search(
@@ -322,6 +332,7 @@ impl Browser {
         self.selection.clear();
         self.clear_search_cursor();
         self.clear_bookmark_selection();
+        #[cfg(feature = "history")]
         self.history_panel
             .update(cx, |history, cx| history.clear_selection(cx));
         self.close_tab_menu(cx);
@@ -406,10 +417,13 @@ impl Browser {
         })
     }
 
-    pub(super) fn selection_count(&self, cx: &App) -> usize {
+    pub(super) fn selection_count(&self, _cx: &App) -> usize {
         match self.sidebar_destination() {
             Destination::Bookmarks => self.selected_bookmark_ids().len(),
-            Destination::History => self.history_panel.read(cx).selected_visit_count(),
+            #[cfg(feature = "history")]
+            Destination::History => self.history_panel.read(_cx).selected_visit_count(),
+            #[cfg(not(feature = "history"))]
+            Destination::History => 0,
             Destination::Tabs(_) => self.selected_tabs().len().max(self.ranged_tabs().len()),
         }
     }

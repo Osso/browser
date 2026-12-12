@@ -315,6 +315,7 @@ impl Browser {
             .update(cx, |input, cx| input.focus(window, cx));
     }
 
+    #[cfg(feature = "history")]
     pub(super) fn show_host_query(
         &mut self,
         host: &str,
@@ -453,16 +454,20 @@ impl Browser {
         cx.notify();
     }
 
-    fn sync_history_search(&self, cx: &mut Context<Self>) {
-        let query = (self.sidebar_destination() == Destination::History)
-            .then(|| self.sidebar_search.needle().unwrap_or(""));
-        self.history_panel
-            .update(cx, |history, cx| history.set_visible_query(query, cx));
+    fn sync_history_search(&self, _cx: &mut Context<Self>) {
+        #[cfg(feature = "history")]
+        {
+            let query = (self.sidebar_destination() == Destination::History)
+                .then(|| self.sidebar_search.needle().unwrap_or(""));
+            self.history_panel
+                .update(_cx, |history, cx| history.set_visible_query(query, cx));
+        }
     }
 
-    fn search_result_count(&self, cx: &App) -> usize {
+    fn search_result_count(&self, _cx: &App) -> usize {
+        #[cfg(feature = "history")]
         if self.sidebar_destination() == Destination::History {
-            return self.history_panel.read(cx).result_count();
+            return self.history_panel.read(_cx).result_count();
         }
         self.search_results().len()
     }
@@ -527,24 +532,30 @@ impl Browser {
 
     pub(super) fn activate_selected_history(
         &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
     ) {
-        let Some(url) = self.history_panel.read(cx).selected_url() else {
-            return;
-        };
-        self.history_panel
-            .update(cx, |history, cx| history.clear_selection(cx));
-        self.load(url, window, cx);
+        #[cfg(feature = "history")]
+        {
+            let Some(url) = self.history_panel.read(_cx).selected_url() else {
+                return;
+            };
+            self.history_panel
+                .update(_cx, |history, cx| history.clear_selection(cx));
+            self.load(url, _window, _cx);
+        }
     }
 
-    fn open_history_search_result(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(url) = self.history_panel.read(cx).selected_url() else {
-            return;
-        };
-        self.clear_sidebar_search(window, cx);
-        let placement = self.new_tab_placement();
-        self.open_tab(self.active_panel, placement, Some(url), window, cx);
+    fn open_history_search_result(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
+        #[cfg(feature = "history")]
+        {
+            let Some(url) = self.history_panel.read(_cx).selected_url() else {
+                return;
+            };
+            self.clear_sidebar_search(_window, _cx);
+            let placement = self.new_tab_placement();
+            self.open_tab(self.active_panel, placement, Some(url), _window, _cx);
+        }
     }
 
     pub(super) fn activate_tab_search_result(

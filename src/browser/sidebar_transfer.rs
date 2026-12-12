@@ -7,8 +7,12 @@ use super::sidebar::{DropMarker, SidebarTransfer, zone_at};
 use super::sidebar_search::Destination;
 use super::{Browser, SidebarView};
 use crate::closed_tabs::RestoreScope;
-use crate::engine::{Command, TabId};
-use crate::tabs::{Drop, PanelId, Placement};
+#[cfg(feature = "history")]
+use crate::engine::Command;
+use crate::engine::TabId;
+#[cfg(feature = "history")]
+use crate::tabs::Placement;
+use crate::tabs::{Drop, PanelId};
 
 impl Browser {
     pub(super) fn start_sidebar_transfer(
@@ -122,6 +126,7 @@ impl Browser {
                 window,
                 cx,
             ),
+            #[cfg(feature = "history")]
             SidebarTransfer::History(urls) => {
                 for url in urls {
                     self.open_dropped_visit(url, target, window, cx);
@@ -133,6 +138,7 @@ impl Browser {
         cx.notify();
     }
 
+    #[cfg(feature = "history")]
     fn open_dropped_visit(
         &mut self,
         url: &str,
@@ -146,6 +152,7 @@ impl Browser {
         }
     }
 
+    #[cfg(feature = "history")]
     pub(super) fn navigate_inactive_tab(&self, id: TabId, url: String) {
         self.engine.send(Command::Load { tab: id, url });
     }

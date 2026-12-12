@@ -150,6 +150,7 @@ impl Browser {
         }
     }
 
+    #[cfg(feature = "history")]
     pub(crate) fn refresh_visible_history(&self, cx: &mut Context<Self>) {
         self.history_panel
             .update(cx, |panel, cx| panel.refresh_if_visible(cx));

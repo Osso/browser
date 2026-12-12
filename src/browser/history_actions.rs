@@ -2,13 +2,19 @@
 
 use std::sync::Arc;
 
+#[cfg(feature = "history")]
 use gpui_kit::*;
 
+#[cfg(feature = "history")]
 use super::Browser;
+#[cfg(feature = "history")]
 use super::history_panel::{HistoryPanel, HistoryPanelEvent, OpenMode};
+#[cfg(feature = "history")]
 use crate::engine::{Command, TabId};
+#[cfg(feature = "history")]
 use crate::tabs::Placement;
 
+#[cfg(feature = "history")]
 impl Browser {
     pub(super) fn on_history_event(
         &mut self,
@@ -126,6 +132,44 @@ impl Browser {
         let image = Arc::new(Image::from_bytes(ImageFormat::Png, png.to_vec()));
         self.history_panel
             .update(cx, |panel, cx| panel.remember_icon(&url, image, cx));
+        self.receive_bookmark_icon(url, png);
+    }
+}
+
+#[cfg(not(feature = "history"))]
+use gpui_kit::*;
+
+#[cfg(not(feature = "history"))]
+use super::Browser;
+#[cfg(not(feature = "history"))]
+use crate::engine::TabId;
+
+/// Without the `history` feature there is no persistent visit store and no
+/// history panel: visits and title changes are dropped, while WebKit's
+/// in-memory back/forward list keeps working. Cached favicons still feed
+/// the bookmarks panel exactly as in the full build.
+#[cfg(not(feature = "history"))]
+impl Browser {
+    pub(super) fn dismiss_history_menu(&mut self, _cx: &mut Context<Self>) -> bool {
+        false
+    }
+
+    pub(super) fn record_history_title(
+        &mut self,
+        _tab: TabId,
+        _title: &str,
+        _cx: &mut Context<Self>,
+    ) {
+    }
+
+    pub(super) fn remember_tab_history_icon(&mut self, _tab: TabId, _cx: &mut Context<Self>) {}
+
+    pub(super) fn receive_cached_favicon(
+        &mut self,
+        url: String,
+        png: Arc<Vec<u8>>,
+        _cx: &mut Context<Self>,
+    ) {
         self.receive_bookmark_icon(url, png);
     }
 }
