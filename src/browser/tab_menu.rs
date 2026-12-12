@@ -78,6 +78,7 @@ struct Item {
 }
 
 enum Entry {
+    #[cfg(feature = "containers")]
     Info,
     Run(Option<Action>),
     Submenu(Menu),
@@ -310,7 +311,10 @@ impl Browser {
         let state = self.tabs.get(&first)?;
         let tools = tab_tools(!self.closed_tabs.is_empty(), state.muted);
         let rows = self.tab_menu_rows(ids, first, state, cx);
+        #[cfg(feature = "containers")]
         let mut menu = self.build_tab_context_menu(TAB_LAYOUT, tools, rows);
+        #[cfg(not(feature = "containers"))]
+        let menu = self.build_tab_context_menu(TAB_LAYOUT, tools, rows);
         #[cfg(feature = "containers")]
         if let Some(header) = self.current_container_row(ids) {
             menu.rows.insert(0, header);
@@ -347,7 +351,15 @@ impl Browser {
             ),
         ];
         rows.push(("reopen", self.reopen_submenu(ids, cx)));
-        rows.extend(self.site_menu_rows(ids, first, &state.url, cx));
+        rows.extend(self.site_menu_rows(
+            #[cfg(feature = "containers")]
+            ids,
+            #[cfg(feature = "panels")]
+            first,
+            #[cfg(feature = "panels")]
+            &state.url,
+            cx,
+        ));
         let can_edit_title = !pinned || self.pinned_titles_visible();
         rows.extend(tab_operations(
             pinned,
@@ -371,7 +383,13 @@ impl Browser {
         rows
     }
 
-    fn site_menu_rows(&self, ids: &[TabId], first: TabId, url: &str, cx: &App) -> Vec<NamedRow> {
+    fn site_menu_rows(
+        &self,
+        #[cfg(feature = "containers")] ids: &[TabId],
+        #[cfg(feature = "panels")] first: TabId,
+        #[cfg(feature = "panels")] url: &str,
+        cx: &App,
+    ) -> Vec<NamedRow> {
         let mut rows = Vec::new();
         #[cfg(feature = "panels")]
         {
@@ -396,13 +414,18 @@ impl Browser {
         rows
     }
 
-    fn reopen_submenu(&self, ids: &[TabId], cx: &App) -> Row {
+    fn reopen_submenu(
+        &self,
+        #[cfg(feature = "containers")] ids: &[TabId],
+        #[cfg(not(feature = "containers"))] _ids: &[TabId],
+        cx: &App,
+    ) -> Row {
         let (new, existing) = if self.private {
             ("New normal window", "Reopen in normal window")
         } else {
             ("New private window", "Reopen in private window")
         };
-        let mut rows = vec![
+        let rows = vec![
             Row::action(new, Action::ReopenInNewWindow),
             Row::conditional(
                 existing,
@@ -410,6 +433,8 @@ impl Browser {
                 Action::ReopenInWindow,
             ),
         ];
+        #[cfg(feature = "containers")]
+        let mut rows = rows;
         #[cfg(feature = "containers")]
         let mut web_tabs = ids
             .iter()
@@ -883,7 +908,10 @@ fn render_row(
     let Row::Item(item) = row else {
         return separator().into_any_element();
     };
+    #[cfg(feature = "containers")]
     let selectable = !matches!(item.entry, Entry::Run(None) | Entry::Info);
+    #[cfg(not(feature = "containers"))]
+    let selectable = !matches!(item.entry, Entry::Run(None));
     h_flex()
         .id(("tab-menu-item", index))
         .flex_none()
@@ -915,6 +943,7 @@ fn register_menu_item(
     cx: &mut Context<Browser>,
 ) -> Stateful<Div> {
     match entry {
+        #[cfg(feature = "containers")]
         Entry::Info => row,
         Entry::Submenu(_) => row.child(div().flex_1()).child("›").on_click(
             cx.listener(move |this, _, _, cx| this.highlight_menu_row(depth, Some(index), cx)),

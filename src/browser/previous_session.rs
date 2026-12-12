@@ -6,7 +6,9 @@ use gpui_kit::{Context, Window};
 
 use super::{Browser, GROUP_URL, TabState, ViewLifecycle};
 use crate::browser_app;
-use crate::containers::{ContainerId, Containers};
+#[cfg(feature = "containers")]
+use crate::containers::ContainerId;
+use crate::containers::Containers;
 use crate::engine::{Engine, TabId};
 use crate::session::{self, PanelSession, TabSession, WindowSession, session_panel_key};
 use crate::tabs::{PanelId, SessionNode, TabTree};

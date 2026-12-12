@@ -53,10 +53,6 @@ impl Containers {
         Ok(Self::default())
     }
 
-    pub(crate) fn ensure_agent(&mut self) -> bool {
-        false
-    }
-
     /// The container a load of `url` uses when `requested` was asked for. A site rule
     /// overrides the request, except that Agent tabs keep their own identity.
     pub fn route(&self, _url: Option<&str>, requested: Option<ContainerId>) -> Option<ContainerId> {
@@ -64,14 +60,6 @@ impl Containers {
     }
 
     pub fn save(&self, _path: &Path) -> Result<(), String> {
-        Ok(())
-    }
-
-    pub(crate) fn parse(_text: &str) -> Result<Self, String> {
-        Err("containers are disabled".into())
-    }
-
-    pub(crate) fn validate(&mut self) -> Result<(), String> {
         Ok(())
     }
 
@@ -84,8 +72,6 @@ impl Containers {
     pub fn remove(&mut self, _id: &str) -> Result<(), String> {
         Ok(())
     }
-
-    pub(crate) fn preserve_generated_ids(&mut self, _current: &Self) {}
 
     pub fn set_site(&mut self, _host: &str, _container: Option<&str>) -> Result<(), String> {
         Err("containers are disabled".into())

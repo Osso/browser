@@ -249,6 +249,7 @@ pub(super) enum BookmarkOpen {
     Background(PanelId),
     Window,
     PrivateWindow,
+    #[cfg(feature = "containers")]
     Container(Option<crate::containers::ContainerId>),
 }
 

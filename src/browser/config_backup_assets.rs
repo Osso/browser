@@ -14,6 +14,7 @@ const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 pub(super) type Favicons = BTreeMap<String, String>;
 pub(super) type DecodedFavicons = BTreeMap<String, Vec<u8>>;
 
+#[cfg(feature = "containers")]
 pub(super) fn load_containers(path: &Path) -> Result<crate::containers::Containers, String> {
     let file = path.with_file_name("containers.toml");
     let text =

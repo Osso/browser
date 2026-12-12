@@ -186,6 +186,7 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(feature = "containers")]
         let from = self.tree.panel(tab);
         self.move_tab_to_panel(tab, panel, window, cx);
         #[cfg(feature = "containers")]
@@ -199,7 +200,8 @@ impl Browser {
         &mut self,
         roots: &[TabId],
         target: crate::tabs::Drop,
-        window: &mut Window,
+        #[cfg(feature = "containers")] window: &mut Window,
+        #[cfg(not(feature = "containers"))] _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let branch: Vec<_> = roots.iter().flat_map(|&id| self.tree.branch(id)).collect();

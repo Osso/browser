@@ -99,7 +99,13 @@ impl Browser {
             Some((panel.id, rule.clone()))
         })
     }
-    fn save_site_rule(&mut self, move_rule: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn save_site_rule(
+        &mut self,
+        #[cfg(feature = "containers")] move_rule: bool,
+        #[cfg(not(feature = "containers"))] _move_rule: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(PanelPopup::Site(mut editor)) = self.panel_popup.take() else {
             return;
         };

@@ -1001,7 +1001,10 @@ impl Browser {
         #[cfg(feature = "containers")]
         let container = container.filter(|_| !self.private);
         #[cfg(not(feature = "containers"))]
-        let container = None::<ContainerId>;
+        let container = {
+            let _ = container;
+            None::<ContainerId>
+        };
         self.update_tab(id, |state| state.container = container.clone());
         self.queue_view_open(id, container, surface);
         self.mark_background_tab_opened(id);

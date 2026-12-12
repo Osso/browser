@@ -10,6 +10,7 @@ pub(super) const FOLDER: &[u8] = include_bytes!("../../../assets/icons/archive.s
 pub(super) const PRIVATE: &[u8] = include_bytes!("../../../assets/icons/lock.svg");
 pub(super) const TABS: &[u8] = include_bytes!("../../../assets/icons/tabs.svg");
 pub(super) const TREE: &[u8] = include_bytes!("../../../assets/icons/tree.svg");
+#[cfg(feature = "containers")]
 const CONTAINER: &[u8] = include_bytes!("../../../assets/icons/fingerprint.svg");
 const TEMPLATE: &[u8] = include_bytes!("../../../assets/icons/code.svg");
 
@@ -18,6 +19,7 @@ impl Action {
         Some(match self {
             Self::Menu(page) => return page.icon(),
             Self::Open(BookmarkOpen::PrivateWindow) => PRIVATE,
+            #[cfg(feature = "containers")]
             Self::Open(BookmarkOpen::Container(_)) => CONTAINER,
             Self::Open(_) => WEB,
             Self::Sort(..) => TREE,

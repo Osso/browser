@@ -195,6 +195,7 @@ pub struct Panel {
 }
 
 impl Panel {
+    #[cfg(feature = "containers")]
     fn clear_container(&mut self, id: &str) {
         clear_container_slot(&mut self.default_container, id);
         clear_container_slot(&mut self.drop_container, id);
@@ -212,6 +213,7 @@ impl Panel {
     }
 }
 
+#[cfg(feature = "containers")]
 fn clear_container_slot(slot: &mut Option<String>, id: &str) -> bool {
     if slot.as_deref() != Some(id) {
         return false;
@@ -478,6 +480,7 @@ impl PanelLayout {
         let _ = &mut panel.default_container;
     }
 
+    #[cfg(feature = "containers")]
     pub(crate) fn clear_container(&mut self, id: &str) {
         for panel in self.live_and_saved_tabs_mut().filter(|panel| !panel.agent) {
             panel.clear_container(id);

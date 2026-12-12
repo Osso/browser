@@ -166,7 +166,10 @@ mod tests {
             .map(|row| match row {
                 Row::Item(item) => match &item.entry {
                     Entry::Run(Some(_)) | Entry::Submenu(_) => item.label.to_string(),
+                    #[cfg(feature = "containers")]
                     Entry::Run(None) | Entry::Info => format!("{}!", item.label),
+                    #[cfg(not(feature = "containers"))]
+                    Entry::Run(None) => format!("{}!", item.label),
                 },
                 Row::Separator => "-".into(),
             })

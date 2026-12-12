@@ -3,9 +3,12 @@
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-use gpui_kit::{App, Context, Window};
+#[cfg(feature = "containers")]
+use gpui_kit::App;
+use gpui_kit::{Context, Window};
 
 use super::{Browser, TabState, is_internal_url};
+#[cfg(feature = "containers")]
 use crate::containers::ContainerId;
 use crate::engine::{Command, Event, RestoredView, TabId};
 use crate::tabs::PanelId;

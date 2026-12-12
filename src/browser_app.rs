@@ -186,6 +186,7 @@ fn shared_engine(window: &Window, cx: &mut App) -> Rc<Engine> {
     engine
 }
 
+#[cfg(feature = "containers")]
 pub(crate) fn update_profile_containers(
     containers: std::sync::Arc<crate::containers::Containers>,
     cx: &mut App,
