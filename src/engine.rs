@@ -3085,6 +3085,7 @@ mod tests {
     #[test]
     fn conditional_passkey_is_bound_to_the_selected_query_document_and_request() {
         let context = glib::MainContext::new();
+        let _guard = context.acquire().unwrap();
         let binding = LoginBinding {
             origin: "https://example.com".into(),
             document: "doc".into(),
@@ -3107,15 +3108,13 @@ mod tests {
         else {
             panic!("expected conditional get")
         };
-        let mut state = ViewPasskeys {
-            logins: Some(operation),
-            conditional: Some(WaitingPasskey {
-                id,
-                page: *page,
-                respond: Box::new(|_| {}),
-            }),
-            ..Default::default()
-        };
+        let mut state = ViewPasskeys::default();
+        state.logins = Some(operation);
+        state.conditional = Some(WaitingPasskey {
+            id,
+            page: *page,
+            respond: Box::new(|_| {}),
+        });
         assert!(state.take_conditional(7, &binding).is_none());
         state.conditional.as_mut().unwrap().id = "first".into();
         assert!(state.take_conditional(8, &binding).is_none());
