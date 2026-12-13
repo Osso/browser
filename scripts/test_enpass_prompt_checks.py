@@ -38,6 +38,11 @@ def exercise_prompt_guards(root):
             wait_prompt(seat, "prompt", url)
         prompt_text.return_value = "PASSKEY SIGN-IN " + url
         check.assertEqual(wait_prompt(seat, "prompt", url), image)
+        prompt_text.return_value = "SAVE PASSKEY http://localhost: 46345"
+        local = "http://localhost:46345/"
+        check.assertEqual(wait_prompt(seat, "save", local, "SAVE PASSKEY"), image)
+        with check.assertRaisesRegex(AssertionError, "origin"):
+            wait_prompt(seat, "save", "http://localhost:4634/", "SAVE PASSKEY")
 
     seat.run.return_value = (
         '[{"title":"Choose a sign-in method"},{"title":"Choose a sign-in method"}]'

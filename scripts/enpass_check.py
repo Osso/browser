@@ -220,7 +220,8 @@ def wait_prompt(seat, name, url, heading='PASSKEY SIGN-IN', *, code=None):
     image = wait_text(seat, name, heading, read=prompt_text)
     parsed = urlsplit(url)
     origin = f'{parsed.scheme}://{parsed.netloc}'
-    text = prompt_text(image)
+    # OCR can split the numeric port from the colon. Compare the whole origin.
+    text = re.sub(r'(?<=localhost:) +(?=\d)', '', prompt_text(image))
     if heading not in text or origin not in text.split():
         raise AssertionError(
             f'Expected {heading} and origin {origin!r} in {image}: {text}'
