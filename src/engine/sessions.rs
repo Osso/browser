@@ -193,8 +193,13 @@ impl Sessions {
         }
     }
 
-    pub fn approve_certificate(&self, host: &str, leaf: &TlsCertificate) -> anyhow::Result<()> {
-        super::certificate_exceptions::persist(host, leaf)?;
+    pub fn approve_certificate(
+        &self,
+        host: &str,
+        leaf: &TlsCertificate,
+        root_pem: Option<&str>,
+    ) -> anyhow::Result<()> {
+        super::certificate_exceptions::persist(host, leaf, root_pem)?;
         for network in self.iter() {
             network.allow_tls_certificate_for_host(leaf, host);
         }

@@ -133,12 +133,17 @@ impl CertificatesPage {
     ) -> Stateful<Div> {
         let confirming = self.confirming.as_deref() == Some(approval.id.as_str());
         let issuer = approval.issuer.as_deref().unwrap_or("Unavailable");
+        let scope = if approval.is_root {
+            "Host CA root"
+        } else {
+            "Site certificate"
+        };
         certificate_row()
             .id(format!("certificate-approval-row-{}", approval.id))
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(approval.host.clone()),
+                    .child(format!("{} — {scope}", approval.host)),
             )
             .child(format!("Issuer: {issuer}"))
             .child(format!("Valid until: {}", approval.expiry_text(now_unix)))
@@ -165,32 +170,29 @@ impl CertificatesPage {
         let confirm_id = approval.id.clone();
         let cancel_id = approval.id.clone();
         let busy = self.state.busy();
-        v_flex()
-            .gap_2()
-            .child("Remove this saved certificate exception?")
-            .child(
-                h_flex()
-                    .gap_2()
-                    .flex_wrap()
-                    .child(
-                        Button::new(format!("certificate-approval-confirm-{confirm_id}"))
-                            .label("Confirm remove")
-                            .small()
-                            .disabled(busy)
-                            .on_click(cx.listener(move |page, _, _, cx| {
-                                page.confirm_removal(confirm_id.clone(), cx)
-                            })),
-                    )
-                    .child(
-                        Button::new(format!("certificate-approval-cancel-{cancel_id}"))
-                            .label("Cancel")
-                            .small()
-                            .disabled(busy)
-                            .on_click(cx.listener(move |page, _, _, cx| {
-                                page.cancel_removal(&cancel_id, cx)
-                            })),
-                    ),
-            )
+        v_flex().gap_2().child("Remove this saved approval?").child(
+            h_flex()
+                .gap_2()
+                .flex_wrap()
+                .child(
+                    Button::new(format!("certificate-approval-confirm-{confirm_id}"))
+                        .label("Confirm remove")
+                        .small()
+                        .disabled(busy)
+                        .on_click(cx.listener(move |page, _, _, cx| {
+                            page.confirm_removal(confirm_id.clone(), cx)
+                        })),
+                )
+                .child(
+                    Button::new(format!("certificate-approval-cancel-{cancel_id}"))
+                        .label("Cancel")
+                        .small()
+                        .disabled(busy)
+                        .on_click(
+                            cx.listener(move |page, _, _, cx| page.cancel_removal(&cancel_id, cx)),
+                        ),
+                ),
+        )
     }
 
     fn status_message(&self) -> Option<&str> {
@@ -206,7 +208,7 @@ impl CertificatesPage {
             .gap_2()
             .child(div().font_weight(FontWeight::SEMIBOLD).text_lg().child("Certificates"))
             .child(div().font_weight(FontWeight::SEMIBOLD).child("Site certificate approvals"))
-            .child("Each approval covers only the listed certificate for that exact hostname, not renewals.")
+            .child("Site certificates cover one certificate. Host CA roots also cover valid renewals for the exact hostname.")
             .child("Saved site certificate exceptions apply only to normal browsing, not to private or automation sessions.")
             .child(RESTART_NOTICE)
             .child(h_flex().child(

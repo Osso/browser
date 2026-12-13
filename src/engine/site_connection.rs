@@ -26,6 +26,7 @@ pub enum Transport {
         cert: Box<Certificate>,
         uri: String,
         trust_available: bool,
+        root_pem: Option<String>,
     },
 }
 
@@ -102,6 +103,7 @@ fn committed_connection(
                 cert: Box::new(cert),
                 uri: url.as_str().to_owned(),
                 trust_available: false,
+                root_pem: None,
             },
             Some((cert, _)) if strict_tls => Transport::Verified(Box::new(cert)),
             _ => Transport::Unavailable,
@@ -166,6 +168,7 @@ struct RejectedLoad {
     uri: String,
     cert: Certificate,
     tls_certificate: gio::TlsCertificate,
+    errors: gio::TlsCertificateFlags,
     trust_available: bool,
     started_error_page: bool,
 }
@@ -178,6 +181,11 @@ impl RejectedLoad {
                 cert: Box::new(self.cert.clone()),
                 uri: self.uri.clone(),
                 trust_available: self.trust_available,
+                root_pem: if self.trust_available {
+                    super::host_root::presented_root(&self.tls_certificate)
+                } else {
+                    None
+                },
             },
         )
     }
@@ -200,6 +208,7 @@ impl ConnectionSignals {
         sessions: &super::sessions::Sessions,
         uri: &str,
         sha256: &str,
+        root_pem: Option<&str>,
     ) -> anyhow::Result<bool> {
         if !self.allow_trust || view.uri().as_deref() != Some(uri) {
             return Ok(false);
@@ -219,7 +228,13 @@ impl ConnectionSignals {
         if !sessions.iter().any(|network| *network == session) {
             return Ok(false);
         }
-        sessions.approve_certificate(&host, &rejected.tls_certificate)?;
+        if root_pem.is_some() {
+            anyhow::ensure!(
+                rejected.errors == gio::TlsCertificateFlags::UNKNOWN_CA,
+                "Root approval cannot override other certificate errors"
+            );
+        }
+        sessions.approve_certificate(&host, &rejected.tls_certificate, root_pem)?;
         Ok(true)
     }
 
@@ -256,8 +271,15 @@ pub(super) fn connect_signals(
         let Some(host) = tls_host(&url) else {
             return false;
         };
+        if allow_trust
+            && errors == gio::TlsCertificateFlags::UNKNOWN_CA
+            && retry_verified_renewal(view, uri, &host, cert)
+        {
+            return true;
+        }
         let failure = RejectedLoad {
             url,
+            errors,
             uri: uri.to_owned(),
             cert: Certificate::read(cert),
             tls_certificate: cert.clone(),
@@ -284,6 +306,31 @@ pub(super) fn connect_signals(
         handlers: [load, rejection, terminated],
         rejected_load,
         allow_trust,
+    }
+}
+
+// WebKit accepts a specific leaf per network session, never the root itself.
+// Validate each new leaf before retrying the failed main document.
+fn retry_verified_renewal(
+    view: &WebView,
+    uri: &str,
+    host: &str,
+    cert: &gio::TlsCertificate,
+) -> bool {
+    let Some(network) = view.network_session() else {
+        return false;
+    };
+    match super::certificate_exceptions::verifies_renewal(host, cert) {
+        Ok(true) => {
+            network.allow_tls_certificate_for_host(cert, host);
+            view.load_uri(uri);
+            true
+        }
+        Ok(false) => false,
+        Err(error) => {
+            log::error!("Cannot load host CA approvals: {error:#}");
+            false
+        }
     }
 }
 
@@ -423,6 +470,7 @@ mod tests {
                 cert: Box::new(cert),
                 uri: url.as_str().to_owned(),
                 trust_available: false,
+                root_pem: None,
             })
         );
     }
@@ -545,6 +593,7 @@ mod tests {
                 }),
                 uri: failed_uri.into(),
                 trust_available: true,
+                root_pem: None,
             },
         );
         assert_eq!(rejected.for_address(failed_uri), rejected);

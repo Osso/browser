@@ -818,11 +818,17 @@ impl Browser {
             ToolbarEvent::ToggleLogins => self.toggle_logins(window, cx),
             #[cfg(feature = "bookmarks")]
             ToolbarEvent::BookmarkPage => self.bookmark_from_toolbar(window, cx),
-            ToolbarEvent::TrustRejectedCertificate { tab, uri, sha256 } if *tab == self.active => {
+            ToolbarEvent::TrustRejectedCertificate {
+                tab,
+                uri,
+                sha256,
+                root_pem,
+            } if *tab == self.active => {
                 self.engine.send(Command::TrustRejectedCertificate {
                     tab: *tab,
                     uri: uri.clone(),
                     sha256: sha256.clone(),
+                    root_pem: root_pem.clone(),
                 });
             }
             ToolbarEvent::TrustRejectedCertificate { .. } => {}

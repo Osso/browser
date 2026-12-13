@@ -55,14 +55,16 @@ Launch uses `/usr/bin/bwrap` to mount the browser’s patched GIO TLS module onl
 
 In `about:config`, **Browser-only CA roots** lets the user select a single PEM CA certificate, review its subject and SHA-256 fingerprint, and confirm import. A root can be removed with confirmation. Import and removal require a full browser restart to take effect; the browser does not restart automatically. These roots can establish trust for any site in this browser, not only one host.
 
-Site information can offer **Trust this certificate** for an inspected rejected certificate. The approval is shared by all normal windows and their containers in the profile, including containers opened later. It survives browser restarts. Private and automation sessions must not use these approvals. It applies only to the displayed hostname and leaf certificate; it is not a CA import and does not change system trust. The status of each requirement below reflects its available test evidence.
+Site information offers **Trust this certificate** for one rejected certificate and **Review CA root…** for renewals. Each approval applies only to the displayed hostname, across normal windows and containers in the profile, including containers opened later. It survives browser restarts. Private and automation sessions must not use these approvals. Neither action changes browser-wide or system trust.
 
 Profile files use `$XDG_CONFIG_HOME`, `$XDG_DATA_HOME` and `$XDG_CACHE_HOME`. As the XDG Base Directory specification requires, an empty variable counts as unset, so all profile files use `~/.config`, `~/.local/share` or `~/.cache` (`empty_xdg_variables_select_the_home_default`, `preferences_paths_respect_process_environment`).
 
 ### Site connection information
 
 - [x] Site information shows the rejected certificate's hostname and SHA-256 fingerprint before offering the clearly visible **Trust this certificate** action. The prompt states that approval applies across normal windows and containers and identifies `about:certificates` as the removal page.
-- [x] Approval applies only to the inspected leaf certificate and exact hostname in all normal browser contexts without sharing cookies or other site storage. Existing container approvals migrate to the shared list without requiring another approval. Neither a different hostname nor a replacement leaf inherits approval. The engine rejects stale actions when the tab, failed URI, or fingerprint changes. The approval button is not available in private or automation sessions. The browser-local TLS module prevents session tickets for exception-approved certificates from carrying a normal-window approval into a private window.
+- [x] **Trust this certificate** applies only to the inspected leaf certificate and exact hostname in all normal browser contexts without sharing cookies or other site storage. Existing container approvals migrate to the shared list without requiring another approval. Neither a different hostname nor a replacement leaf inherits approval. The engine rejects stale actions when the tab, failed URI, or fingerprint changes. The approval button is not available in private or automation sessions. The browser-local TLS module prevents session tickets for exception-approved certificates from carrying a normal-window approval into a private window.
+- [ ] **Review CA root…** shows the root subject, SHA-256 fingerprint and exact hostname before explicit confirmation. If the server omits the root, the user can select a public PEM CA file. Cancellation does not grant trust.
+- [ ] **Trust root for this host** requires the rejected certificate to validate for that hostname under the selected root. After restart a valid replacement chain for that host works without approval. Other hosts, unrelated roots, invalid dates and wrong certificate purposes do not qualify.
 - [x] A safe local fixture verifies restart persistence and rejects a replacement certificate on the approved hostname and the same certificate on another hostname without contacting a live site.
 - [x] A rejected main-document load shows a readable browser-generated TLS error page that identifies the failed hostname, explains the certificate problem, and directs the user to inspect the certificate in site information. The page does not provide a trust action; approval remains in browser chrome.
 
@@ -72,7 +74,8 @@ Profile files use `$XDG_CONFIG_HOME`, `$XDG_DATA_HOME` and `$XDG_CACHE_HOME`. As
 
 In normal windows, `about:certs` and `about:certificates` open the same page. You can also open it from **Settings → Certificates → Manage site certificate approvals**. Private and automation sessions cannot see the lists on this page or use saved site approvals.
 
-- [x] **Site certificate approvals** shows one row per saved hostname and leaf certificate pair. An approval covers only that exact hostname and leaf certificate. Renewals do not inherit it.
+- [x] **Site certificate approvals** shows one row per saved hostname and leaf certificate pair. A leaf approval covers only that exact hostname and leaf certificate. Renewals do not inherit it.
+- [ ] A **Host CA root** row identifies a hostname-specific root. Its removal does not remove individual site certificates.
 - [x] Rows are sorted by hostname. For each hostname, the certificate that expires last appears first. Each row shows the hostname, leaf SHA-256 fingerprint, issuer and **Valid until** time in UTC. Expired certificates stay listed with an `(expired)` label.
 - [x] **Browser-only CA roots** lists each saved root separately by subject and SHA-256 fingerprint. These roots can validate certificates for any site in this browser. Manage them in `about:config`.
 - [ ] Missing issuer or expiry values show `Unavailable`.

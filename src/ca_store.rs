@@ -20,11 +20,11 @@ const SYSTEM_TLS_MODULE: &str = "/usr/lib/gio/modules/libgiognutls.so";
 const ENTERED: &str = "--browser-trust-namespace";
 const MAX_PEM_SIZE: usize = 128 * 1024;
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(crate) struct Authority {
     pub subject: String,
     pub fingerprint: String,
-    pem: String,
+    pub(crate) pem: String,
 }
 
 fn directory() -> PathBuf {
@@ -47,7 +47,7 @@ pub(crate) fn inspect(path: &Path) -> Result<Authority> {
     parse_authority(&pem)
 }
 
-fn parse_authority(pem: &str) -> Result<Authority> {
+pub(crate) fn parse_authority(pem: &str) -> Result<Authority> {
     let pem = pem.trim();
     ensure!(
         pem.starts_with("-----BEGIN CERTIFICATE-----")

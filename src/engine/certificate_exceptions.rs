@@ -20,6 +20,7 @@ pub(crate) struct Approval {
     pub(crate) host: String,
     pub(crate) fingerprint: String,
     pub(crate) issuer: Option<String>,
+    pub(crate) is_root: bool,
     valid_until: Option<glib::DateTime>,
 }
 
@@ -41,7 +42,15 @@ impl Approval {
 #[derive(Deserialize, Serialize)]
 struct Exception {
     host: String,
-    leaf_pem: String,
+    #[serde(flatten)]
+    grant: Grant,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Grant {
+    LeafPem(String),
+    RootPem(String),
 }
 
 struct SavedApproval {
@@ -53,10 +62,18 @@ struct SavedApproval {
 impl SavedApproval {
     fn parse(exception: Exception) -> Result<Self> {
         validate_host(&exception.host)?;
-        let certificate = TlsCertificate::from_pem(&exception.leaf_pem)
-            .context("Parse saved site certificate")?;
-        let der = certificate.certificate().context("Read saved leaf DER")?;
+        let (pem, is_root) = match &exception.grant {
+            Grant::LeafPem(pem) => (pem, false),
+            Grant::RootPem(pem) => (pem, true),
+        };
+        let certificate = TlsCertificate::from_pem(pem).context("Parse saved site certificate")?;
+        let der = certificate
+            .certificate()
+            .context("Read saved certificate DER")?;
         let mut digest = Sha256::new();
+        if is_root {
+            digest.update(b"host-root\0");
+        }
         digest.update(exception.host.as_bytes());
         digest.update([0]);
         digest.update(&der);
@@ -65,6 +82,7 @@ impl SavedApproval {
             host: exception.host.clone(),
             fingerprint: fingerprint(&der),
             issuer: certificate.issuer_name().map(String::from),
+            is_root,
             valid_until: certificate.not_valid_after(),
         };
         Ok(Self {
@@ -157,14 +175,17 @@ impl Store {
     }
 
     fn persist(&mut self, host: &str, leaf: &TlsCertificate) -> Result<()> {
-        let exception = Exception {
+        let pem = leaf
+            .certificate_pem()
+            .context("Read rejected leaf certificate")?;
+        self.save_grant(host, Grant::LeafPem(pem.into()))
+    }
+
+    fn save_grant(&mut self, host: &str, grant: Grant) -> Result<()> {
+        let saved = SavedApproval::parse(Exception {
             host: host.to_owned(),
-            leaf_pem: leaf
-                .certificate_pem()
-                .context("Read rejected leaf certificate")?
-                .into(),
-        };
-        let saved = SavedApproval::parse(exception)?;
+            grant,
+        })?;
         self.approvals.insert(saved.approval.id.clone(), saved);
         self.save()
     }
@@ -244,7 +265,13 @@ fn read_legacy_directory(path: &Path) -> Result<Vec<Exception>> {
         })
         .map(|path| {
             let bytes = fs::read(&path).with_context(|| format!("Read {}", path.display()))?;
-            serde_json::from_slice(&bytes).with_context(|| format!("Decode {}", path.display()))
+            let exception: Exception = serde_json::from_slice(&bytes)
+                .with_context(|| format!("Decode {}", path.display()))?;
+            ensure!(
+                matches!(exception.grant, Grant::LeafPem(_)),
+                "Legacy approvals must be site certificates"
+            );
+            Ok(exception)
         })
         .collect()
 }
@@ -264,12 +291,38 @@ pub(crate) fn remove(id: &str) -> Result<()> {
     Store::open(&profile_root()?)?.remove(id)
 }
 
-pub(super) fn persist(host: &str, leaf: &TlsCertificate) -> Result<()> {
+pub(super) fn persist(host: &str, leaf: &TlsCertificate, root_pem: Option<&str>) -> Result<()> {
     ensure!(
         !crate::automation::Profile::is_enabled(),
         "Certificate approvals are unavailable in automation"
     );
-    Store::open(&profile_root()?)?.persist(host, leaf)
+    let profile = profile_root()?;
+    if let Some(root) = root_pem {
+        super::host_root::verify(host, leaf, root)
+            .context("This root cannot verify the site certificate")?;
+        return Store::open(&profile)?.save_grant(host, Grant::RootPem(root.to_owned()));
+    }
+    Store::open(&profile)?.persist(host, leaf)
+}
+
+pub(super) fn verifies_renewal(host: &str, leaf: &TlsCertificate) -> Result<bool> {
+    if crate::automation::Profile::is_enabled() {
+        return Ok(false);
+    }
+    let store = Store::open(&profile_root()?)?;
+    for saved in store.approvals.values() {
+        let Grant::RootPem(root) = &saved.exception.grant else {
+            continue;
+        };
+        if saved.approval.host != host {
+            continue;
+        }
+        match super::host_root::verify(host, leaf, root) {
+            Ok(()) => return Ok(true),
+            Err(error) => log::debug!("Host root rejected certificate: {error:#}"),
+        }
+    }
+    Ok(false)
 }
 
 pub(super) fn restore(network: &NetworkSession) -> Result<()> {
@@ -278,7 +331,9 @@ pub(super) fn restore(network: &NetworkSession) -> Result<()> {
     }
     let store = Store::open(&profile_root()?)?;
     for saved in store.approvals.values() {
-        network.allow_tls_certificate_for_host(&saved.certificate, &saved.approval.host);
+        if !saved.approval.is_root {
+            network.allow_tls_certificate_for_host(&saved.certificate, &saved.approval.host);
+        }
     }
     Ok(())
 }
@@ -302,7 +357,7 @@ vKSp9PgZnrQM+PpU1Ca9AiArvwCbCllS4KQpjdxjC0y17ul1tlLOZG+d5X8FQUZe
     fn write_legacy(root: &Path, path: &str, host: &str, pem: &str) -> Result<()> {
         let exception = Exception {
             host: host.into(),
-            leaf_pem: pem.into(),
+            grant: Grant::LeafPem(pem.into()),
         };
         crate::session::write_atomic(&root.join(path), |file| {
             Ok(serde_json::to_writer(file, &exception)?)
@@ -447,7 +502,7 @@ GRRfeH46GVqAcwRJ8/rBYgIgFooRspVKGP6bggckYuv0Mi2ZG4DZ3c+I6Trfv2mm
     fn listing_shows_issuer_and_marks_expiry_after_the_last_valid_second() -> Result<()> {
         let saved = SavedApproval::parse(Exception {
             host: "example.test".into(),
-            leaf_pem: LEAF.into(),
+            grant: Grant::LeafPem(LEAF.into()),
         })?;
         let approval = saved.approval;
         assert_eq!(
@@ -496,6 +551,31 @@ GRRfeH46GVqAcwRJ8/rBYgIgFooRspVKGP6bggckYuv0Mi2ZG4DZ3c+I6Trfv2mm
                 .fingerprint,
             second_fingerprint
         );
+        Ok(())
+    }
+
+    #[test]
+    fn host_root_and_leaf_grants_survive_reopen_and_are_removed_independently() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let host = "example.test";
+        let mut store = Store::open(temp.path())?;
+        store.persist(host, &TlsCertificate::from_pem(LEAF)?)?;
+        store.save_grant(host, Grant::RootPem(LEAF.into()))?;
+        drop(store);
+        let mut store = Store::open(temp.path())?;
+        assert_eq!(store.approvals.len(), 2);
+        let root = store
+            .approvals
+            .values()
+            .find(|saved| saved.approval.is_root)
+            .unwrap();
+        assert_eq!(root.approval.host, host);
+        let id = root.approval.id.clone();
+        store.remove(&id)?;
+        drop(store);
+        let remaining = Store::open(temp.path())?.into_listing();
+        assert_eq!(remaining.len(), 1);
+        assert!(!remaining[0].is_root);
         Ok(())
     }
 

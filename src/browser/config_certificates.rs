@@ -251,7 +251,7 @@ fn render_authority(authority: &Authority, page: &ConfigPage, cx: &mut Context<C
         )
 }
 
-fn choose_certificate_file() -> Result<Option<PathBuf>, String> {
+pub(in crate::browser) fn choose_certificate_file() -> Result<Option<PathBuf>, String> {
     let output = Command::new("/usr/bin/zenity")
         .args([
             "--file-selection",
