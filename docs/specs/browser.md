@@ -66,15 +66,16 @@ Profile files use `$XDG_CONFIG_HOME`, `$XDG_DATA_HOME` and `$XDG_CACHE_HOME`. As
 - [x] A safe local fixture verifies restart persistence and rejects a replacement certificate on the approved hostname and the same certificate on another hostname without contacting a live site.
 - [x] A rejected main-document load shows a readable browser-generated TLS error page that identifies the failed hostname, explains the certificate problem, and directs the user to inspect the certificate in site information. The page does not provide a trust action; approval remains in browser chrome.
 
-`scripts/site_connection_check.py --trust-rotation-only` checks the approval button, restart, alternate hostname, and replacement leaf with loopback certificates. `scripts/shared_certificates_check.py` checks sharing, migration, the admin page, and rejection after removal. It checks that a private window rejects the same certificate even immediately after a normal window connects. With the stock glib-networking 2.90.1 module, the private window instead resumed the normal TLS session. `scripts/automation_certificate_check.py` verifies that WebDriver rejects the same certificate and cannot use the admin page. The fix does not disable ordinary certificate validation or change system libraries.
+`scripts/site_connection_check.py --trust-rotation-only` checks the approval button, restart, alternate hostname, and replacement leaf with loopback certificates. `scripts/shared_certificates_check.py` checks sharing, migration, the admin page, and rejection after removal. It checks that a private window rejects the same certificate even immediately after a normal window connects. With the stock glib-networking 2.90.1 module, the private window instead resumed the normal TLS session. `scripts/automation_certificate_check.py` checks the saved row on `about:certs` after restart and verifies that WebDriver rejects the same certificate and cannot use the admin page. `scripts/ca_trust_check.py` checks the root list after import and removal. The `listing_*` tests in `src/engine/certificate_exceptions.rs` check the issuer, date, expiry label, and order. The fix does not disable ordinary certificate validation or change system libraries.
 
 ### Site certificate administration
 
 In normal windows, `about:certs` and `about:certificates` open the same page. You can also open it from **Settings → Certificates → Manage site certificate approvals**. Private and automation sessions cannot see the lists on this page or use saved site approvals.
 
-- [ ] **Site certificate approvals** shows one row per saved hostname and leaf certificate pair. An approval covers only that exact hostname and leaf certificate. Renewals do not inherit it.
-- [ ] Rows are sorted by hostname. For each hostname, the certificate that expires last appears first. Each row shows the hostname, leaf SHA-256 fingerprint, issuer and **Valid until** time in UTC. Missing issuer or expiry values show `Unavailable`. Expired certificates stay listed with an `(expired)` label.
-- [ ] **Browser-only CA roots** lists each saved root separately by subject and SHA-256 fingerprint. These roots can validate certificates for any site in this browser. Manage them in `about:config`.
+- [x] **Site certificate approvals** shows one row per saved hostname and leaf certificate pair. An approval covers only that exact hostname and leaf certificate. Renewals do not inherit it.
+- [x] Rows are sorted by hostname. For each hostname, the certificate that expires last appears first. Each row shows the hostname, leaf SHA-256 fingerprint, issuer and **Valid until** time in UTC. Expired certificates stay listed with an `(expired)` label.
+- [x] **Browser-only CA roots** lists each saved root separately by subject and SHA-256 fingerprint. These roots can validate certificates for any site in this browser. Manage them in `about:config`.
+- [ ] Missing issuer or expiry values show `Unavailable`.
 
 Confirm removal to delete only the selected site approval from the shared profile. Restart the browser to drop any copies WebKit already has in memory. Removal does not change browser-only CA roots or system trust.
 
