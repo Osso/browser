@@ -11,16 +11,16 @@ browser integration and the Enpass app specs below for the socket contracts.
 
 ### Browser API and approval
 
-- [ ] Verify the installed browser once per executable path and primary vault. Compare **Browser code** in the native browser UI with the code in Enpass, then select **Pair and fill** or **Pair and sign in**. Only successful pairing counts. Matching-site manual password fills and passkey sign-ins share that pairing across vault locks and app or browser restarts. A different path or primary vault needs its own approval.
+- [x] Verify the installed browser once per executable path and primary vault. Compare **Browser code** in the native browser UI with the code in Enpass, then select **Pair and fill** or **Pair and sign in**. Only successful pairing counts. Matching-site manual password fills and passkey sign-ins share that pairing across vault locks and app or browser restarts. A different path or primary vault needs its own approval.
 - [ ] Generate the eight hexadecimal digits once per browser process, never from page data. Never send the code to the page or write it to logs or traces.
 - [x] Show the same **Browser code** as the password picker beside the committed origin in the native passkey sign-in chooser. Only after the user selects Enpass, send `{"type":"picker_get","code":"<Browser code>","request":<original get object>}`. Keep `"type":"get"` inside `request`. USB requests and passkey creation keep their original format without the code.
-- [ ] After pairing, selecting a native account row authorizes one matching password fill. Choosing Enpass in the native sign-in chooser authorizes one sign-in without a second approval if exactly one passkey matches. Require account selection for multiple matches. Unlock a locked vault, repeat required user verification if it is stale, and require **Save** for registration. Ordinary `password` and `get` clients still need Enpass approval.
+- [x] After pairing, selecting a native account row authorizes one matching password fill. Choosing Enpass in the native sign-in chooser authorizes one sign-in without a second approval if exactly one passkey matches. Require account selection for multiple matches. Unlock a locked vault, repeat required user verification if it is stale, and require **Save** for registration. Ordinary `password` and `get` clients still need Enpass approval.
 - [x] For explicit top-frame WebAuthn sign-in, show the committed origin in a native chooser. Send the request only to the selected provider: Enpass or a USB security key. Dismissal must not try another provider. For registration, offer the same choice unless the site requires one attachment.
 - [x] Register ES256 passkeys in Enpass (`platform`) or on a compatible USB key (`cross-platform`). Bind the creation challenge to the committed origin, honor excluded credentials, resident key and user verification requirements, and report the selected attachment and transport. Enpass retains its own unlock and Save approval.
 - [x] Report a user-verifying platform authenticator only when the local Enpass listener is reachable from an eligible document. Probing must not request any account or open a prompt.
 - [x] For conditional sign-in, wait without opening a dialog or consuming an approval slot. On fields with a final `webauthn` autocomplete token, expose **Use a passkey** in the native field picker. Only a selection for the current document, query and pending request starts the provider chooser. An explicit request can replace a pending conditional request.
 - [x] USB uses the system `libfido2` library for CTAP assertions and `/usr/bin/zenity` for native prompts. Require user presence and respect required user verification. For required verification on a key with a configured PIN and no built-in verification, request the PIN before the first assertion. Require the signed user verification flag even with a PIN. A PIN stays outside the page and browser process. Do not change device permissions. Legacy AppID and Google acceptance are not covered.
-- [ ] A locked Enpass vault requires unlock before pairing. Denying pairing returns `NotAllowedError` without a verified assertion. After approval, the relying party must verify both the first and repeat sign-ins with the selected credential.
+- [x] A locked Enpass vault requires unlock before pairing. Denying pairing returns `NotAllowedError` without a verified assertion. After approval, the relying party must verify both the first and repeat sign-ins with the selected credential.
 - [ ] When the user selects Enpass and it is not running, sign-in rejects with `NotAllowedError` without a successful verification. The `no-enpass` fixture cancels the chooser instead of selecting Enpass. The browser does not launch Enpass or fall back to native WebAuthn.
 
 ### Passkey request ownership and lifecycle
@@ -40,7 +40,7 @@ browser integration and the Enpass app specs below for the socket contracts.
 
 - [x] When a sign-in email, username, or password field in an eligible top-frame document receives focus, show the Enpass GUI app mark (white E and violet dot) inside the field. This includes fields inside open shadow roots and modal dialogs. A screenshot must demonstrate the focused field and its icon.
 - [x] A trusted click on the in-field icon opens the existing native account picker. Page-script clicks must not open it.
-- [ ] Open the native list, including **Use a passkey** when available, directly below the field that opened it. If there is not enough room below, open it just above the field. Keep the address-bar key's picker at the right below the toolbar.
+- [x] Open the native list, including **Use a passkey** when available, directly below the field that opened it. If there is not enough room below, open it just above the field. Keep the address-bar key's picker at the right below the toolbar.
 - [x] For a username or email step, use the metadata-only `logins` request. Selecting an account fills the targeted field without pairing, displaying a pairing code, or requesting a password.
 - [x] For a manual password step, only a native account row selection may request its password. Before filling, validate that the exact targeted field still belongs to the same document and remains eligible. Apply the same exact-target and same-document validation to username and email fills. Never submit the form.
 
@@ -86,24 +86,12 @@ browser integration and the Enpass app specs below for the socket contracts.
 
 - `src/engine.rs` and `src/browser/logins.rs` (`inline_login_bounds_*`, `b464fcd8`) — zoom, clipping, invalid or invisible fields, and conversion to window coordinates for inline requests only. These checks do not establish rendered placement.
 
-### Revised private seat
+### Persistent pairing and field placement
 
-UNVERIFIED: `scripts/enpass_check.py` at `4788e3f5` uses a temporary vault and a private `browser.desktop` entry for the test binary. The expected steps are:
-
-1. Expect no platform provider before Enpass starts. Cancel the chooser and expect `NotAllowedError` with no verified assertion.
-2. Start locked Enpass, select it, unlock, and compare the origin and **Browser code** in both windows. Deny pairing and expect no verified assertion on the denial fixture's separate origin.
-3. While unpaired, check abort, navigation, popup closure, opaque-origin rejection and the two-request limit against the pairing prompts.
-4. Compare the codes and select **Pair and sign in**. Choose Enpass again without a second app approval. Expect the relying party to verify the seeded credential twice (`approve-verified`, `repeat-verified`).
-5. Expect a platform provider now. **Save** a new platform passkey. Open the Email field list and select **Use a passkey**, then Enpass. Expect the relying party to verify the newly registered credential without another approval (`conditional-verified`).
-
-The conditional fixture searches the field's column above or below the icon. It does not force both placements or check the toolbar, cross-method pairing or persistence after a restart.
-
-UNVERIFIED: `scripts/logins_check.py --fake` at `cd3fd8b8` checks rendered placement separately:
-
-1. Open the Email picker in the normal fixture and in a copy with the field near the bottom of the view. Check the list's right edge and the edge next to the field in screenshot pixels. Expect the list below the first field and above the second.
-2. Select the second account in both positions. Expect only the username to fill, with no password request. Check the same selection in the shadow-root modal.
-3. Open the password picker. Select the second account and check that **Filling login** stays below the field while the fake reply is pending.
-4. Open the address-bar picker. Select the account at the original toolbar location and check the fill.
+- VERIFIED on 2026-12-13: `scripts/enpass_check.py` at `82353036` passed 61 checks with the release apps, a temporary vault and local relying parties (`target/seat-enpass-8235/`). Unlock and matching codes preceded the first decision. Denial produced no assertion. Abort, navigation, popup closure, opaque origins and the two-request limit were checked before pairing.
+- VERIFIED: after **Pair and sign in**, the relying party verified the same credential twice with only one pairing approval. After both apps restarted and the vault was unlocked, **Save** registered a different credential. The relying party verified that new credential after **Use a passkey** and **Enpass**, without a second pairing prompt.
+- VERIFIED: the Enpass tests `pairing_from_a_passkey_also_covers_a_selected_password`, `paired_picker_survives_lock_but_old_tickets_do_not`, `pairing_survives_peer_replacement_but_not_a_vault_or_installation_change` and `pair_once_then_require_only_ambiguous_choice_or_stale_verification` cover cross-method use, lock, changed identity and further prompts. See the Enpass [login](../../../enpass/docs/specs/browser-logins.md) and [passkey](../../../enpass/docs/specs/browser-passkey-login.md) specs.
+- VERIFIED: `scripts/logins_check.py --fake` passed 36 checks (`target/seat-logins-4028/`). The rendered list aligned below the Email field, above a field near the bottom, and below the password field during fill. The toolbar picker stayed in its original position. The fake socket does not prove Enpass consent or authentication.
 
 ### Earlier evidence
 
