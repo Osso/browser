@@ -347,8 +347,17 @@ as the default page zoom. When navigation commits, a [saved zoom level](../../..
 for the exact HTTP or HTTPS hostname replaces that default. For example, a
 saved level of 120% stays at 120% even if the desktop factor is 1.35.
 
-Output scale is separate from page zoom. `Command::Resize` sends the logical
-page size and the window scale. WebKit renders in device pixels. At fractional scales WebKit floors the device size while niri rounds the destination (945 logical px at 13/12: 1023 px buffer, 1024 px on screen).
+Output scale is separate from page zoom. WebKit truncates the scaled WPE
+length. niri rounds both scaled surface edges and subtracts them. On each
+axis, [`align_page_axis`](../../../src/page.rs) tries the logical length and
+then one pixel more to match that span. If WebKit skips the target size,
+the browser moves the far edge out by one logical pixel only if the larger
+buffer fits exactly. Otherwise it keeps the original sizes.
+
+At 13/12 scale, a surface 896 logical px wide at x = 276 spans 971 device px
+(1270 − 299). Previously, niri stretched a 970 px buffer to 971 px. Now
+`Command::Resize` sends WPE a width of 897 logical px, which produces a
+971 px buffer without moving the surface edges.
 
 ## Page text in the private Halcyon engine
 
