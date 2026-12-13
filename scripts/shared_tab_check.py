@@ -177,11 +177,15 @@ def check_page_inspection(session_call):
     entries = evaluate(
         "performance.getEntriesByType('resource')"
         ".filter(r => r.name.endsWith('/resource.js'))"
-        ".map(r => [r.responseStatus, r.duration])"
+        ".map(r => ['responseStatus' in r, r.responseStatus, r.duration])"
     )
     require(len(entries) == 1, entries)
-    status, duration = entries[0]
-    require(status == 200 and duration >= 0, entries)
+    has_status, status, duration = entries[0]
+    require(status == (200 if has_status else None), entries)
+    require(duration >= 0, entries)
+    print(
+        f"Resource count={len(entries)} duration={duration}ms responseStatus={status}"
+    )
     error = session_call("eval", "throw new Error('fixture')")
     require(error.returncode != 0 and not error.stdout, error)
 
