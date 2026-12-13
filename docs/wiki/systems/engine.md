@@ -149,21 +149,59 @@ handler enforce input bounds before the socket exchange.
 
 A new commit refreshes the binding, including for restored documents. Navigation
 start or view retirement invalidates the binding and cancels pending work.
-Each pending passkey request holds one of two browser-wide slots until it
-finishes or is cancelled. Native validation or capacity rejection returns
-`not_allowed`; a missing document binding or cancellation of a pending request
-returns `cancelled` to that request. After validation, `src/security_key.rs`
-starts the `browser-security-key` helper to present a trusted provider chooser.
-The helper uses `/usr/bin/zenity`, not page content, to offer Enpass, USB
-security key or cancellation. The selected provider alone receives the request;
-there is no automatic provider fallback. Enpass uses the cancellable socket
-exchange in `src/enpass.rs`. Closing that connection cancels the app-side
-approval.
+Each view can have one waiting or active passkey request. Only active requests
+hold one of two browser-wide approval slots. Native validation or capacity
+rejection returns `not_allowed`; a missing document binding or cancellation
+of a pending request returns `cancelled` to that request.
+
+#### Availability and conditional sign-in
+
+`PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()` checks
+whether the document origin matches the committed origin and `src/enpass.rs`
+can connect to the local Enpass socket. The probe closes the connection
+without sending a request or opening a prompt. It runs independently of pending
+requests and does not check vault state, accounts or USB devices.
+`isConditionalMediationAvailable()` checks only for a secure top frame.
+
+A conditional `navigator.credentials.get()` waits in the view without a
+prompt or approval slot. An explicit `get()` or `create()` for a public key
+cancels the waiting request with `AbortError`. When the user clicks the key
+icon in an eligible field, `assets/enpass/inline.js` reports whether the last
+`autocomplete` token is `webauthn`. Only then does the engine attach the
+waiting request ID, if any, to the inline picker. Selecting **Use a passkey**
+sends `Command::UsePasskey { tab, query }`. The engine checks the query,
+document, origin and request ID, then cancels the login lookup and starts
+normal sign-in. Opening the picker alone does not start the provider chooser.
+
+#### Registration and sign-in
+
+`navigator.credentials.create()` requires ES256 (`-7`) among the site's
+public-key algorithms. `src/enpass.rs` builds client data from the challenge,
+committed origin and operation (`webauthn.create` or `webauthn.get`). The
+provider receives the client-data hash and the relying party ID. Registration
+includes the user, excluded credential IDs and resident key preference;
+sign-in includes the allowed credential IDs.
+
+For sign-in and registration without an attachment constraint,
+`src/security_key.rs` starts `browser-security-key` to show the committed
+origin and provider choices in `/usr/bin/zenity`. A required attachment skips
+this chooser for registration. Only the selected provider receives the request.
+Cancellation or failure does not try another provider or WebKit's public-key API.
+
+| Attachment | Registration transport | Provider |
+|---|---|---|
+| `platform` | `internal` | The native Enpass app handles unlock, Save and sign-in approval. Closing the socket cancels the approval. |
+| `cross-platform` | `usb` | The helper uses system `libfido2` and native device prompts. |
+
+For USB registration, `src/security_key/registration.rs` checks the original
+attestation and authenticator data before it zeros the AAGUID and returns
+`none` attestation. The page receives the public key, not the private key.
+An excluded credential returns `InvalidStateError`.
 
 The USB assertion route passes the validated origin, RP ID, client-data hash,
 credential allow-list and user-verification requirement to the helper. The
-device backend in `src/security_key/device.rs` uses system `libfido2`. It
-requires user presence and returns raw authenticator data. For required user
+device backend in `src/security_key/device.rs` requires user presence and
+returns raw authenticator data. For required user
 verification on a key with a configured PIN and no built-in verification, the
 backend returns `PinRequired` before the first assertion; the helper then
 requests the PIN and retries with that PIN. With a PIN, the backend does not
@@ -175,19 +213,27 @@ request without passing the PIN to the page or the browser process.
 Navigation or view retirement cancels pending work. The browser's helper
 guard sends `SIGKILL` to the helper's process group when the owning task is
 dropped, including its dialogs. A cancelled helper dialog returns denial in
-the helper. `scripts/security_key_check.py` verifies that cancelling a pending simulated touch produces no additional verified assertion. Its PIN-only fixture
+the helper.
+
+#### Local fixtures
+
+`scripts/enpass_check.py` contains localhost checks for the platform probe,
+Enpass registration and conditional sign-in with the new credential.
+`scripts/security_key_check.py` uses a synthetic ES256 key for registration
+and sign-in. It also checks that cancelling a pending simulated touch produces
+no additional verified assertion. Its PIN-only fixture
 (`?discoverable`, `BROWSER_SECURITY_KEY_PIN_ONLY=1`, `check_discoverable_pin`)
 exercises required verification with an empty allow list: PIN prompt before
 touch, then one assertion that the mock records as `discoverable_pin`. The
-fixture replaces device I/O; it does not establish real hardware or Google
-acceptance.
+fixture replaces device I/O. These scenarios do not establish a successful
+seat run, real hardware compatibility or acceptance by a live site.
 
 ### Username and password autofill
 
 | GPUI / engine message | Implementation |
 |---|---|
 | `Event::LoginEligibility { tab, eligible }` | Reports whether the tab has a supported committed origin. Navigation start clears eligibility; commit sets it from the new origin. |
-| `Command::QueryLogins { tab, query }` | Replaces the previous query for the tab and sends `logins` for its committed origin. |
+| `Command::QueryLogins { tab, query, inline }` | Replaces the previous query for the tab and sends `logins` for its committed origin. An inline target binds the field picker to its document and optional conditional request ID. |
 | `Event::Logins { tab, query, result }` | Returns `Accounts`, `Locked`, `CannotConnect`, or `LoadFailed`. The picker ignores results for a different tab or query. |
 | `Command::FillLogin` | A native row selection names an account from the current lookup. Username-only selection uses metadata; password selection spends the engine-held ticket through `picker_fill`. Enpass controls session pairing; the engine checks the document again before filling. |
 | `Command::CancelLogins { tab, query }` | Aborts the matching operation. |
