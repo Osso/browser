@@ -9,6 +9,37 @@ How WebKit pages get from WPE WebKit onto the GPUI window. Contract:
 
 The stock 2.90.1 backend retains resumable TLS state after an application accepts a certificate with validation errors. WebKit’s normal and private sessions can use the same network process. The local change excludes these connections from reusable TLS state, rather than disabling resumption for normally validated peers. On dependency updates, review the upstream source, checksum and patch, then run `scripts/shared_certificates_check.py` against the built browser. Retire the patch when unmodified upstream passes the same normal/private TLS check. Never install this module over the system copy.
 
+### Host CA roots
+
+A host approval pairs one exact hostname or IP address with a root CA in
+`certificate-approvals.json`. Normal windows and containers share it. Private
+and automation views do not use it. Unlike a leaf approval, it can cover new
+site certificates and intermediates that chain to the same root. It changes
+neither browser-wide nor system trust.
+
+In Site information, **Review CA root…** uses the self-signed root from the
+rejected chain. If the server omits it, the user selects a single public CA
+certificate in a PEM file. The user reviews the host, root subject and SHA-256
+fingerprint before selecting **Trust root for this host**. This request grants
+no trust by itself. The engine checks that the tab still has the same rejected
+URI and leaf fingerprint and that `UNKNOWN_CA` is the only TLS error. The
+rejected leaf must verify under the selected root before the engine saves the
+approval, allows the leaf in all open normal sessions and reloads the page.
+
+`src/engine/host_root.rs` uses the `openssl` crate because WebKit’s host
+exception accepts a leaf, not a CA. OpenSSL verifies the root’s self-signature
+and builds a fresh trust store with that root alone. Peer issuers are untrusted
+chain inputs. Verification checks signatures, validity dates, TLS server
+purpose and the DNS or IP subject alternative name.
+
+On a later main-document TLS failure with only `UNKNOWN_CA`,
+`site_connection.rs` tries each saved root for the exact host separately.
+Only a valid chain triggers `allow_tls_certificate_for_host` for that leaf in
+the current network session and a retry of the failed URI. Otherwise the
+browser shows the TLS error page. This is not general CA trust for subresources.
+Removing the root stops future checks against it, but WebKit retains leaves
+already allowed in each session until the browser restarts.
+
 ## Threads
 
 | Thread | Owns | Talks to |
