@@ -3,14 +3,14 @@
 import argparse
 import json
 import tempfile
-from pathlib import Path
 from contextlib import contextmanager
+from pathlib import Path
 
 from layout import PAGE_X, PAGE_Y, ROOT
+from private_windows_check import window_id
 from seat import Seat
 from site_connection_check import SiteCheck, make_certificate, serve_page
 from tab_menu_check import Probe, text_positions
-from private_windows_check import window_id
 
 
 @contextmanager
@@ -36,7 +36,7 @@ def prepare(profile, active_url=""):
     root = profile / "data/browser"
     root.mkdir(parents=True)
     tabs = [
-        dict(id=i, panel="tabs", container=container, title=title, url="")
+        {"id": i, "panel": "tabs", "container": container, "title": title, "url": ""}
         for i, container, title in [(1, "work", "Work"), (2, None, "Normal")]
     ]
     tabs[0]["url"] = active_url
