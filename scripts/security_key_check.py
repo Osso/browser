@@ -285,6 +285,8 @@ def check_mock_calls(path):
         raise AssertionError(
             f"mock interposer did not handle discovery/open/assertion: {calls}"
         )
+    if calls.count("cancel") != 1:
+        raise AssertionError(f"expected one cancelled USB touch request: {calls}")
     if "real_enumeration" in calls:
         raise AssertionError(f"real device enumeration was attempted: {calls}")
 

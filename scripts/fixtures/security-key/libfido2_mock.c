@@ -20,6 +20,7 @@ static _Atomic int registration_uv_required;
 static _Atomic int up_required;
 static _Atomic int uv_required;
 static _Atomic int response_ready;
+static _Atomic bool cancelled;
 
 static void record_call(const char *name) {
   const char *path = getenv("BROWSER_SECURITY_KEY_FIXTURE_LOG");
@@ -187,11 +188,21 @@ bool fido_dev_has_uv(const fido_dev_t *device) {
   return device != NULL && !fido_dev_has_pin(device);
 }
 
+int fido_dev_cancel(fido_dev_t *device) {
+  if (!device)
+    return FIDO_ERR_INVALID_ARGUMENT;
+  record_call("cancel");
+  atomic_store(&cancelled, true);
+  return FIDO_OK;
+}
+
 static bool wait_for_touch(void) {
   const char *touch = getenv("BROWSER_SECURITY_KEY_TOUCH");
   if (!touch)
     return true;
   for (unsigned int ticks = 0; ticks < 300; ++ticks) {
+    if (atomic_load(&cancelled))
+      return false;
     if (access(touch, F_OK) == 0)
       return true;
     usleep(100000);

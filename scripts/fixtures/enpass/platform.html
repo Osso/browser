@@ -34,6 +34,11 @@ async function submit(path, challenge, credential) {
   if (!verdict.ok) throw new Error(verdict.failures.join(', '));
 }
 
+function requireVerification(authenticatorData) {
+  const userVerified = 0x04;
+  if (!(new Uint8Array(authenticatorData)[32] & userVerified)) throw new Error('Missing UV');
+}
+
 async function register() {
   const options = await (await fetch('/register-options')).json();
   const publicKey = PublicKeyCredential.parseCreationOptionsFromJSON({
@@ -47,6 +52,7 @@ async function register() {
   const credential = await navigator.credentials.create({ publicKey });
   if (credential.authenticatorAttachment !== 'platform') throw new Error('Expected platform');
   if (!credential.getClientExtensionResults().credProps.rk) throw new Error('Expected resident passkey');
+  requireVerification(credential.response.getAuthenticatorData());
   await submit('/register', options.challenge, credential);
   result.textContent = 'REGISTERED';
 }
@@ -63,7 +69,7 @@ async function signIn() {
   result.textContent = 'REGISTERED — conditional pending';
   const credential = await pending;
   if (credential.authenticatorAttachment !== 'platform') throw new Error('Expected platform');
-  if (!(new Uint8Array(credential.response.authenticatorData)[32] & 4)) throw new Error('Missing UV');
+  requireVerification(credential.response.authenticatorData);
   await submit('/verify', options.challenge, credential);
   result.textContent = 'VERIFIED';
 }
