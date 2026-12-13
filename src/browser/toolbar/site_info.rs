@@ -407,7 +407,11 @@ fn detail_row(label: &'static str, value: &str) -> Div {
 mod tests {
     use url::Url;
 
-    use super::*;
+    use super::{
+        Certificate, RootReview, SiteConnection, SiteInfo, ToolbarEvent, Transport, load_root,
+        rejected_trust_action,
+    };
+    use std::{path::PathBuf, rc::Rc};
 
     const ROOT: &str = include_str!("../../../scripts/fixtures/ca-preview.pem");
     const SITE: &str = "https://self-signed.example/";
