@@ -1,4 +1,4 @@
-//! Browser-owned view of saved site certificate exceptions.
+//! Browser-owned view of saved site certificate exceptions and browser-only CA roots.
 
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::button::Button;
@@ -7,6 +7,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::style::{self, scaled_px};
+use crate::ca_store;
 use crate::engine::certificate_exceptions::{Approval, list, remove};
 
 const RESTART_NOTICE: &str = "Running browser sessions may still trust a removed certificate until you restart the browser. Removal does not restart the browser.";
@@ -35,6 +36,7 @@ impl StoreState {
 
 pub(super) struct CertificatesPage {
     approvals: Vec<Approval>,
+    roots: anyhow::Result<Vec<ca_store::Authority>>,
     confirming: Option<String>,
     state: StoreState,
 }
@@ -43,6 +45,7 @@ impl CertificatesPage {
     pub(super) fn new(_: &mut Context<Self>) -> Self {
         Self {
             approvals: Vec::new(),
+            roots: Ok(Vec::new()),
             confirming: None,
             state: StoreState::Ready,
         }
@@ -56,11 +59,14 @@ impl CertificatesPage {
         self.confirming = None;
         self.state = StoreState::Loading;
         cx.notify();
-        let task = cx.background_executor().spawn(async { list() });
+        let task = cx
+            .background_executor()
+            .spawn(async { (list(), ca_store::list()) });
         cx.spawn(async move |page, cx| {
-            let result = task.await;
+            let (approvals, roots) = task.await;
             let _ = page.update(cx, |page, cx| {
-                page.state = match result {
+                page.roots = roots;
+                page.state = match approvals {
                     Ok(approvals) => {
                         page.approvals = approvals;
                         StoreState::Ready
@@ -119,26 +125,24 @@ impl CertificatesPage {
         .detach();
     }
 
-    fn render_approval(&self, approval: &Approval, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn render_approval(
+        &self,
+        approval: &Approval,
+        now_unix: i64,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let confirming = self.confirming.as_deref() == Some(approval.id.as_str());
-        v_flex()
+        let issuer = approval.issuer.as_deref().unwrap_or("Unavailable");
+        certificate_row()
             .id(format!("certificate-approval-row-{}", approval.id))
-            .flex_shrink_0()
-            .gap_2()
-            .py_3()
-            .border_b_1()
-            .border_color(style::indent_line())
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(approval.host.clone()),
             )
-            .child(
-                div()
-                    .font_family("monospace")
-                    .whitespace_normal()
-                    .child(format!("SHA-256: {}", approval.fingerprint)),
-            )
+            .child(format!("Issuer: {issuer}"))
+            .child(format!("Valid until: {}", approval.expiry_text(now_unix)))
+            .child(render_fingerprint(&approval.fingerprint))
             .child(if confirming {
                 self.render_confirmation(approval, cx)
             } else {
@@ -201,6 +205,8 @@ impl CertificatesPage {
         v_flex()
             .gap_2()
             .child(div().font_weight(FontWeight::SEMIBOLD).text_lg().child("Certificates"))
+            .child(div().font_weight(FontWeight::SEMIBOLD).child("Site certificate approvals"))
+            .child("Each approval covers only the listed certificate for that exact hostname, not renewals.")
             .child("Saved site certificate exceptions apply only to normal browsing, not to private or automation sessions.")
             .child(RESTART_NOTICE)
             .child(h_flex().child(
@@ -211,10 +217,45 @@ impl CertificatesPage {
                     .on_click(cx.listener(|page, _, _, cx| page.refresh(cx))),
             ))
     }
+
+    fn render_roots(&self) -> Div {
+        let section = v_flex()
+            .flex_shrink_0()
+            .gap_2()
+            .child(div().font_weight(FontWeight::SEMIBOLD).child("Browser-only CA roots"))
+            .child("These roots can validate certificates for any site in this browser. They do not change system trust.")
+            .child("Manage roots in about:config. Changes take effect after a full browser restart.");
+        match &self.roots {
+            Err(error) => section.child(format!("Cannot load browser-only CA roots: {error:#}")),
+            Ok(roots) if roots.is_empty() => section.child("No saved browser-only CA roots."),
+            Ok(roots) => section.children(roots.iter().map(|root| {
+                certificate_row()
+                    .child(format!("Subject: {}", root.subject))
+                    .child(render_fingerprint(&root.fingerprint))
+            })),
+        }
+    }
+}
+
+fn certificate_row() -> Div {
+    v_flex()
+        .flex_shrink_0()
+        .gap_2()
+        .py_3()
+        .border_b_1()
+        .border_color(style::indent_line())
+}
+
+fn render_fingerprint(fingerprint: &str) -> Div {
+    div()
+        .font_family("monospace")
+        .whitespace_normal()
+        .child(format!("SHA-256: {fingerprint}"))
 }
 
 impl Render for CertificatesPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let now_unix = chrono::Utc::now().timestamp();
         v_flex()
             .id("certificates-page")
             .size_full()
@@ -232,7 +273,10 @@ impl Render for CertificatesPage {
             .children(
                 self.approvals
                     .iter()
-                    .map(|approval| self.render_approval(approval, cx)),
+                    .map(|approval| self.render_approval(approval, now_unix, cx)),
             )
+            .when(!matches!(self.state, StoreState::Loading), |page| {
+                page.child(self.render_roots())
+            })
     }
 }

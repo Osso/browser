@@ -19,6 +19,23 @@ pub(crate) struct Approval {
     pub(crate) id: String,
     pub(crate) host: String,
     pub(crate) fingerprint: String,
+    pub(crate) issuer: Option<String>,
+    valid_until: Option<glib::DateTime>,
+}
+
+impl Approval {
+    pub(crate) fn expiry_text(&self, now_unix: i64) -> String {
+        let Some(date) = &self.valid_until else {
+            return "Unavailable".into();
+        };
+        let utc = super::site_connection::format_date(date.clone())
+            .unwrap_or_else(|| "Unavailable".into());
+        if now_unix > date.to_unix() {
+            format!("{utc} (expired)")
+        } else {
+            utc
+        }
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -47,6 +64,8 @@ impl SavedApproval {
             id: format!("{:x}", digest.finalize()),
             host: exception.host.clone(),
             fingerprint: fingerprint(&der),
+            issuer: certificate.issuer_name().map(String::from),
+            valid_until: certificate.not_valid_after(),
         };
         Ok(Self {
             approval,
@@ -110,6 +129,20 @@ impl Store {
             store.save()?;
         }
         Ok(store)
+    }
+
+    fn into_listing(self) -> Vec<Approval> {
+        let mut approvals: Vec<_> = self
+            .approvals
+            .into_values()
+            .map(|saved| saved.approval)
+            .collect();
+        approvals.sort_by(|a, b| {
+            a.host
+                .cmp(&b.host)
+                .then_with(|| b.valid_until.cmp(&a.valid_until))
+        });
+        approvals
     }
 
     fn save(&self) -> Result<()> {
@@ -220,12 +253,7 @@ pub(crate) fn list() -> Result<Vec<Approval>> {
     if crate::automation::Profile::is_enabled() {
         return Ok(Vec::new());
     }
-    let store = Store::open(&profile_root()?)?;
-    Ok(store
-        .approvals
-        .into_values()
-        .map(|saved| saved.approval)
-        .collect())
+    Ok(Store::open(&profile_root()?)?.into_listing())
 }
 
 pub(crate) fn remove(id: &str) -> Result<()> {
@@ -376,9 +404,7 @@ vKSp9PgZnrQM+PpU1Ca9AiArvwCbCllS4KQpjdxjC0y17ul1tlLOZG+d5X8FQUZe
         Ok(())
     }
 
-    #[test]
-    fn separate_leaves_for_one_host_have_independent_approvals() -> Result<()> {
-        const OTHER_LEAF: &str = "-----BEGIN CERTIFICATE-----
+    const OTHER_LEAF: &str = "-----BEGIN CERTIFICATE-----
 MIIBfjCCASSgAwIBAgIUSuebuDfkTDslWK1BL7N1k6kz4N0wCgYIKoZIzj0EAwIw
 JTEjMCEGA1UEAwwaY2VydGlmaWNhdGUtZXhjZXB0aW9uLnRlc3QwHhcNMjYxMjAy
 MTgxNjM5WhcNMzYxMTI5MTgxNjM5WjAlMSMwIQYDVQQDDBpjZXJ0aWZpY2F0ZS1l
@@ -389,6 +415,56 @@ HRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0gAMEUCIQCrykgVsCpowf2+/9lZnfcd
 GRRfeH46GVqAcwRJ8/rBYgIgFooRspVKGP6bggckYuv0Mi2ZG4DZ3c+I6Trfv2mm
 9D8=
 -----END CERTIFICATE-----\n";
+
+    #[test]
+    fn listing_groups_hosts_with_latest_expiry_first() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let mut store = Store::open(temp.path())?;
+        let earlier = TlsCertificate::from_pem(LEAF)?;
+        let later = TlsCertificate::from_pem(OTHER_LEAF)?;
+        store.persist("z.test", &later)?;
+        store.persist("a.test", &earlier)?;
+        store.persist("a.test", &later)?;
+        drop(store);
+
+        let approvals = Store::open(temp.path())?.into_listing();
+        let rows: Vec<_> = approvals
+            .iter()
+            .map(|a| (a.host.as_str(), a.expiry_text(0)))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("a.test", "2036-11-29 18:16:39 UTC".to_owned()),
+                ("a.test", "2036-11-29 18:13:10 UTC".to_owned()),
+                ("z.test", "2036-11-29 18:16:39 UTC".to_owned()),
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn listing_shows_issuer_and_marks_expiry_after_the_last_valid_second() -> Result<()> {
+        let saved = SavedApproval::parse(Exception {
+            host: "example.test".into(),
+            leaf_pem: LEAF.into(),
+        })?;
+        let approval = saved.approval;
+        assert_eq!(
+            approval.issuer.as_deref(),
+            Some("CN=certificate-exception.test")
+        );
+        let last_second = glib::DateTime::from_iso8601("2036-11-29T18:13:10Z", None)?.to_unix();
+        assert_eq!(approval.expiry_text(last_second), "2036-11-29 18:13:10 UTC");
+        assert_eq!(
+            approval.expiry_text(last_second + 1),
+            "2036-11-29 18:13:10 UTC (expired)"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn separate_leaves_for_one_host_have_independent_approvals() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let mut store = Store::open(temp.path())?;
         let host = "::ffff:c000:280";

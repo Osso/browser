@@ -69,7 +69,7 @@ impl Certificate {
     }
 }
 
-fn format_date(date: glib::DateTime) -> Option<String> {
+pub(super) fn format_date(date: glib::DateTime) -> Option<String> {
     let utc = date.to_utc().ok()?;
     utc.format("%Y-%m-%d %H:%M:%S UTC").ok().map(String::from)
 }
