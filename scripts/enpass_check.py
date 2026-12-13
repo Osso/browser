@@ -19,7 +19,7 @@ from urllib.request import urlopen
 from layout import ADDRESS_RIGHT, ROOT, TOOLBAR_HEIGHT, tab_row
 from links_check import navigate
 from seat import FIXTURES, RangeHandler, Seat, read_image_text, serve_fixtures
-from tab_menu_check import text_positions
+from tab_menu_check import text_positions, words
 
 ENPASS = ROOT.parent / 'enpass'
 TARGET = ENPASS / 'target'
@@ -173,27 +173,35 @@ def dismiss_chooser(seat, name, url):
     click_word(seat, chooser, 'Cancel')
 
 
+# Enpass shifts the whole card while a status notification is present.
+PROMPT_REGION = (412, 145, 460, 430)
+
+
+def prompt_text(image):
+    return ' '.join(word for word, _, _ in words(image, PROMPT_REGION, factor=4, psm=11))
+
+
 def wait_prompt(seat, name, url, heading='PASSKEY SIGN-IN'):
     focus(seat, 'enpass-gui')
-    # The sign-in title is only eight pixels high. Read it at the same
-    # scale as the buttons instead of relying on full-window OCR.
     image = wait_text(seat, name, 'PASSKEY')
-    if heading == 'PASSKEY SIGN-IN':
-        crop = subprocess.run(
-            ['magick', str(image), '-crop', '104x24+435+270', '+repage',
-             '-resize', '400%', '-colorspace', 'gray', '-negate', 'png:-'],
-            check=True, stdout=subprocess.PIPE,
-        ).stdout
-        title = read_image_text(image, '--psm', '7', crop=crop)
-    else:
-        title = seat.text(image)
-    if heading not in title:
-        raise AssertionError(f'Expected {heading} in {image}: {title}')
     parsed = urlsplit(url)
     origin = f'{parsed.scheme}://{parsed.netloc}'
-    if origin not in seat.text(image):
-        raise AssertionError(f'Expected prompt origin {origin!r} in {image}')
+    text = prompt_text(image)
+    if heading not in text or origin not in text.split():
+        raise AssertionError(f'Expected {heading} and origin {origin!r} in {image}: {text}')
     return image
+
+
+def select_sign_in(seat, prompt, label):
+    targets = text_positions(prompt, 'Deny', PROMPT_REGION)
+    if len(targets) != 1:
+        raise AssertionError(f'Expected one sign-in card in {prompt}: {targets}')
+    y = targets[0][1]
+    if label == 'Approve':
+        y -= 53  # Single account row, directly above Deny.
+        click_prompt_button(seat, prompt, label, f'62x22+768+{y - 11}', (799, y))
+    else:
+        click_prompt_button(seat, prompt, label, f'42x22+789+{y - 11}', (810, y))
 
 
 def rp_ids(log, event):
@@ -236,7 +244,7 @@ def check_roundtrip(seat, url, log, binary):
     seat.type('audit-fixture')
     seat.key('Return')
     prompt = wait_prompt(seat, 'approve-prompt', url)
-    click_prompt_button(seat, prompt, 'Approve', '62x22+768+368', (799, 378))
+    select_sign_in(seat, prompt, 'Approve')
     focus(seat, 'browser')
     accepted = wait_text(seat, 'approve-verified', 'VERIFIED')
     assert verified_count(log) == 1, log.read_text()
@@ -244,7 +252,7 @@ def check_roundtrip(seat, url, log, binary):
     sign_in(seat, accepted)
     choose_enpass(seat, 'select-enpass-deny', url)
     prompt = wait_prompt(seat, 'deny-prompt', url)
-    click_prompt_button(seat, prompt, 'Deny', '42x22+789+420', (810, 431))
+    select_sign_in(seat, prompt, 'Deny')
     focus(seat, 'browser')
     wait_text(seat, 'denied', 'NotAllowedError')
     assert verified_count(log) == 1, log.read_text()
@@ -262,7 +270,7 @@ def register_platform_passkey(seat, url):
     click_word(seat, page, 'Register')
     prompt = wait_prompt(seat, 'platform-save', url, 'SAVE PASSKEY')
     require_no_chooser(seat, 'platform registration')
-    if f'Account: {REGISTRATION_ACCOUNT}' not in seat.text(prompt):
+    if f'Account: {REGISTRATION_ACCOUNT}' not in prompt_text(prompt):
         raise AssertionError(f'Wrong registration account in {prompt}')
     # The number of matching saved logins determines the last row's position.
     targets = text_positions(prompt, 'New item', (440, 280, 310, 240))
@@ -302,9 +310,9 @@ def check_platform_roundtrip(seat, url, log, seeded_id):
     select_conditional_passkey(seat)
     choose_enpass(seat, 'conditional-chooser', url)
     prompt = wait_prompt(seat, 'conditional-approve', url)
-    if REGISTRATION_ACCOUNT not in seat.text(prompt):
+    if REGISTRATION_ACCOUNT not in prompt_text(prompt):
         raise AssertionError(f'Wrong sign-in account in {prompt}')
-    click_prompt_button(seat, prompt, 'Approve', '62x22+768+368', (799, 378))
+    select_sign_in(seat, prompt, 'Approve')
     focus(seat, 'browser')
     wait_text(seat, 'conditional-verified', 'VERIFIED')
     registered = rp_ids(log, 'REGISTERED')

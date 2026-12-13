@@ -31,11 +31,12 @@ def exercise_prompt_guards(root):
     with (
         patch("enpass_check.focus"),
         patch("enpass_check.wait_text", return_value=image),
+        patch("enpass_check.prompt_text") as prompt_text,
     ):
-        seat.text.return_value = "PASSKEY SIGN-IN https://other.example"
+        prompt_text.return_value = "PASSKEY SIGN-IN https://other.example"
         with check.assertRaisesRegex(AssertionError, "origin"):
             wait_prompt(seat, "prompt", url)
-        seat.text.return_value = "PASSKEY SIGN-IN " + url
+        prompt_text.return_value = "PASSKEY SIGN-IN " + url
         check.assertEqual(wait_prompt(seat, "prompt", url), image)
 
     seat.run.return_value = (
