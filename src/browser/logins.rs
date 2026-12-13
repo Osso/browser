@@ -81,7 +81,8 @@ impl Popup {
             }
             LoginList::Accounts(accounts) => Content::Accounts(accounts),
             LoginList::Locked => Content::Message("Unlock Enpass to see logins"),
-            LoginList::Unavailable => Content::Message("Enpass not running"),
+            LoginList::CannotConnect => Content::Message("Cannot connect to Enpass"),
+            LoginList::LoadFailed => Content::Message("Cannot load Enpass logins"),
         };
     }
 }
@@ -378,6 +379,10 @@ mod tests {
             reply(LoginList::Locked),
             Some("Unlock Enpass to see logins")
         );
-        assert_eq!(reply(LoginList::Unavailable), Some("Enpass not running"));
+        assert_eq!(
+            reply(LoginList::CannotConnect),
+            Some("Cannot connect to Enpass")
+        );
+        assert_eq!(reply(LoginList::LoadFailed), Some("Cannot load Enpass logins"));
     }
 }

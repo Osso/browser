@@ -1051,10 +1051,11 @@ async fn query_login_choices(
             })
         }
         Ok(Some(enpass::PickerLoginsReply::Locked)) => Err(enpass::LoginList::Locked),
-        Ok(Some(enpass::PickerLoginsReply::Error) | None) => Err(enpass::LoginList::Unavailable),
+        Ok(Some(enpass::PickerLoginsReply::Error)) => Err(enpass::LoginList::LoadFailed),
+        Ok(None) => Err(enpass::LoginList::CannotConnect),
         Err(error) => {
             log::warn!("Enpass picker query: {error:#}");
-            Err(enpass::LoginList::Unavailable)
+            Err(enpass::LoginList::LoadFailed)
         }
     }
 }
@@ -1225,7 +1226,7 @@ impl EngineTab {
                 Event::Logins {
                     tab,
                     query,
-                    result: enpass::LoginList::Unavailable,
+                    result: enpass::LoginList::LoadFailed,
                 },
             );
             return;

@@ -81,6 +81,8 @@ class EnpassRequest(socketserver.StreamRequestHandler):
         if request["type"] in ("logins", "picker_logins"):
             if mode == "locked":
                 return {"type": "locked"}
+            if mode == "error":
+                return {"type": "error", "message": "simulated failure"}
             if request["type"] == "picker_logins":
                 self.server.ticket = secrets.token_urlsafe(32)
                 return {
@@ -355,6 +357,11 @@ def check_fake(seat, origin, *, shadow_modal_only=False):
             seat, origin, fake, "navigation", lambda: navigate(seat, url)
         )
         wait_text(seat, "new-document-unfilled", "Waiting for credentials")
+        fake.mode = "error"
+        seat.click(*KEY)
+        expect_picker(fake, origin)
+        popup_text(seat, "error", "Cannot load Enpass logins")
+        seat.key("Escape")
         fake.mode = "locked"
         seat.click(*KEY)
         replacement = expect_picker(fake, origin)
@@ -366,7 +373,7 @@ def check_fake(seat, origin, *, shadow_modal_only=False):
         fake.mode = "available"
         check_shadow_modal(seat, origin, fake)
     seat.click(*KEY)
-    popup_text(seat, "not-running", "Enpass not running")
+    popup_text(seat, "no-connection", "Cannot connect to Enpass")
 
 
 def unlock_real_enpass(seat, binary):
@@ -562,7 +569,7 @@ def restart_private_enpass(seat, binary):
 
 def check_real(seat, origin, binary):
     seat.click(*KEY)
-    popup_text(seat, "not-running", "Enpass not running")
+    popup_text(seat, "no-connection", "Cannot connect to Enpass")
     seat.key("Escape")
     unlock_real_enpass(seat, binary)
     focus(seat, "browser")

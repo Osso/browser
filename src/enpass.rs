@@ -221,7 +221,8 @@ impl LoginAccount {
 pub enum LoginList {
     Accounts(Vec<LoginAccount>),
     Locked,
-    Unavailable,
+    CannotConnect,
+    LoadFailed,
 }
 
 impl fmt::Debug for LoginList {
@@ -229,7 +230,8 @@ impl fmt::Debug for LoginList {
         match self {
             Self::Accounts(accounts) => f.debug_tuple("Accounts").field(&accounts.len()).finish(),
             Self::Locked => f.write_str("Locked"),
-            Self::Unavailable => f.write_str("Unavailable"),
+            Self::CannotConnect => f.write_str("CannotConnect"),
+            Self::LoadFailed => f.write_str("LoadFailed"),
         }
     }
 }
@@ -341,10 +343,11 @@ pub async fn query_logins(origin: &str) -> LoginList {
     match request(&LoginRequest::Logins { origin }).await {
         Ok(Some(LoginsReply::Logins { accounts })) => LoginList::Accounts(accounts),
         Ok(Some(LoginsReply::Locked)) => LoginList::Locked,
-        Ok(Some(LoginsReply::Error) | None) => LoginList::Unavailable,
+        Ok(Some(LoginsReply::Error)) => LoginList::LoadFailed,
+        Ok(None) => LoginList::CannotConnect,
         Err(error) => {
             log::warn!("Enpass account query: {error:#}");
-            LoginList::Unavailable
+            LoginList::LoadFailed
         }
     }
 }
@@ -947,7 +950,8 @@ mod tests {
     #[test]
     fn login_list_debug_distinguishes_terminal_states() {
         assert_eq!(format!("{:?}", LoginList::Locked), "Locked");
-        assert_eq!(format!("{:?}", LoginList::Unavailable), "Unavailable");
+        assert_eq!(format!("{:?}", LoginList::CannotConnect), "CannotConnect");
+        assert_eq!(format!("{:?}", LoginList::LoadFailed), "LoadFailed");
     }
 
     #[test]
