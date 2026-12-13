@@ -6,6 +6,7 @@ Only screenshots and logs survive the disposable profile and synthetic keys.
 """
 
 import argparse
+import json
 import re
 import subprocess
 import sys
@@ -13,7 +14,7 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
-from ca_ui_check import certificate_fingerprint
+from ca_ui_check import certificate_fingerprint, wait_for_text
 from layout import ROOT
 from private_windows_check import wait_closed, window_id
 from seat import executable_path, is_unused_tmp_directory
@@ -46,7 +47,7 @@ def expect_rejection(
         require_blocked(received, stage)
 
 
-def open_review(check, url, fingerprint):
+def open_review(check, url, fingerprint, *, select_file=None):
     check.location(url, lambda: check.navigate(url))
     check.tls_error_page(url)
     check.click_site()
@@ -54,6 +55,12 @@ def open_review(check, url, fingerprint):
     # The final word of the button includes an ellipsis. Match the full
     # heading in the resulting review rather than OCR punctuation.
     check.seat.click(*page_text(check, "Review CA"))
+    if select_file is not None:
+        wait_for_text(check.seat, "Choose a CA certificate")
+        check.seat.key("l", ("ctrl",))
+        check.seat.type(str(select_file))
+        check.seat.key("Return")
+        check.seat.wait_for_window("browser")
     confirm = page_text(check, CONFIRM)
     text = check.popup(
         "review ca root",
@@ -84,8 +91,12 @@ def approve(check, directory, fingerprint):
         page_text(check, "No saved site certificate exceptions.")
         require_blocked(received, "cancel")
 
-    with endpoint(directory, "trust-first") as (url, received):
-        confirm = open_review(check, url, fingerprint)
+    confirm_root(check, directory, "trust-first", fingerprint)
+
+
+def confirm_root(check, directory, cert, fingerprint, **options):
+    with endpoint(directory, cert) as (url, received):
+        confirm = open_review(check, url, fingerprint, **options)
         require_blocked(received, "before confirmation")
         check.seat.click(*confirm)
         check.page_heading("tls ready")
@@ -132,12 +143,27 @@ def run_fixture(binary, out, directory):
     profile.mkdir()
     with start(binary, out / "01-review", profile) as check:
         approve(check, directory, certificate_fingerprint(root))
+    store = profile / "data/browser/certificate-approvals.json"
+    expected = [{"host": "localhost", "root_pem": root.read_text()}]
+    assert json.loads(store.read_text()) == expected, "Unexpected stored trust scope"
     with start(binary, out / "02-restart", profile) as check:
         check_scope(check, directory)
         remove_root(check)
     with start(binary, out / "03-removed", profile) as check:
         expect_rejection(check, directory, "removed")
-    print("PASS host root review, cancel, confirmation, renewal, scope and removal")
+        confirm_root(
+            check,
+            directory,
+            "trust-replacement",
+            certificate_fingerprint(root),
+            select_file=root,
+        )
+    assert json.loads(store.read_text()) == expected, (
+        "The selected root was not saved for localhost"
+    )
+    print(
+        "PASS host root review, cancel, confirmation, renewal, scope, removal and file selection"
+    )
 
 
 def main():
