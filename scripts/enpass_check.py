@@ -175,7 +175,20 @@ def dismiss_chooser(seat, name, url):
 
 def wait_prompt(seat, name, url, heading='PASSKEY SIGN-IN'):
     focus(seat, 'enpass-gui')
-    image = wait_text(seat, name, heading)
+    # The sign-in title is only eight pixels high. Read it at the same
+    # scale as the buttons instead of relying on full-window OCR.
+    image = wait_text(seat, name, 'PASSKEY')
+    if heading == 'PASSKEY SIGN-IN':
+        crop = subprocess.run(
+            ['magick', str(image), '-crop', '104x24+435+270', '+repage',
+             '-resize', '400%', '-colorspace', 'gray', '-negate', 'png:-'],
+            check=True, stdout=subprocess.PIPE,
+        ).stdout
+        title = read_image_text(image, '--psm', '7', crop=crop)
+    else:
+        title = seat.text(image)
+    if heading not in title:
+        raise AssertionError(f'Expected {heading} in {image}: {title}')
     parsed = urlsplit(url)
     origin = f'{parsed.scheme}://{parsed.netloc}'
     if origin not in seat.text(image):
@@ -231,7 +244,7 @@ def check_roundtrip(seat, url, log, binary):
     sign_in(seat, accepted)
     choose_enpass(seat, 'select-enpass-deny', url)
     prompt = wait_prompt(seat, 'deny-prompt', url)
-    click_prompt_button(seat, prompt, 'Deny', '42x22+789+400', (810, 411))
+    click_prompt_button(seat, prompt, 'Deny', '42x22+789+420', (810, 431))
     focus(seat, 'browser')
     wait_text(seat, 'denied', 'NotAllowedError')
     assert verified_count(log) == 1, log.read_text()
