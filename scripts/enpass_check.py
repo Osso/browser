@@ -179,7 +179,10 @@ def wait_chooser(seat, name, url):
                 ):
                     break
             else:
-                code = pairing_code(prompt_text(image))
+                # The fixed scale-1 chooser loses narrow glyphs such as f in
+                # sparse block OCR. Read its code line as one line of text.
+                line = words(image, (556, 300, 200, 20), factor=2, psm=7)
+                code = pairing_code(' '.join(word for word, _, _ in line))
                 print(f'PASS {name}: {image}', flush=True)
                 return image, code
         time.sleep(0.2)

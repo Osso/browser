@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 from PIL import Image, ImageDraw, ImageFont
 
-from enpass_check import click_prompt_button, wait_chooser, wait_prompt
+from enpass_check import click_prompt_button, pairing_code, wait_chooser, wait_prompt
 
 
 def exercise_prompt_guards(root):
@@ -52,6 +52,11 @@ def exercise_prompt_guards(root):
 
 
 class PromptChecks(unittest.TestCase):
+    def test_chooser_code_requires_all_eight_digits(self):
+        self.assertEqual(pairing_code("Browser code: 662f4570"), "662f4570")
+        with self.assertRaisesRegex(AssertionError, "Browser code"):
+            pairing_code("Browser code: 6624570")
+
     def test_optimized_python_checks_before_clicking(self):
         with tempfile.TemporaryDirectory() as directory:
             subprocess.run(
