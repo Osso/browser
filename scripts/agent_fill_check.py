@@ -108,7 +108,7 @@ def check(out):
 
                 def invoke(*args):
                     return subprocess.run(
-                        [str(cli), "--browser", "shared", *args],
+                        [str(cli), "--browser", "browser", *args],
                         env=env,
                         capture_output=True,
                         text=True,

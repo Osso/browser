@@ -39,7 +39,7 @@ def cli_command(cli, seat, *args):
     env.pop("BROWSER_CLI_SESSION", None)
     env.pop("BROWSER_CLI_TAB", None)
     return subprocess.run(
-        [cli, "--browser", "shared", *args],
+        [cli, "--browser", "browser", *args],
         check=False,
         env=env,
         capture_output=True,
@@ -114,9 +114,11 @@ def list_rows(cli, seat, *session):
 
 
 def write_fixtures(root):
+    (root / "resource.js").write_text("// Resource timing fixture")
     (root / "decoy.html").write_text(
         """<title>Background decoy</title>
-        <label>Identifier<input type=email></label>
+        <script src="/resource.js"></script>
+        <div id=root><label>Identifier<input type=email></label></div>
         <button id=save onclick="document.querySelector('output').textContent=document.querySelector('input').value">Save</button>
         <output>Waiting</output><p id=key>Waiting for key</p>
         <script>document.addEventListener('keydown', e => { if (e.isTrusted) document.querySelector('#key').textContent=e.key; });</script>"""
@@ -151,6 +153,39 @@ def check_agent_scope(cli, seat, out):
     return decoy
 
 
+def check_page_inspection(session_call):
+    def evaluate(script):
+        return json.loads(checked_output(session_call("eval", script)))
+
+    snapshot = json.loads(
+        checked_output(session_call("snapshot", "--interactive", "--compact"))
+    )
+    require(
+        any(
+            row["label"] == "Save"
+            and row["role"] == "button"
+            and row["selector"] == "#save"
+            for row in snapshot
+        ),
+        snapshot,
+    )
+    require(evaluate("document.title") == "Background decoy", "Wrong eval target")
+    require(
+        evaluate("document.getElementById('root').childElementCount") == 1,
+        "Wrong child count",
+    )
+    entries = evaluate(
+        "performance.getEntriesByType('resource')"
+        ".filter(r => r.name.endsWith('/resource.js'))"
+        ".map(r => [r.responseStatus, r.duration])"
+    )
+    require(len(entries) == 1, entries)
+    status, duration = entries[0]
+    require(status == 200 and duration >= 0, entries)
+    error = session_call("eval", "throw new Error('fixture')")
+    require(error.returncode != 0 and not error.stdout, error)
+
+
 def check_background_session(cli, seat, session_path, before):
     checked_output(
         cli_command(cli, seat, "--session", "fixture", "tabs", "switch", "0")
@@ -169,8 +204,7 @@ def check_background_session(cli, seat, session_path, before):
         lambda: "Background decoy" in session_call("get", "title").stdout,
         "Session index 0 did not bind to the background decoy",
     )
-    snapshot = checked_output(session_call("snapshot", "--interactive", "--compact"))
-    require("Save" in snapshot, f"Missing Save control: {snapshot}")
+    check_page_inspection(session_call)
     checked_output(session_call("fill", "input[type=email]", "owner@example.test"))
     checked_output(session_call("click", "#save"))
     result = checked_output(session_call("get", "text", "output"))
@@ -247,6 +281,8 @@ def check_runtime_targets(cli, seat, path, out, origin, agent_ids):
         for action in [
             ("get", "title"),
             ("get", "text"),
+            ("eval", "document.title"),
+            ("snapshot", "--interactive", "--compact"),
             ("click", "#save"),
             ("open", origin + "/denied.html"),
             ("screenshot", str(denied)),
@@ -306,7 +342,8 @@ def check(out):
             check_private_exclusion(cli, seat, origin, agent_ids)
             print(
                 "PASS Agent-panel scope (ordinary tabs unlisted and unreachable by ID), "
-                "unloaded-tab discovery, invalid ID rejection, background session switching "
+                "compact snapshot, title/DOM/resource eval, script errors, unloaded-tab discovery, "
+                "invalid ID rejection, background session switching "
                 "and interaction without changing the active tab, trusted Enter, tabs new in "
                 "the Agent panel without a history record, and private-window exclusion"
             )

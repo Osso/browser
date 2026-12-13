@@ -26,6 +26,7 @@ pub enum SharedCommand {
     Url,
     Title,
     Text(String),
+    Eval(String),
     Snapshot,
     /// Base64 PNG of the tab's visible viewport.
     Screenshot,
@@ -56,6 +57,7 @@ impl fmt::Debug for SharedCommand {
             Self::Url => formatter.write_str("Url"),
             Self::Title => formatter.write_str("Title"),
             Self::Snapshot => formatter.write_str("Snapshot"),
+            Self::Eval(_) => formatter.debug_tuple("Eval").field(&"<redacted>").finish(),
             Self::Screenshot => formatter.write_str("Screenshot"),
             Self::Back => formatter.write_str("Back"),
             Self::Forward => formatter.write_str("Forward"),
@@ -400,6 +402,7 @@ fn parse_request(request: &Value) -> Result<(u64, Option<String>, SharedCommand)
         "reload" => SharedCommand::Reload,
         "count" => SharedCommand::Count(argument()?),
         "text" => SharedCommand::Text(argument()?),
+        "eval" => SharedCommand::Eval(argument()?),
         "click" => SharedCommand::Click(argument()?),
         "press" => SharedCommand::Press(argument()?),
         "open" => SharedCommand::Open(argument()?),
@@ -591,7 +594,7 @@ mod tests {
         .unwrap();
         let mut client = UnixStream::connect(&listener.path).unwrap();
         client
-            .write_all(br#"{"tab":9,"command":"eval","argument":"1+1"}"#)
+            .write_all(br#"{"tab":9,"command":"unknown","argument":"1+1"}"#)
             .unwrap();
         client.write_all(b"\n").unwrap();
         let mut response = String::new();
@@ -740,6 +743,7 @@ mod tests {
         let argument = "private fixture";
         for (name, expected) in [
             ("text", "Text"),
+            ("eval", "Eval"),
             ("click", "Click"),
             ("press", "Press"),
             ("open", "Open"),
@@ -750,6 +754,7 @@ mod tests {
                 parse_request(&json!({"tab": 3, "command": name, "argument": argument})).unwrap();
             let value = match &command {
                 SharedCommand::Text(value)
+                | SharedCommand::Eval(value)
                 | SharedCommand::Click(value)
                 | SharedCommand::Press(value)
                 | SharedCommand::Open(value)

@@ -10,6 +10,7 @@ use wpe_webkit::{SnapshotOptions, SnapshotRegion, WebView, WebViewExt as _};
 use crate::shared_tab::SharedCommand;
 
 const WORLD: &str = "browser-shared-view";
+const EVAL_WORLD: &str = "browser-cli-eval";
 
 // Command values stay data in the isolated world. This code never builds JS
 // source from a selector, key, or value.
@@ -42,6 +43,10 @@ const cssSelector = element => {
 switch (operation) {
 case 'url': return location.href;
 case 'title': return document.title;
+case 'eval': {
+    const result = (0, eval)(target);
+    return JSON.stringify(result ?? null);
+}
 case 'count': return String(document.querySelectorAll(target).length);
 case 'text': return target ? (document.querySelector(target)?.innerText || '') : document.body.innerText;
 case 'click': {
@@ -119,6 +124,7 @@ fn execute_script(
         SharedCommand::Url => ("url", String::new(), String::new()),
         SharedCommand::Title => ("title", String::new(), String::new()),
         SharedCommand::Text(selector) => ("text", selector, String::new()),
+        SharedCommand::Eval(script) => ("eval", script, String::new()),
         SharedCommand::Snapshot => ("snapshot", String::new(), String::new()),
         SharedCommand::Count(selector) => ("count", selector, String::new()),
         SharedCommand::Click(selector) => ("click", selector, String::new()),
@@ -132,10 +138,16 @@ fn execute_script(
     args.insert("operation", operation);
     args.insert("target", target.as_str());
     args.insert("value", value.as_str());
+    // Keep user scripts separate from the globals used by fixed page operations.
+    let world = if operation == "eval" {
+        EVAL_WORLD
+    } else {
+        WORLD
+    };
     let pending = web_view.call_async_javascript_function_future(
         PAGE_OPERATION,
         Some(&args.end()),
-        Some(WORLD),
+        Some(world),
         None,
     );
     let view = web_view.wpe_view();
@@ -143,7 +155,7 @@ fn execute_script(
     glib::MainContext::ref_thread_default().spawn_local(async move {
         let result = pending
             .await
-            .map_err(|_| "shared page operation failed".to_owned())
+            .map_err(|_| format!("shared page operation failed: {operation}"))
             .and_then(|value| {
                 value
                     .to_json(0)
