@@ -63,8 +63,8 @@ Profile files use `$XDG_CONFIG_HOME`, `$XDG_DATA_HOME` and `$XDG_CACHE_HOME`. As
 
 - [x] Site information shows the rejected certificate's hostname and SHA-256 fingerprint before offering the clearly visible **Trust this certificate** action. The prompt states that approval applies across normal windows and containers and identifies `about:certificates` as the removal page.
 - [x] **Trust this certificate** applies only to the inspected leaf certificate and exact hostname in all normal browser contexts without sharing cookies or other site storage. Existing container approvals migrate to the shared list without requiring another approval. Neither a different hostname nor a replacement leaf inherits approval. The engine rejects stale actions when the tab, failed URI, or fingerprint changes. The approval button is not available in private or automation sessions. The browser-local TLS module prevents session tickets for exception-approved certificates from carrying a normal-window approval into a private window.
-- [ ] **Review CA root…** shows the root subject, SHA-256 fingerprint and exact hostname before explicit confirmation. If the server omits the root, the user can select a public PEM CA file. Cancellation does not grant trust.
-- [ ] **Trust root for this host** requires the rejected certificate to validate for that hostname under the selected root. After restart a valid replacement chain for that host works without approval. Other hosts, unrelated roots, invalid dates and wrong certificate purposes do not qualify.
+- [x] **Review CA root…** shows the root subject, SHA-256 fingerprint and exact hostname before explicit confirmation. If the server omits the root, the user can select a public PEM CA file. Cancellation does not grant trust.
+- [x] **Trust root for this host** requires the rejected certificate to validate for that hostname under the selected root. After restart a valid replacement chain for that host works without approval. Other hosts, unrelated roots, invalid dates and wrong certificate purposes do not qualify.
 - [x] A safe local fixture verifies restart persistence and rejects a replacement certificate on the approved hostname and the same certificate on another hostname without contacting a live site.
 - [x] A rejected main-document load shows a readable browser-generated TLS error page that identifies the failed hostname, explains the certificate problem, and directs the user to inspect the certificate in site information. The page does not provide a trust action; approval remains in browser chrome.
 
@@ -75,7 +75,7 @@ Profile files use `$XDG_CONFIG_HOME`, `$XDG_DATA_HOME` and `$XDG_CACHE_HOME`. As
 In normal windows, `about:certs` and `about:certificates` open the same page. You can also open it from **Settings → Certificates → Manage site certificate approvals**. Private and automation sessions cannot see the lists on this page or use saved site approvals.
 
 - [x] **Site certificate approvals** shows one row per saved hostname and leaf certificate pair. A leaf approval covers only that exact hostname and leaf certificate. Renewals do not inherit it.
-- [ ] A **Host CA root** row identifies a hostname-specific root. Its removal does not remove individual site certificates.
+- [x] A **Host CA root** row identifies a hostname-specific root. Its removal does not remove individual site certificates.
 - [x] Rows are sorted by hostname. For each hostname, the certificate that expires last appears first. Each row shows the hostname, leaf SHA-256 fingerprint, issuer and **Valid until** time in UTC. Expired certificates stay listed with an `(expired)` label.
 - [x] **Browser-only CA roots** lists each saved root separately by subject and SHA-256 fingerprint. These roots can validate certificates for any site in this browser. Manage them in `about:config`.
 - [ ] Missing issuer or expiry values show `Unavailable`.
@@ -678,6 +678,7 @@ The `tabs.rs` tests cover the tree model. `tree_check.py` and `sidebar_check.py`
 
 - [`scripts/agent_check.py`](../../scripts/agent_check.py) — exercises the installed CLI against the agent build in a private Cage session, separate from the deployed-unit smoke check.
 - [`scripts/identity_check.py`](../../scripts/identity_check.py) — checks full, automation and agent window IDs, profile separation for ordinary launches, and desktop icons.
+- `scripts/host_root_check.py` — review, cancellation, root selection, renewal across restart, scope, private rejection and removal. `src/engine/host_root.rs` checks intermediate rotation, dates, names, signatures and TLS purpose. See [Host CA roots](../wiki/systems/engine.md#host-ca-roots) for the WebKit session limits.
 - `scripts/site_connection_check.py --trust-rotation-only` — isolated WPE seat; user click retries one rejected leaf, the same leaf stays rejected for another hostname, and a replacement leaf stays rejected for the approved hostname.
 - `src/engine/site_connection.rs` — unit tests for SHA-256 DER fingerprint formatting, exact failed-URI/fingerprint matching, and unbracketed IPv6 hosts.
 - `scripts/presenter_lifetime_check.py` — private seat; the registry count does not grow after startup during resize and tab churn, and DMA-BUF and FD counts stay bounded.
