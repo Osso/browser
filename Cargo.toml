@@ -27,6 +27,8 @@ anyhow = "1"
 base64 = "0.22"
 chrono = "0.4"
 log = "0.4"
+# Verify TLS server chains and hostnames against one approved CA without system trust paths.
+openssl = "0.10"
 # Configurable tab badges use compiled URL and title patterns.
 regex = "1"
 serde = { version = "1", features = ["derive"] }
