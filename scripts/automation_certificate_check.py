@@ -17,11 +17,12 @@ from pathlib import Path
 
 from layout import ROOT, page_crop
 from seat import Seat, is_unused_tmp_directory
+from shared_certificates_check import page_text
 from site_connection_check import SiteCheck, make_certificate, serve_page
 from toolbar_check import ocr
 from webdriver_fixture import wait_for_driver, webdriver_ok
 
-ADMIN_URL = "about:certificates"
+ADMIN_URL = "about:certs"
 ADMIN_DENIED = "open a normal browser window to manage site certificate approvals"
 
 
@@ -145,6 +146,10 @@ def run_fixture(binary, out, workspace):
             check.label = "normal-restart"
             check.navigate_to(url, "tls ready")
             assert received.wait(5), "normal profile lost its TLS approval on restart"
+            check.navigate(ADMIN_URL)
+            page_text(check, "localhost")
+            page_text(check, "Remove")
+            seat.screenshot("saved-approval-after-restart")
     print("PASS normal profile accepted the same certificate after restart", flush=True)
 
     store = profile / "data/browser/certificate-approvals.json"
