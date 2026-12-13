@@ -561,10 +561,33 @@ impl Drop for CloseOnDrop {
     }
 }
 
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum EnpassPasskey<'a> {
+    PickerGet {
+        code: &'static str,
+        request: &'a Request,
+    },
+    #[serde(untagged)]
+    Create(&'a Request),
+}
+
+fn enpass_passkey(request: &Request) -> EnpassPasskey<'_> {
+    match request.ceremony {
+        Ceremony::Get { .. } => EnpassPasskey::PickerGet {
+            code: picker_code(),
+            request,
+        },
+        Ceremony::Create(_) => EnpassPasskey::Create(request),
+    }
+}
+
 /// Run on the engine's GLib main context. Dropping this future cancels the
 /// request (including an outstanding approval prompt).
 pub async fn request_passkey(passkey: &Request) -> Result<Reply> {
-    Ok(request(passkey).await?.unwrap_or(Reply::NoCredential))
+    Ok(request(&enpass_passkey(passkey))
+        .await?
+        .unwrap_or(Reply::NoCredential))
 }
 
 async fn request<T: serde::de::DeserializeOwned>(value: &impl Serialize) -> Result<Option<T>> {
@@ -796,7 +819,8 @@ mod tests {
             client,
             r#"{"type":"webauthn.create","challenge":"AAECAwQFBgcICQoLDA0ODw","origin":"https://example.com","crossOrigin":false}"#
         );
-        let wire = serde_json::to_value(request).unwrap();
+        let wire = serde_json::to_value(enpass_passkey(&request)).unwrap();
+        assert_eq!(wire, serde_json::to_value(&request).unwrap());
         assert_eq!(wire["client_data_hash"], client_data_hash(&client));
         assert_eq!(wire["type"], "create");
         assert_eq!(wire["exclude_credentials"], serde_json::json!(["BAU"]));
@@ -932,6 +956,11 @@ mod tests {
         assert_eq!(
             serde_json::from_slice::<Request>(&frame[4..]).unwrap(),
             request
+        );
+        let enpass = encode_frame(&enpass_passkey(&request)).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&enpass[4..]).unwrap(),
+            serde_json::json!({"type":"picker_get", "code":picker_code(), "request":expected})
         );
         assert_eq!(
             serde_json::from_str::<Reply>(r#"{"type":"denied"}"#).unwrap(),

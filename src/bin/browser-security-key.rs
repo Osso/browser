@@ -20,6 +20,7 @@ struct OriginInput {
     origin: String,
     #[serde(default)]
     create: bool,
+    code: Option<String>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -136,24 +137,28 @@ fn dialog_value(bytes: Vec<u8>) -> Result<String> {
     Ok(text)
 }
 
-fn chooser_text(input: &OriginInput) -> (&'static str, String) {
+fn chooser_text(input: &OriginInput) -> Result<(&'static str, String)> {
     let origin = &input.origin;
     if input.create {
-        (
+        return Ok((
             "--title=Save a passkey",
             format!("Where do you want to save a passkey for {origin}?"),
-        )
-    } else {
-        (
-            "--title=Choose a sign-in method",
-            format!("Sign in to {origin} with a passkey."),
-        )
+        ));
     }
+    let code = input.code.as_deref().context("missing browser code")?;
+    ensure!(
+        code.len() == 8 && code.bytes().all(|byte| byte.is_ascii_hexdigit()),
+        "invalid browser code"
+    );
+    Ok((
+        "--title=Choose a sign-in method",
+        format!("{origin}  Browser code: {code}"),
+    ))
 }
 
 fn choose_provider(input: &OriginInput) -> Result<&'static str> {
     validate_origin(&input.origin)?;
-    let (title, text) = chooser_text(input);
+    let (title, text) = chooser_text(input)?;
     let choice = zenity(&[
         "--question",
         "--no-markup",
@@ -449,17 +454,33 @@ mod tests {
 
     #[test]
     fn reads_the_committed_origin_shape() {
-        let input: OriginInput = parse_json(br#"{"origin":"https://example.test"}"#).unwrap();
-        assert_eq!(input.origin, "https://example.test");
+        let input: OriginInput =
+            parse_json(br#"{"origin":"https://example.test","create":false,"code":"01ab23cd"}"#)
+                .unwrap();
         assert_eq!(
-            super::chooser_text(&input).1,
-            "Sign in to https://example.test with a passkey."
+            super::chooser_text(&input).unwrap(),
+            (
+                "--title=Choose a sign-in method",
+                "https://example.test  Browser code: 01ab23cd".into()
+            )
         );
         let save = parse_json(br#"{"origin":"https://example.test","create":true}"#).unwrap();
         assert_eq!(
-            super::chooser_text(&save).1,
+            super::chooser_text(&save).unwrap().1,
             "Where do you want to save a passkey for https://example.test?"
         );
+    }
+
+    #[test]
+    fn sign_in_requires_an_eight_digit_hex_code() {
+        for code in [None, Some("0123456"), Some("0123456g"), Some("01234567\n")] {
+            let input = OriginInput {
+                origin: "https://example.test".into(),
+                create: false,
+                code: code.map(str::to_owned),
+            };
+            assert!(super::chooser_text(&input).is_err());
+        }
     }
 
     #[test]

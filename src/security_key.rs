@@ -48,15 +48,16 @@ async fn run_helper<T: DeserializeOwned>(mode: &str, message: &impl serde::Seria
 }
 
 async fn choose_provider(request: &Request) -> Result<Provider> {
-    let create = match &request.ceremony {
-        Ceremony::Get { .. } => false,
+    let prompt = match &request.ceremony {
+        Ceremony::Get { .. } => serde_json::json!({
+            "origin": request.origin, "create": false, "code": enpass::picker_code()
+        }),
         Ceremony::Create(registration) => match registration.attachment {
             Some(Attachment::Platform) => return Ok(Provider::Enpass),
             Some(Attachment::CrossPlatform) => return Ok(Provider::Usb),
-            None => true,
+            None => serde_json::json!({"origin": request.origin, "create": true}),
         },
     };
-    let prompt = serde_json::json!({"origin": request.origin, "create": create});
     run_helper("choose", &prompt).await
 }
 

@@ -11,6 +11,9 @@ browser integration and the Enpass app specs below for the socket contracts.
 
 ### Browser API and approval
 
+- [ ] Pair once for password fills and passkey sign-in. On first pairing, compare **Browser code** in the native browser picker with the code in Enpass and explicitly approve the pairing. Enpass remembers the installed browser path per vault across locks and restarts. The eight hexadecimal digits come from the browser process, never from the page. Never send the code to the page or write it to logs or traces.
+- [x] Show the same **Browser code** as the password picker beside the committed origin in the native passkey sign-in chooser. Only after the user selects Enpass, send `{"type":"picker_get","code":"<Browser code>","request":<original get object>}`. Keep `"type":"get"` inside `request`. USB requests and passkey creation keep their original format without the code.
+- [ ] Only a paired browser with exactly one matching passkey can skip the separate Enpass sign-in approval. Unlock a locked vault, repeat required user verification if it is stale, and choose a credential if several match. Pairing never replaces Save approval for registration.
 - [x] For explicit top-frame WebAuthn sign-in, show the committed origin in a native chooser. Send the request only to the selected provider: Enpass or a USB security key. Dismissal must not try another provider. For registration, offer the same choice unless the site requires one attachment.
 - [x] Register ES256 passkeys in Enpass (`platform`) or on a compatible USB key (`cross-platform`). Bind the creation challenge to the committed origin, honor excluded credentials, resident key and user verification requirements, and report the selected attachment and transport. Enpass retains its own unlock and Save approval.
 - [x] Report a user-verifying platform authenticator only when the local Enpass listener is reachable from an eligible document. Probing must not request any account or open a prompt.
@@ -65,6 +68,7 @@ browser integration and the Enpass app specs below for the socket contracts.
 ## Implementation inventory
 
 - `src/enpass.rs` — request validation, cancellable Enpass socket client and redacted login results
+- `src/security_key.rs`, `src/bin/browser-security-key.rs` — provider selection and native passkey chooser
 - `src/engine/cli_page.rs` — exact-account agent request lifecycle
 - `src/engine.rs` — content manager, committed document ownership, request lifecycle and isolated fill dispatch
 - `src/browser.rs`, `src/browser/logins.rs`, `src/browser/toolbar.rs` — key icon, account picker, and routing between the picker and the engine
@@ -73,6 +77,8 @@ browser integration and the Enpass app specs below for the socket contracts.
 - `assets/enpass/fill.js` — isolated-world username and password fill
 
 ## Tests asserting this spec
+
+- `src/enpass.rs` (`encodes_and_decodes_protocol_frames`, `registration_binds_origin_and_create_hash_and_rejects_invalid_ids`) and `src/bin/browser-security-key.rs` (`reads_the_committed_origin_shape`, `sign_in_requires_an_eight_digit_hex_code`) — paired sign-in wire format, native comparison text and unchanged registration.
 
 - `scripts/enpass_check.py` — VERIFIED on 2026-12-13: the private seat reported no platform provider before Enpass started and a platform provider afterward. The local relying party registered a new Enpass passkey and verified sign-in with that credential through the inline picker. The test required user verification and used a temporary vault (`target/seat-enpass-76a9/`).
 - `scripts/security_key_check.py` — VERIFIED on 2026-12-13: the simulated USB key registered a discoverable ES256 passkey and the local relying party verified the next assertion with that key. The seat also checked PIN before touch and cancellation (`target/seat-security_key-75f4/`). Neither seat proves acceptance by GitHub or physical hardware.
@@ -86,7 +92,7 @@ browser integration and the Enpass app specs below for the socket contracts.
 
 ## Known gaps (current cycle)
 
-- VERIFIED with the release browser and Enpass against a temporary vault: `scripts/logins_check.py` observed the same code in both windows, first pairing confirmation, a second fill without an Enpass prompt, and a fresh pairing prompt after restarting Enpass. An unrelated same-user client could not obtain a picker ticket or password via `picker_fill`. The fake-socket run checked the one-use ticket, exact document, and navigation cancellation. These checks do not demonstrate Google acceptance.
+- VERIFIED with the release browser and Enpass against a temporary vault: `scripts/logins_check.py` observed the same code in both windows, first pairing confirmation and a second fill without an Enpass prompt. This earlier run predates persistent pairing and does not verify pairing across restarts. An unrelated same-user client could not obtain a picker ticket or password via `picker_fill`. The fake-socket run checked the one-use ticket, exact document, and navigation cancellation. These checks do not demonstrate Google acceptance.
 
 - VERIFIED on release `7497daa`: `scripts/logins_check.py::check_inline` passed for separate email and password pages. The fake socket recorded no password request on the email page. A separate real Enpass run in a private seat with a temporary vault verified both inline fills and the existing toolbar flow. Screenshots: `/tmp/browser-inline-release-d5ma690a/real/username-focused-key.png`, `password-focused-key.png` and `inline-enpass-approval.png`. `assets/enpass/inline.test.js` and `fill.test.js` cover untrusted clicks and stale, hidden or retyped targets.
 - VERIFIED on a private seat: the installed browser passed `scripts/security_key_check.py` with a synthetic libfido2 device, including RP signature verification and cancellation before touch. `scripts/enpass_check.py` passed against the real Enpass executable with a temporary vault, including approval, denial, navigation cancellation and cross-tab limits. No physical key was used.
