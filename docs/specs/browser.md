@@ -70,7 +70,15 @@ Profile files use `$XDG_CONFIG_HOME`, `$XDG_DATA_HOME` and `$XDG_CACHE_HOME`. As
 
 ### Site certificate administration
 
-`about:certs` and `about:certificates` open the same list of saved site approvals by hostname and leaf SHA-256 fingerprint. Private and automation windows do not show the list. Confirm removal to delete a grant from the shared profile. Restart the browser to drop any copies WebKit already has in memory. Removal does not change browser-only CA roots or system trust. Open the page directly or from **Settings → Certificates → Manage site certificate approvals**. When a normal window restores this page as its active tab, the list must appear without a tab switch (`session_check.py --case certificates` checks the empty list).
+In normal windows, `about:certs` and `about:certificates` open the same page. You can also open it from **Settings → Certificates → Manage site certificate approvals**. Private and automation sessions cannot see the lists on this page or use saved site approvals.
+
+- [ ] **Site certificate approvals** shows one row per saved hostname and leaf certificate pair. An approval covers only that exact hostname and leaf certificate. Renewals do not inherit it.
+- [ ] Rows are sorted by hostname. For each hostname, the certificate that expires last appears first. Each row shows the hostname, leaf SHA-256 fingerprint, issuer and **Valid until** time in UTC. Missing issuer or expiry values show `Unavailable`. Expired certificates stay listed with an `(expired)` label.
+- [ ] **Browser-only CA roots** lists each saved root separately by subject and SHA-256 fingerprint. These roots can validate certificates for any site in this browser. Manage them in `about:config`.
+
+Confirm removal to delete only the selected site approval from the shared profile. Restart the browser to drop any copies WebKit already has in memory. Removal does not change browser-only CA roots or system trust.
+
+When a normal window restores this page as its active tab, the list must appear without a tab switch (`session_check.py --case certificates` checks the empty list).
 
 ### Browser-only CA roots
 
