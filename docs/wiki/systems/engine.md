@@ -162,12 +162,25 @@ approval.
 
 The USB assertion route passes the validated origin, RP ID, client-data hash,
 credential allow-list and user-verification requirement to the helper. The
-device backend in `src/security_key/device.rs` uses system `libfido2`. It requires user presence, checks required verification, and returns raw authenticator data. The helper displays the device and touch prompts and handles one PIN request without passing the PIN to the page or the browser process.
+device backend in `src/security_key/device.rs` uses system `libfido2`. It
+requires user presence and returns raw authenticator data. For required user
+verification on a key with a configured PIN and no built-in verification, the
+backend returns `PinRequired` before the first assertion; the helper then
+requests the PIN and retries with that PIN. With a PIN, the backend does not
+set the built-in user-verification option, but a required request still
+requires the signed user-verification flag in the returned authenticator
+data. The helper displays the device and touch prompts and handles one PIN
+request without passing the PIN to the page or the browser process.
 
 Navigation or view retirement cancels pending work. The browser's helper
 guard sends `SIGKILL` to the helper's process group when the owning task is
 dropped, including its dialogs. A cancelled helper dialog returns denial in
-the helper. `scripts/security_key_check.py` verifies that cancelling a pending simulated touch produces no additional verified assertion. The fixture replaces device I/O; it does not establish real hardware or Google acceptance.
+the helper. `scripts/security_key_check.py` verifies that cancelling a pending simulated touch produces no additional verified assertion. Its PIN-only fixture
+(`?discoverable`, `BROWSER_SECURITY_KEY_PIN_ONLY=1`, `check_discoverable_pin`)
+exercises required verification with an empty allow list: PIN prompt before
+touch, then one assertion that the mock records as `discoverable_pin`. The
+fixture replaces device I/O; it does not establish real hardware or Google
+acceptance.
 
 ### Username and password autofill
 
