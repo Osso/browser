@@ -9,6 +9,7 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import subprocess
 import tempfile
@@ -16,7 +17,7 @@ import time
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 
-from layout import ADDRESS_RIGHT, ROOT, TOOLBAR_HEIGHT, tab_row
+from layout import ROOT, TOOLBAR_HEIGHT, tab_row
 from links_check import navigate
 from seat import FIXTURES, RangeHandler, Seat, read_image_text, serve_fixtures
 from tab_menu_check import text_positions, words
@@ -26,8 +27,15 @@ TARGET = ENPASS / 'target'
 RP = ENPASS / 'browser/test-rp'
 CHOOSER_TITLE = 'Choose a sign-in method'
 REGISTRATION_ACCOUNT = 'new-user@localhost'
-# x, y, width, height of the native account popup in the scale-1 seat.
-ACCOUNT_POPUP = (ADDRESS_RIGHT - 308, TOOLBAR_HEIGHT, 308, 230)
+
+
+def prepare_browser_desktop(out, binary):
+    # Seat sets XDG_DATA_HOME to out/data for both applications.
+    desktop = out / 'data/applications/browser.desktop'
+    desktop.parent.mkdir(parents=True)
+    desktop.write_text(
+        f'[Desktop Entry]\nType=Application\nName=Browser\nExec={binary} %u\n'
+    )
 
 
 def prepare_vault(home):
@@ -43,11 +51,10 @@ def prepare_vault(home):
 
 
 @contextmanager
-def relying_party(out, *, platform=False):
+def relying_party(log, *, platform=False):
     with socket.socket() as listener:
         listener.bind(('127.0.0.1', 0))
         port = listener.getsockname()[1]
-    log = out / ('platform-rp.log' if platform else 'rp.log')
     server = [str(FIXTURES / 'enpass/server.js')] if platform else []
     with log.open('w') as output:
         process = subprocess.Popen(
@@ -124,9 +131,23 @@ def click_prompt_button(seat, prompt, label, bounds, center):
     # Read the small button's label at the observed scale-1 geometry before
     # clicking; full-screen OCR misses these labels.
     crop = subprocess.run(
-        ['magick', str(prompt), '-crop', bounds, '+repage', '-resize', '400%',
-         '-colorspace', 'gray', '-threshold', '55%', '-negate', 'png:-'],
-        check=True, stdout=subprocess.PIPE,
+        [
+            'magick',
+            str(prompt),
+            '-crop',
+            bounds,
+            '+repage',
+            '-resize',
+            '400%',
+            '-colorspace',
+            'gray',
+            '-threshold',
+            '55%',
+            '-negate',
+            'png:-',
+        ],
+        check=True,
+        stdout=subprocess.PIPE,
     ).stdout
     if label not in read_image_text(prompt, '--psm', '7', crop=crop):
         raise AssertionError(f'{label!r} not found on the button in {prompt}')
@@ -153,24 +174,27 @@ def wait_chooser(seat, name, url):
             parsed = urlsplit(url)
             origin = f'{parsed.scheme}://{parsed.netloc}'
             for expected in (origin, 'Enpass', 'USB security key', 'Cancel'):
-                if ''.join(expected.lower().split()) not in ''.join(text.lower().split()):
+                if ''.join(expected.lower().split()) not in ''.join(
+                    text.lower().split()
+                ):
                     break
             else:
+                code = pairing_code(prompt_text(image))
                 print(f'PASS {name}: {image}', flush=True)
-                return image
+                return image, code
         time.sleep(0.2)
     raise AssertionError(f'chooser window {title!r} not found: {windows}')
 
 
 def choose_enpass(seat, name, url):
-    image = wait_chooser(seat, name, url)
-    # Underlying pages can contain the same word. Verify the button itself.
-    click_prompt_button(seat, image, 'Enpass', '90x30+595+422', (640, 437))
+    image, code = wait_chooser(seat, name, url)
+    click_dialog_label(seat, image, 'Enpass')
+    return code
 
 
 def dismiss_chooser(seat, name, url):
-    chooser = wait_chooser(seat, name, url)
-    click_word(seat, chooser, 'Cancel')
+    chooser, _ = wait_chooser(seat, name, url)
+    click_dialog_label(seat, chooser, 'Cancel')
 
 
 # Enpass shifts the whole card while a status notification is present.
@@ -178,30 +202,45 @@ PROMPT_REGION = (412, 145, 460, 430)
 
 
 def prompt_text(image):
-    return ' '.join(word for word, _, _ in words(image, PROMPT_REGION, factor=4, psm=11))
+    return ' '.join(
+        word for word, _, _ in words(image, PROMPT_REGION, factor=4, psm=11)
+    )
 
 
-def wait_prompt(seat, name, url, heading='PASSKEY SIGN-IN'):
+def pairing_code(text):
+    codes = re.findall(r'Browser code:\s*([0-9a-f]{8})\b', text, re.IGNORECASE)
+    if len(codes) != 1:
+        raise AssertionError(f'Expected one Browser code: {text!r}')
+    return codes[0].lower()
+
+
+def wait_prompt(seat, name, url, heading='PASSKEY SIGN-IN', *, code=None):
     focus(seat, 'enpass-gui')
-    image = wait_text(seat, name, 'PASSKEY')
+    image = wait_text(seat, name, heading)
     parsed = urlsplit(url)
     origin = f'{parsed.scheme}://{parsed.netloc}'
     text = prompt_text(image)
     if heading not in text or origin not in text.split():
-        raise AssertionError(f'Expected {heading} and origin {origin!r} in {image}: {text}')
+        raise AssertionError(
+            f'Expected {heading} and origin {origin!r} in {image}: {text}'
+        )
+    if code is not None and pairing_code(text) != code:
+        raise AssertionError(f'Browser code differs in {image}: {text}')
     return image
 
 
-def select_sign_in(seat, prompt, label):
-    targets = text_positions(prompt, 'Deny', PROMPT_REGION)
+def request_pair(seat, name, url):
+    code = choose_enpass(seat, f'{name}-chooser', url)
+    return wait_prompt(seat, f'{name}-prompt', url, 'PAIR BROWSER', code=code)
+
+
+def click_dialog_label(seat, prompt, label):
+    # Ignore matching page text outside the centered dialog. Its buttons move
+    # when the code is shown or a vault notification shifts the card.
+    targets = text_positions(prompt, label, PROMPT_REGION)
     if len(targets) != 1:
-        raise AssertionError(f'Expected one sign-in card in {prompt}: {targets}')
-    y = targets[0][1]
-    if label == 'Approve':
-        y -= 53  # Single account row, directly above Deny.
-        click_prompt_button(seat, prompt, label, f'62x22+768+{y - 11}', (799, y))
-    else:
-        click_prompt_button(seat, prompt, label, f'42x22+789+{y - 11}', (810, y))
+        raise AssertionError(f'Expected one {label!r} in {prompt}: {targets}')
+    seat.click(*targets[0])
 
 
 def rp_ids(log, event):
@@ -213,18 +252,21 @@ def rp_ids(log, event):
     ]
 
 
-def verified_count(log):
-    return len(rp_ids(log, 'VERIFIED'))
+def require_verified(log, expected):
+    if rp_ids(log, 'VERIFIED') != expected:
+        raise AssertionError(
+            f'Expected verified credentials {expected}: {log.read_text()}'
+        )
 
 
-def check_roundtrip(seat, url, log, binary):
+def check_denied_pair(seat, url, log, binary):
     focus(seat, 'browser')
     navigate(seat, url)
     page = wait_text(seat, 'rp-ready', 'test relying party')
     sign_in(seat, page)
     dismiss_chooser(seat, 'dismiss-chooser', url)
     page = wait_text(seat, 'no-enpass', 'NotAllowedError', timeout=5)
-    assert verified_count(log) == 0
+    require_verified(log, [])
 
     seat.run('niri', 'msg', 'action', 'spawn', '--', str(binary))
     focus(seat, 'enpass-gui')
@@ -237,25 +279,33 @@ def check_roundtrip(seat, url, log, binary):
 
     focus(seat, 'browser')
     sign_in(seat, page)
-    choose_enpass(seat, 'select-enpass', url)
+    code = choose_enpass(seat, 'deny-chooser', url)
     focus(seat, 'enpass-gui')
     login = wait_text(seat, 'locked-request', 'Unlock to continue')
     click_word(seat, login, 'password')
     seat.type('audit-fixture')
     seat.key('Return')
-    prompt = wait_prompt(seat, 'approve-prompt', url)
-    select_sign_in(seat, prompt, 'Approve')
-    focus(seat, 'browser')
-    accepted = wait_text(seat, 'approve-verified', 'VERIFIED')
-    assert verified_count(log) == 1, log.read_text()
-
-    sign_in(seat, accepted)
-    choose_enpass(seat, 'select-enpass-deny', url)
-    prompt = wait_prompt(seat, 'deny-prompt', url)
-    select_sign_in(seat, prompt, 'Deny')
+    prompt = wait_prompt(seat, 'deny-prompt', url, 'PAIR BROWSER', code=code)
+    click_dialog_label(seat, prompt, 'Deny')
     focus(seat, 'browser')
     wait_text(seat, 'denied', 'NotAllowedError')
-    assert verified_count(log) == 1, log.read_text()
+    require_verified(log, [])
+
+
+def check_roundtrip(seat, url, log, credential):
+    navigate(seat, url)
+    page = wait_text(seat, 'pair-ready', 'test relying party')
+    sign_in(seat, page)
+    prompt = request_pair(seat, 'approve', url)
+    click_dialog_label(seat, prompt, 'Pair and sign in')
+    focus(seat, 'browser')
+    accepted = wait_text(seat, 'approve-verified', 'VERIFIED')
+    require_verified(log, [credential])
+
+    sign_in(seat, accepted)
+    choose_enpass(seat, 'repeat-chooser', url)
+    wait_text(seat, 'repeat-verified', 'VERIFIED')
+    require_verified(log, [credential, credential])
 
 
 def check_platform_probe(seat, url, available):
@@ -287,16 +337,21 @@ def select_conditional_passkey(seat):
     focus(seat, 'browser')
     key = check_inline_key(seat, 'Email', 'conditional', 'conditional pending')
     require_no_chooser(seat, 'pending conditional sign-in')
+    # The key is at the right of the 300px Email field. Search only the
+    # field's column, allowing the native list to open above or below it.
+    x, y = key
+    top = max(TOOLBAR_HEIGHT, y - 230)
+    popup = (x - 308, top, 340, y + 230 - top)
     label = 'Use a passkey'
     page = seat.screenshot('conditional-pending')
-    if text_positions(page, label, ACCOUNT_POPUP):
+    if text_positions(page, label, popup):
         raise AssertionError(f'{label} appeared before the inline icon click: {page}')
     seat.click(*key)
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         image = seat.screenshot('conditional-row')
-        positions = text_positions(image, label, ACCOUNT_POPUP)
-        if len(positions) == 1:
+        positions = text_positions(image, label, popup)
+        if len(positions) == 1 and abs(positions[0][1] - y) > 20:
             require_no_chooser(seat, 'conditional row selection')
             print(f'PASS {label}: {image}', flush=True)
             seat.click(*positions[0])
@@ -309,11 +364,6 @@ def check_platform_roundtrip(seat, url, log, seeded_id):
     register_platform_passkey(seat, url)
     select_conditional_passkey(seat)
     choose_enpass(seat, 'conditional-chooser', url)
-    prompt = wait_prompt(seat, 'conditional-approve', url)
-    if REGISTRATION_ACCOUNT not in prompt_text(prompt):
-        raise AssertionError(f'Wrong sign-in account in {prompt}')
-    select_sign_in(seat, prompt, 'Approve')
-    focus(seat, 'browser')
     deadline = time.monotonic() + 10
     while not rp_ids(log, 'VERIFIED') and time.monotonic() < deadline:
         time.sleep(0.1)
@@ -321,10 +371,7 @@ def check_platform_roundtrip(seat, url, log, seeded_id):
     registered = rp_ids(log, 'REGISTERED')
     if len(registered) != 1 or registered[0] in ('', seeded_id):
         raise AssertionError(f'Expected one new credential: {log.read_text()}')
-    if rp_ids(log, 'VERIFIED') != registered:
-        raise AssertionError(
-            f'Expected a verified assertion for that credential: {log.read_text()}'
-        )
+    require_verified(log, registered)
     print('PASS conditional-verified: RP verified the new passkey', flush=True)
 
 
@@ -332,8 +379,7 @@ def check_abort(seat, fixture_url, popup_url):
     navigate(seat, fixture_url)
     page = wait_text(seat, 'abort-ready', 'Enpass cancellation test')
     click_word(seat, page, 'Request')
-    choose_enpass(seat, 'abort-chooser', fixture_url)
-    wait_prompt(seat, 'abort-prompt', fixture_url)
+    request_pair(seat, 'abort', fixture_url)
     focus(seat, 'browser')
     click_word(seat, page, 'Abort')
     page = wait_text(seat, 'aborted', 'AbortError')
@@ -341,8 +387,7 @@ def check_abort(seat, fixture_url, popup_url):
     wait_text(seat, 'abort-prompt-closed', 'No item selected')
     focus(seat, 'browser')
     click_word(seat, page, 'Request')
-    choose_enpass(seat, 'navigate-chooser', fixture_url)
-    wait_prompt(seat, 'navigate-prompt', fixture_url)
+    request_pair(seat, 'navigate', fixture_url)
     focus(seat, 'browser')
     navigate(seat, fixture_url + '&next=1')
     page = wait_text(seat, 'navigated', 'Ready')
@@ -352,8 +397,7 @@ def check_abort(seat, fixture_url, popup_url):
     click_word(seat, page, 'Open')
     popup = wait_text(seat, 'popup-ready', 'Popup ready')
     click_word(seat, popup, 'Request')
-    choose_enpass(seat, 'popup-chooser', popup_url)
-    wait_prompt(seat, 'popup-prompt', popup_url)
+    request_pair(seat, 'popup', popup_url)
     focus(seat, 'browser')
     click_word(seat, popup, 'Close')
     wait_text(seat, 'popup-closed', 'Enpass cancellation test')
@@ -392,10 +436,9 @@ def abort_request_tab(seat, index, name):
 
 def check_browser_cap(seat, fixture_url, second_url):
     open_request_tab(seat, fixture_url, 'cap-first')
-    choose_enpass(seat, 'cap-first-chooser', fixture_url)
-    wait_prompt(seat, 'cap-first-prompt', fixture_url)
+    request_pair(seat, 'cap-first', fixture_url)
     open_request_tab(seat, second_url, 'cap-second')
-    choose_enpass(seat, 'cap-second-chooser', second_url)
+    code = choose_enpass(seat, 'cap-second-chooser', second_url)
     wait_text(seat, 'cap-second-waiting', 'Waiting for approval')
     open_request_tab(seat, fixture_url + '&third=1', 'cap-third')
     wait_text(seat, 'cap-third-rejected', 'NotAllowedError', timeout=3)
@@ -403,7 +446,7 @@ def check_browser_cap(seat, fixture_url, second_url):
     # The vault answers one connection at a time. The second prompt must
     # appear after cancelling the first, proving that both slots were in use.
     abort_request_tab(seat, 1, 'cap-first')
-    wait_prompt(seat, 'cap-second-prompt', second_url)
+    wait_prompt(seat, 'cap-second-prompt', second_url, 'PAIR BROWSER', code=code)
     # The second prompt takes focus immediately after the first aborts.
     focus(seat, 'browser')
     wait_text(seat, 'cap-first-aborted', 'AbortError')
@@ -419,8 +462,7 @@ def check_browser_cap(seat, fixture_url, second_url):
     seat.click(*tab_row(3))
     page = wait_text(seat, 'cap-retry-ready', 'NotAllowedError')
     click_word(seat, page, 'Request')
-    choose_enpass(seat, 'cap-retry-chooser', fixture_url)
-    wait_prompt(seat, 'cap-retry-prompt', fixture_url)
+    request_pair(seat, 'cap-retry', fixture_url)
     abort_request_tab(seat, 3, 'cap-retry')
     focus(seat, 'enpass-gui')
     wait_text(seat, 'cap-retry-prompt-closed', 'No item selected')
@@ -444,8 +486,13 @@ def main():
         serve_fixtures() as popup_server,
         serve_fixtures(handler=SandboxHandler) as sandbox_server,
         tempfile.TemporaryDirectory(prefix='browser-enpass-home-') as home,
-        relying_party(out) as (url, log),
-        relying_party(out, platform=True) as (platform_url, platform_log),
+        # Denial starts a per-origin cooldown. Keep its RP on a separate port.
+        relying_party(out / 'denied-rp.log') as (denied_url, denied_log),
+        relying_party(out / 'rp.log') as (url, log),
+        relying_party(out / 'platform-rp.log', platform=True) as (
+            platform_url,
+            platform_log,
+        ),
     ):
         popup_port = popup_server.server_port
         popup_url = f'http://localhost:{popup_port}'
@@ -453,21 +500,24 @@ def main():
             f'/enpass-abort.html?credential={credential}&popup_port={popup_port}'
         )
         fixture_url = f'http://localhost:{server.server_port}{fixture_path}'
+        binary = args.binary.resolve()
+        prepare_browser_desktop(out, binary)
         prepare_vault(Path(home))
         with Seat(
-            [str(args.binary.resolve())],
+            [str(binary)],
             out,
             scale=1,
             env={'HOME': home, 'RUST_LOG': 'browser=debug,warn'},
         ) as seat:
             check_platform_probe(seat, platform_url, False)
-            check_roundtrip(seat, url, log, args.enpass.resolve())
-            check_platform_roundtrip(seat, platform_url, platform_log, credential)
+            check_denied_pair(seat, denied_url, denied_log, args.enpass.resolve())
             check_abort(seat, fixture_url, popup_url)
             check_opaque_origin(
                 seat, f'http://localhost:{sandbox_server.server_port}{fixture_path}'
             )
             check_browser_cap(seat, fixture_url, popup_url + fixture_path)
+            check_roundtrip(seat, url, log, credential)
+            check_platform_roundtrip(seat, platform_url, platform_log, credential)
 
 
 if __name__ == '__main__':
