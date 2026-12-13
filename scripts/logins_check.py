@@ -37,6 +37,7 @@ from enpass_check import (
 )
 from layout import (
     ADDRESS_RIGHT,
+    MENU_BG,
     STAR_SIZE,
     STAR_X,
     TOOLBAR_CENTER_Y,
@@ -45,14 +46,19 @@ from layout import (
     ROOT,
 )
 from links_check import navigate
-from seat import Seat, seat_processes, serve_fixtures
+from seat import FIXTURES, Seat, seat_processes, serve_fixtures
 from toolbar_check import icon_brightness, ocr
 
 # The key sits just left of the bookmark star; both are one address height - 2 wide.
 KEY = (STAR_X - STAR_SIZE, TOOLBAR_CENTER_Y)
-POPUP = (ADDRESS_RIGHT - 308, TOOLBAR_HEIGHT, ADDRESS_RIGHT, TOOLBAR_HEIGHT + 133)
+POPUP_WIDTH, ACCOUNTS_HEIGHT = 308, 133
+POPUP = (
+    ADDRESS_RIGHT - POPUP_WIDTH,
+    TOOLBAR_HEIGHT,
+    ADDRESS_RIGHT,
+    TOOLBAR_HEIGHT + ACCOUNTS_HEIGHT,
+)
 POPUP_MESSAGE = (POPUP[0] + 9, POPUP[1] + 8, POPUP[2] - 9, POPUP[1] + 71)
-SECOND_ACCOUNT = (POPUP[0] + 95, TOOLBAR_HEIGHT + 96)
 # The fixture's centered content in the default 1280x720 seat.
 SHADOW_MODAL = (480, 222, 1004, 538)
 FAKE_PASSWORD = 'fake-rp-secret-"\\-\0🗝'
@@ -186,7 +192,7 @@ def check_key(seat, origin, fixture):
         time.sleep(0.2)
 
 
-def inline_key_center(seat, image, label):
+def inline_field_bounds(seat, image, label):
     position = seat.find_text(image, label)
     assert position is not None, (
         f"{label} label not found in {image}: {seat.text(image)}"
@@ -219,22 +225,33 @@ def inline_key_center(seat, image, label):
         assert len(rows) >= 2, (
             f"could not locate both borders of the {label} input in {image}"
         )
-        return right - 14, (min(rows) + max(rows)) // 2
+        return left, min(rows), right + 1, max(rows) + 1
 
 
-def check_inline_key(seat, label, screenshot_name, ready_text, *, bounds=None):
+def inline_key_center(field):
+    _, top, right, bottom = field
+    return right - 15, (top + bottom - 1) // 2
+
+
+def check_inline_key(seat, label, screenshot_name, ready_text):
+    field = focus_inline_field(seat, label, screenshot_name, ready_text)
+    return inline_key_center(field)
+
+
+def focus_inline_field(seat, label, screenshot_name, ready_text, *, bounds=None):
     name = f"{screenshot_name}-before-focus"
     if bounds is None:
         image = wait_text(seat, name, ready_text)
-        x, y = inline_key_center(seat, image, label)
+        field = inline_field_bounds(seat, image, label)
     else:
         image = popup_text(seat, name, ready_text, bounds=bounds)
         crop = seat.out / f"{screenshot_name}-field-region.png"
         with Image.open(image) as screenshot:
             screenshot.crop(bounds).save(crop)
-        x, y = inline_key_center(seat, crop, label)
-        x += bounds[0]
-        y += bounds[1]
+        left, top, right, bottom = inline_field_bounds(seat, crop, label)
+        dx, dy = bounds[:2]
+        field = left + dx, top + dy, right + dx, bottom + dy
+    x, y = inline_key_center(field)
     seat.click(x, y)
     deadline = time.monotonic() + 5
     while True:
@@ -250,46 +267,88 @@ def check_inline_key(seat, label, screenshot_name, ready_text, *, bounds=None):
         assert time.monotonic() < deadline, f"no {label} key at {(x, y)}: {focused}"
         time.sleep(0.1)
     print(f"PASS {screenshot_name}: inline key visible in {focused}", flush=True)
-    return x, y
+    return field
+
+
+def inline_popup_text(seat, name, field, text, *, above=False):
+    _, top, right, bottom = field
+    edge = top if above else bottom
+    y = top - ACCOUNTS_HEIGHT if above else bottom
+    bounds = right - POPUP_WIDTH, y, right, y + ACCOUNTS_HEIGHT
+    image = popup_text(seat, name, text, bounds=bounds)
+    # OCR alone can pass even when the panel is shifted. Straddle both edges
+    # away from the rounded corner, allowing for the input's rounded border.
+    direction = -1 if above else 1
+    with Image.open(image) as screenshot:
+        pixels = screenshot.convert("RGB")
+        for offset in (-6, 6):
+            side = pixels.getpixel((right - offset, edge + direction * 46))
+            end = pixels.getpixel((right - 64, edge + direction * offset))
+            inside = offset > 0
+            assert (side == MENU_BG) == inside and (end == MENU_BG) == inside, (
+                f"{image}: expected picker at {bounds} for field {field}; "
+                f"offset {offset}: right edge {side}, horizontal edge {end}"
+            )
+    return image, bounds
+
+
+def second_account(bounds):
+    return bounds[0] + 95, bounds[1] + 96
+
+
+def select_inline_account(seat, name, field, *, above=False):
+    image, bounds = inline_popup_text(seat, name, field, "Test RP Login", above=above)
+    check_account_username(image, 1, bounds)
+    seat.click(*second_account(bounds))
+
+
+def check_username(seat, origin, fake, *, above=False):
+    navigate(seat, origin + "/logins-username.html")
+    suffix = "-above" if above else ""
+    ready = "Waiting for credentials" if above else "Username login step"
+    field = focus_inline_field(seat, "Email", f"username-inline{suffix}", ready)
+    seat.click(*inline_key_center(field))
+    expect_request(fake, origin, "logins")
+    select_inline_account(seat, f"inline-username-accounts{suffix}", field, above=above)
+    wait_text(seat, f"username-only-filled{suffix}", "Username filled only")
+    assert fake.received.empty(), "username-only selection requested a password"
 
 
 def check_inline(seat, origin, fake):
-    navigate(seat, origin + "/logins-username.html")
-    key = check_inline_key(seat, "Email", "username-inline", "Username login step")
-    seat.click(*key)
-    expect_request(fake, origin, "logins")
-    popup_text(
-        seat, "inline-username-accounts", "Test RP Login", "test-rp-user", bounds=POPUP
-    )
-    seat.click(*SECOND_ACCOUNT)
-    wait_text(seat, "username-only-filled", "Username filled only")
-    assert fake.received.empty(), "username-only selection requested a password"
+    check_username(seat, origin, fake)
+    # Leave too little space below the field for the two-account list.
+    with tempfile.TemporaryDirectory() as directory:
+        page = Path(directory) / "logins-username.html"
+        page.write_text(
+            (FIXTURES / page.name).read_text()
+            + "<style>label { position: fixed; bottom: 20px }</style>"
+        )
+        with serve_fixtures(page.parent) as server:
+            check_username(
+                seat, f"http://localhost:{server.server_port}", fake, above=True
+            )
 
     navigate(seat, origin + "/logins-password.html")
-    key = check_inline_key(seat, "Password", "password-inline", "Enter your secret")
+    field = focus_inline_field(seat, "Password", "password-inline", "Enter your secret")
     fake.mode = "approval"
-    seat.click(*key)
+    seat.click(*inline_key_center(field))
     picker = expect_picker(fake, origin)
-    image = popup_text(seat, "inline-password-accounts", "Test RP Login", bounds=POPUP)
-    check_account_username(image, 1)
-    seat.click(*SECOND_ACCOUNT)
+    select_inline_account(seat, "inline-password-accounts", field)
     expect_fill(fake, origin, picker)
-    popup_text(seat, "inline-password-approval", "Filling login", bounds=POPUP)
+    inline_popup_text(seat, "inline-password-approval", field, "Filling login")
     fake.approved.set()
     wait_text(seat, "password-only-filled", "Password filled only")
 
 
 def check_shadow_modal(seat, origin, fake):
     navigate(seat, origin + "/logins-shadow-modal.html")
-    key = check_inline_key(
+    field = focus_inline_field(
         seat, "Email", "shadow-modal", "Waiting for credentials", bounds=SHADOW_MODAL
     )
     assert fake.received.empty(), "field focus opened a picker"
-    seat.click(*key)
+    seat.click(*inline_key_center(field))
     expect_request(fake, origin, "logins")
-    image = popup_text(seat, "shadow-modal-accounts", "Test RP Login", bounds=POPUP)
-    check_account_username(image, 1)
-    seat.click(*SECOND_ACCOUNT)
+    select_inline_account(seat, "shadow-modal-accounts", field)
     popup_text(
         seat, "shadow-modal-filled", "Modal username filled only", bounds=SHADOW_MODAL
     )
@@ -309,7 +368,7 @@ def check_fill(seat, origin, fake):
         bounds=POPUP,
     )
     check_account_username(image, 1)
-    seat.click(*SECOND_ACCOUNT)
+    seat.click(*second_account(POPUP))
     expect_fill(fake, origin, picker)
     check_filled_page(seat)
 
@@ -331,7 +390,7 @@ def check_cancellation(seat, origin, fake, name, dismiss):
     seat.click(*KEY)
     picker = expect_picker(fake, origin)
     popup_text(seat, f"{name}-accounts", "Test RP Login", bounds=POPUP)
-    seat.click(*SECOND_ACCOUNT)
+    seat.click(*second_account(POPUP))
     request = expect_fill(fake, origin, picker)
     popup_text(seat, f"{name}-approval", "Filling login", bounds=POPUP)
     dismiss()
@@ -402,11 +461,11 @@ def pairing_code(text):
     return match.group(1).upper()
 
 
-def check_account_username(image, row):
+def check_account_username(image, row, bounds=POPUP):
     # This smaller line uses muted text. Read the row, not the page behind it.
-    top = POPUP[1] + 60 + 48 * row
+    top = bounds[1] + 60 + 48 * row
     assert "test-rp-user" in ocr(
-        image, (POPUP[0] + 10, top, POPUP[0] + 130, top + 18), psm=7
+        image, (bounds[0] + 10, top, bounds[0] + 130, top + 18), psm=7
     ), image
 
 
