@@ -6,7 +6,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const unsigned char credential_id[] = "controlled-test-security-key";
 static const unsigned char client_hash[32] = "fixture-client-hash-0123456789";
 
 static void fail(const char *message) {
@@ -68,6 +67,31 @@ static void verify_signature(const fido_assert_t *assertion) {
     fail("mock assertion signature did not verify");
 }
 
+static fido_cred_t *register_credential(fido_dev_t *device) {
+  static const unsigned char user_id[] = "fixture-user";
+  fido_cred_t *cred = fido_cred_new();
+  if (!cred || fido_cred_set_type(cred, COSE_ES256) != FIDO_OK ||
+      fido_cred_set_clientdata_hash(cred, client_hash, sizeof(client_hash)) !=
+          FIDO_OK ||
+      fido_cred_set_rp(cred, "localhost", "Test RP") != FIDO_OK ||
+      fido_cred_set_user(cred, user_id, sizeof(user_id) - 1, "fixture",
+                         "Fixture", NULL) != FIDO_OK ||
+      fido_cred_set_rk(cred, FIDO_OPT_TRUE) != FIDO_OK ||
+      fido_cred_set_uv(cred, FIDO_OPT_TRUE) != FIDO_OK)
+    fail("could not prepare a controlled registration");
+  int status = fido_dev_make_cred(device, cred, NULL);
+  if (status != FIDO_OK)
+    fail(fido_strerr(status));
+  if (!fido_cred_id_len(cred) || fido_cred_pubkey_len(cred) != 64 ||
+      !fido_cred_authdata_raw_len(cred) || !fido_cred_fmt(cred) ||
+      strcmp(fido_cred_fmt(cred), "none") != 0 ||
+      fido_cred_flags(cred) !=
+          (CTAP_AUTHDATA_USER_PRESENT | CTAP_AUTHDATA_USER_VERIFIED |
+           CTAP_AUTHDATA_ATT_CRED))
+    fail("invalid synthetic ES256 registration");
+  return cred;
+}
+
 int main(void) {
   fido_init(0);
   fido_dev_info_t *devices = fido_dev_info_new(1);
@@ -89,6 +113,9 @@ int main(void) {
   }
   if (!fido_dev_is_fido2(device))
     fail("mock device did not report FIDO2 capability");
+  fido_cred_t *cred = register_credential(device);
+  const unsigned char *credential_id = fido_cred_id_ptr(cred);
+  const size_t credential_id_len = fido_cred_id_len(cred);
   fido_assert_t *assertion = fido_assert_new();
   if (assertion == NULL ||
       fido_assert_set_rp(assertion, "localhost") != FIDO_OK ||
@@ -96,24 +123,26 @@ int main(void) {
                                       sizeof(client_hash)) != FIDO_OK ||
       fido_assert_set_up(assertion, FIDO_OPT_TRUE) != FIDO_OK ||
       fido_assert_set_uv(assertion, FIDO_OPT_TRUE) != FIDO_OK ||
-      fido_assert_allow_cred(assertion, credential_id,
-                             sizeof(credential_id) - 1) != FIDO_OK) {
+      fido_assert_allow_cred(assertion, credential_id, credential_id_len) !=
+          FIDO_OK) {
     fail("could not prepare a controlled assertion request");
   }
   if (fido_dev_get_assert(device, assertion, NULL) != FIDO_OK) {
     fail("mock authenticator did not return an assertion");
   }
   if (fido_assert_count(assertion) != 1 ||
-      fido_assert_id_len(assertion, 0) != sizeof(credential_id) - 1 ||
+      fido_assert_id_len(assertion, 0) != credential_id_len ||
       memcmp(fido_assert_id_ptr(assertion, 0), credential_id,
-             sizeof(credential_id) - 1) != 0) {
+             credential_id_len) != 0) {
     fail("mock response did not return the requested credential ID");
   }
   verify_signature(assertion);
 
-  puts("PASS synthetic discovery, UP/UV request and flags, credential, RP "
+  puts("PASS synthetic discovery, resident ES256 registration, UP/UV request "
+       "and flags, credential, RP "
        "hash, and signature");
   fido_assert_free(&assertion);
+  fido_cred_free(&cred);
   fido_dev_close(device);
   fido_dev_free(&device);
   fido_dev_info_free(&devices, 1);

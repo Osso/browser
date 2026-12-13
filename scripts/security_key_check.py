@@ -172,8 +172,12 @@ def wait_dialog(seat, title, expected, name, timeout=10):
             focus_window(seat, title)
             image = seat.screenshot(name)
             text = seat.text(image)
-            reading = ''.join(text.lower().split())
-            missing = [value for value in expected if ''.join(value.lower().split()) not in reading]
+            reading = "".join(text.lower().split())
+            missing = [
+                value
+                for value in expected
+                if "".join(value.lower().split()) not in reading
+            ]
             if not missing:
                 print(f"PASS {name}: {', '.join(expected)}", flush=True)
                 return image
@@ -197,15 +201,15 @@ def verified_count(log):
     return sum(line.startswith("VERIFIED ") for line in log.read_text().splitlines())
 
 
-def check_success(seat, origin, log):
-    page = wait_page(seat, "rp-ready", "Start")
-    chooser = request_assertion(seat, page, "usb-chooser", origin)
+def check_success(seat, origin, log, page, prefix=""):
+    before = verified_count(log)
+    chooser = request_assertion(seat, page, prefix + "usb-chooser", origin)
     click_text(seat, chooser, "USB")
-    wait_dialog(seat, "Security key", ["touch it"], "usb-prompt")
-    (seat.out / 'touch').touch()
+    wait_dialog(seat, "Security key", ["touch it"], prefix + "usb-prompt")
+    (seat.out / "touch").touch()
     focus_app(seat, "browser")
-    page = wait_page(seat, "assertion-verified", "VERIFIED")
-    if verified_count(log) != 1:
+    page = wait_page(seat, prefix + "assertion-verified", "VERIFIED")
+    if verified_count(log) != before + 1:
         raise AssertionError(
             f"RP did not verify exactly one assertion:\n{log.read_text()}"
         )
@@ -222,7 +226,7 @@ def check_cancellations(seat, page, origin, log):
             f"chooser cancellation produced an assertion:\n{log.read_text()}"
         )
 
-    (seat.out / 'touch').unlink()
+    (seat.out / "touch").unlink()
     chooser = request_assertion(seat, page, "cancel-usb-chooser", origin)
     click_text(seat, chooser, "USB")
     wait_dialog(seat, "Security key", ["touch it"], "cancel-usb-prompt")
@@ -234,6 +238,22 @@ def check_cancellations(seat, page, origin, log):
             f"USB cancellation produced an assertion:\n{log.read_text()}"
         )
     return page
+
+
+def check_registration(seat, page, origin, log, mock_log):
+    focus_app(seat, "browser")
+    click_text(seat, page, "Register")
+    wait_dialog(seat, "Security key", ["touch it"], "registration-prompt")
+    touch = seat.out / "touch"
+    touch.touch()
+    focus_app(seat, "browser")
+    page = wait_page(seat, "registration-accepted", "REGISTERED")
+    if mock_log.read_text().splitlines().count("make_cred") != 1:
+        raise AssertionError(f"expected one USB registration:\n{mock_log.read_text()}")
+    touch.unlink()
+    check_success(seat, origin, log, page, "registered-")
+    if "VERIFIED registered" not in log.read_text():
+        raise AssertionError(f"RP did not use the registered key:\n{log.read_text()}")
 
 
 def check_discoverable_pin(seat, origin, log, mock_log):
@@ -306,7 +326,7 @@ def main():
         with tempfile.TemporaryDirectory(prefix="browser-security-key-home-") as home:
             env = {
                 "HOME": home,
-                "BROWSER_SECURITY_KEY_TOUCH": str(out / 'touch'),
+                "BROWSER_SECURITY_KEY_TOUCH": str(out / "touch"),
                 "RUST_LOG": "browser=debug,warn",
                 "LD_PRELOAD": str(interposer),
                 "BROWSER_SECURITY_KEY_PRIVATE_KEY": str(private_key),
@@ -316,8 +336,10 @@ def main():
             with Seat([str(binary)], out, scale=1, env=env) as seat:
                 focus_app(seat, "browser")
                 navigate(seat, origin + "/")
-                page = check_success(seat, origin, rp_log)
-                check_cancellations(seat, page, origin, rp_log)
+                page = wait_page(seat, "rp-ready", "Start")
+                page = check_success(seat, origin, rp_log, page)
+                page = check_cancellations(seat, page, origin, rp_log)
+                check_registration(seat, page, origin, rp_log, mock_log)
             pin_out = out / "pin"
             env["BROWSER_SECURITY_KEY_PIN_ONLY"] = "1"
             env["BROWSER_SECURITY_KEY_TOUCH"] = str(pin_out / "touch")

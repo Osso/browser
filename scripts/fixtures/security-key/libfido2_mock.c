@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <fido.h>
+#include <openssl/core_names.h>
 #include <openssl/evp.h>
 #include <openssl/pem.h>
 #include <openssl/sha.h>
@@ -12,7 +13,10 @@
 
 static const char *const device_path = "test-only://controlled-security-key";
 static const unsigned char credential_id[] = "controlled-test-security-key";
-static _Atomic int allow_request_seen;
+static const unsigned char registered_id[] = "registered-test-security-key";
+static const unsigned char *allowed_id;
+static _Atomic int resident_required;
+static _Atomic int registration_uv_required;
 static _Atomic int up_required;
 static _Atomic int uv_required;
 static _Atomic int response_ready;
@@ -107,12 +111,15 @@ int fido_assert_allow_cred(fido_assert_t *assertion, const unsigned char *id,
     real_allow_cred = (allow_cred_fn)dlsym(RTLD_NEXT, "fido_assert_allow_cred");
   }
   record_call("allow_cred");
-  if (assertion == NULL || id == NULL || len != sizeof(credential_id) - 1 ||
-      memcmp(id, credential_id, sizeof(credential_id) - 1) != 0 ||
-      real_allow_cred == NULL) {
+  if (assertion == NULL || id == NULL || real_allow_cred == NULL)
     return FIDO_ERR_INVALID_ARGUMENT;
-  }
-  atomic_store(&allow_request_seen, 1);
+  if (len == sizeof(registered_id) - 1 && memcmp(id, registered_id, len) == 0)
+    allowed_id = registered_id;
+  else if (len == sizeof(credential_id) - 1 &&
+           memcmp(id, credential_id, len) == 0)
+    allowed_id = credential_id;
+  else
+    return FIDO_ERR_INVALID_ARGUMENT;
   return real_allow_cred(assertion, id, len);
 }
 
@@ -120,13 +127,14 @@ const unsigned char *fido_assert_id_ptr(const fido_assert_t *assertion,
                                         size_t index) {
   if (assertion == NULL || index != 0 || !atomic_load(&response_ready))
     return NULL;
-  return credential_id;
+  return allowed_id ? allowed_id : credential_id;
 }
 
 size_t fido_assert_id_len(const fido_assert_t *assertion, size_t index) {
   if (assertion == NULL || index != 0 || !atomic_load(&response_ready))
     return 0;
-  return sizeof(credential_id) - 1;
+  return allowed_id == registered_id ? sizeof(registered_id) - 1
+                                     : sizeof(credential_id) - 1;
 }
 
 int fido_dev_info_manifest(fido_dev_info_t *devices, size_t capacity,
@@ -179,31 +187,107 @@ bool fido_dev_has_uv(const fido_dev_t *device) {
   return device != NULL && !fido_dev_has_pin(device);
 }
 
+static bool wait_for_touch(void) {
+  const char *touch = getenv("BROWSER_SECURITY_KEY_TOUCH");
+  if (!touch)
+    return true;
+  for (unsigned int ticks = 0; ticks < 300; ++ticks) {
+    if (access(touch, F_OK) == 0)
+      return true;
+    usleep(100000);
+  }
+  return false;
+}
+
+int fido_cred_set_rk(fido_cred_t *cred, fido_opt_t rk) {
+  int (*set_rk)(fido_cred_t *, fido_opt_t) =
+      dlsym(RTLD_NEXT, "fido_cred_set_rk");
+  if (!set_rk || !cred || rk != FIDO_OPT_TRUE)
+    return FIDO_ERR_INVALID_ARGUMENT;
+  atomic_store(&resident_required, 1);
+  return set_rk(cred, rk);
+}
+
+int fido_cred_set_uv(fido_cred_t *cred, fido_opt_t uv) {
+  int (*set_uv)(fido_cred_t *, fido_opt_t) =
+      dlsym(RTLD_NEXT, "fido_cred_set_uv");
+  if (!set_uv || !cred || uv != FIDO_OPT_TRUE)
+    return FIDO_ERR_INVALID_ARGUMENT;
+  atomic_store(&registration_uv_required, 1);
+  return set_uv(cred, uv);
+}
+
+static bool read_public_point(unsigned char point[65]) {
+  const char *path = getenv("BROWSER_SECURITY_KEY_PUBLIC_KEY");
+  FILE *file = path ? fopen(path, "r") : NULL;
+  if (!file)
+    return false;
+  EVP_PKEY *key = PEM_read_PUBKEY(file, NULL, NULL, NULL);
+  fclose(file);
+  size_t len = 0;
+  bool ok = key &&
+            EVP_PKEY_get_octet_string_param(key, OSSL_PKEY_PARAM_PUB_KEY, point,
+                                            65, &len) == 1 &&
+            len == 65 && point[0] == 4;
+  EVP_PKEY_free(key);
+  return ok;
+}
+
+int fido_dev_make_cred(fido_dev_t *device, fido_cred_t *cred, const char *pin) {
+  static const unsigned char user_id[] = "fixture-user";
+  record_call("make_cred");
+  if (!device || !cred || pin || !atomic_load(&resident_required) ||
+      !atomic_load(&registration_uv_required) ||
+      fido_cred_type(cred) != COSE_ES256 ||
+      fido_cred_clientdata_hash_len(cred) != SHA256_DIGEST_LENGTH ||
+      fido_cred_user_id_len(cred) != sizeof(user_id) - 1 ||
+      memcmp(fido_cred_user_id_ptr(cred), user_id, sizeof(user_id) - 1) != 0)
+    return FIDO_ERR_INVALID_ARGUMENT;
+  const char *rp = fido_cred_rp_id(cred);
+  if (!rp || strcmp(rp, "localhost") != 0)
+    return FIDO_ERR_INVALID_ARGUMENT;
+  if (!wait_for_touch())
+    return FIDO_ERR_OPERATION_DENIED;
+
+  // UP + UV + AT, zero counter and AAGUID, followed by the ID and ES256
+  // COSE_Key.
+  const size_t id_len = sizeof(registered_id) - 1;
+  unsigned char point[65];
+  unsigned char authdata[55 + sizeof(registered_id) - 1 + 77] = {0};
+  if (!read_public_point(point) ||
+      !SHA256((const unsigned char *)rp, strlen(rp), authdata))
+    return FIDO_ERR_INTERNAL;
+  authdata[32] = CTAP_AUTHDATA_USER_PRESENT | CTAP_AUTHDATA_USER_VERIFIED |
+                 CTAP_AUTHDATA_ATT_CRED;
+  authdata[54] = id_len;
+  memcpy(authdata + 55, registered_id, id_len);
+  unsigned char *cose = authdata + 55 + id_len;
+  // { 1: EC2, 3: ES256, -1: P-256, -2: x, -3: y }
+  memcpy(cose, "\xa5\x01\x02\x03\x26\x20\x01\x21\x58\x20", 10);
+  memcpy(cose + 10, point + 1, 32);
+  memcpy(cose + 42, "\x22\x58\x20", 3);
+  memcpy(cose + 45, point + 33, 32);
+  int result = fido_cred_set_authdata_raw(cred, authdata, sizeof(authdata));
+  return result == FIDO_OK ? fido_cred_set_fmt(cred, "none") : result;
+}
+
 int fido_dev_get_assert(fido_dev_t *device, fido_assert_t *assertion,
                         const char *pin) {
   if (device == NULL || assertion == NULL)
     return -1;
   record_call("get_assert");
-  const char *touch = getenv("BROWSER_SECURITY_KEY_TOUCH");
-  if (touch) {
-    unsigned int ticks = 0;
-    while (access(touch, F_OK) != 0 && ++ticks < 300)
-      usleep(100000);
-    if (access(touch, F_OK) != 0)
-      return FIDO_ERR_OPERATION_DENIED;
-  }
+  if (!wait_for_touch())
+    return FIDO_ERR_OPERATION_DENIED;
   atomic_store(&response_ready, 0);
   if (!atomic_load(&up_required))
     return FIDO_ERR_INVALID_ARGUMENT;
   if (fido_dev_has_pin(device)) {
     if (pin == NULL)
       return FIDO_ERR_NO_CREDENTIALS;
-    if (strcmp(pin, "123456") != 0 || atomic_load(&allow_request_seen) ||
-        atomic_load(&uv_required))
+    if (strcmp(pin, "123456") != 0 || allowed_id || atomic_load(&uv_required))
       return FIDO_ERR_INVALID_ARGUMENT;
     record_call("discoverable_pin");
-  } else if (!atomic_load(&allow_request_seen) || !atomic_load(&uv_required) ||
-             pin) {
+  } else if (!allowed_id || !atomic_load(&uv_required) || pin) {
     return FIDO_ERR_INVALID_ARGUMENT;
   }
 

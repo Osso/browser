@@ -1,9 +1,9 @@
+const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 
-const credentialId = Buffer.from('controlled-test-security-key');
 const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', {
   namedCurve: 'prime256v1',
 });
@@ -19,6 +19,11 @@ if (!origin) throw new Error('BROWSER_SECURITY_KEY_ORIGIN is required');
 const rpId = new URL(origin).hostname;
 const pendingChallenges = new Map();
 const page = fs.readFileSync(path.join(__dirname, 'security-key.html'));
+const existing = {
+  id: Buffer.from('controlled-test-security-key').toString('base64url'),
+  publicKey,
+};
+let registered;
 
 function json(response, status, value) {
   response.writeHead(status, {
@@ -37,6 +42,116 @@ function readBody(request) {
   });
 }
 
+function issueChallenge(response, mode) {
+  const challenge = crypto.randomBytes(32).toString('base64url');
+  const credential = mode === '?registered' ? registered : existing;
+  if (!credential) return json(response, 400, { error: 'registration required' });
+  const type = mode === '?create' ? 'webauthn.create' : 'webauthn.get';
+  pendingChallenges.set(challenge, { type, credential, created: Date.now() });
+  json(response, 200, { challenge, credentialId: credential.id, rpId });
+}
+
+function consumeChallenge(clientData) {
+  const challenge = pendingChallenges.get(clientData.challenge);
+  pendingChallenges.delete(clientData.challenge);
+  if (!challenge || Date.now() - challenge.created > 30000) {
+    throw new Error('challenge is absent, expired, or already used');
+  }
+  assert.equal(clientData.type, challenge.type, 'wrong ceremony type');
+  assert.equal(clientData.origin, origin, 'wrong origin');
+  return challenge;
+}
+
+function verifyAuthenticatorData(data) {
+  assert.ok(data.length >= 37, 'short authenticator data');
+  const expectedRpHash = crypto.createHash('sha256').update(rpId).digest();
+  assert.ok(crypto.timingSafeEqual(data.subarray(0, 32), expectedRpHash), 'wrong RP ID hash');
+  assert.ok(data[32] & 0x01, 'user presence flag is clear');
+  assert.ok(data[32] & 0x04, 'user verification flag is clear');
+}
+
+// Match all three CBOR entries in any order. This fixture's authData is 160 bytes.
+function verifyNoneAttestation(object, data) {
+  const entries = [
+    Buffer.from('\x63fmt\x64none', 'latin1'),
+    Buffer.from('\x67attStmt\xa0', 'latin1'),
+    Buffer.concat([Buffer.from('\x68authData\x58', 'latin1'), Buffer.of(data.length), data]),
+  ];
+  assert.equal(object[0], 0xa3, 'expected three attestation fields');
+  let offset = 1;
+  while (entries.length) {
+    const index = entries.findIndex((entry) =>
+      object.subarray(offset, offset + entry.length).equals(entry)
+    );
+    assert.notEqual(
+      index,
+      -1,
+      'expected none attestation with empty statement and matching authData',
+    );
+    offset += entries.splice(index, 1)[0].length;
+  }
+  assert.equal(offset, object.length, 'trailing attestation bytes');
+}
+
+function verifyAttestedKey(data, id, key) {
+  assert.equal(data[32], 0x45, 'expected UP, UV and AT flags');
+  assert.deepEqual(data.subarray(33, 53), Buffer.alloc(20), 'expected zero counter and AAGUID');
+  assert.equal(data.readUInt16BE(53), id.length, 'wrong attested ID length');
+  assert.deepEqual(data.subarray(55, 55 + id.length), id, 'wrong attested ID');
+  const { x, y } = key.export({ format: 'jwk' });
+  // COSE_Key: EC2, ES256, P-256, then the two 32-byte coordinates from the DER key.
+  const cose = Buffer.concat([
+    Buffer.from('a5010203262001215820', 'hex'),
+    Buffer.from(x, 'base64url'),
+    Buffer.from('225820', 'hex'),
+    Buffer.from(y, 'base64url'),
+  ]);
+  assert.deepEqual(data.subarray(55 + id.length), cose, 'wrong attested ES256 key');
+}
+
+function verifyRegistration(body, data) {
+  assert.equal(body.type, 'public-key');
+  assert.equal(body.attachment, 'cross-platform');
+  assert.equal(body.resident, true, 'expected credProps.rk');
+  assert.deepEqual(body.transports, ['usb']);
+  assert.equal(body.algorithm, -7, 'expected ES256');
+  assert.equal(body.id, body.credentialId, 'id differs from rawId');
+  const id = Buffer.from(body.credentialId, 'base64url');
+  assert.equal(id.toString(), 'registered-test-security-key', 'unexpected registered ID');
+  const der = Buffer.from(body.publicKey, 'base64url');
+  assert.deepEqual(der, publicKey.export({ type: 'spki', format: 'der' }), 'wrong public key DER');
+  const key = crypto.createPublicKey({ key: der, type: 'spki', format: 'der' });
+  verifyAttestedKey(data, id, key);
+  verifyNoneAttestation(Buffer.from(body.attestationObject, 'base64url'), data);
+  return { id: body.credentialId, publicKey: key };
+}
+
+function verifyAssertion(body, data, clientBytes, credential) {
+  assert.equal(body.credentialId, credential.id, 'wrong credential ID');
+  const clientDataHash = crypto.createHash('sha256').update(clientBytes).digest();
+  const signedData = Buffer.concat([data, clientDataHash]);
+  const signature = Buffer.from(body.signature, 'base64url');
+  assert.ok(
+    crypto.verify('sha256', signedData, credential.publicKey, signature),
+    'invalid assertion signature',
+  );
+}
+
+function acceptCeremony(body) {
+  const clientBytes = Buffer.from(body.clientDataJSON, 'base64url');
+  const { type, credential } = consumeChallenge(JSON.parse(clientBytes));
+  const data = Buffer.from(body.authenticatorData, 'base64url');
+  verifyAuthenticatorData(data);
+  if (type === 'webauthn.create') {
+    registered = verifyRegistration(body, data);
+    console.log('REGISTERED origin challenge RP-hash UP UV AT none ES256 DER usb credProps.rk');
+    return;
+  }
+  verifyAssertion(body, data, clientBytes, credential);
+  const label = credential === existing ? 'VERIFIED' : 'VERIFIED registered';
+  console.log(`${label} origin challenge RP-hash UP UV signature`);
+}
+
 const server = http.createServer(async (request, response) => {
   const url = new URL(request.url, origin);
   if (request.method === 'GET' && url.pathname === '/') {
@@ -45,47 +160,12 @@ const server = http.createServer(async (request, response) => {
     return;
   }
   if (request.method === 'GET' && url.pathname === '/challenge') {
-    const challenge = crypto.randomBytes(32);
-    const token = challenge.toString('base64url');
-    pendingChallenges.set(token, { challenge, created: Date.now() });
-    json(response, 200, {
-      challenge: token,
-      credentialId: credentialId.toString('base64url'),
-      rpId,
-    });
+    issueChallenge(response, url.search);
     return;
   }
   if (request.method === 'POST' && url.pathname === '/verify') {
     try {
-      const body = JSON.parse((await readBody(request)).toString('utf8'));
-      const clientData = JSON.parse(Buffer.from(body.clientDataJSON, 'base64url'));
-      const challenge = pendingChallenges.get(clientData.challenge);
-      pendingChallenges.delete(clientData.challenge);
-      if (!challenge || Date.now() - challenge.created > 30000) {
-        throw new Error('challenge is absent, expired, or already used');
-      }
-      if (clientData.type !== 'webauthn.get') throw new Error('wrong ceremony type');
-      if (clientData.origin !== origin) throw new Error('wrong origin');
-      if (body.credentialId !== credentialId.toString('base64url')) {
-        throw new Error('wrong credential ID');
-      }
-      const authenticatorData = Buffer.from(body.authenticatorData, 'base64url');
-      if (authenticatorData.length < 37) throw new Error('short authenticator data');
-      const expectedRpHash = crypto.createHash('sha256').update(rpId).digest();
-      if (!crypto.timingSafeEqual(authenticatorData.subarray(0, 32), expectedRpHash)) {
-        throw new Error('wrong RP ID hash');
-      }
-      const flags = authenticatorData[32];
-      if ((flags & 0x01) === 0) throw new Error('user presence flag is clear');
-      if ((flags & 0x04) === 0) throw new Error('user verification flag is clear');
-      const clientDataHash = crypto.createHash('sha256')
-        .update(Buffer.from(body.clientDataJSON, 'base64url')).digest();
-      const signedData = Buffer.concat([authenticatorData, clientDataHash]);
-      if (!crypto.verify('sha256', signedData, publicKey,
-        Buffer.from(body.signature, 'base64url'))) {
-        throw new Error('invalid assertion signature');
-      }
-      console.log('VERIFIED origin challenge RP-hash UP UV signature');
+      acceptCeremony(JSON.parse(await readBody(request)));
       json(response, 200, { verified: true });
     } catch (error) {
       console.log(`REJECTED ${error.message}`);
