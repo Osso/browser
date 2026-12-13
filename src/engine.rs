@@ -17,7 +17,7 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use futures::{FutureExt as _, StreamExt as _};
 use glib::object::{Cast as _, ObjectExt as _};
-use gpui_kit::{CursorStyle, WindowAppearance, WindowId};
+use gpui_kit::{Bounds, CursorStyle, Pixels, WindowAppearance, WindowId, point, px};
 use wpe_platform::{DisplayExt as _, ViewExt as _};
 use wpe_webkit::{
     ApplicationInfo, NavigationPolicyDecision, NavigationType, PolicyDecisionExt as _,
@@ -319,6 +319,7 @@ pub enum Event {
     OpenInlineLogins {
         tab: TabId,
         target: InlineLogin,
+        field_bounds: Bounds<Pixels>,
     },
     LoginEligibility {
         tab: TabId,
@@ -629,6 +630,30 @@ fn enpass_content_manager() -> UserContentManager {
 }
 
 #[derive(serde::Deserialize)]
+struct CssFieldBounds {
+    left: f64,
+    top: f64,
+    right: f64,
+    bottom: f64,
+}
+
+impl CssFieldBounds {
+    fn visible_bounds(self, zoom: f64, width: i32, height: i32) -> Option<Bounds<Pixels>> {
+        let edges = [self.left, self.top, self.right, self.bottom].map(|edge| (edge * zoom) as f32);
+        if zoom <= 0.0 || !edges.into_iter().all(f32::is_finite) {
+            return None;
+        }
+        // Clip page-controlled geometry to the native view in logical pixels.
+        let [left, top, right, bottom] = edges;
+        let bounds = Bounds::from_corners(
+            point(px(left.max(0.)), px(top.max(0.))),
+            point(px(right.min(width as f32)), px(bottom.min(height as f32))),
+        );
+        (!bounds.is_empty()).then_some(bounds)
+    }
+}
+
+#[derive(serde::Deserialize)]
 struct BoundPasskeyMessage {
     document_id: String,
     #[serde(flatten)]
@@ -640,6 +665,7 @@ struct BoundPasskeyMessage {
 enum PasskeyMessage {
     OpenLogins {
         document_origin: String,
+        field_bounds: CssFieldBounds,
         username_only: bool,
         #[serde(default)]
         webauthn: bool,
@@ -952,6 +978,7 @@ fn route_passkey_message(
         }
         PasskeyMessage::OpenLogins {
             document_origin,
+            field_bounds,
             username_only,
             webauthn,
         } => {
@@ -959,6 +986,12 @@ fn route_passkey_message(
                 respond(serde_json::json!({"type":"not_allowed"}));
                 return;
             }
+            let Some(field_bounds) = view.wpe_view().and_then(|page| {
+                field_bounds.visible_bounds(view.zoom_level(), page.width(), page.height())
+            }) else {
+                respond(serde_json::json!({"type":"not_allowed"}));
+                return;
+            };
             let conditional_id = state
                 .borrow()
                 .conditional
@@ -970,7 +1003,14 @@ fn route_passkey_message(
                 username_only,
                 conditional_id,
             };
-            send_event(events, Event::OpenInlineLogins { tab, target });
+            send_event(
+                events,
+                Event::OpenInlineLogins {
+                    tab,
+                    target,
+                    field_bounds,
+                },
+            );
             respond(serde_json::json!({}));
         }
         PasskeyMessage::Passkey {
@@ -3038,6 +3078,52 @@ fn dispatch_input(view: &wpe_platform::View, input: PageInput) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inline_login_bounds_zoom_and_clip_to_the_native_view() {
+        let request: BoundPasskeyMessage = serde_json::from_value(serde_json::json!({
+            "type": "open_logins", "document_id": "doc", "document_origin": "https://example.test",
+            "username_only": true, "webauthn": false,
+            "field_bounds": {"left": 40.5, "top": 108, "right": 240.5, "bottom": 140}
+        }))
+        .unwrap();
+        let PasskeyMessage::OpenLogins { field_bounds, .. } = request.message else {
+            panic!("expected an inline login request");
+        };
+        let bounds = field_bounds.visible_bounds(1.5, 800, 600).unwrap();
+        assert_eq!(bounds.origin, point(px(60.75), px(162.)));
+        assert_eq!(bounds.bottom_right(), point(px(360.75), px(210.)));
+
+        let partial = CssFieldBounds {
+            left: -10.,
+            top: 280.,
+            right: 500.,
+            bottom: 312.,
+        };
+        let clipped = partial.visible_bounds(2., 800, 600).unwrap();
+        assert_eq!(clipped.origin, point(px(0.), px(560.)));
+        assert_eq!(clipped.bottom_right(), point(px(800.), px(600.)));
+    }
+
+    #[test]
+    fn inline_login_bounds_reject_invalid_or_invisible_fields() {
+        for right in [10., 9., f64::NAN, f64::MAX] {
+            let field = CssFieldBounds {
+                left: 10.,
+                top: 20.,
+                right,
+                bottom: 52.,
+            };
+            assert!(field.visible_bounds(1., 800, 600).is_none());
+        }
+        let offscreen = CssFieldBounds {
+            left: 10.,
+            top: 300.,
+            right: 210.,
+            bottom: 332.,
+        };
+        assert!(offscreen.visible_bounds(2., 800, 600).is_none());
+    }
 
     #[test]
     fn credentials_bind_only_to_the_committed_origin() {

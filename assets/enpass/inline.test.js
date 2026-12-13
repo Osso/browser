@@ -112,9 +112,12 @@ test("trusted activation sends only the origin-bound open request and captures i
   activate(env, false);
   assert.equal(env.messages.length, 0);
   assert.equal(env.context.__enpassFillTarget, undefined);
+  // Layout can change between focus and activation without a scroll or resize.
+  input.rect = { left: 40.5, right: 240.5, top: 108, bottom: 140, width: 200, height: 32 };
   activate(env);
   assert.deepEqual(JSON.parse(JSON.stringify(env.messages)), [{
     type: "open_logins", document_id: "doc-1", document_origin: "https://example.test", username_only: true, webauthn: false,
+    field_bounds: { left: 40.5, top: 108, right: 240.5, bottom: 140 },
   }]);
   assert.equal(env.context.__enpassFillTarget, input);
   assert.equal(env.context.__enpassFillTargetType, "email");
@@ -122,6 +125,16 @@ test("trusted activation sends only the origin-bound open request and captures i
   focus(env, secondInput);
   assert.equal(env.context.__enpassFillTarget, input);
   assert.equal(env.context.__enpassFillTargetType, "email");
+});
+
+test("activation rejects a field that moved outside the viewport after focus", () => {
+  const env = setup();
+  const input = new Input("password");
+  focus(env, input);
+  input.rect = { ...input.rect, top: 600, bottom: 632 };
+  activate(env);
+  assert.equal(env.messages.length, 0);
+  assert.equal(env.context.__enpassFillTarget, undefined);
 });
 
 test("keyboard-generated trusted activation is accepted", () => {

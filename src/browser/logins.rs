@@ -26,6 +26,7 @@ struct Popup {
     query: u64,
     password_picker: bool,
     offers_passkey: bool,
+    field_bounds: Option<Bounds<Pixels>>,
     content: Content,
 }
 
@@ -71,6 +72,10 @@ impl Logins {
 }
 
 impl Popup {
+    fn window_field_bounds(&self, page_origin: Point<Pixels>) -> Option<Bounds<Pixels>> {
+        self.field_bounds.map(|bounds| bounds + page_origin)
+    }
+
     /// Shows `result` only when it answers this popup's own query; a reply to
     /// an earlier query or another tab is dropped.
     fn receive_accounts(&mut self, tab: TabId, query: u64, result: LoginList) {
@@ -120,7 +125,7 @@ impl Browser {
     pub(super) fn open_logins(
         &mut self,
         tab: TabId,
-        inline: Option<InlineLogin>,
+        inline: Option<(InlineLogin, Bounds<Pixels>)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -136,9 +141,11 @@ impl Browser {
         }
         let query = self.logins.next_query;
         self.logins.next_query += 1;
+        let (inline, field_bounds) = inline.unzip();
         self.logins.popup = Some(Popup {
             tab,
             query,
+            field_bounds,
             offers_passkey: inline.as_ref().is_some_and(InlineLogin::offers_passkey),
             password_picker: !inline.as_ref().is_some_and(|target| target.username_only),
             content: Content::Loading,
@@ -221,32 +228,41 @@ impl Browser {
                 this.close_logins(cx);
                 this.focus_content(window, cx);
             }));
-        Some(deferred(
-            div().absolute().inset_0().child(backdrop).child(
-                div()
-                    .id("enpass-popup")
-                    .track_focus(&self.logins.focus)
+        let panel = div()
+            .id("enpass-popup")
+            .track_focus(&self.logins.focus)
+            .w(scaled_px(POPUP_WIDTH))
+            .max_w_full()
+            .rounded(scaled_px(POPUP_RADIUS))
+            .border_1()
+            .border_color(style::indent_line())
+            .bg(style::frame_bg())
+            .text_color(style::toolbar_fg())
+            .p_1()
+            .shadow_lg()
+            .occlude()
+            .child(render_header(popup))
+            .when(
+                popup.offers_passkey && !matches!(popup.content, Content::Filling),
+                |panel| panel.child(render_passkey(popup.query, cx)),
+            )
+            .child(render_content(popup, cx));
+        let overlay = div().absolute().inset_0().child(backdrop);
+        let page_origin = self.page.read(cx).window_position(0, 0);
+        Some(deferred(match popup.window_field_bounds(page_origin) {
+            Some(field_bounds) => overlay.child(
+                anchored()
+                    .anchor(Anchor::TopRight)
+                    .attach(field_bounds, Anchor::BottomRight)
+                    .child(panel),
+            ),
+            None => overlay.child(
+                panel
                     .absolute()
                     .top(scaled_px(style::TOOLBAR_HEIGHT))
-                    .right_2()
-                    .w(scaled_px(POPUP_WIDTH))
-                    .max_w_full()
-                    .rounded(scaled_px(POPUP_RADIUS))
-                    .border_1()
-                    .border_color(style::indent_line())
-                    .bg(style::frame_bg())
-                    .text_color(style::toolbar_fg())
-                    .p_1()
-                    .shadow_lg()
-                    .occlude()
-                    .child(render_header(popup))
-                    .when(
-                        popup.offers_passkey && !matches!(popup.content, Content::Filling),
-                        |panel| panel.child(render_passkey(popup.query, cx)),
-                    )
-                    .child(render_content(popup, cx)),
+                    .right_2(),
             ),
-        ))
+        }))
     }
 }
 
@@ -368,6 +384,7 @@ fn render_account_text(account: &LoginAccount) -> Div {
 mod tests {
     use super::{Content, Popup};
     use crate::enpass::{LoginAccount, LoginList};
+    use gpui_kit::{Bounds, point, px};
 
     fn popup() -> Popup {
         Popup {
@@ -375,6 +392,7 @@ mod tests {
             query: 3,
             password_picker: false,
             offers_passkey: false,
+            field_bounds: None,
             content: Content::Loading,
         }
     }
@@ -384,6 +402,21 @@ mod tests {
             Content::Message(text) => Some(text),
             _ => None,
         }
+    }
+
+    #[test]
+    fn inline_login_bounds_follow_the_page_origin_only_for_field_clicks() {
+        let mut shown = popup();
+        let origin = point(px(220.), px(48.));
+        assert_eq!(shown.window_field_bounds(origin), None);
+        shown.field_bounds = Some(Bounds::from_corners(
+            point(px(60.75), px(162.)),
+            point(px(360.75), px(210.)),
+        ));
+        shown.receive_accounts(7, 3, LoginList::Locked);
+        let field = shown.window_field_bounds(origin).unwrap();
+        assert_eq!(field.top_right(), point(px(580.75), px(210.)));
+        assert_eq!(field.bottom_right(), point(px(580.75), px(258.)));
     }
 
     #[test]

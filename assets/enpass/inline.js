@@ -35,15 +35,16 @@
         return node.assignedSlot ?? node.parentElement ?? node.getRootNode().host;
       }
 
-      function visibleAndEnabled(input) {
-        if (!input.isConnected || input.disabled || input.readOnly) return false;
+      function visibleFieldRect(input) {
+        if (!input.isConnected || input.disabled || input.readOnly) return null;
         for (let node = input; node; node = composedParent(node)) {
           const style = getComputedStyle(node);
-          if (style.display === "none" || style.visibility !== "visible" || Number(style.opacity) <= 0) return false;
+          if (style.display === "none" || style.visibility !== "visible" || Number(style.opacity) <= 0) return null;
         }
         const rect = input.getBoundingClientRect();
-        return rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.bottom > 0
+        const visible = rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.bottom > 0
           && rect.left < innerWidth && rect.top < innerHeight;
+        return visible ? rect : null;
       }
 
       // Use the Enpass GUI's E and violet dot. Build SVG nodes directly so the
@@ -84,13 +85,17 @@
         shadow.append(style, button);
         button.addEventListener("pointerdown", (event) => event.preventDefault());
         button.addEventListener("click", (event) => {
-          if (!event.isTrusted || !visible || !markedInput || !visibleAndEnabled(markedInput)) return;
+          if (!event.isTrusted || !visible || !markedInput) return;
+          const rect = visibleFieldRect(markedInput);
+          if (!rect) return;
+          const { left, top, right, bottom } = rect;
           globalThis.__enpassFillTarget = markedInput;
           globalThis.__enpassFillTargetType = markedInput.type;
           postMessage({
             type: "open_logins",
             document_id: globalThis.__enpassDocument,
             document_origin: self.origin,
+            field_bounds: { left, top, right, bottom },
             username_only: markedInput.type !== "password",
             webauthn: autocompleteTokens(markedInput).at(-1) === "webauthn",
           });
@@ -134,13 +139,13 @@
       }
 
       function position() {
-        if (!markedInput || !visibleAndEnabled(markedInput) || !createButton()) {
+        const rect = markedInput && visibleFieldRect(markedInput);
+        if (!rect || !createButton()) {
           hide();
           return;
         }
         mountButton(markedInput);
         adaptButtonToInput(markedInput);
-        const rect = markedInput.getBoundingClientRect();
         host.style.left = `${Math.max(0, Math.min(innerWidth - 24, rect.right - 26))}px`;
         host.style.top = `${Math.max(0, Math.min(innerHeight - 24, rect.top + (rect.height - 24) / 2))}px`;
         host.style.display = "block";
@@ -163,7 +168,7 @@
           position();
           return;
         }
-        if (isLoginField(target) && visibleAndEnabled(target)) {
+        if (isLoginField(target) && visibleFieldRect(target)) {
           markedInput = target;
           position();
         } else {

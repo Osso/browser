@@ -569,9 +569,11 @@ impl Browser {
             Event::LoginEligibility { tab, eligible } => {
                 self.update_login_eligibility(tab, eligible, window, cx)
             }
-            Event::OpenInlineLogins { tab, target } => {
-                self.open_logins(tab, Some(target), window, cx)
-            }
+            Event::OpenInlineLogins {
+                tab,
+                target,
+                field_bounds,
+            } => self.open_logins(tab, Some((target, field_bounds)), window, cx),
             Event::Logins { tab, query, result } => {
                 self.logins.receive_accounts(tab, query, result)
             }
