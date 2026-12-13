@@ -190,8 +190,24 @@ Cancellation or failure does not try another provider or WebKit's public-key API
 
 | Attachment | Registration transport | Provider |
 |---|---|---|
-| `platform` | `internal` | The native Enpass app handles unlock, Save and sign-in approval. Closing the socket cancels the approval. |
+| `platform` | `internal` | Enpass handles unlock, Save, pairing and required user verification. Closing the socket cancels a pending prompt. |
 | `cross-platform` | `usb` | The helper uses system `libfido2` and native device prompts. |
+
+For sign-in, `src/security_key.rs` passes the committed origin and the password
+picker's process-local `picker_code()` to the native chooser. The helper checks
+for eight hexadecimal digits and shows **Browser code** beside the origin.
+Only an Enpass selection makes `src/enpass.rs` wrap the original `get` object
+in `picker_get` with that code. Registration sends `create` unchanged. Neither
+USB device requests nor page replies carry the code.
+
+Enpass authenticates the installed browser on each connection. The first
+**Pair and sign in** or **Pair and fill** approval records the executable path
+and primary vault, not the process code. The two native flows share that record
+across locks and restarts. A paired provider choice replaces a second approval
+for one matching passkey, not account selection for multiple matches, unlock,
+fresh user verification when required, or registration **Save**. Ordinary
+`get` and `password` requests still need approval. See the Enpass app's
+[native picker contract](../../../../enpass/docs/specs/browser-logins.md#native-browser-picker).
 
 For USB registration, `src/security_key/registration.rs` checks the original
 attestation and authenticator data before it zeros the AAGUID and returns
@@ -217,8 +233,9 @@ the helper.
 
 #### Local fixtures
 
-`scripts/enpass_check.py` contains localhost checks for the platform probe,
-Enpass registration and conditional sign-in with the new credential.
+`scripts/enpass_check.py` uses separate localhost origins for denied pairing,
+paired sign-in and platform registration. The revised [private seat steps](../../specs/enpass.md#revised-private-seat)
+are UNVERIFIED.
 `scripts/security_key_check.py` uses a synthetic ES256 key for registration
 and sign-in. It also checks that cancelling a pending simulated touch produces
 no additional verified assertion. Its PIN-only fixture
@@ -233,11 +250,27 @@ seat run, real hardware compatibility or acceptance by a live site.
 | GPUI / engine message | Implementation |
 |---|---|
 | `Event::LoginEligibility { tab, eligible }` | Reports whether the tab has a supported committed origin. Navigation start clears eligibility; commit sets it from the new origin. |
-| `Command::QueryLogins { tab, query, inline }` | Replaces the previous query for the tab and sends `logins` for its committed origin. An inline target binds the field picker to its document and optional conditional request ID. |
+| `Event::OpenInlineLogins { tab, target, field_bounds }` | Opens the native picker for the requesting field. The target binds the query to its document and optional conditional passkey request. |
+| `Command::QueryLogins { tab, query, inline }` | Replaces the previous query for the tab. Username-only steps send `logins` for the committed origin. Password and toolbar lookups send `picker_logins` with that origin, document ID and browser code. |
 | `Event::Logins { tab, query, result }` | Returns `Accounts`, `Locked`, `CannotConnect`, or `LoadFailed`. The picker ignores results for a different tab or query. |
-| `Command::FillLogin` | A native row selection names an account from the current lookup. Username-only selection uses metadata; password selection spends the engine-held ticket through `picker_fill`. Enpass controls session pairing; the engine checks the document again before filling. |
+| `Command::FillLogin` | A native row selection names an account from the current lookup. Username-only selection uses metadata; password selection spends the engine-held ticket through `picker_fill`. The engine checks the document again before filling. |
 | `Command::CancelLogins { tab, query }` | Aborts the matching operation. |
 | `Event::LoginFillFinished { tab, query, outcome }` | Reports `Filled`, `Denied`, `NoField`, or `Unavailable` for a completed fill operation. |
+
+On an inline click, `assets/enpass/inline.js` sends the field's CSS bounds.
+The engine applies the view zoom, clips the rectangle to the native view and
+rejects invalid or invisible bounds. `src/browser/logins.rs` adds the page's
+window offset and anchors the list's top right to the field's bottom right in
+a deferred GPUI layer above WebKit. The list should flip above the field when
+space below is insufficient. The toolbar supplies no field bounds and keeps
+the list at the right below the toolbar. Rendered placement is UNVERIFIED.
+
+A paired native row selection authorizes one matching password fill. A vault
+lock invalidates outstanding tickets. Only a successful manual password
+selection since unlock grants the current browser process delegated access
+in Enpass. Lock or browser exit ends that grant. Saved pairing and passkey
+sign-in alone do not grant it. The browser's [CLI caller check](../../specs/enpass.md#agent-requested-exact-account-autofill)
+still blocks delegated fills.
 
 The password reply stays on the engine side. Before it evaluates
 `assets/enpass/fill.js`, the engine checks that the view still exists and its
